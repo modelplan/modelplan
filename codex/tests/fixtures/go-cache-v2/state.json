@@ -1,0 +1,15 @@
+{
+  "base": "http://127.0.0.1:34395",
+  "publicationId": "de5d6eb10cdb2fd091943cdf",
+  "manifestHash": "d828e2bfe0effce547d30df38ed87bcabae7dfd2514833963a6ce06e4348e8e3",
+  "publishedAt": "2026-10-11T07:10:44.071Z",
+  "component": "client",
+  "componentHash": "bbfa3e5b25334513a36d50a3986b367908f713d75af738a3f5eb9486cae11680",
+  "etag": "\"p1\"",
+  "checkedAt": "2026-12-14T06:16:12.828667868-08:00",
+  "nextCheckAt": "2026-12-14T06:26:15.408242849-08:00",
+  "verifiedAt": "2026-12-14T06:16:12.88895634-08:00",
+  "lastAttemptAt": "2026-12-14T06:16:12.828667868-08:00",
+  "otherAttemptAt": "0001-01-01T00:00:00Z",
+  "otherNextCheckAt": "0001-01-01T00:00:00Z"
+}

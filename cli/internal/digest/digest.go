@@ -81,8 +81,9 @@ type Model struct {
 	HarnessEvidence *HarnessEvidence    `json:"harnessEvidence"`
 	Efforts         []Effort            `json:"efforts"`
 	// Price and Evaluation are read by price.go (client-v1.6), never by the struct decoder.
-	Price      *Price `json:"-"`
-	Evaluation string `json:"-"`
+	Price            *Price            `json:"-"`
+	PricesByProvider map[string]*Price `json:"-"`
+	Evaluation       string            `json:"-"`
 }
 
 type Units struct {
@@ -140,6 +141,7 @@ type MultiplierHorizon struct {
 	Selection string `json:"selection"`
 }
 type Digest struct {
+	CheckedAt time.Time `json:"-"` // check time of the verified cache state that supplied this digest
 	// Optional same-publication calendar supplement, not part of the client
 	// multiplier pack and never used for billing or recommendation calculations.
 	CalendarIntervals []MultiplierWindow `json:"-"`
@@ -245,6 +247,16 @@ func Parse(component string, b []byte) (*Digest, error) {
 	if component != ComponentClient {
 		return nil, fmt.Errorf("unsupported component %q; client digest required", component)
 	}
+	data, err := ClientData(b)
+	if err != nil {
+		return nil, err
+	}
+	return parseData(data)
+}
+
+// ClientData returns the plain data of a client component body: schemaVersion 1 as published,
+// schemaVersion 2 expanded from its record table. Callers verify the body's hash first.
+func ClientData(b []byte) (json.RawMessage, error) {
 	var raw struct {
 		SchemaVersion int             `json:"schemaVersion"`
 		Kind          string          `json:"kind"`
@@ -253,9 +265,17 @@ func Parse(component string, b []byte) (*Digest, error) {
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return nil, err
 	}
-	if raw.SchemaVersion != 1 || raw.Kind != ComponentClient || raw.Data == nil {
+	if (raw.SchemaVersion != 1 && raw.SchemaVersion != 2) || raw.Kind != ComponentClient || raw.Data == nil {
 		return nil, errors.New("client: unsupported schema")
 	}
+	if raw.SchemaVersion == 2 {
+		return expandRecordTable(raw.Data)
+	}
+	return raw.Data, nil
+}
+
+func parseData(plain json.RawMessage) (*Digest, error) {
+	raw := struct{ Data json.RawMessage }{plain}
 	screened, dropped, err := screenClientV16(raw.Data) // client-v1.6: drops malformed optional fields
 	if err != nil {
 		return nil, err

@@ -62,10 +62,10 @@ export function openaiProvider({ key, model, effort, url = "https://api.openai.c
   return {
     name: "openai",
     model,
-    async review(input) {
+    async review(input, { instructions } = {}) {
       const start = Date.now();
       // Background mode: a medium-effort review can think for longer than an HTTP response may stay open.
-      let res = await requestJson(fetchImpl, url, init("POST", { model, reasoning: { effort }, input, background: true, store: true, max_output_tokens: 64000 }), opts);
+      let res = await requestJson(fetchImpl, url, init("POST", { model, reasoning: { effort }, ...(instructions ? { instructions } : {}), input, background: true, store: true, max_output_tokens: 64000 }), opts);
       while (["queued", "in_progress"].includes(res?.status)) {
         if (Date.now() - start > deadlineMs) {
           await requestJson(fetchImpl, `${url}/${encodeURIComponent(res.id)}/cancel`, init("POST"), { ...opts, retries: 0 }).catch(() => {});
@@ -109,21 +109,21 @@ export function glmProvider({ key, baseUrl, model = GLM_MODEL, fallbackModel = G
   if (!key || !baseUrl) throw new ProviderError("config", "GLM_API_KEY or GLM_BASE_URL is not set");
   if (/flash/i.test(model)) throw new ProviderError("config", "the GLM fallback uses the full model, not flash");
   const url = `${String(baseUrl).replace(/\/+$/, "")}/chat/completions`;
-  const call = (m, input) => requestJson(fetchImpl, url, {
+  const call = (m, input, instructions) => requestJson(fetchImpl, url, {
     method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
-    body: JSON.stringify({ model: m, messages: [{ role: "user", content: input }], stream: false, max_tokens: 32000 }),
+    body: JSON.stringify({ model: m, messages: [...(instructions ? [{ role: "system", content: instructions }] : []), { role: "user", content: input }], stream: false, max_tokens: 32000 }),
   }, { label: "glm", bounded: true, ...(waitMs !== undefined ? { waitMs } : {}), ...(timeoutMs !== undefined ? { timeoutMs } : {}) });
   return {
     name: "glm",
     model,
-    async review(input) {
+    async review(input, { instructions } = {}) {
       let asked = model, j, refused = "";
-      try { j = await call(model, input); }
+      try { j = await call(model, input, instructions); }
       catch (e) {
         if (!(e instanceof ProviderError) || e.kind !== "other" || !REFUSED_STATUS.has(e.status) || !fallbackModel || fallbackModel.toLowerCase() === model.toLowerCase()) throw e;
         refused = `${model} refused (HTTP ${Number(e.status) || "?"}), fell back to ${fallbackModel}`;
         asked = fallbackModel;
-        j = await call(fallbackModel, input);
+        j = await call(fallbackModel, input, instructions);
       }
       const u = j?.usage ?? {};
       const { model: answered, note } = attributeModel(asked, j?.model);
@@ -156,12 +156,14 @@ export const fallbackEnabled = (v) => String(v ?? "").trim().toLowerCase() !== "
 // order: provider names; build(name): the provider (built lazily, so missing credentials of an unused provider do not
 // matter). Tries them in order; only a quota error or a second timeout (D492) moves on. Resolves to { provider, model, text, usage, why } or, when
 // every provider tried was out of quota, { provider: "waiting", who, why }.
-export async function reviewInOrder({ input, order, build }) {
+// instructions: optional trusted text sent through the provider's instruction channel (OpenAI `instructions`, a GLM
+// system message), never inside input, which is evidence only and stays byte-identical across attempts.
+export async function reviewInOrder({ input, instructions, order, build }) {
   const out = [];
   for (const name of order) {
     try {
       const p = build(name);
-      const { note, ...r } = await p.review(input);   // r.model, when the provider reports one, replaces the requested p.model
+      const { note, ...r } = await p.review(input, instructions ? { instructions } : undefined);   // r.model, when the provider reports one, replaces the requested p.model
       // why: the quota errors that moved the run on; note: a refusal or a model mismatch, kept apart so the post says which.
       return { provider: p.name, model: p.model, ...(out.length ? { why: out.join("; ") } : {}), ...(note ? { note } : {}), ...r };
     } catch (e) {

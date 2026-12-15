@@ -28,8 +28,8 @@ func TestAdviceLines(t *testing.T) {
 	}{
 		{advise.Event{Type: advise.ResetSoonSurplus, Source: "claude-code", Window: "five_hour", InMinutes: n(42), RemainingPercent: f(61),
 			Suggest: &advise.Step{Action: "step_up", Effort: "high", Label: "High", AbilityDelta: f(4.8), CostRatio: f(1.37)}},
-			"Claude Code 5小时还剩 61%，42分后重置，用不完就作废：可升到 High（+4.8分 ×1.37）",
-			"Claude Code 5h window has 61% left and resets in 42m; unused allowance is lost: step up to High (+4.8 pts ×1.37)"},
+			"Claude Code 5小时额度有余量（还剩 61%，42分后重置）：按现在的速度重置前用不完：可升到 High（+4.8分 ×1.37）",
+			"Claude Code 5h window has room to spare (61% left, resets in 42m): at this pace it resets unused: step up to High (+4.8 pts ×1.37)"},
 		{advise.Event{Type: advise.WindowTight, Source: "codex", Window: "weekly", InMinutes: n(1500), RemainingPercent: f(8),
 			Suggest: &advise.Step{Action: "step_down", Label: "Med", Recommended: true, AbilityDelta: f(-4.8), CostRatio: f(0.73)}},
 			"Codex 每周额度偏紧（剩 8%，25时后重置）：降到 ★Med（-4.8分 ×0.73）",
@@ -40,8 +40,8 @@ func TestAdviceLines(t *testing.T) {
 			"Codex 每周额度偏紧（剩 28%，5天21时后重置）：换 GPT-6.1 Sol High（+2.4分 ×0.25），能力不降（这个任务确实需要当前模型的话就不换）；不换就降到 Low（-6.4分 ×0.59）",
 			"Codex week window is tight (28% left, resets in 5d21h): switch to GPT-6.1 Sol High (+2.4 pts ×0.25), which scores as high (unless this task needs the current model); otherwise step down to Low (-6.4 pts ×0.59)"},
 		{advise.Event{Type: advise.PeakStartsSoon, Source: "user", Plan: "zhipu-cn-legacy", InMinutes: n(30), Rate: &advise.Rate{Model: "GLM-5.3", From: f(1), To: f(3), Status: "TENTATIVE"}},
-			"zhipu-cn-legacy 30分后进入高峰：GLM-5.3 额度消耗 ×1 → ×3（待确认），重活可以提前做",
-			"zhipu-cn-legacy enters peak hours in 30m: GLM-5.3 quota rate ×1 → ×3 (tentative); do heavy work first"},
+			"智谱 Legacy V2 30分后进入高峰：GLM-5.3 额度消耗 ×1 → ×3（待确认），重活可以提前做",
+			"智谱 Legacy V2 enters peak hours in 30m: GLM-5.3 quota rate ×1 → ×3 (tentative); do heavy work first"},
 		{advise.Event{Type: advise.PublicReset, Source: "codex", Public: &advise.Public{EventType: "reset_credit_issued"}},
 			"Codex 官方发放了额外重置次数，你的余量以本机读数为准", "Codex issued banked resets; your own balance is the local reading"},
 		{advise.Event{Type: advise.AnnouncedSurplus, Source: "codex", Window: "weekly", At: &at, RemainingPercent: f(52), Public: &advise.Public{When: "label"},
@@ -188,8 +188,20 @@ func TestTaskBriefCarriesNoQuota(t *testing.T) {
 	}
 	for _, h := range []string{"spend", "normal", "unknown", ""} {
 		b.Headroom = h
-		if got := TaskBrief(b); !strings.Contains(got, "High or XHigh of the default for a complex, cross-module task, back to the default after).") || strings.Contains(got, "39") {
-			t.Errorf("%s:\n%s", h, got)
+		got := TaskBrief(b)
+		if strings.Contains(got, "39") {
+			t.Errorf("%s: brief carries quota:\n%s", h, got)
+		}
+		step := "High or XHigh of the default for a complex, cross-module task, back to the default after"
+		if h == "spend" {
+			step = "there is room to spare, so do not hold back"
+		}
+		if !strings.Contains(got, step) {
+			t.Errorf("%s: missing %q:\n%s", h, step, got)
+		}
+		// Pace-led: nothing steers below the default unless quota is unknown.
+		if below := strings.Contains(got, "one step below the default"); below != (h == "unknown" || h == "") {
+			t.Errorf("%s: step below offered = %v", h, below)
 		}
 	}
 }
@@ -199,16 +211,16 @@ func TestPlanAwareWording(t *testing.T) {
 	n := func(v int) *int { return &v }
 	e := advise.Event{Type: advise.WindowTight, Source: "claude-code", Plan: "zhipu-global-pro", Basis: "per-request", Window: "five_hour", InMinutes: n(120), RemainingPercent: f(12),
 		Suggest: &advise.Step{Action: "wait_offpeak", InMinutes: n(60), RateFrom: f(3), RateTo: f(1)}}
-	if got := (Style{T: ZH}).AdviceLine(e); got != "zhipu-global-pro 5小时额度偏紧（剩 12%，2时后重置）：这个套餐按请求次数计，降档不省额度；1时后进入低倍率时段（×3 → ×1），不急的活可以等" {
+	if got := (Style{T: ZH}).AdviceLine(e); got != "Z.ai Coding Pro 5小时额度偏紧（剩 12%，2时后重置）：这个套餐按请求次数计，降档不省额度；1时后进入低倍率时段（×3 → ×1），不急的活可以等" {
 		t.Errorf("zh: %s", got)
 	}
 	e.Suggest = &advise.Step{Action: "effort_free"}
-	if got := (Style{T: EN}).AdviceLine(e); !strings.Contains(got, "zhipu-global-pro 5h window is tight") || !strings.Contains(got, "a lower effort saves no quota") {
+	if got := (Style{T: EN}).AdviceLine(e); !strings.Contains(got, "Z.ai Coding Pro 5h window is tight") || !strings.Contains(got, "a lower effort saves no quota") {
 		t.Errorf("en: %s", got)
 	}
 	p := &advise.Plan{ID: "zhipu-global-pro", Generation: "legacy-v2", Basis: "per-request", Unit: "requests"}
 	line := planLine(p, []advise.PlanRate{{Model: "GLM-5.3", Multiplier: f(1), Now: f(3)}})
-	if line != "Plan paying for this session: zhipu-global-pro (legacy-v2), declared by the user; it counts requests: a prompt costs the same at any effort, so a lower effort saves no quota and the cost column below does not apply (GLM-5.3 ×1 per request, ×3 now)." {
+	if line != "Plan paying for this session: Z.ai Coding Pro (legacy-v2), declared by the user; it counts requests: a prompt costs the same at any effort, so a lower effort saves no quota and the cost column below does not apply (GLM-5.3 ×1 per request, ×3 now)." {
 		t.Errorf("plan line: %s", line)
 	}
 	p.Basis, p.Unit, p.Generation = "token-tariff", "credits", "credits-2026"

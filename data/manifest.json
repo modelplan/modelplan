@@ -1,6 +1,6 @@
 {
   "source": "https://modelplan.ai/open-data.json",
-  "version": "0.24.41",
+  "version": "0.24.92",
   "license": {
     "id": "CC-BY-SA-4.0",
     "url": "https://creativecommons.org/licenses/by-sa/4.0/",
@@ -20,7 +20,7 @@
       "path": "data/client-harness-aliases.json",
       "description": "Model names as Claude Code, Codex and other clients report them",
       "license": "CC-BY-SA-4.0",
-      "sha256": "1f906ffa24442b68efba1339e732b15b60f00b6af055145628609d0ccd572075"
+      "sha256": "8bee612f458d5c35cb13d62c045ac3edb944e2c61d26cc546206f2dc7100de15"
     },
     {
       "path": "data/model-developers.json",
@@ -32,7 +32,7 @@
       "path": "data/model-identities.json",
       "description": "Reviewed model identities and names",
       "license": "CC-BY-SA-4.0",
-      "sha256": "6b839eef564b1f9308dcbf15bc76ed4602deea1b4aa00d78a5f8bb3115895b7f"
+      "sha256": "3a75d2cf48a781814b77945c73b764ef0bd8ab5af60dcd25a680168650dd1b25"
     },
     {
       "path": "data/plan-reader-aliases.json",

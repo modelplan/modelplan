@@ -33,6 +33,51 @@ import ModelPlanWire
         if case .requestFailed = controller.notice {} else { XCTFail("The caller can safely refresh and retry") }
         let sent = await engine.recordedGrants(); XCTAssertTrue(sent.isEmpty)
     }
+    func testDeckRequestRequiresNativeConfirmationOfUnchangedToolScopes() async throws {
+        let engine = ScopeConsentTestClient()
+        let commands = EngineClientScopeConsentCommands(client: engine, ready: { true }, makeGrant: { intent in
+            try .init(requestId: intent.requestID, expectStoreEpoch: "synthetic", expectGeneration: 1,
+                consentTextVersion: 17, allow: intent.allowIDs, deny: intent.denyIDs)
+        })
+        let controller = ScopeConsentController(commands: commands)
+        let runtime = try WireConsentScope(scope: "kiro.runtime_usage", tool: "kiro", route: .runtimeRpc,
+            detected: true, retired: false, state: .unset, defaultCheck: false, cleanupPending: false)
+        let status = try WireConsentScope(scope: "cursor.status", tool: "cursor", route: .statusLine,
+            detected: true, retired: false, state: .unset, defaultCheck: false, cleanupPending: false)
+        let codex = try WireConsentScope(scope: "codex.runtime_usage", tool: "codex", route: .runtimeRpc,
+            detected: true, retired: false, state: .unset, defaultCheck: false, cleanupPending: false)
+        let savedLogin = try WireConsentScope(scope: CodexSavedLogin.scope, tool: "codex", route: .savedLoginApi,
+            detected: true, retired: false, state: .unset, defaultCheck: true, cleanupPending: false)
+        controller.receiveAcceptedFacts(try WireConsentFacts(consentTextVersion: 17, scopes: [runtime, status, codex, savedLogin]))
+        XCTAssertEqual(controller.deckQuotaSources(forTool: "kiro"), ["runtime"])
+        XCTAssertEqual(controller.deckQuotaSources(forTool: "cursor"), ["status"])
+        XCTAssertEqual(controller.deckQuotaSources(forTool: "codex"), [])
+        XCTAssertNil(controller.requestDeckQuota(forTool: "all", disclosedSources: ["runtime", "status"]))
+        XCTAssertNil(controller.requestDeckQuota(forTool: "kiro", disclosedSources: ["status"]))
+        XCTAssertNil(controller.requestDeckQuota(forTool: "codex", disclosedSources: ["runtime"]))
+
+        let canceled = try XCTUnwrap(controller.requestDeckQuota(forTool: "kiro", disclosedSources: ["runtime"]))
+        let before = await engine.recordedGrants()
+        XCTAssertTrue(before.isEmpty)
+        controller.cancelConfirmation()
+        await controller.confirm(canceled.id)
+
+        let outdated = try XCTUnwrap(controller.requestDeckQuota(forTool: "kiro", disclosedSources: ["runtime"]))
+        let extra = try WireConsentScope(scope: "kiro.other_runtime", tool: "kiro", route: .runtimeRpc,
+            detected: true, retired: false, state: .unset, defaultCheck: false, cleanupPending: false)
+        controller.receiveAcceptedFacts(try WireConsentFacts(consentTextVersion: 17, scopes: [runtime, status, codex, savedLogin, extra]))
+        await controller.confirm(outdated.id)
+        let afterInvalidation = await engine.recordedGrants()
+        XCTAssertTrue(afterInvalidation.isEmpty)
+
+        let current = try XCTUnwrap(controller.requestDeckQuota(forTool: "kiro", disclosedSources: ["runtime"]))
+        XCTAssertEqual(current.intent.allowIDs, [extra.scope, runtime.scope])
+        await controller.confirm(current.id)
+        await controller.confirm(current.id)
+        let sent = await engine.recordedGrants()
+        XCTAssertEqual(sent.map(\.allow), [[extra.scope, runtime.scope]])
+        XCTAssertEqual(sent.map(\.deny), [[]])
+    }
     func testNewConsentTextVersionRetiresOldConfirmation() throws {
         let commands = EngineClientScopeConsentCommands(client: ScopeConsentTestClient(), ready: { true }, makeGrant: { intent in
             try .init(requestId: intent.requestID, expectStoreEpoch: "synthetic", expectGeneration: 1, consentTextVersion: 17, allow: intent.allowIDs, deny: intent.denyIDs)
@@ -84,6 +129,36 @@ import ModelPlanWire
         let denied = ScopeConsentEntry(client: ScopeConsentTestClient(), ready: { true }, language: .english)
         denied.acceptedFacts(try ScopeConsentFixtures.facts(deniedLocal: true))
         XCTAssertEqual(denied.controller.capabilityFacts["gemini"]?[.history]?.code, "consent_denied")
+    }
+    /// macrevb-1568-2: the Settings entry hands settingsTools and capabilityFacts together to the row model. A refused
+    /// codex.local_history with cleanup pending drops out of the tool's scopes but both supported cells keep the refusal,
+    /// before and after the cleanup clears; Kiro stays an unsupported control.
+    func testRefusedLocalHistoryKeepsBothCellsWhileCleanupIsPending() throws {
+        for pending in [true, false] {
+            let entry = ScopeConsentEntry(client: ScopeConsentTestClient(), ready: { true }, language: .english)
+            entry.acceptedFacts(try ScopeConsentFixtures.facts(codexLocal: (state: "denied", cleanupPending: pending)))
+            let sub = SettingsSubscription(id: "codex", name: .init("Codex", "Codex"), vendor: "codex", source: .fresh)
+            let model = SubscriptionRowModel.build(
+                subscriptions: [sub], orderedIDs: ["codex"], hiddenIDs: [], tools: entry.controller.settingsTools,
+                facts: ["codex": ToolRowFacts(consent: .allowed, state: .fresh, code: nil)], isReading: { _ in true },
+                capabilityFacts: entry.controller.capabilityFacts, name: { .init($0, $0) })
+            XCTAssertEqual(model.added[0].capability?.cells.map(\.word.chinese), ["已同步", "需要授权", "需要授权"], "cleanupPending=\(pending)")
+        }
+    }
+    /// macrevb-1568-1: a permitted, fresh quota row with no session reading never shows Sessions as Synced.
+    func testSessionsNeedTheirOwnReadingThroughTheRowModel() {
+        let sub = SettingsSubscription(id: "codex", name: .init("Codex", "Codex"), vendor: "codex", source: .fresh)
+        let tool = FirstRunTool(tool: "codex", scopes: ["codex.runtime_usage", "codex.local_history"], routes: [], block: nil, promptsKeychain: false)
+        func cells(_ facts: [String: [ReaderCapability: CapabilityFacts]]) -> [CapabilityCell]? {
+            SubscriptionRowModel.build(subscriptions: [sub], orderedIDs: ["codex"], hiddenIDs: [], tools: [tool],
+                                       facts: ["codex": ToolRowFacts(consent: .allowed, state: .fresh, code: nil)], isReading: { _ in true },
+                                       capabilityFacts: facts, name: { .init($0, $0) }).added[0].capability?.cells
+        }
+        let without = cells([:])
+        XCTAssertEqual(without?.map(\.word.chinese), ["已同步", "已同步", "—"])
+        let with = cells(["codex": [.session: .init(state: .fresh)]])
+        XCTAssertEqual(with?.map(\.word.chinese), ["已同步", "已同步", "已同步"])
+        XCTAssertEqual(with?[0], without?[0], "only Sessions changes")
     }
     func testEntryConsumesAcceptedFactsAndClearsWithoutAFactory() throws {
         let entry = ScopeConsentEntry(client: ScopeConsentTestClient(), ready: { true }, language: .english)

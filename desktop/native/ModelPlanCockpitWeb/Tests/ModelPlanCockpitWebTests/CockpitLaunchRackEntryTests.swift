@@ -334,13 +334,13 @@ import XCTest
     XCTAssertEqual(failures, [])
   }
 
-  func testD538StatusTextChangesKeepTheVisibleRackAtThirtyPoints() async throws {
+  func testStatusTextChangesKeepTheVisibleRackAtFortyTwoPoints() async throws {
     var statusWidth: CGFloat = 52
     let fixture = try make(reduceMotion: true, statusWidth: { statusWidth })
     defer { fixture.page.discard() }
     let window = try open(fixture)
     try await until("the attached entrance is settled") { self.settledAtHome(fixture, window) }
-    XCTAssertEqual(try XCTUnwrap(fixture.page.verificationRack.panel).width, 30)
+    XCTAssertEqual(try XCTUnwrap(fixture.page.verificationRack.panel).width, 42)
 
     // A resize re-reads the status-item frame and redraws the real rack.
     for (width, size) in [(CGFloat(60), CockpitSize.percent80), (45, .percent100), (28, .percent80)] {
@@ -349,7 +349,7 @@ import XCTest
       let panel = try XCTUnwrap(fixture.page.verificationRack.panel)
       let anchor = try XCTUnwrap(fixture.page.rackIcon())
       XCTAssertEqual(anchor.width, width)
-      XCTAssertEqual(panel.width, 30)
+      XCTAssertEqual(panel.width, 42)
       XCTAssertEqual(panel.midX, anchor.midX, accuracy: 0.5)
     }
   }

@@ -42,7 +42,7 @@ class FakeSession:
 
 
 class FakeActions:
-    def __init__(self, windows=True, at=100.5, dialogs=(), ax_text='Quota Widget', appearance=True,
+    def __init__(self, windows=True, at=100.5, dialogs=(), ax_text='Quota Gauges', appearance=True,
                  item_bounds=dict(x=1412, y=0, width=80, height=24), display=dict(width=1512, height=982)):
         self.windows, self.now, self.dialog_list = windows, at, list(dialogs)
         self.ax_text, self.appearance, self.calls = ax_text, appearance, []

@@ -177,7 +177,7 @@ func buildCandidate(in Input, c *candidate) Row {
 	f.Retired = f.Retired || c.consent.State == ConsentRetired
 	if c.declared != "" {
 		row.Kind = KindDeclared
-		row.Name = Name{EN: c.declared, ZH: c.declared, UserAuthored: true}
+		row.Name = *declaredPlanValue(c.declared, in.DeclaredPlanNames[c.declared]).Name
 		row.VendorKey = nil
 		row.Order = 1000
 		f.Declared = true
@@ -304,8 +304,8 @@ func buildCandidate(in Input, c *candidate) Row {
 	keepUnavailable := c.id == "zai" && in.ZaiSubscriptionEstablished && allow && !f.Outdated && !f.Retired &&
 		(f.Veto == "" || f.Veto == CodeKeyMissing)
 	outcome := classify(f)
-	if keepUnavailable && outcome.Code == CodeNotReadYet {
-		outcome = Describe(CodeNoUsageWindows)
+	if keepUnavailable {
+		outcome = establishedZaiOutcome(outcome)
 	}
 	applyOutcome(&row, in, c, outcome)
 	if offeredLater(c, f) {
@@ -341,7 +341,7 @@ func buildCandidate(in Input, c *candidate) Row {
 		}
 		latchInput := in
 		latchInput.Now = *row.ExpiresAt
-		row.StateAfterExpiry = &ExpiryState{State: latch.State, Reason: Reason{Code: latch.Code, Text: latch.Text}, NextStep: nextStep(latchInput, c, latch)}
+		row.StateAfterExpiry = &ExpiryState{State: latch.State, Reason: reasonForTool(c.id, latch), NextStep: nextStep(latchInput, c, latch)}
 	}
 	if row.Kind == KindTool && freeGrok(row) {
 		// D322: a free Grok Build subscription ($0, no usage percentage) has no ring and no cockpit column
@@ -375,7 +375,8 @@ func establishedPlaceholder(in Input, tool string, reason Code) Account {
 	code := reason
 	switch reason {
 	case "", CodeOK, CodeEstimated, CodeNotReadYet, CodeNoUsageWindows, CodeStaleReading, CodeUsageNotReported:
-		// Read before, nothing to show now and no cause reported: say "no reading", never nothing.
+		// Keep the member's unavailable alert. The row reason describes what
+		// happened on the selected route for the card and detail.
 		code = CodeOther
 	}
 	if validTime(&in.Now) {
@@ -435,7 +436,7 @@ func earlier(a, b *time.Time) *time.Time {
 }
 func applyOutcome(row *Row, in Input, c *candidate, outcome Outcome) {
 	row.State = outcome.State
-	row.Reason = Reason{Code: outcome.Code, Text: outcome.Text}
+	row.Reason = reasonForTool(c.id, outcome)
 	row.NextStep = nextStep(in, c, outcome)
 	if outcome.Code == CodeNotSignedIn && row.NextStep != nil {
 		// One sentence pair across first run, Settings and the rows (G3-38): the Chinese line

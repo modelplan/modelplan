@@ -1,0 +1,138 @@
+// SPDX-License-Identifier: MIT
+import Foundation
+import XCTest
+import ModelPlanSettings
+@testable import ModelPlanAppIntegration
+
+/// D531 plumbing without Sparkle: configuration gate, schedule and outcome mapping.
+final class AppUpdateTests: XCTestCase {
+    private let key = Data(repeating: 7, count: 32).base64EncodedString()
+    private let feed = "https://updates.modelplan.ai/macos/appcast.xml"
+
+    func testConfigurationNeedsAPlainHTTPSFeedAnd32ByteKey() {
+        XCTAssertEqual(AppUpdateConfiguration(info: ["SUFeedURL": feed, "SUPublicEDKey": key])?.feedURL.absoluteString, feed)
+        XCTAssertNil(AppUpdateConfiguration(info: [:]), "a default build carries no feed (D5)")
+        XCTAssertNil(AppUpdateConfiguration(info: ["SUFeedURL": feed]))
+        for bad in ["http://updates.modelplan.ai/a.xml", "https://u:p@updates.modelplan.ai/a.xml",
+                    "https://updates.modelplan.ai/a.xml?id=1", "https://updates.modelplan.ai/a.xml#x", "not a url"] {
+            XCTAssertNil(AppUpdateConfiguration(info: ["SUFeedURL": bad, "SUPublicEDKey": key]), bad)
+        }
+        XCTAssertNil(AppUpdateConfiguration(info: ["SUFeedURL": feed, "SUPublicEDKey": Data(count: 16).base64EncodedString()]))
+    }
+
+    func testConfigurationRefusesProfilingAndSilentInstalls() {
+        for forbidden in ["SUEnableSystemProfiling", "SUAutomaticallyUpdate", "SUAllowsAutomaticUpdates"] {
+            XCTAssertNil(AppUpdateConfiguration(info: ["SUFeedURL": feed, "SUPublicEDKey": key, forbidden: true]), forbidden)
+            XCTAssertNotNil(AppUpdateConfiguration(info: ["SUFeedURL": feed, "SUPublicEDKey": key, forbidden: false]), forbidden)
+        }
+    }
+
+    func testScheduleIsDailyWithUpToAnHourOfJitter() {
+        XCTAssertEqual(AppUpdateSchedule.interval(unit: 0), 86_400)
+        XCTAssertEqual(AppUpdateSchedule.interval(unit: 0.5), 88_200)
+        XCTAssertEqual(AppUpdateSchedule.interval(unit: 1), 90_000)
+        XCTAssertEqual(AppUpdateSchedule.interval(unit: -3), 86_400)
+        XCTAssertEqual(AppUpdateSchedule.interval(unit: .nan), 86_400)
+        XCTAssertEqual(AppUpdateSchedule.interval(unit: 9), 90_000)
+    }
+
+    func testOutcomesMapToTheAboutRowAndDismissalKeepsIt() {
+        XCTAssertEqual(AppUpdateOutcome.found(version: "1.2.0").settingsState?.0, .available)
+        XCTAssertEqual(AppUpdateOutcome.found(version: "1.2.0").settingsState?.1, "1.2.0")
+        XCTAssertEqual(AppUpdateOutcome.noUpdate.settingsState?.0, .current)
+        XCTAssertEqual(AppUpdateOutcome.unreachable.settingsState?.0, .failed)
+        XCTAssertNil(AppUpdateOutcome.dismissed.settingsState)
+    }
+
+    /// D532 option B: the gear lamp lights for a found update, clears on "no update" (or a skipped version) and a
+    /// channel change, and a failed check keeps whatever it showed.
+    /// A07: Stable check running, switch to Beta: the Stable answer is not shown for Beta and a Beta check is owed at the end.
+    func testChannelSwitchDuringACheckDropsTheOldAnswerAndOwesTheNewCheck() {
+        var g = AppUpdateChannelGuard(selected: .stable)
+        g.sessionBegan()
+        XCTAssertTrue(g.acceptsResult)
+        XCTAssertTrue(g.select(.beta), "the channel changed: a Beta check is owed")
+        XCTAssertFalse(g.acceptsResult, "the Stable session's answer must not stand for Beta")
+        XCTAssertTrue(g.sessionEnded(), "the Beta check is owed when the session ends")
+        g.checkIssued()
+        g.sessionBegan()
+        XCTAssertTrue(g.acceptsResult, "the Beta check's own answer counts")
+        XCTAssertFalse(g.sessionEnded(), "paid once the Beta check was issued")
+    }
+
+    func testChannelSwitchWhenIdleOwesOneCheck() {
+        var g = AppUpdateChannelGuard(selected: .stable)
+        XCTAssertTrue(g.select(.beta))
+        XCTAssertTrue(g.checkOwed)
+        XCTAssertFalse(g.select(.beta), "an unchanged channel asks nothing")
+        g.checkIssued()
+        XCTAssertFalse(g.checkOwed)
+        XCTAssertFalse(g.sessionEnded())
+    }
+
+    /// b15: the session ends but the updater is still busy (canCheckForUpdates false, or Sparkle still counts the session):
+    /// the owed check must survive until it is actually issued, however many sessions end in between.
+    func testOwedCheckSurvivesABusyUpdater() {
+        var g = AppUpdateChannelGuard(selected: .beta)
+        g.sessionBegan()
+        XCTAssertTrue(g.select(.stable))
+        XCTAssertTrue(g.sessionEnded(), "owed at the end of the Beta session")
+        // The follow-up attempt finds the updater busy, so nothing is issued.
+        XCTAssertTrue(g.checkOwed, "a busy updater must not drop the Stable check")
+        g.sessionBegan(); XCTAssertTrue(g.sessionEnded(), "still owed after another session ends without our check")
+        g.checkIssued()
+        XCTAssertFalse(g.checkOwed)
+    }
+
+    /// b15: switching back before the owed check runs owes a check of the channel now selected, never the old one.
+    func testSwitchingBackKeepsOneOwedCheckForTheSelectedChannel() {
+        var g = AppUpdateChannelGuard(selected: .stable)
+        g.sessionBegan()
+        XCTAssertTrue(g.select(.beta))
+        XCTAssertTrue(g.select(.stable))
+        XCTAssertTrue(g.acceptsResult, "the running Stable session answers Stable again")
+        XCTAssertTrue(g.sessionEnded())
+        XCTAssertEqual(g.selected, .stable)
+    }
+
+    /// b15: the busy-updater retry is bounded and short enough to land within a couple of minutes.
+    func testOwedCheckRetryIsBounded() {
+        let delays = (0..<20).compactMap(AppUpdateOwedCheck.delay(afterAttempt:))
+        XCTAssertEqual(delays, AppUpdateOwedCheck.retryDelays)
+        XCTAssertFalse(delays.isEmpty)
+        XCTAssertLessThanOrEqual(delays.reduce(0, +), 180)
+        XCTAssertNil(AppUpdateOwedCheck.delay(afterAttempt: -1))
+    }
+
+    func testUpdateLampFollowsTheUpdater() {
+        XCTAssertTrue(AppUpdateLamp.lit(after: .available, wasLit: false))
+        XCTAssertFalse(AppUpdateLamp.lit(after: .current, wasLit: true))
+        XCTAssertFalse(AppUpdateLamp.lit(after: .notChecked, wasLit: true))
+        XCTAssertTrue(AppUpdateLamp.lit(after: .failed, wasLit: true))
+        XCTAssertFalse(AppUpdateLamp.lit(after: .failed, wasLit: false))
+    }
+
+    /// R1393-7: a scheduled check never opens Sparkle's window, whether the app is focused or not.
+    func testScheduledFindNeverShowsAWindow() {
+        XCTAssertFalse(AppUpdateSchedule.showsScheduledWindow(immediateFocus: true))
+        XCTAssertFalse(AppUpdateSchedule.showsScheduledWindow(immediateFocus: false))
+    }
+
+    /// R1393-9: beta copies read appcast-beta.xml, stable copies the configured feed, so a beta never hides the stable offer.
+    func testEachChannelReadsItsOwnFeed() {
+        let configured = URL(string: feed)!
+        XCTAssertEqual(AppUpdateFeed.url(for: .stable, configured: configured), configured)
+        XCTAssertEqual(AppUpdateFeed.url(for: .beta, configured: configured).absoluteString,
+                       "https://updates.modelplan.ai/macos/appcast-beta.xml")
+        // #1393 P1-1: a beta package with no saved choice reads the beta feed.
+        XCTAssertEqual(AppUpdateFeed.url(for: UpdateChannel.packaged(info: ["ModelPlanUpdateChannel": "beta"]), configured: configured)
+            .lastPathComponent, "appcast-beta.xml")
+        let other = URL(string: "https://updates.modelplan.ai/macos/feed.xml")!
+        XCTAssertEqual(AppUpdateFeed.url(for: .beta, configured: other), other)
+    }
+
+    @MainActor func testDefaultBuildHasNoUpdater() {
+        // The test bundle carries no SUFeedURL, and without MODELPLAN_SPARKLE no updater is compiled in.
+        XCTAssertNil(AppUpdateServiceFactory.make(bundle: Bundle(for: AppUpdateTests.self)))
+    }
+}

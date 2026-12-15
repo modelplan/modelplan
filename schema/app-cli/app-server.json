@@ -44,6 +44,13 @@
             }
           ]
         },
+        "kind": {
+          "enum": [
+            "subscription",
+            "api"
+          ],
+          "type": "string"
+        },
         "lastFailure": {
           "anyOf": [
             {
@@ -100,6 +107,12 @@
             "browser_session",
             "manual",
             "unknown"
+          ],
+          "type": "string"
+        },
+        "sourceDetail": {
+          "enum": [
+            "cli"
           ],
           "type": "string"
         },
@@ -338,6 +351,68 @@
       ],
       "type": "object"
     },
+    "CockpitComparisonModel": {
+      "additionalProperties": false,
+      "properties": {
+        "current": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CockpitCurrentEffort"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "modelDisplay": {
+          "maxLength": 48,
+          "minLength": 1,
+          "type": "string"
+        },
+        "tokens": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "model",
+        "tokens",
+        "current"
+      ],
+      "type": "object"
+    },
+    "CockpitComparisonScope": {
+      "additionalProperties": false,
+      "properties": {
+        "models": {
+          "items": {
+            "$ref": "#/$defs/CockpitComparisonModel"
+          },
+          "maxItems": 32,
+          "type": "array"
+        },
+        "otherModels": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "scope": {
+          "maxLength": 16,
+          "pattern": "^(all|[a-f0-9]{16})$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "scope",
+        "models",
+        "otherModels"
+      ],
+      "type": "object"
+    },
     "CockpitCost": {
       "additionalProperties": false,
       "properties": {
@@ -374,6 +449,9 @@
             }
           ],
           "maxLength": 10
+        },
+        "publicationStale": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -473,6 +551,34 @@
       },
       "required": [
         "balance",
+        "observedAt"
+      ],
+      "type": "object"
+    },
+    "CockpitCurrentEffort": {
+      "additionalProperties": false,
+      "properties": {
+        "basis": {
+          "type": "string"
+        },
+        "effort": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "observedAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "source": {
+          "maxLength": 32,
+          "type": "string"
+        }
+      },
+      "required": [
+        "effort",
+        "basis",
+        "source",
         "observedAt"
       ],
       "type": "object"
@@ -659,6 +765,9 @@
           "maxItems": 128,
           "type": "array"
         },
+        "effortComparisons": {
+          "$ref": "#/$defs/CockpitEffortComparisons"
+        },
         "forecasts": {
           "items": {
             "$ref": "#/$defs/CockpitForecast"
@@ -743,6 +852,227 @@
         "sessionCoverage",
         "resetEvents",
         "alerts"
+      ],
+      "type": "object"
+    },
+    "CockpitEffortComparison": {
+      "additionalProperties": false,
+      "properties": {
+        "abilityBaseline": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "abilityDelta": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "abilityPercent": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "abilityRelative": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "abilityTarget": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "costCurrent": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "costRatio": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "costTarget": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "effort": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "speedRatio": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "timeCurrent": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "timeTarget": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "effort",
+        "abilityBaseline",
+        "abilityTarget",
+        "abilityDelta",
+        "abilityRelative",
+        "abilityPercent",
+        "costCurrent",
+        "costTarget",
+        "costRatio",
+        "timeCurrent",
+        "timeTarget",
+        "speedRatio"
+      ],
+      "type": "object"
+    },
+    "CockpitEffortComparisons": {
+      "additionalProperties": false,
+      "properties": {
+        "ladders": {
+          "items": {
+            "$ref": "#/$defs/CockpitEffortLadder"
+          },
+          "maxItems": 1024,
+          "type": "array"
+        },
+        "publicationId": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "recent30d": {
+          "items": {
+            "$ref": "#/$defs/CockpitComparisonScope"
+          },
+          "maxItems": 129,
+          "type": "array"
+        },
+        "recent7d": {
+          "items": {
+            "$ref": "#/$defs/CockpitComparisonScope"
+          },
+          "maxItems": 129,
+          "type": "array"
+        },
+        "today": {
+          "items": {
+            "$ref": "#/$defs/CockpitComparisonScope"
+          },
+          "maxItems": 129,
+          "type": "array"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "publicationId",
+        "today",
+        "recent7d",
+        "recent30d",
+        "ladders",
+        "truncated"
+      ],
+      "type": "object"
+    },
+    "CockpitEffortLadder": {
+      "additionalProperties": false,
+      "properties": {
+        "current": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "efforts": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 32,
+          "type": "array"
+        },
+        "model": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "targets": {
+          "items": {
+            "$ref": "#/$defs/CockpitEffortComparison"
+          },
+          "maxItems": 32,
+          "type": "array"
+        }
+      },
+      "required": [
+        "model",
+        "current",
+        "efforts",
+        "targets"
       ],
       "type": "object"
     },
@@ -1063,6 +1393,13 @@
         "source": {
           "type": "string"
         },
+        "trend": {
+          "items": {
+            "type": "integer"
+          },
+          "maxItems": 30,
+          "type": "array"
+        },
         "unpricedTokens": {
           "minimum": 0,
           "type": "integer"
@@ -1340,6 +1677,30 @@
       "required": [],
       "type": "object"
     },
+    "CockpitRangeUsage": {
+      "additionalProperties": false,
+      "properties": {
+        "estimatedUsd": {
+          "type": "number"
+        },
+        "state": {
+          "type": "string"
+        },
+        "tokens": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unit": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "state",
+        "tokens",
+        "unit"
+      ],
+      "type": "object"
+    },
     "CockpitRankedEntity": {
       "additionalProperties": false,
       "properties": {
@@ -1443,6 +1804,11 @@
         },
         "modelApprox": {
           "type": "boolean"
+        },
+        "modelDisplay": {
+          "maxLength": 48,
+          "minLength": 1,
+          "type": "string"
         },
         "projectKind": {
           "enum": [
@@ -1974,11 +2340,34 @@
           "maxLength": 16,
           "pattern": "^[a-f0-9]{16}$",
           "type": "string"
+        },
+        "usage": {
+          "$ref": "#/$defs/CockpitSubscriptionUsage"
         }
       },
       "required": [
         "subscriptionRef",
         "sources"
+      ],
+      "type": "object"
+    },
+    "CockpitSubscriptionUsage": {
+      "additionalProperties": false,
+      "properties": {
+        "recent30d": {
+          "$ref": "#/$defs/CockpitRangeUsage"
+        },
+        "recent7d": {
+          "$ref": "#/$defs/CockpitRangeUsage"
+        },
+        "today": {
+          "$ref": "#/$defs/CockpitRangeUsage"
+        }
+      },
+      "required": [
+        "today",
+        "recent7d",
+        "recent30d"
       ],
       "type": "object"
     },
@@ -2208,6 +2597,125 @@
       ],
       "type": "object"
     },
+    "CockpitUsageProjectScope": {
+      "additionalProperties": false,
+      "properties": {
+        "models": {
+          "items": {
+            "$ref": "#/$defs/CockpitUsageScopedModel"
+          },
+          "maxItems": 128,
+          "type": "array"
+        },
+        "otherProjects": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "projects": {
+          "items": {
+            "$ref": "#/$defs/CockpitUsageScopedProject"
+          },
+          "maxItems": 200,
+          "type": "array"
+        },
+        "sessionCount": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "subscriptionRef": {
+          "maxLength": 16,
+          "pattern": "^[a-f0-9]{16}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "subscriptionRef",
+        "sessionCount",
+        "projects",
+        "otherProjects"
+      ],
+      "type": "object"
+    },
+    "CockpitUsageScopedModel": {
+      "additionalProperties": false,
+      "properties": {
+        "effort": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lastObservedAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "model": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "modelDisplay": {
+          "maxLength": 48,
+          "minLength": 1,
+          "type": "string"
+        },
+        "tokens": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "model",
+        "tokens",
+        "effort",
+        "lastObservedAt"
+      ],
+      "type": "object"
+    },
+    "CockpitUsageScopedProject": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "repo",
+            "workspace",
+            "independent",
+            "home",
+            "none"
+          ],
+          "type": "string"
+        },
+        "label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sessions": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "tokens": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "kind",
+        "label",
+        "tokens",
+        "sessions"
+      ],
+      "type": "object"
+    },
     "CockpitUsageSession": {
       "additionalProperties": false,
       "properties": {
@@ -2259,6 +2767,11 @@
         },
         "modelApprox": {
           "type": "boolean"
+        },
+        "modelDisplay": {
+          "maxLength": 48,
+          "minLength": 1,
+          "type": "string"
         },
         "projectKind": {
           "enum": [
@@ -2458,8 +2971,22 @@
           "maxItems": 200,
           "type": "array"
         },
+        "subscriptionProjects": {
+          "items": {
+            "$ref": "#/$defs/CockpitUsageProjectScope"
+          },
+          "maxItems": 128,
+          "type": "array"
+        },
         "tokens": {
           "$ref": "#/$defs/CockpitUsageTokens"
+        },
+        "unboundModels": {
+          "items": {
+            "$ref": "#/$defs/CockpitUsageScopedModel"
+          },
+          "maxItems": 128,
+          "type": "array"
         }
       },
       "required": [
@@ -2852,6 +3379,14 @@
             }
           ]
         },
+        "baseline": {
+          "minimum": 0,
+          "type": "number"
+        },
+        "baselineSince": {
+          "format": "date-time",
+          "type": "string"
+        },
         "currency": {
           "pattern": "^[A-Z]{3}$",
           "type": "string"
@@ -3102,6 +3637,8 @@
             "codex_custom_provider",
             "team_unsupported",
             "no_plan",
+            "unsupported_client",
+            "option_rejected",
             "other",
             "readers_off",
             "no_consent",
@@ -4170,7 +4707,8 @@
       "properties": {
         "kind": {
           "enum": [
-            "publication"
+            "publication",
+            "aihot-fallback"
           ],
           "type": "string"
         },
@@ -4563,6 +5101,8 @@
             "codex_custom_provider",
             "team_unsupported",
             "no_plan",
+            "unsupported_client",
+            "option_rejected",
             "other",
             "readers_off",
             "no_consent",
@@ -4625,6 +5165,7 @@
             "antigravity.runtime_usage",
             "zai.account_usage.api_key",
             "minimax.account_usage.api_key",
+            "deepseek.account_usage.api_key",
             "opencodego.account_usage.api_key",
             "zai.account_usage.saved_login"
           ],
@@ -5270,6 +5811,30 @@
             "id"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/RequestID"
+            },
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "method": {
+              "const": "unread/acknowledge"
+            },
+            "params": {
+              "$ref": "#/$defs/UnreadAcknowledgeParams"
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "id",
+            "params"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -5799,6 +6364,9 @@
         },
         "rowsVersion": {
           "type": "integer"
+        },
+        "unread": {
+          "$ref": "#/$defs/UnreadState"
         }
       },
       "required": [
@@ -5953,6 +6521,8 @@
             "codex_custom_provider",
             "team_unsupported",
             "no_plan",
+            "unsupported_client",
+            "option_rejected",
             "other",
             "readers_off",
             "no_consent",
@@ -6026,6 +6596,87 @@
       ],
       "type": "object"
     },
+    "UnreadAcknowledgeParams": {
+      "additionalProperties": false,
+      "properties": {
+        "ids": {
+          "items": {
+            "maxLength": 32,
+            "pattern": "^[a-f0-9]{32}$",
+            "type": "string"
+          },
+          "maxItems": 128,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "ids"
+      ],
+      "type": "object"
+    },
+    "UnreadRecord": {
+      "additionalProperties": false,
+      "properties": {
+        "expiresAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "id": {
+          "maxLength": 32,
+          "pattern": "^[a-f0-9]{32}$",
+          "type": "string"
+        },
+        "severity": {
+          "enum": [
+            "warning",
+            "critical"
+          ],
+          "type": "string"
+        },
+        "source": {
+          "maxLength": 32,
+          "minLength": 1,
+          "type": "string"
+        },
+        "subscriptionRef": {
+          "maxLength": 16,
+          "pattern": "^[a-f0-9]{16}$",
+          "type": "string"
+        },
+        "windowId": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "source",
+        "subscriptionRef",
+        "windowId",
+        "severity",
+        "expiresAt"
+      ],
+      "type": "object"
+    },
+    "UnreadState": {
+      "additionalProperties": false,
+      "properties": {
+        "records": {
+          "items": {
+            "$ref": "#/$defs/UnreadRecord"
+          },
+          "maxItems": 128,
+          "type": "array"
+        }
+      },
+      "required": [
+        "records"
+      ],
+      "type": "object"
+    },
     "Window": {
       "additionalProperties": false,
       "properties": {
@@ -6041,6 +6692,9 @@
               "type": "null"
             }
           ]
+        },
+        "full": {
+          "type": "boolean"
         },
         "id": {
           "type": "string"

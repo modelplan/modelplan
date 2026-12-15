@@ -25,6 +25,10 @@ public enum ReadingLadder {
         case "consent_required", "consent_denied", "consent_outdated", "consent_changed", "no_consent", "browser_session_consent_required",
              "privacy_blocked", "keychain_unset", "keychain_unavailable", "keychain_not_found", "keychain_denied":
             return rung(.needsPermission, "Needs permission", "需要授权", action: .init("Allow reading", "允许读取"))
+        case "http_401" where id == "zai":
+            return rung(.notReported, "GLM key rejected", "GLM 密钥被拒绝",
+                        detail: .init("Check the GLM API key in Settings", "请在设置中检查 GLM API 密钥"),
+                        action: .init("Check key", "检查密钥"))
         case "not_signed_in", "login_expired", "http_401":
             return rung(.signInNeeded, "Sign in needed", "需要登录", action: .init("Open \(name)", "打开 \(name)"))
         case "runtime_missing" where id == "antigravity":

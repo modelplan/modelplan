@@ -218,7 +218,7 @@ public actor ProcessEngineClient: EngineClient {
     /// feature the app renders must be listed here. scripts/tests/capability-handshake.test.mjs checks this list
     /// against the server's advertised capabilities.
     static func declaredCapabilities(withCredentials: Bool) -> [String] {
-        ["rows", "consent", "diagnostics", "refresh", "history", "cockpit", "cockpitDetailsV1", "cockpitForecastV1", "cockpitHistoryV1", "cockpitModelsV1", "cockpitSessionsV1", "cockpitPeaksV1", "cockpitPeakCalendarV1", "publication", "plugin_install", "history_import_v1", "reader_key", "resetEvents", "memberRefreshV1", "windowSourcesV1", "resetEventLinksV1", "accountTodayV1"] + (withCredentials ? ["credentials"] : [])
+        ["rows", "consent", "diagnostics", "refresh", "history", "cockpit", "cockpitDetailsV1", "cockpitForecastV1", "cockpitHistoryV1", "cockpitModelsV1", "cockpitSessionsV1", "cockpitPeaksV1", "cockpitPeakCalendarV1", "publication", "plugin_install", "history_import_v1", "reader_key", "resetEvents", "memberRefreshV1", "windowSourcesV1", "resetEventLinksV1", "accountTodayV1", "apiAccountsV1"] + (withCredentials ? ["credentials"] : [])
     }
 
     func launch() {

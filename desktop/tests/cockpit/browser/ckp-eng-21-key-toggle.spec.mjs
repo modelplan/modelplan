@@ -12,7 +12,7 @@ test('CKP-ENG-21 pressing the selected engine key again returns to All',async({p
  expect(await receive(send('load',{appearance,shell,redBelow:25}))).toBe(true);
  expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
  expect(await receive(send('display',{data:visualFixture().data}))).toBe(true);
- const key=page.locator('.ek[data-sub]').first(),all=page.locator('.ek[data-all]');
+ const key=page.locator('[data-role=scope-key][data-sub]').first(),all=page.locator('[data-role=scope-key][data-all]');
  const scopes=()=>page.evaluate(()=>window.sent.filter(m=>m.action==='scopeSelect').map(m=>m.key));
  await key.click();
  await expect(page.locator('[data-scope="subscription"]')).toHaveCount(1);

@@ -17,9 +17,9 @@ import { HOSTED_WORKFLOWS } from "./hosted.mjs";
 import { TRAIN, queueMacMode, readQueueJobs } from "./queue-mac.mjs";
 import { VISUAL_JOB, queueBase, visualRequiredFromDiff, visualRun } from "./visual.mjs";
 import { resolveCitations } from "./port-refs.mjs";
-import { readCodex } from "./codex.mjs";
+import { readCodex, readDataSyncEvidence, resolverRule } from "./codex.mjs";
 import { ABSENT_TITLE, MAP_PATH, RECORD_TITLE, advisoryMaps, parseMap } from "./gui-map.mjs";
-import { MAC_TAIL_WORKFLOWS, macCovered, macCoverCandidate, macCoverRunState, SUCCESS, latestRuns, CONTEXT, GUI_COVER_TITLE, GUI_DEFER_JOB, parseCoverRecord, PR_GUI_TITLE, prGuiRunScope, DESKTOP_WORKFLOW, FAILURE, ownerGuiList, dataSyncRunId, parseFallbackUntil, portCitations, portTouch, prPaths, parseGlmTiers, cancelledRunSuperseded, description, prRunScope, evaluateGroup, evaluatePr, queueRunScope, feed, isTrain, parseDesignConf, supersededPrs, TIER_TABLE, tiersFrom, trainMembers } from "./rules.mjs";
+import { MAC_TAIL_WORKFLOWS, macCovered, macCoverCandidate, macCoverRunState, SUCCESS, latestRuns, CONTEXT, GUI_COVER_TITLE, GUI_DEFER_JOB, parseCoverRecord, PR_GUI_TITLE, prGuiRunScope, DESKTOP_WORKFLOW, FAILURE, ownerGuiList, parseFallbackUntil, portCitations, portTouch, prPaths, parseGlmTiers, cancelledRunSuperseded, description, prRunScope, evaluateGroup, evaluatePr, queueRunScope, feed, isTrain, parseDesignConf, supersededPrs, TIER_TABLE, tiersFrom, trainMembers } from "./rules.mjs";
 
 const env = process.env;
 const argv = process.argv.slice(2);
@@ -95,16 +95,6 @@ async function readTrainMembers(pr) {
   ]);
   G.git(cwd, ["fetch", "-q", "--no-tags", "--filter=blob:none", "origin", `+refs/heads/main:${MAIN}`]);
   return trainMembers(pr, { based, open, superseded: superseded.filter(Boolean), commits: G.commitsOnlyIn(cwd, pr.head.sha, MAIN) });
-}
-
-// A data-sync PR's evidence, read only for a bot PR on a data/sync-* branch: the workflow run its branch names and
-// the head commit. An unreadable run or commit (404) is "not proven", never a pass.
-async function readDataSync(pr) {
-  const runId = dataSyncRunId(pr);
-  if (!runId) return null;
-  const orNull = (e) => { if (/HTTP 404/.test(String(e))) return null; throw e; };
-  const [run, commit] = await Promise.all([gh.get(`/actions/runs/${runId}`).catch(orNull), gh.get(`/commits/${pr.head.sha}`).catch(orNull)]);
-  return { run, commit };
 }
 
 // D314: the jobs of runs that may hold a GitHub-hosted macOS leg (hosted.mjs), attached as run.jobs so the rules can set
@@ -253,7 +243,10 @@ function decisionTestsApply(headSha) {
 
 // WP4b: the official Codex review of one head (codex.mjs readCodex). Any failed read leaves the Codex result pending (never a
 // pass) and never stops this evaluation from publishing its status (macrev2-1483-4).
-const readCodexHere = (number, comments, head) => readCodex({ gh, repo, number, comments, head, log });
+// V3-4: who may clear a Codex P0/P1 thread follows the review loop's switch (codex.mjs resolverRule; vars.CODEX_LOOP_MODE).
+const codexRule = resolverRule(env.CODEX_LOOP_MODE);
+const codexAutoReview = env.CODEX_AUTO_REVIEW === "on";
+const readCodexHere = (number, comments, head) => readCodex({ gh, repo, number, comments, head, rule: codexRule, strictSummary: codexAutoReview, log });
 
 async function prResult(number, { strictGui = false } = {}) {
   const pr = await gh.get(`/pulls/${number}`);
@@ -275,9 +268,9 @@ async function prResult(number, { strictGui = false } = {}) {
   // GLM-out fallback window (repository variable GLM_FALLBACK_UNTIL, the GLM reset time); unset = closed.
   const now = Date.now();
   const glmFallbackUntil = parseFallbackUntil(env.GLM_FALLBACK_UNTIL || "", now);
-  const codex = env.CODEX_REVIEW_MODE === "on" ? await readCodexHere(number, comments, head) : null;
+  const codex = codexAutoReview || env.CODEX_REVIEW_MODE === "on" ? await readCodexHere(number, comments, head) : null;
   if (codex) log({ pr: number, codex });
-  const result = evaluatePr({ codex, pr, items: feed(comments, reviews), files, runs, statuses: combined.statuses ?? [], verifiedEdge, proveMainMerges, conf, members, tiers, sync: await readDataSync(pr), glmFallbackUntil, now, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), guiMaps: maps, guiMapError, ownerGui, visual, decisionTests: decisionTestsApply(head), portRefs: portTouch(prPaths(files)) ? await resolveCitations(portCitations(pr.body), (u) => gh.get(u)) : null });
+  const result = evaluatePr({ codex, codexAutoReview, pr, items: feed(comments, reviews), files, runs, statuses: combined.statuses ?? [], verifiedEdge, proveMainMerges, conf, members, tiers, sync: await readDataSyncEvidence(gh, pr), glmFallbackUntil, now, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), guiMaps: maps, guiMapError, ownerGui, visual, decisionTests: decisionTestsApply(head), portRefs: portTouch(prPaths(files)) ? await resolveCitations(portCitations(pr.body), (u) => gh.get(u)) : null });
   return { pr, result };
 }
 

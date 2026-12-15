@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Optional wire null audit
 
-This inventory covers the 88 optional/nullable fields reachable from the production
+This inventory covers the 90 optional/nullable fields reachable from the production
 wire roots, including shared rows. It audits the consumer, not just Go's pointer
 representation. `null` tags describe the field's state model; required-key and
 outcome/authorization constraints apply separately. In particular, a required
@@ -67,6 +67,7 @@ containers and failure ID retain their required-key checks.
 | CockpitDetails.PublishedModels | forbidden | Omission means not negotiated or nothing published; explicit null is rejected. |
 | CockpitDetails.Forecasts | forbidden | Omission means not negotiated or nothing to report; explicit null is rejected. |
 | RowsProjection.Forecasts | forbidden | Omission means not negotiated; explicit null is rejected. |
+| RowsProjection.Unread | forbidden | Omission means not negotiated. A negotiated empty set contains `records: []`. |
 | CockpitCycleShare.Model | coalesced | Null means no verified publication ID; the local string never crosses. |
 | CockpitCycleShare.Effort | coalesced | Null means an unknown or default effort. |
 | CockpitForecast.RunsOutAt | coalesced | Null means no run-out before the reset is forecast; it is never a past or invented moment. |
@@ -132,11 +133,16 @@ containers and failure ID retain their required-key checks.
 | rows.Account.LastFailure | coalesced | Same projection/decoder: absent/null both have no recorded failure. |
 | rows.Plan.Name | coalesced | [catalogue.go:81](../rows/catalogue.go#L81), `planValue`; `RowsPlan` absent/null both have no plan name. |
 | rows.Credits.Balance | coalesced | [values.go:77](../rows/values.go#L77), credit projection; `RowsCredits` absent/null both have unavailable balance, not zero. |
+| rows.Account.Kind | forbidden | [values.go](../rows/values.go), `buildAccounts` (D544): "api" for a pay-as-you-go API account, absent for a subscription ("subscription" is accepted and means the same); sent only with `apiAccountsV1` (wire.project). Never null; an unknown value decodes to `.unknown` and the app treats the account as a subscription. |
+| rows.Credits.Baseline | forbidden | [values.go](../rows/values.go), API money projection (D544): the watched since-top-up peak; absent when unknown or not positive (no denominator, Pulse `DeepSeekBaseline.usedFraction`), never null or zero. |
+| rows.Credits.BaselineSince | forbidden | Same projection: when the baseline peak was seen; absent when unknown, never null. |
 | rows.Credits.Currency | forbidden | [values.go](../rows/values.go), money projection; absent means the reader reported no currency (the app says so), never null. |
 | rows.Row.RefreshNotBefore | coalesced | Omitted when the capability or live grant is absent; null means the budget deadline is unknown. |
 | rows.Account.RefreshNotBefore | coalesced | Omitted when the capability or live grant is absent; null means the member deadline is unknown. |
+| rows.Account.SourceDetail | forbidden | `rows.buildAccounts` sets it only for a reviewed lane (`safeSourceDetail`: "cli", D563 agy CLI); absent means the route alone names the source. Null is refused; an unknown value decodes to nil and the label falls back to the route. Display only: `EngineAccountMemberCatalogue` keys members by row and route, never by this field (`AntigravityAgySourceDetailTests`). |
 | rows.Window.Source | forbidden | Omission means provenance unavailable; null or malformed data is rejected. |
 | rows.Window.ModelScope | forbidden | Omission means plan-wide; explicit null or a malformed object is rejected rather than interpreted as plan-wide. |
+| rows.Window.Full | forbidden | Omission means the limit cannot run over (or the engine did not say); explicit null is rejected. A malformed value reads as absent, so the window shows as used up rather than as overage. |
 | rows.Window.DurationSeconds | coalesced | [values.go:160](../rows/values.go#L160), `buildWindows`; `RowsWindow` absent/null both have no duration. |
 | rows.Window.RemainingPercent | coalesced | Same projection/decoder: absent/null both are unavailable, not zero percent. |
 | rows.Window.ResetsAt | coalesced | Same projection/decoder: absent/null both have no reset timestamp. |

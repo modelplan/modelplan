@@ -1,5 +1,5 @@
 {
-  "revision": "2026-12-02.1",
+  "revision": "2026-12-11.1",
   "reviewedAt": "2026-09-26",
   "curationReviewedAt": "2026-09-30",
   "basis": "Stable release IDs and exact AA configuration mappings are reviewed separately from the versioned default-lineage policy and per-plan access evidence.",
@@ -235,6 +235,42 @@
       "aa": {
         "prefix": "glm-5-4",
         "efforts": [
+          "low",
+          "high",
+          "max"
+        ],
+        "thinkingMode": "reasoning"
+      }
+    },
+    {
+      "id": "auto:minimax:9250ce592a868329",
+      "displayName": "MiniMax-M3",
+      "modelsdev": "minimax/MiniMax-M3",
+      "developerId": "minimax",
+      "lineageId": "minimax:minimax-m",
+      "status": "stable",
+      "role": "efficient",
+      "small": false,
+      "releasedAt": "2026-06-01",
+      "releaseEvidence": "https://github.com/anomalyco/models.dev",
+      "identityBasis": "reviewed"
+    },
+    {
+      "id": "auto:minimax:d2f9584a8f234dcd",
+      "displayName": "MiniMax-M4",
+      "modelsdev": "minimax/MiniMax-M4",
+      "developerId": "minimax",
+      "lineageId": "minimax:minimax-m",
+      "status": "stable",
+      "role": "efficient",
+      "small": false,
+      "successorOf": "auto:minimax:9250ce592a868329",
+      "releasedAt": "2026-12-03",
+      "releaseEvidence": "https://artificialanalysis.ai/models/minimax-m4",
+      "identityBasis": "reviewed",
+      "aa": {
+        "prefix": "minimax-m4",
+        "efforts": [
           "max"
         ],
         "thinkingMode": "reasoning"
@@ -403,6 +439,30 @@
       },
       "successorOf": "sol-6.1",
       "releasedAt": "2026-11-17"
+    },
+    {
+      "id": "astra-6.3",
+      "displayName": "GPT-6.3 Astra",
+      "modelsdev": "openai/gpt-6.3-astra",
+      "developerId": "openai",
+      "lineageId": "openai:astra",
+      "status": "stable",
+      "role": "high-capability",
+      "small": false,
+      "releaseEvidence": "https://learn.chatgpt.com/docs/whats-new/gpt-63-astra",
+      "aa": {
+        "prefix": "gpt-6-3-astra",
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "thinkingMode": "reasoning"
+      },
+      "successorOf": "astra-6.2",
+      "releasedAt": "2026-12-11"
     },
     {
       "id": "astra-6.2",

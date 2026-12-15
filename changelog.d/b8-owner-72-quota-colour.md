@@ -1,1 +1,0 @@
-Quota bars and rings warn at 50% remaining or when a forecast runs out before reset, and turn red at 25% remaining. Both thresholds are configurable. Early weekly forecasts cover a heavily used cycle, and stale readings keep neutral quota colours.

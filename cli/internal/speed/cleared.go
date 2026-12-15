@@ -29,7 +29,11 @@ type Cleared struct {
 	// DBRows: consent tool id → the highest row of the tool's agent database at the clear
 	// ("cleared through row N"). One number per tool; never a path, a database hash or a row's id.
 	DBRows map[string]int64 `json:"dbRows,omitempty"`
+	// Newer: the file on disk is of a newer schema: it reads as no boundaries and is never written over.
+	Newer bool `json:"-"`
 }
+
+var errClearedNewer = errors.New("clear boundaries are of a newer schema; left as they are")
 
 // ClearedPath is the boundary file.
 func ClearedPath(cache string) string { return filepath.Join(cache, "observed", "cleared.json") }
@@ -42,7 +46,7 @@ func LoadCleared(cache string) Cleared {
 		idlework.Decode()
 	}
 	if err != nil || len(b) > 64<<10 || json.Unmarshal(b, &c) != nil || c.SchemaVersion != 1 {
-		return Cleared{SchemaVersion: 1}
+		return Cleared{SchemaVersion: 1, Newer: err == nil && c.SchemaVersion > 1}
 	}
 	return c
 }
@@ -56,6 +60,9 @@ func MarkCleared(cache, tool string, now time.Time) error {
 	// Rounded up: a request that finished in the second of the clear is cleared with it.
 	at := now.UTC().Truncate(time.Second).Add(time.Second)
 	c := LoadCleared(cache)
+	if c.Newer {
+		return errClearedNewer
+	}
 	if c.Tools == nil {
 		c.Tools = map[string]time.Time{}
 	}
@@ -99,6 +106,9 @@ func MarkClearedDB(cache, home, tool string) error {
 		rows = max(rows, p.Stores[d.source+":"+fileKey(path)].RowID)
 	}
 	c := LoadCleared(cache)
+	if c.Newer {
+		return errClearedNewer
+	}
 	if c.DBRows == nil {
 		c.DBRows = map[string]int64{}
 	}

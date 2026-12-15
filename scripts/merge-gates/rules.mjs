@@ -10,10 +10,11 @@
 // description's "info:" part); device evidence moved to the build gate. There is no stale-base check (owner 2026-11-07): a PR need not contain the latest main, because the queue's own CI on
 // the group commit (QUEUE_WORKFLOWS) tests "PR + latest main".
 
-import { bindGroup, bindPr, parseVisualChange, visualAccepted, visualState } from "./visual.mjs";
+import { bindGroup, bindPr, parseVisualChange, reportOnlyVisual, skinSplit, visualAccepted, visualState } from "./visual.mjs";
+import ciChecks from "../ci-ok/checks.json" with { type: "json" };
 import referenceMap from "./reference-map.json" with { type: "json" };
 import reviewRouting from "./review-routing.json" with { type: "json" };
-import { PORT_CITATION_LIMIT } from "./port-refs.mjs";
+import { PORT_CITATION_LIMIT, symbolsDeclared } from "./port-refs.mjs";
 import { bareNames, mappedClasses, parseAbsent, parseRecord, setHash } from "./gui-map.mjs";
 import { decisionTestProblem } from "./decision-tests.mjs";
 import { CODEX_LANE, fallbackMarked } from "./codex.mjs";
@@ -325,11 +326,17 @@ export function prReview({ paths = [], labels = [], override = null, ledger = fa
   const route = reviewClass({ paths, labels, override, ledger, fileCount, renamed });
   const base = prTier(paths, override, ledger);
   const tier = route.cls === IMPORTANT ? Math.max(reviewRouting.importantMinTier, base) : base;
+  // D663 (owner 2026-12-09, supersedes D482/D566 and macrev2-1254 for this case only): at the Codex fallback (the CODEX-FALLBACK
+  // marker for this head: Codex has no quota or did not answer) a (ghglm) verdict counts for EVERY head, sensitive heads, explicit
+  // labels (review:gpt, review:codex) and REVIEW-TIER included. Sol stays eligible and its verdict still counts. The tier keeps
+  // the importantMinTier floor. Outside the fallback nothing changes. codexDecided marks it for D567 (stale advisory GLM verdicts).
+  const d663 = (why) => ({ tier: Math.max(reviewRouting.importantMinTier, base), cls: NORMAL, why: `D663: Codex fallback, GLM counts (${why})`, codexDecided: true });
+  if (codexDecides && fallback && route.cls === IMPORTANT) return d663(route.why);
   if (codexDecides && Array.isArray(files)) {
     const s = files.length ? sensitiveReview({ files }) : null;
-    if (route.cls === NORMAL && s?.sensitive && s.kind === "ci") return { tier: Math.max(reviewRouting.importantMinTier, base), cls: IMPORTANT, why: `D566: ${s.why}` };
+    if (route.cls === NORMAL && s?.sensitive && s.kind === "ci") return fallback ? d663(s.why) : { tier: Math.max(reviewRouting.importantMinTier, base), cls: IMPORTANT, why: `D566: ${s.why}` };
     if (route.cls === IMPORTANT && s && !s.sensitive && !EXPLICIT_IMPORTANT.test(route.why))
-      return { tier, cls: fallback ? NORMAL : IMPORTANT, why: `D566: Codex decides (${route.why})`, codexDecided: true };
+      return { tier, cls: IMPORTANT, why: `D566: Codex decides (${route.why})`, codexDecided: true };
   }
   return { tier, cls: route.cls, why: route.why };
 }
@@ -658,7 +665,10 @@ export function evidenceState(pr, items, head, tiers = new Map(), { designTouchi
 // naming at least one app allowed for the touched area (scripts/merge-gates/reference-map.json), or "Reference: none (<reason>)". D243 step 3 (owner 2026-11-13): advisory only. A
 // missing or malformed line is reported in the status description ("info:"), drafts too, and never fails.
 const REFERENCE_MAP = referenceMap;
-const REFERENCE_GROUPS = REFERENCE_MAP.groups.map((g) => ({ ...g, re: g.paths.map((p) => new RegExp(p, "i")) }));
+const REFERENCE_GROUPS = REFERENCE_MAP.groups.map((g) => {
+  const paths = g.portGate ? [...g.paths, ...REFERENCE_MAP.routeShared] : g.paths;
+  return { ...g, re: paths.map((p) => new RegExp(p, "i")) };
+});
 const NONE_MIN = REFERENCE_MAP.noneReasonMinLength;
 export const REFERENCE_APPS = Object.freeze({ codexbar: "CodexBar", pulse: "Pulse", tokenmonitor: "TokenMonitor", ccusage: "ccusage", tokei: "Tokei", stats: "Stats", maccy: "Maccy", zcode: "ZCode", openusage: "OpenUsage" });
 const REFERENCE_LINE = /^\s*\*{0,2}Reference(?::\*{0,2}|\*{0,2}:)\s*/i;
@@ -719,7 +729,7 @@ const PORTED_LINE = /^\s*\*{0,2}Ported from(?::\*{0,2}|\*{0,2}:)\s*/i;
 const DEVIATIONS_LINE = /^\s*\*{0,2}Deviations(?::\*{0,2}|\*{0,2}:)\s*/i;
 const BULLET = /^\s*(?:[-*+]|\d+\.)\s+/;
 const HEADER_LIKE = /^\s*(?:#{1,6}\s|\*{0,2}[A-Z][A-Za-z -]{0,40}(?::\*{0,2}|\*{0,2}:))/;
-const PORTED_ENTRY = /^([A-Za-z][A-Za-z -]*?)\s*@\s*(\S+)\s+([^\s:]+):(\S+)\s*->\s*([^\s:]+):(\S+)$/;
+const PORTED_ENTRY = /^([A-Za-z][A-Za-z -]*?)\s*@\s*(\S+)\s+([^\s:]+):(.+?)\s*->\s*([^\s:]+):(\S.*)$/;
 // "original -> <our path>: <reason>" marks one destination file as ModelPlan-original (no reference app to port from); the reason must be 20+ characters.
 const ORIGINAL_ENTRY = /^original\s*->\s*([^\s:]+):\s*(.*)$/i;
 const ORIGINAL_REASON_MIN = 20;
@@ -762,7 +772,7 @@ export function parsePorted(body) {
     }
     const m = PORTED_ENTRY.exec(l);
     const app = m && REFERENCE_APPS[m[1].toLowerCase().replace(/[\s-]/g, "")];
-    if (!m || !app || !REFERENCE_REF.test(m[2]) || !/[./]/.test(m[3]) || !/[./]/.test(m[5]) || !repoOf(app))
+    if (!m || !app || !REFERENCE_REF.test(m[2]) || !/[./]/.test(m[3]) || !/[./]/.test(m[5]) || !repoOf(app) || !symbolsDeclared(m[4]))
       return { declared: true, entries: [], originals: [], malformed: `has a malformed line '${l.slice(0, 60)}' (want <app>@<sha> <path>:<function> -> <our path>:<function>, or original -> <our path>: <reason>)` };
     entries.push({ app, repo: repoOf(app), sha: m[2], path: m[3], fn: m[4], ours: m[5], oursFn: m[6], key: `${app}@${m[2]} ${m[3]}` });
   }
@@ -783,7 +793,10 @@ export function parseDeviations(body) {
 // Both the Ported from lines and every path of the Reference: line (macrev2-1410-3); a Reference path may end in :<line>[-<line>].
 export function portCitations(body) {
   const out = new Map();
-  for (const e of parsePorted(body).entries) out.set(e.key, e);
+  for (const e of parsePorted(body).entries) {
+    const prev = out.get(e.key);
+    out.set(e.key, { ...(prev ?? e), fns: [...(prev?.fns ?? []), e.fn] });
+  }
   const ref = parseReference(body);
   for (const r of ref.refs) {
     const repo = repoOf(r.app);
@@ -805,8 +818,8 @@ export const portTouch = (paths) => referenceGroups(paths).some((g) => g.portGat
 // matches nothing is a new adapter: its tool needs an entry first. A shared file changed for one tool is attributed with a body line
 // "Tool: <tool>/<aspect>".
 const rx = (list) => (list ?? []).map((p) => new RegExp(p, "i"));
-const TOOL_SCOPE = rx(REFERENCE_MAP.toolScope);
-const TOOL_SHARED = rx(REFERENCE_MAP.shared);
+const TOOL_SCOPE = rx([...REFERENCE_MAP.toolScope, ...REFERENCE_MAP.routeShared]);
+const TOOL_SHARED = rx([...REFERENCE_MAP.shared, ...REFERENCE_MAP.routeShared]);
 const TOOL_ASPECTS = (REFERENCE_MAP.tools ?? []).flatMap((t) => Object.entries(t.aspects).map(([aspect, a]) => ({ tool: t.tool, aspect, re: rx(a.paths), primary: a.primary, secondary: a.secondary ?? null })));
 const TOOL_EXEMPT = /(_test\.go|\.md)$|\/testdata\//;
 export const NEW_ADAPTER = "new adapter: add the tool's entry to reference-map.json tools first (see integration-standard.md section 3a)";
@@ -899,6 +912,8 @@ export function portProblem(pr, paths, refs = null) {
   const get = (k) => (refs instanceof Map ? refs.get(k) : refs?.[k]);
   const missing = cites.filter((c) => get(c.key) === "missing");
   if (missing.length) return fail(`cited reference not found: ${missing.map((c) => `${c.app}@${c.sha.slice(0, 12)} ${c.path}`).join(", ")} (D507)`);
+  const nosym = cites.filter((c) => String(get(c.key) ?? "").startsWith("symbol-missing:"));
+  if (nosym.length) return fail(`cited symbol not found: ${nosym.map((c) => `${c.app}@${c.sha.slice(0, 12)} ${c.path}: ${String(get(c.key)).slice("symbol-missing:".length)}`).join("; ")} (D507)`);
   const unknown = cites.filter((c) => get(c.key) !== "ok");
   return unknown.length ? { fail: null, pending: `reference citations not verified yet (GitHub unreachable?): ${unknown.map((c) => c.path).join(", ")}` } : null;
 }
@@ -973,7 +988,9 @@ const OK_CONCLUSIONS = new Set(["success", "skipped", "neutral"]);
 export function latestRuns(runs, scope = () => true) {
   const by = new Map();
   for (const r of runs) {
-    if (SELF_WORKFLOWS.includes(r.path) || String(r.path ?? "").split("@")[0] === CI_OK_WORKFLOW || !scope(r)) continue;
+    const path = String(r.path ?? "").split("@")[0];
+    // Both gates run their main-branch rules and share the report-only workflow list.
+    if (Object.hasOwn(ciChecks.ignore, path) || !scope(r)) continue;
     // action_required: GitHub holds the run for approval (a bot-opened or fork PR) and never executes it, so it
     // proves nothing and must not displace a real run; with no executed run the workflow stays "waiting to start".
     if (r.status === "completed" && r.conclusion === "action_required") continue;
@@ -1110,6 +1127,9 @@ export function dataSyncProblem({ pr, files, items, sync, glmTiers = DEFAULT_GLM
 }
 
 // ---- One PR head ----
+export const highRiskLabel = (labels = []) =>
+  labels.some((l) => String(l?.name ?? l).toLowerCase() === "high-risk");
+
 // pr: REST pull request; items: feed(); files: REST PR files; runs/statuses: CI at the head;
 // verifiedEdge(old, new): carry proof; proveMainMerges(old, new): auto-carry proof (autoCarry); conf: parsed design-paths.conf; members: a train's member PRs;
 // tiers: parseTiers(); sync: dataSyncRunId's run and head commit (see dataSyncProblem).
@@ -1121,8 +1141,9 @@ export function dataSyncProblem({ pr, files, items, sync, glmTiers = DEFAULT_GLM
 // vars.CODEX_REVIEW_MODE is not "on". WP4b: on a NORMAL tier-1/2 head a pass counts as a (codex) merge and a block (an open
 // P0/P1 finding) as a (codex) block, beside the workflow lanes; on an IMPORTANT head (D520 risk paths) it is advice only.
 // Resolving a finding thread is not an Actions event: it takes effect at the next evaluation of the PR.
-export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, guiMapError = null, ownerGui = null, visual = null, decisionTests = false, portRefs = null, codex = null }) {
+export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, guiMapError = null, ownerGui = null, visual = null, decisionTests = false, portRefs = null, codex = null, codexAutoReview = false }) {
   const head = pr.head.sha;
+  const highRisk = codexAutoReview && highRiskLabel(pr.labels);
   const gpt = gptLabelled(pr);
   if (gpt) glmTiers = [];
   const res = (state, why, extra = {}) => ({ state, why, head, ...extra });
@@ -1163,7 +1184,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   if (fbGlm) allLanes.set(GLM_LANE, fbGlm);
   // WP4b: the Codex review is read from Codex's own records at THIS head (never carried, never from a comment line).
   allLanes.delete(CODEX_LANE);
-  const codexCounts = !!codex && (route.cls === NORMAL || !!rv.codexDecided) && (tier === 1 || tier === 2) && !dataSync;
+  const codexCounts = !!codex && (highRisk || !dataSync && (route.cls === NORMAL || !!rv.codexDecided) && (tier === 1 || tier === 2));
   if (codex && (codex.state === "pass" || codex.state === "block")) allLanes.set(CODEX_LANE, codex.state === "pass" ? "merge" : "block");
   // D395 stateless landing (coordinator design, 2026-11-25): landing never depends on who was assigned (REVIEWER: lines are dispatch
   // hints only), which removes the whole class of reassignment races. An IMPORTANT tier-1/2 head lands only on an exact-head (or
@@ -1210,8 +1231,13 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
 
   const missing = [];
   const merged = (names) => names.some((n) => lanes.get(n) === "merge");
-  if (tier === 2 && !merged(eligible)) missing.push(`VERDICT ${eligible.join(" or ")} merge`);
-  if (tier === 1 && !dataSync && !merged(eligible)) missing.push(`VERDICT ${[...eligible.filter((l) => !SOL_LANES.includes(l)), ...SOL_LANES].join(" or ")} merge`);
+  if (highRisk) {
+    if (verdicts(items, head, []).get("(macrevb)") !== "merge") missing.push("macrevb VERDICT merge at the exact head");
+    if (codex?.state !== "pass") missing.push("clean Codex review at the exact head");
+  } else if ((tier === 2 || tier === 1 && !dataSync) && !merged(eligible)) {
+    const choices = tier === 1 ? [...eligible.filter((l) => !SOL_LANES.includes(l)), ...SOL_LANES] : eligible;
+    missing.push(`VERDICT ${choices.join(" or ")} merge`);
+  }
   // A PR opened with the workflow token starts no pull_request run, so data-sync.yml dispatches ci.yml and
   // repo-checks.yml on the branch; prRunScope accepts those same-repository runs on the PR's branch. Both are
   // required before an admitted PR can pass.
@@ -1226,9 +1252,12 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   // D489: the full-cockpit visual diff of the head's U11 cockpit run, judged against the live Visual-change line and a trusted
   // VISUAL-ACCEPT at this head (visual.mjs). extra.visual feeds the merge-group check.
   const declared = parseVisualChange(pr.body);
-  extra.visual = { declared: declared.areas, present: declared.present, accepted: visualAccepted(items, head) };
-  const vis = visualState(visual, bindPr(head, extra.visual, visual?.expectedBase ?? null));
+  // D681: ordinary PRs only report; a content/skin split PR (extra.visual.strict) must show zero pixel change.
+  extra.visual = { declared: declared.areas, present: declared.present, accepted: visualAccepted(items, head), strict: skinSplit(pr) };
+  const judged = visualState(visual, bindPr(head, extra.visual, visual?.expectedBase ?? null));
+  const vis = extra.visual.strict ? judged : reportOnlyVisual(judged);
   if (vis?.note && vis.state !== FAILURE) notes.push(vis.note);
+  if (vis?.report) notes.push(vis.report);
   if (vis?.state === FAILURE) return res(FAILURE, say(vis.why), extra);
   if (vis && extra.visual.accepted && vis.outside.length) notes.push("VISUAL-ACCEPT");
   const guiClasses = dataSync ? [] : requiredGuiClasses(paths, guiMaps, { truncated: files.length >= FILE_LIST_LIMIT });
@@ -1660,7 +1689,9 @@ export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheck
     const ci = queueCommitState({ ...m, groupSha: m.sha ?? null, repo, now, queueMac, macExempt });
     if (ci.state !== SUCCESS) return ci;
     const at = steps.findIndex((s) => s.sha && s.sha === m.sha);
-    const vis = visualState(m.visual ?? null, bindGroup(m.sha ?? null, decls(at >= 0 ? at : i)), { required: !!m.visualRequired });
+    const upto = decls(at >= 0 ? at : i);
+    const judged = visualState(m.visual ?? null, bindGroup(m.sha ?? null, upto), { required: !!m.visualRequired });
+    const vis = upto.some((d) => d.decl?.strict) ? judged : reportOnlyVisual(judged);
     return vis?.state === FAILURE ? { state: FAILURE, why: vis.why } : ci;
   };
   const legs = [
@@ -1673,7 +1704,9 @@ export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheck
   // one of them carries a trusted VISUAL-ACCEPT at its head.
   // The report must name this group commit and the run's merge_group.base_sha (visual.mjs bindGroup).
   // visualRequired: the group changes a watched path against merge_group.base_sha (evaluate.mjs), so it needs that report.
-  const vis = visualState(visual, bindGroup(groupSha, steps.map((s) => ({ decl: s.prResult.visual }))), { required: visualRequired });
+  // D681: report-only unless a PR of the group is a content/skin split (its decl.strict).
+  const judged = visualState(visual, bindGroup(groupSha, steps.map((s) => ({ decl: s.prResult.visual }))), { required: visualRequired });
+  const vis = steps.some((s) => s.prResult.visual?.strict) ? judged : reportOnlyVisual(judged);
   if (vis?.state === FAILURE) return { state: FAILURE, why: `group ${vis.why}` };
   return { state: SUCCESS, why: `group of ${steps.length}: gates pass` };
 }

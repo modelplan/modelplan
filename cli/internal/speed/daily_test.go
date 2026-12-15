@@ -214,7 +214,7 @@ func TestDailyLongCoverage(t *testing.T) {
 	}
 
 	// An unreadable file is left as it is, and the view falls back to perf.json.
-	bad := []byte(`{"schemaVersion":2,"since":"2026-01-01T00:00:00Z","rows":[]}`)
+	bad := []byte(`{"schemaVersion":3,"since":"2026-01-01T00:00:00Z","rows":[]}`)
 	os.WriteFile(LongPath(cache), bad, 0o600)
 	if err := observeLong(cache, now, now, roll); err != nil {
 		t.Fatal(err)

@@ -4,7 +4,7 @@ import argparse
 from pathlib import Path
 import subprocess
 
-from candidate import generate_bundle, git, regular_bytes
+from candidate import dirty_paths, generate_bundle, git, regular_bytes
 from contracts import ROOT, digest, encoded, load_json, new_directory, write_private
 from engine_build import build_tools
 from engine_process import EngineFailure, EngineTimeout
@@ -41,7 +41,7 @@ def run(destination, selected=None):
     if selected.intersection(ADMISSION_IDS):
         selected.update(ADMISSION_IDS)
     # Reject before a run starts: part-B evidence never binds a dirty subject.
-    if git(REPO, 'status', '--porcelain', '--untracked-files=all'):
+    if dirty_paths(REPO, git):
         raise EngineFailure('source-must-be-clean-and-committed')
     output = new_directory(destination)
     builds = output / 'build'

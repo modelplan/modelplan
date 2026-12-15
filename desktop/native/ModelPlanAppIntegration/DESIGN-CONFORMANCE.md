@@ -7,8 +7,8 @@ Design source: `design/dock-pulse-defaults-20261027`,
 
 - SPEC §2.2: Settings selects one language for visible labels and row reasons.
 - SPEC §3.6: placement changes persist through the shared Settings editor;
-  context actions are Open Cockpit, Settings, Close, and Hide Quota Widget.
-  The hover card pairs Settings and Close. The paused menu retains Settings, Close, Hide Quota Widget and Quit.
+  context actions are Open Cockpit, Settings, Close, and Hide Quota Gauges.
+  The hover card pairs Settings and Close. The paused menu retains Settings, Close, Hide Quota Gauges and Quit.
 - SPEC decided menu-bar icon / task 53: cap the template image at 16 pt and
   at the actual bar thickness. Do not resize the source resource.
 - The v1 menu places Help directly above Settings and keeps Website, Methodology,

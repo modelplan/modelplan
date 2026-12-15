@@ -42,7 +42,22 @@ import ModelPlanSettings
             coordinator?.detectedIdle = false
             return
         }
-        coordinator?.detectedTools = tools
+        coordinator?.detectedTools = tools.map { tool in
+            guard tool.detected else { return tool }
+            let routes = controller.facts?.scopes.compactMap { scope -> String? in
+                guard scope.tool == tool.id, scope.detected, !scope.retired, scope.disabledReason == nil,
+                      !scope.cleanupPending, scope.state != .denied else { return nil }
+                switch scope.route {
+                case .runtimeRpc: return "runtime"
+                case .statusLine: return "status"
+                case .savedLoginApi: return "saved-login"
+                default: return nil
+                }
+            } ?? []
+            return CockpitDetectedTool(id: tool.id, name: tool.name, detected: true,
+                                       quotaSources: controller.deckQuotaSources(forTool: tool.id),
+                                       quotaLocations: Set(routes).sorted())
+        }
         coordinator?.detectedIdle = Self.isIdle(settingsTools: entries.map(\.tool), isReading: { [controller] in controller.isToolReading($0) })
     }
 }

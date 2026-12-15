@@ -57,8 +57,13 @@ async function verdictsAt(api, sha) {
     const c = runs.filter((r) => r.name === name && r.app?.slug === "github-actions").sort((a, b) => b.id - a.id)[0];
     if (!c) { out[name] = null; continue; }
     if (c.status !== "completed") { out[name] = { state: "pending", why: "check " + c.status }; continue; }
-    const notes = (await api.all("/check-runs/" + c.id + "/annotations")).filter((a) => a.title === VERDICT_TITLE);
-    const v = notes.length === 1 ? parseVerdict(notes[0].message) : null;
+    // WP3.1: linux-ok is one check run updated in place, its verdict in the output summary (annotations accumulate across
+    // updates); the annotation is read only when the summary carries no verdict (mac-ok, older records).
+    let v = parseVerdict(c.output?.summary);
+    if (!v) {
+      const notes = (await api.all("/check-runs/" + c.id + "/annotations")).filter((a) => a.title === VERDICT_TITLE);
+      v = notes.length === 1 ? parseVerdict(notes[0].message) : null;
+    }
     // Enforce mode: the conclusion is the verdict. Shadow mode: only the annotation is (the check stays green).
     out[name] = v && v.sha === sha ? { state: v.state, why: v.why, mode: v.mode, conclusion: c.conclusion }
       : { state: c.conclusion === "success" ? "pending" : "failure", why: "no verdict annotation (conclusion " + c.conclusion + ")" };

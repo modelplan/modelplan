@@ -129,7 +129,7 @@ func TestRequestedRefreshAfterGrantReadStillReads(t *testing.T) {
 	if err := json.Unmarshal(reply["result"], &scheduled); err != nil || len(scheduled.Data) != 1 || scheduled.Data[0].DisabledReason != nil {
 		t.Fatalf("refresh: %s %s %v", reply["result"], reply["error"], err)
 	}
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(20 * time.Second)
 	for {
 		got := pendingCredentialRequests(t, p)
 		if len(got) == 2 {

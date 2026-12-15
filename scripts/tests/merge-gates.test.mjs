@@ -522,6 +522,28 @@ test("CI at the head: newest run per workflow, parse-time failures, statuses, an
   assert.equal(evalPr({ comments: [], runs: [run(".github/workflows/ci.yml", "failure")] }).state, R.FAILURE, "a red head fails before reviews arrive");
 });
 
+test("D709: the frozen Rocket report is advisory in the legacy gate", () => {
+  const report = ".github/workflows/rocket-widget-report.yml";
+  for (const [status, conclusion] of [
+    ["queued", null], ["completed", "failure"], ["completed", "cancelled"],
+  ]) {
+    assert.equal(R.ciState([...greenCi, run(report, conclusion, 5, status)]).state, R.SUCCESS);
+  }
+  assert.equal(R.ciState([run(report, "success", 5)]).state, R.PENDING);
+  assert.equal(R.ciState([...greenCi, run(".github/workflows/desktop.yml", "failure", 6)]).state, R.FAILURE);
+});
+
+test("D709: sparse gate checkouts include the advisory workflow table", () => {
+  const gates = readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8");
+  const desktop = readFileSync(join(root, ".github/workflows/desktop.yml"), "utf8");
+  const deferJob = /^  gui-defer:\n([\s\S]+?)(?=^  [\w-]+:)/m.exec(desktop)?.[1] ?? "";
+  for (const workflow of [gates, deferJob]) {
+    const sparse = /sparse-checkout: \|\n((?: {12}\S+\n)+)/.exec(workflow)?.[1].trim().split(/\s+/) ?? [];
+    assert.ok(sparse.includes("scripts/merge-gates"));
+    assert.ok(sparse.includes("scripts/ci-ok"));
+  }
+});
+
 test("CI scope: a fork's newer passing run for the same head sha never masks our failing run", () => {
   const CI = ".github/workflows/ci.yml";
   const ours = run(CI, "failure", 1);
@@ -977,7 +999,9 @@ test("shipped files: design rules parse, gate workflows pass the workflow policy
     const text = readFileSync(join(root, path), "utf8");
     if (D112.has(/\/([^/]+)\.yml$/.exec(path)[1])) assert.doesNotMatch(text, /macos|trusted-mac\.yml/i, `${path}: no Mac time in the merge queue`);
     // The pull_request section (block or inline paths list; D508 added workflows that write either form, with types: first).
-    const section = /^  pull_request:\n((?:    .*\n|\s*\n)+)/m.exec(text)?.[1] ?? "";
+    // WP3.1: the D112 five have no pull_request paths: filter any more (queue-scope decides on every event), so their list is the push one.
+    const prSection = /^  pull_request:\n((?:    .*\n|\s*\n)+)/m.exec(text)?.[1] ?? "";
+    const section = D112.has(/\/([^/]+)\.yml$/.exec(path)[1]) && !/^    paths:/m.test(prSection) ? (/^  push:\n((?:    .*\n|\s*\n)+)/m.exec(text)?.[1] ?? "") : prSection;
     const block = /^    paths:\n((?:      - .*\n)+)/m.exec(section) ?? (/^    paths: \[(.*)\]$/m.exec(section) && [null, /^    paths: \[(.*)\]$/m.exec(section)[1].split(",").join("\n")]);
     assert.ok(block, `${path}: pull_request paths list`);
     const list = block[1].trim().split("\n").map((l) => l.trim().replace(/^- /, "").replace(/^['"]|['"]$/g, "")).filter((p) => !p.startsWith("!"));
@@ -1087,13 +1111,29 @@ const syncCommit = (over = {}) => ({ sha: H, author: BOT, parents: [{ sha: OLD }
 // The dispatched checks data-sync.yml starts on the branch: same repository, no PR list, the PR's branch.
 const syncChecks = (...paths) => (paths.length ? paths : [".github/workflows/ci.yml", ".github/workflows/repo-checks.yml"])
   .map((path, i) => run(path, "success", i + 1, "completed", { event: "workflow_dispatch", head_branch: `data/sync-0.5.21-${RUN_ID}`, pull_requests: [] }));
-const evalSync = ({ p = syncPr(), files = [file("data/manifest.json"), file("data/plans.json")], comments = [comment(v("merge", H, ""))], run = syncRun(), commit = syncCommit(), runs = syncChecks() } = {}) =>
-  R.evaluatePr({ pr: p, items: R.feed(comments), files, runs, statuses: [], verifiedEdge: () => false, conf, sync: { run, commit } });
+const evalSync = ({ p = syncPr(), files = [file("data/manifest.json"), file("data/plans.json")], comments = [comment(v("merge", H, ""))], run = syncRun(), commit = syncCommit(), runs = syncChecks(), codex = null, codexAutoReview = false } = {}) =>
+  R.evaluatePr({ pr: p, items: R.feed(comments), files, runs, statuses: [], verifiedEdge: () => false, conf, sync: { run, commit }, codex, codexAutoReview });
 
 test("data-sync: a bot PR from a data-sync.yml run with a trusted exact-head verdict passes without a ci.yml run", () => {
   const r = evalSync();
   assert.equal(r.state, R.SUCCESS, r.why);
   assert.equal(evalSync({ run: syncRun({ event: "workflow_dispatch" }) }).state, R.SUCCESS);
+});
+
+test("macrevb-1837-1: labelled data-sync needs both exact-head reviews", () => {
+  const p = syncPr({ labels: [{ name: "high-risk" }] });
+  const mac = [comment(v("merge", H, "macrevb"))];
+  const other = [comment(v("merge", H, "macrev2"))];
+  const clean = { state: "pass" };
+  const checked = (more) => evalSync({ p, codexAutoReview: true, ...more });
+  assert.match(checked({ comments: mac }).why, /clean Codex review at the exact head/);
+  assert.equal(checked({ comments: mac }).state, R.PENDING);
+  assert.match(checked({ comments: other, codex: clean }).why, /macrevb VERDICT merge at the exact head/);
+  assert.equal(checked({ comments: other, codex: clean }).state, R.PENDING);
+  assert.equal(checked({ comments: mac, codex: { state: "block", why: "Codex P1" } }).state, R.FAILURE);
+  assert.equal(checked({ comments: mac, codex: clean }).state, R.SUCCESS);
+  assert.equal(evalSync({ p, comments: mac }).state, R.SUCCESS, "flag unset");
+  assert.equal(evalSync({ codexAutoReview: true }).state, R.SUCCESS, "unlabelled data-sync still uses its usual review");
 });
 
 test("data-sync: with a REVIEWER assignment only the assigned lane's merge admits the PR", () => {
@@ -1212,7 +1252,7 @@ test("D239: reader, detection and metric PRs name the reference app they follow,
     "cli/internal/speed/summary.go", "cli/internal/consent/consent.go", "cli/internal/quota/claude_test.go",
     "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/ReaderCauseTable.swift", "desktop/cockpit/src/reader-causes.ts"])
     assert.equal(R.referenceTouch([p]), true, p);
-  for (const p of ["cli/internal/quotafix/a.go", "cli/internal/rows/rows.go", "docs/readers/integration-standard.md",
+  for (const p of ["cli/internal/quotafix/a.go", "cli/internal/appserver/plugin.go", "docs/readers/integration-standard.md",
     "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/Catalogue.swift", "scripts/merge-gates/rules.mjs"])
     assert.equal(R.referenceTouch([p]), false, p);
 
@@ -1230,8 +1270,8 @@ test("D239: reader, detection and metric PRs name the reference app they follow,
   assert.equal(renamed.state, R.FAILURE);
   assert.match(renamed.why, /no Reference: line/);
   // Out of scope: no line needed.
-  assert.equal(ok("Scenarios: none", [file("cli/internal/rows/rows.go")]).state, R.SUCCESS);
-  assert.doesNotMatch(ok("Scenarios: none", [file("cli/internal/rows/rows.go")]).why, /Reference/);
+  assert.equal(ok("Scenarios: none", [file("cli/internal/appserver/plugin.go")]).state, R.SUCCESS);
+  assert.doesNotMatch(ok("Scenarios: none", [file("cli/internal/appserver/plugin.go")]).why, /Reference/);
 
   const good = {
     "Reference: CodexBar@0827f30 Sources/CodexBarCore/Providers/Claude/ClaudeUsageFetcher.swift": [["CodexBar", "0827f30"]],
@@ -1442,7 +1482,7 @@ test("D507: reader PRs need Ported from and Deviations blocks, existing citation
   // wrong app still fails
   assert.match(ok(`Reference: Stats@v2.11.0 a/b.swift\n${PORT}\nDeviations: none`).why, /reader PR must follow/);
   // out-of-scope paths are untouched, and the other groups stay advisory
-  assert.equal(evalPr({ p: pr({ body: "Scenarios: none" }), files: [file("cli/internal/rows/rows.go")], rawPort: true, comments: [comment(v("merge", H, "macrev2")), comment(`GLMREV: OK @ ${H}`)], verified: () => true }).state, R.SUCCESS);
+  assert.equal(evalPr({ p: pr({ body: "Scenarios: none" }), files: [file("cli/internal/appserver/plugin.go")], rawPort: true, comments: [comment(v("merge", H, "macrev2")), comment(`GLMREV: OK @ ${H}`)], verified: () => true }).state, R.SUCCESS);
   const widget = evalPr({ p: pr({ body: "Scenarios: none" }), files: [file("desktop/native/ModelPlanDock/Native/DockCardView.swift")], rawPort: true, comments: [comment(v("merge", H, "macrev2")), comment(`GLMREV: OK @ ${H}`)], verified: () => true });
   assert.equal(widget.state, R.SUCCESS);
   assert.match(widget.why, /info: .*widget PR: no Reference: line/);
@@ -1454,7 +1494,8 @@ test("D507: reader PRs need Ported from and Deviations blocks, existing citation
   assert.deepEqual(cite.map((c) => c.repo), ["steipete/CodexBar", "qunqin24/Pulse"]);
   const seen = [];
   let down = true;
-  const get = async (url) => { seen.push(url); if (url.includes("Kiro")) { if (down) throw new Error("GET: HTTP 503 x"); return {}; } if (url.includes("a.swift")) throw new Error("GET: HTTP 404 not found"); return {}; };
+  const get = async (url) => { seen.push(url); if (url.includes("Kiro")) { if (down) throw new Error("GET: HTTP 503 x"); return file64("func run() {}"); } if (url.includes("a.swift")) throw new Error("GET: HTTP 404 not found"); return {}; };
+  const file64 = (s) => ({ encoding: "base64", content: Buffer.from(s).toString("base64") });
   const first = await resolveCitations(cite, get);
   assert.equal(first.get("CodexBar@0827f30 Sources/a.swift"), "missing");
   assert.equal(first.get("Pulse@v1.12.4 Sources/Pulse/Kiro.swift"), "error", "a 5xx is unreadable, not missing");
@@ -1465,6 +1506,75 @@ test("D507: reader PRs need Ported from and Deviations blocks, existing citation
   const n = seen.length;
   await resolveCitations(cite, get);
   assert.equal(seen.length, n, "ok and missing are cached");
+  clearPortCache();
+});
+
+test("D507 port gate: a cited symbol must appear in the cited file at the cited sha", async () => {
+  const { resolveCitations, clearPortCache, symbolNames } = await import("../merge-gates/port-refs.mjs");
+  const file64 = (s) => ({ encoding: "base64", content: Buffer.from(s).toString("base64") });
+  const SRC = "final class Reader { func fetchQuota() {} static func parseReset() {} }";
+  const run = async (line, get) => { clearPortCache(); const c = R.portCitations(`Ported from:\n- ${line} -> cli/internal/quota/kimi.go:g`); return (await resolveCitations(c, get)).get(c[0].key); };
+  const get = async () => file64(SRC);
+  assert.equal(await run("CodexBar@0827f30 Sources/a.swift:fetchQuota", get), "ok", "found");
+  assert.equal(await run("CodexBar@0827f30 Sources/a.swift:fetchQuota()", get), "ok", "call parens stripped");
+  assert.equal(await run("CodexBar@0827f30 Sources/a.swift:guessedName", get), "symbol-missing:guessedName", "a guessed name");
+  assert.equal(await run("CodexBar@0827f30 Sources/a.swift:fetch", get), "symbol-missing:fetch", "whole word only");
+  assert.equal(await run("CodexBar@0827f30 Sources/a.swift:Reader.parseReset", get), "ok", "method form checks the last segment");
+  assert.equal(await run("CodexBar@0827f30 Sources/a.swift:fetchQuota,nope", get), "symbol-missing:nope", "several names, one absent");
+  assert.equal(await run("CodexBar@0827f30 Sources/a.swift:fetchQuota/parseReset", get), "ok", "several names");
+  // two lines naming one file merge their names
+  clearPortCache();
+  const two = R.portCitations("Ported from:\n- CodexBar@0827f30 Sources/a.swift:fetchQuota -> cli/internal/quota/kimi.go:g\n- CodexBar@0827f30 Sources/a.swift:missingOne -> cli/internal/quota/kimi.go:h");
+  assert.equal(two.length, 1);
+  assert.equal((await resolveCitations(two, get)).get(two[0].key), "symbol-missing:missingOne");
+  // Reference: paths and a Ported line without a symbol keep today's behaviour (no content needed)
+  clearPortCache();
+  const plain = R.portCitations("Reference: CodexBar@0827f30 Sources/a.swift");
+  assert.equal((await resolveCitations(plain, async () => ({}))).get(plain[0].key), "ok");
+  // API failure and unreadable content are never a pass
+  assert.equal(await run("CodexBar@0827f30 Sources/a.swift:fetchQuota", async () => { throw new Error("GET: HTTP 503 x"); }), "error");
+  assert.equal(await run("CodexBar@0827f30 Sources/a.swift:fetchQuota", async () => ({})), "error", "no content, no blob sha");
+  // a file too large for the contents API is read through its blob
+  const seen = [];
+  assert.equal(await run("CodexBar@0827f30 Sources/a.swift:fetchQuota", async (u) => { seen.push(u); return u.includes("/git/blobs/") ? file64(SRC) : { sha: "abc", encoding: "none", content: "" }; }), "ok");
+  assert.ok(seen.some((u) => u.endsWith("/git/blobs/abc")));
+  assert.deepEqual(symbolNames("A::b(x,y), c.d"), ["b", "d"]);
+  clearPortCache();
+  // the gate fails with the symbol named, and stays pending on an unreadable file
+  const body = "Scenarios: none\nReference: CodexBar@0827f30 Sources/a.swift\nPorted from:\n- CodexBar@0827f30 Sources/a.swift:guess -> cli/internal/quota/kimi.go:g\nDeviations: none";
+  const p = (refs) => R.portProblem({ body, labels: [] }, ["cli/internal/quota/kimi.go"], refs);
+  assert.match(p({ "CodexBar@0827f30 Sources/a.swift": "symbol-missing:guess" }).fail, /cited symbol not found: CodexBar@0827f30 Sources\/a\.swift: guess/);
+  assert.ok(p({ "CodexBar@0827f30 Sources/a.swift": "error" }).pending);
+  assert.equal(p({ "CodexBar@0827f30 Sources/a.swift": "ok" }), null);
+});
+
+test("D507 port gate round 2 (macrevb-1454-1, -2, -4): empty symbols are malformed, spaced lists and calls parse, a blob 404 is pending", async () => {
+  const { resolveCitations, clearPortCache } = await import("../merge-gates/port-refs.mjs");
+  const file64 = (s) => ({ encoding: "base64", content: Buffer.from(s).toString("base64") });
+  const SRC = "final class Reader { func fetchQuota() {} static func parseReset() {} }";
+  const L = (fn) => `Ported from:\n- CodexBar@0827f30 Sources/a.swift:${fn} -> cli/internal/quota/kimi.go:g`;
+  // 1: an empty token or list member is malformed, not silently dropped
+  for (const fn of ["()", ".", "fetchQuota,", ",fetchQuota", "fetchQuota,,parseReset", "fetchQuota/()"])
+    assert.match(R.parsePorted(L(fn)).malformed ?? "", /malformed line/, `empty symbol in '${fn}'`);
+  assert.equal(R.parsePorted(L("fetchQuota,parseReset")).malformed, null);
+  // 2: a space after the comma or inside call arguments is an ordinary citation
+  assert.equal(R.parsePorted(L("fetchQuota, parseReset")).malformed, null);
+  assert.equal(R.parsePorted(L("fetchQuota(a, b), parseReset")).malformed, null);
+  assert.equal(R.parsePorted(L("fetchQuota(g(a, b), c)")).malformed, null);
+  const run = async (fn, get) => { clearPortCache(); const c = R.portCitations(L(fn)); return (await resolveCitations(c, get)).get(c[0].key); };
+  const get = async () => file64(SRC);
+  assert.equal(await run("fetchQuota, parseReset", get), "ok");
+  assert.equal(await run("fetchQuota(a, b), parseReset", get), "ok");
+  assert.equal(await run("fetchQuota, nope", get), "symbol-missing:nope", "a missing second name still fails");
+  // 4: contents metadata found, blob read 404: pending (error), not cached; a retry with a readable blob checks the symbol
+  let readable = false;
+  const flaky = async (u) => { if (u.includes("/git/blobs/")) { if (!readable) throw new Error("GET: HTTP 404 x"); return file64(SRC); } return { sha: "abc", encoding: "none", content: "" }; };
+  assert.equal(await run("fetchQuota", flaky), "error");
+  readable = true;
+  const c = R.portCitations(L("fetchQuota"));
+  assert.equal((await resolveCitations(c, flaky)).get(c[0].key), "ok", "not cached after the blob error");
+  clearPortCache();
+  assert.equal(await run("fetchQuota", async () => { throw new Error("GET: HTTP 404 x"); }), "missing", "a 404 on the path itself stays missing");
   clearPortCache();
 });
 
@@ -2866,9 +2976,9 @@ test("WP4: the probe re-evaluates on the App's review; the probe itself stays lo
 function probeIf(ctx) {
   const probe = readFileSync(join(root, ".github/workflows/merge-gates-probe.yml"), "utf8");
   let expr = /^ {4}if: >-\n((?: {6}.*\n)+)/m.exec(probe)[1].split("\n").map((l) => l.trim()).join(" ").trim();
-  expr = expr.replace(/^\$\{\{/, "").replace(/\}\}$/, "").replace(/!=/g, "!==").replace(/([^!=])==(?!=)/g, "$1===").replace(/\bgithub\./g, "ctx.github.");
+  expr = expr.replace(/^\$\{\{/, "").replace(/\}\}$/, "").replace(/!=/g, "!==").replace(/([^!=])==(?!=)/g, "$1===").replace(/\b(github|vars)\./g, "ctx.$1.");
   const contains = (a, b) => String(a ?? "").toLowerCase().includes(String(b).toLowerCase());
-  return new Function("ctx", "contains", `return (${expr});`)(ctx, contains);
+  return new Function("ctx", "contains", `return (${expr});`)({ vars: {}, ...ctx }, contains);
 }
 test("macrevb-1478-2: submit, marker-removal edit and dismissal of an App review each reach the evaluator; the withdrawn review stops counting", () => {
   const ev = (review, changes = {}) => ({ github: { event_name: "pull_request_review", event: { review, changes: { body: { from: null }, ...changes } } } });
@@ -2917,19 +3027,122 @@ test("WP4b codexReview: completion at the exact head, by the real app, with no o
   assert.equal(review({ comments: [cxState(H), cxState(OLD)] }).state, "pending");
 });
 
-test("WP4b codexReview: an open P0/P1 finding blocks; resolved or P2/P3 ones do not; unreadable findings are pending", () => {
+test("V3-4 switch: the qualified-resolver rule is armed only with the review loop (CODEX_LOOP_MODE on); unarmed is the legacy rule", async () => {
+  for (const [v, want] of [[undefined, "any"], ["", "any"], ["off", "any"], ["shadow", "any"], ["On ", "qualified"], ["on", "qualified"], ["onn", "any"]]) assert.equal(C.resolverRule(v), want, String(v));
+  const p1 = cxFinding("P1"), author = { login: R.TRUSTED.login, databaseId: 1 };
+  const review = (rule, threads, reviewComments = [p1]) => C.codexReview({ head: H, comments: [cxState(H)], reviewComments, threads, rule }).state;
+  // Unarmed: exactly the rule before H1 (an author-resolved thread counts; unreadable threads are pending; an open P1 blocks).
+  assert.equal(review("any", [{ resolved: true, resolvedBy: author, firstCommentId: p1.id }]), "pass");
+  assert.equal(review("any", [{ resolved: true, firstCommentId: p1.id }]), "pass");
+  assert.equal(review("any", null), "pending");
+  assert.equal(review("any", []), "block");
+  // Armed (and the default): H1.
+  assert.equal(review("qualified", [{ resolved: true, resolvedBy: author, firstCommentId: p1.id }]), "block");
+  assert.equal(review(undefined, [{ resolved: true, resolvedBy: author, firstCommentId: p1.id }]), "block", "the default is the armed rule");
+  // The evaluator reads the switch, and merge-gates.yml passes it.
+  const ev = readFileSync(new URL("../merge-gates/evaluate.mjs", import.meta.url), "utf8");
+  assert.match(ev, /const codexRule = resolverRule\(env\.CODEX_LOOP_MODE\);/);
+  assert.match(ev, /readCodex\(\{ gh, repo, number, comments, head, rule: codexRule, strictSummary: codexAutoReview, log \}\)/);
+  assert.match(readFileSync(new URL("../../.github/workflows/merge-gates.yml", import.meta.url), "utf8"), /^ {10}CODEX_LOOP_MODE: \$\{\{ vars\.CODEX_LOOP_MODE \}\}$/m);
+  const gh = { all: async () => [p1], graphql: async () => ({ repository: { pullRequest: { reviewThreads: { totalCount: 1, nodes: [{ isResolved: true, resolvedBy: author, comments: { nodes: [{ databaseId: p1.id }] } }] } } } }) };
+  assert.equal((await C.readCodex({ gh, repo: "o/r", number: 7, comments: [cxState(H)], head: H, rule: "any" })).state, "pass");
+  assert.equal((await C.readCodex({ gh, repo: "o/r", number: 7, comments: [cxState(H)], head: H, rule: "qualified" })).state, "block");
+});
+
+test("V3-4 clearing path: the reviewer App's CODEX-CLEARED reply in the finding's own thread clears a P0/P1, nothing that looks like it does", () => {
+  const APP = { login: "modelplan-reviewer[bot]", id: 364608488, type: "Bot" };
+  const p1 = cxFinding("P1"), other = cxFinding("P1"), noSev = cxFinding(null);
+  const reply = (f, user, body = C.clearedBody(f.id, "slot 2 answer cleared it"), extra = {}) => ({ id: ++cxId, user, in_reply_to_id: f.id, body, ...extra });
+  const review = (findings, replies, threads = findings.map((f) => ({ resolved: false, resolvedBy: null, firstCommentId: f.id }))) =>
+    C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [...findings, ...replies], threads }).state;
+  assert.equal(C.clearedBody(42, "x").split("\n")[0], "CODEX-CLEARED: 42");
+  for (const k of ["login", "id", "type"]) assert.equal(C.REVIEWER_APP_BOT[k], R.REVIEWER_APP[k], "one pinned App identity: " + k);
+  assert.equal(review([p1], [reply(p1, APP)]), "pass", "open thread, null resolver: the App's reply clears it");
+  assert.equal(review([p1], [reply(p1, APP)], null), "pass", "thread state unreadable: the REST-read App reply still clears it");
+  assert.equal(review([noSev], [reply(noSev, APP)]), "pass", "unreadable severity too");
+  assert.equal(review([p1], [reply(p1, APP)], [{ resolved: true, resolvedBy: null, firstCommentId: p1.id }]), "pass", "resolved by the App with a null resolvedBy");
+  // Fail closed: the author's copy, look-alikes, the wrong id, the wrong thread, a body that only mentions it.
+  for (const [why, r] of [
+    ["author", reply(p1, { login: R.TRUSTED.login, id: R.TRUSTED?.id ?? 1, type: "User" })],
+    ["look-alike id", reply(p1, { ...APP, id: 1 })],
+    ["look-alike type", reply(p1, { ...APP, type: "User" })],
+    ["look-alike login", reply(p1, { ...APP, login: "modelplan-reviewer-x[bot]" })],
+    ["names another finding", reply(p1, APP, C.clearedBody(other.id, "x"))],
+    ["in another thread", reply(other, APP, C.clearedBody(p1.id, "x"))],
+    ["not the first line", reply(p1, APP, "note\n" + C.clearedBody(p1.id, "x"))],
+    ["a top-level App comment", { id: ++cxId, user: APP, body: C.clearedBody(p1.id, "x") }],
+  ]) assert.equal(review([p1, other], [r, reply(other, APP)]), "block", why);
+  // Clearing one finding leaves the others; under the unarmed rule the reply changes nothing (the App resolves the thread too).
+  assert.equal(review([p1, other], [reply(p1, APP)]), "block");
+  assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [p1, reply(p1, APP)], threads: [{ resolved: false, firstCommentId: p1.id }], rule: "any" }).state, "block");
+});
+
+test("WP4b codexReview: an open P0/P1 finding blocks; resolved or P2/P3 ones do not; unreadable findings are pending", async () => {
   const review = (o) => C.codexReview({ head: H, comments: [cxState(H, { unresolved: true })], threads: [], ...o });
   const p1 = cxFinding("P1");
   assert.equal(review({ reviewComments: [p1] }).state, "block");
   assert.equal(review({ reviewComments: [cxFinding("P0")] }).state, "block");
   assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [{ ...cxFinding(null), body: "[P1] input X gives Y" }], threads: [] }).state, "block", "the AGENTS.md [P1] form");
-  assert.equal(review({ reviewComments: [p1], threads: [{ resolved: true, firstCommentId: p1.id }] }).state, "pending", "resolved, but the summary still says unresolved and nothing open explains it");
-  assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [p1], threads: [{ resolved: true, firstCommentId: p1.id }] }).state, "pass");
+  assert.equal(review({ reviewComments: [p1], threads: [{ resolved: true, resolvedBy: { login: "chatgpt-codex-connector", __typename: "Bot", databaseId: 199175422 }, firstCommentId: p1.id }] }).state, "pending", "resolved, but the summary still says unresolved and nothing open explains it");
+  assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [p1], threads: [{ resolved: true, resolvedBy: { login: "chatgpt-codex-connector", __typename: "Bot", databaseId: 199175422 }, firstCommentId: p1.id }] }).state, "pass");
+  // H1 (WP4 canary 3): the author (or any other account) resolving a P0/P1 thread does not clear it.
+  const byAuthor = (f, who) => ({ resolved: true, resolvedBy: who, firstCommentId: f.id });
+  const bot = (login, databaseId, __typename) => ({ login, databaseId, ...(__typename ? { __typename } : {}) });
+  for (const who of [{ login: R.TRUSTED.login, __typename: "User", databaseId: 1 }, { login: "someone-else" }, null, undefined, { login: "chatgpt-codex-connector-fake" },
+    { login: "chatgpt-codex-connector" }, bot("chatgpt-codex-connector", 1), bot("modelplan-reviewer", 199175422),
+    bot("modelplan-reviewer", undefined), bot("modelplan-reviewer[bot]", 1), { login: "modelplan-reviewer", databaseId: null }]) {
+    assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [p1], threads: [byAuthor(p1, who)] }).state, "block", "unqualified resolver: " + JSON.stringify(who));
+  }
+  assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [p1], threads: [{ resolved: true, firstCommentId: p1.id }] }).state, "block", "resolver unknown fails closed");
+  for (const who of [bot("chatgpt-codex-connector", 199175422), bot("chatgpt-codex-connector[bot]", 199175422), bot("modelplan-reviewer", 364608488), bot("modelplan-reviewer[bot]", 364608488)]) {
+    assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [p1], threads: [byAuthor(p1, who)] }).state, "pass", "qualified: " + who.login);
+  }
+  // Round 3: the production query is valid against live GitHub (resolvedBy is a User: no Bot fragment) and a thread-query error fails closed.
+  {
+    const src = readFileSync(new URL("../merge-gates/codex.mjs", import.meta.url), "utf8");
+    assert.match(src, /resolvedBy\{login databaseId\}/);
+    assert.doesNotMatch(src, /\.\.\. on Bot|__typename/);
+    const gh = (graphql) => ({ all: async () => [p1], graphql });
+    const read = (g) => C.readCodex({ gh: gh(g), repo: "o/r", number: 7, comments: [cxState(H)], head: H });
+    assert.equal((await read(async () => { throw new Error("boom"); })).state, "block", "a thread-query error does not fall through to pending");
+    const node = (resolvedBy) => async () => ({ repository: { pullRequest: { reviewThreads: { totalCount: 1, nodes: [{ isResolved: true, resolvedBy, comments: { nodes: [{ databaseId: p1.id }] } }] } } } });
+    assert.equal((await read(node({ login: R.TRUSTED.login, databaseId: 1 }))).state, "block");
+    assert.equal((await read(node(null))).state, "block", "null resolvedBy");
+    assert.equal((await read(node({ login: "modelplan-reviewer" }))).state, "block", "missing databaseId");
+    assert.equal((await read(node({ login: "modelplan-reviewer", databaseId: 364608488 }))).state, "pass");
+  }
+  // macrevb-1545-2: an unreadable-severity finding resolved by an unqualified account blocks like a readable P1; a qualified resolution clears it.
+  const noSev = cxFinding(null);
+  assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [noSev], threads: [byAuthor(noSev, { login: R.TRUSTED.login, __typename: "User", databaseId: 1 })] }).state, "block");
+  assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [noSev], threads: [byAuthor(noSev, bot("modelplan-reviewer", 364608488))] }).state, "pass");
+  {
+    const ev = (finding, who) => { const cr = C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [finding], threads: [byAuthor(finding, who)] });
+      return R.evaluatePr({ pr: pr(), items: R.feed([comment(v("merge", H, "ghglm"))]), files: NORMAL_T1, runs: greenCi, statuses: [compileOk], verifiedEdge: () => false, conf, codex: cr }).state; };
+    const author = { login: R.TRUSTED.login, __typename: "User", databaseId: 1 };
+    assert.equal(ev(cxFinding("P1"), author), R.FAILURE);
+    assert.equal(ev(cxFinding(null), author), R.FAILURE, "unreadable severity, author-resolved, fallback GLM merge: still blocked");
+    assert.equal(ev(cxFinding(null), bot("modelplan-reviewer", 364608488)), R.SUCCESS);
+    assert.equal(ev(cxFinding("P1"), bot("modelplan-reviewer", 364608488)), R.SUCCESS);
+    assert.equal(ev(cxFinding("P2"), author), R.SUCCESS);
+  }
+  // macrevb-1545-2 (round 4): a successful thread read where the unreadable-severity finding's thread is still OPEN with no resolver blocks too.
+  {
+    const open = (f) => ({ resolved: false, resolvedBy: null, firstCommentId: f.id });
+    assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [noSev], threads: [open(noSev)] }).state, "block", "open thread, null resolver, unreadable severity");
+    const ev2 = R.evaluatePr({ pr: pr(), items: R.feed([comment(v("merge", H, "ghglm"))]), files: NORMAL_T1, runs: greenCi, statuses: [compileOk], verifiedEdge: () => false, conf,
+      codex: C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [noSev], threads: [open(noSev)] }) });
+    assert.equal(ev2.state, R.FAILURE, "through the gate with a counting GLM merge");
+    const gh = { all: async () => [noSev], graphql: async () => ({ repository: { pullRequest: { reviewThreads: { totalCount: 1, nodes: [{ isResolved: false, resolvedBy: null, comments: { nodes: [{ databaseId: noSev.id }] } }] } } } }) };
+    assert.equal((await C.readCodex({ gh, repo: "o/r", number: 7, comments: [cxState(H)], head: H })).state, "block", "readCodex end to end");
+    assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [cxFinding("P2")], threads: [open(cxFinding("P2"))] }).state, "pass", "an open P2 still never blocks");
+  }
+  assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [cxFinding("P2")], threads: [byAuthor({ id: cxId }, { login: R.TRUSTED.login })] }).state, "pass", "P2 may be resolved by anyone");
   assert.equal(review({ reviewComments: [cxFinding("P2")] }).state, "pass", "P2 never blocks");
   assert.equal(review({ reviewComments: [cxFinding("P3"), cxFinding("P2")] }).state, "pass");
   assert.equal(review({ reviewComments: [cxFinding(null)] }).state, "pending", "a finding without a readable severity");
   assert.equal(review({ reviewComments: [] }).state, "pending", "unresolved findings reported but none readable");
-  assert.equal(review({ reviewComments: [p1], threads: null }).state, "pending", "thread state unreadable");
+  assert.equal(review({ reviewComments: [p1], threads: null }).state, "block", "thread state unreadable: a P1 stays open");
+  assert.equal(review({ reviewComments: [cxFinding(null)], threads: null }).state, "block", "thread state unreadable: unreadable severity blocks too");
   // An old head's open P1 stays a blocker (known blockers are preserved until resolved).
   assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [cxFinding("P1", { commit: OLD })], threads: [] }).state, "block");
   // Replies and other authors' comments are not findings.
@@ -3058,6 +3271,23 @@ test("D566 gate: Codex decides a non-sensitive IMPORTANT head; credentials, priv
     assert.equal(R.prReview({ paths: R.prPaths([rec]), files: [rec], codexDecides: true, renamed: R.hasRename([rec]) }).cls, R.IMPORTANT, JSON.stringify(rec));
     assert.equal(ev(pass, [rec]).state, R.PENDING, JSON.stringify(rec));
   }
+  // D663: at the Codex fallback GLM counts on EVERY IMPORTANT head; Sol still counts; without the marker nothing changes.
+  const fbOf = (sha = H) => comment(C.fallbackBody("quota", sha));
+  const glmMerge = () => comment(v("merge", H, "ghglm")), solMerge = () => comment(v("merge", H, "ghsol"));
+  const gptPr = pr({ labels: [{ name: "review:gpt" }] }), codexPr = pr({ labels: [{ name: "review:codex" }] });
+  const cases = [["sensitive credentials", pr(), [file("cli/internal/setup/oauth_flow.go")]], ["sensitive CI trust", pr(), perm("@@ -3,4 +3,4 @@\n permissions:\n-  contents: read\n+  contents: write\n jobs:")], ["review:gpt label", gptPr, gateRule], ["review:codex label", codexPr, gateRule], ["no file list", pr(), []]];
+  for (const [name, p, files] of cases) {
+    assert.equal(ev(wait, files, [glmMerge()], p).state, R.PENDING, `${name}: no fallback, GLM is advice`);
+    assert.equal(ev(wait, files, [solMerge()], p).state, R.SUCCESS, `${name}: Sol counts`);
+    if (!files.length) continue;
+    assert.equal(ev(wait, files, [fbOf(), glmMerge()], p).state, R.SUCCESS, `${name}: fallback, GLM counts`);
+    assert.equal(ev(wait, files, [fbOf(), solMerge()], p).state, R.SUCCESS, `${name}: fallback, Sol still counts`);
+    assert.equal(ev(wait, files, [fbOf(), comment(v("block", H, "ghglm"))], p).state, R.FAILURE, `${name}: fallback, a GLM block blocks`);
+    assert.equal(ev(wait, files, [glmMerge(), fbOf()], p).state, R.PENDING, `${name}: D567 stale advisory GLM never counts`);
+    assert.equal(ev(wait, files, [fbOf(OLD), glmMerge()], p).state, R.PENDING, `${name}: a fallback of another head does not count`);
+  }
+  assert.equal(R.prReview({ paths: ["scripts/merge-gates/rules.mjs"], files: gateRule, override: 2, codexDecides: true, fallback: true }).cls, R.NORMAL, "REVIEW-TIER at the fallback");
+  assert.equal(R.prReview({ paths: ["scripts/merge-gates/rules.mjs"], files: gateRule, fallback: true }).cls, R.IMPORTANT, "fallback without Codex mode: unchanged");
   // Explicit asks and an unreadable list stay IMPORTANT.
   assert.equal(R.prReview({ paths: ["scripts/merge-gates/rules.mjs"], files: gateRule, labels: [{ name: "review:codex" }], codexDecides: true }).cls, R.IMPORTANT);
   assert.equal(R.prReview({ paths: ["scripts/merge-gates/rules.mjs"], files: gateRule, override: 2, codexDecides: true }).cls, R.IMPORTANT);
@@ -3081,7 +3311,7 @@ test("WP4b workflows: the gate re-evaluates on Codex's summary and reviews; code
   for (const f of ["merge-gates.yml", "merge-gates-probe.yml", "codex-review.yml", "pr-review-sol.yml"]) assert.deepEqual(workflowProblems(readFileSync(join(root, ".github/workflows", f), "utf8"), `.github/workflows/${f}`), [], f);
   const cx = readFileSync(join(root, ".github/workflows/codex-review.yml"), "utf8");
   assert.match(cx, /^on:\n  workflow_run:\n    workflows: \[ci\]\n    types: \[completed\]\n  schedule:\n    - cron: "\*\/10 \* \* \* \*"\n  workflow_dispatch:\npermissions: \{\}$/m);
-  assert.match(cx, /\(vars\.CODEX_REVIEW_MODE == 'on' \|\| vars\.VERDICT_WATCH_MODE == 'on'\) &&\n\s+github\.repository == 'modelplan\/modelplan' && github\.ref == 'refs\/heads\/main' &&/);
+  assert.match(cx, /\(vars\.CODEX_REVIEW_MODE == 'on' \|\| vars\.VERDICT_WATCH_MODE == 'on' \|\| vars\.CODEX_AUTO_REVIEW == 'on'\) &&\n\s+github\.repository == 'modelplan\/modelplan' && github\.ref == 'refs\/heads\/main' &&/);
   assert.match(cx, /          ref: main\n          sparse-checkout: scripts\n          persist-credentials: false/);
   assert.equal([...cx.matchAll(/secrets\./g)].length, 1);
   assert.doesNotMatch(cx, /pull_request_target|^  pull_request:|upload-artifact/m);
@@ -3104,7 +3334,7 @@ test("macrev2-1483-4: a failed optional Codex read stays pending and never stops
   assert.equal((await C.readCodex({ gh: half, repo: "modelplan/modelplan", number: 7, comments: [cxState()], head: H })).state, "pass");
   // evaluate.mjs goes through this never-throwing reader.
   const src = readFileSync(join(root, "scripts/merge-gates/evaluate.mjs"), "utf8");
-  assert.match(src, /readCodex\(\{ gh, repo, number, comments, head, log \}\)/);
+  assert.match(src, /readCodex\(\{ gh, repo, number, comments, head, rule: codexRule, strictSummary: codexAutoReview, log \}\)/);
   assert.doesNotMatch(src, /gh\.all\(`\/pulls\/\$\{number\}\/comments`\)/);
 });
 
@@ -3212,4 +3442,78 @@ test("macrevb-1501-1: git subprocesses receive neither GITHUB_TOKEN nor GH_TOKEN
   assert.equal(env.GIT_NO_REPLACE_OBJECTS, "1");
   process.env.GITHUB_TOKEN = "canary-a";
   try { assert.doesNotMatch(G.git(process.cwd(), ["-c", "alias.penv=!env", "penv"]), /canary-a/); } finally { delete process.env.GITHUB_TOKEN; }
+});
+
+test("D860 requires a clean, exact-head summary to count and preserves a local verdict", () => {
+  const p2 = cxFinding("P2");
+  const strictReview = (comments, extra = {}) => C.codexReview({ comments, head: H, strictSummary: true, ...extra });
+  assert.equal(strictReview([cxState(H)]).state, "pass");
+  assert.equal(strictReview([cxState(OLD)]).state, "pending");
+  assert.equal(strictReview([cxState(H, { status: "in_progress" })]).state, "pending");
+  assert.equal(strictReview([cxState(H, { unresolved: true })], { reviewComments: [p2] }).state, "pending");
+  const args = { pr: pr(), files: NORMAL_T1, runs: greenCi, statuses: [compileOk], verifiedEdge: () => false, conf };
+  const pending = strictReview([cxState(H, { unresolved: true })], { reviewComments: [p2] });
+  assert.equal(R.evaluatePr({ ...args, items: [], codex: pending, codexAutoReview: true }).state, R.PENDING);
+  assert.equal(R.evaluatePr({ ...args, items: R.feed([comment(v("merge", H, "macrevb"))]), codex: pending, codexAutoReview: true }).state, R.SUCCESS);
+});
+
+test("D860 high-risk label requires both connector clearance and the exact macrevb verdict", () => {
+  const run = (comments, codex, codexAutoReview = true) => R.evaluatePr({
+    pr: pr({ labels: [{ name: "high-risk" }] }), items: R.feed(comments), files: NORMAL_T1,
+    runs: greenCi, statuses: [compileOk], verifiedEdge: () => false, proveMainMerges: () => true,
+    conf, codex, codexAutoReview,
+  });
+  const clean = { state: "pass" }, pending = { state: "pending" };
+  const local = comment(v("merge", H, "macrevb"));
+  assert.match(run([], clean).why, /macrevb/);
+  assert.match(run([local], pending).why, /clean Codex review/);
+  assert.equal(run([comment(v("merge", H, "macrev2"))], clean).state, R.PENDING);
+  assert.equal(run([comment(v("merge", OLD, "macrevb"))], clean).state, R.PENDING);
+  assert.equal(run([local], clean).state, R.SUCCESS);
+  assert.equal(run([local], pending, false).state, R.SUCCESS);
+});
+
+test("D860 only selects an outdated connector thread from an earlier head and keeps current findings blocking", () => {
+  const root = cxFinding("P1", { commit: OLD });
+  const thread = { id: "thread-1", firstCommentId: root.id, outdated: true, resolved: false };
+  const stranger = cxFinding("P1", { user: ME, commit: OLD });
+  const current = cxFinding("P1");
+  const reviewComments = [root, stranger, current];
+  const threads = [thread, { ...thread, id: "thread-2", firstCommentId: stranger.id }, { ...thread, id: "thread-3", firstCommentId: current.id }];
+  const caseFor = (comments, extra = {}) => ({ comments, head: H, reviewComments, threads, ...extra });
+  assert.deepEqual(C.outdatedCodexThreads(caseFor([cxState(H)])).map((t) => t.id), ["thread-1"]);
+  assert.deepEqual(C.outdatedCodexThreads(caseFor([cxState(OLD)])), []);
+  assert.deepEqual(C.outdatedCodexThreads(caseFor([cxState(H, { unresolved: true })])), []);
+  assert.deepEqual(C.outdatedCodexThreads(caseFor([cxState(H)], { threads: [{ ...thread, resolved: true }] })), []);
+  assert.deepEqual(C.outdatedCodexThreads(caseFor([cxState(H)], { threads: [{ ...thread, outdated: false }] })), []);
+  assert.equal(C.codexReview(caseFor([cxState(H)], { strictSummary: true })).state, "block");
+  assert.equal(C.codexReview(caseFor([cxState(H)], { strictSummary: true, threads: [thread], reviewComments: [root] })).state, "pass");
+  assert.equal(C.codexReview(caseFor([cxState(H)], { threads: [thread], reviewComments: [root] })).state, "block");
+});
+
+test("D860 cleanup rechecks the live head and resolves only the outdated connector thread", async () => {
+  const old = cxFinding("P1", { commit: OLD }), now = cxFinding("P1");
+  const original = pr();
+  const comments = [cxState(H)];
+  const mutations = [];
+  let live = pr({ head: { ...original.head, sha: OLD } });
+  const thread = (id, root) => ({ id, isOutdated: true, isResolved: false, comments: { nodes: [{ databaseId: root.id }] } });
+  const nodes = [thread("old", old), thread("current", now)];
+  const gh = {
+    all: async (path) => path.includes("/issues/") ? comments : [old, now],
+    get: async () => live,
+    graphql: async (query, vars) => {
+      if (query.startsWith("mutation")) {
+        mutations.push(vars.id);
+        return { resolveReviewThread: { thread: { isResolved: true } } };
+      }
+      const page = vars.cursor ? { nodes: nodes.slice(1), pageInfo: { hasNextPage: false } }
+        : { nodes: nodes.slice(0, 1), pageInfo: { hasNextPage: true, endCursor: "page-2" } };
+      return { repository: { pullRequest: { reviewThreads: { totalCount: 2, ...page } } } };
+    },
+  };
+  assert.equal(await C.closeOutdatedCodexThreads({ gh, repo: "modelplan/modelplan", pr: original, comments }), 0);
+  live = original;
+  assert.equal(await C.closeOutdatedCodexThreads({ gh, repo: "modelplan/modelplan", pr: original, comments }), 1);
+  assert.deepEqual(mutations, ["old"]);
 });

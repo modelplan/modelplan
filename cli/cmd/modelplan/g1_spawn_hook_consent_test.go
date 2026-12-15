@@ -81,7 +81,7 @@ func TestSpendHookCodexRefusalSilentWithRuntimeReading(t *testing.T) {
 	}
 	s, _ = consent.Load(consent.Path())
 	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
-	used, reset := 92.0, now.Add(3*time.Hour)
+	used, reset := 92.0, now.Add(72*time.Hour) // 8% left, 43% of the week to go: tight
 	reading := map[string]any{"schemaVersion": 1, "status": "ok", "observedAt": now, "windows": []quota.Window{{Kind: "weekly", ObservedAt: now, UsedPercent: &used, ResetsAt: &reset}},
 		"admission": map[string]any{"storeEpoch": s.StoreEpoch, "generation": s.Generation, "scope": consent.ScopeCodexRuntimeUsage}}
 	p := filepath.Join(h.st.Dir, "observed", "codex-account.json")
@@ -132,7 +132,7 @@ func TestSpendHookCodexRefusalMidLookupSilent(t *testing.T) {
 	}
 	s, _ = consent.Load(consent.Path())
 	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
-	used, reset := 92.0, now.Add(3*time.Hour)
+	used, reset := 92.0, now.Add(72*time.Hour) // 8% left, 43% of the week to go: tight
 	reading := map[string]any{"schemaVersion": 1, "status": "ok", "observedAt": now, "windows": []quota.Window{{Kind: "weekly", ObservedAt: now, UsedPercent: &used, ResetsAt: &reset}},
 		"admission": map[string]any{"storeEpoch": s.StoreEpoch, "generation": s.Generation, "scope": consent.ScopeCodexRuntimeUsage}}
 	p := filepath.Join(h.st.Dir, "observed", "codex-account.json")

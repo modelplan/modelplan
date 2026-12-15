@@ -33,9 +33,9 @@ function fixture(n) {
  const sync=()=>{for(const [i,s] of data.subscriptions.entries())s.accounts[0].account=structuredClone(account(i));};
  return {data,account,sync};
 }
-const cell=(page,i,row='first')=>page.locator(`.eng-cols > .ec[data-col]`).nth(i).locator(`.qcell[data-row="${row}"]`);
+const cell=(page,i,row='first')=>page.locator(`[data-role=subscription-column][data-col]`).nth(i).locator(`[data-role=quota-cell][data-row="${row}"]`);
 
-for(const [locale,unreadable,usedUp,quotaOnly,reset,stale] of [['en','no reading','used up','Quota only','in 3h20','in 3h20 1h ago'],['zh-CN','读不到','已用完','仅额度','3h20后','3h20后 1h 前']])
+for(const [locale,unreadable,back,quotaOnly,reset,stale] of [['en','no reading','back 3h20','Quota only','in 3h20','in 3h20 1h ago'],['zh-CN','读不到','3h20后恢复','仅额度','3h20后','3h20后 1h 前']])
  test(`CKP-ENG-50 the six cell states on the page (${locale})`,async({page})=>{
   const {data,account,sync}=fixture(6);
   // 0 normal · 1 loading · 2 unreadable · 3 stale · 4 used up · 5 no usage record
@@ -47,18 +47,20 @@ for(const [locale,unreadable,usedUp,quotaOnly,reset,stale] of [['en','no reading
   sync();
   await open(page,data,locale);
   await expect(cell(page,0).locator('.qvalue')).toHaveText('75');await expect(cell(page,0).locator('.qtxt.ql1')).toHaveText(reset);// D474: line 1 = the reset, narrow form (6 columns)
-  await expect(page.locator('.eng-cols > .ec[data-col]').nth(1).locator('.qph')).toHaveCount(3);
-  await expect(page.locator('.eng-cols > .ec[data-col]').nth(1).locator('.qvalue,.qtxt')).toHaveCount(0);
+  await expect(page.locator('[data-role=subscription-column][data-col]').nth(1).locator('.qph')).toHaveCount(3);
+  await expect(page.locator('[data-role=subscription-column][data-col]').nth(1).locator('.qvalue,.qtxt')).toHaveCount(0);
   await expect(cell(page,2).locator('.qvalue')).toHaveText('--');await expect(cell(page,2).locator('.qtxt.dim')).toHaveText(unreadable);
   await expect(cell(page,3).locator('.qtxt.ql1')).toHaveText(stale);// stale: drawn like current, plus its reading age (CKP-ENG-22)
-  await expect(page.locator('.eng-cols > .ec[data-col]').nth(3)).not.toHaveClass(/\bgrey\b/);
-  await expect(cell(page,4).locator('.qvalue')).toHaveText('0');await expect(cell(page,4).locator('.qtxt.ql2.crit')).toHaveText(usedUp);await expect(cell(page,4).locator('.qtxt.ql1')).toHaveText(reset);
-  const [ink,low]=await cell(page,4).evaluate(e=>{const p=document.createElement('i');p.style.color='var(--st-low)';e.append(p);const r=[getComputedStyle(e.querySelector('.qnum')).color,getComputedStyle(p).color];p.remove();return r;});
-  expect(ink,'the used-up number is red').toBe(low);
-  await expect(page.locator('.eng-cols > .ec[data-col]').nth(0).locator('.qrow-t .qq')).toHaveCount(0);
+  await expect(page.locator('[data-role=subscription-column][data-col]').nth(3)).not.toHaveClass(/\bgrey\b/);
+  // D667: used up is grey: 0 in the muted ink, "3h20后恢复" on line 1 in the neutral ink, no red line 2.
+  await expect(cell(page,4).locator('.qvalue')).toHaveText('0');await expect(cell(page,4).locator('.qtxt.ql2')).toHaveCount(0);await expect(cell(page,4).locator('.qtxt.ql1')).toHaveText(back);
+  await expect(cell(page,4)).toHaveClass(/\blv-grey\b/);
+  const [ink,muted]=await cell(page,4).evaluate(e=>{const p=document.createElement('i');p.style.color='var(--lcd-muted)';e.append(p);const r=[getComputedStyle(e.querySelector('.qnum')).color,getComputedStyle(p).color];p.remove();return r;});
+  expect(ink,'the used-up number is the muted ink, not red').toBe(muted);
+  await expect(page.locator('[data-role=subscription-column][data-col]').nth(0).locator('.qrow-t .qq')).toHaveCount(0);
   // D474 §3.1: English holds five columns a page, so the sixth subscription is the first column of page 2.
-  if(locale==='en')await page.locator('[data-bpage="1"]').click();
-  await expect(page.locator('.eng-cols > .ec[data-col]').nth(locale==='en'?0:5).locator('.qrow-t .qq')).toHaveText(quotaOnly);
+  if(locale==='en')await page.locator('[data-role=subscription-page-key][data-bpage="1"]').click();
+  await expect(page.locator('[data-role=subscription-column][data-col]').nth(locale==='en'?0:5).locator('.qrow-t .qq')).toHaveText(quotaOnly);
  });
 
 test('CKP-ENG-50 hovering a reading with an unknown reset shows it (macrevb-1020-2)',async({page})=>{
@@ -70,15 +72,15 @@ test('CKP-ENG-50 hovering a reading with an unknown reset shows it (macrevb-1020
  await expect(page.locator('.hc-card')).not.toContainText('reset time unknown',{timeout:2000});
 });
 
-test('CKP-ENG-54 an alert washes its column; a stale or unreadable one does not',async({page})=>{
+test('D667 (supersedes CKP-ENG-54) no column is washed, alert or not',async({page})=>{
  const {data,account,sync}=fixture(3);
  for(const i of [0,1,2])account(i).windows[0].remainingPercent=10;
  Object.assign(account(1),{valueState:'retained',observedAt:iso(-90)});
  Object.assign(account(2),{valueState:'none',observedAt:null,lastFailure:{at:iso(-1),code:'network'}});
  sync();await open(page,data);
- const cols=page.locator('.eng-cols > .ec[data-col]');
- await expect(cols.nth(0)).toHaveClass(/\btint-red\b/);
- await expect(cols.nth(1)).not.toHaveClass(/\btint-/);await expect(cols.nth(2)).not.toHaveClass(/\btint-/);
+ const cols=page.locator('[data-role=subscription-column][data-col]');
+ for(const i of [0,1,2])await expect(cols.nth(i)).not.toHaveClass(/\btint-/);
+ expect(await cols.nth(0).evaluate(e=>getComputedStyle(e).backgroundColor)).toBe('rgba(0, 0, 0, 0)');
 });
 
 for(const [locale,text,retry,reason] of [['en','12 min ago','Retry','no new data'],['zh-CN','12 分钟前','重试','读不到新数据']])
@@ -105,51 +107,52 @@ test('C27 failing reads put no dot on the 全部 key; the column says 失败 and
  await expect(page.locator('.ek-all .ek-stale')).toHaveCount(0);
  await expect(cell(page,1).locator('.qvalue')).toHaveText('75');await expect(cell(page,1).locator('.qtxt.ql1')).toHaveText('Stale·2h');
 });
-test('D376 one page: no pager, no strip, the keys keep full height',async({page})=>{
+test('D376/D612 one page: no page key, no strip, the keys keep full height',async({page})=>{
  const {data}=fixture(3);await open(page,data);
- await expect(page.locator('.eng-pg')).toHaveCount(0);
- const [all,sub]=await Promise.all([page.locator('.ek-all').boundingBox(),page.locator('.eng-keys .ek[data-sub]').first().boundingBox()]);
+ await expect(page.locator('.eng-pk')).toHaveCount(0);await expect(page.locator('.eng-pgn')).toHaveCount(0);
+ const [all,sub]=await Promise.all([page.locator('.ek-all').boundingBox(),page.locator('.eng-keys [data-role=scope-key][data-sub]').first().boundingBox()]);
  expect(all.height).toBe(sub.height);
- const [eng,lcd]=await Promise.all([page.locator('.ck-eng').boundingBox(),page.locator('.eng-lcd').boundingBox()]);
+ const [eng,lcd]=await Promise.all([page.locator('[data-role=quota-panel]').boundingBox(),page.locator('.eng-lcd').boundingBox()]);
  expect(Math.abs(eng.y+eng.height-(lcd.y+lcd.height)),'the table reclaims the strip row').toBeLessThanOrEqual(1);
 });
 
-test('CKP-ENG-01/03 D376 seven subscriptions: the pager sits under the 全部 key, the table reclaims the strip, the reserve row stays whole',async({page})=>{
+test('CKP-ENG-01/03 D612 seven subscriptions: one hull page key beside the strip end (outside the table frame), 全部 keeps its full height, the table reclaims the strip, the reserve row stays whole',async({page})=>{
  const {data,account,sync}=fixture(7);
  account(6).observedAt=iso(-60);
  for(const s of data.details.subscriptions)s.credits={balance:2368,observedAt:iso(-3)};
  sync();await open(page,data);
- await expect(page.locator('.eng-pg')).toBeVisible();await expect(page.locator('.eng-pgn')).toHaveText('1/2');
- await expect(page.locator('.eng-pgn')).toHaveAttribute('aria-label','Page 1 of 2');
- await expect(page.locator('.eng-foot,.ck-eng .eng-upd')).toHaveCount(0);
- const [lcd,pager,all,eng,reserve]=await Promise.all(['.eng-lcd','.eng-pg','.ek-all','.ck-eng','.eng-cols > .ec[data-col] .qrow-r'].map(s=>page.locator(s).first().boundingBox()));
- expect(pager.y,'under the 全部 key').toBeGreaterThanOrEqual(all.y+all.height-1);
- expect(pager.x).toBeGreaterThanOrEqual(all.x-1);expect(pager.x+pager.width,'fits the key width').toBeLessThanOrEqual(all.x+all.width+1);
- expect(pager.y+pager.height,'above the table').toBeLessThanOrEqual(lcd.y+1);
+ await expect(page.locator('.eng-pk-next')).toBeVisible();await expect(page.locator('.eng-pk-prev')).toHaveCount(0);await expect(page.locator('.eng-pgn')).toHaveAttribute('data-page','0');
+ await expect(page.locator('.eng-pk-next .eng-pk-n')).toHaveText('2');
+ await expect(page.locator('.eng-pgn')).toHaveAttribute('aria-label',/^Subscriptions, showing 1 to 5 of 7$/);
+ await expect(page.locator('.eng-foot,[data-role=quota-panel] .eng-upd')).toHaveCount(0);
+ const [lcd,pager,all,sub,eng,reserve]=await Promise.all(['.eng-lcd','.eng-pk-next','.ek-all','.eng-keys .ek[data-sub]','.ck-eng','.eng-cols > .ec[data-col] .qrow-r'].map(s=>page.locator(s).first().boundingBox()));
+ expect(all.height,'全部 has the full key height').toBe(sub.height);
+ expect(pager.x,'beyond the table frame').toBeGreaterThanOrEqual(lcd.x+lcd.width);expect(pager.width).toBeCloseTo(9,0);
+ expect(Math.abs(pager.y-sub.y),'on the strip row').toBeLessThanOrEqual(0.5);expect(Math.abs(pager.height-sub.height)).toBeLessThanOrEqual(0.5);
  expect(Math.abs(eng.y+eng.height-(lcd.y+lcd.height)),'the table reclaims the old strip row').toBeLessThanOrEqual(1);
  expect(reserve.y+reserve.height,'the reserve row is whole inside the table').toBeLessThanOrEqual(lcd.y+lcd.height+0.5);
- await expect(page.locator('.eng-cols > .ec[data-col]').first().locator('.qrow-r .qrv-p')).toHaveText('Credits 2,368');
- // Page 2: the seventh subscription alone; the paged empty bays stay blank (CKP-ENG-03).
- await page.locator('.eng-pk[data-bpage="1"]').click();
- await expect(page.locator('.eng-pgn')).toHaveText('2/2');
- await expect(page.locator('.ec-add')).toHaveCount(0);
- const reserve2=await page.locator('.eng-cols > .ec[data-col] .qrow-r').first().boundingBox(),lcd2=await page.locator('.eng-lcd').boundingBox();
+ await expect(page.locator('[data-role=subscription-column][data-col]').first().locator('.qrow-r .qrv-p')).toHaveText('Credits 2,368');
+ // Page 2: the seventh subscription alone; the last page offers the one add slot (D612) and the key moves to the left.
+ await page.locator('.eng-pk[data-role=subscription-page-key][data-bpage="1"]').click();
+ await expect(page.locator('.eng-pgn')).toHaveAttribute('data-page','1');
+ await expect(page.locator('.ec-add')).toHaveCount(1);await expect(page.locator('.eng-pk-next')).toHaveCount(0);await expect(page.locator('.eng-pk-prev .eng-pk-n')).toHaveText('5');
+ const reserve2=await page.locator('[data-role=subscription-column][data-col] .qrow-r').first().boundingBox(),lcd2=await page.locator('.eng-lcd').boundingBox();
  expect(reserve2.y+reserve2.height).toBeLessThanOrEqual(lcd2.y+lcd2.height+0.5);
 });
 
 test('sampling 11-22: the lower corners of All select All without paging',async({page})=>{
  const {data}=fixture(7);await open(page,data);
  for(const side of ['left','right']){
-  await page.locator('.eng-keys .ek[data-sub]').first().click();
+  await page.locator('.eng-keys [data-role=scope-key][data-sub]').first().click();
   await expect(page.locator('.ek-all')).toHaveAttribute('aria-pressed','false');
   const box=await page.locator('.ek-all').boundingBox();
   await page.mouse.click(side==='left'?box.x+2:box.x+box.width-2,box.y+box.height-1);
   await expect(page.locator('.ek-all')).toHaveAttribute('aria-pressed','true');
-  await expect(page.locator('.eng-pgn')).toHaveText('1/2');
+  await expect(page.locator('.eng-pgn')).toHaveAttribute('data-page','0');
  }
- const arrow=await page.locator('.eng-pk[data-bpage="1"]').boundingBox();
- await page.mouse.click(arrow.x-0.5,arrow.y+arrow.height/2);
- await expect(page.locator('.eng-pgn')).toHaveText('2/2');
+ const arrow=await page.locator('.eng-pk[data-role=subscription-page-key][data-bpage="1"]').boundingBox();
+ await page.mouse.click(arrow.x+arrow.width/2,arrow.y+arrow.height/2);
+ await expect(page.locator('.eng-pgn')).toHaveAttribute('data-page','1');
 });
 
 // D464 (reverses CKP-ENG-53's drop order): tokens never drop; speed drops before ≈cost.
@@ -157,7 +160,7 @@ test('D464 five English columns (a page): tokens never drop; speed drops before 
  const {data,sync}=fixture(5);
  for(const s of data.details.subscriptions)s.today=[{...s.today[0],observedOutputTokens:212e6,generationTps:52}];
  sync();await open(page,data);
- const row=page.locator('.eng-cols > .ec[data-col]').first().locator('.qrow-t');
+ const row=page.locator('[data-role=subscription-column][data-col]').first().locator('.qrow-t');
  const shown=async sel=>(await row.locator(sel).count())>0&&await row.locator(sel).first().evaluate(e=>getComputedStyle(e).display!=='none');
  const fits=await row.evaluate(e=>e.scrollWidth<=e.clientWidth);
  expect(fits,'the row never overflows').toBe(true);
@@ -189,9 +192,9 @@ for(const [locale,text,key] of [['en','No subscriptions yet','Connect your first
  test(`CKP-ENG-57 / b8-owner-55 no subscriptions: one line, one way in (the Overview key), faders and strip stay dark (${locale})`,async({page})=>{
   const {data}=fixture(1);for(const r of data.projection.rows)r.surfaces=r.surfaces.filter(s=>s!=='dock');
   await open(page,data,locale);
-  await expect(page.locator('.ck-eng .ec-empty')).toHaveText(text);
+  await expect(page.locator('[data-role=quota-panel] .ec-empty')).toHaveText(text);
   // Accounts are read but none is shown here: the text link opens Settings › Subscriptions as before.
-  await page.locator('.ck-eng .ec-empty-link').click();
+  await page.locator('[data-role=quota-panel] .ec-empty-link').click();
   expect(await page.evaluate(()=>window.sent.filter(m=>m.type==='action').at(-1)?.action)).toBe('openSettingsSubscriptions');
   await expect(page.locator('#cockpit')).toHaveAttribute('data-engine-empty','true');
   expect(await page.locator('.dk-fad').evaluate(e=>getComputedStyle(e).filter)).toContain('brightness');
@@ -214,7 +217,7 @@ for(const [range,label,tokens,cost] of [['today','Today','12k','≈$3'],['7d','7
  test(`G3-156 CKP-ENG-53 the range row follows the ${range} key: label, ≈cost, tokens and speed`,async({page})=>{
   const {data,sync}=fixture(3);withHistory(data);sync();await open(page,data,'en',range);
   await expect(page.locator('.lb-t')).toHaveText(label);
-  const row=page.locator('.eng-cols > .ec[data-col]').first().locator('.qrow-t');
+  const row=page.locator('[data-role=subscription-column][data-col]').first().locator('.qrow-t');
   await expect(row.locator('.qq')).toHaveCount(0);
   await expect(row.locator('.qcost')).toHaveText(cost);
   await expect(row.locator('.qtokens')).toHaveText(tokens);
@@ -223,7 +226,7 @@ for(const [range,label,tokens,cost] of [['today','Today','12k','≈$3'],['7d','7
 for(const range of ['today','7d','30d'])
  test(`G3-156 D464 five English columns, ${range}: the row never overflows and drops speed before ≈cost, never the tokens`,async({page})=>{
   const {data,sync}=fixture(5);withHistory(data);sync();await open(page,data,'en',range);
-  const row=page.locator('.eng-cols > .ec[data-col]').first().locator('.qrow-t');
+  const row=page.locator('[data-role=subscription-column][data-col]').first().locator('.qrow-t');
   const shown=async sel=>(await row.locator(sel).count())>0&&await row.locator(sel).first().evaluate(e=>getComputedStyle(e).display!=='none');
   expect(await row.evaluate(e=>e.scrollWidth<=e.clientWidth)).toBe(true);
   expect(await shown('.qtokens'),'tokens stay').toBe(true);
@@ -235,6 +238,6 @@ test('G3-156 the range row says no usage in the range, not "quota only", when hi
   for(const s of data.history.subscriptions)for(const x of s.sources){x.recent7d={...x.recent7d,observedRequests:0,eligibleRequests:0,outputTokens:0,totalTokens:0};x.recent30d={...x.recent30d,observedRequests:0,eligibleRequests:0,outputTokens:0,totalTokens:0};}
   data.history.cost.daily=[];data.details.subscriptions.forEach(s=>{s.today=[];});
   sync();await open(page,data,'en',range);
-  await expect(page.locator('.eng-cols > .ec[data-col]').first().locator('.qrow-t .qq')).toHaveText(text);
+  await expect(page.locator('[data-role=subscription-column][data-col]').first().locator('.qrow-t .qq')).toHaveText(text);
  }
 });

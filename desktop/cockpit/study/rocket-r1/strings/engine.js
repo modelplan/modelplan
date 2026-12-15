@@ -55,7 +55,7 @@ register('eng', {
   balance: ['lcd', '余额 {v}', 'Balance {v}'], // G3-109: a money balance in the reserve row
   creditWords: ['lcd', '{n} 点', {"one": "{n} credit", "other": "{n} credits"}],
   other: ['silk', '额外', 'Extra'], // a window of unknown kind (row three, D417)
-  extra: ['silk', '额外', 'Extra'], // D417: heading of the third row when its columns name different windows (each cell names its own)
+  extra: ['silk', '额外', 'Extra'], // D417/D667: heading of the third row on every page (each cell names its own window)
   // round D2: each quota cell's period tag (the extras use extra.name: Fable·周)
   t5h: ['lcd', '5小时', '5h'],
   tDay: ['lcd', '日', 'day'],
@@ -80,6 +80,9 @@ register('eng', {
   // (amber or red only when it runs out before the reset), else empty (D522). Narrow cells use the short forms.
   resetLine: ['lcd', '{t} 后重置', 'resets in {t}'],
   resetNarrow: ['lcd', '{t}后', 'in {t}'],
+  // D667: a used-up window's line 1 says when it comes back, in the same neutral ink (no red, no 已用完 beside it).
+  restoreLine: ['lcd', '{t}后恢复', 'back in {t}'],
+  restoreNarrow: ['lcd', '{t}后恢复', 'back {t}'],
   estLine: ['lcd', RUN_OUT.relative.zh, RUN_OUT.relative.en],
   estNarrow: ['lcd', RUN_OUT.narrow.zh, RUN_OUT.narrow.en],
   // D504: weekly or monthly window, reset within 12 h, 25 % or more left, no run-out forecast: line 2 in cockpit teal.
@@ -144,7 +147,15 @@ register('eng', {
   pgNextAria: ['aria', '下一页订阅', 'Next subscriptions'],
   pgAria: ['aria', '第 {p} 页，共 {n} 页', 'Page {p} of {n}'],
   pgAlert: ['aria', '第 {p} 页有{lv}的订阅', 'page {p} has a {lv} subscription'],
-});
+  // D612 hull page key: the group name, the key's value (the page it opens), its alert clause, the hover card and the menu.
+  pgGroupAria: ['aria', '订阅，显示第 {a} 到 {b} 个，共 {n} 个', 'Subscriptions, showing {a} to {b} of {n}'],
+  pgRange: ['aria', '第 {a} 到 {b} 个，共 {n} 个', '{a} to {b} of {n}'],
+  pgAlertName: ['aria', '{k} 号 {name} 有提醒', '{k} {name} has an alert'],
+  pgCardNext: ['text', '下一页 · {a}–{b}', 'Next · {a}–{b}'],
+  pgCardPrev: ['text', '上一页 · {a}–{b}', 'Previous · {a}–{b}'],
+  pgMore: ['text', '还有 {n} 个', '{n} more'],
+  // The ALERT list's tail for a subscription that is on another page of the strip.
+  pgOn: ['text', '在第 {p} 页', 'on page {p}'],});
 
 // Extra quotas (专项): the name with its period, shared by the engine table, the hover card, the Main screen and the
 // alerts (core.js builds the label). In a narrow column the name shrinks to a short tag (F·周, MCP).

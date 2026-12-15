@@ -25,7 +25,9 @@ type Stamp struct {
 type View struct {
 	QuotaReport               quota.Report
 	PublicModels              []digest.Model
-	PublicSpeedTiers          []digest.SpeedTier // the same publication's speed tiers (API price multipliers, WP-06)
+	PublicCheckedAt           time.Time                 // from the publication that supplied the models and prices
+	PublicMultipliers         []digest.MultiplierWindow // the same publication's multiplier windows (DeepSeek off-peak, D543)
+	PublicSpeedTiers          []digest.SpeedTier        // the same publication's speed tiers (API price multipliers, WP-06)
 	Stamp                     Stamp
 	Projection                rows.Projection
 	ActivityObserved          bool // this view uses the engine activity observer for adapted tools
@@ -49,6 +51,9 @@ type CredentialNeed struct {
 	Provider    string
 	Scope       string
 	Interactive bool
+
+	// The engine records the refresh trigger on the operation before opening it.
+	manualRefresh bool
 }
 
 // Backend is U3's seam to the shared U2 consent/read-state implementation. Get
@@ -151,6 +156,11 @@ func ResetEventsEnabled(ctx context.Context) bool {
 	return enabled
 }
 
+// CapabilityResetEventFallbackV1 opts into reset events reported by the AIhot API while the
+// publication is stale or failing (D559). Their source.kind is "aihot-fallback": a report that
+// ModelPlan has not confirmed. Without the capability such events are never sent.
+const CapabilityResetEventFallbackV1 = "resetEventFallbackV1"
+
 // CapabilityResetEventLinksV1 opts into typed links on reset events.
 const CapabilityResetEventLinksV1 = "resetEventLinksV1"
 
@@ -165,6 +175,16 @@ func ResetEventLinksEnabled(ctx context.Context) bool {
 const CapabilityCockpitDetailsV1 = "cockpitDetailsV1"
 
 const CapabilityAccountTodayV1 = "accountTodayV1"
+
+// CapabilityAPIAccountsV1 (D544) opts in to rows.Account.Kind "api" and rows.Credits.Baseline.
+const CapabilityAPIAccountsV1 = "apiAccountsV1"
+
+type apiAccountsContextKey struct{}
+
+func APIAccountsEnabled(ctx context.Context) bool {
+	enabled, _ := ctx.Value(apiAccountsContextKey{}).(bool)
+	return enabled
+}
 
 type accountTodayContextKey struct{}
 
@@ -181,7 +201,7 @@ func CockpitDetailsEnabled(ctx context.Context) bool {
 }
 
 // CapabilityCockpitModelsV1 opts in to every published model's public data in the cockpit
-// details, for the launch field and the frontier. The three-model publication field is unchanged.
+// details, for the Model Map and the frontier. The three-model publication field is unchanged.
 const CapabilityCockpitModelsV1 = "cockpitModelsV1"
 
 type cockpitModelsContextKey struct{}

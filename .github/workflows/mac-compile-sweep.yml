@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# Sweep for a missing mac-compile (owner D374, 11-21). The trigger run can be missed: #1129 head 4ec0791 never got a
+# Sweep for a missing mac-compile (11-21). The trigger run can be missed: a PR head once never got a
 # "mac-compile trigger" run (it was ready while based on another branch, then retargeted to main; fixed in
 # mac-compile-trigger.yml by running on a base change). Every ~10 minutes this finds the open ready PRs that change
 # desktop/native and have no mac-compile status or run at their head, and dispatches mac-compile.yml with pr and sha;

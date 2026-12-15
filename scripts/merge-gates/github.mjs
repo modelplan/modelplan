@@ -127,5 +127,5 @@ export function client({ token, repo, api = "https://api.github.com" }) {
     if (json?.errors?.length) throw new Error(`graphql: ${JSON.stringify(json.errors).slice(0, 200)}`);
     return json?.data;
   }
-  return { get, all, runJobs, confirmJobAttempts, post, patch, graphql, rateLimit, stats };
+  return { get, pages, all, runJobs, confirmJobAttempts, post, patch, graphql, rateLimit, stats };
 }

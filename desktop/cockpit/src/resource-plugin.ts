@@ -114,7 +114,7 @@ const pressureWords=(c:PluginContext,s:ResourceSample):PluginWords=>{
 // arc drops a leader line from its left foot to its own row below the radar: the name under the line, the number, the
 // detail, and a history sparkline when there is history. The arcs are the bars, so the rows draw none. Network has no
 // 100 % so it is never an arc: one text row at the bottom. Radar details (owner): faint range rings, ticks every 10 %,
-// bearing spokes, an amber/red tick at 80/90 %, and a static sweep glow. D397: nothing moves at idle; the host draws
+// bearing spokes, an amber/red tick at 80/90 %, and a static sweep (D667: no halo or tinted disc). D397: nothing moves at idle; the host draws
 // again only on a reading, a repaint or a size change, and this code starts no frame loop or timer.
 const SVG='http://www.w3.org/2000/svg';
 type Arc='cpu'|'memory'|'disk';
@@ -139,7 +139,8 @@ const MIN_VALUE_ROW=15,MIN_TEXT_ROW=13.5,ROW_COUNT=5,VALUE_ROWS=3,TEXT_ROWS=ROW_
 const VALUE_ROW=19.6;
 export function radarLayout(width:number,height:number):RadarLayout {
   const W=Math.max(60,width),H=Math.max(80,height),pad=4,tick=9,fs=W>170?10:9.5;
-  const bw=Math.max(7,Math.min(13,W*0.065)),gap=Math.max(3,bw*0.4);
+  // D548 mock: thin rings (about 70 % of the old band) with a wider gap between them.
+  const bw=Math.max(5.5,Math.min(9.5,W*0.047)),gap=Math.max(3.5,bw*0.62);
   const labelRoom=Math.ceil(textWidth('CPU',fs)+3)+1;// the room left of the outermost foot for the "CPU" label
   const fixed=pad+tick+bw+3+4;// everything above and below the radar and rows that is not the radar's radius
   const r0wide=W/2-labelRoom;
@@ -165,7 +166,6 @@ const arcPath=(cx:number,cy:number,r:number,v:number)=>{const [x,y]=polar(cx,cy,
 const arcSpan=(cx:number,cy:number,r:number,a:number,b:number)=>{const [x0,y0]=polar(cx,cy,r,a),[x1,y1]=polar(cx,cy,r,b);return `M${x0.toFixed(2)},${y0.toFixed(2)}A${r.toFixed(2)},${r.toFixed(2)} 0 0 1 ${x1.toFixed(2)},${y1.toFixed(2)}`;};
 /** D548: segments of a full arc, and the afterglow's opacity at the start (the head is 1). */
 const ARC_SEGMENTS=60,ARC_TAIL=0.15;
-let radarSerial=0;
 /** Paints the R1 radar into the host's clipped area with cockpit tokens (column and big screen). */
 function drawRadar(c:PluginDrawContext,state:unknown):void {
   const samples=statesOf(state),last=samples[samples.length-1];if(!last||c.width<=0||c.height<=0)return;
@@ -179,32 +179,35 @@ function drawRadar(c:PluginDrawContext,state:unknown):void {
   const svg=node('svg',{class:'pl-draw-chart pl-radar',width:W,height:H,viewBox:`0 0 ${W} ${H}`,role:'group',
     'aria-label':[...ARCS.map(a=>`${tags[a].full} ${pct(value[a])}%`),...(net?[`${netName} ${net}`]:[]),`${w('plugin.resourcesPressure').full} ${pressureWords(c,last).full}`].join(' · ')});
   const {cx,cy,scale,r,bw,fs,vfs,pad}=L,f=(n:number)=>n.toFixed(2);
-  // D548: the disc carries a slightly brighter tint, strongest at the centre (the C2b-F2 mock).
-  const gid=`pl-radar-disc-${++radarSerial}`;
-  {const defs=node('defs',{},svg),g=node('radialGradient',{id:gid,gradientUnits:'userSpaceOnUse',cx:f(cx),cy:f(cy),r:f(scale)},defs);
-   for(const [o,op] of [[0,0.17],[0.7,0.08],[1,0.04]] as const)node('stop',{offset:o,'stop-color':T.ok,'stop-opacity':op},g);
-   node('path',{'data-disc':'',d:`M${f(cx)},${f(cy)}L${f(cx-scale)},${f(cy)}A${f(scale)},${f(scale)} 0 0 1 ${f(cx+scale)},${f(cy)}Z`,fill:`url(#${gid})`},svg);}
+  // D667 (restraint pass): no tinted disc behind the radar; the screen stays flat black glass.
   // Range rings and bearing spokes inside the innermost arc, faint.
   const inner=r[2]-bw/2-2;
   for(const k of [0.36,0.7])if(inner*k>4)node('path',{'data-ring':'',d:arcPath(cx,cy,inner*k,100),fill:'none',stroke:T.muted,'stroke-opacity':0.35,'stroke-width':0.7,'stroke-dasharray':'2 3'},svg);
   for(const b of [25,50,75]){const [x0,y0]=polar(cx,cy,inner*0.2,b),[x1,y1]=polar(cx,cy,scale,b);
     node('line',{'data-bearing':b,x1:f(x0),y1:f(y0),x2:f(x1),y2:f(y1),stroke:T.muted,'stroke-opacity':0.22,'stroke-width':0.7},svg);}
+  // The arcs: a ghost track and the value in its status colour.
+  ARCS.forEach((a,i)=>{
+    node('path',{'data-track':a,d:arcPath(cx,cy,r[i]!,100),fill:'none',stroke:T.rule,'stroke-width':f(bw)},svg);
+    // D548: the reading is a bright head with an afterglow fading linearly along the arc, 100 % at the head to 15 % at the start.
+    // The afterglow is nested layers (layer j runs from step j to the head), so no two pieces meet edge to edge: the
+    // opacity at step k is 1-(1-a_0)...(1-a_k) = ARC_TAIL + (1-ARC_TAIL)*k/(n-1), with no seams between the steps.
+    const g=node('g',{'data-arc':a,'data-value':pct(value[a]),fill:'none',stroke:tone(lv[a]),'stroke-width':f(bw)},svg);
+    if(value[a]>0){const top=Math.max(0.5,value[a]),n=Math.max(1,Math.round(top*ARC_SEGMENTS/100));
+      let prev=0;
+      for(let k=0;k<n;k++){const want=n>1?ARC_TAIL+(1-ARC_TAIL)*k/(n-1):1,alpha=1-(1-want)/(1-prev);prev=want;
+        node('path',{'data-seg':k,d:arcSpan(cx,cy,r[i]!,top*k/n,top),'stroke-opacity':f(alpha)},g);}
+      // The head: a round, fully bright end centred on the reading (D667: no halo around it).
+      const [hx,hy]=polar(cx,cy,r[i]!,top);
+      node('circle',{'data-head':a,cx:f(hx),cy:f(hy),r:f(bw/2),fill:tone(lv[a]),stroke:'none'},g);}
+  });
   // D548: one still sweep line at the overall load (the higher of CPU and memory) in that metric's own colour, with a
-  // faint wedge trailing it (never animated, D397).
+  // faint wedge trailing it (never animated, D397). Drawn over the rings (the mock's line crosses them), so it stays visible.
   const sweepArc:Arc=value.memory>value.cpu?'memory':'cpu',load=Math.min(100,Math.max(0,value[sweepArc]));
   const sweep=node('g',{'data-sweep':sweepArc,'data-load':pct(load)},svg);
   if(load>0)for(const [back,op] of [[14,0.04],[9,0.06],[5,0.09],[2,0.12]] as const){const from=Math.max(0,load-back);if(from>=load)continue;
     const [ax,ay]=polar(cx,cy,scale,from),[bx,by]=polar(cx,cy,scale,load);
     node('path',{d:`M${f(cx)},${f(cy)}L${f(ax)},${f(ay)}A${f(scale)},${f(scale)} 0 0 1 ${f(bx)},${f(by)}Z`,fill:tone(lv[sweepArc]),'fill-opacity':op},sweep);}
-  {const [x,y]=polar(cx,cy,scale,load);node('line',{x1:f(cx),y1:f(cy),x2:f(x),y2:f(y),stroke:tone(lv[sweepArc]),'stroke-opacity':0.85,'stroke-width':1},sweep);}
-  // The arcs: a ghost track and the value in its status colour.
-  ARCS.forEach((a,i)=>{
-    node('path',{'data-track':a,d:arcPath(cx,cy,r[i]!,100),fill:'none',stroke:T.rule,'stroke-width':f(bw)},svg);
-    // D548: the reading is a bright head with an afterglow fading linearly along the arc, 100 % at the head to 15 % at the start.
-    const g=node('g',{'data-arc':a,'data-value':pct(value[a]),fill:'none',stroke:tone(lv[a]),'stroke-width':f(bw)},svg);
-    if(value[a]>0){const top=Math.max(0.5,value[a]),n=Math.max(1,Math.round(top*ARC_SEGMENTS/100));
-      for(let k=0;k<n;k++)node('path',{'data-seg':k,d:arcSpan(cx,cy,r[i]!,top*k/n,top*(k+1)/n),'stroke-opacity':f(n>1?ARC_TAIL+(1-ARC_TAIL)*k/(n-1):1)},g);}
-  });
+  {const [x,y]=polar(cx,cy,scale,load);node('line',{x1:f(cx),y1:f(cy),x2:f(x),y2:f(y),stroke:tone(lv[sweepArc]),'stroke-opacity':0.95,'stroke-width':1.3,'stroke-linecap':'round'},sweep);}
   // The scale: thin outer arc, a tick every 10 % (longer at 0 / 50 / 100), amber and red ticks at 80 and 90 %.
   node('path',{d:arcPath(cx,cy,scale,100),fill:'none',stroke:T.muted,'stroke-opacity':0.6,'stroke-width':0.7},svg);
   for(let t=0;t<=100;t+=10){const len=t%50===0?5.5:3.5,[x0,y0]=polar(cx,cy,scale,t),[x1,y1]=polar(cx,cy,scale+len,t);
@@ -212,8 +215,8 @@ function drawRadar(c:PluginDrawContext,state:unknown):void {
   for(const [t,ink] of [[LEVEL_AMBER,T.mid],[LEVEL_RED,T.low]] as const){const [x0,y0]=polar(cx,cy,scale,t),[x1,y1]=polar(cx,cy,scale+7,t);
     node('line',{'data-threshold':t,x1:f(x0),y1:f(y0),x2:f(x1),y2:f(y1),stroke:ink,'stroke-width':1.4},svg);}
   node('line',{x1:pad,x2:W-pad,y1:f(cy+bw/2+0.5),y2:f(cy+bw/2+0.5),stroke:T.muted,'stroke-opacity':0.5,'stroke-width':0.8},svg);
-  const s=Math.max(4,Math.min(9,scale*0.1));
-  node('path',{d:`M${f(cx)},${f(cy-s*1.9)}L${f(cx+s)},${f(cy-1)}L${f(cx)},${f(cy-s*0.55)}L${f(cx-s)},${f(cy-1)}Z`,fill:'none',stroke:T.mid,'stroke-width':1.2,'stroke-linejoin':'round'},svg);
+  // The sweep's pivot: a small light dot at the centre (D548 mock). No glyph here; a plugin never wears a rocket (D498).
+  node('circle',{'data-centre':'',cx:f(cx),cy:f(cy),r:f(Math.max(1.8,Math.min(3,scale*0.03))),fill:T.ink,'fill-opacity':0.85},svg);
   // The rows (D465): five rows share the height below the radar. Each arc drops a leader from its left foot to its own
   // row: the name left of the leader, the number right of all leaders, then a sparkline and a side value. Nothing is
   // cut: the side value gives way first (full, short, none), then the sparkline; a name that would not fit uses its short

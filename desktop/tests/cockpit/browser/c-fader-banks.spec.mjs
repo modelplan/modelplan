@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// QA 11-08 / owner: one fader per model, three per bank, paged with ◀ ▶ and [ ] (CKP-FAD-01, CKP-FAD-02, CKP-FAD-15).
+// QA 11-08 / owner: one fader per model, three per bank, paged with ◀ ▶ and ⇧[ ⇧] (CKP-FAD-01, CKP-FAD-02, CKP-FAD-15; D667 gave the bare [ ] to the time range).
 // The built page through its normal bridge; synthetic data only.
 import {test,expect} from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import {appearance,commands,pageId,shell,excludePortholeFlicker} from '../fixture.mjs';
@@ -42,11 +42,11 @@ test('CKP-FAD-01 one fader per model beyond the engine three, three per bank, mo
  for(const label of await page.locator('.fd-strip[aria-label]').evaluateAll(l=>l.map(e=>e.getAttribute('aria-label'))))expect(label).not.toContain('xai-1');
 });
 
-test('CKP-FAD-15 [ and ] page the banks like ◀ ▶',async({page})=>{
+test('CKP-FAD-15 / D667 ⇧[ and ⇧] page the banks like ◀ ▶',async({page})=>{
  await open(page,fixture());
- await page.keyboard.press(']');await expect(page.locator('.bank-lcd')).toHaveText('Bank 2/3');
- await page.keyboard.press(']');await expect(page.locator('.bank-lcd')).toHaveText('Bank 3/3');
- await page.keyboard.press('[');await expect(page.locator('.bank-lcd')).toHaveText('Bank 2/3');
+ await page.keyboard.press('Shift+BracketRight');await expect(page.locator('.bank-lcd')).toHaveText('Bank 2/3');
+ await page.keyboard.press('Shift+BracketRight');await expect(page.locator('.bank-lcd')).toHaveText('Bank 3/3');
+ await page.keyboard.press('Shift+BracketLeft');await expect(page.locator('.bank-lcd')).toHaveText('Bank 2/3');
  await page.locator('[data-bank="-1"]').click();await expect(page.locator('.bank-lcd')).toHaveText('Bank 1/3');
 });
 
@@ -61,11 +61,12 @@ test('CKP-FAD-01 three models or fewer keep one bank and no pager',async({page})
 test('build 14c: a trial on a fader with no live session draws the trial and the chart, with no current stand-in',async({page})=>{
  await open(page,fixture());
  const idle=page.locator('.fd-ch:not(.empty)').nth(2);await expect(idle.locator('.fd-strip')).toHaveAttribute('aria-label',/^Synthetic lineup-1:/);
- await idle.locator('.fd-strip').click();const screen=page.locator('.mfd-page.pg-compare');await expect(screen).toBeVisible();
+ await idle.locator('.fd-strip').click();const screen=page.locator('[data-role=screen-page][data-page-id=compare]');await expect(screen).toBeVisible();
  await screen.locator('.cmp-lad [data-mfd="try:Low"]').click();
  await expect(screen.locator('.er-now.ref')).toContainText('Ref ★');
  const gauges=screen.locator('.er-cols');
- await expect(gauges.locator('[data-role="current"]')).toHaveCount(0);
+ // b10-owner-166: the baseline is always drawn; with no reported current it is the gold ★ reference ("ref")
+ await expect(gauges.locator('.ev-cur.ref[data-role="current"]')).toHaveCount(2);await expect(gauges.locator('.eg-cur.ref')).toHaveCount(2);
  // Low against the top effort (Med: ability 40, cost 2): cost 50 %, ability 75 %.
  await expect(gauges.locator('.ev[data-role="trial"]')).toHaveText(['50%','75%']);
  const chart=screen.locator('svg.cmp-chart');await expect(chart).toHaveCount(1);
@@ -88,7 +89,7 @@ test('CKP-FAD-16 the row is capped at 12 faders; a model used in the last 7 days
  await open(page,crowded());
  await expect(page.locator('.bank-lcd')).toHaveText('Bank 1/4');
  expect(await names(page)).toEqual(['Synthetic own-16','Synthetic own-01','Synthetic own-02']);
- await page.keyboard.press(']');await page.keyboard.press(']');await page.keyboard.press(']');await expect(page.locator('.bank-lcd')).toHaveText('Bank 4/4');
+ await page.keyboard.press('Shift+BracketRight');await page.keyboard.press('Shift+BracketRight');await page.keyboard.press('Shift+BracketRight');await expect(page.locator('.bank-lcd')).toHaveText('Bank 4/4');
  expect(await names(page)).toHaveLength(3);
  const all=[];for(const l of await page.locator('.fd-strip[aria-label]').evaluateAll(l=>l.map(e=>e.getAttribute('aria-label'))))all.push(l);
  for(const label of all){expect(label).not.toContain('xai-1');expect(label).not.toContain('old-1');}

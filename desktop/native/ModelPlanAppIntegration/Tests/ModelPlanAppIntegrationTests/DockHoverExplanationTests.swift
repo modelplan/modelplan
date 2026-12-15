@@ -6,7 +6,7 @@ import ModelPlanInstruments
 import ModelPlanSettings
 @testable import ModelPlanAppIntegration
 
-/// G3-10 / S-07: each hovered or focused Quota Widget element has its catalogue explanation,
+/// G3-10 / S-07: each hovered or focused Quota Gauges element has its catalogue explanation,
 /// and the nozzle only promises a refresh click when refresh is available.
 @MainActor final class DockHoverExplanationTests: XCTestCase {
     func testEveryWidgetElementHasItsExplanationInBothLanguages() throws {

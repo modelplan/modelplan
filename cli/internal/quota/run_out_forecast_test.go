@@ -295,3 +295,48 @@ func TestD539EarlyWeeklyRunOut(t *testing.T) {
 		t.Fatalf("26%% left with 6d16h until reset must have an early forecast: %+v", f)
 	}
 }
+
+// b10-owner-152: a projected run-out at or after the reset is not a warning, on any surface or rate.
+func TestD539RunOutAtOrAfterTheResetIsNeverForecast(t *testing.T) {
+	now := time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		name  string
+		reset time.Duration
+		want  bool
+	}{
+		{"well before the reset", 5 * time.Hour, true},
+		{"exactly at the reset", 2 * time.Hour, false},
+		{"after the reset", 90 * time.Minute, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			// 10 points in 30 minutes with 40 left: the window runs out in two hours.
+			w := forecastWindow(60, 100*time.Hour, 0, 0, now)
+			reset := now.Add(c.reset)
+			w.ResetsAt = &reset
+			w.WindowMinutes = int((100*time.Hour + c.reset).Minutes())
+			w.recent = []Sample{{At: now.Add(-30 * time.Minute), Used: 50, ResetsAt: w.ResetsAt}}
+			evalWindow(&w, now)
+			f := w.RunOutForecast()
+			shown := w.RunsOutInMinutes != nil || (f != nil && f.RunsOutAt != nil)
+			if shown != c.want {
+				t.Fatalf("runsOutInMinutes=%v forecast=%+v, want shown=%v", w.RunsOutInMinutes, f, c.want)
+			}
+			if !c.want && f != nil && f.Basis != "none" {
+				t.Fatalf("basis = %q, want none", f.Basis)
+			}
+		})
+	}
+}
+
+// The forecast is built from the account's own percent readings (what the provider reports for the whole
+// account), never from this machine's token log, so use on another machine is already inside the rate.
+func TestRunOutForecastUsesOnlyAccountPercentReadings(t *testing.T) {
+	now := time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC)
+	w := forecastWindow(60, 100*time.Hour, 68*time.Hour, 0, now)
+	// The percent climbs 10 points while this machine logged nothing: the forecast still follows the climb.
+	w.recent = []Sample{{At: now.Add(-30 * time.Minute), Used: 50, ResetsAt: w.ResetsAt}}
+	evalWindow(&w, now)
+	if f := w.RunOutForecast(); f == nil || f.Basis != "recent-rate" || f.RunsOutAt == nil {
+		t.Fatalf("forecast = %+v", f)
+	}
+}

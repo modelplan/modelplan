@@ -394,12 +394,15 @@ func ResetPending(s *store.Store, st store.State, now time.Time) bool {
 	if err != nil || sum(b) != st.ComponentHash {
 		return false
 	}
-	var o struct {
-		Data struct {
-			Resets []json.RawMessage `json:"resets"`
-		} `json:"data"`
+	// The same decode path as the digest: a schemaVersion 2 body carries its resets inside the record table.
+	data, err := digest.ClientData(b)
+	if err != nil {
+		return false
 	}
-	return json.Unmarshal(b, &o) == nil && HasPendingReset(o.Data.Resets, now)
+	var o struct {
+		Resets []json.RawMessage `json:"resets"`
+	}
+	return json.Unmarshal(data, &o) == nil && HasPendingReset(o.Resets, now)
 }
 
 // failureWait is the delay before the next unforced check after n consecutive failures:
@@ -465,8 +468,9 @@ func HasPendingReset(resets []json.RawMessage, now time.Time) bool {
 		Confirms    string    `json:"confirms"`
 		PublishedAt time.Time `json:"publishedAt"`
 		Schedule    *struct {
-			From    time.Time `json:"from"`
-			Through time.Time `json:"through"`
+			Precision string    `json:"precision"`
+			From      time.Time `json:"from"`
+			Through   time.Time `json:"through"`
 		} `json:"schedule"`
 	}
 	var announced []record
@@ -496,6 +500,11 @@ func HasPendingReset(resets []json.RawMessage, now time.Time) bool {
 				end = r.Schedule.From
 			}
 			if !end.IsZero() {
+				// A date-only marker denotes the whole final calendar day (resetevents.scheduleEnd), so the
+				// awaiting-confirmation day starts when that day ends, not at its midnight marker.
+				if r.Schedule.Precision == "date" {
+					end = end.AddDate(0, 0, 1)
+				}
 				until = end.Add(awaitingConfirmation)
 			}
 		} else if !r.PublishedAt.IsZero() {
@@ -592,7 +601,7 @@ func (c *Client) sync(ctx context.Context, st *store.State, displayed bool, keep
 
 	name := digest.ComponentClient
 	comp, ok := m.Components[name]
-	if !ok || comp.SchemaVersion != 1 || !hashRe.MatchString(comp.Hash) || comp.Bytes < 2 || comp.Bytes > maxObjectBytes {
+	if !ok || (comp.SchemaVersion != 1 && comp.SchemaVersion != 2) || !hashRe.MatchString(comp.Hash) || comp.Bytes < 2 || comp.Bytes > maxObjectBytes {
 		return Result{}, errors.New("manifest: no supported client component")
 	}
 	ob, err := c.Store.Object(comp.Hash)
@@ -686,6 +695,7 @@ func loadOwn(s *store.Store, st store.State, displayed bool) (*digest.Digest, er
 		return nil, err
 	}
 	d.PublicationID, d.PublishedAt = m.PublicationID, m.PublishedAt
+	d.CheckedAt = st.CheckedAt
 	return d, nil
 }
 
@@ -764,7 +774,7 @@ func verify(m manifest, ob []byte) error {
 	}
 	for _, name := range []string{"methods", "registry", "models", "plans", "rules", "news", "calendar", "client"} {
 		r, ok := m.Components[name]
-		if !ok || (r.SchemaVersion != 1 && r.SchemaVersion != 2) || (name == "client" && r.SchemaVersion != 1) || !hashRe.MatchString(r.Hash) || r.Bytes < 2 || r.Bytes > 50000000 {
+		if !ok || (r.SchemaVersion != 1 && r.SchemaVersion != 2) || !hashRe.MatchString(r.Hash) || r.Bytes < 2 || r.Bytes > 50000000 {
 			return errors.New("manifest: invalid references")
 		}
 	}
@@ -785,10 +795,14 @@ func verify(m manifest, ob []byte) error {
 		return errors.New("client: hash or size mismatch")
 	}
 	var c struct {
-		Dependencies map[string]string `json:"dependencies"`
+		SchemaVersion int               `json:"schemaVersion"`
+		Dependencies  map[string]string `json:"dependencies"`
 	}
 	if err := json.Unmarshal(ob, &c); err != nil {
 		return err
+	}
+	if c.SchemaVersion != r.SchemaVersion { // 1: plain data; 2: record-packed data (digest.Parse expands it)
+		return errors.New("client: schema version differs from manifest")
 	}
 	if len(c.Dependencies) != 4 {
 		return errors.New("client: incompatible dependencies")

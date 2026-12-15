@@ -5,6 +5,7 @@ import (
 	"regexp"
 
 	"github.com/modelplan/modelplan/cli/internal/quota"
+	"github.com/modelplan/modelplan/cli/internal/snapshot"
 	"github.com/modelplan/modelplan/cli/internal/speed"
 )
 
@@ -39,7 +40,8 @@ func CockpitTodayTotals(accounts []quota.Account, view speed.PerfView) []Cockpit
 		if account.Source == "" {
 			continue
 		}
-		c := bySource[account.Source]
+		key := snapshot.LedgerSource(account.Source)
+		c := bySource[key]
 		b := account.Subscription
 		if account.Stale || b == nil || b.Status != "verified" || !cockpitSubscriptionRef.MatchString(b.Ref) || b.ObservedAt.IsZero() || b.ObservedAt.After(view.Now) || view.Now.Sub(b.ObservedAt) > quota.ObservationFreshness {
 			c.ambiguous = true
@@ -48,7 +50,7 @@ func CockpitTodayTotals(accounts []quota.Account, view speed.PerfView) []Cockpit
 		} else {
 			c.ref = b.Ref
 		}
-		bySource[account.Source] = c
+		bySource[key] = c
 	}
 	for _, total := range view.TodayTotals() {
 		c := bySource[total.Source]

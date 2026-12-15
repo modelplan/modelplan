@@ -15,7 +15,11 @@ so completing one overlapping turn cannot finish another. No ZCode settings file
 opened here: ZCode is watched only when ModelPlan's cache holds a successful reading
 of its configured Coding Plan key, and its activity binds to that key's account.
 All raw buffers are transient, never logged or placed in the verdict cache.
-The sole content inspection is a fixed Claude interruption-prefix comparison.
+The only content inspection is fixed Claude prefix comparisons: the interruption marker and the
+local slash-command markers (`<local-command-caveat>`, `<local-command-stdout>`,
+`<local-command-stderr>`; Token Monitor 2f95c454, D507 item 11). Meta records and compaction
+summaries are skipped, and a local command's output or the command its caveat introduces ends the
+turn instead of opening one.
 
 Real ZCode records carry "message" as a string beside level, module and trace ids; the
 decoder tolerates that (b8-owner-28). Activity signals per tool are declared in

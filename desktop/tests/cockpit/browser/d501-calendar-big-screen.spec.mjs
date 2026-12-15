@@ -37,7 +37,7 @@ async function open(page,{locale='zh-CN',range='today',data=band()}={}){
  expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
  expect(await receive(send('plugins',{plugins:PLUGINS}))).toBe(true);
  expect(await receive(send('display',{data}))).toBe(true);
- await page.locator('.mfd-pk .pk[data-mfd="page:calendar"]').click();
+ await page.locator('.mfd-pk [data-role=page-key][data-mfd="page:calendar"]').click();
  const cal=page.locator('.pg-calendar .cal-page');await expect(cal).toHaveAttribute('data-view',range);
  return {cal,send,receive};
 }
@@ -150,20 +150,19 @@ test('D501 30天 is the Apple month view, Sunday first, filling the screen; a cl
 test('D501 the popover is forgotten when another page is shown, and 今天 never carries one',async({page})=>{
  const {cal,send,receive}=await open(page,{range:'7d'});
  await cal.locator('.w7-dh').nth(2).click();await expect(cal.locator('.cal-pop.day')).toHaveCount(1);
- await page.locator('.mfd-pk .pk').first().click();await page.locator('.mfd-pk .pk[data-mfd="page:calendar"]').click();
+ await page.locator('.mfd-pk .pk').first().click();await page.locator('.mfd-pk [data-role=page-key][data-mfd="page:calendar"]').click();
  await expect(page.locator('.pg-calendar .cal-page .cal-pop')).toHaveCount(0);
  await cal.locator('.w7-dh').nth(2).click();await expect(cal.locator('.cal-pop.day')).toHaveCount(1);
  expect(await receive(send('shell',{...shell,range:'today'}))).toBe(true);
  await expect(page.locator('.pg-calendar .cal-page')).toHaveAttribute('data-view','today');await expect(page.locator('.pg-calendar .cal-pop')).toHaveCount(0);
 });
 
-// #1347 adds the bottom range keys 今天 / 7天 / 30天 to this page (the same app range as the header); with them present the keys
-// pick the view, without them the range still arrives from the app (shell), which this spec drives in the other tests.
-test('D501 the bottom range keys 今天 / 7天 / 30天 switch the view',async({page})=>{
+// D667: the strip's range keys 今天 / 7天 / 30天 (the one app range; the big screen no longer repeats them) pick the view.
+test('D501 / D667 the strip range keys 今天 / 7天 / 30天 switch the view',async({page})=>{
  const {cal}=await open(page,{range:'7d'});
- const keys=page.locator('.mfd-ok [data-opt="range"] b[data-choice]');
- test.skip(await keys.count()===0,'the bottom range keys arrive with #1347');
- await expect(keys).toHaveText(['今天','7天','30天']);
+ await expect(page.locator('.mfd-ok [data-opt="range"]')).toHaveCount(0);
+ const keys=page.locator('[data-role=range-key][data-range-key]');
+ await expect(keys.locator('.rk-label')).toHaveText(['今天','7天','30天']);
  await keys.nth(0).click();await expect(cal).toHaveAttribute('data-view','today');
  await keys.nth(2).click();await expect(cal).toHaveAttribute('data-view','30d');
  await keys.nth(1).click();await expect(cal).toHaveAttribute('data-view','7d');

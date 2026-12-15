@@ -27,6 +27,8 @@ import { readFileSync, writeFileSync, appendFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { client } from "../merge-gates/github.mjs";
 import { HOSTED_MAC_LEGS, HOSTED_RUNNER_GROUP, unassignedGroup } from "../merge-gates/hosted.mjs";
+import { FALLBACK_LEGS, fallbackName, hostedMatch, isCapacityMiss, readCapacity, stem } from "./fallback.mjs";
+export { stem };
 
 const POLICY_TEXT = readFileSync(new URL("./policy.json", import.meta.url), "utf8");
 export const POLICY = JSON.parse(POLICY_TEXT);
@@ -52,7 +54,6 @@ const where = (j) => (j?.runner_name ? j.runner_name + (j.runner_group_name ? " 
 // The hosted macOS legs (hosted.mjs) as train legs: train.yml calls each workflow in job "hosted-<stem>", so the leg's job
 // is "hosted-<stem> / <its own name>". Every one is required in every train (macrevb-1543-2): absent, cancelled or
 // skipped holds the train.
-export const stem = (workflow) => workflow.split("/").pop().replace(/\.ya?ml$/, "");
 // Hosted legs the train does not run: the legacy beta07 app journey is frozen and manual-only (its consent contract no
 // longer matches the CLI), so for the train it is not applicable rather than missing. Revive it here and in train.yml together.
 export const TRAIN_NOT_APPLICABLE = Object.freeze(["e2e-journey"]);
@@ -62,15 +63,15 @@ export function hostedLegs() {
 export function allLegs(policy = POLICY) {
   const owner = policy.legs.map((l) => ({ ...l, match: (j) => j.name === l.job }));
   const hosted = policy.hostedMain ? hostedLegs().map((l) => ({ ...l, job: l.caller + " / " + l.name.source,
-    match: (j) => String(j.name ?? "").startsWith(l.caller + " / ") && l.name.test(String(j.name).slice(l.caller.length + 3)) })) : [];
+    fallback: FALLBACK_LEGS[l.key], match: (j) => hostedMatch(j, l.caller, l.name) })) : [];
   return [...owner, ...hosted];
 }
 
 // --- one train run ---------------------------------------------------------------------------------------------------
-// state: pass | fail | pending | void (coalesced away, or not a main train run at all: never evidence for anything).
+// state: pass | fail | pending | unverified (only capacity misses) | void (no main train).
 // Each failed leg has a class: product (it ran where the policy wants and failed), infrastructure (not admitted,
 // cancelled, timed out, wrong runner or commit) or missing (the leg has no job, or a skipped one, in this attempt).
-export function trainVerdict({ run, jobs, sha, policy = POLICY }) {
+export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { notes: new Set(), tasks: new Set() } }) {
   const v = { state: "void", sha, run: run?.id ?? null, attempt: run?.run_attempt ?? null, reasons: [], legs: [], failed: [] };
   if (!run || file(run.path) !== policy.workflow || run.head_sha !== sha || run.head_branch !== "main" || !["push", "workflow_dispatch"].includes(run.event)) {
     v.reasons.push("not a main train run for " + sha);
@@ -103,27 +104,50 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY }) {
       v.failed.push({ key: leg.key, cls: "missing", why: mine.length ? "more than one job for " + leg.job : (found.length ? "only in a superseded attempt" : "no job " + leg.job) });
       continue;
     }
-    const j = mine[0];
+    let j = mine[0];
+    let runner = leg.runner;
+    if (leg.caller && j.head_sha === sha && isCapacityMiss(j, capacity.notes)) {
+      const substitutes = leg.fallback && capacity.tasks.has(leg.fallback)
+        ? current.filter((job) => job.run_attempt === run.run_attempt && job.name === fallbackName(leg.fallback) && job.conclusion !== "skipped")
+        : [];
+      if (!substitutes.length) {
+        v.failed.push({ key: leg.key, cls: "not-acquired", why: "GitHub did not assign a hosted Mac" });
+      } else if (substitutes.length !== 1 || substitutes[0].head_sha !== sha) {
+        v.failed.push({ key: leg.key, cls: "infrastructure", why: "ambiguous owner fallback evidence" });
+      } else {
+        row.hostedMiss = j.id;
+        j = substitutes[0];
+        row.job = j.name;
+        runner = "owner-nongui";
+      }
+      if (!row.hostedMiss) {
+        Object.assign(row, { runner: where(j), conclusion: j.conclusion, id: j.id, url: j.html_url ?? null });
+        continue;
+      }
+    }
     Object.assign(row, { runner: where(j), conclusion: j.conclusion, id: j.id, url: j.html_url ?? null });
     if (j.head_sha && j.head_sha !== sha) { v.failed.push({ key: leg.key, cls: "infrastructure", why: "ran at " + j.head_sha }); continue; }
     if (j.status !== "completed") { v.failed.push({ key: leg.key, cls: "infrastructure", why: "job " + j.status + " in a completed run" }); continue; }
     if (j.conclusion === "skipped") { v.failed.push({ key: leg.key, cls: "missing", why: "skipped" }); continue; }
-    const admitted = runnerOk(j, leg.runner);
+    const admitted = runnerOk(j, runner);
     if (j.conclusion === "success") {
-      if (!admitted) v.failed.push({ key: leg.key, cls: "infrastructure", why: "passed on " + where(j) + ", not " + leg.runner });
+      if (!admitted) v.failed.push({ key: leg.key, cls: "infrastructure", why: "passed on " + where(j) + ", not " + runner });
       continue;
     }
     // A failure on a runner the policy does not accept (a hosted fallback refusing the leg) is not a product result.
     v.failed.push({ key: leg.key, cls: j.conclusion === "failure" && admitted ? "product" : "infrastructure", why: j.conclusion + " on " + where(j) });
   }
-  if (!v.failed.length && !v.reasons.length) v.state = "pass";
+  if (!v.reasons.length) {
+    if (!v.failed.length) v.state = "pass";
+    else if (v.failed.every((f) => f.cls === "not-acquired")) v.state = "unverified";
+  }
   return v;
 }
 
 // The train-ok check run for a verdict; null publishes nothing (void: a coalesced-away commit acquires no evidence).
 // Only "success" allows anything; pending is in_progress.
 export function statusFor(state, detail) {
-  const map = { pass: "success", fail: "failure", pending: null };
+  const map = { pass: "success", fail: "failure", pending: null, unverified: "neutral" };
   if (!(state in map)) return null;
   return { state: state === "pending" ? "in_progress" : map[state], description: String(detail).replace(/\s+/g, " ").slice(0, 139) };
 }
@@ -157,6 +181,11 @@ export function gitTools(cwd = process.cwd()) {
 }
 
 // --- evaluation against GitHub -----------------------------------------------------------------------------------------
+export async function judgeTrain(gh, { run, jobs, sha, policy }) {
+  const capacity = run?.status === "completed" && run.head_sha === sha ? await readCapacity(gh, run, jobs) : undefined;
+  return trainVerdict({ run, jobs, sha, policy, capacity });
+}
+
 export async function evaluateSha({ gh, git, sha, run, policy = POLICY, cache = new Map() }) {
   let jobs = [];
   if (run) {
@@ -166,7 +195,7 @@ export async function evaluateSha({ gh, git, sha, run, policy = POLICY, cache = 
       : await gh.all("/actions/runs/" + run.id + "/jobs?filter=latest", "jobs", 1000));
     jobs = cache.get(key);
   }
-  const train = trainVerdict({ run, jobs, sha, policy });
+  const train = await judgeTrain(gh, { run, jobs, sha, policy });
   return { sha, tree: git.tree(sha), policy: POLICY_HASH, state: train.state, train, hosted: [] };
 }
 
@@ -191,7 +220,7 @@ export async function confirmNewest(gh, e, policy = POLICY) {
 }
 
 export function describe(e) {
-  if (e.state === "pass") return "train run " + e.train.run + " attempt " + e.train.attempt + ": every owner and hosted Mac leg green";
+  if (e.state === "pass") return "train run " + e.train.run + " attempt " + e.train.attempt + ": every required Mac leg green";
   const bad = [...e.train.failed, ...e.train.reasons.map((why) => ({ key: "train", cls: "missing", why }))];
   return e.state + ": " + bad.slice(0, 3).map((f) => f.key + " " + f.cls).join(", ") + (bad.length > 3 ? " +" + (bad.length - 3) : "");
 }
@@ -314,9 +343,11 @@ export async function buildCheck({ gh, git, sha, walkthroughRun }) {
   if (!/^[1-9][0-9]*$/.test(String(walkthroughRun ?? ""))) problems.push("--walkthrough-run is required (D553 packaged walkthrough)");
   else {
     walk = await gh.get("/actions/runs/" + walkthroughRun);
-    if (file(walk.path) !== ".github/workflows/test-build-walkthrough.yml" || walk.head_branch !== "main" || walk.event !== "workflow_dispatch"
-      || walk.display_title !== "Test build walkthrough " + sha || walk.status !== "completed" || walk.conclusion !== "success")
-      problems.push("walkthrough run " + walkthroughRun + " is not a green main dispatch titled 'Test build walkthrough " + sha + "'");
+    // TG-05: a manual dispatch (title = the candidate sha it was given) or a scheduled run (title = the commit it was triggered at,
+    // which must also be the run's own head, so a later commit never borrows it).
+    if (file(walk.path) !== ".github/workflows/test-build-walkthrough.yml" || walk.head_branch !== "main" || !["workflow_dispatch", "schedule"].includes(walk.event)
+      || (walk.event === "schedule" && walk.head_sha !== sha) || walk.display_title !== "Test build walkthrough " + sha || walk.status !== "completed" || walk.conclusion !== "success")
+      problems.push("walkthrough run " + walkthroughRun + " is not a green main dispatch or scheduled run titled 'Test build walkthrough " + sha + "'");
   }
   // The last read before authorizing: the judged train run is still the newest at this commit, at that attempt.
   if (!problems.length && !(await confirmNewest(gh, e))) problems.push("no passing train at exactly " + sha + " (a newer run or attempt appeared after it was read)");

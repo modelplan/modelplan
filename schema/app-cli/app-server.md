@@ -133,7 +133,29 @@ Notification:
 | `engine/health` | server → app | `ok`, `degraded` or `recovering`, with a code | first candidate |
 | `history/query` | app → server | Paged history items for one scope; fenced, see below | cockpit |
 | `cockpit/query` | app → server | Cockpit display data computed by Go; fenced, see below | cockpit |
+| `unread/acknowledge` | app → server | Acknowledge the IDs captured when a reminder list opened, capability `unreadRecordsV1` | D667 |
 | `publication/get` | app → server | Verified publication summary | cockpit |
+
+## Unread quota records (D667)
+
+An app that declares `unreadRecordsV1` receives `projection.unread.records` in
+`rows/subscribe`, `rows/changed` and `cockpit/query`. The Widget and menu bar use
+the rows projection. The Deck and Glance use the same set in the cockpit
+projection. With the capability enabled, an empty set is `records: []`. Older
+clients receive the projection without `unread`.
+
+The first reminder press opens the list and retains its IDs. The second press
+sends `{ "ids": [...] }` with that batch. The engine acknowledges only those IDs
+that are still active. Records arriving while the list is open remain unread.
+An expired or withdrawn record disappears without an acknowledgement. A
+recurrence has a new ID, so replaying a batch cannot acknowledge it. Delivery and
+acknowledgement use the current consent stamp. A stamp change discards the
+session's reminder state. IDs are scoped to this engine process.
+
+The feed covers admitted quota conditions on verified subscriptions and uses the
+default Go quota thresholds until the display-policy work supplies configured
+thresholds. The separate notice and update sources can add records without
+changing the batch protocol.
 
 ## Sensitive queries
 
@@ -396,6 +418,24 @@ the rows watcher picks up a new publication. After the first session starts, the
 server keeps that cache current with the ordinary public publication sync, which
 needs no consent and carries no account data; `--offline` and `--read-only` start
 no fetch. The events themselves start no fetch, and queries read only the cache.
+
+The server advertises `resetEventFallbackV1` when a fallback is configured (D559).
+While the engine has no usable publication (the cache cannot be loaded or verified,
+whatever its timestamps say; a fresh cache waits for its first sync's outcome), its last successful check is older than 2 hours, or its last
+sync failed, the engine reads AIhot's public reset feeds
+(`https://aihot.news/api/v1/{codex,antigravity,claude,grok-bot}-resets/recent`, mapped to the
+codex, antigravity (Gemini on Antigravity included), claude and grok rows, and only for rows the user has).
+Requests are anonymous GETs with no credentials or user data, conditional (If-None-Match, 304 handled),
+at most once per 15 minutes per feed, with backoff on errors, 429 and 5xx (capped at 2 hours; a longer Retry-After is honoured in full), a
+one-hour stop on every feed after AIhot's 566/567 block, and none with `--offline` or `--read-only`.
+Reported events join `resetEvents` with `source.kind` `"aihot-fallback"`, a report ModelPlan has not
+confirmed, keeping AIhot's canonical page and the original post as typed links. Only clients that declare
+the capability receive them. The publication always wins: an event with the same id, or one published no
+later than the publication, is not added. A record observed on AIhot keeps AIhot's id in the
+publication too, even when the publication adds an instant (`at`), so the id the client notifies on
+never changes when the publication takes over. A negotiated empty list is `[]`, never `null`.
+The Swift app does not declare the capability yet (its UI follow-up will), so it receives no
+fallback event.
 
 The server also advertises `resetEventLinksV1` when the publication source is
 configured. Clients independently declare it to receive `source.links` on reset

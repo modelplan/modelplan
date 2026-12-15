@@ -3,6 +3,7 @@
   "version": 1,
   "allowedKeys": [
     "ALL_PROXY",
+    "DEEPSEEK_API_KEY",
     "HOME",
     "HTTPS_PROXY",
     "HTTP_PROXY",

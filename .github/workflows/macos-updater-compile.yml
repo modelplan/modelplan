@@ -1,0 +1,64 @@
+name: macOS updater compile
+# D531: the Sparkle updater is compiled only with MODELPLAN_SPARKLE=1, which no other workflow sets. This keeps that
+# path compiling and its pure tests green on pull requests that touch it. GitHub-hosted (public repo), no secrets.
+on:
+  pull_request:
+    paths:
+      - "desktop/native/ModelPlanAppIntegration/Package.swift"
+      - "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/AppUpdate.swift"
+      - "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/AppUpdateTests.swift"
+      - "desktop/native/ModelPlanSettings/Tests/ModelPlanSettingsTests/UpdateChannelSettingsTests.swift"
+      - "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/Preferences.swift"
+      - "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/EngineDockMenuApplication.swift"
+      - "desktop/native/tools/package-neutral.sh"
+      - ".github/workflows/macos-updater-compile.yml"
+      - "!**/*.md"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: macos-updater-compile-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  compile:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pin Xcode 26.6 (17F113)
+        run: |
+          python3 - <<'PY'
+          import os, plistlib, subprocess
+          from pathlib import Path
+          WANT_VERSION, WANT_BUILD = '26.6', '17F113'
+          for app in sorted(Path('/Applications').glob('Xcode*.app')):
+              try:
+                  info = plistlib.loads((app / 'Contents/Info.plist').read_bytes())
+                  build = plistlib.loads((app / 'Contents/version.plist').read_bytes())['ProductBuildVersion']
+              except (OSError, KeyError):
+                  continue
+              if info['CFBundleShortVersionString'] == WANT_VERSION and build == WANT_BUILD:
+                  developer_dir = f'{app}/Contents/Developer'
+                  break
+          else:
+              raise SystemExit(f'Pinned Xcode {WANT_VERSION} ({WANT_BUILD}) is not installed on this runner')
+          with open(os.environ['GITHUB_ENV'], 'a') as output:
+              output.write(f'DEVELOPER_DIR={developer_dir}\n')
+          print(f'DEVELOPER_DIR={developer_dir}', flush=True)
+          subprocess.run(['xcodebuild', '-version'], check=True, env={**os.environ, 'DEVELOPER_DIR': developer_dir})
+          PY
+      - name: Update channel settings tests (default build)
+        timeout-minutes: 15
+        run: swift test --package-path desktop/native/ModelPlanSettings --filter UpdateChannelSettingsTests
+      - name: Updater seam tests (default build, no Sparkle)
+        timeout-minutes: 15
+        run: swift test --package-path desktop/native/ModelPlanAppIntegration --filter AppUpdateTests
+      - name: Build the app with the updater compiled in
+        env:
+          MODELPLAN_SPARKLE: "1"
+        run: |
+          set -eu
+          swift build --package-path desktop/native/ModelPlanAppIntegration --product ModelPlanCommunityApp \
+            --triple arm64-apple-macosx14.0 --scratch-path "$RUNNER_TEMP/sparkle-build"
+          test -d "$RUNNER_TEMP/sparkle-build/arm64-apple-macosx/debug/Sparkle.framework"

@@ -15,9 +15,9 @@ public enum IgnitionCockpitState: Equatable, Sendable {
 
     public var text: SettingsText {
         switch self {
-        case .closed: return SettingsText("Open cockpit", "打开驾驶舱")
-        case .dockedOpen: return SettingsText("Close cockpit", "收起驾驶舱")
-        case .detachedOpen: return SettingsText("Show cockpit", "切到驾驶舱")
+        case .closed: return SettingsText("Open full panel", "打开完整面板")
+        case .dockedOpen: return SettingsText("Close full panel", "收起完整面板")
+        case .detachedOpen: return SettingsText("Show full panel", "切到完整面板")
         }
     }
 }
