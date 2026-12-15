@@ -16,7 +16,13 @@ import type { TE } from '../state.js';
 import { escapeHTML as html, projectedRemaining, tapeHTML } from '../tape.js';
 import { countedDay, sameLocalDay, subscriptionUsageTotals } from '../usage.js';
 
-export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now: number, showLabel: boolean, emphasized: boolean, compactWindow = ''): string {
+/** A labelled window's line (#1849): the time is always written whole and only the label is cut; the title carries the full sentence. */
+function labelReset(c: TE, label: string, time: string, reset: string, depleted: boolean) {
+  const full = label + ' · ' + teResetText(c.appearance.locale, reset, depleted);
+  return `<small class="te-label-reset" title="${html(full)}"><span class="te-label-name">${html(label)}</span><span class="te-label-time"> · ${html(time)}</span></small>`;
+}
+
+export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now: number, showLabel: boolean, emphasized: boolean, compactWindow = '', narrow = false): string {
   if (!window || window.remaining === null) return '<span class="te-missing"></span>';
   const remaining = projectedRemaining(window, row.stale ? now : now + c.tapeOffset, now)!;
   const amount = c.showUsed ? 100 - remaining : remaining;
@@ -29,8 +35,8 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
   const needle = reset && seconds ? Math.round(percent(until / (seconds * 10)) / 100 * 11) : undefined;
   // Design review #1716 r3 (AUD-07): at the limit but able to run over reads 0%, with "超额按量 · …后恢复" below.
   const overage = window.full && remaining <= 0;
-  const description = !reset ? '' : overage ? teOverageReset(c.appearance.locale, reset) :
-    teResetText(c.appearance.locale, reset, remaining === 0);
+  const description = !reset ? '' : overage ? teOverageReset(c.appearance.locale, reset, narrow) :
+    teResetText(c.appearance.locale, reset, remaining === 0 && !showLabel);
   const label = showLabel ? c.local(window.wire.label) : '';
   const unit = /^\d+$/.test(number) ? '%' : '';
   const gap = !c.glance && !c.tapeOffset && gapStart(window, row, now) !== null;
@@ -44,7 +50,8 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
       <span class="te-reading-clip">${readingButton}${compactWindow ? `<small class="te-window-name" title="${html(compactWindow)}">${html(compactWindow)}</small>` : ''}
       ${window.runOut && !c.tapeOffset ? '<i class="te-badge te-warning">!</i>' : ''}</span>
       ${bar(amount, 12, needle)}
-      ${label || description ? `<small${overage ? ' class="te-overage-reset"' : ''}>${html([label, description].filter(Boolean).join(' · '))}</small>` : ''}</span>`;
+      ${label && description && !overage ? labelReset(c, label, description, reset, remaining === 0) :
+        label || description ? `<small${overage ? ` class="te-overage-reset"${narrow ? ` title="${html(teOverageReset(c.appearance.locale, reset))}"` : ''}` : ''}>${html([label, description].filter(Boolean).join(' · '))}</small>` : ''}</span>`;
 }
 
 function quotaPace(c: TE, window: QuotaWindow, row: QuotaRow, now: number) {
@@ -228,7 +235,7 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
           ${consentLocationsHTML(c, row.row.id)}</button>` :
         payg ? (usage ? payg.map((cell, index) => `<div class="${index === 2 ? 'te-home-usage-value' : 'te-home-quota-cell'}" role="cell"${index === 2 ? ' data-role="quota-home-usage"' : ''}>${cell}</div>`).join('') : payg.join('')) :
         fields.map((window, index) => `<div class="te-home-quota-cell" role="cell">${value(c, window, row, now, !!window &&
-          (!planWide(window) || window.wire.role !== (index === 0 ? 'session' : 'weekly')), window === tightest)}</div>`).join('') +
+          (!planWide(window) || window.wire.role !== (index === 0 ? 'session' : 'weekly')), window === tightest, '', index === 1 || (!!fields[1] && fields[1].remaining !== null))}</div>`).join('') +
           (usage?.column(row) ?? '')}</div>`;
   }).join('');
 }

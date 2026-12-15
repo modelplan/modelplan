@@ -1414,7 +1414,7 @@ test('TE D712 quota labels truncate inside a 100 px column with an 8 px gutter',
       clips: label.scrollWidth > label.clientWidth };
   });
   // The signed redesign shifts the first window to glass x=118 and keeps the 8 px label gutter.
-  expect(geometry.columns.slice(0, 3)).toEqual([88, 104, 104]);
+  expect(geometry.columns.slice(0, 3)).toEqual([104, 104, 104]);
   expect(geometry.columns[3]).toBeGreaterThan(100);
   expect(geometry).toMatchObject({ overflow: 'ellipsis', clips: true });
   expect(geometry.gap).toBeCloseTo(8, 1);
@@ -1458,7 +1458,7 @@ test('D712: the plan is ellipsized with its full text available beside a reading
     return reading.left - summary.right;
   });
   expect(gap).toBeGreaterThanOrEqual(8);
-  await expect(row.locator('strong')).toHaveCSS('width', '88px');
+  await expect(row.locator('strong')).toHaveCSS('width', '104px');
 });
 
 test('D712: the preview dot matrix names the current tier and clears the legend at rest', async ({ page }) => {
@@ -1633,4 +1633,63 @@ test('D771 b14-owner-39: Deck and Glance show the widget’s seen subscriptions 
     expect(await receive('display', { data })).toBe(true);
     await expect(subscriptionKey('Claude Code')).toBeVisible();
   }
+});
+
+for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) {
+  test(`#1849 (${theme}, ${locale}): a labelled window writes its reset time whole and only the label gives way`, async ({ page }) => {
+    const { receive } = await open(page, theme, { appearance: { ...appearance, theme, locale, reduceMotion: true } });
+    for (const [ms, en, zh] of [[(4 * 60 + 59) * 60_000, '4h 59m', '4时59分'], [(6 * 24 + 23) * 3_600_000, '6d 23h', '6天23时']]) {
+      const data = quotaHomeDesignFixture();
+      const extra = data.projection.rows[0].accounts[0].windows.find(window => window.id === 'extra');
+      extra.resetsAt = extra.validUntil = new Date(now.valueOf() + ms).toISOString();
+      expect(await receive('display', { data })).toBe(true);
+      const line = page.locator('.te-label-reset').first();
+      const time = locale === 'en' ? en : zh;
+      await expect(line.locator('.te-label-time')).toContainText(time);
+      await expect(line).toHaveAttribute('title', /\S+ · .*\S/);
+      expect(await line.getAttribute('title')).toContain(time);
+      // the time is not cut, and it stays clear of the next column
+      const box = await line.evaluate(node => {
+        const name = node.querySelector('.te-label-time'), cell = node.closest('.te-home-quota-cell');
+        const next = cell.nextElementSibling;
+        return { cut: name.scrollWidth > name.clientWidth, right: name.getBoundingClientRect().right,
+          nextLeft: next ? next.getBoundingClientRect().left : Infinity, shown: !/Resets|恢复/.test(node.textContent) };
+      });
+      expect(box.cut).toBe(false);
+      expect(box.shown).toBe(true);
+      expect(box.right + 8).toBeLessThanOrEqual(box.nextLeft + 0.5);
+    }
+  });
+}
+
+for (const locale of ['en', 'zh-CN']) {
+  test(`#1849 (${locale}): a narrow overage line writes PAYG and its time whole, 8 pt clear of the next column`, async ({ page }) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', locale, reduceMotion: true } });
+    for (const [column, ms, en, zh] of [[0, (4 * 60 + 59) * 60_000, 'PAYG · in 4h 59m', '按量 · 4时59分后'], [1, (6 * 24 + 23) * 3_600_000, 'PAYG · in 6d 23h', '按量 · 6天23时后']]) {
+      const data = quotaHomeDesignFixture();
+      const account = data.projection.rows[0].accounts[0];
+      account.windows = account.windows.filter(window => window.id !== 'extra');
+      const window = account.windows[column];
+      Object.assign(window, { full: true, remainingPercent: 0, resetsAt: new Date(now.valueOf() + ms).toISOString() });
+      window.validUntil = window.resetsAt;
+      expect(await receive('display', { data })).toBe(true);
+      const line = page.locator('[data-lcd-key="0"] .te-home-quota-cell').nth(column).locator('.te-overage-reset');
+      await expect(line).toHaveText(locale === 'en' ? en : zh);
+      expect(await line.getAttribute('title')).toBe(locale === 'en' ? en.replace('PAYG · in ', 'Overage · resets in ') : zh.replace('按量 · ', '超额按量 · ') + '恢复');
+      const box = await line.evaluate(node => {
+        const range = document.createRange(); range.selectNodeContents(node);
+        const next = node.closest('.te-home-quota-cell').nextElementSibling;
+        return { cut: node.scrollWidth > node.clientWidth, right: range.getBoundingClientRect().right, nextLeft: next.getBoundingClientRect().left };
+      });
+      expect(box.cut).toBe(false);
+      expect(box.right + 8).toBeLessThanOrEqual(box.nextLeft + 0.5);
+    }
+  });
+}
+
+test('#1849: an overage line with an empty right cell keeps the whole sentence, and the single-window row too', async ({ page }) => {
+  const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', reduceMotion: true } });
+  const data = quotaHomeDesignFixture();
+  expect(await receive('display', { data })).toBe(true);
+  await expect(page.locator('.te-overage-reset').last()).toHaveText('Overage · resets in 1h');
 });

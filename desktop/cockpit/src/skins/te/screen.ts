@@ -198,6 +198,8 @@ export function wipePage(c: TE) {
 }
 
 export function moveForm(c: TE, open: boolean) {
+  // The native shell opens and closes the machine; the glass must not fade apart from it.
+  if (c.hardware) { if (!open) c.actions.action('close'); return; }
   c.formMotion?.cancel();
   const reduce = c.root.dataset.reduceMotion === 'true';
   const small = { opacity: 0, transform: reduce ? 'none' : 'scale(.9)' };
