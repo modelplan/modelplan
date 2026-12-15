@@ -30,7 +30,7 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
   // Design review #1716 r3 (AUD-07): at the limit but able to run over reads 0%, with "超额按量 · …后恢复" below.
   const overage = window.full && remaining <= 0;
   const description = !reset ? '' : overage ? teOverageReset(c.appearance.locale, reset) :
-    teResetText(c.appearance.locale, reset, remaining === 0);
+    teResetText(c.appearance.locale, reset, remaining === 0 && !(showLabel && c.appearance.locale === 'en'));
   const label = showLabel ? c.local(window.wire.label) : '';
   const unit = /^\d+$/.test(number) ? '%' : '';
   const gap = !c.glance && !c.tapeOffset && gapStart(window, row, now) !== null;

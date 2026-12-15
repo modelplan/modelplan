@@ -1405,7 +1405,7 @@ test('D712: the plan is ellipsized with its full text available beside a reading
     return reading.left - summary.right;
   });
   expect(gap).toBeGreaterThanOrEqual(8);
-  await expect(row.locator('strong')).toHaveCSS('width', '88px');
+  await expect(row.locator('strong')).toHaveCSS('width', '104px');
 });
 
 test('D712: the preview dot matrix names the current tier and clears the legend at rest', async ({ page }) => {

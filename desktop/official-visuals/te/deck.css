@@ -777,7 +777,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 
 /* Signed December 13 Deck quota layout. Coordinates are relative to the LCD glass. */
 #cockpit.te-deck[data-form=deck] {
-  --te-home-label-width:88px;
+  --te-home-label-width:104px;
   --te-home-quota-width:104px;
   --te-home-bar-width:84px;
   --te-home-use-inset:4px;
