@@ -179,3 +179,13 @@ wrong order or emphasis, stale wording, decision conformance) and has one review
 owner-report rows that block the next owner build until they are fixed or deferred. That part lives with the
 coordinator, not in this repository, because the approved designs are private.
 
+## Page steps prove their own body (v1841)
+
+WebKit exposes no `dom` attribute and no id for unnamed groups, so a page step cannot ask for a body id. The Usage, Models and
+Where steps (`j-page-subscription`, `j-page-effort`, `j-page-breakdown`) pass only on text or structure that is really in the
+recorded trees: Usage on its range heading ("7 days · daily"), Where on its "Projects" heading, Models on its "Compare only,
+nothing changes" line or, with no scored model, on a table whose body holds no rows and no text (`anyOf` + `emptyBody`), and
+Models also needs the other bodies' headings absent. Quota's body under the right key and title fails each of them.
+`nonblank` with `orText` lets an empty state count as drawn when its own text is in the tree and has ink of its own
+(recorded: 30 colours, 0.98 dominant for the table on the black desktop, 18 colours for the "No projects recorded" line);
+a really empty render still fails. `tests/fixtures/walk1841` holds the recorded trees (synthetic data) the tests replay.

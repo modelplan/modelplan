@@ -298,8 +298,12 @@ class DogfoodSeed(unittest.TestCase):
     def test_retarget_uses_the_te_page_and_tour_labels(self):
         chosen = {s["id"]: s for s in d.select_steps(self.STEPS, self.SEED, "zh-Hans")}
         self.assertEqual(chosen["j-page-breakdown"]["checks"],
-                         [{"on": "label:去向"}, {"opened": "label^:去向 · "}, {"nonblank": "label^:去向 · "},
-                          {"opened": "dom^:te-body-where"}])
+                         [{"on": "label:去向"}, {"opened": "label^:去向 · "},
+                          {"nonblank": {"target": "label^:去向 · ",
+                                        "orText": {"within": "window:ModelPlan", "match": "value:没有项目记录"}}},
+                          {"opened": {"within": "window:ModelPlan", "match": "title^:项目"}}])
+        self.assertEqual(chosen["j-page-subscription"]["checks"][-1],
+                         {"opened": {"within": "window:ModelPlan", "match": "title^:7天 · 每天"}})
         self.assertEqual(chosen["j-alert-open"]["actions"][0]["target"], "label^:提醒")
         self.assertEqual(chosen["settings-window"]["checks"][0], {"opened": "settings-window"})
         self.assertEqual(chosen["settings-window"]["actions"][2]["target"],
@@ -524,7 +528,7 @@ class Script(unittest.TestCase):
     def test_every_check_kind_is_known(self):
         known = {"differsFrom", "matches", "exists", "opened", "absent", "checked", "on", "moved", "changed", "cardNamed",
                  "collapsed", "allOnScreen", "fits", "frameSize", "sameFrame", "leftEdge", "valueIs", "newWindow", "noNewWindow", "windowClosed", "nonblank", "noGaps",
-                 "noSelection", "finish", "rows"}
+                 "noSelection", "finish", "rows", "anyOf", "emptyBody"}
         for step in self.STEPS:
             for check in step.get("checks", []):
                 self.assertIn(next(iter(check)), known, step["id"])
@@ -549,27 +553,6 @@ class LcdPageWitness(unittest.TestCase):
         for check in step["checks"]:
             walk.check(check, walk.out, {})
 
-    def test_page_steps_pass_with_their_labelled_content_and_fail_with_a_selected_key_only(self):
-        pages = {"j-page-subscription": ("Usage", "Usage · All 5", 9, "te-body-usage"),
-                 "j-page-effort": ("Models", "Models · All", 1, "te-body-models"),
-                 "j-page-breakdown": ("Where", "Where · All 5", 1, "te-body-where")}
-        for step_id, (key, table, rows, body) in pages.items():
-            self.run_checks(step_id, self.tree(key, table, rows, body))
-            with self.assertRaises(w.WalkthroughError, msg=step_id + ": right key and title, Quota's body (macrevb-1841-2)"):
-                self.run_checks(step_id, self.tree(key, table, rows, "te-body-quota"))
-            with self.assertRaises(w.WalkthroughError, msg=step_id + ": selected key, no page"):
-                self.run_checks(step_id, self.tree(key))
-            with self.assertRaises(w.WalkthroughError, msg=step_id + ": page drawn but its ink is blank"):
-                self.run_checks(step_id, self.tree(key, table, rows, body), stats={"colours": 1, "dominantShare": 1.0})
-
-    def test_usage_needs_rows_not_just_the_container(self):
-        with self.assertRaises(w.WalkthroughError):
-            self.run_checks("j-page-subscription", self.tree("Usage", "Usage · All 5", 0, "te-body-usage"))
-
-    def test_the_wrong_page_does_not_satisfy_a_page_step(self):
-        with self.assertRaises(w.WalkthroughError):
-            self.run_checks("j-page-effort", self.tree("Models", "Where · All 5", 1, "te-body-models"))
-
     def test_range_and_tab_steps_also_need_the_quota_table(self):
         for step_id, key in (("deck-range-7d", "7 days"), ("j-tab-all", "All")):
             with self.assertRaises(w.WalkthroughError, msg=step_id):
@@ -592,6 +575,172 @@ class LcdPageWitness(unittest.TestCase):
         walk.op_chooseWidgetSize({"deck": "window:ModelPlan", "menu": "ax:deck.menu.size", "item": "ax:deck.menu.size.small", "size": [48, 48]})
         presses = [c for c in host.calls if c[0] == "press"]
         self.assertEqual(presses[-1][2:4], ("id", "deck.menu.size.small"))
+
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures" / "walk1841"
+PAGE_STEPS = {"usage": "j-page-subscription", "models": "j-page-effort", "where": "j-page-breakdown"}
+LEGS = ("en", "enblack", "syn")  # silver, black desktop and the synthetic profile of walk 49557856387 (v1841)
+
+
+def recorded(leg, page):
+    """The ModelPlan window of the recorded accessibility tree, as the helper wrote it (synthetic data only)."""
+    return json.loads((FIXTURES / ("%s-%s.json" % (leg, page))).read_text(encoding="utf-8"))
+
+
+def nodes_of(tree, role):
+    return [n for n, _ in w.nodes(tree) if n.get("role") == role]
+
+
+class RecordedPageTrees(unittest.TestCase):
+    """macrevb-1841-2 on the recorded trees: WebKit hands out no id for unnamed groups (not one 'dom' value in any tree of
+    the three legs), so a page step proves its own body from text and structure that really are in those trees."""
+    STEPS = {s["id"]: s for s in json.loads((ROOT / "steps.json").read_text(encoding="utf-8"))["steps"]}
+    STATS = json.loads((FIXTURES / "recorded-stats.json").read_text(encoding="utf-8"))
+
+    class Host(FakeHost):
+        def __init__(self, tree, stats):
+            super().__init__(tree=tree)
+            self.recorded, self.area = stats, None
+
+        def capture(self, path, rect=None):
+            self.area = rect
+            Path(path).write_bytes(b"png")
+
+        def helper(self, *arguments):
+            if arguments[0] == "stats":
+                # The recorded numbers: a small text area measures as text, anything else as the table.
+                return self.recorded.get("text") if self.area and self.area[3] < 20 and "text" in self.recorded else self.recorded["table"]
+            return super().helper(*arguments)
+
+    def run_checks(self, step_id, tree, stats, only=None):
+        walk = walker(self.Host(tree, stats), Path(tempfile.mkdtemp()), [])
+        for check in self.STEPS[step_id]["checks"]:
+            if next(iter(check)) in ("differsFrom", "matches") or (only and next(iter(check)) not in only):
+                continue
+            walk.check(check, walk.out, {})
+
+    def stats(self, leg, page):
+        return self.STATS["%s-%s" % (leg, page)]
+
+    def test_every_page_step_passes_on_its_own_recorded_tree_in_all_three_legs(self):
+        for leg in LEGS:
+            for page, step in PAGE_STEPS.items():
+                with self.subTest(leg=leg, page=page):
+                    self.run_checks(step, recorded(leg, page), self.stats(leg, page))
+
+    def test_no_recorded_tree_carries_a_dom_value_so_no_step_may_ask_for_one(self):
+        for leg in LEGS:
+            for page in ("quota", *PAGE_STEPS):
+                self.assertFalse([n for n, _ in w.nodes(recorded(leg, page)) if "dom" in n], (leg, page))
+        for step in self.STEPS.values():
+            self.assertNotIn("dom^", json.dumps(step), step["id"])
+        for name in ("models.ts", "usage.ts", "where.ts"):
+            found = list((ROOT.parents[2] / "cockpit/src/skins/te").rglob(name))
+            self.assertTrue(found, name)
+            self.assertNotIn("te-body-", found[0].read_text(encoding="utf-8"), name)  # the ids had no use: removed
+
+    def test_each_page_step_fails_on_each_other_page_and_on_the_quota_tree(self):
+        for leg in LEGS:
+            for page, step in PAGE_STEPS.items():
+                for other in ("quota", *(p for p in PAGE_STEPS if p != page)):
+                    with self.subTest(leg=leg, step=step, tree=other), self.assertRaises(w.WalkthroughError):
+                        self.run_checks(step, recorded(leg, other), self.stats(leg, other))
+
+    def test_the_body_witness_alone_rejects_every_other_body(self):
+        """Without the key and title checks: the witness of each page is not satisfied by the other two bodies or Quota."""
+        for leg in LEGS:
+            for page, step in PAGE_STEPS.items():
+                for other in ("quota", *(p for p in PAGE_STEPS if p != page)):
+                    with self.subTest(leg=leg, step=step, tree=other), self.assertRaises(w.WalkthroughError):
+                        self.run_checks(step, recorded(leg, other), self.stats(leg, other), only=("opened", "anyOf", "absent"))
+                    # the title and key checks are excluded above only for models/where/usage tables; the witness is what stops it
+
+    def test_quota_body_under_the_right_key_and_title_fails(self):
+        """The Deck selects the key and shows the page's title but draws Quota's body (macrevb-1841-2)."""
+        for leg in LEGS:
+            for page, step in PAGE_STEPS.items():
+                tree = recorded(leg, "quota")
+                key = {"usage": "Usage", "models": "Models", "where": "Where"}[page]
+                for node in nodes_of(tree, "AXCheckBox"):
+                    if node.get("title") in ("Quota", "Usage", "Models", "Where"):
+                        node["value"] = "1" if node["title"] == key else "0"
+                own_title = nodes_of(recorded(leg, page), "AXTable")[0]["label"]
+                for table in nodes_of(tree, "AXTable"):
+                    table["label"] = own_title
+                with self.subTest(leg=leg, page=page), self.assertRaises(w.WalkthroughError) as raised:
+                    self.run_checks(step, tree, self.stats(leg, "quota"))
+                self.assertTrue(any(word in str(raised.exception) for word in ("not on screen", "alternatives", "holds content", "still on screen")),
+                                str(raised.exception))
+
+    def test_a_selected_key_with_no_page_fails(self):
+        for page, step in PAGE_STEPS.items():
+            tree = recorded("en", page)
+            for node, _ in w.nodes(tree):
+                node["children"] = [c for c in node.get("children") or [] if c.get("role") != "AXTable"]
+            with self.subTest(page=page), self.assertRaises(w.WalkthroughError):
+                self.run_checks(step, tree, self.stats("en", page))
+
+    def test_the_blank_black_screen_with_its_empty_state_is_not_blank(self):
+        # Recorded on the black desktop (enblack 39): the Where table measures 30 colours, 0.98 dominant, and the page
+        # shows its empty state ("No projects recorded", 18 colours, 0.65 dominant on its own area).
+        black = self.stats("enblack", "where")
+        self.assertEqual((black["table"]["colours"], round(black["table"]["dominantShare"], 2)), (30, 0.98))
+        self.assertGreater(black["table"]["dominantShare"], w.MAX_DOMINANT)
+        self.run_checks("j-page-breakdown", recorded("enblack", "where"), black)
+
+    def test_a_really_empty_screen_still_fails(self):
+        tree = recorded("enblack", "where")
+        black = self.stats("enblack", "where")
+        for label, stats in (("nothing drawn anywhere", {"table": {"colours": 1, "dominantShare": 1.0}, "text": {"colours": 1, "dominantShare": 1.0}}),
+                             ("the text is in the tree but not painted", {"table": black["table"], "text": {"colours": 2, "dominantShare": 0.99}})):
+            with self.subTest(label), self.assertRaises(w.WalkthroughError) as raised:
+                self.run_checks("j-page-breakdown", tree, stats)
+            self.assertIn("blank render", str(raised.exception))
+        # No empty-state text in the tree at all: the sparse measure is a blank render, as before.
+        bare = recorded("enblack", "where")
+        for node in w.nodes(bare):
+            if node[0].get("value") == "No projects recorded":
+                node[0]["value"] = "x"
+        with self.assertRaises(w.WalkthroughError):
+            self.run_checks("j-page-breakdown", bare, black)
+
+    def test_the_other_pages_keep_the_strict_blank_check(self):
+        usage = recorded("en", "usage")
+        with self.assertRaises(w.WalkthroughError):
+            self.run_checks("j-page-subscription", usage, {"table": {"colours": 30, "dominantShare": 0.98}})
+
+    def test_any_of_and_empty_body_semantics(self):
+        tree = recorded("syn", "models")
+        walk = walker(self.Host(tree, self.stats("syn", "models")), Path(tempfile.mkdtemp()), [])
+        walk.check({"emptyBody": "label^:Models · "}, walk.out, {})
+        walk.check({"anyOf": [{"opened": "ax:nothing"}, {"emptyBody": "label^:Models · "}]}, walk.out, {})
+        with self.assertRaises(w.WalkthroughError) as raised:
+            walk.check({"anyOf": [{"opened": "ax:nothing"}, {"opened": "ax:nothing.either"}]}, walk.out, {})
+        self.assertIn("none of the alternatives", str(raised.exception))
+        quota = walker(self.Host(recorded("syn", "quota"), self.stats("syn", "quota")), Path(tempfile.mkdtemp()), [])
+        with self.assertRaises(w.WalkthroughError):
+            quota.check({"emptyBody": "label^:Quota · "}, quota.out, {})
+
+    def test_zh_words_are_the_cockpit_strings(self):
+        """No zh leg has run: every zh witness word must be the string table's own text."""
+        strings = ROOT.parents[2] / "cockpit/src/strings/te"
+        zh = json.loads((ROOT / "seed-dogfood.json").read_text(encoding="utf-8"))["walk"]["targets"]["zh-Hans"]
+        source = {name: (strings / (name + ".ts")).read_text(encoding="utf-8") for name in ("usage", "where", "common")}
+        wanted = {  # witness target: (file, English entry, zh entry, the zh text the target starts or equals)
+            "title^:7 days · daily": ("usage", '"7d": "7 days · daily"', '"7d": "7天 · 每天"', "7天 · 每天"),
+            "title^:Projects": ("where", 'projects: "Projects"', 'projects: "项目"', "项目"),
+            "value:No projects recorded": ("where", 'noProjects: "No projects recorded"', 'noProjects: "没有项目记录"', "没有项目记录"),
+            "value~:Compare only, nothing changes": ("common", 'compare: "Compare only, nothing changes', 'compare: "只是比较，不改任何设置', "只是比较，不改任何设置"),
+        }
+        for english, (name, en_entry, zh_entry, chinese) in wanted.items():
+            self.assertIn(en_entry, source[name], english)
+            self.assertIn(zh_entry, source[name], english)
+            self.assertEqual(zh[english].split(":", 1)[1], chinese, english)
+        # The zh legs ask for Chinese words: no English witness text is left in the retargeted page steps.
+        for step_id in PAGE_STEPS.values():
+            retargeted = json.dumps(d.retarget(self.STEPS[step_id]["checks"], zh), ensure_ascii=False)
+            for english in ("daily", "Projects", "Compare only", "No projects recorded"):
+                self.assertNotIn(english, retargeted, step_id)
 
 
 class Steps(unittest.TestCase):

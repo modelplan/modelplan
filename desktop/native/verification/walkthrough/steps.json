@@ -1419,7 +1419,10 @@
           }
         },
         {
-          "opened": "dom^:te-body-usage"
+          "opened": {
+            "within": "window:ModelPlan",
+            "match": "title^:7 days · daily"
+          }
         }
       ],
       "requirement": "D75 feature journeys",
@@ -1461,7 +1464,26 @@
           "nonblank": "label^:Models · "
         },
         {
-          "opened": "dom^:te-body-models"
+          "anyOf": [
+            {
+              "opened": {
+                "within": "window:ModelPlan",
+                "match": "value~:Compare only, nothing changes"
+              }
+            },
+            {
+              "emptyBody": "label^:Models · "
+            }
+          ]
+        },
+        {
+          "absent": {
+            "within": "window:ModelPlan",
+            "match": [
+              "title^:Projects",
+              "title^:7 days · daily"
+            ]
+          }
         }
       ],
       "requirement": "D75 feature journeys",
@@ -1579,10 +1601,19 @@
           "opened": "label^:Where · "
         },
         {
-          "nonblank": "label^:Where · "
+          "nonblank": {
+            "target": "label^:Where · ",
+            "orText": {
+              "within": "window:ModelPlan",
+              "match": "value:No projects recorded"
+            }
+          }
         },
         {
-          "opened": "dom^:te-body-where"
+          "opened": {
+            "within": "window:ModelPlan",
+            "match": "title^:Projects"
+          }
         }
       ],
       "requirement": "D75 feature journeys",

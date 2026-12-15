@@ -33,6 +33,8 @@ DISPLAY_CANDIDATES = ((1920, 1200), (1920, 1080), (1680, 1050), (1600, 1200), (1
 PARK = (0.42, 0.62)  # A screen fraction clear of the widget's edges, the menu bar and the Dock.
 TREE_TIMEOUT = 30  # The helper budgets a tree read at 20 s itself; this only catches a hung helper.
 WINDOW_ONLY_CHECKS = {"newWindow", "noNewWindow", "windowClosed", "noGaps", "finish"}
+# What a page body shows as rows or text in the accessibility tree.
+BODY_CONTENT_ROLES = {"AXStaticText", "AXHeading", "AXRow", "AXCell", "AXColumn", "AXLink", "AXButton", "AXCheckBox", "AXTextField"}
 WIDGET_KEY = "ax:dock.ignition"
 WIDGET_WINDOW = "window-of:" + WIDGET_KEY
 WIDGET_TILES = "ax^:dock.subscription."
@@ -44,6 +46,9 @@ SURFACE_TITLES = {
 }
 MIN_COLOURS = 24  # Coarse 12-bit colours: a blank, black or single-tone render has far fewer.
 MAX_DOMINANT = 0.97
+# An empty state's own text, measured on its own area: its antialiased glyphs give far more tones than a blank screen
+# (recorded on the black desktop: 18 colours, 0.65 dominant; an unpainted area has one).
+MIN_TEXT_COLOURS = 8
 QUIT_SECONDS = 15
 HINT_SECONDS = 15
 FRESH_SECONDS = 120  # How long a fresh profile gets to fetch public data by itself.
@@ -652,6 +657,28 @@ class Walkthrough:
             raise WalkthroughError("missing " + value)
         if kind == "opened" and resolve(tree, value) is None:
             raise WalkthroughError("not on screen: %s" % value)
+        if kind == "anyOf":
+            # One of several witnesses of the same page, for states the page draws differently (with and without data).
+            failures = []
+            for alternative in value:
+                try:
+                    self.check(alternative, shot_dir, record)
+                    break
+                except WalkthroughError as error:
+                    failures.append(str(error))
+            else:
+                raise WalkthroughError("none of the alternatives holds: " + "; ".join(failures))
+        if kind == "emptyBody":
+            # A page body that exposes no rows and no text (the effort map with no scored model draws a picture only).
+            # Quota rows, usage rows, a project list or any text make it another body: the Quota fallback under this
+            # page's title has rows and text, so it fails here.
+            node = resolve(tree, value)
+            if node is None:
+                raise WalkthroughError("not on screen: %s" % value)
+            content = [n for n, _ in walk(node) if n is not node and (n.get("role") in BODY_CONTENT_ROLES
+                                                                         or any(n.get(k) for k in ("value", "title", "label")))]
+            if content:
+                raise WalkthroughError("%s holds content, not an empty body: %s" % (value, ", ".join(sorted({str(n.get("role")) for n in content}))))
         if kind == "absent":
             self.prove_absent(value, tree)
         if kind == "checked" and str((resolve(tree, value) or {}).get("value")) != "0":
@@ -744,15 +771,29 @@ class Walkthrough:
                 raise WalkthroughError("page %s has %d rows, expected at least %d" %
                                        (value["target"], len(node.get("children") or []), value["min"]))
         if kind == "nonblank":
-            node = resolve(tree, value)
+            # A string measures that element. {"target", "orText"} lets a page whose empty state is sparse (a black
+            # desktop, nothing recorded) pass only when the empty state's own text is on screen and drawn.
+            target, empty_text = (value, None) if isinstance(value, str) else (value["target"], value.get("orText"))
+            node = resolve(tree, target)
             if node is None:
-                raise WalkthroughError("nothing to measure: " + value)
-            path = shot_dir / "measure.png"
-            self.host.capture(path, node["frame"])
-            stats = self.host.helper("stats", path)
-            path.unlink(missing_ok=True)
+                raise WalkthroughError("nothing to measure: " + target)
+            stats = self.measure(shot_dir, node["frame"])
             if stats["colours"] < MIN_COLOURS or stats["dominantShare"] > MAX_DOMINANT:
-                raise WalkthroughError("blank render: %d colours, %.2f dominant" % (stats["colours"], stats["dominantShare"]))
+                text = resolve(tree, empty_text) if empty_text else None
+                if text is None:
+                    raise WalkthroughError("blank render: %d colours, %.2f dominant" % (stats["colours"], stats["dominantShare"]))
+                ink = self.measure(shot_dir, text["frame"])
+                record.setdefault("measures", {})["emptyState:" + target] = {"colours": stats["colours"], "textColours": ink["colours"]}
+                if ink["colours"] < MIN_TEXT_COLOURS or ink["dominantShare"] > MAX_DOMINANT:
+                    raise WalkthroughError("blank render: %d colours, %.2f dominant, and the empty state's text is not drawn (%d colours, %.2f dominant)"
+                                           % (stats["colours"], stats["dominantShare"], ink["colours"], ink["dominantShare"]))
+
+    def measure(self, shot_dir, frame):
+        path = shot_dir / "measure.png"
+        self.host.capture(path, frame)
+        stats = self.host.helper("stats", path)
+        path.unlink(missing_ok=True)
+        return stats
 
     def window_holding(self, frame, match_frame=False):
         """The smallest on-screen window of the app whose bounds contain the centre of `frame`."""
