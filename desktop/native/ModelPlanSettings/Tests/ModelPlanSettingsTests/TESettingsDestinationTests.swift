@@ -103,6 +103,24 @@ final class TESettingsDestinationTests: XCTestCase {
         XCTAssertEqual(explicit.te.appearance, .day)
     }
 
+    func testDockFloatingIsOptionalStoredAndNeverDropsTheSavedEdge() throws {
+        var p = SettingsPreferences()
+        XCTAssertNil(p.dockFloating)
+        try SettingsB21Edit.dockPlacement(displayID: nil, edge: .left, alongFraction: 0.3).apply(to: &p, catalogue: [])
+        try SettingsB21Edit.dockMode(edge: nil, floating: true).apply(to: &p, catalogue: [])
+        let saved = try FoundationPreferenceFile.Document.decode(try FoundationPreferenceFile.Document(settings: p, core: .init()).encoded()).settings
+        XCTAssertEqual(saved.dockFloating, true)
+        XCTAssertEqual(saved.dockEdge, .left)
+        XCTAssertEqual(saved.dockAlongFraction, 0.3)
+        var back = saved
+        try SettingsB21Edit.dockMode(edge: .right, floating: false).apply(to: &back, catalogue: [])
+        XCTAssertNil(back.dockFloating)
+        XCTAssertEqual(back.dockEdge, .right)
+        XCTAssertEqual(back.dockAlongFraction, 0.3)
+        // An old file without the flag reads as docked.
+        XCTAssertNil(try JSONDecoder().decode(SettingsPreferences.self, from: Data("{}".utf8)).dockFloating)
+    }
+
     /// SWIFT-01: a beta enrolment is always written, whatever this build's default channel is.
     func testSWIFT01BetaChannelStillSurvivesAfterTheMigration() throws {
         var preferences = SettingsPreferences()

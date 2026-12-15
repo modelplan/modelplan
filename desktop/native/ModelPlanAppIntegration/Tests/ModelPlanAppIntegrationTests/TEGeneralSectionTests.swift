@@ -74,6 +74,72 @@ import ModelPlanTEWindowLayout
         try await waitUntil { editor.snapshot?.preferences.te.runLamp == .steady }
     }
 
+    private func rockers(_ section: TESettingsSection) -> [NSSegmentedControl] {
+        section.page.frame = NSRect(x: 0, y: 0, width: 456, height: 400)
+        section.page.layoutSubtreeIfNeeded()
+        return section.page.controls.compactMap { $0 as? NSSegmentedControl }
+    }
+
+    private func fire(_ control: NSSegmentedControl, _ segment: Int) {
+        control.selectedSegment = segment
+        _ = control.sendAction(control.action, to: control.target)
+    }
+
+    func testQuotaBarPositionFloatKeepsTheSavedEdgeAndHeight() async throws {
+        let editor = try await editor()
+        try await editor.commit(SettingsB21Edit.dockPlacement(displayID: nil, edge: .left, alongFraction: 0.3))
+        let section = TEQuotaBarSection(editor: editor, finish: .silver)
+        let r = rockers(section) // show, size, position, full-screen, auto-collapse, reveal
+        XCTAssertEqual(r.count, 6)
+        fire(r[2], 2) // free float
+        try await waitUntil { editor.snapshot?.preferences.dockFloating == true }
+        XCTAssertEqual(editor.snapshot?.preferences.dockEdge, .left)
+        XCTAssertEqual(editor.snapshot?.preferences.dockAlongFraction, 0.3)
+        fire(r[2], 1) // right: docks on that edge at the same height
+        try await waitUntil { editor.snapshot?.preferences.dockFloating == nil }
+        XCTAssertEqual(editor.snapshot?.preferences.dockEdge, .right)
+        XCTAssertEqual(editor.snapshot?.preferences.dockAlongFraction, 0.3)
+    }
+
+    func testQuotaBarFullscreenIsInvertedAndRevealKeepsAnOldValueUntilChanged() async throws {
+        let editor = try await editor()
+        try await editor.commit(SettingsB21Edit.autoHide(true)) // the reveal row is only enabled with auto-collapse on
+        try await editor.commit(SettingsB21Edit.reveal(300))
+        let section = TEQuotaBarSection(editor: editor, finish: .black)
+        let r = rockers(section)
+        XCTAssertEqual(r[5].selectedSegment, 1, "300 ms reads as After a pause")
+        XCTAssertEqual(editor.snapshot?.preferences.revealMilliseconds, 300, "and is not rewritten")
+        fire(r[3], 1) // Hide in full-screen apps: on
+        try await waitUntil { editor.snapshot?.preferences.showOverFullscreen == false }
+        fire(r[3], 0)
+        try await waitUntil { editor.snapshot?.preferences.showOverFullscreen == true }
+        fire(r[5], 0) // Instantly
+        try await waitUntil { editor.snapshot?.preferences.revealMilliseconds == 100 }
+    }
+
+    func testModelsAndPrivacySwitchesAreSavedAtOnce() async throws {
+        let editor = try await editor()
+        let models = TEModelsSection(editor: editor, finish: .silver)
+        fire(rockers(models)[0], 1)
+        try await waitUntil { editor.snapshot?.preferences.showAllModels == true }
+        let privacy = TEPrivacySection(editor: editor, finish: .silver, measureCache: { 1_048_576 })
+        fire(rockers(privacy)[0], 0)
+        try await waitUntil { editor.snapshot?.preferences.showProjectNames == false }
+    }
+
+    func testCacheSizeIsEmptyUntilMeasuredAndStaysEmptyWhenUnreadable() async throws {
+        let editor = try await editor()
+        let unreadable = TEPrivacySection(editor: editor, finish: .silver, measureCache: { nil })
+        let found = TEPrivacySection(editor: editor, finish: .silver, measureCache: { 2_000_000 })
+        func sizeText(_ section: TESettingsSection) -> TEWindowValueText? {
+            section.page.subviews.compactMap { $0 as? TEWindowValueText }.last
+        }
+        XCTAssertEqual(sizeText(found)?.text, "", "not 0 while unknown")
+        try await waitUntil { sizeText(found)?.text.isEmpty == false }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(sizeText(unreadable)?.text, "")
+    }
+
     func testCaptureGeneralWhenRequested() async throws {
         guard let destination = ProcessInfo.processInfo.environment["TEGENERAL_OUTPUT"] else {
             throw XCTSkip("Set TEGENERAL_OUTPUT to capture the General page")
@@ -96,7 +162,10 @@ import ModelPlanTEWindowLayout
             let window = frame.makeWindow(title: "通用")
             defer { window.close() }
             let pages: [(String, TESettingsSection)] = [("general", TEGeneralSection(editor: editor, finish: finish)),
-                                                         ("appearance", TEAppearanceSection(editor: editor, finish: finish))]
+                                                         ("appearance", TEAppearanceSection(editor: editor, finish: finish)),
+                                                         ("quotabar", TEQuotaBarSection(editor: editor, finish: finish)),
+                                                         ("models", TEModelsSection(editor: editor, finish: finish)),
+                                                         ("privacy", TEPrivacySection(editor: editor, finish: finish, measureCache: { 12_400_000 }))]
             for (name, section) in pages {
             for view in frame.bodyView.subviews { view.removeFromSuperview() }
             section.page.frame = frame.bodyView.bounds

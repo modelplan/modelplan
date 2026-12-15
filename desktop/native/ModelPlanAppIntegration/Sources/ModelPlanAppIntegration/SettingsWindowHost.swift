@@ -231,6 +231,9 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
            ProductionEdition.current == .official {
             if framePreview == nil {
                 framePreview = try? SettingsFramePreview(editor: application.editor, presence: presence)
+                framePreview?.onManageSubscriptions = { [weak self] in
+                    Task { await self?.present(paneID: "subscriptions", origin: .userInitiated) }
+                }
             }
             if let framePreview {
                 if case .userInitiated = origin { activate() }

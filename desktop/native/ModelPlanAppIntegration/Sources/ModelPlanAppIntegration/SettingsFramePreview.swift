@@ -19,6 +19,8 @@ import ModelPlanTEWindowLayout
     private var closeObserver: NSObjectProtocol?
     private var editorObserver: UUID?
     private var english: Bool
+    /// Opens subscription management; wired by the host (the Quota Bar order row leaves ordering there).
+    var onManageSubscriptions: (() -> Void)?
 
     private static let sections = ["section-general": "general", "section-appearance": "appearance", "section-widget": "dock",
                                    "section-notify": "notifications", "section-subs": "subscriptions", "section-models": "models",
@@ -91,6 +93,12 @@ import ModelPlanTEWindowLayout
                                     openSystemSettings: { [weak self] pane in try? self?.editor.request(.openSystemSettings(pane)) })
         case "section-appearance":
             page = TEAppearanceSection(editor: editor, finish: frame.finish)
+        case "section-widget":
+            page = TEQuotaBarSection(editor: editor, finish: frame.finish, manageSubscriptions: { [weak self] in self?.onManageSubscriptions?() })
+        case "section-models":
+            page = TEModelsSection(editor: editor, finish: frame.finish)
+        case "section-privacy":
+            page = TEPrivacySection(editor: editor, finish: frame.finish, measureCache: { EngineAppCache.currentAppSize() })
         default:
             return
         }
