@@ -3,6 +3,7 @@ import { test, expect } from '../../../cockpit/node_modules/@playwright/test/ind
 import { readFileSync } from 'node:fs';
 import { assertChartOrder } from '../chart-order.mjs';
 import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
+import { withEffortComparisons } from '../te-comparison-fixture.mjs';
 
 const now = new Date('2026-11-04T12:30:00Z');
 const independentCost = JSON.parse(readFileSync(new URL('../../../../testdata/cost-fixture/independent-cost.json', import.meta.url), 'utf8'));
@@ -433,7 +434,7 @@ test('D712 design 1–8: Usage shows observed row trends, tier, range, missing r
   costs.recent30d = costs.recent30d.map(model => ({ ...model, trend: slot(30, model.pricedTokens + model.unpricedTokens) }));
   data.details.recentSessions = [{ sessionRef: '00000000000000a1', subscriptionRef: data.subscriptions[0].subscriptionRef,
     source: 'codex', model: 'model-a', effort: 'medium', projectLabel: null, lastObservedAt: '2026-11-04T12:20:00Z', totalTokens: 600_000 }];
-  const receive = await openUsage(page, data);
+  const receive = await openUsage(page, withEffortComparisons(data));
   expect(await receive('appearance', { ...appearance, locale: 'zh-CN' })).toBe(true);
   await page.getByRole('button', { name: '用量', exact: true }).click();
   const row = name => page.locator('.te-usage-row').filter({ hasText: name });
@@ -468,6 +469,7 @@ test('D712 design 1–8: Usage shows observed row trends, tier, range, missing r
   const pending = data.projection.rows[1];
   pending.consent = 'unset'; pending.state = 'needs_consent'; pending.accounts = [];
   data.history = null;
+  delete data.details.effortComparisons;
   expect(await receive('display', { data })).toBe(true);
   await expect(page.locator('.te-usage-labels')).toContainText('token');
   await expect(page.locator('.te-usage-labels')).not.toContainText('输出');
