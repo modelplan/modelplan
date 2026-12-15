@@ -1177,9 +1177,9 @@ test("D488: desktop.yml gui-defer gates the queue's GUI legs and declares the co
   assert.ok(!/: /.test(step[1]) && !/ #/.test(step[1]), "plain YAML scalar");
   assert.doesNotMatch(defer, /secrets\./, "only the run's own token");
   assert.ok(text.indexOf("\n  gui-defer:") > text.indexOf("\n  gui-scope:") && text.indexOf("\n  gui-defer:") < text.indexOf("\n  native:"));
-  // The pinned reusable workflow is still the only GUI route and keeps its pin.
+  // The pinned reusable workflow is still the only GUI route.
   const pins = new Set([...text.matchAll(/uses: modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@([0-9a-f]{40})/g)].map((m) => m[1]));
-  assert.deepEqual([...pins], ["383f9b6976b56aead89b1f13bed46a99e37e5364"]);
+  assert.deepEqual([...pins], ["cbf9ebc0a2888bc1f9a414ae3ce14ad2668253f7"]);
   // Evaluate the GUI jobs' `if` for the queue's cases with a tiny evaluator over the expression's own terms.
   const cond = /\n    if: \$\{\{ (.*) \}\}\n/.exec(job("native"))[1];
   const queueTerm = "(github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true'))";
