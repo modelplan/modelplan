@@ -295,7 +295,7 @@ export const teParams = {
     typography: {
       titleSize: 13,
       titleHeight: 16,
-      titleTop: 11,
+      titleTop: 10,
       titleInset: 96,
       titleWeight: 600,
       sectionSize: 12,
@@ -304,7 +304,8 @@ export const teParams = {
       controlSize: 11,
       controlWeight: 500,
       keyTracking: 0.22,
-      controlCJKFont: "PingFangSC-Regular",
+      controlCJKFont: "PingFangSC-Medium",
+      titleCJKFont: "PingFangSC-Semibold",
     },
     key: {
       height: 24,
@@ -461,6 +462,8 @@ export const teParams = {
       lcdSize: 11,
       lcdWeight: 700,
       lcdTracking: 0.66,
+      linkUnderlineOffset: 2,
+      linkUnderlineWidth: 1,
       controlGap: 8,
     },
   },

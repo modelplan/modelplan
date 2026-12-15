@@ -6,6 +6,8 @@ import ModelPlanShellInterface
 
 /// Shared body and navigation for a native TE window. Hosts provide their own pane content.
 @MainActor public final class TEWindowFrame: NSView {
+  /// The app supplies the same checked variable font as the Deck. Standalone shell tools have no app bundle.
+  public static var latinFont: (CGFloat, NSFont.Weight) -> NSFont = { .systemFont(ofSize: $0, weight: $1) }
   public enum Finish: String, CaseIterable, Sendable { case silver, black }
   public enum KeyStyle: Sendable { case light, grey, primary }
 
@@ -19,7 +21,7 @@ import ModelPlanShellInterface
   private let renderer: TEShellRenderer
   private let template: TEShellScene
   private let plate = NSImageView()
-  private let windowTitle = NSTextField(labelWithString: "")
+  private let windowTitle = TEWindowLabel(labelWithString: "")
   private let navigation: [TELayout.Part]
   public private(set) var navigationKeys: [NSButton] = []
   private(set) var materialRenderCount = 0
@@ -105,9 +107,12 @@ import ModelPlanShellInterface
   }
 
   public func setLegend(_ title: String) {
-    windowTitle.stringValue = title
     let t = WindowDesign.Typography.self
-    windowTitle.font = TEWindowDrawing.font(size: t.titleSize, weight: t.titleWeight, text: title)
+    let legend = TEWindowDrawing.text(title, size: t.titleSize, weight: t.titleWeight, color: palette.title)
+    let style = NSMutableParagraphStyle()
+    style.alignment = .center
+    legend.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: legend.length))
+    windowTitle.attributedStringValue = legend
   }
 
   public func setDefaultKey(_ button: NSButton?) {
