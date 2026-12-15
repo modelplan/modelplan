@@ -21,8 +21,7 @@ import { countedDay, nextUsageDeadline } from './usage.js';
 export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm) {
   const c = createTE(root, actions, form);
   c.pages = createPages();
-  let deliveredAt = 0;
-  c.refresh = () => refresh(c, deliveredAt);
+  c.refresh = () => refresh(c, countedDay(c.model?.data.calculatedOn));
   c.act = (action, button) => act(c, action, button);
   buildControls(c);
   c.screen = c.get('te-screen');
@@ -124,8 +123,6 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
     view,
     render(value: DeckModel) {
       c.model = value;
-      deliveredAt = countedDay(value.data.calculatedOn);
-      for (const page of c.pages.list) page.onDelivery?.(deliveredAt);
       c.refresh();
     },
     dispose() { c.abort.abort(); },

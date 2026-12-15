@@ -192,6 +192,33 @@ test.describe('AUD-02 after a change of time zone', () => {
     expect(await receive('display', { data })).toBe(true);
     await expect(reading).toContainText('300 M tokens');
   });
+
+  test('D794: a drawn reply keeps its day when the clock moves to the day before', async ({ page }) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: true }, shell: { ...shell, range: 'today' } });
+    const data = quotaHomeDesignFixture();
+    data.calculatedOn = '2026-11-05';
+    const reading = page.locator('[data-role=quota-home-usage]').first();
+    const now = Date.parse('2026-11-04T15:30:00Z'); // 00:30 on the 5th in Tokyo
+    await page.clock.setFixedTime(new Date(now));
+    expect(await receive('display', { data })).toBe(true);
+    await expect(reading).toContainText('300 M tokens');
+    // Los Angeles is 17 hours behind: 07:30 on the 4th. WebKit cannot change a page's zone, so its local dates are moved.
+    expect(await page.evaluate(() => {
+      const Local = Date, behind = 17 * 3_600_000;
+      globalThis.Date = class extends Local {
+        constructor(...parts) { super(...parts.length > 1 ? [new Local(...parts).getTime() + behind] : parts); Object.setPrototypeOf(this, new.target.prototype); }
+        getFullYear() { return new Local(this.getTime() - behind).getFullYear(); }
+        getMonth() { return new Local(this.getTime() - behind).getMonth(); }
+        getDate() { return new Local(this.getTime() - behind).getDate(); }
+        getDay() { return new Local(this.getTime() - behind).getDay(); }
+        getHours() { return new Local(this.getTime() - behind).getHours(); }
+      };
+      const day = new Date();
+      return [day.getMonth() + 1, day.getDate(), day.getHours(), new Date(2026, 10, 5).toISOString()];
+    })).toEqual([11, 4, 7, '2026-11-05T08:00:00.000Z']);
+    expect(await receive('tick', { nowUnixMs: String(now), reason: 'deadline' })).toBe(true);
+    await expect(reading).toContainText('Not reported');
+  });
 });
 
 test('F08: Deck share counts only subscriptions with measured usage', async ({ page }) => {

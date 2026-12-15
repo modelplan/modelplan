@@ -28,7 +28,8 @@ export function sameLocalDay(first: Date, second: Date) {
 }
 
 /** The start of the local day the engine counted a reply's ranges on. A reply is kept and drawn again later, so its
- * arrival says nothing about that day. NaN without one (an older engine): the numbers are not known to be today's. */
+ * arrival says nothing about that day. Taken again for every drawing: after a change of time zone the same day starts at
+ * another instant. NaN without one (an older engine): the numbers are not known to be today's. */
 export function countedDay(calculatedOn: string | null | undefined) {
   const [, year, month, day] = /^(\d{4})-(\d{2})-(\d{2})$/.exec(calculatedOn ?? '') ?? [];
   return day ? new Date(Number(year), Number(month) - 1, Number(day)).getTime() : NaN;
