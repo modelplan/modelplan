@@ -179,6 +179,30 @@ test('AUD-05: a hidden subscription never supplies the Deck model keys through t
   await expect(keys).toHaveCount(0);
 });
 
+test('AUD-08: a knob drag ends when the range changes by keyboard, and one without a range change still previews', async ({ page }) => {
+  const { receive } = await open(page);
+  expect(await receive('display', { data: withEffortComparisons(readings()) })).toBe(true);
+  const dial = page.locator('[data-role=te-dial]');
+  await expect(dial).toBeEnabled();
+  const box = await dial.boundingBox();
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  const preview = page.getByRole('heading', { name: /^Preview / });
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 60, y, { steps: 4 });
+  await expect(preview).toBeVisible();
+  await page.mouse.up();
+  await page.keyboard.press('Escape');
+  await expect(preview).toHaveCount(0);
+
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.keyboard.press('t');
+  await page.mouse.move(x - 60, y, { steps: 4 });
+  await page.mouse.up();
+  await expect(preview).toHaveCount(0);
+});
+
 test('F08: Deck share counts only subscriptions with measured usage', async ({ page }) => {
   const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: true } });
   const data = quotaHomeDesignFixture();

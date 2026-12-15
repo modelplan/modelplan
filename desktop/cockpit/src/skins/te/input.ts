@@ -316,11 +316,18 @@ export function wireInput(c: TE) {
     }
   }, { passive: false, signal: c.abort.signal });
   let drag: { pointer: number; x: number; y: number; centerX: number; centerY: number; scale: number;
-    initial: number; model: string; moved: boolean; hold?: Animation } | null = null;
+    initial: number; model: string; range: CockpitRange; scope: string; moved: boolean; hold?: Animation } | null = null;
+  // The drag's starting effort belongs to the ladder of one model in one range and scope; a change of either ends the gesture.
+  const stale = () => !!drag && (drag.model !== c.modelID || drag.range !== c.range || drag.scope !== c.scope);
   const release = () => {
     drag?.hold?.cancel();
     drag = null;
     if (c.holdingDial) { c.holdingDial = false; c.refresh(); }
+  };
+  const cancelDrag = () => {
+    const pointer = drag?.pointer;
+    release();
+    if (pointer !== undefined && dial.hasPointerCapture(pointer)) dial.releasePointerCapture(pointer);
   };
   dial.addEventListener('pointerdown', event => {
     const key = dialModel(c);
@@ -331,17 +338,20 @@ export function wireInput(c: TE) {
     event.stopPropagation();
     event.preventDefault();
     drag = { pointer: event.pointerId, x: event.clientX, y: event.clientY, centerX: rect.x + rect.width / 2,
-      centerY: rect.y + rect.height / 2, scale: rect.width / dial.offsetWidth || 1, initial, model: c.modelID, moved: false };
+      centerY: rect.y + rect.height / 2, scale: rect.width / dial.offsetWidth || 1, initial, model: c.modelID, range: c.range, scope: c.scope, moved: false };
     dial.setPointerCapture(event.pointerId);
     if (c.preview) drag.hold = after(c, dial, 260, () => {
-      if (!drag || drag.moved || !canTurn() || drag.model !== c.modelID) return;
+      if (!drag || drag.moved || !canTurn() || stale()) return;
       c.holdingDial = true;
       c.refresh();
     });
   }, { signal: c.abort.signal });
   dial.addEventListener('pointermove', event => {
     if (!drag || !event.isTrusted || event.pointerId !== drag.pointer || c.holdingDial ||
-        !canTurn() || drag.model !== c.modelID) return;
+        !canTurn() || stale()) {
+      if (drag && stale() && event.pointerId === drag.pointer) cancelDrag();
+      return;
+    }
     const dx = (event.clientX - drag.x) / drag.scale, dy = (event.clientY - drag.y) / drag.scale;
     if (!drag.moved && Math.hypot(dx, dy) <= 4) return;
     drag.moved = true;
@@ -353,10 +363,10 @@ export function wireInput(c: TE) {
   }, { signal: c.abort.signal });
   dial.addEventListener('pointerup', event => {
     if (!drag || !event.isTrusted || event.pointerId !== drag.pointer) return;
-    const { centerX, centerY, scale, model, moved } = drag;
-    const held = c.holdingDial;
+    const { centerX, centerY, scale, moved } = drag;
+    const held = c.holdingDial, changed = stale();
     release();
-    if (held || moved || !canTurn() || model !== c.modelID) return;
+    if (held || moved || !canTurn() || changed) return;
     const x = (event.clientX - centerX) / scale, y = (event.clientY - centerY) / scale;
     if (Math.hypot(x, y) < 11) c.act('dial');
     else stepDial(c, x - y > 0 ? 1 : -1);
