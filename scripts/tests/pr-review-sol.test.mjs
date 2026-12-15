@@ -1697,26 +1697,48 @@ test("WP4b codexNext: one request per green head, quota or 30-minute timeout -> 
   assert.match(C.requestBody(H), /^@codex review\n/);
 });
 
-test("D870: hosted Sol never reviews a head that needs the local Sol verdict, for every switch value; a docs head and an off switch are unchanged", () => {
-  const rec = (filename) => [{ filename, status: "modified", changes: 2, patch: "@@ -1 +1 @@\n-a\n+b" }];
-  const heads = { sensitive: rec("scripts/merge-gates/evaluate.mjs"), gateWake: rec("scripts/merge-gates-wake.mjs"), normal: rec("cli/main.go") };
-  const d = (files, o) => S.decideSol({ pr: pr(), files, items: [], lane: S.SOL_LANE, triggerSha: H, checks: green, codex: true, ...o });
-  for (const [name, files] of Object.entries(heads)) {
-    const covered = (scope) => scope === "product" || (scope === "sensitive" && name !== "normal");
-    for (const scope of ["product", "sensitive", "off"]) {
-      assert.equal(S.prRoute(pr(), files, [], true, scope).localOnly === true, covered(scope), `${name}/${scope}: localOnly`);
-      if (!covered(scope)) continue;
-      for (const o of [{}, { force: true }, { dispatched: true }, { comments: [comment(C.fallbackBody("quota", H))] }])
-        assert.equal(d(files, { localScope: scope, ...o }).review, false, `${name}/${scope}: hosted skips ${JSON.stringify(Object.keys(o))}`);
+test("D870: switch x class x entry path: one routing table for the connector request, the hosted skip and the gate lanes", () => {
+  const rec = (filename, patch = "@@ -1 +1 @@\n-a\n+b") => [{ filename, status: "modified", changes: 2, patch }];
+  const labelled = pr({ labels: [{ name: "review:gpt" }] });
+  const heads = {
+    normal: { files: rec("cli/main.go") },
+    ordinaryGo: { files: rec("cli/internal/rows/types.go") },
+    gateScript: { files: rec("scripts/merge-gates/evaluate.mjs") },
+    gateWake: { files: rec("scripts/merge-gates-wake.mjs") },
+    readerTransport: { files: rec("cli/internal/readers/transport.go") },
+    wireSeam: { files: rec("cli/internal/appserver/wire/types.go") },
+    ciTrustPromoted: { files: rec(".github/workflows/desktop.yml", "@@ -3,3 +3,3 @@\n permissions:\n-  contents: read\n+  contents: write") },
+    labelNormal: { files: rec("cli/main.go"), pr: labelled },
+    labelGate: { files: rec("scripts/merge-gates/evaluate.mjs"), pr: labelled },
+    tierOverride: { files: rec("cli/main.go"), items: [comment("REVIEW-TIER: 2")] },
+    docs: { files: rec("docs/a.md") },
+  };
+  const sensitive = ["gateScript", "gateWake", "readerTransport", "wireSeam", "ciTrustPromoted"];
+  const need = (scope, h) => {
+    if (h === "docs") return "legacy";
+    if (scope === "product") return "both";
+    if (scope === "sensitive") return sensitive.includes(h) || h === "labelGate" ? "both" : "legacy";
+    return sensitive.includes(h) ? "connector" : "legacy";   // off
+  };
+  for (const scope of ["off", "sensitive", "product", "product"]) for (const [h, head] of Object.entries(heads)) {
+    const at = `${scope}/${h}`, p = head.pr ?? pr(), items = R.feed(head.items ?? []);
+    const route = S.prRoute(p, head.files, items, true, scope), n = need(scope, h);
+    assert.equal(route.localOnly === true, n === "both", `${at}: localOnly`);
+    assert.equal(route.connectorOnly === true, n === "connector", `${at}: connectorOnly`);
+    if (n !== "legacy") {
+      assert.equal(route.codexDecided, true, `${at}: the connector is requested (request eligibility)`);
+      assert.ok(route.tier === 1 || route.tier === 2, `${at}: tier ${route.tier}`);
     }
+    const dec = S.decideSol({ pr: p, files: head.files, items, lane: S.SOL_LANE, triggerSha: H, checks: green, codex: true, localScope: scope });
+    if (n === "both") for (const o of [{}, { force: true }, { dispatched: true }, { comments: [comment(C.fallbackBody("quota", H))] }])
+      assert.equal(S.decideSol({ pr: p, files: head.files, items, lane: S.SOL_LANE, triggerSha: H, checks: green, codex: true, localScope: scope, ...o }).review, false, `${at}: hosted skips ${Object.keys(o)}`);
+    if (n === "connector") assert.equal(dec.review, false, `${at}: hosted waits for the connector`);
   }
-  assert.match(d(heads.sensitive, { localScope: "sensitive" }).why, /local Sol/);
-  // An ordinary script and a docs head are not covered by the sensitive scope.
-  assert.equal(S.prRoute(pr(), rec("scripts/changelog.mjs"), [], true, "sensitive").localOnly, undefined);
-  assert.equal(S.prRoute(pr(), rec("docs/a.md"), [], true, "product").localOnly, undefined);
+  assert.equal(S.prRoute(pr(), heads.ordinaryGo.files, [], true, "product").localOnly, true);
+  assert.equal(S.prRoute(pr(), heads.ordinaryGo.files, [], true, null).localOnly, undefined, "no scope: legacy");
   // The hosted post is refused too (a backstop for a run started before the head was covered).
-  const route = S.prRoute(pr(), heads.sensitive, [], true, "sensitive");
-  assert.equal(S.postProblem({ pr: pr(), items: [], head: H, lane: S.SOL_LANE, files: heads.sensitive, codex: true, localScope: "sensitive", tier: route.tier }) !== null, true);
+  const route = S.prRoute(pr(), heads.gateScript.files, [], true, "sensitive");
+  assert.equal(S.postProblem({ pr: pr(), items: [], head: H, lane: S.SOL_LANE, files: heads.gateScript.files, codex: true, localScope: "sensitive", tier: route.tier }) !== null, true);
 });
 
 test("D566: with Codex on, a non-sensitive IMPORTANT head is routed like NORMAL (Codex first, GLM counts); sensitive heads keep Sol", () => {
@@ -1862,13 +1884,16 @@ test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never 
     r = await run({ CODEX_NOW: "2026-12-04T02:30:00Z" });
     assert.equal(state.dispatched.length, 1, "one fallback per head");
     assert.ok(!r.log.includes(TOKEN));
-    // A risk-path PR is never asked or fallen back here (Sol path) while the local scope is off (D870).
-    state.comments = []; state.files = t1;
-    await run({ PR_INPUT: "7", TRIGGER_SHA: H, LOCAL_REVIEW_SCOPE: "off" });
-    assert.equal(state.comments.length, 0);
-    // D870: with the local scope on (the default) the connector reviews it too, whoever holds the local verdict.
-    await run({ PR_INPUT: "7", TRIGGER_SHA: H });
-    assert.equal(state.comments.length, 1, "the connector is asked for a head that also needs the local Sol verdict");
+    // D870: a risk-path (sensitive) PR is asked of the connector under every switch value: off (connector alone), sensitive and
+    // the default product (the connector and the local Sol), whoever already holds a local verdict.
+    for (const scope of ["off", "sensitive", "product", undefined]) {
+      state.comments = []; state.files = t1;
+      await run({ PR_INPUT: "7", TRIGGER_SHA: H, ...(scope ? { LOCAL_REVIEW_SCOPE: scope } : {}) });
+      assert.equal(state.comments.length, 1, `the connector is asked for a sensitive head (scope ${scope})`);
+      state.comments = [comment(v("merge", H, "macrevb"))];
+      await run({ PR_INPUT: "7", TRIGGER_SHA: H, ...(scope ? { LOCAL_REVIEW_SCOPE: scope } : {}) });
+      assert.equal(state.comments.length, 2, `a local verdict does not suppress the connector request (scope ${scope})`);
+    }
     state.comments = [];
     // A data-sync PR gets the connector request after its trusted exact-head verdict and its dispatched CI.
     state.pr = pr({ user: syncBot, labels: [{ name: "high-risk" }], created_at: "2026-12-04T00:00:30Z",

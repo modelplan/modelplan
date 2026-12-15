@@ -292,6 +292,14 @@ const ledgerUiOnly = (paths) => ledgerUiOnlyWith(reviewRouting, paths);
 // D870 (owner 12-15): vars.LOCAL_REVIEW_SCOPE decides which PRs also need a local Sol verdict at the exact head, besides the connector:
 // "product" (the default, also for any unknown value) every PR needing a review, "sensitive" only the sensitive class, "off" none.
 // A function default of "off" is the pre-D870 behaviour; the workflows pass the parsed variable.
+// reviewNeeds: the one table behind LOCAL_REVIEW_SCOPE. scope x (needs a review, sensitive, docs/generated-only, explicit label or REVIEW-TIER ask).
+// "off" means no local review at all, sensitive heads included (an explicit ask keeps its legacy route).
+export function reviewNeeds({ scope, sensitive = false, needsReview = true, exempt = false, explicitAsk = false } = {}) {
+  if (!scope || exempt || !needsReview) return "legacy";
+  if (scope === "product") return "both";
+  if (scope === "sensitive") return sensitive ? "both" : "legacy";
+  return sensitive && !explicitAsk ? "connector" : "legacy";
+}
 export const parseLocalScope = (v) => (v === "sensitive" || v === "off" ? v : "product");
 const LOCAL_EXEMPT = new RegExp(reviewRouting.localExempt, "i");
 const ROUTING_AREAS = reviewRouting.areas.map((a) => ({ area: a.area, re: new RegExp(a.re, "i") }));
@@ -327,7 +335,7 @@ export function reviewClass({ paths = [], labels = [], override = null, ledger =
 // explicit label or REVIEW-TIER request and an unreadable file list stay IMPORTANT (Sol required). With the mode on, a head
 // D482 calls NORMAL (a desktop.yml edit) whose diff changes CI trust (sensitiveReview kind "ci") becomes IMPORTANT too.
 // Without codexDecides nothing changes.
-export function prReview({ paths = [], labels = [], override = null, ledger = false, fileCount = paths.length, renamed = false, files = null, codexDecides = false, fallback = false, localScope = "off" } = {}) {
+export function prReview({ paths = [], labels = [], override = null, ledger = false, fileCount = paths.length, renamed = false, files = null, codexDecides = false, fallback = false, localScope = null } = {}) {
   const route = reviewClass({ paths, labels, override, ledger, fileCount, renamed });
   const base = prTier(paths, override, ledger);
   const tier = route.cls === IMPORTANT ? Math.max(reviewRouting.importantMinTier, base) : base;
@@ -336,14 +344,17 @@ export function prReview({ paths = [], labels = [], override = null, ledger = fa
   // labels (review:gpt, review:codex) and REVIEW-TIER included. Sol stays eligible and its verdict still counts. The tier keeps
   // the importantMinTier floor. Outside the fallback nothing changes. codexDecided marks it for D567 (stale advisory GLM verdicts).
   const d663 = (why) => ({ tier: Math.max(reviewRouting.importantMinTier, base), cls: NORMAL, why: `D663: Codex fallback, GLM counts (${why})`, codexDecided: true });
-  // D870 (owner 12-15, replaces the D867 "normal = connector only" rule): where localScope covers the head it needs BOTH a clean connector
-  // result and a local Sol merge verdict at the exact head; hosted and connector results never stand in for the local one. localOnly marks
-  // it (only local Sol lanes count, no carried verdicts); connectorWaived: after the connector's own timeout (the CODEX-FALLBACK marker for
-  // this head) the local verdict alone decides. Docs, generated and data-sync heads (the caller passes "off") need no local review.
-  if (codexDecides && localScope !== "off" && Array.isArray(files) && files.length && !EXPLICIT_IMPORTANT.test(route.why) && (route.cls === IMPORTANT || base >= 1) && !paths.every((p) => LOCAL_EXEMPT.test(p))) {
+  // D870 (owner 12-15): ONE function (reviewNeeds) answers, for every entry path (label, REVIEW-TIER, ledger, rename, file count, path
+  // class, CI-trust diff, sensitive path), which results the head needs. "both": a clean connector result and a local Sol merge at the
+  // exact head (localOnly: only local Sol lanes count, nothing carries; connectorWaived after the connector's own timeout, the local
+  // verdict then decides alone). "connector": the connector alone decides (localScope off; before its timeout nothing else counts;
+  // after it D663 applies). "legacy": the pre-D870 routes below. localScope null (a caller that passes none) is always legacy.
+  if (codexDecides && localScope && Array.isArray(files) && files.length) {
     const s = sensitiveReview({ files });
-    if (localScope === "product" || s.sensitive)
-      return { tier: Math.max(reviewRouting.importantMinTier, base), cls: IMPORTANT, why: `D870: local Sol decides (${s.sensitive ? s.why : route.why})`, codexDecided: true, localOnly: true, connectorWaived: !!fallback };
+    const need = reviewNeeds({ scope: localScope, sensitive: s.sensitive, needsReview: route.cls === IMPORTANT || base >= 1 || s.sensitive, exempt: paths.every((p) => LOCAL_EXEMPT.test(p)), explicitAsk: /^(label |REVIEW-TIER)/.test(route.why) });
+    const floor = Math.max(reviewRouting.importantMinTier, base);
+    if (need === "both") return { tier: floor, cls: IMPORTANT, why: `D870: local Sol decides (${s.sensitive ? s.why : route.why})`, codexDecided: true, localOnly: true, connectorWaived: !!fallback };
+    if (need === "connector") return fallback ? d663(s.why) : { tier: floor, cls: IMPORTANT, why: `D870: connector decides, local review off (${s.why})`, codexDecided: true, connectorOnly: true };
   }
   if (codexDecides && fallback && route.cls === IMPORTANT) return d663(route.why);
   if (codexDecides && Array.isArray(files)) {
@@ -373,6 +384,8 @@ const SENSITIVE_PATH = [
   { area: "privacy/consent", re: /allow[-_ ]?list|^docs\/readers?\/.*privacy|privacy.*readers?|readers?.*privacy/i },
   // Owner 12-15 (D866): merge gate and reviewer code decides every other PR's review, so only a Sol verdict admits a change to it.
   { area: "merge-gate", re: /^scripts\/(merge-gates|pr-review|auto-merge|ci-ok)\/|^scripts\/(merge-gates-wake|rerun-once)\.mjs$|^\.github\/workflows\/(merge-gates|pr-review|review-label|codex-review|codex-loop|rerun-once|auto-merge-on-approval|ci-ok)[^/]*$/i },
+  // D870 sensitive scope: reader transport and the stamped wire seam (the Go/Swift envelope definitions).
+  { area: "reader-seam", re: /^cli\/internal\/readers\/[^/]*transport[^/]*\.go$|^cli\/internal\/appserver\/wire\/[^/]*\.go$/i },
   { area: "ci-trust", re: /(^|\/)trusted-mac\.yml$|runner[-_ ]?groups?/i, not: /\.md$/i },
 ];
 const CI_FILE = /^\.github\/(workflows|actions)\/|^scripts\/(merge-gates|pr-review|mac-compile)\//;
@@ -406,8 +419,9 @@ export function sensitiveReview({ files = [] } = {}) {
 // tier-1/2 head of a NORMAL PR (cls) and never on an IMPORTANT one (D482: a Sol verdict is required there, whatever
 // REVIEW_GLM_TIERS says). Without a class (cls null: a caller that has none) glmTiers (D366/D469) decides as before.
 // localOnly (prReview, D870): the local Sol verdict is required, so only a local Sol lane counts.
-export function eligibleLanes(tier, glmTiers = DEFAULT_GLM_TIERS, cls = null, localOnly = false) {
-  if (localOnly) return SOL_LANES.filter((l) => l !== "(ghsol)");   // D870: only a local Sol lane (macrev2, macrevb, macrevd); not hosted Sol, Terra or GLM
+export function eligibleLanes(tier, glmTiers = DEFAULT_GLM_TIERS, cls = null, only = false) {
+  if (only === "connector") return [];   // D870 off: the connector alone decides, no Sol, Terra or GLM merge counts
+  if (only) return SOL_LANES.filter((l) => l !== "(ghsol)");   // D870: only a local Sol lane (macrev2, macrevb, macrevd); not hosted Sol, Terra or GLM
   // (ghglm) decides only tiers 1 and 2: tier 0 needs no verdict, so a GLM verdict never counts there.
   const glm = (tier === 1 || tier === 2) && (cls === NORMAL || (cls !== IMPORTANT && glmTiers.includes(tier)));
   return [...SOL_LANES, ...(tier === 2 || cls === IMPORTANT ? [] : TERRA_LANES), ...(glm ? [GLM_LANE] : [])];
@@ -1159,7 +1173,7 @@ export const highRiskLabel = (labels = []) =>
 // vars.CODEX_REVIEW_MODE is not "on". WP4b: on a NORMAL tier-1/2 head a pass counts as a (codex) merge and a block (an open
 // P0/P1 finding) as a (codex) block, beside the workflow lanes; on an IMPORTANT head (D520 risk paths) it is advice only.
 // Resolving a finding thread is not an Actions event: it takes effect at the next evaluation of the PR.
-export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, guiMapError = null, ownerGui = null, visual = null, decisionTests = false, portRefs = null, codex = null, codexAutoReview = false, localScope = "off" }) {
+export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, guiMapError = null, ownerGui = null, visual = null, decisionTests = false, portRefs = null, codex = null, codexAutoReview = false, localScope = null }) {
   const head = pr.head.sha;
   const highRisk = codexAutoReview && highRiskLabel(pr.labels);
   const gpt = gptLabelled(pr);
@@ -1182,15 +1196,15 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   // D482: the tier is the trusted override or the path tier; a ledger PR (R13) at least ledgerMinTier (1) and IMPORTANT; an
   // IMPORTANT PR at least importantMinTier (1). On a NORMAL PR the (ghglm) verdict decides tiers 1 and 2 like a GPT lane; on an
   // IMPORTANT one only Sol does.
-  const rv = prReview({ paths, labels: pr.labels, override, ledger: ledgerPr(pr), fileCount: files.length, renamed: hasRename(files), files, codexDecides: !!codex, fallback: !!codex && fallbackMarked(items, head), localScope: dataSync ? "off" : localScope });
+  const rv = prReview({ paths, labels: pr.labels, override, ledger: ledgerPr(pr), fileCount: files.length, renamed: hasRename(files), files, codexDecides: !!codex, fallback: !!codex && fallbackMarked(items, head), localScope: dataSync ? null : localScope });
   const tier = rv.tier, route = { cls: rv.cls, why: rv.why };
-  const lo = !!rv.localOnly;   // D870: the local Sol verdict (and a clean connector result) are required at THIS head: nothing carries
+  const lo = !!rv.localOnly, co = !!rv.connectorOnly, only = lo ? "local" : co ? "connector" : false;   // D870: the local Sol verdict (and a clean connector result) are required at THIS head: nothing carries
   if (rv.codexDecided && rv.cls === NORMAL) items = withoutStaleGlm(items, head);   // D567
   const chain = lo ? [] : carryChain(carryEdges(items), head, verifiedEdge);
   // labelled PR, GPT out of quota: the marked GLM verdict counts, on tiers 1 and 2 only (macrevb-1237-2: tier 0 stays advisory, so a
   // labelled tier-0 GLM block never vetoes)
   const fbGlm = gpt && tier !== 0 ? gptFallbackVerdict(items, head) : null;
-  const glmAdvice = !eligibleLanes(tier, glmTiers, route.cls, lo).includes(GLM_LANE) && fbGlm === null;
+  const glmAdvice = !eligibleLanes(tier, glmTiers, route.cls, only).includes(GLM_LANE) && fbGlm === null;
   const auto = chain.length || lo ? null : autoCarry(items, head, proveMainMerges, (lane) => glmAdvice && lane === GLM_LANE);
   const carried = auto ? [auto.from] : chain;
   const fb = { until: glmFallbackUntil, now, used: [] };
@@ -1209,9 +1223,9 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   // hints only), which removes the whole class of reassignment races. An IMPORTANT tier-1/2 head lands only on an exact-head (or
   // verified carried) merge from ANY Sol lane, or (ghglm) inside a D366 fallback (glmTiers) / the review:gpt marked fallback; a NORMAL
   // head on a (ghglm) merge or any GPT (Sol or Terra) merge. A block from ANY of these lanes, Terra included, or an unnamed one blocks.
-  const glmCounts = eligibleLanes(tier, glmTiers, route.cls, lo).includes(GLM_LANE) || fbGlm !== null;
+  const glmCounts = eligibleLanes(tier, glmTiers, route.cls, only).includes(GLM_LANE) || fbGlm !== null;
   // D482: Terra admits only tier 1 of a NORMAL PR (owner D149: Terra is advice on tier 2; coordinator lanes.sh lane_admits).
-  const eligible = [...eligibleLanes(tier, glmTiers, route.cls, lo).filter((l) => l !== GLM_LANE), ...(glmCounts ? [GLM_LANE] : []), ...(codexCounts ? [CODEX_LANE] : [])];
+  const eligible = [...eligibleLanes(tier, glmTiers, route.cls, only).filter((l) => l !== GLM_LANE), ...(glmCounts ? [GLM_LANE] : []), ...(codexCounts ? [CODEX_LANE] : [])];
   const blockers = [...new Set([...SOL_LANES, ...TERRA_LANES, ...(glmCounts ? [GLM_LANE] : []), ...(codexCounts ? [CODEX_LANE] : []), "(unnamed)"])];
   const assigned = reviewerLane(items, gpt);
   const sticky = assigned && eligible.includes(assigned) ? assigned : null;   // reported only
@@ -1252,9 +1266,12 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   const merged = (names) => names.some((n) => lanes.get(n) === "merge");
   if (lo && !highRisk && (tier === 1 || tier === 2)) {
     // D870: both results at the exact head. Connector: clean (or its own timeout passed, so the local verdict alone decides); local: a local Sol merge.
-    const local = eligibleLanes(tier, glmTiers, route.cls, true);
+    const local = eligibleLanes(tier, glmTiers, route.cls, "local");
     if (!merged(local)) missing.push(`VERDICT ${local.join(" or ")} merge at the exact head`);
     if (!rv.connectorWaived && lanes.get(CODEX_LANE) !== "merge") missing.push("clean Codex review at the exact head");
+  } else if (co && !highRisk && (tier === 1 || tier === 2)) {
+    // D870 off: the connector alone decides; no local or hosted merge stands in for it before its timeout.
+    if (lanes.get(CODEX_LANE) !== "merge") missing.push("clean Codex review at the exact head");
   } else if (highRisk) {
     if (verdicts(items, head, []).get("(macrevb)") !== "merge") missing.push("macrevb VERDICT merge at the exact head");
     if (codex?.state !== "pass") missing.push("clean Codex review at the exact head");

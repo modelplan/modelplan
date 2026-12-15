@@ -3175,7 +3175,7 @@ test("WP4b gate: a Codex pass admits a NORMAL tier-1/2 head; a block blocks; IMP
 });
 
 test("D566 gate: Codex decides a non-sensitive IMPORTANT head; credentials, privacy/consent and CI-trust heads keep Sol", () => {
-  const ev = (codex, files, comments = [], p = pr(), localScope = "off") => R.evaluatePr({ pr: p, items: R.feed(comments), files, runs: greenCi, statuses: [compileOk], verifiedEdge: () => false, conf, codex, localScope });
+  const ev = (codex, files, comments = [], p = pr(), localScope = null) => R.evaluatePr({ pr: p, items: R.feed(comments), files, runs: greenCi, statuses: [compileOk], verifiedEdge: () => false, conf, codex, localScope, portRefs: PORTED_REFS });
   const pass = { state: "pass", why: "x" }, block = { state: "block", why: "Codex P1 finding open (1)" };
   const wf = (filename, patch) => file(filename, { status: "modified", changes: 2, patch });
   // IMPORTANT but not sensitive: a gate rule change and an ordinary workflow edit.
@@ -3317,40 +3317,61 @@ test("D566 gate: Codex decides a non-sensitive IMPORTANT head; credentials, priv
   assert.equal(R.sensitiveReview({ files: [file("cli/internal/appserver/server.go")] }).sensitive, false);
   // Ordinary scripts are the control: no broad scripts/** rule.
   for (const p of ["scripts/changelog.mjs", "scripts/preflight.mjs", "scripts/data-sync.mjs", "scripts/pin-cli.mjs"]) assert.equal(R.sensitiveReview({ files: [file(p)] }).sensitive, false, p);
-  // D870 acceptance: every switch value against a normal, a sensitive and a docs head.
-  const gateHead = [file("scripts/merge-gates/evaluate.mjs", { status: "modified", changes: 2, patch: "@@ -1 +1 @@\n-a\n+b" })];
+  // D870 acceptance: ONE table, switch x class x entry path (macrevb-1846-5/6/7). need: both | connector | legacy.
   const docsHead = [file("docs/a.md")];
-  const heads = { normal: NORMAL_T1, sensitive: gateHead, docs: docsHead };
+  const gateHead = [file("scripts/merge-gates/evaluate.mjs", { status: "modified", changes: 2, patch: "@@ -1 +1 @@\n-a\n+b" })];
+  const deskCi = [file(".github/workflows/desktop.yml", { status: "modified", changes: 2, patch: "@@ -3,3 +3,3 @@\n permissions:\n-  contents: read\n+  contents: write" })];
+  const labelled = pr({ body: PORTED_BODY, labels: [{ name: "review:gpt" }] });
+  const heads = {
+    normal: { files: NORMAL_T1 },
+    ordinaryGo: { files: [file("cli/internal/rows/types.go")] },
+    gateScript: { files: gateHead },
+    readerTransport: { files: [file("cli/internal/readers/transport.go")] },
+    wireSeam: { files: [file("cli/internal/appserver/wire/types.go")] },
+    ciTrustPromoted: { files: deskCi },
+    labelNormal: { files: NORMAL_T1, pr: labelled },
+    labelGate: { files: gateHead, pr: labelled },
+    tierOverride: { files: NORMAL_T1, items: [comment("REVIEW-TIER: 2")] },
+    docs: { files: docsHead },
+  };
+  const sensitiveHeads = ["gateScript", "readerTransport", "wireSeam", "ciTrustPromoted"];
+  const NEED = {
+    off: Object.fromEntries(Object.keys(heads).map((h) => [h, sensitiveHeads.includes(h) ? "connector" : "legacy"])),
+    sensitive: Object.fromEntries(Object.keys(heads).map((h) => [h, sensitiveHeads.includes(h) || h === "labelGate" ? "both" : "legacy"])),
+    product: Object.fromEntries(Object.keys(heads).map((h) => [h, h === "docs" ? "legacy" : "both"])),
+  };
   const local = (sha = H) => [comment(v("merge", sha, "macrevb"))];
-  const outcome = (scope, head, codex, comments) => ev(codex, heads[head], comments, pr(), scope).state;
+  const outcome = (scope, head, codex, comments = []) => { const h = heads[head]; return ev(codex, h.files, [...comments, ...(h.items ?? [])], h.pr ?? pr({ body: PORTED_BODY }), scope).state; };
   const S_ = R.SUCCESS, P_ = R.PENDING;
-  // [scope, head, connector pass alone, connector pass + local merge, local merge alone (connector pending), connector pass + hosted merge]
-  const matrix = [
-    ["off", "normal", S_, S_, S_, S_], ["off", "sensitive", P_, S_, S_, S_], ["off", "docs", S_, S_, S_, S_],
-    ["sensitive", "normal", S_, S_, S_, S_], ["sensitive", "sensitive", P_, S_, P_, P_], ["sensitive", "docs", S_, S_, S_, S_],
-    ["product", "normal", P_, S_, P_, P_], ["product", "sensitive", P_, S_, P_, P_], ["product", "docs", S_, S_, S_, S_],
-    [R.parseLocalScope("bogus"), "normal", P_, S_, P_, P_],   // an unknown value behaves as product
-  ];
-  for (const [scope, head, a1, a2, a3, a4] of matrix) {
-    assert.equal(outcome(scope, head, pass, []), a1, `${scope}/${head}: connector clean alone`);
-    assert.equal(outcome(scope, head, pass, local()), a2, `${scope}/${head}: connector clean + local Sol`);
-    assert.equal(outcome(scope, head, wait, local()), a3, `${scope}/${head}: local Sol, connector not done`);
-    assert.equal(outcome(scope, head, pass, [comment(v("merge", H, "ghsol"))]), a4, `${scope}/${head}: connector clean + hosted Sol`);
+  for (const scope of ["off", "sensitive", "product", R.parseLocalScope("bogus")]) for (const head of Object.keys(heads)) {
+    const need = NEED[scope][head], at = `${scope}/${head}`;
+    const probes = { alone: [pass, []], both: [pass, local()], localOnly: [wait, local()], hostedPlusPass: [pass, [comment(v("merge", H, "ghsol"))]], glmPlusPass: [pass, [comment(v("merge", H, "ghglm"))]] };
+    for (const [name, [codex, comments]] of Object.entries(probes)) {
+      const got = outcome(scope, head, codex, comments);
+      const want = need === "both" ? (name === "both" ? S_ : P_) : need === "connector" ? (codex === pass ? S_ : P_) : outcome(null, head, codex, comments);
+      assert.equal(got, want, `${at} (${need}): ${name}`);
+    }
+    if (need === "both") {
+      // The connector's timeout waives only the connector; a moved head drops the local verdict; a block from either stops it.
+      const fb = comment(C.fallbackBody("timeout", H));
+      assert.equal(outcome(scope, head, wait, [fb, ...local()]), S_, `${at}: fallback, local alone`);
+      assert.equal(outcome(scope, head, wait, [fb, comment(v("merge", H, "ghglm"))]), P_, `${at}: fallback, hosted GLM`);
+      assert.equal(outcome(scope, head, wait, [fb, comment(v("merge", H, "macrevc"))]), P_, `${at}: fallback, Terra`);
+      assert.equal(outcome(scope, head, wait, [fb]), P_, `${at}: fallback, nothing`);
+      assert.equal(outcome(scope, head, pass, local(OLD)), P_, `${at}: older head's local verdict`);
+      assert.equal(outcome(scope, head, block, local()), R.FAILURE, `${at}: connector block`);
+      assert.equal(outcome(scope, head, pass, [...local(), comment(v("block", H, "ghsol"))]), R.FAILURE, `${at}: hosted block`);
+    }
   }
-  // A moved head drops both results (macrevb at the old head, a connector pass is read at the new head only).
-  assert.equal(outcome("product", "normal", pass, local(OLD)), P_, "local verdict of an older head does not count");
-  assert.equal(outcome("product", "sensitive", pass, local(OLD)), P_);
-  // A block from either result stops it; a hosted block still blocks.
-  assert.equal(outcome("product", "normal", block, local()), R.FAILURE, "connector block");
-  assert.equal(outcome("product", "normal", pass, [...local(), comment(v("block", H, "ghsol"))]), R.FAILURE, "hosted block");
-  // The connector's own timeout (the CODEX-FALLBACK marker): the local verdict alone decides; hosted GLM and Terra never stand in.
-  const fb = comment(C.fallbackBody("timeout", H));
-  for (const head of ["normal", "sensitive"]) {
-    assert.equal(outcome("product", head, wait, [fb, ...local()]), S_, `${head}: fallback, local verdict alone`);
-    assert.equal(outcome("product", head, wait, [fb, comment(v("merge", H, "ghglm"))]), P_, `${head}: fallback, hosted GLM does not count`);
-    assert.equal(outcome("product", head, wait, [fb, comment(v("merge", H, "macrevc"))]), P_, `${head}: fallback, Terra does not count`);
-    assert.equal(outcome("product", head, wait, [fb]), P_, `${head}: fallback, no local verdict`);
-  }
+  assert.equal(NEED.product.docs, "legacy");
+  assert.equal(outcome("product", "docs", wait, []), S_, "docs head needs no review at all");
+  // The class: gate scripts, reader transport, wire seam and the CI-trust promotion are sensitive; an ordinary Go file is not.
+  for (const h of sensitiveHeads) assert.equal(R.sensitiveReview({ files: heads[h].files }).sensitive, true, h);
+  assert.equal(R.sensitiveReview({ files: heads.ordinaryGo.files }).sensitive, false, "negative control");
+  assert.equal(R.sensitiveReview({ files: [file("cli/internal/appserver/wire/types_test.go")] }).sensitive, false);
+  assert.equal(R.reviewNeeds({ scope: "off", sensitive: true }), "connector");
+  assert.equal(R.reviewNeeds({ scope: "off", sensitive: true, explicitAsk: true }), "legacy");
+  assert.equal(R.reviewNeeds({ scope: null, sensitive: true }), "legacy");
   assert.equal(R.parseLocalScope(undefined), "product");
   assert.equal(R.parseLocalScope("sensitive"), "sensitive");
   assert.equal(R.parseLocalScope("off"), "off");
