@@ -2,6 +2,7 @@
 import Foundation
 
 public struct ShellLayout: Decodable, Sendable {
+  public enum LampStyle: String, Decodable, Sendable { case tier }
   public enum Family: String, CaseIterable, Decodable, Sendable {
     case deck, glance, widget, windows
   }
@@ -32,9 +33,10 @@ public struct ShellLayout: Decodable, Sendable {
     public let parent: String?
     public let bezel: Rect?
     public let inkRect: Rect?
+    public let lampStyle: LampStyle?
 
     private enum CodingKeys: String, CodingKey {
-      case id, kind, rect, section, focusIndex, a11yKey, parent, bezel, inkRect
+      case id, kind, rect, section, focusIndex, a11yKey, parent, bezel, inkRect, lampStyle
     }
     public init(from decoder: Decoder) throws {
       let fields = try decoder.container(keyedBy: CodingKeys.self)
@@ -47,12 +49,25 @@ public struct ShellLayout: Decodable, Sendable {
       parent = try fields.decodeIfPresent(String.self, forKey: .parent)
       bezel = try fields.decodeIfPresent(Rect.self, forKey: .bezel)
       inkRect = try fields.decodeIfPresent(Rect.self, forKey: .inkRect)
+      lampStyle = try fields.decodeIfPresent(LampStyle.self, forKey: .lampStyle)
     }
   }
   public struct Surface: Decodable, Sendable {
     public let id: String
     public let width, height: Double
     public let parts: [Part]
+
+    private static func overlaps(_ a: Part, _ b: Part) -> Bool {
+      let pair: (Rect, Rect)
+      if a.kind == .knob, b.lampStyle == .tier { pair = (a.rect, b.rect) }
+      else if b.kind == .knob, a.lampStyle == .tier { pair = (b.rect, a.rect) }
+      else { return (a.inkRect ?? a.rect).overlaps(b.inkRect ?? b.rect) }
+      let (knob, lamp) = pair
+      let x = knob.x + knob.w / 2, y = knob.y + knob.h / 2
+      let dx = max(lamp.x - x, x - lamp.right, 0)
+      let dy = max(lamp.y - y, y - lamp.bottom, 0)
+      return hypot(dx, dy) < min(knob.w, knob.h) / 2
+    }
 
     fileprivate func validate() throws {
       guard ShellLayout.isID(id), width.isFinite, height.isFinite, width > 0, height > 0, !parts.isEmpty else {
@@ -64,6 +79,7 @@ public struct ShellLayout: Decodable, Sendable {
       let bounds = Rect(x: 0, y: 0, w: width, h: height)
       for (index, part) in parts.enumerated() {
         guard ShellLayout.isID(part.id), ShellLayout.isID(part.section), part.rect.isValid, bounds.contains(part.rect),
+              part.lampStyle == nil || part.kind == .lamp,
               part.a11yKey.map(ShellLayout.isID) ?? (part.focusIndex == nil) else { throw LayoutError.invalidPart(part.id) }
         if let bezel = part.bezel {
           guard part.kind == .lcd, bezel.isValid, part.rect.contains(bezel) else { throw LayoutError.invalidPart(part.id) }
@@ -77,7 +93,7 @@ public struct ShellLayout: Decodable, Sendable {
           }
         }
         for other in parts.dropFirst(index + 1) where part.parent != other.id && other.parent != part.id {
-          guard !(part.inkRect ?? part.rect).overlaps(other.inkRect ?? other.rect) else {
+          guard !Self.overlaps(part, other) else {
             throw LayoutError.overlappingParts(part.id, other.id)
           }
         }

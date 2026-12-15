@@ -73,6 +73,9 @@ public final class TEShellRenderer {
     enc.setFragmentBytes(&u, length: u.count * MemoryLayout<Float>.stride, index: 0)
     enc.setFragmentBytes(&k, length: k.count * MemoryLayout<Float>.stride, index: 1)
     enc.setFragmentBytes(&dynamic.overlay, length: dynamic.overlay.count * MemoryLayout<Float>.stride, index: 2)
+    TEShellDynamicUniforms.lampInk.withUnsafeBytes { ink in
+      if let storage = ink.baseAddress { enc.setFragmentBytes(storage, length: ink.count, index: 3) }
+    }
     enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
     enc.endEncoding()
   }
