@@ -5,7 +5,7 @@ const esc = v => String(v ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '
 
 export function renderMarkdown(r) {
   const L = ['# TE prototype fidelity report', '',
-    '- prototype snapshot: ' + r.meta.snapshot + (r.meta.tokensMatchSnapshot === false ? ' (design-tokens.json was extracted from ANOTHER snapshot)' : ''),
+    '- prototype snapshot: ' + r.meta.snapshot + (r.meta.tokensMatchSnapshot === false ? ' (params.json was extracted from ANOTHER snapshot)' : ''),
     '- finish: ' + r.meta.theme + ', frames at ' + r.meta.frameTimes.join('/') + ' ms of virtual time, rendered ' + r.meta.when, ''];
   const traceRows = r.scenarios.flatMap(s => s.rows);
   L.push('## Interaction trace differences (' + traceRows.length + ')', '');
