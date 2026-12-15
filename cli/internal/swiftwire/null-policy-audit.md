@@ -154,6 +154,14 @@ containers and failure ID retain their required-key checks.
 | rows.Credits.ObservedAt | forbidden | [values.go](../rows/values.go), `buildAccounts` (Q1): when the balance was read; absent when unknown; sent only with `windowDeadlinesV1`. |
 | rows.Credits.DisplayUntil | forbidden | Same projection (Q1), `creditsDisplayUntil`: the balance's own retention ceiling, independent of every window; absent when unknown. |
 | rows.Account.NextChangeAt | forbidden | Same projection (Q1), `accountNextChange`: the earliest clock-only change of anything the account shows; the client asks for a new snapshot then. Absent when none is scheduled. |
+| rows.Row.QuotaDisplay | forbidden | [quota_display.go](../rows/quota_display.go), `attachQuotaDisplays` (Q2): the verdict of a row with no account; absent when the row has accounts, and without `quotaDisplayV1`. |
+| rows.Account.QuotaDisplay | forbidden | Same projection (Q2): the account's verdict timeline, never empty; absent only without `quotaDisplayV1`. Null is refused. |
+| rows.QuotaDisplay.From | forbidden | Same projection (Q2), `quotaTimeline`: absent on the first entry, which holds at the snapshot. |
+| rows.QuotaDisplay.LimitingWindowID | forbidden | Same projection (Q2), `decideQuota`: absent when no plan-wide window limits the user. |
+| rows.QuotaDisplay.TightestWindowID | forbidden | Same projection (Q2), `fillQuotaCells`: absent when neither cell holds a usable window. |
+| rows.QuotaCell.WindowID | forbidden | Same projection (D794): absent when the group has no plan-wide window. |
+| rows.QuotaCell.Scoped | forbidden | Same projection (D794): omission means the window is plan-wide. |
+| rows.QuotaWindowDisplay.RunsOutAt | forbidden | Same projection (Q2): present only for a trusted early run-out. |
 | rows.RowsSummary.NextStep | coalesced | [build.go:435](../rows/build.go#L435), `summary`; `RowsRowsSummary` absent/null both have no summary action. |
 | RowsProjection.ResetEvents | forbidden | Omission means the source is unavailable; an empty array is known empty. Explicit null or a malformed array is rejected. |
 

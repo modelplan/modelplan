@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { readFileSync } from 'node:fs';
 import { origin } from './port.mjs';
+import { withQuotaDisplay } from './quota-display-fixture.mjs';
 export const pageId='00000000-0000-4000-8000-000000000001';
 export const sessionId='00000000-0000-4000-8000-000000000002';
 export const source={origin,isMainFrame:true};
@@ -18,7 +19,7 @@ export function withoutDeadlines(value) {
 export const capture=()=>JSON.parse(readFileSync(new URL('../../../schema/app-cli/captures/WireCockpitData.json',import.meta.url)));
 export function commands() {
   let sequence=0;
-  return (type,extra={})=>JSON.stringify({version:2,pageId,sessionId,requestId:`00000000-0000-4000-8000-${String(++sequence).padStart(12,'0')}`,sequence:String(sequence),storeEpoch:'epoch-z',generation:'41',viewRevision:'3',type,...extra});
+  return (type,{data,...extra}={})=>JSON.stringify({version:2,pageId,sessionId,requestId:`00000000-0000-4000-8000-${String(++sequence).padStart(12,'0')}`,sequence:String(sequence),storeEpoch:'epoch-z',generation:'41',viewRevision:'3',type,...extra,...(data===undefined?{}:{data:type==='display'&&data?.projection?withQuotaDisplay(data):data})});
 }
 export const appearance={theme:'night',locale:'en',reduceMotion:false,reduceTransparency:false,showProjectNames:true};
 export const shell={profile:'open',attached:true,forcedClosed:false,tier:'tall',scope:'all'};

@@ -111,6 +111,9 @@ func Validate(in Input, out Projection) error {
 			if err := validateAccount(in, row.ID, a, declaredPlan, refs); err != nil {
 				return err
 			}
+			if !reflect.DeepEqual(a.QuotaDisplay, quotaTimeline(row, a, in.Now)) {
+				return fail("account quota display")
+			}
 			if a.ValueState == ValueStateCurrent {
 				expiry = earlier(expiry, a.FreshUntil)
 			}

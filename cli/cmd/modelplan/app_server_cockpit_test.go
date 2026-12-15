@@ -84,13 +84,14 @@ func TestCockpitNegotiatesWindowDeadlinesAndAPIAccountsIndependently(t *testing.
 	before.Now = deadline.Add(-time.Millisecond)
 	projection := rows.Build(before)
 	for _, test := range []struct {
-		name           string
-		deadlines, api bool
+		name                    string
+		deadlines, api, display bool
 	}{
 		{name: "legacy"},
 		{name: "deadlines only", deadlines: true},
 		{name: "API accounts only", api: true},
 		{name: "both", deadlines: true, api: true},
+		{name: "quota display only", display: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			caps := []string{"cockpit"}
@@ -100,10 +101,16 @@ func TestCockpitNegotiatesWindowDeadlinesAndAPIAccountsIndependently(t *testing.
 			if test.api {
 				caps = append(caps, appserver.CapabilityAPIAccountsV1)
 			}
+			if test.display {
+				caps = append(caps, appserver.CapabilityQuotaDisplayV1)
+			}
 			got := queryCockpitProjection(t, projection, caps)
 			quota, api := cockpitTestAccount(t, got, "kimi"), cockpitTestAccount(t, got, "deepseek")
 			if quota.ValueState != rows.ValueStateRetained || len(quota.Windows) != 1 || quota.Windows[0].RemainingPercent == nil {
 				t.Fatalf("weekly reading was not retained before its deadline: %+v", quota)
+			}
+			if (quota.QuotaDisplay != nil) != test.display || test.display && quota.QuotaDisplay[0].State != rows.QuotaStateStale {
+				t.Errorf("quotaDisplayV1=%v: %+v", test.display, quota.QuotaDisplay)
 			}
 			w := quota.Windows[0]
 			if test.deadlines && (w.DisplayUntil == nil || !w.DisplayUntil.Equal(deadline) || w.NextChangeAt == nil || !w.NextChangeAt.Equal(deadline)) {

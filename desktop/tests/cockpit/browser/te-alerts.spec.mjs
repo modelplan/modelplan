@@ -299,3 +299,22 @@ test('D712 round 2: Alerts labels an all-read list and keeps empty quota reading
   await expect(list.getByText('没有提醒', { exact: true })).toHaveCount(1);
   await expect(page.locator('.te-top > p')).toHaveCount(0, { timeout: 1500 });
 });
+
+test('P2-28: a reminder predicts a run-out only from a trusted forecast', async ({ page }) => {
+  const data = reminderFixture();
+  const [account] = data.projection.rows[0].accounts;
+  const [week] = account.windows;
+  week.remainingPercent = 90;
+  data.details.forecasts = [{ source: 'codex', subscriptionRef: account.subscriptionRef, windowId: 'week',
+    runsOutAt: '2026-11-04T14:00:00Z', pace: 'tight', basis: 'recent-rate', observedAt: account.observedAt }];
+  const receive = await openReminders(page, data);
+  const key = reminderKey(page);
+  await expect(key).toHaveAttribute('data-unread', '1');
+  week.resetsAt = null; // no reset to run out before
+  expect(await receive('display', { data })).toBe(true);
+  await expect(key).toHaveAttribute('data-unread', '0');
+  week.resetsAt = '2026-11-08T12:30:00Z';
+  account.observedAt = '2026-11-04T12:20:00Z'; // ten minutes old
+  expect(await receive('display', { data })).toBe(true);
+  await expect(key).toHaveAttribute('data-unread', '0');
+});
