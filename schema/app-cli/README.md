@@ -269,6 +269,14 @@ Clients can declare `cockpitModelsV1`, together with `cockpitDetailsV1`, to rece
 order, for the Model Map and the frontier. `details.publication` keeps its
 three-model lineup. Without the capability the field is omitted.
 
+Clients can declare `cockpitVisibleScopeV1`, together with `cockpitModelsV1`, to send
+`hiddenSubscriptions` in `cockpit/query`: the references (at most 128, distinct) of the
+subscriptions they do not show. The `all` scope of `details.effortComparisons` then leaves those
+out of its ranking and its current efforts, and `effortComparisons.hiddenSubscriptions` names the
+ones that were applied; a reference that is not a verified subscription is ignored. A client uses
+`all` only when that set is exactly the one it hides. Without the capability the parameter is
+rejected.
+
 Clients can declare `cockpitSessionsV1`, together with `cockpitDetailsV1`, to receive
 `details.recentSessions`: the sessions this device recorded with a last sighting within the past
 seven days, newest first, at most 200, from admitted sources only. Each has its reference, source,

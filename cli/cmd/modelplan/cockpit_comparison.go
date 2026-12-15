@@ -4,6 +4,7 @@ package main
 import (
 	"encoding/json"
 	"math"
+	"slices"
 	"sort"
 	"time"
 
@@ -57,14 +58,15 @@ type comparisonEntry struct {
 }
 
 // cockpitComparisons computes the knob's comparison (arch K2) from one verified client publication (the same one
-// the public fields are converted from) and the admitted local history. Per range and scope ("all", or one verified
+// the public fields are converted from) and the admitted local history. "all" leaves out the verified subscriptions in
+// hidden, and the result names them. Per range and scope ("all", or one verified
 // subscription) it ranks the models by their total tokens, taken from the full scoped aggregates (every thread once,
 // before any list is capped), and picks each model's current effort from live records only: the newest live record of a model
 // already listed there, when it reported an effort the model's published ladder has. Recorded history only ranks;
 // without a live record there is no baseline. The ★ recommendation never stands in, and dated fallback (≈) models are never observed. Then each
 // model and current effort gets one K1 comparison per published effort. Nil without a verified client publication or
 // local history.
-func cockpitComparisons(perf speed.PerfView, published *digest.Digest, sources map[string]bool, verified map[string]bool) *wire.CockpitEffortComparisons {
+func cockpitComparisons(perf speed.PerfView, published *digest.Digest, sources map[string]bool, verified map[string]bool, hidden []string) *wire.CockpitEffortComparisons {
 	if published == nil || published.Source != digest.ComponentClient || published.PublicationID == "" || len(published.PublicationID) > 128 || !perf.OK {
 		return nil
 	}
@@ -122,6 +124,13 @@ func cockpitComparisons(perf speed.PerfView, published *digest.Digest, sources m
 		}
 		return ""
 	}
+	var applied []string
+	for _, ref := range hidden {
+		if verified[ref] {
+			applied = append(applied, ref)
+		}
+	}
+	sort.Strings(applied)
 	now := perf.Now
 	local := now.Local()
 	midnight := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, time.Local)
@@ -131,7 +140,7 @@ func cockpitComparisons(perf speed.PerfView, published *digest.Digest, sources m
 	}{{u.Today, 1}, {u.Recent7d, 7}, {u.Recent30d, 30}}
 	lists := make([][]comparisonScope, len(ranges))
 	for i, r := range ranges {
-		lists[i] = comparisonScopes(r.window, midnight.AddDate(0, 0, -(r.days-1)), now, live, verified, resolve, trusted)
+		lists[i] = comparisonScopes(r.window, midnight.AddDate(0, 0, -(r.days-1)), now, live, verified, applied, resolve, trusted)
 	}
 	subscriptions := 0
 	for _, scopes := range lists {
@@ -142,7 +151,7 @@ func cockpitComparisons(perf speed.PerfView, published *digest.Digest, sources m
 	// it is truncated. A result that still does not fit is withheld.
 	limit, keep := cockpitComparisonModels, subscriptions
 	for {
-		out := &wire.CockpitEffortComparisons{PublicationID: published.PublicationID, Ladders: []wire.CockpitEffortLadder{}}
+		out := &wire.CockpitEffortComparisons{PublicationID: published.PublicationID, Ladders: []wire.CockpitEffortLadder{}, HiddenSubscriptions: applied}
 		ladders := map[[2]string]bool{}
 		emit := func(scopes []comparisonScope) []wire.CockpitComparisonScope {
 			result := make([]wire.CockpitComparisonScope, 0, len(scopes))
@@ -199,9 +208,9 @@ type comparisonScope struct {
 }
 
 // comparisonScopes builds one range's scopes, "all" first and then the verified subscriptions in reference order.
-// "all" holds the sessions bound to no subscription and every verified one; a session bound to an unverified
+// "all" holds the sessions bound to no subscription and every verified one not in hidden; a session bound to an unverified
 // subscription is in no scope (its aggregates are never built). Tokens come only from the aggregates.
-func comparisonScopes(w speed.UsageWindow, from, now time.Time, live []speed.LiveSession, verified map[string]bool,
+func comparisonScopes(w speed.UsageWindow, from, now time.Time, live []speed.LiveSession, verified map[string]bool, hidden []string,
 	resolve func(raw, source string) (string, *string, *digest.Model), trusted func(m *digest.Model, effort, status string) string) []comparisonScope {
 	scopes := map[string]map[string]*comparisonEntry{}
 	add := func(scope string, key speed.UsageModelKey, o speed.UsageModelObservation) {
@@ -231,8 +240,13 @@ func comparisonScopes(w speed.UsageWindow, from, now time.Time, live []speed.Liv
 		}
 		for key, o := range scope.Models {
 			add(scope.SubscriptionRef, key, o)
-			add("all", key, o)
+			if !slices.Contains(hidden, scope.SubscriptionRef) {
+				add("all", key, o)
+			}
 		}
+	}
+	if len(scopes) > 0 && scopes["all"] == nil {
+		scopes["all"] = map[string]*comparisonEntry{} // only hidden subscriptions have usage: "all" is empty, not missing
 	}
 	// The aggregates only rank: a day rollup dates no configuration (it gives every model of a thread's final day the
 	// thread's last turn), so recorded history never supplies a baseline (follow-up k2-history-baseline).
@@ -242,6 +256,9 @@ func comparisonScopes(w speed.UsageWindow, from, now time.Time, live []speed.Liv
 		}
 		if !verified[*ref] {
 			return nil
+		}
+		if slices.Contains(hidden, *ref) {
+			return []string{*ref}
 		}
 		return []string{"all", *ref}
 	}

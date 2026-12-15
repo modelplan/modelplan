@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import type { WireAccount, WireCockpitData, WireCockpitEffortLadder, WireCockpitPublicationModel, WireCockpitUsageScopedModel,
   WireQuotaDisplay, WireRow, WireWindow } from '../../../generated/wire.js';
-import { cockpitMembers, memberOrder, unavailableZCodeMember } from '../../members.js';
+import { cockpitMembers, hidesExactly, memberOrder, unavailableZCodeMember } from '../../members.js';
 import { scopedWindow, withoutExpiredCredits } from '../../prototype-data-adapter.js';
 import type { CockpitRange } from '../../range.js';
 import { accountWorkingUntil } from '../../session-activity.js';
@@ -127,7 +127,9 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
   const byID = publishedModelLookup(data.details);
   const comparisons = data.details?.effortComparisons;
   const verified = new Set(data.subscriptions.map(subscription => subscription.subscriptionRef));
-  if (comparisons && currentDay) {
+  // Go ranks the All view (D791) without the hidden subscriptions it names. Until it names exactly the ones hidden here (an
+  // older engine, a reply from before the change, a hidden member without a reference), All reads the visible rows instead.
+  if (comparisons && currentDay && (!all || hidesExactly(data, comparisons.hiddenSubscriptions ?? []))) {
     const subscription = rows[0]?.account?.subscriptionRef;
     const scope = all ? 'all' : subscription && subscription === rows[0]?.id && verified.has(subscription) ? subscription : undefined;
     const scopes = comparisons[range === 'today' ? 'today' : range === '7d' ? 'recent7d' : 'recent30d'];

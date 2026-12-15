@@ -179,7 +179,7 @@ func (m *model) seed(t reflect.Type, name string) (reflect.Value, error) {
 				s = "e-synthetic"
 			case "Scope":
 				s = "codex.runtime_usage"
-			case "SubscriptionRef", "AccountLocator", "SessionRef":
+			case "SubscriptionRef", "AccountLocator", "SessionRef", "HiddenSubscriptions":
 				s = "0123456789abcdef"
 			case "AccessToken":
 				s = "TOKEN-CANARY-U4"

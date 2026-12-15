@@ -1258,7 +1258,16 @@
     {
       "file": "WireCockpitEffortComparisons.json",
       "type": "WireCockpitEffortComparisons",
-      "optional": [],
+      "optional": [
+        {
+          "field": "hiddenSubscriptions",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
       "required": [
         "publicationId",
         "today",
@@ -1621,6 +1630,14 @@
       "optional": [
         {
           "field": "redBelow",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "hiddenSubscriptions",
           "omission": true,
           "null": false,
           "wrongType": false,

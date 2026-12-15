@@ -1004,6 +1004,16 @@
     "CockpitEffortComparisons": {
       "additionalProperties": false,
       "properties": {
+        "hiddenSubscriptions": {
+          "items": {
+            "maxLength": 16,
+            "pattern": "^[a-f0-9]{16}$",
+            "type": "string"
+          },
+          "maxItems": 128,
+          "type": "array",
+          "uniqueItems": true
+        },
         "ladders": {
           "items": {
             "$ref": "#/$defs/CockpitEffortLadder"
@@ -1673,6 +1683,16 @@
     "CockpitQueryParams": {
       "additionalProperties": false,
       "properties": {
+        "hiddenSubscriptions": {
+          "items": {
+            "maxLength": 16,
+            "pattern": "^[a-f0-9]{16}$",
+            "type": "string"
+          },
+          "maxItems": 128,
+          "type": "array",
+          "uniqueItems": true
+        },
         "redBelow": {
           "enum": [
             10,
