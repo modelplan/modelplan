@@ -14,6 +14,8 @@ import ModelPlanShellInterface
   public var onSelectSection: ((String) -> Void)?
   public let finish: Finish
   let surface: TELayout.Surface
+  private let palette: TEWindowPalette
+  private var pressedSection: String?
   private let renderer: TEShellRenderer
   private let template: TEShellScene
   private let plate = NSImageView()
@@ -26,6 +28,7 @@ import ModelPlanShellInterface
   private struct PlateKey: Equatable {
     let width, height, scale: Double
     let selection: String?
+    let pressed: String?
   }
 
   public override var isFlipped: Bool { true }
@@ -34,6 +37,7 @@ import ModelPlanShellInterface
               navigationTitles: [String: String] = [:]) throws {
     self.surface = surface
     self.finish = finish
+    palette = TEWindowPalette(finish: finish)
     renderer = try TEShellRenderer(device: device)
     template = try TEShellScene.bundled(finish.rawValue)
     navigation = surface.parts.filter { $0.kind == .key && $0.section == "navigation" }
@@ -47,19 +51,21 @@ import ModelPlanShellInterface
     addSubview(plate)
     addSubview(bodyView)
     windowTitle.alignment = .center
-    windowTitle.font = .systemFont(ofSize: 13, weight: .semibold)
-    windowTitle.textColor = finish == .silver ? NSColor(srgbRed: 65/255, green: 66/255, blue: 68/255, alpha: 1)
-                                               : NSColor(srgbRed: 220/255, green: 220/255, blue: 216/255, alpha: 1)
+    windowTitle.textColor = palette.title
     windowTitle.setAccessibilityElement(false) // The window itself exposes the title.
     addSubview(windowTitle)
     for part in navigation {
-      let button = NSButton(title: navigationTitles[part.id] ?? part.id, target: self, action: #selector(selectKey(_:)))
+      let button = TEWindowSectionKey(title: navigationTitles[part.id] ?? part.id, palette: palette,
+                                     target: self, action: #selector(selectKey(_:)))
       button.identifier = NSUserInterfaceItemIdentifier(part.id)
       button.setAccessibilityIdentifier(part.id)
-      button.isBordered = false
-      button.alignment = .left
-      button.font = .systemFont(ofSize: 12, weight: .medium)
-      button.contentTintColor = windowTitle.textColor
+      button.onHighlight = { [weak self] down in
+        guard let self else { return }
+        let newValue = down ? part.id : nil
+        guard self.pressedSection != newValue else { return }
+        self.pressedSection = newValue
+        self.needsLayout = true
+      }
       if let last = navigationKeys.last { last.nextKeyView = button }
       navigationKeys.append(button)
       addSubview(button)
@@ -79,6 +85,7 @@ import ModelPlanShellInterface
   public func install(in window: NSWindow, title: String) {
     window.contentView = self
     window.styleMask = [.titled, .closable, .miniaturizable, .fullSizeContentView]
+    window.appearance = palette.appearance
     window.titlebarAppearsTransparent = true
     window.titleVisibility = .hidden
     window.backgroundColor = .clear
@@ -89,11 +96,14 @@ import ModelPlanShellInterface
     window.setContentSize(window.contentMinSize)
     window.initialFirstResponder = navigationKeys.first
     setTitle(title, in: window)
+    positionTrafficLights()
   }
 
   public func setTitle(_ title: String, in window: NSWindow) {
     window.title = title
     windowTitle.stringValue = title
+    let t = WindowDesign.Typography.self
+    windowTitle.font = TEWindowDrawing.font(size: t.titleSize, weight: t.titleWeight, text: title)
   }
 
   public func setDefaultKey(_ button: NSButton?) {
@@ -133,16 +143,19 @@ import ModelPlanShellInterface
   public override func layout() {
     super.layout()
     let top = surface.parts.first { $0.id == "titlebar" }?.rect.h ?? 0
-    windowTitle.frame = NSRect(x: 88, y: (top - 16) / 2, width: max(0, bounds.width - 176), height: 16)
+    typealias T = WindowDesign.Typography
+    windowTitle.frame = NSRect(x: T.titleInset, y: T.titleTop, width: max(0, bounds.width - 2 * T.titleInset),
+                               height: T.titleHeight)
+    positionTrafficLights()
     let navWidth = navigation.compactMap { $0.rect.x + $0.rect.w }.max().map { $0 + 16 } ?? 0
     bodyView.frame = NSRect(x: navWidth, y: top, width: max(0, bounds.width - navWidth), height: max(0, bounds.height - top))
     for (key, part) in zip(navigationKeys, navigation) {
       let r = part.rect
-      key.frame = NSRect(x: r.x + 24, y: r.y + 1, width: r.w - 24, height: r.h - 2)
+      key.frame = NSRect(x: r.x, y: r.y, width: r.w, height: r.h)
       key.setAccessibilityValue(part.id == selectedSection ? 1 : 0)
     }
     let key = PlateKey(width: bounds.width, height: bounds.height, scale: Double(window?.backingScaleFactor ?? 2),
-                       selection: selectedSection)
+                       selection: selectedSection, pressed: pressedSection)
     if key != cachedPlate, key.width > 0, key.height > 0 {
       cachedPlate = key
       do {
@@ -154,6 +167,18 @@ import ModelPlanShellInterface
     }
   }
 
+  private func positionTrafficLights() {
+    guard let window, let close = window.standardWindowButton(.closeButton), let parent = close.superview else { return }
+    let first = convert(close.frame, from: parent)
+    let offset = NSPoint(x: WindowDesign.Traffic.left - first.minX, y: WindowDesign.Traffic.centerY - first.midY)
+    guard offset != .zero else { return }
+    for kind: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
+      guard let button = window.standardWindowButton(kind), let container = button.superview else { continue }
+      let current = convert(button.frame, from: container)
+      button.frame = convert(current.offsetBy(dx: offset.x, dy: offset.y), to: container)
+    }
+  }
+
   private func renderPlate(_ key: PlateKey) throws {
     let pad = 64.0
     let size = [key.width, key.height]
@@ -162,33 +187,24 @@ import ModelPlanShellInterface
     uniforms["uCanvas"] = canvas
     uniforms["uOrigin"] = [pad, pad]
     uniforms["uDevice"] = size
-    uniforms["uPlateR"] = [12]
-    uniforms["uPlateRR"] = [12]
+    uniforms["uPlateR"] = [WindowDesign.Plate.radius]
+    uniforms["uPlateRR"] = [WindowDesign.Plate.radius]
     uniforms["uKnob"] = [-1000, -1000, 0, 0]
     uniforms["uThumb"] = [0, 0, 0, 0]
     let keys = navigation.prefix(TEShellUniforms.partSlots)
     let screens = surface.parts.filter { $0.kind == .lcd }.prefix(TEShellUniforms.partSlots - keys.count)
-    func box(_ part: TELayout.Part, apron: Double) -> [Double] {
+    func box(_ part: TELayout.Part) -> [Double] {
       let r = part.rect
-      return [r.x - apron, r.y - apron, r.w + apron * 2, r.h + apron * 2]
-    }
-    let height = template.uniforms["uBP"]?[1] ?? 16
-    // The window prototype uses a shallow seam and a subdued selected face.
-    let face: Double = finish == .silver ? 3 : 2
-    let selectedFace = 15
-    if var colors = uniforms["uCol"], colors.count >= 48 {
-      let start = Int(face) * 3
-      let scale = finish == .silver ? 0.94 : 0.80
-      colors.replaceSubrange(selectedFace * 3..<selectedFace * 3 + 3, with: colors[start..<start + 3].map { $0 * scale })
-      uniforms["uCol"] = colors
+      return [r.x, r.y, r.w, r.h]
     }
     uniforms["uNB"] = [Double(keys.count)]
-    uniforms["uB"] = keys.flatMap { box($0, apron: 0) }
-    uniforms["uBP"] = keys.flatMap { [4, height, $0.id == key.selection ? Double(selectedFace) : face, 0] }
-    uniforms["uNW"] = [Double(keys.count + screens.count)]
-    uniforms["uW"] = keys.flatMap { box($0, apron: 0.5) } + screens.flatMap { box($0, apron: 0) }
-    uniforms["uWP"] = Array(repeating: [4.5, 3, 12, 0], count: keys.count).flatMap { $0 }
-      + Array(repeating: [9.0, 3, 7, 4], count: screens.count).flatMap { $0 }
+    uniforms["uB"] = keys.flatMap(box)
+    uniforms["uBP"] = keys.flatMap { part in
+      [WindowDesign.Key.radius, 0, part.id == key.selection ? 1 : 0, part.id == key.pressed ? WindowDesign.Key.pressDepth : 0]
+    }
+    uniforms["uNW"] = [Double(screens.count)]
+    uniforms["uW"] = screens.flatMap(box)
+    uniforms["uWP"] = Array(repeating: [9.0, 3, 7, 4], count: screens.count).flatMap { $0 }
     let scene = TEShellScene(theme: template.theme, source: template.source, browser: template.browser, size: size,
                              pixels: canvas.map { Int(($0 * key.scale).rounded()) }, dpr: key.scale,
                              uniforms: uniforms, params: template.params)
@@ -205,20 +221,11 @@ import ModelPlanShellInterface
   }
 
   public static func makeKey(_ title: String, style: KeyStyle, finish: Finish) -> NSButton {
-    let button = NSButton(title: title, target: nil, action: nil)
-    let paint: Finish = style == .primary ? .silver : finish
-    let index = style == .primary ? (finish == .silver ? 1 : 3) : (style == .light ? 3 : 2)
-    if let colors = try? TEShellScene.bundled(paint.rawValue).uniforms["uCol"], colors.count >= index * 3 + 3 {
-      let c = index * 3
-      let tint = NSColor(srgbRed: colors[c], green: colors[c+1], blue: colors[c+2], alpha: 1)
-      button.isBordered = false
-      button.wantsLayer = true
-      button.layer?.cornerRadius = 4
-      button.layer?.backgroundColor = tint.cgColor
-      button.contentTintColor = colors[c+1] > 0.5 ? .black : .white
-    }
-    if style == .primary { button.keyEquivalent = "\r" }
-    return button
+    TEWindowActionKey(title: title, style: style, palette: TEWindowPalette(finish: finish))
+  }
+
+  public static func makePopup(_ options: [String], selected: Int, finish: Finish) -> NSPopUpButton {
+    TEWindowPopupKey(options: options, selected: selected, palette: TEWindowPalette(finish: finish))
   }
 }
 
@@ -226,40 +233,4 @@ private final class TEFrameWindow: NSWindow {
   override func cancelOperation(_ sender: Any?) { performClose(sender) }
 }
 
-/// Native controls own keyboard input. The shared lever machine keeps their detent selection consistent.
-@MainActor public final class TEWindowRocker: NSView {
-  private let segments: NSSegmentedControl
-  private let machine: TELeverMachine
-  public var onSelection: ((Int) -> Void)?
-  public var selectedSegment: Int { segments.selectedSegment }
-
-  public init(labels: [String], selected: Int) {
-    var params = TEControlParameters.d26.lever
-    params.positions = max(1, labels.count)
-    machine = TELeverMachine(selected: selected, params: params, clock: TESystemClock())
-    segments = NSSegmentedControl(labels: labels, trackingMode: .selectOne, target: nil, action: nil)
-    super.init(frame: .zero)
-    segments.target = self
-    segments.action = #selector(selectNativeSegment)
-    segments.selectedSegment = machine.selected
-    segments.translatesAutoresizingMaskIntoConstraints = false
-    addSubview(segments)
-    NSLayoutConstraint.activate([
-      segments.leadingAnchor.constraint(equalTo: leadingAnchor), segments.trailingAnchor.constraint(equalTo: trailingAnchor),
-      segments.topAnchor.constraint(equalTo: topAnchor), segments.bottomAnchor.constraint(equalTo: bottomAnchor),
-    ])
-  }
-
-  @available(*, unavailable) required init(coder: NSCoder) { fatalError("init(coder:) is unsupported") }
-
-  public func selectDetent(_ index: Int) {
-    machine.setSelected(index)
-    segments.selectedSegment = machine.selected
-  }
-
-  @objc private func selectNativeSegment() {
-    selectDetent(segments.selectedSegment)
-    onSelection?(selectedSegment)
-  }
-}
 #endif
