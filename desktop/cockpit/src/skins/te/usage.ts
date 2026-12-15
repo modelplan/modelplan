@@ -121,8 +121,8 @@ function collectUsage({ history, cost, owner }: ReturnType<typeof usageSourceBin
 }
 
 export function subscriptionUsageTotals(data: WireCockpitData | undefined, rows: readonly QuotaRow[], range: CockpitRange,
-    instant: number, locale: Locale): ReadonlyMap<string, QuotaUsage> {
-  const { values } = quotaUsageView(data, rows, instant, range);
+    instant: number, locale: Locale, currentDay: boolean): ReadonlyMap<string, QuotaUsage> {
+  const { values } = quotaUsageView(data, rows, currentDay, range);
   const bindings = usageSourceBindings(data, rows);
   const { history, cost } = bindings;
   // Older packaged engines send source buckets without per-subscription totals. Keep the verified fallback for

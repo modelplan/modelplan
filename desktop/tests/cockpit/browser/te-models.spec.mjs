@@ -267,9 +267,10 @@ test('D698: Models includes unbound and unscored session models without attribut
   const ref = data.subscriptions[0].subscriptionRef;
   const older = '2026-10-21T12:19:00Z';
   const recent = '2026-11-04T12:19:00Z';
+  const unboundTokens = independentCost.requests.outputOnly.totalTokens;
   data.details.recentSessions = [
     session(models[0].id, 0, recent, 'high', 6000),
-    { ...session(models[1].id, 1, recent, 'high', independentCost.requests.outputOnly.totalTokens), subscriptionRef: null },
+    { ...session(models[1].id, 1, recent, 'high', unboundTokens), subscriptionRef: null },
   ];
   const receive = await openOwnerModels(page, data);
   const modelsPage = page.getByRole('button', { name: 'Models', exact: true });
@@ -294,8 +295,12 @@ test('D698: Models includes unbound and unscored session models without attribut
       ranked(1, null, 'Unlisted Foreign', 22_000, 'ffffffffffffffff'),
       { ...ranked(2, models[2].id, undefined, 11_000, null), modelApprox: true },
     ], sessionCount: 4, tokens: tokens(49_000),
-    unboundModels: [{ model: 'unknown', modelDisplay: 'Unscored Aurora', effort: null, lastObservedAt: older, tokens: 12_000 }],
+    unboundModels: [
+      { model: 'unknown', modelDisplay: 'Unscored Aurora', effort: null, lastObservedAt: older, tokens: 12_000 },
+      { model: models[1].id, effort: 'high', lastObservedAt: recent, tokens: unboundTokens },
+    ],
     subscriptionProjects: [{ subscriptionRef: ref, projects: [], otherProjects: 0, sessionCount: 1, models: [
+      { model: models[0].id, effort: 'high', lastObservedAt: recent, tokens: 6000 },
       { model: 'unknown', modelDisplay: 'Unscored Nova', effort: 'high', lastObservedAt: older, tokens: 5000 },
     ] }],
   };

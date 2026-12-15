@@ -38,6 +38,28 @@ test('D833: changing one number changes only that number in every generated file
   assert.equal(changedLines(base.swift, next.swift), 1);
 });
 
+test('D833: Metal scenes read the shared light89 and LCD opening parameters', () => {
+  const t = table();
+  const initial = build(t);
+  t.light89.cast = 3.5;
+  t.lcdEdge.radii = [10, 7.6, 6.8, 4];
+  const changed = build(t);
+  for (const name of ['silverScene', 'blackScene']) {
+    const before = JSON.parse(initial[name]);
+    const after = JSON.parse(changed[name]);
+    assert.equal(after.prototypeSHA256, t.source.sha256);
+    assert.deepEqual(Object.keys(after.params).sort(), Object.keys(before.params).sort());
+    assert.deepEqual(after.params, { ...before.params, 'pocket.cast': 3.5 });
+    const wp = before.uniforms.uWP;
+    const outerLcd = wp.findIndex((_, i) => i % 4 === 0 && wp[i + 2] === 7 && wp[i + 3] > 3.5);
+    assert.ok(outerLcd >= 0);
+    assert.equal(wp[outerLcd], 9);
+    const updated = wp.slice();
+    updated[outerLcd] = 10;
+    assert.deepEqual(after.uniforms, { ...before.uniforms, uWP: updated });
+  }
+});
+
 test('D833: the sections the shell needs are in the table and in both languages', () => {
   const t = table(), out = build(t);
   assert.deepEqual(Object.keys(t.tok26.wgHide).sort(), ['arrival', 'collapse', 'dwell', 'eventMs', 'leave', 'reveal', 'slackPt', 'slidePt', 'sliverPt', 'wakePt']);
