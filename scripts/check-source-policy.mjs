@@ -1,4 +1,4 @@
-import { guiGuardProblems, isWorkflowFile, parseWorkflowYaml, stepTimeoutProblems, workflowProblems } from "./workflow-policy.mjs";
+import { guiGuardProblems, isWorkflowFile, parseWorkflowYaml, stepTimeoutProblems, trustedMacCaptureProblems, trustedMacPinProblems, workflowProblems } from "./workflow-policy.mjs";
 import assert from "node:assert/strict";
 import { verifyPortholePack } from "./check-porthole-pack.mjs";
 import { readFile } from "node:fs/promises";
@@ -122,6 +122,13 @@ for (const p of tracked.filter((p) => p.startsWith("desktop/") && !inReserved(p)
     assert.ok(code.includes('.package(path: "../../official-visuals/dock")'), "exact native Dock package reference");
     continue;
   }
+  // D842 (owner 12-14): the TE Deck shell renderer (MIT) links the reserved TE shell material package (shader source
+  // and scene files) and nothing else from the reserved prefix.
+  if (p === "desktop/native/ModelPlanTEShell/Package.swift") {
+    assert.equal(code.split("official-visuals").length, 2, "one native TE shell material package reference");
+    assert.ok(code.includes('.package(path: "../../official-visuals/te-shell")'), "exact native TE shell material package reference");
+    continue;
+  }
   if (p === "desktop/native/tools/package-neutral.sh") {
     assert.equal(code.split("official-visuals").length, 4, "one native visual license, app icon and TE template reference");
     const officialIconBlock = [
@@ -198,6 +205,12 @@ for (const p of tracked.filter(isWorkflowFile)) {
     const timeoutProblems = stepTimeoutProblems(parsed.doc, p, stepTimeoutBaseline);
     assert.deepEqual(timeoutProblems, [], "workflow step timeouts (CI hang review 2026-12-04): " + timeoutProblems.join("; "));
   }
+}
+{
+  const files = {};
+  for (const p of tracked.filter(isWorkflowFile)) files[p] = (await read(p)).toString();
+  const problems = [...trustedMacCaptureProblems(files[".github/workflows/trusted-mac.yml"]), ...trustedMacPinProblems(files)];
+  assert.deepEqual(problems, [], "trusted-mac capture and pin (D715): " + problems.join(", "));
 }
 {
   const problems = guiGuardProblems((await read(".github/workflows/trusted-mac.yml")).toString());

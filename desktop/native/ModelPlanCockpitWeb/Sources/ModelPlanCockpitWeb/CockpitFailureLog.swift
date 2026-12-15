@@ -6,6 +6,9 @@ import os
 /// Which engine-side path left the cockpit unavailable.
 public enum CockpitUnavailableReason: Equatable, Sendable {
   case noClient, noDelivery, invalidContext, contextRejected, featureFailure
+  /// b15: the engine stopped on its own (crash limit, a child that would not exit, a protocol mismatch) while the
+  /// cockpit was shown with nothing left to draw. The supervisor keeps trying; the console's slow notice says so.
+  case engineStopped
   case pageCreation(String), query(String)
   public var path: String {
     switch self {
@@ -14,6 +17,7 @@ public enum CockpitUnavailableReason: Equatable, Sendable {
     case .invalidContext: return "open.invalidContext"
     case .contextRejected: return "adopt.contextRejected"
     case .featureFailure: return "feature.cockpit"
+    case .engineStopped: return "engine.stopped"
     case .pageCreation(let error): return "open.pageCreation." + error
     case .query(let error): return "query." + error
     }

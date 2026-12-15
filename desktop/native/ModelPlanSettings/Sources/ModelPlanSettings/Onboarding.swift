@@ -92,6 +92,12 @@ public struct OnboardingState: Codable, Equatable, Sendable {
         if !definition.steps.contains(where: { $0.capabilities.contains(.dockLesson) }) { lesson = nil }
         if !definition.steps.contains(where: { $0.capabilities.contains(.trialDemo) }) { trialDemonstrated = false }
     }
+    /// SWIFT-03: the finished state of `definition`, for an existing installation whose settings had to be restored.
+    public static func finished(in definition: OnboardingDefinition = .task65) -> OnboardingState {
+        var state = OnboardingState(definition: definition)
+        for _ in definition.steps { state.next(in: definition) }
+        return state
+    }
     public mutating func next(in definition: OnboardingDefinition = .task65) {
         reconcile(in: definition)
         guard !completed, let index = definition.steps.firstIndex(where: { $0.id == step }) else { return }

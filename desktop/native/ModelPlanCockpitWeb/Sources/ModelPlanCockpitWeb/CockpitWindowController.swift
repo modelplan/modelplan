@@ -633,6 +633,8 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     func verificationWake() { grantHealthGrace(); freshnessDriver.notify(.wake) }
     /// Window facts for test pages without a real display, or on a synthetic display.
     public var verificationNoWindowVisibility: CockpitVisibility?
+    /// WP-17 measures the ordered window independently of other windows on the CI desktop.
+    public var verificationIgnoreDesktopOcclusion = false
     /// The bridge.ts reject code a fake `.rejected` completion carries (the real path parses "rejected:<code>").
     var verificationRejectCode: String?
     /// A no-window page shown before it is ready, as open() shows a cold page: liveness runs and bootstrap is watched.
@@ -737,6 +739,9 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     public var configureVerification: ((WKWebViewConfiguration) -> Void)?
   #endif
   public var queryTicket: CockpitQueryTicket? { bridge.queryTicket }
+  public func stillDisclosesDeckQuota(forTool tool: String, sources: Set<String>) -> Bool {
+    usesTE && web?.url == pageURL && bridge.stillDisclosesDeckQuota(forTool: tool, sources: sources)
+  }
   private var usesTE: Bool { bundle.edition == "official" && appearance.skin.usesTE }
   private func displayTheme(_ value: CockpitAppearance) -> CockpitAppearance.Theme {
     guard bundle.edition == "official", value.skin.usesTE else { return CockpitDayPolicy.resolve(value.theme) }
@@ -1358,6 +1363,8 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
           // D397: a hidden (frozen or prewarmed) page is not woken, but the clear emptied its plugin state. Forget what it
           // had taken so the next shown visibility receipt (or the open) sends the state again before any screen request.
           pluginsAccepted = nil; pluginsConfirmedOnPage = false
+          // b15: cleared to an unknown floor while the engine restarts: the busy line, then the waiting state on screen.
+          if shown, restartWaitShown { publishBusyShell(); visibilityChanged() }
         }
         waiter?.resume()
       case .action(let intent):
@@ -1466,7 +1473,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     onBridgeDiagnostic?(.rejectedMessage)
   }
   func acceptBridgeReply(_ raw: String, source: CockpitMessageSource) -> CockpitReceipt? {
-    do { return try bridge.accept(raw, source: source) }
+    do { return try bridge.accept(raw, source: source, admitsDeckConsent: usesTE) }
     catch CockpitBridgeError.unsupportedPageContract { recordRejectedBridgeMessage(); fail(.unsupportedPageContract); return nil }
     catch { recordRejectedBridgeMessage(); return nil }
   }
@@ -1490,9 +1497,13 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     if let value = verificationNoWindowVisibility { return value }
     #endif
     guard let window else { return nil }
+    var occluded = !window.occlusionState.contains(.visible)
+    #if MODELPLAN_TEST_ONLY_SPI
+    if verificationIgnoreDesktopOcclusion { occluded = false }
+    #endif
     return CockpitVisibility(
       visible: window.isVisible && !window.isMiniaturized && !NSApp.isHidden,
-      occluded: !window.occlusionState.contains(.visible), key: windowIsKey(window)
+      occluded: occluded, key: windowIsKey(window)
     )
   }
   /// The page's key fact: the panel is the key window of the active app.
@@ -1576,7 +1587,9 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     porthole?.setVisible(visible && shown)
     // Withdraw the actual surface at once, even if WebKit has yet to
     // acknowledge the message that stops its page's motion.
-    if shown { web?.isHidden = !visible || bridge.queryTicket == nil }
+    // b15: a page cleared to an unknown floor while the engine restarts shows its waiting state (no private view is left
+    // after the clear receipt) instead of a blank window; any other page without a query ticket stays withdrawn.
+    if shown { web?.isHidden = !visible || (bridge.queryTicket == nil && !restartWaitShown) }
     if !visible { if !health.paused { pauseHealth() }; stopPluginSampling() }
     else {
       health.resume()
@@ -1903,7 +1916,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     let resized = value.size != appearance.size
     if value.hiddenMembers.contains(scope) { scope = "all" }
     appearance = CockpitAppearance(theme: displayTheme(value), locale: value.locale, profile: appearance.profile,
-      reduceMotion: value.reduceMotion, reduceTransparency: value.reduceTransparency, shutterClosed: appearance.shutterClosed, detached: shellSession.detached, redBelow: value.redBelow, yellowBelow: value.yellowBelow, showProjectNames: value.showProjectNames, showUsedPercent: value.showUsedPercent, showAllModels: value.showAllModels, size: value.size, memberOrder: value.memberOrder, hiddenMembers: value.hiddenMembers, skin: value.skin)
+      reduceMotion: value.reduceMotion, reduceTransparency: value.reduceTransparency, shutterClosed: appearance.shutterClosed, detached: shellSession.detached, redBelow: value.redBelow, yellowBelow: value.yellowBelow, showProjectNames: value.showProjectNames, showUsedPercent: value.showUsedPercent, showAllModels: value.showAllModels, size: value.size, memberOrder: value.memberOrder, hiddenMembers: value.hiddenMembers, skin: value.skin, teContrast: value.teContrast, teKeySounds: value.teKeySounds, teSelfTest: value.teSelfTest, teMotionOff: value.teMotionOff, teTour: value.teTour, teCanUpdate: value.teCanUpdate)
     applyPresentationTraits()
     if value.reduceMotion {
       if closeTask != nil { discard(); return }
@@ -1929,7 +1942,14 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     guard value != engineBusy else { return }
     engineBusy = value
     CockpitFailureLog.record("engine-busy=\(value)")
-    guard bridge.ready, !bridge.blocked, !ending, let shell = currentShell else { return }
+    publishBusyShell()
+    // b15: on a page cleared to an unknown floor, busy decides whether its waiting state is shown or withdrawn.
+    if shown, bridge.clearedAwaitingFloor { visibilityChanged() }
+  }
+  /// b15: the engine restarts and this shown page was cleared to an unknown floor: it shows its waiting state.
+  private var restartWaitShown: Bool { engineBusy && bridge.ready && !bridge.disposed && bridge.clearedAwaitingFloor }
+  private func publishBusyShell() {
+    guard bridge.ready, !bridge.blocked || bridge.clearedAwaitingFloor, !ending, let shell = currentShell else { return }
     do {
       send(try bridge.setShell(shell), coalesce: "shell", dropped: { [weak self] in self?.backlog.appearance = true })
     } catch { degrade("shell", error: error) }
@@ -2131,7 +2151,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     (window as? CockpitPanel)?.bottomOverhang = fit.hullBottomInset
     (window as? CockpitPanel)?.reachHandle = fit.scaledTitleDragFrame
     appearance = .init(theme: displayTheme(appearance), locale: appearance.locale, profile: fit.profile,
-      reduceMotion: appearance.reduceMotion, reduceTransparency: appearance.reduceTransparency, shutterClosed: fit.shutterClosed, detached: shellSession.detached, redBelow: appearance.redBelow, yellowBelow: appearance.yellowBelow, showProjectNames: appearance.showProjectNames, showUsedPercent: appearance.showUsedPercent, showAllModels: appearance.showAllModels, size: appearance.size, memberOrder: appearance.memberOrder, hiddenMembers: appearance.hiddenMembers, skin: appearance.skin)
+      reduceMotion: appearance.reduceMotion, reduceTransparency: appearance.reduceTransparency, shutterClosed: fit.shutterClosed, detached: shellSession.detached, redBelow: appearance.redBelow, yellowBelow: appearance.yellowBelow, showProjectNames: appearance.showProjectNames, showUsedPercent: appearance.showUsedPercent, showAllModels: appearance.showAllModels, size: appearance.size, memberOrder: appearance.memberOrder, hiddenMembers: appearance.hiddenMembers, skin: appearance.skin, teContrast: appearance.teContrast, teKeySounds: appearance.teKeySounds, teSelfTest: appearance.teSelfTest, teMotionOff: appearance.teMotionOff, teTour: appearance.teTour, teCanUpdate: appearance.teCanUpdate)
     // G3-108: the web view keeps the open canvas on the window's bottom edge and the page keeps the body at one place on
     // it, open or closed. So the page's own relayout, whenever its message lands, never moves the body; only the window
     // frame does, and only where the owner wants it to (attached: the bottom edge, top pinned under the icon;
@@ -2728,6 +2748,37 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     if !press.moved { _ = dismissal.request(.outsidePress) }
   }
   private func endWidgetPress() { widgetPress?.hold.release(); widgetPress = nil }
+  /// D695: a TE entry found the Deck already visible on its display: an orange edge (#df604c, 2 pt) fades out over
+  /// 300 ms (Reduce Motion 150 ms). Nothing moves and focus is not taken (prototype flash19).
+  /// #1756: open this tool's consent disclosure on the TE Deck (Glance's "Allow in the Deck").
+  public func reviewConsent(_ tool: String) -> Bool {
+    guard usesTE, web != nil, !ending, bridge.ready, !bridge.blocked, let raw = try? bridge.consentReview(tool: tool) else { return false }
+    send(raw)
+    return true
+  }
+  public func flashEdge() {
+    guard shown, !ending, closeTask == nil, let view = window?.contentView else { return }
+    view.wantsLayer = true
+    guard let host = view.layer else { return }
+    let ring = CALayer()
+    ring.frame = host.bounds
+    ring.cornerRadius = 15
+    ring.borderWidth = 2
+    ring.borderColor = CGColor(srgbRed: 223 / 255, green: 96 / 255, blue: 76 / 255, alpha: 0.95)
+    ring.zPosition = 10_000
+    ring.name = "te.deck.flash"
+    let fade = CABasicAnimation(keyPath: "opacity")
+    fade.fromValue = 1; fade.toValue = 0
+    fade.duration = appearance.reduceMotion ? 0.15 : 0.3
+    fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+    CATransaction.begin(); CATransaction.setDisableActions(true)
+    CATransaction.setCompletionBlock { ring.removeFromSuperlayer() }
+    for old in host.sublayers ?? [] where old.name == "te.deck.flash" { old.removeFromSuperlayer() }
+    host.addSublayer(ring)
+    ring.opacity = 0
+    ring.add(fade, forKey: "flash")
+    CATransaction.commit()
+  }
   public func requestClose() {
     #if MODELPLAN_TEST_ONLY_SPI
     verificationCloseOrigin?("requested")

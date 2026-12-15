@@ -8,6 +8,7 @@ import { reviewerCredentialProblems, TRAIN_MAC_CLAUSE, TRAIN_CONCURRENCY, TRAIN_
 import { stepRunHash, stepTimeoutProblems, stepsNeedingTimeout } from "../workflow-policy.mjs";
 import { MACOS_RELEASE_PATH, RELEASE_ENVIRONMENTS, macosReleaseProblems, DESKTOP_PATH, desktopOwnerTestProblems } from "../workflow-policy.mjs";
 import { trainOkProblems } from "../workflow-policy.mjs";
+import { TRUSTED_MAC_PATH, trustedMacCaptureProblems, trustedMacPinProblems } from "../workflow-policy.mjs";
 import { spawnSync } from "node:child_process";
 
 // PyYAML is optional locally and on hosted images; repo-checks installs it and sets MODELPLAN_REQUIRE_YAML=1, where an
@@ -1176,7 +1177,7 @@ test("D488: desktop.yml gui-defer gates the queue's GUI legs and declares the co
   assert.ok(text.indexOf("\n  gui-defer:") > text.indexOf("\n  gui-scope:") && text.indexOf("\n  gui-defer:") < text.indexOf("\n  native:"));
   // The pinned reusable workflow is still the only GUI route and keeps its pin.
   const pins = new Set([...text.matchAll(/uses: modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@([0-9a-f]{40})/g)].map((m) => m[1]));
-  assert.deepEqual([...pins], ["4357b4ddf0352ebaf9caceb47a7a7c570e63a2ff"]);
+  assert.deepEqual([...pins], ["383f9b6976b56aead89b1f13bed46a99e37e5364"]);
   // Evaluate the GUI jobs' `if` for the queue's cases with a tiny evaluator over the expression's own terms.
   const cond = /\n    if: \$\{\{ (.*) \}\}\n/.exec(job("native"))[1];
   const queueTerm = "(github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true'))";
@@ -1801,4 +1802,20 @@ test("#1594 / D665: desktop.yml never uploads its packaged app during an owner t
     real.replace(guard, guard.replace("!inputs.owner_test", "!inputs.owner_test || inputs.gui")),
     real.replace(guard, guard.replace("native-app-unverified-", "native-app-${{ inputs.owner_test && 'test' || 'unverified' }}-").replace("${{ always() && !inputs.owner_test }}", "always()")),
   ]) { assert.notEqual(b, real); assert.ok(desktopOwnerTestProblems(b).some((p) => /#1594/.test(p)), b.length); }
+});
+
+test("D715: pinned trusted-mac uploads dock-visual for owner-gui and fetches origin/main before the partition; every caller pins one SHA", { skip: HAVE_YAML ? false : "needs PyYAML" }, () => {
+  const root = new URL("../../", import.meta.url);
+  const text = fs.readFileSync(new URL(TRUSTED_MAC_PATH, root), "utf8");
+  assert.deepEqual(trustedMacCaptureProblems(text), []);
+  // the old exclusion and a missing fetch both fail
+  assert.ok(trustedMacCaptureProblems(text.replace("if: ${{ always() }}\n      id: evidence", "if: ${{ always() && inputs.task != 'native-owner-gui' }}\n      id: evidence")).length > 0);
+  assert.ok(trustedMacCaptureProblems(text.replaceAll("fetch --no-tags --depth=1 origin main", "fetch --no-tags --depth=1 origin other")).length > 0);
+  const files = {};
+  for (const f of fs.readdirSync(new URL(".github/workflows/", root))) if (/\.ya?ml$/.test(f)) files[".github/workflows/" + f] = fs.readFileSync(new URL(".github/workflows/" + f, root), "utf8");
+  assert.deepEqual(trustedMacPinProblems(files), []);
+  const caller = ".github/workflows/train.yml";
+  const bad = { ...files, [caller]: files[caller].replace(/trusted-mac\.yml@[0-9a-f]{40}/, "trusted-mac.yml@" + "0".repeat(40)) };
+  assert.ok(trustedMacPinProblems(bad).length > 0);
+  assert.ok(trustedMacPinProblems({ ...files, [caller]: files[caller].replace(/trusted-mac\.yml@[0-9a-f]{40}/, "trusted-mac.yml@main") }).length > 0);
 });

@@ -420,7 +420,8 @@ enum DockGripInk {
             var excluded = controls + orderedIDs.compactMap { stationRect($0) }
             if let teOverflowRect { excluded.append(teOverflowRect) }
             if teFace != nil, let emptyStationRect { excluded.append(emptyStationRect) }
-            return DockBackgroundDragRegions(body: body, excludedControls: excluded,
+            return DockBackgroundDragRegions(body: body,
+                grips: registeredGripRects.map { CGPath(rect: $0, transform: nil) }, excludedControls: excluded,
                 bodyHitTest: { [weak self] point in
                     guard let self, self.community else { return false }
                     return self.isPainted(atLocal: point)
@@ -472,12 +473,15 @@ enum DockGripInk {
     public override init(frame:NSRect){super.init(frame:frame);wantsLayer=true;layer?.isGeometryFlipped=true;setAccessibilityElement(false);setAccessibilityRole(.group)}
     deinit {for token in windowObservers{NotificationCenter.default.removeObserver(token)};if let workspaceObserver{NSWorkspace.shared.notificationCenter.removeObserver(workspaceObserver)}}
     required init?(coder:NSCoder){fatalError("init(coder:) is unsupported")}
+    public static let teWidgetLegendInk = NSColor(srgbRed: 240 / 255, green: 240 / 255, blue: 236 / 255, alpha: 1)
+
     public func applyTEWidget(_ rows: [DockInstrumentReading], layout: TEWidgetLayout, dark: Bool,
                               locale: String, marks: [String: NSImage], topMark: NSImage?, peakIDs: Set<String>,
                               failedIDs: Set<String>, consentIDs: Set<String>, waitingIDs: Set<String> = [], now: Date,
                               deckOpen: Bool, showsPercentages: Bool = true, reduceMotion: Bool = false,
                               tapeTime: Date? = nil, hoveredID: String? = nil,
-                              font: (@MainActor (CGFloat, NSFont.Weight) -> NSFont)? = nil) throws {
+                              font: (@MainActor (CGFloat, NSFont.Weight) -> NSFont)? = nil,
+                              notices: [String: DockNotice] = [:]) throws {
         let visibleCount = layout.tiles.count - (layout.hidden > 0 ? 1 : 0)
         let face = TEWidgetFace(layout: layout, dark: dark, chinese: locale.hasPrefix("zh"),
                                 marks: marks, topMark: topMark, peakIDs: peakIDs, failedIDs: failedIDs,
@@ -486,8 +490,14 @@ enum DockGripInk {
                                 showsPercentages: showsPercentages, reduceMotion: reduceMotion, tapeTime: tapeTime,
                                 font: font, hoveredID: hoveredID, deckOpen: deckOpen)
         try applyCommunity(Array(rows.prefix(visibleCount)), locale: locale, showsPercentages: showsPercentages, face: face)
+        registerGripRects([layout.dragStrip], art: [layout.grip])
+        self.notices = notices.filter { readings[$0.key] != nil }
+        #if DEBUG
+        officialPaintsForChecks += 1
+        #endif
     }
     @_spi(DockResourceChecks) public var teTapeTimeForChecks: Date? { teFace?.tapeTime }
+    @_spi(DockResourceChecks) public var teKeyLampIsOnForChecks: Bool? { teFace?.deckOpen }
     public func setTEWidgetDeckOpen(_ value: Bool) {
         guard var face = teFace, face.deckOpen != value else { return }
         face.deckOpen = value
@@ -862,7 +872,7 @@ enum DockGripInk {
     public override func draw(_ dirtyRect:NSRect){
         if !failed, let teFace {
             NSColor.clear.setFill(); dirtyRect.fill(using: .copy)
-            teFace.draw(order: orderedIDs, readings: readings, activityTime: teActivityTimeForChecks ?? ProcessInfo.processInfo.systemUptime)
+            teFace.draw(order: orderedIDs, readings: readings, activityTime: teActivityTimeForChecks ?? Date().timeIntervalSince1970)
             return
         }
         if let image {

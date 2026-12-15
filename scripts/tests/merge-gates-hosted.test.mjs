@@ -181,10 +181,8 @@ test("every workflow triggers only on events GitHub Actions supports (no webhook
 
 test("hosted legs never start on pull_request (D508: they run in merge groups), so no PR run waits for a hosted Mac", () => {
   // Any run the gate reads then completes when its required jobs do, and its workflow_run re-evaluates the gate.
-  // Callers of trusted-mac.yml keep a pre-merge macOS leg only where the owner's variable routes it to a self-hosted Mac.
-  const routed = {
-    "u11-native": `(${Hs.PRE_MERGE_SKIP} || vars.MAC_CI_NONGUI == 'enabled')`,
-  };
+  // D587 WP5: no table leg keeps a pull_request route, not even u11-native on MAC_CI_NONGUI (no PR code on owner Macs).
+  const routed = {};
   // D508: they join merge groups now (queue-scope); trusted-mac.yml routes a group run to a hosted Mac.
   for (const f of ["u4b-engine-client.yml", "u6-engine-store-core.yml"])
     assert.ok(onEvents(wfText(`.github/workflows/${f}`)).includes("merge_group"), `${f}: joins merge groups`);
@@ -370,4 +368,54 @@ test("post-merge report: rows reconcile by workflow path and retired workflows d
   assert.deepEqual(names(P.carryOver([row("app-smoke", DESKTOP), row("app-smoke", ".github/workflows/gone.yml")], [])), ["app-smoke"], "a retired workflow's row is dropped from carry-over");
   assert.deepEqual(names(P.carryOver([row("retired-leg", DESKTOP)], [])), [], "a retired leg is dropped from carry-over");
   assert.deepEqual(names(P.carryOver([{ ...row("app-smoke", undefined), path: undefined }], [{ ...run, name: "desktop" }])), [], "legacy row without path groups by name");
+});
+
+// D587 WP5: owner Macs run the main train and merge groups only. A pull_request may start a macOS job only on a GitHub-hosted
+// runner (trusted-mac.yml routes macos-15 and, outside the owner route, native-headless to hosted) and the PR gate never waits for an owner Mac.
+test("WP5: every trusted-mac.yml caller a pull_request can start runs hosted; owner-only classes are guarded off pull_request", () => {
+  const OWNER_TASKS = new Set(["native", "native-owner-gui", "native-hosted-gui", "gui-probe", "probe", "perf", "u11-native"]);
+  const reachable = [];
+  for (const f of readdirSync(join(root, ".github/workflows")).filter((n) => n.endsWith(".yml") && n !== "trusted-mac.yml")) {
+    const text = wfText(`.github/workflows/${f}`);
+    if (!onEvents(text).includes("pull_request")) continue;
+    for (const [key, lines] of jobBlocks(text)) {
+      const body = lines.join("\n");
+      if (!/uses: modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@/.test(body)) continue;
+      const task = /^\s+task: (.+)$/m.exec(body)?.[1].trim() ?? "";
+      const os = /^\s+os: (.+)$/m.exec(body)?.[1].trim() ?? "";
+      const ifLine = lines.find((l) => /^    if:/.test(l)) ?? "";
+      const guarded = ifLine.includes(Hs.PRE_MERGE_SKIP) && !/\|\|\s*[^()]*\}\}$/.test(ifLine.replace(/\([^()]*\)/g, ""));
+      if (OWNER_TASKS.has(task) || os.includes("matrix") || os === "macos-latest" && task !== "native-headless")
+        assert.ok(guarded || /workflow_dispatch/.test(ifLine) && !/pull_request/.test(ifLine), `${f} ${key} (${task}, ${os}) may start on pull_request`);
+      else reachable.push(`${f}:${key}:${task}:${os}`);
+    }
+  }
+  // What a PR can start through the pinned workflow is hosted-only: Linux, hosted macos-15 (u4b transport, u6 sequences) and
+  // desktop's native-headless (hosted macos-latest on a pull_request: trusted-mac.yml's owner route needs push/dispatch on main).
+  for (const r of reachable) assert.match(r, /:(ubuntu-latest|macos-15|macos-latest)$/, r);
+  assert.ok(reachable.some((r) => /u6-engine-store-core\.yml:sequences:sequences:macos-15/.test(r)), "u6 sequences is a hosted PR leg");
+  const route = readFileSync(join(root, ".github/workflows/trusted-mac.yml"), "utf8");
+  assert.ok(route.includes("(inputs.task != 'native-headless' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))"), "native-headless is hosted on a pull_request");
+});
+
+test("WP5: a PR whose only Mac work is hosted is gate-complete without any owner-Mac job; an owner-Mac job on a PR is still required", () => {
+  const U11 = ".github/workflows/u11-native.yml", U6 = ".github/workflows/u6-engine-store-core.yml";
+  const skippedU11 = run(U11, "skipped", [job("native / u11-native (macos-15)", "skipped")], { id: 8 });
+  const u6 = run(U6, "success", [linux("sequences (ubuntu-latest) / sequences"), job("sequences / sequences", "success", { labels: ["macos-15"], runner_group_name: "GitHub Actions" })], { id: 9 });
+  const nhHosted = job("native-headless (macos-latest) / native-headless (macos-latest)", "success");
+  const ok = evalPr([greenCi(), desktop(job("app-smoke"), nhHosted), skippedU11, u6]);
+  assert.equal(ok.state, R.SUCCESS, ok.why);
+  assert.ok(![greenCi(), desktop(job("app-smoke"), nhHosted), skippedU11, u6].some((r) => r.jobs.some((j) => (j.labels ?? []).some((l) => /^modelplan-mac/.test(l)))), "fixture has no owner-Mac job");
+  // The gate itself still refuses to set aside an owner-Mac job, so a future route back to owner Macs cannot slip through as info.
+  const bad = evalPr([greenCi(), desktop(job("app-smoke"), nhHosted), run(U11, "failure", [job("native / u11-native (macos-15)", "failure", SELF)], { id: 8 }), u6]);
+  assert.equal(bad.state, R.FAILURE);
+  const queued = evalPr([greenCi(), desktop(job("app-smoke"), nhHosted), run(U11, null, [job("native / u11-native (macos-15)", null, SELF, "queued")], { id: 8, status: "queued" }), u6]);
+  assert.equal(queued.state, R.PENDING, "a queued owner-Mac leg on a PR would hold the gate (why the caller must never start it)");
+});
+
+test("WP5: u11-native has no pull_request route at all and still runs in merge groups and on main", () => {
+  const ifLine = (jobBlocks(wfText(".github/workflows/u11-native.yml")).get("native") ?? []).find((l) => /^    if:/.test(l)) ?? "";
+  assert.ok(ifLine.endsWith(` && ${Hs.PRE_MERGE_SKIP} }}`), ifLine);
+  assert.ok(!/MAC_CI_NONGUI/.test(ifLine), "the caller's guard no longer reads MAC_CI_NONGUI");
+  assert.ok(onEvents(wfText(".github/workflows/u11-native.yml")).includes("merge_group"), "merge groups keep the leg");
 });

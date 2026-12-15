@@ -39,9 +39,14 @@ struct StatusNoticePresentation {
     private var statusPressPending = false
     private lazy var teStatusImage = CommunityMenuBarResources.teTemplateImage(
         in: appBundleURL.appendingPathComponent("Contents/Resources/TE", isDirectory: true))
+    var usesPackagedTEDeck = false
     private var usesTEMenuBar: Bool {
-        guard edition == .official, let skin = composition.latestSettings?.effective.skin.rawValue else { return false }
-        return skin == "teSystem" || skin == "teSilver" || skin == "teBlack"
+        guard edition == .official else { return false }
+        if usesPackagedTEDeck { return true }
+        switch composition.latestSettings?.effective.skin.rawValue {
+        case "teSystem", "teSilver", "teBlack": return true
+        default: return false
+        }
     }
     /// D695: the one TE entry state machine. The mark's click and menu, the widget's tiles and top key and the Deck and
     /// Glance keys all go through it, so a press made while a surface still animates sees where it is going.
@@ -52,9 +57,28 @@ struct StatusNoticePresentation {
         didSet {
             teEntry.glanceAvailable = teGlance != nil
             teGlance?.onClosed = { [weak self] in self?.teEntry.glanceDidClose(); self?.refreshStatusTooltip() }
-            renderMenu()
+            if !syncingTEGlance { renderMenu() }
         }
     }
+    private var syncingTEGlance = false
+    /// F01 (D695): the page in the Glance panel's content host (the community factory's `TEGlancePageContent`).
+    var teGlanceContent: TEGlanceContent? {
+        didSet {
+            if let oldValue, oldValue !== teGlanceContent { oldValue.enabled = false }
+            wireTEGlanceContent()
+        }
+    }
+    /// The Glance window shows the content, and the content's own entry actions reach the state machine as the
+    /// window's keys do.
+    private func wireTEGlanceContent() {
+        guard let content = teGlanceContent else { return }
+        guard let glance = teGlance as? TEGlanceWindow else { content.enabled = false; return }
+        content.route = { [weak glance] entry in glance?.environment.route(entry) }
+        content.enabled = true
+        glance.content = content
+    }
+    /// The mark as the last click on it saw it (Glance opens under that copy).
+    private var teMarkRect: CGRect?
     /// D695: the Deck selection a widget tile or the widget's top key asks for, attached with the TE Deck's scope channel.
     var selectTEDeckScope: ((TEDeckScope) -> Void)?
     private(set) var liveStatusMenu: NSMenu?
@@ -279,6 +303,19 @@ struct StatusNoticePresentation {
         guard !terminating, settings.editor.snapshot?.preferences.onboarding.completed == false else { return }
         setupLaunched = true; renderMenu()
         await firstRunFlow?.presentSetupAtLaunch()
+    }
+    /// SWIFT-03: shows the settings recovery notice; tests replace it.
+    var presentSettingsRecoveryNotice: @MainActor (SettingsRecoveryNotice.Message) -> Void = SettingsRecoveryNotice.present
+    private var settingsRecoveryNoticeShown = false
+    /// SWIFT-03: the store could not read the settings document at launch (it restored defaults, or runs read-only).
+    /// The store already marked onboarding finished, so first run stays closed; this tells the person once.
+    private func noticeSettingsRecoveryOnce() async {
+        guard !settingsRecoveryNoticeShown, let status = await settings.editor.store.foundationStatus(),
+              let recovery = status.recovery else { return }
+        settingsRecoveryNoticeShown = true
+        DiagnosticsLog.shared.notice("settings", "settings document unreadable failure=\(recovery.failure) restored=\(recovery.backup != nil)")
+        let language = settings.editor.snapshot?.preferences.language ?? .fallback
+        presentSettingsRecoveryNotice(SettingsRecoveryNotice.message(recovery, original: status.path, language: language))
     }
     /// The local presence check that lists tool rows before the reader answers (E2). Tests replace it.
     public var firstRunPresence: FirstRunPresenceDetector = .live()
@@ -591,8 +628,8 @@ struct StatusNoticePresentation {
     /// b8-owner-55 (D549): the cockpit's empty state: Settings › Subscriptions, then the row or section the page named
     /// (`supported`, `detected` or a detected tool's id), highlighted.
     public func presentSettingsRow(_ key: String) async {
-        await settingsHost.present(paneID: "subscriptions", origin: .userInitiated)
-        scopeConsentEntry.view.revealConnectTarget(key)
+        await settingsHost.present(paneID: "subscriptions", origin: .userInitiated,
+                                   teSubscriptionsAllowed: key != "supported" && key != "detected", subscriptionFocus: key)
     }
     /// G3-46: a squeezed status item has no visible icon anchor. The cockpit uses the notch edge
     /// on the status item's display for that fallback (D378).
@@ -794,7 +831,15 @@ struct StatusNoticePresentation {
     }
     /// D88: the cockpit opened, closed, detached or was put back: the icon highlight and the one-time
     /// detach / put-back hints follow.
+    /// Sol G1 (D695): the Deck became visible without a press (a slow open completing, a Space change); a Glance on its
+    /// display closes. Called from the page's open and every presentation change.
+    func teDeckBecameVisible() {
+        // isShowing, not isVisibleToUser: at the page's open the window server may not have reported it yet.
+        guard usesTEMenuBar, let console, console.isShowing else { return }
+        teEntry.deckBecameVisible(display: teDisplay(at: console.deckFrame.map { CGPoint(x: $0.midX, y: $0.midY) }))
+    }
     private func cockpitPresentationChanged() {
+        teDeckBecameVisible()
         // The user closed a cockpit opened before the lifecycle started: the ready does not bring it back. A hide by
         // the launch pause itself runs while paused and keeps the open.
         if console?.isShowing != true, !lifecyclePaused { launchOpen = nil }
@@ -973,6 +1018,7 @@ struct StatusNoticePresentation {
         updateSystemAccessibility(SettingsWindowController.systemEnvironment())
         await settings.reload()
         guard !terminating else { return }
+        await noticeSettingsRecoveryOnce()
         // Saved chords exist only after the store has loaded.
         if let preferences = settings.editor.snapshot?.preferences {
             registerShortcuts(openCockpit: preferences.openShortcut, toggleDock: preferences.dockShortcut)
@@ -1593,7 +1639,13 @@ struct StatusNoticePresentation {
             let press = statusPress; statusPress = nil
             if onStatusItem {
                 if setupActive { Task { await reopenSetup() } }
-                else if usesTEMenuBar { teEntry.handle(.markClick, display: teDisplay(at: press?.point), point: press?.point) }
+                else if usesTEMenuBar {
+                    // Sol G3: the clicked copy anchors only this click's Glance; any later entry (the context menu,
+                    // ⌘↩ in the Deck) reads AppKit's current rect, so a mark moved since then is never missed.
+                    teMarkRect = press?.rect
+                    teEntry.handle(.markClick, display: teDisplay(at: press?.point), point: press?.point)
+                    teMarkRect = nil
+                }
                 else {
                     // The completed click is the one that names the item; toggleConsole forgets it again on a close.
                     if let press { statusClickAnchor = press }
@@ -1631,6 +1683,56 @@ struct StatusNoticePresentation {
     /// The display of the status item copy AppKit reports (the menu opened from it).
     private var teStatusDisplay: CGRect? {
         teDisplay(at: status?.button?.window.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) })
+    }
+    /// The TE skin has a Glance; any other skin has none (and an open one goes away at once).
+    private func syncTEGlance() {
+        let wanted = usesTEMenuBar && !terminating
+        guard wanted != (teGlance != nil) else { return }
+        syncingTEGlance = true
+        defer { syncingTEGlance = false }
+        if wanted { teGlance = makeTEGlance() }
+        else { teGlance?.handOffToDeck(); teGlance = nil; teEntry.glanceDidClose() }
+        wireTEGlanceContent()
+    }
+    private func makeTEGlance() -> TEGlanceWindow {
+        var environment = TEGlanceWindow.Environment()
+        environment.reduceMotion = { [weak self] in self?.composition.latestSettings?.effective.reduceMotion ?? false }
+        environment.finish = { [weak self] in
+            switch self?.composition.latestSettings?.effective.skin.rawValue {
+            case "teBlack": return .black
+            case "teSilver": return .silver
+            default: return NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .black : .silver
+            }
+        }
+        environment.anchor = { [weak self] origin, display in self?.teGlanceAnchor(origin: origin, display: display) }
+        environment.visibleFrame = { display in
+            (NSScreen.screens.first { screen in display.map { screen.frame == $0 } ?? false } ?? NSScreen.main)?.visibleFrame
+        }
+        environment.isMarkPress = { [weak self] event in
+            guard let number = self?.status?.button?.window?.windowNumber else { return false }
+            return event.windowNumber == number
+        }
+        environment.route = { [weak self] entry in
+            guard let self else { return }
+            let glance = (self.teGlance as? TEGlanceWindow)?.placement?.frame
+            self.teEntry.handle(entry, display: self.teDisplay(at: glance.map { CGPoint(x: $0.midX, y: $0.midY) }))
+        }
+        return TEGlanceWindow(environment: environment)
+    }
+    /// Glance opens under the copy of the mark on `display`: the one last clicked, else the one AppKit reports; with
+    /// neither drawn there it opens at the display's right side (`TEGlanceGeometry.place`).
+    private func teGlanceAnchor(origin: TEEntryOrigin, display: CGRect?) -> CGRect? {
+        guard origin == .mark else { return nil }
+        return Self.glanceMarkAnchor(click: teMarkRect, reported: status?.button?.window.map(\.frame), display: display)
+    }
+    /// The mark's rect Glance opens under on `display`: the click that is opening it (nil for every other entry, Sol G3),
+    /// else the copy AppKit reports now; nil when neither is on that display.
+    static func glanceMarkAnchor(click: CGRect?, reported: CGRect?, display: CGRect?) -> CGRect? {
+        for rect in [click, reported].compactMap({ $0 }) {
+            if let display, !display.contains(CGPoint(x: rect.midX, y: rect.midY)) { continue }
+            return rect
+        }
+        return nil
     }
     private func makeTEEntry() -> TEEntryCoordinator {
         var performers = TEEntryCoordinator.Performers()
@@ -1690,6 +1792,7 @@ struct StatusNoticePresentation {
         statusClickMonitor = nil; statusPressPending = false; statusClickAnchor = nil; statusPress = nil; cockpitActed = nil; launchActed = nil
         statusSightings.expire()
         noticeIndicator.removeFromSuperview(); usedUpDot.removeFromSuperview()
+        teGlance?.handOffToDeck(); teEntry.glanceDidClose()
         status.menu = nil
         NSStatusBar.system.removeStatusItem(status)
     }
@@ -1726,6 +1829,7 @@ struct StatusNoticePresentation {
     }
     func renderMenu() {
         guard !terminating else { return }
+        syncTEGlance()
         let language = composition.latestSettings?.effective.language ?? .fallback
         let component: DockStatusMenu
         if let current = statusMenuComponent { component = current }
@@ -2266,8 +2370,8 @@ struct StatusNoticePresentation {
         case .dismiss: break
         }
     }
-    @objc private func showAbout() { Task { await settingsHost.present(paneID:"about",origin:.userInitiated) } }
-    @objc private func refreshRows() {
+    @objc private func showAbout() { Task { await settingsHost.present(paneID:"about",origin:.userInitiated,teAbout:true) } }
+    @objc func refreshRows() {
         if lifecyclePaused || lifecycleController?.engineStopped == true { lifecycleController?.retryPending(); return }
         Task {
             #if MODELPLAN_U6_DRIVE

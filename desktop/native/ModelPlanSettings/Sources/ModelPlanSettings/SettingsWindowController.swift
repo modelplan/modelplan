@@ -19,6 +19,7 @@ enum SettingsWords {
         case "teSilver": pair = ("TE · Silver", "机械面板 · 银")
         case "teBlack": pair = ("TE · Black", "机械面板 · 黑")
         case "on": pair = ("On", "开启")
+        case "off": pair = ("Off", "关闭")
         case "remaining": pair = ("Remaining", "剩余")
         case "used": pair = ("Used", "已用")
         case "auto": pair = ("Auto (tightest)", "自动（最紧的）")
@@ -135,6 +136,10 @@ enum SettingsWords {
     private let stack = NSStackView()
     private lazy var connectionsView = SettingsConnectionsView(editor: editor)
     private let scopeConsentEntry: ScopeConsentEntry?
+    private let manageSubscriptionsButton = NSButton()
+    public var openSubscriptionManager: (() -> Void)?
+    /// The controller starts with the full catalogue. The app host supplies its edition-specific visibility.
+    public var showsTESurfaceControls = true
     private var historyImportView: SettingsHistoryImportView?
     /// The cockpit plugin rows of the Plugins pane (CKP-PLG-54, D376), attached by the app once its plugin store is open.
     public private(set) var cockpitPluginsView: SettingsCockpitPluginsView?
@@ -328,6 +333,13 @@ enum SettingsWords {
         for view in [iconNoticeLabel, iconNoticeShortcut, iconNoticeClose] { iconNoticeBox.addArrangedSubview(view) }
         iconNoticeBox.isHidden = true
         for view in [heading, iconNoticeBox, status, empty] { stack.addArrangedSubview(view); view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
+        manageSubscriptionsButton.bezelStyle = .rounded
+        manageSubscriptionsButton.target = self
+        manageSubscriptionsButton.action = #selector(openManagedSubscriptions)
+        manageSubscriptionsButton.setAccessibilityIdentifier("settings.subscriptions.manage")
+        manageSubscriptionsButton.isHidden = true
+        stack.addArrangedSubview(manageSubscriptionsButton)
+        stack.setCustomSpacing(8, after: manageSubscriptionsButton)
         let connectionContent: NSView = scopeConsentEntry?.view ?? connectionsView
         stack.addArrangedSubview(connectionContent)
         connectionContent.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
@@ -359,6 +371,8 @@ enum SettingsWords {
         ])
         window.initialFirstResponder = searchField
     }
+    @objc private func openManagedSubscriptions() { openSubscriptionManager?() }
+
     private func refresh() {
         guard !refreshing else { return }; refreshing = true; defer { refreshing = false }
         refreshDeferred = false; refreshCountForChecks += 1
@@ -397,6 +411,8 @@ enum SettingsWords {
         let connectionsWereHidden = connectionContent.isHidden
         connectionContent.isHidden = query.isEmpty ? selectedPaneID != "subscriptions"
             : !["connect", "tool", "plugin", "alias", "连接", "工具", "插件", "订阅", "别名"].contains(where: { query.localizedCaseInsensitiveContains($0) })
+        manageSubscriptionsButton.title = SettingsWords.text("Manage…", "管理…", language)
+        manageSubscriptionsButton.isHidden = openSubscriptionManager == nil || connectionContent.isHidden
         if let view = historyImportView {
             view.apply(language: language)
             view.isHidden = query.isEmpty ? selectedPaneID != "privacy"
@@ -435,6 +451,7 @@ enum SettingsWords {
             let consentRows = scopeConsentEntry?.retainingNonConsentRows(catalogued) ?? catalogued
             aliasServedInline = scopeConsentEntry != nil && !editor.context.subscriptions.isEmpty && consentRows.contains { $0.key == .alias }
             let visible = consentRows
+                .filter { showsTESurfaceControls || !TESurfaceEdit.keys.contains($0.key) }
                 .filter { row in
                     return !editor.connections.isAvailable || (row.key != .detectedReaders && row.key != .optionalReaders)
                 }
@@ -566,7 +583,10 @@ enum SettingsWords {
     @objc private func changeChoice(_ sender: SettingsChoiceControl) {
         guard owns(sender), let value = sender.selectedItem?.representedObject as? String else { return }
         do {
-            if SettingsB20Edit.keys.contains(sender.settingKey) {
+            if TESurfaceEdit.keys.contains(sender.settingKey) {
+                let edit = try TESurfaceEdit(key: sender.settingKey, value: value)
+                submit(operation: { [editor] in try await editor.commit(edit) })
+            } else if SettingsB20Edit.keys.contains(sender.settingKey) {
                 let edit = try SettingsB20Edit(key: sender.settingKey, value: value, subscriptionID: sender.subscriptionID)
                 submit(operation: { [editor] in try await editor.commit(edit) })
             } else if SettingsB21Edit.keys.contains(sender.settingKey) {

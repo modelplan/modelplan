@@ -33,7 +33,7 @@ import ModelPlanWire
         if case .requestFailed = controller.notice {} else { XCTFail("The caller can safely refresh and retry") }
         let sent = await engine.recordedGrants(); XCTAssertTrue(sent.isEmpty)
     }
-    func testDeckGrantSendsOnlyOneToolAndRechecksTheDisclosedSources() async throws {
+    func testDeckRequestRequiresNativeConfirmationOfUnchangedToolScopes() async throws {
         let engine = ScopeConsentTestClient()
         let commands = EngineClientScopeConsentCommands(client: engine, ready: { true }, makeGrant: { intent in
             try .init(requestId: intent.requestID, expectStoreEpoch: "synthetic", expectGeneration: 1,
@@ -52,15 +52,30 @@ import ModelPlanWire
         XCTAssertEqual(controller.deckQuotaSources(forTool: "kiro"), ["runtime"])
         XCTAssertEqual(controller.deckQuotaSources(forTool: "cursor"), ["status"])
         XCTAssertEqual(controller.deckQuotaSources(forTool: "codex"), [])
-        await controller.allowDeckQuota(forTool: "all", disclosedSources: ["runtime", "status"])
-        await controller.allowDeckQuota(forTool: "kiro", disclosedSources: ["status"])
-        await controller.allowDeckQuota(forTool: "codex", disclosedSources: ["runtime"])
+        XCTAssertNil(controller.requestDeckQuota(forTool: "all", disclosedSources: ["runtime", "status"]))
+        XCTAssertNil(controller.requestDeckQuota(forTool: "kiro", disclosedSources: ["status"]))
+        XCTAssertNil(controller.requestDeckQuota(forTool: "codex", disclosedSources: ["runtime"]))
+
+        let canceled = try XCTUnwrap(controller.requestDeckQuota(forTool: "kiro", disclosedSources: ["runtime"]))
         let before = await engine.recordedGrants()
         XCTAssertTrue(before.isEmpty)
+        controller.cancelConfirmation()
+        await controller.confirm(canceled.id)
 
-        await controller.allowDeckQuota(forTool: "kiro", disclosedSources: ["runtime"])
+        let outdated = try XCTUnwrap(controller.requestDeckQuota(forTool: "kiro", disclosedSources: ["runtime"]))
+        let extra = try WireConsentScope(scope: "kiro.other_runtime", tool: "kiro", route: .runtimeRpc,
+            detected: true, retired: false, state: .unset, defaultCheck: false, cleanupPending: false)
+        controller.receiveAcceptedFacts(try WireConsentFacts(consentTextVersion: 17, scopes: [runtime, status, codex, savedLogin, extra]))
+        await controller.confirm(outdated.id)
+        let afterInvalidation = await engine.recordedGrants()
+        XCTAssertTrue(afterInvalidation.isEmpty)
+
+        let current = try XCTUnwrap(controller.requestDeckQuota(forTool: "kiro", disclosedSources: ["runtime"]))
+        XCTAssertEqual(current.intent.allowIDs, [extra.scope, runtime.scope])
+        await controller.confirm(current.id)
+        await controller.confirm(current.id)
         let sent = await engine.recordedGrants()
-        XCTAssertEqual(sent.map(\.allow), [[runtime.scope]])
+        XCTAssertEqual(sent.map(\.allow), [[extra.scope, runtime.scope]])
         XCTAssertEqual(sent.map(\.deny), [[]])
     }
     func testNewConsentTextVersionRetiresOldConfirmation() throws {

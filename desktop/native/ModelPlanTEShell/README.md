@@ -1,0 +1,25 @@
+# ModelPlanTEShell (D822 Metal spike)
+
+Static TE Deck shell (aluminium plate, key holes, porcelain caps, knob, range slot, LCD inset wall) rendered with Metal,
+ported from the FROZEN D26 prototype (`d26-final.html`, md5 eff28214, D837: Astra's unified light `light89` and LCD
+edge option B) WebGL2 material layer (`window.FRAG26`, the `recorderScene` path, the only path D26 draws). No text, no interaction: a spike to prove pixel parity before the native shell is built on it.
+
+- The material itself (MSL port and scene files) is an official visual under the reserved license in
+  `desktop/official-visuals/te-shell` (`TEShellVisuals`). This MIT package is the renderer around it. The port is
+  line-for-line with the GLSL; GLSL-only semantics are spelled out (`gmod`, `atan2`, `rsqrt`, vector `mix`/`clamp`).
+- `Scenes/*.scene.json` (in the official-visuals package): per theme, the exact uniform values the prototype draws the deck with (captured in WebKit by
+  `tools/capture-reference.mjs`) and `params`, the material parameter table (D833): every light, shadow and finish
+  constant the shader uses, by name (`TEShellVisuals.parameterNames` is the buffer order). Tuning edits this table only.
+  Debug builds read `TESHELL_PARAMS=<file.json>` overrides at render time; `TEShellRenderer.parameterOverrides` does the
+  same from code. Geometry constants (knob radii, tick layout, world scale) stay in the shader.
+- Colour pipeline: sRGB-encoded values end to end (no linearisation, as in the prototype), `rgba8Unorm` / `bgra8Unorm`
+  targets (not `_srgb`) tagged sRGB, premultiplied output with blending off and a transparent clear, fast math off.
+- y: Metal's `[[position]]` is top-left, WebGL's `gl_FragCoord` bottom-left; the fragment entry hands the prototype the
+  GL value, so the per-pixel grain and every row land where WebGL put them.
+
+Check: `swift test` renders both themes at DPR 2 and prints the raw render (`TESHELL-RAW`); on Linux,
+`tools/compare.mjs <ref dir> <log> <out>` diffs it against the WebKit capture and reports Astra's material metrics
+(four-corner plate G, key edge profiles, LCD right lip, key face G) for both.
+
+The shader's lighting maths partly derives from oyn (MIT, Copyright (c) 2026 govizlora); its notice is
+`LICENSE-oyn.txt` in this folder.

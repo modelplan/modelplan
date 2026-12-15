@@ -43,7 +43,7 @@ jobs:
   native:
     name: train-native
     needs: plan
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@4357b4ddf0352ebaf9caceb47a7a7c570e63a2ff
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@383f9b6976b56aead89b1f13bed46a99e37e5364
     with:
       task: native
       os: macos-latest
@@ -52,7 +52,7 @@ jobs:
   native-headless:
     name: train-native-headless
     needs: plan
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@4357b4ddf0352ebaf9caceb47a7a7c570e63a2ff
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@383f9b6976b56aead89b1f13bed46a99e37e5364
     with:
       task: native-headless
       os: macos-latest
@@ -60,7 +60,7 @@ jobs:
   perf:
     name: train-perf
     needs: plan
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@4357b4ddf0352ebaf9caceb47a7a7c570e63a2ff
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@383f9b6976b56aead89b1f13bed46a99e37e5364
     with:
       task: perf
       os: macos-latest
@@ -68,7 +68,7 @@ jobs:
   transport:
     name: train-transport
     needs: plan
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@4357b4ddf0352ebaf9caceb47a7a7c570e63a2ff
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@383f9b6976b56aead89b1f13bed46a99e37e5364
     with:
       task: transport
       os: macos-15
@@ -76,7 +76,7 @@ jobs:
   sequences:
     name: train-sequences
     needs: plan
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@4357b4ddf0352ebaf9caceb47a7a7c570e63a2ff
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@383f9b6976b56aead89b1f13bed46a99e37e5364
     with:
       task: sequences
       os: macos-15

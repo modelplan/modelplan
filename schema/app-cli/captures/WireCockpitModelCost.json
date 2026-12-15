@@ -1,4 +1,7 @@
 {
+  "trend": [
+    1
+  ],
   "model": "synthetic",
   "source": "synthetic",
   "estimatedUsd": 42.5,

@@ -18,6 +18,7 @@ type readerAttempt struct {
 	NextAttemptAt time.Time  `json:"nextAttemptAt"`
 	AttemptAt     *time.Time `json:"attemptAt,omitempty"`
 	ServerUntil   *time.Time `json:"serverUntil,omitempty"`
+	LocalFailure  bool       `json:"localFailure,omitempty"`
 }
 
 func readerAttemptPath(cache, provider string) string {
@@ -205,6 +206,6 @@ func finishReaderAttempt(ctx context.Context, cache, provider, code string, next
 	}
 	return writeReaderAttempt(cache, provider, readerAttempt{
 		SchemaVersion: 1, AttemptAt: readerTime(round.at.UTC()), ServerUntil: readerTime(round.serverUntil),
-		NextAttemptAt: next.UTC(),
+		NextAttemptAt: next.UTC(), LocalFailure: localReaderFailure(code),
 	})
 }

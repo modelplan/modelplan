@@ -9,8 +9,12 @@ output_dir=${2:?Pass a new local output directory}
 identity_mode=release
 configuration=release
 # Owner D39/D-E: only owner test builds open the cockpit entry; release packages keep it closed (preflight PF-08)
-# until the owner accepts the cockpit.
+# until the owner accepts the cockpit. D770 (owner, 12-13): the owner is the only beta user, so the official BETA
+# channel package (--beta-cockpit: official edition, updater on, MODELPLAN_UPDATE_CHANNEL=beta, release identity) opens
+# it too, so a beta copy updates straight to the TE cockpit. A stable package keeps it closed (developer_id.py,
+# update_feed.py and update_publish.py refuse a stable build with the entry open).
 cockpit_entry=false
+beta_cockpit=false
 # D665: --owner-test-parts compiles the cockpit pin in but keeps the entry closed and the page beside the app
 # (owner_test_parts.py assembles the owner test app in the protected sign job; it is never an Actions artifact).
 cockpit_pins=false
@@ -77,9 +81,16 @@ case "${3:-}" in
     --owner-test) identity_mode=unverified; cockpit_entry=true; cockpit_pins=true
         owner_test_plist='<key>ModelPlanOwnerTestBuild</key><true/>'$'\n' ;;
     --owner-test-parts) identity_mode=unverified; cockpit_pins=true; owner_test_parts=true ;;
-    *) echo 'Optional third argument must be --unverified, --e2e-journey, --owner-test or --owner-test-parts (CI only)' >&2; exit 1 ;;
+    --beta-cockpit) cockpit_entry=true; cockpit_pins=true; beta_cockpit=true ;;
+    *) echo 'Optional third argument must be --unverified, --e2e-journey, --owner-test, --owner-test-parts or --beta-cockpit (CI only)' >&2; exit 1 ;;
 esac
 if [ "$#" -gt 3 ]; then echo 'Too many packaging arguments' >&2; exit 1; fi
+if [ "$beta_cockpit" = true ]; then
+    # D770: the open entry is scoped to the official beta channel package; never a stable, neutral or updater-less one.
+    if [ "$edition" != official ] || [ "$updater" != 1 ] || [ "${update_channel:-}" != beta ]; then
+        echo '--beta-cockpit needs MODELPLAN_EDITION=official, MODELPLAN_SPARKLE=1 and MODELPLAN_UPDATE_CHANNEL=beta (D770)' >&2; exit 1
+    fi
+fi
 if [ -e "$output_dir" ]; then echo 'Output directory already exists; refusing overwrite' >&2; exit 1; fi
 public_source=$(git -C "$repo_root" rev-parse HEAD)
 if [ -n "$(git -C "$repo_root" status --porcelain)" ]; then echo "Source tree must be clean" >&2; exit 1; fi
@@ -128,7 +139,9 @@ app="$output_dir/ModelPlan.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Resources"
 if [ "$cockpit_entry" = true ]; then
     cp -R "$repo_root/desktop/cockpit/.tmp/$cockpit_edition" "$app/Contents/Resources/Cockpit"
-    printf '{"edition": "%s", "stage": "owner-test"}\n' "$cockpit_edition" > "$app/Contents/Resources/build-edition.json"
+    cockpit_stage=owner-test
+    if [ "$beta_cockpit" = true ]; then cockpit_stage=beta; fi
+    printf '{"edition": "%s", "stage": "%s"}\n' "$cockpit_edition" "$cockpit_stage" > "$app/Contents/Resources/build-edition.json"
 fi
 # The native factory uses the reserved-licence outline tray template from this SwiftPM resource bundle.
 cp -R "$output_dir/build-arm64/arm64-apple-macosx/$configuration/ModelPlanAppIntegration_ModelPlanAppIntegration.bundle" "$app/Contents/Resources/"

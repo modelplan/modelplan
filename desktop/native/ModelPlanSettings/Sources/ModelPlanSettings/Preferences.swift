@@ -17,7 +17,7 @@ public enum SettingsSize: String, Codable, CaseIterable, Sendable {
         switch self { case .small: return table.small; case .medium: return table.medium; case .large: return table.large }
     }
 }
-public enum AccessibilityPreference: String, Codable, CaseIterable, Sendable { case system, on }
+public enum AccessibilityPreference: String, Codable, CaseIterable, Sendable { case system, on, off }
 public enum PercentageMode: String, Codable, CaseIterable, Sendable { case remaining, used }
 public enum PercentagePin: String, Codable, CaseIterable, Sendable { case auto, fiveHour = "5h", week }
 public enum HoverMagnification: String, Codable, CaseIterable, Sendable { case none, subtle, strong }
@@ -90,6 +90,18 @@ public struct ShortcutChord: Codable, Equatable, Sendable {
     }
 }
 
+public struct TESurfacePreferences: Codable, Equatable, Sendable {
+    public init() {}
+
+    public var appearance: SettingsTheme = .system
+    public var contrast = false
+    public var keySounds = false
+    public var haptics = true
+    public var selfTest = true
+    public var tourSeen: Bool?
+    public var dismissedSubscriptions: [String]?
+}
+
 /// App-owned choices only: no CLI snapshots, credentials, raw errors or inferred login/authorization state.
 /// The file is separate from Core's CommunityPreferences (locale/favourites); neither store overwrites the other.
 public struct SettingsPreferences: Codable, Sendable {
@@ -110,6 +122,7 @@ public struct SettingsPreferences: Codable, Sendable {
     public var showAllModels = false
     /// D604: the cockpit colourway; a missing key in a saved file means graphite.
     public var skin: SettingsSkin = .graphite
+    public var te = TESurfacePreferences()
     public var showDock = true
     /// D114 (owner 2026-11-10, supersedes D56): auto-collapse is off by default. A fresh install, or a saved
     /// file without this key, shows the widget expanded. A saved value, either way, is kept as it is.
@@ -152,7 +165,7 @@ public struct SettingsPreferences: Codable, Sendable {
     public init() {}
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
-        case theme, size, motion, transparency, percentageMode, showPercentages, redBelow, yellowBelow, sliverAlert, showAllModels, skin
+        case theme, size, motion, transparency, percentageMode, showPercentages, redBelow, yellowBelow, sliverAlert, showAllModels, skin, te
         case showDock, autoHide, revealMilliseconds, magnification, showOverFullscreen, followActiveDisplay
         case openAtLogin, automaticUpdates, updateChannel, menuDisplay, openShortcut, dockShortcut, language, followsSystemLanguage, opening, beatMilliseconds, showProjectNames, cockpitSize
         case notifications, subscriptions, subscriptionSettings, onboarding, dockEdge, dockDisplayID, dockAlongFraction, readerConsent, helpHints
@@ -169,7 +182,7 @@ public struct SettingsPreferences: Codable, Sendable {
         percentageMode = try value(.percentageMode, percentageMode); showPercentages = try value(.showPercentages, showPercentages)
         redBelow = try value(.redBelow, redBelow); yellowBelow = try value(.yellowBelow, yellowBelow); sliverAlert = try value(.sliverAlert, sliverAlert)
         showAllModels = try value(.showAllModels, showAllModels)
-        skin = try value(.skin, skin)
+        skin = try value(.skin, skin); te = try value(.te, te)
         showDock = try value(.showDock, showDock); autoHide = try value(.autoHide, autoHide)
         revealMilliseconds = try value(.revealMilliseconds, revealMilliseconds); magnification = try value(.magnification, magnification)
         showOverFullscreen = try value(.showOverFullscreen, showOverFullscreen); followActiveDisplay = try value(.followActiveDisplay, followActiveDisplay)
@@ -193,7 +206,10 @@ public struct SettingsPreferences: Codable, Sendable {
     }
     public func validate() throws {
         func validID(_ id: String) -> Bool { !id.isEmpty && id.utf8.count <= 256 && !id.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) }
-        guard dockAlongFraction.isFinite, (0...1).contains(dockAlongFraction), dockDisplayID.map(validID) ?? true,
+        let dismissed = te.dismissedSubscriptions ?? []
+        guard dismissed.count <= 64, Set(dismissed).count == dismissed.count,
+              dismissed.allSatisfy({ $0.range(of: "^[a-z0-9][a-z0-9#_.:-]{0,127}$", options: .regularExpression) != nil }),
+              dockAlongFraction.isFinite, (0...1).contains(dockAlongFraction), dockDisplayID.map(validID) ?? true,
               (Self.redBelowChoices + [16]).contains(redBelow), yellowBelowChoices.contains(yellowBelow), [100, 150, 300].contains(revealMilliseconds),
               [150, 200, 250].contains(beatMilliseconds),
               openShortcut.isValid || openShortcut.isUnassigned, dockShortcut.isValid || dockShortcut.isUnassigned,
@@ -221,13 +237,18 @@ enum SettingsSparseFile {
     /// Keys written even when they equal the default. The language default changed once (Chinese to English, #873),
     /// and a missing `language` key is read as the old default, so the choice is always stored explicitly.
     static let alwaysWritten: Set<String> = ["language", "followsSystemLanguage"]
+    static let channelKey = "updateChannel"
     /// The encoded preferences without the keys that equal a default-constructed value (except `alwaysWritten`).
-    static func sparse(_ preferences: SettingsPreferences) throws -> [String: Any] {
+    /// `defaults` is this build's default-constructed value; tests pass another build's defaults.
+    static func sparse(_ preferences: SettingsPreferences, defaults base: SettingsPreferences = SettingsPreferences()) throws -> [String: Any] {
         guard let values = try JSONSerialization.jsonObject(with: JSONEncoder().encode(preferences)) as? [String: Any],
-              let defaults = try JSONSerialization.jsonObject(with: JSONEncoder().encode(SettingsPreferences())) as? [String: Any]
+              let defaults = try JSONSerialization.jsonObject(with: JSONEncoder().encode(base)) as? [String: Any]
         else { throw SettingsError.invalidPreference }
         return values.filter { key, value in
             guard !alwaysWritten.contains(key), let base = defaults[key] else { return true }
+            // SWIFT-01: the update channel's default is the build's packaged channel, so a beta enrollment left out
+            // on a beta build would read as stable on the next stable build. Anything but stable is always written.
+            if key == channelKey, value as? String != UpdateChannel.stable.rawValue { return true }
             return !(value as AnyObject).isEqual(base)
         }
     }
@@ -278,7 +299,7 @@ public actor SettingsStore {
                 onboardingDefinition: OnboardingDefinition = .task65) throws {
         let location = try FoundationPreferenceLocation(applicationSupport: applicationSupport, product: product)
         let opened = try FoundationPreferenceFile.open(location, rowIDMap: rowIDMap, defaultLanguage: defaultLanguage,
-                                                   defaultOpenAtLogin: defaultOpenAtLogin)
+                                                   defaultOpenAtLogin: defaultOpenAtLogin, onboarding: onboardingDefinition)
         self.url = location.target; self.onboardingDefinition = onboardingDefinition
         self.current = opened.document.settings; self.foundationBacking = opened
         if let preferredLanguages, current.followsSystemLanguage {
@@ -289,7 +310,8 @@ public actor SettingsStore {
     public func foundationStatus() -> FoundationPreferenceStatus? {
         guard let backing = foundationBacking else { return nil }
         return .init(path: backing.status.path, createdByMigration: backing.status.createdByMigration,
-            readOnlyRecovery: backing.writeBlocked, selection: backing.status.selection, issues: backing.status.issues)
+            readOnlyRecovery: backing.writeBlocked, selection: backing.status.selection, issues: backing.status.issues,
+            recovery: backing.status.recovery)
     }
     public func coreSnapshot() -> FoundationCorePreferences? { foundationBacking?.document.core }
     @discardableResult public func updateCore(_ core: FoundationCorePreferences, expectedRevision: UInt64? = nil) throws -> SettingsSnapshot {

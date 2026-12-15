@@ -330,12 +330,24 @@ public enum EngineDeadlineFacts {
             input.fullWindowIDs = fullWindowIDs(member, forecasts: value.forecasts)
             // Decision 3: a good reading now (current or kept) records the member; one never read on this Mac has no
             // ring (Settings and the grey line carry it). A numbered fallback is remembered for this session only.
-            let goodNow = value.status == .ready && (member.account.valueState == .current || member.account.valueState == .retained)
+            let hasReading = member.account.valueState == .current || member.account.valueState == .retained
+            let goodNow = value.status == .ready && hasReading
             if goodNow { passSeen.append((member.id, member.isStable)) }
-            // b8-owner-61 (cockpit members.ts seenMember): the engine's established ZCode placeholder (no reading now,
-            // route unknown) was read on this Mac by proof, so it keeps its ring even when its key is a session fallback.
+            // b8-owner-61: the engine proves that this unavailable ZCode subscription was previously read on this Mac.
             let establishedPlaceholder = member.rowID == "zai" && member.account.route.rawValue == "unknown" &&
-                member.account.valueState != .current && member.account.valueState != .retained
+                member.account.valueState == .none
+            if teWidgetEnabled {
+                let needsConsent = row.consent == .denied || row.consent == .unset || row.state == .needsConsent ||
+                    row.reason.code.rawValue == "consent_changed"
+                let lastFailure = member.account.lastFailure?.code.rawValue
+                let unreadable = row.state == .failed || row.state == .needsAction || row.state == .needsKeychain ||
+                    (lastFailure != nil && lastFailure != "ok")
+                // Older snapshots can still mark an admitted reading "off" with a successful reason.
+                // The account keeps its slot; makeInput still checks whether its quota is current.
+                let inactive = row.state == .off && (row.reason.code.rawValue != "ok" || !hasReading)
+                if needsConsent || inactive || row.state == .unsupported ||
+                    (unreadable && !hasReading && !establishedPlaceholder) { continue }
+            }
             if let seen = seenSubscriptions, value.status == .ready, !seen.shows(member.id, goodNow: goodNow || establishedPlaceholder) { continue }
             inputs.append(input)
             let message = message(row, now: context.now)
@@ -598,13 +610,14 @@ public enum EngineDeadlineFacts {
                 name: .init(member.name(english: true), member.name(english: false)),
                 plan: planName, vendor: member.row.vendorKey ?? "",
                 source: sourceState(member, now: context.now), isUnstable: !member.isStable,
-                causeCode: causeCode, tool: member.row.id)
+                causeCode: causeCode, tool: member.row.id, readRoute: member.account.route,
+                observedAt: date(member.account.observedAt), payAsYouGo: member.account.kind == .api)
         }
         // SET-9-42: a reader that failed before any account or reading exists has no Dock member, yet its tool
         // still owns a Settings row carrying the cause. Build those rows from the Settings surface, not the Dock.
         let accountless: [SettingsSubscription] = value.settingsRows.compactMap { row in
             guard row.accounts.isEmpty, !memberRows.contains(row.id),
-                  row.state == .failed || row.state == .needsAction || row.state == .needsKeychain else { return nil }
+                  row.state == .failed || row.state == .needsAction || row.state == .needsKeychain || row.state == .unsupported else { return nil }
             let authorized = row.consent == .allowed || row.consent == .implicit || row.consent == .notRequired
             return SettingsSubscription(id: row.id, name: .init(row.name.en, row.name.zh), vendor: row.vendorKey ?? row.id,
                 source: authorized ? .unavailable : .denied, isUnstable: true, causeCode: message(row, now: context.now).0.code.rawValue)

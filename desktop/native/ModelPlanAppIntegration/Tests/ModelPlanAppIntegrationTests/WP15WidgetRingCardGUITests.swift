@@ -47,8 +47,9 @@ import ModelPlanWire
         await app.prepare()
         app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(), displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
         let view = app.composition.dock.dockView
+        let visible = members.filter { $0 != .unread }.count
         for _ in 0..<1000 {
-            if !app.lifecyclePaused, view.presentedReadingsForChecks.count == members.count, view.interactionProjectionAvailable { break }
+            if !app.lifecyclePaused, view.presentedReadingsForChecks.count == visible, view.interactionProjectionAvailable { break }
             try await Task.sleep(for: .milliseconds(10))
         }
         return (app, view)
@@ -86,8 +87,15 @@ import ModelPlanWire
         let (app, view) = try await launch([.tight, .keptOld])
         let host = app.composition.dock
         let live = view.presentedReadingsForChecks
+        let tightID = WP15Rows.Member.tight.ref
+        let sessionID = "quota:" + WP15Rows.session
+        func sessionValue() throws -> String? {
+            try host.cardContent(for: tightID, at: base)?.rows.first(where: { $0.id == sessionID })?.value
+        }
+        XCTAssertEqual(try sessionValue(), "9%")
         host.setTETapePreview(base.addingTimeInterval(3600))
-        XCTAssertEqual(view.presentedReadingsForChecks[WP15Rows.Member.tight.ref]?.remainingPercent, 0)
+        XCTAssertEqual(view.presentedReadingsForChecks[tightID]?.remainingPercent, 0)
+        XCTAssertEqual(try sessionValue(), "0%")
         let preview = base.addingTimeInterval(6 * 3600)
         host.setTETapePreview(preview)
         XCTAssertEqual(view.teTapeTimeForChecks, preview)
@@ -97,6 +105,7 @@ import ModelPlanWire
         host.setTETapePreview(nil)
         XCTAssertNil(view.teTapeTimeForChecks)
         XCTAssertEqual(view.presentedReadingsForChecks, live)
+        XCTAssertEqual(try sessionValue(), "9%")
     }
 
     func testD678HoverUsesTheTECardGridAndLocalTime() async throws {
@@ -109,11 +118,36 @@ import ModelPlanWire
         let fields = host.card.subviews.flatMap { [$0] + $0.subviews }.compactMap { $0 as? NSTextField }
         let title = try XCTUnwrap(fields.first { $0.stringValue == content.name })
         XCTAssertTrue(title.font?.familyName?.hasPrefix("DM Sans") == true)
+        let actualMark = try XCTUnwrap(host.card.subviews.compactMap { ($0 as? NSImageView)?.image }.first)
+        let expectedMark = try XCTUnwrap(StaticDockPreviewHost.teVendorMark("openai", zaiMarkEnabled: false))
+        XCTAssertEqual(try XCTUnwrap(actualMark.tiffRepresentation), try XCTUnwrap(expectedMark.tiffRepresentation))
         let quotas = content.rows.filter { $0.kind == .quota || $0.kind == .extraQuota }
         XCTAssertFalse(quotas.isEmpty)
         XCTAssertTrue(quotas.contains { $0.detail.contains("时") })
         XCTAssertFalse(quotas.contains { $0.detail.contains("h00") })
+        let windowViews = host.card.subviews.flatMap(\.subviews)
+        let resetMarker = try XCTUnwrap(windowViews.first {
+            $0.accessibilityIdentifier() == "dock.card.reset.quota:" + WP15Rows.session
+        })
+        XCTAssertEqual(resetMarker.frame.width, 1.5)
+        XCTAssertEqual(resetMarker.frame.height, 8)
         XCTAssertFalse(content.rows.contains { $0.value.contains("接下来") || $0.label.contains("接下来") })
+    }
+
+    func testD716CardFitsTheConclusionReserveAndAvailabilityLabels() async throws {
+        for language in [SettingsLanguage.chinese, .english] {
+            let (app, _) = try await launch([.tight], language: language)
+            let host = app.composition.dock
+            try presentSyntheticHostCard(host, id: WP15Rows.Member.tight.ref)
+            let fields = host.card.subviews.flatMap { [$0] + $0.subviews }.compactMap { $0 as? NSTextField }
+            for id in ["te.conclusion", "row.reserve.value", "row.reserve.detail", "te.availability"] {
+                let label = try XCTUnwrap(fields.first { $0.accessibilityIdentifier() == "dock.card.text." + id }, id)
+                let font = try XCTUnwrap(label.font)
+                let textWidth = ceil((label.stringValue as NSString).size(withAttributes: [.font: font]).width)
+                XCTAssertFalse(label.cell?.wraps ?? true, id)
+                XCTAssertGreaterThanOrEqual(label.frame.width, textWidth + 4, id)
+            }
+        }
     }
 
     func testD678CaptureRocketAndTESizesAt1x() throws {
@@ -151,6 +185,54 @@ import ModelPlanWire
     }
 
     func testD710CaptureTEWidgetDesignEvidence() async throws {
+        try checkActivityLampMotion()
+        try await captureTEEvidence(language: .chinese, folder: "d710")
+        try await captureTEEvidence(language: .english, folder: "d710-en")
+    }
+
+    private func checkActivityLampMotion() throws {
+        let id = "codex"
+        let end = base.addingTimeInterval(7_200)
+        let window = DockQuotaWindowInput(id: "session", period: .fiveHour, label: "5h",
+            remainingPercent: 60, resetsAt: end, durationSeconds: 18_000)
+        var input = DockInstrumentInput(id: id, name: "Codex", windows: [window])
+        input.dataState = .fresh
+        input.working = .init(subscriptionID: id, bindingVerified: true, fresh: true,
+                              observedOutput: true, expiresAt: end)
+        let reading = try DockInstrumentProjection.evaluate(input, now: base)
+        XCTAssertTrue(reading.isWorking)
+        let view = DockInstrumentView(frame: .zero)
+        defer { view.dispose() }
+        view.presentationBackingScale = 1
+        for reduceMotion in [false, true] {
+            try view.applyTEWidget([reading], layout: .init(side: 56, count: 1), dark: true,
+                locale: "en", marks: [:], topMark: nil, peakIDs: [], failedIDs: [], consentIDs: [],
+                now: base, deckOpen: false, reduceMotion: reduceMotion)
+            let anchor = try XCTUnwrap(view.interactionAnchor(id))
+            view.teActivityTimeForChecks = 0
+            let peak = try lampBrightness(widgetImage(view), anchor: anchor)
+            view.teActivityTimeForChecks = 1.4
+            let floor = try lampBrightness(widgetImage(view), anchor: anchor)
+            XCTAssertGreaterThan(peak, 0.8, "The working lamp is visible at its peak")
+            checkLampPhases(peak: peak, floor: floor, reduceMotion: reduceMotion)
+        }
+    }
+
+    private func lampBrightness(_ image: CGImage, anchor: CGRect) throws -> CGFloat {
+        let color = try XCTUnwrap(NSBitmapImageRep(cgImage: image)
+            .colorAt(x: Int(anchor.maxX - 6), y: Int(anchor.minY + 6))?.usingColorSpace(.sRGB))
+        return color.redComponent
+    }
+
+    private func checkLampPhases(peak: CGFloat, floor: CGFloat, reduceMotion: Bool) {
+        if reduceMotion {
+            XCTAssertEqual(peak, floor, accuracy: 1.0 / 255, "Reduce Motion keeps the working lamp steady")
+        } else {
+            XCTAssertGreaterThan(peak, floor + 0.3, "The working lamp breathes from peak to floor over 1.4 seconds")
+        }
+    }
+
+    private func captureTEEvidence(language: SettingsLanguage, folder: String) async throws {
         let ids = ["codex", "zai", "antigravity", "claude", "kimi", "gemini"]
         let names = ["Codex", "ZCode", "Antigravity", "Claude", "Kimi", "Gemini"]
         let vendors = ["openai", "zai", "antigravity", "claude", "kimi", "gemini"]
@@ -162,10 +244,11 @@ import ModelPlanWire
         widget.presentationBackingScale = 1
         let tape = try XCTUnwrap(Calendar.current.date(bySettingHour: 15, minute: 0, second: 0, of: base))
         let tapeStart = tape.addingTimeInterval(-4.3 * 3600)
+        let states = ["normal", "pending", "cant-read", "stale", "consent", "empty", "used-up", "overage", "peak-hatch", "many"]
         for (finish, dark) in [("silver", false), ("black", true)] {
             for (size, side) in [(SettingsSize.small, 48), (.medium, 56), (.large, 64)] {
-                for state in ["normal", "pending", "cant-read", "stale", "consent", "empty", "english",
-                              "used-up", "overage", "peak-hatch", "many"] {
+                for state in states + (language == .chinese ? ["english"] : []) {
+                    let english = language == .english || state == "english"
                     let count = state == "empty" ? 0 : state == "many" ? 6 : 4
                     let lifted = state == "peak-hatch"
                     let now = lifted ? tapeStart : base
@@ -175,14 +258,15 @@ import ModelPlanWire
                         let overage = index == 1 && state == "overage"
                         let remaining = overage || (index == 1 && state == "used-up") ? 0 : index == 3 ? 85 : 85 - 13 * index
                         let primary: DockQuotaPeriod = index == 2 ? .fiveHour : .week
-                        let primaryLabel = index == 2 ? (state == "english" ? "Session" : "5时") : (state == "english" ? "Weekly" : "周")
+                        let primaryLabel = index == 2 ? (english ? "Session" : "5时") : (english ? "Weekly" : "周")
                         let interval = lifted && index == 0 ? 16 * 3_600.0 : lifted && index == 2 ? 2 * 86_400.0 : 5 * 86_400.0
                         let reset = (lifted ? tape : now).addingTimeInterval(overage ? 3_600 : interval)
                         var window = DockQuotaWindowInput(id: "primary", period: primary, label: primaryLabel,
                             remainingPercent: Double(remaining), resetsAt: reset,
                             durationSeconds: primary == .week ? 604_800 : 18_000)
                         let second = DockQuotaWindowInput(id: "secondary", period: primary == .week ? .fiveHour : .week,
-                            label: primary == .week ? "5时" : "周", remainingPercent: 94, resetsAt: reset, durationSeconds: 18_000)
+                            label: primary == .week ? (english ? "Session" : "5时") : (english ? "Weekly" : "周"),
+                            remainingPercent: 94, resetsAt: reset, durationSeconds: 18_000)
                         if stale { window.validity = .retained(observedAt: now.addingTimeInterval(-3_900), until: reset) }
                         if lifted {
                             let minutes = [120.0, 4.3 * 60 / (1 - 51.0 / 72), 180.0, 4.3 * 60 / (1 - 69.0 / 85)]
@@ -195,22 +279,22 @@ import ModelPlanWire
                         return try DockInstrumentProjection.evaluate(input, now: lifted ? tape : now)
                     }
                     try widget.applyTEWidget(readings, layout: .init(side: CGFloat(side), count: readings.count),
-                        dark: dark, locale: state == "english" ? "en" : "zh", marks: marks, topMark: StaticDockPreviewHost.teWidgetTopMark(dark: dark),
+                        dark: dark, locale: english ? "en" : "zh", marks: marks, topMark: StaticDockPreviewHost.teWidgetTopMark,
                         peakIDs: state == "peak-hatch" ? ["zai"] : [], failedIDs: state == "cant-read" ? ["zai"] : [],
                         consentIDs: state == "consent" ? ["zai"] : [], waitingIDs: state == "pending" ? ["zai"] : [],
                         now: lifted ? tape : now, deckOpen: false, tapeTime: lifted ? tape : nil, font: StaticDockPreviewHost.teWidgetFont)
-                    try write(widgetImage(widget), "d710/\(finish)-\(side)-\(state).png")
+                    try write(widgetImage(widget), "\(folder)/\(finish)-\(side)-\(state).png")
                 }
-                try await captureTEHover(finish: finish, dark: dark, size: size)
-                try await captureTEHover(finish: finish, dark: dark, size: size, overage: true)
+                try await captureTEHover(finish: finish, dark: dark, size: size, language: language, folder: folder)
+                try await captureTEHover(finish: finish, dark: dark, size: size, language: language, folder: folder, overage: true)
             }
-            try await captureTETape(finish: finish, dark: dark, at: tape)
+            try await captureTETape(finish: finish, dark: dark, language: language, folder: folder, at: tape)
         }
     }
 
-    private func captureTETape(finish: String, dark: Bool, at tape: Date) async throws {
+    private func captureTETape(finish: String, dark: Bool, language: SettingsLanguage, folder: String, at tape: Date) async throws {
         let now = tape.addingTimeInterval(-4.3 * 3600)
-        let (app, view) = try await launch([.tight, .keptOld],
+        let (app, view) = try await launch([.tight, .keptOld], language: language,
             appearance: NSAppearance(named: dark ? .darkAqua : .aqua), at: now)
         let host = app.composition.dock
         let live = view.presentedReadingsForChecks
@@ -228,13 +312,15 @@ import ModelPlanWire
         // Match the Deck's four-second return, verified independently with a real WebKit key event.
         for frame in 0..<150 {
             let image = frame < 6 ? before : frame < 15 ? moving : frame < 135 ? preview : returned
-            try write(image, "d710/tape-\(finish)/\(String(format: "%04d", frame)).png")
+            try write(image, "\(folder)/tape-\(finish)/\(String(format: "%04d", frame)).png")
         }
     }
 
-    private func captureTEHover(finish: String, dark: Bool, size: SettingsSize, overage: Bool = false) async throws {
+    private func captureTEHover(finish: String, dark: Bool, size: SettingsSize, language: SettingsLanguage,
+                                folder: String, overage: Bool = false) async throws {
         let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        let (app, view) = try await launch([.tight, .keptRecent, .keptOld, .unread], size: size, appearance: appearance, overage: overage)
+        let (app, view) = try await launch([.tight, .keptRecent, .keptOld, .unread], language: language,
+                                           size: size, appearance: appearance, overage: overage)
         let host = app.composition.dock
         let id = WP15Rows.Member.tight.ref
         host.tePrimaryModel = { ref, _ in ref == id ? "GLM-5.4 ★H" : nil }
@@ -243,13 +329,18 @@ import ModelPlanWire
         XCTAssertEqual(view.presentedReadingsForChecks[id]?.isWorking, true)
         let anchor = try XCTUnwrap(view.interactionAnchor(id))
         let content = try XCTUnwrap(host.cardContent(for: id, at: base))
+        let english = language == .english
+        let paidCopy = english ? "Overage · resets in 1h" : "超额按量 · 1时后恢复"
         if overage {
-            XCTAssertTrue(content.rows.first { $0.id == "te.conclusion" }?.value.hasSuffix("（按量）") == true)
-            XCTAssertEqual(content.rows.first { $0.kind == .quota }?.detail, "超额按量 · 1时后恢复")
+            XCTAssertTrue(content.rows.first { $0.id == "te.conclusion" }?.value.hasSuffix(english ? "(PAYG)" : "（按量）") == true)
+            XCTAssertEqual(content.rows.first { $0.kind == .quota }?.detail, paidCopy)
+        } else {
+            XCTAssertEqual(content.rows.first { $0.kind == .quota }?.detail, english ? "in 2h" : "2时后")
         }
         var hovered = false
         var opened = false
-        var brightLamp: NSColor?
+        var brightLamp: CGFloat?
+        let reduceMotion = host.applicationForChecks?.effective.reduceMotion == true || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         var time: TimeInterval = 0
         let clock = { time }
         let controller = DockInteractionController(clock: clock, scheduler: DockCommonModeScheduler(clock: clock)) {
@@ -285,20 +376,18 @@ import ModelPlanWire
             view.teActivityTimeForChecks = time
             let widget = try widgetImage(view)
             if !overage && size == .medium && (frame == 0 || frame == 42) {
-                let lamp = try XCTUnwrap(NSBitmapImageRep(cgImage: widget)
-                    .colorAt(x: Int(anchor.maxX - 6), y: Int(anchor.minY + 6))?.usingColorSpace(.sRGB))
+                let lamp = try lampBrightness(widget, anchor: anchor)
                 if frame == 0 {
                     brightLamp = lamp
                 } else {
-                    XCTAssertGreaterThan(try XCTUnwrap(brightLamp).redComponent, lamp.redComponent + 0.3,
-                                         "The working lamp breathes from peak to floor over 1.4 seconds")
+                    checkLampPhases(peak: try XCTUnwrap(brightLamp), floor: lamp, reduceMotion: reduceMotion)
                 }
                 let crop = try XCTUnwrap(widget.cropping(to: CGRect(x: anchor.maxX - 16, y: anchor.minY - 2, width: 16, height: 16)))
                 let detail = try XCTUnwrap(CGContext(data: nil, width: 64, height: 64, bitsPerComponent: 8,
                     bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
                 detail.interpolationQuality = .none
                 detail.draw(crop, in: CGRect(x: 0, y: 0, width: 64, height: 64))
-                try write(XCTUnwrap(detail.makeImage()), "d710/\(finish)-lamp-\(frame == 0 ? "peak" : "floor")-4x.png")
+                try write(XCTUnwrap(detail.makeImage()), "\(folder)/\(finish)-lamp-\(frame == 0 ? "peak" : "floor")-4x.png")
             }
             let context = try XCTUnwrap(CGContext(data: nil, width: 320, height: 360, bitsPerComponent: 8,
                 bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
@@ -315,23 +404,22 @@ import ModelPlanWire
             if panel != nil && !opened {
                 if overage {
                     let fields = host.card.subviews.compactMap { $0 as? NSTextField }
-                    let paid = try XCTUnwrap(fields.first { $0.stringValue == "超额按量 · 1时后恢复" })
+                    let paid = try XCTUnwrap(fields.first { $0.stringValue == paidCopy })
                     XCTAssertLessThanOrEqual(paid.intrinsicContentSize.width, paid.frame.width)
                 }
-                try write(frameImage, "d710/\(finish)-\(widget.width)-\(overage ? "overage-hover" : "hover").png")
+                try write(frameImage, "\(folder)/\(finish)-\(widget.width)-\(overage ? "overage-hover" : "hover").png")
                 opened = true
                 if overage || size != .medium { break }
             }
             if !overage && size == .medium {
-                try write(frameImage, "d710/frames-\(finish)/\(String(format: "%04d", frame)).png")
+                try write(frameImage, "\(folder)/frames-\(finish)/\(String(format: "%04d", frame)).png")
             }
         }
         XCTAssertTrue(opened, "The real card host presented the hovered subscription")
     }
 
-    /// DOCK-3.2-50 / -51 on the painted Dock: a kept reading keeps its number (dim after an hour), an unreadable one keeps
-    /// its ring with "--", a reset window is "--", and the tight one is red.
-    func testPaintedRingsForTightKeptResetAndUnreadable() async throws {
+    /// D678 and b14-owner-39: kept readings retain their painted values and unreadable entries stay in management.
+    func testPaintedRingsForTightKeptAndResetExcludeUnreadable() async throws {
         let members: [WP15Rows.Member] = [.tight, .keptRecent, .keptOld, .keptReset, .unread]
         let (_, view) = try await launch(members)
         let readings = view.presentedReadingsForChecks
@@ -341,16 +429,20 @@ import ModelPlanWire
         XCTAssertEqual(readings[WP15Rows.Member.keptOld.ref]?.readout, "63%")
         XCTAssertEqual(readings[WP15Rows.Member.keptOld.ref]?.readoutDimmed, true)
         XCTAssertEqual(readings[WP15Rows.Member.keptReset.ref]?.readout, "--")
-        XCTAssertEqual(readings[WP15Rows.Member.unread.ref]?.readout, "--", "an unreadable subscription keeps its ring")
-        XCTAssertEqual(readings[WP15Rows.Member.unread.ref]?.status, .unknown)
+        XCTAssertNil(readings[WP15Rows.Member.unread.ref])
+        XCTAssertNil(view.interactionAnchor(WP15Rows.Member.unread.ref))
         try write(widgetImage(view), "after-widget-tile-states-M.png")
     }
 
-    /// D678: the native hover card presents a forecast, a retained reading or the reader action.
-    func testHoverPresentsTheTECardForTightKeptAndUnreadable() async throws {
+    /// D678 and b14-owner-39: native hover presents readings. Management keeps the unreadable reader and its cause.
+    func testHoverPresentsTheTECardForTightAndKeptReadings() async throws {
         let (app, _) = try await launch([.tight, .keptOld, .unread])
         let host = app.composition.dock
-        for (member, file) in [(WP15Rows.Member.tight, "after-card-tight-zh.png"), (.keptOld, "after-card-kept-3h-zh.png"), (.unread, "after-card-unread-zh.png")] {
+        let unread = WP15Rows.Member.unread.ref
+        XCTAssertNil(try host.cardContent(for: unread))
+        let managed = try XCTUnwrap(app.currentSettingsContext.subscriptions.first { $0.id == unread })
+        XCTAssertEqual(managed.causeCode, "not_signed_in")
+        for (member, file) in [(WP15Rows.Member.tight, "after-card-tight-zh.png"), (.keptOld, "after-card-kept-3h-zh.png")] {
             try presentSyntheticHostCard(host, id: member.ref)
             let texts = host.card.subviews.flatMap { [$0] + $0.subviews }.compactMap { ($0 as? NSTextField)?.stringValue }
             switch member {
@@ -361,9 +453,7 @@ import ModelPlanWire
             case .keptOld:
                 XCTAssertTrue(texts.contains("3 小时前更新")); XCTAssertTrue(texts.contains("63%"))
             default:
-                XCTAssertTrue(texts.contains("读不到 · 需要登录"), "\(texts)"); XCTAssertTrue(texts.contains("打开 Unread"), "\(texts)")
-                let buttons = host.card.subviews.compactMap { $0 as? NSButton }.map(\.title)
-                XCTAssertEqual(buttons, ["重新读取"])
+                XCTFail("Unexpected visible subscription: \(member)")
             }
             XCTAssertFalse(texts.contains { $0.contains("-- · -- t/s") })
             try write(card: host.card, file)

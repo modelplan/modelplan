@@ -51,19 +51,57 @@ final class AppUpdateTests: XCTestCase {
         var g = AppUpdateChannelGuard(selected: .stable)
         g.sessionBegan()
         XCTAssertTrue(g.acceptsResult)
-        XCTAssertFalse(g.select(.beta, sessionInProgress: true), "no second session while one runs")
+        XCTAssertTrue(g.select(.beta), "the channel changed: a Beta check is owed")
         XCTAssertFalse(g.acceptsResult, "the Stable session's answer must not stand for Beta")
         XCTAssertTrue(g.sessionEnded(), "the Beta check is owed when the session ends")
-        XCTAssertFalse(g.sessionEnded(), "owed once")
+        g.checkIssued()
         g.sessionBegan()
         XCTAssertTrue(g.acceptsResult, "the Beta check's own answer counts")
+        XCTAssertFalse(g.sessionEnded(), "paid once the Beta check was issued")
     }
 
-    func testChannelSwitchWhenIdleChecksAtOnce() {
+    func testChannelSwitchWhenIdleOwesOneCheck() {
         var g = AppUpdateChannelGuard(selected: .stable)
-        XCTAssertTrue(g.select(.beta, sessionInProgress: false))
-        XCTAssertFalse(g.select(.beta, sessionInProgress: false), "an unchanged channel asks nothing")
+        XCTAssertTrue(g.select(.beta))
+        XCTAssertTrue(g.checkOwed)
+        XCTAssertFalse(g.select(.beta), "an unchanged channel asks nothing")
+        g.checkIssued()
+        XCTAssertFalse(g.checkOwed)
         XCTAssertFalse(g.sessionEnded())
+    }
+
+    /// b15: the session ends but the updater is still busy (canCheckForUpdates false, or Sparkle still counts the session):
+    /// the owed check must survive until it is actually issued, however many sessions end in between.
+    func testOwedCheckSurvivesABusyUpdater() {
+        var g = AppUpdateChannelGuard(selected: .beta)
+        g.sessionBegan()
+        XCTAssertTrue(g.select(.stable))
+        XCTAssertTrue(g.sessionEnded(), "owed at the end of the Beta session")
+        // The follow-up attempt finds the updater busy, so nothing is issued.
+        XCTAssertTrue(g.checkOwed, "a busy updater must not drop the Stable check")
+        g.sessionBegan(); XCTAssertTrue(g.sessionEnded(), "still owed after another session ends without our check")
+        g.checkIssued()
+        XCTAssertFalse(g.checkOwed)
+    }
+
+    /// b15: switching back before the owed check runs owes a check of the channel now selected, never the old one.
+    func testSwitchingBackKeepsOneOwedCheckForTheSelectedChannel() {
+        var g = AppUpdateChannelGuard(selected: .stable)
+        g.sessionBegan()
+        XCTAssertTrue(g.select(.beta))
+        XCTAssertTrue(g.select(.stable))
+        XCTAssertTrue(g.acceptsResult, "the running Stable session answers Stable again")
+        XCTAssertTrue(g.sessionEnded())
+        XCTAssertEqual(g.selected, .stable)
+    }
+
+    /// b15: the busy-updater retry is bounded and short enough to land within a couple of minutes.
+    func testOwedCheckRetryIsBounded() {
+        let delays = (0..<20).compactMap(AppUpdateOwedCheck.delay(afterAttempt:))
+        XCTAssertEqual(delays, AppUpdateOwedCheck.retryDelays)
+        XCTAssertFalse(delays.isEmpty)
+        XCTAssertLessThanOrEqual(delays.reduce(0, +), 180)
+        XCTAssertNil(AppUpdateOwedCheck.delay(afterAttempt: -1))
     }
 
     func testUpdateLampFollowsTheUpdater() {

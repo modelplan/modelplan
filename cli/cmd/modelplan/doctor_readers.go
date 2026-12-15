@@ -46,11 +46,7 @@ func doctorReaders(stdout, stderr io.Writer, c common, refresh bool) int {
 		}{rows, message, storeCode})
 	}
 	for _, r := range rows {
-		cause := ""
-		if r.Cause != "" {
-			cause = "  cause=" + r.Cause
-		}
-		fmt.Fprintf(stdout, "%s  detected=%s  consent=%s  admitted=%s  state=%s%s  windows=%d  last=%s  beta=%t\n", r.Provider, r.Detected, r.Consent, r.Admitted, r.State, cause, r.Windows, r.Last, r.Beta)
+		fmt.Fprintln(stdout, doctorReaderLine(r))
 		if line := codexCLILine(r.CodexCLI, c.lang); line != "" {
 			fmt.Fprintf(stdout, "  %s cli  %s\n", r.Provider, line)
 		}
@@ -60,6 +56,19 @@ func doctorReaders(stdout, stderr io.Writer, c common, refresh bool) int {
 	}
 	fmt.Fprintln(stdout, message)
 	return 0
+}
+
+// doctorReaderLine is one reader's plain doctor row; the cause and, while a read waits out a backoff
+// or a deferral, the time until the next read (macrev2-1794-3) follow the state, as in the JSON row.
+func doctorReaderLine(r quota.ReaderDiagnostic) string {
+	extra := ""
+	if r.Cause != "" {
+		extra += "  cause=" + r.Cause
+	}
+	if r.NextRetry != "" {
+		extra += "  nextRetry=" + r.NextRetry
+	}
+	return fmt.Sprintf("%s  detected=%s  consent=%s  admitted=%s  state=%s%s  windows=%d  last=%s  beta=%t", r.Provider, r.Detected, r.Consent, r.Admitted, r.State, extra, r.Windows, r.Last, r.Beta)
 }
 
 // codexCLILine names the source of the Codex CLI in the reader's language (owner decision D487);

@@ -18,6 +18,10 @@ import (
 // saved-sign-in reading; one last written before cannot.
 var savedLoginReaderSince = time.Date(2026, 12, 4, 14, 0, 0, 0, time.UTC)
 
+// The first commit that could carry OAuth windows under the runtime scope (a262515f).
+// A cycle that had already reset could never be carried across that boundary.
+var mixedCodexWindowsSince = time.Date(2026, 12, 10, 15, 23, 54, 0, time.UTC)
+
 const (
 	historyLockStale = 10 * time.Second // as history.lockStale
 	historyLockWait  = 3 * time.Second
@@ -84,30 +88,37 @@ func lockHistoryLedger(path string) (func(), error) {
 // make a read fail.
 var readHistoryLedger = readBounded
 
-// savedLoginHistoryRow: a Codex row a saved-sign-in reading fed, or one that may have been (no
-// provenance recorded for its last reading, last written once the saved-sign-in reader existed).
-// feeds is the row's provenance as filterQuotaHistoryRows resolved it.
+// savedLoginHistoryRow adapts the ledger's decoded evidence to the same
+// provenance rule used when exposing history.
 func savedLoginHistoryRow(row map[string]json.RawMessage, lastKey string, feeds []string, malformed bool) bool {
 	var source string
 	if json.Unmarshal(row["source"], &source) != nil || source != "codex" {
 		return false
 	}
-	if malformed {
-		return true
-	}
+	var last, reset time.Time
+	_ = json.Unmarshal(row[lastKey], &last)
+	_ = json.Unmarshal(row["resetsAt"], &reset)
+	return malformed || CodexHistoryMayContainSavedLogin(last, reset, feeds)
+}
+
+// CodexHistoryMayContainSavedLogin classifies Codex quota history. A legacy
+// runtime feed may have carried an OAuth window with its earlier timestamp.
+// Treat it as ambiguous when it could still have been live on upgrade. New
+// scope-isolated captures have their own runtime feed.
+func CodexHistoryMayContainSavedLogin(last, reset time.Time, feeds []string) bool {
 	untracked := len(feeds) == 0
 	for _, f := range feeds {
-		if f == ProvenanceSavedLogin {
+		switch f {
+		case ProvenanceSavedLogin:
 			return true
+		case "runtime":
+			if (last.IsZero() || !last.Before(savedLoginReaderSince)) &&
+				(reset.IsZero() || reset.After(mixedCodexWindowsSince)) {
+				return true
+			}
+		case ProvenanceUnknown:
+			untracked = true
 		}
-		untracked = untracked || f == ProvenanceUnknown
 	}
-	if !untracked {
-		return false
-	}
-	var last time.Time
-	if json.Unmarshal(row[lastKey], &last) != nil {
-		return true
-	}
-	return !last.Before(savedLoginReaderSince)
+	return untracked && (last.IsZero() || !last.Before(savedLoginReaderSince))
 }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/app-cli/app-server.json (Go wire DTOs). DO NOT EDIT.
-// Schema SHA-256: 83e7d18105b2f005e16da3d2fa49dba7c4f7b613da62cc9a9195a99792fa6379
+// Schema SHA-256: 0e9af511637a2adb01b39b7b79167a0dc3e61bb19f19220803d81d88f5af3815
 import type { Schema } from '../src/schema.js';
 
 export type WireAccount = {
@@ -71,6 +71,7 @@ export type WireCockpitCost = {
   readonly "hourly": ReadonlyArray<WireCockpitCostBucket>;
   readonly "models": WireCockpitCostModels;
   readonly "pricesAsOf": string | null;
+  readonly "publicationStale"?: boolean;
 };
 
 export type WireCockpitCostBucket = {
@@ -197,6 +198,7 @@ export type WireCockpitModelCost = {
   readonly "model": string;
   readonly "pricedTokens": number;
   readonly "source": string;
+  readonly "trend"?: ReadonlyArray<number>;
   readonly "unpricedTokens": number;
 };
 
@@ -253,6 +255,13 @@ export type WireCockpitQueryParams = {
   readonly "redBelow"?: 10 | 15 | 20 | 25 | 30 | 40;
 };
 
+export type WireCockpitRangeUsage = {
+  readonly "estimatedUsd"?: number;
+  readonly "state": string;
+  readonly "tokens": number;
+  readonly "unit": string;
+};
+
 export type WireCockpitRankedEntity = {
   readonly "name": string;
   readonly "observedOutputTokens": number;
@@ -275,6 +284,7 @@ export type WireCockpitRecentSession = {
   readonly "lastObservedAt": string;
   readonly "model": string;
   readonly "modelApprox"?: boolean;
+  readonly "modelDisplay"?: string;
   readonly "projectKind"?: "repo" | "workspace" | "independent" | "home" | "none";
   readonly "projectLabel": string | null;
   readonly "projectState"?: "named" | "unnamed" | "hidden" | "none";
@@ -378,6 +388,13 @@ export type WireCockpitSubscriptionDetails = {
 export type WireCockpitSubscriptionHistory = {
   readonly "sources": ReadonlyArray<WireCockpitSourceHistory>;
   readonly "subscriptionRef": string;
+  readonly "usage"?: WireCockpitSubscriptionUsage;
+};
+
+export type WireCockpitSubscriptionUsage = {
+  readonly "recent30d": WireCockpitRangeUsage;
+  readonly "recent7d": WireCockpitRangeUsage;
+  readonly "today": WireCockpitRangeUsage;
 };
 
 export type WireCockpitToday = {
@@ -422,6 +439,29 @@ export type WireCockpitUsageProject = {
   readonly "tokens": WireCockpitUsageTokens;
 };
 
+export type WireCockpitUsageProjectScope = {
+  readonly "models"?: ReadonlyArray<WireCockpitUsageScopedModel>;
+  readonly "otherProjects": number;
+  readonly "projects": ReadonlyArray<WireCockpitUsageScopedProject>;
+  readonly "sessionCount": number;
+  readonly "subscriptionRef": string;
+};
+
+export type WireCockpitUsageScopedModel = {
+  readonly "effort": string | null;
+  readonly "lastObservedAt": string;
+  readonly "model": string;
+  readonly "modelDisplay"?: string;
+  readonly "tokens": number;
+};
+
+export type WireCockpitUsageScopedProject = {
+  readonly "kind": "repo" | "workspace" | "independent" | "home" | "none";
+  readonly "label": string | null;
+  readonly "sessions": number;
+  readonly "tokens": number;
+};
+
 export type WireCockpitUsageSession = {
   readonly "costState": "priced" | "partial" | "unpriced";
   readonly "costUsd": number | null;
@@ -430,6 +470,7 @@ export type WireCockpitUsageSession = {
   readonly "lastObservedAt": string;
   readonly "model": string | null;
   readonly "modelApprox": boolean;
+  readonly "modelDisplay"?: string;
   readonly "projectKind": "repo" | "workspace" | "independent" | "home" | "none";
   readonly "projectLabel": string | null;
   readonly "projectRef": string | null;
@@ -462,7 +503,9 @@ export type WireCockpitUsageWindow = {
   readonly "projects": ReadonlyArray<WireCockpitUsageProject>;
   readonly "sessionCount": number;
   readonly "sessions": ReadonlyArray<WireCockpitUsageSession>;
+  readonly "subscriptionProjects"?: ReadonlyArray<WireCockpitUsageProjectScope>;
   readonly "tokens": WireCockpitUsageTokens;
+  readonly "unboundModels"?: ReadonlyArray<WireCockpitUsageScopedModel>;
 };
 
 export type WireCredits = {
@@ -1003,6 +1046,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
           }
         ],
         "maxLength": 10
+      },
+      "publicationStale": {
+        "type": "boolean"
       }
     },
     "required": [
@@ -1661,6 +1707,13 @@ export const definitions: Readonly<Record<string, Schema>> = {
       "source": {
         "type": "string"
       },
+      "trend": {
+        "items": {
+          "type": "integer"
+        },
+        "maxItems": 30,
+        "type": "array"
+      },
       "unpricedTokens": {
         "minimum": 0,
         "type": "integer"
@@ -1938,6 +1991,30 @@ export const definitions: Readonly<Record<string, Schema>> = {
     "required": [],
     "type": "object"
   },
+  "CockpitRangeUsage": {
+    "additionalProperties": false,
+    "properties": {
+      "estimatedUsd": {
+        "type": "number"
+      },
+      "state": {
+        "type": "string"
+      },
+      "tokens": {
+        "minimum": 0,
+        "type": "integer"
+      },
+      "unit": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "state",
+      "tokens",
+      "unit"
+    ],
+    "type": "object"
+  },
   "CockpitRankedEntity": {
     "additionalProperties": false,
     "properties": {
@@ -2041,6 +2118,11 @@ export const definitions: Readonly<Record<string, Schema>> = {
       },
       "modelApprox": {
         "type": "boolean"
+      },
+      "modelDisplay": {
+        "maxLength": 48,
+        "minLength": 1,
+        "type": "string"
       },
       "projectKind": {
         "enum": [
@@ -2572,11 +2654,34 @@ export const definitions: Readonly<Record<string, Schema>> = {
         "maxLength": 16,
         "pattern": "^[a-f0-9]{16}$",
         "type": "string"
+      },
+      "usage": {
+        "$ref": "#/$defs/CockpitSubscriptionUsage"
       }
     },
     "required": [
       "subscriptionRef",
       "sources"
+    ],
+    "type": "object"
+  },
+  "CockpitSubscriptionUsage": {
+    "additionalProperties": false,
+    "properties": {
+      "recent30d": {
+        "$ref": "#/$defs/CockpitRangeUsage"
+      },
+      "recent7d": {
+        "$ref": "#/$defs/CockpitRangeUsage"
+      },
+      "today": {
+        "$ref": "#/$defs/CockpitRangeUsage"
+      }
+    },
+    "required": [
+      "today",
+      "recent7d",
+      "recent30d"
     ],
     "type": "object"
   },
@@ -2806,6 +2911,125 @@ export const definitions: Readonly<Record<string, Schema>> = {
     ],
     "type": "object"
   },
+  "CockpitUsageProjectScope": {
+    "additionalProperties": false,
+    "properties": {
+      "models": {
+        "items": {
+          "$ref": "#/$defs/CockpitUsageScopedModel"
+        },
+        "maxItems": 128,
+        "type": "array"
+      },
+      "otherProjects": {
+        "minimum": 0,
+        "type": "integer"
+      },
+      "projects": {
+        "items": {
+          "$ref": "#/$defs/CockpitUsageScopedProject"
+        },
+        "maxItems": 200,
+        "type": "array"
+      },
+      "sessionCount": {
+        "minimum": 0,
+        "type": "integer"
+      },
+      "subscriptionRef": {
+        "maxLength": 16,
+        "pattern": "^[a-f0-9]{16}$",
+        "type": "string"
+      }
+    },
+    "required": [
+      "subscriptionRef",
+      "sessionCount",
+      "projects",
+      "otherProjects"
+    ],
+    "type": "object"
+  },
+  "CockpitUsageScopedModel": {
+    "additionalProperties": false,
+    "properties": {
+      "effort": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "lastObservedAt": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "model": {
+        "maxLength": 128,
+        "minLength": 1,
+        "type": "string"
+      },
+      "modelDisplay": {
+        "maxLength": 48,
+        "minLength": 1,
+        "type": "string"
+      },
+      "tokens": {
+        "minimum": 0,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "model",
+      "tokens",
+      "effort",
+      "lastObservedAt"
+    ],
+    "type": "object"
+  },
+  "CockpitUsageScopedProject": {
+    "additionalProperties": false,
+    "properties": {
+      "kind": {
+        "enum": [
+          "repo",
+          "workspace",
+          "independent",
+          "home",
+          "none"
+        ],
+        "type": "string"
+      },
+      "label": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "sessions": {
+        "minimum": 1,
+        "type": "integer"
+      },
+      "tokens": {
+        "minimum": 0,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "kind",
+      "label",
+      "tokens",
+      "sessions"
+    ],
+    "type": "object"
+  },
   "CockpitUsageSession": {
     "additionalProperties": false,
     "properties": {
@@ -2857,6 +3081,11 @@ export const definitions: Readonly<Record<string, Schema>> = {
       },
       "modelApprox": {
         "type": "boolean"
+      },
+      "modelDisplay": {
+        "maxLength": 48,
+        "minLength": 1,
+        "type": "string"
       },
       "projectKind": {
         "enum": [
@@ -3056,8 +3285,22 @@ export const definitions: Readonly<Record<string, Schema>> = {
         "maxItems": 200,
         "type": "array"
       },
+      "subscriptionProjects": {
+        "items": {
+          "$ref": "#/$defs/CockpitUsageProjectScope"
+        },
+        "maxItems": 128,
+        "type": "array"
+      },
       "tokens": {
         "$ref": "#/$defs/CockpitUsageTokens"
+      },
+      "unboundModels": {
+        "items": {
+          "$ref": "#/$defs/CockpitUsageScopedModel"
+        },
+        "maxItems": 128,
+        "type": "array"
       }
     },
     "required": [

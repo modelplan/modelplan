@@ -6,7 +6,6 @@ import Foundation
 import WebKit
 import XCTest
 import ModelPlanCockpitWeb
-import ModelPlanWire
 @testable import ModelPlanAppIntegration
 
 #if MODELPLAN_TEST_ONLY_SPI
@@ -72,33 +71,41 @@ struct BudgetProcesses {
 }
 
 extension CommunityCockpitEntryTests {
-    private static func budgetRepoRoot() -> URL {
-        var repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-        for _ in 0..<8 where !FileManager.default.fileExists(atPath: repo.appendingPathComponent("desktop/cockpit/build.mjs").path) {
-            repo.deleteLastPathComponent()
+    /// The read-only engine reads the same consent-scoped account, rollout and binding cache on every query.
+    static func seedRunningCodexBudget(home: URL, epoch: String, generation: Int) throws {
+        let account = "aaaaaaaaaaaaaaaa", session = "bbbbbbbbbbbbbbbb"
+        let now = Date()
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let stamp = iso.string(from: now)
+        let day = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: now)
+        let directory = home.appendingPathComponent(String(format: ".codex/sessions/%04d/%02d/%02d", day.year!, day.month!, day.day!))
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let log = directory.appendingPathComponent("rollout-synthetic-budget.jsonl")
+        let entries: [(String, [String: String])] = [
+            ("event_msg", ["type": "task_started"]),
+            ("turn_context", ["model": "gpt-5.5", "effort": "high"]),
+            ("response_item", ["type": "function_call"])
+        ]
+        var logBytes = Data()
+        for (type, payload) in entries {
+            logBytes.append(try JSONSerialization.data(withJSONObject: ["timestamp": stamp, "type": type, "payload": payload]))
+            logBytes.append(0x0a)
         }
-        return repo
-    }
-    /// The owner-test package shape the production page factory admits (see OwnerTestCockpitPageTests).
-    private static func budgetApp(at root: URL, official: URL) throws -> URL {
-        let app = root.appendingPathComponent("ModelPlan Community.app"), contents = app.appendingPathComponent("Contents")
-        let fm = FileManager.default
-        for dir in ["MacOS", "Helpers", "Resources"] {
-            try fm.createDirectory(at: contents.appendingPathComponent(dir), withIntermediateDirectories: true)
-        }
-        let helper = contents.appendingPathComponent("Helpers/modelplan")
-        try Data("synthetic helper".utf8).write(to: helper)
-        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: helper.path)
-        let digest = SHA256.hash(data: try Data(contentsOf: helper)).map { String(format: "%02x", $0) }.joined()
-        try Data((digest + "\n").utf8).write(to: contents.appendingPathComponent("Resources/modelplan.sha256"))
-        try fm.copyItem(at: official, to: contents.appendingPathComponent("Resources/Cockpit"))
-        try Data(#"{"edition": "official", "stage": "owner-test"}"#.utf8).write(to: contents.appendingPathComponent("Resources/build-edition.json"))
-        let info: [String: Any] = ["CFBundleIdentifier": "org.modelplan.community.swift.scaffold", "CFBundleExecutable": "ModelPlanCommunity",
-                                   "CFBundlePackageType": "APPL", "ModelPlanCockpitEntryEnabled": true,
-                                   "ModelPlanPublicSource": String(repeating: "a", count: 40), "ModelPlanBundledHelperSHA256": digest,
-                                   CommunityConsentBundleIdentity.ownerTestKey: true]
-        try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: contents.appendingPathComponent("Info.plist"))
-        return app
+        try logBytes.write(to: log)
+        // Keep the synthetic binding under the grant, using the cache's SHA-256 file-key format.
+        let key = SHA256.hash(data: Data(log.path.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+        let cache = home.appendingPathComponent("Library/Caches/modelplan/observed", isDirectory: true)
+        let binding: [String: Any] = ["grantEpoch": ["storeEpoch": epoch, "revokedGeneration": 0], "firstAt": stamp,
+            "lastAt": stamp, "key": key, "ref": session, "source": "codex", "subscriptionRef": account, "days": [String]()]
+        let ledger: [String: Any] = ["schemaVersion": 1, "since": stamp, "rows": [String](), "sessions": [binding]]
+        try JSONSerialization.data(withJSONObject: ledger).write(to: cache.appendingPathComponent("perf.json"))
+        let window: [String: Any] = ["kind": "weekly", "windowMinutes": 10_080, "usedPercent": 30, "observedAt": stamp,
+            "resetsAt": iso.string(from: now.addingTimeInterval(86_400)), "resetMode": "rolling", "limit": "main"]
+        let reading: [String: Any] = ["schemaVersion": 1, "status": "ok", "observedAt": stamp, "subscriptionRef": account,
+            "plan": "plus", "admission": ["storeEpoch": epoch, "generation": generation, "scope": "codex.runtime_usage"],
+            "windows": [window]]
+        try JSONSerialization.data(withJSONObject: reading).write(to: cache.appendingPathComponent("codex-account.json"))
     }
 
     /// CKP-SHELL-19 (C-41, U11a budget): with the real official page open on synthetic readings, this App, its
@@ -106,28 +113,40 @@ extension CommunityCockpitEntryTests {
     /// App's memory, plus any WebContent WebKit keeps, comes back to where it was, with no growth across cycles.
     /// Hosted-runner numbers stand in for the owner's Mac; every figure is printed as `CKP-SHELL-19` for review.
     @MainActor func testCockpitStaysWithinItsCPUAndMemoryBudgetOpenAndClosed() async throws {
-        let official = Self.budgetRepoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
+        let official = Self.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
         guard FileManager.default.fileExists(atPath: official.appendingPathComponent("bundle-manifest.json").path),
-              !CommunityCockpitApplicationFactory.manifestPins.isEmpty else { // pins exist only in a build that generated them
-            throw XCTSkip("Build the canonical official cockpit and generate its pins (check-bundle-pins.py) first")
+              !CommunityCockpitApplicationFactory.manifestPins.isEmpty,
+              let path = ProcessInfo.processInfo.environment["MODELPLAN_U11_TEST_CLI"],
+              FileManager.default.isExecutableFile(atPath: path) else {
+            if ProcessInfo.processInfo.environment["MODELPLAN_U11_TEST_REQUIRED"] == "1" {
+                return XCTFail("The required budget needs the official cockpit, pins and real CLI")
+            }
+            throw XCTSkip("Build the canonical official cockpit, its pins and synthetic-test CLI first")
         }
         _ = NSApplication.shared
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("ckp-shell-19-" + UUID().uuidString).resolvingSymlinksInPath()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let app = try Self.budgetApp(at: root, official: official)
-        let settings = try EngineRowsEntry.makeSettingsStore(applicationSupport: root.appendingPathComponent("support"), preferredLanguages: ["en"])
-        let owner = CockpitConsoleOwner(bundle: app, settingsStore: settings)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let app = try Self.ownerTestShapedApp(at: root.appendingPathComponent("package"),
+                                           helper: URL(fileURLWithPath: path), ownerTest: true, official: official)
         let helper = app.appendingPathComponent("Contents/Helpers/modelplan")
-        let capture = Self.budgetRepoRoot().appendingPathComponent("schema/app-cli/captures/WireCockpitData.json")
-        // Owner D85: measure the worst case, a working subscription whose bell burns (its mouth glow animates). The capture's one session is made a running, locally seen one; nothing else changes.
-        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: capture)) as? [String: Any])
-        var details = try XCTUnwrap(json["details"] as? [String: Any])
-        details["sessionCoverage"] = "local-last-seen"
-        details["sessions"] = try XCTUnwrap(details["sessions"] as? [[String: Any]]).map { var s = $0; s["state"] = "running"; return s }
-        json["details"] = details
-        let data = try WireDecoder.decode(WireCockpitData.self, from: JSONSerialization.data(withJSONObject: json))
+        let makeEntry = try await Self.teMeasurementEntry(root: root, app: app, helper: helper, runningCodex: true)
+        let originalPrewarm = CommunityCockpitApplicationFactory.verificationPrewarm
+        let originalPage = CommunityCockpitApplicationFactory.verificationPage
+        CommunityCockpitApplicationFactory.verificationPrewarm = false
+        // Hosted U11 has no key-window guarantee. Keep the real Deck active for its worst-case running-lamp workload.
+        CommunityCockpitApplicationFactory.verificationPage = { page in
+            page.verificationNoWindowVisibility = .init(visible: true, occluded: false, key: true)
+        }
+        defer {
+            CommunityCockpitApplicationFactory.verificationPrewarm = originalPrewarm
+            CommunityCockpitApplicationFactory.verificationPage = originalPage
+        }
+        let entry = makeEntry()
+        addTeardownBlock { @MainActor in await entry.composition.stop() }
+        await entry.prepare()
+        await entry.composition.start()
 
-        // The App before any cockpit page exists.
+        // The normal entry has started its engine. Take the baseline before any Deck page exists.
         try await Task.sleep(for: .seconds(1))
         let baseline = try XCTUnwrap(ProcessSample.read(getpid())).footprint
         var closedFootprints: [UInt64] = []
@@ -136,35 +155,66 @@ extension CommunityCockpitEntryTests {
             // The open part holds the only references to the page and its web view, so after it returns nothing
             // in this test keeps them alive, as the coordinator keeps nothing after a close.
             func openAndClose() async throws -> (open: Double, processes: BudgetProcesses) {
-            let context = try CockpitEngineContext(sessionID: UUID(), storeEpoch: "synthetic-budget", generation: 1)
-            let page = try owner.makePage(context: context, executable: helper)
-            var ready = false
-            page.onReady = { ready = true }
-            page.open()
-            let deadline = ContinuousClock.now + .seconds(30)
-            while !ready && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
-            XCTAssertTrue(ready, "cycle \(cycle): the real page becomes ready")
-            let web = try XCTUnwrap(page.verificationWebView)
-            // Show readings, as the engine's reply would, once the page is confirmed visible.
-            var shown = false
-            while !shown && ContinuousClock.now < deadline {
-                if let ticket = page.queryTicket { page.display(data, ticket: ticket) }
-                try await Task.sleep(for: .milliseconds(200))
-                let columns = (try? await web.evaluateJavaScript("document.querySelectorAll('.eng-cols .ec').length")) as? Int
-                shown = (columns ?? 0) > 0
-            }
-            XCTAssertTrue(shown, "cycle \(cycle): the readings are on the page")
-            let burning = (try? await web.evaluateJavaScript("document.querySelectorAll('.ck-base .bz.work .bz-sheet').length")) as? Int
-            XCTAssertGreaterThan(burning ?? 0, 0, "cycle \(cycle): a working bell burns while the budget is measured (D85)")
-            try await Task.sleep(for: .seconds(2)) // let the open settle, as a person reads it
-            let processes = BudgetProcesses.of(web)
-            XCTAssertNotNil(processes.web, "cycle \(cycle): the page's WebContent process is attributable")
-            let open = try await processes.cpuPercent(over: 10)
-            // Memory while open, per process: the App, the page's WebContent and the GPU process(es).
-            let mib = { (pid: pid_t?) in pid.flatMap { ProcessSample.read($0) }.map { String(format: "%.1f", Double($0.footprint) / mebibyte) } ?? "--" }
-            print("CKP-SHELL-19 cycle=\(cycle) openAppMiB=\(mib(getpid())) openWebContentMiB=\(mib(processes.web)) openGPUMiB=\(processes.gpu.isEmpty ? "--" : processes.gpu.map { mib($0) }.joined(separator: "+"))")
-            page.discard()
-            return (open, processes)
+                Self.openTEDeck(entry)
+                let deadline = ContinuousClock.now + .seconds(30)
+                while entry.currentCockpitPage?() == nil, ContinuousClock.now < deadline {
+                    try await Task.sleep(for: .milliseconds(20))
+                }
+                let page = try XCTUnwrap(entry.currentCockpitPage?(), "cycle \(cycle): normal entry opens the official Deck")
+                let rendered = try await Self.waitForTEQuota(in: page, until: deadline)
+                let web = try XCTUnwrap(rendered, "cycle \(cycle): the TE Deck draws a real quota reading")
+                // D85: the real engine's verified active turn must keep the effect running for the CPU sample.
+                // Hosted macOS can force Reduce Motion. Exercise the shipped lamp keyframes in this web view only,
+                // with the same duration and easing as the product. Leave system settings and the rest of the page alone.
+                _ = try await web.evaluateJavaScript("""
+                  (() => {
+                    const deck = document.querySelector('#cockpit.te-deck');
+                    if (deck?.dataset.reduceMotion !== 'true' && !matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
+                    const workload = new CSSStyleSheet();
+                    workload.replaceSync('#cockpit.te-deck[data-active=true] .te-sub[data-running=true] .te-running-lamp { animation: te-breathe 2.8s ease-in-out infinite }');
+                    document.adoptedStyleSheets = [...document.adoptedStyleSheets, workload];
+                    return true;
+                  })()
+                  """)
+                let script = """
+                  (() => {
+                    const lamp = document.querySelector('#cockpit.te-deck .te-sub[data-running=true] .te-running-lamp');
+                    return lamp?.getAnimations().some(animation => animation.animationName === 'te-breathe' && animation.playState === 'running') ?? false;
+                  })()
+                  """
+                let lampDeadline = ContinuousClock.now + .seconds(10)
+                var breathing = false
+                while !breathing, ContinuousClock.now < lampDeadline {
+                    breathing = (try? await web.evaluateJavaScript(script)) as? Bool == true
+                    if !breathing { try await Task.sleep(for: .milliseconds(50)) }
+                }
+                if !breathing {
+                    let state = try? await web.evaluateJavaScript("""
+                        (() => {
+                          const deck = document.querySelector('#cockpit.te-deck');
+                          return JSON.stringify({ active: deck?.dataset.active, reduceMotion: deck?.dataset.reduceMotion,
+                            running: deck?.querySelectorAll('.te-sub[data-running=true]').length });
+                        })()
+                        """) as? String
+                    print("CKP-SHELL-19 cycle=\(cycle) lamp=\(state ?? "unavailable")")
+                }
+                _ = try XCTUnwrap(breathing ? true : nil, "cycle \(cycle): the running subscription lamp must breathe while sampling")
+                try await Task.sleep(for: .seconds(2)) // let the open settle, as a person reads it
+                let processes = BudgetProcesses.of(web)
+                XCTAssertNotNil(processes.web, "cycle \(cycle): the page's WebContent process is attributable")
+                let open = try await processes.cpuPercent(over: 10)
+                let stillBreathing = (try? await web.evaluateJavaScript(script)) as? Bool
+                XCTAssertEqual(stillBreathing, true, "cycle \(cycle): the lamp is still breathing after the open CPU sample")
+                // Memory while open, per process: the App, the page's WebContent and the GPU process(es).
+                let mib = { (pid: pid_t?) in pid.flatMap { ProcessSample.read($0) }.map { String(format: "%.1f", Double($0.footprint) / mebibyte) } ?? "--" }
+                print("CKP-SHELL-19 cycle=\(cycle) openAppMiB=\(mib(getpid())) openWebContentMiB=\(mib(processes.web)) openGPUMiB=\(processes.gpu.isEmpty ? "--" : processes.gpu.map { mib($0) }.joined(separator: "+"))")
+                page.requestClose()
+                let closedDeadline = ContinuousClock.now + .seconds(5)
+                while page.window?.isVisible == true, ContinuousClock.now < closedDeadline {
+                    try await Task.sleep(for: .milliseconds(20))
+                }
+                XCTAssertFalse(page.window?.isVisible == true, "cycle \(cycle): the Deck closes through its normal path")
+                return (open, processes)
             }
             let (open, processes) = try await openAndClose()
             let webPID = processes.web
@@ -191,6 +241,7 @@ extension CommunityCockpitEntryTests {
         let last = try XCTUnwrap(closedFootprints.last), second = closedFootprints[1]
         HostedRunnerTiming.enforce("after close the App's memory is back near its pre-open level", measured: (Double(last) - Double(baseline)) / mebibyte, atMost: firstLoad)
         HostedRunnerTiming.enforce("memory does not grow across repeated open and close cycles", measured: (Double(last) - Double(second)) / mebibyte, atMost: growth)
+        await entry.composition.stop()
     }
 }
 #endif

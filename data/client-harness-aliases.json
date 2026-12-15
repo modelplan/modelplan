@@ -1,6 +1,6 @@
 {
-  "revision": "2026-12-02.1",
-  "checkedAt": "2026-12-02",
+  "revision": "2026-12-11.1",
+  "checkedAt": "2026-12-11",
   "records": [
     {
       "modelId": "opus",
@@ -150,6 +150,25 @@
       },
       "sourceUrls": [
         "https://developers.openai.com/api/docs/models/gpt-6.2-sol",
+        "https://learn.chatgpt.com/docs/models"
+      ],
+      "qualification": "Codex sign-in, rollout, client and workspace restrictions still apply.",
+      "requiredEndpoints": {}
+    },
+    {
+      "modelId": "astra-6.3",
+      "sourceModelId": "openai/gpt-6.3-astra",
+      "harnessIds": {
+        "api": [
+          "gpt-6.3-astra"
+        ],
+        "claude-code": [],
+        "codex": [
+          "gpt-6.3-astra"
+        ]
+      },
+      "sourceUrls": [
+        "https://developers.openai.com/api/docs/models/gpt-6.3-astra",
         "https://learn.chatgpt.com/docs/models"
       ],
       "qualification": "Codex sign-in, rollout, client and workspace restrictions still apply.",

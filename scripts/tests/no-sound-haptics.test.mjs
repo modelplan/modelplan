@@ -9,12 +9,15 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../..', import.meta.url));
 
 const NATIVE = /\b(NSSound|NSBeep|NSHapticFeedbackManager|NSHapticFeedbackPerformer|CHHapticEngine|CHHapticPattern|AVAudioEngine|AVAudioPlayer|AVAudioSession|AVAudioPlayerNode|AVPlayer|AVQueuePlayer|AVSpeechSynthesizer|AudioServicesPlaySystemSound|AudioServicesPlayAlertSound|AudioToolbox|SystemSoundID|NSUserNotification\.defaultSoundName|UNNotificationSound|\.sound\s*=)/;
+const KEY_CLICK_PATH = join('desktop','cockpit','src','skins','te','key-click.ts');
+const KEY_CLICK_TYPE = /let context: AudioContext \| undefined;/;
+const KEY_CLICK = /if \(!enabled \|\| typeof AudioContext !== 'function'\) return;\n      const audio = context \?\?= new AudioContext\(\);/;
 const WEB = /\b(?:new\s+Audio\s*\(|AudioContext|webkitAudioContext|SpeechSynthesisUtterance|speechSynthesis|navigator\.vibrate)|<audio\b/;
 const DETENT_PATH = join('desktop', 'native', 'ModelPlanAppIntegration', 'Sources', 'ModelPlanAppIntegration',
   'CommunityCockpitApplicationFactory.swift');
 const DETENT_BRANCH = new RegExp([
   String.raw`^([ \t]*)case \.deckDetent:`,
-  String.raw`\1    if !owner\.appearance\.reduceMotion \{`,
+  String.raw`\1    if !owner\.appearance\.reduceMotion && owner\.teFeel\.haptics \{`,
   String.raw`\1        NSHapticFeedbackManager\.defaultPerformer\.perform\(\.alignment, performanceTime: \.now\)`,
   String.raw`\1    \}`,
   String.raw`(?=\1case \.)`,
@@ -66,8 +69,13 @@ test('MOT-2.3-12 native sources play no sounds or unapproved haptics', () => {
   assert.deepEqual(offenders(native, NATIVE, path => excludeApprovedDetent(relative(root, path), strippedSource(path))), []);
 });
 
-test('MOT-2.3-12 the cockpit web page creates no audio and does not vibrate', () => {
+test('D696 exempts one opt-in TE key click', () => {
+  const path = join(root, KEY_CLICK_PATH), source = strippedSource(path);
+  assert.match(source, KEY_CLICK);
+  assert.doesNotMatch(source.replace(KEY_CLICK, '').replace(KEY_CLICK_TYPE, ''), WEB);
+});
+test('MOT-2.3-12 the cockpit web page creates no unapproved audio and does not vibrate', () => {
   const web = ['desktop/cockpit/src', 'desktop/cockpit/prototype', 'desktop/cockpit/web', 'desktop/cockpit/study'].flatMap(dir => files(join(root, dir), ['.ts', '.js', '.mjs', '.html']));
   assert.ok(web.length > 20, `scanned ${web.length} web files`);
-  assert.deepEqual(offenders(web, WEB), []);
+  assert.deepEqual(offenders(web, WEB, path => relative(root, path) === KEY_CLICK_PATH ? strippedSource(path).replace(KEY_CLICK, key => key.replace(/[^\n]/g, ' ')).replace(KEY_CLICK_TYPE, '') : strippedSource(path)), []);
 });

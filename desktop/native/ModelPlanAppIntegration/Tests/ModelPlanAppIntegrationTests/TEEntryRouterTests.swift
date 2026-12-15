@@ -87,14 +87,31 @@ import XCTest
     }
     func testD695GlanceAndDeckKeyRows() {
         XCTAssertEqual(TEEntryRouter.route(.glanceToDeck, deck: .closed, glance: .open(origin: .mark, offersDeck: false)),
-                       [.expandGlance(scope: nil)])
+                       [.expandGlance(scope: .all)])
         XCTAssertEqual(TEEntryRouter.route(.glanceToDeck, deck: .elsewhere, glance: .open(origin: .mark, offersDeck: true)),
-                       [.closeGlance, .revealDeck(scope: nil)])
+                       [.closeGlance, .revealDeck(scope: .all)])
         XCTAssertEqual(TEEntryRouter.route(.deckToGlance, deck: .visibleHere, glance: .closed), [.shrinkDeck])
         XCTAssertEqual(TEEntryRouter.route(.deckToGlance, deck: .closed, glance: .closed), [])
         XCTAssertEqual(TEEntryRouter.route(.deckClose, deck: .visibleHere, glance: .closed), [.closeDeck])
         XCTAssertEqual(TEEntryRouter.route(.glanceDismiss, deck: .closed, glance: .open(origin: .mark, offersDeck: false)), [.closeGlance])
         XCTAssertEqual(TEEntryRouter.route(.glanceDismiss, deck: .closed, glance: .closed), [])
+        // Esc and the tear-off drag (designer review of #1697): the same machine as every other entry.
+        XCTAssertEqual(TEEntryRouter.route(.glanceEscape, deck: .closed, glance: .open(origin: .mark, offersDeck: false)), [.closeGlance])
+        XCTAssertEqual(TEEntryRouter.route(.glanceEscape, deck: .closed, glance: .closed), [])
+        XCTAssertEqual(TEEntryRouter.route(.glanceTearOff, deck: .closed, glance: .open(origin: .mark, offersDeck: false)),
+                       [.expandGlance(scope: nil)])
+        XCTAssertEqual(TEEntryRouter.route(.glanceTearOff, deck: .elsewhere, glance: .open(origin: .mark, offersDeck: true)),
+                       [.closeGlance, .revealDeck(scope: nil)])
+        XCTAssertEqual(TEEntryRouter.route(.glanceTearOff, deck: .closed, glance: .closed), [])
+    }
+    func testSignedGlanceMemberHandsOffTheSelectionWithoutMovingAnExistingDeck() {
+        let member = TEEntry.glanceOpenMember("0123456789abcdef")
+        let scope = TEDeckScope.subscription("0123456789abcdef")
+        XCTAssertEqual(TEEntryRouter.route(member, deck: .closed, glance: .closed), [])
+        XCTAssertEqual(TEEntryRouter.route(member, deck: .closed, glance: .open(origin: .mark, offersDeck: false)),
+                       [.expandGlance(scope: scope)])
+        XCTAssertEqual(TEEntryRouter.route(member, deck: .elsewhere, glance: .open(origin: .mark, offersDeck: true)),
+                       [.closeGlance, .revealDeck(scope: scope)])
     }
     func testD695SightClassification() {
         XCTAssertEqual(TEDeckSight.classify(showing: false, visibleToUser: true, deckDisplay: left, entryDisplay: left, pendingHere: true), .closed)
@@ -144,7 +161,7 @@ import XCTest
         let entry = coordinator(world)
         XCTAssertEqual(entry.handle(.markClick, display: left), [.showGlance(.mark, offersDeck: true)])
         assertOneVisiblePerDisplay(world, entry)
-        XCTAssertEqual(entry.handle(.glanceToDeck, display: left), [.closeGlance, .revealDeck(scope: nil)])
+        XCTAssertEqual(entry.handle(.glanceToDeck, display: left), [.closeGlance, .revealDeck(scope: .all)])
         XCTAssertEqual(world.deckDisplay, right)
     }
     func testD695DeckBehindAFullScreenAppOnThisDisplayGetsGlance() {
@@ -155,7 +172,7 @@ import XCTest
     func testD695GlanceExpandsAndCommandReturnShrinksBackWithoutTwoVisible() {
         let world = World(), entry = coordinator(world)
         entry.handle(.markClick, display: left)
-        XCTAssertEqual(entry.handle(.glanceToDeck, display: left), [.expandGlance(scope: nil)])
+        XCTAssertEqual(entry.handle(.glanceToDeck, display: left), [.expandGlance(scope: .all)])
         XCTAssertFalse(entry.glance.isOpen)
         assertOneVisiblePerDisplay(world, entry)
         XCTAssertEqual(entry.handle(.deckToGlance, display: left), [.shrinkDeck])
@@ -198,7 +215,8 @@ import XCTest
     /// Every entry from every reachable state keeps one TE surface per display.
     func testD695InvariantHoldsForEveryEntryFromEveryState() {
         let entries: [TEEntry] = [.markClick, .menuOpenDeck, .menuOpenGlance, .menuClose, .widgetTile("a"), .widgetTopKey,
-                                  .glanceToDeck, .deckToGlance, .deckClose, .glanceDismiss]
+                                  .glanceToDeck, .deckToGlance, .deckClose, .glanceDismiss,
+                                  .glanceEscape, .glanceTearOff]
         for first in entries { for second in entries { for third in entries {
             let world = World(); world.deckDisplay = left
             let entry = coordinator(world)
@@ -207,5 +225,39 @@ import XCTest
                 assertOneVisiblePerDisplay(world, entry)
             }
         } } }
+    }
+
+    // MARK: Sol review of #1704
+
+    /// G1: a Deck whose open completes late (after the 1 s pending window) closes the Glance shown meanwhile on its display.
+    func testD695SlowDeckOpenClosesGlanceOnItsDisplay() {
+        let world = World(); world.settles = false; world.deckDisplay = left
+        let entry = coordinator(world)
+        entry.handle(.menuOpenDeck, display: left)                // engine still connecting: not visible yet
+        world.clock += TEEntryCoordinator.settleMs + 1
+        XCTAssertEqual(entry.handle(.markClick, display: left), [.showGlance(.mark, offersDeck: true)])
+        // The engine connects: the Deck appears on the same display.
+        world.deckVisible = true
+        XCTAssertTrue(entry.deckBecameVisible(display: left))
+        XCTAssertFalse(entry.glance.isOpen)
+        XCTAssertEqual(world.log.last, "closeGlance")
+        assertOneVisiblePerDisplay(world, entry)
+    }
+    func testD695DeckVisibleOnAnotherDisplayLeavesGlanceOpen() {
+        let world = World(); world.deckShowing = true; world.deckVisible = false; world.deckDisplay = right
+        let entry = coordinator(world)
+        entry.handle(.markClick, display: left)
+        XCTAssertFalse(entry.deckBecameVisible(display: right))
+        XCTAssertTrue(entry.glance.isOpen)
+        XCTAssertTrue(entry.deckBecameVisible(display: nil), "an unknown display counts as this one")
+        XCTAssertFalse(entry.glance.isOpen)
+    }
+    /// G3: only the click that opens Glance anchors it; any other entry uses the mark where AppKit reports it now.
+    func testD696GlanceAnchorsToTheRelocatedMarkOutsideTheClick() {
+        let old = CGRect(x: 1200, y: 958, width: 28, height: 24), moved = CGRect(x: 1100, y: 958, width: 28, height: 24)
+        XCTAssertEqual(EngineDockMenuApplication.glanceMarkAnchor(click: nil, reported: moved, display: left), moved)
+        XCTAssertEqual(EngineDockMenuApplication.glanceMarkAnchor(click: old, reported: moved, display: left), old,
+                       "during the click itself the pressed copy wins")
+        XCTAssertNil(EngineDockMenuApplication.glanceMarkAnchor(click: nil, reported: moved, display: right))
     }
 }

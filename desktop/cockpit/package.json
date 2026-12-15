@@ -11,7 +11,11 @@
     "build:official": "node build.mjs --official",
     "test": "node generate-wire.mjs --check && node sync-livery.mjs --check && tsc && node --test ../tests/cockpit/unit/*.test.mjs",
     "test:webkit": "node build.mjs --official && playwright test --config ../tests/cockpit/playwright.config.mjs --project=behaviour",
-    "test:rocket": "node build.mjs --official && playwright test --config ../tests/cockpit/playwright.config.mjs --project=rocket"
+    "test:rocket": "node build.mjs --official && playwright test --config ../tests/cockpit/playwright.config.mjs --project=rocket",
+    "fidelity:snapshot": "node ../tests/cockpit/fidelity/snapshot.mjs",
+    "fidelity:tokens": "node ../tests/cockpit/fidelity/extract-tokens.mjs",
+    "fidelity:run": "node ../tests/cockpit/fidelity/run.mjs",
+    "test:fidelity": "node --test ../tests/cockpit/fidelity/*.test.mjs"
   },
   "devDependencies": {
     "@playwright/test": "1.55.0",

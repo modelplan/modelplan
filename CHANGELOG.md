@@ -6,6 +6,140 @@ Releases of the `modelplan` CLI and the plugins in this repository. Binaries are
 
 These ship with the next CLI release; its pin PR gives them a version heading.
 
+## CLI v0.5.89 (2026-12-13)
+
+- Restore quota widget slots for previously read subscriptions when their readings are unavailable, and keep the English consent sheet's scope names alongside the concrete read locations.
+
+- Restore native Settings in TE and match subscriptions across management, Deck, Glance, and the widget.
+
+## CLI v0.5.88 (2026-12-13)
+
+- Beta builds of the Mac app now open the cockpit (the TE deck) from the menu bar, so a beta copy updates straight to it; stable builds keep the cockpit entry closed.
+
+- Prevent Copilot quota from an older cache from reappearing after sign-out and a failed refresh.
+
+- Codex no longer keeps showing an earlier credits balance after Codex reports that sign-in is required.
+
+- Usage and Where show model keys and observed effort from verified session history, even when the displayed session list is capped.
+
+- TE restores clickable effort previews and visible keyboard focus, keeps crowded chart labels apart, and makes models seen in the selected session history range available on the model page and keys, including models without published scores.
+
+- TE Where shows how many sessions were left out of the current page when the session list is capped.
+
+## CLI v0.5.87 (2026-12-13)
+
+- A scoped Forget of Codex's saved sign-in or of Claude Code's local history no longer erases quota history that other readings produced after an older engine (CLI 0.5.82 or earlier, as the desktop app bundled) rewrote the ledgers. Those engines drop the per-row provenance when they rewrite `cycles.json` or `pace.json`, so the provenance is now also kept in `cycles-feeds.json` and `pace-feeds.json` beside them, which they never open. Forget and disconnect remove the erased rows from these files too. A row that an older engine itself advanced after this still counts as untracked, because that engine could have read the saved sign-in without recording it.
+
+- The Mac app icon now shows the C2 logo (rocket with the five-step effort ring) on the same dark plate as before.
+
+- A multi-model Grok turn whose model costs conflict with the turn cost now keeps each model's tokens and records the turn cost once, and the AIhot reset fallback wakes an idle engine at its retry deadline when the cached publication cannot be used.
+
+- The All overview now plots your token history when no prices are available, switching the update channel during a check no longer leaves the other channel's answer on screen, and a date-only reset notice stays on the calendar until the end of its day plus 24 hours.
+
+- A date-only reset notice now stays on the calendar and Dock until the end of its day plus 24 hours, Grok history cached by the previous version is read again so each model keeps its tokens, and the AIhot fallback no longer waits on a feed whose tool you do not have.
+
+- The Dock and cockpit refresh of ZCode now fetches for both the pasted key and the saved sign-in instead of waiting out the failure back-off, and a quota snapshot that cannot be read at start-up is no longer overwritten.
+
+- The ZCode quota row no longer disappears after one bad round: an unreadable native snapshot or a skipped provider keeps the last good reading, and the app's refresh button is not held behind the failure back-off.
+
+- The ZCode refresh button now reads at once instead of being answered with the failure cooldown, at most once every 30 seconds.
+
+- A pull-request run that a newer push cancelled no longer leaves a failed "result" check behind: the result job of every Linux producer workflow is skipped when the run is cancelled, while a failed, skipped-by-mistake or newest-cancelled run is still red in linux-ok and modelplan-gates.
+
+- Refresh the public client docs: the Claude Code plugin links to the Toolbay page, the desktop README leads with the native app and marks the Tauri notes as legacy, product-surfaces says Claude Code quota comes from the saved login with the status line as fallback, and the Launch button and Model Map names replace the old ignition button and launch field wording.
+
+- Keep Codex saved-login quota separate from runtime quota during fallback, and withdraw or erase saved-login quota history when its access is revoked or forgotten.
+
+- Use published regional GLM prices for ZCode requests with a verified endpoint and keep ambiguous usage unpriced.
+
+- Use the monochrome TE menu-bar mark and the system context menu for Deck, Glance and app commands when TE is selected.
+
+- Add monochrome TE quota tiles in three sizes, with per-tile Deck entry, peak hatching and hover cards.
+
+- Rocket-only visual scenes and walkthrough steps now report without blocking merges (D681); a PR labelled `skin-split` still has to show zero pixel change on the rocket scenes.
+
+- An opt-in reader black box for ZCode / Z.ai and Codex: `modelplan diagnostics blackbox on` records, on this Mac only, one line per quota read (route, trigger, HTTP status or skip reason, duration, window count, what happened to the last good reading, card state) and, for an odd read, the structure of the answer without any value. Kept 7 days and at most 5 MB; it enters `modelplan diagnostics --share` only as a preview you have read (`--blackbox <preview id>`). `off` deletes everything it recorded.
+
+- ZCode and Codex keep their last successful quota windows through empty or failed refreshes until each window resets. Manual refresh can retry ahead of local backoff while respecting consent, a 30-second interval and server rate limits.
+
+- Route every TE entry (menu-bar mark, its menu, widget tiles and top key, Deck and Glance keys) through one state machine, so each entry has one fixed result and two TE surfaces are never visible on one display.
+
+- Draw the TE Glance (352 × 396) with the same page as the Deck: mark, wordmark, Alerts, Expand / To Deck, one tightest window per subscription and keys 1–4; its Expand key, Command-Return, Command-W and the last Esc ask the host through fixed actions. The availability line stays on one line on both forms and counts what does not fit; readings and cell bars follow the actual remaining amount, and a subscription on overage reads "Overage · resets in …" and goes last, marked pay-as-you-go.
+
+- Limit the TE knob detent haptic to one every 40 ms; detents inside the interval are dropped and the detent the knob rests on always fires.
+
+- Add the TE Glance window: it grows from under the menu-bar mark and shrinks back (interruptible, Reduce Motion fades), and click-away, Esc, ⌘↩, ⌘W and the tear-off drag go through the TE entry state machine; a Deck that is already visible flashes its edge.
+
+- Mount the rocket cockpit through a web skin interface and use semantic selectors for its behaviour tests.
+
+- Separate cockpit behaviour coverage from the frozen rocket appearance checks during the TE skin transition.
+
+- Add an opt-in TE quota Deck in silver and black, with subscription keys, quota read states and a read-only model comparison dial.
+
+- Define the TE silver and black skin tokens for radius, typography and monochrome status.
+
+- Keep published models available for bound subscriptions during retained quota reads and report publication freshness with estimated cost.
+
+- The existing reader black-box diagnostics export now includes one health summary per route and local day. It reports field-type, window-count and percentage-range drift, and links consecutive failures or stale-only rounds to a retained sample.
+
+- Reader updates now run the offline replay contracts for the affected routes in local preflight and required CI, including when shared scheduling or projection code changes.
+
+- Six v1 quota readers now share one automatic refresh scheduler. Manual refresh can retry a local failure earlier while preserving provider limits, and simultaneous refresh requests for the same reader use one dispatch.
+
+- ZCode quota windows can use valid total and remaining counters when the upstream percentage is missing, and keep the full precision of the resulting ratio.
+
+- Measure the TE Deck through the normal entry in the native train and keep the existing cockpit CPU, memory and latency budgets. Archive Rocket-specific layout and interaction checks separately.
+
+- The Mac gates read the list of Rocket-only tests (`rocket-frozen.json`) from main instead of from the pull request under test, so a pull request can no longer exempt its own tests. Rocket-only tests (now including `G3CardMarkAndGapTests`) leave the required legs and run in a separate report-only workflow.
+
+- Reduce idle engine file polling while waking promptly for local changes, revocation and deadline notices.
+
+- Keep Antigravity reset timestamps supplied as seconds or milliseconds, remove previous readings when Antigravity explicitly disables a bucket, and safely discover servers whose app process name points to the language-server executable.
+
+- Read Claude Code's newer session and weekly limits and report uncapped monthly Enterprise spend.
+
+- Keep Copilot quota visible during a transient quota RPC failure and distinguish signed-out accounts, expired credentials, unsupported sign-ins and replies the reader cannot use.
+
+- Keep each subscription's last measured quota, spend or request count for up to 24 hours or its own reset, whichever comes first.
+
+- Introduce the shared quota adapter contract with Claude Code and extend local reader diagnostics to its saved-login route.
+
+- The Developer ID keychain stage now names the failing security subcommand, shows its redacted error text and reports safe facts about the P12 (non-empty, PKCS#12 parse result, unsupported encryption with a re-export hint, identity count) so a failed signing import can be diagnosed without exposing any secret.
+
+- The TE Glance opened from the menu-bar mark now shows its quota screen, Alerts, the Expand / To Deck key, the subscription pager and keys 1–4, drawn by the cockpit page from the same engine data as the Deck. It grows only once the readings are drawn, and a closed Glance keeps no readings.
+
+- Keep other providers' last readings when the final retry recovers the native quota cache.
+
+- OpenCode usage in the cockpit now counts a Claude agent request once even when its Claude session link is written after the request was read, prices DeepSeek requests at the time they were made (published off-peak hours, dated fallback tariff) in both the daily and hourly cost, and no longer reads session titles from the OpenCode database while project labels are off.
+
+- Use catalogue names for known plans and show a localized unknown-plan label for unrecognized IDs.
+
+- Show date-only reset announcements published on their final day, including single-day schedules.
+
+- Keep a held Alerts key from acknowledging reminders, expose the unread count and consent or Settings follow-ups, and use supplemental published model names in TE Usage and Where. Show an all-read title in TE Alerts and leave the upper readings area blank when there are no quota rows.
+
+- The TE Deck lists reminders below the active page, lights the unread lamp for quota cautions, and remembers which cycles you have acknowledged.
+
+- The TE Deck names quota read locations before consent and gives readers that need native approval a clear Subscriptions action.
+
+- Glance’s title now includes a next-page button when subscriptions span more than one page.
+
+- The TE Deck Models page displays published effort ladders and a wireframe view, with read-only previews of ability, cost, and speed.
+
+- The Deck and Glance early run-out warning now states the fact only ("ZCode Week out in 2d 5h (at current pace)") and no longer says which subscription to use first or next, because subscriptions differ in models, ability and price.
+
+- The TE app opens dedicated Settings and About panels with appearance, accessibility, feedback, update channel, and subscription controls.
+
+- TE subscription management shows each supported reading route and disclosure, opens secure native key entry where available, and confirms revocation or removal.
+
+- The TE Deck Usage page shows local usage by subscription and model, with hourly, daily, and weekly bars and each model’s share of the selected subscription.
+
+- The TE Deck Where page lists local sessions above their projects, follows the selected range and subscription, and respects the Project names setting. Subscription project totals include activity outside the displayed session list.
+
+- Recover recorded ZCode pricing endpoints for matching indexed usage without counting the requests again.
+
+- Use recorded regional ZCode prices in session and project costs while keeping unidentified usage unpriced.
+
 ## CLI v0.5.86 (2026-12-10)
 
 - The publication reader accepts an optional `models[].pricesByProvider` (client-v1.6): the same model's list price per maker endpoint, such as Z.ai and BigModel for GLM, beside the unchanged default `price`.

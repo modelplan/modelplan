@@ -112,7 +112,9 @@
         "StaticDockPresentationTests",
         "SubscriptionCatalogueOwnershipTests",
         "T2MaterialSeamTests",
+        "TEDetentGateTests",
         "TEEntryRouterTests",
+        "TEGlanceGeometryTests",
         "TEWidgetLayoutTests",
         "U8ConsentJourneyTests",
         "WP15WidgetCardStateTests"
@@ -201,6 +203,10 @@
         "DockCodexRuntimeRealServerTests/testSameRuntimeMemberUpdatesTheOpenCard": {
           "leg": "headless",
           "reason": "requires the real synthetic-test CLI supplied and required by the U11 workflow"
+        },
+        "TEGlanceMountTests/testD695F01MarkClickRendersAQuotaRowAndThePagerFromTheEngineReply": {
+          "leg": "gui",
+          "reason": "requires the canonical official cockpit and generated pins supplied by the hosted desktop cockpit tests"
         },
         "U6StatusItemFrameTests/testHostedStatusItemTitleChangePublishesLastSettledTopFrame": {
           "leg": "gui",

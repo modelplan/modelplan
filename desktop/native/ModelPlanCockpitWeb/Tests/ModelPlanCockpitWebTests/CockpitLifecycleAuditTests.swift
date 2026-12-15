@@ -62,6 +62,53 @@ import ModelPlanWire
     page.verificationReceive(try reply(load, type: "ready", sequence: 1), source: source)
   }
 
+  /// macrevb-1785-1 (b15): the engine connection is lost while the Deck shows data. The coordinator marks the page busy and
+  /// clears it to an unknown floor. Once the page acknowledges the clear (no private view left) its waiting state stays on
+  /// screen with the busy line, instead of a withdrawn web view (a blank Deck) for the whole restart; the old data is gone
+  /// and no data can reach it until a context is adopted. Busy ending (a requested stop) withdraws it again.
+  func testB15AShownDeckClearedForAnEngineRestartKeepsItsWaitingStateVisible() async throws {
+    let icon = try menuBarIcon()
+    let page = try page(try bundle(), reduceMotion: true, icon: icon)
+    defer { page.discard() }
+    var sent: [(raw: String, complete: (CockpitDeliveryResult) -> Void)] = [], delivered = 0
+    page.verificationNoWindowClock = { 1_000 }
+    page.verificationNoWindowArm = { _, _ in {} }
+    page.verificationNoWindowDelivery = { raw, complete in sent.append((raw, complete)) }
+    func drain() { while delivered < sent.count { delivered += 1; sent[delivered - 1].complete(.accepted) } }
+    func type(_ raw: String) -> String? { (try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any])?["type"] as? String }
+    page.open(); detachSyntheticLoad(page)
+    let window = try XCTUnwrap(page.window)
+    for _ in 0..<150 where !window.occlusionState.contains(.visible) { try await Task.sleep(for: .milliseconds(20)) }
+    guard window.occlusionState.contains(.visible) else { throw XCTSkip("the window server reports the panel occluded") }
+    try readyReply(page); drain()
+    let web = try XCTUnwrap(page.verificationWebView)
+    page.display(try fixture(), ticket: try XCTUnwrap(page.queryTicket)); let shownData = try XCTUnwrap(sent.last).raw; drain()
+    page.verificationReceive(try reply(shownData, type: "rendered", sequence: 2), source: source); drain()
+    XCTAssertFalse(web.isHidden, "the Deck shows its data")
+    // The coordinator's order on a lost connection: busy first, then the clear to an unknown floor.
+    page.setEngineBusy(true); drain()
+    let before = sent.count
+    let clearing = Task { @MainActor in await page.clearPrivateViews(adopting: nil) }
+    for _ in 0..<1_000 where sent.count == before { await Task.yield() }
+    let clear = try XCTUnwrap(sent.last); XCTAssertEqual(type(clear.raw), "clear")
+    XCTAssertTrue(web.isHidden, "withdrawn at once, before the page has acknowledged the clear")
+    drain()
+    page.verificationReceive(try reply(clear.raw, type: "cleared", sequence: 3), source: source)
+    await clearing.value
+    XCTAssertNil(page.queryTicket, "an unknown floor takes no data")
+    XCTAssertTrue(page.bridge.clearedAwaitingFloor)
+    XCTAssertFalse(web.isHidden, "the cleared page's waiting state stays on screen during the restart")
+    let afterClear = sent.drop(while: { $0.raw != clear.raw }).dropFirst()
+    let busyShell = try XCTUnwrap(afterClear.last { type($0.raw) == "shell" }, "the cleared page is sent its busy line")
+    let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(busyShell.raw.utf8)) as? [String: Any])
+    XCTAssertEqual(fields["busy"] as? Bool, true)
+    XCTAssertFalse(afterClear.contains { type($0.raw) == "display" }, "no data reaches the cleared page")
+    drain()
+    page.setEngineBusy(false)
+    XCTAssertTrue(web.isHidden, "without a restart in progress a page with an unknown floor is withdrawn again")
+    XCTAssertEqual(failures, [])
+  }
+
   /// Post-merge 887: a bundle admitted earlier whose index.html is gone when the page loads fails as a bundle problem
   /// (`bundleResource`), not as a generic navigation failure, so the notice can ask for a reinstall.
   func testABundledFileThatDisappearsAfterAdmissionFailsAsABundleResource() async throws {

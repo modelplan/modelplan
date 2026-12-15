@@ -145,6 +145,25 @@ class DriveTests(unittest.TestCase):
         self.assertEqual(result['cleanup']['outcome'], 'cleaned', result['cleanup'])
         self.assertFalse((self.args.output / '.work').exists())
 
+    def test_failed_scenario_surfaces_its_check_code_in_log_and_manifest(self):
+        # A hosted-runner flake showed only the generic scenario-assertion; the specific require() code
+        # the worker records in its evidence must reach the driver's log line and the manifest.
+        stub = self.root / 'stub_worker.py'
+        stub.write_text('import json, sys\n'
+                        'c = json.load(open(sys.argv[2]))\n'
+                        "json.dump(dict(outcome='fail', reason='scenario-assertion', failureClass='EngineFailure',"
+                        " checkCode='startup-cleanup-not-retried'), open(c['result'], 'w'))\n")
+        self.args.scenario_timeout = 15
+        log = io.StringIO()
+        with patch.object(drive, 'IDS', ['U3-shared-revoke-receipt']), patch.object(drive, '__file__', str(stub)), \
+             contextlib.redirect_stderr(log):
+            status, result = self.execute()
+        self.assertEqual(status, 1)
+        entry = result['scenarios'][0]
+        self.assertEqual((entry['outcome'], entry['reason']), ('fail', 'scenario-assertion'))
+        self.assertEqual(entry.get('checkCode'), 'startup-cleanup-not-retried')
+        self.assertIn('"checkCode": "startup-cleanup-not-retried"', log.getvalue())
+
     def test_absolute_deadline_marks_active_case_timeout_and_rest_not_run(self):
         clock = DriverClock()
         self.args.deadline = clock.time() + 17  # 15s cleanup reserve, 2s work
