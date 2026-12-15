@@ -157,6 +157,8 @@ import ModelPlanTEWindowLayout
 
     func testAboutShowsTheFourUpdateStatesAndNeverOffersWhatItCannotDo() {
         typealias Row = TEAboutSection.UpdateRow
+        XCTAssertEqual(Row.make(state: .notChecked, version: nil, automatic: true, serviceAvailable: true), .notChecked)
+        XCTAssertEqual(Row.make(state: .unavailable, version: nil, automatic: true, serviceAvailable: true), .unavailable)
         XCTAssertEqual(Row.make(state: .current, version: nil, automatic: true, serviceAvailable: true), .latest)
         XCTAssertEqual(Row.make(state: .checking, version: nil, automatic: true, serviceAvailable: true), .checking)
         XCTAssertEqual(Row.make(state: .current, version: nil, automatic: false, serviceAvailable: true), .off)
@@ -195,6 +197,36 @@ import ModelPlanTEWindowLayout
         XCTAssertEqual(section.page.controls.compactMap { $0 as? TEWindowLink }.count, 3)
     }
 
+    func testWindowDetailsTrackReaderCountAndExposeOneSentencePerRow() async throws {
+        let editor = try await editor()
+        try await editor.commit(SettingsB21Edit.language(.chinese))
+        var context = editor.context
+        context.subscriptions = [.init(id: "codex", name: .init("Codex", "Codex"), vendor: "openai",
+                                       source: .fresh, tool: "codex", readRoute: .runtimeRpc)]
+        context.refreshHistory = [.init(relativeTime: "10:41", scope: "Codex", outcome: "正常", reason: "")]
+        editor.update(context: context)
+        let section = TEDiagnosticsSection(editor: editor, finish: .silver)
+        let page = section.page
+        page.frame = NSRect(x: 0, y: 0, width: 464, height: 600)
+        page.layoutSubtreeIfNeeded()
+        func labels() -> [String] {
+            page.subviews.flatMap { $0.subviews }.compactMap { $0.accessibilityLabel() }
+        }
+        XCTAssertEqual(labels().filter { $0.contains("Codex") && $0.contains("本机登录") && $0.contains("正常") }.count, 1)
+        XCTAssertEqual(labels().filter { $0.contains("10:41") && $0.contains("Codex") }.count, 1)
+        let firstHeight = page.contentHeight
+        context.subscriptions.append(.init(id: "zai", name: .init("ZCode", "ZCode"), vendor: "glm",
+                                           source: .unavailable, causeCode: "login_expired", tool: "zai", readRoute: .runtimeRpc))
+        context.refreshHistory?.append(.init(relativeTime: "10:42", scope: "ZCode", outcome: "读不到", reason: "登录过期"))
+        editor.update(context: context)
+        page.layoutSubtreeIfNeeded()
+        XCTAssertEqual(page.contentHeight - firstHeight, 28 + 24)
+        XCTAssertEqual(labels().filter { $0.contains("ZCode") && $0.contains("读不到") }.count, 2)
+        context.refreshHistory = [.init(relativeTime: "10:43", scope: "Kimi", outcome: "正常", reason: "")]
+        editor.update(context: context)
+        XCTAssertTrue(labels().contains { $0.contains("10:43") && $0.contains("Kimi") })
+    }
+
     func testCaptureGeneralWhenRequested() async throws {
         guard let destination = ProcessInfo.processInfo.environment["TEGENERAL_OUTPUT"] else {
             throw XCTSkip("Set TEGENERAL_OUTPUT to capture the General page")
@@ -229,6 +261,8 @@ import ModelPlanTEWindowLayout
             context.capabilities.appCacheClearAvailable = true
             context.capabilities.diagnosticsExportAvailable = true
             context.about = SettingsAbout(appVersion: "1.0.0-beta.4", cliVersion: "0.5.31", cliState: .ready)
+            context.about.buildNumber = "214"
+            context.about.cliExecutablePath = "/opt/homebrew/bin/modelplan"
             context.licenseNotices = [.init(component: "DM Sans", license: "OFL", text: "Synthetic notice")]
             context.updateState = .current
             context.availableUpdateVersion = "1.0.0-beta.5"
@@ -281,7 +315,7 @@ import ModelPlanTEWindowLayout
                 XCTAssertEqual(frame.bodyView.frame.minX + 8, 184, "the content column starts at 184")
                 window.displayIfNeeded()
                 let chrome = try XCTUnwrap(window.contentView?.superview)
-                let bounds = chrome.bounds
+                var bounds: NSRect { chrome.bounds }
                 if name == "general" {
                     XCTAssertEqual(bounds.height, 475, accuracy: 0.5)
                 }
@@ -295,7 +329,7 @@ import ModelPlanTEWindowLayout
                 }
                 if name == "about" {
                     let states: [(String, SettingsUpdateState)] = [("latest", .current), ("available", .available),
-                        ("checking", .checking), ("failed", .failed), ("unavailable", .unavailable), ("off", .notChecked)]
+                        ("checking", .checking), ("not-checked", .notChecked), ("failed", .failed), ("unavailable", .unavailable), ("off", .notChecked)]
                     for (label, state) in states where !english || label == "latest" {
                         if label == "off" {
                             try await editor.store.update { $0.automaticUpdates = false }
@@ -309,9 +343,38 @@ import ModelPlanTEWindowLayout
                         frame.layoutSubtreeIfNeeded()
                         let button = try XCTUnwrap(section.page.controls.compactMap { $0 as? NSButton }.first)
                         XCTAssertEqual(button.isEnabled, label != "checking" && label != "unavailable", label)
+                        if !english { XCTAssertEqual(bounds.height, 634, accuracy: 0.5) }
                         try capture("about-" + label)
                     }
                     continue
+                }
+                if name == "diagnostics" {
+                    try capture("diagnostics-waiting")
+                    let initial = context.subscriptions
+                    context.subscriptions = [
+                        initial[0],
+                        .init(id: "claude", name: .init("Claude Code", "Claude Code"), vendor: "claude", source: .fresh,
+                              tool: "claude", readRoute: .savedLoginApi, observedAt: time(41)),
+                        initial[1],
+                        .init(id: "antigravity", name: .init("Antigravity", "Antigravity"), vendor: "antigravity", source: .fresh,
+                              tool: "antigravity", readRoute: .runtimeRpc, observedAt: time(40)),
+                        .init(id: "deepseek", name: .init("DeepSeek", "DeepSeek"), vendor: "deepseek", source: .fresh,
+                              tool: "deepseek", readRoute: .apiKeyApi, observedAt: time(39), payAsYouGo: true),
+                        initial[2],
+                    ]
+                    context.refreshHistory = [
+                        .init(relativeTime: "10:07", scope: "公司 ZCode", outcome: "读不到", reason: "登录过期（401）"),
+                        .init(relativeTime: "10:40", scope: "Antigravity", outcome: "正常", reason: ""),
+                        .init(relativeTime: "10:41", scope: "Claude Code", outcome: "正常", reason: ""),
+                        .init(relativeTime: "10:41", scope: "Codex", outcome: "正常", reason: ""),
+                    ]
+                    try await editor.store.update { $0.subscriptions.hiddenIDs.insert("kimi") }
+                    editor.update(context: context)
+                    await editor.reload()
+                    section.page.layoutSubtreeIfNeeded()
+                    frame.setBodyHeight(section.page.contentHeight, reduceMotion: true)
+                    frame.layoutSubtreeIfNeeded()
+                    XCTAssertEqual(chrome.bounds.height, 657, accuracy: 0.5)
                 }
                 try capture(name)
                 if name == "general", !english {

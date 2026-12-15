@@ -150,6 +150,7 @@ cp -R "$output_dir/build-arm64/arm64-apple-macosx/$configuration/ModelPlanAppInt
 if [ "$edition" = official ]; then
     cp -R "$output_dir/build-arm64/arm64-apple-macosx/$configuration/ModelPlanOfficialDock_ModelPlanOfficialDock.bundle" "$app/Contents/Resources/"
     cp -R "$output_dir/build-arm64/arm64-apple-macosx/$configuration/ModelPlanTEShellVisuals_ModelPlanTEShellVisuals.bundle" "$app/Contents/Resources/"
+    cp -R "$output_dir/build-arm64/arm64-apple-macosx/$configuration/ModelPlanTEMarks_ModelPlanTEMarks.bundle" "$app/Contents/Resources/"
     cp -R "$output_dir/build-arm64/arm64-apple-macosx/$configuration/ModelPlanTEWindowLayout_ModelPlanTEWindowLayout.bundle" "$app/Contents/Resources/"
 else
     find "$app/Contents/Resources/ModelPlanAppIntegration_ModelPlanAppIntegration.bundle" -type f \

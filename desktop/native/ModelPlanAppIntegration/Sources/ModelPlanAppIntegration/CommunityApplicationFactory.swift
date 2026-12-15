@@ -37,6 +37,9 @@ import ModelPlanSettings
         if let size = try? infoURL.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 65536,
            let data = try? Data(contentsOf: infoURL), data.count <= 65536,
            let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] {
+            if let build = info["CFBundleVersion"] as? String, info["CFBundleShortVersionString"] != nil {
+                context.about.buildNumber = build
+            }
             context.about.appVersion = info["CFBundleShortVersionString"] as? String ?? info["CFBundleVersion"] as? String ?? "unknown"
         }
         context.licenseNotices = CommunityBundledNotices.load(bundle: bundle)

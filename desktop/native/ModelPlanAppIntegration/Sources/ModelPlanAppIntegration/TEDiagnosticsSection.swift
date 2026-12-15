@@ -12,7 +12,7 @@ import ModelPlanWire
     private let editor: SettingsEditor
     private let finish: TEWindowFrame.Finish
     private var observer: UUID?
-    private var structure = ""
+    private var structure: [[String]] = []
 
     init(editor: SettingsEditor, finish: TEWindowFrame.Finish) {
         self.editor = editor
@@ -51,8 +51,12 @@ import ModelPlanWire
         let t = TESettingsText(english: language == .english)
         switch sub.readRoute {
         case .apiKeyApi?: return t("API 密钥", "API key")
-        case nil: return ""
-        default: return t("本机登录", "Local sign-in")
+        case .savedLoginApi?, .runtimeRpc?: return t("本机登录", "Local sign-in")
+        case .localLog?, .localSqlite?: return t("本机记录", "Local data")
+        case .statusLine?: return t("状态栏", "Status line")
+        case .browserSession?: return t("浏览器", "Browser")
+        case .manual?: return t("手动", "Manual")
+        case nil, .knownUnknown?, .unknown?: return ""
         }
     }
 
@@ -63,18 +67,34 @@ import ModelPlanWire
         let time = DateFormatter()
         time.dateFormat = "HH:mm"
         let t = TESettingsText(english: p.language == .english)
-        let readerRows = c.subscriptions.map { sub -> TESettingsRow in
+        let readers = c.subscriptions
+        let attempts = (c.refreshHistory ?? []).suffix(12).reversed()
+        let values = readers.map { sub in
             let hidden = hiddenIDs.contains(sub.id)
             let last = (hidden ? nil : sub.observedAt).map(time.string(from:)) ?? "—"
-            let how = Self.how(sub, language: p.language)
-            let value = TEWindowValueText(Self.state(sub, hidden: hidden, language: p.language) + "  " + last, finish: finish)
-            return .init(id: "reader-" + sub.id, title: sub.name.value(p.language), note: how, controls: [value])
+            return [sub.name.value(p.language), Self.how(sub, language: p.language),
+                    Self.state(sub, hidden: hidden, language: p.language), last, sub.vendor, sub.tool]
         }
-        let history = (c.refreshHistory ?? []).suffix(12).reversed().enumerated().map { index, attempt -> TESettingsRow in
+        let key = [[p.language.rawValue]] + values + attempts.map { [$0.scope, $0.relativeTime, $0.outcome, $0.reason] }
+        guard key != structure else { return }
+        structure = key
+        let zai = Bundle.main.object(forInfoDictionaryKey: "zaiMarkEnabled") as? Bool ?? false
+        let readerRows = zip(readers, values).map { sub, fields -> TEWindowTable.Row in
+            let hidden = hiddenIDs.contains(sub.id)
+            let vendor = sub.vendor == "anthropic" ? "claude" : sub.vendor
+            let mark = StaticDockPreviewHost.teVendorMark(vendor, zaiMarkEnabled: zai)
+                ?? StaticDockPreviewHost.teVendorMark(sub.tool, zaiMarkEnabled: zai)
+            return .init(name: fields[0], method: fields[1], status: fields[2], time: fields[3],
+                         failure: !hidden && sub.source == .unavailable, muted: hidden, vendor: vendor, mark: mark)
+        }
+        let history = attempts.map { attempt -> TEWindowTable.Row in
             let outcome = [attempt.outcome, attempt.reason].filter { !$0.isEmpty }.joined(separator: " · ")
-            return .init(id: "refresh-\(index)", title: attempt.scope, note: attempt.relativeTime,
-                         controls: [TEWindowValueText(outcome, finish: finish)])
+            return .init(name: attempt.scope, status: outcome, time: attempt.relativeTime)
         }
+        let readerHeading = readers.isEmpty ? t("还没有订阅", "No subscriptions yet")
+            : t("\(readers.count) 个订阅", readers.count == 1 ? "1 subscription" : "\(readers.count) subscriptions")
+        let historyHeading = history.isEmpty ? t("还没有刷新记录", "No refreshes yet")
+            : t("\(history.count) 条记录", history.count == 1 ? "1 entry" : "\(history.count) entries")
         func help(_ id: String, _ title: String, _ note: String, _ label: String) -> TESettingsRow {
             let link = TEWindowLink(label, finish: finish)
             link.setAccessibilityLabel(title)
@@ -82,15 +102,11 @@ import ModelPlanWire
             link.action = #selector(openHelp)
             return .init(id: id, title: title, note: note, controls: [link])
         }
-        let key = [p.language.rawValue, readerRows.map(\.title).joined(), String(describing: readerRows.map { ($0.note, ($0.controls.first as? TEWindowValueText)?.text ?? "") }),
-                   history.map(\.id).joined(), history.map { ($0.controls.first as? TEWindowValueText)?.text ?? "" }.joined()].joined(separator: "|")
-        guard key != structure else { return }
-        structure = key
         page.setGroups([
-            .init(id: "readers", title: t("读取器", "READERS"), rows: readerRows.isEmpty
-                ? [.init(id: "none", title: t("还没有订阅", "No subscriptions yet"))] : readerRows),
-            .init(id: "history", title: t("最近刷新", "RECENT REFRESHES"), rows: history.isEmpty
-                ? [.init(id: "none", title: t("还没有刷新记录", "No refreshes yet"))] : history),
+            .init(id: "readers", title: t("读取器", "READERS"),
+                  content: TEWindowTable(heading: readerHeading, rows: readerRows, history: false, finish: finish)),
+            .init(id: "history", title: t("最近刷新", "RECENT REFRESHES"),
+                  content: TEWindowTable(heading: historyHeading, rows: history, history: true, finish: finish)),
             .init(id: "help", title: t("授权帮助", "AUTHORISATION HELP"), rows: [
                 help("disk", t("完全磁盘访问", "Full Disk Access"), t("Antigravity 要它才能读本机记录", "Antigravity needs it to read its local records"), t("怎么打开 ↗", "How to turn it on ↗")),
                 help("keychain", t("钥匙串", "Keychain"),
@@ -98,9 +114,8 @@ import ModelPlanWire
                        "Claude Code keeps its sign-in in the Keychain; macOS asks once, choose Always Allow"), t("说明 ↗", "Details ↗")),
                 help("signin", t("登录过期", "Signed out"), t("在那个工具里重新登录，再回来按“重试”", "Sign in again in that tool, then come back and press Retry"), t("说明 ↗", "Details ↗")),
             ]),
-            .init(id: "foot", title: "", rows: [
-                .init(id: "export", title: t("要发给我们看：关于 › 导出诊断…", "To send it to us: About › Export Diagnostics…")),
-            ]),
+            .init(id: "foot", content: TEWindowFooter(
+                t("要发给我们看：关于 › 导出诊断…", "To send it to us: About › Export Diagnostics…"), finish: finish)),
         ])
     }
 

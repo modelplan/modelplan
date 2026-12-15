@@ -77,6 +77,9 @@ public enum SettingsArchitecture: String, Sendable { case appleSilicon, intelUnt
 public enum SettingsDiagnosticCode: String, Sendable { case permissionDenied, unsupported, stale, cliUnavailable, readerUnavailable }
 public struct SettingsAbout: Sendable {
     public var appVersion: String, cliVersion: String
+    /// Local display metadata only. Neither field goes into diagnosticText.
+    public var buildNumber: String?
+    public var cliExecutablePath: String?
     public var macOSVersion = "unknown"
     public var enabledReaders = Set<SettingsReaderID>()
     /// Explicitly enabled runtime reader IDs; never populated from detection or local consent flags.
@@ -107,6 +110,10 @@ public struct SettingsAbout: Sendable {
         let readers = Set(SettingsReaderID.allCases.filter { enabledReaders.contains($0) }.map(\.rawValue))
             .union(enabledConnectionTools.map(\.rawValue)).sorted()
         return "app=\(diagnosticVersion(appVersion))\ncli=\(diagnosticVersion(cliVersion))\nmacOS=\(diagnosticVersion(macOSVersion))\nreaders=\(readers.joined(separator: ","))\nerrors=\(recentErrorCodes.prefix(8).map(\.rawValue).joined(separator: ","))"
+    }
+    public var displayCLIVersion: String? {
+        let value = safeVersion(cliVersion)
+        return value == "unknown" ? nil : value
     }
     public var cliStatus: SettingsText {
         switch cliState {
