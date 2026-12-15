@@ -497,7 +497,8 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 		return err
 	}
 	lease.hold()
-	// A reading thrown away unpublished because consent changed gives its reservation back (readinglease.go).
+	// A reading whose fenced publish was refused (consent.ErrChanged: nothing was published) gives its reservation back
+	// (readinglease.go). A revoked grant (StillValid false) keeps it: that read was sent and the floor protects the provider.
 	discard := func(keep bool) {
 		if !lease.release(keep) {
 			return
@@ -536,7 +537,7 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 	login := loginStamp(provider, profile)
 	out := n.Managed(call, nativeClient, readerContext{Paths: p, Grant: g, Profile: profile, ProfileKey: profileKey, Previous: previous, Now: now})
 	if g.StillValid != nil && !g.StillValid() {
-		discard(out.Entry.Status != "ok" || !out.RetryAfter.IsZero())
+		// A read already sent, then stopped by a revoked grant: its reservation stays (TestManagedRevocationDiscardsInFlightResult).
 		return errors.New("reader consent changed")
 	}
 	e := out.Entry
@@ -661,8 +662,7 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 	lease.hold()
 	keepWait := e.Status != "ok" || !out.RetryAfter.IsZero()
 	if g.StillValid != nil && !g.StillValid() {
-		discard(keepWait)
-		return errors.New("reader consent changed")
+		return errors.New("reader consent changed") // same: a revocation keeps the reservation of the read it stopped
 	}
 	publish := func() error {
 		if err := saveReaderState(p.Cache, s); err != nil {
