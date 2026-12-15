@@ -328,6 +328,19 @@ import XCTest
     XCTAssertEqual(rig.shell.frames.count, 2)
   }
 
+  func testTheShellGetsEveryFieldThePageSent() throws {
+    let rig = try Rig()
+    var message = rig.frameMessage(.m, focus: "knob")
+    var frame = try XCTUnwrap(message["frame"] as? [String: Any])
+    frame["previewTier"] = "XH"; frame["recommendedTier"] = "H"; frame["sliderPosition"] = 1
+    // More than any Deck has parts: the limits of a reply leave room for them.
+    frame["legends"] = (1...24).map { ["partId": "key-\($0)", "text": "GPT\nSol", "detail": "XH", "icon": "openai", "recommended": true, "dimmed": false] as [String: Any] }
+    message["frame"] = frame
+    rig.post(message)
+    let shown = try JSONSerialization.jsonObject(with: JSONEncoder().encode(XCTUnwrap(rig.shell.frames.last)))
+    XCTAssertEqual(shown as? NSDictionary, frame as NSDictionary)
+  }
+
   // MARK: a new view
 
   func testAClearWithAnInputInFlightLeavesTheOldViewBehind() throws {
