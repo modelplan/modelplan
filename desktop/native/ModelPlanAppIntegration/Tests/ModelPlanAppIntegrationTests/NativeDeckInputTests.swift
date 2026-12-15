@@ -81,6 +81,46 @@ extension NativeDeckInputTests {
 }
 
 extension NativeDeckInputTests {
+    func testFocusRingFollowsNavigationRatherThanInitialResponderOrShortcuts() throws {
+        _ = NSApplication.shared
+        let deck = try NativeDeckMount(appearance: .init(theme: .day, locale: .en, profile: .full, skin: .teSilver))
+        let window = NSWindow(contentRect: deck.surfaceBounds, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        deck.install(WKWebView(), in: try XCTUnwrap(window.contentView))
+        deck.place(in: deck.surfaceBounds, scale: 1)
+        let frame = HardwareFrame(context: "synthetic", viewRevision: 1, lamps: [], disabled: [],
+                                  currentTier: .h, sliderPosition: 1, a11ySummary: "Summary")
+        deck.input.fullKeyboardAccess = { false }
+        deck.apply(frame)
+        let lever = try XCTUnwrap(deck.input.parts["range-lever"])
+        XCTAssertTrue(window.makeFirstResponder(lever))
+        func press(_ code: UInt16, _ text: String, flags: NSEvent.ModifierFlags = []) throws {
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: text,
+                charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
+            XCTAssertTrue(deck.routeKey(event))
+        }
+        deck.input.fullKeyboardAccess = { true }
+        XCTAssertEqual(deck.input.focusRing, "range-lever")
+        deck.input.fullKeyboardAccess = { false }
+        XCTAssertNil(deck.input.focusRing)
+        try press(18, "1", flags: .command)
+        XCTAssertNil(deck.input.focusRing)
+        try press(124, "\u{F703}")
+        XCTAssertEqual(deck.input.focusRing, "range-lever")
+        let point = CGPoint(x: lever.bounds.midX, y: lever.bounds.midY)
+        deck.input.begin(lever, at: point)
+        deck.input.end(lever, at: point)
+        XCTAssertNil(deck.input.focusRing)
+        try press(48, "\t")
+        XCTAssertNotNil(deck.input.focusRing)
+        deck.clear()
+        deck.apply(frame)
+        XCTAssertTrue(window.makeFirstResponder(lever))
+        XCTAssertNil(deck.input.focusRing)
+    }
+
     func testWindowShortcutsAndLCDTabHandoff() throws {
         _ = NSApplication.shared
         let deck = try NativeDeckMount(appearance: .init(theme: .day, locale: .en, profile: .full, skin: .teSilver))

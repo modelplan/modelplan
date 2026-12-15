@@ -121,6 +121,10 @@ struct DeckTierTarget {
     var parts: [String: DeckPartView] = [:]
     private var order: [String] = []
     private var focused: String?
+    // AppKit can assign a first responder when a panel opens. Keep that focus for
+    // routing and accessibility, but wait for navigation before drawing its ring.
+    private var keyboardNavigation = false
+    var fullKeyboardAccess: () -> Bool = { NSApp?.isFullKeyboardAccessEnabled == true }
     private var held: DeckPartView?
     private var gen = 0
     private var mode: TEKnobDragMode?
@@ -198,6 +202,7 @@ struct DeckTierTarget {
         timer = nil
         if deck.window?.firstResponder is DeckPartView { deck.window?.makeFirstResponder(nil) }
         focused = nil
+        keyboardNavigation = false
         for view in parts.values {
             view.enabled = false
             view.setAccessibilityEnabled(false)
@@ -256,7 +261,9 @@ struct DeckTierTarget {
         }
         deck.lcd.setAccessibilityLabel(frame.a11ySummary)
         switch frame.focus {
-        case .focusExit(let exit): advance(from: exit.partId, backwards: exit.direction == .prev)
+        case .focusExit(let exit):
+            keyboardNavigation = true
+            advance(from: exit.partId, backwards: exit.direction == .prev)
         case .focusRequest(let request): choose(request.partId)
         case nil:
             if let view = deck.window?.firstResponder as? DeckPartView, !view.enabled {
@@ -322,7 +329,14 @@ struct DeckTierTarget {
         if knob.capPressed { values["knob"] = .knob }
         return values
     }
-    var focusRing: String? { focused }
+    var focusRing: String? { keyboardNavigation || fullKeyboardAccess() ? focused : nil }
+
+    private func setKeyboardNavigation(_ enabled: Bool) {
+        guard keyboardNavigation != enabled else { return }
+        keyboardNavigation = enabled
+        refresh()
+    }
+
     private func point(_ p: CGPoint, in view: NSView) -> TEPoint {
         TEPoint(p.x - view.bounds.midX, p.y - view.bounds.midY)
     }
@@ -330,6 +344,7 @@ struct DeckTierTarget {
         hypot(max(0, -p.x, p.x - view.bounds.width), max(0, -p.y, p.y - view.bounds.height))
     }
     func begin(_ view: DeckPartView, at p: CGPoint, forceTouch: Bool = false) {
+        setKeyboardNavigation(false)
         guard deck.lastFrame != nil, view.enabled else { return }
         if held != nil { cancel(.lostCapture) }
         if view.part.kind == .knob, point(p, in: view).length > Self.params.knob.rimOuterRadiusPt {
@@ -431,6 +446,7 @@ struct DeckTierTarget {
         refresh()
     }
     func scroll(_ event: NSEvent) {
+        setKeyboardNavigation(false)
         if event.hasPreciseScrollingDeltas {
             let phase: TEScrollPhase = !event.momentumPhase.isEmpty ? .momentum :
                 event.phase.contains(.began) ? .began : event.phase.contains(.ended) ? .ended :
@@ -477,6 +493,10 @@ struct DeckTierTarget {
         let names: [UInt16: String] = [53:"Escape", 36:"Enter", 76:"Enter", 49:" ", 48:"Tab",
                                       123:"ArrowLeft", 124:"ArrowRight", 125:"ArrowDown", 126:"ArrowUp", 115:"Home", 119:"End"]
         guard let key = names[event.keyCode] ?? event.charactersIgnoringModifiers?.lowercased() else { return false }
+        if down, flags.intersection([.command, .control, .option]).isEmpty,
+           key == "Tab" || key.hasPrefix("Arrow") {
+            setKeyboardNavigation(true)
+        }
         if down, key == "Escape", held != nil { cancel(.escape); return true }
         if !command && inLCD && key != "Escape" { return false }
         if flags.contains(.control) || flags.contains(.function) && key.count == 1 { return false }
