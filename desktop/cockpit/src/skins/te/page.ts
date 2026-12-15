@@ -47,8 +47,8 @@ export interface TEPage {
   render(c: TE, v: PageContext): PageView | undefined;
   onReselect?(): void;
   onLeave?(): void;
-  /** A new delivery arrived from the host. */
-  onDelivery?(now: number): void;
+  /** A new delivery arrived from the host. `deliveredAt` is the local day its ranges were counted on (countedDay). */
+  onDelivery?(deliveredAt: number): void;
   /** The next instant this page's reading changes by itself; Infinity when it never does. */
   nextDeadline?(c: TE): number;
   clear?(): void;

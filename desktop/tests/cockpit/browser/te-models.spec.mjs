@@ -98,6 +98,17 @@ test('K3: the knob uses the Go comparison even when the published index falls', 
   expect(await receive('tick', { nowUnixMs: String(+midnight), reason: 'deadline' })).toBe(true);
   await expect(values).toHaveText(['—', '—', '—']);
   await expect(dial).toBeDisabled();
+
+  // AUD-02: the ranking and the current effort belong to the day the engine counted, not to the reply's arrival.
+  await page.clock.setFixedTime(midnight);
+  for (const calculatedOn of [data.calculatedOn, undefined]) {
+    expect(await receive('display', { data: { ...data, calculatedOn } })).toBe(true);
+    await expect(values).toHaveText(['—', '—', '—']);
+    await expect(dial).toBeDisabled();
+  }
+  data.calculatedOn = '2026-11-05';
+  expect(await receive('display', { data })).toBe(true);
+  await expect(dial).toBeEnabled();
 });
 
 test('D697 and D698: the Models key opens the effort ladder, toggles its wireframe, and previews without applying an effort', async ({ page }) => {

@@ -350,11 +350,24 @@ test.describe('Local time outside UTC', () => {
     await expect(rows.getByText(/Share \d+%/)).toHaveCount(0);
     await expect(chart.getByText('No recorded usage')).toBeVisible();
 
+    // AUD-02: the kept reply drawn again on the new day keeps yesterday's date; one that does not say its day has no
+    // model ranking to date.
+    await page.clock.setFixedTime(midnight);
+    expect(await receive('display', { data })).toBe(true);
+    await expect(rows.getByRole('row')).toHaveCount(0);
+    await page.getByRole('button', { name: '7 days', exact: true }).press('Enter');
+    await expect(rows.getByRole('row').filter({ hasText: 'Alpha' })).toContainText('Share 60%');
+    await expect(chart.getByText(/As of Nov 4, 2026/)).toBeVisible();
+    expect(await receive('display', { data: { ...data, calculatedOn: undefined } })).toBe(true);
+    await expect(rows.getByRole('row')).toHaveCount(0);
+    await expect(chart.getByText(/As of /)).toHaveCount(0);
+    await page.getByRole('button', { name: 'Today', exact: true }).press('Enter');
+
+    data.calculatedOn = '2026-11-05';
     cost.daily.push(bucket('2026-11-05', 'codex', 200));
     cost.hourly.push(bucket('2026-11-05T08:00:00Z', 'codex', 200));
     cost.models.today = [{ ...alpha, pricedTokens: 200 }];
     cost.models.recent7d = cost.models.recent30d = [{ ...alpha, pricedTokens: 800 }, bravo];
-    await page.clock.setFixedTime(midnight);
     expect(await receive('display', { data })).toBe(true);
     await expect(rows.getByRole('row').filter({ hasText: 'Alpha' })).toContainText('Share 100%');
     await page.getByRole('button', { name: '7 days', exact: true }).press('Enter');

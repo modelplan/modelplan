@@ -158,13 +158,39 @@ test.describe('Quota ranges in local time', () => {
       await expect(reading).not.toContainText('est.');
     }
 
+    // AUD-02: yesterday's kept reply drawn again after midnight is still yesterday's, and a reply that does not say
+    // its day (an older engine) is not known to be today's.
+    for (const calculatedOn of ['2026-11-04', undefined]) {
+      expect(await receive('display', { data: { ...data, calculatedOn } })).toBe(true);
+      await expect(reading).toContainText('Not reported');
+      await expect(reading).not.toContainText('est.');
+    }
+
     scope.usage.today = measured({ tokens: 0, usd: 0 });
+    data.calculatedOn = '2026-11-05';
     expect(await receive('display', { data })).toBe(true);
     await expect(reading).toContainText('851 K tokens');
     await expect(reading).toContainText('≈$1.7 est.');
     await page.locator('[data-role=te-range-key][data-act=today]').press('Enter');
     await expect(reading).toContainText('0 tokens');
     await expect(reading).toContainText('≈$0 est.');
+  });
+});
+
+test.describe('AUD-02 after a change of time zone', () => {
+  test.use({ timezoneId: 'Asia/Tokyo' });
+
+  test('D794: a reply counted on the old zone’s day is not today’s', async ({ page }) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: true }, shell: { ...shell, range: 'today' } });
+    const data = quotaHomeDesignFixture();
+    const reading = page.locator('[data-role=quota-home-usage]').first();
+    // 09:00 on the 5th in Tokyo is still the 4th where the engine counted.
+    await page.clock.setFixedTime(new Date('2026-11-05T00:00:00Z'));
+    expect(await receive('display', { data })).toBe(true);
+    await expect(reading).toContainText('Not reported');
+    data.calculatedOn = '2026-11-05';
+    expect(await receive('display', { data })).toBe(true);
+    await expect(reading).toContainText('300 M tokens');
   });
 });
 

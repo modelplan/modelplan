@@ -5,6 +5,7 @@ import (
 	"context"
 	"slices"
 	"sort"
+	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/appserver"
 	"github.com/modelplan/modelplan/cli/internal/appserver/queries"
@@ -68,19 +69,34 @@ func (s sharedCockpit) ReadCockpit(ctx context.Context, a queries.CockpitAdmissi
 	for _, ref := range refs {
 		data.Subscriptions = append(data.Subscriptions, wire.CockpitSubscription{SubscriptionRef: ref, Accounts: groups[ref]})
 	}
-	if appserver.CockpitDetailsEnabled(ctx) {
-		details, err := s.cockpitDetails(ctx, view, a, groups)
-		if err != nil {
-			return wire.CockpitData{}, err
-		}
-		data.Details = &details
+	if !appserver.CockpitDetailsEnabled(ctx) && !appserver.CockpitHistoryEnabled(ctx) {
+		return data, nil
 	}
-	if appserver.CockpitHistoryEnabled(ctx) {
-		history, err := s.cockpitHistory(ctx, view, a, groups)
-		if err != nil {
-			return wire.CockpitData{}, err
+	day := cockpitDay()
+	for {
+		if appserver.CockpitDetailsEnabled(ctx) {
+			details, err := s.cockpitDetails(ctx, view, a, groups)
+			if err != nil {
+				return wire.CockpitData{}, err
+			}
+			data.Details = &details
 		}
-		data.History = &history
+		if appserver.CockpitHistoryEnabled(ctx) {
+			history, err := s.cockpitHistory(ctx, view, a, groups)
+			if err != nil {
+				return wire.CockpitData{}, err
+			}
+			data.History = &history
+		}
+		// Midnight passed in between: count again, so that one reply holds one day (AUD-02).
+		if after := cockpitDay(); after != day {
+			day = after
+			continue
+		}
+		data.CalculatedOn = day
+		return data, nil
 	}
-	return data, nil
 }
+
+// cockpitDay is the local calendar day the details and the history count "today" by.
+func cockpitDay() string { return cockpitHistoryNow().Local().Format(time.DateOnly) }

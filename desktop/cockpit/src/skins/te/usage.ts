@@ -27,6 +27,13 @@ export function sameLocalDay(first: Date, second: Date) {
   return localDay(first, 0).getTime() === localDay(second, 0).getTime();
 }
 
+/** The start of the local day the engine counted a reply's ranges on. A reply is kept and drawn again later, so its
+ * arrival says nothing about that day. NaN without one (an older engine): the numbers are not known to be today's. */
+export function countedDay(calculatedOn: string | null | undefined) {
+  const [, year, month, day] = /^(\d{4})-(\d{2})-(\d{2})$/.exec(calculatedOn ?? '') ?? [];
+  return day ? new Date(Number(year), Number(month) - 1, Number(day)).getTime() : NaN;
+}
+
 function dayKey(day: Date) {
   return [day.getFullYear(), String(day.getMonth() + 1).padStart(2, '0'), String(day.getDate()).padStart(2, '0')].join('-');
 }
@@ -151,7 +158,7 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   const { cost } = bindings;
   const currentDay = sameLocalDay(now, delivery);
   // Model totals have no per-day breakdown. Retain their original chart and share denominator until a fresh delivery.
-  const retained = !!selected && !!cost && range !== 'today' && !currentDay;
+  const retained = !!selected && !!cost && range !== 'today' && !currentDay && Number.isFinite(deliveredAt);
   const rangeDay = retained ? delivery : now;
   const slots = usageSlots(rangeDay, range, locale, retained);
   const { bars, totals, trends, trendSize, recordTrend, owner } = collectUsage(bindings, range, instant, rangeDay, slots);

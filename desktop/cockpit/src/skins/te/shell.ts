@@ -16,7 +16,7 @@ import { after, createTE } from './state.js';
 import { resetTape, wireTape } from './tape-input.js';
 import { mountTETour } from './tour.js';
 import { pendingTools } from './overlays/consent.js';
-import { nextUsageDeadline } from './usage.js';
+import { countedDay, nextUsageDeadline } from './usage.js';
 
 export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm) {
   const c = createTE(root, actions, form);
@@ -124,8 +124,8 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
     view,
     render(value: DeckModel) {
       c.model = value;
-      deliveredAt = value.now;
-      for (const page of c.pages.list) page.onDelivery?.(value.now);
+      deliveredAt = countedDay(value.data.calculatedOn);
+      for (const page of c.pages.list) page.onDelivery?.(deliveredAt);
       c.refresh();
     },
     dispose() { c.abort.abort(); },
