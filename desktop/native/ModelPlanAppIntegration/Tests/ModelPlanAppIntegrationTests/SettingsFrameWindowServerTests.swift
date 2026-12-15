@@ -4,6 +4,7 @@ import XCTest
 import ModelPlanSettings
 import ModelPlanEngineClient
 import ModelPlanEngineStore
+import ModelPlanTEShell
 import ModelPlanWire
 @testable import ModelPlanAppIntegration
 
@@ -69,5 +70,31 @@ import ModelPlanWire
         XCTAssertFalse(framed.isVisible)
         XCTAssertTrue(classic.isVisible)
         XCTAssertTrue(classic.contentView === classicContent)
+    }
+
+    /// Review finding on #1860: the cached frame kept the language and finish it was built with.
+    func testP239ReopeningRebuildsTheFrameAfterLanguageOrAppearanceChanges() async throws {
+        let name = "P239Reopen-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set(true, forKey: "ModelPlanInternalTEWindowFrame")
+        let app = try application()
+        let host = SettingsWindowHost(application: app, canPresent: { true }, environment: { .init() }, internalDefaults: defaults)
+        defer { host.suspend() }
+        try await app.editor.commit(SettingsB21Edit.language(.chinese))
+
+        let before = Set(NSApp.windows.map(\.windowNumber))
+        await host.present(origin: .userInitiated)
+        let first = try XCTUnwrap(NSApp.windows.first { !before.contains($0.windowNumber) && $0.isVisible })
+        XCTAssertEqual(first.title, "设置")
+        XCTAssertEqual((first.contentView as? TEWindowFrame)?.finish, .silver)
+
+        try await app.editor.commit(SettingsB21Edit.language(.english))
+        try await app.editor.commit(TESurfaceEdit.appearance(.night))
+        await host.present(origin: .userInitiated)
+        let second = try XCTUnwrap(NSApp.windows.first { $0 !== first && !before.contains($0.windowNumber) && $0.isVisible })
+        XCTAssertFalse(first.isVisible)
+        XCTAssertEqual(second.title, "Settings")
+        XCTAssertEqual((second.contentView as? TEWindowFrame)?.finish, .black)
     }
 }

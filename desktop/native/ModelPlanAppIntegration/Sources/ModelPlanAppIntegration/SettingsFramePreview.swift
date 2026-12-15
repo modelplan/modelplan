@@ -65,6 +65,13 @@ import ModelPlanTEWindowLayout
         }
     }
 
+    /// True while the window shows the saved language and finish. The host rebuilds a preview that does not (#1860 review);
+    /// this one re-skins itself when the editor reports a change, so it is current unless that has not run yet.
+    func isCurrent(for editor: SettingsEditor) -> Bool {
+        let english = (editor.snapshot?.preferences ?? SettingsPreferences()).language == .english
+        return Self.finish(editor) == frame.finish && english == self.english
+    }
+
     /// Appearance and language apply at once: the same window takes a new chassis, and the page is rebuilt on it.
     private func reskinIfNeeded() {
         let finish = Self.finish(editor)
