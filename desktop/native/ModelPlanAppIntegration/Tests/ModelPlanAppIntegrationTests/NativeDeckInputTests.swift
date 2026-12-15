@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: MIT
+import AppKit
+import WebKit
+import ModelPlanShellInterface
+import ModelPlanTEShell
+import XCTest
+@testable import ModelPlanAppIntegration
+
+@MainActor final class NativeDeckInputTests: XCTestCase {
+    func testCommitRequiresReleaseAndStaysCancelledAfterSlidingBack() throws {
+        let deck = try NativeDeckMount(appearance: .init(theme: .day, locale: .en, profile: .full, skin: .teSilver))
+        var events = [HardwareInputEvent]()
+        deck.onInput = { events.append($0.event) }
+        var sequence = 0
+        deck.nextPointer = { sequence += 1; return sequence }
+        deck.apply(.init(context: "a", viewRevision: 1, lamps: [], disabled: [], a11ySummary: "Reading"))
+        let key = try XCTUnwrap(deck.input.parts["key-all"])
+        XCTAssertEqual(key.accessibilityRole(), .button)
+        let center = CGPoint(x: key.bounds.midX, y: key.bounds.midY)
+        deck.input.begin(key, at: center)
+        XCTAssertTrue(events.isEmpty)
+        deck.input.move(key, to: CGPoint(x: -3, y: 0))
+        deck.input.end(key, at: center)
+        XCTAssertEqual(events, [.cancel(.init(partId: "key-all", pointerGen: 1, reason: .slidOff))])
+        deck.input.begin(key, at: center)
+        deck.input.end(key, at: center)
+        XCTAssertEqual(events.last, .commit(.init(partId: "key-all", pointerGen: 2)))
+        deck.input.begin(key, at: center)
+        deck.input.cancel(.windowResignedKey)
+        deck.input.end(key, at: center)
+        XCTAssertEqual(events.last, .cancel(.init(partId: "key-all", pointerGen: 3, reason: .windowResignedKey)))
+    }
+}
+
+extension NativeDeckInputTests {
+    func testControlsFollowLayoutAndPageFocusAndExposeDisabledReasons() throws {
+        _ = NSApplication.shared
+        let deck = try NativeDeckMount(appearance: .init(theme: .night, locale: .en, profile: .full, skin: .teBlack))
+        let window = NSWindow(contentRect: deck.surfaceBounds, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let page = WKWebView()
+        deck.install(page, in: try XCTUnwrap(window.contentView))
+        deck.place(in: deck.surfaceBounds, scale: 1)
+        var events = [HardwareInputEvent]()
+        deck.onInput = { events.append($0.event) }
+        let frame = HardwareFrame(context: "test", viewRevision: 1, lamps: [],
+            disabled: [.init(partId: "key-next", reason: "One page")],
+            legends: [.init(partId: "key-all", text: "All"), .init(partId: "key-next", text: "Next")],
+            currentTier: .h, sliderPosition: 1, a11ySummary: "Four plans",
+            focus: .focusRequest(.init(partId: "key-all")))
+        deck.apply(frame)
+        let all = try XCTUnwrap(deck.input.parts["key-all"])
+        XCTAssertTrue(window.firstResponder === all)
+        XCTAssertEqual(all.accessibilityLabel(), "All")
+        XCTAssertEqual(events.last, .focusChanged(.init(partId: "key-all")))
+        let next = try XCTUnwrap(deck.input.parts["key-next"])
+        XCTAssertEqual(next.accessibilityHelp(), "One page")
+        XCTAssertFalse(next.accessibilityPerformPress())
+        deck.input.advance(from: "key-sub-4", backwards: false)
+        XCTAssertTrue(window.firstResponder === deck.input.parts["key-alert"])
+        deck.input.advance(from: "lcd-main", backwards: false)
+        let knob = try XCTUnwrap(deck.input.parts["knob"])
+        XCTAssertTrue(window.firstResponder === knob)
+        XCTAssertEqual(knob.accessibilityRole(), .incrementor)
+        XCTAssertTrue(knob.accessibilityPerformIncrement())
+        XCTAssertTrue(events.contains(.knobStep(.init(partId: "knob", tier: .xh))))
+        let lever = try XCTUnwrap(deck.input.parts["range-lever"])
+        XCTAssertEqual(lever.accessibilityRole(), .slider)
+        XCTAssertTrue(lever.accessibilityPerformDecrement())
+        XCTAssertTrue(events.contains(.slider(.init(partId: lever.id, phase: .committed, position: 0))))
+        XCTAssertTrue(all.accessibilityPerformPress())
+        XCTAssertTrue(deck.input.pressed.keys.contains("key-all"))
+    }
+}
+
+extension NativeDeckInputTests {
+    func testWindowShortcutsAndLCDTabHandoff() throws {
+        _ = NSApplication.shared
+        let deck = try NativeDeckMount(appearance: .init(theme: .day, locale: .en, profile: .full, skin: .teSilver))
+        let window = NSWindow(contentRect: deck.surfaceBounds, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let page = WKWebView()
+        deck.install(page, in: try XCTUnwrap(window.contentView))
+        deck.place(in: deck.surfaceBounds, scale: 1)
+        var events = [HardwareInputEvent]()
+        deck.onInput = { events.append($0.event) }
+        func frame(_ focus: HardwareFocus? = nil) -> HardwareFrame {
+            .init(context: "deck", viewRevision: 3, lamps: [], disabled: [], currentTier: .h,
+                  sliderPosition: 1, a11ySummary: "Summary", focus: focus)
+        }
+        deck.apply(frame())
+        func route(_ code: UInt16, _ text: String, _ flags: NSEvent.ModifierFlags = []) throws -> Bool {
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: text,
+                charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
+            return deck.routeKey(event)
+        }
+        for (code, text, expected, flags): (UInt16, String, String, NSEvent.ModifierFlags) in [
+            (13, "w", "w", .command), (53, "\u{1b}", "Escape", []), (36, "\r", "Enter", .command),
+            (18, "1", "1", .command), (19, "2", "2", .command), (20, "3", "3", .command), (21, "4", "4", .command)
+        ] {
+            XCTAssertTrue(try route(code, text, flags))
+            guard case .key(let key) = events.last else { return XCTFail("Missing shortcut") }
+            XCTAssertEqual(key.key, expected)
+            XCTAssertEqual(key.modifiers, flags.isEmpty ? [] : [.meta])
+        }
+        deck.apply(frame(.focusRequest(.init(partId: "lcd-main"))))
+        XCTAssertFalse(try route(48, "\t"))
+        deck.apply(frame(.focusExit(.init(partId: "lcd-main", direction: .next))))
+        XCTAssertTrue(window.firstResponder === deck.input.parts["knob"])
+        deck.apply(frame(.focusExit(.init(partId: "lcd-main", direction: .prev))))
+        XCTAssertTrue(window.firstResponder === deck.input.parts["key-model-more"])
+        deck.clear()
+        XCTAssertFalse(try route(13, "w", .command))
+        XCTAssertFalse(try XCTUnwrap(deck.input.parts["key-all"]).accessibilityPerformPress())
+    }
+}

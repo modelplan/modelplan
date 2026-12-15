@@ -8,6 +8,8 @@ import WebKit
   func install(_ web: WKWebView, in root: NSView)
   func place(in bounds: CGRect, scale: CGFloat)
   func update(_ appearance: CockpitAppearance)
+  var nextPointer: () -> Int { get set }
+  func routeKey(_ event: NSEvent) -> Bool
   func clear()
 }
 

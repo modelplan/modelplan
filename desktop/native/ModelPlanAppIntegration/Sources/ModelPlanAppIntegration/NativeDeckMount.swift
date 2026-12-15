@@ -13,6 +13,13 @@ import WebKit
     let lcd: LCDHostView
     let controls = TEControlLayer()
     var onInput: ((HardwareInput) -> Void)?
+    var nextPointer: () -> Int = { 0 }
+    lazy var input = DeckInput(deck: self)
+    func routeKey(_ event: NSEvent) -> Bool { input.route(event) }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let window { input.attach(to: window) }
+    }
     private(set) var lastFrame: HardwareFrame?
     private var presentation: CockpitAppearance
     var surfaceBounds: CGRect { CGRect(x: 0, y: 0, width: surface.width, height: surface.height) }
@@ -72,10 +79,13 @@ import WebKit
         }
         presentation = appearance
         controls.presentation = appearance
+        input.knob.reduceMotion = appearance.reduceMotion || appearance.teMotionOff
+        input.lever.reduceMotion = input.knob.reduceMotion
         if let lastFrame { paint(lastFrame) }
     }
 
     func clear() {
+        input.clear()
         lastFrame = nil
         controls.legends = []
         controls.recommendedTier = nil
@@ -84,14 +94,19 @@ import WebKit
     }
 
     func apply(_ frame: HardwareFrame) {
+        let previous = lastFrame
+        if let previous, previous.context != frame.context || previous.viewRevision != frame.viewRevision {
+            input.clear()
+            controls.legends = []
+        }
         lastFrame = frame
         if let legends = frame.legends { controls.legends = legends }
         controls.recommendedTier = frame.recommendedTier
         controls.disabled = Set(frame.disabled.map(\.partId))
-        paint(frame)
+        input.update(frame, previous: previous)
     }
 
-    private func paint(_ frame: HardwareFrame) {
+    func paint(_ frame: HardwareFrame) {
         var lamps = frame.lamps.filter { !$0.partId.hasPrefix("tier-lamp-") }
         for level in TEEffortLevel.allCases {
             let code = level.code
@@ -104,8 +119,8 @@ import WebKit
         let hardware = HardwareFrame(context: frame.context, viewRevision: frame.viewRevision, lamps: lamps,
                                      disabled: frame.disabled, a11ySummary: frame.a11ySummary)
         controls.range = frame.sliderPosition
-        metal.apply(hardware: hardware, pressed: [:], knobAngle: level.map(TEControlParameters.d26.knob.angle),
-                    leverPosition: frame.sliderPosition.map(Double.init), focus: nil,
+        metal.apply(hardware: hardware, pressed: input.pressed, knobAngle: input.knob.dragging || input.knob.nextDeadlineMs != nil ? input.knob.needleAngle : level.map(TEControlParameters.d26.knob.angle),
+                    leverPosition: input.lever.position, focus: input.focusRing,
                     reduceMotion: presentation.reduceMotion || presentation.teMotionOff)
     }
 }
@@ -119,7 +134,10 @@ import WebKit
     var range: Int? { didSet { if range != oldValue { needsDisplay = true } } }
     var presentation: CockpitAppearance? { didSet { if presentation != oldValue { needsDisplay = true } } }
     override var isFlipped: Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        return hit === self ? nil : hit
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let surface, let presentation else { return }

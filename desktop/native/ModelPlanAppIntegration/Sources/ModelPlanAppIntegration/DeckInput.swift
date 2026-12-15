@@ -1,0 +1,429 @@
+// SPDX-License-Identifier: MIT
+import AppKit
+import ModelPlanShellInterface
+import ModelPlanTEShell
+import WebKit
+
+@MainActor final class DeckPartView: NSView {
+    let part: ShellLayout.Part
+    unowned let input: DeckInput
+    var enabled = true
+    var id: String { part.id }
+    override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { enabled }
+    override var canBecomeKeyView: Bool { enabled && !isHiddenOrHasHiddenAncestor }
+
+    init(_ part: ShellLayout.Part, input: DeckInput) {
+        self.part = part
+        self.input = input
+        let r = part.rect
+        super.init(frame: CGRect(x: r.x, y: r.y, width: r.w, height: r.h))
+        setAccessibilityElement(true)
+        setAccessibilityIdentifier(id)
+        setAccessibilityRole(part.kind == .knob ? .incrementor : (part.kind == .slider ? .slider : .button))
+    }
+    @available(*, unavailable) required init?(coder: NSCoder) { nil }
+
+    private func location(_ event: NSEvent) -> CGPoint { convert(event.locationInWindow, from: nil) }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) {
+        guard event.type == .leftMouseDown, event.window === window, event.eventNumber > 0 else { return }
+        input.begin(self, at: location(event))
+    }
+    override func mouseDragged(with event: NSEvent) { input.move(self, to: location(event)) }
+    override func mouseUp(with event: NSEvent) { input.end(self, at: location(event)) }
+    override func scrollWheel(with event: NSEvent) {
+        guard part.kind == .knob, enabled else { super.scrollWheel(with: event); return }
+        input.scroll(event)
+    }
+    override func becomeFirstResponder() -> Bool {
+        guard super.becomeFirstResponder() else { return false }
+        input.focus(id)
+        return true
+    }
+    override func accessibilityPerformPress() -> Bool { input.activate(self) }
+    override func accessibilityPerformIncrement() -> Bool { input.step(self, forward: true) }
+    override func accessibilityPerformDecrement() -> Bool { input.step(self, forward: false) }
+}
+
+@MainActor final class DeckInput {
+    unowned let deck: NativeDeckMount
+    let clock = TESystemClock()
+    private static let params: TEControlParameters = {
+        typealias K = TEDesignParams.KnobAddendum.Values
+        typealias L = TEDesignParams.Tok26.Slider
+        var value = TEControlParameters.d26
+        value.press.minHoldFromDownMs = TEDesignParams.Tok26.Press.minHoldFromDown
+        value.knob.degreesPerLevel = K.detentDeg
+        value.knob.capPtPerLevel = K.centreDragPtPerDetent
+        value.knob.rimInnerRadiusPt = K.grabInnerPt
+        value.knob.rimOuterRadiusPt = K.grabOuterPt
+        value.knob.changeAt = K.changeAtDetents
+        value.knob.backAt = K.backAtDetents
+        value.knob.dragStartPt = K.dragStartPt
+        value.knob.centreFreezeRadiusPt = K.centreFreezePt
+        value.knob.centreResumeRadiusPt = K.centreResumePt
+        value.knob.scrollFirstPt = K.wheelFirstPt
+        value.knob.scrollNextPt = K.wheelNextPt
+        value.knob.scrollGapMs = K.wheelGapMs
+        value.knob.scrollNoisePt = K.wheelNoisePt
+        value.knob.scrollIdleMs = K.wheelIdleMs
+        value.knob.keyRepeatMinMs = K.keyRepeatMinMs
+        value.knob.abHoldMs = K.abHoldMs
+        value.knob.settleMs = K.snapMs
+        value.knob.settleSnapDegrees = K.snapDirectDeg
+        value.knob.endStopMs = K.stopMs
+        value.knob.endStopPushDegrees = K.stopOutDeg
+        value.knob.endStopKickDegrees = K.stopBackoffDeg
+        value.lever.changeAt = L.change
+        value.lever.backAt = L.back
+        value.lever.dragStartPt = L.dragPx
+        value.lever.adjacentMs = L.adj
+        value.lever.shortMs = L.short
+        value.lever.twoMs = L.two
+        value.lever.seatPt = L.seatPx
+        return value
+    }()
+    lazy var keys = TEPressMachine(params: Self.params.press, clock: clock)
+    lazy var knob = TEKnobMachine(real: .high, params: Self.params, clock: clock)
+    lazy var lever = TELeverMachine(selected: 0, params: Self.params.lever, clock: clock)
+    var parts: [String: DeckPartView] = [:]
+    private var order: [String] = []
+    private var focused: String?
+    private var held: DeckPartView?
+    private var gen = 0
+    private var mode: TEKnobDragMode?
+    private var timer: Timer?
+    private var observers: [NSObjectProtocol] = []
+    private var sleepObserver: NSObjectProtocol?
+    private var disabled = Set<String>()
+
+    private var page: WKWebView? { deck.lcd.subviews.first as? WKWebView }
+
+    init(deck: NativeDeckMount) {
+        self.deck = deck
+        for part in deck.surface.parts.filter({ $0.focusIndex != nil }).sorted(by: { $0.focusIndex! < $1.focusIndex! }) {
+            order.append(part.id)
+            if part.kind == .lcd { continue }
+            let view = DeckPartView(part, input: self)
+            parts[part.id] = view
+            deck.controls.addSubview(view)
+        }
+    }
+    deinit {
+        timer?.invalidate()
+        if let sleepObserver { NSWorkspace.shared.notificationCenter.removeObserver(sleepObserver) }
+        for token in observers { NotificationCenter.default.removeObserver(token) }
+    }
+
+    private func send(_ event: HardwareInputEvent) {
+        guard let frame = deck.lastFrame else { return }
+        deck.onInput?(.init(context: frame.context, viewRevision: frame.viewRevision, event: event))
+    }
+    private func key(_ id: String) -> TEPressControl {
+        let kind: TEPressKind = id.hasPrefix("key-sub-") ? .dark :
+            (id.hasPrefix("key-page-") ? .light : (id.hasPrefix("key-model-") ? .model : .grey))
+        return .init(id: id, kind: kind, activation: .onRelease)
+    }
+    private func turn(_ batch: [TEKnobEvent], _ cause: TEKnobInputs.Cause = .step) {
+        for event in TEKnobInputs.events(for: batch, cause: cause) { send(event) }
+    }
+    private func shift(_ batch: [TELeverEvent]) {
+        for event in batch {
+            switch event {
+            case .select(let index): send(.slider(.init(partId: "range-lever", phase: .committed, position: index)))
+            case .detentCrossed(let index): send(.slider(.init(partId: "range-lever", phase: .detentCrossed, position: index)))
+            default: break
+            }
+        }
+    }
+
+    func clear() {
+        cancel(.formChanged)
+        timer?.invalidate()
+        timer = nil
+        if deck.window?.firstResponder is DeckPartView { deck.window?.makeFirstResponder(nil) }
+        focused = nil
+        for view in parts.values {
+            view.enabled = false
+            view.setAccessibilityEnabled(false)
+            view.setAccessibilityLabel(nil)
+            view.setAccessibilityValue(nil)
+            view.setAccessibilityHelp(nil)
+        }
+        deck.lcd.setAccessibilityLabel(nil)
+    }
+
+    func update(_ frame: HardwareFrame, previous: HardwareFrame?) {
+        let lang: TEControlStrings.Language = deck.controls.presentation?.locale == .en ? .en : .zh
+        disabled = Set(frame.disabled.map(\.partId))
+        let reduce = deck.controls.presentation?.reduceMotion == true || deck.controls.presentation?.teMotionOff == true
+        knob.reduceMotion = reduce
+        lever.reduceMotion = reduce
+        let real = frame.currentTier.flatMap { TEEffortLevel(code: $0.rawValue) } ?? knob.real
+        let sameView = previous?.context == frame.context && previous?.viewRevision == frame.viewRevision
+        let enabled = !disabled.contains("knob") && frame.currentTier != nil
+        if sameView, let held, let previous {
+            let old = previous.legends?.first { $0.partId == held.id }
+            let new = frame.legends?.first { $0.partId == held.id }
+            if frame.legends != nil && old != new { cancel(.formChanged, reason: .objectChanged) }
+        }
+        if held?.part.kind == .knob, real != knob.real || !enabled { cancel(.controlDisabled) }
+        if !sameView || real != knob.real || enabled != knob.enabled {
+            turn(knob.resetSubject(real: real, enabled: enabled), .frame)
+        }
+        if let index = frame.sliderPosition, !lever.isDragging, lever.selected != index { lever.setSelected(index) }
+        if let held, disabled.contains(held.id) { cancel(.controlDisabled) }
+        for (id, view) in parts {
+            let legend = deck.controls.legends.first { $0.partId == id }
+            let reason = frame.disabled.first { $0.partId == id }?.reason
+            view.enabled = reason == nil && (view.part.kind != .knob || enabled)
+            view.setAccessibilityEnabled(view.enabled)
+
+            view.setAccessibilityHelp(reason)
+            switch view.part.kind {
+            case .knob:
+                view.setAccessibilityLabel(TEControlStrings.knobLabel(lang))
+                view.setAccessibilityValue(TEControlStrings.knobValue(shown: knob.shown, real: real, enabled: enabled, lang))
+            case .slider:
+                view.setAccessibilityLabel(TEControlStrings.leverLabel(lang))
+                view.setAccessibilityValue(TEControlStrings.leverValue(lever.selected, lang))
+            default:
+                let brand = id.hasPrefix("key-sub-") ? legend?.icon : nil
+                view.setAccessibilityLabel([legend?.text, brand, legend?.detail].compactMap { $0 }.joined(separator: " "))
+                view.setAccessibilityValue(frame.lamps.contains { $0.partId == id + "-lamp" && $0.state == .orange } ? 1 : 0)
+            }
+        }
+        deck.lcd.setAccessibilityLabel(frame.a11ySummary)
+        switch frame.focus {
+        case .focusExit(let exit): advance(from: exit.partId, backwards: exit.direction == .prev)
+        case .focusRequest(let request): choose(request.partId)
+        case nil:
+            if let view = deck.window?.firstResponder as? DeckPartView, !view.enabled {
+                advance(from: view.id, backwards: false)
+            }
+        }
+        refresh()
+    }
+
+    func focus(_ id: String?) {
+        focused = id
+        send(.focusChanged(.init(partId: id)))
+        refresh()
+    }
+
+    private func choose(_ id: String) {
+        guard let window = deck.window else { return }
+        if id == "lcd-main", let page {
+            if window.makeFirstResponder(page) { focus(id) }
+        } else if let view = parts[id], view.enabled {
+            if window.firstResponder === view { focus(id) }
+            else { window.makeFirstResponder(view) }
+        } else { advance(from: id, backwards: false) }
+    }
+
+    func advance(from id: String?, backwards: Bool) {
+        let stops = order.filter { $0 == "lcd-main" || parts[$0]?.enabled == true }
+        guard !stops.isEmpty else { return }
+        let current = id.flatMap { order.firstIndex(of: $0) } ?? (backwards ? 0 : -1)
+        for offset in 1...order.count {
+            let next = order[(current + (backwards ? -offset : offset) + order.count) % order.count]
+            if stops.contains(next) { choose(next); return }
+        }
+    }
+
+    private func refresh() {
+        guard let frame = deck.lastFrame else { return }
+        deck.paint(frame)
+        guard timer == nil else { return }
+        let deadlines = [keys.nextDeadlineMs, lever.nextDeadlineMs, knob.nextDeadlineMs].compactMap { $0 }
+        guard let next = deadlines.min() else { return }
+        let tick = 1.0 / Double(max(1, deck.window?.screen?.maximumFramesPerSecond ?? 60))
+        let remaining = max(0, next - clock.nowMs) / 1000
+        let moving = lever.nextDeadlineMs != nil || remaining <= Self.params.knob.settleMs / 1000
+        let delay = moving ? min(tick, remaining) : remaining
+        let nextTick = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.timer = nil
+                self.keys.poll()
+                self.lever.poll()
+                self.turn(self.knob.poll())
+                self.refresh()
+            }
+        }
+        timer = nextTick
+        RunLoop.main.add(nextTick, forMode: .common)
+    }
+
+    var pressed: [String: TEPressKind] {
+        var values = [String: TEPressKind]()
+        for id in parts.keys where keys.isPressed(id) { values[id] = key(id).kind }
+        if knob.capPressed { values["knob"] = .knob }
+        return values
+    }
+    var focusRing: String? { focused }
+    private func point(_ p: CGPoint, in view: NSView) -> TEPoint {
+        TEPoint(p.x - view.bounds.midX, p.y - view.bounds.midY)
+    }
+    private func outside(_ p: CGPoint, in view: NSView) -> Double {
+        hypot(max(0, -p.x, p.x - view.bounds.width), max(0, -p.y, p.y - view.bounds.height))
+    }
+    func begin(_ view: DeckPartView, at p: CGPoint) {
+        guard deck.lastFrame != nil, view.enabled else { return }
+        if held != nil { cancel(.lostCapture) }
+        if view.part.kind == .knob, point(p, in: view).length > Self.params.knob.rimOuterRadiusPt { return }
+        gen = deck.nextPointer()
+        held = view
+        switch view.part.kind {
+        case .knob: turn(knob.pointerDown(at: point(p, in: view), button: .primary, pointerId: gen))
+        case .slider: shift(lever.pointerDown(x: p.x, trackWidth: view.bounds.width, button: .primary, pointerId: gen))
+        default: keys.pointerDown(key(view.id), button: .primary, pointerId: gen, at: TEPoint(p.x, p.y))
+        }
+        refresh()
+    }
+    func move(_ view: DeckPartView, to p: CGPoint) {
+        guard held === view else { return }
+        switch view.part.kind {
+        case .knob:
+            let events = knob.pointerMove(to: point(p, in: view), pointerId: gen)
+            if knob.dragging, let drag = knob.dragMode {
+                if mode == nil {
+                    mode = drag
+                    send(.knobDrag(.init(partId: view.id, pointerGen: gen, mode: drag == .rim ? .rim : .capCentre, phase: .began)))
+                }
+                turn(events, .drag(pointerGen: gen, mode: drag))
+            } else { turn(events) }
+        case .slider: shift(lever.pointerMove(x: p.x, pointerId: gen))
+        default:
+            let events = keys.pointerMove(pointerId: gen, to: TEPoint(p.x, p.y), outsideDistance: outside(p, in: view))
+            if events.contains(.commitDropped(view.id, .slidOff)) { cancel(.pointerCancel, reason: .slidOff) }
+        }
+        refresh()
+    }
+    func end(_ view: DeckPartView, at p: CGPoint) {
+        guard held === view else { return }
+        held = nil
+        switch view.part.kind {
+        case .knob:
+            let events = knob.pointerUp(pointerId: gen, insideTarget: view.bounds.contains(p))
+            if let mode {
+                turn(events, .drag(pointerGen: gen, mode: mode))
+                send(.knobDrag(.init(partId: view.id, pointerGen: gen, mode: mode == .rim ? .rim : .capCentre, phase: .ended)))
+                self.mode = nil
+            } else { turn(events) }
+        case .slider: shift(lever.pointerUp(pointerId: gen))
+        default:
+            let events = keys.pointerUp(pointerId: gen, outsideDistance: outside(p, in: view), enabled: view.enabled)
+            if events.contains(.activated(view.id)) { send(.commit(.init(partId: view.id, pointerGen: gen))) }
+            else { send(.cancel(.init(partId: view.id, pointerGen: gen, reason: .releasedOutside))) }
+        }
+        refresh()
+    }
+
+    func cancel(_ source: TECancelSource, reason: HardwareCancelReason? = nil) {
+        let target = held
+        held = nil
+        mode = nil
+        keys.cancel(source)
+        shift(lever.cancel(source))
+        turn(knob.cancel(source), .cancel)
+        if let target {
+            send(.cancel(.init(partId: target.id, pointerGen: gen,
+                               reason: reason ?? HardwareCancelReason(rawValue: source.rawValue) ?? .pointerCancel)))
+        }
+        refresh()
+    }
+    func scroll(_ event: NSEvent) {
+        if event.hasPreciseScrollingDeltas {
+            let phase: TEScrollPhase = !event.momentumPhase.isEmpty ? .momentum :
+                event.phase.contains(.began) ? .began : event.phase.contains(.ended) ? .ended :
+                event.phase.contains(.cancelled) ? .cancelled : .changed
+            turn(knob.scrollContinuous(dx: event.scrollingDeltaX, dy: event.scrollingDeltaY, phase: phase), .scroll(.trackpad))
+        } else { turn(knob.scrollNotches(Int(event.deltaY.rounded(.awayFromZero))), .scroll(.wheel)) }
+        refresh()
+    }
+
+    func activate(_ view: DeckPartView) -> Bool {
+        guard view.enabled, deck.lastFrame != nil else { return false }
+        if view.part.kind == .knob { return step(view, forward: true) }
+        if view.part.kind == .slider { return false }
+        guard keys.keyActivate(key(view.id), isRepeat: false).contains(.activated(view.id)) else { return false }
+        send(.commit(.init(partId: view.id, pointerGen: deck.nextPointer())))
+        refresh()
+        return true
+    }
+
+    func step(_ view: DeckPartView, forward: Bool) -> Bool {
+        guard view.enabled, deck.lastFrame != nil else { return false }
+        switch view.part.kind {
+        case .knob:
+            let key: TEKnobKey = forward ? .up : .down
+            turn(knob.keyDown(key, isRepeat: false).events)
+            turn(knob.keyUp(key).events)
+        case .slider: shift(lever.keyDown(forward ? .right : .left))
+        default: return false
+        }
+        refresh()
+        return true
+    }
+
+    func route(_ event: NSEvent) -> Bool {
+        guard let window = deck.window, deck.lastFrame != nil else { return false }
+        let responder = window.firstResponder as? NSView
+        let inLCD = responder?.isDescendant(of: deck.lcd) == true
+        let target = responder as? DeckPartView
+        let down = event.type == .keyDown
+        let flags = event.modifierFlags
+        let command = flags.contains(.command)
+        let names: [UInt16: String] = [53:"Escape", 36:"Enter", 76:"Enter", 49:" ", 48:"Tab",
+                                      123:"ArrowLeft", 124:"ArrowRight", 125:"ArrowDown", 126:"ArrowUp", 115:"Home", 119:"End"]
+        guard let key = names[event.keyCode] ?? event.charactersIgnoringModifiers?.lowercased() else { return false }
+        if down, key == "Escape", held != nil { cancel(.escape); return true }
+        if !command && inLCD && key != "Escape" { return false }
+        if flags.contains(.control) || flags.contains(.function) && key.count == 1 { return false }
+        if !command && key == "Tab" && down {
+            advance(from: target?.id, backwards: flags.contains(.shift))
+            return true
+        }
+        if !command, let target, target.enabled {
+            let dial: [String: TEKnobKey] = ["ArrowUp":.up,"ArrowDown":.down,"ArrowLeft":.left,"ArrowRight":.right,
+                                            "Home":.home,"End":.end,"Escape":.escape," ":.space]
+            if target.part.kind == .knob, let button = dial[key] {
+                let result = down ? knob.keyDown(button, isRepeat: event.isARepeat) : knob.keyUp(button)
+                turn(result.events)
+                refresh()
+                if result.handled { return true }
+            }
+            if target.part.kind == .slider, down {
+                let moves: [String: TELeverKey] = ["ArrowLeft":.left,"ArrowRight":.right,"Home":.home,"End":.end]
+                if let move = moves[key] { shift(lever.keyDown(move)); refresh(); return true }
+            }
+            if target.part.kind == .key, key == " " || key == "Enter" {
+                if down, !event.isARepeat { _ = activate(target) }
+                return true
+            }
+        }
+        let shortcuts = ["0", "1", "2", "3", "4", "q", "w", "e", "t", "l"]
+        let navigation = ["Enter", "Escape", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"]
+        guard down, shortcuts.contains(key) || navigation.contains(key) else { return false }
+        if command && !["w", "Enter", "1", "2", "3", "4"].contains(key) { return false }
+        let modifiers: [(NSEvent.ModifierFlags, HardwareModifier)] = [(.command,.meta),(.shift,.shift),(.option,.alt),(.control,.control)]
+        let code = Int(key) != nil ? "Digit" + key : key.count == 1 ? "Key" + key.uppercased() : key
+        send(.key(.init(key: key, code: code, modifiers: modifiers.compactMap { flags.contains($0.0) ? $0.1 : nil },
+                        isRepeat: event.isARepeat)))
+        return true
+    }
+
+    func attach(to window: NSWindow) {
+        guard observers.isEmpty else { return }
+        observers.append(NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification,
+            object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.cancel(.windowResignedKey) }
+            })
+        sleepObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification,
+            object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.cancel(.systemSleep) }
+            }
+    }
+}
