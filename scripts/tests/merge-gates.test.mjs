@@ -522,17 +522,6 @@ test("CI at the head: newest run per workflow, parse-time failures, statuses, an
   assert.equal(evalPr({ comments: [], runs: [run(".github/workflows/ci.yml", "failure")] }).state, R.FAILURE, "a red head fails before reviews arrive");
 });
 
-test("D709: the frozen Rocket report is advisory in the legacy gate", () => {
-  const report = ".github/workflows/rocket-widget-report.yml";
-  for (const [status, conclusion] of [
-    ["queued", null], ["completed", "failure"], ["completed", "cancelled"],
-  ]) {
-    assert.equal(R.ciState([...greenCi, run(report, conclusion, 5, status)]).state, R.SUCCESS);
-  }
-  assert.equal(R.ciState([run(report, "success", 5)]).state, R.PENDING);
-  assert.equal(R.ciState([...greenCi, run(".github/workflows/desktop.yml", "failure", 6)]).state, R.FAILURE);
-});
-
 test("D709: sparse gate checkouts include the advisory workflow table", () => {
   const gates = readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8");
   const desktop = readFileSync(join(root, ".github/workflows/desktop.yml"), "utf8");
@@ -2069,7 +2058,7 @@ test("D482 routing: privacy/consent/credentials/security, gates/CI/release and l
     "desktop/native/ModelPlanDock/Sources/ModelPlanDock/DockRevealMotion.swift", "cli/internal/render/quota.go",
     "desktop/cockpit/src/screens/today.ts", "scripts/tool.mjs", "cli/internal/advise/advise.go", "desktop/tests/cockpit/a.spec.mjs",
     "desktop/tests/cockpit/browser/deadline-refresh.spec.mjs", "desktop/official-visuals/cockpit/throttle/throttle.css",
-    ".github/workflows/desktop.yml", ".github/workflows/dock-journeys.yml", ".github/workflows/u11-native.yml", ".github/workflows/e2e-journey.yml",
+    ".github/workflows/desktop.yml", ".github/workflows/dock-journeys.yml", ".github/workflows/u11-native.yml",
   ]) assert.equal(cls([p]), R.NORMAL, p);
   assert.equal(R.pathTier(["cli/internal/quota/kimi.go"]), 2, "a tier-2 path ...");
   assert.equal(cls(["cli/internal/quota/kimi.go"]), R.NORMAL, "... is no longer IMPORTANT by itself");

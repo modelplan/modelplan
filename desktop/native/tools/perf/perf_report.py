@@ -15,8 +15,8 @@ a missing file) or when a measured number is over its budget (D653: the budgets 
 metric on stderr). --report-only prints the numbers and the over-budget lines but exits 0 for them (measurement problems still
 fail). The budget values are CKP-SHELL-19/53/54 (G3-123): they are not changed here.
 
-Not measured by this harness (no timing or CPU file is written for them): the 3D porthole (D644) frame cap of 12 fps when open,
-0 frames when closed or hidden, and its idle CPU. They are listed in the report so nobody reads their absence as a pass.
+The Rocket 3D porthole items (12 fps cap, 0 frames closed, idle CPU while open) are not budgeted any more: the TE skin has no
+porthole (D864). Only cold start, open/close and idle CPU remain.
 
   perf_report.py --dir <dir> [--cores N] [--meta key=value ...] [--report-only]
 """
@@ -115,10 +115,6 @@ def build(directory: str, cores: int = 0, meta: dict | None = None) -> dict:
             "budgetCheck": checks, "problems": problems}
 
 
-UNMEASURED = ["3D porthole (D644): 12 fps cap while open", "3D porthole (D644): 0 frames while closed or hidden",
-              "3D porthole (D644): idle CPU while open"]
-
-
 def over_budget(result: dict) -> list:
     """One line per metric that is over its budget, naming the statistic, the measured value and the budget."""
     return [f"PERF OVER BUDGET: {c['name']} {c['statistic']} = {fmt(c['value'])} > budget {fmt(c['budget'])}"
@@ -158,7 +154,6 @@ def markdown(result: dict) -> str:
         lines += ["", "Over budget:"] + [f"- {line}" for line in over]
     if result["problems"]:
         lines += ["", "Measurement problems:"] + [f"- {p}" for p in result["problems"]]
-    lines += ["", "Not measured by this harness:"] + [f"- {item}" for item in UNMEASURED]
     return "\n".join(lines) + "\n"
 
 

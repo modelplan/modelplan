@@ -99,7 +99,7 @@ class PerfReportTests(unittest.TestCase):
         self.assertIn("budgets enforced", text)
         self.assertIn("Over budget:", text)
         self.assertIn("- PERF OVER BUDGET: detached animation ms median = 454.5 > budget 400", text)
-        self.assertIn("3D porthole (D644): 12 fps cap while open", text)
+        self.assertNotIn("porthole", text)
 
     def test_over_budget_lines_name_each_metric(self):
         lines = perf_report.over_budget(perf_report.build(self.directory(), cores=10))

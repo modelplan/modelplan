@@ -191,7 +191,7 @@ test("hosted legs never start on pull_request (D508: they run in merge groups), 
     assert.ok(lines, `${leg.workflow}: job ${leg.key}`);
     const ifLine = lines.find((l) => /^    if:/.test(l)) ?? "";
     const osLine = lines.find((l) => /^        os:/.test(l)) ?? "";
-    if (/^    if: \$\{\{ github\.event_name == 'workflow_dispatch' \}\}$/.test(ifLine)) continue; // dispatch only (e2e-journey)
+    if (/^    if: \$\{\{ github\.event_name == 'workflow_dispatch' \}\}$/.test(ifLine)) continue; // dispatch only
     const want = routed[leg.key === "native" ? "u11-native" : leg.key];
     if (want) { assert.ok((ifLine + osLine).includes(want), `${leg.workflow} ${leg.key}: routed guard`); continue; }
     if (osLine) {
@@ -303,9 +303,9 @@ test("post-merge report: picks main's newest real run, lists red hosted legs wit
 // S10 (post-merge sampling 2026-11-19): every hosted leg #1067 moved post-merge must actually run on main after a merge.
 // PATHS (workflow: how its hosted leg reaches main). Every one is `push: branches: [main]` with the leg's own `if:`
 // letting push through (the if-guard test above); post-merge-hosted.yml then follows the workflow by name.
-//   ci, desktop, dock-host-port, e2e-journey*, macos-distribution, official-dock, repo-checks, u10-candidate, u11-native,
+//   ci, desktop, dock-host-port, macos-distribution, official-dock, repo-checks, u10-candidate, u11-native,
 //   u14-engine-drive, u14-macos (was MISSING), u4-swift-wire, u4b-engine-client, u6-engine-store-core, u7-credential-agent,
-//   u7-helper-producer, verification-pointer-helper.   * e2e-journey is dispatch-only by design (legacy app, frozen).
+//   u7-helper-producer, verification-pointer-helper.
 test("every hosted leg's workflow runs on pushes to main (or is dispatch-only by design)", () => {
   for (const leg of Hs.HOSTED_MAC_LEGS) {
     const ifLine = (jobBlocks(wfText(leg.workflow)).get(leg.key) ?? []).find((l) => /^    if:/.test(l)) ?? "";
