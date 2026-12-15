@@ -53,7 +53,6 @@ import ModelPlanShellInterface
   /// Connect again whenever a shell that was blanked comes back on screen: the page never repeats a frame that did not
   /// change, so the link shows the last one. A frame from before a clear is never shown again.
   func connect(_ shell: any HardwareShell) {
-    sync()
     self.shell = shell
     shell.onInput = { [weak self] input in self?.send(input) }
     settle()
