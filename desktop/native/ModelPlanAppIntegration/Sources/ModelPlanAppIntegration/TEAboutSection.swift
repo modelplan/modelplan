@@ -43,17 +43,38 @@ import ModelPlanTEShell
         }
     }
 
+    private static func checkedText(_ date: Date?, language: SettingsLanguage, automatic: Bool) -> String {
+        guard let date else { return "" }
+        let calendar = Calendar.current
+        let today = calendar.isDateInToday(date)
+        let english = language == .english
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: english ? "en_US_POSIX" : "zh_CN")
+        formatter.calendar = calendar
+        if today {
+            formatter.dateFormat = "HH:mm"
+        } else {
+            let sameYear = calendar.isDate(date, equalTo: Date(), toGranularity: .year)
+            formatter.dateFormat = english ? (sameYear ? "MMM d" : "MMM d, yyyy") : (sameYear ? "M月d日" : "yyyy年M月d日")
+        }
+        let value = formatter.string(from: date)
+        if english { return today ? "Checked today at \(value)" : "Last checked \(value)" }
+        if today { return "今天 \(value) 检查过" }
+        return automatic ? "\(value) 检查过" : "上次检查 \(value)"
+    }
+
     func refresh() {
         guard let p = editor.snapshot?.preferences else { return }
         let c = editor.context
         let update = UpdateRow.make(state: c.updateState, version: c.availableUpdateVersion, automatic: p.automaticUpdates,
                                     serviceAvailable: c.capabilities.updateServiceAvailable)
-        let key = [p.language.rawValue, String(describing: update), p.updateChannel.rawValue, c.about.version,
+        let checked = Self.checkedText(c.lastUpdateCheckDate, language: p.language, automatic: p.automaticUpdates)
+        let key = [p.language.rawValue, checked, String(describing: update), p.updateChannel.rawValue, c.about.version,
                    c.about.buildNumber ?? "", c.about.cliExecutablePath ?? "", c.about.cliStatus.value(p.language),
                    String(c.capabilities.diagnosticsExportAvailable), String(c.licenseNotices.count)].joined(separator: "|")
         guard key != structure else { return }
         structure = key
-        build(p, update: update)
+        build(p, update: update, checked: checked)
     }
 
     private func link(_ title: String, _ label: String, _ link: SettingsPublicLink) -> TEWindowLink {
@@ -75,7 +96,7 @@ import ModelPlanTEShell
         return key
     }
 
-    private func build(_ p: SettingsPreferences, update: UpdateRow) {
+    private func build(_ p: SettingsPreferences, update: UpdateRow, checked: String) {
         let t = TESettingsText(english: p.language == .english)
         let c = editor.context
         func release(_ version: String) -> String {
@@ -115,8 +136,10 @@ import ModelPlanTEShell
             updateNote = update == .latest ? t("已是最新", "Up to date") : t("尚未检查", "Not checked")
             updateKeys = [key(t("检查更新", "Check for Updates"), label: t("检查更新", "Check for Updates"), action: #selector(checkForUpdates))]
         }
+        if !checked.isEmpty && (update == .latest || update == .off) { updateNote += " · " + checked }
         let channel = TEWindowValueText(p.updateChannel == .beta ? t("测试版", "Beta") : t("正式版", "Stable"), finish: finish)
         let ready = c.about.displayCLIVersion.map { $0 + t(" · 正常", " · OK") } ?? t("正常", "OK")
+        let cliPath = c.about.cliExecutablePath.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? ""
         let cli = TEWindowValueText(c.about.cliState == .ready ? ready : c.about.cliStatus.value(p.language), finish: finish)
         let linkRows: [(String, String, String, SettingsPublicLink)] = [
             ("website", t("网站", "Website"), "modelplan.ai ↗", .website),
@@ -141,7 +164,7 @@ import ModelPlanTEShell
                       noteStyle: update == .checking ? .checking : .regular),
                 .init(id: "channel", title: t("通道", "Channel"), note: t("在 通用 › 更新通道 里改", "Change it in General › Update channel"), controls: [channel]),
             ]),
-            .init(id: "cli", title: t("命令行", "COMMAND LINE"), rows: [.init(id: "cli", title: "modelplan CLI", note: c.about.cliExecutablePath ?? "", controls: [cli], noteStyle: .path)]),
+            .init(id: "cli", title: t("命令行", "COMMAND LINE"), rows: [.init(id: "cli", title: "modelplan CLI", note: cliPath, controls: [cli], noteStyle: .path)]),
             .init(id: "links", title: t("链接", "LINKS"), rows: rows, compact: true),
             .init(id: "feedback", title: t("反馈", "FEEDBACK"), rows: [
                 .init(id: "feedback", title: t("发送反馈", "Send feedback"),

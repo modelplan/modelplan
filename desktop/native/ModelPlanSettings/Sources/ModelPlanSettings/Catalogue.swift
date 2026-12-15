@@ -227,6 +227,7 @@ public struct SettingsPageContext: Sendable {
     public var licenseNotices: [SettingsLicenseNotice] = []
     public var notificationAuthorization: NotificationAuthorization = .unavailable
     public var updateState: SettingsUpdateState = .unavailable
+    public var lastUpdateCheckDate: Date?
     public var availableUpdateVersion: String?
     public init() {}
 }

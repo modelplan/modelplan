@@ -227,6 +227,56 @@ import ModelPlanTEWindowLayout
         XCTAssertTrue(labels().contains { $0.contains("10:43") && $0.contains("Kimi") })
     }
 
+    func testLiveReaderSummaryAndAbsentHistory() async throws {
+        let editor = try await editor()
+        try await editor.store.update { p in
+            p.language = .chinese
+            p.subscriptions.hiddenIDs.insert("hidden")
+        }
+        await editor.reload()
+        var context = editor.context
+        func row(_ id: String, _ source: SubscriptionSourceState, _ minute: Int?) -> SettingsSubscription {
+            let stamp = minute.flatMap { Calendar.current.date(bySettingHour: 10, minute: $0, second: 0, of: Date()) }
+            return .init(id: id, name: .init(id, id), source: source, observedAt: stamp)
+        }
+        context.subscriptions = [row("first", .fresh, 41), row("second", .fresh, 39), row("hidden", .fresh, nil),
+                                 row("denied", .denied, nil), row("off", .readerDisabled, nil),
+                                 row("failed", .unavailable, 2), row("old", .stale, 1)]
+        editor.update(context: context)
+        let section = TEDiagnosticsSection(editor: editor, finish: .silver)
+        let page = section.page
+        page.frame = NSRect(x: 0, y: 0, width: 464, height: 600)
+        func summary() -> String? {
+            page.layoutSubtreeIfNeeded()
+            return page.subviews.flatMap { $0.subviews }.compactMap { $0.accessibilityLabel() }
+                .first { $0.contains("上次全部读完") }
+        }
+        XCTAssertTrue(summary()?.contains("10:39") == true)
+        XCTAssertEqual(page.subviews.compactMap { $0 as? TEWindowTable }.count, 1)
+        context.subscriptions.append(row("never", .fresh, nil))
+        context.refreshHistory = []
+        editor.update(context: context)
+        XCTAssertNil(summary())
+        XCTAssertEqual(page.subviews.compactMap { $0 as? TEWindowTable }.count, 1)
+        context.subscriptions = []
+        editor.update(context: context)
+        XCTAssertNil(summary())
+    }
+
+    func testLiveCLIPathUsesTildeOnlyInsideHome() async throws {
+        let editor = try await editor()
+        let section = TEAboutSection(editor: editor, finish: .silver)
+        section.page.frame = NSRect(x: 0, y: 0, width: 464, height: 650)
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        for (path, expected) in [(home + "/bin/modelplan", "~/bin/modelplan"), (home + "-other/bin/modelplan", home + "-other/bin/modelplan")] {
+            var context = editor.context
+            context.about.cliExecutablePath = path
+            editor.update(context: context)
+            section.page.layoutSubtreeIfNeeded()
+            XCTAssertTrue(section.page.subviews.compactMap { $0 as? NSTextField }.contains { $0.stringValue == expected })
+        }
+    }
+
     func testCaptureGeneralWhenRequested() async throws {
         guard let destination = ProcessInfo.processInfo.environment["TEGENERAL_OUTPUT"] else {
             throw XCTSkip("Set TEGENERAL_OUTPUT to capture the General page")
@@ -261,6 +311,7 @@ import ModelPlanTEWindowLayout
             context.capabilities.appCacheClearAvailable = true
             context.capabilities.diagnosticsExportAvailable = true
             context.about = SettingsAbout(appVersion: "1.0.0-beta.4", cliVersion: "0.5.31", cliState: .ready)
+            context.lastUpdateCheckDate = Calendar.current.date(bySettingHour: 10, minute: 12, second: 0, of: Date())
             context.about.buildNumber = "214"
             context.about.cliExecutablePath = "/opt/homebrew/bin/modelplan"
             context.licenseNotices = [.init(component: "DM Sans", license: "OFL", text: "Synthetic notice")]
@@ -332,6 +383,7 @@ import ModelPlanTEWindowLayout
                         ("checking", .checking), ("not-checked", .notChecked), ("failed", .failed), ("unavailable", .unavailable), ("off", .notChecked)]
                     for (label, state) in states where !english || label == "latest" {
                         if label == "off" {
+                            context.lastUpdateCheckDate = Calendar.current.date(byAdding: .day, value: -6, to: Date())
                             try await editor.store.update { $0.automaticUpdates = false }
                             await editor.reload()
                         }
@@ -369,6 +421,16 @@ import ModelPlanTEWindowLayout
                         .init(relativeTime: "10:41", scope: "Codex", outcome: "正常", reason: ""),
                     ]
                     try await editor.store.update { $0.subscriptions.hiddenIDs.insert("kimi") }
+                    let samples = context.refreshHistory
+                    context.refreshHistory = nil
+                    editor.update(context: context)
+                    await editor.reload()
+                    section.page.layoutSubtreeIfNeeded()
+                    frame.setBodyHeight(section.page.contentHeight, reduceMotion: true)
+                    frame.layoutSubtreeIfNeeded()
+                    XCTAssertEqual(chrome.bounds.height, 476, accuracy: 0.5)
+                    try capture("diagnostics-no-history")
+                    context.refreshHistory = samples
                     editor.update(context: context)
                     await editor.reload()
                     section.page.layoutSubtreeIfNeeded()

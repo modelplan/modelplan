@@ -11,6 +11,7 @@ import ModelPlanWire
 /// Records what the app asks of the updater (no Sparkle).
 @MainActor private final class RecordingUpdater: AppUpdateServing {
     var onStateChange: ((SettingsUpdateState, String?) -> Void)?
+    var lastUpdateCheckDate: Date?
     var starts: [(Bool, UpdateChannel)] = []
     var applies: [(Bool, UpdateChannel)] = []
     var checks = 0
@@ -67,6 +68,22 @@ private actor IdleEngineClient: EngineClient {
         XCTAssertEqual(updater.starts.first?.1, .beta)
         try app.settingsHost.application.editor.request(.checkForUpdates)
         XCTAssertEqual(updater.checks, 1, "Check for updates reaches the updater")
+        let editor = app.settingsHost.application.editor
+        try await editor.commit(SettingsB21Edit.language(.chinese))
+        try await editor.commit(SettingsB21Edit.automaticUpdates(true))
+        let about = TEAboutSection(editor: editor, finish: .silver)
+        about.page.frame = NSRect(x: 0, y: 0, width: 464, height: 650)
+        func notes() -> [String] {
+            about.page.layoutSubtreeIfNeeded()
+            return about.page.subviews.compactMap { ($0 as? NSTextField)?.stringValue }
+        }
+        updater.onStateChange?(.current, nil)
+        XCTAssertTrue(notes().contains("已是最新"))
+        for minute in [12, 16] {
+            updater.lastUpdateCheckDate = Calendar.current.date(bySettingHour: 10, minute: minute, second: 0, of: Date())
+            updater.onStateChange?(.current, nil)
+            XCTAssertTrue(notes().contains("已是最新 · 今天 10:\(minute) 检查过"))
+        }
         updater.onStateChange?(.available, "1.2.0")
         XCTAssertEqual(app.settingsHost.application.editor.context.updateState, .available)
         XCTAssertEqual(app.settingsHost.application.editor.context.availableUpdateVersion, "1.2.0")

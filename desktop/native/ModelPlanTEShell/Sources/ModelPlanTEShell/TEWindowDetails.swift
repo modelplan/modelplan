@@ -100,14 +100,16 @@ private typealias P = WindowDesign.Page
   }
   private let palette: TEWindowPalette
   private let heading: String
+  private let detail: String
   private let rows: [Row]
   private let history: Bool
   private let header = NSView()
   private var lines: [NSView] = []
   private var rowHeight: CGFloat { history ? D.historyHeight : D.readerHeight }
   public override var isFlipped: Bool { true }
-  public init(heading: String, rows: [Row], history: Bool, finish: TEWindowFrame.Finish) {
+  public init(heading: String, detail: String = "", rows: [Row], history: Bool, finish: TEWindowFrame.Finish) {
     self.heading = heading
+    self.detail = detail
     self.rows = rows
     self.history = history
     palette = TEWindowPalette(finish: finish)
@@ -119,7 +121,7 @@ private typealias P = WindowDesign.Page
       view.setAccessibilityRole(.staticText)
       view.setAccessibilityLabel(text)
     }
-    addLine(header, heading)
+    addLine(header, detail.isEmpty ? heading : heading + ", " + detail)
     for row in rows {
       let line = NSView()
       addLine(line, [row.name, row.method, row.status, row.time].filter { !$0.isEmpty && $0 != "—" }.joined(separator: ", "))
@@ -155,6 +157,11 @@ private typealias P = WindowDesign.Page
       glass.fill()
       let box = header.frame.insetBy(dx: D.headerPad, dy: 0).offsetBy(dx: 0, dy: -WindowDesign.Key.textLift)
       printLine(heading, in: box, size: D.headerSize, color: palette.lcdInk, weight: P.lcdWeight)
+      if !detail.isEmpty {
+        let width = TEWindowDrawing.text(heading, size: D.headerSize, weight: P.lcdWeight, color: palette.lcdInk).size().width
+        let detailBox = box.divided(atDistance: width + P.controlGap, from: .minXEdge).remainder
+        printLine(detail, in: detailBox, size: P.lcdSize, color: palette.lcdEmptyInk, trailing: true)
+      }
       rule(header.frame, color: D.headerRule)
       for (row, line) in zip(rows, lines) {
         draw(row, in: line.frame.insetBy(dx: D.rowPad, dy: 0))

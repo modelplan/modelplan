@@ -1287,7 +1287,10 @@ struct StatusNoticePresentation {
                 acknowledgedTEOffer = nil
             }
         }
-        guard context.updateState != state || context.availableUpdateVersion != offeredVersion else { return }
+        let checked = updateService?.lastUpdateCheckDate
+        guard context.updateState != state || context.availableUpdateVersion != offeredVersion
+                || context.lastUpdateCheckDate != checked else { return }
+        context.lastUpdateCheckDate = checked
         context.updateState = state
         context.availableUpdateVersion = offeredVersion
         settings.update(context: context)

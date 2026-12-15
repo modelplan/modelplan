@@ -68,6 +68,12 @@ import ModelPlanWire
         time.dateFormat = "HH:mm"
         let t = TESettingsText(english: p.language == .english)
         let readers = c.subscriptions
+        // The source classifier admits only allowed, working current readings as fresh.
+        // observedAt and SettingsReaderDiagnostic.lastRead share the account timestamp.
+        let eligible = readers.filter { $0.source == .fresh && !hiddenIDs.contains($0.id) }
+        let dates = eligible.compactMap(\.observedAt)
+        let oldest = dates.count == eligible.count ? dates.min() : nil
+        let summary = oldest.map { t("上次全部读完 ", "Last complete read ") + time.string(from: $0) } ?? ""
         let attempts = (c.refreshHistory ?? []).suffix(12).reversed()
         let values = readers.map { sub in
             let hidden = hiddenIDs.contains(sub.id)
@@ -75,7 +81,7 @@ import ModelPlanWire
             return [sub.name.value(p.language), Self.how(sub, language: p.language),
                     Self.state(sub, hidden: hidden, language: p.language), last, sub.vendor, sub.tool]
         }
-        let key = [[p.language.rawValue]] + values + attempts.map { [$0.scope, $0.relativeTime, $0.outcome, $0.reason] }
+        let key = [[p.language.rawValue, summary]] + values + attempts.map { [$0.scope, $0.relativeTime, $0.outcome, $0.reason] }
         guard key != structure else { return }
         structure = key
         let zai = Bundle.main.object(forInfoDictionaryKey: "zaiMarkEnabled") as? Bool ?? false
@@ -93,8 +99,7 @@ import ModelPlanWire
         }
         let readerHeading = readers.isEmpty ? t("还没有订阅", "No subscriptions yet")
             : t("\(readers.count) 个订阅", readers.count == 1 ? "1 subscription" : "\(readers.count) subscriptions")
-        let historyHeading = history.isEmpty ? t("还没有刷新记录", "No refreshes yet")
-            : t("\(history.count) 条记录", history.count == 1 ? "1 entry" : "\(history.count) entries")
+        let historyHeading = t("\(history.count) 条记录", history.count == 1 ? "1 entry" : "\(history.count) entries")
         func help(_ id: String, _ title: String, _ note: String, _ label: String) -> TESettingsRow {
             let link = TEWindowLink(label, finish: finish)
             link.setAccessibilityLabel(title)
@@ -102,11 +107,15 @@ import ModelPlanWire
             link.action = #selector(openHelp)
             return .init(id: id, title: title, note: note, controls: [link])
         }
-        page.setGroups([
+        var groups: [TESettingsGroup] = [
             .init(id: "readers", title: t("读取器", "READERS"),
-                  content: TEWindowTable(heading: readerHeading, rows: readerRows, history: false, finish: finish)),
-            .init(id: "history", title: t("最近刷新", "RECENT REFRESHES"),
-                  content: TEWindowTable(heading: historyHeading, rows: history, history: true, finish: finish)),
+                  content: TEWindowTable(heading: readerHeading, detail: summary, rows: readerRows, history: false, finish: finish)),
+        ]
+        if !history.isEmpty {
+            groups.append(.init(id: "history", title: t("最近刷新", "RECENT REFRESHES"),
+                                content: TEWindowTable(heading: historyHeading, rows: history, history: true, finish: finish)))
+        }
+        groups.append(contentsOf: [
             .init(id: "help", title: t("授权帮助", "AUTHORISATION HELP"), rows: [
                 help("disk", t("完全磁盘访问", "Full Disk Access"), t("Antigravity 要它才能读本机记录", "Antigravity needs it to read its local records"), t("怎么打开 ↗", "How to turn it on ↗")),
                 help("keychain", t("钥匙串", "Keychain"),
@@ -117,6 +126,7 @@ import ModelPlanWire
             .init(id: "foot", content: TEWindowFooter(
                 t("要发给我们看：关于 › 导出诊断…", "To send it to us: About › Export Diagnostics…"), finish: finish)),
         ])
+        page.setGroups(groups)
     }
 
     @objc private func openHelp() { try? editor.request(.openLink(.consentHelp)) }
