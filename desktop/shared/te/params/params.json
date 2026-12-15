@@ -3211,5 +3211,316 @@
  },
  "declared": {
   "sha256": "acc5cb54ca9edd9ff310b9d557589f1a9cec8267aa61298c72feb7378e8f548e"
+ },
+ "windowFrame": {
+  "plate": {
+   "radius": 12,
+   "edge": 1,
+   "grain": 2
+  },
+  "traffic": {
+   "left": 16,
+   "centerY": 20
+  },
+  "typography": {
+   "titleSize": 13,
+   "titleHeight": 16,
+   "titleTop": 11,
+   "titleInset": 96,
+   "titleWeight": 600,
+   "sectionSize": 12,
+   "sectionWeight": 500,
+   "sectionLegendInset": 24,
+   "controlSize": 11,
+   "controlWeight": 500,
+   "keyTracking": 0.22,
+   "controlCJKFont": "PingFangSC-Regular"
+  },
+  "key": {
+   "height": 24,
+   "radius": 4,
+   "seam": 1,
+   "highlight": 0.5,
+   "shadowY": 1,
+   "shadowBlur": 1.5,
+   "lightShadowOpacity": 0.15,
+   "darkShadowOpacity": 0.18,
+   "minimumWidth": 76,
+   "pad": 12,
+   "insetShade": 3,
+   "pressDepth": 1,
+   "pressMix": 0.18,
+   "disabledOpacity": 0.4,
+   "focusInset": 2,
+   "focusWidth": 1,
+   "focusRadius": 3
+  },
+  "popup": {
+   "radius": 5,
+   "leftPad": 10,
+   "rightPad": 8,
+   "gap": 8,
+   "arrowWidth": 8,
+   "arrowHeight": 9,
+   "strokeWidth": 1,
+   "arrowOpacity": 0.8
+  },
+  "rocker": {
+   "height": 24,
+   "inset": 2,
+   "radius": 5,
+   "segmentRadius": 4,
+   "segmentMinWidth": 44,
+   "textPad": 10,
+   "upperShade": 1.5,
+   "lowerEdge": 1,
+   "lowerDark": 0.25,
+   "outsideEdge": 0.5,
+   "outsideDark": 0.2,
+   "upperSolid": 0.5
+  },
+  "lamp": {
+   "glowCoverage": [
+    0.3,
+    0.3,
+    0.24,
+    0.18,
+    0.1,
+    0.04,
+    0,
+    0
+   ],
+   "on": [
+    223,
+    96,
+    76
+   ]
+  },
+  "silver": {
+   "plateTop": [
+    228,
+    229,
+    229
+   ],
+   "plateMiddle": [
+    215,
+    216,
+    216
+   ],
+   "plateBottom": [
+    209,
+    210,
+    210
+   ],
+   "plateHi": [
+    248,
+    248,
+    248
+   ],
+   "plateLo": [
+    190,
+    191,
+    191
+   ],
+   "title": [
+    65,
+    66,
+    68
+   ],
+   "sectionSeam": [
+    138,
+    138,
+    138
+   ],
+   "lightFace": [
+    235,
+    235,
+    232
+   ],
+   "lightInk": [
+    43,
+    44,
+    45
+   ],
+   "pressedFace": [
+    217,
+    217,
+    213
+   ],
+   "pressedShade": [
+    174,
+    174,
+    171
+   ],
+   "controlSeam": [
+    132,
+    133,
+    133
+   ],
+   "highlightOpacity": 0.5,
+   "greyFace": [
+    107,
+    108,
+    110
+   ],
+   "greyInk": [
+    242,
+    242,
+    238
+   ],
+   "primaryFace": [
+    31,
+    31,
+    33
+   ],
+   "primaryInk": [
+    236,
+    236,
+    232
+   ],
+   "well": [
+    200,
+    201,
+    201
+   ],
+   "wellShade": [
+    165,
+    166,
+    166
+   ],
+   "rockerOn": [
+    107,
+    108,
+    110
+   ],
+   "rockerOnInk": [
+    242,
+    242,
+    238
+   ],
+   "rockerOffInk": [
+    77,
+    78,
+    80
+   ],
+   "lampOff": [
+    169,
+    170,
+    169
+   ]
+  },
+  "black": {
+   "plateTop": [
+    54,
+    56,
+    59
+   ],
+   "plateMiddle": [
+    42,
+    44,
+    46
+   ],
+   "plateBottom": [
+    35,
+    37,
+    40
+   ],
+   "plateHi": [
+    84,
+    88,
+    94
+   ],
+   "plateLo": [
+    17,
+    18,
+    20
+   ],
+   "title": [
+    220,
+    220,
+    216
+   ],
+   "sectionSeam": [
+    15,
+    15,
+    16
+   ],
+   "lightFace": [
+    69,
+    70,
+    74
+   ],
+   "lightInk": [
+    236,
+    236,
+    232
+   ],
+   "pressedFace": [
+    54,
+    55,
+    58
+   ],
+   "pressedShade": [
+    43,
+    44,
+    47
+   ],
+   "controlSeam": [
+    12,
+    12,
+    13
+   ],
+   "highlightOpacity": 0.1,
+   "greyFace": [
+    62,
+    62,
+    65
+   ],
+   "greyInk": [
+    242,
+    242,
+    238
+   ],
+   "primaryFace": [
+    210,
+    210,
+    206
+   ],
+   "primaryInk": [
+    20,
+    20,
+    20
+   ],
+   "well": [
+    27,
+    28,
+    31
+   ],
+   "wellShade": [
+    22,
+    23,
+    25
+   ],
+   "rockerOn": [
+    74,
+    76,
+    80
+   ],
+   "rockerOnInk": [
+    242,
+    242,
+    238
+   ],
+   "rockerOffInk": [
+    164,
+    165,
+    167
+   ],
+   "lampOff": [
+    59,
+    60,
+    62
+   ]
+  }
  }
 }

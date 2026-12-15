@@ -282,4 +282,126 @@ public enum TEDesignParams {
       public static let startBudgetMs: Double = 10
     }
   }
+  public enum WindowFrame {
+    public enum Plate {
+      public static let radius: Double = 12
+      public static let edge: Double = 1
+      public static let grain: Double = 2
+    }
+    public enum Traffic {
+      public static let left: Double = 16
+      public static let centerY: Double = 20
+    }
+    public enum Typography {
+      public static let titleSize: Double = 13
+      public static let titleHeight: Double = 16
+      public static let titleTop: Double = 11
+      public static let titleInset: Double = 96
+      public static let titleWeight: Double = 600
+      public static let sectionSize: Double = 12
+      public static let sectionWeight: Double = 500
+      public static let sectionLegendInset: Double = 24
+      public static let controlSize: Double = 11
+      public static let controlWeight: Double = 500
+      public static let keyTracking: Double = 0.22
+      public static let controlCJKFont: String = "PingFangSC-Regular"
+    }
+    public enum Key {
+      public static let height: Double = 24
+      public static let radius: Double = 4
+      public static let seam: Double = 1
+      public static let highlight: Double = 0.5
+      public static let shadowY: Double = 1
+      public static let shadowBlur: Double = 1.5
+      public static let lightShadowOpacity: Double = 0.15
+      public static let darkShadowOpacity: Double = 0.18
+      public static let minimumWidth: Double = 76
+      public static let pad: Double = 12
+      public static let insetShade: Double = 3
+      public static let pressDepth: Double = 1
+      public static let pressMix: Double = 0.18
+      public static let disabledOpacity: Double = 0.4
+      public static let focusInset: Double = 2
+      public static let focusWidth: Double = 1
+      public static let focusRadius: Double = 3
+    }
+    public enum Popup {
+      public static let radius: Double = 5
+      public static let leftPad: Double = 10
+      public static let rightPad: Double = 8
+      public static let gap: Double = 8
+      public static let arrowWidth: Double = 8
+      public static let arrowHeight: Double = 9
+      public static let strokeWidth: Double = 1
+      public static let arrowOpacity: Double = 0.8
+    }
+    public enum Rocker {
+      public static let height: Double = 24
+      public static let inset: Double = 2
+      public static let radius: Double = 5
+      public static let segmentRadius: Double = 4
+      public static let segmentMinWidth: Double = 44
+      public static let textPad: Double = 10
+      public static let upperShade: Double = 1.5
+      public static let lowerEdge: Double = 1
+      public static let lowerDark: Double = 0.25
+      public static let outsideEdge: Double = 0.5
+      public static let outsideDark: Double = 0.2
+      public static let upperSolid: Double = 0.5
+    }
+    public enum Lamp {
+      public static let glowCoverage: [Double] = [0.3, 0.3, 0.24, 0.18, 0.1, 0.04, 0, 0]
+      public static let on: [Double] = [223, 96, 76]
+    }
+    public enum Silver {
+      public static let plateTop: [Double] = [228, 229, 229]
+      public static let plateMiddle: [Double] = [215, 216, 216]
+      public static let plateBottom: [Double] = [209, 210, 210]
+      public static let plateHi: [Double] = [248, 248, 248]
+      public static let plateLo: [Double] = [190, 191, 191]
+      public static let title: [Double] = [65, 66, 68]
+      public static let sectionSeam: [Double] = [138, 138, 138]
+      public static let lightFace: [Double] = [235, 235, 232]
+      public static let lightInk: [Double] = [43, 44, 45]
+      public static let pressedFace: [Double] = [217, 217, 213]
+      public static let pressedShade: [Double] = [174, 174, 171]
+      public static let controlSeam: [Double] = [132, 133, 133]
+      public static let highlightOpacity: Double = 0.5
+      public static let greyFace: [Double] = [107, 108, 110]
+      public static let greyInk: [Double] = [242, 242, 238]
+      public static let primaryFace: [Double] = [31, 31, 33]
+      public static let primaryInk: [Double] = [236, 236, 232]
+      public static let well: [Double] = [200, 201, 201]
+      public static let wellShade: [Double] = [165, 166, 166]
+      public static let rockerOn: [Double] = [107, 108, 110]
+      public static let rockerOnInk: [Double] = [242, 242, 238]
+      public static let rockerOffInk: [Double] = [77, 78, 80]
+      public static let lampOff: [Double] = [169, 170, 169]
+    }
+    public enum Black {
+      public static let plateTop: [Double] = [54, 56, 59]
+      public static let plateMiddle: [Double] = [42, 44, 46]
+      public static let plateBottom: [Double] = [35, 37, 40]
+      public static let plateHi: [Double] = [84, 88, 94]
+      public static let plateLo: [Double] = [17, 18, 20]
+      public static let title: [Double] = [220, 220, 216]
+      public static let sectionSeam: [Double] = [15, 15, 16]
+      public static let lightFace: [Double] = [69, 70, 74]
+      public static let lightInk: [Double] = [236, 236, 232]
+      public static let pressedFace: [Double] = [54, 55, 58]
+      public static let pressedShade: [Double] = [43, 44, 47]
+      public static let controlSeam: [Double] = [12, 12, 13]
+      public static let highlightOpacity: Double = 0.1
+      public static let greyFace: [Double] = [62, 62, 65]
+      public static let greyInk: [Double] = [242, 242, 238]
+      public static let primaryFace: [Double] = [210, 210, 206]
+      public static let primaryInk: [Double] = [20, 20, 20]
+      public static let well: [Double] = [27, 28, 31]
+      public static let wellShade: [Double] = [22, 23, 25]
+      public static let rockerOn: [Double] = [74, 76, 80]
+      public static let rockerOnInk: [Double] = [242, 242, 238]
+      public static let rockerOffInk: [Double] = [164, 165, 167]
+      public static let lampOff: [Double] = [59, 60, 62]
+    }
+  }
 }
