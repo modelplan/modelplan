@@ -178,7 +178,7 @@ export function subscriptionPanel(post: (message: string) => void) {
     startDrag(id: string, transfer: DataTransfer) {
       dragging = id;
       transfer.effectAllowed = 'move';
-      transfer.setData('text/plain', id);
+      transfer.setData('application/x-modelplan-subscription', 'move');
     },
     canDrop() { return dragging !== ''; },
     drop(target: string) { move(dragging, target); dragging = ''; },
