@@ -3,7 +3,7 @@
 // te-hardware v1 inputs the Swift shell sends (schema/te-hardware/v1). The page must reach the same state after every step.
 import { readFileSync } from 'node:fs';
 import { expect, test } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
-import { mutators, scenes } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
+import { scenes } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
 import { FIXTURES } from '../fidelity/fixtures.mjs';
 import { appearance, commands, pageId, shell } from '../fixture.mjs';
 import { withEffortComparisons } from '../te-comparison-fixture.mjs';
@@ -154,7 +154,7 @@ const SCRIPTS = {
   'turn the key page': ['multi-page', async (t, at) => { for (const label of ['page 2', 'page 1']) { await t.press('key-next'); await t.release(); await at(label); } }],
   'page change during a press': ['normal', async (t, at) => {
     await t.press('key-sub-2'); await t.key('2', ['meta']); await at('usage page while held'); await t.release(); await at('released on the new page');
-    await t.press('key-page-where'); await t.key('3'); await at('third subscription while held'); await t.release(); await at('where');
+    await t.press('key-sub-4'); await t.key('l'); await at('reminders while held'); await t.release(); await at('fourth subscription');
   }],
   'drag two detents, hold to compare, release': ['normal', async (t, at) => {
     await t.drag(1); await at('one detent'); await t.holdStart(); await at('held'); await t.holdEnd(); await at('back to the preview'); await t.exit(); await at('current');
@@ -200,6 +200,19 @@ test('close asks the host once, on commit, and leaves the opening and closing to
   expect(await closes()).toBe(1);
 });
 
+// The web body rewrites its page, model and range keys on every repaint, so a press held across one ends without a click there.
+// The shell holds the press itself: its commit counts.
+test('a page key held across a repaint still acts', async ({ page }) => {
+  const { input, keyEvent } = await open(page, { native: true });
+  await input(keyEvent('3'));
+  expect(await input({ kind: 'commit', partId: 'key-page-where', pointerGen: 1 })).toBe(true);
+  const { lamps } = await lastFrame(page);
+  expect(lamps.filter(lamp => lamp.state === 'orange').map(lamp => lamp.partId)).toEqual(['key-sub-3-lamp', 'key-page-where-lamp', 'key-model-1-lamp']);
+  // A pointer sequence that ends later, after the key acted at press-down, changes nothing more.
+  await input({ kind: 'cancel', partId: 'key-page-where', pointerGen: 1, reason: 'lostCapture' });
+  expect((await lastFrame(page)).lamps).toEqual(lamps);
+});
+
 test('a replayed sequence neither presses twice nor changes the state', async ({ page }) => {
   const { input } = await open(page, { native: true, name: 'multi-page' });
   const sequence = [
@@ -233,10 +246,16 @@ test('a cancelled knob drag returns to the preview it started from and its lefto
   await input({ kind: 'key', key: '2', code: 'Digit2', modifiers: [], isRepeat: false });
   await drag(3, 'cancelled');
   expect((await lastFrame(page)).previewTier).toBeUndefined();
+  // Also when the drag had already turned back to the current tier, so the preview alone does not show the change.
+  await input({ kind: 'knobStep', partId: 'knob', tier: 'XH' });
+  await drag(4, 'began'); await drag(4, 'changed', 'H');
+  await input({ kind: 'key', key: '4', code: 'Digit4', modifiers: [], isRepeat: false });
+  expect(await drag(4, 'cancelled')).toBe(false);
+  expect((await lastFrame(page)).previewTier).toBeUndefined();
 });
 
 test('inputs for another view are refused, and a frame carries the view it was drawn for', async ({ page }) => {
-  const { receive, input, send } = await open(page, { native: true });
+  const { input, send } = await open(page, { native: true });
   await input({ kind: 'commit', partId: 'key-sub-2', pointerGen: 1 });
   const late = await lastFrame(page);
   expect(late).toMatchObject({ context: 'deck-1', viewRevision: 3 });
@@ -255,7 +274,6 @@ test('inputs for another view are refused, and a frame carries the view it was d
   const frames = [cleared, late, await lastFrame(page)];
   const shown = frames.reduce((held, frame) => frame.context === held.context && frame.viewRevision === held.viewRevision ? frame : held);
   expect(shown).toEqual(frames[2]);
-  void receive;
 });
 
 test('every accepted input is answered by one frame that names it; a repaint without a change sends none', async ({ page }) => {
@@ -305,13 +323,15 @@ test('a tier the model does not publish is named and refused', async ({ page }) 
 
 test('the native page draws its two glasses exactly as the web body does, and nothing else', async ({ page }) => {
   const glass = [{ x: 108, y: 56, width: 448, height: 352 }, { x: 360, y: 424, width: 68, height: 80 }];
-  for (const name of ['normal', 'pending-consent', 'read-failed', 'warning', 'exhausted', 'multi-page']) for (const theme of ['day', 'night']) {
+  test.setTimeout(120_000);
+  // Reduced motion: the web body's opening otherwise leaves its text drawn for the 0.9 scale for some 400 ms, and the native page has no opening.
+  for (const name of ['normal', 'pending-consent', 'read-failed', 'stale', 'warning', 'exhausted', 'multi-page']) for (const theme of ['day', 'night']) {
     const shots = {};
     for (const native of [false, true]) {
-      const side = await open(page, { native, name, load: { appearance: { ...appearance, theme } } });
+      const side = await open(page, { native, name, load: { appearance: { ...appearance, theme, reduceMotion: true } } });
       shots[native] = [];
       for (const step of ['rest', 'key-sub-1', 'key-page-usage', 'key-page-where', 'key-page-models', 'preview']) {
-        if (step === 'preview') await side.do.tier(3);
+        if (step === 'preview') { if (!await page.locator('[data-role=te-detent-key]').nth(3).isDisabled()) await side.do.tier(3); }
         else if (step !== 'rest') { await side.do.press(step); await side.do.release(); }
         await page.mouse.move(2, 2);
         await page.evaluate(() => document.getAnimations().filter(animation => Number.isFinite(animation.effect.getComputedTiming().endTime)).forEach(animation => animation.finish()));
@@ -329,7 +349,7 @@ test('the native page draws its two glasses exactly as the web body does, and no
       for (const [index, [step, png]] of web.entries()) {
         const [a, b] = [await pixels(png), await pixels(native[index][1])];
         let count = 0, first;
-        for (let i = 0; i < a.length; i += 4) if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2]) { count++; first ??= [i / 4, a[i], b[i]]; }
+        for (let i = 0; i < a.length; i += 4) if ([0, 1, 2].some(channel => a[i + channel] !== b[i + channel])) { count++; first ??= [i / 4, a[i], b[i]]; }
         if (count) list.push([step, index % 2 ? 'small' : 'big', count, first]);
       }
       return list;
@@ -393,4 +413,3 @@ test('without a port the page is the web body', async ({ page }) => {
   await open(page, { native: false });
   expect(await page.evaluate(() => [window.hardware === undefined, document.querySelector('[data-role=te-deck]').dataset.hardware, window.frames.length])).toEqual([true, undefined, 0]);
 });
-void mutators;
