@@ -3,6 +3,7 @@ import Foundation
 import OSLog
 import ModelPlanWire
 import ModelPlanDock
+import ModelPlanShellInterface
 
 public enum CockpitBridgeError: Error {
   case invalidContext, unavailable, limit, invalidMessage, staleContext, unsupportedPageContract
@@ -238,9 +239,10 @@ public struct CockpitMessageSource {
 }
 
 // Replies have scalar fields plus two bounded flat string arrays: the three-string `capabilities` of `ready` and the
-// `ids` (at most CockpitCautionIdentities.maxCount) of `cautionAck`, `pinnedModels` and `pluginsRunning`. The one
-// nested value is the `plugins` body of `pluginsEdit` (macrevc-844-1), scanned with its own bounds. No other key may
-// carry an array or an object. Reject duplicate keys at every level before JSONSerialization can collapse them.
+// `ids` (at most CockpitCautionIdentities.maxCount) of `cautionAck`, `pinnedModels` and `pluginsRunning`. The only
+// nested values are the `plugins` body of `pluginsEdit` (macrevc-844-1) and the `frame` of `hardwareFrame` (P2-22),
+// scanned with their own bounds. No other key may carry an array or an object. Reject duplicate keys at every level
+// before JSONSerialization can collapse them.
 enum FlatReply {
   static let nestedDepth = 4, nestedKeys = 64, nestedItems = 32, nestedBytes = 65_536
   static func parse(_ raw: String) throws -> [String: Any] {
@@ -332,7 +334,8 @@ enum FlatReply {
       white()
       if i < a.count, a[i] == 34 {
         _ = try string()
-      } else if key == "plugins", i < a.count, a[i] == 123 {
+      } else if key == "plugins" || key == "frame", i < a.count, a[i] == 123 {
+        // `frame` (P2-22, `hardwareFrame`): a te-hardware v1 frame; acceptHardwareFrame checks its exact shape.
         let start = i
         nestedStart = i
         try nested(1)
@@ -813,6 +816,71 @@ public final class CockpitBridgeState {
     retiredEpochs.removeAll()
     retiredSessions.removeAll()
   }
+  // MARK: te-hardware v1 (P2-22)
+
+  /// The view a hardware input must name and a frame must carry. bridge.ts (`hardwareView`) builds the same string.
+  struct HardwareView: Equatable { let context: String, viewRevision: Int }
+  /// Nil once the page is gone.
+  var hardwareView: HardwareView? {
+    guard !disposed, viewRevision <= Self.maximumSafeInteger else { return nil }
+    return .init(context: "\(context.sessionID.uuidString)/\(context.generation)/\(context.storeEpoch)", viewRevision: Int(viewRevision))
+  }
+  private static let maximumSafeInteger: UInt64 = 9_007_199_254_740_991
+  /// One input of the native shell, with the window state it was made in, and the host sequence that names it. Like shell
+  /// state and visibility, a page cleared to an unknown floor takes it (its Close key works during an engine restart).
+  func hardwareInput(_ input: HardwareInput) throws -> (raw: String, sequence: UInt64) {
+    guard ready, !blocked || clearedAwaitingFloor else { throw CockpitBridgeError.unavailable }
+    guard let view = hardwareView, view == .init(context: input.context, viewRevision: input.viewRevision)
+    else { throw CockpitBridgeError.staleContext }
+    let body = try JSONSerialization.jsonObject(with: JSONEncoder().encode(input))
+    let raw = try envelope("hardware", extra: [
+      "visible": visibility.visible, "occluded": visibility.occluded, "key": visibility.key, "input": body])
+    return (raw, hostSequence)
+  }
+  /// `sequence` is the page's, `through` the host sequence of the last input the page had taken when it drew the frame.
+  struct HardwareFrameMessage { let frame: HardwareFrame, sequence: UInt64, through: UInt64 }
+  /// A frame of exactly this page and view. It leaves the receipts' page sequence alone: frames are ordered among
+  /// themselves (`CockpitHardwareLink`), so one can never make a receipt look late.
+  func acceptHardwareFrame(_ raw: String, source: CockpitMessageSource) throws -> HardwareFrameMessage {
+    guard !disposed, ready, source.mainFrame, source.origin == "modelplan-cockpit://bundle" else {
+      throw CockpitBridgeError.invalidMessage
+    }
+    let m = try FlatReply.parse(raw)
+    guard let head = pageHeader(m), head.type == "hardwareFrame", Set(m.keys) == Self.headerKeys.union(["through", "frame"]),
+      let through = uint(m["through"]), through <= hostSequence, let body = m["frame"] as? [String: Any]
+    else { throw CockpitBridgeError.invalidMessage }
+    guard isCurrent(head), let view = hardwareView else { throw CockpitBridgeError.staleContext }
+    let frame = try JSONDecoder().decode(HardwareFrame.self, from: JSONSerialization.data(withJSONObject: body))
+    // The decoder ignores what it does not know; the same object must come back, so the frame is exactly v1.
+    guard let again = try JSONSerialization.jsonObject(with: JSONEncoder().encode(frame)) as? NSDictionary,
+      again.isEqual(to: body), frame.sliderPosition.map((0...2).contains) ?? true
+    else { throw CockpitBridgeError.invalidMessage }
+    guard view == .init(context: frame.context, viewRevision: frame.viewRevision) else { throw CockpitBridgeError.staleContext }
+    return .init(frame: frame, sequence: head.sequence, through: through)
+  }
+
+  private static let headerKeys: Set<String> = [
+    "version", "pageId", "requestId", "sessionId", "storeEpoch", "generation", "viewRevision",
+    "sequence", "type",
+  ]
+  private struct PageHeader {
+    let id: UUID, sessionID: UUID, storeEpoch: String, generation: UInt64, revision: UInt64, sequence: UInt64, type: String
+  }
+  /// The header of a message from this page, whatever view it was posted for.
+  private func pageHeader(_ m: [String: Any]) -> PageHeader? {
+    guard m["version"] as? Int == 2, let page = m["pageId"] as? String,
+      UUID(uuidString: page) == pageID, let request = m["requestId"] as? String,
+      let id = UUID(uuidString: request), let session = m["sessionId"] as? String,
+      let sessionID = UUID(uuidString: session), let storeEpoch = m["storeEpoch"] as? String,
+      let generation = uint(m["generation"]), let revision = uint(m["viewRevision"]), let sequence = uint(m["sequence"]),
+      let type = m["type"] as? String
+    else { return nil }
+    return .init(id: id, sessionID: sessionID, storeEpoch: storeEpoch, generation: generation, revision: revision, sequence: sequence, type: type)
+  }
+  private func isCurrent(_ head: PageHeader) -> Bool {
+    head.sessionID == context.sessionID && head.storeEpoch == context.storeEpoch && head.generation == context.generation
+      && head.revision == viewRevision
+  }
   private func uint(_ value: Any?) -> UInt64? {
     guard let s = value as? String, !s.isEmpty, s == "0" || s.first != "0", let n = UInt64(s),
       String(n) == s
@@ -824,27 +892,17 @@ public final class CockpitBridgeState {
       throw CockpitBridgeError.invalidMessage
     }
     let m = try FlatReply.parse(raw)
-    let base: Set<String> = [
-      "version", "pageId", "requestId", "sessionId", "storeEpoch", "generation", "viewRevision",
-      "sequence", "type",
-    ]
+    let base = Self.headerKeys
     // F05: a user's dismissal (the Deck's Close, the Glance's Esc and Command-W) carries nothing and reveals nothing, so
     // it closes in any engine state: while a clear blocks the page (pending, or done to an unknown floor during an engine
     // restart), and when the page posted it before it saw a clear the host has sent since (an older view revision).
     let dismissal = m["type"] as? String == "action" && (m["action"] as? String).map {
       $0 == "close" || (admitsGlanceActions && ($0 == "glanceEscape" || $0 == "glanceDismiss"))
     } == true
-    guard m["version"] as? Int == 2, let page = m["pageId"] as? String,
-      UUID(uuidString: page) == pageID, let request = m["requestId"] as? String,
-      let id = UUID(uuidString: request), let session = m["sessionId"] as? String,
-      let sessionID = UUID(uuidString: session), let storeEpoch = m["storeEpoch"] as? String,
-      let generation = uint(m["generation"]), let revision = uint(m["viewRevision"]), let sequence = uint(m["sequence"]),
-      let type = m["type"] as? String
-    else { throw CockpitBridgeError.invalidMessage }
-    let current = sessionID == context.sessionID && storeEpoch == context.storeEpoch && generation == context.generation
-      && revision == viewRevision
+    guard let head = pageHeader(m) else { throw CockpitBridgeError.invalidMessage }
+    let id = head.id, sequence = head.sequence, type = head.type, current = isCurrent(head)
     // macrevb-1810-1: an older view counts only while its clear is pending, and only the exact view that clear replaced.
-    let preClearView = blocked && preClear == PreClearView(sessionID: sessionID, storeEpoch: storeEpoch, generation: generation, revision: revision)
+    let preClearView = blocked && preClear == PreClearView(sessionID: head.sessionID, storeEpoch: head.storeEpoch, generation: head.generation, revision: head.revision)
     guard current || (dismissal && preClearView) else { throw CockpitBridgeError.invalidMessage }
     // The page emits rendered before its deadline report, but transport may
     // deliver the report and a later action first. Admit only the matching,
