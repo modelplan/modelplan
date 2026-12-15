@@ -1368,5 +1368,32 @@ class NativePanelWalk(unittest.TestCase):
         self.assertEqual(text.count(" --native"), 1)
 
 
+    def test_an_app_packaged_here_is_walked_without_its_build_folder_or_source(self):
+        # Bundle.module falls back to the absolute build path, so an app missing a resource bundle runs on the Mac that built it.
+        text = (ROOT.parents[3] / ".github/workflows/test-build-walkthrough.yml").read_text(encoding="utf-8")
+        name = "      - name: Keep only the packaged app\n"
+        self.assertLess(text.index("      - name: Package the ref"), text.index(name))
+        self.assertLess(text.index(name), text.index("      - name: Walk the app\n"))
+        step = text.split(name, 1)[1].split("      - name:", 1)[0]
+        self.assertIn("if: ${{ needs.resolve.outputs.run == '' }}", step)
+        script = "\n".join(line.strip() for line in step.split("run: |\n", 1)[1].splitlines())
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            app = base / "temp/subject-build/ModelPlan Community.app"
+            (app / "Contents").mkdir(parents=True)
+            (base / "temp/subject-build/build-arm64/Parts.bundle").mkdir(parents=True)
+            (base / "work/subject/desktop").mkdir(parents=True)
+            (base / "work/desktop").mkdir()
+            env = {"PATH": os.environ["PATH"], "APP": str(app), "RUNNER_TEMP": str(base / "temp"),
+                   "GITHUB_WORKSPACE": str(base / "work"), "GITHUB_ENV": str(base / "env")}
+            w.subprocess.run(["bash", "-e", "-c", script], env=env, check=True)
+            moved = Path((base / "env").read_text(encoding="utf-8").strip().removeprefix("APP="))
+            self.assertEqual(moved, base / "temp/subject-app/ModelPlan Community.app")
+            self.assertTrue((moved / "Contents").is_dir())
+            self.assertFalse((base / "temp/subject-build").exists())
+            self.assertFalse((base / "work/subject").exists())
+            self.assertTrue((base / "work/desktop").is_dir())
+
+
 if __name__ == "__main__":
     unittest.main()

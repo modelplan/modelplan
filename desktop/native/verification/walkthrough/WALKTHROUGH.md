@@ -190,6 +190,12 @@ Models also needs the other bodies' headings absent. Quota's body under the righ
 (recorded: 30 colours, 0.98 dominant for the table on the black desktop, 18 colours for the "No projects recorded" line);
 a really empty render still fails. `tests/fixtures/walk1841` holds the recorded trees (synthetic data) the tests replay.
 
+## The app never runs beside its build
+
+An artifact from desktop.yml was built on another runner. When the workflow has to package the ref itself, it moves the app out
+and deletes the build folder and the source checkout before the walk. `Bundle.module` falls back to the absolute build path,
+so an app with a missing resource bundle starts on the Mac that built it and crashes on every other one.
+
 ## Native panel (optional)
 
 The workflow input `native` (off by default, never on a schedule) adds one more walk to the synthetic leg, after the normal
