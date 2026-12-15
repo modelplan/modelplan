@@ -125,7 +125,7 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
   const subtotalLabel = listedSubtotal ? `<span aria-hidden="true">${html(words.countSeparator + words.listed)}</span>` : '';
   return {
     scopeLabel: pagedAll ? words.allCount.replace('{count}', String(rows.length)) : undefined,
-    top: `<div class="te-where-sessions" data-role="te-where-sessions" role="rowgroup">${sessions}
+    top: `<div class="te-where-sessions" id="te-body-where" data-role="te-where-sessions" role="rowgroup">${sessions}
       ${sessionNotice || !sessions ? `<p class="te-muted">${html(sessionNotice || words.noSessions)}</p>` : ''}</div>`,
     lower: `<section class="te-where-projects" data-role="te-where-projects">
       <h2${listedSubtotal ? ` aria-description="${words.listed}"` : ''}>${words.projects}<small>${html(summary)}${subtotalLabel}</small></h2>

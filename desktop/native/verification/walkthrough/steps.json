@@ -1417,6 +1417,9 @@
             "target": "label^:Usage · ",
             "min": 3
           }
+        },
+        {
+          "opened": "dom^:te-body-usage"
         }
       ],
       "requirement": "D75 feature journeys",
@@ -1456,6 +1459,9 @@
         },
         {
           "nonblank": "label^:Models · "
+        },
+        {
+          "opened": "dom^:te-body-models"
         }
       ],
       "requirement": "D75 feature journeys",
@@ -1574,6 +1580,9 @@
         },
         {
           "nonblank": "label^:Where · "
+        },
+        {
+          "opened": "dom^:te-body-where"
         }
       ],
       "requirement": "D75 feature journeys",

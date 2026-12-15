@@ -20,7 +20,7 @@ export function createModelsPage(): ModelsPage {
         `<h2>${html(key.model.name)}</h2><p>${html(words.noScores)}</p>`;
       const hint = unscored ? '' : `${map.fallback ? '<span aria-hidden="true"> · </span>' : ''}<small>${map.hint}</small>`;
       return {
-        top: map.html, lower, labels: '', showsFailed: true,
+        top: `<div id="te-body-models" role="group">${map.html}</div>`, lower, labels: '', showsFailed: true,
         heading: pageHeading(c, v, map.wireframe ? words.view3D : undefined),
         header: marker => `<span class="te-map-header"><small>${map.legend}</small>${hint}</span>${marker}`,
       };

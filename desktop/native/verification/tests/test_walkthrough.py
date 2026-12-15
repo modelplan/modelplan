@@ -298,7 +298,8 @@ class DogfoodSeed(unittest.TestCase):
     def test_retarget_uses_the_te_page_and_tour_labels(self):
         chosen = {s["id"]: s for s in d.select_steps(self.STEPS, self.SEED, "zh-Hans")}
         self.assertEqual(chosen["j-page-breakdown"]["checks"],
-                         [{"on": "label:去向"}, {"opened": "label^:去向 · "}, {"nonblank": "label^:去向 · "}])
+                         [{"on": "label:去向"}, {"opened": "label^:去向 · "}, {"nonblank": "label^:去向 · "},
+                          {"opened": "dom^:te-body-where"}])
         self.assertEqual(chosen["j-alert-open"]["actions"][0]["target"], "label^:提醒")
         self.assertEqual(chosen["settings-window"]["checks"][0], {"opened": "settings-window"})
         self.assertEqual(chosen["settings-window"]["actions"][2]["target"],
@@ -533,11 +534,13 @@ class LcdPageWitness(unittest.TestCase):
     """macrevb-1841-1 and -2: a pressed page key proves nothing about the LCD, and widget steps must not name wording."""
     STEPS = json.loads((ROOT / "steps.json").read_text(encoding="utf-8"))["steps"]
 
-    def tree(self, key, table=None, rows=0):
+    def tree(self, key, table=None, rows=0, body=None):
         deck = [{"role": "AXCheckBox", "title": key, "label": key, "value": "1", "frame": [10, 10, 70, 40]}]
         if table:
-            deck.append({"role": "AXTable", "label": table, "frame": [20, 60, 440, 230],
-                         "children": [{"role": "AXStaticText", "value": "x", "frame": [1, 1, 5, 5]}] * rows})
+            kids = [{"role": "AXStaticText", "value": "x", "frame": [1, 1, 5, 5]}] * rows
+            if body:
+                kids = kids + [{"role": "AXGroup", "dom": body, "frame": [1, 1, 5, 5]}]
+            deck.append({"role": "AXTable", "label": table, "frame": [20, 60, 440, 230], "children": kids})
         return {"windows": [{"role": "AXWindow", "title": "ModelPlan", "frame": [0, 0, 580, 528], "children": deck}]}
 
     def run_checks(self, step_id, tree, stats=None):
@@ -547,22 +550,25 @@ class LcdPageWitness(unittest.TestCase):
             walk.check(check, walk.out, {})
 
     def test_page_steps_pass_with_their_labelled_content_and_fail_with_a_selected_key_only(self):
-        pages = {"j-page-subscription": ("Usage", "Usage · All 5", 9), "j-page-effort": ("Models", "Models · All", 1),
-                 "j-page-breakdown": ("Where", "Where · All 5", 1)}
-        for step_id, (key, table, rows) in pages.items():
-            self.run_checks(step_id, self.tree(key, table, rows))
+        pages = {"j-page-subscription": ("Usage", "Usage · All 5", 9, "te-body-usage"),
+                 "j-page-effort": ("Models", "Models · All", 1, "te-body-models"),
+                 "j-page-breakdown": ("Where", "Where · All 5", 1, "te-body-where")}
+        for step_id, (key, table, rows, body) in pages.items():
+            self.run_checks(step_id, self.tree(key, table, rows, body))
+            with self.assertRaises(w.WalkthroughError, msg=step_id + ": right key and title, Quota's body (macrevb-1841-2)"):
+                self.run_checks(step_id, self.tree(key, table, rows, "te-body-quota"))
             with self.assertRaises(w.WalkthroughError, msg=step_id + ": selected key, no page"):
                 self.run_checks(step_id, self.tree(key))
             with self.assertRaises(w.WalkthroughError, msg=step_id + ": page drawn but its ink is blank"):
-                self.run_checks(step_id, self.tree(key, table, rows), stats={"colours": 1, "dominantShare": 1.0})
+                self.run_checks(step_id, self.tree(key, table, rows, body), stats={"colours": 1, "dominantShare": 1.0})
 
     def test_usage_needs_rows_not_just_the_container(self):
         with self.assertRaises(w.WalkthroughError):
-            self.run_checks("j-page-subscription", self.tree("Usage", "Usage · All 5", 0))
+            self.run_checks("j-page-subscription", self.tree("Usage", "Usage · All 5", 0, "te-body-usage"))
 
     def test_the_wrong_page_does_not_satisfy_a_page_step(self):
         with self.assertRaises(w.WalkthroughError):
-            self.run_checks("j-page-effort", self.tree("Models", "Where · All 5", 1))
+            self.run_checks("j-page-effort", self.tree("Models", "Where · All 5", 1, "te-body-models"))
 
     def test_range_and_tab_steps_also_need_the_quota_table(self):
         for step_id, key in (("deck-range-7d", "7 days"), ("j-tab-all", "All")):
