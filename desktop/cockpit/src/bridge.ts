@@ -388,7 +388,7 @@ export class CockpitBridge {
     this.pendingAck=null;this.emit('action',this.requestId(),{action:'cautionAck',ids});return true;
   }
   reportReminderUnread(unread: boolean): boolean {
-    if (!this.isActive()) return false;
+    if (!this.isVisible() || this.cleared) return false;
     this.emit('action', this.requestId(), { action: 'teReminderUnread', key: unread ? 'yes' : 'no' });
     return true;
   }

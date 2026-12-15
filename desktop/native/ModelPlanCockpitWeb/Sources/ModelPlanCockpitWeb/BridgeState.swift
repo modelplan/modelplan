@@ -908,8 +908,9 @@ public final class CockpitBridgeState {
       // F05: a blocked page's dismissal is taken without the visibility it was last sent (none is sent during a clear);
       // the host closes only a shown window. Every other action still waits for an unblocked page.
       let blockedDismissal = blocked && dismissal
+      let visibleReminderReport = action == "teReminderUnread" && visibility.visible && !visibility.occluded
       guard Set(m.keys) == base.union(extra), ready, !blocked || blockedDismissal,
-        running ? pluginsSent : visibility.active || resetsTape || blockedDismissal, !pluginEdit || pluginsSent, !pluginClose || pluginsSent, !newsLook || newsSent
+        running ? pluginsSent : visibility.active || visibleReminderReport || resetsTape || blockedDismissal, !pluginEdit || pluginsSent, !pluginClose || pluginsSent, !newsLook || newsSent
       else { throw CockpitBridgeError.invalidMessage }
       let intent: CockpitIntent
       switch action {

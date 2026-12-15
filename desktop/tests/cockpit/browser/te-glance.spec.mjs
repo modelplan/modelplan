@@ -40,14 +40,14 @@ function readings() {
 }
 
 
-async function open(page, theme = 'day', locale = 'en') {
+async function open(page, theme = 'day', locale = 'en', form = 'glance') {
   await page.setViewportSize({ width: 352, height: 396 });
   await page.clock.setFixedTime(now);
   await page.addInitScript(() => {
     window.sent = [];
     window.webkit = { messageHandlers: { cockpit: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
   });
-  await page.goto('/?skin=te&form=glance&pageId=' + pageId);
+  await page.goto('/?skin=te&form=' + form + '&pageId=' + pageId);
   const send = commands();
   const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
   expect(await receive('load', { appearance: { ...appearance, theme, locale }, shell })).toBe(true);
@@ -56,6 +56,29 @@ async function open(page, theme = 'day', locale = 'en') {
   return { receive, send };
 }
 const actions = page => page.evaluate(() => window.sent.filter(message => message.type === 'action' && message.action !== 'teReminderUnread').map(message => message.action));
+
+test('D667: the visible non-key Deck reports both reminder transitions', async ({ page }) => {
+  const { receive } = await open(page, 'day', 'en', 'deck');
+  const reports = () => page.evaluate(() => window.sent
+    .filter(message => message.action === 'teReminderUnread').map(message => message.key));
+  const clearQuota = readings();
+  for (const row of clearQuota.projection.rows)
+    for (const account of row.accounts)
+      for (const window of account.windows) window.remainingPercent = 95;
+  expect(await receive('display', { data: clearQuota })).toBe(true);
+  await expect.poll(async () => (await reports()).at(-1)).toBe('no');
+
+  expect(await receive('shell', { ...shell, attached: false })).toBe(true);
+  expect(await receive('visibility', { visible: true, occluded: false, key: false })).toBe(true);
+  expect(await receive('display', { data: readings() })).toBe(true);
+  await expect.poll(async () => (await reports()).at(-1)).toBe('yes');
+  expect(await receive('display', { data: clearQuota })).toBe(true);
+  await expect.poll(async () => (await reports()).at(-1)).toBe('no');
+
+  expect(await receive('visibility', { visible: false, occluded: true, key: false })).toBe(true);
+  expect(await receive('display', { data: readings() })).toBe(true);
+  expect((await reports()).at(-1)).toBe('no');
+});
 
 test('Glance reports the unread lamp and clears it on the second Alerts press', async ({ page }) => {
   await open(page);
