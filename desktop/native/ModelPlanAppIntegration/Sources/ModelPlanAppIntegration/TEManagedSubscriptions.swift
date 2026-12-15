@@ -150,7 +150,7 @@ import ModelPlanWire
                     }
                     if controller.undecidedHistoryScope(forTool: toolID) != nil { actions.append("history") }
                     if !admitted.isEmpty { actions.append("revoke") }
-                    if attached && accounts.count <= 1 && scopes(toolID).count == 1 { actions.append("remove") }
+                    if attached && accounts.count <= 1 && !scopes(toolID).isEmpty { actions.append("remove") }
                 }
                 if status == "signed-out" {
                     if controller.onRetryTool != nil { actions.append("retry") }
@@ -328,9 +328,9 @@ import ModelPlanWire
             let confirmation = controller.requestToolChoice(tool, on: false) ?? admitted.first.flatMap { controller.requestRevoke($0.scope) }
             if let confirmation { pending = .init(id: id, action: action, confirmation: confirmation.id) }
         case "remove":
-            let all = scopes(tool)
-            guard all.count == 1, window.attachedSheet == nil else { return }
-            showRemoval(row, scope: all[0].scope, window: window)
+            let all = scopes(tool).map(\.scope).sorted()
+            guard !all.isEmpty, window.attachedSheet == nil else { return }
+            showRemoval(row, scopes: all, window: window)
         case "key":
             guard let provider = ReaderKeyProvider(rawValue: tool), let backend = entry.readerKeys else { return }
             showKeyEntry(provider, backend: backend, window: window)
@@ -355,14 +355,14 @@ import ModelPlanWire
         return alert
     }
 
-    private func showRemoval(_ row: Row, scope: String, window: NSWindow) {
+    private func showRemoval(_ row: Row, scopes: [String], window: NSWindow) {
         let alert = Self.removalAlert(name: row.name, language: language)
         alert.beginSheetModal(for: window) { [weak self, weak window] reply in
             guard reply == .alertFirstButtonReturn, let self, let window, window.isVisible,
                   let current = self.rows().first(where: { $0.id == row.id && $0.actions.contains("remove") }),
-                  self.scopes(current.tool).map(\.scope) == [scope] else { return }
+                  self.scopes(current.tool).map(\.scope).sorted() == scopes else { return }
             let controller = self.entry.controller
-            guard let confirmation = controller.requestForget(scope) else { return }
+            guard let confirmation = controller.requestForget(scopes: scopes) else { return }
             Task { @MainActor [weak self, weak window] in
                 defer { controller.cancelConfirmation(id: confirmation.id) }
                 guard let self, window?.isVisible == true else { return }
