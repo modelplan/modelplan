@@ -266,7 +266,7 @@ test('web body: halfway through a page turn the bar left of the title is not cli
   await t.press('key-page-usage'); await t.release();
   await expect(page.locator('[data-role=te-page-key]').nth(1)).toHaveAttribute('aria-pressed', 'true');
   const clip = await page.evaluate(() => {
-    const title = document.querySelector('.te-screen-title');
+    const title = document.querySelector('.te-screen > .te-top > .te-screen-title');
     const bar = getComputedStyle(title, '::before');
     return { clip: getComputedStyle(title).clipPath, barLeft: bar.left, frozen: window.frozen.length };
   });
@@ -291,7 +291,7 @@ test('web body: during a page turn the old page stays under the wipe and is gone
   await expect(page.locator('[data-role=te-page-key]').nth(1)).toHaveAttribute('aria-pressed', 'true');
   const ghost = await page.evaluate(() => { const g = document.querySelector('.te-top > .te-ghost'); return g && { text: g.textContent.includes('%') || g.textContent.length > 0, hidden: g.getAttribute('aria-hidden'), z: getComputedStyle(g).zIndex, events: getComputedStyle(g).pointerEvents }; });
   expect(ghost).toMatchObject({ hidden: 'true', z: '-1', events: 'none' });
-  await page.evaluate(() => document.getAnimations().forEach(animation => animation.finish()));
+  await page.evaluate(() => document.getAnimations().forEach(animation => { try { animation.play(); animation.finish(); } catch { animation.cancel(); } }));
   await expect(page.locator('.te-ghost')).toHaveCount(0);
 });
 

@@ -251,9 +251,13 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
   display:flex; align-items:center; justify-content:space-between; border-bottom:1px solid var(--te-title-rule) }
 .te-deck .te-screen-title > b { font:var(--te-title-type) }
 /* Soft light on the top of the glass (designer, native review 14): both the big screen and the model small screen. */
-.te-deck .te-screen::after, .te-deck .te-model-window::after { content:''; position:absolute; inset:0; pointer-events:none;
+.te-deck .te-screen::after { content:''; position:absolute; inset:4px; pointer-events:none;
+  background:linear-gradient(rgba(255,255,255,.035), rgba(255,255,255,0) 28%) }
+.te-deck .te-model-window::after { content:''; position:absolute; inset:0; pointer-events:none;
   background:linear-gradient(rgba(255,255,255,.035), rgba(255,255,255,0) 28%) }
 .te-deck .te-model-window { position:relative }
+/* D26 prototype: the empty-sessions line stands at y 64, 24 below the title line (it sat right under it). */
+.te-deck .te-where-empty { margin:14px 0 0 }
 .te-deck .te-ghost { position:absolute!important; inset:0; z-index:-1; pointer-events:none; height:auto!important; overflow:hidden }
 .te-deck .te-screen-title::before { content:''; position:absolute; width:3px; height:20px; left:-7px; top:10px; background:var(--te-ink) }
 .te-deck .te-screen-title small, .te-deck .te-column-labels, .te-deck .te-muted { color:var(--te-muted); font:inherit }
@@ -730,6 +734,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
   height:40px; margin-inline:-30px -5px; margin-bottom:0; padding:0 14px 8px; background:none; border:0;
 }
 .te-deck[data-form=glance] .te-top:has(.te-glance-row) .te-screen-title { margin:0 }
+/* The native-review title size (11) is for the big screen; the Glance header keeps its signed 14. */
+.te-deck[data-form=glance] .te-screen-title > b { font:700 14px/1.2 var(--te-font) }
 .te-deck[data-form=glance] .te-screen-title::before { left:0; top:8px; height:18px }
 .te-deck[data-form=glance] .te-screen-title::after { content:''; position:absolute; left:10px; right:10px; top:32px; height:1px; background:var(--te-empty) }
 .te-deck[data-form=glance] button[data-role=page-index] { min-height:24px; padding:0 4px; border:0; background:none;

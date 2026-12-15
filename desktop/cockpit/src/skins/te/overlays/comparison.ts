@@ -39,7 +39,7 @@ export function compare(c: TE, key: ModelKey, markCurrent = false, hint = '') {
       const needle = b == null || scale <= 0 ? undefined : Math.max(0, Math.round(b / scale * 12) - 1);
       return `<div><span>${label}</span><strong data-role="comparison-value">${result}</strong>
           ${bar(shown * 100, 12, needle)}${needle === undefined ? '' : `<em data-role="comparison-now" data-now-left="${needle * 11 + 5}">${words.nowMark}${nowStar}${current}</em>`}
-          <small>${words.vs}${current} · ${words.captions[index]}</small></div>`;
+          <small>${key.current ? words.vs + current + ' · ' : ''}${words.captions[index]}</small></div>`;
     }).join('')}</div>`;
 }
 

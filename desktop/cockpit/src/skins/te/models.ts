@@ -78,7 +78,10 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   const focused = ladders.find(group => group.key === chosen);
   const withSpeed = available.filter(point => point.speed !== null);
   const focusedSpeeds = focused?.points.filter(point => point.speed !== null).length ?? 0;
-  const wireframe = wantWireframe && withSpeed.length > 0 &&
+  // Every plotted model draws its rocket at its current tier, so one without speed there sends the whole view back to flat.
+  const currentLacksSpeed = ladders.some(group => group.points.length > 0 && !!group.key.current &&
+    group.points.find(point => point.effort === group.key.current)?.speed === null);
+  const wireframe = wantWireframe && withSpeed.length > 0 && !currentLacksSpeed &&
     (!focused || (focusedSpeeds > 0 && focusedSpeeds === focused.points.length));
   const view = wireframe ? 'wireframe' : 'ladder';
   const fallback = wantWireframe && !wireframe;
@@ -327,5 +330,5 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   }
 
   return { ...metadata, html: `<svg data-role="te-effort-map" data-view="${view}" class="te-effort-map" viewBox="0 0 413 192"
-    role="img" aria-label="${wireframe ? words.wireframe : words.ladder}">${grid}${axes}${frontier}${series}</svg>` };
+    role="img" aria-label="${html(words.chartName(wireframe ? words.wireframe : words.ladder, chosen?.model.name ?? '', preview ?? chosen?.current ?? '', chosen?.model.recommended ?? ''))}">${grid}${axes}${frontier}${series}</svg>` };
 }

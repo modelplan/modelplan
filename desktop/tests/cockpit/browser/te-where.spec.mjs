@@ -532,7 +532,7 @@ function pagedWhereData() {
 test('D732 Where pages the listed sessions while keeping the full six-subscription scope', async ({ page }) => {
   const data = pagedWhereData();
   const { receive, sessions, projects } = await openWhere(page, data);
-  const title = page.locator('.te-screen-title b');
+  const title = page.locator('.te-screen > .te-top > .te-screen-title b');
   const bank = page.locator('[data-role=page-index]');
   const names = sessions.locator('[role=rowheader] b');
   const next = page.locator('[data-role=te-next]');

@@ -314,7 +314,7 @@ test('Signed Deck redesign: the Chinese page-two title leaves 8 pt before the fi
   }
   expect(await receive('display', { data })).toBe(true);
   await page.locator('[data-role=te-next]').click();
-  const title = page.locator('.te-screen-title b');
+  const title = page.locator('.te-screen > .te-top > .te-screen-title b');
   await expect(title).toContainText('全部 6 家');
   const [titleBox, headerBox] = await Promise.all([
     title.evaluate(node => { const range = document.createRange(); range.selectNodeContents(node); return range.getBoundingClientRect().right; }),
@@ -544,7 +544,7 @@ for (const theme of ['day', 'night']) {
     const deck = page.locator('[data-role=te-deck]');
     await expect(deck).toHaveAttribute('data-finish', theme === 'day' ? 'silver' : 'black');
     const title = deck.locator('.te-screen-title > b');
-    await expect(title).toHaveCSS('font-size', '14px');
+    await expect(title).toHaveCSS('font-size', '11px');
     await expect(title).toHaveCSS('font-weight', '700');
     const geometry = await deck.evaluate(root => {
       const { left, top, width, height } = root.getBoundingClientRect();
@@ -1089,7 +1089,7 @@ test('D712: the comparison denominator names the current tier code and zero has 
   expect(await receive('display', { data: withEffortComparisons(data) })).toBe(true);
   await page.locator('[data-role=te-dial]').press('ArrowLeft');
   await expect(page.locator('[data-role=comparison-value]')).toHaveText(['±0%', '0.50×', '2.00×']);
-  await expect(page.getByText(/相对当前档 M · 同一基准任务/)).toBeVisible();
+  await expect(page.getByText(/比 M · 编程任务得分/)).toBeVisible();
 });
 
 test('TE-08: first-run All links to individual disclosures and never grants in bulk', async ({ page }) => {
