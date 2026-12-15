@@ -172,6 +172,8 @@ if (official) {
   const te=resolve(assets,'te'),teOut=resolve(output,'assets/te');
   await mkdir(teOut,{recursive:true});
   for(const mark of ['deck-silver.svg','deck-black.svg'])await cp(resolve(te,mark),resolve(teOut,mark));
+  await mkdir(resolve(teOut,'logo'),{recursive:true});
+  for(const ring of ['silver','black'])for(const size of [24,32])await cp(resolve(te,`logo/ring-${ring}-ink-${size}.svg`),resolve(teOut,`logo/ring-${ring}-ink-${size}.svg`));
   css="@import url('./fonts/fonts.css');\n"+css+'\n'+await readFile(resolve(te,'deck.css'),'utf8');
   notices.push('Official appearance/artwork: LicenseRef-ModelPlan-Visuals-1.0; see VISUAL-LICENSE.md.','Fonts: OFL-1.1; see fonts/*/OFL.txt and fonts/README.md.','Vendor marks: third-party trademarks, not under our licences; see assets/brands/SOURCES.md.');
 } else {
