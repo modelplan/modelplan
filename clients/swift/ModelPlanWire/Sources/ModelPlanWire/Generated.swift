@@ -1927,6 +1927,7 @@ public struct RowsRow: Codable, Sendable {
         self.accounts = []
         self.expiresAt = nil
         self.stateAfterExpiry = nil
+        self.quotaDisplay = nil
         self.invalid = true
     }
 }

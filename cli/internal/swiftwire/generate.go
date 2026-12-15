@@ -588,6 +588,7 @@ func emitStruct(b *bytes.Buffer, d *declaration) {
         self.accounts = []
         self.expiresAt = nil
         self.stateAfterExpiry = nil
+        self.quotaDisplay = nil
         self.invalid = true
     }`)
 	}
