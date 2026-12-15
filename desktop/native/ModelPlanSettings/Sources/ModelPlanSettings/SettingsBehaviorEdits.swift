@@ -5,7 +5,7 @@ import Foundation
 public enum SettingsB21Edit: Sendable {
     case showDock(Bool), autoHide(Bool), reveal(Int), magnification(HoverMagnification)
     case dockDisplay(String?), dockPosition(Double)
-    case dockPlacement(displayID: String, edge: SettingsDockEdge, alongFraction: Double)
+    case dockPlacement(displayID: String?, edge: SettingsDockEdge, alongFraction: Double)
     case fullscreen(Bool), activeDisplay(Bool), dockEdge(SettingsDockEdge)
     case login(Bool), automaticUpdates(Bool), updateChannel(UpdateChannel), menuDisplay(MenuDisplay), language(SettingsLanguage)
     /// "Follow System": carries the language the macOS list resolves to now; the app re-resolves it at each launch.

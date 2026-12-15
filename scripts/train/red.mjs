@@ -26,7 +26,7 @@
 import { appendFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { client } from "../merge-gates/github.mjs";
-import { POLICY, evaluateSha, latestPerSha, readGreen, gitTools, trainVerdict } from "./train.mjs";
+import { POLICY, evaluateSha, latestPerSha, readGreen, gitTools, judgeTrain } from "./train.mjs";
 
 export const LABEL = "train-red";
 export const INERT = Object.freeze([/^docs\//, /^[^/]+\.md$/]);
@@ -58,7 +58,7 @@ export function evidence(verdict, jobs, earlier = null) {
   const out = [];
   for (const f of verdict.failed) {
     if (f.cls === "missing" && earlier && earlier.legs.some((l) => l.key === f.key && l.conclusion === "success") && !earlier.failed.some((e) => e.key === f.key)) continue;
-    if (f.cls !== "product") { out.push({ ...f, step: null }); continue; }
+    if (f.cls !== "product") { out.push({ ...f, cls: f.cls === "not-acquired" ? "infrastructure" : f.cls, step: null }); continue; }
     const row = verdict.legs.find((l) => l.key === f.key);
     const step = failingStep((jobs ?? []).find((j) => row?.id != null && j.id === row.id));
     if (!step) out.push({ ...f, cls: "infrastructure", step: null, why: f.why + "; no failed step recorded" });
@@ -223,7 +223,9 @@ export async function verifyRange(gh, range) {
 // One attempt of a completed train run at sha, judged from that attempt's own job records.
 export async function judgeAttempt(gh, run, sha, n) {
   const jobs = await gh.all("/actions/runs/" + run.id + "/attempts/" + n + "/jobs", "jobs", 1000);
-  return { verdict: trainVerdict({ run: { ...run, run_attempt: n }, jobs, sha, policy: RED_POLICY }), jobs };
+  const attempt = { ...run, run_attempt: n };
+  const verdict = await judgeTrain(gh, { run: attempt, jobs, sha, policy: RED_POLICY });
+  return { verdict, jobs };
 }
 // Everything an attribution of the train run at red rests on, read fresh from GitHub and git.
 export async function assess({ gh, green, red, run, readRange = rangeOf }) {

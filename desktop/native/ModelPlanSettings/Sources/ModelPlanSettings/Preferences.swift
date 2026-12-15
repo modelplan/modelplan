@@ -90,6 +90,8 @@ public struct ShortcutChord: Codable, Equatable, Sendable {
     }
 }
 
+public enum TERunLamp: String, Codable, CaseIterable, Sendable { case breathing, steady }
+
 public struct TESurfacePreferences: Codable, Equatable, Sendable {
     public init() {}
 
@@ -98,6 +100,7 @@ public struct TESurfacePreferences: Codable, Equatable, Sendable {
     public var keySounds = false
     public var haptics = true
     public var selfTest = true
+    public var runLamp: TERunLamp?
     public var tourSeen: Bool?
     public var dismissedSubscriptions: [String]?
 }
