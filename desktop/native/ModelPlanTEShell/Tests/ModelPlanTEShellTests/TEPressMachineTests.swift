@@ -130,6 +130,13 @@ final class TEPressMachineTests: XCTestCase {
     XCTAssertEqual(press.pointerUp(pointerId: 1, outsideDistance: 0), [], "the old commit never fires")
   }
 
+  /// macrevb-1820-3: a keyboard activation is a newer press too; the held pointer commit can no longer fire.
+  func testKeyboardActivationSupersedesAHeldPointerCommit() {
+    press.pointerDown(close, button: .primary, pointerId: 1, at: .zero)
+    XCTAssertEqual(press.keyActivate(sub, isRepeat: false), [.superseded("key-close"), .pressed("key-sub-1"), .activated("key-sub-1")])
+    XCTAssertEqual(press.pointerUp(pointerId: 1, outsideDistance: 0), [.ignored(.noPress)], "only the newer action ran")
+  }
+
   func testKeyboardActivationIgnoresAutoRepeat() {
     XCTAssertEqual(press.keyActivate(close, isRepeat: false), [.pressed("key-close"), .activated("key-close")])
     XCTAssertTrue(press.isPressed("key-close"))

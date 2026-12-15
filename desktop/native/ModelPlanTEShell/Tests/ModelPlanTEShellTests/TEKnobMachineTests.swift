@@ -269,6 +269,9 @@ final class TEKnobMachineTests: XCTestCase {
     advance(k, 259)
     XCTAssertFalse(k.comparing)
     clock.advance(1)
+    XCTAssertEqual(k.poll(), [], "at the deadline itself a drag may still win")
+    XCTAssertEqual(k.nextDeadlineMs, 460.0.nextUp)
+    clock.set(460.0.nextUp)
     XCTAssertEqual(k.poll(), [.compareStarted, .shown(.high)])
     clock.advance(1)
     XCTAssertEqual(k.pointerMove(to: TEPoint(0, -40), pointerId: 1), [], "the pair is locked while held")
@@ -290,14 +293,44 @@ final class TEKnobMachineTests: XCTestCase {
     k.pointerUp(pointerId: 1)
 
     advance(k, 300)
-    k.pointerDown(at: .zero, button: .primary, pointerId: 1)
-    clock.advance(260)
-    k.poll()
-    XCTAssertTrue(k.comparing)
-    let events = k.pointerMove(to: TEPoint(0, -5), pointerId: 1)
-    XCTAssertEqual(Array(events.prefix(2)), [.compareEnded, .shown(.xhigh)], "crossing 4 pt the moment the hold matures is a drag")
-    XCTAssertTrue(k.dragging)
-    XCTAssertFalse(k.comparing)
+  }
+
+  /// macrevb-1820-2: a 4 pt crossing at the very A/B deadline is a drag in either event order, and no comparison or
+  /// real-level event is ever published for it.
+  func testD839_DragAtTheHoldDeadlinePublishesNoComparisonInEitherOrder() {
+    for pollFirst in [true, false] {
+      setUp()
+      let k = knob()
+      k.scrollNotches(1)
+      advance(k, 200)
+      k.pointerDown(at: .zero, button: .primary, pointerId: 1)
+      clock.advance(260)
+      var events: [TEKnobEvent] = []
+      if pollFirst { events += k.poll() }
+      events += k.pointerMove(to: TEPoint(0, -5), pointerId: 1)
+      if !pollFirst { events += k.poll() }
+      XCTAssertFalse(events.contains(.compareStarted), "pollFirst \(pollFirst)")
+      XCTAssertFalse(events.contains(.compareEnded), "pollFirst \(pollFirst)")
+      XCTAssertFalse(events.contains(.shown(.high)), "pollFirst \(pollFirst)")
+      XCTAssertTrue(k.dragging)
+      XCTAssertFalse(k.comparing)
+      advance(k, 500)
+      XCTAssertFalse(k.comparing)
+    }
+  }
+
+  /// macrevb-1820-1: a clear reverse right after a step (acc already zero) starts over at 36 pt; the gap still holds.
+  func testD839_TrackpadReverseAfterAStepStartsAtTheFirstThreshold() {
+    let k = knob()
+    XCTAssertEqual(shownEvents(k.scrollContinuous(dx: 0, dy: 40, phase: .began)), [.xhigh])
+    clock.set(16)
+    XCTAssertEqual(k.scrollContinuous(dx: 0, dy: 20, phase: .changed), [], "inside the 155 ms gap: dropped")
+    clock.set(100)
+    XCTAssertEqual(k.scrollContinuous(dx: 0, dy: -40, phase: .changed), [], "reverse inside the gap: no step yet")
+    clock.set(160)
+    XCTAssertEqual(shownEvents(k.scrollContinuous(dx: 0, dy: -36, phase: .changed)), [.high], "36 pt back after the gap: one level")
+    clock.set(180)
+    XCTAssertEqual(shownEvents(k.scrollContinuous(dx: 0, dy: -100, phase: .changed)), [], "then 112 pt and the gap again")
   }
 
   func testNoHoldWithoutADifferentPreview() {
@@ -474,6 +507,8 @@ final class TEKnobMachineTests: XCTestCase {
     k.keyDown(.space, isRepeat: false)
     XCTAssertEqual(k.keyDown(.space, isRepeat: true).events, [.ignored(.keyRepeat)])
     clock.advance(260)
+    XCTAssertEqual(k.poll(), [])
+    clock.advance(1)
     XCTAssertEqual(k.poll(), [.compareStarted, .shown(.high)])
     XCTAssertEqual(k.keyUp(.space).events, [.compareEnded, .shown(.xhigh)])
   }

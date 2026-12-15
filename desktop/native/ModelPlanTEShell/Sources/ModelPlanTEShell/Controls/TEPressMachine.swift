@@ -196,8 +196,15 @@ public final class TEPressMachine {
   public func keyActivate(_ control: TEPressControl, isRepeat: Bool, enabled: Bool = true) -> [TEPressEvent] {
     guard !isRepeat else { return [.ignored(.keyRepeat)] }
     guard enabled else { return [.ignored(.disabled)] }
+    var events: [TEPressEvent] = []
+    if let old = held {
+      // a newer press from any device supersedes the held one: its pending commit can no longer fire (macrevb-1820-3)
+      endLook(old)
+      held = nil
+      events.append(.superseded(old.control.id))
+    }
     releasing[control.id] = clock.nowMs + params.minHoldFromDownMs
-    return [.pressed(control.id), .activated(control.id)]
+    return events + [.pressed(control.id), .activated(control.id)]
   }
 
   // MARK: private

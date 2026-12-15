@@ -130,6 +130,8 @@ public final class TEKnobMachine {
     var lastAt = -Double.infinity
     var lastStepAt = -Double.infinity
     var latched = false
+    /// The direction of the last step-worthy update (+1 / −1), so a reversal is seen even right after a step zeroed acc.
+    var dir = 0
   }
   private enum Needle {
     case fixed(Double)
@@ -222,8 +224,8 @@ public final class TEKnobMachine {
   /// The next time `poll()` has work: A/B hold, preview expiry, bounce or settle end.
   public var nextDeadlineMs: Double? {
     var times: [Double] = []
-    if case .press(let p) = pointer, let d = p.holdDeadline { times.append(d) }
-    if let s = space, !s.comparing, let d = s.deadline { times.append(d) }
+    if case .press(let p) = pointer, let d = p.holdDeadline { times.append(d.nextUp) }
+    if let s = space, !s.comparing, let d = s.deadline { times.append(d.nextUp) }
     if let e = previewExpiresAt { times.append(e) }
     if let b = bounce { times.append(b.start + k.endStopMs) }
     if case let .settle(_, _, start, duration) = needle { times.append(start + duration) }
@@ -240,12 +242,13 @@ public final class TEKnobMachine {
   public func poll() -> [TEKnobEvent] {
     begin()
     let now = clock.nowMs
-    if case .press(let p) = pointer, let dl = p.holdDeadline, now >= dl {
+    // the hold matures strictly after the deadline: at the deadline itself a drag still wins (D839 §2)
+    if case .press(let p) = pointer, let dl = p.holdDeadline, now > dl {
       pointer = .compare(Compare(pointerId: p.pointerId, start: p.start, holdDeadline: dl, mode: p.mode,
                                  shownAtDown: p.shownAtDown, previewAtDown: p.previewAtDown))
       startCompare()
     }
-    if var s = space, !s.comparing, let dl = s.deadline, now >= dl {
+    if var s = space, !s.comparing, let dl = s.deadline, now > dl {
       s.comparing = true
       space = s
       startCompare()
@@ -336,15 +339,8 @@ public final class TEKnobMachine {
       }
     case .compare(let c):
       guard c.pointerId == pointerId else { return finish(.ignored(.otherPointer)) }
-      // crossing 4 pt at the same moment the hold matured is still a drag; after that the pair is locked
-      if clock.nowMs <= c.holdDeadline && c.start.distance(to: p) >= k.dragStartPt, let b = compareSavedB {
-        compareSavedB = nil
-        shown = b
-        emit(.compareEnded)
-        emit(.shown(b))
-        startDrag(pointerId: pointerId, mode: c.mode, start: c.start, shownAtDown: c.shownAtDown,
-                  previewAtDown: c.previewAtDown, to: p)
-      }
+      // the hold matures strictly after its deadline, so a drag crossing 4 pt at the deadline itself already won
+      // (macrevb-1820-2); once established the pair is locked and movement is ignored
     case .drag(var d):
       guard d.pointerId == pointerId else { return finish(.ignored(.otherPointer)) }
       follow(&d, to: p)
@@ -365,7 +361,7 @@ public final class TEKnobMachine {
       guard pr.pointerId == pointerId else { return finish(.ignored(.otherPointer)) }
       pointer = .none
       releaseCap()
-      let holdMatured = pr.holdDeadline.map { now >= $0 } ?? false
+      let holdMatured = pr.holdDeadline.map { now > $0 } ?? false
       if insideTarget && !holdMatured {
         returnToCurrent()
       } else {
@@ -499,13 +495,23 @@ public final class TEKnobMachine {
     }
     guard abs(dy) > abs(dx) else { return finish(.ignored(.notVertical)) }
     let now = clock.nowMs
-    if now - scroll.lastAt > k.scrollIdleMs || dy * scroll.acc < 0 {
+    if now - scroll.lastAt > k.scrollIdleMs {
+      scroll.acc = 0
+      scroll.steps = 0
+      scroll.latched = false
+      scroll.dir = 0
+    }
+    scroll.lastAt = now
+    if abs(dy) < k.scrollNoisePt { return finish() }
+    // a clear reverse clears the remainder and starts over at the first threshold (macrevb-1820-1: acc is zero right
+    // after a step, so the direction is kept separately)
+    let dir = dy > 0 ? 1 : -1
+    if scroll.dir != 0 && dir != scroll.dir {
       scroll.acc = 0
       scroll.steps = 0
       scroll.latched = false
     }
-    scroll.lastAt = now
-    if abs(dy) < k.scrollNoisePt { return finish() }
+    scroll.dir = dir
     if now - scroll.lastStepAt < k.scrollGapMs { return finish() }
     scroll.acc += dy
     let need = scroll.steps == 0 ? k.scrollFirstPt : k.scrollNextPt
@@ -578,7 +584,7 @@ public final class TEKnobMachine {
       releaseCap()
       if s.comparing {
         endCompare()
-      } else if !(s.deadline.map { clock.nowMs >= $0 } ?? false) {
+      } else if !(s.deadline.map { clock.nowMs > $0 } ?? false) {
         returnToCurrent()
       }
       return keyResult(true)

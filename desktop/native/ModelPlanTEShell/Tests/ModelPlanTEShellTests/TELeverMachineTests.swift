@@ -40,6 +40,23 @@ final class TELeverMachineTests: XCTestCase {
     XCTAssertEqual(lever.nextDeadlineMs, 96, "under 0.6 of a detent: 96 ms")
   }
 
+  /// macrevb-1820-4: one coalesced sample crosses only the boundaries it passed (0.55 / 1.55 forward, 1.45 back).
+  func testCoalescedMoveRespectsEveryCatchBoundary() {
+    lever.pointerDown(x: 40, trackWidth: width, button: .primary, pointerId: 1)
+    XCTAssertEqual(lever.pointerMove(x: 40 + 1.52 * 80, pointerId: 1), [.detentCrossed(1)])
+    XCTAssertEqual(lever.pointerUp(pointerId: 1), [.haptic, .select(1)], "7 days, not 30")
+
+    setUp()
+    lever.pointerDown(x: 40, trackWidth: width, button: .primary, pointerId: 1)
+    XCTAssertEqual(lever.pointerMove(x: 40 + 1.56 * 80, pointerId: 1), [.detentCrossed(2)])
+
+    setUp()
+    lever = TELeverMachine(selected: 2, clock: clock)
+    lever.pointerDown(x: 200, trackWidth: width, button: .primary, pointerId: 1)
+    XCTAssertEqual(lever.pointerMove(x: 200 - 0.54 * 80, pointerId: 1), [], "1.46: still 2")
+    XCTAssertEqual(lever.pointerMove(x: 200 - 0.56 * 80, pointerId: 1), [.detentCrossed(1)], "1.44: back to 1")
+  }
+
   func testDragReleaseLandsInItsCatch() {
     lever.pointerDown(x: 40, trackWidth: width, button: .primary, pointerId: 1)
     lever.pointerMove(x: 40 + 56, pointerId: 1)

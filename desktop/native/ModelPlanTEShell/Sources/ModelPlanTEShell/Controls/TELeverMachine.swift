@@ -112,9 +112,15 @@ public final class TELeverMachine {
     d.moved = true
     let p = Swift.min(Double(params.positions - 1), Swift.max(0, d.startPos + dx))
     var events: [TELeverEvent] = []
-    if abs(p - Double(d.near)) > params.changeAt {
-      d.near = clampIndex(Int(p.rounded()))
-      events.append(.detentCrossed(d.near))
+    // each catch boundary is checked from the current catch, so one coalesced sample crosses only the boundaries it
+    // really passed (0.55 forward / 0.45 back for every detent, macrevb-1820-4)
+    var near = d.near
+    while abs(p - Double(near)) > params.changeAt {
+      near = clampIndex(near + (p > Double(near) ? 1 : -1))
+    }
+    if near != d.near {
+      d.near = near
+      events.append(.detentCrossed(near))
     }
     paint = .dragging(reduceMotion ? Double(d.near) : p)
     drag = d
