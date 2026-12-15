@@ -45,7 +45,7 @@ import ModelPlanTEShell
     }
 
     private func rocker(_ labels: [String], selected: Int, name: String, _ change: @escaping (Int) -> Void) -> TEWindowRocker {
-        let rocker = TEWindowRocker(labels: labels, selected: selected, finish: finish)
+        let rocker = TEWindowRocker(labels: labels, selected: selected, finish: finish, font: StaticDockPreviewHost.teWidgetFont)
         rocker.onSelection = change
         rocker.focusView.setAccessibilityLabel(name)
         return rocker
