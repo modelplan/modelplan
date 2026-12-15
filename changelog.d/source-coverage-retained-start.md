@@ -1,0 +1,1 @@
+A 7-day or 30-day usage range is no longer labelled measured when the live history was size-trimmed and the imported history ends before the first retained day, so days missing from both are now shown as partial.

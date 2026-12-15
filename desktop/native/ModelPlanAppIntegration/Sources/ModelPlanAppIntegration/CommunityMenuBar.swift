@@ -73,6 +73,24 @@ struct CommunityMenuBarProjector: CommunityMenuBarProviding {
         image.isTemplate = true
         return image
     }
+    static let teStatusWidth: CGFloat = 20
+
+    static func teStatusTemplate(mark: NSImage, barHeight: CGFloat, unread: Bool) -> NSImage {
+        let size = NSSize(width: teStatusWidth, height: barHeight)
+        let image = NSImage(size: size, flipped: true) { bounds in
+            let markSide = min(16, bounds.height)
+            mark.draw(in: CGRect(x: 0, y: (bounds.height - markSide) / 2, width: markSide, height: markSide),
+                      from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            if unread {
+                NSColor.black.setFill()
+                NSBezierPath(ovalIn: CGRect(x: 14, y: 1.5, width: 4, height: 4)).fill()
+            }
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
+
     static func templateImage(appURL: URL? = nil) -> NSImage? {
         let root = packagedBundleURL(appURL: appURL) ?? Bundle.module.bundleURL
         // The packaged bundle is a flat SwiftPM directory with no Info.plist: read the files by path

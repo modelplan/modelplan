@@ -96,7 +96,7 @@ import XCTest
         XCTAssertTrue(zh.itemArray.contains { $0.title == "100 %（此屏实际 96 %）" })
         controller.close()
     }
-    /// CKP-SHELL-07 / owner D51, D60: "Cockpit size" is a live v1 control on the Cockpit pane, default Auto (D66),
+    /// CKP-SHELL-07 / owner D51, D60: "Full Panel size" is a live v1 control on the Cockpit pane, default Auto (D66),
     /// with its fallback note, and the choice persists and reaches the cockpit consumer.
     func testD51CockpitSizeChoicePersistsAndFeedsTheCockpit() async throws {
         let editor = try await makeEditor()

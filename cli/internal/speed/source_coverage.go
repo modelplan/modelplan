@@ -18,6 +18,8 @@ import (
 //     bridges only to a liveStart at local midnight: ImportedRows drops a source's imported day once the source has a
 //     live row on it, so an import ending at a mid-day liveStart loses that morning. Coverage then begins at the next
 //     midnight (ruling 1813-r2; counting both halves of that day is follow-up usage-consent-day-undercount);
+//   - after a size trim the retained start (LongCoverage) is the live start: an import that ends before it leaves the
+//     trimmed days missing, so the range stays partial;
 //   - nothing counts from before the tool's last clear, live or imported.
 //
 // A start inside a day leaves that day partial, so coverage begins on the next day; only a local-midnight start
@@ -39,6 +41,13 @@ func SourceCoverageFrom(live PerfView, imp ImportLedger, a consent.Admission, c 
 	}
 	from := max(*f, wholeDayFrom(since), wholeDayFrom(start))
 	span, ok := imp.Coverage[source]
+	// The live data the views still hold begins at the retained start from, not at the ledger's Since: after a size
+	// trim the days between are gone, so an import must reach from, not Since, to bridge (D794).
+	if t, err := time.ParseInLocation("2006-01-02", *f, time.Local); err == nil {
+		if r := dayStart(t); r.After(start) {
+			start = r
+		}
+	}
 	bridge := dayStart(start).Equal(start.UTC()) // only a midnight live start: see above
 	if epoch := currentEpoch(a, source); bridge && ok && epoch != nil && sameEpoch(span.Epoch, epoch) && !span.From.IsZero() && !span.Through.Before(start) {
 		if d := wholeDayFrom(span.From); d < from {

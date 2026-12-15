@@ -48,7 +48,7 @@ func TestDoctorReadersCacheOnlyOutput(t *testing.T) {
 			t.Fatal(code, stderr.String())
 		}
 		for _, r := range report.Readers {
-			if !strings.Contains(out.String(), r.Provider+"  detected="+r.Detected+"  consent="+r.Consent+"  admitted="+r.Admitted+"  state="+r.State+"  windows=0  last=unknown  beta=") {
+			if !strings.Contains(out.String(), doctorReaderLine(r)) {
 				t.Fatal("text and JSON disagree", r, out.String())
 			}
 		}

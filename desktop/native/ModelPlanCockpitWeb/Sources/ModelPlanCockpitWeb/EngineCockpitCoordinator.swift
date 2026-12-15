@@ -383,6 +383,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     #endif
   }
   public var onIntent: ((CockpitIntent) -> Void)?
+  public var onTEReminderUnread: ((Bool) -> Void)?
   public var onUnavailable: ((CockpitUnavailableReason) -> Void)?
   public var onClosed: (() -> Void)?
   public var onOpened: (() -> Void)?
@@ -585,7 +586,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   }
   private func receiveGlanceIntent(_ intent: CockpitIntent) {
     switch intent {
-    case .scopeSelect, .cautionAck, .pinnedModels, .rangeSelect, .newsLook: receiveIntent(intent)
+    case .scopeSelect, .cautionAck, .pinnedModels, .rangeSelect, .newsLook, .teReminderUnread: receiveIntent(intent)
     case .glanceOpenMember(let key):
       guard glancePresented, let delivery, key != "all", !hiddenMembers.contains(key) else { return }
       if let reply = lastReply, reply.id == glanceReplyID, reply.delivery == delivery, CockpitMemberScopes.keys(reply.data).contains(key) {
@@ -898,6 +899,9 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     if case .pluginsEdit(let state) = intent { onPluginsEdit?(state); return }
     if case .newsLook(let events) = intent { if (1...64).contains(events.count) { onNewsLook?(events) }; return }
     if case .pluginClose(let id) = intent { if CockpitPluginWire.validID(id) { onPluginClose?(id) }; return }
+    if case .teReminderUnread(let unread) = intent {
+      onTEReminderUnread?(unread); return
+    }
     if case .cautionAck(let ids)=intent {
       guard CockpitCautionIdentities.valid(ids) else { return }
       ackedCautions=ids; cautionMemory?.save(CockpitCautionIdentities.durable(ids)); return

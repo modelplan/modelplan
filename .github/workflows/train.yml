@@ -11,7 +11,8 @@
 # with the newest push, so a train always starts on the newest main commit and the commits it replaced acquire no
 # evidence (deliberately unlike the run_id groups workflow-policy.mjs requires elsewhere; see trainProblems there).
 # Every called workflow's own group is keyed by run_id outside pull requests, so a newer train never cancels a running
-# train's legs. A hosted leg GitHub could not start ("not acquired") is requeued by train-ok.yml's requeue job (D648).
+# train's legs. D648 requeues hosted legs GitHub never started when there is space. After two recorded misses on a
+# commit, D857 allows one attempt of the same non-GUI workload on the owner pool.
 #
 # This workflow decides nothing. train-ok.yml reads the jobs of each finished run (scripts/train/train.mjs, policy.json:
 # exact commit, current attempt, owner runner per leg) and posts train-ok and moves green. Switch: vars.MAIN_TRAIN == 'on'
@@ -43,7 +44,7 @@ jobs:
   native:
     name: train-native
     needs: plan
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@383f9b6976b56aead89b1f13bed46a99e37e5364
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@cbf9ebc0a2888bc1f9a414ae3ce14ad2668253f7
     with:
       task: native
       os: macos-latest
@@ -52,7 +53,7 @@ jobs:
   native-headless:
     name: train-native-headless
     needs: plan
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@383f9b6976b56aead89b1f13bed46a99e37e5364
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@cbf9ebc0a2888bc1f9a414ae3ce14ad2668253f7
     with:
       task: native-headless
       os: macos-latest
@@ -60,7 +61,7 @@ jobs:
   perf:
     name: train-perf
     needs: plan
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@383f9b6976b56aead89b1f13bed46a99e37e5364
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@cbf9ebc0a2888bc1f9a414ae3ce14ad2668253f7
     with:
       task: perf
       os: macos-latest
@@ -68,7 +69,7 @@ jobs:
   transport:
     name: train-transport
     needs: plan
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@383f9b6976b56aead89b1f13bed46a99e37e5364
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@cbf9ebc0a2888bc1f9a414ae3ce14ad2668253f7
     with:
       task: transport
       os: macos-15
@@ -76,7 +77,7 @@ jobs:
   sequences:
     name: train-sequences
     needs: plan
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@383f9b6976b56aead89b1f13bed46a99e37e5364
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@cbf9ebc0a2888bc1f9a414ae3ce14ad2668253f7
     with:
       task: sequences
       os: macos-15
@@ -226,3 +227,45 @@ jobs:
       pull-requests: read
       issues: read
     uses: ./.github/workflows/verification-pointer-helper.yml
+
+  select-fallback:
+    needs: [plan, hosted-ci, hosted-dock-host-port, hosted-official-dock, hosted-repo-checks, hosted-u11-native, hosted-u14-engine-drive, hosted-u4-swift-wire, hosted-u7-credential-agent, hosted-verification-pointer-helper]
+    # A failed/cancelled hosted job can still leave a capacity record. The selector verifies the exact job and annotation.
+    if: ${{ always() && github.ref_protected && needs.plan.result == 'success' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    outputs:
+      legs: ${{ steps.select.outputs.legs }}
+      attempt: ${{ steps.select.outputs.attempt }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Read hosted runner acquisition evidence
+        id: select
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/train/fallback.mjs
+
+  fallback:
+    name: train-fallback (${{ matrix.leg }})
+    needs: select-fallback
+    if: ${{ always() && needs.select-fallback.result == 'success' && needs.select-fallback.outputs.attempt == github.run_attempt && needs.select-fallback.outputs.legs != '[]' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: ${{ fromJSON(needs.select-fallback.outputs.legs) }}
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@cbf9ebc0a2888bc1f9a414ae3ce14ad2668253f7
+    with:
+      task: ${{ matrix.leg == 'u11-native' && 'u11-native' || 'train-fallback' }}
+      os: macos-latest
+      fallback_leg: ${{ matrix.leg }}
+      fallback_attempt: ${{ needs.select-fallback.outputs.attempt }}

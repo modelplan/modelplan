@@ -3,8 +3,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { POLICY, runnerOk, trainVerdict, hostedLegs, nextGreen, statusFor, confirmNewest, GATES_APP_ID,
   latestPerSha, publish, buildCheck, parseExternal } from "../train/train.mjs";
+import { client } from "../merge-gates/github.mjs";
 import { HOSTED_WORKFLOWS } from "../merge-gates/hosted.mjs";
 import { requeuePlan, runRequeue, MAX_ATTEMPTS } from "../train/requeue.mjs";
 
@@ -29,7 +34,7 @@ function jobs(r, over = {}) {
   return out.filter((j) => !over[keyOf(j)]?.absent);
 }
 
-test("the train has no self-hosted u11-native leg: hosted-u11-native (macos-15) is the U11 evidence", () => {
+test("D857: hosted-u11-native (macos-15) is the required initial U11 leg", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/train.yml", import.meta.url), "utf8");
   assert.ok(!/task: u11-native/.test(text), "no trusted-mac u11-native call in the train");
   assert.ok(!/train-u11-native/.test(text));
@@ -49,7 +54,7 @@ test("policy legs are exactly train.yml's trusted-mac calls, by the job names Gi
   const TRAIN_CALLED = HOSTED_WORKFLOWS.filter((w) => !w.endsWith("/e2e-journey.yml")); // frozen, manual-only: not a train leg
   assert.deepEqual(hostedCalls.map((m) => m[2]).sort(), [...TRAIN_CALLED].sort(), "train.yml calls every hosted-leg workflow except the frozen journey (macrevb-1543-2)");
   for (const m of hostedCalls) assert.equal(m[1], "hosted-" + m[2].split("/").pop().replace(/\.yml$/, ""));
-  assert.equal(calls.length + hostedCalls.length, (text.match(/\n    uses: /g) || []).length, "no other called workflow");
+  assert.equal(calls.length + hostedCalls.length + 1, (text.match(/\n    uses: /g) || []).length, "one additional pinned fallback call");
   for (const w of HOSTED_WORKFLOWS) assert.match(fs.readFileSync(new URL("../../" + w, import.meta.url), "utf8"), /\non:\n(?:  #.*\n)*  workflow_call:\n/, w + " can be called");
   assert.match(text, /\n  plan:\n    if: \$\{\{ github\.repository == 'modelplan\/modelplan' && github\.ref == 'refs\/heads\/main' && vars\.MAIN_TRAIN == 'on' \}\}\n/);
   assert.doesNotMatch(text.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n"), /pull_request|merge_group|schedule|secrets\./);
@@ -271,7 +276,7 @@ test("an unchanged check is skipped only when bound to a train-ok.yml run on mai
   const pubRuns = { 9001: { id: 9001, path: ".github/workflows/train-ok.yml", head_branch: "main", event: "workflow_run" },
     9002: { id: 9002, path: ".github/workflows/ci.yml", head_branch: "main", event: "workflow_run" },
     9003: { id: 9003, path: ".github/workflows/train-ok.yml", head_branch: "x", event: "workflow_dispatch" } };
-  const same = { name: "train-ok", id: 1, app: { id: 15368 }, status: "completed", conclusion: "success", external_id: "train-ok:9001:1:" + ra.id + ":1", output: { title: "train run " + ra.id + " attempt 1: every owner and hosted Mac leg green" } };
+  const same = { name: "train-ok", id: 1, app: { id: 15368 }, status: "completed", conclusion: "success", external_id: "train-ok:9001:1:" + ra.id + ":1", output: { title: "train run " + ra.id + " attempt 1: every required Mac leg green" } };
   const once = async (check) => { const h = fakeGitHub({ trainRuns: [ra], jobsByRun: { [ra.id]: jobs(ra) }, green: G0, checks: { [A]: [check] }, runsById: pubRuns }); await pub(h, [A, G0]); return checkWrites(h); };
   assert.deepEqual(await once(same), []);
   assert.deepEqual(await once({ ...same, app: { id: 999 } }), [[A, "success"]]);
@@ -547,4 +552,196 @@ test("D648: train-ok.yml requeues before red, behind its own switch, with the wo
   assert.match(job, /\n    permissions:\n      contents: read\n      actions: write\n      checks: read\n/);
   assert.doesNotMatch(job, /secrets\.|environment:/);
   assert.match(text, /\n  red:\n    needs: \[publish, requeue\]\n/, "red's own rerun reads the run after requeue acted");
+});
+
+test("D857: two hosted misses on the same commit allow one non-GUI fallback", async () => {
+  const { fallbackPlan } = await import("../train/fallback.mjs");
+  const geometry = "official-dock:geometry";
+  const missed = { conclusion: "cancelled", runner_name: "", runner_group_name: "", steps: [] };
+  const first = run(A, { conclusion: "failure" });
+  const second = { ...first, run_attempt: 2 };
+  const previous = jobs(first, { [geometry]: missed }).find((j) => j.name === "hosted-official-dock / geometry");
+  const current = jobs(second, { [geometry]: missed }).find((j) => j.name === previous.name);
+  const notes = new Set([previous.id, current.id]);
+  const plan = (history = [previous], job = current) => fallbackPlan({ run: second, jobs: [job], history, notes });
+  assert.deepEqual(plan(), ["geometry"]);
+  assert.deepEqual(plan([]), [], "hosted first");
+  assert.deepEqual(plan([{ ...previous, head_sha: B }]), [], "no evidence from another commit");
+  assert.deepEqual(plan([current]), [], "one job record is one miss");
+  assert.deepEqual(plan([previous], { ...current, labels: ["ubuntu-latest"] }), [], "macOS only");
+  assert.deepEqual(plan([previous], { ...current, steps: [{ name: "Set up job" }] }), [], "the job started");
+  const owner = { ...previous, ...OWNER_NONGUI, name: "train-fallback (geometry) / geometry", conclusion: "failure" };
+  assert.deepEqual(plan([previous, owner]), [], "an owner attempt, even if red, spends the fallback");
+  const gui = { ...current, name: "hosted-u14-macos / macos-skeleton" };
+  assert.deepEqual(plan([{ ...previous, name: gui.name }], gui), [], "GUI never falls back");
+});
+
+test("D857: a capacity-only cancellation stays unverified; only a current owner result can replace it", () => {
+  const r = run(A, { run_attempt: 2, conclusion: "failure" });
+  const geometry = "official-dock:geometry";
+  const data = jobs(r, { [geometry]: { conclusion: "cancelled", runner_name: "", runner_group_name: "", steps: [] } });
+  const miss = data.find((j) => j.name === "hosted-official-dock / geometry");
+  const capacity = { notes: new Set([miss.id]), tasks: new Set(["geometry"]) };
+  const verdict = (extra = [], proof = capacity, base = data) => trainVerdict({ run: r, jobs: [...base, ...extra], sha: A, capacity: proof });
+  assert.equal(verdict().state, "unverified");
+  assert.equal(statusFor(verdict().state, "hosted Mac never started").state, "neutral");
+  assert.equal(verdict([], undefined, jobs(r, { [geometry]: { ...miss, steps: [{ name: "Set up job" }] } })).state, "fail");
+  const fallback = { ...miss, ...OWNER_NONGUI, id: nextId++, conclusion: "success", name: "train-fallback (geometry) / geometry" };
+  assert.equal(verdict([fallback]).state, "pass");
+  assert.equal(verdict([fallback], { ...capacity, tasks: new Set() }).state, "unverified", "no second confirmed miss");
+  assert.equal(verdict([{ ...fallback, ...HOSTED }]).state, "fail");
+  assert.equal(verdict([{ ...fallback, run_attempt: 1 }]).state, "unverified");
+  assert.equal(verdict([{ ...fallback, head_sha: B }]).state, "fail");
+  assert.equal(verdict([{ ...fallback, conclusion: "failure" }]).failed[0].cls, "product");
+  const otherRed = data.map((j) => j.name === POLICY.legs[0].job ? { ...j, conclusion: "failure" } : j);
+  assert.equal(verdict([], capacity, otherRed).state, "fail", "a capacity miss cannot hide a product failure");
+});
+
+test("D857: when a newer train defers D648, the old capacity-only commit publishes neutral and cannot build", async () => {
+  const old = run(A, { conclusion: "failure" });
+  const newer = run(B, { status: "queued", conclusion: null });
+  const oldJobs = jobs(old, { "official-dock:geometry": neverAcquired });
+  const miss = oldJobs.find((j) => j.name === "hosted-official-dock / geometry");
+  assert.equal(requeuePlan({ runs: [newer, old], jobs: oldJobs, notes: new Map([[miss.id, [NA]]]) }).run, null);
+  const gh = fakeGitHub({ trainRuns: [newer, old], jobsByRun: { [old.id]: oldJobs }, green: G0 });
+  const get = gh.get;
+  gh.get = (p) => p === "/check-runs/" + miss.id + "/annotations" ? [{ message: NA }] : get(p);
+  const result = await pub(gh, [B, A, G0]);
+  assert.equal(result.next, null);
+  assert.deepEqual(checkWrites(gh), [[B, "in_progress"], [A, "neutral"]]);
+  assert.deepEqual(refWrites(gh), []);
+  const build = await buildCheck({ gh, git: lineGit([B, A, G0]), sha: A });
+  assert.equal(build.ok, false);
+  assert.match(build.problems[0], /no passing train .*unverified/);
+});
+
+test("D857: GitHub history counts the same main commit across runs; an incomplete API read fails closed", async () => {
+  const { readCapacity } = await import("../train/fallback.mjs");
+  const prior = run(A, { conclusion: "failure" });
+  const current = run(A, { conclusion: "failure" });
+  const wrong = run(B, { conclusion: "failure" });
+  const data = (r) => jobs(r, { "official-dock:geometry": neverAcquired }).filter((j) => j.name === "hosted-official-dock / geometry");
+  const oldJobs = data(prior), currentJobs = data(current);
+  const api = {
+    get: async () => [{ message: NA }],
+    pages: async (path) => {
+      if (path.startsWith("/actions/workflows/train.yml/runs?"))
+        return { items: [prior, current, wrong], complete: true };
+      if (path === "/actions/runs/" + prior.id + "/jobs?filter=all") return { items: oldJobs, complete: true };
+      if (path === "/actions/runs/" + current.id + "/jobs?filter=all") return { items: currentJobs, complete: true };
+      throw new Error("unexpected " + path);
+    },
+  };
+  const read = (gh) => readCapacity(gh, current, currentJobs, { selecting: true });
+  assert.deepEqual([...(await read(api)).tasks], ["geometry"]);
+  assert.deepEqual([...(await read({ ...api, get: async () => [{ message: NA + " (unverified)" }] })).tasks], []);
+  await assert.rejects(read({ ...api, pages: async () => ({ items: [prior], complete: false }) }), /incomplete/);
+});
+
+const TRAIN_RUNS = "/actions/workflows/train.yml/runs?branch=main";
+const TRAIN_HISTORY = TRAIN_RUNS + "&head_sha=" + A + "&per_page=100";
+
+// The same HTTP fixture serves the selector subprocess and the production client in the publisher.
+function replayTrainHttp(routes) {
+  return async (url, { method }) => {
+    const prefix = "https://api.github.com/repos/modelplan/modelplan";
+    const route = method + " " + url.slice(prefix.length);
+    if (!url.startsWith(prefix + "/") || !Object.hasOwn(routes, route)) throw new Error("unexpected request " + method + " " + url);
+    const [body, next] = routes[route];
+    return Response.json(body, next ? { headers: { link: `<${prefix}${next}>; rel="next"` } } : {});
+  };
+}
+
+function replayTrain(current, prior = null) {
+  const data = jobs(current, { "official-dock:geometry": neverAcquired });
+  const miss = data.find((j) => j.name === "hosted-official-dock / geometry");
+  const attempt = `/actions/runs/${current.id}/attempts/${current.run_attempt}/jobs?per_page=100`;
+  const routes = {
+    [`GET /actions/runs/${current.id}`]: [{ ...current, status: "in_progress", conclusion: null }],
+    [`GET ${attempt}`]: [{ jobs: data.filter((j) => j !== miss) }, attempt + "&page=2"],
+    [`GET ${attempt}&page=2`]: [{ jobs: [miss] }],
+    [`GET /check-runs/${miss.id}/annotations`]: [[{ message: NA }]],
+    [`GET ${TRAIN_RUNS}&per_page=100`]: [{ workflow_runs: [current] }],
+    [`GET ${TRAIN_HISTORY}`]: [{ workflow_runs: [current] }, prior ? TRAIN_HISTORY + "&page=2" : null],
+    [`GET /actions/runs/${current.id}/jobs?filter=all&per_page=100`]: [{ jobs: data }],
+  };
+  if (prior) {
+    const old = { ...miss, id: nextId++, run_attempt: prior.run_attempt };
+    routes[`GET ${TRAIN_HISTORY}&page=2`] = [{ workflow_runs: [prior] }];
+    routes[`GET /actions/runs/${prior.id}/jobs?filter=all&per_page=100`] = [{ jobs: [old] }];
+    routes[`GET /check-runs/${old.id}/annotations`] = [[{ message: NA }]];
+  }
+  return { routes, miss };
+}
+
+test("D857 macrevb-1832-1: the selector reads paginated HTTP evidence and preserves the first D648 retry", async (t) => {
+  const dir = fs.mkdtempSync(join(tmpdir(), "train-selector-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const mock = join(dir, "mock.mjs");
+  const output = join(dir, "output");
+  const select = (current, routes) => {
+    fs.writeFileSync(mock, `globalThis.fetch = (${replayTrainHttp.toString()})(${JSON.stringify(routes)});\n`);
+    fs.writeFileSync(output, "");
+    return spawnSync(process.execPath, ["--import", mock, fileURLToPath(new URL("../train/fallback.mjs", import.meta.url))], {
+      encoding: "utf8", timeout: 10000,
+      env: { GITHUB_RUN_ID: String(current.id), GITHUB_RUN_ATTEMPT: String(current.run_attempt), GITHUB_SHA: current.head_sha,
+        GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_REF: "refs/heads/main",
+        GITHUB_WORKFLOW_REF: "modelplan/modelplan/.github/workflows/train.yml@refs/heads/main", GITHUB_OUTPUT: output },
+    });
+  };
+  const first = run(A, { conclusion: "failure" });
+  const initial = replayTrain(first);
+  const firstSelection = select(first, initial.routes);
+  assert.equal(firstSelection.status, 0, firstSelection.stderr);
+  assert.equal(fs.readFileSync(output, "utf8"), "legs=[]\nattempt=1\n");
+  t.mock.method(globalThis, "fetch", replayTrainHttp(initial.routes));
+  const requeue = await runRequeue({ gh: client({ repo: "modelplan/modelplan" }), dryRun: true });
+  assert.equal(requeue.run, first.id);
+  assert.deepEqual(requeue.jobs, [initial.miss.name]);
+
+  const second = run(A, { run_attempt: 2, conclusion: "failure" });
+  const { routes } = replayTrain(second, first);
+  const secondSelection = select(second, routes);
+  assert.equal(secondSelection.status, 0, secondSelection.stderr);
+  assert.equal(fs.readFileSync(output, "utf8"), 'legs=["geometry"]\nattempt=2\n');
+
+  const priorJobs = routes[`GET /actions/runs/${first.id}/jobs?filter=all&per_page=100`][0].jobs;
+  priorJobs.push({ ...priorJobs[0], id: nextId++, name: "train-fallback (geometry) / geometry", conclusion: "failure" });
+  const afterFallback = select(second, routes);
+  assert.equal(afterFallback.status, 0, afterFallback.stderr);
+  assert.equal(fs.readFileSync(output, "utf8"), "legs=[]\nattempt=2\n");
+  priorJobs.pop();
+
+  // The history read reaches its 1,000-record cap while GitHub still advertises a next page.
+  for (let page = 1; page <= 10; page++) {
+    const path = page === 1 ? TRAIN_HISTORY : `${TRAIN_HISTORY}&page=${page}`;
+    const runs = [first, ...Array.from({ length: 99 }, (_, i) => ({ id: page * 100 + i }))];
+    routes[`GET ${path}`] = [{ workflow_runs: runs }, `${TRAIN_HISTORY}&page=${page + 1}`];
+  }
+  const incomplete = select(second, routes);
+  assert.equal(incomplete.status, 1, incomplete.stderr);
+  assert.match(incomplete.stderr, /incomplete train run history/);
+  assert.equal(fs.readFileSync(output, "utf8"), "");
+});
+
+test("D857 macrevb-1832-1: train-ok publishes success with a paginated, same-attempt owner replacement", async (t) => {
+  const first = run(A, { conclusion: "failure" });
+  const second = run(A, { run_attempt: 2, conclusion: "failure" });
+  const { routes, miss } = replayTrain(second, first);
+  const replacement = { ...miss, ...OWNER_NONGUI, id: nextId++, name: "train-fallback (geometry) / geometry", conclusion: "success" };
+  const attempt = `/actions/runs/${second.id}/attempts/2/jobs?per_page=100&page=2`;
+  routes[`GET ${attempt}`][0].jobs.push(replacement);
+  routes["GET /git/ref/heads/green"] = [{ object: { sha: A } }];
+  routes[`GET /commits/${A}/check-runs?check_name=train-ok&filter=all&per_page=100`] = [{ check_runs: [] }];
+  routes["POST /check-runs"] = [{}];
+  const replay = replayTrainHttp(routes);
+  const posted = [];
+  t.mock.method(globalThis, "fetch", async (url, request) => {
+    if (request.method === "POST") posted.push(JSON.parse(request.body));
+    return replay(url, request);
+  });
+  const result = await publish({ gh: client({ repo: "modelplan/modelplan" }), git: lineGit([A]) });
+  assert.equal(result.records[0].train.state, "pass");
+  assert.equal(result.records[0].train.legs.find((leg) => leg.key === "official-dock:geometry").id, replacement.id);
+  assert.deepEqual(posted.map((check) => [check.head_sha, check.name, check.conclusion]), [[A, "train-ok", "success"]]);
 });
