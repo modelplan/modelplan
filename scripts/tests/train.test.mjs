@@ -3,8 +3,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { POLICY, runnerOk, trainVerdict, hostedLegs, nextGreen, statusFor, confirmNewest, GATES_APP_ID,
   latestPerSha, publish, buildCheck, parseExternal } from "../train/train.mjs";
+import { client } from "../merge-gates/github.mjs";
 import { HOSTED_WORKFLOWS } from "../merge-gates/hosted.mjs";
 import { requeuePlan, runRequeue, MAX_ATTEMPTS } from "../train/requeue.mjs";
 
@@ -631,4 +636,112 @@ test("D857: GitHub history counts the same main commit across runs; an incomplet
   assert.deepEqual([...(await read(api)).tasks], ["geometry"]);
   assert.deepEqual([...(await read({ ...api, get: async () => [{ message: NA + " (unverified)" }] })).tasks], []);
   await assert.rejects(read({ ...api, pages: async () => ({ items: [prior], complete: false }) }), /incomplete/);
+});
+
+const TRAIN_RUNS = "/actions/workflows/train.yml/runs?branch=main";
+const TRAIN_HISTORY = TRAIN_RUNS + "&head_sha=" + A + "&per_page=100";
+
+// The same HTTP fixture serves the selector subprocess and the production client in the publisher.
+function replayTrainHttp(routes) {
+  return async (url, { method }) => {
+    const prefix = "https://api.github.com/repos/modelplan/modelplan";
+    const route = method + " " + url.slice(prefix.length);
+    if (!url.startsWith(prefix + "/") || !Object.hasOwn(routes, route)) throw new Error("unexpected request " + method + " " + url);
+    const [body, next] = routes[route];
+    return Response.json(body, next ? { headers: { link: `<${prefix}${next}>; rel="next"` } } : {});
+  };
+}
+
+function replayTrain(current, prior = null) {
+  const data = jobs(current, { "official-dock:geometry": neverAcquired });
+  const miss = data.find((j) => j.name === "hosted-official-dock / geometry");
+  const attempt = `/actions/runs/${current.id}/attempts/${current.run_attempt}/jobs?per_page=100`;
+  const routes = {
+    [`GET /actions/runs/${current.id}`]: [{ ...current, status: "in_progress", conclusion: null }],
+    [`GET ${attempt}`]: [{ jobs: data.filter((j) => j !== miss) }, attempt + "&page=2"],
+    [`GET ${attempt}&page=2`]: [{ jobs: [miss] }],
+    [`GET /check-runs/${miss.id}/annotations`]: [[{ message: NA }]],
+    [`GET ${TRAIN_RUNS}&per_page=100`]: [{ workflow_runs: [current] }],
+    [`GET ${TRAIN_HISTORY}`]: [{ workflow_runs: [current] }, prior ? TRAIN_HISTORY + "&page=2" : null],
+    [`GET /actions/runs/${current.id}/jobs?filter=all&per_page=100`]: [{ jobs: data }],
+  };
+  if (prior) {
+    const old = { ...miss, id: nextId++, run_attempt: prior.run_attempt };
+    routes[`GET ${TRAIN_HISTORY}&page=2`] = [{ workflow_runs: [prior] }];
+    routes[`GET /actions/runs/${prior.id}/jobs?filter=all&per_page=100`] = [{ jobs: [old] }];
+    routes[`GET /check-runs/${old.id}/annotations`] = [[{ message: NA }]];
+  }
+  return { routes, miss };
+}
+
+test("D857 macrevb-1832-1: the selector reads paginated HTTP evidence and preserves the first D648 retry", async (t) => {
+  const dir = fs.mkdtempSync(join(tmpdir(), "train-selector-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const mock = join(dir, "mock.mjs");
+  const output = join(dir, "output");
+  const select = (current, routes) => {
+    fs.writeFileSync(mock, `globalThis.fetch = (${replayTrainHttp.toString()})(${JSON.stringify(routes)});\n`);
+    fs.writeFileSync(output, "");
+    return spawnSync(process.execPath, ["--import", mock, fileURLToPath(new URL("../train/fallback.mjs", import.meta.url))], {
+      encoding: "utf8", timeout: 10000,
+      env: { GITHUB_RUN_ID: String(current.id), GITHUB_RUN_ATTEMPT: String(current.run_attempt), GITHUB_SHA: current.head_sha,
+        GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_REF: "refs/heads/main",
+        GITHUB_WORKFLOW_REF: "modelplan/modelplan/.github/workflows/train.yml@refs/heads/main", GITHUB_OUTPUT: output },
+    });
+  };
+  const first = run(A, { conclusion: "failure" });
+  const initial = replayTrain(first);
+  const firstSelection = select(first, initial.routes);
+  assert.equal(firstSelection.status, 0, firstSelection.stderr);
+  assert.equal(fs.readFileSync(output, "utf8"), "legs=[]\nattempt=1\n");
+  t.mock.method(globalThis, "fetch", replayTrainHttp(initial.routes));
+  const requeue = await runRequeue({ gh: client({ repo: "modelplan/modelplan" }), dryRun: true });
+  assert.equal(requeue.run, first.id);
+  assert.deepEqual(requeue.jobs, [initial.miss.name]);
+
+  const second = run(A, { run_attempt: 2, conclusion: "failure" });
+  const { routes } = replayTrain(second, first);
+  const secondSelection = select(second, routes);
+  assert.equal(secondSelection.status, 0, secondSelection.stderr);
+  assert.equal(fs.readFileSync(output, "utf8"), 'legs=["geometry"]\nattempt=2\n');
+
+  const priorJobs = routes[`GET /actions/runs/${first.id}/jobs?filter=all&per_page=100`][0].jobs;
+  priorJobs.push({ ...priorJobs[0], id: nextId++, name: "train-fallback (geometry) / geometry", conclusion: "failure" });
+  const afterFallback = select(second, routes);
+  assert.equal(afterFallback.status, 0, afterFallback.stderr);
+  assert.equal(fs.readFileSync(output, "utf8"), "legs=[]\nattempt=2\n");
+  priorJobs.pop();
+
+  // The history read reaches its 1,000-record cap while GitHub still advertises a next page.
+  for (let page = 1; page <= 10; page++) {
+    const path = page === 1 ? TRAIN_HISTORY : `${TRAIN_HISTORY}&page=${page}`;
+    const runs = [first, ...Array.from({ length: 99 }, (_, i) => ({ id: page * 100 + i }))];
+    routes[`GET ${path}`] = [{ workflow_runs: runs }, `${TRAIN_HISTORY}&page=${page + 1}`];
+  }
+  const incomplete = select(second, routes);
+  assert.equal(incomplete.status, 1, incomplete.stderr);
+  assert.match(incomplete.stderr, /incomplete train run history/);
+  assert.equal(fs.readFileSync(output, "utf8"), "");
+});
+
+test("D857 macrevb-1832-1: train-ok publishes success with a paginated, same-attempt owner replacement", async (t) => {
+  const first = run(A, { conclusion: "failure" });
+  const second = run(A, { run_attempt: 2, conclusion: "failure" });
+  const { routes, miss } = replayTrain(second, first);
+  const replacement = { ...miss, ...OWNER_NONGUI, id: nextId++, name: "train-fallback (geometry) / geometry", conclusion: "success" };
+  const attempt = `/actions/runs/${second.id}/attempts/2/jobs?per_page=100&page=2`;
+  routes[`GET ${attempt}`][0].jobs.push(replacement);
+  routes["GET /git/ref/heads/green"] = [{ object: { sha: A } }];
+  routes[`GET /commits/${A}/check-runs?check_name=train-ok&filter=all&per_page=100`] = [{ check_runs: [] }];
+  routes["POST /check-runs"] = [{}];
+  const replay = replayTrainHttp(routes);
+  const posted = [];
+  t.mock.method(globalThis, "fetch", async (url, request) => {
+    if (request.method === "POST") posted.push(JSON.parse(request.body));
+    return replay(url, request);
+  });
+  const result = await publish({ gh: client({ repo: "modelplan/modelplan" }), git: lineGit([A]) });
+  assert.equal(result.records[0].train.state, "pass");
+  assert.equal(result.records[0].train.legs.find((leg) => leg.key === "official-dock:geometry").id, replacement.id);
+  assert.deepEqual(posted.map((check) => [check.head_sha, check.name, check.conclusion]), [[A, "train-ok", "success"]]);
 });
