@@ -138,6 +138,7 @@
           "ProductionEditionTests",
           "QuotaWidgetCardPrototypeTests",
           "ResourceDockBridgeTests",
+          "SettingsFrameWindowServerTests",
           "ShowQuotaWidgetRequestTests",
           "WP15WidgetRingCardGUITests",
           "ZaiMarkSwitchTests"
