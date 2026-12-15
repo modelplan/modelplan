@@ -100,8 +100,9 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
   } else if (action === 'alerts') {
     if (c.alerts) {
       c.reminderMemory.acknowledge();
-      const update = c.appearance.teUpdateReminder;
-      if (update) c.actions.action('teAcknowledgeUpdate', update);
+      if (c.openedUpdateReminder) c.actions.action('teAcknowledgeUpdate', c.openedUpdateReminder);
+    } else {
+      c.openedUpdateReminder = c.appearance.teUpdateReminder;
     }
     c.alerts = !c.alerts; c.preview = null; c.more = false;
   }

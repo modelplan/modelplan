@@ -22,7 +22,7 @@ public enum SettingsB22Edit: Sendable {
     }
 }
 public enum SettingsPublicLink: String, CaseIterable, Sendable {
-    case website, methodology, privacy, repository, feedback
+    case website, methodology, privacy, repository, feedback, consentHelp
     public var url: URL {
         switch self {
         case .website: return URL(string: "https://modelplan.ai")!
@@ -30,6 +30,7 @@ public enum SettingsPublicLink: String, CaseIterable, Sendable {
         case .privacy: return URL(string: "https://modelplan.ai/privacy")!
         case .repository: return URL(string: "https://github.com/modelplan/modelplan")!
         case .feedback: return SettingsAbout.feedbackURL
+        case .consentHelp: return SettingsAbout.consentHelpURL
         }
     }
 }

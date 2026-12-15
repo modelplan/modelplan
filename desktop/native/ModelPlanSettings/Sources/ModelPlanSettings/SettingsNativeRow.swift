@@ -169,6 +169,7 @@ import AppKit
         case .methodologyLink: action = .request(.openLink(.methodology))
         case .privacyLink: action = .request(.openLink(.privacy))
         case .repositoryLink: action = .request(.openLink(.repository))
+        case .consentHelp where context.usesTEAbout: action = .request(.openLink(.consentHelp))
         case .updateStatus: action = .request(.checkForUpdates)
         case .exportDiagnostics, .exportDiagnosticsAbout: action = .request(.exportDiagnostics)
         case .loginSystemSettings: action = .request(.openSystemSettings(.loginItems))
