@@ -3,7 +3,7 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 /* Shared D24 instrument values. Component rules below consume these for Deck and Glance. */
 #cockpit.te-deck {
   --te-font:'DM Sans',system-ui,sans-serif;
-  --te-title-type:700 14px/1.2 var(--te-font);
+  --te-title-type:700 11px/1.2 var(--te-font);
   --te-plate-radius:15px;
   --te-compact-chassis-radius:12px;
   --te-plate-lighting:radial-gradient(150% 110% at 22% -8%,rgba(255,255,255,var(--te-plate-light)) 0,rgba(255,255,255,0) 62%);
@@ -30,7 +30,7 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
   --te-month-reset-stroke:1.2; --te-month-announcement-fill:#0a0a0b;
   --te-ink:#f0f0ec;
   --te-muted:#959592;
-  --te-rule:#3c3c3a;
+  --te-rule:#3c3c3a; --te-title-rule:#222221;
   --te-empty:#222221;
   --te-quota-row-height:48px;
   --te-accent:#df604c;
@@ -81,7 +81,7 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
   --te-sub-selected-glow:var(--te-orange-glow);
   --te-wordmark-ink:var(--te-wordmark-black); --te-number:#0b0b0c; --te-number-text:#f2f2ee;
   --te-function:#4a4c50; --te-function-text:#ecece8; --te-page:#8a8c8f; --te-page-text:#111;
-  --te-model:#4a4c50; --te-model-screen:#060607; --te-track:#1d1f22; --te-lever:#4a4c50;
+  --te-model:#4a4c50; --te-model-screen:#0a0a0b; --te-track:#1d1f22; --te-lever:#4a4c50;
   --te-ring:#0e0f10;
   --te-ring-shadow:0 0 0 .75px rgba(255,255,255,.18);
   --te-skirt:#2e2f32;
@@ -248,10 +248,12 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-top, .te-deck .te-lower { background:var(--te-glass); padding:0 5px 0 30px; overflow:auto }
 .te-deck .te-top { position:relative; height:232px }
 .te-deck .te-screen-title { height:40px; margin-left:-22px; padding-left:22px; padding-right:1px; position:relative;
-  display:flex; align-items:center; justify-content:space-between; border-bottom:1px solid var(--te-rule); background:rgb(255 255 255 / .02) }
+  display:flex; align-items:center; justify-content:space-between; border-bottom:1px solid var(--te-title-rule) }
 .te-deck .te-screen-title > b { font:var(--te-title-type) }
-/* The Chinese paged overview title ("额度 · 全部 6 家") would reach the 5-hour column header; close its spaces so 8 pt stay free. */
-.te-deck:lang(zh) .te-top:has(.te-quota-home-labels) .te-screen-title > b { word-spacing:-3px; letter-spacing:-.4px }
+/* Soft light on the top of the glass (designer, native review 14): both the big screen and the model small screen. */
+.te-deck .te-screen::after, .te-deck .te-model-window::after { content:''; position:absolute; inset:0; pointer-events:none;
+  background:linear-gradient(rgba(255,255,255,.035), rgba(255,255,255,0) 28%) }
+.te-deck .te-model-window { position:relative }
 .te-deck .te-screen-title::before { content:''; position:absolute; width:3px; height:20px; left:-7px; top:10px; background:var(--te-ink) }
 .te-deck .te-screen-title small, .te-deck .te-column-labels, .te-deck .te-muted { color:var(--te-muted); font:inherit }
 .te-deck .te-column-labels { position:absolute; left:30px; right:5px; top:0; height:40px; pointer-events:none }

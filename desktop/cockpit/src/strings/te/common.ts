@@ -36,7 +36,7 @@ export const teCopy = {
     toDeck: "To Deck",
     expandLabel: "Expand to the Deck (⌘↩)",
     all: "All",
-    next: "Next",
+    next: "Page",
     alerts: "Alerts",
     more: "More",
     moreModels: "More models",
@@ -116,7 +116,7 @@ export const teCopy = {
 } as const;
 
 export const tePageNames = {
-  en: ['Quota', 'Usage', 'Where', 'Models'],
+  en: ['Quota', 'Usage', 'Projects', 'Models'],
   'zh-CN': ['额度', '用量', '去向', '模型'],
 } as const;
 export const teRangeNames = {

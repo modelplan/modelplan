@@ -4,7 +4,7 @@ import { assertChartOrder } from '../chart-order.mjs';
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
 import { withEffortComparisons } from '../te-comparison-fixture.mjs';
-import { scenes } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
+import { scenes, mutators } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
 
 const now = new Date('2026-11-04T12:30:00Z');
 const independentCost = JSON.parse(readFileSync(new URL('../../../../testdata/cost-fixture/independent-cost.json', import.meta.url), 'utf8'));
@@ -613,7 +613,7 @@ test('b14-owner-28 / D771: Where and Models retain published 30-day observations
     session(sol.id, 1, '2026-11-04T12:19:00Z', 'high', independentCost.requests.outputOnly.totalTokens)];
   const receive = await openOwnerModels(page, data);
   await page.getByRole('button', { name: '1 · Codex' }).click();
-  await page.getByRole('button', { name: 'Where', exact: true }).click();
+  await page.getByRole('button', { name: 'Projects', exact: true }).click();
   const where = page.locator('[data-role=te-where-sessions]');
   await expect(where).toContainText(astra.name);
   await expect(where).toContainText(oldSol.name);
@@ -686,4 +686,31 @@ test('te-small-web-fixes-1215: the Models page with no subscription is the Quota
   expect(await receive('appearance', { ...appearance, locale: 'zh-CN', reduceMotion: true })).toBe(true);
   await expect(page.locator('.te-screen-title b')).toHaveText('模型 · 全部');
   await expect(page.locator('.te-top')).not.toContainText('转旋钮比较');
+});
+
+// Designer's native review, section two 10-14: values from p2-23-review-zh.md.
+test('te-native-review-10-14: title 11/700, soft light, no title tint, quiet rule, black small screen, failed read dims', async ({ page }) => {
+  const made = scenes.default();
+  await page.setViewportSize({ width: 580, height: 528 });
+  await page.clock.setFixedTime(now);
+  await page.goto('/?skin=te&pageId=' + pageId);
+  const send = commands();
+  const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
+  expect(await receive('load', { appearance: { ...appearance, reduceMotion: true }, shell, ...(made.load ?? {}) })).toBe(true);
+  expect(await receive('display', { data: mutators.failed(made.data) })).toBe(true);
+  expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
+  const title = page.locator('.te-screen-title');
+  const style = await title.evaluate(node => { const b = getComputedStyle(node.querySelector('b')), s = getComputedStyle(node);
+    return { size: b.fontSize, weight: b.fontWeight, spacing: b.letterSpacing, bg: s.backgroundColor, rule: s.borderBottomColor, width: s.borderBottomWidth }; });
+  expect(style).toMatchObject({ size: '11px', weight: '700', bg: 'rgba(0, 0, 0, 0)', rule: 'rgb(34, 34, 33)', width: '1px' });
+  expect(style.spacing === 'normal' || parseFloat(style.spacing) === 0).toBe(true);
+  const light = await page.locator('.te-screen').evaluate(node => { const s = getComputedStyle(node, '::after'); return { image: s.backgroundImage, events: s.pointerEvents }; });
+  expect(light.image).toContain('linear-gradient');
+  expect(light.image).toContain('rgba(255, 255, 255, 0.035)');
+  expect(light.events).toBe('none');
+  // The failed subscription dims like an exhausted one.
+  await expect(page.locator('.te-sub[data-exhausted=true]')).toHaveCount(1);
+  // Black body: the model small screen is #0a0a0b.
+  expect(await receive('appearance', { ...appearance, theme: 'night', reduceMotion: true })).toBe(true);
+  expect(await page.locator('.te-model-window').first().evaluate(node => getComputedStyle(node).backgroundColor)).toBe('rgb(10, 10, 11)');
 });
