@@ -1196,6 +1196,17 @@ test('TE D712 a retained reading remains available through one hour and never af
   await expect(available).toHaveCount(0);
 });
 
+test('b15-design-followups #1771: a subscription with only a 5-hour window keeps its lane on the 30-day tape', async ({ page }) => {
+  const data = readings();
+  data.projection.rows[0].accounts[0].windows = data.projection.rows[0].accounts[0].windows.filter(window => window.id === 'five');
+  const { receive } = await open(page, 'day', { shell: { ...shell, range: '30d' } });
+  expect(await receive('display', { data })).toBe(true);
+  await page.keyboard.press('1');
+  const lanes = page.locator('[data-role=quota-tape] [data-role=tape-lane]');
+  await expect(lanes).toHaveCount(1);
+  await expect(lanes.first().locator('.te-tape-track > span')).not.toHaveCount(0);
+});
+
 test('TE an exhausted window opens its gap without switching the subscription', async ({ page }) => {
   const { receive } = await open(page, 'day', { shell: { ...shell, range: 'today' } });
   const data = readings();
