@@ -179,6 +179,63 @@ test('AUD-05: a hidden subscription never supplies the Deck model keys through t
   await expect(keys).toHaveCount(0);
 });
 
+test('AUD-08 macrevb-1872-3: with the host subscription list, a drag in All goes on across refreshes, and ends only when the selected subscription goes', async ({ page }) => {
+  const { receive } = await open(page);
+  const build = () => {
+    const data = quotaHomeDesignFixture();
+    const [first, second] = data.subscriptions.map(subscription => subscription.subscriptionRef);
+    data.details.recentSessions = [first, second].map((subscriptionRef, index) => ({ ...data.details.recentSessions[0], sessionRef: '00000000000000b' + index, subscriptionRef }));
+    return data;
+  };
+  let data = build();
+  const ids = data.subscriptions.map(subscription => subscription.subscriptionRef);
+  expect(await receive('seen', { ids })).toBe(true);
+  expect(await receive('display', { data: withEffortComparisons(data) })).toBe(true);
+  await expect(page.getByRole('table')).toHaveAccessibleName('Quota · All');
+  const dial = page.locator('[data-role=te-dial]');
+  await expect(dial).toBeEnabled();
+  const box = await dial.boundingBox();
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  const heading = page.getByRole('heading', { name: /^Preview / });
+  // several detents in one gesture: the first preview must not drop the pointer
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 30, y, { steps: 3 });
+  await expect(heading).toHaveText(/Preview H/);
+  await page.mouse.move(x - 30, y, { steps: 3 });
+  await expect(heading).toHaveText(/Preview L/);
+  await page.mouse.up();
+  await page.keyboard.press('Escape');
+  await expect(heading).toHaveCount(0);
+
+  // a compare hold survives the refreshes that follow it
+  await dial.press('ArrowLeft');
+  await expect(heading).toBeVisible();
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await expect(heading).toHaveCount(0);
+  expect(await receive('tick', { nowUnixMs: String(now.getTime() + 1000), reason: 'deadline' })).toBe(true);
+  expect(await receive('display', { data: withEffortComparisons(build()) })).toBe(true);
+  await page.waitForTimeout(400);
+  await expect(heading).toHaveCount(0);
+  await page.mouse.up();
+  await page.keyboard.press('Escape');
+
+  // when the selected subscription disappears the gesture ends
+  await page.keyboard.press('1');
+  await expect(page.getByRole('table')).toHaveAccessibleName('Quota · Codex');
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  data = build();
+  data.projection.rows.shift();
+  data.subscriptions.shift();
+  expect(await receive('display', { data: withEffortComparisons(data) })).toBe(true);
+  await expect(page.getByRole('table')).toHaveAccessibleName('Quota · All');
+  await page.mouse.move(x - 60, y, { steps: 4 });
+  await page.mouse.up();
+  await expect(heading).toHaveCount(0);
+});
+
 test('AUD-08: ArrowDown to another subscription with the same model ends a held knob drag', async ({ page }) => {
   const { receive } = await open(page);
   const data = quotaHomeDesignFixture();
