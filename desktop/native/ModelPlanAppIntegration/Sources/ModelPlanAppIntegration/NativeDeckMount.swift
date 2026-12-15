@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import OSLog
 import ModelPlanCockpitWeb
 import ModelPlanShellInterface
 import ModelPlanTEShell
@@ -24,6 +25,17 @@ import WebKit
     private var presentation: CockpitAppearance
     var surfaceBounds: CGRect { CGRect(x: 0, y: 0, width: surface.width, height: surface.height) }
     override var isFlipped: Bool { true }
+
+    static func make(appearance: CockpitAppearance, bundle: VerifiedCockpitBundle) -> NativeDeckMount? {
+        do {
+            guard StaticDockPreviewHost.hasTEFont else { throw CocoaError(.fileNoSuchFile) }
+            return try NativeDeckMount(appearance: appearance, bundle: bundle)
+        } catch {
+            Logger(subsystem: "ai.modelplan.cockpit", category: "native-deck")
+                .error("Native TE resources or renderer unavailable; using web shell (\(String(describing: type(of: error)), privacy: .public))")
+            return nil
+        }
+    }
 
     init(appearance: CockpitAppearance, bundle: VerifiedCockpitBundle? = nil) throws {
         guard let url = TEWindowLayoutResource.deckURL else { throw CocoaError(.fileNoSuchFile) }

@@ -521,7 +521,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
             systemSignals:systemSignals?())
         if UserDefaults.standard.bool(forKey: "teNativeShell") {
             page.makeNativeDeck = { [weak self] appearance in
-                guard let deck = try? NativeDeckMount(appearance: appearance, bundle: verified) else { return nil }
+                guard let deck = NativeDeckMount.make(appearance: appearance, bundle: verified) else { return nil }
                 deck.input.hapticsEnabled = { [weak self] in self?.teFeel.haptics == true }
                 return deck
             }

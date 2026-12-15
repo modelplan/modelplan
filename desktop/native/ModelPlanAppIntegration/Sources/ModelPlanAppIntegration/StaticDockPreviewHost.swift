@@ -1128,6 +1128,7 @@ struct DockHelpInteraction: Equatable {
         cardFonts[size] = value
         return value
     }
+    static var hasTEFont: Bool { teFontName != nil }
     private static let teFontName: String? = {
         let key = "font-dm-sans"
         guard let store = cardResourceStore(zaiMarkEnabled: false), let url = try? store.checkedURL(key),
