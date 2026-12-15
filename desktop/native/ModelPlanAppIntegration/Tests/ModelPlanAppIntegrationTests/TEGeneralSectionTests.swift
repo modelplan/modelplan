@@ -119,6 +119,7 @@ import ModelPlanTEWindowLayout
         let editor = try await editor()
         try await editor.commit(SettingsB21Edit.autoHide(true)) // the reveal row is only enabled with auto-collapse on
         try await editor.commit(SettingsB21Edit.reveal(300))
+        try await editor.commit(SettingsB21Edit.fullscreen(true))
         let section = TEQuotaBarSection(editor: editor, finish: .black)
         let r = rockers(section)
         XCTAssertEqual(r[5].selectedSegment, 1, "300 ms reads as After a pause")
@@ -203,17 +204,33 @@ import ModelPlanTEWindowLayout
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         let url = try XCTUnwrap(TEWindowLayoutResource.url)
         let surface = try XCTUnwrap(TELayout.decode(Data(contentsOf: url)).surfaces.first { $0.id == "settings" })
-        let titles = ["section-general": "通用", "section-appearance": "外观", "section-widget": "额度条",
-                      "section-notify": "通知", "section-subs": "订阅", "section-models": "模型",
-                      "section-privacy": "数据与隐私", "section-diag": "诊断", "section-about": "关于"]
+        let panes = ["general": "general", "appearance": "appearance", "widget": "dock", "notify": "notifications",
+                     "subs": "subscriptions", "models": "models", "privacy": "privacy", "diag": "diagnostics", "about": "about"]
         let app = NSApplication.shared
         let appearance = app.appearance
         defer { app.appearance = appearance }
-        for finish in TEWindowFrame.Finish.allCases {
+        for (finish, english) in TEWindowFrame.Finish.allCases.flatMap({ [($0, false), ($0, true)] }) {
             app.appearance = NSAppearance(named: finish == .black ? .darkAqua : .aqua)
             let editor = try await editor()
+            let language: SettingsLanguage = english ? .english : .chinese
+            try await editor.store.update { p in
+                p.language = language
+                p.followsSystemLanguage = true
+                p.openShortcut = ShortcutChord("M", modifiers: [.control, .option])
+                p.autoHide = true
+                p.updateChannel = .beta
+            }
+            var context = editor.context
+            context.capabilities.updateServiceAvailable = true
+            context.capabilities.appCacheClearAvailable = true
+            editor.update(context: context)
+            await editor.reload()
+            var titles = [String: String]()
+            for (key, id) in panes {
+                titles["section-" + key] = SettingsStructure.te.panes.first { $0.id == id }?.title.value(language)
+            }
             let frame = try TEWindowFrame(surface: surface, finish: finish, device: device, navigationTitles: titles)
-            let window = frame.makeWindow(title: "通用")
+            let window = frame.makeWindow(title: english ? "General" : "通用")
             defer { window.close() }
             let pages: [(String, TESettingsSection)] = [("general", TEGeneralSection(editor: editor, finish: finish)),
                                                          ("appearance", TEAppearanceSection(editor: editor, finish: finish)),
@@ -222,24 +239,34 @@ import ModelPlanTEWindowLayout
                                                          ("about", TEAboutSection(editor: editor, finish: finish)),
                                                          ("diagnostics", TEDiagnosticsSection(editor: editor, finish: finish)),
                                                          ("privacy", TEPrivacySection(editor: editor, finish: finish, measureCache: { 12_400_000 }))]
-            for (name, section) in pages {
-            for view in frame.bodyView.subviews { view.removeFromSuperview() }
-            section.page.frame = frame.bodyView.bounds
-            section.page.autoresizingMask = [.width, .height]
-            frame.bodyView.addSubview(section.page)
-            window.setContentSize(NSSize(width: 640, height: 475))
-            frame.layoutSubtreeIfNeeded()
-            section.page.layoutSubtreeIfNeeded()
-            XCTAssertEqual(frame.bodyView.frame.minX + 8, 184, "the content column starts at 184")
-            window.displayIfNeeded()
-            let chrome = try XCTUnwrap(window.contentView?.superview)
-            let bounds = chrome.bounds
-            let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(bounds.width * 2),
-                pixelsHigh: Int(bounds.height * 2), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-                colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
-            bitmap.size = bounds.size
-            chrome.cacheDisplay(in: bounds, to: bitmap)
-            try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: out.appendingPathComponent(name + "-" + finish.rawValue + ".png"))
+            for (name, section) in pages where !english || name == "general" {
+                let selected = "section-" + (name == "quotabar" ? "widget" : name)
+                frame.selectSection(selected)
+                frame.setTitle(try XCTUnwrap(titles[selected]), in: window)
+                frame.layoutSubtreeIfNeeded()
+                if name == "privacy" {
+                    try await waitUntil {
+                        section.page.subviews.compactMap { $0 as? TEWindowValueText }.last?.text.isEmpty == false
+                    }
+                }
+                for view in frame.bodyView.subviews { view.removeFromSuperview() }
+                section.page.frame = frame.bodyView.bounds
+                section.page.autoresizingMask = [.width, .height]
+                frame.bodyView.addSubview(section.page)
+                section.page.layoutSubtreeIfNeeded()
+                frame.setBodyHeight(section.page.contentHeight, reduceMotion: true)
+                frame.layoutSubtreeIfNeeded()
+                section.page.layoutSubtreeIfNeeded()
+                XCTAssertEqual(frame.bodyView.frame.minX + 8, 184, "the content column starts at 184")
+                window.displayIfNeeded()
+                let chrome = try XCTUnwrap(window.contentView?.superview)
+                let bounds = chrome.bounds
+                let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(bounds.width * 2),
+                    pixelsHigh: Int(bounds.height * 2), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                    colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+                bitmap.size = bounds.size
+                chrome.cacheDisplay(in: bounds, to: bitmap)
+                try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: out.appendingPathComponent(name + (english ? "-en-" : "-") + finish.rawValue + ".png"))
             }
         }
     }

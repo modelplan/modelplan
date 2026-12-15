@@ -231,6 +231,9 @@ struct TEWindowPalette {
   }
 
   @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) is unsupported") }
+  override var canBecomeKeyView: Bool { isEnabled && !isHiddenOrHasHiddenAncestor }
+  override func becomeFirstResponder() -> Bool { needsDisplay = true; return super.becomeFirstResponder() }
+  override func resignFirstResponder() -> Bool { needsDisplay = true; return super.resignFirstResponder() }
   override var wantsDefaultClipping: Bool { false }
   override var isFlipped: Bool { false }
   override var intrinsicContentSize: NSSize {
@@ -239,8 +242,10 @@ struct TEWindowPalette {
                   height: WindowDesign.Key.height)
   }
   override func selectItem(at index: Int) {
+    let previous = titleOfSelectedItem
     super.selectItem(at: index)
     invalidateIntrinsicContentSize()
+    if previous != titleOfSelectedItem { (superview as? TESettingsPage)?.invalidateRowSizes() }
   }
 
   override func draw(_ dirtyRect: NSRect) {
@@ -273,6 +278,8 @@ struct TEWindowPalette {
 
 @MainActor private final class TEWindowRockerSegments: NSSegmentedControl {
   var palette = TEWindowPalette(finish: .silver)
+  var labelFont: NSFont?
+  override var canBecomeKeyView: Bool { isEnabled && !isHiddenOrHasHiddenAncestor }
   override var wantsDefaultClipping: Bool { false }
   override var isFlipped: Bool { false }
   override func becomeFirstResponder() -> Bool { needsDisplay = true; return super.becomeFirstResponder() }
@@ -307,7 +314,7 @@ struct TEWindowPalette {
         }
       }
       let ink = active ? palette.rockerOnInk : palette.rockerOffInk
-      TEWindowDrawing.text(TEWindowDrawing.text(label(forSegment: index) ?? "", color: ink), in: segment)
+      TEWindowDrawing.text(TEWindowDrawing.text(label(forSegment: index) ?? "", font: labelFont, color: ink), in: segment)
       left += width
     }
     if window?.firstResponder === self { TEWindowDrawing.focus(bounds, ink: palette.lightInk) }
@@ -332,16 +339,22 @@ struct TEWindowPalette {
     }
   }
 
-  public init(labels: [String], selected: Int, finish: TEWindowFrame.Finish = .silver) {
+  public init(labels: [String], selected: Int, finish: TEWindowFrame.Finish = .silver,
+              font: ((CGFloat, NSFont.Weight) -> NSFont)? = nil) {
     let r = WindowDesign.Rocker.self
     var params = TEControlParameters.d26.lever
     params.positions = max(1, labels.count)
     machine = TELeverMachine(selected: selected, params: params, clock: TESystemClock())
-    let widths = labels.map { max(r.segmentMinWidth, ceil(TEWindowDrawing.text($0, color: .black).size().width + 2 * r.textPad)) }
+    let labelFont = font?(WindowDesign.Typography.controlSize, .medium)
+    let widths = labels.map { label in
+      let ink = TEWindowDrawing.text(label, font: labelFont, color: .black)
+      return max(r.segmentMinWidth, round(ink.size().width + 2 * r.textPad))
+    }
     size = NSSize(width: widths.reduce(2 * r.inset, +), height: r.height)
     segments = TEWindowRockerSegments(labels: labels, trackingMode: .selectOne, target: nil, action: nil)
     super.init(frame: NSRect(origin: .zero, size: size))
     segments.palette = TEWindowPalette(finish: finish)
+    segments.labelFont = labelFont
     segments.focusRingType = .none
     segments.target = self
     segments.action = #selector(selectNativeSegment)
