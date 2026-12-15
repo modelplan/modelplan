@@ -60,6 +60,8 @@ func SourceCoverageFrom(live PerfView, imp ImportLedger, a consent.Admission, c 
 // CostCoverageFrom is the first local day from which the rows Costs prices still hold all of source's live use, or ""
 // when none was lost. perf.json has its own size limit and sheds its oldest rows sooner than the long ledger, which is
 // rolled up before that (observePerf), so a range the long ledger covers can have lost part of its cost rows (AUD-03).
+// The ledger names the newest day each source lost a row of (PerfLedger.Shed). One trimmed before it did so is compared
+// with the long ledger.
 // Only the oldest rows are shed, of every source together: a day after the oldest one kept is whole. That day and
 // everything before it is whole only while the rows still hold what the long ledger counted. A source priced from its
 // responses (accounting.go) does not use these rows.
@@ -69,8 +71,11 @@ func CostCoverageFrom(live PerfView, source string) string {
 			return ""
 		}
 	}
-	if !live.longUsable() {
-		return ""
+	lost := ""
+	for _, s := range live.Ledger.Shed {
+		if s.Source == source {
+			lost = s.Day
+		}
 	}
 	oldest, held := "", map[string]int{}
 	for i := range live.Ledger.Rows {
@@ -82,9 +87,9 @@ func CostCoverageFrom(live PerfView, source string) string {
 			held[r.Day] += r.ObservedRequests
 		}
 	}
-	counted, lost := map[string]int{}, ""
+	counted := map[string]int{}
 	for _, r := range live.Long.Rows {
-		if r.Source == source && (oldest == "" || r.Day <= oldest) {
+		if live.longUsable() && r.Source == source && (oldest == "" || r.Day <= oldest) {
 			counted[r.Day] += r.ObservedRequests
 		}
 	}

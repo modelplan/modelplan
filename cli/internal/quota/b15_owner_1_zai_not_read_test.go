@@ -2,6 +2,7 @@ package quota
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -76,6 +77,52 @@ func TestDoctorZaiReservationWithoutCheckpointIsAnUnfinishedAttempt(t *testing.T
 			r := diagnosticRow(t, ReaderDiagnostics(p, now), "zai")
 			if r.State != "unavailable:reader_error:timeout" || r.Refresh == nil || r.Refresh.Source != source || r.Refresh.Result != "timeout" || r.Refresh.Dispatched != nil {
 				t.Fatalf("an interrupted reservation reads as %+v, refresh %+v", r, r.Refresh)
+			}
+		})
+	}
+}
+
+// AUD-04 (macrevb-1866-2): removing a key erases the reading that answered the last reservation, so that one is no
+// unfinished attempt; a reservation made after the removal is. An entry of an earlier version has no removal time.
+func TestDoctorZaiReservationAfterAKeyRemovalIsAnUnfinishedAttempt(t *testing.T) {
+	for _, version := range []string{"current", "earlier"} {
+		t.Run(version, func(t *testing.T) {
+			p, cache := b15ZaiAdmitted(t)
+			now := time.Now().UTC()
+			if err := SetManualKey(cache, "zai", fakeZaiKey, "global"); err != nil {
+				t.Fatal(err)
+			}
+			// The snapshot began before the reservation that its reading answered.
+			b, _ := json.Marshal(nativeSnap{SchemaVersion: 1, ObservedAt: now.Add(-10 * time.Minute),
+				Providers: []codexbarEntry{{Provider: "zai", Status: "ok", ObservedAt: now.Add(-8 * time.Minute)}}})
+			if err := writeAtomic(nativePath(cache), b); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := startReaderAttempt(context.Background(), cache, "zai", now.Add(-9*time.Minute), now.Add(-4*time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+			if err := RemoveManualKey(cache, "zai"); err != nil {
+				t.Fatal(err)
+			}
+			later := time.Now().UTC().Add(time.Minute)
+			if version == "earlier" {
+				snap := loadNative(cache)
+				snap.Providers[0].ReadingErasedAt = nil
+				later = snap.Providers[0].NativeNextAttemptAt.Add(time.Minute)
+				b, _ := json.Marshal(snap)
+				if err := writeAtomic(nativePath(cache), b); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if r := diagnosticRow(t, ReaderDiagnostics(p, now), "zai"); r.Refresh == nil || r.Refresh.Source != zaiProviderFile || r.Refresh.Result != "not_read" {
+				t.Fatalf("the erased reading's reservation reads as %+v, refresh %+v", r, r.Refresh)
+			}
+			if _, err := startReaderAttempt(context.Background(), cache, "zai", later, later.Add(5*time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+			r := diagnosticRow(t, ReaderDiagnostics(p, later.Add(time.Second)), "zai")
+			if r.State != "unavailable:reader_error:timeout" || r.Refresh == nil || r.Refresh.Result != "timeout" || r.Refresh.Dispatched != nil {
+				t.Fatalf("a reservation after the removal reads as %+v, refresh %+v", r, r.Refresh)
 			}
 		})
 	}

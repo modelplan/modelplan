@@ -96,17 +96,26 @@ func zaiDiagnosticRefresh(p Paths, source string, cached *ZaiRefreshDiagnostic, 
 	return r
 }
 
-// zaiAttemptPublished: a published result or a key-change placeholder can keep the old reservation
-// without an unfinished attempt.
+// zaiAttemptPublished: a published result, or a key change that erased it, can leave the old reservation
+// without an unfinished attempt. A reservation made after the key change is a new attempt; an entry of an
+// earlier version does not tell when that was, only the deadline of the reading it erased.
 func zaiAttemptPublished(p Paths, at time.Time) bool {
 	snap := loadNative(p.Cache)
 	if snap == nil {
 		return false
 	}
 	for _, entry := range snap.Providers {
-		if entry.Provider == "zai" && (entry.Status == "" || !snap.ObservedAt.Before(at)) {
-			return true
+		if entry.Provider != "zai" {
+			continue
 		}
+		if entry.Status != "" {
+			return !snap.ObservedAt.Before(at)
+		}
+		erased := entry.ReadingErasedAt
+		if erased == nil {
+			erased = entry.NativeNextAttemptAt
+		}
+		return erased == nil || !erased.Before(at)
 	}
 	return false
 }

@@ -277,6 +277,7 @@ func invalidateManualKeyReadings(dir, provider string) error {
 			s.ZaiMembership = zaiMembership(dir, s, state)
 			for i, e := range s.Providers {
 				if e.Provider == "zai" {
+					e.ReadingErasedAt = nil
 					s.Providers[i] = glmReferenceOnly(e)
 				}
 			}
@@ -311,7 +312,12 @@ func glmReferenceOnly(e codexbarEntry) codexbarEntry {
 		deadline := e.ObservedAt.Add(wait)
 		next = &deadline
 	}
-	return codexbarEntry{Provider: "zai", DetectedKeyRef: e.DetectedKeyRef, NativeNextAttemptAt: next}
+	erased := e.ReadingErasedAt
+	if erased == nil {
+		now := time.Now().UTC()
+		erased = &now
+	}
+	return codexbarEntry{Provider: "zai", DetectedKeyRef: e.DetectedKeyRef, NativeNextAttemptAt: next, ReadingErasedAt: erased}
 }
 
 // writeGLMNativeCache allows the cache-write error path to be exercised without changing other writes.

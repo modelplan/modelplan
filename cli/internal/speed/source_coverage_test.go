@@ -2,6 +2,7 @@
 package speed
 
 import (
+	"encoding/json"
 	"fmt"
 	"testing"
 	"time"
@@ -134,6 +135,47 @@ func TestCostCoverageFromFollowsPerfPrune(t *testing.T) {
 	v.Ledger.UsageRows = []PerfRow{{Day: dayAt(0), Source: "kimi"}}
 	if got := CostCoverageFrom(v, "kimi"); got != "" {
 		t.Fatalf("a source priced from its responses = %q, want none lost", got)
+	}
+}
+
+// AUD-03 (macrevb-1866-1): the rows a day keeps can grow past the rows it lost, and the next roll-up then counts as much
+// as they hold. The day stays incomplete, through a save and a load, until it leaves the ledger.
+func TestCostCoverageFromKeepsALostDayAfterItGrows(t *testing.T) {
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.Local)
+	today := now.Format("2006-01-02")
+	l := PerfLedger{SchemaVersion: 1, Since: now.AddDate(0, 0, -60)}
+	row := func(model, effort string, n int) PerfRow {
+		return PerfRow{Day: today, Source: "codex", Model: model, Effort: effort, ObservedRequests: n, ObservedOutputTokens: int64(n)}
+	}
+	l.Rows = append(l.Rows, row("m", "low", 5), row("m", "high", 1))
+	for i := range maxRows - 1 {
+		l.Rows = append(l.Rows, row(fmt.Sprintf("other%d", i), "high", 1))
+	}
+	long := LongLedger{SchemaVersion: 1, Since: l.Since}
+	save := func() PerfView {
+		t.Helper()
+		long.merge(rollup(l.Rows, ""))
+		b := l.prune(now)
+		l = PerfLedger{}
+		if err := json.Unmarshal(b, &l); err != nil {
+			t.Fatal(err)
+		}
+		return PerfView{Ledger: l, Long: long, LongOK: true, OK: true, Now: now}
+	}
+	if got := CostCoverageFrom(save(), "codex"); got != nextDay(today) || len(l.Rows) != maxRows || l.Rows[0].Effort != "high" {
+		t.Fatalf("after the trim = %q, %d rows from %+v", got, len(l.Rows), l.Rows[0])
+	}
+	l.Rows[0].ObservedRequests, l.Rows[0].ObservedOutputTokens = 9, 9 // more than the 6 the day held
+	v := save()
+	if got := CostCoverageFrom(v, "codex"); got != nextDay(today) {
+		t.Fatalf("after the rest of the day grew = %q, want %s", got, nextDay(today))
+	}
+	if got := CostCoverageFrom(v, "kimi"); got != "" {
+		t.Fatalf("a source that lost nothing = %q", got)
+	}
+	now = now.AddDate(0, 0, 40)
+	if got := CostCoverageFrom(save(), "codex"); got != nextDay(today) || len(l.Shed) != 0 {
+		t.Fatalf("a day older than the ledger keeps = %q, %+v", got, l.Shed)
 	}
 }
 

@@ -20,7 +20,8 @@ async function atomic(path,bytes){
 }
 // state.json is the Go CLI's index (cli/internal/store State): the displayed source's state at the top, every other
 // source's under `sources` (older clients: one failed source in other*). A write here changes only its own source
-// (AUD-01), by the rules of the CLI's StateFor and mergeState (cli/internal/publication/sync.go).
+// (AUD-01), by the rules of the CLI's StateFor and mergeState (cli/internal/publication/sync.go). Only
+// a new publication makes its source the displayed one; a repair of the one it has does not.
 const ownOnly=({sources,otherBase,otherAttemptAt,otherNextCheckAt,otherFailures,...own})=>own;
 function stateFor(s,base){
   if(!s.base||s.base===base)return ownOnly(s);
@@ -67,13 +68,18 @@ export function diskCache({dir=cacheDirectory(),base,now=Date.now}={}){
     await atomic(objectPath(ref.hash),encodePublicComponent(component));
     // Another source can have the same publication ID with other manifest bytes: keep them beside it, by hash.
     const old=await bounded(path,MANIFEST_LIMIT).catch(()=>null),oldHash=old&&await publicContentHash(old);
-    if(oldHash&&oldHash!==manifestHash&&[all,...Object.values(all.sources??{})].some(o=>o.manifestHash===oldHash))
-      await atomic(join(dirname(path),oldHash+'.json'),old);
-    await atomic(path,bytes);
-    await atomic(statePath,JSON.stringify(mergeState(all,{base,publicationId:manifest.publicationId,manifestHash,
+    const switched=s.publicationId!==manifest.publicationId||s.manifestHash!==manifestHash;
+    const next=mergeState(all,{base,publicationId:manifest.publicationId,manifestHash,
       publishedAt:manifest.publishedAt,component:'client',componentHash:ref.hash,
       previousPublicationId:s.publicationId!==manifest.publicationId?s.publicationId:s.previousPublicationId,
-      verifiedAt:new Date(now()).toISOString(),checkedAt:new Date(now()).toISOString(),lastAttemptAt:new Date(now()).toISOString(),lastError:''},true)));
+      verifiedAt:new Date(now()).toISOString(),checkedAt:new Date(now()).toISOString(),lastAttemptAt:new Date(now()).toISOString(),lastError:''},switched);
+    // manifest.json belongs to the displayed source; the CLI reads another source's manifest from its copy by hash.
+    if(next.base===base){
+      if(oldHash&&oldHash!==manifestHash&&[all,...Object.values(all.sources??{})].some(o=>o.manifestHash===oldHash))
+        await atomic(join(dirname(path),oldHash+'.json'),old);
+      await atomic(path,bytes);
+    }else await atomic(join(dirname(path),manifestHash+'.json'),bytes);
+    await atomic(statePath,JSON.stringify(next));
   }
   async function note({errorCode,etag}){
     const all=await index(),stamp=new Date(now()).toISOString();

@@ -149,17 +149,23 @@ func TestCockpitSubscriptionUsageWithholdsATotalFromTrimmedCostRows(t *testing.T
 	for name, tc := range map[string]struct {
 		shed               int
 		today, week, month int64 // -1: not reported
+		grown              bool  // the long ledger counts no more than the rows that stayed (macrevb-1866-1)
 	}{
-		"nothing lost in the range":   {1, expected["today"].Tokens, expected["last7d"].Tokens, expected["last30d"].Tokens},
-		"the month lost a day":        {2, expected["today"].Tokens, expected["last7d"].Tokens, -1},
-		"a day was cut in two":        {3, expected["today"].Tokens, -1, -1},
-		"today itself was cut in two": {5, -1, -1, -1},
+		"nothing lost in the range":   {1, expected["today"].Tokens, expected["last7d"].Tokens, expected["last30d"].Tokens, false},
+		"the month lost a day":        {2, expected["today"].Tokens, expected["last7d"].Tokens, -1, false},
+		"a day was cut in two":        {3, expected["today"].Tokens, -1, -1, false},
+		"a day was cut and grew":      {3, expected["today"].Tokens, -1, -1, true},
+		"today itself was cut in two": {5, -1, -1, -1, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cache := t.TempDir()
 			since := now.AddDate(0, 0, -60)
-			writeHistoryLedger(t, cache, speed.PerfLedger{SchemaVersion: 1, Since: since, Rows: kept[tc.shed:]})
-			b, _ := json.Marshal(speed.LongLedger{SchemaVersion: 1, Since: since, Rows: long})
+			ledger, counted := speed.PerfLedger{SchemaVersion: 1, Since: since, Rows: kept[tc.shed:]}, long
+			if tc.grown {
+				ledger.Shed, counted = []speed.ShedDay{{Day: kept[tc.shed-1].Day, Source: "codex"}}, long[tc.shed:]
+			}
+			writeHistoryLedger(t, cache, ledger)
+			b, _ := json.Marshal(speed.LongLedger{SchemaVersion: 1, Since: since, Rows: counted})
 			if err := os.WriteFile(speed.LongPath(cache), b, 0o600); err != nil {
 				t.Fatal(err)
 			}

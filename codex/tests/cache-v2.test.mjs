@@ -186,6 +186,32 @@ test('repairing the shared cache keeps the other sources and their backoff', asy
   }
 });
 
+test('repairing a source that is not displayed leaves the displayed one', async () => {
+  const c = await sharedIndex(), path = join(c.dir, 'releases', c.state.publicationId, 'manifest.json');
+  try {
+    const read = c.reader(c.base);
+    assert.equal((await read({refresh: true})).status, 'published');
+    // The CLI now displays another base, with the same publication ID and other manifest bytes.
+    const own = await c.index(), bytes = Buffer.concat([await readFile(path), Buffer.from(' ')]);
+    delete own.sources;
+    const {otherAttemptAt, otherNextCheckAt, ...state} = c.state; // the older clients' fields, empty here: a write drops them
+    const shown = {...state, base: other.healthy, manifestHash: await publicContentHash(new Uint8Array(bytes))};
+    await writeFile(join(c.dir, 'releases', c.state.publicationId, c.state.manifestHash + '.json'), await readFile(path));
+    await writeFile(path, bytes);
+    await writeFile(join(c.dir, 'state.json'), JSON.stringify({...shown, sources: {[c.base]: own}}));
+    await writeFile(c.object, Buffer.concat([c.published, Buffer.from(' ')]));
+    assert.equal((await read({refresh: true})).status, 'published');
+    assert.ok(await diskCache({dir: c.dir, base: c.base}).load(), 'not repaired');
+    const {sources, ...after} = await c.index();
+    assert.deepEqual(after, shown, 'the repair changed the displayed source');
+    assert.equal(sources[c.base].publicationId, c.state.publicationId);
+    // The CLI reads the displayed source's manifest from manifest.json only.
+    assert.deepEqual(await readFile(path), bytes, "the repair replaced the displayed source's manifest");
+  } finally {
+    await rm(c.dir, {recursive: true, force: true});
+  }
+});
+
 test('pruning keeps the files another source of the shared index names', async () => {
   const c = await sharedIndex(), manifest = join(c.dir, 'releases', other.id, 'manifest.json');
   try {
