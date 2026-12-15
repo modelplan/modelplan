@@ -340,7 +340,7 @@ func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now tim
 			noteZaiDeferredRefresh(ctx, cache, source, now)
 			return zaiConfigCachedEntryScope(s, now, access.LoginGeneration, zaiConfigScope(ctx))
 		}
-		ctx, err = startReaderAttempt(ctx, cache, "zai", now, now.Add(5*time.Minute))
+		ctx, err = startReaderAttempt(ctx, cache, "zai", source, now, now.Add(5*time.Minute))
 		if err != nil {
 			return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: "ZaiConfig attempt gate unavailable"}
 		}

@@ -404,8 +404,10 @@ type codexbarEntry struct {
 	ZCodeLoginGeneration string `json:"zcodeLoginGeneration,omitempty"`
 	// NativeNextAttemptAt preserves a legacy request deadline when a key change erases its reading.
 	NativeNextAttemptAt *time.Time `json:"nativeNextAttemptAt,omitempty"`
-	ObservedAt          time.Time  `json:"observedAt"`
-	Windows             []Window   `json:"windows,omitempty"`
+	// ReadingErasedAt: when that change erased the reading; nil in an entry of an earlier version.
+	ReadingErasedAt *time.Time `json:"readingErasedAt,omitempty"`
+	ObservedAt      time.Time  `json:"observedAt"`
+	Windows         []Window   `json:"windows,omitempty"`
 	// SubscriptionRef: the account's reference (identity.go), from CodexBar's account id or, for a
 	// native reader, the API key; neither is kept.
 	SubscriptionRef string `json:"subscriptionRef,omitempty"`

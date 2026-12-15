@@ -257,7 +257,7 @@ func TestD702V1RuntimeDeadlineRetainsUpstreamHold(t *testing.T) {
 	p := Paths{Cache: t.TempDir()}
 	at := time.Now().UTC()
 	hold := at.Add(45 * time.Minute)
-	ctx, err := startReaderAttempt(context.Background(), p.Cache, "kiro", at, at.Add(5*time.Minute))
+	ctx, err := startReaderAttempt(context.Background(), p.Cache, "kiro", "", at, at.Add(5*time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
