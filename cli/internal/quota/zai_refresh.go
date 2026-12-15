@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: MIT
+package quota
+
+import (
+	"context"
+	"net/http"
+	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/readers"
+)
+
+const (
+	zaiSavedLogin   = "saved-login"
+	zaiProviderFile = "provider-file"
+	zaiPastedKey    = "pasted-key"
+	zaiDetectedKey  = "detected-key"
+)
+
+// ZaiRefreshDiagnostic describes the quota read for the selected source.
+// Dispatched is unknown for older cache entries and unfinished reservations.
+type ZaiRefreshDiagnostic struct {
+	Source     string     `json:"source"`
+	Dispatched *bool      `json:"dispatched"`
+	Result     string     `json:"result"`
+	At         *time.Time `json:"at,omitempty"`
+}
+
+type zaiReadObservation struct {
+	dispatched bool
+	code       string
+}
+
+type zaiReadObservationKey struct{}
+
+func observeZaiRead(ctx context.Context) (context.Context, *zaiReadObservation) {
+	observation := &zaiReadObservation{}
+	return context.WithValue(ctx, zaiReadObservationKey{}, observation), observation
+}
+
+func noteZaiRead(ctx context.Context, c *http.Client, code string) {
+	if observation, ok := ctx.Value(zaiReadObservationKey{}).(*zaiReadObservation); ok {
+		t, guarded := c.Transport.(*readers.ReadTransport)
+		observation.dispatched = guarded && t.Dispatched()
+		observation.code = code
+	}
+}
+
+func (o *zaiReadObservation) result(e codexbarEntry, source string, now time.Time) *ZaiRefreshDiagnostic {
+	result := "ok"
+	if e.Status != "ok" {
+		result = e.ErrorCode
+		if o.code != "" {
+			result = o.code
+		}
+		result = ReaderErrorCode(result)
+	}
+	at := now.UTC()
+	return &ZaiRefreshDiagnostic{Source: source, Dispatched: &o.dispatched, Result: result, At: &at}
+}
+
+func zaiSelectedSource(p Paths) string {
+	switch {
+	case zcodeLoginRoute(p, "zai"):
+		return zaiSavedLogin
+	case pastedGLMKeyRoute(p):
+		return zaiPastedKey
+	case legacyConfigRoute(p, "zai"):
+		return zaiProviderFile
+	default:
+		return zaiDetectedKey
+	}
+}
+
+func zaiDiagnosticRefresh(p Paths, source string, cached *ZaiRefreshDiagnostic, state string) *ZaiRefreshDiagnostic {
+	if cached != nil && cached.Source == source && cached.Dispatched != nil {
+		if note := zaiDeferredAt(p.Cache, source); cached.At != nil && note.After(*cached.At) {
+			dispatched := false
+			return &ZaiRefreshDiagnostic{Source: source, Dispatched: &dispatched, Result: "refresh_deferred"}
+		}
+		result := cached.Result
+		if result != "ok" {
+			result = ReaderErrorCode(result)
+		}
+		return &ZaiRefreshDiagnostic{Source: source, Dispatched: cached.Dispatched, Result: result}
+	}
+	result := diagnosticCause(state)
+	r := &ZaiRefreshDiagnostic{Source: source, Result: result}
+	switch result {
+	case "not_read", "refresh_deferred", "no_key", "consent_required", "denied", "privacy_blocked",
+		"no_provider_file", "not_admitted", "policy_pending", "catalogue_off", "update_required", "config_unavailable":
+		dispatched := false
+		r.Dispatched = &dispatched
+	case "":
+		r.Result = "unknown"
+	}
+	return r
+}
+
+// Used only before the current source has a completed result. A recent
+// deferral can coexist with an in-flight reservation, which alone does not
+// prove that a request was sent.
+func zaiPendingRefresh(p Paths, source string, now time.Time) (string, time.Time) {
+	budget, _ := readReaderAttempt(p.Cache, "zai")
+	var checkpoint time.Time
+	if source == zaiProviderFile || source == zaiSavedLogin {
+		checkpoint = loadZaiConfigState(p.Cache).AttemptAt
+	} else if budget.AttemptAt != nil {
+		checkpoint = *budget.AttemptAt
+		if snap := loadNative(p.Cache); snap != nil {
+			for _, entry := range snap.Providers {
+				if entry.Provider == "zai" && (entry.Status == "" || !snap.ObservedAt.Before(checkpoint)) {
+					// A published result or a key-change placeholder can
+					// keep the old deadline without an unfinished attempt.
+					checkpoint = time.Time{}
+					break
+				}
+			}
+		}
+	}
+	if note := zaiDeferredAt(p.Cache, source); !note.IsZero() && !note.Before(checkpoint) {
+		next := budget.NextAttemptAt
+		if !next.After(now) {
+			next = note.Add(zaiManualFloor)
+		}
+		return refreshDeferredState, next
+	}
+	if !checkpoint.IsZero() {
+		return "unavailable:reader_error:timeout", time.Time{}
+	}
+	return "unavailable:not_read", time.Time{}
+}

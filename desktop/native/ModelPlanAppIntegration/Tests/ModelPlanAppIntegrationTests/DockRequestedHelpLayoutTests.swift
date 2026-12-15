@@ -20,10 +20,10 @@ import ModelPlanSettings
             XCTAssertTrue(chinese.sentence(region).hasPrefix(zh + "："), region.rawValue)
             XCTAssertTrue(english.sentence(region).hasPrefix(en + ":"), region.rawValue)
         }
-        XCTAssertTrue(chinese.sentence(.dockMove).contains("额度仪表"))
-        XCTAssertTrue(english.sentence(.dockMove).contains("Quota Gauges"))
-        XCTAssertTrue(chinese.sentence(.ignition).contains("驾驶舱"))
-        XCTAssertTrue(english.sentence(.ignition).contains("Cockpit"))
+        XCTAssertTrue(chinese.sentence(.dockMove).contains("额度条"))
+        XCTAssertTrue(english.sentence(.dockMove).contains("Quota Bar"))
+        XCTAssertTrue(chinese.sentence(.ignition).contains("完整面板"))
+        XCTAssertTrue(english.sentence(.ignition).contains("Full Panel"))
         func hasLatinLetters(_ text: String) -> Bool {
             text.unicodeScalars.contains { (65...90).contains($0.value) || (97...122).contains($0.value) }
         }
@@ -143,7 +143,7 @@ import ModelPlanSettings
         let recipe = NeutralHelpUIRecipeProvider()
         let anchors: [DockRequestedHelpAnchor] = [
             .init(id: "status.menu", region: .sliver, rect: CGRect(x: 1641, y: 1, width: 64, height: 22), visible: true,
-                  caption: "Right-click the menu bar icon and choose Find Quota Gauges."),
+                  caption: "Right-click the menu bar icon and choose Find Quota Bar."),
             .init(id: "dock.ignition", region: .ignition, rect: CGRect(x: 9.3, y: 212.9, width: 28.8, height: 28.8), visible: true),
             .init(id: "dock.rings.a", region: .rings, rect: CGRect(x: 12.7, y: 257.1, width: 42.3, height: 42.3), visible: true),
             .init(id: "dock.nozzle.a", region: .nozzle, rect: CGRect(x: 11.8, y: 256.2, width: 44, height: 44), visible: true),

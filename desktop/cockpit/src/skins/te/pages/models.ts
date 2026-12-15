@@ -27,7 +27,7 @@ export function createModelsPage(): ModelsPage {
       return {
         top: map.html, lower, labels: '', showsFailed: true,
         heading: pageHeading(c, v, map.wireframe ? words.view3D : undefined),
-        header: marker => `<span class="te-map-header"><small>${map.legend}</small></span>${marker}`,
+        header: marker => `<span class="te-map-header">${map.legend ? `<small>${map.legend}</small>` : ''}</span>${marker}`,
       };
     },
     onReselect() { wireframe = !wireframe; },

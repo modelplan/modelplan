@@ -9,6 +9,7 @@ fidelity harness all read it; nothing else may hold a copy.
 | `source`, `props`, `themes`, `constants` | boxes, colours, radii, shadows, press curves and code thresholds measured per finish | `npm run fidelity:tokens --prefix desktop/cockpit` (browser, run through `heavy --exclusive`) |
 | `tok26` | every duration, curve and threshold of the interaction layer, including `wgHide` (widget auto-hide) | read from the prototype by `npm run fidelity:params` |
 | `light89` | the shader light block (sun smoothstep, cast, slot, depth, lip) | same |
+| `lampInk` | near/far D26 shadow geometry and coverage, per-finish lens profiles, D873 tier ink, and DPR 2 raster sampling corrections | P2-15 design review §2.1–2.5 and the frozen WebKit comparison |
 | `lcdEdge` | section 16 large-screen edge: wall 2.4 + seal 0.8 + print 2.8 = 6 px, corner radii 9 / 6.6 / 5.8 / 3 | contour widths read from the prototype, radii declared |
 | `knobAddendum` | b14-owner-99 knob rules; names in `tuneOnDevice` are first guesses to tune on a real Mac | declared |
 

@@ -230,7 +230,7 @@ struct DockHelpInteraction: Equatable {
     }
     /// macrevb-1096-4: a plugin ring's card as it is now (rows, footer, action); nil keeps the rows of the last redraw.
     public var livePluginCard: ((String) -> DockPluginCard?)?
-    /// macrevb-1096-6, D371 B4e: a plugin card's footer row ("在驾驶舱查看") opens that plugin's big screen. Nil opens the cockpit.
+    /// macrevb-1096-6, D371 B4e: a plugin card's footer row ("在完整面板查看") opens that plugin's big screen. Nil opens the cockpit.
     public var pluginScreenRequested: ((String) -> Void)?
     /// D376: "Turn Off <plugin>…" on a plugin ring's and its card's right-click menu, given the ring's Dock ID
     /// ("plugin:resources"). The open card is closed first. Nil: no such item.
@@ -1860,7 +1860,7 @@ struct DockHelpInteraction: Equatable {
         if appearanceFallback || (rows.isEmpty && !usesTEWidget && appearance == nil) {
             let factor = passPreferences.size.nozzleDiameter / DockNozzleDiameters.current.medium
             dockView.setFrameSize(CGSize(width: 210 * factor, height: 60 * factor))
-            empty.stringValue = appearanceFallback ? (passPreferences.language == .english ? "Quota Gauges appearance unavailable" : "额度仪表外观暂不可用") : (contentEmptyText ?? CommunityReaderStatusPresentation.emptyText(next, english: passPreferences.language == .english))
+            empty.stringValue = appearanceFallback ? (passPreferences.language == .english ? "Quota Bar appearance unavailable" : "额度条外观暂不可用") : (contentEmptyText ?? CommunityReaderStatusPresentation.emptyText(next, english: passPreferences.language == .english))
             empty.setAccessibilityIdentifier("dock.empty-reader-status")
             empty.font = .systemFont(ofSize: 13 * factor)
             empty.frame = dockView.bounds.insetBy(dx: 10 * factor, dy: 10 * factor)
@@ -2585,7 +2585,7 @@ struct DockHelpInteraction: Equatable {
             items.append(.init(title: EngineRowsText.paused.value(preferences.language)))
             items.append(.init(title: nil))
         } else if cockpitEntryEnabled {
-            items.append(.init(title: english ? "Open Cockpit" : "打开驾驶舱", action: { [weak self] in self?.openConsole() }))
+            items.append(.init(title: english ? "Open Full Panel" : "打开完整面板", action: { [weak self] in self?.openConsole() }))
             items.append(.init(title: nil))
         }
         let autoCollapse = preferences.autoHide

@@ -30,7 +30,7 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
   --te-month-reset-stroke:1.2; --te-month-announcement-fill:#0a0a0b;
   --te-ink:#f0f0ec;
   --te-muted:#959592;
-  --te-rule:#3c3c3a; --te-title-rule:#222221;
+  --te-rule:#3c3c3a;
   --te-empty:#222221;
   --te-quota-row-height:48px;
   --te-accent:#df604c;
@@ -247,10 +247,14 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck[data-form=deck] .te-screen { box-shadow:var(--te-deck-frame-shadow) }
 .te-deck .te-top, .te-deck .te-lower { background:var(--te-glass); padding:0 5px 0 30px; overflow:auto }
 .te-deck .te-top { position:relative; height:232px }
+/* G: the title line stands at y 96-97, x 114-550, #222221; the title row has no tint. */
 .te-deck .te-screen-title { height:41px; margin:0 1px -1px -24px; padding-left:24px; padding-right:1px; position:relative;
-  display:flex; align-items:center; justify-content:space-between; border-bottom:1px solid var(--te-title-rule) }
+  display:flex; align-items:center; justify-content:space-between; border-bottom:1px solid var(--te-empty) }
 .te-deck .te-screen-title > b { font:var(--te-title-type) }
-/* Soft light on the top of the glass (designer, native review 14): both the big screen and the model small screen. */
+/* The prototype's own text rendering: without it every glyph is 25-29 % too heavy on the native shell (A). Covers the Deck, the Glance
+   and the panels: they all share the .te-deck root. */
+.te-deck { -webkit-font-smoothing:antialiased }
+/* Soft light on the top of the glass (D26): the big screen and the model small screen. */
 .te-deck .te-screen::after { content:''; position:absolute; inset:4px; pointer-events:none;
   background:linear-gradient(rgba(255,255,255,.035), rgba(255,255,255,0) 28%) }
 .te-deck .te-model-window::after { content:''; position:absolute; inset:0; pointer-events:none;
@@ -259,6 +263,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 /* D26 prototype: the empty-sessions line stands at y 64, 24 below the title line (it sat right under it). */
 .te-deck .te-where-empty { margin:14px 0 0 }
 .te-deck .te-ghost { position:absolute!important; inset:0; z-index:-1; pointer-events:none; height:auto!important; overflow:hidden }
+/* The Glance header keeps its own title size. */
+.te-deck[data-form=glance] .te-screen-title > b { font:700 14px/1.2 var(--te-font) }
 .te-deck .te-screen-title::before { content:''; position:absolute; width:3px; height:20px; left:-7px; top:10px; background:var(--te-ink) }
 .te-deck .te-screen-title small, .te-deck .te-column-labels, .te-deck .te-muted { color:var(--te-muted); font:inherit }
 .te-deck .te-column-labels { position:absolute; left:30px; right:5px; top:0; height:40px; pointer-events:none }
@@ -278,7 +284,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
   gap:1px; padding-block:0;
 }
 .te-deck:not([data-form=glance]) .te-top[data-single=false] > .te-reading .te-overage-reset {
-  overflow-wrap:anywhere; line-height:10px;
+  overflow-wrap:anywhere; line-height:14px; /* descenders: the g of "Overage" was cut at 10px */
 }
 .te-deck:not([data-form=glance]) .te-top[data-single=false] > .te-reading .te-value:has(+ .te-missing) .te-overage-reset {
   width:calc(200% + 8px);
@@ -294,7 +300,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-reading strong, .te-deck .te-value, .te-deck .te-reading small { min-width:0 }
 .te-deck .te-reading strong { display:flex; align-items:flex-start; gap:6px; font-size:14px; line-height:1.12 }
 .te-deck .te-reading strong > span:last-child { min-width:0 }
-.te-deck .te-reading strong .te-vendor { margin-left:-18px }
+/* E: the row marks use the key set in a 14 box (it was 16), centred at x 127 and row top + 14. */
+.te-deck .te-reading strong .te-vendor { margin-left:-18px; width:14px; height:14px; position:relative; top:-1px }
 .te-deck .te-reading-name, .te-deck .te-reading strong small { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .te-deck .te-reading strong small { margin-top:5px; font:500 11px/1.18 var(--te-font) }
 .te-deck .te-reading > span:not(.te-value):not(.te-missing) { grid-column:2 / -1 }
@@ -312,9 +319,9 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-reading.stale .te-value, .te-deck .te-value.te-secondary { color:var(--te-muted) }
 .te-deck .te-value.te-secondary b { font-size:14px }
 .te-deck .te-bar { width:84px; max-width:100%; height:4px; display:grid; grid-template-columns:repeat(12,minmax(0,1fr)); gap:2px }
-.te-deck .te-bar i { background:var(--te-empty); position:relative }
+.te-deck .te-bar i { background:#3c3c3a; position:relative }
 .te-deck .te-bar .lit { background:currentColor }
-.te-deck .te-bar .needle::after { content:''; position:absolute; left:50%; top:-2px; width:1.5px; height:8px; background:currentColor }
+.te-deck .te-bar .needle::after { content:''; position:absolute; left:50%; top:-2px; width:1.5px; height:8px; background:var(--te-ink) }
 .te-deck .te-lower { position:relative; height:120px; padding-top:5px }
 .te-deck .te-lower h2 { display:flex; align-items:center; gap:5px; font:700 14px/1.15 var(--te-font); margin:2px 0 4px }
 .te-deck .te-lower h2[data-available] { display:block; white-space:nowrap; overflow:hidden }
@@ -367,17 +374,17 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-tape-note .te-warning { margin-right:4px }
 .te-deck .te-time { top:4px; position:relative; height:auto; min-height:31px; margin-left:-22px; padding:3px 0 3px 22px;
   border-top:1px solid var(--te-empty); touch-action:none; cursor:ew-resize }
-.te-deck .te-tape-days { position:relative; height:14px; margin-left:74px; margin-right:6px; color:var(--te-muted) }
+.te-deck .te-tape-days { position:relative; top:-.5px; height:14px; margin-left:74px; margin-right:6px; color:var(--te-muted) }
 .te-deck .te-tape-days span { position:absolute; transform:translateX(-50%); white-space:nowrap }
 .te-deck .te-tape-days span:first-child { left:-74px!important; transform:none }
 .te-deck .te-tape-lane { display:grid; grid-template-columns:74px minmax(0,1fr); height:12px; align-items:center }
-.te-deck .te-tape-lane > span { color:var(--te-muted); white-space:nowrap }
-.te-deck .te-tape-track { height:7px; position:relative }
+.te-deck .te-tape-lane > span { color:var(--te-muted); white-space:nowrap; position:relative; top:-3px }
+.te-deck .te-tape-track { height:7px; position:relative; top:-2.5px }
 .te-deck .te-tape-track > span, .te-deck .te-tape-overlay > i { position:absolute; display:block }
-.te-deck .te-tape-track .te-tape-available { height:6px; background:var(--te-ink) }
-.te-deck .te-tape-track .te-tape-unavailable { height:6px; border:1px dashed var(--te-rule) }
-.te-deck .te-tape-track .te-tape-peak { height:6px; background:repeating-linear-gradient(135deg,transparent 0 2px,#959592 2px 3px,transparent 3px 5px); opacity:.55 }
-.te-deck .te-tape-track .te-tape-gap { height:6px; border:1px solid var(--te-rule);
+.te-deck .te-tape-track .te-tape-available { height:7px; background:var(--te-ink) }
+.te-deck .te-tape-track .te-tape-unavailable { height:7px; border:1px dashed var(--te-rule) }
+.te-deck .te-tape-track .te-tape-peak { height:7px; background:repeating-linear-gradient(135deg,transparent 0 2px,#959592 2px 3px,transparent 3px 5px); opacity:.55 }
+.te-deck .te-tape-track .te-tape-gap { height:7px; border:1px solid var(--te-rule);
   background:repeating-linear-gradient(135deg,transparent 0 3px,var(--te-muted) 3px 4px,transparent 4px 7px) }
 .te-deck .te-tape-track .te-tape-reset { width:5px; height:6px; margin-left:-2px; top:6px; border-left:1px solid var(--te-muted) }
 .te-deck .te-lower button.te-tape-announced { background:var(--te-glass); width:8px; height:8px; padding:0; margin:0;
@@ -398,7 +405,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-time[data-range="30d"] .te-tape-announced { width:12px; height:12px; top:-2.5px;
   display:block; background:none; border:0; transform:translateX(-50%) }
 .te-deck .te-time[data-range="30d"] .te-tape-announced svg { display:block }
-.te-deck .te-tape-overlay { position:absolute; inset:16px 0 3px 96px; pointer-events:none }
+.te-deck .te-tape-overlay { position:absolute; inset:13.5px 0 5.5px 96px; pointer-events:none }
 .te-deck .te-tape-overlay .te-tape-now { left:0; width:1px; height:100%; background:var(--te-accent); pointer-events:auto }
 .te-deck .te-tape-overlay .te-tape-cursor { width:1px; height:100%; background:var(--te-ink) }
 .te-deck .te-tape-overlay .te-tape-cursor[hidden] { display:none }
@@ -734,8 +741,6 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
   height:40px; margin-inline:-30px -5px; margin-bottom:0; padding:0 14px 8px; background:none; border:0;
 }
 .te-deck[data-form=glance] .te-top:has(.te-glance-row) .te-screen-title { margin:0 }
-/* The native-review title size (11) is for the big screen; the Glance header keeps its signed 14. */
-.te-deck[data-form=glance] .te-screen-title > b { font:700 14px/1.2 var(--te-font) }
 .te-deck[data-form=glance] .te-screen-title::before { left:0; top:8px; height:18px }
 .te-deck[data-form=glance] .te-screen-title::after { content:''; position:absolute; left:10px; right:10px; top:32px; height:1px; background:var(--te-empty) }
 .te-deck[data-form=glance] button[data-role=page-index] { min-height:24px; padding:0 4px; border:0; background:none;
@@ -805,7 +810,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 
 /* Signed December 13 Deck quota layout. Coordinates are relative to the LCD glass. */
 #cockpit.te-deck[data-form=deck] {
-  --te-home-label-width:88px;
+  --te-home-label-width:104px;
   --te-home-quota-width:104px;
   --te-home-bar-width:84px;
   --te-home-use-inset:4px;
@@ -873,6 +878,12 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-home-line-one { top:var(--te-home-use-inset); line-height:20px }
 .te-deck .te-home-line-two { top:var(--te-home-detail-inset); line-height:12px }
 .te-deck .te-home-usage-value b { font-size:14px; font-weight:700 }
+/* C (D667): "用完" is 14/700 grey, and the recovery time under it is white, in every cell. */
+.te-deck .te-value b.te-used-up, .te-deck .te-value b.te-used-up sup { font-size:14px; font-weight:700; color:#959592 }
+/* D: the readings share one baseline at row top + 20 (the 14 pt one stood 2.5 high), the plan name and the recovery time another at + 41. */
+.te-deck .te-value b.te-used-up { position:relative; top:2.5px }
+.te-deck .te-quota-home-row > strong small { position:relative; top:3px }
+.te-deck .te-value[data-remaining="0"] > small { color:var(--te-ink) }
 .te-deck .te-home-single-usage .te-home-usage-value b { font-size:19px }
 .te-deck .te-home-line-one sup { color:var(--te-muted); vertical-align:baseline }
 .te-deck .te-home-line-one sup { font-size:11px; font-weight:500 }
@@ -892,9 +903,14 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
   position:absolute; top:25px; left:0; width:var(--te-home-bar-width); height:3px; gap:1.5px;
 }
 .te-deck :is(.te-quota-home-row,.te-home-window-row) .te-value small {
-  position:absolute; top:var(--te-home-detail-inset); left:0; right:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  position:absolute; top:calc(var(--te-home-detail-inset) - 1px); left:0; right:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  line-height:14px; /* room for descenders (the g of "Overage") */
 }
-.te-deck .te-home-quota-cell:has(+ .te-home-quota-cell > .te-missing) .te-overage-reset {
+/* #1849: the label gives way, the time never does. */
+.te-deck .te-value small.te-label-reset { display:flex; padding-right:8px; /* gutter before the next column's text */ }
+.te-deck .te-label-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.te-deck .te-label-time { flex:none; white-space:pre }
+.te-deck .te-home-quota-cell:has(+ .te-home-quota-cell > .te-missing) :is(.te-overage-reset,.te-label-reset) {
   width:calc(2 * var(--te-home-quota-width));
 }
 .te-deck .te-home-single.stale .te-value { color:var(--te-muted) }
