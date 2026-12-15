@@ -125,6 +125,13 @@ import ModelPlanResources
         }
         // D466: the cockpit page follows the app's shared news clock (and its first looks go back into it).
         if let coordinator = owner.coordinator {
+            coordinator.onTEReminderUnread = { [weak application] unread in application?.setTEStatusUnread(unread) }
+            application.teHelpPageReady = { [weak coordinator] in coordinator?.presentedPageRendered == true }
+            let onRenderVerified = coordinator.onRenderVerified
+            coordinator.onRenderVerified = { [weak application] in
+                onRenderVerified?()
+                application?.presentPendingTEHelp()
+            }
             let composition = application.composition
             application.cockpitNews = CockpitNewsBridge(coordinator: coordinator, provider: composition.contentProvider,
                 events: { if case .available(let events) = composition.rowEvents { return events } else { return [] } },
@@ -883,7 +890,7 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
             }
         case .openSettingsRow(let key):owner.settingsRow?(key)
         case .close:owner.coordinator?.requestClose()
-        case .detach,.putBack,.shutterToggle,.scopeSelect,.rangeSelect,.cautionAck,.pinnedModels,.pluginsRunning,.pluginsEdit,.pluginClose,.newsLook,
+        case .detach,.putBack,.shutterToggle,.scopeSelect,.rangeSelect,.cautionAck,.teReminderUnread,.pinnedModels,.pluginsRunning,.pluginsEdit,.pluginClose,.newsLook,
              .glanceToDeck,.glanceOpenMember,.glanceEscape,.glanceDismiss,.glanceConsent:
             // The page owns shell controls; the coordinator validates and
             // consumes scope selection. An unexpected escape fails closed.

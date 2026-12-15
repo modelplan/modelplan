@@ -67,6 +67,23 @@ final class BridgeTests: XCTestCase {
     XCTAssertThrowsError(try state.accept(reply(load, "ready", 1, extra: ["yellowBelow": 60]), source: source))
     XCTAssertEqual(try state.accept(reply(load, "ready", 1), source: source), .ready)
   }
+  func testD667VisibleNonKeyReminderReportsHaveTheirOwnAdmission() throws {
+    let state = CockpitBridgeState(context: try context())
+    let load = try ready(state)
+    _ = try state.setVisibility(.init(visible: true, occluded: false, key: false))
+    func report(_ envelope: String, _ sequence: Int, _ key: String) throws -> String {
+      try reply(envelope, "action", sequence, extra: ["action": "teReminderUnread", "key": key])
+    }
+    XCTAssertEqual(try state.accept(report(load, 2, "yes"), source: source), .action(.teReminderUnread(true)))
+    XCTAssertEqual(try state.accept(report(load, 3, "no"), source: source), .action(.teReminderUnread(false)))
+    XCTAssertThrowsError(try state.accept(reply(load, "action", 4, extra: ["action": "openSettings"]), source: source))
+    _ = try state.setVisibility(.init(visible: false, occluded: true, key: false))
+    XCTAssertThrowsError(try state.accept(report(load, 4, "yes"), source: source))
+    _ = try state.setVisibility(.init(visible: true, occluded: false, key: false))
+    let clear = try state.clear()
+    XCTAssertThrowsError(try state.accept(report(clear, 4, "yes"), source: source))
+    XCTAssertThrowsError(try state.accept(report(load, 4, "yes"), source: source))
+  }
   func testActualSourceAndContextAreRequired() throws {
     let state = CockpitBridgeState(context: try context())
     let load = try state.load(.init(theme: .day, locale: .en, profile: .full), shell: .init(closed: false, attached: true, forcedClosed: false, tier: .tall))
