@@ -161,6 +161,28 @@ class PerfReportTests(unittest.TestCase):
         self.assertNotIn("TE: Glance open, animation complete (ms)", text)
         self.assertIn("TE: Deck open, animation complete (ms)", text)
 
+    def test_D714_every_measurement_is_one_row_of_one_table_before_the_budget_table(self):
+        idle_row = "TE Deck idle CPU (% of one core, per second)"
+        for motion, idle in ((False, False), (True, False), (False, True), (True, True)):
+            with self.subTest(motion=motion, idle=idle):
+                d = self.directory()
+                if motion:
+                    with open(os.path.join(d, "te-motion.txt"), "w") as handle:
+                        handle.write("".join(f"{key} {3 + i / 10}\n" for key in perf_report.TE_MOTION for i in range(10)))
+                if idle:
+                    with open(os.path.join(d, "te-deck-idle-cpu.txt"), "w") as handle:
+                        handle.write(cpu(60, [(1, 0.5, "app"), (2, 0.4, "webcontent")]))
+                lines = perf_report.markdown(perf_report.build(d, cores=10)).split("\n")
+                for label in [label for label, _ in perf_report.TE_MOTION.values()]:
+                    self.assertEqual(sum(line.startswith(f"| {label} |") for line in lines), int(motion), label)
+                self.assertEqual(sum(line.startswith(f"| {idle_row} |") for line in lines), int(idle))
+                # One table: every line from its header to the blank line is a row, and the budget table's header comes right after.
+                start, budget = lines.index("| measurement | n | median | p90 | min | max |"), lines.index("| budget | statistic | measured | budget | |")
+                self.assertEqual(lines[budget - 1], "")
+                table = lines[start:budget - 1]
+                self.assertTrue(all(line.startswith("| ") or line.startswith("|---") for line in table), table)
+                self.assertEqual(len(table), len(set(table)))
+
     def test_D714_too_few_te_samples_is_a_measurement_problem(self):
         d = self.directory()
         with open(os.path.join(d, "te-motion.txt"), "w") as handle:

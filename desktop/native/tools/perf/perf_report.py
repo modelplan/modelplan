@@ -199,14 +199,6 @@ def markdown(result: dict) -> str:
         t = te["idleCpu"]
         lines.append(f"| TE Deck idle CPU (% of one core, per second) | {t['samples']} | {fmt(t['meanPercent'])} (mean) | - | - | {fmt(t['maxPercent'])} |")
     lines.append("")
-    te = sections.get("te", {})
-    for key, (label, _) in TE_MOTION.items():
-        s = te.get("motion", {}).get(key)
-        if s and s["n"]:
-            row(label, s)
-    if te.get("idleCpu"):
-        t = te["idleCpu"]
-        lines.append(f"| TE Deck idle CPU (% of one core, per second) | {t['samples']} | {fmt(t['meanPercent'])} (mean) | - | - | {fmt(t['maxPercent'])} |")
     lines += ["| budget | statistic | measured | budget | |", "|---|---|---:|---:|---|"]
     for c in result["budgetCheck"]:
         lines.append(f"| {c['name']} | {c['statistic']} | {fmt(c['value'])} | budget {fmt(c['budget'])} | {c['status']} |")
