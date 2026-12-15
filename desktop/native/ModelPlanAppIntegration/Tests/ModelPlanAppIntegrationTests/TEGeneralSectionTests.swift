@@ -227,6 +227,23 @@ import ModelPlanTEWindowLayout
             var context = editor.context
             context.capabilities.updateServiceAvailable = true
             context.capabilities.appCacheClearAvailable = true
+            context.capabilities.diagnosticsExportAvailable = true
+            context.about = SettingsAbout(appVersion: "1.0.0-beta.4", cliVersion: "0.5.31", cliState: .ready)
+            context.licenseNotices = [.init(component: "DM Sans", license: "OFL", text: "Synthetic notice")]
+            context.updateState = .current
+            context.availableUpdateVersion = "1.0.0-beta.5"
+            func time(_ minute: Int) -> Date? {
+                Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 10, minute: minute))
+            }
+            context.subscriptions = [
+                .init(id: "codex", name: .init("Codex", "Codex"), vendor: "openai", source: .fresh,
+                      tool: "codex", readRoute: .runtimeRpc, observedAt: time(41)),
+                .init(id: "zai", name: .init("Work ZCode", "公司 ZCode"), vendor: "glm", source: .unavailable,
+                      causeCode: "login_expired", tool: "zai", readRoute: .runtimeRpc, observedAt: time(2)),
+                .init(id: "kimi", name: .init("Kimi", "Kimi"), vendor: "kimi", source: .denied,
+                      tool: "kimi", readRoute: .apiKeyApi),
+            ]
+            context.refreshHistory = [.init(relativeTime: "10:41", scope: "Codex", outcome: "正常", reason: "")]
             editor.update(context: context)
             await editor.reload()
             var titles = [String: String]()
@@ -243,8 +260,8 @@ import ModelPlanTEWindowLayout
                                                          ("about", TEAboutSection(editor: editor, finish: finish)),
                                                          ("diagnostics", TEDiagnosticsSection(editor: editor, finish: finish)),
                                                          ("privacy", TEPrivacySection(editor: editor, finish: finish, measureCache: { 12_400_000 }))]
-            for (name, section) in pages where !english || name == "general" {
-                let selected = "section-" + (name == "quotabar" ? "widget" : name)
+            for (name, section) in pages where !english || name == "general" || name == "about" {
+                let selected = "section-" + (name == "quotabar" ? "widget" : name == "diagnostics" ? "diag" : name)
                 frame.selectSection(selected)
                 frame.setTitle(try XCTUnwrap(titles[selected]), in: window)
                 frame.layoutSubtreeIfNeeded()
@@ -275,6 +292,26 @@ import ModelPlanTEWindowLayout
                     bitmap.size = bounds.size
                     chrome.cacheDisplay(in: bounds, to: bitmap)
                     try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: out.appendingPathComponent(stem + (english ? "-en-" : "-") + finish.rawValue + ".png"))
+                }
+                if name == "about" {
+                    let states: [(String, SettingsUpdateState)] = [("latest", .current), ("available", .available),
+                        ("checking", .checking), ("failed", .failed), ("unavailable", .unavailable), ("off", .notChecked)]
+                    for (label, state) in states where !english || label == "latest" {
+                        if label == "off" {
+                            try await editor.store.update { $0.automaticUpdates = false }
+                            await editor.reload()
+                        }
+                        context.updateState = state
+                        context.capabilities.updateServiceAvailable = label != "unavailable"
+                        editor.update(context: context)
+                        section.page.layoutSubtreeIfNeeded()
+                        frame.setBodyHeight(section.page.contentHeight, reduceMotion: true)
+                        frame.layoutSubtreeIfNeeded()
+                        let button = try XCTUnwrap(section.page.controls.compactMap { $0 as? NSButton }.first)
+                        XCTAssertEqual(button.isEnabled, label != "checking" && label != "unavailable", label)
+                        try capture("about-" + label)
+                    }
+                    continue
                 }
                 try capture(name)
                 if name == "general", !english {

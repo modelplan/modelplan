@@ -229,7 +229,7 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
             }
         }
         teWindow?.close()
-        if paneID == nil, !teAbout, internalDefaults.bool(forKey: "ModelPlanInternalTEWindowFrame"),
+        if paneID == nil || paneID == "about" || paneID == "diagnostics", internalDefaults.bool(forKey: "ModelPlanInternalTEWindowFrame"),
            ProductionEdition.current == .official {
             if let existing = framePreview, !existing.isCurrent(for: application.editor) {
                 existing.hide() // The language or finish changed since it was built: show a fresh one.
@@ -245,7 +245,7 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
                 if case .userInitiated = origin { activate() }
                 guard current == request, canPresent() else { return }
                 surface?.hide()
-                framePreview.show()
+                framePreview.show(paneID: paneID)
                 if case .userInitiated = origin { await Task.yield(); guard current == request else { return }; activate() }
                 return
             }
