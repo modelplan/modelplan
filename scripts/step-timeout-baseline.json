@@ -11,7 +11,6 @@
   ".github/workflows/trusted-mac.yml::sequences::Event sequence tables with real Go captures": "e79abc172acba2ca",
   ".github/workflows/trusted-mac.yml::transport::Client tests against the real binary": "f7bdce995ef6a9d6",
   ".github/workflows/trusted-mac.yml::transport::Repeat credential result race regressions 20 times": "c95de347d2e3a3cc",
-  ".github/workflows/trusted-mac.yml::u11-native::Compile actual product and guard its Dock/menu cockpit action (no windows)": "9a43efb563dd753d",
   ".github/workflows/trusted-mac.yml::u11-native::Native protocol, bundle and actual EngineClient regressions (no GUI)": "a3cdfc197aad4283",
   ".github/workflows/u4-swift-wire.yml::swift-decoder::Generated Swift decodes actual Go encodings and mutations": "f0871a2a42c0ca38",
   ".github/workflows/u7-credential-agent.yml::fake-contract::Compile and test the standalone native adapter with fake matchers only": "7dba20aa84c2063f",
