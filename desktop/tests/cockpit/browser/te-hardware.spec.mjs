@@ -335,6 +335,8 @@ test('the native page draws its two glasses exactly as the web body does, and no
         else if (step !== 'rest') { await side.do.press(step); await side.do.release(); }
         await page.mouse.move(2, 2);
         await page.evaluate(() => document.getAnimations().filter(animation => Number.isFinite(animation.effect.getComputedTiming().endTime)).forEach(animation => animation.finish()));
+        // A logo that loads late would be missing from one side only.
+        await page.evaluate(() => Promise.all([...document.images].map(image => image.decode())));
         for (const clip of glass) shots[native].push([step, (await page.screenshot({ clip })).toString('base64')]);
       }
     }
