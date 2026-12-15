@@ -1667,8 +1667,8 @@ test("WP4b decideSol: with Codex on, a routine head waits for Codex unless the f
   assert.equal(d({ comments: [comment(`CODEX-FALLBACK: timeout @ ${OLD}`)] }).review, false, "an older head's marker");
   assert.equal(d({ comments: [comment(`CODEX-FALLBACK: timeout @ ${H}`, { login: "x", id: 9 })] }).review, false, "an untrusted marker");
   // D520 risk path (IMPORTANT): the Sol review runs as before.
-  assert.equal(d({ files: t1 }).review, true);
-  assert.equal(d({ files: t2 }).review, true);
+  assert.equal(d({ files: t1 }).review, false, "D867: a sensitive head is the local Sol's, not the hosted reviewer's");
+  assert.equal(d({ files: t2 }).review, false, "D867: t2 is sensitive, so the local Sol decides");
 });
 
 test("WP4b codexNext: one request per green head, quota or 30-minute timeout -> one GLM fallback", () => {
@@ -1696,6 +1696,21 @@ test("WP4b codexNext: one request per green head, quota or 30-minute timeout -> 
   assert.match(C.requestBody(H), /^@codex review\n/);
 });
 
+test("D867: hosted Sol skips a sensitive head and leaves it to the local Sol verdict; a trusted fallback marker is the exception", () => {
+  for (const filename of ["scripts/merge-gates/evaluate.mjs", "scripts/merge-gates-wake.mjs"]) {
+    const gate = [{ filename, status: "modified", changes: 2, patch: "@@ -1 +1 @@\n-a\n+b" }];
+    assert.equal(S.prRoute(pr(), gate, [], true).localOnly, true, filename);
+    const d = (o) => S.decideSol({ pr: pr(), files: gate, items: [], lane: S.SOL_LANE, triggerSha: H, checks: green, codex: true, ...o });
+    assert.equal(d({}).review, false, `${filename}: skipped`);
+    assert.match(d({}).why, /local Sol/);
+    assert.equal(d({ force: true }).review, false, "even forced");
+    assert.equal(d({ dispatched: true }).review, false, "even dispatched");
+    assert.equal(d({ comments: [comment(C.fallbackBody("quota", H))] }).review, true, "a trusted fallback marker lifts it");
+  }
+  const ordinary = [{ filename: "scripts/changelog.mjs", status: "modified", changes: 2, patch: "@@ -1 +1 @@\n-a\n+b" }];
+  assert.equal(S.prRoute(pr(), ordinary, [], true).localOnly, undefined);
+});
+
 test("D566: with Codex on, a non-sensitive IMPORTANT head is routed like NORMAL (Codex first, GLM counts); sensitive heads keep Sol", () => {
   const gate = [{ filename: ".github/workflows/macos-distribution.yml", status: "modified", changes: 2, patch: "@@ -1 +1 @@\n-a\n+b" }];
   assert.equal(S.prRoute(pr(), gate, [], false).cls, R.IMPORTANT, "Codex off: unchanged");
@@ -1709,7 +1724,7 @@ test("D566: with Codex on, a non-sensitive IMPORTANT head is routed like NORMAL 
   assert.equal(d({}).review, false, "Codex decides the head first");
   assert.equal(d({ dispatched: true }).review, true, "the fallback dispatch reviews it");
   const sens = d({ files: t1 });
-  assert.equal(sens.review, true, "a sensitive head keeps the Sol review");
+  assert.equal(sens.review, false, "a sensitive head is left to the local Sol review (D867)");
   const fb = [comment(C.fallbackBody("timeout", H))];
   assert.equal(S.postProblem({ pr: pr(), items: R.feed(fb), head: H, lane: "ghglm", files: gate, codex: true, tier: S.prRoute(pr(), gate, R.feed(fb), true).tier }), null, "the GLM fallback verdict may post on it");
   // macrevb-1508-3: before the fallback the head is still IMPORTANT for lanes, so an old advisory GLM merge settles nothing and the sweep asks Codex.

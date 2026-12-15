@@ -105,7 +105,7 @@ export function decideSol({ pr, files, items, lane, triggerSha = "", checks = { 
   if (!SHA.test(head)) return skip("head is not a full sha");
   if (triggerSha && triggerSha.toLowerCase() !== head) return skip("the trigger was for an older head");
   const paths = prPaths(files);
-  const { tier, cls, codexDecided } = prRoute(pr, files, items, codex);
+  const { tier, cls, codexDecided, localOnly } = prRoute(pr, files, items, codex);
   if (codexDecided && cls === NORMAL) items = withoutStaleGlm(items, head);   // D567: the fallback review runs fresh   // D482: the gate's own tier and class (R13 floor, IMPORTANT at least tier 1)
   if (!REVIEW_TIERS.includes(tier)) return skip(`tier ${tier} is unknown`);
   // WP4b: with the Codex review on, a routine (NORMAL tier-1/2) head is Codex's; this workflow reviews it only after the Codex
@@ -113,6 +113,9 @@ export function decideSol({ pr, files, items, lane, triggerSha = "", checks = { 
   // workflow) or on a dispatch. IMPORTANT heads that are sensitive (D566: credentials, privacy/consent, CI trust) keep the Sol review; tier 0 keeps its advisory GLM review.
   // Verdict watch: after a VERDICT-FALLBACK note for this head the workflow reviewer is the fallback reviewer, whoever is assigned.
   const watchFallback = watchFallbackMarked(comments, head);
+  // Owner 12-15 (D867): a sensitive head (credentials, privacy/consent, CI and merge-gate trust) is decided by the local Sol verdict alone, so the
+  // hosted reviewer never reviews it and its (ghsol) verdict would not count. Only a trusted fallback marker for this head lifts that.
+  if (localOnly && !outside && !fallbackMarked(comments, head) && !watchFallback) return skip("sensitive head: the local Sol review decides it");
   if (codex && (cls === NORMAL || codexDecided) && (tier === 1 || tier === 2) && !dispatched && !fallbackMarked(comments, head) && !watchFallback && !outside)
     return skip("routine head: the official Codex review decides it (GLM only after the Codex fallback)");
   // Owner D374 (11-21): a ready PR is reviewed once ci.yml passes at the head, native or not. The mac-compile success

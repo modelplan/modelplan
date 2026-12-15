@@ -3165,8 +3165,8 @@ test("WP4b gate: a Codex pass admits a NORMAL tier-1/2 head; a block blocks; IMP
   const risky = [file("cli/internal/setup/oauth_flow.go")];
   assert.equal(ev(pass, risky).state, R.PENDING);
   assert.match(ev(pass, risky).why, /codex pass \(advice\)/);
-  assert.equal(ev(pass, risky, [comment(v("merge", H, "ghsol"))]).state, R.SUCCESS);
-  assert.equal(ev(block, risky, [comment(v("merge", H, "ghsol"))]).state, R.SUCCESS, "on a risk path Codex is advice");
+  assert.equal(ev(pass, risky, [comment(v("merge", H, "macrevb"))]).state, R.SUCCESS);
+  assert.equal(ev(block, risky, [comment(v("merge", H, "macrevb"))]).state, R.SUCCESS, "on a risk path Codex is advice");
   // A comment line naming (codex) is never the Codex verdict.
   assert.equal(ev(null, NORMAL_T1, [comment(v("merge", H, "codex"))]).state, R.PENDING);
   assert.equal(ev(wait, NORMAL_T1, [comment(v("merge", H, "codex"))]).state, R.PENDING);
@@ -3224,6 +3224,12 @@ test("D566 gate: Codex decides a non-sensitive IMPORTANT head; credentials, priv
     "reviewer script": [file("scripts/pr-review/codex-request.mjs", { status: "modified", changes: 2, patch: "@@ -1 +1 @@\n-a\n+b" })],
     "gate workflow": [file(".github/workflows/merge-gates-probe.yml", { status: "modified", changes: 2, patch: "@@ -1 +1 @@\n-a\n+b" })],
     "codex review workflow": [file(".github/workflows/codex-review.yml", { status: "modified", changes: 2, patch: "@@ -1 +1 @@\n-a\n+b" })],
+    "gate recovery helper": [file("scripts/merge-gates-wake.mjs", { status: "modified", changes: 2, patch: "@@ -1 +1 @@\n-a\n+b" })],
+    "rerun helper": [file("scripts/rerun-once.mjs", { status: "modified", changes: 2, patch: "@@ -1 +1 @@\n-a\n+b" })],
+    "auto-merge decision": [file("scripts/auto-merge/decide.mjs", { status: "modified", changes: 2, patch: "@@ -1 +1 @@\n-a\n+b" })],
+    "required-check judge": [file("scripts/ci-ok/final.mjs", { status: "modified", changes: 2, patch: "@@ -1 +1 @@\n-a\n+b" })],
+    "gate wake workflow": [file(".github/workflows/merge-gates-wake.yml", { status: "modified", changes: 2, patch: "@@ -1 +1 @@\n-a\n+b" })],
+    "review loop workflow": [file(".github/workflows/codex-loop.yml", { status: "modified", changes: 2, patch: "@@ -1 +1 @@\n-a\n+b" })],
     "unread records under the consent stamp": [file("cli/internal/appserver/unread.go")],
     "unread wire records": [file("cli/internal/appserver/wire/unread.go")],
     "gate script secrets": [wf("scripts/pr-review/post.mjs", "@@ -1 +1,2 @@\n a\n+const t = process.env.GH_TOKEN;")],
@@ -3236,7 +3242,8 @@ test("D566 gate: Codex decides a non-sensitive IMPORTANT head; credentials, priv
     if (R.prReview({ paths: R.prPaths(files), files }).cls !== R.IMPORTANT) continue;
     assert.equal(R.prReview({ paths: R.prPaths(files), files, codexDecides: true }).cls, R.IMPORTANT, `${name}: stays IMPORTANT`);
     assert.equal(ev(pass, files).state, R.PENDING, `${name}: a Codex pass is advice`);
-    assert.equal(ev(pass, files, [comment(v("merge", H, "ghsol"))]).state, R.SUCCESS, `${name}: Sol decides`);
+    assert.equal(ev(pass, files, [comment(v("merge", H, "ghsol"))]).state, R.PENDING, `${name}: hosted Sol alone is advice (D867)`);
+    assert.equal(ev(pass, files, [comment(v("merge", H, "macrevb"))]).state, R.SUCCESS, `${name}: local Sol decides`);
   }
   // macrevb-1508-1: a child of an existing permissions mapping (the header is context) at workflow and job level.
   const perm = (hunk) => [wf(".github/workflows/repo-checks.yml", hunk)];
@@ -3264,7 +3271,7 @@ test("D566 gate: Codex decides a non-sensitive IMPORTANT head; credentials, priv
   assert.equal(dr.cls, R.IMPORTANT);
   assert.ok(dr.tier >= 1);
   assert.equal(ev(pass, deskPerm).state, R.PENDING, "Codex alone never admits it");
-  assert.equal(ev(pass, deskPerm, [comment(v("merge", H, "ghsol"))]).state, R.SUCCESS);
+  assert.equal(ev(pass, deskPerm, [comment(v("merge", H, "macrevb"))]).state, R.SUCCESS);
   const deskBenign = desk("@@ -9,3 +9,3 @@\n     steps:\n-      - run: npm test\n+      - run: npm run test");
   assert.equal(R.prReview({ paths: R.prPaths(deskBenign), files: deskBenign, codexDecides: true }).cls, R.NORMAL, "a benign desktop edit keeps its routing");
   // macrevb-1508-5: records without a diff fail closed, by either path of a rename.
@@ -3279,7 +3286,7 @@ test("D566 gate: Codex decides a non-sensitive IMPORTANT head; credentials, priv
   }
   // D663: at the Codex fallback GLM counts on EVERY IMPORTANT head; Sol still counts; without the marker nothing changes.
   const fbOf = (sha = H) => comment(C.fallbackBody("quota", sha));
-  const glmMerge = () => comment(v("merge", H, "ghglm")), solMerge = () => comment(v("merge", H, "ghsol"));
+  const glmMerge = () => comment(v("merge", H, "ghglm")), solMerge = () => comment(v("merge", H, "macrevb"));
   const gptPr = pr({ labels: [{ name: "review:gpt" }] }), codexPr = pr({ labels: [{ name: "review:codex" }] });
   const cases = [["sensitive credentials", pr(), [file("cli/internal/setup/oauth_flow.go")]], ["sensitive CI trust", pr(), perm("@@ -3,4 +3,4 @@\n permissions:\n-  contents: read\n+  contents: write\n jobs:")], ["review:gpt label", gptPr, gateRule], ["review:codex label", codexPr, gateRule], ["no file list", pr(), []]];
   for (const [name, p, files] of cases) {
@@ -3303,6 +3310,20 @@ test("D566 gate: Codex decides a non-sensitive IMPORTANT head; credentials, priv
   assert.equal(R.sensitiveReview({ files: [file("scripts/tests/merge-gates.test.mjs")] }).sensitive, false);
   assert.equal(R.sensitiveReview({ files: [file("cli/internal/appserver/unread_test.go")] }).sensitive, false);
   assert.equal(R.sensitiveReview({ files: [file("cli/internal/appserver/server.go")] }).sensitive, false);
+  // Ordinary scripts are the control: no broad scripts/** rule.
+  for (const p of ["scripts/changelog.mjs", "scripts/preflight.mjs", "scripts/data-sync.mjs", "scripts/pin-cli.mjs"]) assert.equal(R.sensitiveReview({ files: [file(p)] }).sensitive, false, p);
+  // D867 acceptance (macrevb-1846-1): an unassigned sensitive merge-gate head. Hosted lanes never count; a local Sol merge does.
+  const gateHead = [file("scripts/merge-gates/evaluate.mjs", { status: "modified", changes: 2, patch: "@@ -1 +1 @@\n-a\n+b" })];
+  assert.equal(R.prReview({ paths: R.prPaths(gateHead), files: gateHead, codexDecides: true }).localOnly, true);
+  assert.equal(R.eligibleLanes(1, [], R.IMPORTANT, true).includes("(ghsol)"), false);
+  assert.equal(R.eligibleLanes(1, [], R.IMPORTANT, true).includes("(macrevb)"), true);
+  assert.equal(ev(pass, gateHead).state, R.PENDING, "connector pass alone");
+  assert.equal(ev(pass, gateHead, [comment(v("merge", H, "ghsol"))]).state, R.PENDING, "hosted Sol merge alone");
+  assert.equal(ev(pass, gateHead, [comment(v("merge", H, "ghsol")), comment(v("block", H, "macrevb"))]).state, R.FAILURE, "a local block still blocks");
+  assert.equal(ev(pass, gateHead, [comment(v("merge", H, "macrev2"))]).state, R.SUCCESS, "a local Sol merge settles it");
+  assert.equal(ev(wait, gateHead, [comment(C.fallbackBody("quota", H)), comment(v("merge", H, "ghglm"))]).state, R.SUCCESS, "the trusted fallback marker stays the exception");
+  const ordinary = [file(".github/workflows/macos-distribution.yml", { status: "modified", changes: 2, patch: "@@ -1 +1 @@\n-a\n+b" })];
+  assert.equal(R.prReview({ paths: R.prPaths(ordinary), files: ordinary, codexDecides: true }).localOnly, undefined, "ordinary head is not local-only");
   // Test files never match a path rule.
   assert.equal(R.sensitiveReview({ files: [file("cli/internal/readers/oauth_test.go")] }).sensitive, false);
   // Tier 0 and an ordinary NORMAL head are untouched.
@@ -3337,7 +3358,7 @@ test("macrev2-1483-4: a failed optional Codex read stays pending and never stops
   assert.ok(logs.some((x) => /HTTP 502/.test(x.codexComments)));
   const ev = (files, comments) => R.evaluatePr({ pr: pr(), items: R.feed(comments), files, runs: greenCi, statuses: [compileOk], verifiedEdge: () => false, conf, codex });
   assert.equal(ev([file("cli/main.go")], []).state, R.PENDING, "routine head without another counting verdict stays pending for Codex");
-  assert.equal(ev([file("cli/internal/setup/oauth_flow.go")], [comment(v("merge", H, "ghsol"))]).state, R.SUCCESS, "IMPORTANT head: its Sol verdict still decides");
+  assert.equal(ev([file("cli/internal/setup/oauth_flow.go")], [comment(v("merge", H, "macrevb"))]).state, R.SUCCESS, "IMPORTANT head: its local Sol verdict still decides");
   assert.equal(ev([file("cli/main.go")], [comment(v("merge", H, "ghglm"))]).state, R.SUCCESS, "routine head with a GLM verdict still lands");
   // Thread read failing alone: findings present -> pending; none -> the summary decides.
   const half = { all: async () => [], graphql: async () => { throw new Error("graphql down"); } };
