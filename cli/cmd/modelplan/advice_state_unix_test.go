@@ -39,7 +39,7 @@ func holdAdviceLock(t *testing.T, cache string) *os.File {
 func TestHookAdviceSaveRetriesBusyLock(t *testing.T) {
 	h := newQuotaHookTest(t, "claude-code", "en")
 	now := time.Date(2026, 10, 31, 12, 0, 0, 0, time.UTC)
-	h.reading("claude-code", now, hookWindow("weekly", 18, now.Add(72*time.Hour)))
+	h.reading("claude-code", now, hookWindow("weekly", 0, now.Add(72*time.Hour)))
 	lock := holdAdviceLock(t, h.st.Dir)
 	done := make(chan error, 1)
 	go func() {
@@ -47,7 +47,7 @@ func TestHookAdviceSaveRetriesBusyLock(t *testing.T) {
 		done <- syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
 	}()
 	start := time.Now()
-	if got := h.prompt("synthetic-thread", now); !strings.Contains(got, "18% left") {
+	if got := h.prompt("synthetic-thread", now); !strings.Contains(got, "used up") {
 		t.Fatalf("first notice missing: %q", got)
 	}
 	if err := <-done; err != nil {
@@ -56,7 +56,7 @@ func TestHookAdviceSaveRetriesBusyLock(t *testing.T) {
 	if time.Since(start) < time.Second {
 		t.Fatal("fixture did not hold the lock through the first attempt")
 	}
-	if got := h.prompt("synthetic-thread", now); strings.Contains(got, "18% left") {
+	if got := h.prompt("synthetic-thread", now); strings.Contains(got, "used up") {
 		t.Fatalf("notice repeated after successful retry: %q", got)
 	}
 	if _, err := os.Stat(filepath.Join(h.st.Dir, "observed", "advice-save-error.json")); !os.IsNotExist(err) {
@@ -67,9 +67,9 @@ func TestHookAdviceSaveRetriesBusyLock(t *testing.T) {
 func TestHookAdviceSavePersistentBusyRecordsOnlyCode(t *testing.T) {
 	h := newQuotaHookTest(t, "claude-code", "en")
 	now := time.Date(2026, 10, 31, 12, 0, 0, 0, time.UTC)
-	h.reading("claude-code", now, hookWindow("weekly", 18, now.Add(72*time.Hour)))
+	h.reading("claude-code", now, hookWindow("weekly", 0, now.Add(72*time.Hour)))
 	holdAdviceLock(t, h.st.Dir)
-	if got := h.prompt("synthetic-thread", now); !strings.Contains(got, "18% left") {
+	if got := h.prompt("synthetic-thread", now); !strings.Contains(got, "used up") {
 		t.Fatalf("notice missing: %q", got)
 	}
 	file := filepath.Join(h.st.Dir, "observed", "advice-save-error.json")
@@ -143,7 +143,7 @@ func (waitForPublicationTimeout) RoundTrip(r *http.Request) (*http.Response, err
 func TestHookFirstSyncAndBusySaveFitHostTimeout(t *testing.T) {
 	h := newQuotaHookTest(t, "claude-code", "en")
 	now := time.Now().UTC()
-	h.reading("claude-code", now, hookWindow("weekly", 18, now.Add(72*time.Hour)))
+	h.reading("claude-code", now, hookWindow("weekly", 0, now.Add(72*time.Hour)))
 	holdAdviceLock(t, h.st.Dir)
 	startDetached = func(...string) error { return nil }
 	client, err := publication.New("https://example.invalid", h.st, "test")
@@ -158,7 +158,7 @@ func TestHookFirstSyncAndBusySaveFitHostTimeout(t *testing.T) {
 	// The lower bound is the deterministic part (the stalled sync waits its full budget). The
 	// upper bound proves the busy save stays tied to hookSaveBudget; its slack is wide because a
 	// loaded CI runner once took 7.5 s of unrelated hook work, which says nothing about the budget.
-	if code != 0 || !strings.Contains(out.String(), "18% left") || elapsed < firstSyncWait || elapsed >= hookSaveBudget+5*time.Second {
+	if code != 0 || !strings.Contains(out.String(), "used up") || elapsed < firstSyncWait || elapsed >= hookSaveBudget+5*time.Second {
 		t.Fatalf("hook time/output: code=%d elapsed=%s output=%s", code, elapsed, out.String())
 	}
 	b, err := os.ReadFile(filepath.Join(h.st.Dir, "observed", "advice-save-error.json"))
