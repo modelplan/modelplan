@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: MIT
+import Foundation
+
+/// The screen-reader text of the knob and the lever (addendum §2 键盘与读屏): one string table, English and Chinese.
+/// The knob is one adjustable control with five levels; it speaks only when the level changes ("Preview XH, current H"),
+/// never a running angle.
+public enum TEControlStrings {
+  public enum Language: Sendable { case en, zh }
+
+  public struct Entry: Equatable, Sendable {
+    public let en: String
+    public let zh: String
+    public func text(_ lang: Language) -> String { lang == .en ? en : zh }
+  }
+
+  /// Every string the controls speak, by key.
+  public static let table: [String: Entry] = [
+    "knob.label": Entry(en: "Tier knob", zh: "档位旋钮"),
+    "knob.current": Entry(en: "Current %@", zh: "当前 %@"),
+    "knob.preview": Entry(en: "Preview %@, current %@", zh: "预演 %@，当前 %@"),
+    "knob.locked": Entry(en: "Shown after you allow reading", zh: "同意读取后才显示"),
+    "level.L": Entry(en: "Low", zh: "低"),
+    "level.M": Entry(en: "Medium", zh: "中"),
+    "level.H": Entry(en: "High", zh: "高"),
+    "level.XH": Entry(en: "XHigh", zh: "超高"),
+    "level.MAX": Entry(en: "Max", zh: "最高"),
+    "lever.label": Entry(en: "Time range", zh: "时间范围"),
+    "lever.0": Entry(en: "Today", zh: "今天"),
+    "lever.1": Entry(en: "7d", zh: "7天"),
+    "lever.2": Entry(en: "30d", zh: "30天"),
+  ]
+
+  public static func text(_ key: String, _ lang: Language) -> String {
+    table[key]?.text(lang) ?? key
+  }
+
+  public static func knobLabel(_ lang: Language) -> String { text("knob.label", lang) }
+
+  /// The knob's accessibility value: the current level, or the preview and the current one.
+  public static func knobValue(shown: TEEffortLevel, real: TEEffortLevel, enabled: Bool, _ lang: Language) -> String {
+    guard enabled else { return text("knob.locked", lang) }
+    if shown == real { return String(format: text("knob.current", lang), real.code) }
+    return String(format: text("knob.preview", lang), shown.code, real.code)
+  }
+
+  /// The level's spoken name ("XH · XHigh").
+  public static func levelName(_ level: TEEffortLevel, _ lang: Language) -> String { text("level." + level.code, lang) }
+
+  public static func leverLabel(_ lang: Language) -> String { text("lever.label", lang) }
+
+  public static func leverValue(_ index: Int, _ lang: Language) -> String { text("lever.\(index)", lang) }
+
+  /// What a knob event announces, if anything: only a level change speaks.
+  public static func announcement(for event: TEKnobEvent, knob: TEKnobMachine, _ lang: Language) -> String? {
+    guard case .shown = event else { return nil }
+    return knobValue(shown: knob.shown, real: knob.real, enabled: knob.enabled, lang)
+  }
+}

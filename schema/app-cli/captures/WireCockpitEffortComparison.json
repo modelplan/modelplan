@@ -1,0 +1,14 @@
+{
+  "effort": "synthetic",
+  "abilityBaseline": 42.5,
+  "abilityTarget": 42.5,
+  "abilityDelta": 42.5,
+  "abilityRelative": 42.5,
+  "abilityPercent": 1,
+  "costCurrent": 42.5,
+  "costTarget": 42.5,
+  "costRatio": 42.5,
+  "timeCurrent": 42.5,
+  "timeTarget": 42.5,
+  "speedRatio": 42.5
+}

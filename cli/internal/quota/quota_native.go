@@ -9,6 +9,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/keychain"
 	"github.com/modelplan/modelplan/cli/internal/readers"
+	"github.com/modelplan/modelplan/cli/internal/readers/contract"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/toolcli"
 	"io"
@@ -111,6 +112,7 @@ func legacyNativeReader(p Paths, provider string) bool {
 // only paths or process metadata. Read supplies the existing admitted collector
 // and ParseWindows returns window facts or a bounded reader error code.
 type readerAdapter interface {
+	contract.Provider
 	Detect(context.Context) adapterTarget
 	ConsentScope() string
 	DiagnosticRoute() string
@@ -131,8 +133,11 @@ func registerReaderAdapter(adapter readerAdapter) {
 	if !ok || scope.Class == consent.Local {
 		panic("invalid reader adapter scope")
 	}
-	if readerAdapters[scope.Tool] != nil {
+	if readerAdapters[scope.Tool] != nil || adapter.Vendor() != scope.Tool {
 		panic("duplicate reader adapter")
+	}
+	if err := providers.Register(adapter); err != nil {
+		panic("invalid reader adapter routes: " + err.Error())
 	}
 	readerAdapters[scope.Tool] = adapter
 	nativeReaders[scope.Tool] = adapter.Read()
@@ -430,6 +435,8 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 	unlock, ok := lockFile(filepath.Join(p.Cache, "observed", "native.lock"), now, time.Duration(len(on)+len(managed)+1)*nativeTimeout)
 	if !ok {
 		for _, x := range on {
+			// P2-06: the doctor's refresh lost the shared lock before any read: note the cause.
+			noteZaiDispatchDeferred(ctx, p, x.Provider, now)
 			if route := nativeBlackboxRoute(p, x); route != "" && blackbox.Enabled(p.Cache) {
 				blackboxSkip(ctx, p.Cache, x.Provider, route, "busy")
 			}

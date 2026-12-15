@@ -202,6 +202,8 @@ def run_scenarios(args, output, scratch, manifest, binary, old, deadline):
             elif result_path.exists() and entry['outcome'] != 'timeout':
                 result = load_json(result_path)
                 entry.update(outcome=result['outcome'], reason=result['reason'])
+                if result.get('checkCode'):
+                    entry['checkCode'] = result['checkCode']  # the specific require() code; reason stays generic
                 evidence_name = scenario + '.json'
                 atomic(output / evidence_name, result)
                 entry['evidence'] = dict(path=evidence_name, sha256=sha(regular(output / evidence_name)))
@@ -211,8 +213,10 @@ def run_scenarios(args, output, scratch, manifest, binary, old, deadline):
             # Outcome is durable BEFORE termination/removal. Cleanup has its own
             # receipt and never replaces scenario results.
             entry['durationSeconds'] = round(time.monotonic() - began, 3)
-            print(json.dumps(dict(scenario=scenario, outcome=entry['outcome'], reason=entry['reason'])),
-                  file=sys.stderr, flush=True)
+            line = dict(scenario=scenario, outcome=entry['outcome'], reason=entry['reason'])
+            if entry.get('checkCode'):
+                line['checkCode'] = entry['checkCode']
+            print(json.dumps(line), file=sys.stderr, flush=True)
             try:
                 atomic(output / 'manifest.json', manifest)
             finally:

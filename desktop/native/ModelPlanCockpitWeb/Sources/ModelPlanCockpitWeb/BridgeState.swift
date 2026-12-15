@@ -420,6 +420,9 @@ public final class CockpitBridgeState {
   /// b15: the page acknowledged a clear to an unknown floor (the engine connection was lost). It holds no private view
   /// and stays blocked for data until a context is adopted, but it may show its waiting state and take shell state.
   public private(set) var clearedAwaitingFloor = false
+  /// macrevb-1810-1 (F05): the view a pending clear replaced (nil once its receipt arrives).
+  private struct PreClearView: Equatable { let sessionID: UUID, storeEpoch: String, generation: UInt64, revision: UInt64 }
+  private var preClear: PreClearView?
   public static let requiredCapabilities: Set<String> = ["appearanceUpdates", "shellState", "shellActions"]
   public private(set) var readyCapabilities: Set<String> = []
   public private(set) var appearanceVersion: Int?
@@ -756,7 +759,9 @@ public final class CockpitBridgeState {
     }
   }
   public func setVisibility(_ value: CockpitVisibility) throws -> String {
-    guard ready, !blocked else { throw CockpitBridgeError.unavailable }
+    // F05: like shell state, visibility carries no private data; a page cleared to an unknown floor takes it so its keys
+    // follow the window's key state during an engine restart.
+    guard ready, !blocked || clearedAwaitingFloor, !disposed else { throw CockpitBridgeError.unavailable }
     if !value.visible || value.occluded { cancelDeadlineReports() }
     visibility = value
     return try envelope(
@@ -775,6 +780,8 @@ public final class CockpitBridgeState {
       throw CockpitBridgeError.limit
     }
     authoritative = nextFloorKnown
+    // macrevb-1810-1: the view this clear replaces; until its receipt a dismissal from exactly this view is still taken.
+    preClear = PreClearView(sessionID: context.sessionID, storeEpoch: context.storeEpoch, generation: context.generation, revision: viewRevision)
     context = next
     viewRevision += 1
     blocked = true
@@ -793,6 +800,7 @@ public final class CockpitBridgeState {
   }
   public func dispose() {
     disposed = true
+    preClear = nil
     blocked = true
     clearedAwaitingFloor = false
     ready = false
@@ -819,14 +827,24 @@ public final class CockpitBridgeState {
       "version", "pageId", "requestId", "sessionId", "storeEpoch", "generation", "viewRevision",
       "sequence", "type",
     ]
+    // F05: a user's dismissal (the Deck's Close, the Glance's Esc and Command-W) carries nothing and reveals nothing, so
+    // it closes in any engine state: while a clear blocks the page (pending, or done to an unknown floor during an engine
+    // restart), and when the page posted it before it saw a clear the host has sent since (an older view revision).
+    let dismissal = m["type"] as? String == "action" && (m["action"] as? String).map {
+      $0 == "close" || (admitsGlanceActions && ($0 == "glanceEscape" || $0 == "glanceDismiss"))
+    } == true
     guard m["version"] as? Int == 2, let page = m["pageId"] as? String,
       UUID(uuidString: page) == pageID, let request = m["requestId"] as? String,
       let id = UUID(uuidString: request), let session = m["sessionId"] as? String,
-      UUID(uuidString: session) == context.sessionID,
-      m["storeEpoch"] as? String == context.storeEpoch, uint(m["generation"]) == context.generation,
-      uint(m["viewRevision"]) == viewRevision, let sequence = uint(m["sequence"]),
+      let sessionID = UUID(uuidString: session), let storeEpoch = m["storeEpoch"] as? String,
+      let generation = uint(m["generation"]), let revision = uint(m["viewRevision"]), let sequence = uint(m["sequence"]),
       let type = m["type"] as? String
     else { throw CockpitBridgeError.invalidMessage }
+    let current = sessionID == context.sessionID && storeEpoch == context.storeEpoch && generation == context.generation
+      && revision == viewRevision
+    // macrevb-1810-1: an older view counts only while its clear is pending, and only the exact view that clear replaced.
+    let preClearView = blocked && preClear == PreClearView(sessionID: sessionID, storeEpoch: storeEpoch, generation: generation, revision: revision)
+    guard current || (dismissal && preClearView) else { throw CockpitBridgeError.invalidMessage }
     // The page emits rendered before its deadline report, but transport may
     // deliver the report and a later action first. Admit only the matching,
     // still-current rendered receipt in the proven gap; never roll back the
@@ -886,8 +904,11 @@ public final class CockpitBridgeState {
       let extra:Set<String> = action == "deckConsent" ? ["action","key","sources"] : history ? ["action","tool"] : scope || focusedField || glanceConsent || glanceMember ? ["action","key"] : website ? ["action","page","value"] : ack || running ? ["action","ids"] : pluginEdit ? ["action","plugins"] : pluginClose ? ["action","id"] : newsLook ? ["action","events"] : ["action"]
       // A page can stop its plugins or restore the widget's live readings when it loses focus.
       let resetsTape = action == "deckTape" && m["key"] as? String == "now"
-      guard Set(m.keys) == base.union(extra), ready, !blocked,
-        running ? pluginsSent : visibility.active || resetsTape, !pluginEdit || pluginsSent, !pluginClose || pluginsSent, !newsLook || newsSent
+      // F05: a blocked page's dismissal is taken without the visibility it was last sent (none is sent during a clear);
+      // the host closes only a shown window. Every other action still waits for an unblocked page.
+      let blockedDismissal = blocked && dismissal
+      guard Set(m.keys) == base.union(extra), ready, !blocked || blockedDismissal,
+        running ? pluginsSent : visibility.active || resetsTape || blockedDismissal, !pluginEdit || pluginsSent, !pluginClose || pluginsSent, !newsLook || newsSent
       else { throw CockpitBridgeError.invalidMessage }
       let intent: CockpitIntent
       switch action {
@@ -1030,6 +1051,7 @@ public final class CockpitBridgeState {
       blocked = false
       return .ready
     case "cleared":
+      preClear = nil
       blocked = !authoritative
       clearedAwaitingFloor = !authoritative
       return .cleared

@@ -1421,7 +1421,7 @@ test('macrevb-1756-1: the host opens a tool\'s consent disclosure over another p
 });
 
 for (const [theme, finish, ink] of [
-  ['day', 'silver', 'rgb(43, 44, 45)'],
+  ['day', 'silver', 'rgb(65, 66, 68)'],
   ['night', 'black', 'rgb(185, 187, 190)'],
 ]) {
   test(`b14-owner-41: the ${finish} Deck mark uses the same ink as the ModelPlan wordmark`, async ({ page }, testInfo) => {
@@ -1439,6 +1439,7 @@ for (const [theme, finish, ink] of [
     await expect(wordmark).toHaveCSS('fill', ink);
     await expect(mark).toHaveCSS('background-color', ink);
     await expect(mark).toHaveCSS('mask-image', /assets\/te\/deck-silver\.svg/);
+    if (finish === 'silver') await expect(deck.locator('.te-dial-scale text.observed')).toHaveCSS('fill', ink);
     await deck.evaluate(root => root.style.setProperty('--te-wordmark-ink', 'rgb(127, 127, 127)'));
     await expect(wordmark).toHaveCSS('fill', 'rgb(127, 127, 127)');
     await expect(mark).toHaveCSS('background-color', 'rgb(127, 127, 127)');

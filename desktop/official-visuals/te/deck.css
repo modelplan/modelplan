@@ -477,7 +477,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-dot .inverse { fill:var(--te-glass) }
 /* D24 knob layers, LP/LL markings, and bindTiers bounds at the 580 × 528 deck size. */
 .te-deck .te-dial-face { position:absolute; inset:0; pointer-events:none;
-  --te-dial-label:#5f6061; --te-dial-observed:#2b2c2d; --te-dial-lamp:#a9aaa9; --te-dial-lamp-lip:rgba(255,255,255,.85) }
+  --te-dial-label:#5f6061; --te-dial-observed:var(--te-wordmark-silver); --te-dial-lamp:#a9aaa9; --te-dial-lamp-lip:rgba(255,255,255,.85) }
 .te-deck[data-finish=black] .te-dial-face {
   --te-dial-label:#8e8f8d; --te-dial-observed:#dcdcd8; --te-dial-lamp:#3b3c3e; --te-dial-lamp-lip:rgba(255,255,255,.13) }
 .te-deck .te-dial-scale { position:absolute; left:0; top:0; overflow:visible }

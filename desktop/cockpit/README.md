@@ -40,6 +40,24 @@ runtime validator. Unknown fields, unsupported generator keywords, invalid enum
 values, malformed timestamps, duplicate keys, unsafe numbers and invalid
 identities fail closed. The renderer uses verified subscription references from the Go DTO; otherwise it uses session-only row-and-route keys. Colliding fallback keys receive ordered `#1`, `#2`, … suffixes and are retired on replacement rather than treated as durable identities. The renderer does not calculate recommendations.
 
+## TE prototype fidelity harness (D815)
+
+Checks the TE skin against the D26 prototype automatically. It reuses the D766 part map and scene fixtures (`tools/te-proto-diff-parts.json`, `tools/te-proto-diff-scenes.mjs`) and lives in `desktop/tests/cockpit/fidelity/`. It is opt-in: not part of `npm test`, not a required check.
+
+The prototype is an unreleased design, so its snapshot HTML is gitignored (only `snapshot/source.json`, with the sha256, is tracked). One command re-snapshots it; then re-extract the tokens:
+
+```
+npm run fidelity:snapshot --prefix desktop/cockpit [-- <d26-proto.html>]   # default: $TE_PROTO_HTML or the exchange copy
+/home/dev/.local/bin/heavy --exclusive npm run fidelity:tokens --prefix desktop/cockpit
+```
+
+- **Tokens** (the measured part of the parameter table `desktop/shared/te/params/params.json`; see `desktop/shared/te/params/README.md`): per finish (silver, black) the box, colours, radii, shadows and press/release durations and curves of every mapped part, plus the thresholds and timings that live in code (press hold, knob px per detent and hysteresis, hold-compare delay, time-slider snap and return). `npm run test:fidelity` measures the built skin and fails on a difference that is not in `known-mismatches.json`, on a listed one whose prototype or skin value changed (each entry records both exact values), and on a listed one that is gone. The list changes only by seeding (`FIDELITY_SEED_KNOWN=1`), which is refused unless the list is missing or belongs to another prototype snapshot. `FIDELITY_STRICT=1` fails on any difference. The skin does not import the tokens yet.
+- **Fixtures** (`fixtures.mjs`): normal, pending consent, read failed, stale, warning, exhausted, multi-page; the default run has a scenario for each (rest state compared, then the first plan selected), and stale is listed as a prototype gap; each names the prototype's `D14.set({scen})` hook and the skin test-host scene. A fixture the prototype cannot show (stale) is reported as a prototype gap.
+- **Scenarios** (`scenarios.mjs`): press + release, press + pointercancel, right-click, page turn, knob drag across two detents + hold-compare + release, time-slider drag to half a detent + release. Both sides run the same script; the state trace records lit lamps, pressed keys, the effort detent, the small-LCD text and the time-slider position. Frames are taken at 0/40/80/160 ms of virtual time (Playwright clock for timers, hand-stepped Web Animations for CSS transitions and the skin's `after()` timers) and pixel-diffed per interacting part.
+- **Report**: `npm run fidelity:run --prefix desktop/cockpit` writes `.tmp/te-fidelity/report.md` and `report.html` with every difference and the frame images. The opt-in workflow `te-fidelity-report.yml` (dispatch only) runs it when given a `prototype_url`.
+
+All browser work goes through `/home/dev/.local/bin/heavy --exclusive` (D811/D812).
+
 ## TE prototype diff (D766)
 
 `tools/te-proto-diff.mjs` renders the same named states in the D24 prototype page (`d14-proto.html`) and in the built TE cockpit (Playwright WebKit, silver and black, one language, default zh) and writes `.tmp/te-proto-diff/report.md` (+ `report.json`, images under `states/`):
