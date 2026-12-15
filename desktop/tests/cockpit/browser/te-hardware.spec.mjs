@@ -92,9 +92,9 @@ async function open(page, { native, name = 'normal', load = {}, data: given }) {
       await drag('ended', TIERS[at + steps]);
     },
     tier: index => input({ kind: 'knobStep', partId: 'knob', tier: TIERS[index] }),
-    // The knob machine shows the real level while held and the preview again after it; both come as tier updates too.
-    holdStart: async () => { await input({ kind: 'knobHold', partId: 'knob', phase: 'started' }); await input({ kind: 'knobStep', partId: 'knob', tier: 'H' }); },
-    holdEnd: async () => { await input({ kind: 'knobHold', partId: 'knob', phase: 'ended' }); await input({ kind: 'knobStep', partId: 'knob', tier: 'XH' }); },
+    // The tier the knob machine reports with a hold is not sent: it could bring a preview back that the page has dropped meanwhile.
+    holdStart: () => input({ kind: 'knobHold', partId: 'knob', phase: 'started' }),
+    holdEnd: () => input({ kind: 'knobHold', partId: 'knob', phase: 'ended' }),
     exit: () => input({ kind: 'knobPreviewExit', partId: 'knob' }),
   };
   return { receive, send, input, keyEvent, do: native ? shellSide : web, nextGen: () => ++gen };
@@ -159,6 +159,9 @@ const SCRIPTS = {
   'drag two detents, hold to compare, release': ['normal', async (t, at) => {
     await t.drag(1); await at('one detent'); await t.holdStart(); await at('held'); await t.holdEnd(); await at('back to the preview'); await t.exit(); await at('current');
     await t.drag(2); await at('two detents'); await t.tier(0); await at('label L'); await t.tier(2); await at('label of the current tier');
+  }],
+  'page change while holding to compare': ['normal', async (t, at) => {
+    await t.drag(1); await t.holdStart(); await t.key('2', ['meta']); await at('usage page while held'); await t.holdEnd(); await at('released');
   }],
   'every key, the range and the reminder list': ['warning', async (t, at) => {
     for (const id of ['key-page-usage', 'key-page-where', 'key-page-models', 'key-page-quota', 'key-alert', 'key-alert', 'key-model-1', 'key-sub-4', 'key-page-usage']) {
@@ -252,6 +255,40 @@ test('a cancelled knob drag returns to the preview it started from and its lefto
   await input({ kind: 'key', key: '4', code: 'Digit4', modifiers: [], isRepeat: false });
   expect(await drag(4, 'cancelled')).toBe(false);
   expect((await lastFrame(page)).previewTier).toBeUndefined();
+});
+
+test('a knob drag is over once its subject changed, also when the page is back on it before the next drag event', async ({ page }) => {
+  const { receive, input, keyEvent } = await open(page, { native: true });
+  const drag = (pointerGen, phase, tier) => input({ kind: 'knobDrag', partId: 'knob', pointerGen, mode: 'rim', phase, ...(tier ? { tier } : {}) });
+  await input(keyEvent('2')); await input(keyEvent('0'));
+  const other = await page.evaluate(() => window.sent.find(message => message.action === 'scopeSelect' && message.key !== 'all').key);
+  const away = {
+    'shell keys': async () => { await input(keyEvent('2')); await input(keyEvent('0')); },
+    'hull keys': async gen => { await input({ kind: 'commit', partId: 'key-sub-2', pointerGen: gen + 1 }); await input({ kind: 'commit', partId: 'key-all', pointerGen: gen + 2 }); },
+    'page keys': async () => { await page.keyboard.press('2'); await page.keyboard.press('0'); },
+    'host scope': async () => { for (const [scope, scopeRevision] of [[other, 1], ['all', 2]]) expect(await receive('shell', { ...shell, scope, scopeRevision })).toBe(true); },
+  };
+  let gen = 10;
+  for (const [how, change] of Object.entries(away)) for (const late of ['cancelled', 'changed', 'ended', 'cancel']) {
+    const label = how + ', ' + late;
+    await input({ kind: 'knobStep', partId: 'knob', tier: 'XH' });
+    await drag(gen, 'began'); await drag(gen, 'changed', 'H');
+    const before = await lastFrame(page);
+    expect(before, label).toMatchObject({ currentTier: 'H' });
+    await change(gen);
+    if (late === 'cancel') await input({ kind: 'cancel', partId: 'knob', pointerGen: gen + 3, reason: 'windowResignedKey' });
+    else expect(await drag(gen, late, late === 'cancelled' ? undefined : 'MAX'), label).toBe(false);
+    expect((await lastFrame(page)).previewTier, label).toBeUndefined();
+    gen += 10;
+  }
+});
+
+test('a tier reported while A/B is held is not a choice', async ({ page }) => {
+  const { input } = await open(page, { native: true });
+  for (const event of [{ kind: 'knobStep', tier: 'XH' }, { kind: 'knobHold', phase: 'started' }, { kind: 'knobStep', tier: 'H' }, { kind: 'knobHold', phase: 'ended' }]) {
+    expect(await input({ partId: 'knob', ...event })).toBe(true);
+  }
+  expect((await lastFrame(page)).previewTier).toBe('XH');
 });
 
 test('inputs for another view are refused, and a frame carries the view it was drawn for', async ({ page }) => {

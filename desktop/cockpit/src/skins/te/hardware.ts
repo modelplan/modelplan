@@ -21,7 +21,7 @@ export interface TEHardware {
   /** Applies one input at once. True: exactly one frame answered it before this returned. False: not for this view, or a
    *  replayed pointer sequence; nothing changed and there is no frame. */
   receive(input: HardwareInput): boolean;
-  /** The page changed (every refresh): sends a frame if anything the shell shows is different. */
+  /** The page changed (every refresh): ends a drag whose subject is gone, and sends a frame if anything the shell shows is different. */
   changed(): void;
   /** Moves focus to a page element; a hull key becomes a focusRequest for its part. Outside receive() its frame goes out at once. */
   focus(element: HTMLElement): void;
@@ -55,8 +55,8 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
 
   let current: { context: string; viewRevision: number } | undefined;
   let lastGen = -1;
-  /** `shown` is the preview this drag last left; another one means the page moved on and the old gesture is over (D839). */
-  let drag: { gen: number; scope: string; model: string; effort: string | null; preview: string | null; shown: string | null } | undefined;
+  /** `preview` is what a cancel goes back to. The drag ends in changed(), at the first repaint that shows another subject (D839). */
+  let drag: { gen: number; preview: string | null; subject: string } | undefined;
   let applying = false;
   let sent = '';
   let focus: HardwareFocus | undefined;
@@ -130,16 +130,14 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
   }
 
   function turn(tier: HardwareTier | undefined) {
-    // While A/B is held the pair is fixed. The shell also reports the levels it shows meanwhile; they are not a new choice.
+    // While A/B is held the pair is fixed; a level reported meanwhile is not a new choice.
     if (tier && !c.holdingDial && available(dial)) c.act('effort:' + tiers.find(([name]) => name === tier)![1]);
   }
 
-  const dialEffort = () => dialModel(c)?.current ?? null;
+  /** What the knob is turning. A preview the drag did not leave there means that the page moved on. */
+  const subject = () => JSON.stringify([c.scope, c.modelID, dialModel(c)?.current, c.preview]);
 
-  function dragging(gen: number) {
-    if (drag && (drag.scope !== c.scope || drag.model !== c.modelID || drag.effort !== dialEffort() || drag.shown !== c.preview)) drag = undefined;
-    return drag?.gen === gen ? drag : undefined;
-  }
+  const dragging = (gen: number) => drag?.gen === gen ? drag : undefined;
 
   function cancelDrag(from: { preview: string | null }) {
     drag = undefined;
@@ -186,15 +184,16 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
         if (event.phase === 'began') {
           if (event.pointerGen <= lastGen) return false;
           lastGen = event.pointerGen;
-          drag = available(dial) ? { gen: event.pointerGen, scope: c.scope, model: c.modelID, effort: dialEffort(), preview: c.preview, shown: c.preview } : undefined;
+          drag = available(dial) ? { gen: event.pointerGen, preview: c.preview, subject: subject() } : undefined;
           return true;
         }
         { const held = dragging(event.pointerGen);
           if (!held) return false;
           if (event.phase === 'cancelled') { cancelDrag(held); return true; }
+          // Its own turn repaints too, and must not end it.
+          drag = undefined;
           turn(event.tier);
-          held.shown = c.preview;
-          if (event.phase === 'ended') drag = undefined; }
+          if (event.phase === 'changed') drag = { ...held, subject: subject() }; }
         return true;
       case 'knobStep': case 'knobScroll': turn(event.tier); return true;
       case 'knobHold': hold(event.phase === 'started'); return true;
@@ -246,7 +245,10 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
       if (applied) emit(input);
       return applied;
     },
-    changed() { if (!applying) emit(); },
+    changed() {
+      if (drag && drag.subject !== subject()) drag = undefined;
+      if (!applying) emit();
+    },
     focus(element) {
       const partId = partOf(element);
       if (!partId) element.focus({ preventScroll: true });
