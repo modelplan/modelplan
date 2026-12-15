@@ -83,8 +83,12 @@ func (s *RefreshScheduler) heldAutomatic(scope, key string, now time.Time) bool 
 }
 
 // userActed ends the withholding of updates: what the user asked for is shown at once. Automatic
-// reads still wait for the quiet time to end. The caller holds s.mu.
-func (s *RefreshScheduler) userActed() { s.quietEnded = true }
+// reads still wait for the quiet time to end. An automatic read of tool that is already running
+// then answers the user too, so its failure is shown. The caller holds s.mu.
+func (s *RefreshScheduler) userActed(tool string) {
+	s.quietEnded = true
+	s.asked[tool] = true
+}
 
 // HoldUpdates reports whether ordinary view updates wait for the end of the quiet time. The worker
 // calls Changed then, so the subscriber gets one update with everything in it.
@@ -115,6 +119,7 @@ func (s *RefreshScheduler) beginRead(cache, scope string, stamp Stamp, manual bo
 	tool := definition.Tool
 	s.mu.Lock()
 	before := s.failureRecord(cache, tool)
+	delete(s.asked, tool)
 	if !manual && before.Streak == 0 {
 		s.setFailureRecord(cache, tool, failureRecord{Withheld: true})
 	}
@@ -135,7 +140,7 @@ func (s *RefreshScheduler) beginRead(cache, scope string, stamp Stamp, manual bo
 		case refreshSucceeded:
 			s.setFailureRecord(cache, tool, failureRecord{})
 		case refreshFailed:
-			if manual || before.Streak > 0 {
+			if manual || s.asked[tool] || before.Streak > 0 {
 				// Shown. After a failure the user saw, an automatic one is not a first one.
 				s.setFailureRecord(cache, tool, failureRecord{Streak: 2})
 			} else {

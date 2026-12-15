@@ -82,7 +82,7 @@ func (s *RefreshScheduler) RequestMember(ctx context.Context, member wire.Refres
 		s.mu.Unlock()
 		return wire.MemberRefreshResult{}, stamp, ProtocolError{wire.CodeConsentChanged}
 	}
-	s.userActed()
+	s.userActed(key)
 	started := false
 	defer func() {
 		s.mu.Unlock()

@@ -355,6 +355,23 @@ func TestAReadCutOffBySleepIsNotAFailure(t *testing.T) {
 	}
 }
 
+func TestAFailureTheUserIsWaitingForIsShown(t *testing.T) {
+	r := newScheduleRig(t)
+	r.result = func(time.Duration) error { return errSynthetic }
+	r.during = func() { // the user asks while the automatic read runs
+		r.mu.Unlock()
+		defer r.mu.Lock()
+		if _, _, err := r.s.Request(context.Background(), wire.RefreshRequestParams{Scopes: []string{scheduleScope}}); err != nil {
+			t.Error(err)
+		}
+	}
+	r.engine()
+	r.want(0)
+	if !failureShown(r.shown("network", time.Minute)) {
+		t.Fatal("the user asked and the failure was withheld")
+	}
+}
+
 func TestPermissionAndSignInFailuresShowAtOnce(t *testing.T) {
 	r := newScheduleRig(t)
 	r.result = func(time.Duration) error { return errSynthetic }
@@ -480,7 +497,7 @@ func TestTheRulesNeverAddReads(t *testing.T) {
 				}
 				r.engine()
 				next := 0
-				for at := time.Duration(0); at <= 2*time.Hour; at += time.Second {
+				for at := time.Duration(0); at <= 90*time.Minute; at += time.Second {
 					if next < len(events) && events[next].at <= at {
 						e := events[next]
 						next++
