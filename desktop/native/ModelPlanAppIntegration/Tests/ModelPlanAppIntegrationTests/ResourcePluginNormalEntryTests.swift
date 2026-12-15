@@ -101,7 +101,7 @@ extension FrozenRocketCockpitTests {
         XCTAssertEqual(node?.accessibilityValue() as? String, "Memory " + reading.readout, "the spoken readout keeps its label")
         let card = try XCTUnwrap(dock.cardContent(for: id))
         XCTAssertEqual(card.rows.filter { $0.kind == .quota }.map(\.label), ["CPU", "Memory", "Disk"])
-        XCTAssertEqual(card.cockpitLabel, "View in cockpit")
+        XCTAssertEqual(card.cockpitLabel, "View in full panel")
         XCTAssertEqual(card.cockpitTarget, "Resources")
         // With the cockpit entry unavailable (release builds) the plugin card shows no footer row either.
         dock.cockpitEntryEnabled = false
@@ -135,7 +135,7 @@ extension FrozenRocketCockpitTests {
         try await Task.sleep(for: .milliseconds(300))
         let scriptClick = await js(web, screenOpen)
         XCTAssertEqual(scriptClick, "false", "an untrusted script click does not open the screen")
-        // macrevb-1096-6 / sample S17: the widget card's "View in cockpit" footer row (card.onOpenCockpit, the same closure for a
+        // macrevb-1096-6 / sample S17: the widget card's "View in full panel" footer row (card.onOpenCockpit, the same closure for a
         // pointer click, Return/Space and a VoiceOver press) passes the ring's Dock ID, "plugin:resources", not the
         // plugin ID; the installed callback must still open the screen on the shown page.
         let open = try XCTUnwrap(dock.pluginScreenRequested, "the installed plugin wires the card action")

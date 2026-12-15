@@ -39,7 +39,7 @@ public enum ResourceDockBridge {
         return row
     }
 
-    /// The hover card's rows, footer and its cockpit entry label ("在驾驶舱查看", D371 B4e) for the Dock.
+    /// The hover card's rows, footer and its cockpit entry label ("在完整面板查看", D371 B4e) for the Dock.
     public static func card(_ card: ResourceCard) -> DockPluginCard {
         DockPluginCard(rows: card.rows.map(row), footer: card.footer, action: card.screenLink, source: card.cadence)
     }

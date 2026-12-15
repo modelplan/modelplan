@@ -74,7 +74,27 @@
           },
           "cause": {
             "type": "string",
-            "description": "Fixed failure code behind a failed state (reader_error:<code>, runtime_missing, reading_lost: a subscription read under the current consent that the report no longer joins, or refresh_deferred: a user-asked refresh held by another read or the attempt budget before any read finished); absent otherwise."
+            "pattern": "^[a-z0-9_]+$",
+            "description": "Fixed cause of an unavailable state. A not_read cause means no result has been recorded."
+          },
+          "refresh": {
+            "type": "object",
+            "description": "Z.ai only. Selected quota source and the outcome of its latest observed refresh.",
+            "properties": {
+              "source": { "enum": ["detected-key", "pasted-key", "provider-file", "saved-login"] },
+              "dispatched": { "type": ["boolean", "null"], "description": "Null means dispatch is unknown." },
+              "result": {
+                "anyOf": [
+                  { "$ref": "common.json#/$defs/readerErrorCode" },
+                  { "enum": ["ok", "unknown", "reading_lost", "refresh_deferred", "not_read", "denied", "privacy_blocked",
+                    "not_detected", "rate_limited", "confirmation_needed", "partial", "update_required",
+                    "catalogue_off", "not_admitted", "config_unavailable", "no_provider_file", "cache_unavailable",
+                    "scope_not_decided"] }
+                ]
+              }
+            },
+            "required": ["source", "dispatched", "result"],
+            "additionalProperties": false
           },
           "failures": {
             "type": "array",
@@ -102,6 +122,8 @@
           "last",
           "beta"
         ],
+        "if": { "properties": { "state": { "pattern": "^unavailable:" } } },
+        "then": { "required": ["cause"] },
         "additionalProperties": true
       }
     },

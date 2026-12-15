@@ -418,7 +418,7 @@ final class ShellLayoutTests: XCTestCase {
         XCTAssertEqual(shortClosed.portholeHeight, (228 * shortOpen.scale).rounded(.down))
         XCTAssertEqual(shortClosed.scaledTitleDragFrame, shortOpen.scaledTitleDragFrame)
     }
-    /// D51/D60 Settings "Cockpit size" 80 / 85 (default) / 90 / 100 %: drawn at that size when it fits, otherwise
+    /// D51/D60 Settings "Full Panel size" 80 / 85 (default) / 90 / 100 %: drawn at that size when it fits, otherwise
     /// smaller to fit the screen.
     func testD60SizesFitOrShrinkToTheScreen() throws {
         XCTAssertEqual(CockpitSize.standard, .automatic)

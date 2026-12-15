@@ -29,8 +29,11 @@ public enum DockMemberRefreshAdmission: Equatable, Sendable { case ready, deferr
         return fractional.date(from: stamp.rawValue) ?? ISO8601DateFormatter().date(from: stamp.rawValue)
     }
     func admission(for member: EngineAccountMember, delivery: EngineDeliveryContext, now: Date) -> DockMemberRefreshAdmission {
+        // The engine revalidates the singleton recovery slot and its selected quota scope.
+        let zcodeRecovery = member.rowID == "zai" && member.row.accounts.count == 1 &&
+            member.account.route == .knownUnknown && member.account.valueState == .none && member.account.windows.isEmpty
         guard client.isCurrent(delivery), member.isStable,
-              member.account.subscriptionRef != nil || member.account.accountLocator != nil else { return .unavailable }
+              zcodeRecovery || member.account.subscriptionRef != nil || member.account.accountLocator != nil else { return .unavailable }
         if let until = [date(member.account.refreshNotBefore), deadlines[member.id]].compactMap({ $0 }).max(), until > now { return .deferred }
         return .ready
     }

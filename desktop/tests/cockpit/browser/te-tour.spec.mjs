@@ -15,7 +15,7 @@ test('TE tour shows six accessible steps, finishes once, and can replay after th
   expect(await receive('display', { data: sampleWithDetails() })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
   expect(await receive('appearance', { ...appearance, teTour: true })).toBe(true);
-  const guide = page.getByRole('dialog', { name: 'Meet the Deck' });
+  const guide = page.getByRole('dialog', { name: 'Meet the Full Panel' });
   await expect(guide).toBeVisible();
   await expect(guide.getByRole('heading')).toBeFocused();
   for (let step = 1; step < 6; step++) {
@@ -77,7 +77,7 @@ test('D712: tour copy belongs to the lower display and the dial demonstration re
   ] })).toBe(true);
   expect(await receive('appearance', { ...appearance, locale: 'zh-CN', teTour: true })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
-  const heading = page.getByRole('heading', { name: '认识操控台' });
+  const heading = page.getByRole('heading', { name: '认识完整面板' });
   await expect(heading).toBeVisible();
   const [titleBox, screenBox] = await Promise.all([heading.boundingBox(), page.locator('[data-role=te-screen]').boundingBox()]);
   expect(titleBox.y).toBeGreaterThanOrEqual(screenBox.y + screenBox.height / 2);
