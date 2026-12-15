@@ -3,12 +3,13 @@ import Foundation
 import ModelPlanDock
 
 public enum TESurfaceEdit: Sendable {
-    case appearance(SettingsTheme), contrast(Bool), keySounds(Bool), haptics(Bool), selfTest(Bool), tourSeen(Bool)
+    case appearance(SettingsTheme), contrast(Bool), keySounds(Bool), haptics(Bool), selfTest(Bool), runLamp(TERunLamp), tourSeen(Bool)
     case dismissSubscription(String, Bool)
 
-    static let keys: Set<SettingKey> = [.teAppearance, .teContrast, .teKeySounds, .teHaptics, .teSelfTest]
+    static let keys: Set<SettingKey> = [.teAppearance, .teContrast, .teKeySounds, .teHaptics, .teSelfTest, .teRunLamp]
 
     init(key: SettingKey, value: String) throws {
+        if key == .teRunLamp, let mode = TERunLamp(rawValue: value) { self = .runLamp(mode); return }
         switch (key, SettingsTheme(rawValue: value), Bool(value)) {
         case (.teAppearance, let theme?, _): self = .appearance(theme)
         case (.teContrast, _, let flag?): self = .contrast(flag)
@@ -26,6 +27,7 @@ public enum TESurfaceEdit: Sendable {
         case .keySounds(let value): preferences.te.keySounds = value
         case .haptics(let value): preferences.te.haptics = value
         case .selfTest(let value): preferences.te.selfTest = value
+        case .runLamp(let value): preferences.te.runLamp = value
         case .tourSeen(let value): preferences.te.tourSeen = value
         case .dismissSubscription(let key, let dismiss):
             var dismissed = Set(preferences.te.dismissedSubscriptions ?? [])

@@ -276,11 +276,11 @@ test('MP-07 and D698: capped subscriptions retain project totals, model order an
     const plotted = await keys.evaluateAll(nodes => nodes.filter(node => !node.disabled)
       .map(node => ({ id: node.title, pos: node.getBoundingClientRect().x })));
     assertChartOrder(plotted, ['Bravo', 'Alpha'], name + ' capped subscription model keys');
-    await expect(dial).toBeEnabled();
-    await expect(page.locator('[data-role=te-detent].current')).toHaveText('H');
+    await expect(dial).toBeDisabled();
     await keys.nth(1).click();
-    await expect(page.locator('[data-role=te-detent].current')).toHaveText('L');
+    await expect(page.locator('[data-role=te-dot]')).toContainText('Alpha');
     await keys.first().click();
+    await expect(page.locator('[data-role=te-dot]')).toContainText('Bravo');
   }
   expect(await receive('appearance', { ...appearance, showProjectNames: false })).toBe(true);
   await expect(projects.locator('li b')).toHaveText('Project name hidden');
@@ -321,14 +321,14 @@ test('D698: the rich history-only fixture orders and enables scoped model keys o
     const plotted = await keys.evaluateAll(nodes => nodes.filter(node => !node.disabled)
       .map(node => ({ id: node.title, pos: node.getBoundingClientRect().x })));
     assertChartOrder(plotted, ['Bravo', 'Alpha'], name + ' model keys');
-    await expect(dial).toBeEnabled();
+    await expect(dial).toBeDisabled();
     await expect(page.locator('[data-role=te-dot]')).toContainText('Bravo');
   }
   await expect(page.locator('[data-role=te-where-sessions] [data-reading]').first()).toHaveText('10K');
   await page.getByRole('button', { name: '1 · Codex', exact: true }).click();
   await expect(keys.first()).toHaveAttribute('title', 'Alpha');
   await expect(keys.nth(1)).toBeDisabled();
-  await expect(dial).toBeEnabled();
+  await expect(dial).toBeDisabled();
 
   // One session arrives through both slices. Its lifetime count must not replace or add to the range count.
   data.details.recentSessions = [{ source: codex.source, model: codex.model, effort: codex.effort,
@@ -366,7 +366,6 @@ test('D698-2 and D698-3: both pages use each observed configuration below the sh
   await page.getByRole('button', { name: '1 · Codex' }).click();
   const keys = page.locator('[data-role=te-model-key]');
   const dial = page.locator('[data-role=te-dial]');
-  const effort = page.locator('[data-role=te-detent].current');
   const go = name => page.getByRole('button', { name, exact: true }).click();
   await expect(sessions.getByRole('row')).toHaveCount(0);
   await expect(projects.locator('li')).toHaveCount(0);
@@ -375,8 +374,7 @@ test('D698-2 and D698-3: both pages use each observed configuration below the sh
     await go(name);
     await expect(keys.first()).toHaveAttribute('title', 'Alpha');
     await expect(keys.nth(1)).toBeDisabled();
-    await expect(dial).toBeEnabled();
-    await expect(effort).toHaveText('L');
+    await expect(dial).toBeDisabled();
   }
 
   await go('7 days');
@@ -388,10 +386,10 @@ test('D698-2 and D698-3: both pages use each observed configuration below the sh
       .map(node => ({ id: node.title, pos: node.getBoundingClientRect().x })));
     assertChartOrder(plotted, ['Bravo', 'Alpha'], name + ' mixed-session keys in own-token order');
     await keys.first().click();
-    await expect(effort).toHaveText('H');
     await keys.nth(1).click();
-    await expect(effort).toHaveText('L');
+    await expect(page.locator('[data-role=te-dot]')).toContainText('Alpha');
     await keys.first().click();
+    await expect(page.locator('[data-role=te-dot]')).toContainText('Bravo');
   }
   await expect(sessions.getByRole('row')).toHaveCount(0);
 
@@ -401,7 +399,7 @@ test('D698-2 and D698-3: both pages use each observed configuration below the sh
   expect(await receive('display', { data })).toBe(true);
   await expect(sessions.getByRole('row')).toHaveCount(1);
   await keys.nth(1).click();
-  await expect(effort).toHaveText('L');
+  await expect(page.locator('[data-role=te-dot]')).toContainText('Alpha');
 });
 
 test('MP1707-4 Where labels the selected project subtotal from capped legacy sessions', async ({ page }) => {

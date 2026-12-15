@@ -42,11 +42,11 @@ import AppKit
     /// The pane that shows the section (WP-16 moved it from Cockpit to Subscriptions; D376 gave it its own pane).
     public static let paneID = "plugins"
     /// Words a search names the section by (D376).
-    static let searchWords = ["plugin", "插件", "resource", "资源", "cockpit", "驾驶舱"]
+    static let searchWords = ["plugin", "插件", "resource", "资源", "cockpit", "完整面板"]
     /// D376 / D324: the resource plugin's cadence note under its options line.
     static func samplingNote(_ pluginID: String) -> SettingsText? {
         pluginID == "resources"
-            ? .init("Quota Gauges ring only: every 10 s. Neither shown: every 60 s.", "只显示额度仪表上的资源环时每 10 秒；两处都不显示时每 60 秒。")
+            ? .init("Quota Bar ring only: every 10 s. Neither shown: every 60 s.", "只显示额度条上的资源环时每 10 秒；两处都不显示时每 60 秒。")
             : nil
     }
     /// The pasteboard type of a plugin row's grip: plugin rows reorder among themselves only.
@@ -125,7 +125,7 @@ import AppKit
         on.translatesAutoresizingMaskIntoConstraints = false
         on.widthAnchor.constraint(equalToConstant: SettingsGrid.toggle).isActive = true
         let pin = PlainSwitchButton(frame: .zero)
-        pin.title = text("Pin to cockpit page 1", "固定到驾驶舱第 1 页")
+        pin.title = text("Pin to full panel page 1", "固定到完整面板第 1 页")
         pin.target = self; pin.action = #selector(togglePinned(_:))
         pin.state = entry.pinned ? .on : .off; pin.identifier = .init(plugin.id)
         pin.isEnabled = !busy && (entry.pinned || prefs.canPin(plugin.id, model.catalogue))

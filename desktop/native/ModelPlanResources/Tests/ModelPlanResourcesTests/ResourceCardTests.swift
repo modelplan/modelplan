@@ -22,9 +22,9 @@ final class ResourceCardTests: XCTestCase {
         for row in c.rows { XCTAssertFalse(Mirror(reflecting: row).children.contains { $0.label == "notch" }, "no notch on \(row.id)") }
         XCTAssertEqual(c.footer, "内存压力 正常", "D371 B4e: the cadence moved to the card header")
         XCTAssertEqual(c.cadence, "每 10 秒")
-        XCTAssertEqual(c.screenLink, "在驾驶舱查看")
+        XCTAssertEqual(c.screenLink, "在完整面板查看")
         XCTAssertEqual(card(sample(), key: .memory, language: .english).cadence, "every 10 s")
-        XCTAssertEqual(card(sample(), key: .memory, language: .english).screenLink, "View in cockpit")
+        XCTAssertEqual(card(sample(), key: .memory, language: .english).screenLink, "View in full panel")
         XCTAssertEqual(card(sample(), key: .memory, language: .english).rows.map(\.label), ["CPU", "Memory", "Disk"])
     }
 

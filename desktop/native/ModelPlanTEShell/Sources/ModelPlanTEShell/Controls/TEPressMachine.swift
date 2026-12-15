@@ -78,6 +78,9 @@ public final class TEPressMachine {
   }
 
   private var held: Held?
+  /// Called with the control id at every real pointer-up that ends a held press, before the commit re-check. It is a
+  /// side output only: the events pointerUp returns, and so the commit, are unchanged (P2-25 release cue).
+  public var onRelease: ((String) -> Void)?
   /// Controls whose pressed look is still waiting out the minimum hold: id -> release time.
   private var releasing: [String: Double] = [:]
 
@@ -159,6 +162,7 @@ public final class TEPressMachine {
     guard h.pointerId == pointerId else { return [.ignored(.otherPointer)] }
     held = nil
     endLook(h)
+    onRelease?(h.control.id)
     guard h.control.activation == .onRelease else { return [] }
     guard h.commitAlive else { return [] }
     let id = h.control.id

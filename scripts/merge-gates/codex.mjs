@@ -12,7 +12,7 @@
 //   form. An unresolved P0/P1 thread blocks (whatever head it was raised on: known blockers are preserved until resolved). An
 //   unresolved finding whose severity cannot be read, unreadable thread state, or a summary that reports unresolved findings
 //   none of which can be found, is pending. P2/P3 findings never block.
-import { GLM_LANE, SOL_LANES, TERRA_LANES, eligibleLanes, isReviewerApp, isShadowLane, isTrusted } from "./rules.mjs";
+import { GLM_LANE, SOL_LANES, TERRA_LANES, dataSyncRunId, eligibleLanes, isReviewerApp, isShadowLane, isTrusted } from "./rules.mjs";
 
 export const CODEX_BOT = Object.freeze({ login: "chatgpt-codex-connector[bot]", id: 199175422, type: "Bot", appId: 1144995 });
 export const CODEX_LANE = "(codex)";
@@ -60,6 +60,18 @@ export function codexState(comments = []) {
   return { sha: typeof cr.commit_sha === "string" ? cr.commit_sha.toLowerCase() : null, status: cr.status ?? null, unresolved: cr.has_unresolved_findings, at: when(c) };
 }
 
+const cleanState = (state, head) => SHA.test(head) && state?.sha === head &&
+  state.status === "completed" && state.unresolved === false;
+const outdatedFinding = (finding, head) => !!finding && isCodexBot(finding.user) &&
+  !finding.in_reply_to_id && SHA.test(finding.original_commit_id ?? "") && finding.original_commit_id !== head;
+
+export function outdatedCodexThreads({ comments, head, reviewComments, threads }) {
+  if (!cleanState(codexState(comments), head) || !Array.isArray(threads)) return [];
+  const originals = new Map(reviewComments.map((c) => [c.id, c]));
+  return threads.filter((t) => t.id && t.outdated === true && t.resolved === false &&
+    outdatedFinding(originals.get(t.firstCommentId), head));
+}
+
 // Severity of one finding: "P0".."P3", or null when none can be read.
 export function findingSeverity(body) {
   const m = /\[(P[0-3])\]|!\[(P[0-3]) Badge\]|\bbadge\/(P[0-3])-/i.exec(String(body ?? ""));
@@ -70,10 +82,16 @@ export function findingSeverity(body) {
 // [{ resolved, resolvedBy: {login}|null, firstCommentId }] (GraphQL), or null when they could not be read. Returns { state: pass|block|pending, why }.
 // rule: resolverRule(vars.CODEX_LOOP_MODE). "qualified" (the default, and the armed gate): H1 below. "any" (unarmed): the legacy
 // rule, unchanged from before H1 (a thread resolved by anyone counts; unreadable thread state is pending).
-export function codexReview({ comments = [], reviewComments = [], threads = [], head, rule = "qualified" }) {
+export function codexReview({ comments = [], reviewComments = [], threads = [], head, rule = "qualified", strictSummary = false }) {
   const pending = (why) => ({ state: "pending", why });
   if (!SHA.test(String(head ?? ""))) return pending("no head");
-  const findings = reviewComments.filter((c) => isCodexBot(c.user) && !c.in_reply_to_id);
+  const st = codexState(comments);
+  // A trusted clean re-review supersedes only old findings whose diff anchors GitHub marks outdated.
+  const obsolete = strictSummary && cleanState(st, head) && Array.isArray(threads)
+    ? new Set(threads.filter((t) => t.outdated === true).map((t) => t.firstCommentId))
+    : new Set();
+  const findings = reviewComments.filter((c) => isCodexBot(c.user) && !c.in_reply_to_id &&
+    !(obsolete.has(c.id) && outdatedFinding(c, head)));
   let open = findings;
   const unqualified = new Set();
   // macrevb-1540-1: findings the reviewer App cleared (its authenticated CODEX-CLEARED reply, or its pinned resolver). Codex's summary flag
@@ -107,21 +125,67 @@ export function codexReview({ comments = [], reviewComments = [], threads = [], 
   const hard = sev.filter((s) => s.sev === "P0" || s.sev === "P1");
   if (hard.length) return { state: "block", why: `Codex ${hard[0].sev} finding open (${hard.length})` };
   if (sev.some((s) => s.sev === null)) return pending("a Codex finding has no readable severity");
-  const st = codexState(comments);
   if (!st) return pending("no Codex review");
   if (st.unreadable) return pending("Codex review state unreadable");
   if (st.sha !== head) return pending(st.sha ? `Codex reviewed ${st.sha.slice(0, 8)}, not the head` : "Codex review names no commit");
   if (st.status !== "completed") return pending(`Codex review ${st.status ?? "status unknown"}`);
   if (typeof st.unresolved !== "boolean") return pending("Codex review state unreadable");
+  if (strictSummary && st.unresolved) return pending("Codex summary reports unresolved findings");
   if (st.unresolved && !open.length && !accounted) return pending("Codex reports unresolved findings that cannot be read");
   return { state: "pass", why: open.length ? `Codex reviewed the head; ${open.length} P2/P3 finding(s) open` : "Codex reviewed the head: no open P0/P1" };
 }
 
-// The I/O half for evaluate.mjs: reads the review comments and their threads through `gh` (github.mjs client) and judges them.
-// macrev2-1483-4: Codex is an optional input, so ANY failure here (the review-comments read, the thread read, a malformed
-// answer) yields a pending result; it never throws, so the evaluator still publishes the head's ordinary gate result (an
-// IMPORTANT head's Sol verdict decides as before; a routine head without another counting verdict stays pending).
-export async function readCodex({ gh, repo, number, comments, head, rule = "qualified", log = () => {} }) {
+// The same thread read feeds the gate and the outdated-thread cleanup. Reject partial results.
+async function readThreads(gh, repo, number) {
+  const [owner, name] = String(repo).split("/");
+  const q = "query($o:String!,$r:String!,$n:Int!,$cursor:String){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100,after:$cursor){totalCount pageInfo{hasNextPage endCursor} nodes{id isOutdated isResolved resolvedBy{login databaseId} comments(first:1){nodes{databaseId}}}}}}}";
+  const threads = [];
+  let cursor;
+  do {
+    const t = (await gh.graphql(q, { o: owner, r: name, n: number, ...(cursor ? { cursor } : {}) }))?.repository?.pullRequest?.reviewThreads;
+    if (!Array.isArray(t?.nodes) || !Number.isInteger(t.totalCount)) throw new Error("Codex review threads missing");
+    threads.push(...t.nodes.map((x) => ({ id: x.id, outdated: x.isOutdated, resolved: x.isResolved === true, resolvedBy: x.resolvedBy ?? null, firstCommentId: x.comments?.nodes?.[0]?.databaseId ?? null })));
+    const next = t.pageInfo?.hasNextPage ? t.pageInfo.endCursor : undefined;
+    if (t.pageInfo?.hasNextPage && (!next || next === cursor)) throw new Error("Codex review thread cursor missing");
+    cursor = next;
+    if (!cursor && t.totalCount !== threads.length) throw new Error("Codex review threads incomplete");
+  } while (cursor);
+  return threads;
+}
+
+// A data-sync PR's evidence, read only for a bot PR on a data/sync-* branch: the workflow run its branch names and
+// the head commit. An unreadable run or commit (404) is "not proven", never a pass.
+export async function readDataSyncEvidence(gh, pr) {
+  const runId = dataSyncRunId(pr);
+  if (!runId) return null;
+  const orNull = (e) => { if (/HTTP 404/.test(String(e))) return null; throw e; };
+  const [run, commit] = await Promise.all([gh.get(`/actions/runs/${runId}`).catch(orNull), gh.get(`/commits/${pr.head.sha}`).catch(orNull)]);
+  return { run, commit };
+}
+
+export async function closeOutdatedCodexThreads({ gh, repo, pr, comments, admittedDataSync = false }) {
+  const head = pr.head.sha;
+  const number = pr.number;
+  if (!cleanState(codexState(comments), head) || (!isTrusted(pr.user) && !admittedDataSync) || pr.state !== "open" ||
+    pr.head.repo?.full_name !== repo || pr.base.repo?.full_name !== repo || pr.base.ref !== "main") return 0;
+  const reviewComments = await gh.all(`/pulls/${number}/comments`);
+  if (!reviewComments.some((c) => outdatedFinding(c, head))) return 0;
+  const threads = await readThreads(gh, repo, number);
+  let resolved = 0;
+  for (const t of outdatedCodexThreads({ comments, head, reviewComments, threads })) {
+    const latest = await gh.all(`/issues/${number}/comments`);
+    if (!cleanState(codexState(latest), head)) break;
+    const live = await gh.get(`/pulls/${number}`);
+    if (live?.state !== "open" || live.head?.sha !== head || live.base?.ref !== "main") break;
+    const q = "mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}";
+    if (!(await gh.graphql(q, { id: t.id }))?.resolveReviewThread?.thread?.isResolved) throw new Error("Codex thread resolution unconfirmed");
+    resolved++;
+  }
+  return resolved;
+}
+
+// A failed read leaves the ordinary gate result publishable and never supplies a connector pass.
+export async function readCodex({ gh, repo, number, comments, head, rule = "qualified", strictSummary = false, log = () => {} }) {
   let reviewComments;
   try { reviewComments = await gh.all(`/pulls/${number}/comments`); }
   catch (e) {
@@ -129,13 +193,9 @@ export async function readCodex({ gh, repo, number, comments, head, rule = "qual
     return { state: "pending", why: "Codex findings unreadable" };
   }
   let threads = null;
-  try {
-    const [owner, name] = String(repo).split("/");
-    const q = "query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100){totalCount nodes{isResolved resolvedBy{login databaseId} comments(first:1){nodes{databaseId}}}}}}}";
-    const t = (await gh.graphql(q, { o: owner, r: name, n: number }))?.repository?.pullRequest?.reviewThreads;
-    if (t && t.totalCount <= 100) threads = t.nodes.map((x) => ({ resolved: x.isResolved === true, resolvedBy: x.resolvedBy ?? null, firstCommentId: x.comments?.nodes?.[0]?.databaseId ?? null }));
-  } catch (e) { log({ pr: number, codexThreads: `unreadable: ${String(e?.message || e).slice(0, 120)}` }); }
-  try { return codexReview({ comments, reviewComments: Array.isArray(reviewComments) ? reviewComments : [], threads, head, rule }); }
+  try { threads = await readThreads(gh, repo, number); }
+  catch (e) { log({ pr: number, codexThreads: `unreadable: ${String(e?.message || e).slice(0, 120)}` }); }
+  try { return codexReview({ comments, reviewComments: Array.isArray(reviewComments) ? reviewComments : [], threads, head, rule, strictSummary }); }
   catch { return { state: "pending", why: "Codex records unreadable" }; }
 }
 
@@ -167,12 +227,12 @@ export function reviewSettled(lanes, tier, cls, glmTiers) {
   return [...lanes].some(([lane, v]) => lane !== CODEX_LANE && !isShadowLane(lane) && (v === "block" ? blocks(lane) : eligible.includes(lane)));
 }
 
-export function codexNext({ pr, comments = [], routine, ciGreen, reviewed = false, codexUsable = true, now = Date.now(), waitMs = CODEX_WAIT_MS }) {
+export function codexNext({ pr, comments = [], routine, ciGreen, admittedDataSync = false, reviewed = false, codexUsable = true, now = Date.now(), waitMs = CODEX_WAIT_MS }) {
   const none = (reason) => ({ action: "none", reason });
   const head = String(pr?.head?.sha ?? "");
   if (!SHA.test(head)) return none("no head");
   if (pr.state !== "open" || pr.draft) return none("not an open ready PR");
-  if (!isTrusted(pr.user) || pr.head?.repo?.full_name !== pr.base?.repo?.full_name) return none("not a trusted same-repository PR");
+  if ((!isTrusted(pr.user) && !admittedDataSync) || pr.head?.repo?.full_name !== pr.base?.repo?.full_name) return none("not a trusted same-repository PR");
   if (!routine) return none("not a routine tier (Sol path or no review needed)");
   if (!ciGreen) return none("ci has not passed at this head");
   if (fallbackMarked(comments, head)) return none("fallback already taken for this head");

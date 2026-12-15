@@ -470,7 +470,7 @@ private actor P1SyntheticEngine: EngineClient {
         XCTAssertEqual(placement.edge, .right)
         XCTAssertEqual(placement.frame.maxX, screen.usableFrame.maxX, accuracy: 0.01)
         // Owner decision 11-06: one checkable Show Quota Gauges item; its checkmark is the saved switch.
-        let showDock = try XCTUnwrap(entry.liveStatusMenu?.items.first { $0.title == "Show Quota Gauges" }, "The status menu must offer the switch")
+        let showDock = try XCTUnwrap(entry.liveStatusMenu?.items.first { $0.title == "Show Quota Bar" }, "The status menu must offer the switch")
         XCTAssertTrue(showDock.isEnabled); XCTAssertEqual(showDock.state, .on)
         XCTAssertFalse(entry.composition.dock.menu().items.contains { $0.title == "Hide Quota Gauges" })
         XCTAssertTrue(entry.composition.dock.menu().items.contains { $0.title == "Auto-Collapse" && $0.state == .off })
@@ -514,7 +514,7 @@ private actor P1SyntheticEngine: EngineClient {
         XCTAssertTrue(try XCTUnwrap(entry.composition.dock.currentMenuBarPreferences).showDock)
         XCTAssertEqual(entry.composition.dock.edgePresentation?.state, .expanded)
         _ = try await editor.commit(SettingsB21Edit.language(.chinese))
-        XCTAssertNotNil(entry.liveStatusMenu?.items.first { $0.title == "显示额度仪表" && $0.isEnabled && $0.state == .on })
+        XCTAssertNotNil(entry.liveStatusMenu?.items.first { $0.title == "显示额度条" && $0.isEnabled && $0.state == .on })
         XCTAssertTrue(entry.composition.dock.menu().items.contains { $0.title == "自动收起" && $0.state == .on })
         XCTAssertFalse(entry.composition.dock.menu().items.contains { $0.title.contains("隐藏") })
         _ = try await editor.commit(SettingsB21Edit.language(.english))

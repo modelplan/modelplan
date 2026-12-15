@@ -369,7 +369,7 @@ extension CommunityCockpitEntryTests {
         }
     }
 
-    /// CKP-SHELL-07 / D66 through the normal entry (re-review of #712): the Settings "Cockpit size" a person commits
+    /// CKP-SHELL-07 / D66 through the normal entry (re-review of #712): the Settings "Full Panel size" a person commits
     /// reaches the real cockpit. The setting goes through the settings store and SettingsApplicationCoordinator into the
     /// console's applySettings, the page is opened by the coordinator, and the drawn scale and page zoom follow it, at
     /// open and live when the setting changes on an open cockpit.

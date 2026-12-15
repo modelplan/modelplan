@@ -235,4 +235,17 @@ public enum TEDesignParams {
     }
     public static let tuneOnDevice: [String] = ["changeAtDetents", "grabInnerPt", "dragStartPt", "centreFreezePt", "centreResumePt", "snapMs", "stopOutDeg", "stopOutPt", "stopBackoffDeg", "stopMs", "abHoldMs", "hintArcDwellMs", "hintArcAlpha", "hintFirstMs", "hintLaterMs", "wheelFirstPt", "wheelNextPt", "wheelGapMs", "wheelNoisePt", "wheelIdleMs"]
   }
+  public enum Feedback {
+    public static let note: String = "Haptics and sound (merged interaction spec rows 7 and 8, P2-25). Haptics only at the knob detent, the knob end stop and the lever seat; sound is off by default and silent when no samples are bundled."
+    public enum Haptic {
+      public static let enabledDefault: Bool = true
+      public static let coalesceMs: Double = 80
+    }
+    public enum Sound {
+      public static let enabledDefault: Bool = false
+      public static let pressSamples: Double = 3
+      public static let releaseConflictMs: Double = 30
+      public static let startBudgetMs: Double = 10
+    }
+  }
 }
