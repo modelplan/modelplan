@@ -304,6 +304,19 @@ struct StatusNoticePresentation {
         setupLaunched = true; renderMenu()
         await firstRunFlow?.presentSetupAtLaunch()
     }
+    /// SWIFT-03: shows the settings recovery notice; tests replace it.
+    var presentSettingsRecoveryNotice: @MainActor (SettingsRecoveryNotice.Message) -> Void = SettingsRecoveryNotice.present
+    private var settingsRecoveryNoticeShown = false
+    /// SWIFT-03: the store could not read the settings document at launch (it restored defaults, or runs read-only).
+    /// The store already marked onboarding finished, so first run stays closed; this tells the person once.
+    private func noticeSettingsRecoveryOnce() async {
+        guard !settingsRecoveryNoticeShown, let status = await settings.editor.store.foundationStatus(),
+              let recovery = status.recovery else { return }
+        settingsRecoveryNoticeShown = true
+        DiagnosticsLog.shared.notice("settings", "settings document unreadable failure=\(recovery.failure) restored=\(recovery.backup != nil)")
+        let language = settings.editor.snapshot?.preferences.language ?? .fallback
+        presentSettingsRecoveryNotice(SettingsRecoveryNotice.message(recovery, original: status.path, language: language))
+    }
     /// The local presence check that lists tool rows before the reader answers (E2). Tests replace it.
     public var firstRunPresence: FirstRunPresenceDetector = .live()
     /// Set by the cockpit factory: starts the cockpit prewarm that the first launch held back (E4).
@@ -1002,6 +1015,7 @@ struct StatusNoticePresentation {
         updateSystemAccessibility(SettingsWindowController.systemEnvironment())
         await settings.reload()
         guard !terminating else { return }
+        await noticeSettingsRecoveryOnce()
         // Saved chords exist only after the store has loaded.
         if let preferences = settings.editor.snapshot?.preferences {
             registerShortcuts(openCockpit: preferences.openShortcut, toggleDock: preferences.dockShortcut)

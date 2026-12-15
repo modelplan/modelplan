@@ -26,6 +26,33 @@ import XCTest
         let decoded = try? JSONDecoder().decode(SettingsPreferences.self, from: Data("{}".utf8))
         XCTAssertEqual(decoded?.updateChannel, UpdateChannel.installed)    }
 
+    /// SWIFT-01 (invariant: a beta enrollment is only ever dropped by the user's own channel change). A save on a beta
+    /// build used to leave `updateChannel` out because it equalled that build's default, so the next stable build read
+    /// the missing key as stable and stopped offering betas.
+    func testBetaEnrollmentSurvivesASaveOnABetaBuild() throws {
+        var betaBuild = SettingsPreferences(); betaBuild.updateChannel = .beta
+        var saved = betaBuild; saved.theme = .night
+        let written = try SettingsSparseFile.sparse(saved, defaults: betaBuild)
+        XCTAssertEqual(written["updateChannel"] as? String, "beta", "a beta enrollment is written even when it is the build default")
+        let reread = try JSONDecoder().decode(SettingsPreferences.self, from: JSONSerialization.data(withJSONObject: written))
+        XCTAssertEqual(reread.updateChannel, .beta, "the next build, whatever its packaged channel, keeps offering betas")
+        var leftBeta = betaBuild; leftBeta.updateChannel = .stable
+        XCTAssertEqual(try SettingsSparseFile.sparse(leftBeta, defaults: betaBuild)["updateChannel"] as? String, "stable",
+                       "choosing stable on a beta build is stored")
+        var stableBuild = SettingsPreferences(); stableBuild.updateChannel = .stable
+        XCTAssertNil(try SettingsSparseFile.sparse(stableBuild, defaults: stableBuild)["updateChannel"],
+                     "an untouched stable copy stays sparse, so a later beta install follows its packaged channel (#1393 P1-1)")
+    }
+
+    /// SWIFT-01 end to end through the canonical document: the encoded file carries the beta enrollment.
+    func testCanonicalDocumentKeepsBetaEnrollment() throws {
+        var preferences = SettingsPreferences(); preferences.updateChannel = .beta
+        let bytes = try FoundationPreferenceFile.Document(settings: preferences, core: .init()).encoded()
+        XCTAssertEqual(try FoundationPreferenceFile.Document.decode(bytes).settings.updateChannel, .beta)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+        XCTAssertEqual((object["settings"] as? [String: Any])?["updateChannel"] as? String, "beta")
+    }
+
     func testSparkleChannelsOnlyWidenForBeta() {
         XCTAssertEqual(UpdateChannel.stable.sparkleChannels, [])
         XCTAssertEqual(UpdateChannel.beta.sparkleChannels, ["beta"])
