@@ -914,7 +914,6 @@ func (s *Server) readView(ctx context.Context, reuse bool) error {
 	forecastEnabled := s.clientCapabilities[CapabilityCockpitForecastV1]
 	fallbackEnabled := s.clientCapabilities[CapabilityResetEventFallbackV1]
 	apiEnabled := s.clientCapabilities[CapabilityAPIAccountsV1]
-	unread := s.unreadSnapshotLocked(now)
 	for key, op := range s.credentials {
 		if op.stamp != v.Stamp {
 			op.timer.Stop()
@@ -932,11 +931,17 @@ func (s *Server) readView(ctx context.Context, reuse bool) error {
 	if subscribed {
 		if err := s.backend.Publish(ctx, v.Stamp, func() error {
 			s.mu.Lock()
-			if s.sequence == seq {
-				s.rowsPending = false
-				s.armAccountTodayDeadline(v)
-				s.armUnreadDeadlineLocked(time.Now())
+			if s.sequence != seq {
+				s.mu.Unlock()
+				return nil
 			}
+			// Waiting for the consent fence can cross a record's expiry. Project the
+			// same sequence at publication time and use that clock for the next wake.
+			publishAt := time.Now()
+			unread := s.unreadSnapshotLocked(publishAt)
+			s.rowsPending = false
+			s.armAccountTodayDeadline(v)
+			s.armUnreadDeadlineLocked(publishAt)
 			s.mu.Unlock()
 			projection := wire.ProjectWithEvents(v.Projection, v.ResetEvents, eventsEnabled, sourcesEnabled, membersEnabled, linksEnabled, todayEnabled, forecastEnabled, fallbackEnabled, apiEnabled)
 			projection.Unread = unread
