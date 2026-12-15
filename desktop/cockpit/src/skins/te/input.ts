@@ -5,7 +5,7 @@ import { consentSources, consentTool, pendingTools } from './overlays/consent.js
 import { PAGE_SIZE, type ModelKey } from './quota.js';
 import { gapStart } from './pages/quota.js';
 import { moveForm, wipePage } from './screen.js';
-import { after } from './state.js';
+import { after, focusElement } from './state.js';
 import type { TE } from './state.js';
 import { resetTape, scrub } from './tape-input.js';
 import { tapeStep } from './tape.js';
@@ -37,11 +37,12 @@ export function select(c: TE, index: number) {
   c.preview = null; c.more = false; c.alerts = false; c.modelID = ''; resetTape(c);
   c.refresh();
 }
-const dialModel = (c: TE) => c.models.find(entry => entry.model.id === c.modelID);
+export const dialModel = (c: TE) => c.models.find(entry => entry.model.id === c.modelID);
 
 function previewEffort(c: TE, key: ModelKey | undefined, effort: string) {
   if (!key?.current || !key.ladder?.efforts.includes(effort) || effort === (c.preview ?? key.current)) return;
-  if (!c.appearance.reduceMotion && (c.appearance.teMotionOff || !c.reduced.matches)) c.actions.action('deckDetent');
+  // The native knob gives its own haptic.
+  if (!c.hardware && !c.appearance.reduceMotion && (c.appearance.teMotionOff || !c.reduced.matches)) c.actions.action('deckDetent');
   c.preview = effort === key.current ? null : effort;
   c.alerts = false; c.more = false;
   c.refresh();
@@ -154,15 +155,15 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     (c.screenPage !== previousPage || c.range !== previousRange || c.scope !== previousScope || c.pages.models.wireframe !== previousWireframe) &&
     c.screen.dataset.consent !== 'true') wipePage(c);
   if (action.startsWith('consent-review:')) {
-    c.lower.querySelector<HTMLElement>('[data-role=consent-title]')?.focus({ preventScroll: true });
+    focusElement(c, c.lower.querySelector<HTMLElement>('[data-role=consent-title]'));
   } else if (dismissed) {
     const link = '[data-act="consent-review:' + CSS.escape(dismissed.id) + '"]';
-    (c.top.querySelector<HTMLElement>(link) ?? c.get('te-all')).focus({ preventScroll: true });
+    focusElement(c, c.top.querySelector<HTMLElement>(link) ?? c.get('te-all'));
   }
 }
 
 export function pressKey(c: TE, button: HTMLButtonElement) {
-  if (!button.classList.contains('te-key') || button.disabled) return;
+  if (c.hardware || !button.classList.contains('te-key') || button.disabled) return;
   c.keyClick.play(c.appearance.teKeySounds === true);
   const press = c.keyPress.get(button);
   press?.timer?.cancel();
@@ -182,6 +183,89 @@ function lcdRowKey(c: TE, target: Element): HTMLButtonElement | undefined {
   if (target.closest('button, a, input, select, textarea, [data-act]')) return;
   const slot = target.closest<HTMLElement>('[data-lcd-key]')?.dataset.lcdKey;
   if (slot !== undefined) return c.subKeys[Number(slot)];
+}
+
+/** What a key means to the machine, from the page's own keydown or from the native shell. `target` is what has the focus. */
+export type TEKey = Pick<KeyboardEvent, 'key' | 'metaKey' | 'altKey' | 'ctrlKey' | 'shiftKey' | 'repeat' | 'target' | 'preventDefault'>;
+
+export function keyInput(c: TE, event: TEKey, target: Element) {
+  if (event.metaKey) {
+    if (c.glance && event.key === 'Enter') { event.preventDefault(); c.act('expand'); return; }
+    if (c.glance) {
+      if (event.key.toLowerCase() === 'w') { event.preventDefault(); c.actions.action('glanceDismiss'); }
+      return;
+    }
+    if (event.key.toLowerCase() === 'w') { event.preventDefault(); c.act('close'); }
+    else if (/^[1-4]$/.test(event.key)) {
+      const button = c.buttons('te-page-key')[Number(event.key) - 1];
+      event.preventDefault();
+      if (button.disabled) return;
+      pressKey(c, button); releaseKey(c, button); c.act(button.dataset.act!, button);
+    }
+    return;
+  }
+  const key = event.key.toLowerCase();
+  if (target.closest('[data-role=quota-home-window-scroll]') &&
+    ['arrowup', 'arrowdown', 'pageup', 'pagedown', 'home', 'end'].includes(key)) return;
+  if ((key === 'enter' || key === 'l' || c.glance && /^[1-4]$/.test(key)) && event.repeat) { event.preventDefault(); return; }
+  const actionsByKey: Record<string, string> = c.glance ? { '0': 'all', '1': '0', '2': '1', '3': '2', '4': '3', l: 'alerts' } :
+    { '0': 'all', '1': '0', '2': '1', '3': '2', '4': '3', t: nextCockpitRange(c.range), l: 'alerts', q: 'model0', w: 'model1', e: 'model2' };
+  if (key === 'escape') {
+    if (c.preview) c.preview = null;
+    else if (c.gap) c.gap = null;
+    else if (c.alerts) c.alerts = false;
+    else if (c.tapeOffset || c.tapeHover !== null) resetTape(c);
+    else if (c.scope.startsWith('consent:')) { c.act('all'); event.preventDefault(); return; }
+    else if (c.more) c.more = false;
+    else { if (c.glance) { c.actions.action('glanceEscape'); event.preventDefault(); } return; }
+    c.refresh();
+  } else if (key === 'enter' && !(target instanceof HTMLButtonElement)) {
+    if (c.preview) c.act('dial');
+    else {
+      const primary = c.lower.querySelector<HTMLButtonElement>(c.alerts ? '.te-reminder-action' : '[data-primary]');
+      if (!primary?.dataset.act) return;
+      if (!c.alerts && c.screen.dataset.consent === 'true' && primary.dataset.act !== 'subscriptions') return;
+      c.act(primary.dataset.act);
+    }
+  } else if (key === 'arrowleft' || key === 'arrowright') {
+    if (c.glance) return;
+    const direction = key === 'arrowright' ? 1 : -1;
+    if (target.closest('[data-role=quota-tape]')) scrub(c, c.tapeOffset + direction * tapeStep(c.range) * (event.shiftKey ? 4 : 1));
+    else stepDial(c, direction);
+  }
+  else if (event.altKey && key === 'arrowdown') c.act('next');
+  else if (key === 'arrowdown' || key === 'arrowup') {
+    if (c.glance) {
+      if (!c.alerts && !c.scope.startsWith('consent:')) {
+        const rows = glanceRows(c);
+        const index = rows.indexOf(document.activeElement as HTMLButtonElement);
+        const next = index < 0 ? (key === 'arrowdown' ? 0 : rows.length - 1) :
+          Math.max(0, Math.min(rows.length - 1, index + (key === 'arrowdown' ? 1 : -1)));
+        rows[next]?.focus({ preventScroll: true });
+      }
+      event.preventDefault();
+      return;
+    }
+    if (c.screenPage === 0 && c.scope === 'all' && !c.alerts && c.top.querySelector('[data-lcd-key]')) {
+      const keys = c.subKeys.filter(button => !button.disabled);
+      const index = keys.indexOf(target as HTMLButtonElement);
+      const next = index < 0 ? 0 : Math.max(0, Math.min(keys.length - 1, index + (key === 'arrowdown' ? 1 : -1)));
+      focusElement(c, keys[next]);
+      event.preventDefault();
+      return;
+    }
+    const position = c.rows.every(row => row.consent) ? pendingTools(c).findIndex(tool => 'consent:' + tool.id === c.scope) :
+      c.rows.findIndex(row => row.id === c.scope);
+    const index = position < 0 ? -1 : position - c.page * PAGE_SIZE;
+    select(c, Math.max(0, Math.min(PAGE_SIZE - 1, index + (key === 'arrowdown' ? 1 : -1))));
+  } else if (actionsByKey[key]) {
+    const action = actionsByKey[key];
+    const button = c.root.querySelector<HTMLButtonElement>(`.te-key[data-act="${action}"]`);
+    if (button) { pressKey(c, button); releaseKey(c, button); }
+    c.act(action);
+  }
+  else return;
+  event.preventDefault();
 }
 
 export function wireInput(c: TE) {
@@ -218,83 +302,7 @@ export function wireInput(c: TE) {
       !(target instanceof Element) || (target !== document.body && !c.root.contains(target))) return;
     if (!event.metaKey && !event.altKey && navigationKeys.has(event.key)) c.root.dataset.kbdNav = '';
     if (event.key === 'Tab') return;
-    if (event.metaKey) {
-      if (c.glance && event.key === 'Enter') { event.preventDefault(); c.act('expand'); return; }
-      if (c.glance) {
-        if (event.key.toLowerCase() === 'w') { event.preventDefault(); c.actions.action('glanceDismiss'); }
-        return;
-      }
-      if (event.key.toLowerCase() === 'w') { event.preventDefault(); c.act('close'); }
-      else if (/^[1-4]$/.test(event.key)) {
-        const button = c.buttons('te-page-key')[Number(event.key) - 1];
-        event.preventDefault();
-        if (button.disabled) return;
-        pressKey(c, button); releaseKey(c, button); c.act(button.dataset.act!, button);
-      }
-      return;
-    }
-    const key = event.key.toLowerCase();
-    if (target.closest('[data-role=quota-home-window-scroll]') &&
-      ['arrowup', 'arrowdown', 'pageup', 'pagedown', 'home', 'end'].includes(key)) return;
-    if ((key === 'enter' || key === 'l' || c.glance && /^[1-4]$/.test(key)) && event.repeat) { event.preventDefault(); return; }
-    const actionsByKey: Record<string, string> = c.glance ? { '0': 'all', '1': '0', '2': '1', '3': '2', '4': '3', l: 'alerts' } :
-      { '0': 'all', '1': '0', '2': '1', '3': '2', '4': '3', t: nextCockpitRange(c.range), l: 'alerts', q: 'model0', w: 'model1', e: 'model2' };
-    if (key === 'escape') {
-      if (c.preview) c.preview = null;
-      else if (c.gap) c.gap = null;
-      else if (c.alerts) c.alerts = false;
-      else if (c.tapeOffset || c.tapeHover !== null) resetTape(c);
-      else if (c.scope.startsWith('consent:')) { c.act('all'); event.preventDefault(); return; }
-      else if (c.more) c.more = false;
-      else { if (c.glance) { c.actions.action('glanceEscape'); event.preventDefault(); } return; }
-      c.refresh();
-    } else if (key === 'enter' && !(event.target instanceof HTMLButtonElement)) {
-      if (c.preview) c.act('dial');
-      else {
-        const primary = c.lower.querySelector<HTMLButtonElement>(c.alerts ? '.te-reminder-action' : '[data-primary]');
-        if (!primary?.dataset.act) return;
-        if (!c.alerts && c.screen.dataset.consent === 'true' && primary.dataset.act !== 'subscriptions') return;
-        c.act(primary.dataset.act);
-      }
-    } else if (key === 'arrowleft' || key === 'arrowright') {
-      if (c.glance) return;
-      const direction = key === 'arrowright' ? 1 : -1;
-      if ((event.target as Element).closest('[data-role=quota-tape]')) scrub(c, c.tapeOffset + direction * tapeStep(c.range) * (event.shiftKey ? 4 : 1));
-      else stepDial(c, direction);
-    }
-    else if (event.altKey && key === 'arrowdown') c.act('next');
-    else if (key === 'arrowdown' || key === 'arrowup') {
-      if (c.glance) {
-        if (!c.alerts && !c.scope.startsWith('consent:')) {
-          const rows = glanceRows(c);
-          const index = rows.indexOf(document.activeElement as HTMLButtonElement);
-          const next = index < 0 ? (key === 'arrowdown' ? 0 : rows.length - 1) :
-            Math.max(0, Math.min(rows.length - 1, index + (key === 'arrowdown' ? 1 : -1)));
-          rows[next]?.focus({ preventScroll: true });
-        }
-        event.preventDefault();
-        return;
-      }
-      if (c.screenPage === 0 && c.scope === 'all' && !c.alerts && c.top.querySelector('[data-lcd-key]')) {
-        const keys = c.subKeys.filter(button => !button.disabled);
-        const index = keys.indexOf(target as HTMLButtonElement);
-        const next = index < 0 ? 0 : Math.max(0, Math.min(keys.length - 1, index + (key === 'arrowdown' ? 1 : -1)));
-        keys[next]?.focus({ preventScroll: true });
-        event.preventDefault();
-        return;
-      }
-      const position = c.rows.every(row => row.consent) ? pendingTools(c).findIndex(tool => 'consent:' + tool.id === c.scope) :
-        c.rows.findIndex(row => row.id === c.scope);
-      const index = position < 0 ? -1 : position - c.page * PAGE_SIZE;
-      select(c, Math.max(0, Math.min(PAGE_SIZE - 1, index + (key === 'arrowdown' ? 1 : -1))));
-    } else if (actionsByKey[key]) {
-      const action = actionsByKey[key];
-      const button = c.root.querySelector<HTMLButtonElement>(`.te-key[data-act="${action}"]`);
-      if (button) { pressKey(c, button); releaseKey(c, button); }
-      c.act(action);
-    }
-    else return;
-    event.preventDefault();
+    keyInput(c, event, target);
   }, { signal: c.abort.signal });
   const dial = c.get<HTMLButtonElement>('te-dial');
   const canTurn = () => c.active && !dial.disabled && c.root.dataset.tourStep === undefined;

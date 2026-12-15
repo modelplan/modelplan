@@ -135,5 +135,37 @@ class PerfReportTests(unittest.TestCase):
         self.assertTrue(os.path.exists(os.path.join(bad, "perf-summary.json")))
 
 
+    def test_D714_te_numbers_are_optional_and_listed_as_not_measured_when_absent(self):
+        result = perf_report.build(self.directory(), cores=10)
+        self.assertEqual(result["problems"], [])
+        text = perf_report.markdown(result)
+        self.assertIn("TE: Glance open, animation complete (ms)", text)
+        self.assertIn("TE: Deck open and idle, CPU %", text)
+        self.assertFalse([c for c in result["budgetCheck"] if c["name"].startswith("TE ")])
+
+    def test_D714_te_numbers_are_summarized_and_held_to_their_budgets(self):
+        d = self.directory()
+        with open(os.path.join(d, "te-motion.txt"), "w") as handle:
+            handle.write("".join(f"glance-open {190 + i}\nglance-close {300}\nwidget-redraw 1.5\n" for i in range(10)))
+        with open(os.path.join(d, "te-deck-idle-cpu.txt"), "w") as handle:
+            handle.write(cpu(60, [(1, 0.5, "app"), (2, 0.4, "webcontent")]))
+        result = perf_report.build(d, cores=10)
+        self.assertEqual(result["problems"], [])
+        status = {(c["name"], c["statistic"]): c["status"] for c in result["budgetCheck"]}
+        self.assertEqual(status[("TE Glance open, animation complete (ms)", "median")], "within")
+        self.assertEqual(status[("TE Glance close, gone (ms)", "p90")], "over")
+        self.assertEqual(status[("TE widget redraw (ms per redraw)", "median")], "within")
+        self.assertEqual(status[("TE Deck idle CPU %", "mean")], "within")
+        text = perf_report.markdown(result)
+        self.assertIn("| Glance open, animation complete (ms) | 10 |", text)
+        self.assertNotIn("TE: Glance open, animation complete (ms)", text)
+        self.assertIn("TE: Deck open, animation complete (ms)", text)
+
+    def test_D714_too_few_te_samples_is_a_measurement_problem(self):
+        d = self.directory()
+        with open(os.path.join(d, "te-motion.txt"), "w") as handle:
+            handle.write("glance-open 190\n")
+        self.assertIn("TE glance-open: n=1 < 10", perf_report.build(d, cores=10)["problems"])
+
 if __name__ == "__main__":
     unittest.main()

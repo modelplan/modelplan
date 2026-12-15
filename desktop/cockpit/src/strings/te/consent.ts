@@ -2,7 +2,7 @@
 export const teConsentWords = {
   en: {
     allowRead: 'Allow and read ⏎',
-    allowInDeck: 'Allow in the Deck ⏎',
+    allowInDeck: 'Allow in the Full Panel ⏎',
     chooseOne: 'Choose a tool to review what ModelPlan reads and where it reads from.',
     reads: 'Reads',
     quotaWindows: 'Quota windows',
@@ -12,6 +12,7 @@ export const teConsentWords = {
     runtimeSource: 'The tool’s local runtime interface',
     statusSource: 'The tool’s status-line readings',
     unknownSource: 'Local quota source not identified',
+    unknownSourceShort: 'Source not identified',
     claudeLogin: 'macOS Keychain or .credentials.json in the Claude profile',
     zcodeLogin: '~/.zcode/v2/ or ~/.zcode/config.json',
     keeps: 'Keeps',
@@ -22,8 +23,8 @@ export const teConsentWords = {
     planUnread: 'Plan pending',
   },
   'zh-CN': {
-    allowRead: '同意并读取 ⏎',
-    allowInDeck: '到操控台同意 ⏎',
+    allowRead: '允许读取 ⏎',
+    allowInDeck: '到完整面板同意 ⏎',
     chooseOne: '选择一个工具，查看 ModelPlan 读取什么、从哪里读取',
     reads: '要读',
     quotaWindows: '额度窗口',
@@ -33,6 +34,7 @@ export const teConsentWords = {
     runtimeSource: '该工具的本机运行时接口',
     statusSource: '该工具的本机状态栏读数',
     unknownSource: '尚未识别本机额度读取位置',
+    unknownSourceShort: '尚未识别本机额度读取位置',
     claudeLogin: 'macOS 钥匙串或 Claude 配置目录中的 .credentials.json',
     zcodeLogin: '~/.zcode/v2/ 或 ~/.zcode/config.json',
     keeps: '保存',

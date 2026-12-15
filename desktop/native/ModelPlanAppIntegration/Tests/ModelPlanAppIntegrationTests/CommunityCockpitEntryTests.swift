@@ -597,11 +597,11 @@ final class CommunityCockpitEntryTests:XCTestCase {
             makeClient:{_,_ in clients += 1;return client},makeConsole:{_ in constructions += 1;return surface},activateSettings:{})
         await app.prepare();app.composition.dock.setPresentationAllowed(true);app.renderMenu()
         let status=try XCTUnwrap(app.liveStatusMenu)
-        let statusIndex=try XCTUnwrap(status.items.firstIndex { $0.title == "Open Cockpit" })
+        let statusIndex=try XCTUnwrap(status.items.firstIndex { $0.title == "Open Full Panel" })
         XCTAssertTrue(status.items[statusIndex].isEnabled)
         status.performActionForItem(at:statusIndex)
         let dock=app.composition.dock.menu()
-        let dockIndex=try XCTUnwrap(dock.items.firstIndex { $0.title == "Open Cockpit" })
+        let dockIndex=try XCTUnwrap(dock.items.firstIndex { $0.title == "Open Full Panel" })
         XCTAssertTrue(dock.items[dockIndex].isEnabled)
         dock.performActionForItem(at:dockIndex)
         XCTAssertEqual(surface.shows,2);XCTAssertEqual(constructions,1);XCTAssertEqual(clients,1)
@@ -625,7 +625,7 @@ final class CommunityCockpitEntryTests:XCTestCase {
                 makeClient:{_,_ in RouteClient()},makeConsole:{_ in constructed += 1; return surface},activateSettings:{})
             await entry.prepare(); entry.composition.dock.setPresentationAllowed(true); entry.renderMenu()
             let status=try XCTUnwrap(entry.liveStatusMenu)
-            let item=try XCTUnwrap(status.items.first { $0.title == (enabled ? "Open Cockpit" : "Coming soon") }, mode)
+            let item=try XCTUnwrap(status.items.first { $0.title == (enabled ? "Open Full Panel" : "Coming soon") }, mode)
             XCTAssertEqual(item.isEnabled,enabled,mode)
             entry.perform(NSSelectorFromString("showConsoleMenu"))
             entry.composition.dock.perform(NSSelectorFromString("openConsole"))
@@ -662,7 +662,7 @@ final class CommunityCockpitEntryTests:XCTestCase {
             XCTAssertEqual(entry.cockpitEntryEnabled,enabled,channel)
             await entry.prepare(); entry.composition.dock.setPresentationAllowed(true); entry.renderMenu()
             let status=try XCTUnwrap(entry.liveStatusMenu)
-            let item=try XCTUnwrap(status.items.first { $0.title == (enabled ? "Open Cockpit" : "Coming soon") }, channel)
+            let item=try XCTUnwrap(status.items.first { $0.title == (enabled ? "Open Full Panel" : "Coming soon") }, channel)
             XCTAssertEqual(item.isEnabled,enabled,channel)
             entry.perform(NSSelectorFromString("showConsoleMenu"))
             entry.composition.dock.perform(NSSelectorFromString("openConsole"))
@@ -682,12 +682,12 @@ final class CommunityCockpitEntryTests:XCTestCase {
             await app.prepare(); app.composition.dock.setPresentationAllowed(true)
             app.renderMenu()
             let status=try XCTUnwrap(app.liveStatusMenu)
-            let statusItem=try XCTUnwrap(status.items.first { $0.title == (enabled ? "Open Cockpit" : "Coming soon") })
+            let statusItem=try XCTUnwrap(status.items.first { $0.title == (enabled ? "Open Full Panel" : "Coming soon") })
             XCTAssertEqual(statusItem.isEnabled,enabled)
             let menu=app.composition.dock.menu()
             // The widget menu lists the cockpit only when its entry is on (owner HIG decision 11-06).
-            if enabled { XCTAssertTrue(try XCTUnwrap(menu.items.first { $0.title == "Open Cockpit" }).isEnabled) }
-            else { XCTAssertFalse(menu.items.contains { $0.title == "Coming soon" || $0.title == "Open Cockpit" }) }
+            if enabled { XCTAssertTrue(try XCTUnwrap(menu.items.first { $0.title == "Open Full Panel" }).isEnabled) }
+            else { XCTAssertFalse(menu.items.contains { $0.title == "Coming soon" || $0.title == "Open Full Panel" }) }
             app.composition.dock.perform(NSSelectorFromString("openConsole"))
             app.perform(NSSelectorFromString("showConsoleMenu"))
             XCTAssertEqual(constructed,enabled ? 1 : 0)

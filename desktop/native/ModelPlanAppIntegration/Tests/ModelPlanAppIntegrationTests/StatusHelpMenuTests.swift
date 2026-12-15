@@ -31,8 +31,8 @@ import ModelPlanEngineClient
         let folder = try XCTUnwrap(status).path.deletingLastPathComponent()
         try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
         addTeardownBlock { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
-        try invoke("Show Quota Gauges", on: app)
-        let feedback = "Could not change Show Quota Gauges. Check Settings and try again."
+        try invoke("Show Quota Bar", on: app)
+        let feedback = "Could not change Show Quota Bar. Check Settings and try again."
         for _ in 0..<250 {
             if app.liveStatusMenu?.items.contains(where: { $0.title == feedback }) == true { break }
             try await Task.sleep(for: .milliseconds(20))
@@ -124,8 +124,8 @@ import ModelPlanEngineClient
     /// widget is turned off from the status menu. Help must show the widget again and then present
     /// the map over it, instead of reporting "Help unavailable".
     func testG312HelpShowsAHiddenWidgetThenPresentsTheMap() async throws {
-        for (language, title, failure) in [("en", "Help…", "Help unavailable. Try again when the Quota Gauges are visible."),
-                                           ("zh-CN", "说明…", "说明暂不可用，请在额度仪表可见时重试。")] {
+        for (language, title, failure) in [("en", "Help…", "Help unavailable. Try again when the Quota Bar are visible."),
+                                           ("zh-CN", "说明…", "说明暂不可用，请在额度条可见时重试。")] {
             let app = try await application(language: language)
             defer { app.composition.dock.close() }
             app.allowDockPresentation()
@@ -133,7 +133,7 @@ import ModelPlanEngineClient
             for _ in 0..<250 where dock.edgePresentation?.state != .expanded { try await Task.sleep(for: .milliseconds(20)) }
             XCTAssertEqual(dock.edgePresentation?.state, .expanded, "precondition: first show, " + language)
             // Turn the widget off from the status menu's checkable item (G3-18 path, owner 11-06).
-            try await chooseShowQuotaWidget(app, checked: true, title: language == "en" ? "Show Quota Gauges" : "显示额度仪表")
+            try await chooseShowQuotaWidget(app, checked: true, title: language == "en" ? "Show Quota Bar" : "显示额度条")
             let editor = app.settingsHost.application.editor
             XCTAssertFalse(dock.interactionEnvironment().active, "precondition: the widget is hidden, " + language)
             // The map can only be drawn over a shown, painted, expanded widget. Without native
@@ -158,7 +158,7 @@ import ModelPlanEngineClient
         }
     }
     func testHelpMenuRequestsExistingMapAndReportsFailureInBothLanguages() async throws {
-        for (language, title, failure) in [("en", "Help…", "Help unavailable. Try again when the Quota Gauges are visible."), ("zh-CN", "说明…", "说明暂不可用，请在额度仪表可见时重试。")] {
+        for (language, title, failure) in [("en", "Help…", "Help unavailable. Try again when the Quota Bar are visible."), ("zh-CN", "说明…", "说明暂不可用，请在额度条可见时重试。")] {
             let app = try await application(language: language)
             defer { app.composition.dock.close() }
             var requests = 0, succeeds = true
