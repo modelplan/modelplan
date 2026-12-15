@@ -71,8 +71,7 @@ func (m QuotaMark) current() QuotaMark {
 	return QuotaMark{ResetAt: m.LowResetAt, Level: 20, Tier: "tight"}
 }
 
-// QuotaNotice is a fresh local fact. Down and Cheaper are filled by NoticeSteps for low
-// notices only.
+// QuotaNotice is a fresh local fact: figures only, no step to take.
 type QuotaNotice struct {
 	Kind      string // low | reset | pace | wait
 	Window    string
@@ -88,8 +87,12 @@ type QuotaNotice struct {
 	// before its reset.
 	RunsOutIn *int
 	RateOver  string // day | recent
-	Down      *Step
-	Cheaper   *Step
+	// RatePerHour: the rate RateOver names, in points per hour, when it is known and not thin;
+	// with it the notice can say what is left at the reset. Nil: no projection is made.
+	RatePerHour *float64
+	// LongerRemaining and LongerResetsIn (wait): the longer window's own figures, when it has a fresh reading.
+	LongerRemaining *float64
+	LongerResetsIn  int
 	// Other: another connected plan with room, named beside a low notice (OtherPlan).
 	Other *OtherPlan
 }
@@ -110,7 +113,12 @@ func LevelNotice(a *quota.Account, now time.Time) *QuotaNotice {
 	if lvl == "" || w == nil {
 		return nil
 	}
-	return &QuotaNotice{Kind: "pace", Verdict: lvl, Window: a.Deciding, Remaining: left, ResetsIn: *w.ResetsInMinutes, WindowMinutes: w.WindowMinutes}
+	n := &QuotaNotice{Kind: "pace", Verdict: lvl, Window: a.Deciding, Remaining: left, ResetsIn: *w.ResetsInMinutes, WindowMinutes: w.WindowMinutes}
+	n.withRate(w, now)
+	if out, _ := Runout(w, now); out != nil {
+		n.RunsOutIn = out
+	}
+	return n
 }
 
 // Low notices fire once per threshold and cycle, for the lowest one reached.
@@ -146,6 +154,35 @@ func Runout(w *quota.Window, now time.Time) (*int, string) {
 		return nil, ""
 	}
 	return out, over
+}
+
+// NoticeRate is the rate Runout uses, whether or not it runs the window out: the weekly window's last
+// day, the 5-hour window's recent rate. Nil when that rate is missing or rests on too small a rise.
+func NoticeRate(w *quota.Window, now time.Time) (*float64, string) {
+	var rate *float64
+	var over string
+	switch w.Kind {
+	case "weekly":
+		rate, over = w.LastDayRate(now), "day"
+	case "five_hour":
+		rate, over = w.RecentRate(), "recent"
+	}
+	if rate == nil || math.IsNaN(*rate) || math.IsInf(*rate, 0) || *rate < 0 {
+		return nil, ""
+	}
+	return rate, over
+}
+
+// withRate fills the notice's rate for its window.
+func (n *QuotaNotice) withRate(w *quota.Window, now time.Time) {
+	n.RatePerHour, n.RateOver = NoticeRate(w, now)
+}
+
+// withLonger fills the figures of the longer window a wait names, when it has a fresh reading.
+func (n *QuotaNotice) withLonger(a *quota.Account, now time.Time) {
+	if lw, left := noticeWindow(a, n.Longer, now); lw != nil {
+		n.LongerRemaining, n.LongerResetsIn = &left, *lw.ResetsInMinutes
+	}
 }
 
 // noticeWindow: a fresh reading of kind in the prompting harness's own pool, else nil.
@@ -253,6 +290,7 @@ func (s *State) quotaNotices(thread string, a *quota.Account, now time.Time, low
 			mark = QuotaMark{ResetAt: w.ResetsAt.UTC(), WasLow: mark.Level > 0 || mark.Pace}
 		}
 		n := QuotaNotice{Window: kind, Remaining: left, ResetsIn: *w.ResetsInMinutes, WindowMinutes: w.WindowMinutes}
+		n.withRate(w, now)
 		level := lowLevel(left)
 		lower := level > 0 && (mark.Level == 0 || level < mark.Level)
 		runout, over := Runout(w, now)
@@ -264,9 +302,13 @@ func (s *State) quotaNotices(thread string, a *quota.Account, now time.Time, low
 		switch {
 		case lowOnly && relaxedShort:
 		case (lower && (w.Pace == "tight" || w.Pace == "exhausted")) || runout != nil && !mark.Pace:
-			n.Kind, n.RunsOutIn, n.RateOver, n.Verdict = "low", runout, over, "tight"
+			n.Kind, n.RunsOutIn, n.Verdict = "low", runout, "tight"
+			if runout != nil {
+				n.RateOver = over
+			}
 			if relaxedShort {
-				n.Kind, n.Longer, n.RunsOutIn, n.RateOver = "wait", a.Deciding, nil, ""
+				n.Kind, n.Longer = "wait", a.Deciding
+				n.withLonger(a, now)
 				mark.Tier = mark.told("wait")
 			} else if deciding {
 				mark.Tier = mark.told(lvl)
@@ -280,6 +322,7 @@ func (s *State) quotaNotices(thread string, a *quota.Account, now time.Time, low
 			n.Kind, mark.Recovered = "reset", true
 		case relaxedShort && !mark.hasTold("wait"):
 			n.Kind, n.Longer, mark.Tier = "wait", a.Deciding, mark.told("wait")
+			n.withLonger(a, now)
 		case deciding && lvl != "" && !mark.hasTold(lvl) && !relaxedShort:
 			n.Kind, n.Verdict, mark.Tier = "pace", lvl, mark.told(lvl)
 		}
@@ -331,11 +374,16 @@ func (s *State) QuotaResend(thread string, a *quota.Account, now time.Time) *Quo
 		// Rebuilt from the window's pace now, as a fresh notice would be: a mark only says the
 		// thread was told something, not that it still holds.
 		n := &QuotaNotice{Window: kind, Remaining: left, ResetsIn: *w.ResetsInMinutes, WindowMinutes: w.WindowMinutes}
+		n.withRate(w, now)
 		switch {
 		case w.Pace == "tight" && kind != a.Deciding && (a.Headroom == "spend" || a.Headroom == "normal"):
-			n.Kind, n.Longer = "wait", a.Deciding
+			n.Kind, n.Longer, n.RunsOutIn = "wait", a.Deciding, runout
+			n.withLonger(a, now)
 		case w.Pace == "tight" || w.Pace == "exhausted" || runout != nil:
-			n.Kind, n.Verdict, n.RunsOutIn, n.RateOver = "low", "tight", runout, over
+			n.Kind, n.Verdict, n.RunsOutIn = "low", "tight", runout
+			if runout != nil {
+				n.RateOver = over
+			}
 		default:
 			continue // no longer tight: the level line says where it stands now
 		}

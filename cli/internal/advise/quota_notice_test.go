@@ -166,6 +166,31 @@ func TestQuotaNoticeRunoutWhateverIsLeft(t *testing.T) {
 	}
 }
 
+func TestQuotaNoticeCarriesTheRateItNames(t *testing.T) {
+	rate := func(v float64) *float64 { return &v }
+	// A usable recent rate rides on a notice that fires for another reason; it fires nothing itself.
+	s := Load(t.TempDir())
+	a := claude("medium", 85, 3*time.Hour, 300)
+	a.Windows[0].RecentPercentPerHour = rate(12)
+	got := s.QuotaNotices("thread", &a, now)
+	if len(got) != 1 || got[0].RatePerHour == nil || *got[0].RatePerHour != 12 || got[0].RateOver != "recent" || got[0].RunsOutIn != nil {
+		t.Fatalf("low notice: %+v", got)
+	}
+	// With a rate but nothing else to say, nothing is sent.
+	quiet := claude("medium", 60, 3*time.Hour, 300)
+	quiet.Windows[0].RecentPercentPerHour = rate(12)
+	if got := s.QuotaNotices("quiet", &quiet, now); len(got) != 0 && got[0].Kind == "low" {
+		t.Fatalf("a rate alone fired a low notice: %+v", got)
+	}
+	// A weekly window has no day rate without a day of readings: no rate, even with a recent one.
+	w := claude("medium", 85, 3*24*time.Hour, 10080)
+	w.Windows[0].Kind, w.Windows[0].RecentPercentPerHour = "weekly", rate(12)
+	got = Load(t.TempDir()).QuotaNotices("weekly-thread", &w, now)
+	if len(got) != 1 || got[0].RatePerHour != nil || got[0].RateOver != "" {
+		t.Fatalf("weekly without a day rate: %+v", got)
+	}
+}
+
 func TestQuotaNoticeSurplusOncePerCycle(t *testing.T) {
 	s := Load(t.TempDir())
 	a := claude("medium", 40, 30*time.Minute, 300)

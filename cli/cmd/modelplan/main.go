@@ -1087,11 +1087,6 @@ func adviseHookAt(stdin io.Reader, stdout io.Writer, style render.Style, st *sto
 		looked := false
 		for _, fact := range state.QuotaNotices(in.SessionID, acct, now) {
 			if fact.Kind == "low" || fact.Kind == "wait" || (fact.Kind == "pace" && fact.Verdict == "tight") {
-				// A wait (a tight shorter window under a relaxed longer one) is no reason to step down:
-				// only a genuinely tight notice carries the step-down and cheaper-model hints.
-				if fact.Kind != "wait" {
-					fact.Down, fact.Cheaper = advise.NoticeSteps(acct, report, d, now)
-				}
 				if !looked {
 					other, looked = otherPlanWithRoom(st, report, harness, now), true
 				}
@@ -1166,10 +1161,6 @@ func sessionStartHook(stdout io.Writer, style render.Style, st *store.Store, har
 	level := advise.LevelNotice(acct, now)
 	if source == "compact" || source == "resume" {
 		if n := advise.Load(st.Dir).QuotaResend(session, acct, now); n != nil {
-			d, _, _ := publication.Load(st)
-			if n.Kind == "low" {
-				n.Down, n.Cheaper = advise.NoticeSteps(acct, report, d, now)
-			}
 			if level != nil && level.Window == n.Window {
 				level = nil // the resent line already says where that window stands
 			}

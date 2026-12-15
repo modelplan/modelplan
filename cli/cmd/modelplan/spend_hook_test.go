@@ -63,7 +63,7 @@ func TestSpendWarningOnSubagentSpawn(t *testing.T) {
 			if u, m := h.spawn("thread", "agent-1", "", now); u != "" || m != "" {
 				t.Fatalf("subagent warned: %q %q", u, m)
 			}
-			want := "Quota is tight; keep an eye on usage when spawning subagents. Weekly quota: 8% left, 43% of the window to go · faster than time · stay at ★ or step down; resets in 3d."
+			want := "Quota is tight; keep an eye on usage when spawning subagents. Weekly quota: 8% left, 43% of the window still to go, resets in 3d."
 			u, m := h.spawn("thread", "", "", now)
 			if u != want || !strings.HasPrefix(m, want) {
 				t.Fatalf("warning:\nuser  %q\nmodel %q", u, m)

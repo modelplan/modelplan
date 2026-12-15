@@ -17,6 +17,17 @@ const dayRateLook = 24 * time.Hour
 // A boundary between nearby samples is interpolated in percentage points only.
 // Endpoint observations define the average; unobserved interior drops are unknown.
 func (w Window) LastDayRunout(now time.Time) *int {
+	rate := w.LastDayRate(now)
+	if rate == nil {
+		return nil
+	}
+	return projectedRunout(&w, *rate, now)
+}
+
+// LastDayRate is the average rise over the last full day of this cycle, in percentage points
+// per hour, under the same abstentions as LastDayRunout (it is the rate that projection uses);
+// nil when the day is not covered or the rise is under recentMinRise.
+func (w Window) LastDayRate(now time.Time) *float64 {
 	if os.Getenv("MODELPLAN_HISTORY") == "off" || w.UsedPercent == nil || w.ResetsAt == nil ||
 		w.ElapsedPercent == nil || w.ResetsInMinutes == nil || w.ResetMode == "rolling" ||
 		w.ObservedAt.IsZero() || w.ObservedAt.After(now) || now.Sub(w.ObservedAt) > recentFresh ||
@@ -63,7 +74,17 @@ func (w Window) LastDayRunout(now time.Time) *int {
 	if rise < recentMinRise {
 		return nil
 	}
-	return projectedRunout(&w, rise/dayRateLook.Hours(), now)
+	rate := rise / dayRateLook.Hours()
+	return &rate
+}
+
+// RecentRate is the recent rate in percentage points per hour (the last few dozen minutes),
+// only when it rests on a rise of recentMinRise points or more; nil otherwise.
+func (w Window) RecentRate() *float64 {
+	if w.RecentPercentPerHour == nil || w.recentThin {
+		return nil
+	}
+	return w.RecentPercentPerHour
 }
 
 // RunOutForecast is the window's outlook for a consumer that needs a stable moment rather
