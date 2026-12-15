@@ -745,6 +745,42 @@
       ]
     },
     {
+      "file": "WireCockpitComparisonModel.json",
+      "type": "WireCockpitComparisonModel",
+      "optional": [
+        {
+          "field": "modelDisplay",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "current",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
+        }
+      ],
+      "required": [
+        "model",
+        "tokens"
+      ]
+    },
+    {
+      "file": "WireCockpitComparisonScope.json",
+      "type": "WireCockpitComparisonScope",
+      "optional": [],
+      "required": [
+        "scope",
+        "models",
+        "otherModels"
+      ]
+    },
+    {
       "file": "WireCockpitCost.json",
       "type": "WireCockpitCost",
       "optional": [
@@ -818,6 +854,17 @@
         }
       ],
       "required": [
+        "observedAt"
+      ]
+    },
+    {
+      "file": "WireCockpitCurrentEffort.json",
+      "type": "WireCockpitCurrentEffort",
+      "optional": [],
+      "required": [
+        "effort",
+        "basis",
+        "source",
         "observedAt"
       ]
     },
@@ -947,6 +994,14 @@
           "wrongType": false,
           "strict": true,
           "nullPolicy": "forbidden"
+        },
+        {
+          "field": "effortComparisons",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
         }
       ],
       "required": [
@@ -957,6 +1012,127 @@
         "sessionCoverage",
         "resetEvents",
         "alerts"
+      ]
+    },
+    {
+      "file": "WireCockpitEffortComparison.json",
+      "type": "WireCockpitEffortComparison",
+      "optional": [
+        {
+          "field": "abilityBaseline",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
+        },
+        {
+          "field": "abilityTarget",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
+        },
+        {
+          "field": "abilityDelta",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
+        },
+        {
+          "field": "abilityRelative",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
+        },
+        {
+          "field": "abilityPercent",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
+        },
+        {
+          "field": "costCurrent",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
+        },
+        {
+          "field": "costTarget",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
+        },
+        {
+          "field": "costRatio",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
+        },
+        {
+          "field": "timeCurrent",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
+        },
+        {
+          "field": "timeTarget",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
+        },
+        {
+          "field": "speedRatio",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
+        }
+      ],
+      "required": [
+        "effort"
+      ]
+    },
+    {
+      "file": "WireCockpitEffortComparisons.json",
+      "type": "WireCockpitEffortComparisons",
+      "optional": [],
+      "required": [
+        "publicationId",
+        "today",
+        "recent7d",
+        "recent30d",
+        "ladders",
+        "truncated"
+      ]
+    },
+    {
+      "file": "WireCockpitEffortLadder.json",
+      "type": "WireCockpitEffortLadder",
+      "optional": [],
+      "required": [
+        "model",
+        "current",
+        "efforts",
+        "targets"
       ]
     },
     {
