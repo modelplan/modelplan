@@ -102,8 +102,8 @@ import ModelPlanResources
                 #if MODELPLAN_TEST_ONLY_SPI
                 if let verificationNotice {
                     return SharedEngineCockpitConsole(owner:owner,composition:composition,isForeground:{ true },activate:{},requestNotice:verificationNotice,
-                                                     noticeGrace:CommunityCockpitApplicationFactory.verificationNoticeGrace ?? SharedEngineCockpitConsole.defaultNoticeGrace,
-                                                     slowDeadline:CommunityCockpitApplicationFactory.verificationNoticeGrace ?? SharedEngineCockpitConsole.defaultSlowDeadline,
+                                                     noticeGrace:CommunityCockpitApplicationFactory.verificationNoticeGrace ?? CockpitConsoleRecovery.defaultNoticeGrace,
+                                                     slowDeadline:CommunityCockpitApplicationFactory.verificationNoticeGrace ?? CockpitConsoleRecovery.defaultSlowDeadline,
                                                      now:CommunityCockpitApplicationFactory.verificationConsoleNow ?? { CockpitMonotonicClock.nowMs() },
                                                      schedule:CommunityCockpitApplicationFactory.verificationConsoleSchedule ?? { CockpitScheduling.task($0, $1) })
                 }
@@ -665,37 +665,6 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
 /// Both menu and Dock actions are retained by EngineDockMenuApplication.showConsole.
 /// Rendering comes only from the same client's ordered typed response, never
 /// from retagging the Store's cached cockpit DTO with a newer context.
-enum CockpitRecoveryAction: Equatable { case settings, dockReadings, cancel }
-struct CockpitUnavailableNotice {
-    let history: Bool
-    /// G3-95: only a bundle that cannot be admitted or read is a reinstall problem. Every other cause is a state
-    /// that can pass (engine, page, query), so the copy asks for a retry and the settings check instead.
-    let bundleProblem: Bool
-    /// b8-owner-63: the engine did not answer within the long deadline (a busy Mac, an engine still starting or
-    /// restarting). The copy names that cause and never sends the user to tool authorization.
-    let slow: Bool
-    let actions: [CockpitRecoveryAction] = [.settings, .dockReadings, .cancel]
-    init(history: Bool, bundleProblem: Bool = false, slow: Bool = false) { self.history = history; self.bundleProblem = bundleProblem; self.slow = slow && !bundleProblem }
-    /// b8-owner-63: causes that mean the engine is slow, starting or restarting, not that the cockpit failed: an open that
-    /// waits for the engine's first context, and a read that timed out or lost its connection. They wait the long
-    /// deadline (the page stays open and says it is busy; the read is retried) before any notice.
-    static func isSlow(path: String) -> Bool {
-        ["open.noDelivery", "engine.stopped", "query.deadlineExceeded", "query.interrupted", "query.notReady", "query.localBusy"].contains(path)
-    }
-    private static let bundleErrors: Set<String> = ["unavailable", "invalidManifest", "unsafePath", "unsafeRoot", "unsafeInventory", "unsafeOpen", "unsafeRegular", "integrity", "limit"]
-    /// True when a page could not be created because the bundle or its pins failed (the path ends in the error's case name).
-    static func isBundleProblem(path: String) -> Bool {
-        // An admitted bundle that later could not serve a file, or a page that speaks another contract than this host:
-        // both are an install problem (recovery contract: the repair state).
-        if path == "page.bundleResource" || path == "page.unsupportedPageContract" { return true }
-        guard path.hasPrefix("open.pageCreation.") else { return false }
-        return bundleErrors.contains(String(path.dropFirst("open.pageCreation.".count)))
-    }
-}
-
-/// One pending console callback; `cancel()` drops it.
-struct CockpitConsoleTimer { let cancel: () -> Void }
-
 @MainActor final class SharedEngineCockpitConsole: EngineRowsConsoleSurface {
     let owner: CockpitConsoleOwner
     let composition: EngineDockMenuComposition
@@ -708,82 +677,44 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
     private let isForeground: @MainActor () -> Bool
     private let activate: @MainActor () -> Void
     private let requestNotice: (@MainActor (CockpitUnavailableNotice) -> Void)?
-    /// G3-66: how long a failed open may still recover before the notice appears.
-    static let defaultNoticeGrace: Duration = .seconds(4)
     private let noticeGrace: Duration
-    /// b8-owner-63: how long a slow engine (see `CockpitUnavailableNotice.isSlow`) may take before the notice. Under a
-    /// busy Mac the engine's first context or the first read can take tens of seconds; the page stays open meanwhile.
-    static let defaultSlowDeadline: Duration = .seconds(60)
     private let slowDeadline: Duration
-    /// Counts successful page opens; a notice is dropped when one happened after the failure it was raised for.
-    private var openCount = 0
-    /// True when the latest thing that happened was a page open, false when it was a failure. A grace period only ends
-    /// as a recovery if the page opened and nothing failed after it: a rebuild that opens and then fails, or whose
-    /// next page cannot be created, is not a recovery (macrevc-786-1).
-    private var lastEventWasOpen = false
-    /// The notice grace period of a failed open (G3-66); while it runs, the open may still recover.
-    private var noticeTimer: CockpitConsoleTimer?
-    /// The engine reported the cockpit feature failed: the close the coordinator makes next is that failure's, and its
-    /// notice outlives it. Any other close of a presented cockpit is the user's and retires the notice (audit A-5).
-    private var failureClosesPage = false
-    /// A dead page is being rebuilt: the coordinator's close that follows keeps the presentation.
-    private var rebuilding = false
-    /// Recovery contract: rebuilds of dead pages, two per rolling 10 minutes, then a 60 s cooldown and a probe. Kept
-    /// across clicks; only sustained verified health resets it.
-    private(set) var budget = CockpitRebuildBudget()
-    /// The rebuild (or cooldown probe) waiting to run.
-    private var rebuildTimer: CockpitConsoleTimer?
-    /// A repair notice (damaged bundle, other page contract) ended this click: later failures of it rebuild nothing.
-    private var repairNoticed = false
-    /// G3-95: the path that started the current grace period (named in the notice's log line) and whether the one
-    /// silent retry of a non-page failure has been spent.
-    private var noticePath = ""
-    private var retriedOpen = false
-    /// The quiet retry waiting to run, and the click it belongs to. A retry never outlives its click (hide, close, a new
-    /// click), so a reopen cannot be retried by the attempt before it.
-    private var retryTimer: CockpitConsoleTimer?
-    private var attempt = 0
-    static let openRetryDelay: Duration = .milliseconds(700)
-    /// Every console timer runs on this injected scheduler and every recovery time on this monotonic clock, so the
-    /// tests drive them without sleeping.
     private let now: @MainActor () -> UInt64
     private let schedule: CockpitArm
+    private lazy var recovery = CockpitConsoleRecovery(
+        host: .init(
+            wantsVisible: { [weak self] in self?.wantsVisible == true },
+            pageOpened: { [weak self] in self?.pageOpened == true },
+            isForeground: isForeground,
+            engineState: { [weak self] in self?.owner.coordinator?.diagnosticState ?? "no-coordinator" },
+            reopen: { [weak self] in self?.owner.coordinator?.open() },
+            invalidateBundle: { [weak self] in self?.owner.verifiedBundle = nil },
+            presentNotice: { [weak self] notice, foreground in self?.presentNotice(notice, initiatedInForeground: foreground) }
+        ), noticeGrace: noticeGrace, slowDeadline: slowDeadline, now: now, schedule: schedule)
+    var budget: CockpitRebuildBudget { recovery.budget }
+
     init(owner:CockpitConsoleOwner,composition:EngineDockMenuComposition,
          isForeground: @escaping @MainActor () -> Bool = { NSApp.isActive },
          activate: @escaping @MainActor () -> Void = { if !NSApp.isActive { NSApplication.shared.activate(ignoringOtherApps: true) } },
          requestNotice: (@MainActor (CockpitUnavailableNotice) -> Void)? = nil,
-         noticeGrace: Duration = SharedEngineCockpitConsole.defaultNoticeGrace,
-         slowDeadline: Duration = SharedEngineCockpitConsole.defaultSlowDeadline,
+         noticeGrace: Duration = CockpitConsoleRecovery.defaultNoticeGrace,
+         slowDeadline: Duration = CockpitConsoleRecovery.defaultSlowDeadline,
          now: @escaping @MainActor () -> UInt64 = { CockpitMonotonicClock.nowMs() },
          schedule: @escaping CockpitArm = { CockpitScheduling.task($0, $1) }) {
-        self.owner=owner;self.composition=composition;self.noticeGrace=noticeGrace;self.slowDeadline=max(slowDeadline,noticeGrace)
+        self.owner=owner;self.composition=composition;self.noticeGrace=noticeGrace;self.slowDeadline=slowDeadline
         self.isForeground=isForeground;self.activate=activate;self.requestNotice=requestNotice
         self.now=now;self.schedule=schedule
-        owner.coordinator?.onUnavailable = { [weak self] reason in self?.unavailable(path:reason.path) }
-        owner.pageFailure = { [weak self] failure in self?.pageFailed(failure) }
+        owner.coordinator?.onUnavailable = { [weak self] reason in self?.recovery.unavailable(path: reason.path) }
+        owner.pageFailure = { [weak self] failure in self?.recovery.pageFailed(failure) }
         let onOpened = owner.coordinator?.onOpened
         owner.coordinator?.onOpened = { [weak self] in
             self?.pageOpened = true
-            self?.openCount += 1
-            self?.lastEventWasOpen = true
-            // A successful open after a failure is the recovery: the grace period and the rebuild state end here, so a
-            // later user close (page button, outside click) is an ordinary close, not another failure to rebuild from.
-            self?.cancelRecoveryTimers(); self?.rebuilding=false
-            self?.noticePath="" // the episode is over: a later failure names its own cause
+            self?.recovery.didOpenPage()
             onOpened?()
         }
-        // Audit A-5 / recovery step 4: verified data on the presented page (a rendered receipt, not a reply merely
-        // handed to it) is the recovery: a query that failed and then rendered must not announce an unavailable cockpit.
-        // It also starts sustained health for the rebuild budget (macrevb-981-2).
         let onRenderVerified = owner.coordinator?.onRenderVerified
         owner.coordinator?.onRenderVerified = { [weak self] in
-            if let self, self.pageOpened {
-                self.budget.rendered(at: self.now())
-                if self.noticeTimer != nil, !self.rebuilding {
-                    self.lastEventWasOpen = true
-                    self.noticeTimer?.cancel(); self.noticeTimer=nil; self.retryTimer?.cancel(); self.retryTimer=nil; self.noticePath=""
-                }
-            }
+            self?.recovery.didVerifyRender()
             onRenderVerified?()
         }
         // D88: a detach, a put back or the settled open refreshes the icon highlight and the hints.
@@ -791,17 +722,10 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
         owner.coordinator?.onClosed = { [weak self] in
             guard let self else { return }
             self.owner.deckTape?(nil)
-            // #981 sampling P2: the closed page's health ends with it; the next page earns its own.
-            self.budget.pageRetired(at: self.now())
-            if self.rebuilding, self.wantsVisible {
-                // A dead page: keep the presentation; the scheduled rebuild builds the page again.
-                self.pageOpened=false
+            if self.recovery.didClosePage() {
+                self.pageOpened = false
                 return
             }
-            // Audit A-5: a user close (the page's close key, an outside click) retires a notice still in its grace
-            // period; the close that follows an engine feature failure keeps it.
-            if self.failureClosesPage { self.failureClosesPage = false }
-            else { self.cancelRecoveryTimers(); self.rebuilding=false }
             self.wantsVisible = false
             self.onShowingChanged?()
             self.fieldPanel?.close()
@@ -859,7 +783,7 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
         case .chooseSetup,.openSettings:owner.settings?()
         case .openSettingsSubscriptions:owner.settingsSubscriptions?()
         case .openSettingsUpdate:owner.settingsUpdate?()
-        case .openHistory:unavailable(path:"intent.openHistory",history:true)
+        case .openHistory:recovery.unavailable(path:"intent.openHistory",history:true)
         case .openField:openField()
         case .openFieldAt(let name):openField(focusName:name)
         case .openWebsite(let link):owner.openWebsite(link.url)
@@ -938,10 +862,7 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
         // CKP-SHELL-33 (D186): an attached status-item or ignition open starts with the launch rack.
         entrance = fromStatusItem && !owner.shell.detached ? .fromIcon : .fade
         wantsVisible=true
-        attempt += 1
-        // A new click starts its own grace period and opens at once. Recovery contract: it does not reset the rebuild
-        // budget; only sustained verified health does.
-        cancelRecoveryTimers(); rebuilding=false; retriedOpen=false; repairNoticed=false; noticePath=""; failureClosesPage=false
+        recovery.beginOpen()
         DiagnosticsLog.shared.info("cockpit", "open requested source=\(fromStatusItem ? "status-item" : "other") pending=\(showTask != nil)")
         guard showTask == nil else { return }
         // G3-42: open stages in the timing log are measured from here, before the settings hop.
@@ -972,15 +893,15 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
     /// The page closes through its normal transition; an open still waiting for its page is just cancelled.
     func requestClose() {
         DiagnosticsLog.shared.info("cockpit", "close requested pageOpened=\(pageOpened)")
-        cancelRecoveryTimers(); rebuilding=false
+        recovery.cancelPresentation()
         if pageOpened { owner.coordinator?.requestClose() } else { hide() }
     }
     func render() { fallback?.render() } // typed event delivery itself owns WK display.
     func hide() {
-        if wantsVisible || pageOpened { DiagnosticsLog.shared.info("cockpit", "closed pageOpened=\(pageOpened) rebuilding=\(rebuilding)") }
+        if wantsVisible || pageOpened { DiagnosticsLog.shared.info("cockpit", "closed pageOpened=\(pageOpened) rebuilding=\(recovery.rebuilding)") }
         wantsVisible = false
         owner.deckTape?(nil)
-        cancelRecoveryTimers(); rebuilding=false
+        recovery.cancelPresentation()
         onShowingChanged?()
         showTask?.cancel()
         showTask = nil
@@ -989,131 +910,7 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
         pageOpened = false
         fallback?.hide()
     }
-    private func cancelRecoveryTimers() {
-        noticeTimer?.cancel(); noticeTimer=nil; retryTimer?.cancel(); retryTimer=nil; rebuildTimer?.cancel(); rebuildTimer=nil
-    }
-    /// Recovery contract: a page that ended. Only a dead page is rebuilt, within the budget; a privacy disposal builds a
-    /// fresh page at once and says nothing; a damaged bundle or another page contract asks for repair. The generic
-    /// notice is only for a dead page whose budget is spent, which has nothing left to show.
-    private func pageFailed(_ failure: CockpitWindowFailure) {
-        let path="page."+failure.rawValue,recovery=failure.recovery
-        let initiatedInForeground=isForeground()
-        lastEventWasOpen = false
-        CockpitFailureLog.record("unavailable path=\(path) wantsVisible=\(wantsVisible) foreground=\(initiatedInForeground) pageOpened=\(pageOpened) "
-            + "sinceLaunchMs=\(CockpitFailureLog.msSinceLaunch) engine=[\(owner.coordinator?.diagnosticState ?? "no-coordinator")] "
-            + "recovery=\(recovery.rawValue) attempts=\(budget.attempts.count)")
-        guard wantsVisible, !repairNoticed else { return }
-        switch recovery {
-        case .repair:
-            // A rebuild cannot mend the bundle: say so now, and admit the bundle afresh at the next open.
-            cancelRecoveryTimers(); rebuilding=false; repairNoticed=true
-            noticePath=path
-            owner.verifiedBundle=nil
-            presentNotice(history:false,initiatedInForeground:initiatedInForeground)
-        case .privacy:
-            CockpitFailureLog.record("page-rebuild privacy delayMs=0 after=\(path)")
-            scheduleRebuild(afterMs:0,path:path)
-        case .rebuild:
-            switch budget.pageFailed(at:now()) {
-            case .rebuild(let delay,let number):
-                CockpitFailureLog.record("page-rebuild attempt=\(number) delayMs=\(delay) after=\(path)")
-                DiagnosticsLog.shared.notice("cockpit", "rebuild n=\(number) delayMs=\(delay) cause=\(path)")
-                scheduleRebuild(afterMs:delay,path:path)
-            case .cooldown(let probe):
-                // The budget is spent and the dead page left nothing on screen: the one case for the generic notice.
-                // The cooldown probe still runs while the cockpit is wanted (Cancel in the notice retires it).
-                noticeTimer?.cancel(); noticeTimer=nil; retryTimer?.cancel(); retryTimer=nil
-                if !CockpitUnavailableNotice.isBundleProblem(path:noticePath) { noticePath=path }
-                CockpitFailureLog.record("page-rebuild cooldown probeAfterMs=\(probe) after=\(path)")
-                scheduleRebuild(afterMs:probe,path:path)
-                presentNotice(history:false,initiatedInForeground:initiatedInForeground)
-            }
-        }
-    }
-    private func scheduleRebuild(afterMs delay:UInt64,path:String) {
-        rebuilding=true
-        rebuildTimer?.cancel()
-        let scheduledFor=attempt
-        rebuildTimer=CockpitConsoleTimer(cancel:schedule(delay) { [weak self] in
-            guard let self,self.attempt == scheduledFor else { return }
-            self.rebuildTimer=nil
-            guard self.wantsVisible,self.rebuilding,!self.pageOpened else { return }
-            self.rebuilding=false // the dead page has closed by now; what the new open reports is its own
-            CockpitFailureLog.record("page-rebuild open after=\(path)")
-            self.owner.coordinator?.open()
-        })
-    }
-    /// G3-66: a failed open (no page could be shown yet) is only worth a notice when it lasts. The log line is written for
-    /// every failure, with the path, the time since launch and the engine's state. An open that finds no engine context
-    /// yet is completed by the first context (the coordinator keeps it pending). A later successful open drops the
-    /// notice; a failure that outlasts the grace period is announced. Page failures go through `pageFailed`.
-    private func unavailable(path:String,history:Bool=false) {
-        // The open already being waited on reports again (a late open step): that says nothing new and must not
-        // undo a recovery already seen. Decided before any state changes, so it cannot race the open event.
-        // The coordinator closes the page right after a feature failure; that close is the failure's, not the user's.
-        if wantsVisible, path == CockpitUnavailableReason.featureFailure.path { failureClosesPage = true }
-        if noticeTimer != nil, !history {
-            // macrevc-887-2: a failure that follows a pending open (open.noDelivery, then the bundle error when the first
-            // context delivers it) is the more meaningful cause. It is named in the log and in the notice, without
-            // restarting the grace period. A bundle problem is never replaced by a milder cause.
-            // b8-owner-63: a slow cause (an engine still starting, a read that timed out) never replaces a real one; a real
-            // failure that follows a slow one replaces it and gets the short grace, not what is left of the long deadline.
-            let milder = CockpitUnavailableNotice.isSlow(path: path) && !CockpitUnavailableNotice.isSlow(path: noticePath)
-            if wantsVisible, path != noticePath, !CockpitUnavailableNotice.isBundleProblem(path: noticePath), !milder {
-                CockpitFailureLog.record("unavailable path=\(path) wantsVisible=\(wantsVisible) foreground=\(isForeground()) pageOpened=\(pageOpened) "
-                    + "sinceLaunchMs=\(CockpitFailureLog.msSinceLaunch) engine=[\(owner.coordinator?.diagnosticState ?? "no-coordinator")] attempts=\(budget.attempts.count) during-grace=true")
-                let escalates = CockpitUnavailableNotice.isSlow(path: noticePath) && !CockpitUnavailableNotice.isSlow(path: path)
-                noticePath = path
-                if escalates { armNotice(grace: noticeGrace, initiatedInForeground: isForeground()) }
-            }
-            // G3-95: a pending open that started this grace period spent no retry; a retryable failure that follows it
-            // (a context the bridge could not use, a page that could not be made) gets the one quiet retry.
-            scheduleOpenRetry(path:path)
-            return
-        }
-        lastEventWasOpen = false
-        let initiatedInForeground=isForeground()
-        // A failure in the background or after a close shows nothing, so the log is all there is.
-        CockpitFailureLog.record("unavailable path=\(path) wantsVisible=\(wantsVisible) foreground=\(initiatedInForeground) pageOpened=\(pageOpened) "
-            + "sinceLaunchMs=\(CockpitFailureLog.msSinceLaunch) engine=[\(owner.coordinator?.diagnosticState ?? "no-coordinator")] attempts=\(budget.attempts.count)")
-        guard wantsVisible else { return }
-        if !history, !CockpitUnavailableNotice.isBundleProblem(path:noticePath) { noticePath=path } // a bundle cause is never replaced by a milder one; the cause that starts the grace period; a later non-page cause replaces it above
-        if history { presentNotice(history:true,initiatedInForeground:initiatedInForeground); return }
-        scheduleOpenRetry(path:path)
-        // b8-owner-63: a slow engine gets the long deadline; the page stays open, says it is busy, and the read is retried.
-        armNotice(grace: CockpitUnavailableNotice.isSlow(path: path) ? slowDeadline : noticeGrace, initiatedInForeground: initiatedInForeground)
-    }
-    /// The notice grace timer of the current failure episode; a later arm replaces it.
-    private func armNotice(grace: Duration, initiatedInForeground: Bool) {
-        noticeTimer?.cancel()
-        let epoch=openCount
-        noticeTimer=CockpitConsoleTimer(cancel:schedule(CockpitScheduling.milliseconds(grace)) { [weak self] in
-            guard let self else { return }
-            self.noticeTimer=nil; self.retryTimer?.cancel(); self.retryTimer=nil
-            guard !(self.openCount != epoch && self.lastEventWasOpen) else { return } // a page opened and nothing failed after it: recovered
-            self.presentNotice(history:false,initiatedInForeground:initiatedInForeground)
-        })
-    }
-    /// G3-95: a failed open that nothing else retries (no client yet, a context the bridge could not use, a page that
-    /// could not be made) gets one more open after a short wait, inside the grace period. A bundle problem will not
-    /// change in 700 ms, and a no-context open is already completed by the first context.
-    private func scheduleOpenRetry(path:String) {
-        guard !retriedOpen,path.hasPrefix("open.") || path.hasPrefix("adopt."),path != CockpitUnavailableReason.noDelivery.path,
-              !CockpitUnavailableNotice.isBundleProblem(path:path) else { return }
-        retriedOpen=true
-        let scheduledFor=attempt
-        retryTimer=CockpitConsoleTimer(cancel:schedule(CockpitScheduling.milliseconds(Self.openRetryDelay)) { [weak self] in
-            guard let self,self.attempt == scheduledFor,self.wantsVisible,self.noticeTimer != nil,!self.pageOpened else { return }
-            self.retryTimer=nil
-            CockpitFailureLog.record("open-retry after=\(path)")
-            self.owner.coordinator?.open()
-        })
-    }
-    private func presentNotice(history:Bool,initiatedInForeground:Bool) {
-        let bundleProblem=CockpitUnavailableNotice.isBundleProblem(path:noticePath)
-        let slow = !history && CockpitUnavailableNotice.isSlow(path:noticePath)
-        CockpitFailureLog.record("notice-shown cause=\(history ? "history" : noticePath.isEmpty ? "unknown" : noticePath) bundleProblem=\(bundleProblem) foreground=\(initiatedInForeground) attempts=\(budget.attempts.count) retriedOpen=\(retriedOpen) slow=\(slow)")
-        let notice=CockpitUnavailableNotice(history:history,bundleProblem:bundleProblem,slow:slow)
+    private func presentNotice(_ notice: CockpitUnavailableNotice, initiatedInForeground: Bool) {
         // An injected notice sink (tests, verification) gets it at once, so its order against the recovery timers is exact.
         if let requestNotice { if initiatedInForeground { requestNotice(notice) }; return }
         Task { @MainActor [weak self] in
@@ -1122,7 +919,7 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
             let alert=NSAlert();alert.messageText=english ? "Cockpit unavailable" : "驾驶舱暂不可用"
             // b8-owner-63: the copy names the cause it has. Nothing here is a tool-authorization failure, so none sends the
             // user to check tool access.
-            alert.informativeText=history
+            alert.informativeText=notice.history
                 ? (english ? "History is unavailable in this candidate. Open Settings to check connected tools." : "当前候选版尚无历史窗口，请打开设置查看已连接工具。")
                 : notice.bundleProblem
                 ? (english ? "Bundled cockpit content is missing or damaged. Reinstall this candidate." : "驾驶舱随附内容缺失或损坏，请重新安装候选版。")
