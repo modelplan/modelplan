@@ -818,13 +818,17 @@ public final class CockpitBridgeState {
   }
   // MARK: te-hardware v1 (P2-22)
 
-  /// The view a hardware input must name and a frame must carry. bridge.ts (`hardwareView`) builds the same string.
+  /// The view a hardware input must name and a frame must carry. bridge.ts (`hardwareView`) builds the same string. It
+  /// starts with the page: a replaced page has the same engine context and the same first revision.
   struct HardwareView: Equatable { let context: String, viewRevision: Int }
   /// Nil once the page is gone.
   var hardwareView: HardwareView? {
     guard !disposed, viewRevision <= Self.maximumSafeInteger else { return nil }
-    return .init(context: "\(context.sessionID.uuidString)/\(context.generation)/\(context.storeEpoch)", viewRevision: Int(viewRevision))
+    return .init(context: "\(hardwarePage)\(context.sessionID.uuidString)/\(context.generation)/\(context.storeEpoch)", viewRevision: Int(viewRevision))
   }
+  private var hardwarePage: String { pageID.uuidString + "/" }
+  /// Whether the input was made on a frame of this page, in whatever view.
+  func isOfThisPage(_ input: HardwareInput) -> Bool { input.context.hasPrefix(hardwarePage) }
   private static let maximumSafeInteger: UInt64 = 9_007_199_254_740_991
   /// One input of the native shell, with the window state it was made in, and the host sequence that names it. Like shell
   /// state and visibility, a page cleared to an unknown floor takes it (its Close key works during an engine restart).
