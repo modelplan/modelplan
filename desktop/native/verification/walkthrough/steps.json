@@ -368,17 +368,17 @@
         },
         {
           "op": "await",
-          "target": "label:Show Quota Gauges",
+          "target": "ax:dock.sliver",
           "timeout": 12
         }
       ],
       "shot": {
-        "crop": "window-of:label:Show Quota Gauges",
-        "window": "window-of:label:Show Quota Gauges"
+        "crop": "window-of:ax:dock.sliver",
+        "window": "window-of:ax:dock.sliver"
       },
       "checks": [
         {
-          "opened": "label:Show Quota Gauges"
+          "opened": "ax:dock.sliver"
         },
         {
           "absent": "ax^:dock.subscription."
@@ -397,7 +397,7 @@
       "actions": [
         {
           "op": "hover",
-          "target": "label:Show Quota Gauges",
+          "target": "ax:dock.sliver",
           "seconds": 2
         },
         {
@@ -460,7 +460,7 @@
           "opened": "ax^:dock.subscription."
         },
         {
-          "absent": "label:Show Quota Gauges"
+          "absent": "ax:dock.sliver"
         }
       ]
     },
@@ -963,7 +963,7 @@
     {
       "id": "widget-size-S",
       "title": "TE Widget size S",
-      "expected": "The Deck’s Quota Gauges Size menu sets each tile to 48 by 48 points.",
+      "expected": "The Deck’s Quota Bar Size menu sets each tile to 48 by 48 points.",
       "requires": [
         "cockpit-widget-visible"
       ],
@@ -971,8 +971,8 @@
         {
           "op": "chooseWidgetSize",
           "deck": "window:ModelPlan",
-          "menu": "label:Quota Gauges Size",
-          "item": "label:Small",
+          "menu": "ax:deck.menu.size",
+          "item": "ax:deck.menu.size.small",
           "size": [
             48,
             48
@@ -999,7 +999,7 @@
     {
       "id": "widget-size-L",
       "title": "TE Widget size L",
-      "expected": "The Deck’s Quota Gauges Size menu sets each tile to 64 by 64 points.",
+      "expected": "The Deck’s Quota Bar Size menu sets each tile to 64 by 64 points.",
       "requires": [
         "widget-size-S"
       ],
@@ -1007,8 +1007,8 @@
         {
           "op": "chooseWidgetSize",
           "deck": "window:ModelPlan",
-          "menu": "label:Quota Gauges Size",
-          "item": "label:Large",
+          "menu": "ax:deck.menu.size",
+          "item": "ax:deck.menu.size.large",
           "size": [
             64,
             64
@@ -1035,7 +1035,7 @@
     {
       "id": "widget-size-M",
       "title": "TE Widget size M",
-      "expected": "The Deck’s Quota Gauges Size menu sets each tile to 56 by 56 points.",
+      "expected": "The Deck’s Quota Bar Size menu sets each tile to 56 by 56 points.",
       "requires": [
         "widget-size-L"
       ],
@@ -1043,8 +1043,8 @@
         {
           "op": "chooseWidgetSize",
           "deck": "window:ModelPlan",
-          "menu": "label:Quota Gauges Size",
-          "item": "label:Medium",
+          "menu": "ax:deck.menu.size",
+          "item": "ax:deck.menu.size.medium",
           "size": [
             56,
             56
@@ -1197,6 +1197,12 @@
             "within": "window:ModelPlan",
             "match": "label:Today"
           }
+        },
+        {
+          "opened": "label^:Quota · "
+        },
+        {
+          "nonblank": "label^:Quota · "
         }
       ]
     },
@@ -1235,6 +1241,12 @@
             "within": "window:ModelPlan",
             "match": "label:7 days"
           }
+        },
+        {
+          "opened": "label^:Quota · "
+        },
+        {
+          "nonblank": "label^:Quota · "
         }
       ]
     },
@@ -1273,6 +1285,12 @@
             "within": "window:ModelPlan",
             "match": "label:30 days"
           }
+        },
+        {
+          "opened": "label^:Quota · "
+        },
+        {
+          "nonblank": "label^:Quota · "
         }
       ]
     },
@@ -1304,6 +1322,12 @@
       "checks": [
         {
           "on": "label^:1 · "
+        },
+        {
+          "opened": "label^:Quota · "
+        },
+        {
+          "nonblank": "label^:Quota · "
         }
       ],
       "requirement": "D75 feature journeys"
@@ -1336,6 +1360,12 @@
       "checks": [
         {
           "on": "label:All"
+        },
+        {
+          "opened": "label^:Quota · All"
+        },
+        {
+          "nonblank": "label^:Quota · All"
         }
       ],
       "requirement": "D75 feature journeys"
@@ -1375,6 +1405,18 @@
       "checks": [
         {
           "on": "label:Usage"
+        },
+        {
+          "opened": "label^:Usage · "
+        },
+        {
+          "nonblank": "label^:Usage · "
+        },
+        {
+          "rows": {
+            "target": "label^:Usage · ",
+            "min": 3
+          }
         }
       ],
       "requirement": "D75 feature journeys",
@@ -1408,6 +1450,12 @@
       "checks": [
         {
           "on": "label:Models"
+        },
+        {
+          "opened": "label^:Models · "
+        },
+        {
+          "nonblank": "label^:Models · "
         }
       ],
       "requirement": "D75 feature journeys",
@@ -1520,6 +1568,12 @@
       "checks": [
         {
           "on": "label:Where"
+        },
+        {
+          "opened": "label^:Where · "
+        },
+        {
+          "nonblank": "label^:Where · "
         }
       ],
       "requirement": "D75 feature journeys",
@@ -1553,6 +1607,9 @@
       "checks": [
         {
           "on": "label^:Alerts"
+        },
+        {
+          "opened": "value~:unread"
         }
       ],
       "requirement": "D75 feature journeys",

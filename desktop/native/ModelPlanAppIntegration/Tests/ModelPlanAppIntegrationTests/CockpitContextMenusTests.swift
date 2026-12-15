@@ -22,6 +22,13 @@ import ModelPlanSettings
         for item in english.items + chinese.items where !item.isSeparatorItem { XCTAssertFalse(item.title.contains("Reload")) }
     }
 
+    func testSizeMenuItemsCarryStableAccessibilityIdentifiers() throws {
+        let value = menu(.english) { _ in }.menu
+        XCTAssertEqual(value.items[2].accessibilityIdentifier(), "deck.menu.size")
+        XCTAssertEqual(try XCTUnwrap(value.items[2].submenu).items.map { $0.accessibilityIdentifier() },
+                       ["deck.menu.size.small", "deck.menu.size.medium", "deck.menu.size.large"])
+    }
+
     func testCockpitMenuActionsAndCurrentSizeCheckmark() throws {
         var log: [String] = []
         let value = menu(.english, size: .large) { log.append($0) }

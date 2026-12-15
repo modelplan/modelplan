@@ -86,6 +86,7 @@ def matcher(target):
         "label~": lambda n: any(value in str(n.get(k) or "") for k in ("label", "title")),
         "title^": lambda n: str(n.get("title", "")).startswith(value),
         "value": lambda n: n.get("value") == value,
+        "value~": lambda n: value in str(n.get("value") or ""),
         "dom^": lambda n: str(n.get("dom", "")).startswith(value),
         "role": lambda n: n.get("role") == value,
         "subrole": lambda n: n.get("subrole") == value,
@@ -555,7 +556,8 @@ class Walkthrough:
                 self.await_target(menu, 5)
                 self.op_hover({"target": menu})
                 self.await_target(item, 5)
-                self.op_press({"by": "title", "value": item.split(":", 1)[1]})
+                kind, _, value = item.partition(":")
+                self.op_press({"by": "id" if kind == "ax" else "title", "value": value})
             except WalkthroughError as error:
                 failure = error
                 self.op_key({"name": "escape"})
@@ -734,6 +736,13 @@ class Walkthrough:
             if gaps:
                 raise WalkthroughError("transparent hairline inside the window silhouette at row(s) %s of %s"
                                        % (", ".join("%d (%d%% wide)" % (row, round(f * 100)) for row, f in gaps[:6]), window))
+        if kind == "rows":
+            node = resolve(tree, value["target"])
+            if node is None:
+                raise WalkthroughError("page content missing: " + value["target"])
+            if len(node.get("children") or []) < value["min"]:
+                raise WalkthroughError("page %s has %d rows, expected at least %d" %
+                                       (value["target"], len(node.get("children") or []), value["min"]))
         if kind == "nonblank":
             node = resolve(tree, value)
             if node is None:

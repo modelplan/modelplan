@@ -64,12 +64,13 @@
     "targets": {
       "zh-Hans": {
         "Settings…": "设置…",
-        "label:Show Quota Gauges": "label:显示额度仪表",
-        "label:Quota Gauges Size": "label:额度仪表大小",
-        "label:Small": "label:小",
-        "label:Medium": "label:中",
-        "label:Large": "label:大",
         "label:Quota": "label:额度",
+        "label^:Quota · ": "label^:额度 · ",
+        "label^:Quota · All": "label^:额度 · 全部",
+        "label^:Usage · ": "label^:用量 · ",
+        "label^:Models · ": "label^:模型 · ",
+        "label^:Where · ": "label^:去向 · ",
+        "value~:unread": "value~:未读",
         "label:Usage": "label:用量",
         "label:Where": "label:去向",
         "label:Models": "label:模型",
