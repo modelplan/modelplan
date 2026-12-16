@@ -115,6 +115,7 @@ export function refresh(c: TE, deliveredAt: number) {
       marker.style.left = marker.dataset.tapeLeft!;
       if (marker.dataset.tapeRight) marker.style.right = marker.dataset.tapeRight;
     }
+    for (const mark of c.lower.querySelectorAll<HTMLElement>('[data-now-left]')) mark.style.left = mark.dataset.nowLeft + 'px';
     for (const column of c.lower.querySelectorAll<HTMLElement>('[data-role=te-usage-bar]')) {
       column.style.setProperty('--te-bar-height', column.dataset.height! + 'px');
     }
@@ -194,24 +195,86 @@ export function animateReadings(c: TE) {
 }
 
 /** The page turn: the new content wipes down the glass. The glass and its frame stay; only what is drawn on them moves, so the plate behind never shows. */
-export function wipePage(c: TE) {
+/** What is drawn now, kept so the old page stays under the wipe (the prototype's refresh()). */
+export function snapshotGlass(c: TE): HTMLElement[] {
+  return [c.top, c.lower].map(part => part.cloneNode(true) as HTMLElement);
+}
+
+export function wipePage(c: TE, before: HTMLElement[] = []) {
   c.screenMotion?.cancel();
+  const fade0 = c.root.dataset.reduceMotion === 'true';
+  const ghosts = fade0 ? [] : [c.top, c.lower].flatMap((part, index) => {
+    const old = before[index];
+    if (!old) return [];
+    // The old page sits under the new content (z-index -1 above the glass colour) and is removed when the wipe is done.
+    // A role also selects paint (chart bars, trend, page index), so it stays under a name that no live query reads.
+    const liveAttributes = ['id', 'data-role', 'data-act'];
+    for (const node of [old, ...old.querySelectorAll<HTMLElement>('[id], [data-role], [data-act]')]) {
+      if (node.dataset.role) node.dataset.snapshotRole = node.dataset.role;
+      liveAttributes.forEach(name => node.removeAttribute(name));
+    }
+    // Keep the same paint rules with separate class names for the snapshot glass, title and Usage content.
+    const glass = part === c.top ? 'top' : 'lower';
+    old.classList.replace('te-' + glass, 'te-snapshot-' + glass);
+    for (const name of ['screen-title', 'usage-row', 'usage-rows', 'usage-labels', 'usage-chart', 'usage-slot']) {
+      for (const node of old.querySelectorAll('.te-' + name)) {
+        node.classList.replace('te-' + name, 'te-snapshot-' + name);
+      }
+    }
+    // The ghost stands beside the live glass. The live glass is clear during the wipe so the old page shows through.
+    const wrapper = document.createElement('div');
+    wrapper.className = 'te-ghost';
+    wrapper.inert = true;
+    wrapper.setAttribute('aria-hidden', 'true');
+    wrapper.style.left = part.offsetLeft + 'px'; wrapper.style.top = part.offsetTop + 'px';
+    wrapper.style.width = part.offsetWidth + 'px'; wrapper.style.height = part.offsetHeight + 'px';
+    Object.assign(old.style, { width: '100%', height: '100%', margin: '0', boxSizing: 'border-box' });
+    wrapper.append(old);
+    // The wrapper carries the glass itself, so the bare glass keeps its colour while the old content is cut away.
+    const glassStyle = getComputedStyle(part);
+    wrapper.style.background = glassStyle.backgroundColor;
+    wrapper.style.borderRadius = glassStyle.borderRadius;
+    part.style.background = 'transparent';
+    c.screen.style.isolation = 'isolate';
+    c.screen.append(wrapper);
+    return [{ part, wrapper, old }];
+  });
+  const clear = () => {
+    if (!ghosts.length) return;
+    ghosts.splice(0).forEach(({ part, wrapper }) => { wrapper.remove(); part.style.removeProperty('background'); });
+    c.screen.style.removeProperty('isolation');
+  };
   const fade = c.root.dataset.reduceMotion === 'true';
   const frame = c.screen.getBoundingClientRect();
   const height = frame.height || 1;
+  // When the wipe line crosses a box, as shares of the sweep over the screen, and how much of the box lies above the line then.
+  const crossing = (box: DOMRect) => {
+    const from = Math.min(1, Math.max(0, (box.top - frame.top) / height));
+    const to = Math.min(1, Math.max(from, (box.bottom - frame.top) / height));
+    const above = (at: number) => Math.min(100, Math.max(0, (frame.top + at * height - box.top) / (box.height || 1) * 100));
+    return { from, to, first: above(from), last: above(to) };
+  };
   const animations = [...c.top.children, ...c.lower.children].flatMap(element => {
     const box = element.getBoundingClientRect();
     if (!box.height) return [];
     // Each piece uncovers while the wipe line crosses it, so together they read as one sweep over the screen.
-    const from = Math.min(1, Math.max(0, (box.top - frame.top) / height)), to = Math.min(1, Math.max(from, (box.bottom - frame.top) / height));
+    const { from, to, first, last } = crossing(box);
     return [element.animate(fade ? [{ opacity: 0 }, { opacity: 1 }] : [
       // The box is wider than the piece: the title's white bar stands 7 px outside it and must not be cut (designer, #1863).
-      { clipPath: 'inset(0 -30px 100% -30px)', offset: 0 }, { clipPath: 'inset(0 -30px 100% -30px)', offset: from },
-      { clipPath: 'inset(0 -30px 0 -30px)', offset: to }, { clipPath: 'inset(0 -30px 0 -30px)', offset: 1 }],
+      ...[[0, first], [from, first], [to, last], [1, last]].map(([offset, shown]) =>
+        ({ clipPath: `inset(0 -30px ${100 - shown!}% -30px)`, offset }))],
     // The prototype's own time and curve (D26 refresh()).
     fade ? { duration: 150, easing: 'ease-out' } : { duration: 170, easing: 'cubic-bezier(.2,.7,.2,1)' })];
   });
-  c.screenMotion = { cancel: () => animations.forEach(animation => animation.cancel()) };
+  // The glass is clear during the wipe, so the old page must leave above the same line: the two pages never show at one place.
+  for (const { old } of ghosts) {
+    const { from, to, first, last } = crossing(old.getBoundingClientRect());
+    animations.push(old.animate([[0, first], [from, first], [to, last], [1, last]].map(([offset, gone]) =>
+      ({ clipPath: `inset(${gone}% -30px 0 -30px)`, offset })),
+    { duration: 170, easing: 'cubic-bezier(.2,.7,.2,1)', fill: 'forwards' }));
+  }
+  c.screenMotion = { cancel: () => { animations.forEach(animation => animation.cancel()); clear(); } };
+  Promise.all(animations.map(animation => animation.finished.catch(() => undefined))).then(clear);
 }
 
 export function moveForm(c: TE, open: boolean) {
