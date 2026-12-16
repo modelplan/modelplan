@@ -2367,10 +2367,23 @@ test("D482 shared examples: reviewClass answers every example of review-routing.
 test("post-merge audits always cover gate policy and each required workflow", () => {
   assert.equal(R.auditGatePath?.("scripts/workflow-policy.mjs"), true);
   for (const path of R.QUEUE_WORKFLOWS) assert.equal(R.auditGatePath(path), true, path);
-  assert.equal(R.auditGatePath(".github/workflows/runner-smoke.yml"), true);
   assert.equal(R.auditGatePath("scripts/changelog.mjs"), true);
   assert.equal(R.auditGatePath(".github/workflows/te-fidelity-report.yml"), false);
   assert.equal(R.auditGatePath("cli/logic.go"), false);
+});
+
+test("post-merge audits always cover the CLI pin checks run on the PR head", () => {
+  for (const name of ["check_cli_pin_consistency.py", "test_cli_pin_consistency.py"]) {
+    const path = `desktop/native/tools/distribution/${name}`;
+    assert.equal(R.auditGatePath(path), true, path);
+  }
+});
+
+test("a routine runner-smoke edit is tier 0 before merge and mandatory after merge", () => {
+  const files = [file(".github/workflows/runner-smoke.yml", { patch: "@@ -1 +1 @@\n-timeout-minutes: 5\n+timeout-minutes: 10" })];
+  const route = R.prReview({ paths: R.prPaths(files), files, codexDecides: true, localScope: "sensitive" });
+  assert.deepEqual([route.cls, route.tier], [R.NORMAL, 0]);
+  assert.equal(R.auditGatePath(files[0].filename), true);
 });
 
 test("D520 gate: an owner-reported UI-only PR lands on the GLM verdict; reader and CI owner PRs still need a Codex lane", () => {

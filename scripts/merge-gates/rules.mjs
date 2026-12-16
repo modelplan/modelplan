@@ -307,13 +307,22 @@ const ROUTING_AREAS = reviewRouting.areas.map((a) => ({ area: a.area, re: new Re
 // The post-merge audit also covers workflows that supply required results. A
 // routine test leg in one of those workflows keeps its ordinary review routing.
 const GATE_PATH = ROUTING_AREAS.find(({ area }) => area === "gates-ci").re;
+const AUDIT_ONLY_GATE_PATHS = [
+  /^\.github\/workflows\/(dependency-wake|mac-tail|runner-smoke|train)[^/]*$/i,
+  /^scripts\/(ci-pool|train)\/|^scripts\/(dependency-wake|workflow-policy|mac-ci-routing|check-source-policy|check-pr-body|check-font-pack|check-porthole-pack|check-visual-pack|check-i18n-pairs)\.mjs$/i,
+  /^scripts\/(mac-ci-routing|step-timeout-baseline|i18n-pairs-allow)\.json$|^scripts\/(pr_open_gate_lint|third-party-notices)\.py$/i,
+  /^desktop\/native\/tools\/ci\/[^/]+$|^source-policy\.json$/i,
+];
 const REQUIRED_CHECK_PATHS = new Set([
   ...QUEUE_WORKFLOWS,
   ...Object.keys(ciChecks.workflows),
   "scripts/changelog.mjs", // repo-checks runs its validation mode.
+  // repo-checks runs these from its detached PR-head checkout.
+  "desktop/native/tools/distribution/check_cli_pin_consistency.py",
+  "desktop/native/tools/distribution/test_cli_pin_consistency.py",
 ]);
 export function auditGatePath(path) {
-  return !TEST_RE.test(path) && (GATE_PATH.test(path) || REQUIRED_CHECK_PATHS.has(path));
+  return !TEST_RE.test(path) && (GATE_PATH.test(path) || AUDIT_ONLY_GATE_PATHS.some((pattern) => pattern.test(path)) || REQUIRED_CHECK_PATHS.has(path));
 }
 export const NORMAL = "normal";
 export const IMPORTANT = "important";
