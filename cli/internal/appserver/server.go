@@ -27,7 +27,10 @@ type Handler struct {
 	ExtraCapabilities []string
 	Query             bool
 	Private           bool
-	Handle            func(context.Context, json.RawMessage, Stamp) (Reply, error)
+	// Control requests are admitted beside the ordinary ones, so a busy engine never refuses
+	// them. The reply is small and carries no data.
+	Control bool
+	Handle  func(context.Context, json.RawMessage, Stamp) (Reply, error)
 }
 
 type Reply struct {
@@ -46,7 +49,12 @@ type Config struct {
 	Handlers         map[string]Handler
 	SessionStarted   func()
 	RefreshDecisions func() []wire.RefreshDecision
-	LastErrorClass   func() string // a fixed class from store, for diagnostics/get
+	// SystemSignal receives what the app saw before this session, ahead of SessionStarted.
+	SystemSignal func(wire.SystemSignal)
+	// HoldUpdates: ordinary row updates wait, after a wake. The backend signals a change when the
+	// wait ends, and the subscriber then gets one update. Nil never holds.
+	HoldUpdates    func() bool
+	LastErrorClass func() string // a fixed class from store, for diagnostics/get
 	// DesktopNoticeMarksPath enables desktop notices for a writable app engine.
 	DesktopNoticeMarksPath string
 	DesktopPaceRule        DesktopPaceRule
@@ -77,6 +85,7 @@ type Server struct {
 	view                                            View
 	unread                                          unreadLedger
 	unreadTimer                                     *time.Timer
+	unreadAcknowledged                              bool // the user's own change: sent even while updates are held
 	noticeSettings                                  *wire.DesktopNoticeSettings
 	notices                                         noticeState
 	noticeTimer                                     *time.Timer
@@ -485,7 +494,7 @@ func (s *Server) dispatch(r wire.Request) {
 		s.sendError(r.ID, wire.CodeMethodNotFound)
 		return
 	}
-	s.startPolicy(r, handler.Query, false, true, handler.Private, handler.Timeout, func(ctx context.Context) (Reply, error) {
+	s.startPolicy(r, handler.Query, handler.Control, !handler.Control, handler.Private, handler.Timeout, func(ctx context.Context) (Reply, error) {
 		stamp := s.currentStamp()
 		var unread *wire.UnreadState
 		reply, err := handler.Handle(context.WithValue(ctx, boundViewKey{}, func(ctx context.Context) (View, error) {
@@ -672,7 +681,7 @@ func (s *Server) startPolicy(r wire.Request, query, control, data, private bool,
 
 func (s *Server) initialize(r wire.Request) {
 	p, err := params[wire.InitializeParams](r.Params)
-	if err != nil || !validSession(p.SessionID) || p.AppVersion == "" || p.Capabilities == nil {
+	if err != nil || !validSession(p.SessionID) || p.AppVersion == "" || p.Capabilities == nil || !validSignals(p.Signals) {
 		s.sendError(r.ID, wire.CodeInvalidParams)
 		return
 	}
@@ -726,6 +735,12 @@ func (s *Server) initialize(r wire.Request) {
 		if err != nil {
 			s.sendError(r.ID, errorCode(err))
 			return
+		}
+		// Before the reply, so a later system/signal cannot be overtaken by these.
+		if s.config.SystemSignal != nil {
+			for _, signal := range p.Signals {
+				s.config.SystemSignal(signal)
+			}
 		}
 		caps := s.capabilities()
 		s.out.controlMessage(success(p.SessionID, r.ID, v.Stamp, nil, wire.InitializeResult{ProtocolVersion: wire.ProtocolVersion, ServerVersion: s.config.Version, Capabilities: caps}))
@@ -908,6 +923,7 @@ func (s *Server) readView(ctx context.Context, reuse bool) error {
 	if !validView(v) {
 		return ProtocolError{wire.CodeInternal}
 	}
+	held := s.config.HoldUpdates != nil && s.config.HoldUpdates()
 	s.mu.Lock()
 	if !s.initialized {
 		s.mu.Unlock()
@@ -923,6 +939,7 @@ func (s *Server) readView(ctx context.Context, reuse bool) error {
 	}
 	// Scheduling metadata does not constitute a new wire projection.
 	old.accountTodayDeadline = v.accountTodayDeadline
+	held = held && !s.unreadAcknowledged
 	now := time.Now()
 	unreadChanged := s.updateUnreadLocked(v, now)
 	noticesChanged := s.updateDesktopNoticesLocked(v)
@@ -966,6 +983,9 @@ func (s *Server) readView(ctx context.Context, reuse bool) error {
 	if changed && old.Health != v.Health {
 		s.out.controlMessage(notification(session, "engine/health", v.Stamp, nil, v.Health))
 	}
+	if held && !(changed && showAtOnce(old, v)) {
+		return nil // rowsPending sends it when the wait ends
+	}
 	if subscribed {
 		if err := s.backend.Publish(ctx, v.Stamp, func() error {
 			s.mu.Lock()
@@ -978,7 +998,7 @@ func (s *Server) readView(ctx context.Context, reuse bool) error {
 			publishAt := time.Now()
 			unread := s.unreadSnapshotLocked(publishAt)
 			notices := s.desktopNoticesLocked()
-			s.rowsPending = false
+			s.rowsPending, s.unreadAcknowledged = false, false
 			s.armAccountTodayDeadline(v)
 			s.armUnreadDeadlineLocked(publishAt)
 			s.mu.Unlock()

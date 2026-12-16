@@ -96,7 +96,7 @@ test('the English words are the prototype\'s', async ({ page }) => {
   const { legends } = await frame();
   expect(Object.fromEntries(legends.filter(({ partId }) => !/^key-(sub-|model-\d)/.test(partId)).map(({ partId, text }) => [partId, text]))).toEqual({
     'key-close': 'Close', 'key-all': 'All', 'key-next': 'Page', 'key-alert': 'Alerts', 'key-page-quota': 'Quota', 'key-page-usage': 'Usage',
-    'key-page-where': 'Projects', 'key-page-models': 'Models', 'key-model-more': 'More', 'key-range-today': 'Today', 'key-range-7d': '7d', 'key-range-30d': '30d' });
+    'key-page-where': 'Projects', 'key-page-models': 'Models', 'key-range-today': 'Today', 'key-range-7d': '7d', 'key-range-30d': '30d' });
 });
 
 test('a change of the print alone sends a frame, and a clear wipes it', async ({ page }) => {

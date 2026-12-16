@@ -18,6 +18,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/detect"
 	"github.com/modelplan/modelplan/cli/internal/digest"
 	"github.com/modelplan/modelplan/cli/internal/logindex"
+	"github.com/modelplan/modelplan/cli/internal/netproxy"
 	"github.com/modelplan/modelplan/cli/internal/publication"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/speed"
@@ -189,16 +190,18 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 			return nil, func() {}, err
 		}
 		handlers["cockpit/query"] = cockpit
-		scheduler = appserver.NewRefreshScheduler(ctx, appserver.RefreshConfig{Backend: shared, Paths: paths, Ticket: codexIndex.Ticket, Run: quota.ExecuteScopeRefresh, Observe: observeForAppIn(st, inventory), ObserveAfter: appserver.ObserveFirstDelay, Offline: options.Offline, ReadOnly: options.ReadOnly, Changed: shared.Notify, CredentialHold: func(provider string) (bool, time.Time) {
+		scheduler = appserver.NewRefreshScheduler(ctx, appserver.RefreshConfig{Backend: shared, Paths: paths, Ticket: codexIndex.Ticket, Run: quota.ExecuteScopeRefresh, Observe: observeForAppIn(st, inventory), ObserveAfter: appserver.ObserveFirstDelay, Offline: options.Offline, ReadOnly: options.ReadOnly, Changed: shared.Notify, NetworkChanged: netproxy.Default.Refresh, CredentialHold: func(provider string) (bool, time.Time) {
 			if server == nil {
 				return false, time.Time{}
 			}
 			return server.CredentialHold(provider)
 		}})
 		handlers["refresh/request"] = scheduler.Handler()
+		handlers["system/signal"] = scheduler.SignalHandler()
 		shared.RefreshDeadline = scheduler.PendingDeadline
+		shared.WithholdFailures = scheduler.WithholdFirstFailures
 		shared.CredentialSink = broker
-		broker.Changed = shared.Notify
+		broker.Changed, broker.UserRead = shared.Notify, scheduler.UserRead
 		closeBackend = scheduler.Close
 	}
 	if importer != nil {
@@ -238,18 +241,20 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 			fetcher.Start()
 		}
 	}
-	config := appserver.Config{Version: version, Backend: backend, Handlers: handlers,
-		SessionStarted: sessionStarted, RefreshDecisions: decisions, Now: clock, LastErrorClass: func() string {
-			state, err := st.State()
-			if err != nil {
-				return ""
-			}
-			return store.CleanLastError(state.LastError)
-		}}
-	if !options.ReadOnly {
-		config.DesktopNoticeMarksPath = filepath.Join(st.Dir, "desktop-notice-marks.json")
+	serverConfig := appserver.Config{Version: version, Backend: backend, Handlers: handlers, SessionStarted: sessionStarted, RefreshDecisions: decisions, Now: clock, LastErrorClass: func() string {
+		state, err := st.State()
+		if err != nil {
+			return ""
+		}
+		return store.CleanLastError(state.LastError)
+	}}
+	if scheduler != nil {
+		serverConfig.SystemSignal, serverConfig.HoldUpdates = scheduler.Signal, scheduler.HoldUpdates
 	}
-	server = appserver.New(config)
+	if !options.ReadOnly {
+		serverConfig.DesktopNoticeMarksPath = filepath.Join(st.Dir, "desktop-notice-marks.json")
+	}
+	server = appserver.New(serverConfig)
 	broker.Request = server.ReadCredential
 	if sources.Built != nil {
 		sources.Built(shared, scheduler)
