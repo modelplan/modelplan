@@ -631,10 +631,12 @@ import ModelPlanWire
     return DeckRig(page, try Deck())
   }
   private func openVisible(_ rig: DeckRig) async throws {
+    // The synthetic host owns visibility. Desktop occlusion is unrelated to frame retention
+    // and can otherwise skip both privacy tests under a headless WindowServer.
+    rig.page.verificationIgnoreDesktopOcclusion = true
     rig.page.open(); detachSyntheticLoad(rig.page)
     let window = try XCTUnwrap(rig.page.window)
-    for _ in 0..<150 where !window.occlusionState.contains(.visible) { try await Task.sleep(for: .milliseconds(20)) }
-    guard window.occlusionState.contains(.visible) else { throw XCTSkip("the window server reports the panel occluded") }
+    XCTAssertTrue(window.isVisible)
     try rig.ready(); rig.drain()
     XCTAssertTrue(rig.deck.installed)
   }
