@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 // D486/D736: hand a waiting owner compile to hosted macOS after five minutes.
+import { compileResult } from "./result.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { COMPILE_CONTEXT, isTrusted } from "../merge-gates/rules.mjs";
-import { compileRunHead, compileRunPr } from "../pr-review/sol.mjs";
+import { compileRunHead, compileRunIdentityProblem, compileRunPr } from "../pr-review/sol.mjs";
 
 export const OVERFLOW_MS = 5 * 60 * 1000;
 export const POLL_MS = 30 * 1000;
@@ -17,6 +18,7 @@ const SHA = /^[0-9a-f]{40}$/;
 const POLL_CANCEL_MS = 2000;
 const CANCEL_POLLS = 30;
 const hasRunner = (job) => Boolean(job.runner_id || job.runner_name);
+const pendingRequest = ({ run, jobs }) => QUEUED.has(run.status) && jobs.length === 0;
 const ownerJob = (jobs) => jobs.find((job) => job.name === "compile");
 
 // The head a mac-compile run is for, from the title main's run-name sets: "mac-compile <sha>" (workflow_run from the
@@ -59,7 +61,7 @@ export function overflowPlan({ pr, sha, statuses, others }) {
   if (statuses.some((s) => s.context === COMPILE_CONTEXT && ["success", "failure", "error"].includes(s.state))) {
     return no("mac-compile already has a result at this head");
   }
-  if (others.some(({ run, jobs }) => run.status !== "completed" || jobs.some((job) =>
+  if (others.some(({ run, jobs }) => (run.status !== "completed" && !pendingRequest({ run, jobs })) || jobs.some((job) =>
     (job.name === "compile-hosted" && job.conclusion !== "skipped") ||
     (job.name === "compile" && (hasRunner(job) || ["success", "failure", "timed_out"].includes(job.conclusion)))))) {
     return no("another Mac compile is active or has attempted this head");
@@ -90,19 +92,20 @@ async function eligibility(gh, pr, head, id) {
   const precheck = overflowPlan(eligibility);
   if (!precheck.dispatch) return precheck;
 
-  eligibility.statuses = await gh.all(`/commits/${head.sha}/statuses`, undefined, Infinity);
+  const proof = await compileResult(gh, pr.base.repo.full_name, head.sha, pr.number);
+  if (proof) eligibility.statuses.push(proof);
   const result = overflowPlan(eligibility);
   if (!result.dispatch) return result;
 
   const runs = await gh.all(`${workflow}/runs`, "workflow_runs", RUNS_SCAN);
   for (const run of runs) {
-    if (run.id === id || compileRunHead(run) !== head.sha || (compileRunPr(run) ?? pr.number) !== pr.number) continue;
-    const jobs = run.status === "completed" ? await gh.runJobs(run) : [];
+    if (run.id === id || compileRunIdentityProblem(run, pr.base.repo.full_name, head.sha, pr.number)) continue;
+    const jobs = await gh.runJobs(run);
     eligibility.others.push({ run, jobs });
     const decision = overflowPlan(eligibility);
     if (!decision.dispatch) return decision;
   }
-  return result;
+  return { ...result, pending: eligibility.others.filter(pendingRequest).map(({ run }) => run) };
 }
 
 // GitHub has no status-conditional cancel. Recheck the job immediately before requesting cancellation,
@@ -117,6 +120,27 @@ export async function moveToHosted(gh, watched, { now = Date.now, pause = sleep 
   const pr = await prFor(gh, head);
   const before = await eligibility(gh, pr, head, run.id);
   if (!before.dispatch) return before;
+  if (compileRunIdentityProblem(run, pr.base.repo.full_name, head.sha, pr.number)) {
+    return no("the watched run is outside this PR's Mac compile scope");
+  }
+  // Clear redundant requests while the watched run still owns the head's concurrency group.
+  for (const duplicate of before.pending) {
+    const current = await readRun(gh, duplicate.id);
+    if (current.run.status === "completed") continue;
+    if (current.run.run_attempt !== duplicate.run_attempt || !pendingRequest(current)) {
+      return no("a duplicate request started during the handoff");
+    }
+    await gh.post(`${runPath(duplicate.id)}/cancel`, undefined, { retry: false });
+    let stopped;
+    for (let poll = 0; poll < CANCEL_POLLS; poll++) {
+      stopped = await gh.get(runPath(duplicate.id));
+      if (stopped.status === "completed" || stopped.run_attempt !== duplicate.run_attempt) break;
+      await pause(POLL_CANCEL_MS);
+    }
+    if (stopped?.status !== "completed" || stopped.conclusion !== "cancelled" || stopped.run_attempt !== duplicate.run_attempt) {
+      return no("GitHub did not cancel the pending duplicate");
+    }
+  }
   const freshPr = await gh.get(`/pulls/${pr.number}`);
   const state = overflowPlan({ pr: freshPr, sha: head.sha, statuses: [], others: [] });
   if (!state.dispatch) return state;

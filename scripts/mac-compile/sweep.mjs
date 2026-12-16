@@ -8,6 +8,7 @@
 // A head whose pull_request events are less than SETTLE_MS old is left alone: the trigger and its mac-compile run are
 // normally still on their way. Pure decisions live in sweepPlan; main() does the reads and dispatches.
 import { compileRunHead, compileRunPr } from "../pr-review/sol.mjs";
+import { compileResult } from "./result.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { COMPILE_CONTEXT, CONTEXT, isTrusted, needsCompile, prPaths } from "../merge-gates/rules.mjs";
 
@@ -63,6 +64,12 @@ async function main(env) {
       if (!compileCandidate(files)) continue;
       const head = pr.head.sha;
       const statuses = (await gh.get(`/commits/${head}/status`)).statuses ?? [];
+      const latest = statuses.find((s) => s.context === COMPILE_CONTEXT);
+      if (latest && ["success", "failure", "error"].includes(latest.state)) {
+        statuses.splice(statuses.indexOf(latest), 1);
+        const result = await compileResult(gh, repo, head, p.number);
+        if (result) statuses.push(result);
+      }
       const trigger = (await gh.get(`/actions/workflows/mac-compile-trigger.yml/runs?head_sha=${head}&per_page=10`)).workflow_runs ?? [];
       const d = sweepPlan({ pr, files, statuses, runs, trigger });
       console.log(`mac-compile-sweep: #${p.number} @ ${head.slice(0, 12)}: ${d.action} (${d.why})`);

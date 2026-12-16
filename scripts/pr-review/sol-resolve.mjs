@@ -10,7 +10,8 @@
 // Outputs pr (empty = nothing to review) and sha (the head the trigger was for; empty for a regular dispatch).
 import { appendFileSync } from "node:fs";
 import { client } from "../merge-gates/github.mjs";
-import { compileRunHead, compileRunPr, compileStatus, prForSha } from "./sol.mjs";
+import { compileResult } from "../mac-compile/result.mjs";
+import { compileRunHead, compileRunPr, prForSha } from "./sol.mjs";
 
 const env = process.env;
 const repo = env.GITHUB_REPOSITORY;
@@ -54,9 +55,10 @@ if (env.WORKFLOW === "mac-compile") {
   if (!n) out("", "", "no single open trusted PR has this head");
   const named = compileRunPr(run);
   if (named && named !== n) out("", "", `the dispatch named PR #${named}, not #${n}`);
-  // The head's latest mac-compile status must be this run's success report.
-  const st = compileStatus(await gh.get(`/commits/${sha}/statuses?per_page=100`), repo);
-  if (!st.ok || st.runId !== run.id) out("", "", st.ok ? "the head's mac-compile status is from another run" : st.why);
+  const status = await compileResult(gh, repo, sha, n, { review: true });
+  if (status?.state !== "success" || status.target_url !== `https://github.com/${repo}/actions/runs/${run.id}`) {
+    out("", "", "the latest result for this head is not this run's success");
+  }
   // Last lookup (SOL-4): the head must still be current after every other read, or a stale head could take the queue
   // slot of the current one.
   await current(n, sha);

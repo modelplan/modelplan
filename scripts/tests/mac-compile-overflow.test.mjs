@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import { OVERFLOW_MS, RUNS_SCAN, moveToHosted, overflowPlan, titleHead, watchStep } from "../mac-compile/overflow.mjs";
+import { GATES_APP_BOT } from "../pr-review/sol.mjs";
 import { isWorkflowFile, workflowProblems } from "../workflow-policy.mjs";
 
 const H = "a".repeat(40), H2 = "b".repeat(40);
@@ -71,18 +72,23 @@ test("once per head reads past the latest page of runs (macrev2-1234-3)", () => 
   assert.match(src, /gh\.all\(`\$\{workflow\}\/runs`, "workflow_runs", RUNS_SCAN\)/);
 });
 
-const owner = run({ run_attempt: 1, display_title: `mac-compile PR #7 @ ${H}` });
+const owner = run({ run_attempt: 1, repository: { full_name: "modelplan/modelplan" },
+  path: ".github/workflows/mac-compile.yml", head_branch: "main", event: "workflow_dispatch",
+  display_title: `mac-compile PR #7 @ ${H}` });
 const watched = { run: owner, jobs: [compile()] };
 const options = { now: () => NOW, pause: async () => {} };
 
-function handoffFixture({ pull = pr(), ownerUpdate = {}, cancelUpdate = {}, statuses = [], nextPull } = {}) {
+function handoffFixture({ pull = pr(), ownerUpdate = {}, cancelUpdate = {}, statuses = [], nextPull, duplicate } = {}) {
   const calls = [];
-  const live = new Set(["owner"]);
+  const live = new Set(duplicate ? ["owner", "duplicate"] : ["owner"]);
   let requested = false;
   let cancelReads = 0;
   const gh = {
     async get(path) {
       if (path === "/pulls/7") return requested && nextPull ? nextPull : pull;
+      if (path === "/actions/runs/2") return live.has("duplicate") ? duplicate : { ...duplicate, status: "completed", conclusion: "cancelled" };
+      if (path === "/actions/runs/3") return { ...owner, repository: { full_name: "modelplan/modelplan" }, event: "workflow_dispatch",
+        path: ".github/workflows/mac-compile.yml", head_branch: "main", status: "completed", conclusion: "success" };
       assert.equal(path, "/actions/runs/1");
       if (!requested || ++cancelReads === 1) return owner;
       live.delete("owner");
@@ -93,13 +99,19 @@ function handoffFixture({ pull = pr(), ownerUpdate = {}, cancelUpdate = {}, stat
         return [compile(requested && cancelReads > 1 ?
           { status: "completed", conclusion: "cancelled", ...cancelUpdate } : ownerUpdate)];
       }
+      if (path === "/actions/runs/2/jobs") return duplicate.jobs;
       if (path === `/commits/${H}/statuses`) return statuses;
       assert.equal(path, "/actions/workflows/mac-compile.yml/runs");
-      return [owner];
+      return live.has("duplicate") ? [owner, duplicate] : [owner];
     },
+    async runJobs(run) { return run.jobs; },
     async post(path, body, policy) {
       assert.deepEqual(policy, { retry: false });
       calls.push(path);
+      if (path === "/actions/runs/2/cancel") {
+        live.delete("duplicate");
+        return;
+      }
       if (path === "/actions/runs/1/cancel") {
         requested = true;
         return;
@@ -126,6 +138,18 @@ test("D486/D736, 49880621626: queued overflow leaves exactly one live run", asyn
   assert.match(workflow, /^  cancel-in-progress: false$/m);
 });
 
+test("1947: a pending duplicate cannot prevent a confirmed hosted handoff", async () => {
+  const duplicate = { ...owner, id: 2, status: "pending", jobs: [] };
+  const f = handoffFixture({ duplicate });
+  assert.equal((await moveToHosted(f.gh, watched, options)).dispatch, true);
+  assert.deepEqual(f.calls, ["/actions/runs/2/cancel", "/actions/runs/1/cancel", "/actions/workflows/mac-compile.yml/dispatches"]);
+  assert.deepEqual([...f.live], ["hosted"]);
+
+  const started = handoffFixture({ duplicate: { ...duplicate, status: "in_progress", jobs: [compile({ runner_id: 9 })] } });
+  assert.equal((await moveToHosted(started.gh, watched, options)).dispatch, false);
+  assert.deepEqual(started.calls, []);
+});
+
 test("D486: a started owner compile is kept and is never overflowed", async () => {
   for (const ownerUpdate of [{ status: "in_progress", runner_id: 9 }, { status: "queued", runner_id: 9 }]) {
     const f = handoffFixture({ ownerUpdate });
@@ -150,7 +174,10 @@ test("D486: a closed, merged or draft PR is never overflowed", async () => {
 });
 
 test("D486: a compile result in the full history prevents overflow", async () => {
-  const statuses = [{ context: "mac-compile", state: "pending" }, { context: "mac-compile", state: "success" }];
+  const statuses = [{ context: "mac-compile", state: "pending" }, {
+    context: "mac-compile", state: "success", creator: GATES_APP_BOT,
+    target_url: "https://github.com/modelplan/modelplan/actions/runs/3",
+  }];
   const f = handoffFixture({ statuses });
   assert.equal((await moveToHosted(f.gh, watched, options)).dispatch, false);
   assert.deepEqual(f.calls, []);

@@ -10,6 +10,8 @@ import { AUTO_MERGE_PATH, GATES_APP_SECRETS, jobIfText } from "../workflow-polic
 import { MACOS_RELEASE_PATH, RELEASE_ENVIRONMENTS, macosReleaseProblems, DESKTOP_PATH, desktopOwnerTestProblems } from "../workflow-policy.mjs";
 import { trainOkProblems } from "../workflow-policy.mjs";
 import { TRAIN_FALLBACK_IF, TRAIN_FALLBACK_ROUTE, TRUSTED_MAC_PATH, trainFallbackProblems, trustedMacCaptureProblems, trustedMacPinProblems } from "../workflow-policy.mjs";
+import { compileResult } from "../mac-compile/result.mjs";
+import { compileRunProblem, GATES_APP_BOT } from "../pr-review/sol.mjs";
 import { spawnSync } from "node:child_process";
 import { FALLBACK_LEGS } from "../train/fallback.mjs";
 
@@ -712,7 +714,7 @@ test("D486: compile-hosted runs the owner job's steps on macos-15 with no seed, 
   assert.match(text, /\n      pool:\n        description: .*\n        type: choice\n        options: \[owner, hosted\]\n        default: owner\n/);
   assert.match(text, /\n          POOL: \$\{\{ github\.event_name == 'workflow_dispatch' && inputs\.pool \|\| 'owner' \}\}\n/);
   const group = /^  group: mac-compile-.*$/m.exec(text)[0];
-  assert.match(group, /inputs\.seed && 'seed' \|\| .*format\('head-\{0\}', inputs\.sha\).*format\('pr-\{0\}', inputs\.pr\)/);
+  assert.match(group, /inputs\.seed && 'seed' \|\| .*format\('head-\{0\}', inputs\.sha\)/);
   assert.match(group, /workflow_run\.head_sha/);
   assert.doesNotMatch(group, /inputs\.pool/);
   assert.match(text, /^  cancel-in-progress: false$/m);
@@ -741,7 +743,9 @@ test("D486: report posts every success; a failure only with no success and no ot
   const dir = fs.mkdtempSync("/tmp/mac-compile-report-");
   fs.writeFileSync(`${dir}/gh`, `#!/bin/bash
 case "$2" in
-  */commits/*/status) [ "$CURRENT" != unread ] || exit 1; echo "$CURRENT";;
+  */commits/*/status) [ "$CURRENT" != unread ] || exit 1
+    [ -z "$CURRENT" ] || echo "https://github.com/o/r/actions/runs/10";;
+  */actions/runs/10) echo "$CURRENT";;
   */statuses/*) printf '%s\\n' "$@" > "$POST";;
   *) exit 1;;
 esac
@@ -749,12 +753,13 @@ esac
   try {
     for (const [result, current, state] of [
       ["success", "", "success"], ["skipped", "", "success"], ["failure", "", "failure"],
-      ["cancelled", "", "failure"], ["failure", "success", ""], ["failure", "unread", null],
+      ["cancelled", "", "failure"], ["failure", "mac-compile PR #9", "failure"],
+      ["failure", `mac-compile PR #9 @ ${"d".repeat(40)}`, ""], ["failure", "unread", null],
     ]) {
       const post = `${dir}/post`; fs.rmSync(post, { force: true });
       const r = spawnSync("bash", ["-c", sh], { encoding: "utf8",
         env: { PATH: `${dir}:${process.env.PATH}`, REPO: "o/r", SHA: "d".repeat(40),
-          URL: "run-hosted", POOL: "hosted", RESULT: result, CURRENT: current, POST: post } });
+          URL: "run-hosted", PR: "9", POOL: "hosted", RESULT: result, CURRENT: current, POST: post } });
       assert.equal(r.status, state === null ? 1 : 0, r.stderr);
       const args = fs.existsSync(post) ? fs.readFileSync(post, "utf8") : "";
       assert.equal(/^state=(.*)$/m.exec(args)?.[1] ?? "", state ?? "");
@@ -773,6 +778,58 @@ test("D486: concurrent reports of the two pools never leave a failure over the o
   assert.match(text, /needs\.plan\.outputs\.already_done != 'true'/);
 });
 
+test("1947: only a dispatch naming the head can compile and give Sol proof", async () => {
+  const text = fs.readFileSync(new URL("../../.github/workflows/mac-compile.yml", import.meta.url), "utf8");
+  const sh = /      - id: pr\n(?:        .*\n)*?        run: \|\n((?:          .*\n|\n)+)/.exec(text)[1].replace(/^          /gm, "");
+  const dir = fs.mkdtempSync("/tmp/mac-compile-proof-");
+  const sha = "c".repeat(40);
+  fs.writeFileSync(`${dir}/gh`, `#!/bin/bash
+case "$*" in
+  *pulls/9) echo '{"state":"open","base":{"ref":"main"},"head":{"sha":"${sha}","repo":{"full_name":"o/r"}},"user":{"id":11829005},"draft":false}';;
+  *statuses*) echo '[]';;
+  *) exit 1;;
+esac
+`, { mode: 0o755 });
+  try {
+    for (const routes of [["workflow_dispatch", "workflow_run"], ["workflow_run", "workflow_dispatch"]]) {
+      const admitted = [];
+      for (const event of routes) {
+        const out = `${dir}/out`; fs.writeFileSync(out, "");
+        const result = spawnSync("bash", ["-c", sh], { env: { PATH: `${dir}:${process.env.PATH}`,
+          GITHUB_OUTPUT: out, REPO: "o/r", EVENT: event, PR: "9", SEED: "false", POOL: "owner",
+          SHA_INPUT: "", RUN_HEAD: sha, ATTEMPT: "1", OVERFLOW: "false" } });
+        if (result.status === 0 && /^sha=/m.test(fs.readFileSync(out, "utf8"))) admitted.push(event);
+      }
+      assert.deepEqual(admitted, ["workflow_run"], routes.join(" then "));
+    }
+    const base = { repository: { full_name: "o/r" }, path: ".github/workflows/mac-compile.yml",
+      head_branch: "main", status: "completed", conclusion: "success" };
+    const runs = {
+      10: { ...base, event: "workflow_dispatch", display_title: "mac-compile PR #9" },
+      11: { ...base, event: "workflow_run", display_title: `mac-compile ${sha}` },
+    };
+    const status = (id, state = "success") => ({ context: "mac-compile", state, creator: GATES_APP_BOT,
+      target_url: `https://github.com/o/r/actions/runs/${id}` });
+    const result = (history, options) => compileResult({
+      all: async (path) => {
+        assert.equal(path, `/commits/${sha}/statuses`);
+        return history;
+      },
+      get: async (path) => runs[path.split("/").at(-1)],
+    }, "o/r", sha, 9, options);
+    assert.equal(await result([status(10)]), null, "old SHA-less success cannot suppress the exact run");
+    assert.deepEqual(await result([status(10), status(11)]), status(11), "older exact success still counts");
+    assert.equal(compileRunProblem(runs[11], "o/r", sha, 9), null, "Sol accepts the exact run");
+    assert.notEqual(compileRunProblem(runs[10], "o/r", sha, 9), null);
+    assert.deepEqual(await result([status(11, "failure")]), status(11, "failure"));
+    assert.equal(await result([status(11, "failure")], { retryFailure: true }), null);
+    runs[11] = { ...runs[11], status: "in_progress", conclusion: null, run_attempt: 2 };
+    assert.deepEqual(await result([status(11)], { retryFailure: true }), status(11),
+      "a fresh attempt of the same run cannot erase its previous success");
+    assert.equal(await result([status(11)], { review: true }), null, "Sol still requires a completed successful run");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("D486: the plan job accepts pool owner or hosted only, and builds a seed on the owner pool only", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/mac-compile.yml", import.meta.url), "utf8");
   const sh = /      - id: pr\n(?:        .*\n)*?        run: \|\n((?:          .*\n|\n)+)/.exec(text)[1].replace(/^          /gm, "");
@@ -782,17 +839,14 @@ test("D486: the plan job accepts pool owner or hosted only, and builds a seed on
 case "$*" in
   *commits/main*) echo ${sha};;
   *pulls/9) printf '{"state":"open","base":{"ref":"main"},"head":{"sha":"${sha}","repo":{"full_name":"o/r"}},"user":{"id":11829005},"draft":%s}\\n' "\${DRAFT:-false}";;
-  *"--paginate repos/o/r/commits/${sha}/statuses?per_page=100")
-    [ "$HISTORY" != unread ] || exit 1
-    printf '%s\\n' '[{"context":"mac-compile","state":"pending"}]' "$HISTORY";;
   *) exit 1;;
 esac
 `, { mode: 0o755 });
   const go = (env) => {
     const out = `${dir}/out`; fs.writeFileSync(out, "");
     const r = spawnSync("bash", ["-c", sh], { env: { PATH: `${dir}:${process.env.PATH}`, GITHUB_OUTPUT: out,
-      REPO: "o/r", EVENT: "workflow_dispatch", PR: "9", SEED: "false", SHA_INPUT: "", POOL: "owner",
-      ATTEMPT: "1", OVERFLOW: "false", HISTORY: "[]", ...env } });
+      REPO: "o/r", EVENT: "workflow_dispatch", PR: "9", SEED: "false", SHA_INPUT: sha, POOL: "owner",
+      OVERFLOW: "false", ...env } });
     return { status: r.status, out: fs.readFileSync(out, "utf8") };
   };
   try {
@@ -806,13 +860,6 @@ esac
     assert.notEqual(go({ POOL: "elsewhere" }).status, 0);
     assert.notEqual(go({ SEED: "true", PR: "", POOL: "hosted" }).status, 0);
     assert.match(go({ SEED: "true", PR: "" }).out, /^pool=owner\npr=0\nsha=.*\nseed=true$/m);
-    assert.notEqual(go({ HISTORY: "unread" }).status, 0);
-    const success = '[{"context":"mac-compile","state":"success"}]';
-    const failure = '[{"context":"mac-compile","state":"failure"}]';
-    assert.match(go({ HISTORY: success, ATTEMPT: "2" }).out, /^already_done=true$/m);
-    assert.match(go({ HISTORY: failure }).out, /^already_done=true$/m);
-    assert.doesNotMatch(go({ HISTORY: failure, ATTEMPT: "2" }).out, /already_done/);
-    assert.doesNotMatch(go({}).out, /already_done/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 

@@ -94,7 +94,7 @@ the full GUI leg hit its limit on hosted after large merges, so the GUI classes 
 | `desktop.yml` | `native` | self-hosted | GUI leg needs the owner GUI Macs (window server, Keychain prompts); the full suite hit the 70 minute limit on hosted |
 | `desktop.yml` | `native-owner-gui` | self-hosted | ownerGui classes cannot finish on a hosted Mac (activation/Keychain prompts) |
 | `desktop.yml` | `runner-probe` | self-hosted | probes the owner runners themselves |
-| `mac-compile.yml` | `compile` | self-hosted | owner compile pool (D486); hosted route is the separate compile-hosted job |
+| `mac-compile.yml` | `compile` | self-hosted | owner compile pool (D486); hosted overflow is the separate compile-hosted job |
 | `desktop.yml` | `native-headless` | hosted | D198: hosted on PR, push and merge queue; 29 of 31 recent runs passed in 6 min median; D524: once per queue group window, on the head; D655: not in the main train, which runs train-native-headless itself |
 | `desktop.yml` | `native-hosted` | hosted | D62 hosted GUI pool (macos-15 has a window server) |
 | `u11-native.yml` | `native` | hosted | 13 of 14 recent hosted runs passed in 18 min median (the one failure was a compile error) |
@@ -540,17 +540,17 @@ PR code, with read-only permissions and no persisted credentials.
 
 - The PR trigger uses automatic routing. The selector uses the owner pool when a slot is free and
   uses GitHub-hosted macOS otherwise. The sweep and owner dispatches default to the owner pool, and
-  manual dispatches can choose `pool=hosted`. The main seed
+  manual PR dispatches supply the full current head SHA and can choose `pool=hosted`. The main seed
   always uses the owner runner. The hosted job starts cold and skips classes that need the owner runner.
 - **Five-minute overflow (D486, 2026-11-28, confirmed by D736).** The watcher checks a ready, open PR's
-  current head and full compile status history. After five minutes in the owner queue it re-reads the
-  job and requests cancellation only if it still sees an unassigned owner job. It waits for GitHub to
-  confirm the run and job were cancelled without a runner, then rechecks the PR and dispatches one
-  hosted replacement. A job observed with a runner stays on the owner pool.
-- Runs that name an exact head share a concurrency group across both pools, independent of the PR-only
-  group. The replacement is dispatched after its predecessor has left that group. Before planning,
-  the workflow reads the full status history to preserve a recorded result, including a success
-  superseded in the combined view. An Actions rerun can retry a failure. Cancelled jobs publish no result.
+  current head and full compile status history, matching each result to its run title. After five minutes
+  in the owner queue it clears redundant pending requests, then rechecks the owner job. It requests
+  owner cancellation only while the job appears unassigned. A hosted replacement requires confirmed
+  cancellation without a runner and a fresh PR check. A job observed with a runner stays on the owner pool.
+- PR runs use one concurrency group per head across both pools. The replacement is dispatched after
+  its predecessor has left that group. The plan and Sol read the status history and use evidence
+  tied to the PR head by its run title. An Actions rerun can retry a failure. Cancelled jobs publish
+  no result.
 - GitHub's cancellation endpoint has no queue-state precondition. If GitHub assigns a runner between
   the last job read and cancellation, the watcher withholds the hosted replacement.
 - A dispatch with a SHA uses the title `mac-compile PR #N @ <sha>`. A PR trigger uses `mac-compile <sha>`.
