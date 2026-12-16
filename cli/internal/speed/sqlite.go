@@ -59,6 +59,15 @@ type DBCursor struct {
 	// birth time where the system has it; see fileID). Another file at the path is a replacement:
 	// the post-clear reads start over from the clear's watermark. It names the file, nothing in it.
 	File string `json:"file,omitempty"`
+	// OpenCode requests omitted in favor of Claude, keyed by the OpenCode request hash.
+	// Only the position and start in the OpenCode database are retained.
+	DeferredLinks     map[string]deferredLink `json:"deferredLinks,omitempty"`
+	DeferredLinkEpoch *GrantEpoch             `json:"deferredLinkEpoch,omitempty"`
+}
+
+type deferredLink struct {
+	RowID int64 `json:"rowid"`
+	Start int64 `json:"start"`
 }
 
 const (
@@ -196,8 +205,20 @@ func (l *PerfLedger) scanDB(path, source, parser, anchor, postClear string, now 
 	// time and read again, never taken for the file that was read.
 	file := fileID(path)
 	sameFile := c.File == "" || file == "" || file == c.File
-	if sig == "" || (sig == c.Sig && sameFile && len(c.Pending) == 0 && !c.More) || now.Sub(c.Checked) < dbEvery {
+	if sig == "" || now.Sub(c.Checked) < dbEvery {
 		return false
+	}
+	var ready []int64
+	var linkFloor time.Time
+	var prunedLinks bool
+	if len(relink) != 0 && relink[0] != nil {
+		ready, linkFloor, prunedLinks = l.readyDeferredLinks(&c, source, now)
+	}
+	if sig == c.Sig && sameFile && len(c.Pending) == 0 && !c.More && len(ready) == 0 {
+		if prunedLinks {
+			l.Stores[key] = c
+		}
+		return prunedLinks
 	}
 	db, err := openRO(path)
 	if err != nil {
@@ -218,7 +239,8 @@ func (l *PerfLedger) scanDB(path, source, parser, anchor, postClear string, now 
 	// counted again; the old file's row numbers, pending rows and lower progress mean nothing in
 	// the new file. The same file changed in place (appends, WAL) keeps its cursor.
 	if had && cleared > 0 && file != "" && c.File != "" && file != c.File {
-		c, had = DBCursor{Mark: c.Mark, Seen: c.Seen}, false
+		c, had = DBCursor{Mark: c.Mark, Seen: c.Seen, DeferredLinkEpoch: c.DeferredLinkEpoch}, false
+		ready = nil
 	}
 	if !had {
 		// The tool's history was cleared through row N of its database: read on past it, so the
@@ -328,6 +350,12 @@ func (l *PerfLedger) scanDB(path, source, parser, anchor, postClear string, now 
 			rows = append(rows, r)
 		}
 	}
+	var recovered []dbRow
+	if len(ready) > 0 {
+		if recovered, err = read(db, math.MaxInt64, ready); err != nil {
+			return false
+		}
+	}
 	if c.Seen == nil {
 		c.Seen = map[string]int64{}
 	}
@@ -340,21 +368,28 @@ func (l *PerfLedger) scanDB(path, source, parser, anchor, postClear string, now 
 		if r.rowid > c.RowID {
 			c.RowID = r.rowid
 		}
-		if r.linked && l.claudeCounts(r) {
-			// The Claude transcript counts it. Counted before its link was read: take it out, once.
-			l.uncountLinked(&c, source, parser, r, since)
-			continue
-		}
 		if r.start <= 0 || r.start < cleared {
 			// No readable start, or from before the tool's history was cleared: only the row
 			// position moves on. No id hash, start or mark is kept, so the clear's erasure holds.
 			continue
 		}
-		if r.rowid <= c.ResetRow && r.start <= c.ResetMark && !slices.Contains(c.ResetPending, r.rowid) {
-			continue // counted, or skipped, before the reset
+		fromReset := r.rowid <= c.ResetRow && r.start <= c.ResetMark && !slices.Contains(c.ResetPending, r.rowid)
+		copied := c.Mark > 0 && r.start < c.Mark-look
+		if r.linked && l.claudeCounts(r) {
+			id := hashID(r.key)
+			_, seen := c.Seen[id]
+			removed := l.uncountLinked(&c, source, parser, r, since)
+			if r.end <= 0 {
+				if len(pending) < maxPending && now.UnixMilli()-r.start < look {
+					pending = append(pending, r.rowid)
+				}
+			} else if removed || (!seen && !fromReset && !copied) {
+				c.deferLink(r, linkFloor)
+			}
+			continue
 		}
-		if c.Mark > 0 && r.start < c.Mark-look {
-			continue // history copied into a new row
+		if fromReset || copied {
+			continue
 		}
 		id := hashID(r.key)
 		_, already := c.Seen[id]
@@ -379,16 +414,38 @@ func (l *PerfLedger) scanDB(path, source, parser, anchor, postClear string, now 
 			continue
 		}
 		c.Seen[id] = r.start
-		if r.start > c.Mark {
-			c.Mark = r.start
-		}
+		c.Mark = max(c.Mark, r.start)
+		delete(c.DeferredLinks, id)
 		l.addDBRow(source, parser, r)
 	}
 	// A link can be written after the request was counted, without touching its row: the recent rows are asked again.
 	if len(relink) != 0 && relink[0] != nil && len(c.Seen) > 0 && c.RowID > 0 {
 		if late, err := relink[0](db, c.RowID); err == nil {
 			for _, r := range late {
-				l.uncountLinked(&c, source, parser, r, since)
+				if l.uncountLinked(&c, source, parser, r, since) {
+					c.deferLink(r, linkFloor)
+				}
+			}
+		}
+	}
+	// A saved omission proves that ordinary cursors passed this request without
+	// counting it. Verify the DB still holds that same OpenCode request.
+	for _, r := range recovered {
+		id := hashID(r.key)
+		link, deferred := c.DeferredLinks[id]
+		if !deferred || link.RowID != r.rowid || link.Start != r.start || !r.linked || r.end <= 0 || l.claudeCounts(r) {
+			continue
+		}
+		if _, counted := c.Seen[id]; !counted {
+			c.Seen[id] = r.start
+			c.Mark = max(c.Mark, r.start)
+			l.addDBRow(source, parser, r)
+		}
+	}
+	if len(ready) > 0 {
+		for id, link := range c.DeferredLinks {
+			if _, attempted := slices.BinarySearch(ready, link.RowID); attempted {
+				delete(c.DeferredLinks, id)
 			}
 		}
 	}

@@ -146,3 +146,91 @@ func TestOpenCodeLinkedRequestIsLeftOutWithoutAConsentStore(t *testing.T) {
 		t.Fatalf("no consent store: %d requests %d output, want the linked one left to Claude (1, 80)", reqs, out)
 	}
 }
+
+func TestOpenCodeReconcilesLinkedRequestsAfterClaudeConsentChanges(t *testing.T) {
+	utc(t)
+	for _, order := range []string{
+		"deny then regrant", "forget then regrant", "forget and regrant before next scan",
+		"deny beyond the cursor deduplication window", "OpenCode deny then regrant", "OpenCode forget then regrant",
+	} {
+		t.Run(order, func(t *testing.T) {
+			claudeHistory(t, true, t0.Add(-time.Minute))
+			f := newLinkFixture(t)
+			setConsent := func(scope string, allowed bool, at time.Time) {
+				t.Helper()
+				err := consent.Transaction(consent.Path(), func(state *consent.State) error {
+					state.Scopes[scope] = consent.Record{Allowed: allowed, At: at, ConsentTextVersion: consent.TextVersion}
+					if !allowed {
+						state.RevokeScope(scope)
+					}
+					return nil
+				}, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			check := func(at time.Duration, wantRequests int, wantOutput int64) {
+				t.Helper()
+				f.observe(t, at)
+				admission := consent.Capture()
+				var requests int
+				var output int64
+				for _, r := range view(t, f.cache, t0.Add(at)).Admitted(admission).Daily() {
+					if r.Source == "opencode" {
+						requests += r.ObservedRequests
+						output += r.ObservedOutputTokens
+					}
+				}
+				if requests != wantRequests || output != wantOutput {
+					t.Errorf("at %v: got (%d, %d), want (%d, %d)", at, requests, output, wantRequests, wantOutput)
+				}
+			}
+
+			setConsent(consent.ScopeOpenCodeGoLocalHistory, true, t0.Add(-time.Minute))
+			f.msg("linked", "claude-agent", `[{"native":{"sessionID":"claude-a"}}]`, t0, 10)
+			f.msg("late", "claude-agent", `[]`, t0.Add(5*time.Second), 20)
+			f.msg("plain", "openai", `[]`, t0.Add(10*time.Second), 80)
+			check(time.Minute, 2, 100)
+			f.link("late")
+			check(2*time.Minute, 1, 80)
+
+			clear := func(tool string) {
+				t.Helper()
+				if err := MarkCleared(f.cache, tool, t0.Add(2*time.Minute)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			switch order {
+			case "deny beyond the cursor deduplication window":
+				f.msg("recent", "openai", `[]`, t0.Add(7*time.Hour), 40)
+				check(7*time.Hour+time.Minute, 2, 120)
+				setConsent(consent.ScopeClaudeLocalHistory, false, t0.Add(7*time.Hour+2*time.Minute))
+				check(7*time.Hour+2*time.Minute, 4, 150)
+				check(7*time.Hour+3*time.Minute, 4, 150)
+			case "OpenCode deny then regrant", "OpenCode forget then regrant":
+				if order == "OpenCode forget then regrant" {
+					clear("opencodego")
+				}
+				setConsent(consent.ScopeOpenCodeGoLocalHistory, false, t0.Add(3*time.Minute))
+				setConsent(consent.ScopeClaudeLocalHistory, false, t0.Add(3*time.Minute))
+				check(3*time.Minute, 0, 0)
+				setConsent(consent.ScopeOpenCodeGoLocalHistory, true, t0.Add(4*time.Minute))
+				f.msg("new", "openai", `[]`, t0.Add(5*time.Minute), 40)
+				check(6*time.Minute, 1, 40)
+			default:
+				if order != "deny then regrant" {
+					clear("claude")
+				}
+				if order != "forget and regrant before next scan" {
+					setConsent(consent.ScopeClaudeLocalHistory, false, t0.Add(3*time.Minute))
+					check(3*time.Minute, 3, 110)
+					check(4*time.Minute, 3, 110)
+				}
+				setConsent(consent.ScopeClaudeLocalHistory, true, t0.Add(5*time.Minute))
+				check(6*time.Minute, 3, 110)
+				f.msg("new-linked", "claude-agent", `[{"native":{"sessionID":"claude-a"}}]`, t0.Add(6*time.Minute), 40)
+				check(7*time.Minute, 3, 110)
+			}
+		})
+	}
+}

@@ -1,6 +1,9 @@
 package speed
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 // A request counted from a tool's database can turn out to be another source's: an OpenCode claude-agent row names
 // its Claude Code session in a session_part that may be written after the row was read (opencode_link_test.go). While the
@@ -10,35 +13,37 @@ import "time"
 // below the request, is left as it is, never driven negative. Older requests, whose Seen entry is gone, stay as saved.
 
 // uncountLinked takes the linked request r out of the ledger when this cursor counted it.
-func (l *PerfLedger) uncountLinked(c *DBCursor, source, parser string, r dbRow, since int64) {
+func (l *PerfLedger) uncountLinked(c *DBCursor, source, parser string, r dbRow, since int64) bool {
 	if !l.claudeCounts(r) {
-		return
+		return false
 	}
 	id := hashID(r.key)
 	start, ok := c.Seen[id]
-	if !ok {
-		return
+	if !ok || start != r.start {
+		return false
 	}
 	delete(c.Seen, id)
 	// Seen also holds requests that were never added: older than the ledger, still running, before the grant or nameless.
 	if r.end <= 0 || r.start <= 0 || start < since || time.UnixMilli(start).Before(l.start(source)) || clip(r.model) == "" {
-		return
+		return false
 	}
-	l.subDBRow(source, parser, r)
+	return l.subDBRow(source, parser, r)
 }
 
 // subDBRow is addDBRow undone: the day row, the hour and the session day the request was added to.
-func (l *PerfLedger) subDBRow(source, parser string, r dbRow) {
+func (l *PerfLedger) subDBRow(source, parser string, r dbRow) bool {
 	at, end := time.UnixMilli(r.start), time.UnixMilli(r.end)
 	cfg := config{model: clip(r.model)}
 	q := dbRequest(r, cfg, end)
 	q.slot = slotted(source) || q.priceProvider != ""
 	epoch := currentEpoch(l.admission, source)
+	removed := false
 	for i := range l.Rows {
 		x := &l.Rows[i]
 		if x.Day == day(at) && x.Source == source && x.Model == cfg.model && x.EffortStatus == "unreported" && x.Effort == "" && x.Speed == "" &&
 			x.Parser == parser && x.Eligibility == EligibilityV1 && sameEpoch(x.GrantEpoch, epoch) {
 			if x.ObservedRequests >= 1 && x.ObservedOutputTokens >= q.out {
+				removed = true
 				x.ObservedRequests--
 				x.ObservedOutputTokens -= q.out
 				x.TokenKinds.sub(q.TokenKinds)
@@ -68,7 +73,7 @@ func (l *PerfLedger) subDBRow(source, parser string, r dbRow) {
 		}
 	}
 	if r.session == "" {
-		return
+		return removed
 	}
 	key := fileKey(source + ":" + r.session)
 	for i := range l.Sessions {
@@ -97,6 +102,7 @@ func (l *PerfLedger) subDBRow(source, parser string, r dbRow) {
 		}
 		break
 	}
+	return removed
 }
 
 // sub takes one request's kinds out of a sum. A kind the sum does not know stays unknown; one the sum cannot cover
@@ -127,4 +133,51 @@ func subKind(dst **int64, src *int64) {
 func (l *PerfLedger) claudeCounts(r dbRow) bool {
 	_, _, admitted := sourceAdmitted(l.admission, "claude-code")
 	return admitted && !time.UnixMilli(r.start).Before(l.start("claude-code"))
+}
+
+// readyDeferredLinks selects only the recorded omissions eligible under both
+// sources' current admission. A changed OpenCode grant invalidates its proof.
+func (l *PerfLedger) readyDeferredLinks(c *DBCursor, source string, now time.Time) (ready []int64, floor time.Time, pruned bool) {
+	floor = dayStart(now.Add(-PerfKeep))
+	for _, at := range []time.Time{l.Since, l.start(source)} {
+		if at.After(floor) {
+			floor = at
+		}
+	}
+	epoch := currentEpoch(l.admission, source)
+	if !sameEpoch(c.DeferredLinkEpoch, epoch) {
+		pruned = len(c.DeferredLinks) > 0
+		c.DeferredLinks = nil
+		c.DeferredLinkEpoch = epoch
+	}
+	if len(c.DeferredLinks) == 0 {
+		return nil, floor, pruned
+	}
+	_, _, claudeAdmitted := sourceAdmitted(l.admission, "claude-code")
+	claudeFloor := l.start("claude-code")
+	for id, link := range c.DeferredLinks {
+		at := time.UnixMilli(link.Start)
+		if at.Before(floor) {
+			delete(c.DeferredLinks, id)
+			pruned = true
+		} else if !claudeAdmitted || at.Before(claudeFloor) {
+			ready = append(ready, link.RowID)
+		}
+	}
+	slices.Sort(ready)
+	ready = slices.Compact(ready)
+	return ready[:min(len(ready), dbBatch)], floor, pruned
+}
+
+func (c *DBCursor) deferLink(r dbRow, floor time.Time) {
+	if r.start <= 0 || time.UnixMilli(r.start).Before(floor) || clip(r.model) == "" || len(c.DeferredLinks) >= maxSeenRows {
+		return
+	}
+	if c.DeferredLinks == nil {
+		c.DeferredLinks = map[string]deferredLink{}
+	}
+	id := hashID(r.key)
+	if _, exists := c.DeferredLinks[id]; !exists {
+		c.DeferredLinks[id] = deferredLink{RowID: r.rowid, Start: r.start}
+	}
 }
