@@ -92,6 +92,8 @@
         "label:Effort preview": "label:档位预演",
         "label^:Alerts": "label^:提醒",
         "label^:Preview ": "label^:预演 ",
+        "label:Preview GPT-6.1 Sol L": "label:预演 GPT-6.1 Sol L",
+        "value:Current M": "value:当前 M",
         "title^:7 days · daily": "title^:7天 · 每天",
         "title^:Projects": "title^:项目",
         "value~:Compare only, nothing changes": "value~:只是比较，不改任何设置",

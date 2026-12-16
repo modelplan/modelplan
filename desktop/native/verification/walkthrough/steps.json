@@ -200,11 +200,6 @@
         {
           "op": "hoverTile",
           "index": 0
-        },
-        {
-          "op": "await",
-          "target": "ax:dock.card.text.name",
-          "timeout": 12
         }
       ],
       "shot": {
@@ -477,11 +472,6 @@
         {
           "op": "hoverTile",
           "index": 0
-        },
-        {
-          "op": "await",
-          "target": "ax:dock.card.text.name",
-          "timeout": 12
         }
       ],
       "shot": {
@@ -512,11 +502,6 @@
         {
           "op": "hoverTile",
           "index": 1
-        },
-        {
-          "op": "await",
-          "target": "ax:dock.card.text.name",
-          "timeout": 12
         }
       ],
       "shot": {
@@ -543,11 +528,6 @@
         {
           "op": "hoverTile",
           "index": 2
-        },
-        {
-          "op": "await",
-          "target": "ax:dock.card.text.name",
-          "timeout": 12
         }
       ],
       "shot": {
@@ -600,11 +580,6 @@
         {
           "op": "hoverTile",
           "target": "ax^:dock.subscription.declared:synthetic-empty"
-        },
-        {
-          "op": "await",
-          "target": "ax:dock.card.text.name",
-          "timeout": 12
         }
       ],
       "shot": {
@@ -655,14 +630,12 @@
         "dogfood"
       ],
       "title": "Refresh seeded live Codex sessions",
-      "expected": "Each seeded live session has one recent, completed turn that starts after the recording ledger begins. Its earlier rollout is replaced.",
+      "expected": "After the live rollouts are refreshed, the observer counts the seeded GPT-6.1 Sol turn and records its medium effort.",
       "actions": [
         {
-          "op": "freshenSessions"
-        },
-        {
-          "op": "wait",
-          "seconds": 3
+          "op": "freshenSessions",
+          "model": "gpt-6.1-sol",
+          "effort": "medium"
         }
       ],
       "shot": {},
@@ -1776,8 +1749,30 @@
     {
       "id": "deck-knob",
       "title": "Turn the model effort knob",
-      "expected": "A real scroll detent on the native knob changes the model preview.",
+      "expected": "A real scroll detent on the native knob previews GPT-6.1 Sol at low after selecting its observed medium effort.",
       "actions": [
+        {
+          "op": "pressModel",
+          "label": "GPT-6.1 Sol M"
+        },
+        {
+          "op": "assertAbsent",
+          "target": {
+            "within": "window:ModelPlan",
+            "match": "label^:Preview "
+          }
+        },
+        {
+          "op": "await",
+          "target": {
+            "within": {
+              "within": "window:ModelPlan",
+              "match": "ax:knob"
+            },
+            "match": "value:Current M"
+          },
+          "timeout": 5
+        },
         {
           "op": "turnKnob",
           "target": {
@@ -1787,31 +1782,10 @@
           "direction": "down"
         },
         {
-          "op": "wait",
-          "seconds": 0.6
-        },
-        {
-          "op": "when",
-          "absent": {
-            "within": "window:ModelPlan",
-            "match": "label^:Preview "
-          },
-          "then": [
-            {
-              "op": "turnKnob",
-              "target": {
-                "within": "window:ModelPlan",
-                "match": "ax:knob"
-              },
-              "direction": "up"
-            }
-          ]
-        },
-        {
           "op": "await",
           "target": {
             "within": "window:ModelPlan",
-            "match": "label^:Preview "
+            "match": "label:Preview GPT-6.1 Sol L"
           },
           "timeout": 5
         },
@@ -1839,9 +1813,15 @@
           }
         },
         {
+          "on": {
+            "within": "window:ModelPlan",
+            "match": "model-key:GPT-6.1 Sol M"
+          }
+        },
+        {
           "opened": {
             "within": "window:ModelPlan",
-            "match": "label^:Preview "
+            "match": "label:Preview GPT-6.1 Sol L"
           }
         },
         {

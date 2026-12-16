@@ -102,7 +102,8 @@ for people and is also the job summary.
 `measures`. An `await` with `timed` records `secondsTo:<target>`: compare `cockpit-reopen` with `cockpit-open` for
 the second open (G3-42). `setDisplay` records the display it set and `fits` the frame it measured.
 
-The card name must match the hovered tile. The collapse step requires a visible sliver and no expanded tile.
+The card name must match the hovered tile. The hover observation supplies the card's saved tree, capture frame and checks.
+The collapse step requires a visible sliver and no expanded tile.
 The reveal step compares the widget window with its earlier frame. The Deck must fit between the menu
 bar and the Dock in the display-size steps. The synthetic seed includes a subscription at 0% for the exhausted tile
 and its hover card. Each step may name its owner ledger requirement.
@@ -155,8 +156,10 @@ can inspect each evidence gap. The `notch-geometry` job is described below.
   after it). The `d-freshen` step (`freshenSessions`) rewrites the live ones against the step's own clock and removes
   their earlier rollouts, so its live inputs are still within the five-minute activity window. The rewrite is one short
   turn per session. It waits for the app's recording ledger, records its `since` timestamp in the manifest and
-  waits until every rewritten turn can start after that boundary and finish before the rewrite. The effort knob
-  needs both a counted turn and a current effort from the app's live session observer.
+  waits until every rewritten turn can start after that boundary and finish before the rewrite. Before opening the
+  Deck, the runner watches for a counted GPT-6.1 Sol session and its matching live medium effort with the completion
+  time of the rewritten turn. The knob step selects that model and sends a scroll event across the Deck's detent
+  threshold. It requires that model's localized Preview label and a changed Deck capture.
 - A 30-day Codex history over four models and four project paths, imported before launch with
   `modelplan history --import --first-run --offline` (the first-run import path). The manifest checks that the CLI
   imported Codex turns.
