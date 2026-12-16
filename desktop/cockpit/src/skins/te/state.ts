@@ -7,7 +7,7 @@ import { INITIAL_RANGE } from '../../range.js';
 import type { CockpitRange } from '../../range.js';
 import { teCopy, teCountdown } from '../../strings/te/common.js';
 import type { RedBelow } from '../../threshold.js';
-import type { TEHardware } from './hardware.js';
+import type { TEHardware, TELegend } from './hardware.js';
 import type { TEForm } from './index.js';
 import { createTEKeyClick } from './key-click.js';
 import type { TEPages } from './pages/registry.js';
@@ -25,6 +25,8 @@ export interface TE {
   readonly reminderMemory: ReturnType<typeof createCautionMemory>;
   readonly reduced: MediaQueryList;
   readonly numbers: Map<string, { text: string; remaining: number; reset: number }>;
+  /** What controls.ts printed on each key; the native shell prints the same (te-hardware v1 `legends`). */
+  readonly legends: Map<HTMLButtonElement, TELegend>;
   readonly keyPress: WeakMap<HTMLButtonElement, { start: number; timer?: Animation }>;
   offersDeck: boolean;
   selfTestDone: boolean;
@@ -51,6 +53,8 @@ export interface TE {
   modelID: string;
   preview: string | null;
   holdingDial: boolean;
+  /** Set by the knob wiring: ends a held knob gesture. */
+  endKnobDrag?: () => void;
   tapeOffset: number;
   tapeHover: number | null;
   tapeTimer: Animation | undefined;
@@ -91,6 +95,7 @@ export function createTE(root: HTMLElement, actions: CockpitActions, form: TEFor
     reminderMemory: createCautionMemory(actions.acknowledge),
     reduced: matchMedia('(prefers-reduced-motion: reduce)'),
     numbers: new Map(),
+    legends: new Map(),
     keyPress: new WeakMap(),
     offersDeck: false, selfTestDone: false, appearance: undefined as unknown as Appearance, showUsed: false, redBelow: 15, yellowBelow: undefined,
     range: INITIAL_RANGE, model: null, detected: [], managedSubscriptions: false, formMotion: undefined, screenMotion: undefined, screenPage: 0,

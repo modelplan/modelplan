@@ -51,8 +51,7 @@ test("policy legs are exactly train.yml's trusted-mac calls, by the job names Gi
   for (const m of calls) assert.equal(m[5], ["transport", "sequences"].includes(m[4]) ? "macos-15" : "macos-latest", m[1]);
   assert.equal(new Set(calls.map((m) => m[3])).size, 1, "one pin");
   const hostedCalls = [...text.matchAll(/\n  (hosted-[a-z0-9-]+):\n    name: \1\n    needs: plan\n    permissions:\n(?:      [a-z-]+: (?:read|write)\n)+    uses: \.\/(\.github\/workflows\/[a-z0-9-]+\.yml)\n/g)];
-  const TRAIN_CALLED = HOSTED_WORKFLOWS.filter((w) => !w.endsWith("/e2e-journey.yml")); // frozen, manual-only: not a train leg
-  assert.deepEqual(hostedCalls.map((m) => m[2]).sort(), [...TRAIN_CALLED].sort(), "train.yml calls every hosted-leg workflow except the frozen journey (macrevb-1543-2)");
+  assert.deepEqual(hostedCalls.map((m) => m[2]).sort(), [...HOSTED_WORKFLOWS].sort(), "train.yml calls every hosted-leg workflow (macrevb-1543-2)");
   for (const m of hostedCalls) assert.equal(m[1], "hosted-" + m[2].split("/").pop().replace(/\.yml$/, ""));
   assert.equal(calls.length + hostedCalls.length + 1, (text.match(/\n    uses: /g) || []).length, "one additional pinned fallback call");
   for (const w of HOSTED_WORKFLOWS) assert.match(fs.readFileSync(new URL("../../" + w, import.meta.url), "utf8"), /\non:\n(?:  #.*\n)*  workflow_call:\n/, w + " can be called");
@@ -69,7 +68,7 @@ test("train-ok.yml listens to the train and to every hosted-leg workflow, and ru
   const post = fs.readFileSync(new URL("../../.github/workflows/post-merge-hosted.yml", import.meta.url), "utf8");
   const hosted = /workflows:\n((?:      - .*\n)+)/.exec(post)[1].split("\n").filter(Boolean).map((l) => l.replace(/^      - /, ""));
   assert.deepEqual(listed, ["main train"], "the train itself carries every leg; no other workflow wakes the publisher");
-  assert.equal(hosted.length, HOSTED_WORKFLOWS.length);
+  assert.equal(hosted.length, HOSTED_WORKFLOWS.length + 1, "every hosted-leg workflow (train off) and the train");
   assert.match(text, /ref: \$\{\{ github\.event\.repository\.default_branch \}\}/);
   assert.match(text, /persist-credentials: false/);
   assert.match(text, /\n    environment: merge-gates\n    permissions:\n      contents: read\n      checks: write\n      actions: read\n/, "the workflow token cannot write green");
@@ -183,6 +182,18 @@ test("canary: every hosted macOS leg is required in the train: absent, cancelled
   const stray = jobs(r, { [dock]: { absent: true } }).concat([{ id: 1, name: "other / contracts", status: "completed", conclusion: "success", run_attempt: 1, head_sha: A, ...HOSTED15 }]);
   assert.equal(trainVerdict({ run: r, jobs: stray, sha: A }).state, "fail", "a same-named job outside the hosted call does not count");
   assert.equal(hostedLegs().length, 15, "sixteen hosted workflows minus the frozen journey");
+});
+
+// D890: transport and sequences no longer run on pull requests, so the train is the first Mac run of them: red, skipped or absent holds it.
+test("D890: the train still requires transport and sequences on a Mac; a red one turns it red", () => {
+  const r = run(A);
+  for (const key of ["transport", "sequences"]) {
+    for (const [over, cls] of [[{ conclusion: "failure" }, "product"], [{ conclusion: "skipped" }, "missing"], [{ absent: true }, "missing"]]) {
+      const v = trainVerdict({ run: r, jobs: jobs(r, { [key]: over }), sha: A });
+      assert.equal(v.state, "fail", key + " " + JSON.stringify(over));
+      assert.deepEqual(v.failed.map((f) => [f.key, f.cls]), [[key, cls]]);
+    }
+  }
 });
 
 // A fake GitHub: routes by path, records writes. gh.app: the gates App view (its own bypass; the only green writer).
@@ -440,21 +451,6 @@ test("train.yml and train-ok.yml run for main only, compared exactly (macrevb-15
   const steps = publishJob.split("\n      - ");
   assert.match(steps[1], /^name: Main only/, "the exact ref check is the first step, before the checkout, the token and the write");
   assert.ok(steps[1].includes('[ "$GITHUB_REF" = refs/heads/main ]'));
-});
-
-test("e2e-journey is frozen and manual-only: the train does not call it, and a train without it can go green", () => {
-  const wf = fs.readFileSync(new URL("../../.github/workflows/e2e-journey.yml", import.meta.url), "utf8");
-  const cond = /\n  e2e-journey:\n(?:.*\n)*?    if: \$\{\{ (.*) \}\}\n/.exec(wf)[1];
-  assert.equal(cond, "github.event_name == 'workflow_dispatch'", "no train clause: the legacy journey runs only on manual dispatch");
-  const train = fs.readFileSync(new URL("../../.github/workflows/train.yml", import.meta.url), "utf8");
-  assert.doesNotMatch(train.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n"), /e2e-journey/, "train.yml has no journey caller");
-  assert.ok(!hostedLegs().some((l) => l.key.startsWith("e2e-journey:")), "the judge does not expect a journey leg");
-  const r = run(A);
-  const without = jobs(r).filter((j) => !j.name.startsWith("hosted-e2e-journey"));
-  assert.ok(!jobs(r).some((j) => j.name.startsWith("hosted-e2e-journey")), "control: the fixture has no journey job either");
-  const v = trainVerdict({ run: r, jobs: without, sha: A });
-  assert.equal(v.state, "pass", "absent journey is not applicable, not missing");
-  assert.ok(!v.legs.some((l) => String(l.key).startsWith("e2e-journey")));
 });
 
 // --- D648: never-acquired hosted legs are requeued on the same run (scripts/train/requeue.mjs) ------------------------

@@ -104,6 +104,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
       if (c.managedSubscriptions) { c.actions.action('openSettingsRow', tool); return; }
       if (c.screenPage !== 0) { c.pages.models.onLeave(); c.screenPage = 0; }
       c.scope = 'consent:' + tool;
+      resetDial();
       resetTape(c); c.preview = null; c.more = false; c.alerts = false; c.modelID = ''; c.gap = null;
       c.refresh();
     },
@@ -111,7 +112,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
     news(items) { newsClock.host(items); if (c.model) c.refresh(); },
     detected(tools) {
       const selected = c.scope.startsWith('consent:') ? c.scope.slice(8) : '';
-      if (selected && c.detected.some(tool => tool.id === selected) && !tools.some(tool => tool.id === selected && tool.detected)) c.scope = 'all';
+      if (selected && c.detected.some(tool => tool.id === selected) && !tools.some(tool => tool.id === selected && tool.detected)) { c.scope = 'all'; resetDial(); }
       c.detected = tools; c.refresh();
     },
     clear() {

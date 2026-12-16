@@ -73,8 +73,8 @@ export const bar = (value: number, count = 12, needle?: number) =>
   `<span class="te-bar" aria-hidden="true">${Array.from({length: count}, (_, index) =>
     `<i class="${index < Math.round(percent(value) * count / 100) ? 'lit' : ''}${needle === index ? ' needle' : ''}"></i>`).join('')}</span>`;
 
-export const rowBrand = (c: TE, row: QuotaRow) => brand(row.row.vendorKey && Object.hasOwn(brandMarks, row.row.vendorKey) ?
-  row.row.vendorKey : row.row.id, c.local(row.row.name));
+export const brandID = (row: QuotaRow) => row.row.vendorKey && Object.hasOwn(brandMarks, row.row.vendorKey) ? row.row.vendorKey : row.row.id;
+export const rowBrand = (c: TE, row: QuotaRow) => brand(brandID(row), c.local(row.row.name));
 
 /** Q2: when the number on screen was read. Today a time, yesterday the word, earlier the month and day (12/13). Calendar days, not 24 hours. */
 export function readAt(c: TE, observed: number, now: number): string {

@@ -15,6 +15,8 @@ import XCTest
         var clock: UInt64 = 10_000
         var log: [String] = []
         var settles = true
+        /// macrevb-1742-1: a close is running (what a widget click's outside press starts before the tile's action).
+        var deckClosing = false
     }
     private static func name(_ scope: TEDeckScope?) -> String {
         switch scope {
@@ -41,7 +43,8 @@ import XCTest
             world.deckShowing = false; world.deckVisible = false; world.glanceDisplay = display; world.log.append("shrink") }
         performers.closeDeck = { world.deckShowing = false; world.deckVisible = false; world.log.append("closeDeck") }
         return TEEntryCoordinator(glanceAvailable: glance, performers: performers, deckFacts: {
-            .init(showing: world.deckShowing, visibleToUser: world.deckVisible, display: world.deckShowing ? world.deckDisplay : nil)
+            .init(showing: world.deckShowing, visibleToUser: world.deckVisible, display: world.deckShowing ? world.deckDisplay : nil,
+                  closing: world.deckClosing)
         }, now: { world.clock })
     }
     /// Never a Glance and a visible Deck on the same display.
@@ -147,6 +150,24 @@ import XCTest
         // A window that never reports visible stops counting as here after the settle time.
         world.clock += TEEntryCoordinator.settleMs
         XCTAssertEqual(entry.handle(.markClick, display: left), [.showGlance(.mark, offersDeck: true)])
+    }
+    /// macrevb-1742-1. Invariant: a widget entry made while the Deck closes (the click's own outside press started that
+    /// close before the tile's action ran) leaves the same Deck open on the asked selection. It fails before: the pending
+    /// open counted as "visible here", so only the edge flashed and the close finished.
+    func testD695WidgetEntryDuringAnOutsideCloseInsidePendingOpenBringsTheSameDeckBack() {
+        for (entry, scope) in [(TEEntry.widgetTile("b"), "b"), (.widgetTopKey, "all")] {
+            let world = World(); world.settles = false; world.deckDisplay = left
+            let router = coordinator(world)
+            router.handle(.widgetTile("a"), display: left)
+            world.clock += 300
+            XCTAssertEqual(router.handle(.widgetTile("a"), display: left), [.flashDeck(scope: .subscription("a"))],
+                           "without a close a second press inside the open interval only selects")
+            world.deckClosing = true          // the monitor handled the mouse-up first: an outside close is running
+            world.clock += 200
+            XCTAssertEqual(router.handle(entry, display: left), [.revealDeck(scope: scope == "all" ? .all : .subscription(scope))])
+            XCTAssertEqual(world.log.suffix(1), ["reveal(\(scope))"])
+            XCTAssertTrue(world.deckShowing, "the Deck stays: it is re-shown, not left to finish closing")
+        }
     }
     func testD695RapidWidgetTileClicksOpenOnceThenOnlySelect() {
         let world = World(); world.deckDisplay = left
