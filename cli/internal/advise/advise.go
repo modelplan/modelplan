@@ -668,29 +668,6 @@ func fastNow(a *quota.Account, c config, d *digest.Digest) *Speed {
 	return quotaSpeed(c, d, harnessOf(a.Source))
 }
 
-// NoticeSteps is what a low quota notice to the model may name, from the thread's own reported
-// model and effort (never another thread's). Above ★: the step to ★, when it saves quota on
-// this plan. At or below ★ no step down (★ is where the effort is worth its cost); only another
-// model that scores as well for less, when one exists.
-func NoticeSteps(a *quota.Account, r quota.Report, d *digest.Digest, now time.Time) (down, cheaper *Step) {
-	if a == nil || a.Harness == nil || a.Harness.Effort == "" || a.Harness.Attribution != "current-thread" || d == nil {
-		return nil, nil
-	}
-	eff, plan := Link(a, r, d)
-	c := current(&eff, d)
-	c.plan, c.now = plan, now
-	if c.model == nil || c.cur == nil || c.model.Effort(a.Harness.Effort) == nil {
-		return nil, nil
-	}
-	if c.rec != nil && index(c.model, c.cur) > index(c.model, c.rec) {
-		if s := c.step("step_down", c.rec); s.CostRatio != nil && *s.CostRatio < 1 {
-			return s, nil
-		}
-		return nil, nil
-	}
-	return nil, c.cheaper(d, harnessOf(a.Source))
-}
-
 // down: back to ★ when above it, otherwise one effort lower.
 func (c config) down() *Step {
 	if c.model == nil || c.cur == nil {

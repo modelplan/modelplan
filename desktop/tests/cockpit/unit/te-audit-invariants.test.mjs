@@ -44,12 +44,23 @@ test('D863: ids, references, legends, clipping, logos, errors and bad text', () 
     images: [{ path: '/assets/brands/codex.svg', loaded: true }, { path: '/elsewhere/x.png', loaded: true }, { path: '/assets/brands/codex.svg', loaded: false }], backgrounds: ['x.png'] };
   assert.deepEqual(ids(judge(s, ctx({ errors: ['console: boom'] }))), ['ids-unique', 'refs-resolve', 'legend-drawn', 'no-clipped-text', 'logos-library-only', 'no-console-errors', 'no-bad-text']);
   assert.deepEqual(judge({ ...clean(), legend: ['L'], points: 3 }, ctx()), []);
+  // D878: the library's ringed mark as a header background is allowed; any other background image is not.
+  const ring = { ...clean(), backgrounds: ['http://x/assets/te/logo/ring-silver-ink-32.svg', 'http://x/assets/te/logo/ring-black-ink-24.svg'] };
+  assert.deepEqual(judge(ring, ctx()), []);
+  assert.deepEqual(ids(judge({ ...clean(), backgrounds: ['http://x/assets/te/logo/other.svg'] }, ctx())), ['logos-library-only']);
 });
 test('D863: a peak band needs a confirmed peak, and a confirmed one inside the range must be drawn', () => {
   const lanes = [{ label: 'A', classes: ['te-tape-peak'] }];
   assert.deepEqual(ids(judge({ ...clean(), lanes }, ctx())), ['peak-only-confirmed']);
   assert.deepEqual(judge({ ...clean(), lanes }, ctx({ who: who({ peak: ['A'] }), expect: { peakDrawn: true } })), []);
   assert.deepEqual(ids(judge({ ...clean(), lanes: [{ label: 'A', classes: ['te-tape-available'] }] }, ctx({ who: who({ peak: ['A'] }), expect: { peakDrawn: true } }))), ['peak-drawn']);
+});
+test('AUD-10: a confirmed peak whose lane is missing entirely is a peak-drawn violation', () => {
+  const peak = ctx({ who: who({ peak: ['A'] }), expect: { peakDrawn: true } });
+  assert.deepEqual(ids(judge(clean(), peak)), ['peak-drawn']);
+  assert.deepEqual(ids(judge({ ...clean(), lanes: [{ label: 'B', classes: ['te-tape-available'] }] }, peak)), ['peak-drawn']);
+  // a selected subscription that is not the peak owner expects nothing
+  assert.deepEqual(judge(clean(), ctx({ who: who({ peak: ['A'] }), expect: { peakDrawn: true }, view: { kind: 'deck', page: 0, range: 'today', scope: 1, selected: 'B' } })), []);
 });
 test('D863: whoIs reads failed, consent, unknown-reset, api and peak rows from the wire data', () => {
   const win = (remainingPercent, resetsAt) => ({ remainingPercent, resetsAt });

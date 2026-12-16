@@ -631,7 +631,11 @@ var usageTrendSchema = z3.object({
       ctx.addIssue({ code: "custom", message: "invalid_client_usage_trend" });
   }).pipe(z3.record(text3, z3.array(z3.number().int().min(1).nullable())))
 }).strict();
-var harnessIdsSchema = z3.object({
+// Zod skips an own "__proto__" key, so check the raw map before validating its lists.
+var harnessIdsSchema = z3.unknown().superRefine((raw, ctx) => {
+  if (raw !== null && typeof raw === "object" && Object.hasOwn(raw, "__proto__"))
+    ctx.addIssue({ code: "custom", message: "invalid_harness_ids" });
+}).pipe(z3.object({
   api: ids2,
   "claude-code": ids2,
   codex: ids2,
@@ -641,7 +645,7 @@ var harnessIdsSchema = z3.object({
   copilot: ids2.optional(),
   kimi: ids2.optional()
   // D541: a later tool's key is accepted; like the known ones it maps to a list of ids, which is all the Go digest can read.
-}).catchall(ids2);
+}).catchall(ids2));
 var clientAliasRegistrySchema = z3.object({
   revision: text3,
   checkedAt: text3,
@@ -871,7 +875,7 @@ var clientDigestSchema = z3.object({
   const models = new Map(d.models.map((m) => [m.id, m]));
   for (const t of d.speedTiers ?? [])
     for (const m of t.models)
-      if (m.modelId !== null && !(models.get(m.modelId)?.harnessIds[t.harness] ?? []).includes(m.vendorModelId))
+      if (m.modelId !== null && !models.get(m.modelId)?.harnessIds[t.harness].includes(m.vendorModelId))
         fail("invalid_speed_tier_model");
   for (const m of d.models) {
     if (!d.developers.some((v) => v.id === m.developerId) || !unique(m.efforts.map((e) => e.effort)) || m.recommended !== null && !m.efforts.some((e) => e.effort === m.recommended))
@@ -2272,47 +2276,67 @@ function validateManifest(value) {
 // these forms, and validates the decoded logical records; see reader/README.md.
 var CALENDAR_UID_SUFFIX = "@modelplan.ai";
 var calendarEventUid = (event) => event.uid ?? event.id + CALENDAR_UID_SUFFIX;
+function invalidServiceTable() {
+  throw new Error("publication_invalid_registry");
+}
 function expandServiceTable(table) {
-  const bad = () => { throw new Error("publication_invalid_registry"); };
-  const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
   const { keys, constants, derived, columns, rows } = table;
-  const names = (v) => Array.isArray(v) && v.every((k) => typeof k === "string" && k !== "__proto__");
-  if (Object.keys(table).sort().join(",") !== "columns,constants,derived,format,keys,rows" || table.format !== "service-table-v1" || !names(keys) || !names(columns) || !isRecord(constants) || !isRecord(derived) || !Array.isArray(rows) || new Set(keys).size !== keys.length || new Set(columns).size !== columns.length)
-    bad();
-  const sources = [...columns, ...Object.keys(constants), ...Object.keys(derived)];
-  if (sources.length !== keys.length || keys.some((k) => sources.filter((s) => s === k).length !== 1) || Object.keys(constants).includes("__proto__") || Object.keys(derived).includes("__proto__"))
-    bad();
-  for (const t of Object.values(derived)) if (typeof t !== "string") bad();
-  keys.forEach(assertPublicField); // here the field names are values, which assertPublicOnly does not look at
-  return rows.map((row) => {
-    if (!Array.isArray(row) || row.length !== columns.length) bad();
-    const cell = (k) => row[columns.indexOf(k)];
-    const out = {};
-    for (const k of keys) {
-      if (own(constants, k)) out[k] = constants[k];
-      else if (own(derived, k)) out[k] = derived[k].replace(/\{([^{}]+)\}/g, (_, c) => {
-        const v = columns.includes(c) ? cell(c) : void 0;
-        if (typeof v !== "string") bad();
-        return v;
-      });
-      else out[k] = cell(k);
+  if (Object.keys(table).sort().join(",") !== "columns,constants,derived,format,keys,rows" ||
+      table.format !== "service-table-v1" || !Array.isArray(keys) || !Array.isArray(columns) ||
+      !isRecord(constants) || !isRecord(derived) || !Array.isArray(rows)) {
+    invalidServiceTable();
+  }
+  const columnIndex = new Map(columns.map((key, index) => [key, index]));
+  const sources = new Set([...columns, ...Object.keys(constants), ...Object.keys(derived)]);
+  if (sources.size !== columns.length + Object.keys(constants).length + Object.keys(derived).length ||
+      sources.size !== keys.length || new Set(keys).size !== keys.length ||
+      keys.some((key) => typeof key !== "string" || key === "__proto__" || !sources.has(key))) {
+    invalidServiceTable();
+  }
+  // Encoded field names are values, so the raw object's public-field check cannot see them.
+  keys.forEach(assertPublicField);
+  const placeholder = /\{([^{}]+)\}/g;
+  for (const template of Object.values(derived)) {
+    if (typeof template !== "string" ||
+        [...template.matchAll(placeholder)].some(([, key]) => !columnIndex.has(key))) {
+      invalidServiceTable();
     }
-    return out;
+  }
+  return rows.map((row) => {
+    if (!Array.isArray(row) || row.length !== columns.length) invalidServiceTable();
+    return Object.fromEntries(keys.map((key) => {
+      if (Object.hasOwn(constants, key)) return [key, constants[key]];
+      if (Object.hasOwn(derived, key)) {
+        const value = derived[key].replace(placeholder, (_, column) => {
+          const cell = row[columnIndex.get(column)];
+          if (typeof cell !== "string") invalidServiceTable();
+          return cell;
+        });
+        return [key, value];
+      }
+      return [key, row[columnIndex.get(key)]];
+    }));
   });
+}
+function normalizeCalendarView(view) {
+  if (!isRecord(view) || !Array.isArray(view.events)) return view;
+  const events = view.events.map((event) => {
+    if (!isRecord(event) || Object.hasOwn(event, "uid") || typeof event.id !== "string") return event;
+    return Object.fromEntries(Object.entries(event).flatMap(([key, value]) =>
+      key === "id" ? [[key, value], ["uid", calendarEventUid(event)]] : [[key, value]]
+    ));
+  });
+  return { ...view, events };
 }
 function normalizePublicComponentData(kind, data) {
   if (!isRecord(data)) return data;
   if (kind === "registry" && isRecord(data.catalog) && isRecord(data.catalog.services))
     return { ...data, catalog: { ...data.catalog, services: expandServiceTable(data.catalog.services) } };
-  if ((kind === "calendar" || /^calendar-week-/.test(kind)) && isRecord(data.providers)) {
-    const providers = {};
-    for (const [p, langs] of Object.entries(data.providers)) {
-      if (!isRecord(langs)) { providers[p] = langs; continue; }
-      const out = {};
-      for (const [lang, view] of Object.entries(langs))
-        out[lang] = isRecord(view) && Array.isArray(view.events) ? { ...view, events: view.events.map((e) => isRecord(e) && e.uid === void 0 && typeof e.id === "string" ? Object.fromEntries(Object.entries(e).flatMap(([k, v]) => k === "id" ? [[k, v], ["uid", calendarEventUid(e)]] : [[k, v]])) : e) } : view;
-      providers[p] = out;
-    }
+  if ((kind === "calendar" || kind.startsWith("calendar-week-")) && isRecord(data.providers)) {
+    const providers = Object.fromEntries(Object.entries(data.providers).map(([provider, views]) => [
+      provider,
+      isRecord(views) ? Object.fromEntries(Object.entries(views).map(([lang, view]) => [lang, normalizeCalendarView(view)])) : views
+    ]));
     return { ...data, providers };
   }
   return data;

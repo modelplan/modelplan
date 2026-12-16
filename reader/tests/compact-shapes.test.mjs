@@ -33,9 +33,18 @@ const rows=[
 const table=(over={})=>({format:'service-table-v1',keys:['id','mappingStatus','evidence','provider','sourceModelId','modelId','price','priceUnit'],
  constants:{mappingStatus:'explicit-source-link',priceUnit:'USD/million tokens'},derived:{id:'modelsdev:{provider}:{sourceModelId}'},
  columns:['evidence','provider','sourceModelId','modelId','price'],rows:rows.map(r=>[r.evidence,r.provider,r.sourceModelId,r.modelId,r.price]),...over});
-const registry=(services)=>({revision:'r',catalog:{entries:[],models:[],configurations:[],services}});
+const registry = services => ({
+  revision: 'r', developers: [], releases: [], codingRecords: [], codingArchiveDays: 0,
+  defaultPolicy: {defaultDevelopers: [], lineagesByDeveloper: {}}, providers: [], planAliases: {}, versions: [],
+  catalog: {entries: [], models: [], configurations: [], services},
+});
+const registryManifest = {components: {registry: {schemaVersion: 1}}};
+const validateRegistry = data => validatePublicComponent(
+  'registry', {schemaVersion: 1, kind: 'registry', dependencies: {}, evidence: [], data}, registryManifest,
+);
 
 test('registry catalog.services: service-table-v1 decodes to today\'s rows, key order included',()=>{
+ for (const services of [rows, table()]) assert.doesNotThrow(() => validateRegistry(registry(services)));
  const out=normalizePublicComponentData('registry',registry(table()));
  assert.equal(JSON.stringify(out.catalog.services),JSON.stringify(rows));
  assert.deepEqual(out.catalog.entries,[]);
@@ -44,18 +53,29 @@ test('registry catalog.services: service-table-v1 decodes to today\'s rows, key 
  assert.equal(normalizePublicComponentData('rules',{x:1}).x,1);
 });
 test('registry catalog.services: malformed tables are rejected',()=>{
- const bad=[table({format:'service-table-v2'}),table({rows:[['x']]}),table({keys:['id']}),table({derived:{id:'{missing}'}}),
+ const bad=[table({format:'service-table-v2'}),table({rows:[['x']]}),table({keys:['id']}),table({derived:{id:'{missing}'}}),table({derived:{id:'{missing}'},rows:[]}),
   table({columns:['__proto__','provider','sourceModelId','modelId','price']}),{...table(),extra:1}];
  for(const t of bad)assert.throws(()=>normalizePublicComponentData('registry',registry(t)),/publication_invalid_registry/);
 });
 test('a service table cannot carry a field the array form rejects, with or without rows',()=>{
  const hidden=['apiKey',...table().keys];
- const registryManifest={components:{...manifest.components,registry:{schemaVersion:1}}};
  for(const over of [{columns:['apiKey',...table().columns],rows:rows.map(r=>['x',r.evidence,r.provider,r.sourceModelId,r.modelId,r.price])},{columns:['apiKey',...table().columns],rows:[]},{derived:{...table().derived,apiKey:'{provider}'}}])
-  assert.throws(()=>validatePublicComponent('registry',{schemaVersion:1,kind:'registry',dependencies:{},evidence:[],data:registry(table({keys:hidden,...over}))},registryManifest),/publication_private_field/);
+  assert.throws(()=>validateRegistry(registry(table({keys:hidden,...over}))),/publication_private_field/);
 });
 test('a kind without a schema is refused by name, not by a TypeError',()=>{
  const kind='calendar-week-2026-12-14';
  assert.throws(()=>validatePublicComponent(kind,{...component(calendar([event('e1')])),kind,dependencies:{}},{components:{...manifest.components,[kind]:{schemaVersion:2}}}),/publication_incompatible_component/);
  assert.equal(normalizePublicComponentData(kind,calendar([event('e1')])).providers.zai.en.events[0].uid,'e1@modelplan.ai');
+});
+
+test('the registry keeps provisional aliases with future harness keys and enforces their wire types', () => {
+  const alias = {
+    modelId: 'model', sourceModelId: 'source', harnessIds: {api: [], 'claude-code': [], codex: [], future: ['id']},
+    sourceUrls: [], qualification: 'synthetic', requiredEndpoints: {}, provisional: true,
+  };
+  const data = registry(rows);
+  data.clientAliases = {revision: 'r', checkedAt: '2026-12-03', records: [alias]};
+  assert.doesNotThrow(() => validateRegistry(data));
+  alias.provisional = 'true';
+  assert.throws(() => validateRegistry(data), /publication_invalid_data_registry/);
 });

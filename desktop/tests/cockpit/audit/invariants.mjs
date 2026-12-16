@@ -107,8 +107,11 @@ export function judge(s, ctx) {
     if (lane.classes.includes('te-tape-peak') && !who.peak.includes(name)) add('peak-only-confirmed', name + ' draws a peak with none confirmed');
   }
   if (ctx.expect.peakDrawn && ctx.view.kind === 'deck' && ctx.view.page === 0 && ctx.view.range !== '30d') {
-    const lane = s.lanes.find(l => who.peak.includes(owner(l)));
-    if (lane && !lane.classes.includes('te-tape-peak')) add('peak-drawn', owner(lane) + ' has a confirmed peak inside the range and no band');
+    // The expected owners come from the wire data, not from the lanes: a lane that is missing altogether is as wrong as one without its band.
+    for (const name of who.peak.filter(n => !ctx.view.selected || n === ctx.view.selected)) {
+      const lanes = s.lanes.filter(l => owner(l) === name);
+      if (!lanes.some(l => l.classes.includes('te-tape-peak'))) add('peak-drawn', name + (lanes.length ? ' has a confirmed peak inside the range and no band' : ' has a confirmed peak inside the range and no lane'));
+    }
   }
   if (who.unknownReset.length && s.gaps && ctx.view.scope !== 'all' && who.unknownReset.includes(ctx.view.selected)) add('unknown-reset-no-recovery', 'a recovery readout is shown for ' + ctx.view.selected);
   if (ctx.expect.consentCanary) {
@@ -125,7 +128,8 @@ export function judge(s, ctx) {
   if (s.legend.length && !s.points) add('legend-drawn', 'legend "' + s.legend[0] + '" with nothing drawn');
   for (const c of s.clipped) add('no-clipped-text', c);
   for (const img of s.images) if (!/^\/assets\/brands\/[a-z0-9-]+\.(svg|png)$/.test(img.path) || !ctx.brandFiles.has(img.path.split('/').pop()) || !img.loaded) add('logos-library-only', img.path + (img.loaded ? '' : ' did not load'));
-  for (const url of s.backgrounds) add('logos-library-only', 'background image ' + url);
+  // The ringed mark of the Deck and Glance headers is a library file drawn as a CSS background (D878).
+  for (const url of s.backgrounds) if (!/\/assets\/te\/logo\/ring-(silver|black)-ink-(24|32)\.svg$/.test(url)) add('logos-library-only', 'background image ' + url);
   for (const e of ctx.errors) add('no-console-errors', e);
   const bad = s.text.match(/\b(NaN|undefined|Infinity|null)\b/);
   if (bad) add('no-bad-text', '"' + bad[0] + '" in: ' + s.text.slice(Math.max(0, bad.index - 30), bad.index + 30));

@@ -19,7 +19,7 @@ import { VISUAL_JOB, queueBase, visualRequiredFromDiff, visualRun } from "./visu
 import { resolveCitations } from "./port-refs.mjs";
 import { readCodex, readDataSyncEvidence, resolverRule } from "./codex.mjs";
 import { ABSENT_TITLE, MAP_PATH, RECORD_TITLE, advisoryMaps, parseMap } from "./gui-map.mjs";
-import { MAC_TAIL_WORKFLOWS, macCovered, macCoverCandidate, macCoverRunState, SUCCESS, latestRuns, CONTEXT, GUI_COVER_TITLE, GUI_DEFER_JOB, parseCoverRecord, PR_GUI_TITLE, prGuiRunScope, DESKTOP_WORKFLOW, FAILURE, ownerGuiList, parseFallbackUntil, portCitations, portTouch, prPaths, parseGlmTiers, cancelledRunSuperseded, description, prRunScope, evaluateGroup, evaluatePr, queueRunScope, feed, isTrain, parseDesignConf, supersededPrs, TIER_TABLE, tiersFrom, trainMembers } from "./rules.mjs";
+import { MAC_TAIL_WORKFLOWS, macCovered, macCoverCandidate, macCoverRunState, SUCCESS, latestRuns, CONTEXT, GUI_COVER_TITLE, GUI_DEFER_JOB, parseCoverRecord, PR_GUI_TITLE, prGuiRunScope, DESKTOP_WORKFLOW, QUEUE_WORKFLOWS, FAILURE, ownerGuiList, parseFallbackUntil, portCitations, portTouch, prPaths, parseGlmTiers, parseLocalScope, cancelledRunSuperseded, description, prRunScope, evaluateGroup, evaluatePr, queueRunScope, feed, isTrain, parseDesignConf, supersededPrs, TIER_TABLE, tiersFrom, trainMembers } from "./rules.mjs";
 
 const env = process.env;
 const argv = process.argv.slice(2);
@@ -246,7 +246,8 @@ function decisionTestsApply(headSha) {
 // V3-4: who may clear a Codex P0/P1 thread follows the review loop's switch (codex.mjs resolverRule; vars.CODEX_LOOP_MODE).
 const codexRule = resolverRule(env.CODEX_LOOP_MODE);
 const codexAutoReview = env.CODEX_AUTO_REVIEW === "on";
-const readCodexHere = (number, comments, head) => readCodex({ gh, repo, number, comments, head, rule: codexRule, strictSummary: codexAutoReview, log });
+const localScope = parseLocalScope(env.LOCAL_REVIEW_SCOPE);   // D870: product (default) | sensitive | off
+const readCodexHere = (number, comments, head) => readCodex({ gh, repo, number, comments, head, rule: codexRule, strictSummary: codexAutoReview || localScope !== "off", log });
 
 async function prResult(number, { strictGui = false } = {}) {
   const pr = await gh.get(`/pulls/${number}`);
@@ -270,7 +271,7 @@ async function prResult(number, { strictGui = false } = {}) {
   const glmFallbackUntil = parseFallbackUntil(env.GLM_FALLBACK_UNTIL || "", now);
   const codex = codexAutoReview || env.CODEX_REVIEW_MODE === "on" ? await readCodexHere(number, comments, head) : null;
   if (codex) log({ pr: number, codex });
-  const result = evaluatePr({ codex, codexAutoReview, pr, items: feed(comments, reviews), files, runs, statuses: combined.statuses ?? [], verifiedEdge, proveMainMerges, conf, members, tiers, sync: await readDataSyncEvidence(gh, pr), glmFallbackUntil, now, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), guiMaps: maps, guiMapError, ownerGui, visual, decisionTests: decisionTestsApply(head), portRefs: portTouch(prPaths(files)) ? await resolveCitations(portCitations(pr.body), (u) => gh.get(u)) : null });
+  const result = evaluatePr({ codex, codexAutoReview, localScope, pr, items: feed(comments, reviews), files, runs, statuses: combined.statuses ?? [], verifiedEdge, proveMainMerges, conf, members, tiers, sync: await readDataSyncEvidence(gh, pr), glmFallbackUntil, now, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), guiMaps: maps, guiMapError, ownerGui, visual, decisionTests: decisionTestsApply(head), portRefs: portTouch(prPaths(files)) ? await resolveCitations(portCitations(pr.body), (u) => gh.get(u)) : null });
   return { pr, result };
 }
 
@@ -308,11 +309,14 @@ async function readQueueCommit(sha) {
   return { queueRuns, queueStatuses: combined.statuses ?? [], queueCheckRuns, desktopJobs, guiCover, desktopRunId: desktop?.id ?? null };
 }
 
-// Queue commits on gh-readonly-queue/main/* whose history contains `sha` (the groups stacked on it). An unreadable list
-// only skips the re-evaluation of those heads, which a later event of their own still performs.
+const QUEUE_BRANCH = "gh-readonly-queue/main/";
+const queueRefs = () => gh.all(`/git/matching-refs/heads/${QUEUE_BRANCH}`);
+
+// Queue commits whose history contains sha (the groups stacked on it). An unreadable list
+// only skips re-evaluation of those heads, which a later event of their own still performs.
 async function laterQueueCommits(sha) {
   try {
-    const refs = await gh.all("/git/matching-refs/heads/gh-readonly-queue/main/");
+    const refs = await queueRefs();
     const out = [];
     for (const r of refs) {
       const s = r.object?.sha;
@@ -350,6 +354,30 @@ const evaluateGroupAndPost = (groupSha) => evaluateStack([groupSha]);
 // finished first would stay pending.
 async function refreshGroupAndLater(groupSha) {
   await evaluateStack([groupSha, ...(await laterQueueCommits(groupSha))]);
+}
+
+// Match the exact PR head as the second parent of a queue step. Walk the first-parent
+// chain so a stacked head is found even after the lower step's queue ref disappears.
+async function refreshGroupsForPrHead(head) {
+  const matches = new Map();
+  for (const ref of await queueRefs()) {
+    const sha = ref.object?.sha;
+    if (!sha || matches.has(sha) || !G.ensure(cwd, sha)) continue;
+    let step = sha;
+    for (let depth = 0; depth < 10 && !G.isAncestor(cwd, step, MAIN); depth++) {
+      const parents = G.parents(cwd, step);
+      if (parents.length !== 2) break;
+      if (parents[1] === head) {
+        matches.set(sha, depth);
+        break;
+      }
+      step = parents[0];
+    }
+  }
+  if (matches.size) {
+    const shas = [...matches.keys()].sort((a, b) => matches.get(a) - matches.get(b));
+    await evaluateStack(shas);
+  }
 }
 
 // One queue commit's evidence: its own CI (readQueueCommit) and its D489 visual report. Read once per pass (group-pass.mjs).
@@ -394,14 +422,14 @@ async function groupResultOnce(groupSha, reads) {
 }
 
 // Scheduled catch-up: a merge-queue head whose gate status is still missing or pending (its event was lost, or its
-// evaluation hit the rate limit) is evaluated again. Costs one list request plus one status read per queue commit when
-// nothing is pending, and nothing at all while the budget is low.
+// evaluation hit the rate limit) is evaluated again.
+// Costs one list request plus one status read per queue commit when nothing is pending, and nothing while the budget is low.
 async function sweepQueue() {
   // A missing or rate-limited budget read defers the sweep (the next tick retries).
   const budget = await gh.rateLimit().catch(() => null);
   if (!budget) return log({ sweep: "skipped", why: "request budget unreadable" });
   if (budget.remaining < SWEEP_MIN_REMAINING) return log({ sweep: "skipped", why: `only ${budget.remaining} requests left, resets at ${new Date(budget.reset * 1000).toISOString()}` });
-  const refs = await gh.all("/git/matching-refs/heads/gh-readonly-queue/main/");
+  const refs = await queueRefs();
   const states = new Map();
   for (const r of refs) {
     const sha = r.object?.sha;
@@ -441,42 +469,56 @@ async function fromEvent() {
   const ev = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8"));
   // Known before anything is read, so a rate limit anywhere below (admit included) can name what to wake.
   wake = wakeTargets(name, ev);
+  const queueHead = name === "workflow_run" ? queueHeadOfRun(ev.workflow_run) : null;
+  if (queueHead) wake.push({ queue_head: queueHead });
   wakeHops = wakeHop(name, ev);
-  // The runner probe posts nothing and must run even on a low budget; a dispatch with no pr or group_sha evaluates nothing.
-  if (name !== "workflow_dispatch" || (String(ev.inputs?.runner_probe) !== "true" && (ev.inputs?.group_sha || ev.inputs?.pr))) await admit();
+  // The runner probe posts nothing and must run even on a low budget; a dispatch without a target evaluates nothing.
+  if (name !== "workflow_dispatch" || (String(ev.inputs?.runner_probe) !== "true" && (ev.inputs?.group_sha || ev.inputs?.pr || ev.inputs?.queue_head))) await admit();
   if (name === "issue_comment") return ev.issue?.pull_request ? evaluatePrAndPost(ev.issue.number) : null;
   if (name === "workflow_dispatch") {
     if (String(ev.inputs?.runner_probe) === "true") return runnerProbe();
     // AUD-03: the retry-expiry wake (rerun-once.mjs) names the failed group; the groups stacked on it carry its legs, so they are refreshed too.
     if (ev.inputs?.group_sha) return refreshGroupAndLater(ev.inputs.group_sha);
+    if (/^[0-9a-f]{40}$/.test(ev.inputs?.queue_head ?? "")) return refreshGroupsForPrHead(ev.inputs.queue_head);
     if (ev.inputs?.pr) return evaluatePrAndPost(Number(ev.inputs.pr));
     // A wake of an event whose PR list was empty: the open PRs of the commit, resolved like fromRun does.
     if (/^[0-9a-f]{40}$/.test(ev.inputs?.sha ?? "")) return evaluateOpenPrsOf(ev.inputs.sha);
     return null;
   }
   if (name !== "workflow_run") return log({ skipped: `event ${name}` });
-  return fromRun(ev.workflow_run);
+  return fromRun(ev.workflow_run, queueHead);
 }
 
 // The open PRs of a commit; what a rate limit after this lookup retries is those PRs, not the commit.
 async function openPrsOf(sha) {
   const numbers = (await gh.get(`/commits/${sha}/pulls`)).filter((p) => p.state === "open").map((p) => p.number);
-  wake = numbers.map((n) => ({ pr: String(n) }));
+  wake = [...numbers.map((n) => ({ pr: String(n) })), ...wake.filter((target) => target.queue_head)];
   return numbers;
 }
 async function evaluateOpenPrsOf(sha) {
   for (const n of await openPrsOf(sha)) await evaluatePrAndPost(n);
 }
 
+// Only required, completed PR-head workflows can release a group waiting on PR CI.
+function queueHeadOfRun(wr) {
+  if (wr?.status !== "completed" || wr.head_repository?.full_name !== repo || !/^[0-9a-f]{40}$/.test(wr.head_sha ?? "")) return null;
+  const path = String(wr.path ?? "").split("@")[0];
+  if (wr.event === "pull_request" || wr.event === "pull_request_review") return QUEUE_WORKFLOWS.includes(path) ? wr.head_sha : null;
+  if (wr.event === "workflow_dispatch" && path === DESKTOP_WORKFLOW && !PR_GUI_TITLE.test(wr.display_title ?? "") &&
+    wr.head_branch && wr.head_branch !== "main" && !wr.head_branch.startsWith(QUEUE_BRANCH)) return wr.head_sha;
+  return null;
+}
+
 // One workflow run (the workflow_run payload): its merge group or its PRs.
-async function fromRun(wr) {
+async function fromRun(wr, queueHead) {
   if (wr.event === "merge_group") {
-    if (!String(wr.head_branch).startsWith("gh-readonly-queue/main/")) return log({ skipped: `queue branch ${wr.head_branch}` });
+    if (!String(wr.head_branch).startsWith(QUEUE_BRANCH)) return log({ skipped: `queue branch ${wr.head_branch}` });
     return refreshGroupAndLater(wr.head_sha);
   }
   // D481: a PR GUI run (desktop dispatch titled "desktop PR GUI #<n> @ <sha>") re-evaluates the PR its title names; the
   // rules re-check that the run is bound to that PR's current head.
   if (wr.event === "workflow_dispatch") {
+    if (queueHead) return refreshGroupsForPrHead(queueHead);
     const m = PR_GUI_TITLE.exec(wr.display_title ?? "");
     if (!m || String(wr.path ?? "").split("@")[0] !== DESKTOP_WORKFLOW || wr.head_repository?.full_name !== repo || m[2] !== wr.head_sha)
       return log({ skipped: `dispatch run ${wr.id} is not a PR GUI run` });
@@ -492,6 +534,10 @@ async function fromRun(wr) {
       continue;
     }
     await evaluatePrAndPost(n);
+  }
+  if (queueHead) {
+    wake = [{ queue_head: queueHead }];
+    await refreshGroupsForPrHead(queueHead);
   }
 }
 
