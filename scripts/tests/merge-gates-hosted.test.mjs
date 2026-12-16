@@ -529,7 +529,7 @@ export function unlistedPrJobs(files, macListed = Hs.PR_MAC_EXCEPTIONS, linuxLis
     if (!eventsOf(r.doc).includes("pull_request")) continue;
     for (const [key, job] of Object.entries(r.doc.jobs ?? {})) {
       const uses = typeof job.uses === "string" ? job.uses : "";
-      const os = job.with?.os == null ? "ubuntu-latest" : job.with.os;
+      const os = job.with?.os; // left out = the workflow's own default, which is a Mac: it must be written
       if (skipsPr(String(job.if ?? ""))) continue;
       if (typeof job["runs-on"] === "string" && LITERAL_LINUX.test(job["runs-on"])) continue;
       if (TRUSTED_USES.test(uses) && os === "ubuntu-latest") continue;
@@ -574,6 +574,8 @@ test("D890 fixtures: a Mac literal, an unlisted expression or matrix axis fails;
   assert.equal(bad("    runs-on: ${{ matrix['os'] }}\n    strategy:\n      matrix:\n        os: [ubuntu-latest, macos-14]\n").length, 1);
   assert.equal(bad("    runs-on: ${{ matrix.box }}\n    strategy:\n      matrix:\n        include:\n          - box: macos-15\n").length, 1, "a runner axis of another name");
   assert.equal(bad(trusted + "    with:\n      os: macos-15\n").length, 1);
+  assert.equal(bad(trusted + "    with:\n      task: transport\n").length, 1, "os left out: trusted-mac.yml defaults to macos-latest");
+  assert.equal(bad(trusted).length, 1, "no with: at all");
   assert.equal(bad("    uses: ./.github/workflows/x.yml\n").length, 1);
   assert.equal(bad("    runs-on: macos-15\n", listed).length, 0, "listed");
   assert.equal(bad("    runs-on: ${{ matrix.os }}\n", listed).length, 0, "listed");
@@ -584,9 +586,10 @@ test("D890 fixtures: a Mac literal, an unlisted expression or matrix axis fails;
   assert.equal(skipsPr("    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}"), false);
   assert.equal(skipsPr("    if: ${{ !cancelled() && " + Hs.PR_SKIP + " && " + Hs.PUSH_SKIP + " }}"), true);
 });
-test("D890: transport-linux and sequences-linux are the known if: whose only event condition is merge_group, so a pull_request cannot skip them", () => {
+test("D890: transport-linux and sequences-linux have exactly the known if:, which a pull_request always passes", () => {
+  const known = "${{ !cancelled() && !failure() && (github.event_name != 'merge_group' || needs.queue-scope.outputs.run == 'true') }}";
   for (const [file, key] of [[U4B, "transport-linux"], [U6, "sequences-linux"]]) {
     const cond = String(parseWorkflowYaml(wfText(file)).doc.jobs[key].if ?? "");
-    assert.deepEqual([...cond.matchAll(/github\.event_name\s*[!=]=\s*'(\w+)'/g)].map((m) => m[1]), ["merge_group"], key);
+    assert.equal(cond, known, key + ": a changed condition needs a new proof that a pull_request still runs it");
   }
 });
