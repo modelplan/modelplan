@@ -59,8 +59,8 @@ func (w Window) WeeklyFacts(now time.Time) (f WeeklyFacts, ok bool) {
 	begun = min(max(begun, 1), total)
 	f = WeeklyFacts{Used: used, Left: 100 - used, DaysBegun: begun, DaysTotal: total,
 		EvenShare: 100 * float64(begun) / float64(total), ResetsIn: *w.ResetsInMinutes}
-	if used > 0 && elapsed > 0 {
-		out := int(math.Ceil((100 - used) / (used / float64(elapsed))))
+	if rate := w.cycleAverageRate(w.cycleElapsedMinutes(w.ObservedAt)); rate > 0 {
+		out := max(1, int(math.Ceil((100-used)/rate-now.Sub(w.ObservedAt).Minutes())))
 		f.RunsOutIn = &out
 	}
 	return f, true
@@ -88,18 +88,32 @@ func (w Window) FiveHourRunout(now time.Time) *int {
 
 // LastsToReset reports whether the window holds to its reset at the average pace so far:
 // known is false while that pace cannot be told (early window, no reset time, no reading).
+// RunsOutInMinutes is a separate forecast at the recent rate.
 func (w Window) LastsToReset() (lasts, known bool) {
-	if w.UsedPercent == nil || w.ResetsAt == nil || w.ElapsedPercent == nil {
+	if w.UsedPercent == nil || w.ResetsAt == nil {
 		return false, false
 	}
 	if *w.UsedPercent >= 100 {
 		return false, true
 	}
-	if w.RunsOutInMinutes != nil {
-		return false, true
-	}
-	if w.ProjectedPercent == nil {
+	if w.ProjectedPercent == nil || math.IsNaN(*w.ProjectedPercent) || math.IsInf(*w.ProjectedPercent, 0) {
 		return false, false
 	}
 	return *w.ProjectedPercent <= 100, true
+}
+
+func (w Window) cycleElapsedMinutes(at time.Time) float64 {
+	if w.ResetsAt == nil || at.IsZero() {
+		return 0
+	}
+	return max(0, float64(w.WindowMinutes)-w.ResetsAt.Sub(at).Minutes())
+}
+
+// cycleAverageRate is the percent of the allowance used per minute at the
+// reading. The caller applies its own evidence requirement before projecting.
+func (w Window) cycleAverageRate(elapsedMinutes float64) float64 {
+	if w.UsedPercent == nil || elapsedMinutes <= 0 {
+		return 0
+	}
+	return *w.UsedPercent / elapsedMinutes
 }

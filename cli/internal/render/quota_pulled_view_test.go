@@ -30,7 +30,8 @@ func TestPulledViewDoesNotSayOnTrackWhenPaceIsUnknownOrWindowWouldNotLast(t *tes
 		{"lasts", pulledWeek(30, p(75), nil), "on track", "正常", nil},
 		{"pace unknown (too early to project)", pulledWeek(3, nil, nil), "pace unclear", "速度未明", []string{"on track", "On pace", "no need to save"}},
 		{"average pace would not last", pulledWeek(60, p(150), nil), "may not last", "可能撑不到重置", []string{"on track", "On pace", "no need to save"}},
-		{"recent rate would not last", pulledWeek(30, p(75), n(400)), "may not last", "可能撑不到重置", []string{"on track", "On pace", "no need to save"}},
+		{"short burst, average lasts", pulledWeek(25, p(70), n(750)), "on track", "正常", []string{"may not last"}},
+		{"short burst, average unknown", pulledWeek(3, nil, n(750)), "pace unclear", "速度未明", []string{"may not last", "on track"}},
 	} {
 		for _, st := range []struct {
 			s    Style
@@ -43,6 +44,9 @@ func TestPulledViewDoesNotSayOnTrackWhenPaceIsUnknownOrWindowWouldNotLast(t *tes
 				t.Errorf("%s: %q missing %q", c.name, out, st.want)
 			}
 			if st.s.T == EN {
+				if c.a.Windows[0].RunsOutInMinutes != nil && !strings.Contains(out, "at the recent rate") {
+					t.Errorf("%s: %q lost the separately qualified recent forecast", c.name, out)
+				}
 				for _, bad := range c.enNot {
 					if strings.Contains(out, bad) {
 						t.Errorf("%s: %q says %q", c.name, out, bad)

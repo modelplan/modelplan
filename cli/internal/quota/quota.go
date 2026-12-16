@@ -93,7 +93,7 @@ type Window struct {
 	RemainingPercent *float64 `json:"remainingPercent"`
 	ResetsInMinutes  *int     `json:"resetsInMinutes"`
 	ElapsedPercent   *float64 `json:"elapsedPercent"`   // share of the window already elapsed
-	ProjectedPercent *float64 `json:"projectedPercent"` // share used at reset if the current pace holds
+	ProjectedPercent *float64 `json:"projectedPercent"` // share used at reset at the cycle-average pace
 	AgeMinutes       *int     `json:"ageMinutes"`
 	// Stale: this window's reading is older than ObservationFreshness; do not report it as current.
 	Stale bool `json:"stale,omitempty"`
@@ -108,6 +108,7 @@ type Window struct {
 
 	observedUsedPercent *float64 // retained only in memory for clock-independent snapshot revisions
 	observedUsedUSD     *float64
+	recentRateExact     float64  // the unrounded rate used by both recent run-out views
 	recent              []Sample // earlier readings of this window in its current cycle, oldest first
 	// cycleStart: with no reset time, the first reading after a drop that stood for an unseen
 	// reset. Readings before it belong to an earlier cycle, whichever history merge brings them back.
@@ -646,7 +647,7 @@ func evalWindow(w *Window, now time.Time) {
 	}
 	w.UnknownReason = ""
 	w.RemainingPercent, w.ResetsInMinutes, w.ElapsedPercent, w.ProjectedPercent, w.AgeMinutes = nil, nil, nil, nil, nil
-	w.RecentPercentPerHour, w.RunsOutInMinutes = nil, nil
+	w.RecentPercentPerHour, w.RunsOutInMinutes, w.recentRateExact = nil, nil, 0
 	if !w.ObservedAt.IsZero() {
 		age := int(math.Max(0, now.Sub(w.ObservedAt).Minutes()))
 		w.AgeMinutes = &age
@@ -695,9 +696,16 @@ func evalWindow(w *Window, now time.Time) {
 	left := float64(*w.ResetsInMinutes)
 	elapsed := math.Max(0, math.Min(1, 1-left/length))
 	w.ElapsedPercent = round1(elapsed * 100)
+	// Use the reading's clock for its average. Re-evaluating the same reading
+	// moves the reset countdown without diluting the rate.
+	observed := w.ObservedAt
+	if observed.IsZero() {
+		observed = now
+	}
+	readElapsed := w.cycleElapsedMinutes(observed)
 	// D539: half a window already spent is meaningful even before 10% of its clock has elapsed.
-	if elapsed > 0 && (elapsed >= 0.1 || used >= 50) {
-		w.ProjectedPercent = round1(used / elapsed)
+	if readElapsed > 0 && (readElapsed >= length/10 || used >= 50) {
+		w.ProjectedPercent = round1(w.cycleAverageRate(readElapsed) * length)
 	}
 	recentRate(w, now)
 	// One measure: allowance left against time left in the window (usage runs ahead of or behind
@@ -741,7 +749,7 @@ func recentRate(w *Window, now time.Time) {
 		return
 	}
 	rate := rise / span.Hours()
-	w.RecentPercentPerHour = round1(rate)
+	w.RecentPercentPerHour, w.recentRateExact = round1(rate), rate
 	if rise < recentMinRise || *w.UsedPercent >= 100 || (w.ResetsAt != nil && w.ResetsInMinutes == nil) {
 		return
 	}

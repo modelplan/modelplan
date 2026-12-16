@@ -245,6 +245,7 @@ func runAntigravityAgy(ctx context.Context, bin, dir string, env []string, timeo
 	cmd.Stderr = io.Discard
 	var b bytes.Buffer
 	cmd.Stdout = &limited{w: &b, n: antigravityAgyMaxOutput + 1}
+	markReadingDispatched(ctx)
 	err = toolcli.Run(cmd)
 	if ctx.Err() != nil {
 		return nil, ctx.Err() // a deadline is a timeout, whatever the killed child exited with

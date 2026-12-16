@@ -340,3 +340,48 @@ func TestRunOutForecastUsesOnlyAccountPercentReadings(t *testing.T) {
 		t.Fatalf("forecast = %+v", f)
 	}
 }
+
+func TestReadForecastKeepsPaceBasesSeparate(t *testing.T) {
+	now := time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC)
+	burst := forecastWindow(25, 60*time.Hour, 108*time.Hour, 0, now)
+	burst.recent = []Sample{{At: now.Add(-30 * time.Minute), Used: 22, ResetsAt: burst.ResetsAt}}
+	evalWindow(&burst, now)
+	if lasts, known := burst.LastsToReset(); !known || !lasts {
+		t.Fatal("the 70% cycle-average projection should last to reset")
+	}
+	if f := burst.RunOutForecast(); f == nil || f.Basis != "recent-rate" || f.RunsOutAt == nil ||
+		!f.RunsOutAt.Equal(now.Add(12*time.Hour+30*time.Minute)) {
+		t.Fatalf("the gap view lost its separate recent-rate forecast: %+v", f)
+	}
+
+	// A 7-point rise in 41 minutes rounds to 10.2 points per hour on the wire.
+	// The timestamp uses the same unrounded rate as the 410-minute countdown.
+	fractional := forecastWindow(30, 40*time.Hour, 128*time.Hour, 0, now)
+	fractional.recent = []Sample{{At: now.Add(-41 * time.Minute), Used: 23, ResetsAt: fractional.ResetsAt}}
+	evalWindow(&fractional, now)
+	f := fractional.RunOutForecast()
+	if f == nil || f.RunsOutAt == nil || f.RunsOutAt.Sub(now).Round(time.Second) != 410*time.Minute {
+		t.Fatalf("recent forecast drifted from the rate behind the countdown: %+v", f)
+	}
+
+	// The five-point pace label margin can still classify a window as on track.
+	// Q23 uses the forecast time ahead of that label when judging gap coverage.
+	nearEven := forecastWindow(42, 40*time.Hour, 60*time.Hour, 0, now)
+	evalWindow(&nearEven, now)
+	if f := nearEven.RunOutForecast(); f == nil || f.Pace != "on_track" || f.Basis != "cycle-average" ||
+		f.RunsOutAt == nil || !f.RunsOutAt.Before(*nearEven.ResetsAt) {
+		t.Fatalf("the cycle average runs out before reset: %+v", f)
+	}
+
+	first := nearEven.RunOutForecast()
+	evalWindow(&nearEven, now.Add(2*time.Hour))
+	if later := nearEven.RunOutForecast(); later == nil || later.RunsOutAt == nil || !later.RunsOutAt.Equal(*first.RunsOutAt) {
+		t.Fatalf("cycle-average forecast moved without a new reading: %+v", later)
+	}
+
+	early := forecastWindow(3, time.Hour, 167*time.Hour, 0, now)
+	evalWindow(&early, now)
+	if f := early.RunOutForecast(); f != nil {
+		t.Fatalf("an unknown outlook cannot establish gap coverage: %+v", f)
+	}
+}

@@ -807,6 +807,8 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 	previous := (*accountSnap)(nil)
 	loginHome := CodexHome()
 	var loginGeneration string
+	var lease *readingLease
+	published := false
 	commit := func(s *accountSnap) error {
 		s.CLI = codexCLIInfo(ctx, cache, codex)
 		s.LoginGeneration = loginGeneration
@@ -897,6 +899,7 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 		if err := finishReaderAttempt(ctx, cache, "codex", s.ErrorCode, now.Add(wait)); err != nil {
 			return err
 		}
+		lease.hold()
 		report := Report{EvaluatedAt: now.UTC()}
 		var cardAdmission consent.Admission
 		if bb != nil {
@@ -914,6 +917,7 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 			if err := save(cache, s); err != nil {
 				return err
 			}
+			published = true
 			if bb != nil {
 				if s.Route != "" {
 					bb.Route(s.Route)
@@ -961,12 +965,20 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 	if awaitingFirstRead(previous) {
 		reserve, timeout = firstReadRetries[0], accountFirstTimeout
 	}
+	lease = leaseReading(cache, "codex", now)
 	ctx, err = startReaderAttempt(ctx, cache, "codex", "", now, now.Add(reserve))
 	if err != nil {
 		return err
 	}
+	lease.hold()
+	ctx, sent := trackReadingDispatch(ctx)
+	defer func() {
+		if !sent.Load() && !published && !consent.CurrentFence(state.Fence()) {
+			lease.settle(readingEnd{unsent: true})
+		}
+	}()
 	if !consent.CurrentFence(state.Fence()) {
-		return errors.New("consent changed; refresh stopped")
+		return errCodexLaunchRevoked
 	}
 	loginGeneration = CodexLoginGeneration(loginHome)
 	// Review macrevb-1316-3: discovery, the app-server and a fallback each start a program, and
@@ -983,7 +995,13 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 	// runtime scope, never inherited from an older runtime-only allow) opens this route; the passive
 	// mode never allows a credential scope.
 	if state.AllowsScope(consent.ScopeCodexAccountUsageSavedLogin, mode) {
-		octx, ocancel := context.WithTimeout(readers.WithLiveAdmission(ctx, func() bool { return consent.CurrentFence(state.Fence()) }), timeout)
+		octx, ocancel := context.WithTimeout(readers.WithLiveAdmission(ctx, func() bool {
+			if !consent.CurrentFence(state.Fence()) {
+				return false
+			}
+			sent.Store(true)
+			return true
+		}), timeout)
 		resp, err = codexOAuthRead(octx, loginHome, now)
 		ocancel()
 		route = "oauth"
@@ -1211,6 +1229,7 @@ func askCodexWith(ctx context.Context, codex string, modelsOnly bool) (*rlRespon
 	if err := toolcli.Start(cmd); err != nil {
 		return nil, err
 	}
+	markReadingDispatched(ctx)
 	// A descendant that inherited stdout can keep the pipe open after the launcher dies: on the
 	// deadline, stop the whole group and close the read end so the scan below returns.
 	fired := make(chan struct{})

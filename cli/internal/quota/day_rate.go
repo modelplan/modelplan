@@ -68,7 +68,8 @@ func (w Window) LastDayRunout(now time.Time) *int {
 
 // RunOutForecast is the window's outlook for a consumer that needs a stable moment rather
 // than a countdown: it is derived from the reading, so it does not move with the clock. A
-// recent rate wins over the cycle average, the same order evalWindow uses for its pace.
+// trusted recent run-out takes precedence for current-pace views. The cycle average
+// can still supply a deadline when the pace label is inside its five-point margin.
 // Both rates come from the account's own percent readings, which the provider counts for the whole
 // account, so use on another machine is already in them; this machine's token log never enters.
 func (w Window) RunOutForecast() *rows.WindowForecast {
@@ -78,21 +79,33 @@ func (w Window) RunOutForecast() *rows.WindowForecast {
 		return nil
 	}
 	out := &rows.WindowForecast{Pace: w.Pace, Basis: "none"}
-	if w.Pace == "exhausted" || w.Pace == "full" || w.UsedPercent == nil || w.ObservedAt.IsZero() {
+	if w.Pace == "exhausted" || w.Pace == "full" {
 		return out
+	}
+	if w.UsedPercent == nil || w.ObservedAt.IsZero() {
+		return nil
+	}
+	lasts, averageKnown := w.LastsToReset()
+	recent := w.recentRateExact
+	if recent == 0 && w.RecentPercentPerHour != nil {
+		// An already evaluated report can carry only the displayed rate.
+		recent = *w.RecentPercentPerHour
 	}
 	left := 100 - *w.UsedPercent
 	var minutes float64
 	switch {
-	case w.RunsOutInMinutes != nil && w.RecentPercentPerHour != nil && *w.RecentPercentPerHour > 0:
-		out.Basis, minutes = "recent-rate", left / *w.RecentPercentPerHour * 60
-	case w.Pace == "tight" && w.ResetsAt != nil && w.ProjectedPercent != nil && *w.ProjectedPercent > 100 && *w.UsedPercent > 0:
-		elapsed := float64(w.WindowMinutes) - w.ResetsAt.Sub(w.ObservedAt).Minutes()
-		if elapsed <= 0 {
-			return out
+	case w.RunsOutInMinutes != nil && recent > 0:
+		out.Basis, minutes = "recent-rate", left/recent*60
+	case averageKnown && !lasts && *w.UsedPercent > 0:
+		rate := w.cycleAverageRate(w.cycleElapsedMinutes(w.ObservedAt))
+		if rate <= 0 {
+			return nil
 		}
-		out.Basis, minutes = "cycle-average", left*elapsed / *w.UsedPercent
+		out.Basis, minutes = "cycle-average", left/rate
 	default:
+		if !averageKnown {
+			return nil
+		}
 		return out
 	}
 	at := w.ObservedAt.Add(time.Duration(minutes * float64(time.Minute)))
