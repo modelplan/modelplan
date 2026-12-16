@@ -3,6 +3,7 @@ import Darwin
 // SPDX-License-Identifier: MIT
 import Foundation
 import ModelPlanEngineClient
+import os
 
 public enum CockpitBundleError: Error {
   case invalidManifest, unsafePath, unsafeRoot, unsafeInventory, unsafeOpen, unsafeRegular,
@@ -24,6 +25,7 @@ public final class VerifiedCockpitBundle: @unchecked Sendable {
   private let files: [String: String]
   public let edition: String
   private static let fileLimit = 8 * 1024 * 1024
+  private static let logger = Logger(subsystem: "org.modelplan.community", category: "cockpit")
   /// WP-17 (G3-123): how many served files were read and checked, and how long that took, since this bundle was made.
   /// Measurement only; a page load logs the difference.
   public struct ServedStats: Equatable, Sendable {
@@ -93,7 +95,12 @@ public final class VerifiedCockpitBundle: @unchecked Sendable {
         seen.insert(child.dropFirst(base.count).joined(separator: "/"))
         guard seen.count <= 4097 else { throw CockpitBundleError.limit }
       }
-      guard seen == Set(manifest.files.keys).union(["bundle-manifest.json"]) else {
+      let expected = Set(manifest.files.keys).union(["bundle-manifest.json"])
+      guard seen == expected else {
+        // Unexpected relative names can still contain user data, so keep them private in the unified log.
+        let missing = expected.subtracting(seen).min() ?? "(none)"
+        let unexpected = seen.subtracting(expected).min() ?? "(none)"
+        Self.logger.error("Bundle integrity inventory mismatch. First missing: \(missing, privacy: .private). First unexpected: \(unexpected, privacy: .private).")
         throw CockpitBundleError.integrity
       }
       self.rootFD = fd
