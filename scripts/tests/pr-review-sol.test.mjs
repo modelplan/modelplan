@@ -2308,7 +2308,7 @@ test("macrev2-1922-1: requester and gate agree on the resolver policy in every l
     req.on("end", () => {
       if (u === "/graphql") return send({ data: { repository: { pullRequest: { reviewThreads: { totalCount: 1, pageInfo: { hasNextPage: false }, nodes: [thread] } } } } });
       if (req.method === "POST" && u === `/repos/${repo}/issues/7/comments`) { state.comments.push({ user: ME, created_at: "2026-12-04T01:00:00Z", body: JSON.parse(b).body }); return send({}); }
-      if (req.method === "POST" && u === `/repos/${repo}/actions/workflows/pr-review-sol.yml/dispatches`) { state.dispatched.push(JSON.parse(b)); res.statusCode = 204; return res.end(); }
+      if (req.method === "POST" && u === `/repos/${repo}/actions/workflows/pr-review-sol.yml/dispatches`) { state.dispatched.push(JSON.parse(b)); return send({ workflow_run_id: 42 }); }
       res.statusCode = 404; res.end("{}");
     });
   });
@@ -2328,7 +2328,7 @@ test("macrev2-1922-1: requester and gate agree on the resolver policy in every l
       assert.equal(seen.state, gate, `gate, loop mode ${mode}: ${seen.why}`);
       const r = await request(mode);
       assert.equal(r.code, 0, r.log);
-      assert.deepEqual(state.dispatched, fallback ? [{ ref: "main", inputs: { pr: "7", fallback_head: H, fallback_reason: "timeout" } }] : [], `requester, loop mode ${mode}: ${r.log}`);
+      assert.deepEqual(state.dispatched, fallback ? [{ ref: "main", inputs: { pr: "7", fallback_head: H, fallback_reason: "timeout" }, return_run_details: true }] : [], `requester, loop mode ${mode}: ${r.log}`);
     }
   } finally { server.close(); }
 });
@@ -2353,5 +2353,50 @@ test("AUD-06: an advisory Terra merge on tier 2 does not suppress the request; c
   assert.equal(C.reviewSettled(lanes(["(macrev2shadow)", "merge"]), 2, NORMAL, []), false, "shadow lanes count nowhere");
   assert.equal(C.reviewSettled(lanes(["(codex)", "merge"]), 2, NORMAL, []), false);
   assert.equal(C.reviewSettled(lanes(), 2, NORMAL, []), false);
-  assert.match(readFileSync(join(root, "scripts/pr-review/codex-request.mjs"), "utf8"), /reviewSettled\(verdicts\(items, head, \[\]\), tier, cls, /);
+});
+
+test("AUD-06: the requester dispatches a fallback only if the head has no counting verdict", async () => {
+  const repo = "modelplan/modelplan";
+  const important = [{ filename: ".github/workflows/macos-distribution.yml", status: "modified", changes: 2, patch: "@@ -1 +1 @@\n-a\n+b" }];
+  const requested = { user: ME, created_at: "2026-12-04T00:20:00Z", body: C.requestBody(H) };
+  const state = { files: t1n, comments: [], dispatches: 0 };
+  const server = createServer((req, res) => {
+    const path = req.url.split("?")[0];
+    const send = (body) => res.end(JSON.stringify(body));
+    if (path === "/user") return send(ME);
+    if (path === `/repos/${repo}/pulls/7`) return send(pr());
+    if (path === `/repos/${repo}/pulls/7/files`) return send(state.files);
+    if (path === `/repos/${repo}/pulls/7/reviews`) return send([]);
+    if (path === `/repos/${repo}/issues/7/comments`) return send(req.method === "GET" ? state.comments : {});
+    if (req.method === "POST" && path === `/repos/${repo}/actions/workflows/pr-review-sol.yml/dispatches`) {
+      state.dispatches++;
+      return send({ workflow_run_id: 42 });
+    }
+    res.statusCode = 404;
+    return send({});
+  });
+  await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+  const request = () => new Promise((ok) => {
+    const c = spawn(process.execPath, [join(root, "scripts/pr-review/codex-request.mjs")], { env: {
+      PATH: process.env.PATH, GITHUB_REPOSITORY: repo, GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`, GH_TOKEN: "t",
+      CODEX_NOW: "2026-12-04T01:30:00Z", PR_INPUT: "7", TRIGGER_SHA: H, CODEX_REVIEW_MODE: "on", LOCAL_REVIEW_SCOPE: "sensitive",
+    } });
+    let log = "";
+    c.stdout.on("data", (d) => (log += d));
+    c.stderr.on("data", (d) => (log += d));
+    c.on("close", (code) => ok({ code, log }));
+  });
+  try {
+    for (const [label, files, lane, sha, dispatches] of [
+      ["GLM counts on a normal head", t1n, "ghglm", H, 0],
+      ["an older GLM verdict does not count", t1n, "ghglm", OLD, 1],
+      ["GLM is advisory on an important head", important, "ghglm", H, 1],
+      ["Sol counts on an important head", important, "macrev2", H, 0],
+    ]) {
+      Object.assign(state, { files, comments: [requested, comment(v("merge", sha, lane))], dispatches: 0 });
+      const result = await request();
+      assert.equal(result.code, 0, result.log);
+      assert.equal(state.dispatches, dispatches, `${label}: ${result.log}`);
+    }
+  } finally { server.close(); }
 });
