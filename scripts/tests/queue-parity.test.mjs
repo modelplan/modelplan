@@ -351,7 +351,7 @@ function legRuns(leg, event, { train = "on", ref = `modelplan/modelplan/${leg.wo
 }
 const table = HOSTED_MAC_LEGS.filter((l) => !l.keepsPush);
 test("#1477: the legs that keep their push are named, and only the helper producer does", () => {
-  assert.deepEqual(HOSTED_MAC_LEGS.filter((l) => l.keepsPush).map((l) => l.key).filter((k) => k !== "e2e-journey"), ["universal-helper"]);
+  assert.deepEqual(HOSTED_MAC_LEGS.filter((l) => l.keepsPush).map((l) => l.key), ["universal-helper"]);
   const leg = HOSTED_MAC_LEGS.find((l) => l.key === "universal-helper");
   assert.ok(legRuns(leg, "push"));
   assert.ok(legRuns(leg, "push", { ref: TRAIN_REF }));

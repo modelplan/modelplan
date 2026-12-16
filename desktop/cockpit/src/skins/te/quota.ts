@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import type { WireAccount, WireCockpitData, WireCockpitEffortLadder, WireCockpitPublicationModel, WireCockpitUsageScopedModel,
   WireRow, WireWindow } from '../../../generated/wire.js';
-import { cockpitMembers, memberOrder, unavailableZCodeMember } from '../../members.js';
+import { cockpitMembers, hasHiddenMembers, memberOrder, unavailableZCodeMember } from '../../members.js';
 import { currentWindow, runOutMinutes, scopedWindow, windowIsFull } from '../../prototype-data-adapter.js';
 import type { CockpitRange } from '../../range.js';
 import { accountWorkingUntil } from '../../session-activity.js';
@@ -153,7 +153,9 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
   const byID = publishedModelLookup(data.details);
   const comparisons = data.details?.effortComparisons;
   const verified = new Set(data.subscriptions.map(subscription => subscription.subscriptionRef));
-  if (comparisons && currentDay) {
+  // Go's all scope counts every verified subscription, hidden ones included; the web never recomputes that ranking (D791),
+  // so while a member is hidden the All view reads the visible rows instead. Follow-up: Go needs a ranking scoped to the visible set.
+  if (comparisons && currentDay && !(all && hasHiddenMembers(data))) {
     const subscription = rows[0]?.account?.subscriptionRef;
     const scope = all ? 'all' : subscription && subscription === rows[0]?.id && verified.has(subscription) ? subscription : undefined;
     const scopes = comparisons[range === 'today' ? 'today' : range === '7d' ? 'recent7d' : 'recent30d'];

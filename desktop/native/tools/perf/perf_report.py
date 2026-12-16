@@ -15,8 +15,9 @@ a missing file) or when a measured number is over its budget (D653: the budgets 
 metric on stderr). --report-only prints the numbers and the over-budget lines but exits 0 for them (measurement problems still
 fail). The budget values are CKP-SHELL-19/53/54 (G3-123): they are not changed here.
 
-Not measured by this harness (no timing or CPU file is written for them): the 3D porthole (D644) frame cap of 12 fps when open,
-0 frames when closed or hidden, and its idle CPU. They are listed in the report so nobody reads their absence as a pass.
+The Rocket 3D porthole items (12 fps cap, 0 frames closed, idle CPU while open) are not budgeted any more: the TE skin has no
+porthole (D864). Cold start, open/close, idle CPU and the TE numbers (D714) remain; a TE number this run did not write is
+listed in the report as not measured, so nobody reads its absence as a pass.
 
   perf_report.py --dir <dir> [--cores N] [--meta key=value ...] [--report-only]
 """
@@ -149,17 +150,13 @@ def build(directory: str, cores: int = 0, meta: dict | None = None) -> dict:
             "budgetCheck": checks, "problems": problems}
 
 
-UNMEASURED = ["3D porthole (D644): 12 fps cap while open", "3D porthole (D644): 0 frames while closed or hidden",
-              "3D porthole (D644): idle CPU while open"]
-
-
 def unmeasured(result: dict) -> list:
-    """The fixed list plus every TE number this run did not write (D714)."""
+    """Every TE number this run did not write (D714)."""
     te = result["sections"].get("te", {})
     missing = [f"TE: {label}" for key, (label, _) in TE_MOTION.items() if not te.get("motion", {}).get(key, {}).get("n")]
     if not te.get("idleCpu"):
         missing.append("TE: Deck open and idle, CPU %")
-    return UNMEASURED + missing
+    return missing
 
 
 def over_budget(result: dict) -> list:
@@ -202,14 +199,6 @@ def markdown(result: dict) -> str:
         t = te["idleCpu"]
         lines.append(f"| TE Deck idle CPU (% of one core, per second) | {t['samples']} | {fmt(t['meanPercent'])} (mean) | - | - | {fmt(t['maxPercent'])} |")
     lines.append("")
-    te = sections.get("te", {})
-    for key, (label, _) in TE_MOTION.items():
-        s = te.get("motion", {}).get(key)
-        if s and s["n"]:
-            row(label, s)
-    if te.get("idleCpu"):
-        t = te["idleCpu"]
-        lines.append(f"| TE Deck idle CPU (% of one core, per second) | {t['samples']} | {fmt(t['meanPercent'])} (mean) | - | - | {fmt(t['maxPercent'])} |")
     lines += ["| budget | statistic | measured | budget | |", "|---|---|---:|---:|---|"]
     for c in result["budgetCheck"]:
         lines.append(f"| {c['name']} | {c['statistic']} | {fmt(c['value'])} | budget {fmt(c['budget'])} | {c['status']} |")
@@ -218,7 +207,9 @@ def markdown(result: dict) -> str:
         lines += ["", "Over budget:"] + [f"- {line}" for line in over]
     if result["problems"]:
         lines += ["", "Measurement problems:"] + [f"- {p}" for p in result["problems"]]
-    lines += ["", "Not measured by this harness:"] + [f"- {item}" for item in unmeasured(result)]
+    missing = unmeasured(result)
+    if missing:
+        lines += ["", "Not measured by this harness:"] + [f"- {item}" for item in missing]
     return "\n".join(lines) + "\n"
 
 
