@@ -397,6 +397,9 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   /// Recovery contract: the presented page acknowledged a rendered display. Unlike `onDisplayed` (a reply handed to
   /// the page), this is verified data on screen; the console's rebuild budget counts health from it.
   public var onRenderVerified: (() -> Void)?
+  /// The engine answered that no tool may be read now (readers off, or nothing allowed yet). The presented page stays open
+  /// with its own empty state: a wait for the engine is over and nothing is unavailable.
+  public var onNothingAllowed: (() -> Void)?
   /// Recovery step 4: the presented page has shown verified data since it opened (or since the last privacy clear).
   /// While it has, a failed query or a feature failure keeps the page and its last data, and the read is retried with a
   /// backoff instead of announcing an unavailable cockpit.
@@ -865,9 +868,37 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     // D124 (macrev2-1104-6): sampling stops when the clear starts (the page is hidden at once), not when its receipt
     // arrives; the page's own [] report carries the old view revision and is refused.
     reportPluginsRunning([])
+    deckReplyID = nil // the page shows no reply from here on
     await page.clearPrivateViews(adopting: context)
     if hidden { releasingWarmPage = false }
   }
+  /// Go's decision that no tool is allowed (`consent_rejected` on `cockpit/query` only) is an answer, not a failure: no
+  /// notice and no timed retry. A grant moves the generation and a row change asks again, so the open page fills by itself.
+  /// The set can also empty at one generation, without a clear event: then what the pages still show is cleared here.
+  private func showNothingAllowed() async {
+    requestTicket = nil // nothing may be admitted for this request any more
+    cancelReadRetry(); readRetryAttempt = 0
+    lastReply = nil; presentedPageRendered = false; scopeMembers.removeAll()
+    engineRestarting = false; endBusy()
+    if presented { CockpitFailureLog.record("cockpit-read nothing-allowed"); onNothingAllowed?() }
+    guard deckReplyID != nil || glanceReplyID != nil, let delivery, let context = try? Self.bridgeContext(delivery) else { return }
+    let clear = Task { @MainActor [weak self] in
+      guard let self else { return }
+      if let page = self.page, self.deckReplyID != nil {
+        await self.clearKeepingWarmCount(page, adopting: context); page.updateScope(self.selectedScope)
+      }
+      if let glance = self.glancePage, self.glanceReplyID != nil {
+        self.glanceReplyID = nil
+        await glance.clearPrivateViews(adopting: context); glance.updateScope(self.selectedScope)
+      }
+    }
+    emptying = clear
+    await clear.value
+    if emptying == clear { emptying = nil }
+  }
+  /// The clear above while it waits for a receipt. A consent or session clear waits for it: a page asked to clear twice at
+  /// once is disposed.
+  private var emptying: Task<Void, Never>?
   /// Discards the hidden page, never a shown one. A released page is not counted as a failure.
   public func releaseWarmPage() {
     prewarmTask?.cancel(); prewarmTask = nil
@@ -995,6 +1026,8 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
       catch EngineClientError.featureDecode(.cockpit) {
         // ProcessEngineClient pairs this completion with the ordered feature
         // event. That event alone owns the notice, in either scheduling order.
+      } catch EngineClientError.rpc(let code, _) where code == WireErrorCode.consentRejected {
+        if let self, self.requestToken == token { await self.showNothingAllowed() }
       } catch {
         // A query for a hidden page that fails shows nothing; the open asks again.
         if let self, self.requestToken == token, self.presented {
@@ -1033,10 +1066,11 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     if let previous = delivery, previous.sessionID != next.sessionID || previous.floor != next.floor { selectedScope="all" }
     scopeMembers.removeAll()
     delivery = next
+    await emptying?.value
     do {
       let context = try Self.bridgeContext(next)
       if let page { await clearKeepingWarmCount(page, adopting: context); page.updateScope(selectedScope) }
-      if let glance = glancePage { await glance.clearPrivateViews(adopting: context); glance.updateScope(selectedScope) }
+      if let glance = glancePage { glanceReplyID = nil; await glance.clearPrivateViews(adopting: context); glance.updateScope(selectedScope) }
       refresh()
       if pendingOpen { pendingOpen = false; open() }
       schedulePrewarm()
@@ -1064,6 +1098,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
       // store change forgets the saved scope; an engine stop (the app quitting) keeps it.
       if invalidation.previous == nil {
         delivery = nil; scopeMembers.removeAll()
+        await emptying?.value
         // A prewarmed page cleared here is not a failure of that page (CKP-SHELL-20).
         if let page { await clearKeepingWarmCount(page, adopting: nil); page.updateScope(selectedScope) }
         await clearGlance()
@@ -1071,6 +1106,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
       }
       if invalidation.reason == .generationAdvanced || invalidation.reason == .epochChanged { scopeMemory?.save(nil); cautionMemory?.save([]); ackedCautions = [] }
       delivery = nil; selectedScope="all"; scopeMembers.removeAll()
+      await emptying?.value
       // Do not adopt a guessed session from nextFloor. The subsequent
       // admitted context event supplies the complete authoritative identity.
       if let page { await clearKeepingWarmCount(page, adopting: nil); page.updateScope("all") }
