@@ -3,7 +3,7 @@
 // the Back / Continue keys and says which step it is on (firstRunStep); this page is the inside of the black glass only.
 // Consent stays at the native boundary: the allow key sends the same per-tool request the Subscriptions window sends, so
 // one press changes that one provider and no other.
-import { teFirstRunWords } from '../../strings/te/first-run.js';
+import { teFirstRunKeychainLocation, teFirstRunReadout, teFirstRunWords } from '../../strings/te/first-run.js';
 import { teSubscriptionWords } from '../../strings/te/subscriptions.js';
 import { brand } from './brand.js';
 import type { TESubscriptionSnapshot } from './subscriptions.js';
@@ -15,16 +15,6 @@ type Tool = NonNullable<TESubscriptionSnapshot['subscriptionTools']>[number];
 
 const found = (tool: Tool) => tool.attached || tool.actions.includes('allow') || tool.status !== 'not-found';
 export const firstRunFound = (tools: readonly Tool[]) => tools.filter(tool => !tool.id.startsWith('declared:') && !tool.dismissed && found(tool));
-const weekdays: Record<string, string> = { Mon: '一', Tue: '二', Wed: '三', Thu: '四', Fri: '五', Sat: '六', Sun: '日' };
-
-function readout(words: Words, locale: Locale, tool: Tool) {
-  const text = tool.readout || words.readingYet;
-  if (locale === 'en') return text;
-  return text.replace(/^Weekly (\d+%) · resets (Mon|Tue|Wed|Thu|Fri|Sat|Sun) (\d{1,2}:\d{2})$/,
-    (_, remaining, day, time) => `周余 ${remaining} · 周${weekdays[day]} ${time} 重置`)
-    .replace(/^(\d+)h (\d+%) · resets (\d{1,2}:\d{2})$/,
-      (_, hours, remaining, time) => `${hours}时余 ${remaining} · ${time} 重置`);
-}
 
 const allowed = (tool: Tool) => tool.attached && tool.status === 'reading';
 
@@ -71,11 +61,11 @@ export function firstRunPanel(post: (message: string) => void) {
       const selected = tool.id === opened;
       const location = tool.localLocation || tool.location;
       const keychain = (tool.tool ?? tool.id) === 'claude' && tool.routes.includes('local') &&
-        (!location || /keychain|钥匙串/i.test(location));
+        (!location || teFirstRunKeychainLocation.test(location));
       const detail = selected ? `<div class="te-first-detail">
         <p><i>${words.detailReads}</i>${html(keychain ? words.quotaToken : subscription.quotaEndpoint)}</p>
         <p><i>${keychain ? words.keychain : words.detailWhere}</i>${html(keychain ? words.keychainNote : location || subscription.signIn)}</p>
-        <p><i>${words.detailKeeps}</i>${html([words.detailStorage, words.usageText].join(locale === 'zh-CN' ? '。' : ' '))}</p>
+        <p><i>${words.detailKeeps}</i>${html([words.detailStorage, words.usageText].join(words.sentenceSeparator))}</p>
         <p><i>${words.detailNever}</i>${html(fill(words.detailLimits, { name: tool.name }))}</p></div>` : '';
       return `<div class="te-intro-row" data-first-row="${html(tool.id)}" data-open="${selected}">
         <button type="button" class="te-sub-summary" data-first-action="open" data-first-id="${html(tool.id)}" aria-expanded="${selected}">
@@ -96,9 +86,9 @@ export function firstRunPanel(post: (message: string) => void) {
     const heading = `<div class="te-sub-heading"><h2>${done.length === 1 ? words.readyOne : fill(words.readyTitle, { n: done.length })}</h2>
       <small>${words.readyHint}</small></div>`;
     const rows = done.map(tool => `<div class="te-first-reading" data-first-row="${html(tool.id)}"><span class="te-sub-mark">${brand(tool.tool ?? tool.id, tool.name)}</span>
-      <b>${html([tool.name, tool.plan].filter(Boolean).join(' · '))}</b><span>${html(readout(words, locale, tool))}</span></div>`).join('');
+      <b>${html([tool.name, tool.plan].filter(Boolean).join(' · '))}</b><span>${html(teFirstRunReadout(locale, tool.readout || words.readingYet))}</span></div>`).join('');
     return heading + rows + (rest.length ? `<p class="te-first-note">${html(fill(words.notConnected, { names: rest.join(words.toolSeparator) }))}</p>` : '') +
-      (history && done.length ? `<p class="te-first-note">${html([words.usageText, words.historyKept, words.history].join(locale === 'zh-CN' ? '。' : ' '))}</p>` : '');
+      (history && done.length ? `<p class="te-first-note">${html([words.usageText, words.historyKept, words.history].join(words.sentenceSeparator))}</p>` : '');
   }
 
   return {

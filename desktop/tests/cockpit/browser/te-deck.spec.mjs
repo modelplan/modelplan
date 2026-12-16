@@ -1396,7 +1396,10 @@ test('TE empty quota offers the real Subscriptions action', async ({ page }) => 
   data.projection.rows = [];
   expect(await receive('display', { data })).toBe(true);
   await expect(page.locator('.te-top')).not.toContainText('No readings');
-  await expect(page.getByRole('heading', { name: 'No subscriptions yet' })).toBeVisible();
+  const heading = page.getByRole('heading', { name: 'No subscriptions yet', exact: true });
+  await expect(heading).toHaveCount(1);
+  await expect(heading).toBeVisible();
+  await expect(page.locator('.te-screen button[data-act="subscriptions"]')).toHaveCount(1);
   const add = page.getByRole('button', { name: 'Connect… ⏎', exact: true });
   await expect(add).toBeVisible({ timeout: 1500 });
   await expect(page.locator('.te-empty-state code')).toHaveText('modelplan doctor');

@@ -23,7 +23,7 @@ export const teFirstRunWords = {
     quotaToken: 'Quota token (Keychain item Claude Code-credentials)',
     detailStorage: 'Quota and usage stay on this Mac.',
     detailLimits: 'No upload, no changes to {name} settings',
-    toolSeparator: ', ',
+    toolSeparator: ', ', sentenceSeparator: ' ',
     notFound: 'Not found: {names}', connectKey: 'Connect with an API key…',
     readyTitle: '{n} subscriptions connected', readyOne: '1 subscription connected', readyHint: 'The first numbers read',
     readingYet: 'Reading', notConnected: '{names} not connected · connect later in Settings › Subscriptions',
@@ -59,7 +59,7 @@ export const teFirstRunWords = {
     quotaToken: '额度令牌（钥匙串条目 Claude Code-credentials）',
     detailStorage: '额度和用量只保存在这台 Mac',
     detailLimits: '不上传，不改 {name} 的设置',
-    toolSeparator: '、',
+    toolSeparator: '、', sentenceSeparator: '。',
     notFound: '没找到：{names}', connectKey: '用 API 密钥接入…',
     readyTitle: '已接入 {n} 个订阅', readyOne: '已接入 1 个订阅', readyHint: '第一次读到的数',
     readingYet: '读取中', notConnected: '{names} 没接入 · 以后在 设置 › 订阅 里接',
@@ -74,3 +74,15 @@ export const teFirstRunWords = {
     emptyDoctorNone: '装了却没找到？在终端里运行',
   },
 } as const;
+
+export const teFirstRunKeychainLocation = /keychain|钥匙串/i;
+
+const weekdays: Record<string, string> = { Mon: '一', Tue: '二', Wed: '三', Thu: '四', Fri: '五', Sat: '六', Sun: '日' };
+
+export function teFirstRunReadout(locale: keyof typeof teFirstRunWords, text: string): string {
+  if (locale === 'en') return text;
+  return text.replace(/^Weekly (\d+%) · resets (Mon|Tue|Wed|Thu|Fri|Sat|Sun) (\d{1,2}:\d{2})$/,
+    (_, remaining, day, time) => `周余 ${remaining} · 周${weekdays[day]} ${time} 重置`)
+    .replace(/^(\d+)h (\d+%) · resets (\d{1,2}:\d{2})$/,
+      (_, hours, remaining, time) => `${hours}时余 ${remaining} · ${time} 重置`);
+}
