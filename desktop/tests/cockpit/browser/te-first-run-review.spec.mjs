@@ -127,6 +127,16 @@ test('P2-44 B first run 3 gives Keychain instructions and a file location', asyn
   await expect(page.locator('.te-first-detail p').nth(1)).toHaveText('钥匙串在 macOS 提示中选“始终允许”');
   await page.getByRole('button', { name: /Codex.*auth.json/ }).click();
   await expect(page.locator('.te-first-detail p').nth(1)).toHaveText('位置~/.codex/auth.json');
+  await firstRun(page, 2, 'en');
+  const source = page.locator('.te-first-detail p').nth(1);
+  await expect(source).toHaveText('KeychainChoose “Always Allow” when macOS asks');
+  expect(await source.evaluate(row => {
+    const range = document.createRange();
+    range.selectNodeContents(row.firstElementChild);
+    const labelEnd = range.getBoundingClientRect().right;
+    range.selectNode(row.lastChild);
+    return range.getBoundingClientRect().left - labelEnd;
+  })).toBeGreaterThanOrEqual(4);
 });
 
 test('P2-44 B first run 4 discloses imported history in the Keeps row', async ({ page }) => {
