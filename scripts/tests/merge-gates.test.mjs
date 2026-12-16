@@ -3911,7 +3911,7 @@ test("D547: runner_probe is a boolean dispatch input that only widens the dispat
   const text = readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8");
   assert.match(text, /\n      runner_probe:\n        description: .*\n        type: boolean\n        default: false\n      probe_id:\n        description: .*\n        type: string\n        default: ""\n/);
   // A probe keeps its unique nonce in the run name.
-  assert.match(text, /\nrun-name: "\$\{\{ inputs\.runner_probe && format\('merge-gates runner probe \{0\}', inputs\.probe_id\) \|\| /);
+  assert.match(text, /\nrun-name: (?:"|>-\n +)\$\{\{ inputs\.runner_probe && format\('merge-gates runner probe \{0\}', inputs\.probe_id\)\s+\|\| /);
   assert.deepEqual(workflowProblems(text, ".github/workflows/merge-gates.yml"), []);
   const { MERGE_GATES_EXPR } = await import("../workflow-policy.mjs");
   assert.ok(MERGE_GATES_EXPR.includes("(inputs.runner_probe == true || vars.MERGE_GATES_RUNNER != 'hosted')"));
