@@ -598,7 +598,9 @@ test('focus leaves the glass at either end and comes back to the key that opened
   expect(await receive('appearance', { ...appearance, teTour: true })).toBe(true);
   expect(await directive()).toEqual({ kind: 'focusRequest', partId: 'lcd-main' });
   const locked = await lastFrame(page);
-  expect(new Set(locked.disabled.map(part => part.partId))).toEqual(new Set([...Object.keys(PARTS), 'range-lever']));
+  const disabled = locked.tour.lockedParts;
+  expect(disabled).toEqual(expect.arrayContaining(['key-alert', 'key-page-usage', 'knob', 'range-lever']));
+  expect(disabled).not.toContain('key-sub-1');
   const before = await trace(page);
   for (const event of [{ kind: 'commit', partId: 'key-page-usage', pointerGen: 50 }, { kind: 'knobStep', partId: 'knob', tier: 'MAX' }, { kind: 'slider', partId: 'range-lever', phase: 'committed', position: 2 }]) await input(event);
   expect(await trace(page)).toEqual(before);
@@ -665,4 +667,177 @@ test('a focus request the shell never confirmed is repeated for the next view', 
 test('without a port the page is the web body', async ({ page }) => {
   await open(page, { native: false });
   expect(await page.evaluate(() => [window.hardware === undefined, document.querySelector('[data-role=te-deck]').dataset.hardware, window.frames.length])).toEqual([true, undefined, 0]);
+});
+
+test('P2-53 tape drag transfers arrow focus from the knob', async ({ page }) => {
+  for (const native of [false, true]) {
+    const { input, keyEvent } = await open(page, { native });
+    if (native) await input({ kind: 'focusChanged', partId: 'knob' });
+    else await page.locator('[data-role=te-dial]').focus();
+
+    const tape = page.locator('[data-role=quota-tape]');
+    const { x, y, width, height } = await tape.locator('.te-tape-overlay').boundingBox();
+    await page.mouse.move(x + width / 4, y + height / 2);
+    await page.mouse.down();
+    await page.mouse.move(x + width / 2, y + height / 2, { steps: 3 });
+    await page.mouse.up();
+
+    await expect(tape).toBeFocused();
+    if (native) {
+      expect(await page.evaluate(() => window.frames.some(({ frame }) => frame.focus?.kind === 'focusRequest' &&
+        frame.focus.partId === 'lcd-main'))).toBe(true);
+      await input({ kind: 'focusChanged', partId: 'lcd-main' });
+    }
+    const tapeTime = () => page.evaluate(() => Number(window.sent.filter(message => message.action === 'deckTape').at(-1)?.key));
+    const dragged = await tapeTime();
+    expect(dragged).toBeGreaterThan(NOW.getTime());
+    await page.keyboard.press('ArrowRight');
+    await expect.poll(tapeTime).toBe(dragged + 3 * 3600_000);
+    await expect(tape).toBeFocused();
+    if (native) await input(keyEvent('ArrowLeft', ['shift']));
+    else await page.keyboard.press('Shift+ArrowLeft');
+    await expect.poll(tapeTime).toBe(dragged - 9 * 3600_000);
+    expect(await view(page)).toBe('H');
+  }
+});
+
+test('P2-53 tape wheel and trackpad follow the prototype axes (D755)', async ({ page }) => {
+  for (const native of [false, true]) {
+    await open(page, { native });
+    const tape = page.locator('[data-role=quota-tape]');
+    const { x, y, width, height } = await tape.locator('.te-tape-overlay').boundingBox();
+    const position = x + width / 2;
+    await page.mouse.move(position, y + height / 2);
+    const keys = () => page.evaluate(() => window.sent.filter(message => message.action === 'deckTape').map(message => message.key));
+    const step = String(NOW.getTime() + 3 * 3600_000);
+    const twoSteps = String(NOW.getTime() + 6 * 3600_000);
+    const expected = [];
+    for (const [dx, dy, key] of [[0, -100, step], [100, 10, twoSteps], [-100, -10, step], [10, 100, 'now']]) {
+      await page.mouse.wheel(dx, dy);
+      expected.push(key);
+      await expect.poll(keys).toEqual(expected);
+    }
+  }
+});
+
+test('P2-53 tape preview plate leaves the quota conclusion visible (D755)', async ({ page }) => {
+  for (const native of [false, true]) {
+    await open(page, { native });
+    const tape = page.locator('[data-role=quota-tape]');
+    await tape.press('ArrowRight');
+    const plate = page.locator('.te-tape-preview');
+    const conclusion = page.locator('.te-quota-conclusion');
+    await expect(plate.getByRole('button', { name: 'Back to now' })).toBeVisible();
+    await expect(conclusion).toBeVisible();
+    const [heading, preview] = await Promise.all([conclusion.boundingBox(), plate.boundingBox()]);
+    expect(heading.x + heading.width).toBeLessThan(preview.x);
+    await tape.press('Escape');
+    await expect(plate).toHaveCount(0);
+  }
+});
+
+test('D759: TE strip preview returns after sixty seconds of inactivity', async ({ page }) => {
+  for (const native of [false, true]) {
+    await open(page, { native });
+    const tape = page.locator('[data-role=quota-tape]');
+    await tape.press('ArrowRight');
+    const plate = page.locator('.te-tape-preview');
+    await expect(plate).toBeVisible();
+    const duration = await page.locator('[data-role=te-screen]').evaluate(screen =>
+      screen.getAnimations().filter(animation => animation.effect.getKeyframes().length === 0)
+        .map(animation => animation.effect.getTiming().duration));
+    expect(duration).toContain(60_000);
+    await page.locator('[data-role=te-screen]').evaluate(screen =>
+      screen.getAnimations().find(animation => animation.effect.getTiming().duration === 60_000).finish());
+    await expect(plate).toHaveCount(0);
+    expect(await page.evaluate(() => window.sent.filter(m => m.action === 'deckTape').at(-1)?.key)).toBe('now');
+  }
+});
+
+test('D875: TE strip widens only after resting and pushing beyond the edge', async ({ page }) => {
+  for (const native of [false, true]) {
+    await open(page, { native, load: { shell: { ...shell, range: 'today' } } });
+    const tape = page.locator('[data-role=quota-tape]');
+    const { x, y, width, height } = await tape.locator('.te-tape-overlay').boundingBox();
+    const mid = y + height / 2;
+    await page.mouse.move(x + width / 2, mid);
+    await page.mouse.down();
+    await page.mouse.move(x + width + 4, mid);
+    await expect(tape).toHaveAttribute('data-range', 'today');
+    await page.waitForTimeout(140);
+    await expect(tape).toHaveAttribute('data-range', 'today');
+    const instant = () => page.evaluate(() => window.sent.filter(m => m.action === 'deckTape').at(-1)?.key);
+    const atEdge = await instant();
+    await page.mouse.move(x + width + 25, mid);
+    await expect(tape).toHaveAttribute('data-range', '7d');
+    expect(await instant()).toBe(atEdge);
+    await page.mouse.up();
+    await tape.press('Escape');
+    await expect(tape).toHaveAttribute('data-range', 'today');
+  }
+});
+
+test('D759: TE seven-day strip commits a free scrub to the closest hour', async ({ page }) => {
+  for (const native of [false, true]) {
+    await open(page, { native });
+    const tape = page.locator('[data-role=quota-tape]');
+    const { x, y, width, height } = await tape.locator('.te-tape-overlay').boundingBox();
+    await page.mouse.move(x + width * (61.2 / 168), y + height / 2);
+    await page.mouse.down();
+    await page.mouse.up();
+    const expected = String(NOW.getTime() + 61 * 3600_000);
+    await expect.poll(() => page.evaluate(() => window.sent.filter(m => m.action === 'deckTape').at(-1)?.key)).toBe(expected);
+  }
+});
+
+test('D759: TE thirty-day strip labels Mondays', async ({ page }) => {
+  await open(page, { native: false, load: { shell: { ...shell, range: '30d' } } });
+  const ticks = page.locator('[data-role=quota-tape] [data-role=tape-day]');
+  expect((await ticks.allTextContents()).slice(1)).toEqual(['11/09', '11/16', '11/23', '11/30']);
+});
+
+test('D759: TE Today strip labels clock times and the weekday at midnight', async ({ page }) => {
+  await open(page, { native: true, load: { shell: { ...shell, range: 'today' } } });
+  await expect(page.locator('[data-role=quota-tape] [data-role=tape-day]')).toHaveText(['12:00', '18:00', 'Thu', '06:00']);
+});
+
+test('D839: TE knob rim follows clockwise arcs on both sides', async ({ page }) => {
+  await open(page, { native: false });
+  const { x, y, width, height } = await page.locator('[data-role=te-dial]').boundingBox();
+  const radius = width * 0.39;
+  for (const start of [0, Math.PI]) {
+    const move = radians => page.mouse.move(x + width / 2 + radius * Math.cos(radians), y + height / 2 + radius * Math.sin(radians), { steps: 3 });
+    await move(start);
+    await page.mouse.down();
+    await move(start + Math.PI / 3);
+    expect(await view(page)).toBe('XH');
+    await move(start);
+    expect(await view(page)).toBe('H');
+    await page.mouse.up();
+  }
+});
+
+test('TE view key selects on pointer down without activating twice', async ({ page }) => {
+  const { do: pointer } = await open(page, { native: false });
+  const usage = page.locator('[data-role=te-page-key]').nth(1);
+  await pointer.press('key-page-usage');
+  await expect(usage).toHaveAttribute('aria-pressed', 'true');
+  await expect(usage).toHaveAttribute('data-down', 'true');
+  await pointer.release();
+  await expect(usage).toHaveAttribute('aria-pressed', 'true');
+  const models = page.locator('[data-role=te-page-key]').nth(3);
+  await pointer.press('key-page-models');
+  const afterDown = await trace(page);
+  await pointer.release();
+  expect(await trace(page)).toEqual(afterDown);
+});
+
+test('Q-21 native locked-key hint reaches the Deck conclusion', async ({ page }) => {
+  const { input } = await open(page, { native: true });
+  const before = await lastFrame(page);
+  const next = before.disabled.find(part => part.partId === 'key-next');
+  expect(next).toBeDefined();
+  expect(await input({ kind: 'lockedKeyHint', partId: 'key-next' })).toBe(true);
+  await expect(page.locator('.te-lower [role=status]')).toHaveText(next.reason);
+  expect((await lastFrame(page)).lamps).toEqual(before.lamps);
 });

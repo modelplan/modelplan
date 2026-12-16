@@ -127,6 +127,7 @@ test('only an input of the v1 schema reaches the page', () => {
     { ...commit(1), extra: true }, commit(-1), commit(1.5), commit(1, ''), { kind: 'press', partId: 'key-next', pointerGen: 1 }, { kind: 'commit', partId: 'key-next' },
     { kind: 'slider', partId: 'range-lever', phase: 'committed', position: 3 }, { kind: 'knobStep', partId: 'knob', tier: 'XL' },
     { kind: 'key', key: 'l', code: 'KeyL', modifiers: ['hyper'], isRepeat: false },
+    { kind: 'lockedKeyHint', partId: '' },
   ];
   for (const event of bad) {
     assert.equal(f.receive(f.input(event)), false, JSON.stringify(event));
@@ -135,7 +136,10 @@ test('only an input of the v1 schema reaches the page', () => {
   assert.equal(f.receive(f.send('hardware', { visible: true, occluded: false, input: { context: CONTEXT, viewRevision: 3, event: commit(1) } })), false, 'no key state');
   assert.deepEqual(f.taken, []);
   const shapes = JSON.parse(JSON.stringify(definitions.HardwareInputEvent.oneOf)).map(choice => choice.$ref);
-  assert.equal(shapes.length, 11);
+  assert.equal(shapes.length, 12);
+  const hint = { kind: 'lockedKeyHint', partId: 'key-next' };
+  assert.equal(f.receive(f.input(hint)), true);
+  assert.deepEqual(f.taken, [{ ...hint, active: true }]);
   assert.equal(conforms({ kind: 'focusChanged' }, { $ref: '#/$defs/HardwareInputEvent' }, definitions), true);
 });
 
@@ -153,4 +157,21 @@ test('nothing is posted after the page unloads', () => {
   const count = f.posted.length;
   f.frame();
   assert.equal(f.posted.length, count);
+});
+
+test('hardware frame schema carries an optional tour with a typed deck rectangle and step locks', () => {
+  const frame = { context: CONTEXT, viewRevision: 3, lamps: [], disabled: [], a11ySummary: '' };
+  const valid = value => conforms(value, { $ref: '#/$defs/HardwareFrame' }, definitions);
+  const tour = { step: 1, rect: { x: 14, y: 46, width: 88, height: 370 }, lockReason: 'Locked during the tour', lockedParts: ['key-alert'] };
+  assert.equal(valid(frame), true);
+  assert.equal(valid({ ...frame, tour: { ...tour, step: 0 } }), true);
+  assert.equal(valid({ ...frame, tour }), true);
+  for (const bad of [
+    { ...tour, step: 5 }, { ...tour, lockReason: '' },
+    { ...tour, rect: undefined }, { ...tour, lockedParts: [''] },
+    { ...tour, rect: { ...tour.rect, x: -1 } },
+    { ...tour, rect: { ...tour.rect, width: 0 } },
+    { ...tour, rect: { ...tour.rect, width: 1.5 } },
+    { ...tour, rect: { ...tour.rect, bottom: 416 } },
+  ]) assert.equal(valid({ ...frame, tour: bad }), false, JSON.stringify(bad));
 });

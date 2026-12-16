@@ -66,13 +66,102 @@ async function openUsage(page, data, instant = now) {
 
 test.use({ timezoneId: 'UTC' });
 
+test('D712 macrevd-1896-1: the outgoing Usage page is inert and has no live heading or row selectors', async ({ page }) => {
+  await openUsage(page, usageSample());
+  await page.evaluate(() => {
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (frames, options) {
+      const animation = animate.call(this, frames, options);
+      if (frames.some?.(frame => 'clipPath' in frame)) {
+        animation.pause();
+        animation.currentTime = 40;
+      }
+      return animation;
+    };
+  });
+  const glass = page.locator('.te-screen');
+  const ghosts = glass.locator(':scope > .te-ghost');
+  await page.getByRole('button', { name: 'Usage', exact: true }).click();
+  await expect(ghosts).toHaveCount(2);
+  await expect(glass.locator('.te-screen-title b')).toHaveText('Usage · All');
+  const paint = selector => page.locator(selector).evaluateAll(nodes => nodes.map(node => {
+    const style = getComputedStyle(node);
+    return [style.width, style.height, style.alignSelf, style.backgroundColor, style.fill, style.marginTop];
+  }));
+  const liveBars = await paint('.te-screen > .te-lower [data-role=te-usage-bar]');
+  const liveTrends = await paint('.te-screen > .te-top [data-role=te-usage-trend]');
+  expect(liveBars).toHaveLength(24);
+  expect(liveTrends.length).toBeGreaterThan(0);
+
+  await page.getByRole('button', { name: '7 days', exact: true }).click();
+  await expect(ghosts).toHaveCount(2);
+  // The old page keeps its drawn chart under the wipe.
+  expect(await paint('.te-ghost [data-snapshot-role=te-usage-bar]')).toEqual(liveBars);
+  expect(await paint('.te-ghost [data-snapshot-role=te-usage-trend]')).toEqual(liveTrends);
+  // The glass is clear during the wipe: above the wipe line only the new page shows, below it only the old one.
+  const shown = await page.evaluate(() => {
+    const visible = node => {
+      const box = node.getBoundingClientRect(), clip = getComputedStyle(node).clipPath.match(/^inset\(([^\s)]+)(?: [^\s)]+)?(?: ([^\s)]+))?/);
+      const cut = value => !value ? 0 : value.endsWith('%') ? parseFloat(value) / 100 * box.height : parseFloat(value);
+      const top = cut(clip?.[1]), bottom = cut(clip?.[2] ?? clip?.[1]);
+      return { top: box.top + top, bottom: box.bottom - bottom, height: box.height - top - bottom };
+    };
+    const pages = [...document.querySelectorAll('.te-screen > .te-top > *, .te-screen > .te-lower > *')];
+    return { next: pages.map(visible).filter(box => box.height > 0.5), old: [...document.querySelectorAll('.te-ghost > *')].map(visible).filter(box => box.height > 0.5) };
+  });
+  expect(shown.next.length).toBeGreaterThan(0);
+  expect(shown.old.length).toBeGreaterThan(0);
+  expect(Math.max(...shown.next.map(box => box.bottom))).toBeLessThanOrEqual(Math.min(...shown.old.map(box => box.top)) + 1);
+  await expect(ghosts.first()).toHaveJSProperty('inert', true);
+  await expect(glass).toHaveCSS('isolation', 'isolate');
+  await expect(ghosts.first()).toContainText('Codex');
+  await expect(ghosts.locator('.te-top, .te-lower, .te-screen-title, .te-usage-row, .te-usage-labels, .te-usage-chart, .te-usage-slot')).toHaveCount(0);
+  await expect(ghosts.locator('[data-role], [data-act], [id]')).toHaveCount(0);
+  const liveRows = glass.locator('[data-role=te-usage-rows] .te-usage-row');
+  expect(await liveRows.count()).toBeGreaterThan(0);
+  await expect(glass.locator('.te-usage-row')).toHaveCount(await liveRows.count());
+  await expect(glass.locator('.te-usage-labels')).toHaveCount(1);
+
+  await page.evaluate(() => document.getAnimations().filter(animation => animation.playState === 'paused')
+    .forEach(animation => animation.finish()));
+  await expect(ghosts).toHaveCount(0);
+});
+
+for (const theme of ['day', 'night']) {
+  test('D712 macrev2-1896-1: bare glass keeps its colour through the page wipe, ' + theme, async ({ page }) => {
+    const receive = await openUsage(page, usageSample());
+    expect(await receive('appearance', { ...appearance, theme })).toBe(true);
+    const ghosts = page.locator('.te-screen > .te-ghost');
+    await page.getByRole('button', { name: 'Usage', exact: true }).click();
+    await expect(ghosts).toHaveCount(0);
+    await page.evaluate(() => {
+      const animate = Element.prototype.animate;
+      Element.prototype.animate = function (frames, options) {
+        const animation = animate.call(this, frames, options);
+        if (frames.some?.(frame => 'clipPath' in frame)) { animation.pause(); animation.currentTime = 40; }
+        return animation;
+      };
+    });
+    // Nothing is drawn in the top right corner of the glass, where the wipe has already passed.
+    const box = await page.locator('.te-screen > .te-top').boundingBox();
+    const corner = () => page.screenshot({ clip: { x: Math.round(box.x + box.width - 18), y: Math.round(box.y + 4), width: 4, height: 4 } });
+    const settled = await corner();
+    await page.getByRole('button', { name: '7 days', exact: true }).click();
+    await expect(ghosts).toHaveCount(2);
+    expect((await corner()).equals(settled)).toBe(true);
+    await page.evaluate(() => document.getAnimations().filter(animation => animation.playState === 'paused').forEach(animation => animation.finish()));
+    await expect(ghosts).toHaveCount(0);
+    expect((await corner()).equals(settled)).toBe(true);
+  });
+}
+
 test('D712: Usage changes granularity and keeps model shares within the selected subscription', async ({ page }) => {
   await openUsage(page, usageSample());
   await page.getByRole('button', { name: 'Usage', exact: true }).click();
 
   const chart = page.locator('[data-role=te-usage-chart]');
   const ticks = chart.locator('[data-role=te-usage-bar]');
-  await expect(page.locator('.te-screen > .te-top > .te-screen-title b')).toHaveText('Usage · All');
+  await expect(page.locator('.te-screen > .te-top .te-screen-title b')).toHaveText('Usage · All');
   await expect(ticks).toHaveCount(24);
   await expect(ticks.nth(12)).toHaveAttribute('data-current', 'true');
   await expect(ticks.nth(13)).toHaveAttribute('data-future', 'true');
@@ -161,7 +250,7 @@ test('All Usage keeps the same total when its subscription rows page past four',
   await expect(top.getByText('antigravity', { exact: true })).toHaveCount(0);
   await page.locator('[data-role=te-next]').click();
   await expect(page.locator('[data-role=page-index]')).toHaveText('2/2');
-  const positions = await page.locator('.te-screen-title').evaluate(title => {
+  const positions = await page.locator('.te-screen > .te-top .te-screen-title').evaluate(title => {
     const range = title.querySelector('[data-role=te-usage-header-range]')?.getBoundingClientRect();
     const bank = title.querySelector('[data-role=page-index]')?.getBoundingClientRect();
     return range && bank && range.right < bank.left;
@@ -209,7 +298,7 @@ test('D712: Usage page one labels and counts all six subscriptions', async ({ pa
   const data = sixSubscriptionUsageSample();
   const receive = await openUsage(page, data);
   await page.getByRole('button', { name: 'Usage', exact: true }).click();
-  const title = page.locator('.te-screen > .te-top > .te-screen-title b');
+  const title = page.locator('.te-screen > .te-top .te-screen-title b');
   const index = page.locator('[data-role=page-index]');
   const rows = page.locator('[data-role=te-usage-rows] .te-usage-row');
   const chart = page.locator('[data-role=te-usage-chart]');

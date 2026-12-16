@@ -1,23 +1,28 @@
 // SPDX-License-Identifier: MIT
 import AppKit
-import OSLog
+import Metal
 import ModelPlanCockpitWeb
 import ModelPlanShellInterface
 import ModelPlanTEShell
-import ModelPlanTEWindowLayout
+import QuartzCore
 import WebKit
 
 @MainActor final class NativeDeckMount: NSView, CockpitDeckMount {
-    let layout: ShellLayout
+    private let resources: NativeDeckResources
+    var layout: ShellLayout { resources.layout }
     let surface: ShellLayout.Surface
     let metal: TEShellView
     let lcd: LCDHostView
     let controls = TEControlLayer()
+    let tourOverlay: DeckTourOverlay
     var onInput: ((HardwareInput) -> Void)?
     var nextPointer: () -> Int = { 0 }
     lazy var input = DeckInput(deck: self)
     func routeKey(_ event: NSEvent) -> Bool { input.route(event) }
-    func setInputSuspended(_ suspended: Bool) { input.setSuspended(suspended) }
+    func setInputSuspended(_ suspended: Bool) {
+        tourOverlay.isHidden = suspended
+        input.setSuspended(suspended)
+    }
     func pointerPressed() { input.pointerPressed() }
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -29,27 +34,21 @@ import WebKit
     var surfaceBounds: CGRect { CGRect(x: 0, y: 0, width: surface.width, height: surface.height) }
     override var isFlipped: Bool { true }
 
-    static func make(appearance: CockpitAppearance, bundle: VerifiedCockpitBundle) -> NativeDeckMount? {
-        do {
-            guard StaticDockPreviewHost.hasTEFont else { throw CocoaError(.fileNoSuchFile) }
-            return try NativeDeckMount(appearance: appearance, bundle: bundle)
-        } catch {
-            Logger(subsystem: "ai.modelplan.cockpit", category: "native-deck")
-                .error("Native TE resources or renderer unavailable; using web shell (\(String(describing: type(of: error)), privacy: .public))")
-            return nil
-        }
-    }
-
-    init(appearance: CockpitAppearance, bundle: VerifiedCockpitBundle? = nil) throws {
-        guard let url = TEWindowLayoutResource.deckURL else { throw CocoaError(.fileNoSuchFile) }
-        layout = try ShellLayout.decode(Data(contentsOf: url))
-        guard let deck = layout.surfaces.first(where: { $0.id == "range-lever" }) else {
-            throw CocoaError(.fileReadCorruptFile)
-        }
+    /// Throws when this Mac or this package cannot draw the deck; the window then keeps the web shell.
+    init(appearance: CockpitAppearance, bundle: VerifiedCockpitBundle? = nil, resources main: Bundle = .main,
+         device: MTLDevice? = MTLCreateSystemDefaultDevice()) throws {
+        let resources = try NativeDeckResources(main: main)
+        self.resources = resources
+        let deck = resources.surface
         surface = deck
         presentation = appearance
-        metal = try TEShellView(scene: .bundled(appearance.theme == .night ? "black" : "silver"), layout: deck)
+        guard let device else { throw NativeDeckResources.Failure.device }
+        guard let shell = try? TEShellView(scene: resources.scene(appearance.theme), device: device,
+                                           layout: deck, brandMarks: resources.marks)
+        else { throw NativeDeckResources.Failure.shader }
+        metal = shell
         lcd = LCDHostView(surface: deck)
+        tourOverlay = DeckTourOverlay(surface: deck, hullRadius: shell.scene.uniforms["uPlateR"]?.first ?? 15)
         super.init(frame: .zero)
         wantsLayer = true
         layer?.masksToBounds = true
@@ -59,9 +58,15 @@ import WebKit
         addSubview(metal)
         addSubview(lcd)
         addSubview(controls)
+        tourOverlay.wantsLayer = true
+        addSubview(tourOverlay)
         controls.bundle = bundle
         controls.surface = deck
         controls.presentation = appearance
+        controls.tierAtPoint = { [weak self] point in
+            guard let self, self.input.parts["knob"]?.enabled == true else { return nil }
+            return self.input.tier(at: point)
+        }
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { nil }
@@ -85,13 +90,12 @@ import WebKit
         lcd.place(scale: scale)
         controls.frame = self.bounds
         controls.bounds = surfaceBounds
+        tourOverlay.frame = self.bounds
+        tourOverlay.bounds = surfaceBounds
     }
 
     func update(_ appearance: CockpitAppearance) {
-        if appearance.theme != presentation.theme,
-           let scene = try? TEShellScene.bundled(appearance.theme == .night ? "black" : "silver") {
-            metal.show(scene)
-        }
+        if appearance.theme != presentation.theme { metal.show(resources.scene(appearance.theme)) }
         presentation = appearance
         controls.presentation = appearance
         input.setKeySounds(appearance.teKeySounds)
@@ -103,8 +107,10 @@ import WebKit
     func clear() {
         input.clear()
         lastFrame = nil
+        tourOverlay.tour = nil
         controls.legends = []
         controls.range = nil
+        controls.clearAlertPulse()
         controls.currentTier = nil
         controls.recommendedTier = nil
         controls.disabled = []
@@ -118,11 +124,19 @@ import WebKit
             controls.legends = []
         }
         lastFrame = frame
+        tourOverlay.tour = frame.tour
         if let legends = frame.legends { controls.legends = legends }
         controls.currentTier = frame.currentTier
         controls.recommendedTier = frame.currentTier == nil ? nil : frame.recommendedTier
         controls.disabled = Set(frame.disabled.map(\.partId))
         input.update(frame, previous: previous)
+        if let previous, previous.context == frame.context, previous.viewRevision == frame.viewRevision,
+           previous.lamps.first(where: { $0.partId == "key-alert-lamp" })?.state == .off,
+           frame.lamps.first(where: { $0.partId == "key-alert-lamp" })?.state == .white,
+           !controls.disabled.contains("key-alert"), window?.isVisible == true,
+           !presentation.reduceMotion, !presentation.teMotionOff {
+            controls.pulseAlert()
+        }
     }
 
     func paint(_ frame: HardwareFrame) {
@@ -140,12 +154,15 @@ import WebKit
         let hardware = HardwareFrame(context: frame.context, viewRevision: frame.viewRevision, lamps: lamps,
                                      disabled: frame.disabled, a11ySummary: frame.a11ySummary)
         controls.range = frame.sliderPosition
-        // A model key that is disabled and prints nothing has no model behind it.
-        let printed = Set(controls.legends.map(\.partId))
-        let blank = Set(frame.disabled.map(\.partId).filter { $0.hasPrefix("key-model-") && !printed.contains($0) })
         metal.apply(hardware: hardware, pressed: input.pressed, knobAngle: angle,
                     leverPosition: input.lever.position, focus: input.focusRing,
-                    reduceMotion: presentation.reduceMotion || presentation.teMotionOff, blankKeys: blank)
+                    reduceMotion: presentation.reduceMotion || presentation.teMotionOff, blankKeys: blankModelKeys)
+    }
+
+    // A physical model key is empty only when the page marks it unavailable and supplies no legend.
+    var blankModelKeys: Set<String> {
+        let printed = Set(controls.legends.map(\.partId))
+        return Set(controls.disabled.filter { $0.hasPrefix("key-model-") && !printed.contains($0) })
     }
 }
 
@@ -161,6 +178,67 @@ import WebKit
     override func hitTest(_ point: NSPoint) -> NSView? {
         let hit = super.hitTest(point)
         return hit === self ? nil : hit
+    }
+
+    var tierAtPoint: ((CGPoint) -> TEEffortLevel?)?
+    private var tierTracking: NSTrackingArea?
+    private var hoveredTier: TEEffortLevel? { didSet { if hoveredTier != oldValue { needsDisplay = true } } }
+    private var lastAlertPulse: CFTimeInterval = -.infinity
+    private var alertWakeTime: CFTimeInterval = -.infinity
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tierTracking { removeTrackingArea(tierTracking) }
+        let tracking = NSTrackingArea(rect: .zero,
+            options: [.inVisibleRect, .activeInKeyWindow, .mouseEnteredAndExited, .mouseMoved],
+            owner: self, userInfo: nil)
+        addTrackingArea(tracking)
+        tierTracking = tracking
+    }
+
+    override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
+    override func mouseMoved(with event: NSEvent) {
+        hoveredTier = tierAtPoint?(convert(event.locationInWindow, from: nil))
+    }
+    override func mouseExited(with event: NSEvent) { hoveredTier = nil }
+
+    func suppressAlertAfterWake() { alertWakeTime = CACurrentMediaTime() }
+
+    func clearAlertPulse() {
+        layer?.sublayers?.first { $0.name == "alert-pulse" }?.removeFromSuperlayer()
+    }
+
+    func pulseAlert() {
+        let now = CACurrentMediaTime()
+        guard now - lastAlertPulse >= 2, now - alertWakeTime >= 10, let layer,
+              let lamp = surface?.parts.first(where: { $0.id == "key-alert-lamp" }) else { return }
+        lastAlertPulse = now
+        let rect = lamp.rect
+        let center = CGPoint(x: rect.x + rect.w / 2, y: rect.y + rect.h / 2)
+        let halo = CAShapeLayer()
+        halo.name = "alert-pulse"
+        halo.frame = CGRect(x: center.x - 8, y: center.y - 8, width: 16, height: 16)
+        halo.fillColor = NSColor.clear.cgColor
+        halo.strokeColor = NSColor(white: 0.96, alpha: 0.65).cgColor
+        halo.lineWidth = 1
+        halo.opacity = 0
+        let lens = CGRect(x: 8 - rect.w / 2, y: 8 - rect.h / 2, width: rect.w, height: rect.h)
+        let spread = CABasicAnimation(keyPath: "path")
+        spread.duration = 0.5
+        spread.fromValue = CGPath(ellipseIn: lens, transform: nil)
+        spread.toValue = CGPath(ellipseIn: lens.insetBy(dx: -7, dy: -7), transform: nil)
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.duration = 0.5
+        fade.fromValue = 1
+        fade.toValue = 0
+        let pulse = CAAnimationGroup()
+        pulse.animations = [spread, fade]
+        pulse.duration = 0.5
+        layer.addSublayer(halo)
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { halo.removeFromSuperlayer() }
+        halo.add(pulse, forKey: "alert-pulse")
+        CATransaction.commit()
     }
 
     var currentTier: HardwareTier? { didSet { if currentTier != oldValue { needsDisplay = true } } }
@@ -194,7 +272,10 @@ import WebKit
                 let code = part.id.dropFirst("tier-lamp-".count).uppercased()
                 guard let i = TEEffortLevel(code: code)?.rawValue else { continue }
                 let current = currentTier?.rawValue == code
-                let color = dark ? (current ? B.current : B.tier) : (current ? S.current : S.tier)
+                let hovering = hoveredTier?.code == code && !disabled.contains("knob") &&
+                    !disabled.contains("knob-tier-" + code.lowercased())
+                let hoverInk: [Double] = [28, 29, 31]
+                let color = hovering ? hoverInk : (dark ? (current ? B.current : B.tier) : (current ? S.current : S.tier))
                 DeckLine(code, P.tierSize, P.semibold, color, P.tierTracking)
                     .draw(ctx, P.tierX[i], P.tierBaseline[i], align: P.tierAlign[i])
                 if recommendedTier?.rawValue == code {

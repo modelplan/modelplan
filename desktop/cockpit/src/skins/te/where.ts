@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { nameHTML } from './label.js';
 import type { WireCockpitData, WireCockpitUsageProject, WireCockpitUsageSession } from '../../../generated/wire.js';
 import type { Appearance } from '../../bridge.js';
 import type { CockpitRange } from '../../range.js';
@@ -50,10 +51,14 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
   const covered = (project: WireCockpitUsageProject) => project.subscriptionRefs.length > 0 &&
     project.subscriptionRefs.every(belongs) && !selected;
   const projectRows = new Map((usage?.projects ?? []).filter(project => covered(project) && project.tokens.total > 0)
-    .map(project => [project.ref, { name: projectName(project.kind, project.label, false), tokens: project.tokens.total, sessions: project.sessions }]));
+    .map(project => {
+      const minutes = Math.floor((Date.parse(project.lastObservedAt) - Date.parse(project.firstObservedAt)) / 60_000);
+      const span = minutes >= 0 ? teDuration(appearance.locale, minutes) : '';
+      return [project.ref, { name: projectName(project.kind, project.label, false), tokens: project.tokens.total, sessions: project.sessions, span }];
+    }));
   const partial = !scopedRanking && (!!selected || sessionList.some(session => !projectRows.has(groupingKey(session))));
   if (partial) projectRows.clear();
-  const scoped = new Map<string, { name: string; tokens: number; sessions: number }>();
+  const scoped = new Map<string, { name: string; tokens: number; sessions: number; span?: string }>();
   for (const session of partial ? sessionList : []) {
     const key = groupingKey(session);
     const entry = scoped.get(key) ?? {
@@ -88,19 +93,20 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
     const name = (published && published.name) || session.model || '';
     const mark = effortMark(session.effort);
     const recommended = published && session.effort && session.effort === published.recommended;
-    const model = html(name) + (mark === '—' ? '' : ' ' + (recommended ? '<i class="star">★</i>' : '') + mark);
-    return `<div class="te-where-session" role="row"><span role="rowheader"><b title="${html(title)}">${html(title)}</b>
-      <small class="te-where-tool">${selected ? '' : brand(row)}${html(tool)}</small></span>
+    const model = nameHTML(name) + (mark === '—' ? '' :
+      ` <span>${recommended ? '<i class="star">★</i>' : ''}${mark}</span>`);
+    return `<div class="te-where-session" role="row"><span role="rowheader">${nameHTML(title, 'b')}
+      <small class="te-where-tool">${selected ? '' : brand(row)}${nameHTML(tool)}</small></span>
       <small class="te-where-status" role="cell">${running ? '<i aria-hidden="true"></i>' + words.running +
         (elapsed ? `<span>${html(elapsed)}</span>` : '') : elapsed ? html(words.last.replace('{at}', elapsed)) : '—'}</small>
       <small class="te-where-model" role="cell">${model}</small><strong class="te-reading-clip" role="cell"
         data-reading="${html('where:' + range + ':' + session.sessionRef)}"><span data-role="reading-number">${tokenHTML(session.tokens.total)}</span></strong></div>`;
   }).join('');
   const projectReadings = scopedRanking ? (selection?.projects ?? []).map(project => ({
-    name: projectName(project.kind, project.label, false), tokens: project.tokens, sessions: project.sessions,
+    name: projectName(project.kind, project.label, false), tokens: project.tokens, sessions: project.sessions, span: '',
   })) : [...projectRows.values(), ...scoped.values()];
   const projects = projectReadings.sort(largest).map(project =>
-    `<li><b title="${html(project.name)}">${html(project.name)}</b><small>${html(count(project.sessions))}</small>
+    `<li>${nameHTML(project.name, 'b')}<small>${html(count(project.sessions))}${project.span ? ` · ${html(project.span)}` : ''}</small>
       <strong>${tokenHTML(project.tokens)}</strong></li>`);
   const sessionCount = scopedRanking ? selection?.sessionCount ?? 0 : sessionList.length;
   const otherSessions = scopedRanking ? sessionCount > sessionList.length : !!usage?.otherSessions.count;

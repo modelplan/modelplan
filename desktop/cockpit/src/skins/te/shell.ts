@@ -14,7 +14,7 @@ import { createPages } from './pages/registry.js';
 import { quotaDeadline } from './quota.js';
 import { moveForm, refresh } from './screen.js';
 import { after, createTE } from './state.js';
-import { resetTape, wireTape } from './tape-input.js';
+import { armTapeReturn, resetTape, wireTape } from './tape-input.js';
 import { mountTETour } from './tour.js';
 import { pendingTools } from './overlays/consent.js';
 import { countedDay, nextUsageDeadline } from './usage.js';
@@ -23,11 +23,36 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
   const c = createTE(root, actions, form);
   c.pages = createPages();
   c.refresh = () => { refresh(c, countedDay(c.model?.data.calculatedOn)); c.hardware?.changed(); };
-  c.act = (action, button) => act(c, action, button);
+  c.act = (action, button) => {
+    if (c.root.dataset.tourStep !== undefined) {
+      const target = button ?? c.root.querySelector('[data-act="' + CSS.escape(action) + '"]');
+      if (!target || !c.tour.allows(target)) return;
+    }
+    act(c, action, button);
+  };
   buildControls(c);
   c.screen = c.get('te-screen');
   c.screen.innerHTML = '<div class="te-top" role="table"></div><div class="te-lower"></div>';
-  c.tour = mountTETour(c.root, c.screen, () => { c.actions.action('teTourDone'); c.hardware?.changed(); }, c.abort.signal);
+  c.tour = mountTETour(c.root, c.screen, () => {
+    const { page, screenPage, scope, range, modelID, preview, tapeBaseRange, tapeHover,
+      alerts, openedAlertIDs, more, gap, widgetTapeMinute } = c;
+    const tapeInstant = c.tapeOffset && c.model ? c.model.now + c.tapeOffset : 0;
+    const wireframe = c.pages.models.wireframe;
+    return () => {
+      if (!c.model) return;
+      resetDial();
+      const pointer = c.tapeDrag;
+      c.tapeDrag = null;
+      if (pointer !== null && c.screen.hasPointerCapture(pointer)) c.screen.releasePointerCapture(pointer);
+      c.tapeTimer?.cancel();
+      const tapeOffset = c.model && tapeInstant ? Math.max(0, tapeInstant - c.model.now) : 0;
+      Object.assign(c, { page, screenPage, scope, range, modelID, preview, tapeBaseRange, tapeHover, tapeOffset,
+        alerts, openedAlertIDs, more, gap, widgetTapeMinute });
+      if (c.pages.models.wireframe !== wireframe) c.pages.models.onReselect();
+      armTapeReturn(c);
+      c.refresh();
+    };
+  }, () => c.refresh(), () => { c.actions.action('teTourDone'); c.hardware?.changed(); }, c.abort.signal);
   c.top = c.screen.firstElementChild as HTMLElement;
   c.lower = c.screen.lastElementChild as HTMLElement;
   c.subKeys = c.buttons('te-subscription');
@@ -38,6 +63,32 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
   wireKeyPress(c);
   if (port) c.hardware = mountHardware(c, port);
 
+  const replaceModel = (value: DeckModel) => {
+    if (c.model && c.tapeOffset && c.tapeDrag === null) {
+      // Keep the Deck on the instant the Widget already received when a live refresh advances the clock.
+      const offset = c.model.now + c.tapeOffset - value.now;
+      if (offset <= 0) resetTape(c);
+      else c.tapeOffset = offset;
+    }
+    c.model = value;
+  };
+  let readDelay: number | undefined;
+  let readTimer: ReturnType<typeof setTimeout> | undefined;
+  function stopReadingIndicator() {
+    clearTimeout(readTimer);
+    readDelay = undefined;
+    c.readingIndicator = false;
+  }
+  function updateReadingIndicator() {
+    const delay = !c.active ? undefined : c.userRead ? 400 : c.engineBusy ? 2000 : undefined;
+    if (delay === readDelay) return;
+    stopReadingIndicator();
+    readDelay = delay;
+    if (delay !== undefined) readTimer = setTimeout(() => {
+      c.readingIndicator = true;
+      c.refresh();
+    }, delay);
+  }
   const configure: CockpitView['configure'] = (value, threshold, used, _models, order = [], hidden = [], caution) => {
     c.appearance = value; c.redBelow = threshold; c.yellowBelow = caution; c.showUsed = used === true; setMemberOrder(order); setHiddenMembers(hidden); c.refresh();
   };
@@ -49,7 +100,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
       c.refresh();
     },
     updateAppearance(value, now, threshold, used, all, order, hidden, caution) {
-      if (c.model) c.model = deckModel(c.model.received, now);
+      if (c.model) replaceModel(deckModel(c.model.received, now));
       configure(value, threshold, used, all, order, hidden, caution);
     },
     shell(value: ShellState) {
@@ -58,15 +109,23 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
       const reviewsConsent = c.scope.startsWith('consent:');
       const nextScope = c.glance ? (reviewsConsent ? c.scope : 'all') :
         (!reviewsConsent || value.scope !== c.hostScope || revision !== c.hostScopeRevision) ? value.scope : c.scope;
-      if (nextScope !== c.scope) c.gap = null;
-      if (nextScope !== c.scope || nextRange !== c.range) {
-        resetDial();
-        c.preview = null;
+      const touring = c.root.dataset.tourStep !== undefined;
+      if (!touring) {
+        if (nextScope !== c.scope) c.gap = null;
+        if (nextScope !== c.scope || nextRange !== c.range) {
+          resetDial();
+          c.preview = null;
+        }
+        if (nextRange !== (c.tapeBaseRange ?? c.range)) {
+          resetTape(c);
+          c.range = nextRange;
+        }
+        c.scope = nextScope;
       }
-      c.range = nextRange;
-      c.scope = nextScope;
       c.hostScope = value.scope; c.hostScopeRevision = revision;
       c.engineBusy = value.busy === true;
+      c.userRead = value.refreshing === true;
+      updateReadingIndicator();
       c.readersOffText = value.readersOffText;
       c.refresh();
     },
@@ -74,6 +133,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
       const changed = c.active !== value;
       c.active = value; c.root.inert = !value; c.root.dataset.active = String(value);
       if (!changed) return;
+      updateReadingIndicator();
       if (value) {
         c.refresh();
         // The Glance window grows and shrinks natively (#1704); only the Deck page plays its own open.
@@ -84,7 +144,10 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
           after(c, c.root, 300, () => { delete c.root.dataset.selfTest; });
         }
       }
-      else { c.formMotion?.cancel(); c.screenMotion?.cancel(); resetTape(c); c.refresh(); }
+      else {
+        c.formMotion?.cancel(); c.screenMotion?.cancel(); window.clearTimeout(c.lockHintTimer); c.lockHint = '';
+        resetTape(c); c.refresh();
+      }
     },
     nextDeadline() {
       if (!c.model) return null;
@@ -106,7 +169,10 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
       resetTape(c); c.preview = null; c.more = false; c.alerts = false; c.modelID = ''; c.gap = null;
       c.refresh();
     },
-    tick(now) { if (c.model) { c.model = deckModel(c.model.received, now); c.refresh(); } },
+    tick(now, reason) {
+      if (reason === 'wake') c.wokeAt = performance.now();
+      if (c.model) { replaceModel(deckModel(c.model.received, now)); c.refresh(); }
+    },
     news(items) { newsClock.host(items); if (c.model) c.refresh(); },
     detected(tools) {
       const selected = c.scope.startsWith('consent:') ? c.scope.slice(8) : '';
@@ -114,6 +180,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
       c.detected = tools; c.refresh();
     },
     clear() {
+      stopReadingIndicator();
       forgetSeenSubscriptions();
       resetDial();
       resetTape(c); c.numbers.clear(); c.noteTimer?.cancel(); c.screenMotion?.cancel(); c.note = '';
@@ -121,13 +188,13 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
       c.model = null; c.detected = []; c.page = 0; c.screenPage = 0; c.pages.models.clear(); c.scope = 'all'; c.gap = null; c.preview = null; c.alerts = false; c.more = false; c.modelID = '';
       c.refresh();
     },
-    dispose() { c.keyClick.dispose(); c.formMotion?.cancel(); c.screenMotion?.cancel(); resetTape(c); c.noteTimer?.cancel(); c.abort.abort(); c.root.replaceChildren(); c.model = null; c.detected = []; },
+    dispose() { stopReadingIndicator(); c.keyClick.dispose(); c.formMotion?.cancel(); c.screenMotion?.cancel(); resetTape(c); c.noteTimer?.cancel(); c.abort.abort(); c.root.replaceChildren(); c.model = null; c.detected = []; },
   };
   return {
     view,
     hardware: c.hardware,
     render(value: DeckModel) {
-      c.model = value;
+      replaceModel(value);
       c.refresh();
     },
     dispose() { c.abort.abort(); },

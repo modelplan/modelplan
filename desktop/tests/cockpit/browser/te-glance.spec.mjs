@@ -600,3 +600,16 @@ test('b15-owner-16 (D879): the Glance shows every subscription, its conclusion a
   await rows.first().click();
   expect(await page.evaluate(() => window.sent.filter(message => message.action === 'glanceOpenMember').map(message => message.key))).toEqual([member]);
 });
+
+test('D887: TE Glance strip keeps seven days when the Deck changes range', async ({ page }) => {
+  const { receive } = await open(page);
+  const tape = page.locator('[data-role=quota-tape]');
+  const scale = tape.locator('[data-role=tape-day]');
+  const days = await scale.allTextContents();
+  expect(days.length).toBeGreaterThan(5);
+  for (const range of ['today', '30d']) {
+    expect(await receive('shell', { ...shell, range })).toBe(true);
+    await expect(scale).toHaveText(days);
+  }
+  await expect(tape).toHaveAttribute('data-read-only', '');
+});
