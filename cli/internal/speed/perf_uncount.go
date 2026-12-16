@@ -3,14 +3,17 @@ package speed
 import "time"
 
 // A request counted from a tool's database can turn out to be another source's: an OpenCode claude-agent row names
-// its Claude Code session in a session_part that may be written after the row was read (opencode_link_test.go). The
-// Claude transcript counts the request, so the ledger takes it out of every aggregate addDBRow put it in, once
+// its Claude Code session in a session_part that may be written after the row was read (opencode_link_test.go). While the
+// Claude history is admitted its transcript counts the request, so the ledger takes it out of every aggregate addDBRow put it in, once
 // (the cursor's Seen entry is the proof it was counted, and is dropped with it). Only the live ledger is touched, and
 // only an aggregate that still holds the request's own figures: an hour compacted past its model, or a row already
 // below the request, is left as it is, never driven negative. Older requests, whose Seen entry is gone, stay as saved.
 
 // uncountLinked takes the linked request r out of the ledger when this cursor counted it.
 func (l *PerfLedger) uncountLinked(c *DBCursor, source, parser string, r dbRow, since int64) {
+	if !l.claudeCounts(r) {
+		return
+	}
 	id := hashID(r.key)
 	start, ok := c.Seen[id]
 	if !ok {
@@ -117,4 +120,12 @@ func subKind(dst **int64, src *int64) {
 	}
 	x := **dst - *src
 	*dst = &x
+}
+
+// claudeCounts: the Claude Code reader may read the linked request r, so the Claude ledger counts it and OpenCode
+// must not (MP-03). With the Claude history denied (or the request older than its grant or last clear) nothing else
+// counts it and the OpenCode read the user allowed keeps it. Only consent is asked, never a Claude transcript.
+func (l *PerfLedger) claudeCounts(r dbRow) bool {
+	_, _, admitted := sourceAdmitted(l.admission, "claude-code")
+	return admitted && !time.UnixMilli(r.start).Before(l.start("claude-code"))
 }
