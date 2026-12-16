@@ -116,15 +116,15 @@ export function gapStart(window: QuotaWindow, row: QuotaRow, now: number) {
   return start !== null && start < window.reset ? start : null;
 }
 
-const runsOutAt = (window: QuotaWindow) => window.forecastAt ?? window.runOut;
-
-/** Q23: does this window last until `until`? Only the engine's word counts: full, its run-out time when it names one (a pace
-    of on_track can still carry one), else a pace of on_track / surplus / full. */
-function lastsThrough(candidate: QuotaWindow, until: number) {
+/** Q23: null means the engine has not established whether the window lasts through the gap. */
+function lastsThrough(candidate: QuotaWindow, until: number): boolean | null {
+  if (candidate.remaining === null) return null;
   if (candidate.full) return true;
-  const at = runsOutAt(candidate);
+  const at = candidate.forecastAt ?? candidate.runOut;
   if (at !== null) return at >= until;
-  return candidate.pace === 'on_track' || candidate.pace === 'surplus' || candidate.pace === 'full';
+  if (candidate.remaining === 0 || candidate.pace === 'exhausted') return false;
+  if (candidate.pace === 'on_track' || candidate.pace === 'surplus' || candidate.pace === 'full') return true;
+  return null;
 }
 
 /** The gap page's second line (TS §13): the first line that holds. Facts only; it never says which one to use first (D756). */
@@ -135,15 +135,11 @@ function gapCover(c: TE, row: QuotaRow, window: QuotaWindow, now: number) {
   for (const other of c.rows) {
     if (other === row || other.consent || other.account?.kind === 'api') continue;
     const windows = other.windows.filter(planWide);
-    const readings = windows.filter(candidate => candidate.remaining !== null);
-    if (!canUseQuotaReading(other, now) || readings.length === 0) { unknown = true; continue; }
-    // A plan window that cannot be read may be the one that ends first: the others alone prove nothing.
-    if (readings.every(candidate => lastsThrough(candidate, window.reset))) {
-      if (readings.length === windows.length) covering.push(other); else unknown = true;
-    }
-    // A window with room left but no forecast cannot be called either way. A used-up window is known not to last.
-    else if (readings.some(candidate => !lastsThrough(candidate, window.reset) && (candidate.remaining ?? 0) > 0 &&
-      candidate.pace === null && runsOutAt(candidate) === null)) unknown = true;
+    if (!canUseQuotaReading(other, now) || windows.length === 0) { unknown = true; continue; }
+    const coverage = windows.map(candidate => lastsThrough(candidate, window.reset));
+    if (coverage.includes(false)) continue;
+    if (coverage.includes(null)) unknown = true;
+    else covering.push(other);
   }
   // Subscription order (the number keys); pay-as-you-go ones last.
   const ordered = [...covering.filter(other => !payAsYouGo(c, other, now)), ...covering.filter(other => payAsYouGo(c, other, now))];

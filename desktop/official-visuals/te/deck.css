@@ -378,7 +378,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-lower button.te-outline { color:var(--te-ink); background:transparent }
 .te-deck .te-tape-note { height:13px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
 .te-deck .te-lower h2.te-run-out-conclusion { gap:0; white-space:nowrap; overflow:hidden }
-.te-deck .te-run-out-conclusion i { flex:none; width:12px; height:8px; margin-right:4px; color:var(--te-muted);
+.te-deck .te-run-out-conclusion i { display:inline-block; vertical-align:middle; width:12px; height:8px; margin-right:4px; color:var(--te-muted);
   background:radial-gradient(circle, currentColor .6px, transparent .9px) 0 center/3px 3px repeat-x }
 .te-deck .te-run-out-conclusion b { min-width:0; margin-right:4px; overflow:hidden; text-overflow:ellipsis }
 .te-deck .te-run-out-conclusion [data-role=deck-run-out] { flex:none; color:var(--te-muted) }

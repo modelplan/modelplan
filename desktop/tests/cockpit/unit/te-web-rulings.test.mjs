@@ -76,22 +76,27 @@ test('Q23: a run-out time before the gap ends wins over a pace of on_track', () 
   assert.equal(gapText(gapPage('en', [exhausted(), early])), 'No subscription lasts through the gap (at current pace)');
 });
 
-test('Q23: a run-out the engine names still counts in the gap list when the reset is unknown', () => {
+test('Q23: gap coverage uses the engine forecast when the reset is unknown', () => {
   const capture = JSON.parse(readFileSync(new URL('../../../../schema/app-cli/captures/rows-window-deadlines.json', import.meta.url), 'utf8')).result.data.projection;
   const kimi = structuredClone(capture.rows.find(item => item.id === 'kimi')), account = kimi.accounts[0];
-  const weekly = { ...account.windows.find(item => item.role === 'weekly'), current: true, validUntil: '2099-01-01T00:00:00Z' };
+  const weekly = { ...account.windows.find(item => item.role === 'weekly'), remainingPercent: 10,
+    current: true, validUntil: '2099-01-01T00:00:00Z' };
   for (const key of ['resetsAt', 'displayUntil', 'displayEnds', 'nextChangeAt']) delete weekly[key];
   Object.assign(kimi, { state: 'fresh', expiresAt: '2099-01-01T00:00:00Z' });
   Object.assign(account, { valueState: 'current', subscriptionRef: 'kimi-ref', freshUntil: '2099-01-01T00:00:00Z', observedAt: new Date(now).toISOString(), windows: [weekly] });
   delete account.lastFailure;
   const gapText20 = minutes => {
-    const forecast = { source: 'kimi', subscriptionRef: 'kimi-ref', windowId: weekly.id, pace: 'tight', runsOutAt: new Date(now + minutes * 60_000).toISOString() };
+    const forecast = { source: 'kimi', subscriptionRef: 'kimi-ref', windowId: weekly.id, pace: 'tight', observedAt: account.observedAt,
+      basis: minutes === null ? 'none' : 'recent-rate', runsOutAt: minutes === null ? null : new Date(now + minutes * 60_000).toISOString() };
     const [read] = quotaRows({ projection: { ...capture, rows: [kimi] }, subscriptions: [], details: { forecasts: [forecast] } }, now);
+    assert.equal(read.windows[0].pace, 'tight');
+    assert.equal(read.windows[0].forecastAt, minutes === null ? null : now + minutes * 60_000);
     assert.equal(read.windows[0].runOut, null, 'the Full Panel writes no warning without a reset');
     return gapText(gapPage('en', [row('codex', 'Codex', [win(five, { remaining: 0, reset: now + 20 * 60_000 })]), read]));
   };
   assert.match(gapText20(40), /^Available through the gap: Kimi/);
   assert.equal(gapText20(10), 'No subscription lasts through the gap (at current pace)');
+  assert.equal(gapText20(null), 'Not enough readings to estimate yet');
 });
 
 test('Q23: nobody lasts, but every forecast is known: say so with the pace basis', () => {

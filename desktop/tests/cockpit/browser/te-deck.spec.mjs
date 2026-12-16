@@ -2012,6 +2012,18 @@ function runOutReadings() {
 test.describe('P2-58 Deck forecasts', () => {
   test.use({ timezoneId: 'UTC', deviceScaleFactor: 2 });
 
+  async function captureDeck(page, path) {
+    await page.bringToFront();
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      for (const animation of document.getAnimations()) {
+        if (Number.isFinite(animation.effect?.getComputedTiming().endTime)) animation.finish();
+      }
+    });
+    await expect(page.locator('[data-role=te-deck]')).toHaveCSS('opacity', '1');
+    await page.screenshot({ animations: 'disabled', path });
+  }
+
   test('D759 Q-04: the Deck conclusion is one clock-time sentence', async ({ page, browser }, testInfo) => {
     const captureDir = process.env.DECK_FACTS_CAPTURE_DIR;
     if (captureDir) test.setTimeout(120_000);
@@ -2024,6 +2036,7 @@ test.describe('P2-58 Deck forecasts', () => {
     await expect(conclusion).toHaveText('Codex 5-hour runs out ~12:30 (at current pace)');
     await expect(page.locator('.te-lower .te-tape-note')).toHaveCount(0);
     await expect(conclusion.locator('.te-badge')).toHaveCount(0);
+    await expect(conclusion.locator('i[aria-hidden="true"]')).toBeVisible();
     await expect(conclusion.locator('small')).toHaveCSS('font-size', '11px');
     await expect(conclusion.locator('[data-role=deck-run-out]')).toHaveCSS('font-size', '14px');
     const parts = await conclusion.locator('b, [data-role=deck-run-out], small').evaluateAll(nodes =>
@@ -2053,15 +2066,7 @@ test.describe('P2-58 Deck forecasts', () => {
           expect(await host.receive('display', { data })).toBe(true);
           await expect(capture.locator('.te-lower h2')).toContainText('12:30');
           await expect(capture.getByText(language === 'zh' ? '时间未知' : 'Time unknown', { exact: true })).toBeVisible();
-          await capture.bringToFront();
-          await capture.evaluate(async () => {
-            await document.fonts.ready;
-            for (const animation of document.getAnimations()) {
-              if (Number.isFinite(animation.effect?.getComputedTiming().endTime)) animation.finish();
-            }
-          });
-          await expect(capture.locator('[data-role=te-deck]')).toHaveCSS('opacity', '1');
-          await capture.screenshot({ animations: 'disabled', path: captureDir + '/' + finish + '-' + language + '@2x.png' });
+          await captureDeck(capture, `${captureDir}/${finish}-${language}@2x.png`);
         } finally {
           await capture.close();
         }
@@ -2137,19 +2142,23 @@ test.describe('P2-58 Deck forecasts', () => {
   }
 
   test('D759 Q-05: a Deck forecast needs a known future reset', async ({ page }) => {
+    const captureDir = process.env.DECK_FACTS_CAPTURE_DIR;
+    const shown = { ...appearance, theme: 'day', reduceMotion: true };
     const data = runOutReadings();
     const [codex] = data.projection.rows;
     codex.accounts[0].windows[0].resetsAt = null;
-    const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: true } });
+    const { receive } = await open(page, 'day', { appearance: shown });
     expect(await receive('display', { data })).toBe(true);
     const value = page.getByRole('row').filter({ hasText: 'Codex' }).locator('[data-role=quota-value]').first();
     await expect(value.locator('.te-warning')).toHaveCount(0);
     await expect(value.getByText('Time unknown', { exact: true })).toBeVisible();
     await expect(value.locator('.te-gap-reading, .needle')).toHaveCount(0);
     await expect(page.locator('.te-lower')).not.toContainText(/runs out|out in|12:30/);
+    if (captureDir) await captureDeck(page, `${captureDir}/q05-silver-en@2x.png`);
 
-    expect(await receive('appearance', { ...appearance, locale: 'zh-CN', reduceMotion: true })).toBe(true);
+    expect(await receive('appearance', { ...shown, locale: 'zh-CN' })).toBe(true);
     await expect(value.getByText('时间未知', { exact: true })).toBeVisible();
+    if (captureDir) await captureDeck(page, `${captureDir}/q05-silver-zh@2x.png`);
     await page.getByRole('button', { name: /Codex/ }).click();
     const single = page.getByRole('row').filter({ hasText: '5时' }).first();
     await expect(single.getByText('时间未知', { exact: true })).toBeVisible();
