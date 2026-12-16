@@ -1513,6 +1513,7 @@
     },
     {
       "id": "kiro.runtime",
+      "adapter": "kiro",
       "reader": "kiro",
       "scope": "kiro.runtime_usage",
       "status": "unmigrated",
@@ -1531,6 +1532,10 @@
           {
             "path": "Sources/Pulse/Providers/KiroACPClient.swift",
             "covers": "kiro-cli acp getUsage client (our port source)"
+          },
+          {
+            "path": "Sources/Pulse/Providers/KiroUsageService.swift",
+            "covers": "windows: pool identity from the ACP resourceType (pinned 637e08d; present at the authority commit)"
           }
         ]
       },
