@@ -343,11 +343,31 @@ func TestD506_LifecycleCodexBarPermissions(t *testing.T) {
 	t.Setenv("MODELPLAN_TEST_LIFECYCLE_CALLS", log)
 	script := "#!/bin/sh\n" + fakeConfigMetadata(t) + `
 printf '%s\n' "$2" >> "$MODELPLAN_TEST_LIFECYCLE_CALLS"
-if [ "$MODELPLAN_TEST_LIFECYCLE_FAILURE" = yes ]; then
+case "$MODELPLAN_TEST_LIFECYCLE_FAILURE" in
+timeout)
   printf '[{"provider":"%s","error":{"code":4}}]\n' "$2"
-  exit 4
-fi
-printf '[{"provider":"%s","source":"api","usage":{"primary":{"usedPercent":25,"windowMinutes":300}}}]\n' "$2"
+  exit 4 ;;
+helper-error)
+  exit 1 ;;
+helper-error-after-output)
+  printf '[{"provider":"%s","usage":{"primary":{"usedPercent":50,"windowMinutes":300}}}]\n' "$2"
+  exit 1 ;;
+bad-answer)
+  printf '{broken JSON'
+  exit 0 ;;
+bad-windows)
+  printf '[{"provider":"%s","usage":{"primary":{"usedPercent":-1},"identity":{"accountID":"original-account"}}}]\n' "$2"
+  exit 0 ;;
+other-account)
+  printf '[{"provider":"%s","usage":{"primary":{"usedPercent":-1},"identity":{"accountID":"another-account"}}}]\n' "$2"
+  exit 0 ;;
+sign-out)
+  if [ "$2" = kiro ]; then
+    printf '%s\n' "[{\"provider\":\"kiro\",\"error\":{\"code\":1,\"kind\":\"provider\",\"message\":\"Not logged in to Kiro. Run 'kiro-cli login' first.\"}}]"
+    exit 1
+  fi ;;
+esac
+printf '[{"provider":"%s","source":"api","usage":{"primary":{"usedPercent":25,"windowMinutes":300},"identity":{"accountID":"original-account"}}}]\n' "$2"
 `
 	if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
 		t.Fatal(err)
@@ -381,6 +401,10 @@ printf '[{"provider":"%s","source":"api","usage":{"primary":{"usedPercent":25,"w
 	}
 	read := func(t *testing.T, at, observed time.Time, failed bool) {
 		t.Helper()
+		wantState := rows.StateFresh
+		if failed {
+			wantState = rows.StateStale
+		}
 		for _, provider := range providers {
 			row := lcPermissionRow(t, p, provider, at, true)
 			ok := slices.ContainsFunc(row.Accounts, func(account rows.Account) bool {
@@ -389,7 +413,7 @@ printf '[{"provider":"%s","source":"api","usage":{"primary":{"usedPercent":25,"w
 						return w.RemainingPercent != nil && *w.RemainingPercent == 75
 					})
 			})
-			if !ok || (row.State == rows.StateFresh) == failed {
+			if !ok || row.State != wantState {
 				t.Errorf("%s: reading from %v missing or freshness wrong at %v (state %s, reason %s)", provider, observed, at, row.State, row.Reason.Code)
 			}
 		}
@@ -408,8 +432,8 @@ printf '[{"provider":"%s","source":"api","usage":{"primary":{"usedPercent":25,"w
 	}
 	read(t, cbNow.Add(time.Second), cbNow, false)
 
-	failedAt := cbNow.Add(30 * time.Minute)
-	t.Setenv("MODELPLAN_TEST_LIFECYCLE_FAILURE", "yes")
+	failedAt := cbNow.Add(time.Minute)
+	t.Setenv("MODELPLAN_TEST_LIFECYCLE_FAILURE", "timeout")
 	refresh(failedAt, true)
 	r := ReadPermitted(p, failedAt)
 	for _, provider := range providers {
@@ -419,10 +443,7 @@ printf '[{"provider":"%s","source":"api","usage":{"primary":{"usedPercent":25,"w
 			t.Errorf("%s: timeout did not reach the report", provider)
 		}
 	}
-	t.Run("known_failure_retains_last_reading", func(t *testing.T) {
-		if os.Getenv("MODELPLAN_ASSERT_CODEXBAR_RETENTION") != "1" {
-			t.Skip("known failure: RefreshCodexBar replaces successful entries with timeout entries")
-		}
+	t.Run("retains_last_reading", func(t *testing.T) {
 		read(t, failedAt, cbNow, true)
 	})
 
@@ -434,6 +455,41 @@ printf '[{"provider":"%s","source":"api","usage":{"primary":{"usedPercent":25,"w
 		t.Fatalf("failure and recovery did not call each provider separately: %v", calls())
 	}
 	read(t, recoveredAt.Add(time.Second), recoveredAt, false)
+
+	for i, failure := range []string{"missing-helper", "helper-error", "helper-error-after-output", "bad-answer", "bad-windows"} {
+		t.Run(failure, func(t *testing.T) {
+			at := recoveredAt.Add(time.Duration(i+1) * time.Minute)
+			t.Setenv("MODELPLAN_TEST_LIFECYCLE_FAILURE", failure)
+			helper := bin
+			if failure == "missing-helper" {
+				helper = ""
+			}
+			if err := RefreshCodexBar(context.Background(), p, helper, at); err != nil {
+				t.Fatal(err)
+			}
+			read(t, at, recoveredAt, true)
+		})
+	}
+	t.Run("confirmed_sign_out", func(t *testing.T) {
+		at := recoveredAt.Add(6 * time.Minute)
+		t.Setenv("MODELPLAN_TEST_LIFECYCLE_FAILURE", "sign-out")
+		refresh(at, true)
+		r := ReadPermitted(p, at)
+		if slices.ContainsFunc(r.Accounts, func(a Account) bool { return a.Source == "codexbar:kiro" }) ||
+			!slices.ContainsFunc(r.Sources, func(s SourceStatus) bool {
+				return s.Source == "codexbar:kiro" && s.ErrorCode == "not_signed_in"
+			}) {
+			t.Fatalf("confirmed sign-out did not clear Kiro: %+v", r)
+		}
+	})
+	t.Run("other_account_without_usable_windows", func(t *testing.T) {
+		at := recoveredAt.Add(7 * time.Minute)
+		t.Setenv("MODELPLAN_TEST_LIFECYCLE_FAILURE", "other-account")
+		refresh(at, true)
+		assertNoReading(at, true)
+	})
+	refresh(recoveredAt.Add(8*time.Minute), true)
+	wantCalls = calls()
 
 	permit(false)
 	refresh(recoveredAt.Add(CodexBarEvery), false)

@@ -29,5 +29,5 @@ D506 fixtures run first read, unchanged file rewrite, restart, read, transient f
 | deepseek | API key (DEEPSEEK_API_KEY), balance only | http_5xx | TestD506_LifecycleRoutePermissions |
 | zai | ZCode sign-in, BigModel (China) family | http_5xx | TestD506_LifecycleRoutePermissions |
 | zai | manual key pasted in Settings | http_5xx | TestD506_LifecycleRoutePermissions |
-| codexbar | every CodexBar-backed provider | timeout | TestD506_LifecycleCodexBarPermissions; known failure: timeout drops last good reading |
+| codexbar | every CodexBar-backed provider | timeout, helper missing or failed, bad answer, sign-out, account change | TestD506_LifecycleCodexBarPermissions |
 | codex | local history only (no account route) | none | local quota comes from re-reading session snapshots; there is no authenticated account capture to retain after a refresh failure. TestS6StaleAdmissionAfterForgetOpensNoRolloutAndLeavesTheMemoEmpty and TestCodexMemoIsClearedByEveryCodexForget cover withdrawal and forget of the local projection |

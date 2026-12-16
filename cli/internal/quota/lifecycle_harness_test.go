@@ -734,7 +734,7 @@ func TestLifecycleCoverageTable(t *testing.T) {
 	for _, c := range lcPermissionRoutes {
 		fmt.Fprintf(&b, "| %s | %s | http_5xx | TestD506_LifecycleRoutePermissions |\n", c.tool, c.shape)
 	}
-	b.WriteString("| codexbar | every CodexBar-backed provider | timeout | TestD506_LifecycleCodexBarPermissions; known failure: timeout drops last good reading |\n")
+	b.WriteString("| codexbar | every CodexBar-backed provider | timeout, helper missing or failed, bad answer, sign-out, account change | TestD506_LifecycleCodexBarPermissions |\n")
 	for _, g := range lcExclusions {
 		fmt.Fprintf(&b, "| %s | %s | none | %s |\n", g.tool, g.shape, g.why)
 	}
