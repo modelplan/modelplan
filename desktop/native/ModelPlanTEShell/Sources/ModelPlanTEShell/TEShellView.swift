@@ -37,6 +37,7 @@ public final class TEShellView: MTKView, MTKViewDelegate {
       brandMark.setAccessibilityElement(false)
       addSubview(brandMark)
       loadBrandMark()
+      guard brandMark.image != nil else { throw CocoaError(.fileNoSuchFile) }
     }
   }
 
@@ -117,11 +118,14 @@ public final class TEShellView: MTKView, MTKViewDelegate {
 
   public func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) { needsDisplay = true }
 
+  public private(set) var drawCount = 0
   public func draw(in view: MTKView) {
     guard let pass = currentRenderPassDescriptor, let drawable = currentDrawable,
           let cb = renderer.queue.makeCommandBuffer() else { return }
     let dpr = Double(drawableSize.width) / scene.canvasPoints.width
-    try? renderer.encode(scene, dpr: dpr, into: pass, commandBuffer: cb, frame: frameState, layout: surface)
+    do { try renderer.encode(scene, dpr: dpr, into: pass, commandBuffer: cb, frame: frameState, layout: surface) }
+    catch { assertionFailure(String(describing: error)); return }
+    drawCount += 1
     cb.present(drawable)
     cb.commit()
   }
