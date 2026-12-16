@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import Foundation
+import ModelPlanShellInterface
 
 /// Samples the native shell's animation state at the renderer's clock.
 public final class TEShellAnimator {
@@ -19,8 +20,11 @@ public final class TEShellAnimator {
     public let knobAngle: Double?
     public let leverPosition: Double?
     public let focus: String?
+    public let visibleLamps: Set<String>?
+    public let disabledLampParents: Set<String>
 
-    public static let rest = Frame(lamps: [:], pressDepth: [:], knobAngle: nil, leverPosition: nil, focus: nil)
+    public static let rest = Frame(lamps: [:], pressDepth: [:], knobAngle: nil, leverPosition: nil, focus: nil,
+                                  visibleLamps: nil, disabledLampParents: [])
   }
 
   private struct Stroke {
@@ -82,6 +86,8 @@ public final class TEShellAnimator {
   private var knobAngle: Double?
   private var leverPosition: Double?
   private var focus: String?
+  private var visibleLamps: Set<String>?
+  private var disabledLampParents: Set<String> = []
 
   public var reduceMotion = false {
     didSet {
@@ -98,6 +104,8 @@ public final class TEShellAnimator {
 
   /// Applies the authoritative lit lamps. A replaced core disappears on this frame and its glow can linger.
   public func setLamps(_ lamps: [String: LampColor]) {
+    visibleLamps = nil
+    disabledLampParents = []
     let nowMs = clock.nowMs
     for id in Set(litLamps.keys).union(lamps.keys) where litLamps[id] != lamps[id] {
       let oldColor = litLamps[id]
@@ -111,6 +119,23 @@ public final class TEShellAnimator {
       glows[id] = Glow(color: color, from: oldOpacity, to: newOpacity, startMs: nowMs, durationMs: time)
     }
     litLamps = lamps
+  }
+
+  /// An explicit off entry keeps the lens visible. Omitted lamps belong to empty slots.
+  public func setHardwareLamps(_ lamps: [HardwareLamp], disabled: Set<String>) {
+    let visible = Set(lamps.map(\.partId))
+    var colors: [String: LampColor] = [:]
+    for lamp in lamps {
+      switch lamp.state {
+      case .orange: colors[lamp.partId] = .orange
+      case .white: colors[lamp.partId] = .white
+      case .off: colors.removeValue(forKey: lamp.partId)
+      }
+    }
+    setLamps(colors)
+    visibleLamps = visible
+    disabledLampParents = disabled
+    glows = glows.filter { visible.contains($0.key) }
   }
 
   /// The control machines own the knob and lever trajectories. Pass their current samples here.
@@ -148,7 +173,8 @@ public final class TEShellAnimator {
       depth[id] = stroke.depth(at: nowMs)
     }
     let frame = Frame(lamps: sampleLamps(at: nowMs), pressDepth: depth,
-                      knobAngle: knobAngle, leverPosition: leverPosition, focus: focus)
+                      knobAngle: knobAngle, leverPosition: leverPosition, focus: focus,
+                      visibleLamps: visibleLamps, disabledLampParents: disabledLampParents)
     guard frame != lastFrame else { return nil }
     lastFrame = frame
     return frame

@@ -1,0 +1,1 @@
+Internal CI only: the legacy e2e journey workflow is removed, the frozen Rocket widget report no longer runs on pull requests (manual dispatch only), and the performance report no longer lists the 3D porthole items.

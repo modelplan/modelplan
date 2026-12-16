@@ -355,7 +355,7 @@ var lcCases = []lcCase{
 	{tool: "antigravity", shape: "hub descriptor (2.34), GetUserStatus", faults: []lcFault{lcHTTP5xx, lcNetwork}, setup: lcAntigravityHub("")},
 	{tool: "antigravity", shape: "hub descriptor (2.34), quota summary groups", faults: []lcFault{lcHTTP5xx, lcNetwork}, setup: lcAntigravityHub(antigravitySummaryFixture)},
 	{tool: "antigravity", shape: "hub descriptor (2.34), weekly-only quota summary", faults: []lcFault{lcHTTP5xx, lcNetwork}, setup: lcAntigravityHub(antigravityWeeklySummaryFixture)},
-	{tool: "kiro", shape: "ACP runtime", faults: []lcFault{lcRPCError}, setup: lcKiro, knownPeriod: "a follow-up naming Kiro's two monthly pools (D417)"},
+	{tool: "kiro", shape: "ACP runtime", faults: []lcFault{lcRPCError}, setup: lcKiro},
 	{tool: "copilot", shape: "runtime getQuota", faults: []lcFault{lcRPCError}, setup: lcCopilot},
 	{tool: "codex", shape: "app-server account/rateLimits", faults: []lcFault{lcRPCError}, setup: lcCodex},
 }

@@ -12,17 +12,23 @@ export function createModelsPage(): ModelsPage {
     id: 'models',
     get wireframe() { return wireframe; },
     render(c, v) {
-      const map = modelMap([...v.models], v.modelKey, v.preview, wireframe, v.appearance.locale);
       const words = teModelWords[v.appearance.locale];
+      // Nothing subscribed (or still reading): there is nothing to compare, so the lower half is the Quota page's own block
+      // (the empty state, or the waiting line), the upper half is blank and the title carries no legend or hint.
+      if (v.rows.length === 0) {
+        return { top: '', lower: c.pages.list[0].render(c, v)?.lower ?? '', labels: '', showsFailed: true,
+          heading: pageHeading(c, v), header: marker => marker };
+      }
+      const map = modelMap([...v.models], v.modelKey, v.preview, wireframe, v.appearance.locale);
       const key = v.modelKey;
       const unscored = !!key && key.model.efforts.length === 0;
       const lower = !key ? '' : !unscored ? compare(c, key, true) :
         `<h2>${html(key.model.name)}</h2><p>${html(words.noScores)}</p>`;
-      const hint = unscored ? '' : `${map.fallback ? '<span aria-hidden="true"> · </span>' : ''}<small>${map.hint}</small>`;
+      const hint = unscored || !map.hint ? '' : `${map.fallback ? '<span aria-hidden="true"> · </span>' : ''}<small>${map.hint}</small>`;
       return {
         top: map.html, lower, labels: '', showsFailed: true,
         heading: pageHeading(c, v, map.wireframe ? words.view3D : undefined),
-        header: marker => `<span class="te-map-header"><small>${map.legend}</small>${hint}</span>${marker}`,
+        header: marker => `<span class="te-map-header">${map.legend ? `<small>${map.legend}</small>` : ''}${hint}</span>${marker}`,
       };
     },
     onReselect() { wireframe = !wireframe; },

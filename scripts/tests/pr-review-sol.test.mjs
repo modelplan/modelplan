@@ -323,7 +323,11 @@ test("mac-compile trust: latest status, posted by Actions, linking to main's mac
   assert.equal(S.compileStatus([], repo).why, "no mac-compile status");
   assert.equal(S.compileStatus([st({ state: "failure" }), st()], repo).why, "mac-compile is failure", "the newest entry wins");
   assert.equal(S.compileStatus([{ context: "modelplan-gates", state: "success" }, st()], repo).ok, true);
-  assert.equal(S.compileStatus([st({ creator: ME })], repo).why, "mac-compile status not posted by GitHub Actions");
+  assert.equal(S.compileStatus([st({ creator: ME })], repo).why, "mac-compile status not posted by GitHub Actions or the modelplan-gates App");
+  // 1507-1: the report job posts with the modelplan-gates App token, so its status is created by that App's bot user
+  assert.deepEqual(S.compileStatus([st({ creator: { ...S.GATES_APP_BOT } })], repo), { ok: true, runId: 55 });
+  assert.equal(S.compileStatus([st({ creator: { login: S.GATES_APP_BOT.login, id: 1 } })], repo).ok, false, "login alone is not the App");
+  assert.equal(S.compileStatus([st({ creator: { login: "other[bot]", id: S.GATES_APP_BOT.id } })], repo).ok, false, "id alone is not the App");
   assert.equal(S.compileStatus([st({ target_url: "https://github.com/evil/modelplan/actions/runs/55" })], repo).ok, false);
   assert.equal(S.compileStatus([st({ target_url: `https://github.com/${repo}/actions/runs/55/x` })], repo).ok, false);
   const run = (over = {}) => ({ id: 55, repository: { full_name: repo }, path: ".github/workflows/mac-compile.yml", head_branch: "main", event: "workflow_run", status: "completed", conclusion: "success", display_title: `mac-compile ${H}`, ...over });
@@ -1669,6 +1673,7 @@ test("WP4b decideSol: with Codex on, a routine head waits for Codex unless the f
   // D520 risk path (IMPORTANT): the Sol review runs as before.
   assert.equal(d({ files: t1 }).review, true);
   assert.equal(d({ files: t2 }).review, true);
+  for (const files of [t1, t2]) assert.equal(d({ files, localScope: "sensitive" }).review, false, "D870: a sensitive head is the local Sol's, not the hosted reviewer's");
 });
 
 test("WP4b codexNext: one request per green head, quota or 30-minute timeout -> one GLM fallback", () => {
@@ -1696,13 +1701,53 @@ test("WP4b codexNext: one request per green head, quota or 30-minute timeout -> 
   assert.match(C.requestBody(H), /^@codex review\n/);
 });
 
+test("D870: switch x class x entry path: one routing table for the connector request, the hosted skip and the gate lanes", () => {
+  const rec = (filename, patch = "@@ -1 +1 @@\n-a\n+b") => [{ filename, status: "modified", changes: 2, patch }];
+  const labelled = pr({ labels: [{ name: "review:gpt" }] });
+  const heads = {
+    normal: { files: rec("cli/main.go") },
+    ordinaryGo: { files: rec("cli/internal/rows/types.go") },
+    gateScript: { files: rec("scripts/merge-gates/evaluate.mjs") },
+    gateWake: { files: rec("scripts/merge-gates-wake.mjs") },
+    readerTransport: { files: rec("cli/internal/readers/transport.go") },
+    wireSeam: { files: rec("cli/internal/appserver/wire/types.go") },
+    ciTrustPromoted: { files: rec(".github/workflows/desktop.yml", "@@ -3,3 +3,3 @@\n permissions:\n-  contents: read\n+  contents: write") },
+    labelNormal: { files: rec("cli/main.go"), pr: labelled },
+    labelGate: { files: rec("scripts/merge-gates/evaluate.mjs"), pr: labelled },
+    tierOverride: { files: rec("cli/main.go"), items: [comment("REVIEW-TIER: 2")] },
+    docs: { files: rec("docs/a.md") },
+  };
+  const sensitive = ["gateScript", "gateWake", "readerTransport", "wireSeam", "ciTrustPromoted"];
+  const need = (scope, h) => {
+    if (h === "docs") return "legacy";
+    if (scope === "product") return "both";
+    if (scope === "sensitive") return sensitive.includes(h) || h === "labelGate" ? "both" : "legacy";
+  };
+  for (const scope of ["sensitive", "product"]) for (const [h, head] of Object.entries(heads)) {
+    const at = `${scope}/${h}`, p = head.pr ?? pr(), items = R.feed(head.items ?? []);
+    const route = S.prRoute(p, head.files, items, true, scope), n = need(scope, h);
+    assert.equal(route.localOnly === true, n === "both", `${at}: localOnly`);
+    if (n !== "legacy") {
+      assert.equal(route.codexDecided, true, `${at}: the connector is requested (request eligibility)`);
+      assert.ok(route.tier === 1 || route.tier === 2, `${at}: tier ${route.tier}`);
+    }
+    if (n === "both") for (const o of [{}, { force: true }, { dispatched: true }, { comments: [comment(C.fallbackBody("quota", H))] }])
+      assert.equal(S.decideSol({ pr: p, files: head.files, items, lane: S.SOL_LANE, triggerSha: H, checks: green, codex: true, localScope: scope, ...o }).review, false, `${at}: hosted skips ${Object.keys(o)}`);
+  }
+  assert.equal(S.prRoute(pr(), heads.ordinaryGo.files, [], true, "product").localOnly, true);
+  assert.equal(S.prRoute(pr(), heads.ordinaryGo.files, [], true, null).localOnly, undefined, "no scope: legacy");
+  // The hosted post is refused too (a backstop for a run started before the head was covered).
+  const route = S.prRoute(pr(), heads.gateScript.files, [], true, "sensitive");
+  assert.equal(S.postProblem({ pr: pr(), items: [], head: H, lane: S.SOL_LANE, files: heads.gateScript.files, codex: true, localScope: "sensitive", tier: route.tier }) !== null, true);
+});
+
 test("D566: with Codex on, a non-sensitive IMPORTANT head is routed like NORMAL (Codex first, GLM counts); sensitive heads keep Sol", () => {
-  const gate = [{ filename: "scripts/merge-gates/rules.mjs", status: "modified", changes: 2, patch: "@@ -1 +1 @@\n-a\n+b" }];
+  const gate = [{ filename: ".github/workflows/macos-distribution.yml", status: "modified", changes: 2, patch: "@@ -1 +1 @@\n-a\n+b" }];
   assert.equal(S.prRoute(pr(), gate, [], false).cls, R.IMPORTANT, "Codex off: unchanged");
   assert.equal(S.prRoute(pr(), gate, [], true).cls, R.IMPORTANT, "Codex first: still IMPORTANT for lanes until the fallback");
   assert.equal(S.prRoute(pr(), gate, [], true).codexDecided, true);
   assert.equal(S.prRoute(pr(), gate, [], true).tier, S.prRoute(pr(), gate, [], false).tier);
-  for (const files of [t1, t2, [{ filename: ".github/workflows/trusted-mac.yml", status: "modified", changes: 1, patch: "@@ -1 +1 @@\n-a\n+b" }], [{ filename: ".github/workflows/ci.yml", status: "modified", changes: 1, patch: "@@ -1 +1,2 @@\n a\n+permissions: {}" }]])
+  for (const files of [t1, t2, [{ filename: "scripts/merge-gates/rules.mjs", status: "modified", changes: 1, patch: "@@ -1 +1 @@\n-a\n+b" }], [{ filename: ".github/workflows/trusted-mac.yml", status: "modified", changes: 1, patch: "@@ -1 +1 @@\n-a\n+b" }], [{ filename: ".github/workflows/ci.yml", status: "modified", changes: 1, patch: "@@ -1 +1,2 @@\n a\n+permissions: {}" }]])
     assert.equal(S.prRoute(pr(), files, [], true).cls, R.IMPORTANT, files[0].filename);
   // The reviewer workflow leaves a non-sensitive head to Codex until the fallback, and lets the fallback GLM verdict count.
   const d = (o) => S.decideSol({ pr: pr(), files: gate, items: [], lane: S.SOL_LANE, triggerSha: H, checks: green, codex: true, ...o });
@@ -1710,6 +1755,7 @@ test("D566: with Codex on, a non-sensitive IMPORTANT head is routed like NORMAL 
   assert.equal(d({ dispatched: true }).review, true, "the fallback dispatch reviews it");
   const sens = d({ files: t1 });
   assert.equal(sens.review, true, "a sensitive head keeps the Sol review");
+  assert.equal(d({ files: t1, localScope: "sensitive" }).review, false, "D870: with the local scope on, the hosted reviewer skips it");
   const fb = [comment(C.fallbackBody("timeout", H))];
   assert.equal(S.postProblem({ pr: pr(), items: R.feed(fb), head: H, lane: "ghglm", files: gate, codex: true, tier: S.prRoute(pr(), gate, R.feed(fb), true).tier }), null, "the GLM fallback verdict may post on it");
   // macrevb-1508-3: before the fallback the head is still IMPORTANT for lanes, so an old advisory GLM merge settles nothing and the sweep asks Codex.
@@ -1838,10 +1884,17 @@ test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never 
     r = await run({ CODEX_NOW: "2026-12-04T02:30:00Z" });
     assert.equal(state.dispatched.length, 1, "one fallback per head");
     assert.ok(!r.log.includes(TOKEN));
-    // A risk-path PR is never asked or fallen back here (Sol path).
-    state.comments = []; state.files = t1;
-    await run({ PR_INPUT: "7", TRIGGER_SHA: H });
-    assert.equal(state.comments.length, 0);
+    // D870: a risk-path (sensitive) PR is asked of the connector under every switch value: off (connector alone), sensitive and
+    // the default product (the connector and the local Sol), whoever already holds a local verdict.
+    for (const scope of ["off", "sensitive", "product", undefined]) {   // "off" resolves to product (deferred)
+      state.comments = []; state.files = t1;
+      await run({ PR_INPUT: "7", TRIGGER_SHA: H, ...(scope ? { LOCAL_REVIEW_SCOPE: scope } : {}) });
+      assert.equal(state.comments.length, 1, `the connector is asked for a sensitive head (scope ${scope})`);
+      state.comments = [comment(v("merge", H, "macrevb"))];
+      await run({ PR_INPUT: "7", TRIGGER_SHA: H, ...(scope ? { LOCAL_REVIEW_SCOPE: scope } : {}) });
+      assert.equal(state.comments.length, 2, `a local verdict does not suppress the connector request (scope ${scope})`);
+    }
+    state.comments = [];
     // A data-sync PR gets the connector request after its trusted exact-head verdict and its dispatched CI.
     state.pr = pr({ user: syncBot, labels: [{ name: "high-risk" }], created_at: "2026-12-04T00:00:30Z",
       head: { sha: H, ref: syncBranch, repo: repoRecord } });
@@ -1970,9 +2023,9 @@ test("macrevb-1478-1: a status function in any letter case cannot let a pr-revie
 
 test("WP4b pr-review-sol.yml passes the Codex mode and the event to the prepare step only", () => {
   const text = readFileSync(join(root, PR_REVIEW_SOL_PATH), "utf8");
-  assert.match(text, /id: prep\n +env:\n(?: +#.*\n)? +CODEX_REVIEW_MODE: \$\{\{ vars\.CODEX_REVIEW_MODE \}\}\n +EVENT: \$\{\{ github\.event_name \}\}\n +GITHUB_TOKEN: \$\{\{ github\.token \}\}\n +run: node scripts\/pr-review\/sol-prepare\.mjs/);
+  assert.match(text, /id: prep\n +env:\n(?: +#.*\n)? +CODEX_REVIEW_MODE: \$\{\{ vars\.CODEX_REVIEW_MODE \}\}\n +LOCAL_REVIEW_SCOPE: \$\{\{ vars\.LOCAL_REVIEW_SCOPE \}\}\n +EVENT: \$\{\{ github\.event_name \}\}\n +GITHUB_TOKEN: \$\{\{ github\.token \}\}\n +run: node scripts\/pr-review\/sol-prepare\.mjs/);
   assert.deepEqual(workflowProblems(text, PR_REVIEW_SOL_PATH), []);
-  assert.match(readFileSync(join(root, "scripts/pr-review/sol-prepare.mjs"), "utf8"), /codex: env\.CODEX_REVIEW_MODE === "on", dispatched: env\.EVENT === "workflow_dispatch", comments/);
+  assert.match(readFileSync(join(root, "scripts/pr-review/sol-prepare.mjs"), "utf8"), /codex: env\.CODEX_REVIEW_MODE === "on", localScope: parseLocalScope\(env\.LOCAL_REVIEW_SCOPE\), dispatched: env\.EVENT === "workflow_dispatch", comments/);
 });
 
 

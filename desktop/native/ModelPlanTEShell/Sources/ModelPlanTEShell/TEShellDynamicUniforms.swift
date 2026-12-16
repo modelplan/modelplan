@@ -1,8 +1,21 @@
 // SPDX-License-Identifier: MIT
+import ModelPlanShellInterface
 
 /// Joins the shared part IDs to the frozen scene geometry used by the shader.
 struct TEShellDynamicUniforms {
   static let lampSlots = 24
+  static let lampInk: [Float] = {
+    typealias I = TEDesignParams.LampInk
+    let glow = I.radii + I.orangeFar + I.orangeNear + I.whiteFar + I.whiteNear
+    let silver = I.Silver.grey + I.Silver.dark + I.Silver.light + I.Silver.model + I.Silver.tier
+    let black = I.Black.grey + I.Black.dark + I.Black.light + I.Black.model + I.Black.tier
+    let raster = I.rasterKnots + I.orangeRaster + I.whiteRaster + I.coreRaster
+    let tierGeometry = I.tierLitGeometry + I.tierShadeRadii + I.tierShadeCoverage
+    let pointer = TEDesignParams.DeckPrint.white + [0.0]
+    let tierFinish = I.tierSilverOff + I.tierBlackOff + I.tierEdges + pointer
+    return (glow + silver + black + I.tierOrange + I.tierWhite + raster + tierGeometry + tierFinish).map(Float.init)
+  }()
+
 
   var overrides: [String: [Double]] = [:]
   var overlay: [Float] = Array(repeating: 0, count: 8 + 8 * lampSlots)
@@ -57,14 +70,27 @@ struct TEShellDynamicUniforms {
       overlay[3] = part.kind == .knob ? Float(r.w / 2) : 4
       overlay.replaceSubrange(4..<8, with: [r.x, r.y, r.w, r.h].map(Float.init))
     }
-    let lamps = parts.filter { $0.kind == .lamp }.prefix(Self.lampSlots)
+    let lamps = parts.filter { $0.kind == .lamp && (frame.visibleLamps?.contains($0.id) ?? true) }.prefix(Self.lampSlots)
     overlay[0] = Float(lamps.count)
     for (index, part) in lamps.enumerated() {
       let rect = part.rect, lamp = frame.lamps[part.id]
+      let parent = part.parent ?? part.id
+      let style: Float
+      if part.lampStyle == .tier {
+        style = 4
+      } else if parent.hasPrefix("key-sub-") {
+        style = 1
+      } else if parent.hasPrefix("key-page-") {
+        style = 2
+      } else {
+        style = parent.hasPrefix("key-model-") ? 3 : 0
+      }
+      let opacity = frame.disabledLampParents.contains(parent) || frame.disabledLampParents.contains(part.id)
+        ? TEDesignParams.LampInk.disabledOpacity : 1
       let start = 8 + index * 8
       overlay.replaceSubrange(start..<start+8, with: [
-        Float(rect.x + rect.w / 2), Float(rect.y + rect.h / 2), Float(min(rect.w, rect.h) / 2), 0,
-        Self.color(lamp?.core), Self.color(lamp?.glowColor), Float(lamp?.glowOpacity ?? 0), 0,
+        Float(rect.x + rect.w / 2), Float(rect.y + rect.h / 2), Float(min(rect.w, rect.h) / 2), style,
+        Self.color(lamp?.core), Self.color(lamp?.glowColor), Float(lamp?.glowOpacity ?? 0), Float(opacity),
       ])
     }
   }

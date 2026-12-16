@@ -961,7 +961,7 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 	if awaitingFirstRead(previous) {
 		reserve, timeout = firstReadRetries[0], accountFirstTimeout
 	}
-	ctx, err = startReaderAttempt(ctx, cache, "codex", now, now.Add(reserve))
+	ctx, err = startReaderAttempt(ctx, cache, "codex", "", now, now.Add(reserve))
 	if err != nil {
 		return err
 	}
