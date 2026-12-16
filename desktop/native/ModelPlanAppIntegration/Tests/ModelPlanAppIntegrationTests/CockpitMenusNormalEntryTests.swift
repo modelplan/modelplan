@@ -88,19 +88,23 @@ extension CommunityCockpitEntryTests {
         }
         let page = try XCTUnwrap(entry.currentCockpitPage?(), "The tile press opens the actual Deck")
         let rendered = try XCTUnwrap(page.verificationWebView)
-        func checkScope(_ selector: String) async throws {
+        let deck = page.window?.contentView?.subviews.compactMap { $0 as? NativeDeckMount }.first
+        XCTAssertEqual(deck != nil, page.hasNativeDeck)
+        func checkScope(_ selector: String, lamp: String) async throws {
             let script = "document.querySelector('#cockpit.te-deck [data-role=\(selector)][aria-pressed=true]') !== null"
             let deadline = ContinuousClock.now + .seconds(10)
             while ContinuousClock.now < deadline {
-                if (try? await rendered.evaluateJavaScript(script)) as? Bool == true { return }
+                let selected = (try? await rendered.evaluateJavaScript(script)) as? Bool == true
+                let nativeLamp = deck?.lastFrame?.lamps.contains { $0.partId == lamp && $0.state == .orange }
+                if selected, deck == nil || nativeLamp == true { return }
                 try await Task.sleep(for: .milliseconds(25))
             }
             XCTFail("The actual Deck did not select \(selector)")
         }
-        try await checkScope("te-subscription")
+        try await checkScope("te-subscription", lamp: "key-sub-1-lamp")
         XCTAssertEqual(scopes, [.subscription(id)])
         XCTAssertTrue(NSApp.sendAction(NSSelectorFromString("ignitionPressed"), to: dock, from: nil))
-        try await checkScope("te-all")
+        try await checkScope("te-all", lamp: "key-all-lamp")
         XCTAssertEqual(scopes, [.subscription(id), .all])
         XCTAssertTrue(entry.currentCockpitPage?() === page, "The top key selects All in the open Deck")
     }

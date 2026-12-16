@@ -32,7 +32,8 @@ import WebKit
     /// Throws when this Mac or this package cannot draw the deck; the window then keeps the web shell.
     init(appearance: CockpitAppearance, bundle: VerifiedCockpitBundle? = nil, resources main: Bundle = .main,
          device: MTLDevice? = MTLCreateSystemDefaultDevice()) throws {
-        resources = try NativeDeckResources(main: main)
+        let resources = try NativeDeckResources(main: main)
+        self.resources = resources
         let deck = resources.surface
         surface = deck
         presentation = appearance
