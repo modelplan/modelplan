@@ -74,7 +74,12 @@ async function open(page, { native, name = 'normal', load = {}, data: given }) {
       await page.mouse.move(x, y - 26 * steps, { steps: 4 }); await page.mouse.up();
     },
     tier: index => page.locator('[data-role=te-detent-key]').nth(index).click(),
-    holdStart: async () => { await web.press('knob'); await expect.poll(() => view(page)).toBe('H'); },
+    holdStart: async () => {
+      await web.press('knob');
+      // Drive the hold animation before comparing the resulting state on both surfaces.
+      await part('knob').evaluate(knob => knob.getAnimations().forEach(animation => animation.finish()));
+      await expect.poll(() => view(page)).toBe('H');
+    },
     holdEnd: () => page.mouse.up(),
     exit: async () => page.mouse.click(...await centre('knob')),
   };
