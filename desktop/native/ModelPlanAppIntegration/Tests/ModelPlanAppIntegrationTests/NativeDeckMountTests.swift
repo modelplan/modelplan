@@ -11,7 +11,8 @@ import XCTest
     func testNoModelDoesNotLightOrEmphasizeATier() throws {
         _ = NSApplication.shared
         let deck = try NativeDeckMount(appearance: .init(theme: .day, locale: .en, profile: .full, skin: .teSilver))
-        deck.apply(.init(context: "fixture", viewRevision: 1, lamps: [], disabled: [],
+        deck.apply(.init(context: "fixture", viewRevision: 1, lamps: [],
+                         disabled: [.init(partId: "knob", reason: "No efforts")],
                          recommendedTier: .h, a11ySummary: "No model"))
         XCTAssertNil(deck.controls.currentTier)
         XCTAssertNil(deck.controls.recommendedTier)

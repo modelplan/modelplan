@@ -243,8 +243,8 @@ import WebKit
         tourOverlay.tour = frame.tour
         if let legends = frame.legends { controls.legends = legends }
         controls.currentTier = frame.currentTier
-        controls.recommendedTier = frame.currentTier == nil ? nil : frame.recommendedTier
         controls.disabled = Set(frame.disabled.map(\.partId))
+        controls.recommendedTier = controls.disabled.contains("knob") ? nil : frame.recommendedTier
         input.update(frame, previous: previous)
         if let previous, previous.context == frame.context, previous.viewRevision == frame.viewRevision,
            previous.lamps.first(where: { $0.partId == "key-alert-lamp" })?.state == .off,
