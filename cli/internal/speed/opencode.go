@@ -141,7 +141,7 @@ func queryOpenCode(db *sql.DB, where string, args ...any) ([]dbRow, error) {
 		if cut, ok := forks[r.session]; ok && at.Valid && at.Int64 <= cut {
 			r.start = 0 // copied parent history: the row position moves on, nothing counts
 		}
-		r.linked = linked == 1 // its usage is in the Claude transcript: scanDB leaves it out
+		r.linked = linked == 1 // its usage is in the Claude transcript: scanDB leaves it out while the Claude history is admitted
 		r.key = "opencode:" + id
 		if id == "" {
 			r.key = "opencode~" + itoa64(r.start) + "|" + r.model + "|" + tokens

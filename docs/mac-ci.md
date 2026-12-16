@@ -199,7 +199,18 @@ evidence. Only main's protected ref joins that group; any other ref gets its own
 Its legs are existing `trusted-mac.yml` tasks: `native` (the full GUI share) and `perf` (the WP-17 cockpit
 measurement) on the GUI Mac, `native-headless` on the ordinary owner Macs, `transport` and
 `sequences` on hosted `macos-15`, and every hosted macOS leg of `scripts/merge-gates/hosted.mjs` through its own workflow,
-called from the train at the same commit (`hosted-<workflow>`; each such workflow has a `workflow_call` trigger). The pinned `trusted-mac.yml` admits only `train.yml@refs/heads/main` on a protected
+called from the train at the same commit (`hosted-<workflow>`; each such workflow has a `workflow_call` trigger).
+
+While `vars.MAIN_TRAIN` is `on`, a workflow's own push run skips the macOS legs the train runs (`PRE_MERGE_SKIP` and
+`TRAIN_OWN_SKIP` in `hosted.mjs`), so each main commit does not ask for the same hosted Macs twice. Path filters do not
+apply in the train, so it runs every leg, but on the newest commit: a replaced commit gets no Mac evidence of its own. With
+the variable unset or `off`, the push runs carry the legs again. A called workflow sees the train's own `push` event, so
+the guard recognises the train by `github.workflow_ref`. The exception is `universal-helper`, which keeps its push run because it
+supplies the pinned credential helper from a wholly green run. `post-merge-hosted.yml` reads the finished trains (with the
+train off: the push runs) and keeps one `post-merge-red` issue for these legs, plus `native-headless`, `transport` and
+`sequences`. A leg that ran on an owner Mac after hosted misses (D857, below) is read from that job.
+
+The pinned `trusted-mac.yml` admits only `train.yml@refs/heads/main` on a protected
 ref for this (`TRAIN_MAC_CLAUSE` in `scripts/workflow-policy.mjs`), and each train leg's first step compares caller and
 ref exactly (expressions ignore case) and stops a hosted fallback.
 

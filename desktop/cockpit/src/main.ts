@@ -21,7 +21,11 @@ if(pageId&&origin&&root&&window.top===window&&url.searchParams.get('skin')==='te
   let bridge:CockpitBridge;
   // Spec 1.3 / D695: the native Glance window loads the TE page with form=glance (same renderer as the Deck).
   const isTE=url.searchParams.get('skin')==='te';
-  const skin=isTE?createTESkin(url.searchParams.get('form')==='glance'?'glance':'deck'):createRocketSkin();
+  const form=url.searchParams.get('form')==='glance'?'glance':'deck';
+  // P2-22: the native shell's page (te-hardware v1). No host asks for it yet; P2-23 does, behind its own switch.
+  const native=isTE&&form==='deck'&&url.searchParams.get('hardware')==='native';
+  const te=isTE?createTESkin(form,native?{frame:frame=>bridge.hardwareFrame(frame)}:undefined):undefined;
+  const skin=te??createRocketSkin();
   const mounted=skin.mount(root,{
     action:(action,tool,sources)=>bridge.action(action,tool,sources),
     acknowledge:ids=>bridge.acknowledgeCautions(ids),
@@ -29,7 +33,7 @@ if(pageId&&origin&&root&&window.top===window&&url.searchParams.get('skin')==='te
     plugins:{state:state=>bridge.pluginsEdit(state),running:ids=>bridge.pluginsRunning(ids),close:id=>bridge.pluginClose(id)},
   });
   const post=(message:string)=>window.webkit?.messageHandlers?.cockpit?.postMessage(message);
-  bridge=new CockpitBridge(pageId,origin,post,{...mounted.view,render:(data,now)=>skin.render(deckModel(data,now))},()=>crypto.randomUUID());
+  bridge=new CockpitBridge(pageId,origin,post,{...mounted.view,hardware:te?.hardware,render:(data,now)=>skin.render(deckModel(data,now))},()=>crypto.randomUUID());
   // D466: first looks go to the host's shared news clock (#1289), when the host keeps one.
   newsClock.onLook((events,at)=>{bridge.newsLook(events,at);});
   const source:BridgeSource=Object.freeze({origin,isMainFrame:true});

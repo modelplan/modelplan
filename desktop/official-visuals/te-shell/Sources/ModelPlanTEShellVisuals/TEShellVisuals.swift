@@ -4,6 +4,7 @@
 // files (geometry uniforms and the material parameter table, D833). Portions of the lighting maths are derived from oyn
 // (MIT, Copyright (c) 2026 govizlora); that notice is in desktop/native/ModelPlanTEShell/LICENSE-oyn.txt and those portions keep their MIT grant.
 import Foundation
+import ModelPlanResourceLookup
 import ModelPlanTEMarks
 
 public enum TEShellVisuals {
@@ -17,7 +18,8 @@ public enum TEShellVisuals {
 
   /// URL of a bundled scene file (uniforms + params) for a theme.
   public static func sceneURL(_ theme: String) -> URL? {
-    Bundle.module.url(forResource: theme, withExtension: "scene.json", subdirectory: "Scenes")
+    guard themes.contains(theme) else { return nil }
+    return ResourceLookup.file("ModelPlanTEShellVisuals", path: "Scenes/\(theme).scene.json", module: .module)
   }
 
   /// Names of the shader's material parameters, in buffer order (P[0], P[1], ...). Values live in the scene files.
@@ -799,6 +801,7 @@ struct TELampInk {
   float4 tierShadeRadii[2], tierShadeCoverage[2];
   float4 tierSilverOff, tierBlackOff; // base RGB and inset shadow opacity
   float4 tierEdges; // silver and black shadow Y offsets, then white rim width and opacity
+  float4 pointerInk;
 };
 
 static float sampleProfile(float r, constant float* radii, constant float* coverage) {
@@ -942,7 +945,7 @@ static float3 controlInk(thread Ctx& C, float2 p, float4 base, constant TEOverla
     float2 q = p - uKnob.xy;
     float2 rotated = float2(cos(angle) * q.x + sin(angle) * q.y, -sin(angle) * q.x + cos(angle) * q.y);
     float d = rbox(rotated - float2(0., -14.), float2(1.2, 6.), 1.2);
-    rgb = mix3(rgb, float3(.98, .97, .93) * base.a, cover89(C, -d));
+    rgb = mix3(rgb, I.pointerInk.rgb * (base.a / 255.), cover89(C, -d));
   }
   if (O.flags.y != 0.) {
     float2 h = O.focus.zw * .5;
