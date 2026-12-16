@@ -100,6 +100,10 @@ elif name == 'swift':
     official = build / 'ModelPlanOfficialDock_ModelPlanOfficialDock.bundle'
     official.mkdir()
     (official / 'fixture.txt').write_text('synthetic official resource')
+    # The opt-in Settings frame resources ship only in the official edition (P2-39).
+    for extra in ('ModelPlanTEMarks_ModelPlanTEMarks.bundle', 'ModelPlanTEShellVisuals_ModelPlanTEShellVisuals.bundle', 'ModelPlanTEWindowLayout_ModelPlanTEWindowLayout.bundle'):
+        (build / extra).mkdir()
+        (build / extra / 'fixture.txt').write_text('synthetic ' + extra)
     dock = build / 'ModelPlanDockResources_ModelPlanDockResources.bundle'
     relative_mark = ('Resources/Marks/zai-white.svg' if os.environ.get('PACKAGING_FLAT_BUNDLE') == '1'
                      else 'Contents/Resources/Resources/Marks/zai-white.svg')
@@ -250,6 +254,7 @@ class PackageNeutralHookTests(unittest.TestCase):
             self.assertEqual((resources / f'TE/menubar-mark-v2-{pixels}.png').read_bytes(), f'synthetic TE {pixels}'.encode())
         self.assertIn('<key>CFBundleIconFile</key><string>AppIcon</string>', (resources.parent / 'Info.plist').read_text())
         self.assertTrue((resources / 'ModelPlanOfficialDock_ModelPlanOfficialDock.bundle' / 'fixture.txt').is_file())
+        self.assertTrue((resources / 'ModelPlanTEMarks_ModelPlanTEMarks.bundle' / 'fixture.txt').is_file())
         self.assertTrue((resources / 'ModelPlanAppIntegration_ModelPlanAppIntegration.bundle/Resources/tray@2x.png').is_file())
         self.assertFalse(list((resources / 'ModelPlanDockResources_ModelPlanDockResources.bundle').rglob('zai-white.svg')))
 

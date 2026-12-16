@@ -25,6 +25,8 @@ let package = Package(
         .package(path: "../verification/StatusMenu"),
         .package(name: "ModelPlanSettings", path: "../ModelPlanSettings"),
         .package(path: "../ModelPlanCockpitWeb"),
+        .package(path: "../ModelPlanTEShell"),
+        .package(path: "../../shared/te/layout"),
         .package(path: "../ModelPlanEngineStore"),
         .package(path: "../ModelPlanResources"),
         .package(path: "../../../clients/swift/ModelPlanEngineClient"),
@@ -36,6 +38,9 @@ let package = Package(
     targets: [
         .target(name: "ModelPlanAppIntegration", dependencies: [
             .product(name: "ModelPlanMenuVerification", package: "StatusMenu"),
+            .product(name: "ModelPlanTEShell", package: "ModelPlanTEShell"),
+            .product(name: "ModelPlanShellInterface", package: "ModelPlanTEShell"),
+            .product(name: "ModelPlanTEWindowLayout", package: "layout"),
             .product(name: "ModelPlanCockpitWeb", package: "ModelPlanCockpitWeb"),
             .product(name: "ModelPlanEngineStore", package: "ModelPlanEngineStore"),
             .product(name: "ModelPlanResources", package: "ModelPlanResources"),

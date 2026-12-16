@@ -531,7 +531,10 @@ func readZCodeLogin(ctx context.Context, dir string, keychain *ZCodeKeychain, no
 	if !zaiReadAdmitted(ctx) { // the reset tokens' device id is one more file
 		return zcodeLogin{}, "consent_required"
 	}
-	login.reset = zcodeResetCredentials(store, open, family, kind, dir, now)
+	login.reset = zcodeResetCredentials(ctx, store, open, family, kind, dir, now)
+	if !zaiReadAdmitted(ctx) { // withdrawn while the reset tokens were read: nothing of this read is used
+		return zcodeLogin{}, "consent_required"
+	}
 	login.credential = strings.TrimSpace(login.credential)
 	if len(login.credential) > 8192 || strings.ContainsAny(login.credential, "\r\n\x00") {
 		return zcodeLogin{}, "unsupported_login"
