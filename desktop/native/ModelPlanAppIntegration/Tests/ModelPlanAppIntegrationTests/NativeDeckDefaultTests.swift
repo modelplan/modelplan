@@ -153,6 +153,26 @@ import XCTest
         }
     }
 
+    /// A scene that decodes but lacks geometry the plate is drawn by (the packer would zero-fill it) is refused too, so the
+    /// window keeps the complete web shell instead of mounting a deck with an undrawn hull.
+    func testADecodableSceneWithoutRequiredGeometryKeepsTheWebShell() throws {
+        for (theme, uniform) in [("silver", "uDevice"), ("silver", "uOrigin"), ("black", "uDevice")] {
+            let package = try app { resources in
+                let url = resources.appendingPathComponent("ModelPlanTEShellVisuals_ModelPlanTEShellVisuals.bundle/Scenes/\(theme).scene.json")
+                var scene = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+                var uniforms = try XCTUnwrap(scene["uniforms"] as? [String: Any])
+                XCTAssertNotNil(uniforms.removeValue(forKey: uniform), "the bundled scene sets \(uniform)")
+                scene["uniforms"] = uniforms
+                try JSONSerialization.data(withJSONObject: scene).write(to: url)
+            }
+            XCTAssertNoThrow(try TEShellScene.bundled(theme, main: package), "the scene still decodes")
+            let owner = try makeOwner()
+            owner.makeDeck = { try NativeDeckMount(appearance: $0, bundle: $1, resources: package) }
+            try assertWebShell(try built(owner), "\(theme) without \(uniform)")
+            XCTAssertEqual(owner.nativeDeckRefusals, ["scene"], "\(theme) without \(uniform)")
+        }
+    }
+
     /// The shader is compiled on the Mac that runs it: there is no Metal library file to lose, only a device or a compile.
     func testAMacWithoutMetalKeepsTheWebShell() throws {
         let owner = try makeOwner()
