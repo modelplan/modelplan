@@ -20,6 +20,16 @@ public enum DockHoverTriangle {
         let d1 = side(p, apex, b), d2 = side(p, b, c), d3 = side(p, c, apex)
         return !((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0))
     }
+
+    /// Did the pointer move towards the card between `apex` and `p`? A stationary pointer (the apex is the sample
+    /// itself) or one moving along or away from the card is not heading for it and gets no triangle protection.
+    public static func approaches(from apex: CGPoint, to p: CGPoint, card: CGRect, minimum: CGFloat = 0.5) -> Bool {
+        func distance(_ q: CGPoint) -> CGFloat {
+            let dx = max(card.minX - q.x, 0, q.x - card.maxX), dy = max(card.minY - q.y, 0, q.y - card.maxY)
+            return (dx * dx + dy * dy).squareRoot()
+        }
+        return distance(apex) - distance(p) > minimum
+    }
 }
 
 public enum DockWidgetCardPlacement {
@@ -110,7 +120,8 @@ public struct DockWidgetHover: Sendable {
                 leaveSince = nil
                 if c != candidate { candidate = c; candidateSince = now; generation &+= 1 }
                 var inside = false
-                if let p, let cf = cardFrame, trail.count >= 2, let apex = trail.first {
+                if let p, let cf = cardFrame, trail.count >= 2, let apex = trail.first,
+                   DockHoverTriangle.approaches(from: apex, to: p, card: cf) {
                     inside = DockHoverTriangle.contains(p, apex: apex, card: cf, tolerance: DockWidgetSpec.triangleTolerancePt)
                 }
                 let wait = inside ? DockWidgetSpec.triangleMax : DockWidgetSpec.hoverSwitch
@@ -142,11 +153,12 @@ public struct DockWidgetHover: Sendable {
         if let id { clearTimers(); keyboardHeld = true; card = id; become(.open) }
         else if keyboardHeld { keyboardHeld = false; beginClose(at: now) }
     }
-    /// Escape closes the card and keeps it closed until the pointer has left what it is over.
+    /// Escape closes the card and keeps it closed until the pointer has left what it is over: the cell a pending switch
+    /// is waiting on (`candidate`, also while another card is still displayed), else the card's own cell.
     public mutating func escape(at now: TimeInterval) throws {
         try time(now)
         guard phase == .open || phase == .opening || phase == .closing else { return }
-        muted = phase == .opening ? candidate : card
+        muted = candidate ?? card
         keyboardHeld = false
         if phase == .closing { return }
         if phase == .opening { clearTimers(); card = nil; become(.hidden) } else { beginClose(at: now) }

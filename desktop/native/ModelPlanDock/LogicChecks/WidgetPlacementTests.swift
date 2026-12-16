@@ -346,6 +346,45 @@ private func testHover() throws {
         try at(&stay, 1395, 585, 1.28)
         try expect(stay.visibleCard == "c1", "after 220 ms the switch happens")
     }
+    try test("D817 S73 safe triangle needs movement towards the card: a stationary or sideways pointer switches after 120 ms") {
+        let card = CGRect(x: 1100, y: 456, width: 282, height: 200)
+        try expect(!DockHoverTriangle.approaches(from: CGPoint(x: 1400, y: 570), to: CGPoint(x: 1400, y: 570), card: card), "stationary: not approaching")
+        try expect(!DockHoverTriangle.approaches(from: CGPoint(x: 1400, y: 620), to: CGPoint(x: 1400, y: 570), card: card), "along the card edge: not approaching")
+        try expect(!DockHoverTriangle.approaches(from: CGPoint(x: 1395, y: 585), to: CGPoint(x: 1405, y: 598), card: card), "away from the card")
+        try expect(DockHoverTriangle.approaches(from: CGPoint(x: 1405, y: 598), to: CGPoint(x: 1395, y: 585), card: card), "towards the card")
+        // Three samples on the neighbour: the oldest sample is the pointer itself.
+        var still = try opened()
+        for t in [1.0, 1.05, 1.1, 1.119] as [TimeInterval] { try at(&still, 1400, 570, t) }
+        try expect(still.visibleCard == "c0" && abs((still.nextDeadline ?? 0) - 1.12) < 1e-9, "stationary on c1: 120 ms deadline, not 220")
+        try at(&still, 1400, 570, 1.121)
+        try expect(still.visibleCard == "c1", "stationary samples: c1 after 120 ms")
+        // Arrived by moving towards the card, then stopped for three samples: nothing is heading for the card any more.
+        var stopped = try opened()
+        try at(&stopped, 1425, 632, 0.95); try at(&stopped, 1405, 598, 1.0)
+        for t in [1.05, 1.1, 1.15] as [TimeInterval] { try at(&stopped, 1405, 598, t) }
+        try expect(stopped.visibleCard == "c1", "stopped on c1 for three samples: the 120 ms switch applied")
+    }
+    try test("D817 S14 hover card: Escape during a pending switch mutes the hovered neighbour, not the shown card") {
+        var h = try opened()
+        try at(&h, 1400, 570, 1.0)
+        try expect(h.visibleCard == "c0" && h.phase == .open, "c1 is waiting to take over")
+        try h.escape(at: 1.05)
+        try expect(h.phase == .closing, "Escape closes c0")
+        try at(&h, 1400, 570, 1.1)
+        try expect(h.phase == .closing, "the pointer on c1 does not turn the fade into an open of c1")
+        for t in [1.2, 1.5, 2.0, 3.0] as [TimeInterval] {
+            try at(&h, 1400, 570, t)
+            try expect(h.visibleCard == nil && h.phase == .hidden, "the pointer still on c1 at \(t): nothing opens")
+        }
+        try expect(h.phase == .hidden && h.nextDeadline == nil, "hidden, no timer")
+        try at(&h, 1000, 700, 3.1); try at(&h, 1400, 570, 3.2)
+        try expect(h.phase == .opening, "after the pointer has left c1, hover works again")
+        // Escape while the pointer is over the shown card's own cell mutes that cell as before.
+        var own = try opened()
+        try own.escape(at: 1.0)
+        try at(&own, 1400, 620, 1.05); try at(&own, 1400, 620, 1.3)
+        try expect(own.visibleCard == nil && own.phase == .hidden, "own cell stays muted")
+    }
     try test("D817 S14 hover card: opens towards the inside, 2 pt from the widget, level with the cell, display only") {
         let u = CGRect(x: 0, y: 0, width: 1440, height: 875), cs = CGSize(width: 282, height: 200)
         let cell = { (x: CGFloat) in CGRect(x: x, y: 460, width: 56, height: 56) }
