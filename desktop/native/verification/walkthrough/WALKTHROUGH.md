@@ -221,8 +221,10 @@ and the dogfood knob still uses a scroll detent. The English synthetic leg check
 order, with roles, labels, enabled states and the help text of disabled controls. The displayed LCD page is also checked.
 
 The synthetic job then walks `steps-empty.json` twice using the same relocated app and helper with new disposable
-profiles. The readers-off profile has a saved global off setting. The no-subscription profile allows the empty local
-history scope and has no quota provider or saved reading. Each walk holds the empty Deck open through the recovery
+profiles. The readers-off profile explicitly denies all detected scopes and requires consent for any default reader.
+The process-wide `MODELPLAN_READERS=off` override would prevent granting a reader while the Deck is open.
+The no-subscription profile allows the empty local history scope and has no quota provider or saved reading.
+Each walk holds the empty Deck open through the recovery
 alert grace period, checks the actual ink in each static key legend, uses All to dismiss Alerts, changes through all four
 pages, then closes and reopens the Deck. With the reopened Deck on screen, the bundled CLI grants Codex runtime
 permission and the harness publishes the invented quota through the normal observed cache file with the new consent

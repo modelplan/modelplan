@@ -1181,6 +1181,11 @@ def child_environment(home):
             "PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8"}
 
 
+def te_preferences(appearance, **overrides):
+    # TESurfacePreferences decodes the whole nested value when present, including its non-optional defaults.
+    return {"appearance": appearance, "contrast": False, "keySounds": False, "haptics": True, "selfTest": True, **overrides}
+
+
 def seed_capture_preferences(home, finish, language):
     """Start a capture leg with a saved finish using the app's normal Foundation preferences."""
     style = {"silver": ("teSilver", "day"), "black": ("teBlack", "night")}[finish]
@@ -1191,14 +1196,33 @@ def seed_capture_preferences(home, finish, language):
             "skin": style[0], "theme": style[1], "language": "zh-CN" if language == "zh-Hans" else "en",
             "followsSystemLanguage": False,
             # The official Deck and its auxiliary panels read the nested TE appearance setting.
-            "te": {"appearance": style[1], "contrast": False, "keySounds": False, "haptics": True, "selfTest": True},
+            "te": te_preferences(style[1]),
         }}, stream)
 
 
 def consent_call(host, cli, env, arguments, body=None):
     result = host.run([str(cli), "consent", *arguments, "--json"], env, stdin=None if body is None else json.dumps(body))
     if result.returncode != 0:
-        raise WalkthroughError("consent %s failed" % " ".join(arguments))
+        stderr = result.stderr or ""
+        for home in sorted({str(Path.home()), env.get("HOME", "")}, key=len, reverse=True):
+            if home and home != "/":
+                stderr = stderr.replace(home, "<home>")
+        stderr = " ".join(scrub_text(stderr).split())[:400]
+        details = []
+        try:
+            response = json.loads(result.stdout)
+        except ValueError:
+            response = None
+        if isinstance(response, dict):
+            for key in ("error", "state"):
+                code = response.get(key)
+                if isinstance(code, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,63}", code):
+                    details.append(code)
+        if stderr:
+            details.append("stderr: " + stderr)
+        command = " ".join(["consent", *arguments, "--json"])
+        suffix = ": " + ", ".join(details) if details else ""
+        raise WalkthroughError("%s failed (exit %d)%s" % (command, result.returncode, suffix))
     return json.loads(result.stdout)
 
 
@@ -1238,12 +1262,12 @@ def seed_profile(host, cli, home, seed, now):
     return env
 
 
-def set_consent_mode(home, mode):
-    # Change the saved mode in the disposable store. An environment override would also
-    # block the grant after opening the Deck and could only be removed by relaunching.
+def require_reader_grants(home):
+    # Suppress default grants in the disposable store. Global off is an environment override
+    # and would also stop the later runtime grant while the same app is running.
     path = home / ".config/modelplan/consent.json"
     state = json.loads(path.read_text(encoding="utf-8"))
-    state.update(privacy=mode, requireConsent=True)
+    state["requireConsent"] = True
     pending = path.with_suffix(".walkthrough")
     with os.fdopen(os.open(pending, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as stream:
         json.dump(state, stream)
@@ -1255,16 +1279,22 @@ def seed_empty_profile(host, cli, home, state):
     (home / ".codex").mkdir()
     env = child_environment(home)
     consent_call(host, cli, env, ["init"])
-    mode = "off" if state == "readers-off" else "automatic"
-    set_consent_mode(home, mode)
+    require_reader_grants(home)
     if state == "no-subscription":
         # Admit local history (there are no rollouts), a scope that can never produce quota.
         policy = grant_scope(host, cli, env, [LOCAL_SCOPE])
     else:
         policy = consent_call(host, cli, env, [])
+        denied = [fact["scope"] for fact in policy["scopes"]]
+        if not {RUNTIME_SCOPE, LOCAL_SCOPE}.issubset(denied):
+            raise WalkthroughError("Codex scopes were missing from the readers-off profile")
+        policy = grant_scope(host, cli, env, [], denied)
+        persisted = {fact["scope"] for fact in policy["scopes"] if fact["state"] == "denied"}
+        if not persisted.issuperset(denied):
+            raise WalkthroughError("the readers-off profile did not persist every denial")
     allowed = {fact["scope"] for fact in policy["scopes"] if fact["state"] == "allowed"}
     expected = {LOCAL_SCOPE} if state == "no-subscription" else set()
-    if policy["mode"] != mode or allowed != expected:
+    if policy["mode"] != "automatic" or allowed != expected:
         raise WalkthroughError("failed to establish " + state + " consent")
     # Represent an existing installation so setup does not choose readers before we open the Deck.
     prefs = home / "Library/Application Support/ModelPlan/settings.json"
@@ -1273,13 +1303,11 @@ def seed_empty_profile(host, cli, home, state):
                                  "settings": {"onboarding": {"step": "setup65", "completed": True,
                                                              "definitionSignature": ["7:setup65:0"]},
                                               "language": "en", "followsSystemLanguage": False,
-                                              "te": {"tourSeen": True}}}), encoding="utf-8")
+                                              "te": te_preferences("system", tourSeen=True)}}), encoding="utf-8")
     return env
 
 
 def admit_empty_reader(host, cli, home, env, seed, state):
-    if state == "readers-off":
-        set_consent_mode(home, "automatic")
     policy = grant_scope(host, cli, env, [RUNTIME_SCOPE], [SAVED_LOGIN_SCOPE], request=2)
     allowed = {fact["scope"] for fact in policy["scopes"] if fact["state"] == "allowed"}
     expected = {RUNTIME_SCOPE, LOCAL_SCOPE} if state == "no-subscription" else {RUNTIME_SCOPE}

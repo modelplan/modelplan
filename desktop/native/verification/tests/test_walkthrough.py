@@ -1476,6 +1476,65 @@ class SlowAxReadTests(unittest.TestCase):
 
 
 
+class EmptyProfileSeed(unittest.TestCase):
+    def test_cli_failure_reports_stderr_and_structured_codes_without_home_paths(self):
+        result = argparse.Namespace(returncode=1, stderr="cannot read /Users/Real Person/.config/modelplan/consent.json\n"
+                                    "fallback /Users/other-user/consent.json: permission denied\n",
+                                    stdout='{"ok":false,"error":"consent_unavailable","state":"consent_store_unreadable"}')
+        host = mock.Mock()
+        host.run.return_value = result
+        with mock.patch.object(Path, "home", return_value=Path("/Users/Real Person")), self.assertRaises(w.WalkthroughError) as error:
+            w.consent_call(host, "cli", {"HOME": "/tmp/synthetic"}, [])
+        self.assertEqual(str(error.exception), "consent --json failed (exit 1): consent_unavailable, consent_store_unreadable, "
+                         "stderr: cannot read <home><path> fallback <path>: permission denied")
+        result.stderr = ""
+        with self.assertRaisesRegex(w.WalkthroughError, "consent_unavailable, consent_store_unreadable"):
+            w.consent_call(host, "cli", {"HOME": "/tmp/synthetic"}, [])
+
+    def test_empty_profiles_keep_supported_consent_and_write_complete_te_preferences(self):
+        for state, initially_allowed in (("readers-off", set()), ("no-subscription", {w.LOCAL_SCOPE})):
+            with self.subTest(state=state), tempfile.TemporaryDirectory() as raw_home:
+                home = Path(raw_home)
+                store = home / ".config/modelplan/consent.json"
+                scopes = {scope: "unset" for scope in (w.RUNTIME_SCOPE, w.LOCAL_SCOPE, w.SAVED_LOGIN_SCOPE)}
+                grants = []
+
+                class ConsentHost(FakeHost):
+                    def run(self, command, env, stdin=None, timeout=None):
+                        if command[2] == "init":
+                            store.parent.mkdir(parents=True)
+                            store.write_text('{"privacy":"automatic"}')
+                        else:
+                            settings = json.loads(store.read_text())
+                            if settings["privacy"] != "automatic" or not settings.get("requireConsent") or "MODELPLAN_READERS" in env:
+                                return argparse.Namespace(returncode=1, stdout='{"error":"consent_unavailable"}', stderr="")
+                            if command[2] == "grant":
+                                request = json.loads(stdin)
+                                grants.append(request)
+                                scopes.update(dict.fromkeys(request["deny"], "denied"))
+                                scopes.update(dict.fromkeys(request["allow"], "allowed"))
+                        return argparse.Namespace(returncode=0, stderr="", stdout=json.dumps({
+                            "mode": "automatic", "storeEpoch": "test", "generation": len(grants), "consentTextVersion": 1,
+                            "scopes": [{"scope": key, "state": value} for key, value in scopes.items()],
+                        }))
+
+                host = ConsentHost()
+                env = w.seed_empty_profile(host, "cli", home, state)
+                self.assertEqual({key for key, value in scopes.items() if value == "allowed"}, initially_allowed)
+                if state == "readers-off":
+                    self.assertEqual(set(grants[0]["deny"]), set(scopes))
+                prefs = json.loads((home / "Library/Application Support/ModelPlan/settings.json").read_text())
+                self.assertEqual(prefs["settings"]["te"], {"appearance": "system", "contrast": False, "keySounds": False,
+                                                           "haptics": True, "selfTest": True, "tourSeen": True})
+                self.assertTrue(prefs["settings"]["onboarding"]["completed"])
+                reading = home / "Library/Caches/modelplan/observed/codex-account.json"
+                self.assertFalse(reading.exists())
+                seed = json.loads((ROOT / "seed.json").read_text())
+                w.admit_empty_reader(host, "cli", home, env, seed, state)
+                self.assertEqual({key for key, value in scopes.items() if value == "allowed"}, initially_allowed | {w.RUNTIME_SCOPE})
+                self.assertEqual(json.loads(reading.read_text())["admission"]["generation"], 2)
+
+
 class NativePanelWalk(unittest.TestCase):
     """Native controls and the two synthetic no-reading journeys."""
     KEY = {"id": "key-all", "label": "All", "value": "1", "role": "AXButton", "enabled": True, "frame": [20, 52, 76, 40]}
