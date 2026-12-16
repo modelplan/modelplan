@@ -475,6 +475,9 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         Task { @MainActor [weak self] in
             await self?.awaitPreparedBundle()
             self?.coordinator?.prewarmEnabled = true
+            // A click waits for the same bundle check and may have made its page first. That page is kept after a close
+            // like every later one (D397); without this its first close threw the Deck away.
+            self?.currentPage?.keepClearedPageAfterClose = true
             self?.coordinator?.prewarmGlance()
         }
     }
@@ -879,6 +882,15 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         wantsVisible=true
         recovery.beginOpen()
         DiagnosticsLog.shared.info("cockpit", "open requested source=\(fromStatusItem ? "status-item" : "other") pending=\(showTask != nil)")
+        // D695: the click that asks for the Deck may have started its close as an outside press. Take that close back in
+        // this same turn: after the hops below it could have finished, and its end also cancels the open.
+        if owner.coordinator?.closeCanBeUndone == true {
+            CockpitTimingLog.markClick()
+            composition.dock.prepareForCockpit()
+            activate()
+            owner.coordinator?.open()
+            return
+        }
         guard showTask == nil else { return }
         // G3-42: open stages in the timing log are measured from here, before the settings hop.
         CockpitTimingLog.markClick()
