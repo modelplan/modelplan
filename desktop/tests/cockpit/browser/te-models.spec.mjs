@@ -709,8 +709,9 @@ test('b14-owner-17 / D771 and D772: D24 dial hit zones, wheel and effort detent 
   await expect(comparison).toContainText('Now H GPT-6 Luna');
   await page.getByRole('button', { name: 'MAX', exact: true }).hover();
   await page.mouse.down();
-  await expect(comparison).toContainText('Preview MAX GPT-6 Luna');
+  await expect(comparison).toContainText('Now H GPT-6 Luna');
   await page.mouse.up();
+  await expect(comparison).toContainText('Preview MAX GPT-6 Luna');
   await expect(page.locator('.te-dial-index')).toHaveCSS('transform', 'matrix(-0.5, 0.866025, -0.866025, -0.5, 0, 0)');
   await expect(page.locator('.te-dial-lamp.observed')).toHaveAttribute('data-level', 'H');
   await expect(page.locator('.te-dial-lamp.preview')).toHaveAttribute('data-level', 'MAX');
@@ -757,6 +758,74 @@ test('b14-owner-17 / D771 and D772: D24 dial hit zones, wheel and effort detent 
   await expect(comparison).toContainText('Preview XH GPT-6 Luna');
   await page.keyboard.press('Escape');
   await expect(comparison).toContainText('Now H GPT-6 Luna');
+});
+
+test('PA-03: rim direction, centre diagonal and Escape stay with the knob gesture', async ({ page }) => {
+  const { data } = ownerModels();
+  await openOwnerModels(page, withEffortComparisons(data));
+  await page.getByRole('button', { name: 'Models', exact: true }).press('Enter');
+  const dial = page.getByRole('button', { name: 'Effort preview' });
+  const comparison = page.locator('.te-lower h2');
+  const box = await dial.boundingBox();
+  const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
+  const moveTo = angle => page.mouse.move(cx + 21 * Math.sin(angle), cy - 21 * Math.cos(angle));
+
+  for (const grip of [Math.PI / 2, -Math.PI / 2]) {
+    await dial.press('Enter');
+    await moveTo(grip);
+    await page.mouse.down();
+    await moveTo(grip + Math.PI / 6);
+    await moveTo(grip + Math.PI / 3);
+    await expect.soft(comparison).toContainText('Preview XH', { timeout: 800 });
+    await page.mouse.up();
+  }
+
+  await dial.press('Enter');
+  await page.mouse.move(cx, cy);
+  await page.mouse.down();
+  await page.mouse.move(cx + 30, cy - 26);
+  await expect.soft(comparison).toContainText('Preview XH', { timeout: 800 });
+  await page.mouse.up();
+  const pointer = page.locator('.te-dial-index');
+  const stillMoving = await pointer.evaluate(node => node.getAnimations().some(animation => animation.playState === 'running'));
+  expect.soft(stillMoving, 'Escape should interrupt a settling pointer').toBe(true);
+  await page.keyboard.press('Escape');
+  await expect.soft(comparison).toContainText('Now H', { timeout: 800 });
+  await page.waitForTimeout(400);
+  await expect.soft(comparison).toContainText('Now H', { timeout: 800 });
+  test.fail(true, 'The fallback still uses linear x-minus-y travel and lacks the native coast and cancellation.');
+});
+
+test('PA-04: knob keyboard endpoints and held comparison reject unrelated input', async ({ page }) => {
+  const { data } = ownerModels();
+  await openOwnerModels(page, withEffortComparisons(data));
+  await page.getByRole('button', { name: 'Models', exact: true }).press('Enter');
+  const dial = page.getByRole('button', { name: 'Effort preview' });
+  const comparison = page.locator('.te-lower h2');
+  await dial.focus();
+
+  for (const [key, label] of [
+    ['ArrowRight', 'Preview XH'], ['ArrowLeft', 'Now H'],
+    ['Home', 'Preview L'], ['End', 'Preview MAX'],
+  ]) {
+    await page.keyboard.press(key);
+    await expect(comparison).toContainText(label);
+  }
+  await page.keyboard.down('Space');
+  await expect(comparison).toContainText('Now H');
+  await page.keyboard.down('Space');
+  await expect(comparison).toContainText('Now H');
+  await page.keyboard.up('Space');
+  await expect(comparison).toContainText('Preview MAX');
+
+  await dial.hover({ force: true });
+  await page.mouse.wheel(-320, 0);
+  await expect(comparison).toContainText('Preview MAX');
+  await page.getByRole('button', { name: 'L', exact: true }).hover({ force: true });
+  await page.mouse.down();
+  await page.mouse.move(2, 2);
+  await page.mouse.up();
+  await expect(comparison).toContainText('Preview MAX');
 });
 
 test('b14-owner-29 / D771: crowded effort and model labels never overlap', async ({ page }, testInfo) => {
