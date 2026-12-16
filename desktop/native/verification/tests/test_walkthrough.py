@@ -411,11 +411,10 @@ class DogfoodSeed(unittest.TestCase):
             self.assertEqual(len(rollouts(home)), len(first))
 
     def test_the_freshen_rewrite_starts_every_turn_after_the_recording_ledger_did(self):
-        """Replays d-freshen against a ledger that began FRESHEN_SETTLE seconds after the launch: the recording ledger drops a
-        turn that started before it, and a model without a counted turn gets no baseline (the deck-knob finding, PR 1841)."""
+        """The recording ledger drops a turn that started before it, leaving the model without a baseline."""
         launch = self.NOW
-        ledger_started = launch + datetime.timedelta(seconds=d.FRESHEN_SETTLE)
-        at = launch + datetime.timedelta(seconds=d.freshen_ready_after(self.SEED))
+        ledger_started = launch + datetime.timedelta(seconds=60)
+        at = ledger_started + datetime.timedelta(seconds=d.freshen_ready_after(self.SEED))
         with tempfile.TemporaryDirectory() as home:
             d.write_sessions(home, self.SEED, launch)
             written = d.freshen_sessions(home, self.SEED, at)
@@ -430,6 +429,33 @@ class DogfoodSeed(unittest.TestCase):
                 self.assertGreater(max(stamps), at - datetime.timedelta(minutes=5))      # still live
             # Each seed session is on disk once: the rewrite replaced the seeding's rollout of the same session.
             self.assertEqual(len(list((Path(home) / ".codex/sessions").glob("*/*/*/rollout-*.jsonl"))), len(self.SEED["sessions"]) + len(d.history_sessions(self.SEED["history"], launch)))
+
+    def test_freshen_uses_the_recording_boundary_when_the_ledger_starts_late(self):
+        recording_started = self.NOW + datetime.timedelta(seconds=150)
+
+        class RecordingHost(FakeHost):
+            def sleep(self, seconds):
+                super().sleep(seconds)
+                if self.clock >= recording_started.timestamp() and not ledger.exists():
+                    ledger.write_text(json.dumps({"since": d.stamp(recording_started)}), encoding="utf-8")
+
+        with tempfile.TemporaryDirectory() as out:
+            home = Path(out)
+            ledger = home / "Library/Caches/modelplan/observed/perf.json"
+            ledger.parent.mkdir(parents=True)
+            host = RecordingHost()
+            host.clock = recording_started.timestamp() - 3
+            walk = walker(host, out, [])
+            walk.home, walk.seed = home, self.SEED
+            walk.op_freshenSessions({})
+            self.assertEqual(walk.measures["recordingSince"], d.stamp(recording_started))
+            rollouts = list((home / ".codex/sessions").glob("*/*/*/rollout-*.jsonl"))
+            self.assertEqual(len(rollouts), sum(1 for session in self.SEED["sessions"] if session.get("live")))
+            for path in rollouts:
+                lines = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+                started, = [line["timestamp"] for line in lines if line["payload"].get("type") == "task_started"]
+                self.assertGreater(datetime.datetime.fromisoformat(started.replace("Z", "+00:00")), recording_started)
+                self.assertLessEqual(datetime.datetime.fromisoformat(lines[-1]["timestamp"].replace("Z", "+00:00")).timestamp(), host.clock)
 
     def test_times_and_sessions(self):
         self.assertEqual(d.resolve_times({"a": ["@now-2m", "@now+1d", "x"]}, self.NOW), {"a": ["2026-11-27T08:58:00Z", "2026-11-28T09:00:00Z", "x"]})
@@ -1041,6 +1067,32 @@ class NewChecks(unittest.TestCase):
         self.assertNotIn("click", [call[0] for call in host.calls])
         step["actions"][0]["index"] = 1
         self.assertEqual(self.one(HoverHost({"windows": [widget()]}), step)["status"], "fail")
+
+    def test_tile_card_map_uses_the_card_from_the_hover_observation(self):
+        class HoverHost(FakeHost):
+            def helper(self, *args):
+                if args[0] == "move":
+                    self.card = {154: "A", 212: second_name}.get(args[2])
+                if args[0] == "tree":
+                    widget_window = widget()
+                    if self.card is not None:
+                        widget_window["children"].append(
+                            {"id": "dock.card.text.name", "value": self.card, "frame": [100, 10, 80, 20]})
+                        self.card = None
+                    return {"windows": [widget_window]}
+                return super().helper(*args)
+
+        step = {"actions": [{"op": "tileCardMap"}]}
+        for second_name, status in (("B", "pass"), ("A", "fail")):
+            with self.subTest(second_name=second_name):
+                host = HoverHost()
+                host.card = None
+                record = self.one(host, step)
+                self.assertEqual(record["status"], status)
+                self.assertEqual([(r["tile"], r["card"]) for r in record["measures"]["tileCards"]],
+                                 [("A", "A"), ("B", second_name)])
+                if status == "fail":
+                    self.assertIn("card at tile 'B' shows 'A'", record["reason"])
 
     def test_collapsed_means_gone_or_much_smaller(self):
         big = {"windows": [{"frame": [0, 0, 90, 300], "children": [{"id": "g", "frame": [1, 1, 5, 5]}]}]}

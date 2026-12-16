@@ -66,8 +66,8 @@ painted body, and measures S/M/L tiles at 48/56/64 points. It captures the colla
 hovers it to recover the previous placement. After the Deck closes, a click on the real menu-bar item opens Glance
 and the walk checks its localized Alerts label. The Widget top key opens
 the Deck for the guide, subscription selection, Today/7 days/30 days, Usage, Where, Models and Alerts. The walk drags the
-Deck away from the menu bar and back to its original frame, scrolls the effort knob to an actual preview, and checks Command-A against both accessibility
-selection and the previous Deck crop. Command-comma opens Settings, and Manage opens Subscriptions for a separate window shot.
+Deck away from the menu bar and back to its original frame and checks Command-A against both accessibility
+selection and the previous Deck crop. The dogfood profiles also scroll the effort knob to an actual preview. Command-comma opens Settings, and Manage opens Subscriptions for a separate window shot.
 
 ## Output
 
@@ -144,9 +144,9 @@ can inspect each evidence gap. The `notch-geometry` job is described below.
   worktree. A session's last activity is `minutesAgo` before the moment it is written (its turns end there, never
   after it). The `d-freshen` step (`freshenSessions`) rewrites the live ones against the step's own clock and removes
   their earlier rollouts, so its live inputs are still within the five-minute activity window. The rewrite is one short
-  turn per session and waits until `FRESHEN_SETTLE` seconds plus the turn's length have passed since the launch: the
-  recording ledger drops a turn that started before it began, and a model with no counted turn gets no effort
-  comparison, so the knob would have no ladder.
+  turn per session. It waits for the app's recording ledger, records its `since` timestamp in the manifest and
+  waits until every rewritten turn can start after that boundary and finish before the rewrite. The effort knob
+  needs both a counted turn and a current effort from the app's live session observer.
 - A 30-day Codex history over four models and four project paths, imported before launch with
   `modelplan history --import --first-run --offline` (the first-run import path). The manifest checks that the CLI
   imported Codex turns.
