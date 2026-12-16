@@ -280,9 +280,19 @@ def empty_states(binary, home, fault_binary):
                 require(not has_values, 'private-values-in-off-or-pending-state', False, has_values)
             observations.append(empty)
             bindings.append({'state': empty, 'binaryRole': 'fixture' if empty == 'pending' else 'plain'})
-            engine.shutdown()
-            if empty == 'pending':
+            if pending:
                 generation = hello['consentGeneration'] + 2
+                # Keep the session open past the fallback. Refresh the consent view,
+                # then verify that another subscribe can publish at the same fence.
+                for method in ('consent/get', 'rows/subscribe'):
+                    reply = engine.request(method)
+                    require('result' in reply, 'pending-followup-request-refused',
+                            'success', reply.get('error', {}).get('code'))
+                    observed = reply['result']['consentGeneration']
+                    require(observed == generation, 'wrong-pending-followup-generation',
+                            generation, observed)
+            engine.shutdown()
+            if pending:
                 current = state(case)
                 require(current['generation'] == generation, 'wrong-pending-generation',
                         generation, current['generation'])
