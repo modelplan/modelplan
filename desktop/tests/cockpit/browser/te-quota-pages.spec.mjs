@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: MIT
+import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
+import { acceptanceFixture, NOW } from '../acceptance-fixture.mjs';
+import { appearance, commands, pageId, shell } from '../fixture.mjs';
+
+const now = Date.parse(NOW);
+const role = (name) => `[data-role="${name}"]`;
+
+async function open(page, scenario, theme, locale, edit, form = 'deck') {
+  const { data, load } = acceptanceFixture(scenario);
+  const payload = edit?.(data) ?? data;
+  await page.setViewportSize({ width: 580, height: 528 });
+  await page.clock.setFixedTime(new Date(now));
+  await page.addInitScript(() => {
+    window.sent = [];
+    window.webkit = { messageHandlers: { cockpit: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
+  });
+  await page.goto('/?skin=te&pageId=' + pageId + '&form=' + form);
+  const send = commands();
+  const receive = async (type, payload) => {
+    const error = await page.evaluate(raw => window.modelPlanCockpit.receive(raw)
+      ? null : window.modelPlanCockpit.reject(), send(type, payload));
+    expect(error, type + ' rejected').toBeNull();
+  };
+  const settings = { ...appearance, theme, locale, reduceMotion: true };
+  await receive('load', { shell, ...load, appearance: settings });
+  await receive('visibility', { visible: true, occluded: false, key: true });
+  await receive('display', { data: payload });
+  return { receive, data: payload, settings };
+}
+
+test.use({ timezoneId: 'UTC' });
+
+test('Q-10 selected failure hides retained quota while All keeps it', async ({ page }) => {
+  await open(page, 'read-failed', 'day', 'zh-CN');
+  const claude = page.locator('.te-quota-home-row').filter({ hasText: 'Claude Code' });
+  await expect(claude.locator(role('reading-number'))).toHaveCount(2);
+  await page.keyboard.press('2');
+  await expect(page.locator('.te-lower')).toContainText('没有读取权限');
+  await expect(page.locator('.te-top').locator(role('reading-number'))).toHaveCount(0);
+});
+
+test('Q-16 Enter opens the detected subscription disclosure', async ({ page }) => {
+  const { receive } = await open(page, 'empty', 'day', 'zh-CN');
+  await receive('detected', { tools: [['codex', 'Codex'], ['claude', 'Claude Code']].map(([id, name]) => ({
+    id, name, detected: true, quotaSources: ['runtime'], quotaLocations: ['saved-login'],
+  })) });
+  await page.keyboard.press('Enter');
+  const actions = await page.evaluate(() => window.sent.filter(item => item.action).map(item => [item.action, item.key]));
+  expect(actions).toContainEqual(['openSettingsRow', 'codex']);
+  expect(actions.map(([action]) => action)).not.toContain('deckConsent');
+  await receive('seen', { ids: [] });
+  await page.evaluate(() => { window.sent = []; });
+  await page.keyboard.press('Enter');
+  expect(await page.evaluate(() => window.sent.filter(item => item.action).map(item => [item.action, item.key])))
+    .toEqual([['openSettingsRow', 'codex']]);
+});
+
+test('Q-12 the waiting Deck gives numbered-key guidance', async ({ page }) => {
+  await open(page, 'consent', 'day', 'zh-CN');
+  await expect(page.locator('.te-lower')).toContainText('按「1」看要读什么');
+});
+
+test('Q-15 the empty Deck uses the bare Quota heading', async ({ page }) => {
+  await open(page, 'empty', 'day', 'zh-CN');
+  await expect(page.locator('.te-top .te-screen-title b')).toHaveText('额度');
+});
+
+test('Q-21 a locked page key temporarily replaces the conclusion', async ({ page }) => {
+  await open(page, 'one', 'day', 'zh-CN');
+  const key = page.locator(role('te-next'));
+  const box = await key.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(page.locator('.te-lower h2')).toHaveText('订阅只有一页，不用翻页');
+  await expect(page.locator('.te-lower h2')).not.toHaveText('订阅只有一页，不用翻页', { timeout: 4000 });
+  await page.keyboard.press('Alt+ArrowDown');
+  await expect(page.locator('.te-lower h2')).toHaveText('订阅只有一页，不用翻页');
+  expect(await page.evaluate(() => window.sent.some(item => item.action === 'scopeSelect'))).toBe(false);
+});
+
+test('U-04 historical zero buckets remain measured zero', async ({ page }) => {
+  await open(page, 'normal', 'day', 'zh-CN');
+  await page.keyboard.press('Meta+2');
+  await page.keyboard.press('t');
+  const coveredZero = page.locator('.te-lower').locator(role('te-usage-bar') + '[data-height="0"]');
+  expect(await coveredZero.count()).toBeGreaterThan(0);
+  for (const bar of await coveredZero.all()) await expect(bar).toHaveAttribute('title', / · 0 token/);
+});
+
+test('W-01 the project shows the recorded activity span', async ({ page }) => {
+  await open(page, 'where', 'day', 'zh-CN');
+  await page.keyboard.press('Meta+3');
+  const project = page.locator(role('te-where-projects')).locator('li').filter({ hasText: 'Workshop' });
+  await expect(project).toContainText('1时54分');
+});
+
+test('TS-20 the tape tour explains the push at the end', async ({ page }) => {
+  const { receive, settings } = await open(page, 'normal', 'day', 'zh-CN');
+  await receive('appearance', { ...settings, teTour: true });
+  for (let step = 0; step < 3; step++) await page.keyboard.press('ArrowRight');
+  await expect(page.locator('[data-tour-step]')).toContainText('到头再推一把，看得更远');
+});
+
+test('S-08 failed subscriptions can be hidden and restored', async ({ page }) => {
+  await page.setViewportSize({ width: 536, height: 448 });
+  await page.addInitScript(() => {
+    window.sent = [];
+    window.webkit = { messageHandlers: { tePanel: { postMessage: raw => window.sent.push(JSON.parse(raw)) },
+      tePanelReady: { postMessage() {} } } };
+  });
+  await page.goto('/?skin=te&panel=subscriptions&pageId=' + pageId);
+  const cursor = { id: 'cursor', name: 'Cursor', plan: '', status: 'failed', attached: true,
+    routes: ['local'], location: 'Local runtime interface', last: '', actions: ['dismiss'] };
+  const settings = { version: 1, locale: 'zh-CN', theme: 'day', reduceMotion: true, appearance: 'system',
+    motion: 'system', contrast: false, channel: 'stable', canUpdate: false, keySounds: false,
+    haptics: true, selfTest: true, appVersion: '1.0.0-beta.5' };
+  const show = tool => page.evaluate(snapshot => window.modelPlanTEPanel.receive(snapshot),
+    { ...settings, subscriptionTools: [tool] });
+  expect(await show(cursor)).toBe(true);
+  await page.locator('.te-sub-manage-row button').first().click();
+  await page.getByRole('button', { name: '隐藏', exact: true }).click();
+  expect(await page.evaluate(() => window.sent)).toContainEqual({ action: 'manage', key: 'cursor', value: 'dismiss' });
+  expect(await show({ ...cursor, dismissed: true, actions: ['restore'] })).toBe(true);
+  await page.getByText('已隐藏的订阅').click();
+  await page.getByRole('button', { name: '恢复', exact: true }).click();
+  expect(await page.evaluate(() => window.sent)).toContainEqual({ action: 'manage', key: 'cursor', value: 'restore' });
+});
+
+test('Q-01 Q-04 Q-05 plan quota stays visible beside an exhausted specialty', async ({ page }) => {
+  for (const [scenario, expected] of [['normal', '79%'], ['warning', '12%'], ['unknown-reset', '12%']]) {
+    await open(page, scenario, 'day', 'zh-CN');
+    const row = page.locator('.te-quota-home-row').filter({ hasText: 'Codex' });
+    const five = row.locator('[data-reading$=":five"]');
+    await expect(five.locator(role('reading-number'))).toHaveText(expected);
+    await expect(row.locator('[data-reading$=":week"]').locator(role('reading-number'))).toHaveText('79%');
+    await expect(five.locator('.te-warning')).toHaveCount(scenario === 'warning' ? 1 : 0);
+    if (scenario === 'unknown-reset') {
+      await expect(five).toContainText('时间未知');
+      await expect(five).not.toContainText('恢复');
+      await expect(five.locator('.needle')).toHaveCount(0);
+    }
+  }
+  await page.keyboard.press('1');
+  await expect(page.locator(role('quota-home-window-scroll'))).toContainText('专项型号');
+});
+
+test('Q-25 retained numbers acquire the stale hint at ten minutes', async ({ page }) => {
+  const { receive } = await open(page, 'normal', 'day', 'zh-CN', data => {
+    const account = data.projection.rows[0].accounts[0];
+    account.observedAt = new Date(now - 599_000).toISOString();
+    account.valueState = 'retained';
+  });
+  const codex = page.locator('.te-quota-home-row').filter({ hasText: 'Codex' });
+  await expect(codex).not.toHaveClass(/\bstale\b/);
+  await expect(codex).not.toContainText('10 分钟前');
+  await receive('tick', { nowUnixMs: String(now + 1000), reason: 'deadline' });
+  await expect(codex).toHaveClass(/\bstale\b/);
+  await expect(codex).toContainText(/10 ?分钟前/);
+});

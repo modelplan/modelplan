@@ -164,7 +164,7 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
     const mark = row ? brandID(row) : detectedOnly?.id;
     const { text } = print(c, button, { text: String(index + 1), ...(mark === undefined ? {} : brandLegend(mark, name)),
       ...(mark === undefined || button.dataset.exhausted === 'true' ? { dimmed: true } : {}) });
-    writeKey(button, `<b>${text}</b>${mark === undefined ? '' : brand(mark, name)}<i class="te-running-lamp" aria-hidden="true"></i>`);
+    writeKey(button, `<b>${text}</b>${mark === undefined ? '' : brand(mark, name)}${button.disabled ? '' : '<i class="te-running-lamp" aria-hidden="true"></i>'}`);
   });
   c.buttons('te-page-key').forEach((button, index) => {
     const { text } = print(c, button, { text: index === 2 ? teShellKeyWords[c.appearance.locale].where : tePageNames[c.appearance.locale][index], icon: ['quota', 'usage', 'where', 'models'][index] });
@@ -175,7 +175,7 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
     const entry = c.models[index];
     button.disabled = index === 3 ? c.models.length <= 3 : !entry;
     button.setAttribute('aria-pressed', String(index === 3 ? c.more : !!entry && entry.model.id === c.modelID));
-    const parts = entry?.model.name.match(/^(.*?)(?:[- ]([A-Za-z][A-Za-z-]*))$/);
+    const parts = entry?.model.name.match(/^(.*?)(?:(-)| )([A-Za-z][A-Za-z-]*)$/);
     if (index === 3) {
       if (button.disabled) {
         c.legends.delete(button);
@@ -185,7 +185,7 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
         writeKey(button, `<span class="te-model-window">${text} ${detail}</span>`);
       }
     } else if (entry) {
-      const { text, detail, recommended } = print<TELegend>(c, button, { text: parts ? parts[1] + '\n' + parts[2] : entry.model.name, detail: effortMark(entry.current),
+      const { text, detail, recommended } = print<TELegend>(c, button, { text: parts ? parts[1] + (parts[2] ?? '') + '\n' + parts[3] : entry.model.name, detail: effortMark(entry.current),
         ...(entry.current === entry.model.recommended ? { recommended: true } : {}) });
       const [name, rest = ''] = text!.split('\n');
       writeKey(button, `<span class="te-model-window"><span>${html(name)}</span>
@@ -219,7 +219,12 @@ export function paintDot(c: TE, key: ModelKey | undefined, displayedEffort: stri
   const label = key ? `${showingPreview ? teCommonWords[c.appearance.locale].previewBadge : ''}${key.model.name} ${
     recommended && !showingPreview ? words.recommended : ''}${effortMark(displayedEffort)}` : words.emptyModelDisplay;
   const accessibleLabel = baseCaption ? `${label} · ${recommended ? words.recommended + effortMark(key.base) : baseCaption}` : label;
-  if (dot.getAttribute('aria-label') !== accessibleLabel) {
+  if (c.readingIndicator) {
+    if (!dot.querySelector('.te-reading-progress')) {
+      dot.removeAttribute('aria-label');
+      dot.innerHTML = '<span class="te-reading-progress" aria-hidden="true"><i></i><i></i><i></i></span>';
+    }
+  } else if (dot.getAttribute('aria-label') !== accessibleLabel) {
     dot.setAttribute('aria-label', accessibleLabel);
     dot.innerHTML = dotMatrix(key, displayedEffort, showingPreview, caption, key?.current ? baseCaption : '');
   }

@@ -226,6 +226,13 @@ extension NativeDeckInputTests {
 }
 
 extension NativeDeckInputTests {
+    func testKnobHintSitsBelowChassisAndSharesItsRightAlignment() {
+        let chassis = CGRect(x: 120, y: 360, width: 580, height: 528)
+        let hint = NativeDeckMount.knobHintFrame(chassis: chassis, size: CGSize(width: 220, height: 22))
+        XCTAssertEqual(hint.maxY, chassis.minY - 8)
+        XCTAssertEqual(hint.maxX, chassis.maxX - 20)
+    }
+
     func testTierHitUsesThePrintedLabelAndLampOutsideTheRim() throws {
         let lamp = CGRect(x: 533, y: 490, width: 5, height: 5)
         let target = DeckTierTarget(level: .max, lamp: lamp)
@@ -683,13 +690,16 @@ extension NativeDeckInputTests {
             apply(nil)
             for id in ids { XCTAssertTrue(try XCTUnwrap(deck.input.parts[id]).enabled) }
 
-            for step in 0...5 {
+            let pageKey = try XCTUnwrap(deck.input.parts["key-page-usage"])
+            for step in 0...4 {
                 // Use synthetic highlights that move through the LCD. The browser case pins the real page geometry.
-                let rect: HardwareTourRect? = step == 0 ? nil : .init(x: 90 + step, y: 110 + step, width: 100, height: 50)
-                let tour = HardwareTour(step: step, rect: rect, lockReason: "Locked during the tour")
+                let rect = HardwareTourRect(x: 90 + step, y: 110 + step, width: 100, height: 50)
+                let lockedParts = step == 1 ? ids : ids + [pageKey.id]
+                let tour = HardwareTour(step: step, rect: rect, lockReason: "Locked during the tour", lockedParts: lockedParts)
                 apply(tour)
                 XCTAssertEqual(overlay.tour, tour)
-                XCTAssertEqual(overlay.highlight, rect.map { CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height) })
+                XCTAssertEqual(overlay.highlight, CGRect(x: rect.x, y: rect.y, width: rect.width, height: rect.height))
+                XCTAssertEqual(pageKey.enabled, step == 1)
                 XCTAssertTrue(deck.blankModelKeys.isEmpty)
                 XCTAssertTrue(deck.controls.disabled.isEmpty)
                 XCTAssertEqual(deck.controls.legends, legends)
@@ -701,14 +711,13 @@ extension NativeDeckInputTests {
                 let rgba = try tourPixels(overlay)
                 XCTAssertLessThanOrEqual(abs(rgba(4, 200)[3] - 71), 1)
                 XCTAssertEqual(rgba(250, 250)[3], 0)
-                if let rect {
-                    XCTAssertEqual(rgba(110, rect.y + 4)[3], 0, "Overlap keeps the LCD clear")
-                    XCTAssertEqual(rgba(100, rect.y + 4)[3], 0, "Highlight keeps the hull clear")
-                    XCTAssertEqual(rgba(150, rect.y), [223, 96, 76, 255], "Frame crosses the LCD")
-                }
+                XCTAssertEqual(rgba(110, rect.y + 4)[3], 0, "Overlap keeps the LCD clear")
+                XCTAssertEqual(rgba(100, rect.y + 4)[3], 0, "Highlight keeps the hull clear")
+                XCTAssertEqual(rgba(150, rect.y), [223, 96, 76, 255], "Frame crosses the LCD")
             }
 
-            let intro = HardwareTour(step: 0, lockReason: "Locked during the tour")
+            let intro = HardwareTour(step: 0, rect: .init(x: 14, y: 46, width: 88, height: 370),
+                                     lockReason: "Locked during the tour", lockedParts: ids)
             apply(intro, empty: true)
             XCTAssertEqual(deck.blankModelKeys, Set([ids[3]]))
             deck.setInputSuspended(true)

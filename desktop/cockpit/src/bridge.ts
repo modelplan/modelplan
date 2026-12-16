@@ -82,7 +82,7 @@ export interface CockpitView {
   render(data:WireCockpitData,now:number):void;
   clear():void;
   nextDeadline():number|null;
-  tick(now:number):void;
+  tick(now:number, reason?: Extract<HostMessage, {type:'tick'}>['reason']):void;
   /** Review 11-24 #11: ends an expired history hold at once; every accepted host message calls it first, so no redraw or reveal shows held history past its end. */
   expire?(now:number):void;
   active(active:boolean,now?:number):void;
@@ -343,7 +343,7 @@ export class CockpitBridge {
       case 'tick':
         if(!this.isVisible())return this.no(this.hidden?'tick.documentHidden':'tick.notVisible');
         if(!this.hasDisplay||this.cleared)return this.no('tick.noDisplay');
-        try {this.view.tick(Number(m.nowUnixMs));} catch {return this.no('tick.view');}
+        try {this.view.tick(Number(m.nowUnixMs), m.reason);} catch {return this.no('tick.view');}
         this.sequence=BigInt(m.sequence);this.reportDeadline(m.requestId);return true;
       case 'hardware':
         if(!this.view.hardware)return this.no('hardware.off');

@@ -136,18 +136,18 @@ import XCTest
     var message = rig.frameMessage(.h, focus: "lcd-main")
     var frame = try XCTUnwrap(message["frame"] as? [String: Any])
     let rect: [String: Int] = ["x": 80, "y": 90, "width": 100, "height": 50]
-    frame["tour"] = ["step": 4, "rect": rect, "lockReason": "Locked during the tour"] as [String: Any]
+    frame["tour"] = ["step": 4, "rect": rect, "lockReason": "Locked during the tour", "lockedParts": ["key-alert"]] as [String: Any]
     message["frame"] = frame
     XCTAssertTrue(rig.post(message))
     XCTAssertEqual(rig.shell.frames.last?.tour, HardwareTour(step: 4,
-        rect: .init(x: 80, y: 90, width: 100, height: 50), lockReason: "Locked during the tour"))
+        rect: .init(x: 80, y: 90, width: 100, height: 50), lockReason: "Locked during the tour", lockedParts: ["key-alert"]))
     XCTAssertEqual(rig.shell.frames.last?.focus, .focusRequest(.init(partId: "lcd-main")))
 
     let invalidTours: [[String: Any]] = [
       ["step": 0, "rect": rect, "lockReason": "Locked"],
-      ["step": 1, "lockReason": "Locked"],
-      ["step": 6, "rect": rect, "lockReason": "Locked"],
-      ["step": 1, "rect": ["x": 80, "y": 90, "width": 0, "height": 50], "lockReason": "Locked"],
+      ["step": 1, "lockReason": "Locked", "lockedParts": ["key-alert"]],
+      ["step": 5, "rect": rect, "lockReason": "Locked", "lockedParts": ["key-alert"]],
+      ["step": 1, "rect": ["x": 80, "y": 90, "width": 0, "height": 50], "lockReason": "Locked", "lockedParts": ["key-alert"]],
     ]
     for bad in invalidTours {
       frame["tour"] = bad

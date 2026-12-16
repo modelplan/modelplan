@@ -127,14 +127,19 @@ test('native tour sends every page highlight and keeps populated model faces', a
   await show();
   const border = page.locator('.te-tour-border');
   const rectangles = [[14, 46, 88, 370], [14, 414, 340, 52], [430, 404, 150, 124], [104, 344, 460, 70], [478, 14, 88, 36]];
-  for (const [index, coordinates] of rectangles.entries()) {
-    const step = index + 1;
-    if (step === 2) await page.locator('[data-tour=next]').click();
-    else if (step > 2) await page.keyboard.press('ArrowRight');
+  const unlocked = [
+    ['key-all', 'key-sub-1', 'key-next'],
+    ['key-page-quota', 'key-page-usage', 'key-page-where', 'key-page-models'],
+    ['knob'], [], ['key-close'],
+  ];
+  const hull = [...new Set(unlocked.flat()), 'key-alert', 'range-lever', 'key-model-1'];
+  for (const [step, coordinates] of rectangles.entries()) {
+    if (step === 1) await page.locator('[data-tour=next]').click();
+    else if (step) await page.keyboard.press('ArrowRight');
     const current = await frame();
-    const rect = Object.fromEntries(['x', 'y', 'width', 'height'].map((key, at) => [key, coordinates[at]]));
-    // The native shell refuses a step without its spot, so every step it gets has one.
-    expect(current.tour).toEqual({ step, lockReason: 'Locked during the tour', rect });
+    const rect = Object.fromEntries(['x', 'y', 'width', 'height'].map((key, index) => [key, coordinates[index]]));
+    expect(current.tour).toMatchObject({ step, lockReason: 'Locked during the tour', rect });
+    expect(hull.filter(partId => !current.tour.lockedParts.includes(partId))).toEqual(unlocked[step]);
     expect(await border.evaluate(node => ['left', 'top', 'width', 'height'].map(key => parseFloat(node.style[key])))).toEqual(coordinates);
     expect(modelLegends(current)).toEqual(modelLegends(original));
     expect(modelLamps(current)).toEqual(modelLamps(original));
@@ -142,7 +147,7 @@ test('native tour sends every page highlight and keeps populated model faces', a
   }
 
   await page.locator('[data-tour=back]').click();
-  expect((await frame()).tour).toMatchObject({ step: 4 });
+  expect((await frame()).tour).toMatchObject({ step: 3 });
   await visibility(false);
   expect((await frame()).tour).toBeUndefined();
   await visibility(true);

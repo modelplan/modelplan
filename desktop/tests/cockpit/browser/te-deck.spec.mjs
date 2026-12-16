@@ -558,7 +558,7 @@ test('Signed Deck redesign: use a tighter specialty in its own quota column and 
   await expect(windows).toHaveCSS('outline-style', 'solid');
 });
 
-test('Signed Deck redesign: a name and plan line use the empty 5-hour cell beside them and truncate only beside a reading', async ({ page }) => {
+test('Deck Quota bounds a name and plan even when the 5-hour cell is empty', async ({ page }) => {
   const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', reduceMotion: true } });
   const data = quotaHomeDesignFixture();
   const [empty, full] = data.projection.rows;
@@ -570,10 +570,9 @@ test('Signed Deck redesign: a name and plan line use the empty 5-hour cell besid
   expect(await receive('display', { data })).toBe(true);
   const fits = row => row.locator('.te-reading-name, strong small').evaluateAll(nodes => nodes.map(node => node.scrollWidth <= node.clientWidth));
   const rows = page.locator('.te-quota-home-row');
-  expect(await fits(rows.nth(0))).toEqual([true, true]);
+  expect(await fits(rows.nth(0))).toEqual([false, false]);
   expect(await fits(rows.nth(1))).toEqual([false, false]);
-  await expect(rows.nth(0)).toHaveClass(/te-home-first-empty/);
-  await expect(rows.nth(1)).not.toHaveClass(/te-home-first-empty/);
+  await expect(rows.nth(0).locator('.te-reading-name')).toHaveAttribute('title', 'Antigravity Extended');
 });
 
 test('Signed Deck redesign: the Chinese page-two title leaves 8 pt before the first column header', async ({ page }) => {
@@ -729,7 +728,7 @@ test('D772: the 30-day strip ports D24 weekly fills and recovery markers', async
     runsOutAt: at(2), pace: 'tight', basis: 'recent-rate', observedAt: now.toISOString() }];
   expect(await receive('display', { data })).toBe(true);
   const tape = page.locator('[data-role=quota-tape]');
-  await expect(tape.locator('[data-role=tape-day]')).toHaveText(['30d', '11/11', '11/18', '11/25', '12/2']);
+  await expect(tape.locator('[data-role=tape-day]')).toHaveText(['30d', '11/09', '11/16', '11/23', '11/30']);
   const codexLane = tape.locator('[data-role=tape-lane]').filter({ hasText: 'Codex' });
   const claudeLane = tape.locator('[data-role=tape-lane]').filter({ hasText: 'Claude Code' });
   const cursorLane = tape.locator('[data-role=tape-lane]').filter({ hasText: 'Cursor' });
@@ -993,7 +992,7 @@ test('TE-02: a model pool may replace an existing limit in the overview without 
   const account = codex.accounts[0];
   account.lastFailure = null;
   const [five, week] = account.windows;
-  const pools = [five, week].map(window => ({ ...window, id: window.id + '-model', poolKey: 'models', remainingPercent: 0,
+  const pools = [five, week].map(window => ({ ...window, id: window.id + '-model', poolKey: 'models', remainingPercent: 10,
     label: { en: 'Model ' + window.label.en, zh: '专项 ' + window.label.zh } }));
   account.windows = [...pools, { ...five, remainingPercent: 80 }, { ...week, remainingPercent: 60 }];
   const row = page.getByRole('row').filter({ hasText: 'Codex' });
@@ -1194,16 +1193,16 @@ test('TE Quota names the full six subscriptions while its rows and tape are page
 test.describe('signed D24 shared controls', () => {
   test.use({ timezoneId: 'UTC' });
 
-  test('uses centred Chinese tape days and parks the empty dial upright', async ({ page }) => {
+  test('uses midnight Chinese tape days and parks the empty dial upright', async ({ page }) => {
     const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', locale: 'zh-CN', reduceMotion: true } });
     const data = readings();
     data.details.recentSessions = [];
     expect(await receive('display', { data })).toBe(true);
     await page.locator('[data-role=te-range-key][data-act="7d"]').press('Enter');
     const days = page.locator('[data-role=tape-day]:not(:first-child)');
-    await expect(days).toHaveText(['四', '五', '六', '日', '一', '二']);
+    await expect(days).toHaveText(['四', '五', '六', '日', '一', '二', '三']);
     expect(await days.evaluateAll(nodes => nodes.map(node => Number.parseFloat(node.dataset.tapeLeft))))
-      .toEqual([14.286, 28.571, 42.857, 57.143, 71.429, 85.714]);
+      .toEqual([7.143, 21.429, 35.714, 50, 64.286, 78.571, 92.857]);
     const dial = page.locator('[data-role=te-dial]');
     await expect(dial).toBeDisabled();
     await expect(page.locator('[data-role=te-detent].current')).toHaveCount(0);
@@ -1235,15 +1234,15 @@ test('D703: the quota tape uses vendor lanes, follows paging and can be scrubbed
   await expect.poll(widgetTimes).toEqual([preview, 'now']);
   await tape.press('ArrowRight');
   await expect.poll(widgetTimes).toEqual([preview, 'now', preview]);
-  // Verify the four-second timer and let its real finish handler run without waiting on the headless compositor.
+  // Verify the idle timer and let its real finish handler run without waiting on the headless compositor.
   const timerDuration = await page.locator('[data-role=te-screen]').evaluate(screen => {
-    const timer = screen.getAnimations().find(animation => animation.effect?.getTiming().duration === 4000);
+    const timer = screen.getAnimations().find(animation => animation.effect?.getTiming().duration === 60_000);
     if (!timer) return null;
     const duration = timer.effect.getTiming().duration;
     timer.finish();
     return duration;
   });
-  expect(timerDuration).toBe(4000);
+  expect(timerDuration).toBe(60_000);
   await expect.poll(widgetTimes).toEqual([preview, 'now', preview, 'now']);
   await expect(page.getByRole('button', { name: 'Back to now' })).toHaveCount(0);
   await tape.press('ArrowRight');
@@ -1918,23 +1917,36 @@ for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) {
     const { receive } = await open(page, theme, { appearance: { ...appearance, theme, locale, reduceMotion: true } });
     for (const [ms, en, zh] of [[(4 * 60 + 59) * 60_000, '4h 59m', '4时59分'], [(6 * 24 + 23) * 3_600_000, '6d 23h', '6天23时']]) {
       const data = quotaHomeDesignFixture();
-      const extra = data.projection.rows[0].accounts[0].windows.find(window => window.id === 'extra');
+      const account = data.projection.rows[0].accounts[0];
+      const extra = account.windows.find(window => window.id === 'extra');
+      const primary = account.windows[ms <= 5 * 3_600_000 ? 0 : 1];
+      // A current, tighter specialty is shown in the All view. Keep the next column occupied.
+      Object.assign(extra, {
+        role: primary.role, durationSeconds: primary.durationSeconds, remainingPercent: 12,
+        label: { en: 'Extra model capacity for extended workloads', zh: '专项型号可用额度适用于扩展工作负载' },
+      });
       extra.resetsAt = extra.validUntil = new Date(now.valueOf() + ms).toISOString();
       expect(await receive('display', { data })).toBe(true);
-      const line = page.locator('.te-label-reset').first();
+      const line = page.locator('.te-top [data-lcd-key="0"] [data-reading$=":extra"] .te-label-reset');
       const time = locale === 'en' ? en : zh;
-      await expect(line.locator('.te-label-time')).toContainText(time);
-      await expect(line).toHaveAttribute('title', /\S+ · .*\S/);
-      expect(await line.getAttribute('title')).toContain(time);
-      // the time is not cut, and it stays clear of the next column
+      await expect(line.locator('.te-label-time')).toHaveText(locale === 'en' ? `· In ${time}` : `· ${time}后`);
+      const label = locale === 'en' ? extra.label.en : extra.label.zh;
+      await expect(line).toHaveAttribute('title', locale === 'en' ? `${label} · In ${time}` : `${label} · ${time}后`);
       const box = await line.evaluate(node => {
-        const name = node.querySelector('.te-label-time'), cell = node.closest('.te-home-quota-cell');
-        const next = cell.nextElementSibling;
-        return { cut: name.scrollWidth > name.clientWidth, right: name.getBoundingClientRect().right,
-          nextLeft: next ? next.getBoundingClientRect().left : Infinity, shown: !/Resets|恢复/.test(node.textContent) };
+        const time = node.querySelector('.te-label-time');
+        const label = node.querySelector('.te-label-name');
+        const next = node.closest('.te-home-quota-cell').nextElementSibling;
+        return {
+          labelCut: label.scrollWidth > label.clientWidth && getComputedStyle(label).textOverflow === 'ellipsis',
+          timeCut: time.scrollWidth > time.clientWidth,
+          right: time.getBoundingClientRect().right,
+          lineRight: node.getBoundingClientRect().right,
+          nextLeft: next.getBoundingClientRect().left,
+        };
       });
-      expect(box.cut).toBe(false);
-      expect(box.shown).toBe(true);
+      expect(box.labelCut).toBe(true);
+      expect(box.timeCut).toBe(false);
+      expect(box.right).toBeLessThanOrEqual(box.lineRight + 0.5);
       expect(box.right + 8).toBeLessThanOrEqual(box.nextLeft + 0.5);
     }
   });
@@ -2043,8 +2055,11 @@ test.describe('P2-58 Deck forecasts', () => {
     await expect(conclusion.locator('i[aria-hidden="true"]')).toBeVisible();
     await expect(conclusion.locator('small')).toHaveCSS('font-size', '11px');
     await expect(conclusion.locator('[data-role=deck-run-out]')).toHaveCSS('font-size', '14px');
-    const parts = await conclusion.locator('b, [data-role=deck-run-out], small').evaluateAll(nodes =>
-      nodes.map((node, index) => ({ id: ['name', 'event', 'basis'][index], pos: node.getBoundingClientRect().left })));
+    const parts = await conclusion.locator(':scope > b, :scope > [data-role=deck-run-out], :scope > small').evaluateAll(nodes =>
+      nodes.map(node => ({
+        id: node.matches('b') ? 'name' : node.matches('small') ? 'basis' : 'event',
+        pos: node.getBoundingClientRect().left,
+      })));
     assertChartOrder(parts, ['name', 'event', 'basis'], 'D759 run-out line');
     const usage = page.getByRole('row').filter({ hasText: 'Codex' }).locator('[data-role=quota-home-usage]');
     await expect(usage).toContainText('561 K tokens');
@@ -2169,3 +2184,157 @@ test.describe('P2-58 Deck forecasts', () => {
     await expect(single).not.toContainText(/0分后|恢复|用完/);
   });
 });
+
+test('TE-INT-018 rolls in both directions and replaces on context changes', async ({ page }) => {
+  const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: false } });
+  const data = readings();
+  const [codex] = data.projection.rows;
+  codex.accounts[0].windows = codex.accounts[0].windows.slice(0, 2);
+  data.projection.rows = [codex];
+  const reading = page.locator('[data-role=quota-value] [data-role=reading-number]').first();
+  await page.evaluate(() => {
+    window.readingMotions = [];
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (frames, options) {
+      if (this.matches('[data-role=reading-number]')) window.readingMotions.push({ frames, duration: options.duration });
+      return animate.call(this, frames, options);
+    };
+  });
+  const windowReading = data.projection.rows[0].accounts[0].windows[0];
+  const show = async (remaining, text) => {
+    windowReading.remainingPercent = remaining;
+    expect(await receive('display', { data })).toBe(true);
+    await expect(reading).toHaveText(text);
+    return page.evaluate(() => window.readingMotions.splice(0));
+  };
+  const starts = (motions) => motions.map(({ frames, duration }) => [frames[0].transform, duration]);
+  expect(await show(79, '79%')).toEqual([]);
+  expect(starts(await show(84, '84%'))).toEqual([['translateY(6px)', 150]]);
+  expect(starts(await show(76, '76%'))).toEqual([['translateY(-6px)', 150]]);
+  windowReading.resetsAt = '2026-11-05T13:00:00Z';
+  expect(await show(100, '100%')).toEqual([]);
+  codex.state = 'failed';
+  codex.accounts[0].valueState = 'none';
+  expect(await receive('display', { data })).toBe(true);
+  await expect(reading).toHaveCount(0);
+  expect(await page.evaluate(() => window.readingMotions.splice(0))).toEqual([]);
+  codex.state = 'fresh';
+  codex.accounts[0].valueState = 'current';
+  expect(await show(93, '93%')).toEqual([]);
+  expect(await receive('appearance', { ...appearance, reduceMotion: false, showUsedPercent: true })).toBe(true);
+  expect(await page.evaluate(() => window.readingMotions.splice(0))).toEqual([]);
+});
+
+for (const finish of ['silver', 'black']) for (const locale of ['en', 'zh-CN']) {
+  test(`TE-D26-128 borrows the fallback conclusion for the knob hint (${finish}, ${locale})`, async ({ page }) => {
+    test.setTimeout(90_000);
+    const theme = finish === 'silver' ? 'day' : 'night';
+    const deckAppearance = { ...appearance, theme, locale };
+    const { receive } = await open(page, theme, { appearance: deckAppearance });
+    const english = locale === 'en';
+    const previewHeading = english ? /^Preview / : /^预演 /;
+    expect(await receive('display', { data: withEffortComparisons(readings()) })).toBe(true);
+    const level = page.locator('[data-act="effort:low"]');
+    const dial = page.locator('[data-role=te-dial]');
+    const lower = page.locator('.te-lower');
+    const conclusion = lower.locator('.te-quota-conclusion');
+    const hint = conclusion.locator('[data-role=te-knob-hint]');
+    const anyHint = page.locator('[data-role=te-knob-hint]');
+    const original = await conclusion.textContent();
+    expect(await page.locator('.te-deck').evaluate(deck =>
+      [window.innerWidth, window.innerHeight, deck.offsetWidth, deck.offsetHeight]
+    )).toEqual([580, 528, 580, 528]);
+    await expect(level).toBeEnabled();
+
+    await level.hover();
+    await expect(hint).toHaveCount(0);
+    await expect(hint).toHaveText(english ? 'L · Low · click to preview' : /^L · .+ · 点一下预演$/);
+    const box = await hint.boundingBox();
+    const lowerBox = await lower.boundingBox();
+    expect(box.x - lowerBox.x).toBeCloseTo(30);
+    expect(box.y - lowerBox.y).toBeCloseTo(7);
+    await expect(conclusion).toHaveCSS('color', 'rgba(0, 0, 0, 0)');
+    await expect(hint).toHaveCSS('font-size', '11px');
+    await expect(hint).toHaveCSS('font-weight', '500');
+    await expect(hint).toHaveCSS('color', 'rgb(240, 240, 236)');
+    await expect(level).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(page.locator('[data-role=te-detent][data-effort=low]')).toHaveCSS('fill', finish === 'silver' ? 'rgb(28, 29, 31)' : 'rgb(242, 242, 238)');
+    await expect(level).toHaveAttribute('aria-description', english ? 'L · Low · click to preview' : /^L · .+ · 点一下预演$/);
+
+    await page.mouse.move(300, 300);
+    await expect(hint).toHaveCount(0, { timeout: 250 });
+    await expect(conclusion).toHaveText(original);
+    await dial.hover();
+    await expect(hint).toContainText(english ? 'Turn the edge' : '沿边转');
+    await page.mouse.down();
+    await expect(hint).toHaveCount(0, { timeout: 250 });
+    await expect(conclusion).toHaveText(original);
+    await page.mouse.up();
+
+    await level.hover();
+    await expect(hint).toBeVisible();
+    const animation = await hint.evaluate(node => {
+      const effect = node.getAnimations()[0].effect;
+      return { duration: effect.getTiming().duration, offsets: effect.getKeyframes().map(frame => frame.computedOffset) };
+    });
+    expect(animation).toEqual({ duration: 3000, offsets: [0, 0.03, 0.97, 1] });
+    await expect(hint).toHaveCount(0, { timeout: 8000 });
+    await expect(conclusion).toHaveText(original);
+    await level.click();
+    await expect(page.getByRole('heading', { name: previewHeading })).toBeVisible();
+    const withoutHint = async target => {
+      await target.hover();
+      await page.waitForTimeout(400);
+      await expect(anyHint).toHaveCount(0);
+    };
+    await withoutHint(dial);
+    await page.mouse.down();
+    try {
+      await expect(page.getByRole('heading', { name: previewHeading })).toHaveCount(0);
+      await page.waitForTimeout(400);
+      await expect(anyHint).toHaveCount(0);
+    } finally {
+      await page.mouse.up();
+    }
+    await page.keyboard.press('Escape');
+
+    const tape = page.locator('[data-role=quota-tape]');
+    await tape.hover();
+    await page.mouse.wheel(0, -80);
+    await expect(page.locator('.te-tape-preview')).toBeVisible();
+    await withoutHint(level);
+    await page.locator('[data-act=tape-now]').click();
+
+    const alerts = page.locator('[data-role=te-alert]');
+    await alerts.click();
+    await expect(alerts).toHaveAttribute('aria-pressed', 'true');
+    await withoutHint(level);
+    await alerts.click();
+
+    await page.locator('[data-act=page3]').click();
+    const modelNote = lower.locator('.te-compare-head small');
+    const noteBox = await modelNote.boundingBox();
+    await level.hover();
+    await expect(anyHint).toBeVisible();
+    expect(await modelNote.boundingBox()).toEqual(noteBox);
+    await expect(modelNote).toHaveCSS('opacity', '1');
+    expect(await receive('appearance', { ...deckAppearance, teTour: true })).toBe(true);
+    await expect(page.locator('.te-deck[data-tour-step]')).toBeVisible();
+    await expect(anyHint).toHaveCount(0);
+
+    expect(await receive('appearance', { ...deckAppearance, teTour: false })).toBe(true);
+    await page.locator('[data-act=page0]').click();
+    const data = withEffortComparisons(readings());
+    const reset = new Date(+now + 3_600_000).toISOString();
+    data.details.resetEvents = [{ version: 1, id: 'hint-reason', rowId: 'codex', provider: 'openai', status: 'announced',
+      kind: 'direct_reset', planIds: [data.projection.rows[0].accounts[0].plan.id], publishedAt: now.toISOString(),
+      expiresAt: new Date(+now + 7_200_000).toISOString(), schedule: { from: reset, through: reset, precision: 'deadline' },
+      source: { kind: 'publication', publicationId: data.details.publication.publicationId } }];
+    expect(await receive('display', { data })).toBe(true);
+    await page.locator('[data-act=tape-note]').first().press('Enter');
+    const reason = lower.locator('.te-tape-note');
+    await expect(reason).toContainText('Codex');
+    await withoutHint(level);
+    await expect(reason).toContainText('Codex');
+  });
+}

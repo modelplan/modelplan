@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import type { WireAccount, WireCockpitData, WireCockpitEffortLadder, WireCockpitPublicationModel, WireCockpitUsageScopedModel,
-  WireRow, WireWindow } from '../../../generated/wire.js';
+  WireQuotaDisplay, WireRow, WireWindow } from '../../../generated/wire.js';
 import { cockpitMembers, hasHiddenMembers, memberOrder, unavailableZCodeMember } from '../../members.js';
 import { beforeDisplayDeadline, currentWindow, forecastPace, runOutMinutes, scopedWindow, windowIsFull, withoutExpiredCredits } from '../../prototype-data-adapter.js';
 import type { CockpitRange } from '../../range.js';
@@ -26,6 +26,7 @@ export interface QuotaRow {
   id: string;
   row: WireRow;
   account?: WireAccount;
+  display?: WireQuotaDisplay;
   consent: boolean;
   failed: boolean;
   stale: boolean;
@@ -39,8 +40,8 @@ export interface QuotaRow {
 const time = (value?: string | null) => value ? Date.parse(value) : NaN;
 const needsConsent = (row: WireRow) => row.state === 'needs_consent' || row.consent === 'denied' || row.consent === 'unset' || row.reason.code === 'consent_changed';
 
-export function quotaRows(data: WireCockpitData, now: number, managedSubscriptions = false, unknownReset = false): QuotaRow[] {
-  const rows = cockpitMembers(data).map(({ key, row, account }) => quotaRow(data, key, row, account, now, unknownReset));
+export function quotaRows(data: WireCockpitData, now: number, managedSubscriptions = false, glance = false): QuotaRow[] {
+  const rows = cockpitMembers(data).map(({ key, row, account }) => quotaRow(data, key, row, account, now, glance));
   // The host's widget catalogue is the membership boundary. Pending tools belong in Subscriptions.
   if (managedSubscriptions) return rows.filter(({ row, account, consent, failed }) => {
     if (consent || row.state === 'unsupported') return false;
@@ -55,29 +56,36 @@ export function quotaRows(data: WireCockpitData, now: number, managedSubscriptio
     const index = order.indexOf(row.id);
     return index < 0 ? order.length + (positions.get(row.row.id) ?? 0) : index;
   };
-  return [...rows, ...consentRows.map(row => quotaRow(data, 'consent:' + row.id, row, undefined, now, unknownReset))]
+  return [...rows, ...consentRows.map(row => quotaRow(data, 'consent:' + row.id, row, undefined, now, glance))]
     .sort((a, b) => rank(a) - rank(b));
 }
 
-function quotaRow(data: WireCockpitData, id: string, row: WireRow, account: WireAccount | undefined, now: number, unknownReset: boolean): QuotaRow {
+function quotaRow(data: WireCockpitData, id: string, row: WireRow, account: WireAccount | undefined, now: number, glance: boolean): QuotaRow {
   const observed = time(account?.observedAt);
+  const timeline = account ? account.quotaDisplay : row.quotaDisplay;
+  const display = timeline?.filter(entry => !entry.from || time(entry.from) <= now).at(-1);
   const consent = needsConsent(row);
   const failure = account?.lastFailure?.code;
   const failed = !consent && (row.state === 'failed' || row.state === 'needs_keychain' || row.state === 'needs_action' ||
     (failure !== undefined && failure !== 'ok'));
-  const stale = failed || row.state === 'stale' || account?.valueState === 'retained' ||
-    (Number.isFinite(observed) && now - observed >= STALE_MS);
+  const retained = account?.valueState === 'retained';
+  const legacyStale = retained ? row.reason.code === 'estimated' || !Number.isFinite(observed) || now < observed || now - observed >= STALE_MS :
+    row.state === 'stale' || (Number.isFinite(observed) && now - observed >= STALE_MS);
+  const stale = failed || (display ? display.state === 'stale' : legacyStale);
   const windows = !account || consent ? [] : account.windows.map(wire => {
     const reset = time(wire.resetsAt);
-    const retained = account.valueState === 'retained';
     const current = !failed && row.state === 'fresh' &&
       !(time(row.expiresAt) <= now) && !(time(account.freshUntil) <= now) && currentWindow(account, wire, now);
     const remaining = (retained && beforeDisplayDeadline(wire, now)) || current ? wire.remainingPercent : null;
-    const runsOut = (withoutReset: boolean) => {
-      const minutes = stale || !current ? null : runOutMinutes(data, row.id, account, wire, now, withoutReset);
-      return minutes === null ? null : now + minutes * 60_000;
-    };
-    return { wire, remaining, reset, runOut: runsOut(unknownReset), forecastAt: runsOut(true),
+    const verdict = display?.windows.find(window => window.id === wire.id);
+    const unknownReset = !wire.resetsAt;
+    const minutes = (display && !unknownReset) || stale || !current ? null :
+      runOutMinutes(data, row.id, account, wire, now, unknownReset);
+    const forecastAt = minutes === null ? null : now + minutes * 60_000;
+    // The gap list and Glance can use a forecast even when the Deck has no reset to compare against.
+    const runOut = unknownReset && !glance ? null :
+      verdict?.state === 'runs_out' ? time(verdict.runsOutAt) : forecastAt;
+    return { wire, remaining, reset, runOut, forecastAt: unknownReset ? forecastAt : runOut,
       full: current && windowIsFull(data, row.id, account, wire, now), pace: stale ? null : forecastPace(data, row.id, account, wire, now) };
   });
   const workingUntil = !account || consent ? null : accountWorkingUntil({
@@ -90,7 +98,7 @@ function quotaRow(data: WireCockpitData, id: string, row: WireRow, account: Wire
   const signalDeadline = Math.max(...(account?.activity ?? []).filter(activity => activity.bindingVerified &&
     activity.subscriptionRef === account?.subscriptionRef && time(activity.recordAt) <= now)
     .map(activity => time(activity.recordAt) + STALE_MS));
-  return { id, row, workingUntil: workingUntil === null ? null : Math.min(workingUntil, signalDeadline), account: consent || !account ? undefined : withoutExpiredCredits(account, now), walletUntil: time(account?.credits?.displayUntil), consent, failed, stale, observed, windows };
+  return { id, row, workingUntil: workingUntil === null ? null : Math.min(workingUntil, signalDeadline), account: consent || !account ? undefined : withoutExpiredCredits(account, now), walletUntil: time(account?.credits?.displayUntil), display, consent, failed, stale, observed, windows };
 }
 
 export function slots(windows: QuotaWindow[]): (QuotaWindow | undefined)[] {
@@ -113,7 +121,12 @@ export function limiting(windows: QuotaWindow[]): QuotaWindow | undefined {
   return windows.filter(window => planWide(window) && window.remaining !== null && !window.full).sort(compareTightness)[0];
 }
 
-export function quotaHomeSlots(windows: QuotaWindow[]) {
+export function quotaHomeSlots({ windows, display }: QuotaRow) {
+  if (display) {
+    const byID = (id: string | undefined) => id ? windows.find(window => window.wire.id === id) : undefined;
+    return { fields: display.cells.map(cell => byID(cell.windowId)), tightest: byID(display.tightestWindowId) };
+  }
+  // Older replies have no engine display verdict.
   const isShort = ({ wire }: QuotaWindow) => wire.role === 'session' || wire.role === 'daily' ||
     (wire.role === 'other' && wire.durationSeconds !== null && wire.durationSeconds <= 86_400);
   const usable = (window: QuotaWindow) => window.remaining !== null && !window.full;
@@ -122,7 +135,7 @@ export function quotaHomeSlots(windows: QuotaWindow[]) {
     const options = windows.filter(window => isShort(window) === short);
     const primary = options.filter(planWide).sort(rank)[0];
     if (!primary) return undefined;
-    return options.filter(window => !planWide(window) && usable(window) && rank(window, primary) < 0).sort(rank)[0] ?? primary;
+    return options.filter(window => !planWide(window) && usable(window) && (window.remaining ?? 0) > 0 && rank(window, primary) < 0).sort(rank)[0] ?? primary;
   });
   return { fields, tightest: fields.filter((window): window is QuotaWindow => !!window && usable(window)).sort(compareTightness)[0] };
 }
@@ -140,6 +153,7 @@ export function glanceReadingCurrent(row: QuotaRow, now: number): boolean {
 export function quotaDeadline(rows: QuotaRow[], now: number): number | null {
   const next = Math.min(...rows.flatMap(row => [row.workingUntil ?? NaN, row.observed + STALE_MS,
     row.observed + RETAINED_AVAILABILITY_MS + 1, time(row.row.expiresAt), time(row.account?.freshUntil), time(row.account?.nextChangeAt), row.walletUntil,
+    ...((row.account ? row.account.quotaDisplay : row.row.quotaDisplay)?.map(entry => time(entry.from)) ?? []),
     ...row.windows.flatMap(window => [window.reset, time(window.wire.validUntil), time(window.wire.displayUntil), window.runOut ?? NaN])])
     .filter(value => value > now));
   return Number.isFinite(next) ? next : null;

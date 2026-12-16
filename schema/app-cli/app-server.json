@@ -79,6 +79,13 @@
         "plan": {
           "$ref": "#/$defs/Plan"
         },
+        "quotaDisplay": {
+          "items": {
+            "$ref": "#/$defs/QuotaDisplay"
+          },
+          "maxItems": 24,
+          "type": "array"
+        },
         "refreshNotBefore": {
           "anyOf": [
             {
@@ -4967,6 +4974,137 @@
       ],
       "type": "object"
     },
+    "QuotaAvailabilityNotice": {
+      "additionalProperties": false,
+      "properties": {
+        "detail": {
+          "$ref": "#/$defs/Text"
+        },
+        "heading": {
+          "$ref": "#/$defs/Text"
+        },
+        "priority": {
+          "type": "integer"
+        },
+        "showWithAvailable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "priority",
+        "heading"
+      ],
+      "type": "object"
+    },
+    "QuotaCell": {
+      "additionalProperties": false,
+      "properties": {
+        "scoped": {
+          "type": "boolean"
+        },
+        "windowId": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "QuotaDisplay": {
+      "additionalProperties": false,
+      "properties": {
+        "availabilityNotice": {
+          "$ref": "#/$defs/QuotaAvailabilityNotice"
+        },
+        "available": {
+          "type": "boolean"
+        },
+        "cells": {
+          "items": {
+            "$ref": "#/$defs/QuotaCell"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "from": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "limitingWindowId": {
+          "type": "string"
+        },
+        "order": {
+          "maxLength": 24,
+          "type": "string"
+        },
+        "payAsYouGo": {
+          "type": "boolean"
+        },
+        "readingUsable": {
+          "type": "boolean"
+        },
+        "state": {
+          "enum": [
+            "consent",
+            "failed",
+            "stale",
+            "used_up",
+            "runs_out",
+            "normal",
+            "none"
+          ],
+          "type": "string"
+        },
+        "tightestWindowId": {
+          "type": "string"
+        },
+        "windows": {
+          "items": {
+            "$ref": "#/$defs/QuotaWindowDisplay"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "state",
+        "available",
+        "payAsYouGo",
+        "readingUsable",
+        "order",
+        "cells",
+        "windows"
+      ],
+      "type": "object"
+    },
+    "QuotaWindowDisplay": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "runsOutAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "consent",
+            "failed",
+            "stale",
+            "used_up",
+            "runs_out",
+            "normal",
+            "none"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "state"
+      ],
+      "type": "object"
+    },
     "RPCError": {
       "additionalProperties": false,
       "properties": {
@@ -6334,6 +6472,13 @@
         },
         "order": {
           "type": "integer"
+        },
+        "quotaDisplay": {
+          "items": {
+            "$ref": "#/$defs/QuotaDisplay"
+          },
+          "maxItems": 24,
+          "type": "array"
         },
         "reason": {
           "$ref": "#/$defs/Reason"

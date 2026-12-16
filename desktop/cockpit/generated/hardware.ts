@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/te-hardware/v1/hardware.schema.json. Do not edit.
-// Schema SHA-256: 305d7643d12df4cdc116f2b468a55653d5d6fe7386e24fdc455e237f055bbf5f
+// Schema SHA-256: dab905aa1bfc85edc52949cc189dd603746c3ead99c115c46a734c6ab8961d69
 import type { Schema } from "../src/schema.js";
 
 export type HardwareTier = "L" | "M" | "H" | "XH" | "MAX";
@@ -97,7 +97,12 @@ export interface HardwareFocusChanged {
   readonly partId?: string;
 }
 
-export type HardwareInputEvent = HardwareCommit | HardwareCancel | HardwareKnobStep | HardwareKnobDrag | HardwareKnobScroll | HardwareKnobHold | HardwareKnobPreviewExit | HardwareKnobEndStop | HardwareSlider | HardwareKey | HardwareFocusChanged;
+export interface HardwareLockedKeyHint {
+  readonly kind: "lockedKeyHint";
+  readonly partId: string;
+}
+
+export type HardwareInputEvent = HardwareCommit | HardwareCancel | HardwareKnobStep | HardwareKnobDrag | HardwareKnobScroll | HardwareKnobHold | HardwareKnobPreviewExit | HardwareKnobEndStop | HardwareSlider | HardwareKey | HardwareFocusChanged | HardwareLockedKeyHint;
 
 export interface HardwareFocusExit {
   readonly kind: "focusExit";
@@ -147,8 +152,9 @@ export interface HardwareTourRect {
 
 export interface HardwareTour {
   readonly step: number;
-  readonly rect?: HardwareTourRect;
+  readonly rect: HardwareTourRect;
   readonly lockReason: string;
+  readonly lockedParts: ReadonlyArray<string>;
 }
 
 export interface HardwareFrame {
@@ -530,6 +536,23 @@ export const definitions: Readonly<Record<string, Schema>> = {
       }
     }
   },
+  "HardwareLockedKeyHint": {
+    "type": "object",
+    "required": [
+      "kind",
+      "partId"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "kind": {
+        "const": "lockedKeyHint"
+      },
+      "partId": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  },
   "HardwareInputEvent": {
     "oneOf": [
       {
@@ -564,6 +587,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
       },
       {
         "$ref": "#/$defs/HardwareFocusChanged"
+      },
+      {
+        "$ref": "#/$defs/HardwareLockedKeyHint"
       }
     ]
   },
@@ -746,24 +772,33 @@ export const definitions: Readonly<Record<string, Schema>> = {
     "type": "object",
     "required": [
       "step",
-      "lockReason"
+      "rect",
+      "lockReason",
+      "lockedParts"
     ],
     "additionalProperties": false,
     "properties": {
       "step": {
         "type": "integer",
         "minimum": 0,
-        "maximum": 5,
-        "description": "Zero is the opening page."
+        "maximum": 4,
+        "description": "Zero-based tour step."
       },
       "rect": {
-        "$ref": "#/$defs/HardwareTourRect",
-        "description": "Omitted on the opening page."
+        "$ref": "#/$defs/HardwareTourRect"
       },
       "lockReason": {
         "type": "string",
         "minLength": 1,
-        "description": "Localized explanation of why the hull's controls cannot be pressed."
+        "description": "Localized explanation for controls locked during this step."
+      },
+      "lockedParts": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": "Part IDs locked during this step."
       }
     }
   },

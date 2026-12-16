@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: MIT
 import { COCKPIT_RANGES, nextCockpitRange } from '../../range.js';
 import type { CockpitRange } from '../../range.js';
+import { teHardwareWords } from '../../strings/te/hardware.js';
 import { consentSources, consentTool, pendingTools } from './overlays/consent.js';
 import { PAGE_SIZE, type ModelKey } from './quota.js';
 import { gapStart } from './pages/quota.js';
 import { moveForm, snapshotGlass, wipePage } from './screen.js';
 import { after, focusElement } from './state.js';
 import type { TE } from './state.js';
-import { resetTape, scrub } from './tape-input.js';
-import { tapeStep } from './tape.js';
+import { armTapeReturn, resetTape, scrub, widenTape } from './tape-input.js';
+import { tapeSpan, tapeStep } from './tape.js';
 
 const navigationKeys = new Set(['Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', ' ', 'Enter']);
 
@@ -25,6 +26,7 @@ export function select(c: TE, index: number) {
     return;
   }
   const position = c.page * PAGE_SIZE + index;
+  if (c.root.dataset.tourStep !== undefined && c.rows[position]?.consent) return;
   if (c.rows.every(row => row.consent)) {
     if (c.managedSubscriptions) return;
     const tool = pendingTools(c)[position];
@@ -35,7 +37,7 @@ export function select(c: TE, index: number) {
   if (!row) return;
   if (row.consent) { c.act('consent-review:' + row.row.id); return; }
   c.scope = row.id;
-  c.actions.action('scopeSelect', c.scope);
+  if (c.root.dataset.tourStep === undefined) c.actions.action('scopeSelect', c.scope);
   c.preview = null; c.more = false; c.alerts = false; c.modelID = ''; resetTape(c);
   c.refresh();
 }
@@ -60,6 +62,9 @@ export function stepDial(c: TE, step: number) {
 }
 export function act(c: TE, action: string, button?: HTMLButtonElement) {
   if (!c.active) return;
+  const disabledKey = !c.glance && (action === 'next' ? c.get<HTMLButtonElement>('te-next') :
+    /^[0-3]$/.test(action) ? c.subKeys[Number(action)] : undefined);
+  if (disabledKey && disabledKey.disabled) { showLockedKeyHint(c, disabledKey); return; }
   if (action.startsWith('effort:')) {
     previewEffort(c, dialModel(c), action.slice('effort:'.length));
     return;
@@ -76,7 +81,7 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
   }
   const previousPage = c.screenPage, previousScope = c.scope, previousRange = c.range, previousWireframe = c.pages.models.wireframe;
   if (action === 'close') {
-    moveForm(c, false);
+    if (c.root.dataset.tourStep === undefined) moveForm(c, false);
     return;
   }
   if (action === 'expand') { c.actions.action('glanceToDeck'); return; }
@@ -88,14 +93,20 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     // Q18: paging leaves a time being previewed where it is (TS §9 lists no path that ends a preview by paging).
     if (action === 'next') c.gap = null; else resetTape(c);
     c.scope = 'all';
-    if (!c.glance) c.actions.action('scopeSelect', 'all');
+    if (!c.glance && c.root.dataset.tourStep === undefined) c.actions.action('scopeSelect', 'all');
     c.preview = null; c.more = false; c.alerts = false; c.modelID = '';
     if (action === 'next') {
       const count = c.rows.every(row => row.consent) ? pendingTools(c).length : c.rows.length;
       c.page = (c.page + 1) % Math.max(1, Math.ceil(count / PAGE_SIZE));
     }
   } else if (COCKPIT_RANGES.includes(action as CockpitRange)) {
-    resetTape(c); c.range = action as CockpitRange; c.actions.action('rangeSelect', c.range); c.preview = null;
+    const range = action as CockpitRange;
+    c.tapeBaseRange = null;
+    c.range = range;
+    if (c.tapeOffset > tapeSpan(range)) resetTape(c);
+    else armTapeReturn(c);
+    if (c.root.dataset.tourStep === undefined) c.actions.action('rangeSelect', range);
+    c.preview = null;
   } else if (/^page[0-3]$/.test(action)) {
     if (c.screenPage === 3 && action === 'page3') c.pages.models.onReselect();
       else c.pages.models.onLeave();
@@ -109,9 +120,14 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
   else if (action === 'reminder-retry' && c.alerts) c.actions.action('retryReadings');
   else if (action === 'reminder-settings' && c.alerts) c.actions.action('openSettingsSubscriptions');
   else if (action === 'subscriptions') {
-    const tool = consentTool(c)?.id ?? selected?.row.id;
+    const first = !c.glance && !c.rows.length && c.scope === 'all' ? pendingTools(c)[0] : undefined;
+    const tool = consentTool(c)?.id ?? selected?.row.id ?? first?.id;
     if (tool && c.detected.some(item => item.id === tool && item.detected)) c.actions.action('openSettingsRow', tool);
     else c.actions.action('openSettingsSubscriptions');
+  }
+  else if (action.startsWith('consent-settings:')) {
+    const id = action.slice('consent-settings:'.length);
+    if (!c.glance && c.scope === 'all' && pendingTools(c).some(tool => tool.id === id)) c.actions.action('openSettingsRow', id);
   }
   else if (action.startsWith('consent-review:')) {
     const id = action.slice('consent-review:'.length);
@@ -151,15 +167,17 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     const entry = c.models[action.startsWith('extra:') ? 3 + Number(action.slice(6)) : Number(action.slice(5))];
     if (entry) { c.modelID = entry.model.id; c.more = false; c.preview = null; }
   }
-  const before = snapshotGlass(c);
+  const before = snapshotGlass(c, action === 'next');
   c.refresh();
   if ((previousPage === 1 || c.screenPage === 1) && (c.screenPage !== previousPage || c.range !== previousRange)) {
     c.root.dispatchEvent(new Event('cockpit-deadline'));
   }
-  if ((previousPage !== 0 || c.screenPage !== 0) &&
+  if (!c.glance && (action === 'next' || ((previousPage !== 0 || c.screenPage !== 0) &&
     (c.screenPage !== previousPage || c.range !== previousRange || c.scope !== previousScope || c.pages.models.wireframe !== previousWireframe) &&
-    c.screen.dataset.consent !== 'true') wipePage(c, before);
-  if (action.startsWith('consent-review:')) {
+    c.screen.dataset.consent !== 'true'))) wipePage(c, before, action === 'next');
+  if (action === 'alerts' && !c.alerts) {
+    focusElement(c, c.get('te-alert'));
+  } else if (action.startsWith('consent-review:')) {
     focusElement(c, c.lower.querySelector<HTMLElement>('[data-role=consent-title]'));
   } else if (dismissed) {
     const link = '[data-act="consent-review:' + CSS.escape(dismissed.id) + '"]';
@@ -229,14 +247,34 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
     else {
       const primary = c.lower.querySelector<HTMLButtonElement>(c.alerts ? '.te-reminder-action' : '[data-primary]');
       if (!primary?.dataset.act) return;
-      if (!c.alerts && c.screen.dataset.consent === 'true' && primary.dataset.act !== 'subscriptions') return;
+      if (!c.alerts && c.screen.dataset.consent === 'true' &&
+        primary.dataset.act !== 'subscriptions' && !primary.dataset.act.startsWith('consent-settings:')) return;
       c.act(primary.dataset.act);
     }
+  } else if (target.closest('[data-role=te-dial],[data-role=te-detent-key]') &&
+      ['arrowleft', 'arrowright', 'arrowup', 'arrowdown', 'home', 'end'].includes(key)) {
+    const now = performance.now();
+    if (!c.holdingDial && (!event.repeat || now - (c.lastDialKey ?? -Infinity) >= 125)) {
+      c.lastDialKey = now;
+      if (key === 'home' || key === 'end') {
+        const model = dialModel(c);
+        const effort = model?.ladder?.efforts.at(key === 'home' ? 0 : -1);
+        if (effort) previewEffort(c, model, effort);
+      } else stepDial(c, key === 'arrowright' || key === 'arrowup' ? 1 : -1);
+    }
+  } else if ((key === 'arrowleft' || key === 'arrowright') && target.closest('[data-role=te-range-key]')) {
+    const index = COCKPIT_RANGES.indexOf(c.range) + (key === 'arrowright' ? 1 : -1);
+    const range = COCKPIT_RANGES[index];
+    if (range) { c.act(range); focusElement(c, c.buttons('te-range-key')[index]); }
   } else if (key === 'arrowleft' || key === 'arrowright') {
     if (c.glance) return;
     const direction = key === 'arrowright' ? 1 : -1;
-    if (target.closest('[data-role=quota-tape]')) scrub(c, c.tapeOffset + direction * tapeStep(c.range) * (event.shiftKey ? 4 : 1));
-    else stepDial(c, direction);
+    if (target.closest('[data-role=quota-tape]')) {
+      if (direction > 0 && event.shiftKey && c.tapeOffset === tapeSpan(c.range)) {
+        if (!event.repeat && widenTape(c)) scrub(c, c.tapeOffset);
+      } else scrub(c, c.tapeOffset + direction * tapeStep(c.range) * (event.shiftKey ? 4 : 1));
+    } else if (target === document.body || target === c.root) stepDial(c, direction);
+    else return;
   }
   else if (event.altKey && key === 'arrowdown') c.act('next');
   else if (key === 'arrowdown' || key === 'arrowup') {
@@ -273,6 +311,21 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
   event.preventDefault();
 }
 
+export function lockedKeyReason(c: TE, button: HTMLButtonElement): string {
+  if (!button.disabled) return '';
+  const words = teHardwareWords[c.appearance.locale];
+  return button.dataset.role === 'te-next' ? words.onePage : button.dataset.role === 'te-subscription' ? words.emptySlot : '';
+}
+
+export function showLockedKeyHint(c: TE, button: HTMLButtonElement) {
+  const reason = lockedKeyReason(c, button);
+  if (!reason || !c.active || c.glance || c.root.dataset.tourStep !== undefined) return;
+  window.clearTimeout(c.lockHintTimer);
+  c.lockHint = reason;
+  c.lockHintTimer = window.setTimeout(() => { c.lockHint = ''; c.refresh(); }, 3000);
+  c.refresh();
+}
+
 export function wireInput(c: TE) {
   // The shared focus-ring CSS uses keyboard modality so pointer and host-driven focus stay quiet.
   const clearKeyboardNavigation = () => { delete c.root.dataset.kbdNav; };
@@ -285,6 +338,39 @@ export function wireInput(c: TE) {
   window.addEventListener('blur', clearKeyboardNavigation, { signal });
   document.addEventListener('visibilitychange', clearKeyboardNavigation, { signal });
   signal.addEventListener('abort', clearKeyboardNavigation, { once: true });
+  let pointedKey: HTMLButtonElement | undefined;
+  let hoverTimer: number | undefined;
+  const stopHover = () => { window.clearTimeout(hoverTimer); pointedKey = undefined; };
+  // Disabled buttons may swallow pointer events in WebKit. The Deck receives them through the chassis.
+  const keyAt = (event: PointerEvent) => {
+    if (c.glance || c.root.dataset.hardware === 'native' || !(event.target instanceof Node) || !c.root.contains(event.target)) return;
+    return [c.get<HTMLButtonElement>('te-next'), ...c.subKeys].find(key => {
+      if (!key.disabled) return false;
+      const { left, right, top, bottom } = key.getBoundingClientRect();
+      return event.clientX >= left && event.clientX < right && event.clientY >= top && event.clientY < bottom;
+    });
+  };
+  document.addEventListener('pointermove', event => {
+    const key = keyAt(event);
+    if (key === pointedKey) return;
+    stopHover();
+    if (event.pointerType === 'touch' || !key || !c.root.contains(key) || !lockedKeyReason(c, key)) return;
+    pointedKey = key;
+    hoverTimer = window.setTimeout(() => showLockedKeyHint(c, key), 350);
+  }, { capture: true, signal });
+  document.addEventListener('pointerdown', event => {
+    const key = keyAt(event);
+    if (event.button !== 0 || !key) return;
+    event.stopPropagation();
+    stopHover();
+    showLockedKeyHint(c, key);
+  }, { capture: true, signal });
+  c.root.addEventListener('pointerleave', stopHover, { signal });
+  window.addEventListener('blur', stopHover, { signal });
+  signal.addEventListener('abort', () => {
+    stopHover();
+    window.clearTimeout(c.lockHintTimer);
+  }, { once: true });
   for (const type of ['contextmenu', 'dragstart']) {
     c.root.addEventListener(type, event => event.preventDefault(), { signal });
   }
@@ -293,7 +379,7 @@ export function wireInput(c: TE) {
     const button = event.target.closest<HTMLButtonElement>('[data-act]') ?? lcdRowKey(c, event.target);
     if (button?.disabled || !button?.dataset.act) return;
     // D24 handles pointer selection on down. Keep the button's keyboard and AT click path.
-    if (button.dataset.role === 'te-range-key' && event.detail !== 0) return;
+    if (activatesOnPress(button) && event.detail !== 0) return;
     if (!c.keyPress.has(button)) { pressKey(c, button); releaseKey(c, button); }
     if (button.dataset.act === 'tape-note') {
       c.noteTimer?.cancel(); c.note = button.dataset.tip ?? '';
@@ -310,7 +396,9 @@ export function wireInput(c: TE) {
     keyInput(c, event, target);
   }, { signal: c.abort.signal });
   const dial = c.get<HTMLButtonElement>('te-dial');
-  const canTurn = () => c.active && !dial.disabled && c.root.dataset.tourStep === undefined;
+  const canTurn = () => c.active && !dial.disabled && c.tour.allows(dial);
+  if (!c.glance) wireKnobHint(c, dial, canTurn);
+
   // D24 bindKnob dampens the trackpad inertia tail before it advances the next detent.
   let accumulated = 0, lastWheel = -Infinity, lastStep = -Infinity, gestureSteps = 0;
   dial.addEventListener('wheel', event => {
@@ -329,7 +417,8 @@ export function wireInput(c: TE) {
     }
   }, { passive: false, signal: c.abort.signal });
   let drag: { pointer: number; x: number; y: number; centerX: number; centerY: number; scale: number;
-    initial: number; model: string; subject: string; moved: boolean; hold?: number } | null = null;
+    initial: number; model: string; subject: string; moved: boolean; hold?: number;
+    rim: boolean; lastX: number; lastY: number; frozen: boolean; detent: number; travel: number } | null = null;
   /** What the knob turns: the page has moved on when this differs from where the drag began. */
   const subject = () => {
     const key = dialModel(c);
@@ -348,7 +437,6 @@ export function wireInput(c: TE) {
     if (pointer !== undefined && dial.hasPointerCapture(pointer)) dial.releasePointerCapture(pointer);
   };
   c.endKnobDrag = cancelDrag;
-  signal.addEventListener('abort', () => window.clearTimeout(drag?.hold), { once: true });
   dial.addEventListener('pointerdown', event => {
     const key = dialModel(c);
     if (!canTurn() || !event.isTrusted || event.button !== 0 || !key?.ladder || drag) return;
@@ -356,12 +444,16 @@ export function wireInput(c: TE) {
     const initial = Math.max(0, key.ladder.efforts.indexOf(c.preview ?? key.base ?? 'high'));
     event.stopPropagation();
     event.preventDefault();
-    drag = { pointer: event.pointerId, x: event.clientX, y: event.clientY, centerX: rect.x + rect.width / 2,
-      centerY: rect.y + rect.height / 2, scale: rect.width / dial.offsetWidth || 1, initial, model: c.modelID, subject: subject(), moved: false };
+    const centerX = rect.x + rect.width / 2, centerY = rect.y + rect.height / 2;
+    const scale = rect.width / dial.offsetWidth || 1;
+    const x = event.clientX - centerX, y = event.clientY - centerY;
+    drag = { pointer: event.pointerId, x: event.clientX, y: event.clientY, centerX, centerY, scale,
+      initial, model: c.modelID, subject: subject(), moved: false, rim: Math.hypot(x, y) >= 12 * scale,
+      lastX: x, lastY: y, frozen: false, detent: initial, travel: initial };
     dial.setPointerCapture(event.pointerId);
     // This is input timing. An empty animation can stall while WebKit has nothing to redraw.
     if (c.preview) drag.hold = window.setTimeout(() => {
-      if (!drag || drag.moved || !canTurn() || drag.subject !== subject()) return;
+      if (signal.aborted || !drag || drag.moved || !canTurn() || drag.subject !== subject()) return;
       c.holdingDial = true;
       c.refresh();
     }, 260);
@@ -375,10 +467,30 @@ export function wireInput(c: TE) {
     window.clearTimeout(drag.hold);
     const key = dialModel(c);
     const levels = key?.ladder?.efforts ?? [];
-    const next = levels[Math.min(levels.length - 1, Math.max(0, drag.initial + Math.round((dx - dy) / 26)))];
+    if (drag.rim) {
+      const x = event.clientX - drag.centerX, y = event.clientY - drag.centerY;
+      const { lastX, lastY } = drag;
+      drag.lastX = x; drag.lastY = y;
+      const moveX = x - lastX, moveY = y - lastY;
+      const lengthSquared = moveX * moveX + moveY * moveY;
+      if (!lengthSquared) return;
+      // As in the prototype, a chord through the centre re-bases the grip instead of adding half a turn.
+      const closest = Math.max(0, Math.min(1, -(lastX * moveX + lastY * moveY) / lengthSquared));
+      if (drag.frozen || Math.hypot(lastX + closest * moveX, lastY + closest * moveY) <= 6 * drag.scale) {
+        drag.frozen = Math.hypot(x, y) < 10 * drag.scale;
+        return;
+      }
+      const delta = (Math.atan2(x, -y) - Math.atan2(lastX, -lastY) + 3 * Math.PI) % (2 * Math.PI) - Math.PI;
+      drag.travel = Math.min(levels.length - 1, Math.max(0, drag.travel + delta / (Math.PI / 3)));
+      while (drag.travel - drag.detent >= 0.56) drag.detent++;
+      while (drag.detent - drag.travel >= 0.56) drag.detent--;
+    } else {
+      drag.detent = Math.min(levels.length - 1, Math.max(0, drag.initial + Math.round((dx - dy) / 26)));
+    }
+    const next = levels[drag.detent];
     if (next) previewEffort(c, key, next);
   }, { signal: c.abort.signal });
-  dial.addEventListener('pointerup', event => {
+  window.addEventListener('pointerup', event => {
     if (!drag || !event.isTrusted || event.pointerId !== drag.pointer) return;
     const { centerX, centerY, scale, model, moved } = drag, stale = drag.subject !== subject();
     const held = c.holdingDial;
@@ -387,13 +499,14 @@ export function wireInput(c: TE) {
     const x = (event.clientX - centerX) / scale, y = (event.clientY - centerY) / scale;
     if (Math.hypot(x, y) < 11) c.act('dial');
     else stepDial(c, x - y > 0 ? 1 : -1);
-  }, { signal: c.abort.signal });
+  }, { capture: true, signal: c.abort.signal });
   dial.addEventListener('lostpointercapture', release, { signal: c.abort.signal });
   dial.addEventListener('pointercancel', release, { signal: c.abort.signal });
   dial.addEventListener('click', event => {
     // Pointer release handles the cap geometry. Keyboard activation still returns to the effort it turns from.
     if (event.detail > 0) event.stopPropagation();
   }, { signal: c.abort.signal });
+  signal.addEventListener('abort', cancelDrag, { once: true });
   // D24 bindTiers selects on pointerdown. A keyboard or accessibility click still uses the button.
   for (const tier of c.buttons('te-detent-key')) {
     tier.addEventListener('pointerdown', event => {
@@ -413,15 +526,107 @@ export function wireInput(c: TE) {
   };
 }
 
+const activatesOnPress = (button: HTMLButtonElement) =>
+  ['te-range-key', 'te-page-key', 'te-next', 'te-alert'].includes(button.dataset.role ?? '');
+
 export function wireKeyPress(c: TE) {
   c.root.addEventListener('pointerdown', event => {
     if (!event.isTrusted || event.button !== 0 || !(event.target instanceof Element)) return;
     const button = event.target.closest<HTMLButtonElement>('button.te-key') ?? lcdRowKey(c, event.target);
     if (!button || button.disabled) return;
     pressKey(c, button);
-    if (button.dataset.role === 'te-range-key') c.act(button.dataset.act!, button);
+    if (activatesOnPress(button)) c.act(button.dataset.act!, button);
   }, { signal: c.abort.signal });
   for (const type of ['pointerup', 'pointercancel']) {
     window.addEventListener(type, () => c.root.querySelectorAll<HTMLButtonElement>('button[data-down=true]').forEach(button => releaseKey(c, button)), { signal: c.abort.signal });
   }
+}
+
+function wireKnobHint(c: TE, dial: HTMLButtonElement, canTurn: () => boolean) {
+  const hint = document.createElement('span');
+  hint.dataset.role = 'te-knob-hint';
+  hint.setAttribute('aria-hidden', 'true');
+  const { signal } = c.abort;
+  const tiers = c.buttons('te-detent-key');
+  const targets = [dial, ...tiers];
+  const names = { en: ['Low', 'Medium', 'High', 'XHigh', 'Max'], 'zh-CN': ['低', '中', '高', '超高', '最高'] };
+  let timer: number | undefined;
+  let fade: Animation | undefined;
+  let learned = false;
+  let showing = false;
+  let context = '';
+  const dismiss = () => {
+    window.clearTimeout(timer);
+    fade?.cancel();
+    showing = false;
+    hint.remove();
+  };
+  c.dismissKnobHint = dismiss;
+
+  const line = () => canTurn() && c.root.dataset.tourStep === undefined && !c.hardware && !c.preview && !c.holdingDial && !c.tapeOffset &&
+    !c.alerts && !c.more && !c.note && c.lower.querySelector<HTMLElement>(
+      '.te-quota-conclusion, .te-usage-chart > h2, .te-where-projects > h2, .te-compare-head');
+  const text = (target: HTMLButtonElement) => {
+    const locale = c.appearance.locale;
+    const english = locale === 'en';
+    if (target === dial) {
+      if (c.preview) return english ? 'Hold to see current, release to compare · Click to return' : '按住看当前，松开继续比较 · 点一下回当前';
+      if (learned) return english ? 'Turn the edge or scroll to try a tier' : '沿边转或滚动试档';
+      return english ? 'Turn the edge or drag the center vertically. Click a tier to jump.' : '沿边转，中心上下拖 · 点档位可直跳';
+    }
+    const key = dialModel(c);
+    const current = target.dataset.act === 'effort:' + key?.current;
+    const recommended = target.dataset.act === 'effort:' + key?.model.recommended;
+    return [target.getAttribute('aria-label'), names[locale][tiers.indexOf(target)],
+      recommended ? (english ? '★ recommended' : '★ 推荐') : '',
+      current ? (english ? 'current (click to return)' : '当前（点一下回到当前）')
+        : (english ? 'click to preview' : '点一下预演')].filter(Boolean).join(' · ');
+  };
+  const place = (heading: HTMLElement) => {
+    // Keep right-aligned totals and notes in place, even if the hint must truncate.
+    if (hint.parentElement !== heading) heading.append(hint);
+    const right = heading.classList.contains('te-run-out-conclusion') ? null : heading.querySelector('small');
+    hint.style.right = right ? (heading.offsetWidth - right.offsetLeft + 5) + 'px' : '0';
+    hint.style.top = (7 - heading.offsetTop) + 'px';
+  };
+  c.syncKnobHint = () => {
+    if (c.hardware) return;
+    learned ||= c.preview !== null;
+    for (const target of targets) {
+      if (target.disabled) target.removeAttribute('aria-description');
+      else target.setAttribute('aria-description', text(target));
+    }
+    const key = dialModel(c);
+    const next = JSON.stringify([c.scope, c.screenPage, c.range, c.appearance.locale, key?.model.id,
+      key?.current, key?.model.recommended, key?.ladder?.efforts]);
+    const heading = line();
+    if (!heading || next !== context) dismiss();
+    else if (showing) place(heading);
+    context = next;
+  };
+
+  for (const target of targets) {
+    target.addEventListener('pointerenter', event => {
+      if (event.pointerType !== 'mouse' || event.buttons || target.disabled || !line()) return;
+      dismiss();
+      timer = window.setTimeout(() => {
+        const heading = line();
+        if (!heading || target.disabled || !target.matches(':hover')) return;
+        showing = true;
+        hint.textContent = text(target);
+        place(heading);
+        if (c.root.dataset.reduceMotion !== 'true') {
+          fade = hint.animate([
+            { opacity: 0 }, { opacity: 1, offset: 0.03 },
+            { opacity: 1, offset: 0.97 }, { opacity: 0 },
+          ], { duration: 3000, fill: 'forwards' });
+        }
+        timer = window.setTimeout(dismiss, 3000);
+      }, 350);
+    }, { signal });
+    target.addEventListener('pointerleave', dismiss, { signal });
+  }
+  for (const event of ['pointerdown', 'keydown', 'wheel']) c.root.addEventListener(event, dismiss, { capture: true, signal });
+  window.addEventListener('blur', dismiss, { signal });
+  signal.addEventListener('abort', dismiss, { once: true });
 }
