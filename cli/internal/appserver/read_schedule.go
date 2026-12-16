@@ -41,9 +41,10 @@ type failureRecord struct {
 func (s *RefreshScheduler) Signal(signal wire.SystemSignal) {
 	// The route or the system proxy may have changed with a wake or a network report. The hook only
 	// makes the next request read the settings again; it never touches the queue, so a read held
-	// back keeps its place and runs once, with the proxy that holds when it starts.
+	// back keeps its place and runs once. It runs first, before the hold is released and the worker
+	// woken, so that read cannot start with the old proxy.
 	if s.config.NetworkChanged != nil {
-		defer s.config.NetworkChanged()
+		s.config.NetworkChanged()
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -282,6 +282,57 @@ func TestAProxyChangeInAHoldIsUsedByTheHeldReadOnce(t *testing.T) {
 	r.want(8 * time.Second)
 }
 
+// The cache is dropped before the signal releases the hold: a read the signal frees must not be
+// able to start while the old proxy is still cached.
+func TestTheProxyIsDroppedBeforeTheNetworkReturnReleasesTheHeldRead(t *testing.T) {
+	const off = "<dictionary> {\n  HTTPSEnable : 0\n}\n"
+	const on = "<dictionary> {\n  HTTPSEnable : 1\n  HTTPSPort : 7891\n  HTTPSProxy : proxy.example.com\n}\n"
+	var textMu sync.Mutex
+	text := off
+	resolver := &netproxy.Resolver{Getenv: func(string) string { return "" }, Now: func() time.Time { return time.Unix(1000, 0) },
+		ReadSystem: func() string { textMu.Lock(); defer textMu.Unlock(); return text }}
+	proxyNow := func() string {
+		req, _ := http.NewRequest(http.MethodGet, "https://api.example.com/", nil)
+		u, err := resolver.Proxy(req)
+		if err != nil || u == nil {
+			return ""
+		}
+		return u.Host
+	}
+	proxyNow() // the old settings are cached
+	entered, release := make(chan struct{}), make(chan struct{})
+	var pause atomic.Bool
+	r := newScheduleRig(t)
+	r.networkChanged = func() {
+		if pause.Load() {
+			close(entered)
+			<-release // the invalidation is paused at the network return
+		}
+		resolver.Refresh()
+	}
+	var used []string
+	r.during = func() { used = append(used, proxyNow()) }
+	r.engine(wire.SystemSignal{Kind: wire.SignalNetworkLost, AgoMs: 2000})
+	r.at(5 * time.Second)
+	r.want() // held for the lost network
+	textMu.Lock()
+	text = on
+	textMu.Unlock()
+	pause.Store(true)
+	done := make(chan struct{})
+	go func() { r.s.Signal(wire.SystemSignal{Kind: wire.SignalNetworkReturned}); close(done) }()
+	<-entered
+	r.settle()
+	r.want() // the hold is not released before the cache is dropped
+	close(release)
+	<-done
+	r.settle()
+	r.want(5 * time.Second)
+	if len(used) != 1 || used[0] != "proxy.example.com:7891" {
+		t.Fatalf("proxy used by the held read: %v", used)
+	}
+}
+
 func TestALateUnlockHasNoQuietTimeLeft(t *testing.T) {
 	r := newScheduleRig(t)
 	r.engine(wakeAgo(time.Minute))
