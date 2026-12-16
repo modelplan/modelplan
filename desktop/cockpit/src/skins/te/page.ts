@@ -47,8 +47,6 @@ export interface TEPage {
   render(c: TE, v: PageContext): PageView | undefined;
   onReselect?(): void;
   onLeave?(): void;
-  /** A new delivery arrived from the host. */
-  onDelivery?(now: number): void;
   /** The next instant this page's reading changes by itself; Infinity when it never does. */
   nextDeadline?(c: TE): number;
   clear?(): void;
