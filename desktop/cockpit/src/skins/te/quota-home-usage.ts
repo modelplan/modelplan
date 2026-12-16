@@ -9,12 +9,18 @@ import type { TE } from './state.js';
 import { escapeHTML as html } from './tape.js';
 import { quotaUsageView, usageNumber } from './usage-data.js';
 
-export function renderHomeUsage(c: TE, currentDay: boolean) {
+export function renderHomeUsage(c: TE, currentDay: boolean, countedAt: number) {
   const locale = c.appearance.locale;
   const words = teHomeQuotaWords[locale], usageWords = teUsageWords[locale];
   const range = teRangeNames[locale][c.range];
   const page = tePageNames[locale][1];
-  const { values, todaySpend } = quotaUsageView(c.model?.data, c.rows, currentDay, c.range);
+  // Q20: after local midnight today has no record yet (not "this vendor gives no usage"); 7 and 30 days keep the last figures, dated.
+  const newDay = !currentDay && c.range === 'today';
+  // D895 B2: this narrow column leaves out the year ("As of Nov 4"); the hover text keeps it.
+  const stamped = !currentDay && c.range !== 'today' && Number.isFinite(countedAt);
+  const { values, todaySpend } = quotaUsageView(c.model?.data, c.rows, currentDay, c.range, stamped);
+  const asOf = stamped ? usageWords.asOf.replace('{date}', new Date(countedAt).toLocaleDateString(locale, { month: 'short', day: 'numeric' })) : '';
+  const asOfTitle = stamped ? usageWords.asOf.replace('{date}', new Date(countedAt).toLocaleDateString(locale, { year: 'numeric', month: 'short', day: 'numeric' })) : '';
 
   function reading(row: QuotaRow, single: boolean) {
     const usage = values.get(row.id);
@@ -26,6 +32,8 @@ export function renderHomeUsage(c: TE, currentDay: boolean) {
           '</sup></b><small class="te-home-line-two">' + c.text('payAsYouGo') + ' · ' + c.text('noReset') + '</small>';
       }
     }
+    // D895 B1: English breaks the sentence over two lines ("Nothing recorded" / "today yet"); Chinese is one line.
+    if (newDay) return usageWords.noTodayHome.map((line, index) => '<small class="te-home-line-' + (index ? 'two' : 'one') + '">' + html(line) + '</small>').join('');
     if (!usage) return '<small class="te-home-line-one">' + usageWords.noRecord +
       '</small><small class="te-home-line-two">' + words.noUsageSource + '</small>';
     const [amount, suffix] = usageNumber(usage.tokens);
@@ -36,8 +44,9 @@ export function renderHomeUsage(c: TE, currentDay: boolean) {
     const estimate = usage.usd === null ? '' : estCostText(usage.usd);
     return '<b class="te-home-line-one' + (usage.tokens === 0 ? ' te-muted' : '') + '"' + title + '>' + amount +
       ' <sup>' + [suffix, unit].filter(Boolean).join(' ') + '</sup></b>' +
-      (estimate ? '<small class="te-home-line-two">' + html(estimate) + ' ' + usageWords.estimate + '</small>' :
-        usage.tokens === 0 ? '<small class="te-home-line-two">' + words.unusedRange + '</small>' : '');
+      (asOf ? '<small class="te-home-line-two" data-role="quota-home-as-of" title="' + html(asOfTitle) + '">' + html(asOf) + '</small>' :
+        estimate ? '<small class="te-home-line-two">' + html(estimate) + ' ' + usageWords.estimate + '</small>' :
+        usage.tokens === 0 ? '<small class="te-home-line-two" title="' + html(words.unusedRangeTitle) + '">' + html(words.unusedRange) + '</small>' : '');
   }
 
   function detail(row: QuotaRow) {
