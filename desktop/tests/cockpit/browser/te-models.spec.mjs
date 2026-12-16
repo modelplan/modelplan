@@ -1111,6 +1111,87 @@ test.describe('B5-KNOB localized comparison', () => {
   }
 });
 
+test('B5-KNOB: both finishes and languages align every detent and reset to the comparison baseline', async ({ page }, testInfo) => {
+  test.setTimeout(60000);
+  const { data } = ownerModels();
+  const receive = await openOwnerModels(page, withoutCurrentEfforts(data));
+  await page.locator('[data-act=page3]').click();
+  const deck = page.locator('[data-role=te-deck]');
+  const dial = deck.locator('[data-role=te-dial]');
+  const badge = deck.locator('.te-compare-head .te-badge');
+  const tiers = ['L', 'M', 'H', 'XH', 'MAX'];
+
+  async function expectDetent(tier) {
+    await expect(deck.locator('[data-role=te-detent].current')).toHaveText(tier);
+    const error = await deck.evaluate((node, selected) => {
+      function centre(selector) {
+        const { x, y, width, height } = node.querySelector(selector).getBoundingClientRect();
+        return [x + width / 2, y + height / 2];
+      }
+      const [x, y] = centre('.te-dial-index');
+      const [pointerX, pointerY] = centre('.te-dial-index i');
+      const [markX, markY] = centre(`.te-dial-lamp[data-level="${selected}"]`);
+      const dx = markX - x, dy = markY - y;
+      const px = pointerX - x, py = pointerY - y;
+      return dx * px + dy * py > 0 ? Math.abs(dx * py - dy * px) / Math.hypot(px, py) : Infinity;
+    }, tier);
+    expect(error, `${tier} pointer distance from the lamp centre`).toBeLessThan(0.5);
+  }
+
+  for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
+    for (const locale of ['en', 'zh-CN']) {
+      await test.step(`${finish} ${locale}`, async () => {
+        const zh = locale === 'zh-CN';
+        const recommended = zh ? '推荐档 ★M' : 'Recommended ★M';
+        const current = zh ? '当前 H' : 'Now H';
+        const preview = zh ? '预演 ' : 'Preview ';
+        expect(await receive('appearance', { ...appearance, locale, theme, reduceMotion: true })).toBe(true);
+        expect(await receive('display', { data })).toBe(true);
+        await expect(deck).toHaveAttribute('data-finish', finish);
+        await expect(page.locator('html')).toHaveAttribute('lang', locale);
+        await expect(dial).toBeEnabled();
+        await expect(badge).toHaveText(recommended);
+        await expectDetent('M');
+
+        await dial.hover();
+        await page.mouse.wheel(0, 60);
+        await expect(badge).toHaveText(preview + 'L');
+        await expectDetent('L');
+        await dial.click();
+        await expect(badge).toHaveText(recommended);
+        await expectDetent('M');
+
+        await dial.press('ArrowLeft');
+        for (const tier of tiers.slice(1)) {
+          await dial.press('ArrowRight');
+          await expectDetent(tier);
+          if (['XH', 'MAX'].includes(tier) && zh === (finish === 'black')) {
+            await deck.getByRole('button', { name: tier, exact: true }).click();
+            await expect(badge).toHaveText(preview + tier);
+            await page.mouse.move(0, 0);
+            await deck.screenshot({ path: testInfo.outputPath(`x133-${finish}-${locale}-${tier.toLowerCase()}.png`) });
+          }
+        }
+        for (const tier of tiers.slice(0, -1).reverse()) {
+          await dial.press('ArrowLeft');
+          await expectDetent(tier);
+        }
+        await dial.click();
+        await expect(badge).toHaveText(recommended);
+
+        expect(await receive('display', { data: withEffortComparisons(ownerModels().data) })).toBe(true);
+        await expect(badge).toHaveText(current);
+        await expectDetent('H');
+        await dial.press('ArrowRight');
+        await expect(badge).toHaveText(preview + 'XH');
+        await dial.click();
+        await expect(badge).toHaveText(current);
+        await expectDetent('H');
+      });
+    }
+  }
+});
+
 test('ruling-1216-A2-A3: the bar scale is fixed over the ladder (the frame never moves) and the values read x1.0, two decimals below x0.2', async ({ page }) => {
   const { data } = ownerModels();
   await openOwnerModels(page, withEffortComparisons(data));
