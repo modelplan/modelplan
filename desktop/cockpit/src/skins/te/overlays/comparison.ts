@@ -37,13 +37,14 @@ function abilityChange(change: number | null | undefined) {
 export function compare(c: TE, key: ModelKey, markCurrent = false, hint = '') {
   const showing = c.preview && !c.holdingDial;
   const effort = showing ? c.preview : key.current;
-  const target = key.ladder?.targets.find(target => target.effort === effort);
-  const speed = target?.speedRatio ?? null;
-  const scale = barScale(key.ladder?.targets ?? []);
+  const targets = key.ladder?.targets ?? [];
+  const target = targets.find(target => target.effort === effort);
+  const currentTarget = showing ? targets.find(target => target.effort === key.current) : target;
+  const scale = barScale(targets);
   const measures = [
-    [c.text('ability'), abilityChange(target?.abilityPercent), scale.ability(target?.abilityPercent), target ? scale.ability(0) : 0],
-    [c.text('cost'), multiplier(target?.costRatio), scale.cost(target?.costRatio), target ? scale.cost(1) : 0],
-    [c.text('speed'), multiplier(speed), scale.speed(speed), target ? scale.speed(1) : 0],
+    [c.text('ability'), abilityChange(target?.abilityPercent), scale.ability(target?.abilityPercent), scale.ability(currentTarget?.abilityPercent)],
+    [c.text('cost'), multiplier(target?.costRatio), scale.cost(target?.costRatio), scale.cost(currentTarget?.costRatio)],
+    [c.text('speed'), multiplier(target?.speedRatio), scale.speed(target?.speedRatio), scale.speed(currentTarget?.speedRatio)],
   ] as const;
   const words = teModelWords[c.appearance.locale];
   const star = markCurrent && !showing && effort === key.model.recommended ? '<i class="star">★</i>' : '';
