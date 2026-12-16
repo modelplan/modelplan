@@ -5007,6 +5007,28 @@
       ],
       "type": "object"
     },
+    "QuotaAvailabilityNotice": {
+      "additionalProperties": false,
+      "properties": {
+        "detail": {
+          "$ref": "#/$defs/Text"
+        },
+        "heading": {
+          "$ref": "#/$defs/Text"
+        },
+        "priority": {
+          "type": "integer"
+        },
+        "showWithAvailable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "priority",
+        "heading"
+      ],
+      "type": "object"
+    },
     "QuotaCell": {
       "additionalProperties": false,
       "properties": {
@@ -5023,6 +5045,9 @@
     "QuotaDisplay": {
       "additionalProperties": false,
       "properties": {
+        "availabilityNotice": {
+          "$ref": "#/$defs/QuotaAvailabilityNotice"
+        },
         "available": {
           "type": "boolean"
         },

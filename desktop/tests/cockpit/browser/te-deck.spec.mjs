@@ -1419,6 +1419,47 @@ test('P2-44 the empty state names the tool this Mac has and one key goes to that
   expect(await page.evaluate(() => window.sent.at(-1))).toMatchObject({ action: 'openSettingsRow', key: 'codex' });
 });
 
+test.describe('D791 beta.5 expired-reading conclusion', () => {
+  test.use({ deviceScaleFactor: 2 });
+  for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) {
+    test(`expired, mixed and current readings (${theme}, ${locale})`, async ({ page }) => {
+      const { receive } = await open(page, theme, { appearance: { ...appearance, theme, locale, reduceMotion: true } });
+      const data = readings();
+      data.projection.rows = data.projection.rows.slice(0, 2);
+      const zh = locale === 'zh-CN';
+      const heading = page.locator('.te-quota-conclusion');
+      const expired = zh ? '读数已过期' : 'Readings are out of date';
+      const sendReadings = async (expiredCount, left) => {
+        for (const [index, row] of data.projection.rows.entries()) {
+          const account = row.accounts[0];
+          for (const window of account.windows) {
+            window.displayUntil = index < expiredCount ? now.toISOString() : account.freshUntil;
+            window.remainingPercent = left;
+          }
+        }
+        expect(await receive('display', { data })).toBe(true);
+      };
+
+      await sendReadings(2, 0);
+      await expect(heading).toHaveText(expired);
+      const nextRead = page.getByText(zh ? '下次成功读取后更新' : 'Updates after the next successful read.', { exact: true });
+      await expect(nextRead).toBeVisible();
+      expect(await heading.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      if (process.env.FIRST_RUN_SHOTS) {
+        const finish = theme === 'day' ? 'silver' : 'black';
+        await page.screenshot({ animations: 'disabled', path: `${process.env.FIRST_RUN_SHOTS}/expired-deck-${finish}-${zh ? 'zh' : 'en'}.png` });
+      }
+
+      await sendReadings(1, 60);
+      await expect(heading).toHaveText(expired);
+      await sendReadings(0, 0);
+      await expect(heading).toHaveText(zh ? '现在没有能用的订阅' : 'Nothing available right now');
+      await sendReadings(0, 60);
+      await expect(heading).toHaveText(zh ? /^能用：/ : /^Available:/);
+    });
+  }
+});
+
 test.describe('P2-44 shared empty state pictures', () => {
   test.use({ deviceScaleFactor: 2 });
   for (const form of ['deck', 'glance']) for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) {
@@ -1440,6 +1481,14 @@ test.describe('P2-44 shared empty state pictures', () => {
         expect(await receive('detected', { tools: detected })).toBe(true);
         const action = state === 'detected' ? /Subscriptions › Connect…|订阅管理 › 接入…/ : /^(Connect|接入)… ⏎$/;
         await expect(page.getByRole('button', { name: action })).toBeVisible();
+        const brand = page.locator('.te-brand');
+        await expect(brand).toBeVisible();
+        await brand.evaluate(async el => {
+          const image = new Image();
+          image.src = getComputedStyle(el).backgroundImage.slice(5, -2);
+          await image.decode();
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        });
         await page.screenshot({ animations: 'disabled', path: `${process.env.FIRST_RUN_SHOTS}/empty-${state}-${form}-${theme === 'day' ? 'silver' : 'black'}-${locale === 'en' ? 'en' : 'zh'}.png` });
       }
     });

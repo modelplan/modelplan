@@ -40,8 +40,10 @@ test('P2-44 step 1 is the promise: four items, no header of its own, no Allow al
   expect(place.screen).toEqual([0, 0]);
   expect(place.title).toEqual([20, 16]);
   expect(place.kv[0]).toBe(20);
-  await expect(page.locator('.te-first-promise h2')).toHaveText('ModelPlan 只读额度');
+  await expect(page.locator('.te-first-promise h2')).toHaveText('ModelPlan 只读额度和用量');
+  await expect(page.getByText('过往用量：请求数、令牌数、模型、时间、档位和速度')).toBeVisible();
   await expect(page.getByText('没有“全部允许”')).toBeVisible();
+  await expect(page.getByText('首次最多导入 30 天。', { exact: false })).toBeVisible();
   await expect(page.getByRole('button')).toHaveCount(0);
 });
 
@@ -89,7 +91,7 @@ test('P2-44 step 3 shows the first numbers, names what is not connected, and say
   await expect(page.locator('.te-first-reading')).toHaveCount(2);
   await expect(page.locator('[data-first-row=codex]')).toContainText('Weekly 62% · resets Fri 09:00');
   await expect(page.locator('.te-first-note')).toHaveCount(2);
-  await expect(page.getByText('Past usage of the tools you just allowed is imported in the background')).toBeVisible();
+  await expect(page.getByText('First run imports up to 30 days.', { exact: false })).toBeVisible();
   expect(await page.evaluate(value => window.modelPlanTEPanel.receive(value), base('en', 'day', 3, { subscriptionTools: tools(), firstRunHistory: false }))).toBe(true);
   await expect(page.locator('.te-first-note')).toHaveCount(1);
   await expect(page.getByText('Past usage')).toHaveCount(0);

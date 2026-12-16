@@ -38,9 +38,10 @@ export function firstRunPanel(post: (message: string) => void) {
       spoken === label ? '' : ` aria-label="${html(spoken)}"`}>${html(label)}</button>`;
 
   function promise(words: Words) {
-    const kv = (term: string, text: string) => `<div class="te-first-kv"><i>${term}</i><span>${text}</span></div>`;
+    const kv = (term: string, lines: string[]) => `<div class="te-first-kv"><i>${term}</i><span>${lines.map(html).join('<br>')}</span></div>`;
     return `<div class="te-first-promise"><h2>${words.promiseTitle}</h2><p class="te-first-lead">${words.promiseLead}</p>
-      ${kv(words.reads, words.readsText)}${kv(words.where, words.whereText)}${kv(words.keeps, words.keepsText)}${kv(words.never, words.neverText)}
+      ${kv(words.reads, [words.readsText, words.usageText])}${kv(words.where, [words.whereText])}
+      ${kv(words.keeps, [words.keepsText, words.historyKept])}${kv(words.never, [words.neverText])}
       <p class="te-first-lead te-first-last">${words.promiseNext}</p></div>`;
   }
 
@@ -74,7 +75,7 @@ export function firstRunPanel(post: (message: string) => void) {
       const detail = selected ? `<div class="te-first-detail">
         <p><i>${words.detailReads}</i>${html(keychain ? words.quotaToken : subscription.quotaEndpoint)}</p>
         <p><i>${keychain ? words.keychain : words.detailWhere}</i>${html(keychain ? words.keychainNote : location || subscription.signIn)}</p>
-        <p><i>${words.detailKeeps}</i>${html(words.detailStorage)}</p>
+        <p><i>${words.detailKeeps}</i>${html([words.detailStorage, words.usageText].join(locale === 'zh-CN' ? '。' : ' '))}</p>
         <p><i>${words.detailNever}</i>${html(fill(words.detailLimits, { name: tool.name }))}</p></div>` : '';
       return `<div class="te-intro-row" data-first-row="${html(tool.id)}" data-open="${selected}">
         <button type="button" class="te-sub-summary" data-first-action="open" data-first-id="${html(tool.id)}" aria-expanded="${selected}">
@@ -97,7 +98,7 @@ export function firstRunPanel(post: (message: string) => void) {
     const rows = done.map(tool => `<div class="te-first-reading" data-first-row="${html(tool.id)}"><span class="te-sub-mark">${brand(tool.tool ?? tool.id, tool.name)}</span>
       <b>${html([tool.name, tool.plan].filter(Boolean).join(' · '))}</b><span>${html(readout(words, locale, tool))}</span></div>`).join('');
     return heading + rows + (rest.length ? `<p class="te-first-note">${html(fill(words.notConnected, { names: rest.join(words.toolSeparator) }))}</p>` : '') +
-      (history && done.length ? `<p class="te-first-note">${words.history}</p>` : '');
+      (history && done.length ? `<p class="te-first-note">${html([words.usageText, words.historyKept, words.history].join(locale === 'zh-CN' ? '。' : ' '))}</p>` : '');
   }
 
   return {

@@ -169,6 +169,56 @@ func TestQuotaDisplayTable(t *testing.T) {
 	}
 }
 
+func TestQuotaAvailabilityNotice(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		change func(*Account)
+		want   string
+	}{
+		{"fresh available", func(a *Account) {}, ""},
+		{"fresh exhausted", func(a *Account) { a.Windows[0].RemainingPercent = ptr(0.0) }, "Nothing available right now"},
+		{"expired at display deadline", func(a *Account) {
+			for i := range a.Windows {
+				a.Windows[i].DisplayUntil = q2In(0)
+			}
+		}, "Readings are out of date"},
+		{"expired quota with a separate credit balance", func(a *Account) {
+			a.Credits = &Credits{Balance: ptr(50.0)}
+			for i := range a.Windows {
+				a.Windows[i].DisplayUntil = q2In(0)
+			}
+		}, "Readings are out of date"},
+		{"expired after rebuilding the snapshot", func(a *Account) {
+			a.ValueState, a.Windows, a.FreshUntil = ValueStateNone, nil, nil
+			a.expiredQuotaReading = true
+		}, "Readings are out of date"},
+		{"expired retained reading", func(a *Account) {
+			a.ObservedAt, a.ValueState = q2In(-RetainedAvailability-time.Millisecond), ValueStateRetained
+		}, "Readings are out of date"},
+		{"last read reported no quota", func(a *Account) {
+			a.ValueState, a.Windows, a.ObservedAt = ValueStateNone, nil, q2In(-2*time.Hour)
+		}, "Quota availability is unknown"},
+		{"never read", func(a *Account) {
+			a.ValueState, a.Windows, a.FreshUntil, a.ObservedAt = ValueStateNone, nil, nil, nil
+		}, "Quota availability is unknown"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			row, account := q2Base()
+			c.change(&account)
+			notice := decideQuota(row, account, q2Now).AvailabilityNotice
+			if notice == nil && c.want == "" {
+				return
+			}
+			if notice == nil || notice.Heading.EN != c.want {
+				t.Fatalf("notice = %+v, want %q", notice, c.want)
+			}
+			if notice.ShowWithAvailable && (notice.Detail == nil || notice.Detail.EN != "Updates after the next successful read.") {
+				t.Fatalf("expired notice has no next-read detail: %+v", notice)
+			}
+		})
+	}
+}
+
 // The order is the conclusion line's: the one that lasts longest first, then the most left; pay-as-you-go last.
 func TestQuotaDisplayOrder(t *testing.T) {
 	order := func(change func(*Row, *Account)) string {

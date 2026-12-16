@@ -47,7 +47,14 @@
               {},
               {}
             ],
-            "windows": []
+            "windows": [],
+            "availabilityNotice": {
+              "priority": 2,
+              "heading": {
+                "en": "Quota availability is unknown",
+                "zh": "暂不清楚哪些订阅可用"
+              }
+            }
           }
         ]
       }

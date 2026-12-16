@@ -142,7 +142,8 @@ test('P2-44 B first run 3 gives Keychain instructions and a file location', asyn
 test('P2-44 B first run 4 discloses imported history in the Keeps row', async ({ page }) => {
   await firstRun(page, 2);
   await expect(page.locator('.te-first-detail p').nth(2))
-    .toHaveText('保存窗口、余量、重置时间，过往用量的次数、模型和时间，去掉身份信息');
+    .toContainText('过往用量：请求数、令牌数、模型、时间、档位和速度');
+  await expect(page.locator('.te-first-detail p').nth(2)).toContainText('只保存在这台 Mac');
 });
 
 test('P2-44 B first run 5 uses the selected provider in the no-upload statement', async ({ page }) => {

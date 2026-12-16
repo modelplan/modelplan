@@ -23,7 +23,7 @@ export const teSubscriptionWords = {
     signIn: 'See the native consent details for this tool’s reading locations',
     storage: 'Windows, remaining amounts, reset times (without identity information)',
     limits: 'No upload of quota history or changes to your tool settings',
-    footer: 'Reads only quota endpoints · keeps windows, amounts and reset times on this Mac · uploads nothing · changes no tool settings',
+    footer: 'Quota and any allowed usage history stay on this Mac. No uploads or changes to tool settings.',
   },
   'zh-CN': {
     move: '调整 {name} 的顺序', alias: '编辑别名…', detected: '本机找到，还没接入',
@@ -48,6 +48,6 @@ export const teSubscriptionWords = {
     signIn: '在原生授权说明里查看这家的读取位置',
     storage: '窗口、余量、重置时间（去掉身份信息）',
     limits: '不上传额度历史，不改任何工具的设置',
-    footer: '只读额度相关的接口 · 只在这台 Mac 上存窗口、余量、重置时间 · 不上传 · 不改任何工具的设置',
+    footer: '额度和获准读取的用量历史只留在这台 Mac。不上传，也不改工具设置',
   },
 } as const;

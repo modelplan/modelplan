@@ -715,7 +715,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-first-promise h2 { margin:0 0 4px; font:700 14px/18px var(--te-font) }
 .te-first-lead { margin:0 0 8px; color:var(--te-muted) }
 .te-first-last { margin:16px 0 0 }
-.te-first-kv { display:grid; grid-template-columns:56px minmax(0,1fr); align-items:center; height:40px; border-bottom:1px solid #1a1a1b }
+.te-first-kv { display:grid; grid-template-columns:56px minmax(0,1fr); align-items:center; min-height:40px; padding-block:4px; border-bottom:1px solid #1a1a1b }
 .te-first-kv i { font-style:normal; color:var(--te-muted) }
 .te-first-kv span { font-weight:700 }
 .te-intro-row { display:grid; grid-template-columns:minmax(0,1fr) 120px 104px; column-gap:8px; align-items:center;
