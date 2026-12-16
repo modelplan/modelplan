@@ -126,6 +126,14 @@ func (r *Resolver) system() Settings {
 	return r.settled
 }
 
+// Refresh drops the cached system settings, so the next request that needs them reads them again. A wake or a
+// network change is when they most likely differ.
+func (r *Resolver) Refresh() {
+	r.mu.Lock()
+	r.read = false
+	r.mu.Unlock()
+}
+
 // Proxy has the signature of http.Transport.Proxy.
 func (r *Resolver) Proxy(req *http.Request) (*url.URL, error) {
 	host := strings.ToLower(req.URL.Hostname())

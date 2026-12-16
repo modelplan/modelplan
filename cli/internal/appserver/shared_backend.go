@@ -100,6 +100,8 @@ type SharedBackend struct {
 	// scheduler's one-use memory callback and are never persisted here.
 	CredentialSink  CredentialReceiver
 	RefreshDeadline func(string) (time.Time, bool, bool)
+	// WithholdFailures is the read schedule's say on which failures the rows show (spec #13).
+	WithholdFailures func(*rows.Input, string)
 
 	// publicationChanged wakes the app's publication scheduler (see SetPublicationChanged).
 	publicationChanged atomic.Pointer[func()]
@@ -369,6 +371,9 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 		}
 	}
 	in.Consents = consents
+	if b.WithholdFailures != nil && !changed {
+		b.WithholdFailures(&in, p.Cache)
+	}
 	projection := rows.Build(in)
 	var resetEvents *[]rows.ResetEvent
 	var publicModels []digest.Model

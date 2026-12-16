@@ -524,6 +524,9 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 	}
 	observed := filepath.Join(p.Cache, "observed")
 	if _, err := os.Stat(observed); os.IsNotExist(err) {
+		if err := eraseReadSchedule(p.Cache, tool); err != nil {
+			return err
+		}
 		if tool == "codex" {
 			forgetCodexRollouts()
 		}
@@ -583,6 +586,9 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 		if err := localusage.ForgetProductionHistoryLocked(p.Cache, tool); err != nil {
 			return err
 		}
+	}
+	if err := eraseReadSchedule(p.Cache, tool); err != nil {
+		return err
 	}
 	if tool == "codex" {
 		// Sampling 11-20 S1 follow-up: disconnecting Codex or erasing any of its scopes leaves
