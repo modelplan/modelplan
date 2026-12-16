@@ -817,7 +817,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       pullBackMostlyOffScreenOrigin()
       applyLayout()
       // The catalogue may have arrived between a hidden load and the first open.
-      if deck != nil && !freshnessHasRendered { publishBusyShell() }
+      if deck != nil && !freshnessHasRendered { publishShellStatus() }
       publishPluginState()
       installOutsideMonitors()
       let target = panel.frame
@@ -1317,7 +1317,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
         }
         let wasWaiting = awaitingFirstReading
         freshnessHasRendered = true
-        if wasWaiting { publishBusyShell() }
+        if wasWaiting { publishShellStatus() }
         if shown, rendersSinceOpen < 2 {
           rendersSinceOpen += 1
           CockpitTimingLog.record("open rendered n=\(rendersSinceOpen) clickMs=\(CockpitTimingLog.sinceClick())")
