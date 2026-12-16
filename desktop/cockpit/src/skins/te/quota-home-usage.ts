@@ -60,7 +60,7 @@ export function renderHomeUsage(c: TE, currentDay: boolean, countedAt: number) {
     const share = compatible.length === values.size ?
       words.shareOf(Math.round(100 * usage.tokens / total), compatible.length) : '';
     return '<span class="te-home-usage-detail" role="cell">' +
-      (model ? '<small class="te-home-line-one">' + words.mainModel + ' ' + html(model.model.name) + ' ' + star + html(effort) + '</small>' : '') +
+      (model ? '<small class="te-home-line-one" title="' + html(model.model.name) + '">' + words.mainModel + ' ' + html(model.model.name) + ' ' + star + html(effort) + '</small>' : '') +
       '<small class="te-home-line-two">' + (share ? html(share) + ' · ' : '') + '<button type="button" data-act="page1">' + html(words.seeUsage.replace('{page}', page)) +
       '</button></small></span>';
   }

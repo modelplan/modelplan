@@ -223,7 +223,33 @@
                 "nextChangeAt": "2026-10-29T12:00:00.123456789Z"
               }
             ],
-            "nextChangeAt": "2026-10-29T12:00:00.123456789Z"
+            "nextChangeAt": "2026-10-29T12:00:00.123456789Z",
+            "quotaDisplay": [
+              {
+                "from": "2026-10-29T12:00:00Z",
+                "state": "runs_out",
+                "available": true,
+                "payAsYouGo": false,
+                "readingUsable": true,
+                "order": "00812500000000040.00",
+                "limitingWindowId": "weekly",
+                "tightestWindowId": "weekly",
+                "cells": [
+                  {},
+                  {
+                    "windowId": "weekly",
+                    "scoped": true
+                  }
+                ],
+                "windows": [
+                  {
+                    "id": "weekly",
+                    "state": "runs_out",
+                    "runsOutAt": "2026-10-29T12:00:00Z"
+                  }
+                ]
+              }
+            ]
           }
         ],
         "expiresAt": "2026-10-29T12:00:00.123456789Z",
@@ -254,7 +280,33 @@
               }
             }
           }
-        }
+        },
+        "quotaDisplay": [
+          {
+            "from": "2026-10-29T12:00:00Z",
+            "state": "runs_out",
+            "available": true,
+            "payAsYouGo": false,
+            "readingUsable": true,
+            "order": "00812500000000040.00",
+            "limitingWindowId": "weekly",
+            "tightestWindowId": "weekly",
+            "cells": [
+              {},
+              {
+                "windowId": "weekly",
+                "scoped": true
+              }
+            ],
+            "windows": [
+              {
+                "id": "weekly",
+                "state": "runs_out",
+                "runsOutAt": "2026-10-29T12:00:00Z"
+              }
+            ]
+          }
+        ]
       }
     ],
     "rowsSummary": {

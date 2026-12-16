@@ -901,7 +901,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
       }
       if let glance = self.glancePage, self.glanceReplyID != nil {
         self.glanceReplyID = nil
-        await glance.clearPrivateViews(adopting: context); glance.updateScope(self.selectedScope)
+        await glance.clearPrivateViews(adopting: context); glance.updateScope("all")
       }
     }
     emptying = clear

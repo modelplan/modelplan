@@ -31,6 +31,9 @@ struct DeckTierTarget {
     let part: ShellLayout.Part
     unowned let input: DeckInput
     var enabled = false
+    private var tracking: NSTrackingArea?
+    private var hintTimer: Timer?
+    fileprivate var offersLockHint: Bool { id == "key-next" || id.hasPrefix("key-sub-") }
     var id: String { part.id }
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { enabled }
@@ -53,10 +56,38 @@ struct DeckTierTarget {
         return super.hitTest(point)
     }
 
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        guard offersLockHint else { return }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        guard offersLockHint, !enabled else { return }
+        hintTimer?.invalidate()
+        hintTimer = Timer.scheduledTimer(withTimeInterval: 0.35, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.input.showLockHint(self)
+            }
+        }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        hintTimer?.invalidate()
+        hintTimer = nil
+    }
+
     private func location(_ event: NSEvent) -> CGPoint { convert(event.locationInWindow, from: nil) }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {
         guard event.type == .leftMouseDown, event.window === window, event.eventNumber > 0 else { return }
+        hintTimer?.invalidate()
+        hintTimer = nil
         input.begin(self, at: location(event), forceTouch: event.associatedEventsMask.contains(.pressure))
     }
     override func mouseDragged(with event: NSEvent) { input.move(self, to: location(event)) }
@@ -179,7 +210,7 @@ struct DeckTierTarget {
     private var timer: Timer?
     private var observers: [NSObjectProtocol] = []
     private var sleepObserver: NSObjectProtocol?
-    private var disabled = Set<String>()
+    private var wakeObserver: NSObjectProtocol?
 
     private var page: WKWebView? { deck.lcd.subviews.first as? WKWebView }
 
@@ -206,6 +237,7 @@ struct DeckTierTarget {
     deinit {
         timer?.invalidate()
         if let sleepObserver { NSWorkspace.shared.notificationCenter.removeObserver(sleepObserver) }
+        if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
         for token in observers { NotificationCenter.default.removeObserver(token) }
     }
 
@@ -253,14 +285,15 @@ struct DeckTierTarget {
     func update(_ frame: HardwareFrame, previous: HardwareFrame?) {
         guard !suspended else { return }
         let lang: TEControlStrings.Language = deck.controls.presentation?.locale == .en ? .en : .zh
-        disabled = Set(frame.disabled.map(\.partId))
+        let disabled = Set(frame.disabled.map(\.partId))
+        let tourLocked = Set(frame.tour?.lockedParts ?? [])
         let reduce = deck.controls.presentation?.reduceMotion == true || deck.controls.presentation?.teMotionOff == true
         knob.reduceMotion = reduce
         lever.reduceMotion = reduce
         let real = frame.currentTier.flatMap { TEEffortLevel(code: $0.rawValue) } ?? knob.real
         let sameView = previous?.context == frame.context && previous?.viewRevision == frame.viewRevision
         let offered = TEEffortLevel.allCases.filter { !disabled.contains("knob-tier-" + $0.code.lowercased()) }
-        let enabled = !disabled.contains("knob") && frame.currentTier != nil && offered.contains(real)
+        let enabled = !tourLocked.contains("knob") && !disabled.contains("knob") && frame.currentTier != nil && offered.contains(real)
         if sameView, let held, let previous {
             let old = previous.legends?.first { $0.partId == held.id }
             let new = frame.legends?.first { $0.partId == held.id }
@@ -277,10 +310,10 @@ struct DeckTierTarget {
         }
         knob.reconcile(preview: preview)
         if let index = frame.sliderPosition, !lever.isDragging, lever.selected != index { lever.setSelected(index) }
-        if let held, disabled.contains(held.id) { cancel(.controlDisabled) }
+        if let held, tourLocked.contains(held.id) || disabled.contains(held.id) { cancel(.controlDisabled) }
         for (id, view) in parts {
             let legend = deck.controls.legends.first { $0.partId == id }
-            let reason = frame.disabled.first { $0.partId == id }?.reason
+            let reason = tourLocked.contains(id) ? frame.tour?.lockReason : frame.disabled.first { $0.partId == id }?.reason
             view.enabled = reason == nil && (view.part.kind != .knob || enabled)
             view.setAccessibilityEnabled(view.enabled)
 
@@ -294,13 +327,18 @@ struct DeckTierTarget {
                 view.setAccessibilityValue(TEControlStrings.leverValue(lever.selected, lang))
             default:
                 let brand = id.hasPrefix("key-sub-") ? legend?.icon : nil
-                var name = [legend?.text, brand, legend?.detail].compactMap { $0 }.joined(separator: " ")
+                let joinedLegend = legend?.text?.replacingOccurrences(of: "-\n", with: "-")
+                let modelName = id.hasPrefix("key-model-") ? joinedLegend?.replacingOccurrences(of: "\n", with: " ") : nil
+                var name = [modelName ?? legend?.text, brand, legend?.detail].compactMap { $0 }.joined(separator: " ")
                 if name.isEmpty, id.hasPrefix("key-model-"), let index = Int(id.dropFirst("key-model-".count)) {
                     let section = deck.controls.legends.first { $0.partId == "key-page-models" }?.text
                     name = [section, String(index)].compactMap { $0 }.joined(separator: " ")
                 }
                 if name.isEmpty, id == "key-model-more" { name = TEControlStrings.moreModelsLabel(lang) }
                 view.setAccessibilityLabel(name)
+                if id.hasPrefix("key-model-") {
+                    view.toolTip = modelName
+                }
                 view.setAccessibilityValue(frame.lamps.contains { $0.partId == id + "-lamp" && $0.state == .orange } ? 1 : 0)
             }
         }
@@ -411,8 +449,15 @@ struct DeckTierTarget {
     private func outside(_ p: CGPoint, in view: NSView) -> Double {
         hypot(max(0, -p.x, p.x - view.bounds.width), max(0, -p.y, p.y - view.bounds.height))
     }
+    func showLockHint(_ view: DeckPartView) {
+        guard !suspended, view.offersLockHint, !view.enabled,
+              let window = view.window, window.isKeyWindow else { return }
+        send(.lockedKeyHint(.init(partId: view.id)))
+    }
+
     func begin(_ view: DeckPartView, at p: CGPoint, forceTouch: Bool = false) {
         pointerPressed()
+        if !view.enabled { showLockHint(view); return }
         guard !suspended, deck.lastFrame != nil, view.enabled else { return }
         if view.part.kind == .knob, point(p, in: view).length > Self.params.knob.rimOuterRadiusPt {
             guard let level = tier(at: view.convert(p, to: deck.controls)) else { return }
@@ -579,6 +624,11 @@ struct DeckTierTarget {
             refresh()
             return true
         }
+        if down, key == "Escape", deck.lastFrame?.tour != nil {
+            if held != nil { cancel(.escape) }
+            send(.key(.init(key: "Escape", code: "Escape", modifiers: [], isRepeat: event.isARepeat)))
+            return true
+        }
         if down, key == "Escape", held != nil { cancel(.escape); return true }
         if !command && inLCD && key != "Escape" && !(key == "Tab" && focused != "lcd-main") { return false }
         if flags.contains(.control) || flags.contains(.function) && key.count == 1 { return false }
@@ -641,6 +691,10 @@ struct DeckTierTarget {
         sleepObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification,
             object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.cancel(.systemSleep) }
+            }
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification,
+            object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.deck.controls.suppressAlertAfterWake() }
             }
     }
 }
