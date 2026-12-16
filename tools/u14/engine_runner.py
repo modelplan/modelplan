@@ -66,9 +66,17 @@ def plain_smoke(binary, home):
     engine.environment['MODELPLAN_CODEX_ACCOUNT'] = 'off'
     with engine:
         hello = engine.initialize()
+        data = hello['data']
+        capabilities = data.get('capabilities') if isinstance(data, dict) else None
+        require(isinstance(capabilities, list) and all(isinstance(cap, str) for cap in capabilities),
+                'malformed-initialize-capabilities', 'initialize capabilities array', 'missing or invalid capabilities')
         require({'consent', 'rows', 'diagnostics', 'history', 'refresh', 'publication', 'plugin_install'} <=
-                set(hello['data']['capabilities']), 'production-handlers-not-linked')
-        require(hello['storeEpoch'] not in ('unavailable', ''), 'production-epoch-missing')
+                set(capabilities), 'production-handlers-not-linked')
+        version = data.get('serverVersion')
+        require(isinstance(version, str) and 0 < len(version) <= 500, 'malformed-initialize-version',
+                'nonempty server version', 'missing or invalid server version')
+        require(isinstance(hello.get('storeEpoch'), str) and hello['storeEpoch'] not in ('unavailable', ''),
+                'production-epoch-missing')
         projection = row_projection(engine.request('rows/subscribe'))
         report = cli(binary, home, ['detect', '--json'])
         expected = {tool['providerId'] for tool in report['tools'] if tool['detected']} | set(state(home)['tools'])
@@ -84,7 +92,7 @@ def plain_smoke(binary, home):
         require('U14-SYNTHETIC-CANARY' not in str(engine.messages), 'token-reflected')
         engine.shutdown()
         return {'outcome': 'pass', 'emptyState': summary['state'], 'rowIds': sorted(expected),
-                'capabilities': hello['data']['capabilities'], 'serverVersion': hello['data']['serverVersion'], 'wireMessages': engine.messages,
+                'capabilities': capabilities, 'serverVersion': version, 'wireMessages': engine.messages,
                 'proofScope': 'ordinary production constructor', 'stderrBytes': engine.stderr_bytes, 'cleanup': 'exited'}
 
 # These are fixture-owned files, never a consent/budget/credential store.

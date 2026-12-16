@@ -48,12 +48,17 @@ def run(destination, selected=None):
         raise EngineFailure('source-must-be-clean-and-committed')
     output = new_directory(destination)
     builds = output / 'build'
-    builds.mkdir(mode=0o700)
-    baseline = build_home(load_json(ROOT / 'examples/synthetic-shape.json'), output / 'home')
     evidence = output / 'reports'
     evidence.mkdir(mode=0o700)
     results, checks, failures = [], [], {}
-    tools, plain = None, None
+    baseline = plain = helper = helper_version = None
+    executed_ids = selected.intersection(ENGINE_IDS)
+    if executed_ids <= {'U14-protocol-smoke'}:
+        primary_role = 'plain'
+    elif executed_ids <= set(ADMISSION_IDS) | {'U14-protocol-smoke'}:
+        primary_role = 'providers'
+    else:
+        primary_role = 'fixture'
 
     def bind(result, roles):
         identities = tools['metadata']['binaries']
@@ -75,18 +80,32 @@ def run(destination, selected=None):
     trace = EngineDiagnostics()
     try:
         with trace:
+            trace.operation = 'prepare-build-directory'
+            builds.mkdir(mode=0o700)
+            trace.operation = 'build-home'
+            baseline = build_home(load_json(ROOT / 'examples/synthetic-shape.json'), output / 'home')
+            trace.operation = 'build-tools'
             tools = build_tools(REPO, builds)
             record('runner-build', {'outcome': 'pass', **tools['metadata']}, check=True)
+            trace.operation = 'verify-baseline'
             verify_baseline(output / 'home', baseline)
-            plain = plain_smoke(tools['plain'], output / 'home')
+            trace.operation = 'plain-smoke'
+            smoke = plain_smoke(tools['plain'], output / 'home')
+            trace.operation = 'verify-baseline'
             verify_baseline(output / 'home', baseline, mutable=('.config/modelplan/consent.json',))
-            schema_check(tools['validator'], plain.pop('wireMessages'))
-            record('unmodified-binary', bind(plain, ['plain']), check=True)
-    except (EngineFailure, OSError, subprocess.SubprocessError, ValueError) as exc:
+            trace.operation = 'wire-schema-check'
+            schema_check(tools['validator'], smoke.pop('wireMessages'))
+            trace.operation = 'bind-binaries'
+            binary = str(tools[primary_role])
+            version = smoke['serverVersion']
+            record('unmodified-binary', bind(smoke, ['plain']), check=True)
+            plain, helper, helper_version = smoke, binary, version
+    except Exception as exc:
+        # Any setup error after the evidence directory exists must reach the bundle.
         record('runner-setup', trace.failure(exc), check=True)
 
     admission_results = None
-    if tools is not None and plain is not None:
+    if plain is not None:
         for id in sorted(selected):
             if id not in ENGINE_IDS:
                 continue
@@ -136,19 +155,14 @@ def run(destination, selected=None):
                     admission_results['U2a-admission'] = result
             record(id, result)
     available = []
-    if tools is not None and plain is not None:
+    if plain is not None:
         available = ['app-server', 'engine', 'fake-providers', 'recording-transport',
                      'sensitive-queries', 'pipe-backpressure']
-    executed_ids = selected.intersection(ENGINE_IDS)
-    primary_role = 'providers' if executed_ids <= set(ADMISSION_IDS) | {'U14-protocol-smoke'} else 'fixture'
-    if executed_ids <= {'U14-protocol-smoke'}:
-        primary_role = 'plain'
-    helper = str(tools[primary_role]) if tools and plain else None
     spec = {'schemaVersion': 1, 'candidateId': 'u14-engine-' + git(REPO, 'rev-parse', 'HEAD')[:12],
             'profile': 'production-engine-recording-providers', 'intendedLevel': 'L1',
             'build': {'type': 'community', 'configuration': 'debug'},
             'sources': [{'repository': 'modelplan/modelplan', 'path': str(REPO)}],
-            'artifacts': {'app': None, 'helper': helper, 'helperVersion': plain['serverVersion'] if helper else None,
+            'artifacts': {'app': None, 'helper': helper, 'helperVersion': helper_version,
                           'officialVisualsManifest': None, 'visualBaselines': []},
             'publicationRevision': None, 'display': {'state': 'unsupported'},
             'availableCapabilities': available, 'results': results, 'checks': checks}

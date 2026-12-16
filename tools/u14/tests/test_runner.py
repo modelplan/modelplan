@@ -69,6 +69,63 @@ class PendingRetryTests(unittest.TestCase):
 
 
 class FailureEvidenceTests(unittest.TestCase):
+    def run_with_setup_failure(self, output, **patches):
+        with (mock.patch.multiple(engine_cli, **patches),
+              mock.patch.object(engine_cli, 'dirty_paths', return_value=[]),
+              mock.patch('candidate.dirty_paths', return_value=[])):
+            summary = engine_cli.run(output, ['U14-protocol-smoke'])
+        self.assertEqual(summary['checks']['runner-setup'], 'fail')
+        evidence = (output / 'reports/runner-setup.json').read_bytes()
+        manifest = load_json(output / 'bundle/manifest.json')
+        check = next(check for check in manifest['checks'] if check['id'] == 'runner-setup')
+        self.assertEqual(check['outcome'], 'fail')
+        self.assertEqual((output / 'bundle' / check['evidence'][0]['ref']).read_bytes(), evidence)
+        self.assertNotIn(b'private-canary', evidence)
+        report = json.loads(evidence)
+        self.assertLessEqual(len(report['lastEngineMessages']), 5)
+        return report, manifest
+
+    def test_malformed_initialize_reply_keeps_safe_setup_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            binary = Path(directory) / 'synthetic-engine'
+            binary.write_text(f'#!{sys.executable}\n' + '''
+import json
+request = json.loads(input())
+envelope = dict(sessionId=request['params']['sessionId'], storeEpoch='private-canary',
+                consentGeneration=0, data={})
+print(json.dumps(dict(jsonrpc='2.0', id=1, result=envelope)))
+print(json.dumps(dict(jsonrpc='2.0', method='engine/health', params=envelope)))
+''')
+            binary.chmod(0o700)
+            report, _ = self.run_with_setup_failure(Path(directory) / 'run', build_tools=mock.Mock(
+                return_value={'plain': binary, 'metadata': {}}))
+        self.assertEqual(report['operation'], 'initialize')
+        self.assertEqual(report['expected'], 'initialize capabilities array')
+        self.assertEqual(report['received'], 'missing or invalid capabilities')
+        self.assertEqual(report['lastEngineMessages'], [
+            {'kind': 'result', 'id': 1}, {'kind': 'notification', 'method': 'engine/health'}])
+
+    def test_setup_exceptions_keep_safe_evidence(self):
+        cases = (('build_home', AssertionError, 'build-home', False),
+                 ('build_tools', RuntimeError, 'build-tools', True),
+                 ('verify_baseline', AssertionError, 'verify-baseline', True),
+                 ('schema_check', TypeError, 'wire-schema-check', True))
+        with tempfile.TemporaryDirectory() as directory:
+            for stage, error, operation, has_baseline in cases:
+                with self.subTest(stage=stage):
+                    patches = {'build_tools': mock.Mock(return_value={'plain': 'fixture',
+                               'validator': 'validator', 'metadata': {}}),
+                               'plain_smoke': mock.Mock(return_value={'wireMessages': []})}
+                    patches[stage] = mock.Mock(side_effect=error('private-canary'))
+                    report, manifest = self.run_with_setup_failure(Path(directory) / stage, **patches)
+                    self.assertEqual(report['operation'], operation)
+                    self.assertEqual(report['errorCode'], error.__name__)
+                    self.assertEqual(report['expected'], 'operation completes')
+                    self.assertEqual(report['received'], 'operation failed')
+                    self.assertEqual(report['lastEngineMessages'], [])
+                    self.assertEqual(manifest['shapeBaseline'] is not None, has_baseline)
+                    self.assertEqual(manifest['artifacts']['helper']['state'], 'unsupported')
+
     def test_message_bound_records_only_safe_recent_frame_fields(self):
         with tempfile.TemporaryDirectory() as home:
             frame = rows_frame(state='/private/path', access='synthetic-account-and-token')
