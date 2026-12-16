@@ -14,6 +14,7 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/detect"
+	"github.com/modelplan/modelplan/cli/internal/localusage"
 	"github.com/modelplan/modelplan/cli/internal/publication"
 	"github.com/modelplan/modelplan/cli/internal/speed"
 	"github.com/modelplan/modelplan/cli/internal/store"
@@ -177,6 +178,9 @@ func SelectionsWithAdmission(p Paths, admission consent.Admission) ([]Selection,
 			if x, ok := by[id]; ok {
 				x.Backend = BackendOff
 				by[id] = x
+			} else if admission.CleanupPending(id) && ProviderName(id) != "" {
+				// A committed Disconnect may still be waiting to write connections.json.
+				by[id] = Selection{Provider: id, Backend: BackendOff, Origin: "consent.json"}
 			}
 			continue
 		}
@@ -457,6 +461,58 @@ func ForgetToolGuarded(p Paths, tool string, guard consent.EraseGuard) error {
 	return forgetTool(p, tool, true, false, "", "")
 }
 
+// cleanupLockWait bounds how long an erase waits for the quota-history and ledger locks. Their other
+// holders (the engine's own activity observer and history writers) keep them only briefly, so a try-lock
+// that gave up at the first contention made every retry of an owed erasure lose the same race
+// (engine Drive U3-shared-revoke-receipt, startup-cleanup-not-retried).
+var cleanupLockWait = 2 * time.Second
+
+// acquireCleanupLocks takes the observed/*.lock files and the speed ledger locks together. A round that
+// finds any of them busy releases what it took (no hold-and-wait) and tries again until wait has passed.
+func acquireCleanupLocks(cache, observed string, names []string, wait time.Duration) (func(), bool) {
+	locks := make([]func() (func(), bool), 0, len(names)+1)
+	for _, name := range names {
+		path := filepath.Join(observed, name)
+		locks = append(locks, func() (func(), bool) {
+			f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+			if err != nil {
+				return nil, false
+			}
+			f.Close()
+			return func() { os.Remove(path) }, true
+		})
+	}
+	locks = append(locks, func() (func(), bool) { return speed.LockLedgersForCleanup(cache) })
+	return waitForCleanupLocks(wait, locks...)
+}
+
+func waitForCleanupLocks(wait time.Duration, locks ...func() (func(), bool)) (func(), bool) {
+	deadline := time.Now().Add(wait)
+	for {
+		releases := make([]func(), 0, len(locks))
+		release := func() {
+			for i := len(releases) - 1; i >= 0; i-- {
+				releases[i]()
+			}
+		}
+		for _, lock := range locks {
+			unlock, ok := lock()
+			if !ok {
+				break
+			}
+			releases = append(releases, unlock)
+		}
+		if len(releases) == len(locks) {
+			return release, true
+		}
+		release()
+		if !time.Now().Before(deadline) {
+			return nil, false
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope string) error {
 	admission, err := consent.ReaderLockWait()
 	if err != nil {
@@ -469,7 +525,71 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 	if err := p.eraseGuard.Check(); err != nil {
 		return err
 	}
-	// P2-30: before the early return below, which a tool that never had a cache would take.
+	observed := filepath.Join(p.Cache, "observed")
+	if _, err := os.Stat(observed); os.IsNotExist(err) {
+		if err := eraseReadSchedule(p.Cache, tool); err != nil {
+			return err
+		}
+		if tool == "codex" {
+			forgetCodexRollouts()
+		}
+		return nil
+	}
+	locks := []string{"native.lock", "codexbar.lock", "cycles.lock", "pace.lock"}
+	if tool == "codex" {
+		locks = append(locks, "codex-account.lock")
+	}
+	releaseLocks, ok := acquireCleanupLocks(p.Cache, observed, locks, cleanupLockWait)
+	if !ok {
+		return errors.New("readings busy; retry disconnect")
+	}
+	defer releaseLocks()
+	// Manual key saves and removals also rewrite native.json. Take their lock before
+	// changing anything so that a failure to acquire it leaves the whole erase owed.
+	unlockKeys, err := lockManualKeys(p.Cache)
+	if err != nil {
+		return errors.New("readings busy; retry disconnect")
+	}
+	defer unlockKeys()
+	// Take the provider and identity writers' locks ahead of the erase, including data
+	// needed to identify the subscription references owned by this scope.
+	native := nativeReaders[tool]
+	readerFile := readerPath(p.Cache, tool)
+	removeReader := false
+	if (native == nil || native.Managed != nil) && scopeClass != consent.ExplicitKey && scopeClass != consent.Bridge {
+		if _, err := os.Stat(readerFile); err == nil {
+			unlock, ok := lockFile(readerFile+".lock", time.Now(), time.Minute)
+			if !ok {
+				return errors.New("another provider read is running")
+			}
+			defer unlock()
+			removeReader = true
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+	}
+	var openCodeRefs []string
+	if tool == "opencodego" {
+		openCodeRefs = openCodeStoreStampedRefs(p.Cache)
+	}
+	if identity || len(openCodeRefs) > 0 {
+		unlock, ok := lockFile(filepath.Join(observed, "subscriptions.lock"), time.Now(), 10*time.Second)
+		if !ok {
+			return errors.New("identity cleanup busy")
+		}
+		defer unlock()
+	}
+	// A consent reset can complete while any of the cache locks is held elsewhere.
+	// Recheck with the full lock set before mutating either the cache or its memo.
+	if err := p.eraseGuard.Check(); err != nil {
+		return err
+	}
+	if history {
+		// The history projection checks its own try-lock before removing the first file.
+		if err := localusage.ForgetProductionHistoryLocked(p.Cache, tool); err != nil {
+			return err
+		}
+	}
 	if err := eraseReadSchedule(p.Cache, tool); err != nil {
 		return err
 	}
@@ -479,34 +599,6 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 		// before (even when ModelPlan has no observed cache yet).
 		forgetCodexRollouts()
 	}
-	observed := filepath.Join(p.Cache, "observed")
-	if _, err := os.Stat(observed); os.IsNotExist(err) {
-		return nil
-	}
-	locks := []string{"native.lock", "codexbar.lock", "cycles.lock", "pace.lock"}
-	if tool == "codex" {
-		locks = append(locks, "codex-account.lock")
-	}
-	var releases []func()
-	defer func() {
-		for _, release := range releases {
-			release()
-		}
-	}()
-	for _, name := range locks {
-		path := filepath.Join(observed, name)
-		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-		if err != nil {
-			return errors.New("readings busy; retry disconnect")
-		}
-		f.Close()
-		releases = append(releases, func() { os.Remove(path) })
-	}
-	unlockLedgers, ok := speed.LockLedgersForCleanup(p.Cache)
-	if !ok {
-		return errors.New("readings busy; retry disconnect")
-	}
-	defer unlockLedgers()
 	var legacy map[string]string
 	if history {
 		if err := markHistoryCleared(p.Cache, tool); err != nil {
@@ -520,29 +612,25 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 		}
 		legacy = speed.LegacyCursorSources(p.Cache, ledgerLogRoots(p))
 	}
-	if tool == "opencodego" {
+	if len(openCodeRefs) > 0 {
 		// PRIV-11: a revoke, a key-scope Forget or a disconnect drops the store readings below but
 		// keeps identities; mark the legacy shared-basis references they carry, so a later Forget of
 		// the store scope still finds them.
-		if err := markOpenCodeStoreRefs(p.Cache, openCodeStoreStampedRefs(p.Cache), time.Now()); err != nil {
+		if err := markOpenCodeStoreRefsWithLock(p.Cache, openCodeRefs, nil); err != nil {
 			return err
 		}
 	}
 	if identity {
-		if err := forgetScopeIdentity(p.Cache, tool, scopeClass, scope); err != nil {
+		if err := forgetScopeIdentityLocked(p.Cache, tool, scopeClass, scope); err != nil {
 			return err
 		}
 	}
-	if n := nativeReaders[tool]; (n == nil || n.Managed != nil) && scopeClass != consent.ExplicitKey && scopeClass != consent.Bridge {
-		if _, err := os.Stat(readerPath(p.Cache, tool)); err == nil {
-			if err := ForgetReader(p.Cache, tool); err != nil {
-				return err
-			}
-		} else if !os.IsNotExist(err) {
+	if removeReader {
+		if err := forgetReaderLocked(p.Cache, tool); err != nil {
 			return err
 		}
 	}
-	if scopeClass != consent.Bridge && (tool != "claude" || history) {
+	if scopeClass != consent.Bridge && tool != "claude" {
 		if err := forgetProductionReaderState(p.Cache, tool, scope); err != nil {
 			return err
 		}
@@ -562,16 +650,6 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 			return err
 		}
 	}
-	// native.json is also rewritten by a manual key save or remove (manualkey.go), which holds only
-	// lockManualKeys: a refresh holds ReaderLock across its network reads, so a key change cannot wait
-	// for it. Filter the cached readings under lockManualKeys too, so a key change that read
-	// native.json before this cleanup cannot write the erased readings back after it. Lock order:
-	// see lockManualKeys.
-	unlockKeys, err := lockManualKeys(p.Cache)
-	if err != nil {
-		return errors.New("readings busy; retry disconnect")
-	}
-	defer unlockKeys()
 	names := []string{"native.json", "codexbar.json"}
 	if history || identity {
 		// A01: the quota-history ledgers' provenance sidecars name the tool's cycles too.

@@ -327,6 +327,7 @@ const REQUIRED_CHECK_PATHS = new Set([
   "desktop/native/tools/distribution/release.py", "desktop/native/tools/distribution/check_release_names.py",
   "desktop/native/tools/perf/perf_report.py", // its exit status decides a required train leg
   "tools/u10/package_candidate.py",
+  "desktop/native/tools/perf/reader_perf.py", // enforces the nightly reader and engine budgets
 ]);
 export function auditGatePath(path) {
   return !TEST_RE.test(path) && (GATE_PATH.test(path) || AUDIT_ONLY_GATE_PATHS.some((pattern) => pattern.test(path)) || REQUIRED_CHECK_PATHS.has(path));

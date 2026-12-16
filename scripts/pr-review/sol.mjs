@@ -596,6 +596,10 @@ export function compileStatus(statuses, repo) {
   const s = (statuses ?? []).find((x) => x.context === "mac-compile");
   if (!s) return { ok: false, why: "no mac-compile status" };
   if (s.state !== "success") return { ok: false, why: `mac-compile is ${s.state}` };
+  return compileStatusRun(s, repo);
+}
+
+export function compileStatusRun(s, repo) {
   const by = (b) => s.creator?.login === b.login && s.creator?.id === b.id;
   if (!by(ACTIONS_BOT) && !by(GATES_APP_BOT)) return { ok: false, why: "mac-compile status not posted by GitHub Actions or the modelplan-gates App" };
   const m = new RegExp(`^https://github\\.com/${repo.replace(/[.]/g, "\\.")}/actions/runs/(\\d+)$`).exec(s.target_url ?? "");
@@ -606,16 +610,20 @@ export function compileStatus(statuses, repo) {
 // title, set by main's run-name, names the head: "mac-compile <sha>" for a workflow_run run (from the trigger run) and
 // "mac-compile PR #<n> @ <sha>" for the owner's dispatch with the sha input (the plan job refuses a sha that is not the
 // PR head). A dispatch without the sha input proves no head.
-export function compileRunProblem(run, repo, sha, pr) {
+export function compileRunIdentityProblem(run, repo, sha, pr) {
   if (!run) return "mac-compile run not found";
   if (run.repository?.full_name !== repo) return "mac-compile run is from another repository";
   if (run.path !== ".github/workflows/mac-compile.yml") return "the status run is not mac-compile.yml";
   if (run.head_branch !== "main" || !["workflow_run", "workflow_dispatch"].includes(run.event)) return "the mac-compile run is not main's definition";
-  if (run.status !== "completed" || run.conclusion !== "success") return `the mac-compile run is ${run.conclusion ?? run.status}`;
   const title = run.event === "workflow_run" ? `mac-compile ${sha}` : `mac-compile PR #${pr} @ ${sha}`;
   if (run.display_title !== title) return "the mac-compile run was for another head";
   return null;
 }
+export function compileRunProblem(run, repo, sha, pr) {
+  return compileRunIdentityProblem(run, repo, sha, pr) ??
+    (run.status === "completed" && run.conclusion === "success" ? null : `the mac-compile run is ${run.conclusion ?? run.status}`);
+}
+
 // The head a mac-compile run compiled, and the PR a dispatch named, from its title (null when the title names none).
 export const compileRunHead = (run) => /^mac-compile (?:PR #[1-9][0-9]* @ )?([0-9a-f]{40})$/.exec(run?.display_title ?? "")?.[1] ?? null;
 export const compileRunPr = (run) => Number(/^mac-compile PR #([1-9][0-9]*) @ [0-9a-f]{40}$/.exec(run?.display_title ?? "")?.[1]) || null;
