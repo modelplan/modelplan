@@ -150,30 +150,55 @@ test.describe('Quota ranges in local time', () => {
 
     await page.clock.setFixedTime(midnight);
     expect(await receive('tick', { nowUnixMs: String(midnight.getTime()), reason: 'deadline' })).toBe(true);
-    // Q20: after local midnight today has no record yet; it is not "this vendor gives no usage".
-    await expect(reading).toContainText('Nothing recorded');
-    await expect(reading).toContainText('today yet');
+    // D895 Q20, B1: "Nothing recorded" / "today yet" in the narrow Quota column.
+    await expect(reading.locator('small')).toHaveText(['Nothing recorded', 'today yet']);
     await expect(reading).not.toContainText('Not reported');
     await expect(reading).not.toContainText('est.');
-    for (const range of ['7d', '30d']) {
+    // D895 Q20 keeps the old figures and B2 specifies "As of Nov 4" with the full date on hover.
+    for (const [range, tokens] of [['7d', '691 K tokens'], ['30d', '851 K tokens']]) {
       await page.locator(`[data-role=te-range-key][data-act="${range}"]`).press('Enter');
-      await expect(reading).toContainText('As of Nov 4');
-      await expect(reading).not.toContainText('2026');
+      await expect(reading.locator('b')).toHaveText(tokens);
+      const stamp = reading.locator('[data-role=quota-home-as-of]');
+      await expect(stamp).toHaveText('As of Nov 4');
+      await expect(stamp).toHaveAttribute('title', 'As of Nov 4, 2026');
+      const lines = await reading.locator('b, [data-role=quota-home-as-of]').evaluateAll(nodes =>
+        nodes.map(node => ({ id: node.textContent, pos: node.getBoundingClientRect().y })));
+      assertChartOrder(lines, [tokens, 'As of Nov 4'], `Quota ${range} retained value and date`);
       await expect(reading).not.toContainText('Not reported');
       await expect(reading).not.toContainText('est.');
     }
 
     // AUD-02: yesterday's kept reply drawn again after midnight is still yesterday's, and a reply that does not say
     // its day (an older engine) is not known to be today's.
+    expect(await receive('display', { data: { ...data, calculatedOn: '2026-11-04' } })).toBe(true);
+    await expect(reading.locator('b')).toHaveText('851 K tokens');
+    await expect(reading.locator('[data-role=quota-home-as-of]')).toHaveText('As of Nov 4');
+    expect(await receive('display', { data: { ...data, calculatedOn: undefined } })).toBe(true);
+    // D895 Q20 permits retained ranges with an as-of date. D794 still withholds undated figures.
+    await expect(reading.locator('b')).toHaveCount(0);
+    await expect(reading).toContainText('Not reported');
+    await expect(reading).not.toContainText('est.');
+    await page.locator('[data-role=te-subscription]').first().press('Enter');
+    const scopedReading = page.locator('[data-role=quota-home-single-usage] .te-home-usage-value');
+    await expect(scopedReading.locator('b')).toHaveCount(0);
+    await expect(scopedReading).toContainText('Not reported');
+    expect(await receive('display', { data: { ...data, calculatedOn: '2026-11-04' } })).toBe(true);
+    await expect(scopedReading.locator('b')).toHaveText('851 K tokens');
+    await expect(scopedReading.locator('[data-role=quota-home-as-of]')).toHaveText('As of Nov 4');
+    await page.locator('[data-role=te-all]').press('Enter');
+
+    await page.locator('[data-role=te-range-key][data-act=today]').press('Enter');
     for (const calculatedOn of ['2026-11-04', undefined]) {
       expect(await receive('display', { data: { ...data, calculatedOn } })).toBe(true);
-      await expect(reading).toContainText('Not reported');
+      await expect(reading.locator('small')).toHaveText(['Nothing recorded', 'today yet']);
+      await expect(reading.locator('b')).toHaveCount(0);
       await expect(reading).not.toContainText('est.');
     }
 
     scope.usage.today = measured({ tokens: 0, usd: 0 });
     data.calculatedOn = '2026-11-05';
     expect(await receive('display', { data })).toBe(true);
+    await page.locator('[data-role=te-range-key][data-act="30d"]').press('Enter');
     await expect(reading).toContainText('851 K tokens');
     await expect(reading).toContainText('≈$1.7 est.');
     await page.locator('[data-role=te-range-key][data-act=today]').press('Enter');
@@ -235,7 +260,9 @@ test.describe('AUD-02 after a change of time zone', () => {
     // 09:00 on the 5th in Tokyo is still the 4th where the engine counted.
     await page.clock.setFixedTime(new Date('2026-11-05T00:00:00Z'));
     expect(await receive('display', { data })).toBe(true);
-    await expect(reading).toContainText('Not reported');
+    // D895 Q20/B1 uses the new-day copy when the engine day does not match the local day.
+    await expect(reading.locator('small')).toHaveText(['Nothing recorded', 'today yet']);
+    await expect(reading.locator('b')).toHaveCount(0);
     data.calculatedOn = '2026-11-05';
     expect(await receive('display', { data })).toBe(true);
     await expect(reading).toContainText('300 M tokens');
@@ -282,7 +309,9 @@ test.describe('AUD-02 after a change of time zone', () => {
       return [day.getMonth() + 1, day.getDate(), day.getHours(), new Date(2026, 10, 5).toISOString()];
     })).toEqual([11, 4, 7, '2026-11-05T08:00:00.000Z']);
     expect(await receive('tick', { nowUnixMs: String(now), reason: 'deadline' })).toBe(true);
-    await expect(reading).toContainText('Not reported');
+    // D895 Q20/B1 also applies when the local day moves backward.
+    await expect(reading.locator('small')).toHaveText(['Nothing recorded', 'today yet']);
+    await expect(reading.locator('b')).toHaveCount(0);
   });
 });
 
@@ -1197,7 +1226,7 @@ test('D703: the quota tape uses vendor lanes, follows paging and can be scrubbed
   await expect(page.locator('[data-role=tape-lane]')).toHaveCount(3);
 });
 
-test('D710 N1 + Q15: a single subscription reads down its windows with their cadence and pace (above / below even pace)', async ({ page }) => {
+test('D710 N1: a single subscription reads down its windows with their cadence and pace', async ({ page }) => {
   const { receive } = await open(page);
   const data = readings();
   data.projection.rows[0].accounts[0].windows[0].remainingPercent = 10;

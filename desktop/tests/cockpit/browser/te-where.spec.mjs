@@ -210,7 +210,9 @@ test('MP1707-2 + Q20: the Where midnight tick clears both Today lists, with the 
   await page.clock.setFixedTime(midnight);
   for (const calculatedOn of ['2026-11-04', undefined]) {
     expect(await receive('display', { data: { ...usageData(), calculatedOn } })).toBe(true);
-    await expect(sessions).toContainText('No sessions recorded');
+    // D895 Q20/B1: both lists still show the full new-day sentence until a current reply arrives.
+    await expect(sessions).toHaveText('Nothing recorded today yet');
+    await expect(projects.getByText('Nothing recorded today yet', { exact: true })).toBeVisible();
     await expect(projects.locator('h2 small')).toHaveText('Today · 0 sessions');
   }
 

@@ -9,18 +9,18 @@ import type { TE } from './state.js';
 import { escapeHTML as html } from './tape.js';
 import { quotaUsageView, usageNumber } from './usage-data.js';
 
-export function renderHomeUsage(c: TE, currentDay: boolean, deliveredAt = 0) {
+export function renderHomeUsage(c: TE, currentDay: boolean, countedAt: number) {
   const locale = c.appearance.locale;
   const words = teHomeQuotaWords[locale], usageWords = teUsageWords[locale];
   const range = teRangeNames[locale][c.range];
   const page = tePageNames[locale][1];
-  const { values, todaySpend } = quotaUsageView(c.model?.data, c.rows, currentDay, c.range, true);
   // Q20: after local midnight today has no record yet (not "this vendor gives no usage"); 7 and 30 days keep the last figures, dated.
   const newDay = !currentDay && c.range === 'today';
   // D895 B2: this narrow column leaves out the year ("As of Nov 4"); the hover text keeps it.
-  const stamped = !currentDay && c.range !== 'today' && deliveredAt;
-  const asOf = stamped ? usageWords.asOf.replace('{date}', new Date(deliveredAt).toLocaleDateString(locale, { month: 'short', day: 'numeric' })) : '';
-  const asOfTitle = stamped ? usageWords.asOf.replace('{date}', new Date(deliveredAt).toLocaleDateString(locale, { year: 'numeric', month: 'short', day: 'numeric' })) : '';
+  const stamped = !currentDay && c.range !== 'today' && Number.isFinite(countedAt);
+  const { values, todaySpend } = quotaUsageView(c.model?.data, c.rows, currentDay, c.range, stamped);
+  const asOf = stamped ? usageWords.asOf.replace('{date}', new Date(countedAt).toLocaleDateString(locale, { month: 'short', day: 'numeric' })) : '';
+  const asOfTitle = stamped ? usageWords.asOf.replace('{date}', new Date(countedAt).toLocaleDateString(locale, { year: 'numeric', month: 'short', day: 'numeric' })) : '';
 
   function reading(row: QuotaRow, single: boolean) {
     const usage = values.get(row.id);
