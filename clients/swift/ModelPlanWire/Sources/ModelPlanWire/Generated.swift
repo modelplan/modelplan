@@ -5350,19 +5350,23 @@ public struct WireCockpitUsageWindow: Codable, Sendable {
 public struct WireConsentFacts: Codable, Sendable {
     public let `consentTextVersion`: Int
     public let `scopes`: [WireConsentScope]
+    public let `firstRunUsage`: WireFirstRunUsage?
     private enum CodingKeys: String, CodingKey {
         case `consentTextVersion`
         case `scopes`
+        case `firstRunUsage`
     }
-    public init(`consentTextVersion`: Int, `scopes`: [WireConsentScope]) throws {
+    public init(`consentTextVersion`: Int, `scopes`: [WireConsentScope], `firstRunUsage`: WireFirstRunUsage? = nil) throws {
         self.`consentTextVersion` = `consentTextVersion`
         self.`scopes` = `scopes`
+        self.`firstRunUsage` = `firstRunUsage`
         try validate()
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.`consentTextVersion` = try c.decode(Int.self, forKey: .`consentTextVersion`)
         self.`scopes` = try c.decode([WireConsentScope].self, forKey: .`scopes`)
+        self.`firstRunUsage` = try? c.decodeIfPresent(WireFirstRunUsage.self, forKey: .`firstRunUsage`)
         try validate()
     }
     public func encode(to encoder: Encoder) throws {
@@ -5370,6 +5374,7 @@ public struct WireConsentFacts: Codable, Sendable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(`consentTextVersion`, forKey: .`consentTextVersion`)
         try c.encode(`scopes`, forKey: .`scopes`)
+        try c.encodeIfPresent(`firstRunUsage`, forKey: .`firstRunUsage`)
     }
     private func validate() throws {
     }
@@ -5891,6 +5896,49 @@ public struct WireFailure: Codable, Sendable {
     }
     private func validate() throws {
         guard jsonrpc == WireProtocol.jsonrpc else { throw WireDecodeError.invalidVersion }
+    }
+}
+
+public struct WireFirstRunUsage: Codable, Sendable {
+    public let `title`: RowsText
+    public let `quota`: RowsText
+    public let `usage`: RowsText
+    public let `toolHistory`: [String: RowsText]
+    public let `afterDone`: RowsText?
+    private enum CodingKeys: String, CodingKey {
+        case `title`
+        case `quota`
+        case `usage`
+        case `toolHistory`
+        case `afterDone`
+    }
+    public init(`title`: RowsText, `quota`: RowsText, `usage`: RowsText, `toolHistory`: [String: RowsText], `afterDone`: RowsText? = nil) throws {
+        self.`title` = `title`
+        self.`quota` = `quota`
+        self.`usage` = `usage`
+        self.`toolHistory` = `toolHistory`
+        self.`afterDone` = `afterDone`
+        try validate()
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.`title` = try c.decode(RowsText.self, forKey: .`title`)
+        self.`quota` = try c.decode(RowsText.self, forKey: .`quota`)
+        self.`usage` = try c.decode(RowsText.self, forKey: .`usage`)
+        self.`toolHistory` = try c.decode([String: RowsText].self, forKey: .`toolHistory`)
+        self.`afterDone` = try? c.decodeIfPresent(RowsText.self, forKey: .`afterDone`)
+        try validate()
+    }
+    public func encode(to encoder: Encoder) throws {
+        try validate()
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(`title`, forKey: .`title`)
+        try c.encode(`quota`, forKey: .`quota`)
+        try c.encode(`usage`, forKey: .`usage`)
+        try c.encode(`toolHistory`, forKey: .`toolHistory`)
+        try c.encodeIfPresent(`afterDone`, forKey: .`afterDone`)
+    }
+    private func validate() throws {
     }
 }
 
