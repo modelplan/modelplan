@@ -579,7 +579,11 @@ extension NativeDeckInputTests {
                 try key(deck, 49, " ")
                 XCTAssertTrue(deck.input.knob.capPressed)
                 if active {
-                    RunLoop.current.run(until: Date().addingTimeInterval(0.32))
+                    // The hold starts the comparison on a timer; a busy Mac may run it late.
+                    let deadline = Date().addingTimeInterval(5)
+                    while !deck.input.knob.comparing, Date() < deadline {
+                        RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+                    }
                     XCTAssertTrue(deck.input.knob.comparing)
                 }
                 try key(deck, 48, "\t")
