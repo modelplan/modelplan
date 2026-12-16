@@ -465,22 +465,18 @@ test('a subscription key without a subscription has no lamp', async ({ page }) =
 
 test('the keyboard help opens from a native key and Escape closes it and does nothing else', async ({ page }) => {
   const { input } = await open(page, { native: true });
-  await page.evaluate(async () => {
-    const { bindTEKeyboardHelp } = await import('/src/te-keyboard-help.js');
-    bindTEKeyboardHelp(document.getElementById('cockpit'), new AbortController().signal);
-  });
   const key = (name, modifiers = []) => input({ kind: 'key', key: name, code: name === '?' ? 'Slash' : name, modifiers, isRepeat: false });
-  const open = () => page.evaluate(() => document.querySelector('dialog[open]') !== null);
-  expect(await open()).toBe(false);
+  const helpIsOpen = () => page.evaluate(() => document.querySelector('dialog[open]') !== null);
+  expect(await helpIsOpen()).toBe(false);
   expect(await key('?', ['shift'])).toBe(true);
-  expect(await open()).toBe(true);
+  expect(await helpIsOpen()).toBe(true);
   const before = await page.evaluate(() => window.sent.length);
   expect(await key('Escape')).toBe(true);
-  expect(await open()).toBe(false);
+  expect(await helpIsOpen()).toBe(false);
   // The key that closed the dialog was not also a page Escape (which would have acted on the screen under it).
   expect(await page.evaluate(() => window.sent.length)).toBe(before);
   expect(await key('Escape')).toBe(true);
-  expect(await open()).toBe(false);
+  expect(await helpIsOpen()).toBe(false);
 });
 
 test('a tier the model does not publish is named and refused', async ({ page }) => {

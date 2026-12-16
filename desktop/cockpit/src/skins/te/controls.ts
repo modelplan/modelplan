@@ -175,10 +175,13 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
     button.setAttribute('aria-pressed', String(index === 3 ? c.more : !!entry && entry.model.id === c.modelID));
     const parts = entry?.model.name.match(/^(.*?)(?:[- ]([A-Za-z][A-Za-z-]*))$/);
     if (index === 3) {
-      // With no further models the key is blank for the native shell: it prints nothing.
-      const { text, detail } = c.models.length > 3 ? print<TELegend>(c, button, { text: c.text('more'), detail: '+' + (c.models.length - 3) })
-        : (c.legends.delete(button), { text: c.text('more'), detail: undefined });
-      writeKey(button, `<span class="te-model-window">${text}${detail ? ' ' + detail : ''}</span>`);
+      if (button.disabled) {
+        c.legends.delete(button);
+        writeKey(button, '');
+      } else {
+        const { text, detail } = print<TELegend>(c, button, { text: c.text('more'), detail: '+' + (c.models.length - 3) });
+        writeKey(button, `<span class="te-model-window">${text} ${detail}</span>`);
+      }
     } else if (entry) {
       const { text, detail, recommended } = print<TELegend>(c, button, { text: parts ? parts[1] + '\n' + parts[2] : entry.model.name, detail: effortMark(entry.current),
         ...(entry.current === entry.model.recommended ? { recommended: true } : {}) });

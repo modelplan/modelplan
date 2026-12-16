@@ -61,7 +61,7 @@ final class TEShellDynamicRenderTests: XCTestCase {
   }
 
   /// A model key with no model (and More with no further models) is the page key's blank disabled face: no model window.
-  func testBlankModelKeysTakeTheDisabledPageKeyFace() throws {
+  func testBlankModelKeysTakeTheDisabledPath() throws {
     let layout = try deck()
     for theme in TEShellScene.themes {
       let scene = try TEShellScene.bundled(theme)
@@ -73,9 +73,20 @@ final class TEShellDynamicRenderTests: XCTestCase {
         })
         return profiles[at + 2]
       }
-      var frame = TEShellAnimator.Frame.rest
-      frame.blankKeys = ["key-model-3", "key-model-more"]
-      let blank = try XCTUnwrap(TEShellDynamicUniforms(scene: scene, frame: frame, layout: layout, dpr: 2).overrides["uBP"])
+      let ids: Set<String> = ["key-model-3", "key-model-more"]
+      let visible: Set<String> = ["key-model-2-lamp", "key-model-3-lamp", "key-model-more-lamp"]
+      let orange = TEShellAnimator.LampFrame(core: .orange, glowColor: .orange, glowOpacity: 1)
+      let frame = TEShellAnimator.Frame(lamps: ["key-model-3-lamp": orange],
+          pressDepth: ["key-model-3": 0.6, "key-model-more": 1], knobAngle: nil, leverPosition: nil,
+          focus: "key-model-3", visibleLamps: visible, disabledLampParents: ids, blankKeys: ids)
+      let uniforms = TEShellDynamicUniforms(scene: scene, frame: frame, layout: layout, dpr: 2)
+      let blank = try XCTUnwrap(uniforms.overrides["uBP"])
+      XCTAssertEqual(uniforms.overlay[0], 1, "no lens or core for either blank model key")
+      XCTAssertEqual(uniforms.overlay[1], 0, "no stale focus mark on a blank key")
+      let expected = TEShellAnimator.Frame(lamps: [:], pressDepth: [:], knobAngle: nil, leverPosition: nil,
+          focus: nil, visibleLamps: ["key-model-2-lamp"], disabledLampParents: ids, blankKeys: ids)
+      XCTAssertEqual(blank, TEShellDynamicUniforms(scene: scene, frame: expected, layout: layout, dpr: 2).overrides["uBP"],
+                     "stale press movement has no effect on the blank faces")
       let page = try material("key-next", settled)
       XCTAssertNotEqual(try material("key-model-3", settled), page, "a model key has its own material at rest")
       XCTAssertEqual(try material("key-model-3", blank), page)

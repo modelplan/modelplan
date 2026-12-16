@@ -127,9 +127,10 @@ public final class TEShellAnimator {
 
   /// An explicit off entry keeps the lens visible. Omitted lamps belong to empty slots.
   public func setHardwareLamps(_ lamps: [HardwareLamp], disabled: Set<String>, blank: Set<String> = []) {
-    let visible = Set(lamps.map(\.partId))
+    let emptyLamps = Set(blank.map { $0 + "-lamp" })
+    let visible = Set(lamps.map(\.partId)).subtracting(emptyLamps)
     var colors: [String: LampColor] = [:]
-    for lamp in lamps {
+    for lamp in lamps where visible.contains(lamp.partId) {
       switch lamp.state {
       case .orange: colors[lamp.partId] = .orange
       case .white: colors[lamp.partId] = .white
@@ -140,6 +141,10 @@ public final class TEShellAnimator {
     visibleLamps = visible
     disabledLampParents = disabled
     blankKeys = blank
+    for id in blank {
+      pressed.removeValue(forKey: id)
+      strokes.removeValue(forKey: id)
+    }
     glows = glows.filter { visible.contains($0.key) }
   }
 
