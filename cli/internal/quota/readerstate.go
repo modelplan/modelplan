@@ -18,6 +18,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/readers"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -233,6 +234,15 @@ func loadReaderState(cache, provider string) (*readerState, error) {
 	return &s, nil
 }
 
+// deadline is this state's own next attempt, zero when the read that recorded it gave its
+// reservation back (readinglease.go). The reader-attempt file is a separate gate.
+func (s *readerState) deadline(cache string) time.Time {
+	if readingReleased(cache, s.Provider, s.AttemptedAt) {
+		return time.Time{}
+	}
+	return s.NextAttemptAt
+}
+
 func saveReaderState(cache string, s *readerState) error {
 	path := readerPath(cache, s.Provider)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -258,7 +268,7 @@ func managedDue(p Paths, provider string, now time.Time) bool {
 	}
 	g, _ := readerAllowed(p, provider)
 	early := s.retryEarly(p, provider, g, now)
-	return (early || !now.Before(s.NextAttemptAt) && readerAttemptDue(p.Cache, provider, now)) && nativeReaders[provider].budgetDue(p.Cache, now) && xSubscriptionDue(p.Cache, provider, now)
+	return (early || !now.Before(s.deadline(p.Cache)) && readerAttemptDue(p.Cache, provider, now)) && nativeReaders[provider].budgetDue(p.Cache, now) && xSubscriptionDue(p.Cache, provider, now)
 }
 
 // retryEarly (G3-103): after failed reads the back-off grows to an hour, and a user who signs in
@@ -391,7 +401,7 @@ func refreshManaged(ctx context.Context, p Paths, provider string, now time.Time
 
 // refreshManagedAfter: localBackoffSpent is true only for the read following the user's
 // Keychain Allow, when the back-off came from failures that never reached the provider.
-func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time.Time, localBackoffSpent bool) error {
+func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time.Time, localBackoffSpent bool) (result error) {
 	if err := nativeAdmissionError(provider); err != nil {
 		return err
 	}
@@ -425,7 +435,7 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 		return err
 	}
 	origState := cloneReaderState(s)
-	due := !now.Before(s.NextAttemptAt) && readerAttemptDue(p.Cache, provider, now)
+	due := !now.Before(s.deadline(p.Cache)) && readerAttemptDue(p.Cache, provider, now)
 	early := !due && !localBackoffSpent && s.retryEarly(p, provider, g, now)
 	if !due && !early && IsManualRefresh(ctx) {
 		at, ok := s.manualRetryAt(p.Cache, provider)
@@ -493,20 +503,28 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 		}
 	}
 	lease := leaseReading(p.Cache, provider, now)
+	if !due {
+		lease.overrode()
+	}
 	if err := reserve(p.Cache, provider, s.NextAttemptAt); err != nil {
 		return err
 	}
 	lease.hold()
-	// A reading whose fenced publish was refused (consent.ErrChanged: nothing was published) gives its reservation back
-	// (readinglease.go). A revoked grant (StillValid false) keeps it: that read was sent and the floor protects the provider.
-	discard := func(keep bool) {
-		if !lease.release(keep) {
+	// Every exit below settles the reservation here, under the provider lock; readingEnd.keeps decides.
+	valid := func() bool { return g.StillValid == nil || g.StillValid() }
+	var end readingEnd
+	defer func() {
+		end.consentChanged = errors.Is(result, consent.ErrChanged) || !valid()
+		if !lease.settle(end) || origState == nil {
 			return
 		}
-		if disk, err := loadReaderState(p.Cache, provider); err == nil && disk.AttemptedAt.Equal(now.UTC()) && origState != nil {
+		// Put back what the state held before this read. Its own attempt and deadline stay on record:
+		// readerState.deadline voids them, so a revoked tool still shows them and a re-admitted one is due.
+		if disk, err := loadReaderState(p.Cache, provider); err == nil && disk.AttemptedAt.Equal(now.UTC()) {
+			origState.AttemptedAt, origState.NextAttemptAt = disk.AttemptedAt, disk.NextAttemptAt
 			_ = saveReaderState(p.Cache, origState)
 		}
-	}
+	}()
 	if err := reserveXSubscription(p.Cache, provider, now); err != nil {
 		return err
 	}
@@ -526,21 +544,39 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 	if err := saveReaderState(p.Cache, s); err != nil {
 		return err
 	}
-	if g.StillValid != nil && !g.StillValid() {
-		discard(false) // nothing was sent
-		return errors.New("reader consent changed")
+	if !valid() {
+		return errors.New("reader consent changed") // nothing was sent
 	}
 	call, cancel := context.WithTimeout(ctx, nativeTimeout)
 	defer cancel()
 	// Every credentialed dispatch of this read rechecks the live grant (review 11-24 #3).
-	call = readers.WithLiveAdmission(call, g.StillValid)
+	var stopped atomic.Bool // a dispatch was refused for the consent change: the outcome is no provider failure
+	call = readers.WithLiveAdmission(call, func() bool {
+		if valid() {
+			return true
+		}
+		stopped.Store(true)
+		return false
+	})
 	login := loginStamp(provider, profile)
 	out := n.Managed(call, nativeClient, readerContext{Paths: p, Grant: g, Profile: profile, ProfileKey: profileKey, Previous: previous, Now: now})
-	if g.StillValid != nil && !g.StillValid() {
-		// A read already sent, then stopped by a revoked grant: its reservation stays (TestManagedRevocationDiscardsInFlightResult).
+	e := out.Entry
+	end.serverWait = e.ErrorCode == "http_429" || !out.RetryAfter.IsZero()
+	// A withdrawal also cancels the read in flight; that is no provider failure either.
+	stop := stopped.Load() || errors.Is(ctx.Err(), context.Canceled)
+	end.failed = e.Status != "ok" && e.ErrorCode != "consent_required" && !stop
+	if !valid() {
+		if out.RetryAfter.After(s.NextAttemptAt) {
+			// The provider's own wait outlives the discarded reading.
+			if err := n.finishBudget(p.Cache, out.RetryAfter); err != nil {
+				return err
+			}
+			if err := reserveReaderAttempt(p.Cache, provider, out.RetryAfter); err != nil {
+				return err
+			}
+		}
 		return errors.New("reader consent changed")
 	}
-	e := out.Entry
 	if round != nil {
 		var windows int
 		if e.Account != nil {
@@ -660,9 +696,8 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 		return err
 	}
 	lease.hold()
-	keepWait := e.Status != "ok" || !out.RetryAfter.IsZero()
-	if g.StillValid != nil && !g.StillValid() {
-		return errors.New("reader consent changed") // same: a revocation keeps the reservation of the read it stopped
+	if !valid() {
+		return errors.New("reader consent changed")
 	}
 	publish := func() error {
 		if err := saveReaderState(p.Cache, s); err != nil {
@@ -676,9 +711,7 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 	} else {
 		err = publish()
 	}
-	if errors.Is(err, consent.ErrChanged) {
-		discard(keepWait)
-	}
+	end.published = err == nil
 	if err == nil && round != nil {
 		managedBlackboxCache(round, previous, e, now)
 		round.Card(managedProjectedCard(p, provider, now))
@@ -794,7 +827,7 @@ func AppendManagedRows(in *rows.Input, p Paths) {
 			in.Sources = append(in.Sources, rows.SourceState{ToolID: provider, Source: "native:" + provider, Status: "unavailable", ErrorCode: "other"})
 			s = &readerState{}
 		}
-		nextAttempt, budgetKnown := managedReaderNext(p.Cache, provider, s.NextAttemptAt)
+		nextAttempt, budgetKnown := managedReaderNext(p.Cache, provider, s.deadline(p.Cache))
 		grantKey := lookupReaderHash(p.Cache, provider+":grant", g.Generation)
 		generationChanged := (s.GrantKey != "" || len(s.Entries) != 0 || len(s.PendingAttempts) != 0) && (grantKey == "" || s.GrantKey != grantKey)
 		for index, profile := range g.Profiles {
@@ -1107,7 +1140,7 @@ func ForgetReader(cache, provider string) error {
 		return err
 	}
 	// Also migrate a reservation written by an older reader before purging it.
-	if err := reserveReaderAttempt(cache, provider, s.NextAttemptAt); err != nil {
+	if err := reserveReaderAttempt(cache, provider, s.deadline(cache)); err != nil {
 		return err
 	}
 	if err := os.Remove(readerPath(cache, provider)); err != nil && !os.IsNotExist(err) {
