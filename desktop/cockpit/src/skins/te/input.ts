@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT
+import { teParams } from '../../../generated/te-params.js';
+import { dialAngle } from './controls.js';
 import { COCKPIT_RANGES, nextCockpitRange } from '../../range.js';
 import type { CockpitRange } from '../../range.js';
 import { consentSources, consentTool, pendingTools } from './overlays/consent.js';
@@ -9,6 +11,19 @@ import { after, focusElement } from './state.js';
 import type { TE } from './state.js';
 import { resetTape, scrub } from './tape-input.js';
 import { tapeStep } from './tape.js';
+
+const knob = teParams.knobAddendum.values;
+type KnobPoint = { x: number; y: number };
+const radius = ({ x, y }: KnobPoint) => Math.hypot(x, y);
+const bearing = ({ x, y }: KnobPoint) => Math.atan2(x, -y) * 180 / Math.PI;
+const rotation = (angle: number) => `rotate(${angle}deg)`;
+
+function crossesKnobCentre(from: KnobPoint, to: KnobPoint) {
+  const dx = to.x - from.x, dy = to.y - from.y;
+  const lengthSquared = dx * dx + dy * dy;
+  const fraction = lengthSquared ? Math.max(0, Math.min(1, -(from.x * dx + from.y * dy) / lengthSquared)) : 0;
+  return Math.hypot(from.x + fraction * dx, from.y + fraction * dy) <= knob.centreFreezePt;
+}
 
 const navigationKeys = new Set(['Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', ' ', 'Enter']);
 
@@ -301,6 +316,7 @@ export function wireInput(c: TE) {
     } else c.act(button.dataset.act, button);
   }, { signal: c.abort.signal });
   const dial = c.get<HTMLButtonElement>('te-dial');
+  const needle = c.root.querySelector<HTMLElement>('.te-dial-index')!;
   const canTurn = () => c.active && !dial.disabled && c.root.dataset.tourStep === undefined;
   let spaceHold: number | undefined;
   let spaceSubject: string | undefined;
@@ -315,6 +331,22 @@ export function wireInput(c: TE) {
       !(target instanceof Element) || (target !== document.body && !c.root.contains(target))) return;
     if (!event.metaKey && !event.altKey && navigationKeys.has(event.key)) c.root.dataset.kbdNav = '';
     if (event.key === 'Tab') return;
+    if (event.key === 'Escape' && drag) {
+      cancelDrag(true);
+      event.preventDefault();
+      return;
+    }
+    if (event.key === 'Escape' && !event.metaKey && !event.altKey && settle?.playState === 'running') {
+      const from = needleAngle();
+      c.act('dial');
+      settleNeedle(from, dialAngle(dialModel(c)?.base));
+      event.preventDefault();
+      return;
+    }
+    if (drag && (event.key.startsWith('Arrow') || target === dial && event.key === 'Enter')) {
+      event.preventDefault();
+      return;
+    }
     if (event.key === 'Escape' && spaceSubject !== undefined) {
       endSpaceHold();
       event.preventDefault();
@@ -331,7 +363,7 @@ export function wireInput(c: TE) {
             c.holdingDial = true;
             c.refresh();
           }
-        }, 260);
+        }, knob.abHoldMs);
         return;
       }
       if (event.key === 'Home' || event.key === 'End') {
@@ -376,75 +408,183 @@ export function wireInput(c: TE) {
       accumulated = 0; lastStep = now; gestureSteps += 1;
     }
   }, { passive: false, signal: c.abort.signal });
-  let drag: { pointer: number; x: number; y: number; centerX: number; centerY: number; scale: number;
-    initial: number; model: string; subject: string; moved: boolean; hold?: number } | null = null;
-  /** What the knob turns: the page has moved on when this differs from where the drag began. */
+  let drag: {
+    pointer: number; centerX: number; centerY: number; scale: number; subject: string;
+    origin: KnobPoint; last: KnobPoint; rim: boolean; moved: boolean; frozen: boolean;
+    angle: number; selected: number; angles: number[]; before: string | null; hold?: number;
+    push: number; latched: boolean;
+  } | null = null;
+  let settle: Animation | undefined;
+  let bounce: Animation | undefined;
   const subject = () => {
     const key = dialModel(c);
-    return JSON.stringify([c.scope, c.modelID, key?.current, key?.base, key?.ladder?.efforts]);
+    return JSON.stringify([canTurn(), c.scope, c.modelID, key?.current, key?.base, key?.ladder?.efforts]);
   };
+  let lastSubject = subject();
   const refreshed = c.refresh;
   c.refresh = () => {
     refreshed();
-    if (drag && drag.subject !== subject()) release();
-    if (spaceSubject !== undefined && spaceSubject !== subject()) endSpaceHold();
+    const nextSubject = subject();
+    if (nextSubject !== lastSubject) {
+      lastSubject = nextSubject;
+      cancelDrag(false);
+      if (spaceSubject !== undefined) endSpaceHold();
+    } else if (c.root.dataset.reduceMotion === 'true') {
+      stopMotion();
+    }
+  };
+
+  const needleAngle = () => {
+    const transform = getComputedStyle(needle).transform;
+    if (transform === 'none') return 0;
+    const matrix = new DOMMatrix(transform);
+    return Math.atan2(matrix.b, matrix.a) * 180 / Math.PI;
+  };
+  const stopMotion = () => {
+    settle?.cancel();
+    settle = undefined;
+    bounce?.cancel();
+    bounce = undefined;
+  };
+  const settleNeedle = (from: number, to: number) => {
+    stopMotion();
+    needle.style.transition = 'none';
+    needle.style.removeProperty('transform');
+    void getComputedStyle(needle).transform; // Commit the detent before restoring CSS transitions.
+    needle.style.removeProperty('transition');
+    if (c.root.dataset.reduceMotion !== 'true' && Math.abs(from - to) > knob.snapDirectDeg) {
+      settle = needle.animate([{ transform: rotation(from) }, { transform: rotation(to) }],
+        { duration: knob.snapMs, easing: knob.snapEase });
+    }
   };
   const release = () => {
-    window.clearTimeout(drag?.hold);
+    const held = drag;
     drag = null;
-    if (c.holdingDial) { c.holdingDial = false; c.refresh(); }
+    window.clearTimeout(held?.hold);
+    dial.style.removeProperty('cursor');
+    if (held && dial.hasPointerCapture(held.pointer)) dial.releasePointerCapture(held.pointer);
+    return held;
   };
-  const cancelDrag = () => {
-    const pointer = drag?.pointer;
-    release();
-    if (pointer !== undefined && dial.hasPointerCapture(pointer)) dial.releasePointerCapture(pointer);
+  const cancelDrag = (restore: boolean) => {
+    stopMotion();
+    const held = release();
+    if (!held) return;
+    c.holdingDial = false;
+    if (restore && held.subject === subject()) c.preview = held.before;
+    c.refresh();
+    settleNeedle(held.angle, restore ? dialAngle(c.preview ?? dialModel(c)?.base) : held.angle);
   };
   c.endKnobDrag = () => {
-    cancelDrag();
+    cancelDrag(false);
     if (spaceSubject !== undefined) endSpaceHold();
   };
-  signal.addEventListener('abort', () => window.clearTimeout(drag?.hold), { once: true });
+  signal.addEventListener('abort', () => {
+    stopMotion();
+    release();
+  }, { once: true });
+  const position = (event: PointerEvent, bounds: { centerX: number; centerY: number; scale: number }) => ({
+    x: (event.clientX - bounds.centerX) / bounds.scale, y: (event.clientY - bounds.centerY) / bounds.scale,
+  });
+  const geometry = () => {
+    const rect = dial.getBoundingClientRect();
+    return { centerX: rect.x + rect.width / 2, centerY: rect.y + rect.height / 2, scale: rect.width / dial.offsetWidth || 1 };
+  };
   dial.addEventListener('pointerdown', event => {
     const key = dialModel(c);
-    if (!canTurn() || !event.isTrusted || event.button !== 0 || !key?.ladder || drag || spaceSubject !== undefined) return;
-    const rect = dial.getBoundingClientRect();
-    const initial = Math.max(0, key.ladder.efforts.indexOf(c.preview ?? key.base ?? 'high'));
+    if (!canTurn() || !event.isTrusted || !event.isPrimary || event.button !== 0 ||
+        !key?.ladder?.efforts.length || drag || spaceSubject !== undefined) return;
+    const bounds = geometry();
+    const origin = position(event, bounds);
+    if (radius(origin) > knob.grabOuterPt) return;
+    const selected = Math.max(0, key.ladder.efforts.indexOf(c.preview ?? key.base ?? ''));
     event.stopPropagation();
     event.preventDefault();
-    drag = { pointer: event.pointerId, x: event.clientX, y: event.clientY, centerX: rect.x + rect.width / 2,
-      centerY: rect.y + rect.height / 2, scale: rect.width / dial.offsetWidth || 1, initial, model: c.modelID, subject: subject(), moved: false };
+    dial.focus({ preventScroll: true });
+    const angle = needleAngle();
+    // Take over from the line's current presentation, including during a snap.
+    needle.style.transition = 'none';
+    needle.style.transform = rotation(angle);
+    stopMotion();
+    drag = { ...bounds, pointer: event.pointerId, subject: subject(), origin, last: origin,
+      rim: radius(origin) >= knob.grabInnerPt, moved: false, frozen: false, angle, selected,
+      angles: key.ladder.efforts.map(dialAngle), before: c.preview, push: 0, latched: false };
     dial.setPointerCapture(event.pointerId);
-    // This is input timing. An empty animation can stall while WebKit has nothing to redraw.
     if (c.preview) drag.hold = window.setTimeout(() => {
-      if (!drag || drag.moved || !canTurn() || drag.subject !== subject()) return;
+      if (!drag || drag.moved || drag.subject !== subject()) return;
+      needle.style.removeProperty('transform');
       c.holdingDial = true;
       c.refresh();
-    }, 260);
-  }, { signal: c.abort.signal });
+    }, knob.abHoldMs);
+  }, { signal });
   dial.addEventListener('pointermove', event => {
-    if (!drag || !event.isTrusted || event.pointerId !== drag.pointer || c.holdingDial ||
-        !canTurn() || drag.model !== c.modelID || drag.subject !== subject()) return;
-    const dx = (event.clientX - drag.x) / drag.scale, dy = (event.clientY - drag.y) / drag.scale;
-    if (!drag.moved && Math.hypot(dx, dy) <= 4) return;
-    drag.moved = true;
-    window.clearTimeout(drag.hold);
-    const key = dialModel(c);
-    const levels = key?.ladder?.efforts ?? [];
-    const next = levels[Math.min(levels.length - 1, Math.max(0, drag.initial + Math.round((dx - dy) / 26)))];
-    if (next) previewEffort(c, key, next);
-  }, { signal: c.abort.signal });
+    if (!event.isTrusted) return;
+    const d = drag;
+    if (!d) {
+      dial.style.cursor = canTurn() && radius(position(event, geometry())) >= knob.grabInnerPt ? 'grab' : '';
+      return;
+    }
+    if (event.pointerId !== d.pointer || c.holdingDial || d.subject !== subject()) return;
+    const pos = position(event, d), last = d.last;
+    if (!d.moved && Math.hypot(pos.x - d.origin.x, pos.y - d.origin.y) < knob.dragStartPt) return;
+    d.moved = true;
+    window.clearTimeout(d.hold);
+    dial.style.cursor = d.rim ? 'grabbing' : 'ns-resize';
+    d.last = pos;
+    if (d.rim && (d.frozen || crossesKnobCentre(last, pos))) {
+      d.frozen = radius(pos) <= knob.centreResumePt;
+      return;
+    }
+    const delta = d.rim ? (bearing(pos) - bearing(last) + 540) % 360 - 180 :
+      (last.y - pos.y) * knob.detentDeg / knob.centreDragPtPerDetent;
+    if (!delta) return;
+    const requested = d.angle + delta;
+    d.angle = Math.max(d.angles[0], Math.min(d.angles[d.angles.length - 1], requested));
+    if (Math.sign(d.push) !== Math.sign(delta)) {
+      d.push = 0;
+      bounce?.cancel();
+    }
+    d.push += requested - d.angle;
+    needle.style.transform = rotation(d.angle);
+
+    let next = d.selected;
+    const direction = Math.sign(d.angle - d.angles[next]);
+    while (direction && d.angles[next + direction] !== undefined &&
+        (d.angle - d.angles[next]) * direction + 1e-9 >= knob.changeAtDetents * Math.abs(d.angles[next + direction] - d.angles[next])) {
+      next += direction;
+    }
+    if (next !== d.selected) {
+      d.selected = next;
+      d.latched = false;
+      const key = dialModel(c);
+      const effort = key?.ladder?.efforts[next];
+      if (effort) previewEffort(c, key, effort);
+    }
+    if (!d.latched && Math.abs(d.push) >= knob.stopOutDeg - 1e-9) {
+      d.latched = true;
+      if (c.root.dataset.reduceMotion !== 'true') {
+        bounce = needle.animate([d.angle, d.angle + Math.sign(d.push) * knob.stopBackoffDeg, d.angle]
+          .map(angle => ({ transform: rotation(angle) })), { duration: knob.stopMs, easing: teParams.tok26.curve.stop });
+      }
+    }
+  }, { signal });
   dial.addEventListener('pointerup', event => {
     if (!drag || !event.isTrusted || event.pointerId !== drag.pointer) return;
-    const { centerX, centerY, scale, model, moved } = drag, stale = drag.subject !== subject();
+    const d = release()!;
     const held = c.holdingDial;
-    release();
-    if (held || moved || !canTurn() || model !== c.modelID || stale) return;
-    const x = (event.clientX - centerX) / scale, y = (event.clientY - centerY) / scale;
-    if (Math.hypot(x, y) < 11) c.act('dial');
-    else stepDial(c, x - y > 0 ? 1 : -1);
-  }, { signal: c.abort.signal });
-  dial.addEventListener('lostpointercapture', release, { signal: c.abort.signal });
-  dial.addEventListener('pointercancel', release, { signal: c.abort.signal });
+    c.holdingDial = false;
+    if (held) c.refresh();
+    if (d.subject !== subject()) return;
+    if (!held && !d.moved && radius(position(event, d)) <= knob.grabOuterPt) c.act('dial');
+    settleNeedle(held ? dialAngle(dialModel(c)?.base) : d.angle, dialAngle(c.preview ?? dialModel(c)?.base));
+  }, { signal });
+  for (const event of ['lostpointercapture', 'pointercancel'] as const) {
+    dial.addEventListener(event, event => {
+      if (event.pointerId === drag?.pointer) cancelDrag(true);
+    }, { signal });
+  }
+  dial.addEventListener('pointerleave', () => { if (!drag) dial.style.removeProperty('cursor'); }, { signal });
+  dial.addEventListener('blur', () => { if (drag) cancelDrag(true); }, { signal });
+  window.addEventListener('blur', () => { if (drag) cancelDrag(true); }, { signal });
   dial.addEventListener('click', event => {
     // Pointer release handles the cap geometry. Keyboard activation still returns to the effort it turns from.
     if (event.detail > 0) event.stopPropagation();
@@ -456,10 +596,8 @@ export function wireInput(c: TE) {
     }, { signal });
   }
   return () => {
-    const pointer = drag?.pointer;
-    c.holdingDial = false;
-    release();
-    if (pointer !== undefined && dial.hasPointerCapture(pointer)) dial.releasePointerCapture(pointer);
+    cancelDrag(false);
+    endSpaceHold();
   };
 }
 

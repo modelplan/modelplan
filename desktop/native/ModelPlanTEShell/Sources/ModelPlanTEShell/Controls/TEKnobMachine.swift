@@ -151,6 +151,7 @@ public final class TEKnobMachine {
   private var mechanical: Double
   private var needle: Needle
   private var bounce: Bounce?
+  private var releasedDrag = false
   private var scroll = Scroll()
   private var notchedLastAt = -Double.infinity
   private var notchedLatched = false
@@ -183,6 +184,12 @@ public final class TEKnobMachine {
     if case .drag = pointer { return true }
     return false
   }
+  /// The released drag still owns its snap until the needle reaches the selected detent.
+  public var settlingAfterDrag: Bool {
+    guard releasedDrag, case let .settle(_, _, start, duration) = needle else { return false }
+    return clock.nowMs - start < duration
+  }
+
   /// The drag mode of the pointer gesture in progress, if any.
   public var dragMode: TEKnobDragMode? {
     switch pointer {
@@ -334,6 +341,7 @@ public final class TEKnobMachine {
     }
     let a = displayedAngle.flatMap { $0.isFinite ? $0 : nil } ?? needleAngle
     needle = .fixed(a)
+    releasedDrag = false
     bounce = nil
     mechanical = a
     let mode: TEKnobDragMode = p.length >= k.rimInnerRadiusPt ? .rim : .capCentre
@@ -392,6 +400,7 @@ public final class TEKnobMachine {
       pointer = .none
       // the line snaps to the selected level, never to a separately computed nearest one
       settleNeedle(to: k.angle(of: shown))
+      releasedDrag = true
       previewExpiresAt = previewActive && shown == real ? now + k.previewKeepOnCurrentMs : nil
     case .compare(let c):
       guard c.pointerId == pointerId else { return finish(.ignored(.otherPointer)) }
@@ -566,7 +575,7 @@ public final class TEKnobMachine {
         let events = cancel(.escape)
         return TEKnobKeyResult(handled: true, events: events)
       }
-      if previewActive || shown != real {
+      if settlingAfterDrag || previewActive || shown != real {
         returnToCurrent()
         return keyResult(true)
       }
@@ -656,6 +665,7 @@ public final class TEKnobMachine {
 
   private func settleNeedle(to target: Double) {
     let from = needleAngle
+    releasedDrag = false
     bounce = nil
     if reduceMotion || abs(from - target) <= k.settleSnapDegrees {
       needle = .fixed(target)
@@ -687,6 +697,7 @@ public final class TEKnobMachine {
     if wasPreview { emit(.previewEnded) }
     mechanical = k.angle(of: real)
     needle = .fixed(mechanical)
+    releasedDrag = false
   }
 
   private func returnToCurrent() {
@@ -801,14 +812,9 @@ public final class TEKnobMachine {
       delta = -(p.y - d.last.y) * k.degreesPerCapPt
       d.last = p
     case .rim:
-      if d.frozen {
-        // near the centre the angle is meaningless: resume from the pointer's new angle once it is out again
-        if p.length > k.centreResumeRadiusPt { d.frozen = false }
-        d.last = p
-        return
-      }
-      if TEKnobMachine.centreDistance(d.last, p) < k.centreFreezeRadiusPt {
-        d.frozen = true
+      if d.frozen || TEKnobMachine.centreDistance(d.last, p) <= k.centreFreezeRadiusPt {
+        // A chord can enter and leave the dead centre in one event. Rebase at its far endpoint.
+        d.frozen = p.length <= k.centreResumeRadiusPt
         d.last = p
         return
       }

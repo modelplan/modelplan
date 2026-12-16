@@ -487,7 +487,7 @@ struct DeckTierTarget {
         }
         switch view.part.kind {
         case .knob:
-            let events = knob.pointerUp(pointerId: gen, insideTarget: view.bounds.contains(p))
+            let events = knob.pointerUp(pointerId: gen, insideTarget: point(p, in: view).length <= Self.params.knob.rimOuterRadiusPt)
             if let mode {
                 turn(events, .drag(pointerGen: gen, mode: mode))
                 send(.knobDrag(.init(partId: view.id, pointerGen: gen, mode: mode == .rim ? .rim : .capCentre, phase: .ended)))
@@ -583,6 +583,11 @@ struct DeckTierTarget {
             return true
         }
         if down, key == "Escape", held != nil { cancel(.escape); return true }
+        if down, key == "Escape", flags.intersection([.command, .option, .control]).isEmpty, knob.settlingAfterDrag {
+            turn(knob.keyDown(.escape, isRepeat: event.isARepeat).events)
+            refresh()
+            return true
+        }
         if !command && inLCD && key != "Escape" && !(key == "Tab" && focused != "lcd-main") { return false }
         if flags.contains(.control) || flags.contains(.function) && key.count == 1 { return false }
         if down, flags.intersection([.command, .option]).isEmpty, key == "Tab" {

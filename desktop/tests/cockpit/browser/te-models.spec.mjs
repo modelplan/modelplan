@@ -703,7 +703,7 @@ test('b14-owner-17 / D771 and D772: D24 dial hit zones, wheel and effort detent 
     expect(Math.abs(zone.y - deck.y - y)).toBeLessThan(0.02);
     expect([zone.width, zone.height]).toEqual([32, 30]);
   }
-  await dial.click({ position: { x: 36, y: 14 } });
+  await page.getByRole('button', { name: 'XH', exact: true }).click();
   await expect(comparison).toContainText('Preview XH GPT-6 Luna', { timeout: 1500 });
   await dial.click({ position: { x: 36, y: 58 } });
   await expect(comparison).toContainText('Now H GPT-6 Luna');
@@ -749,9 +749,10 @@ test('b14-owner-17 / D771 and D772: D24 dial hit zones, wheel and effort detent 
   const center = [x + width / 2, y + height / 2];
   await page.mouse.move(...center);
   await page.mouse.down();
-  await page.mouse.move(center[0] + 26, center[1]);
+  await page.mouse.move(center[0], center[1] - 26);
   await page.mouse.up();
   await expect(comparison).toContainText('Preview XH GPT-6 Luna');
+  await page.mouse.move(...center);
   await page.mouse.down();
   await expect(comparison).toContainText('Now H GPT-6 Luna');
   await page.mouse.up();
@@ -762,38 +763,67 @@ test('b14-owner-17 / D771 and D772: D24 dial hit zones, wheel and effort detent 
 
 test('PA-03: rim direction, centre diagonal and Escape stay with the knob gesture', async ({ page }) => {
   const { data } = ownerModels();
-  await openOwnerModels(page, withEffortComparisons(data));
+  const receive = await openOwnerModels(page, withEffortComparisons(data));
   await page.getByRole('button', { name: 'Models', exact: true }).press('Enter');
   const dial = page.getByRole('button', { name: 'Effort preview' });
+  const pointer = page.locator('.te-dial-index');
   const comparison = page.locator('.te-lower h2');
   const box = await dial.boundingBox();
   const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
-  const moveTo = angle => page.mouse.move(cx + 21 * Math.sin(angle), cy - 21 * Math.cos(angle));
+  const moveTo = degrees => {
+    const angle = degrees * Math.PI / 180, radius = box.width * 21 / 72;
+    return page.mouse.move(cx + radius * Math.sin(angle), cy - radius * Math.cos(angle));
+  };
+  const angle = () => pointer.evaluate(node => {
+    const rotation = new DOMMatrix(getComputedStyle(node).transform);
+    return Math.atan2(rotation.b, rotation.a) * 180 / Math.PI;
+  });
 
-  for (const grip of [Math.PI / 2, -Math.PI / 2]) {
+  for (const grip of [90, -90]) {
     await dial.press('Enter');
     await moveTo(grip);
     await page.mouse.down();
-    await moveTo(grip + Math.PI / 6);
-    await moveTo(grip + Math.PI / 3);
-    await expect.soft(comparison).toContainText('Preview XH', { timeout: 800 });
+    await moveTo(grip + 30);
+    expect(Math.abs(await angle() - 30)).toBeLessThan(3);
+    await expect(comparison).toContainText('Now H');
+    await moveTo(grip + 60);
+    await expect(comparison).toContainText('Preview XH');
+    await moveTo(grip + 240); // A single chord passes right through the centre.
+    expect(Math.abs(await angle() - 60)).toBeLessThan(3);
+    await moveTo(grip + 200);
+    expect(Math.abs(await angle() - 20)).toBeLessThan(3);
+    await expect(comparison).toContainText('Now H');
     await page.mouse.up();
   }
 
-  await dial.press('Enter');
   await page.mouse.move(cx, cy);
   await page.mouse.down();
   await page.mouse.move(cx + 30, cy - 26);
-  await expect.soft(comparison).toContainText('Preview XH', { timeout: 800 });
-  await page.mouse.up();
-  const pointer = page.locator('.te-dial-index');
-  const stillMoving = await pointer.evaluate(node => node.getAnimations().some(animation => animation.playState === 'running'));
-  expect.soft(stillMoving, 'Escape should interrupt a settling pointer').toBe(true);
+  await expect(comparison).toContainText('Preview XH');
   await page.keyboard.press('Escape');
-  await expect.soft(comparison).toContainText('Now H', { timeout: 800 });
-  await page.waitForTimeout(400);
-  await expect.soft(comparison).toContainText('Now H', { timeout: 800 });
-  test.fail(true, 'The fallback still uses linear x-minus-y travel and lacks the native coast and cancellation.');
+  await page.mouse.up();
+  await expect(comparison).toContainText('Now H');
+
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  expect(await receive('appearance', { ...appearance, reduceMotion: false })).toBe(true);
+  await page.mouse.move(cx, cy);
+  await page.mouse.down();
+  await page.mouse.move(cx + 30, cy - 16);
+  await expect(comparison).toContainText('Preview XH');
+  expect(Math.abs(await angle() - 16 * 60 / 26)).toBeLessThan(3);
+  // Observe the snap in the release event, before a loaded runner can spend its 116 ms.
+  await dial.evaluate(node => {
+    node.addEventListener('pointerup', () => {
+      const needle = node.parentElement.querySelector('.te-dial-index');
+      node.dataset.releaseDuration = String(needle.getAnimations().find(animation => animation.playState === 'running')
+        ?.effect.getTiming().duration);
+    }, { once: true });
+  });
+  await page.mouse.up();
+  await page.keyboard.press('Escape');
+  await expect(dial).toHaveAttribute('data-release-duration', '116');
+  await expect(comparison).toContainText('Now H');
+  await expect.poll(angle).toBeCloseTo(0, 0);
 });
 
 test('PA-04: knob keyboard endpoints and held comparison reject unrelated input', async ({ page }) => {
