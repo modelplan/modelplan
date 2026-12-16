@@ -16,7 +16,7 @@ func TestP241NoticeReplays(t *testing.T) {
 	ref := "0123456789abcdef"
 	scope := "codex.runtime_usage"
 	settings := wire.DesktopNoticeSettings{Enabled: true, Forecast: true, Expiring: true, Stale: true}
-	expiry := now.Add(2 * time.Hour)
+	expiry := now.Add(25 * time.Hour)
 	account := rows.Account{SubscriptionRef: &ref, Route: rows.RouteRuntimeRPC, ValueState: rows.ValueStateCurrent,
 		ObservedAt: &now, ResetCards: &rows.ResetCards{State: rows.ResetCardComplete,
 			Items: []rows.ResetCardItem{{ID: "card", ExpiresAt: &expiry}}},
@@ -31,6 +31,14 @@ func TestP241NoticeReplays(t *testing.T) {
 	state := stepNotices(noticeState{}, marks, now, candidates(now))
 	if len(state.active) != 0 || !state.next.Equal(now.Add(time.Hour)) {
 		t.Fatalf("initial state = %+v", state)
+	}
+	leadAt := expiry.Add(-24 * time.Hour)
+	beforeLead := leadAt.Add(-time.Nanosecond)
+	if got := stepNotices(state, marks, beforeLead, candidates(beforeLead)); len(got.active) != 0 {
+		t.Fatalf("notice before the 24-hour boundary: %+v", got.active)
+	}
+	if got := stepNotices(state, marks, leadAt, candidates(leadAt)); len(got.active) != 2 || got.active[0].Kind != wire.DesktopNoticeExpiring {
+		t.Fatalf("missing extra reset notice at the 24-hour boundary: %+v", got.active)
 	}
 	// Sleep across both moments. Both reasons still apply on wake.
 	wake := now.Add(90 * time.Minute)
@@ -55,6 +63,13 @@ func TestP241NoticeReplays(t *testing.T) {
 	if got := stepNotices(state, state.marks, expiry, candidates(expiry)); len(got.active) != 1 || got.active[0].Kind != wire.DesktopNoticeStale {
 		t.Fatalf("expiry did not cancel card: %+v", got.active)
 	}
+	correctedExpiry := expiry.Add(15 * time.Minute)
+	card := &view.Projection.Rows[0].Accounts[0].ResetCards.Items[0]
+	card.ExpiresAt = &correctedExpiry
+	if got := stepNotices(state, state.marks, wake, candidates(wake)); len(got.active) != 2 || got.active[0].ID != state.active[0].ID {
+		t.Fatalf("corrected expiry changed the notice for the same card: %+v", got.active)
+	}
+	card.ExpiresAt = &expiry
 	if got := stepNotices(stepNotices(noticeState{}, nil, now, candidates(now)), nil, expiry, candidates(expiry)); len(got.active) != 1 {
 		t.Fatalf("sleep past expiry = %+v", got.active)
 	}

@@ -375,6 +375,9 @@ notification preferences or hidden subscriptions change. Without a policy, the
 engine starts with all three delivery paths disabled. The app's defaults enable
 forecast and extra-reset expiry and leave stale-data delivery off.
 
+An extra-reset notice becomes eligible 24 hours before expiry and is sent once
+per extra reset (coordinator, CR-1886-lead).
+
 The consent-fenced `rows/changed` projection carries `desktopNotices` as the
 complete active set. Reconcile by ID, drop a notice at its `expiresAt`, and
 remove IDs absent from the set. Absent `desktopNotices` means the capability

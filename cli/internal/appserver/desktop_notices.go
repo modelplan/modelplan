@@ -18,7 +18,7 @@ import (
 
 const CapabilityDesktopNoticesV1 = "desktopNoticesV1"
 
-const desktopNoticeLead = time.Hour
+const desktopResetNoticeLead = 24 * time.Hour
 
 // Reader estimates can move slightly within a cycle. Reuse the existing
 // 30-minute tolerance used for quota notice cycle identity.
@@ -115,10 +115,11 @@ func desktopNoticeCandidates(view View, settings wire.DesktopNoticeSettings, now
 					if account.FreshUntil != nil && account.FreshUntil.Before(end) {
 						end = *account.FreshUntil
 					}
+					// The card ID in the slot identifies the reset even if its expiry is corrected.
 					add(wire.DesktopNotice{Kind: wire.DesktopNoticeExpiring, SubscriptionRef: ref, WindowID: card.ID,
 						TextKey: wire.DesktopExtraResetExpiry, Form: wire.DesktopFormGlance,
 						Text: rows.Text{EN: "An extra reset is about to expire.", ZH: "一次额外重置即将过期。"}},
-						expiry.Unix(), expiry.Add(-desktopNoticeLead), end)
+						0, expiry.Add(-desktopResetNoticeLead), end)
 				}
 			}
 			if settings.Forecast && pace != nil && account.ValueState == rows.ValueStateCurrent {
