@@ -17,7 +17,7 @@ import { HOSTED_WORKFLOWS } from "./hosted.mjs";
 import { TRAIN, queueMacMode, readQueueJobs } from "./queue-mac.mjs";
 import { VISUAL_JOB, queueBase, visualRequiredFromDiff, visualRun } from "./visual.mjs";
 import { resolveCitations } from "./port-refs.mjs";
-import { readCodex, readDataSyncEvidence, resolverRule } from "./codex.mjs";
+import { readCodexForLoop, readDataSyncEvidence } from "./codex.mjs";
 import { ABSENT_TITLE, MAP_PATH, RECORD_TITLE, advisoryMaps, parseMap } from "./gui-map.mjs";
 import { MAC_TAIL_WORKFLOWS, macCovered, macCoverCandidate, macCoverRunState, SUCCESS, latestRuns, CONTEXT, GUI_COVER_TITLE, GUI_DEFER_JOB, parseCoverRecord, PR_GUI_TITLE, prGuiRunScope, DESKTOP_WORKFLOW, QUEUE_WORKFLOWS, FAILURE, ownerGuiList, parseFallbackUntil, portCitations, portTouch, prPaths, parseGlmTiers, parseLocalScope, cancelledRunSuperseded, description, prRunScope, evaluateGroup, evaluatePr, queueRunScope, feed, isTrain, parseDesignConf, supersededPrs, TIER_TABLE, tiersFrom, trainMembers } from "./rules.mjs";
 
@@ -241,13 +241,12 @@ function decisionTestsApply(headSha) {
   }
 }
 
-// WP4b: the official Codex review of one head (codex.mjs readCodex). Any failed read leaves the Codex result pending (never a
+// WP4b: the official Codex review of one head (codex.mjs readCodexForLoop). Any failed read leaves the Codex result pending (never a
 // pass) and never stops this evaluation from publishing its status (macrev2-1483-4).
-// V3-4: who may clear a Codex P0/P1 thread follows the review loop's switch (codex.mjs resolverRule; vars.CODEX_LOOP_MODE).
-const codexRule = resolverRule(env.CODEX_LOOP_MODE);
+// V3-4: who may clear a Codex P0/P1 thread follows the review loop's switch (vars.CODEX_LOOP_MODE), exactly as in the request workflow.
 const codexAutoReview = env.CODEX_AUTO_REVIEW === "on";
 const localScope = parseLocalScope(env.LOCAL_REVIEW_SCOPE);   // D870: product (default) | sensitive | off
-const readCodexHere = (number, comments, head) => readCodex({ gh, repo, number, comments, head, rule: codexRule, strictSummary: codexAutoReview || localScope !== "off", log });
+const readCodexHere = (number, comments, head) => readCodexForLoop({ gh, repo, number, comments, head, loopMode: env.CODEX_LOOP_MODE, log });
 
 async function prResult(number, { strictGui = false } = {}) {
   const pr = await gh.get(`/pulls/${number}`);
@@ -269,7 +268,7 @@ async function prResult(number, { strictGui = false } = {}) {
   // GLM-out fallback window (repository variable GLM_FALLBACK_UNTIL, the GLM reset time); unset = closed.
   const now = Date.now();
   const glmFallbackUntil = parseFallbackUntil(env.GLM_FALLBACK_UNTIL || "", now);
-  const codex = codexAutoReview || env.CODEX_REVIEW_MODE === "on" ? await readCodexHere(number, comments, head) : null;
+  const codex = localScope === "off" || codexAutoReview || env.CODEX_REVIEW_MODE === "on" ? await readCodexHere(number, comments, head) : null;
   if (codex) log({ pr: number, codex });
   const result = evaluatePr({ codex, codexAutoReview, localScope, pr, items: feed(comments, reviews), files, runs, statuses: combined.statuses ?? [], verifiedEdge, proveMainMerges, conf, members, tiers, sync: await readDataSyncEvidence(gh, pr), glmFallbackUntil, now, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), guiMaps: maps, guiMapError, ownerGui, visual, decisionTests: decisionTestsApply(head), portRefs: portTouch(prPaths(files)) ? await resolveCitations(portCitations(pr.body), (u) => gh.get(u)) : null });
   return { pr, result };
