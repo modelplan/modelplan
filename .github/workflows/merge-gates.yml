@@ -7,8 +7,19 @@
 # issue_comment and workflow_run use the default branch's workflow; workflow_dispatch uses its selected ref.
 # The evaluator checks out the default branch's rules.
 name: merge-gates
-# The wake workflow uses the run name to recover interrupted batches and group evaluations.
-run-name: "${{ inputs.runner_probe && format('merge-gates runner probe {0}', inputs.probe_id) || format('{0}{1}', (inputs.group_sha || github.event.workflow_run.event == 'merge_group') && format('merge-gates group {0}', inputs.group_sha || github.event.workflow_run.head_sha) || inputs.queue_head && 'merge-gates queue head' || 'merge-gates batch', inputs.wake && format(' (wake {0})', inputs.wake) || '') }}"
+# The wake workflow uses the run name to recover interrupted work, including a manual check's queue head.
+run-name: >-
+  ${{ inputs.runner_probe && format('merge-gates runner probe {0}', inputs.probe_id)
+  || format('{0}{1}', (inputs.group_sha || github.event.workflow_run.event == 'merge_group') && format('merge-gates group {0}', inputs.group_sha || github.event.workflow_run.head_sha)
+  || inputs.queue_head && format('merge-gates queue head {0}', inputs.queue_head)
+  || (github.event_name == 'workflow_run' && github.event.action == 'completed'
+    && github.event.workflow_run.event == 'workflow_dispatch'
+    && (github.event.workflow_run.path == '.github/workflows/repo-checks.yml' || startsWith(github.event.workflow_run.path, '.github/workflows/repo-checks.yml@'))
+    && github.event.workflow_run.head_repository.full_name == github.repository
+    && github.event.workflow_run.head_branch != '' && github.event.workflow_run.head_branch != github.event.repository.default_branch
+    && !startsWith(github.event.workflow_run.head_branch, 'gh-readonly-queue/')
+    && format('merge-gates batch queue head {0}', github.event.workflow_run.head_sha))
+  || 'merge-gates batch', inputs.wake && format(' (wake {0})', inputs.wake) || '') }}
 on:
   issue_comment:
     types: [created, edited, deleted]
