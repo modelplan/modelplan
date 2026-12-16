@@ -99,6 +99,9 @@ jobs:
       - name: "source-policy: mac-compile runner tests"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/mac-compile-run.test.mjs
+      - name: "source-policy: mac-compile sweep tests"
+        if: ${{ !cancelled() }}
+        run: node --test scripts/tests/mac-compile-sweep.test.mjs
       - name: "source-policy: mac-compile hosted overflow tests"
         if: ${{ !cancelled() }}
         run: node --test scripts/tests/mac-compile-overflow.test.mjs

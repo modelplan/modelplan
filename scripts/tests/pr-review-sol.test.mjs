@@ -346,7 +346,7 @@ test("mac-compile trust: latest status, posted by Actions, linking to main's mac
   assert.equal(S.compileRunPr(run({ display_title: "mac-compile PR #12" })), null, "SOL-2: a dispatch without the head proves nothing");
   // mac-compile.yml's run-name produces exactly these titles.
   const mc = readFileSync(join(root, ".github/workflows/mac-compile.yml"), "utf8");
-  assert.match(mc, /^run-name: "\$\{\{ inputs\.pr && \(inputs\.sha && format\('mac-compile PR #\{0\} @ \{1\}', inputs\.pr, inputs\.sha\) \|\| format\('mac-compile PR #\{0\}', inputs\.pr\)\) \|\| github\.event\.workflow_run\.head_sha && format\('mac-compile \{0\}', github\.event\.workflow_run\.head_sha\) \|\| '' \}\}"$/m);
+  assert.match(mc, /^run-name: "\$\{\{ !inputs\.seed && inputs\.pr && inputs\.sha && format\('mac-compile PR #\{0\} @ \{1\}', inputs\.pr, inputs\.sha\) \|\| github\.event\.workflow_run\.head_sha && format\('mac-compile \{0\}', github\.event\.workflow_run\.head_sha\) \|\| '' \}\}"$/m);
 });
 
 test("resolve: a status names a commit; exactly one open trusted PR into main must have it as head", () => {
@@ -762,14 +762,24 @@ test("call: OpenAI quota out -> GLM where it counts, a wait marker where it does
 test("resolve: a stale delivery never reaches the PR's queue; a mac-compile run resolves only to the head it compiled", async () => {
   const dir = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "sol-resolve-"));
   const repo = "modelplan/modelplan";
-  const state = { head: H, statusRun: 55, title: `mac-compile ${H}` };
+  const state = { head: H, statusRun: 55, legacy: false, title: `mac-compile ${H}` };
   const server = createServer((req, res) => {
     res.setHeader("content-type", "application/json");
     const u = req.url;
     if (u.startsWith(`/repos/${repo}/pulls/7`)) return res.end(JSON.stringify(pr({ head: { sha: state.head, repo: { full_name: repo } } })));
-    if (u.startsWith(`/repos/${repo}/actions/runs/55`)) return res.end(JSON.stringify({ id: 55, display_title: state.title }));
+    if (/\/actions\/runs\/(55|57)$/.test(u)) {
+      const legacy = u.endsWith("/57");
+      const display_title = legacy ? "mac-compile PR #7" : state.title;
+      return res.end(JSON.stringify({ id: legacy ? 57 : 55, display_title, repository: { full_name: repo },
+        path: ".github/workflows/mac-compile.yml", head_branch: "main", status: "completed", conclusion: "success",
+        event: display_title.includes(" PR #") ? "workflow_dispatch" : "workflow_run" }));
+    }
     if (u.startsWith(`/repos/${repo}/commits/${H}/pulls`)) return res.end(JSON.stringify([{ number: 7, ...pr({ head: { sha: state.head, repo: { full_name: repo } } }) }]));
-    if (u.startsWith(`/repos/${repo}/commits/${H}/statuses`)) return res.end(JSON.stringify([{ context: "mac-compile", state: "success", creator: { ...S.ACTIONS_BOT }, target_url: `https://github.com/${repo}/actions/runs/${state.statusRun}` }]));
+    if (u.startsWith(`/repos/${repo}/commits/${H}/statuses`)) {
+      const status = (id) => ({ context: "mac-compile", state: "success", creator: { ...S.ACTIONS_BOT },
+        target_url: `https://github.com/${repo}/actions/runs/${id}` });
+      return res.end(JSON.stringify(state.legacy ? [status(57), status(state.statusRun)] : [status(state.statusRun)]));
+    }
     res.statusCode = 404; res.end("{}");
   });
   await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
@@ -789,6 +799,9 @@ test("resolve: a stale delivery never reaches the PR's queue; a mac-compile run 
     assert.match(stale.log, /moved from b{40}/);
     const mc = () => resolve({ EVENT: "workflow_run", WORKFLOW: "mac-compile", RUN_ID: "55" });
     assert.deepEqual((await mc()).out, { pr: "7", sha: H });
+    state.legacy = true;
+    assert.deepEqual((await mc()).out, { pr: "7", sha: H }, "a newer legacy report cannot hide the exact success");
+    state.legacy = false;
     state.statusRun = 56;
     assert.deepEqual((await mc()).out, { pr: "", sha: "" }, "the head's status must be this run's report");
     state.statusRun = 55; state.title = "mac-compile";
@@ -822,7 +835,7 @@ test("SOL-2: an owner dispatch proves a head only when its title names that head
   assert.equal(S.compileRunPr(run({ display_title: `mac-compile PR #7 @ ${H}` })), 7);
   const mc = readFileSync(join(root, ".github/workflows/mac-compile.yml"), "utf8");
   assert.match(mc, /format\('mac-compile PR #\{0\} @ \{1\}', inputs\.pr, inputs\.sha\)/, "the dispatch title carries the head");
-  assert.match(mc, /\[ -z "\$SHA_INPUT" \] \|\| \[ "\$SHA_INPUT" = "\$sha" \]/, "the plan job refuses a dispatch whose sha is not the PR head");
+  assert.match(mc, /\[ "\$EVENT" = workflow_dispatch \] && \[ "\$SHA_INPUT" != "\$sha" \]/, "the plan job refuses a dispatch whose sha is not the PR head");
 });
 
 test("SOL-8: a (ghglm) verdict on a tier it may no longer decide neither settles the head nor displaces a valid carry", () => {
@@ -866,7 +879,9 @@ test("SOL-4: resolve emits nothing when the PR moves while the mac-compile statu
     res.setHeader("content-type", "application/json");
     const u = req.url;
     if (u.startsWith(`/repos/${repo}/pulls/7`)) return res.end(JSON.stringify(pr({ head: { sha: state.head, repo: { full_name: repo } } })));
-    if (u.startsWith(`/repos/${repo}/actions/runs/55`)) return res.end(JSON.stringify({ id: 55, display_title: `mac-compile ${H}` }));
+    if (u.startsWith(`/repos/${repo}/actions/runs/55`)) return res.end(JSON.stringify({ id: 55,
+      display_title: `mac-compile ${H}`, repository: { full_name: repo }, path: ".github/workflows/mac-compile.yml",
+      head_branch: "main", status: "completed", conclusion: "success", event: "workflow_run" }));
     if (u.startsWith(`/repos/${repo}/commits/${H}/pulls`)) return res.end(JSON.stringify([{ number: 7, ...pr() }]));
     if (u.startsWith(`/repos/${repo}/commits/${H}/statuses`)) {
       state.head = OLD; // the PR moves while the status lookup is in flight
@@ -2028,7 +2043,7 @@ test("the pr-review environment and the reviewer App credentials stay in main-on
   const gatesMint = bad.find(([w]) => w === "mint action elsewhere")[1];
   assert.deepEqual(reviewerCredentialProblems(gatesMint, ".github/workflows/merge-gates.yml"), []);
   assert.ok(reviewerCredentialProblems(bad.find(([w]) => w === "App key elsewhere")[1], ".github/workflows/merge-gates.yml").length > 0);
-  // Every workflow in this repository passes, including the two mac-compile helpers that use the comment token.
+  // Every workflow in this repository passes, including the two Mac compile helpers that use the comment token.
   for (const f of ["mac-compile-sweep.yml", "mac-compile-overflow.yml", "pr-review.yml", "pr-review-sol.yml", "merge-gates-probe.yml"]) {
     const p = `.github/workflows/${f}`;
     assert.deepEqual(reviewerCredentialProblems(readFileSync(join(root, p), "utf8"), p), [], f);
