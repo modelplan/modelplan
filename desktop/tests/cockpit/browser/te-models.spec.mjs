@@ -81,6 +81,9 @@ test('K3: the knob uses the Go comparison even when the published index falls', 
   await page.getByRole('button', { name: 'Today', exact: true }).click();
   await dial.press('ArrowLeft');
   await expect(values).toHaveText(['−3%', '0.50×', '2.00×']);
+  const maxLine = page.locator('.te-lower p');
+  await expect(maxLine).toContainText('MAX · same task · API price');
+  expect(await maxLine.evaluate(line => line.scrollWidth - line.clientWidth)).toBeLessThanOrEqual(0);
 
   expect(await receive('shell', { ...shell, range: '30d' })).toBe(true);
   await expect(page.locator('.te-lower h2')).toHaveText('Current XH ' + model.name);
@@ -171,6 +174,10 @@ test('D791: with no known current effort the knob turns from the recommended one
   await expect(values).toHaveText([`+${high.abilityPercent}%`, high.costRatio.toFixed(2) + '×', high.speedRatio.toFixed(2) + '×']);
   await expect(page.locator('.te-lower p')).toContainText('relative to recommended M');
   await expect(display).toHaveAttribute('aria-label', `Preview ${name} H · Recommended M`);
+  await expect(display.locator('text.note')).toHaveCount(0);
+  await detentKeys.nth(4).hover();
+  await expect(detentKeys.nth(4)).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(detents.nth(4)).toHaveCSS('fill', 'rgb(28, 29, 31)');
   await previewLamps(['H'], []);
   await unmarked();
   // Held still, the knob shows the recommended effort again (A/B); let go, the preview is back.

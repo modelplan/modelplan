@@ -531,7 +531,11 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-detent-key[data-act="effort:high"] { left:484px; top:410.8px }
 .te-deck .te-detent-key[data-act="effort:xhigh"] { left:523.85px; top:433.8px }
 .te-deck .te-detent-key[data-act="effort:max"] { left:523.85px; top:479.8px }
-.te-deck .te-detent-key:enabled:hover { background:rgba(223,96,76,.14) }
+.te-deck:has(.te-detent-key[data-act="effort:low"]:enabled:hover) .te-dial-scale [data-effort=low],
+.te-deck:has(.te-detent-key[data-act="effort:medium"]:enabled:hover) .te-dial-scale [data-effort=medium],
+.te-deck:has(.te-detent-key[data-act="effort:high"]:enabled:hover) .te-dial-scale [data-effort=high],
+.te-deck:has(.te-detent-key[data-act="effort:xhigh"]:enabled:hover) .te-dial-scale [data-effort=xhigh],
+.te-deck:has(.te-detent-key[data-act="effort:max"]:enabled:hover) .te-dial-scale [data-effort=max] { fill:#1c1d1f }
 .te-deck .te-detent-key:disabled { pointer-events:none }
 .te-deck .te-dial { appearance:none; position:absolute; left:460px; top:432px; padding:0;
   width:calc(var(--te-knob-size) + 2 * var(--te-knob-hit-margin)); aspect-ratio:1;

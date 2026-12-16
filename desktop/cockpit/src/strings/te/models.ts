@@ -7,7 +7,7 @@ export const teModelWords = {
     partialSpeed: "Some tiers lack published speed · showing flat view", empty: "No published tiers for models used in this range",    current: "Current ", view3D: "3D", ladderLegend: "Ability × relative cost",
     wireframeLegend: "Floor: cost × speed · height: ability", frontier: "Best-value frontier",
     compareHint: "Turn to compare", see3D: "Turn to compare · Models → 3D", seeFlat: "Turn to compare · Models → Flat",
-    comparisonBasis: ' · same benchmark task · API price', previewDisplay: 'Try', emptyModelDisplay: 'Model', currentDisplay: 'now',
+    comparisonBasis: ' · same benchmark task · API price', comparisonBasisAtMax: ' · same task · API price', previewDisplay: 'Try', emptyModelDisplay: 'Model', currentDisplay: 'now',
     recommended: 'Recommended ', recommendedDisplay: 'Recommended', recommendedNote: 'rec.',
   },
   'zh-CN': {
@@ -17,7 +17,7 @@ export const teModelWords = {
     partialSpeed: "部分档位没有已发布的速度，先看平面", empty: "这个范围内用过的型号没有已发布的档位",    current: "当前 ", view3D: "立体", ladderLegend: "能力 × 成本（相对）",
     wireframeLegend: "成本 × 速度 = 地板 · 能力 = 高度", frontier: "最划算的边界",
     compareHint: "转旋钮比较", see3D: "转旋钮比较 · 再按「模型」看立体", seeFlat: "转旋钮比较 · 再按「模型」看平面",
-    comparisonBasis: ' · 同一基准任务 · API 公开标价', previewDisplay: '预演', emptyModelDisplay: '型号', currentDisplay: '当前',
+    comparisonBasis: ' · 同一基准任务 · API 公开标价', comparisonBasisAtMax: ' · 同一基准任务 · API 公开标价', previewDisplay: '预演', emptyModelDisplay: '型号', currentDisplay: '当前',
     recommended: '推荐档 ', recommendedDisplay: '推荐档', recommendedNote: '推荐',
   },
 } as const;

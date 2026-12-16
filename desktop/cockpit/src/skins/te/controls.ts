@@ -36,8 +36,8 @@ const detents = [
 ] as const;
 
 export function buildControls(c: TE) {
-  const dialLabels = detents.map(([label, , , x, y, starOffset, start]) =>
-    `<text data-role="te-detent"${start ? ' class="te-detent-start"' : ''} x="${x}" y="${y}">${label}</text>
+  const dialLabels = detents.map(([label, , effort, x, y, starOffset, start]) =>
+    `<text data-role="te-detent" data-effort="${effort}"${start ? ' class="te-detent-start"' : ''} x="${x}" y="${y}">${label}</text>
       <text class="te-recommended-star" x="${x + starOffset}" y="${y}">★</text>`
   ).join('');
   const dialLamps = detents.map(([label]) => `<i class="te-dial-lamp" data-level="${label}"></i>`).join('');
@@ -207,7 +207,7 @@ export function paintDot(c: TE, key: ModelKey | undefined, displayedEffort: stri
   const accessibleLabel = baseCaption ? `${label} · ${recommended ? words.recommended + effortMark(key.base) : baseCaption}` : label;
   if (dot.getAttribute('aria-label') !== accessibleLabel) {
     dot.setAttribute('aria-label', accessibleLabel);
-    dot.innerHTML = dotMatrix(key, displayedEffort, showingPreview, caption, baseCaption);
+    dot.innerHTML = dotMatrix(key, displayedEffort, showingPreview, caption, key?.current ? baseCaption : '');
   }
   return showingPreview;
 }
