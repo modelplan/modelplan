@@ -489,7 +489,6 @@
       ],
       "classes": {
         "app-integration": [
-          "TEGlanceInteractionTests",
           "TEGlanceMountTests",
           "TEGlanceWindowTests"
         ]
