@@ -2028,8 +2028,8 @@ test("the pr-review environment and the reviewer App credentials stay in main-on
   const gatesMint = bad.find(([w]) => w === "mint action elsewhere")[1];
   assert.deepEqual(reviewerCredentialProblems(gatesMint, ".github/workflows/merge-gates.yml"), []);
   assert.ok(reviewerCredentialProblems(bad.find(([w]) => w === "App key elsewhere")[1], ".github/workflows/merge-gates.yml").length > 0);
-  // Every workflow in this repository passes, including the two mac-compile helpers that use the comment token.
-  for (const f of ["mac-compile-sweep.yml", "mac-compile-overflow.yml", "pr-review.yml", "pr-review-sol.yml", "merge-gates-probe.yml"]) {
+  // Every workflow in this repository passes, including the Mac compile sweep, which uses the comment token.
+  for (const f of ["mac-compile-sweep.yml", "pr-review.yml", "pr-review-sol.yml", "merge-gates-probe.yml"]) {
     const p = `.github/workflows/${f}`;
     assert.deepEqual(reviewerCredentialProblems(readFileSync(join(root, p), "utf8"), p), [], f);
   }

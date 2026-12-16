@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { SETTLE_MS, sweepPlan } from "../mac-compile/sweep.mjs";
 import { isWorkflowFile, workflowProblems } from "../workflow-policy.mjs";
 
@@ -15,6 +15,12 @@ const plan = (o = {}) => sweepPlan({ pr: pr(), files: native, statuses: [], runs
 test("sweep: a ready native PR with no mac-compile status or run gets one dispatched", () => {
   assert.equal(plan(), "compile");
   assert.equal(plan({ trigger: [{ status: "completed", created_at: old }] }), "compile", "an old trigger run does not hide a missing compile");
+});
+
+test("1932: the sweep covers a shared Swift package without a native trigger", () => {
+  const files = [{ filename: "clients/swift/ModelPlanWire/Sources/ModelPlanWire/Generated.swift" }];
+  assert.equal(plan({ files }), "compile");
+  assert.equal(plan({ files, runs: [{ display_title: `mac-compile PR #1129 @ ${H}`, status: "queued" }] }), "none");
 });
 
 test("sweep: leaves alone what is not missing or not its business", () => {
@@ -75,4 +81,11 @@ test("the mac-compile trigger also runs when a PR is retargeted to main (the mis
   const text = readFileSync(new URL("../../.github/workflows/mac-compile-trigger.yml", import.meta.url), "utf8");
   assert.match(text, /types: \[opened, synchronize, reopened, ready_for_review, edited\]/);
   assert.match(text, /if: \$\{\{ !github\.event\.pull_request\.draft && \(github\.event\.action != 'edited' \|\| github\.event\.changes\.base\) \}\}/);
+});
+
+test("49880621626: a queued owner compile has no separate hosted dispatcher", () => {
+  assert.equal(existsSync(new URL("../../.github/workflows/mac-compile-overflow.yml", import.meta.url)), false);
+  const workflow = readFileSync(new URL("../../.github/workflows/mac-compile.yml", import.meta.url), "utf8");
+  assert.match(workflow, /cancel-in-progress: false/);
+  assert.match(workflow, /- id: pick\n +if:.*'auto'/);
 });

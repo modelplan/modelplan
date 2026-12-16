@@ -94,7 +94,7 @@ the full GUI leg hit its limit on hosted after large merges, so the GUI classes 
 | `desktop.yml` | `native` | self-hosted | GUI leg needs the owner GUI Macs (window server, Keychain prompts); the full suite hit the 70 minute limit on hosted |
 | `desktop.yml` | `native-owner-gui` | self-hosted | ownerGui classes cannot finish on a hosted Mac (activation/Keychain prompts) |
 | `desktop.yml` | `runner-probe` | self-hosted | probes the owner runners themselves |
-| `mac-compile.yml` | `compile` | self-hosted | owner compile pool (D486); hosted overflow is the separate compile-hosted job |
+| `mac-compile.yml` | `compile` | self-hosted | owner compile pool (D486); hosted route is the separate compile-hosted job |
 | `desktop.yml` | `native-headless` | hosted | D198: hosted on PR, push and merge queue; 29 of 31 recent runs passed in 6 min median; D524: once per queue group window, on the head; D655: not in the main train, which runs train-native-headless itself |
 | `desktop.yml` | `native-hosted` | hosted | D62 hosted GUI pool (macos-15 has a window server) |
 | `u11-native.yml` | `native` | hosted | 13 of 14 recent hosted runs passed in 18 min median (the one failure was a compile error) |
@@ -153,7 +153,7 @@ dispatch input force a pool (`hosted` or `owner-mac`). The selector uses the rea
 slot (`MAC_CI_GUI_CAPACITY`). A GUI job queued for more than `MAC_CI_POOL_FALLBACK_MINUTES` (default 15) sends
 later runs hosted. The automatically routed hosted GUI leg uses two GitHub Actions concurrency groups (one with
 `MAC_CI_HOSTED_GUI_CAP=1`). Explicit hosted dispatch bypasses those groups. The compile selector uses its own
-capacity and the existing five-minute hosted overflow. Non-GUI test legs stay on hosted Macs.
+capacity and chooses a pool before the compile starts. Non-GUI test legs stay on hosted Macs.
 
 "Hosted" always keeps the split above: `native-hosted` takes every GUI class except the `ownerGui` ones, and the
 `ownerGui` classes never run on a hosted Mac. `gui-pool` compares gui-scope's class selection with the manifest's
@@ -531,39 +531,20 @@ queue. The queue's full GUI leg and the nightly stay as they are.
   in the CI check, and a `desktop` dispatch run with that title re-evaluates the PR it names (`merge-gates.yml`). PRs
   with no mapped class are unaffected.
 
-## Mac compile: owner pool first, hosted overflow (D486)
+## Mac compile pools
 
-`mac-compile.yml` compiles a native PR head (swift build plus the touched packages' test classes) and posts the
-commit status `mac-compile` that the merge gate and `pr-review-sol.yml` read. Its header explains the trust
-boundary; in short, only main's definition runs, the plan job re-reads the PR, only the Mac job runs PR code (read-only
-token, no secrets, no persisted credentials), and a separate hosted job posts the status.
+`mac-compile.yml` builds a native PR head and runs the touched packages' test classes. The hosted report
+job posts `mac-compile` on the PR head. The plan job validates the PR against the API. Only the Mac job runs
+PR code, with read-only permissions and no persisted credentials.
 
-- **Owner pool (default).** The `compile` job runs on the owner's compile Macs (label `modelplan-compile`, runner group
-  admitting only `mac-compile.yml@refs/heads/main`), with the per-runner read-only build seed. Every `workflow_run`
-  (from `mac-compile trigger`) and every dispatch without `pool` uses it. Job cap 70 minutes: above the longest real
-  successful owner compile (#1289, 49 min 31 s on 11-28), so a valid build is never cut off, while a hang (#1220 held
-  the single queue for an hour) still ends.
-- **Hosted pool (`pool=hosted`).** The `compile-hosted` job runs the same steps on GitHub-hosted `macos-15`: a cold
-  build, no seed read or written, cap 75 minutes (a cold `ModelPlanAppIntegration` build alone took 12.7 minutes on the
-  owner Macs; a 3-core hosted VM is about twice as slow, and a hung hosted job blocks no owner runner). Public repository,
-  so free; the account runs about 5 hosted macOS jobs at a time. A seed run is refused on the hosted pool. Hosted runs
-  have their own concurrency group (`mac-compile-<pr>-hosted`), so they never cancel the owner run.
-- **Overflow trigger.** `mac-compile-overflow.yml` follows every requested `mac-compile` run
-  (`scripts/mac-compile/overflow.mjs`). It polls the run's `compile` job every 30 seconds; when the job is still queued on
-  the owner pool more than 5 minutes after it was created, it dispatches `mac-compile.yml` for the same PR and head with
-  `pool=hosted`, using the owner's comment token like the sweep. Once per head: no dispatch when a `compile-hosted`
-  job was ever created for that head (queued, running or finished), when `mac-compile` already passed there, or when
-  the PR moved on. It cancels nothing and gives up after 15 minutes. GUI tests stay on the owner runners.
-- **Which result counts: success wins per head.** Both pools post the same `mac-compile` context, and the run title is
-  the same (`mac-compile PR #N @ <sha>` for a dispatch, `mac-compile <sha>` for a workflow_run), so the gate binds either
-  run to the head. Both pools may compile one head at the same time, so the report job decides at post time:
-  - a success always posts;
-  - a failure posts only when the head has no `mac-compile` success and no other mac-compile run for that head is
-    unfinished (it decides; its report makes the same check) or succeeded (it already posted). A failure therefore never
-    lands after, or races, the other pool's success. If both pools fail at the same moment and each sees the other
-    unfinished, neither posts; the sweep then finds no status and no running run and dispatches a fresh compile;
-  - a cancelled run (a newer head, a manual cancel) posts nothing; a job past its time cap is a failure;
-  - if a read fails, the failure posts (logged), so a real failure is never dropped.
+- The PR trigger and sweep use automatic routing. The selector uses the owner pool when a slot is free and
+  uses GitHub-hosted macOS otherwise. Owner dispatches may set `pool=owner` or `pool=hosted`. The main seed
+  always uses the owner runner. The hosted job starts cold and skips classes that need the owner runner.
+- The workflow serializes runs by PR across both pools. Before planning, it checks the PR head's status
+  history to preserve a recorded result, including a success superseded in the combined view. An Actions
+  rerun can retry a failure. Cancelled jobs publish no result.
+- A dispatch with a SHA uses the title `mac-compile PR #N @ <sha>`. A PR trigger uses `mac-compile <sha>`.
+  The sweep and review gate use these titles to identify the PR head.
 
 ## Migration
 
