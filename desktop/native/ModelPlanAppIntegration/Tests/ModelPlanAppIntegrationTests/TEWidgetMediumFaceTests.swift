@@ -55,6 +55,21 @@ final class TEWidgetMediumFaceTests: XCTestCase {
         }
     }
 
+    @MainActor func testOrangeLampReviewCapture() throws {
+        let source = try fixture()
+        let normal = try XCTUnwrap(source.scenes.first)
+        let cache = TEWidgetMediumFace.ShellCache()
+        let (idle, _) = try picture(normal.surfaces.widget, cache: cache, now: source.now, dark: true,
+                                    chinese: true, unread: false)
+        let (open, _) = try picture(normal.surfaces.widget, cache: cache, now: source.now, dark: true,
+                                    chinese: true, unread: false, open: true)
+        XCTAssertNotEqual(idle, open)
+        XCTAssertEqual(cache.drawCount, 1)
+        if let folder = ProcessInfo.processInfo.environment["MODELPLAN_WIDGET_SCENE_OUTPUT"] {
+            try open.write(to: URL(fileURLWithPath: folder, isDirectory: true).appendingPathComponent("open-lamp-black-zh.png"))
+        }
+    }
+
     private func fixture() throws -> Source {
         let base = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -66,8 +81,8 @@ final class TEWidgetMediumFaceTests: XCTestCase {
     }
 
     @MainActor private func picture(_ widget: WireSurface, cache: TEWidgetMediumFace.ShellCache, now: Date,
-                                    dark: Bool, chinese: Bool, unread: Bool) throws -> (Data, Int) {
-        let face = TEWidgetMediumFace(surface: widget, chinese: chinese, dark: dark, unread: unread,
+                                    dark: Bool, chinese: Bool, unread: Bool, open: Bool = false) throws -> (Data, Int) {
+        let face = TEWidgetMediumFace(surface: widget, chinese: chinese, dark: dark, unread: unread, open: open,
                                       now: now, marks: { StaticDockPreviewHost.teVendorMark($0, zaiMarkEnabled: true) },
                                       topMark: StaticDockPreviewHost.teWidgetTopMark, font: StaticDockPreviewHost.teWidgetFont)
         let width = Int(face.layout.body.width * 2), height = Int(face.layout.body.height * 2)
