@@ -4,25 +4,57 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-const { conclusions } = await import('../../../cockpit/.tmp/compiled/src/skins/te/pages/quota.js');
+const { createQuotaPage } = await import('../../../cockpit/.tmp/compiled/src/skins/te/pages/quota.js');
+const { refresh } = await import('../../../cockpit/.tmp/compiled/src/skins/te/screen.js');
+const { createTE } = await import('../../../cockpit/.tmp/compiled/src/skins/te/state.js');
+const { teFirstRunWords } = await import('../../../cockpit/.tmp/compiled/src/strings/te/first-run.js');
 const { teEdgeWords } = await import('../../../cockpit/.tmp/compiled/src/strings/te/quota.js');
 
-const deck = (locale, engineBusy) => ({ preview: null, models: [], modelID: '', holdingDial: false, scope: 'all', rows: [], gap: null,
-  tapeOffset: 0, note: '', appearance: { locale }, engineBusy });
+// The screen renderer writes HTML to these elements. The hardware controls need only inert DOM methods.
+const element = () => ({
+  dataset: {}, style: { setProperty() {} }, innerHTML: '',
+  getAttribute: () => null, setAttribute() {}, querySelector: () => null, querySelectorAll: () => [],
+});
+globalThis.document = { activeElement: null, documentElement: {}, fonts: { status: 'loaded' } };
+globalThis.HTMLButtonElement = class {};
+globalThis.matchMedia = () => ({ matches: false });
+
+function deck(locale) {
+  const face = element();
+  const c = createTE({ ...element(), querySelector: () => face }, {}, 'deck');
+  Object.assign(c, {
+    appearance: { locale }, pages: { list: [createQuotaPage()] },
+    screen: element(), top: element(), lower: element(), tour: { show() {} },
+    get: element, buttons: () => [],
+  });
+  return c;
+}
+
+function render(c, busy) {
+  c.engineBusy = busy;
+  refresh(c, Date.now());
+  return c.top.innerHTML + c.lower.innerHTML;
+}
 
 for (const locale of ['en', 'zh-CN']) {
   const words = teEdgeWords[locale];
+  const emptyWords = teFirstRunWords[locale];
   test(`${locale}: busy with nothing to show renders the busy line and no empty-state copy`, () => {
-    const html = conclusions(deck(locale, true), undefined, [], Date.now(), false);
+    const html = render(deck(locale), true);
     assert.match(html, /data-role="te-engine-busy"/);
     assert.ok(html.includes(words.busy) && html.includes(words.busyNote));
-    assert.ok(!html.includes(words.noSubscriptions) && !html.includes(words.empty), 'no "no subscriptions" copy');
+    assert.ok(!html.includes(words.noSubscriptions) && !html.includes(emptyWords.emptyNone));
     assert.doesNotMatch(html, /data-act="subscriptions"/);
   });
   test(`${locale}: busy off restores the normal empty state`, () => {
-    const html = conclusions(deck(locale, false), undefined, [], Date.now(), false);
-    assert.ok(html.includes(words.noSubscriptions) && html.includes(words.empty));
-    assert.ok(!html.includes(words.busy));
+    const c = deck(locale);
+    assert.match(render(c, true), /data-role="te-engine-busy"/);
+    const html = render(c, false);
+    assert.ok(c.top.innerHTML.includes(`data-role="te-empty">${words.noSubscriptions}</h2>`));
+    assert.equal(html.split(words.noSubscriptions).length - 1, 1, 'one empty-state heading');
+    assert.ok(c.top.innerHTML.includes(`data-act="subscriptions">${emptyWords.emptyStart} ⏎</button>`));
+    assert.equal(html.match(/data-act="subscriptions"/g)?.length, 1, 'one Connect action');
+    assert.ok(!html.includes(words.busy) && !html.includes(words.busyNote));
     assert.doesNotMatch(html, /te-engine-busy/);
   });
 }
