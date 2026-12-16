@@ -341,7 +341,7 @@ func TestRunOutForecastUsesOnlyAccountPercentReadings(t *testing.T) {
 	}
 }
 
-func TestReadForecastKeepsPaceBasesSeparate(t *testing.T) {
+func TestD759_ReadForecastKeepsPaceBasesSeparate(t *testing.T) {
 	now := time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC)
 	burst := forecastWindow(25, 60*time.Hour, 108*time.Hour, 0, now)
 	burst.recent = []Sample{{At: now.Add(-30 * time.Minute), Used: 22, ResetsAt: burst.ResetsAt}}

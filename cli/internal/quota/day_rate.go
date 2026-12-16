@@ -85,7 +85,6 @@ func (w Window) RunOutForecast() *rows.WindowForecast {
 	if w.UsedPercent == nil || w.ObservedAt.IsZero() {
 		return nil
 	}
-	lasts, averageKnown := w.LastsToReset()
 	recent := w.recentRateExact
 	if recent == 0 && w.RecentPercentPerHour != nil {
 		// An already evaluated report can carry only the displayed rate.
@@ -93,20 +92,23 @@ func (w Window) RunOutForecast() *rows.WindowForecast {
 	}
 	left := 100 - *w.UsedPercent
 	var minutes float64
-	switch {
-	case w.RunsOutInMinutes != nil && recent > 0:
+	if w.RunsOutInMinutes != nil && recent > 0 {
 		out.Basis, minutes = "recent-rate", left/recent*60
-	case averageKnown && !lasts && *w.UsedPercent > 0:
-		rate := w.cycleAverageRate(w.cycleElapsedMinutes(w.ObservedAt))
-		if rate <= 0 {
+	} else {
+		// Project the time from the reading's age within the cycle. The public
+		// report's projected percentage is evaluated against the current clock.
+		if w.ProjectedPercent == nil || w.ResetsAt == nil {
 			return nil
 		}
-		out.Basis, minutes = "cycle-average", left/rate
-	default:
-		if !averageKnown {
+		length := float64(w.WindowMinutes)
+		elapsed := length - w.ResetsAt.Sub(w.ObservedAt).Minutes()
+		if elapsed <= 0 || (elapsed < length/10 && *w.UsedPercent < 50) {
 			return nil
 		}
-		return out
+		if *w.UsedPercent <= 0 || *w.UsedPercent <= 100*elapsed/length {
+			return out
+		}
+		out.Basis, minutes = "cycle-average", left*elapsed / *w.UsedPercent
 	}
 	at := w.ObservedAt.Add(time.Duration(minutes * float64(time.Minute)))
 	if w.ResetsAt != nil && !at.Before(*w.ResetsAt) {

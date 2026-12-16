@@ -696,16 +696,9 @@ func evalWindow(w *Window, now time.Time) {
 	left := float64(*w.ResetsInMinutes)
 	elapsed := math.Max(0, math.Min(1, 1-left/length))
 	w.ElapsedPercent = round1(elapsed * 100)
-	// Use the reading's clock for its average. Re-evaluating the same reading
-	// moves the reset countdown without diluting the rate.
-	observed := w.ObservedAt
-	if observed.IsZero() {
-		observed = now
-	}
-	readElapsed := w.cycleElapsedMinutes(observed)
 	// D539: half a window already spent is meaningful even before 10% of its clock has elapsed.
-	if readElapsed > 0 && (readElapsed >= length/10 || used >= 50) {
-		w.ProjectedPercent = round1(w.cycleAverageRate(readElapsed) * length)
+	if elapsed > 0 && (elapsed >= 0.1 || used >= 50) {
+		w.ProjectedPercent = round1(used / elapsed)
 	}
 	recentRate(w, now)
 	// One measure: allowance left against time left in the window (usage runs ahead of or behind
