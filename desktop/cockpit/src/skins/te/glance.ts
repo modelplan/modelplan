@@ -9,7 +9,7 @@ import { teUsageWords } from '../../strings/te/usage.js';
 import { icon } from './controls.js';
 import { rowBrand } from './page.js';
 import { value } from './pages/quota.js';
-import { glanceReadingCurrent, limiting, PAGE_SIZE, planWide } from './quota.js';
+import { glanceReadingCurrent, hasRetainedQuota, limiting, PAGE_SIZE, planWide } from './quota.js';
 import type { QuotaRow, QuotaWindow } from './quota.js';
 import type { TE } from './state.js';
 import { escapeHTML as html, HOUR, nextUnblockedReset, tapeEventTime, tapeHTML, tapeSpan } from './tape.js';
@@ -69,7 +69,9 @@ const GLANCE_TAPE_RANGE = '7d';
 function nextEventLine(c: TE, rows: readonly QuotaRow[], selected: QuotaRow | undefined, now: number) {
   const locale = c.appearance.locale, words = teGlanceConclusion[locale], end = now + tapeSpan(GLANCE_TAPE_RANGE);
   const scope = selected ? [selected] : rows;
-  if (scope.every(row => row.failed)) return html(teQuotaWords[locale].failedAll);
+  if (scope.length && scope.every(row => row.failed)) {
+    return html(hasRetainedQuota(scope) ? teQuotaWords[locale].failedAll : c.text('cannotRead'));
+  }
   const events: QuotaEvent[] = [];
   const add = (row: QuotaRow, at: number, kind: EventKind, window?: QuotaWindow) => {
     if (at > now && at <= end) events.push({ row, at, kind, window });

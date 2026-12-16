@@ -88,7 +88,7 @@ function quotaRow(data: WireCockpitData, id: string, row: WireRow, account: Wire
     return { wire, remaining, reset, runOut, forecastAt: unknownReset ? forecastAt : runOut,
       full: current && windowIsFull(data, row.id, account, wire, now), pace: stale ? null : forecastPace(data, row.id, account, wire, now) };
   });
-  const workingUntil = !account || consent ? null : accountWorkingUntil({
+  const workingUntil = !account || consent || failed ? null : accountWorkingUntil({
     ...account,
     activity: account.activity?.filter(activity => {
       const record = time(activity.recordAt);
@@ -138,6 +138,11 @@ export function quotaHomeSlots({ windows, display }: QuotaRow) {
     return options.filter(window => !planWide(window) && usable(window) && (window.remaining ?? 0) > 0 && rank(window, primary) < 0).sort(rank)[0] ?? primary;
   });
   return { fields, tightest: fields.filter((window): window is QuotaWindow => !!window && usable(window)).sort(compareTightness)[0] };
+}
+
+/** An all-failed conclusion can refer to grey readings only if one is still displayed. */
+export function hasRetainedQuota(rows: readonly QuotaRow[]): boolean {
+  return rows.some(row => row.account?.valueState === 'retained' && row.windows.some(window => window.remaining !== null));
 }
 
 export function canUseQuotaReading(row: QuotaRow, now: number): boolean {
