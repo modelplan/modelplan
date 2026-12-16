@@ -288,8 +288,6 @@ test('AUD-08 macrevb-1872-3: with the host subscription list, a drag in All goes
   await expect(heading).toBeVisible();
   await page.mouse.move(x, y);
   await page.mouse.down();
-  // Begin the refresh checks once the hold animation has finished.
-  await dial.evaluate(knob => knob.getAnimations().forEach(animation => animation.finish()));
   await expect(heading).toHaveCount(0);
   expect(await receive('tick', { nowUnixMs: String(now.getTime() + 1000), reason: 'deadline' })).toBe(true);
   expect(await receive('display', { data: withEffortComparisons(build()) })).toBe(true);
