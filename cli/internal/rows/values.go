@@ -65,6 +65,7 @@ func buildAccounts(in Input, c *candidate) []Account {
 			}
 			discard := p.LoginChanged || p.GenerationChanged
 			if !discard {
+				a.expiredQuotaReading = raw.ExpiredQuotaReading && a.Kind != AccountKindAPI
 				a.ResetCards = unknownResetCards()
 				if p.LatestAttempt == AttemptResultSucceeded && p.WithinFreshness && p.FreshUntil != nil && in.Now.Before(*p.FreshUntil) {
 					a.ResetCards = sanitizeResetCards(raw.ResetCards, in.Now)
@@ -97,7 +98,7 @@ func buildAccounts(in Input, c *candidate) []Account {
 							}
 						}
 						if a.Credits.DisplayUntil != nil && !in.Now.Before(*a.Credits.DisplayUntil) {
-							a.expiredQuotaReading = a.Kind == AccountKindAPI
+							a.expiredQuotaReading = a.expiredQuotaReading || a.Kind == AccountKindAPI
 							a.Credits = nil // Q1: past its own ceiling the balance is gone, not shown stale.
 						}
 					}

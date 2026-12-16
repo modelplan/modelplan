@@ -1615,6 +1615,7 @@ func applyAccount(r *Report, cache string, now time.Time, admissions ...consent.
 	}
 	revisionWindows := slices.Clone(s.Windows)
 	current := *s
+	expired := expiredQuotaWindows(s.Windows, s.ObservedAt, now, "", true)
 	current.Windows = decideDisplay(displayReading{windows: s.Windows, lastGoodAt: s.ObservedAt},
 		displayAttempt{}, now, displayBoundary{}).windows
 	if failed != nil && failed.UsageRead {
@@ -1660,6 +1661,14 @@ func applyAccount(r *Report, cache string, now time.Time, admissions ...consent.
 					Reason: reason + "; showing the reading from " + s.ObservedAt.UTC().Format(time.RFC3339)})
 				r.RevisionSources = append(r.RevisionSources, SourceStatus{Source: "codex", Status: "ok", Reason: "Codex account reading; no Codex log carries one"})
 			}
+		}
+		if expired {
+			var binding *Binding
+			if s.SubscriptionRef != "" && !IdentityOff() {
+				binding = &Binding{Ref: s.SubscriptionRef, Status: "verified", Basis: "codex-account", ObservedAt: s.ObservedAt}
+			}
+			r.expiredAccounts = append(r.expiredAccounts, Account{Source: "codex", Plan: s.Plan,
+				ObservedAt: s.ObservedAt, Via: "codex-account", Subscription: binding, expiredQuotaReading: true})
 		}
 		return
 	}
@@ -1796,6 +1805,7 @@ func applyAccount(r *Report, cache string, now time.Time, admissions ...consent.
 		a.ObservedAt = s.ObservedAt
 	}
 	a.Via = "codex-account"
+	a.expiredQuotaReading = a.expiredQuotaReading || (!olderPlan && expiredQuotaWindows(revisionWindows, s.ObservedAt, now, a.Pool, true))
 	a.ReportedModels = s.ReportedModels
 	if failed != nil && !a.ObservedAt.After(s.ObservedAt) {
 		a.retained = true // the newest reading of this row is the retained one

@@ -260,8 +260,10 @@ type Account struct {
 	retained bool
 	// sourceDetail: the finer lane of the route for the label ("cli": the tool's own CLI answered); never identity.
 	sourceDetail string
-	Harness      *Harness `json:"harness,omitempty"`
-	Windows      []Window `json:"windows"`
+	// Expiry evidence for rows survives pruning and is internal to the report.
+	expiredQuotaReading bool
+	Harness             *Harness `json:"harness,omitempty"`
+	Windows             []Window `json:"windows"`
 	// RevisionWindows preserves the source facts behind clock-projected Windows.
 	// Snapshot revisions use these to remain stable when a reset hides a window.
 	RevisionWindows []Window `json:"-"`
@@ -368,6 +370,8 @@ type Report struct {
 	RevisionAccounts []Account `json:"-"`
 	// RevisionSources preserves source statuses hidden by clock-only projection.
 	RevisionSources []SourceStatus `json:"-"`
+	// Accounts whose last displayable reading was pruned from the legacy report.
+	expiredAccounts []Account
 	// Refresh: what `quota --refresh-account` did, so old figures never pass for a fresh reading.
 	Refresh *AccountRefresh `json:"refresh,omitempty"`
 	Note    string          `json:"note"`
@@ -482,6 +486,34 @@ func visibleQuotaWindows(windows []Window, observedAt, now time.Time) []Window {
 		}
 	}
 	return visible
+}
+
+// expiredQuotaWindows reports clock withdrawal of a plan-wide percentage meter.
+func expiredQuotaWindows(windows []Window, observedAt, now time.Time, pool string, keep bool) bool {
+	for _, w := range windows {
+		if w.ModelIDs != nil {
+			continue
+		}
+		if key := windowPool(pool, w.Limit); key != "" && key != "main" {
+			continue
+		}
+		at := quotaWindowObservedAt(w, observedAt)
+		if at.IsZero() || at.After(now) {
+			continue
+		}
+		reset := w.ResetsAt != nil && !w.ResetsAt.IsZero() && !w.ResetsAt.After(now)
+		if !reset && (!keep || now.Before(at.Add(QuotaWindowKeep))) {
+			continue
+		}
+		used := w.UsedPercent
+		if w.UnknownReason == "reset_passed" {
+			used = w.observedUsedPercent
+		}
+		if finite(used, 0, 1000) != nil {
+			return true
+		}
+	}
+	return false
 }
 
 type displayReading struct {
