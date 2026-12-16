@@ -284,7 +284,7 @@ func (s *Server) dispatchUnreadAcknowledgement(r wire.Request) {
 			changed = s.unread.acknowledge(time.Now(), p.IDs)
 			if changed {
 				s.sequence++
-				s.rowsPending = s.subscribed
+				s.rowsPending, s.unreadAcknowledged = s.subscribed, s.subscribed
 			}
 			return nil
 		})

@@ -9,13 +9,21 @@ import subprocess
 
 RATE_HEADERS = ('x-ratelimit-remaining', 'x-ratelimit-used', 'x-ratelimit-limit',
                 'x-ratelimit-resource', 'x-ratelimit-reset', 'retry-after')
+RATE_RESOURCES = frozenset({'core', 'search', 'code_search', 'graphql', 'integration_manifest',
+                            'dependency_snapshots', 'dependency_sbom', 'actions_runner_registration',
+                            'code_scanning_upload', 'code_scanning_autofix', 'scim', 'source_import'})
+UNSIGNED_DECIMAL = re.compile(r'[0-9]{1,20}')
 
 
 def note(headers, message='', status=None):
-    """One line such as 'HTTP 403 x-ratelimit-remaining=0 retry-after=60 message=...' from a header mapping."""
-    lowered = {str(k).lower(): str(v) for k, v in (headers or {}).items()}
+    """Format rate counters, epoch seconds, retry seconds and known resource names."""
+    lowered = {str(k).lower(): str(v).strip(' \t') for k, v in (headers or {}).items()}
     parts = ['HTTP ' + str(status)] if status is not None else []
-    parts += [f'{name}={re.sub(r"[^A-Za-z0-9._:/-]", "", lowered[name])[:40]}' for name in RATE_HEADERS if name in lowered]
+    for name in RATE_HEADERS:
+        value = lowered.get(name, '')
+        valid = value in RATE_RESOURCES if name == 'x-ratelimit-resource' else UNSIGNED_DECIMAL.fullmatch(value)
+        if valid:
+            parts.append(f'{name}={value}')
     text = str(message or '')
     if status is None:  # gh prints "HTTP 403" in its stderr; keep only the number
         found = re.search(r'HTTP (\d{3})\b', text)

@@ -287,7 +287,7 @@ export function nextStep(snap) {
   keep(a);
   if (a.lane !== LOOP_LANE) return out("pending", "slot " + slot.n + " is decided by " + a.lane + " (same-slot fallback); that lane's own approval path applies", actions);
   // The armed gate's rule (the loop acts only when CODEX_LOOP_MODE is "on", which arms it): resolvers are passed through.
-  const gate = codexReview({ comments, reviewComments, threads: threads.map((t) => ({ resolved: t.resolved === true, resolvedBy: t.resolvedBy ?? null, firstCommentId: t?.comments?.[0]?.databaseId ?? t?.firstCommentId })), head, rule: "qualified" });
+  const gate = codexReview({ comments, reviewComments, threads: threads.map((t) => ({ resolved: t.resolved, resolvedBy: t.resolvedBy ?? null, firstCommentId: t?.comments?.[0]?.databaseId ?? t?.firstCommentId })), head, rule: "qualified" });
   if (gate.state !== "pass") return out("pending", "no Codex pass at the head: " + gate.why, actions);
   const already = appReviews.some((r) => r.state === "APPROVED" && String(r.commit_id) === head && isReviewerApp(r.user));
   if (already) return out("ready", "the reviewer App already approved " + head.slice(0, 8), actions);
