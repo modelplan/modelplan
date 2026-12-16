@@ -133,16 +133,28 @@ import XCTest
 
   func testTourSurvivesFrameDeliveryAndIsClearedByNextFrame() throws {
     let rig = try Rig()
-    var message = rig.frameMessage(.h, focus: "lcd-main")
-    var frame = try XCTUnwrap(message["frame"] as? [String: Any])
-    let rect: [String: Int] = ["x": 80, "y": 90, "width": 100, "height": 50]
-    frame["tour"] = ["step": 4, "rect": rect, "lockReason": "Locked during the tour", "lockedParts": ["key-alert"]] as [String: Any]
-    message["frame"] = frame
-    XCTAssertTrue(rig.post(message))
-    XCTAssertEqual(rig.shell.frames.last?.tour, HardwareTour(step: 4,
-        rect: .init(x: 80, y: 90, width: 100, height: 50), lockReason: "Locked during the tour", lockedParts: ["key-alert"]))
-    XCTAssertEqual(rig.shell.frames.last?.focus, .focusRequest(.init(partId: "lcd-main")))
+    let rectangles = [
+      HardwareTourRect(x: 14, y: 46, width: 88, height: 370),
+      HardwareTourRect(x: 14, y: 414, width: 340, height: 52),
+      HardwareTourRect(x: 430, y: 404, width: 150, height: 124),
+      HardwareTourRect(x: 104, y: 344, width: 460, height: 70),
+      HardwareTourRect(x: 478, y: 14, width: 88, height: 36),
+    ]
+    for (step, rect) in rectangles.enumerated() {
+      var message = rig.frameMessage(.h, focus: "lcd-main")
+      var frame = try XCTUnwrap(message["frame"] as? [String: Any])
+      let spot = ["x": rect.x, "y": rect.y, "width": rect.width, "height": rect.height]
+      frame["tour"] = ["step": step, "rect": spot, "lockReason": "Locked during the tour", "lockedParts": ["key-alert"]] as [String: Any]
+      message["frame"] = frame
+      XCTAssertTrue(rig.post(message))
+      XCTAssertEqual(rig.shell.frames.last?.tour, HardwareTour(step: step, rect: rect,
+          lockReason: "Locked during the tour", lockedParts: ["key-alert"]))
+      XCTAssertEqual(rig.shell.frames.last?.focus, .focusRequest(.init(partId: "lcd-main")))
+    }
 
+    var message = rig.frameMessage(.h)
+    var frame = try XCTUnwrap(message["frame"] as? [String: Any])
+    let rect = ["x": 14, "y": 46, "width": 88, "height": 370]
     let invalidTours: [[String: Any]] = [
       ["step": 0, "rect": rect, "lockReason": "Locked"],
       ["step": 1, "lockReason": "Locked", "lockedParts": ["key-alert"]],
