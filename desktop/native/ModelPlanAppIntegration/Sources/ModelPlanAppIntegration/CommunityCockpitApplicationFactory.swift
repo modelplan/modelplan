@@ -47,9 +47,6 @@ import ModelPlanResources
     static var verificationPrewarm = true
     /// D709 report fixtures use the archived Rocket page in the pinned official bundle.
     static var verificationFrozenRocket = false
-    /// P2-26: keeps the retired web hull around the TE page, for the entry tests that measure it. Only a test build has
-    /// this: a shipped app draws the web hull only when it cannot draw the native deck.
-    static var verificationWebShell = false
     /// SPI test apps can ask for the resource plugin (with a synthetic reader); every other test app leaves it out.
     static var verificationResourcePlugin = false
     /// The resource journey's synthetic reader (the installed app reads this Mac with SystemResourceReader).
@@ -530,9 +527,6 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     /// The shell of a TE page (P2-26): no preference or launch argument chooses it. Where the deck cannot be drawn the
     /// window keeps the web shell, and the log says why, once per reason.
     private func nativeDeck(_ appearance: CockpitAppearance, bundle: VerifiedCockpitBundle) -> NativeDeckMount? {
-        #if MODELPLAN_TEST_ONLY_SPI
-        if CommunityCockpitApplicationFactory.verificationWebShell { return nil }
-        #endif
         do {
             let deck = try makeDeck(appearance, bundle)
             deck.input.hapticsEnabled = { [weak self] in self?.teFeel.haptics == true }
