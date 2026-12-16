@@ -595,10 +595,14 @@ test('focus leaves the glass at either end and comes back to the key that opened
   expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
 
   await input({ kind: 'focusChanged', partId: 'key-alert' });
+  const ordinaryDisabled = (await lastFrame(page)).disabled;
   expect(await receive('appearance', { ...appearance, teTour: true })).toBe(true);
   expect(await directive()).toEqual({ kind: 'focusRequest', partId: 'lcd-main' });
   const locked = await lastFrame(page);
-  expect(new Set(locked.disabled.map(part => part.partId))).toEqual(new Set([...Object.keys(PARTS), 'range-lever']));
+  // The tour locks every part with one reason; the keys keep their ordinary state, so the faces do not change.
+  // The native shell refuses a frame whose step 1 to 5 has no spot.
+  expect(locked.tour).toMatchObject({ step: 1, rect: { x: 14, y: 46, width: 88, height: 370 }, lockReason: expect.stringMatching(/\S/) });
+  expect(locked.disabled).toEqual(ordinaryDisabled);
   const before = await trace(page);
   for (const event of [{ kind: 'commit', partId: 'key-page-usage', pointerGen: 50 }, { kind: 'knobStep', partId: 'knob', tier: 'MAX' }, { kind: 'slider', partId: 'range-lever', phase: 'committed', position: 2 }]) await input(event);
   expect(await trace(page)).toEqual(before);

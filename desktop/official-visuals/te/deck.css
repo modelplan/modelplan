@@ -716,7 +716,6 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-tour-shade, .te-tour-border { position:absolute; border-radius:6px; pointer-events:none }
 .te-tour-shade { z-index:15; box-shadow:0 0 0 800px rgb(4 7 8 / .54) }
 .te-tour-border { z-index:17; border:1px solid var(--te-accent) }
-.te-deck[data-tour-step="0"] .te-tour-shade { inset:0; background:rgb(4 7 8 / .54); box-shadow:none }
 .te-deck[data-tour-step] .te-screen { z-index:16 }
 .te-deck[data-tour-step] .te-lower > * { visibility:hidden }
 .te-deck[data-tour-step="4"] .te-lower .te-time { position:absolute; top:57px; left:30px; right:5px; padding-block:0; visibility:visible }

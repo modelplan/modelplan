@@ -7,7 +7,7 @@ type Locale = keyof typeof teTourWords;
 const highlights = [[14, 46, 88, 370], [14, 414, 340, 52],
   [430, 404, 150, 124], [104, 344, 460, 70], [478, 14, 88, 36]] as const;
 
-export function mountTETour(root: HTMLElement, screen: HTMLElement, complete: () => void, signal: AbortSignal) {
+export function mountTETour(root: HTMLElement, screen: HTMLElement, complete: () => void, signal: AbortSignal, changed: () => void) {
   const masked = [...root.children].filter(node => node !== screen).concat([...screen.children]);
   const shade = document.createElement('i');
   const border = document.createElement('i');
@@ -43,6 +43,7 @@ export function mountTETour(root: HTMLElement, screen: HTMLElement, complete: ()
       [node.style.left, node.style.top, node.style.width, node.style.height] = spot.map(value => `${value}px`);
     }
     guide.querySelector('h2')?.focus({ preventScroll: true });
+    changed();
   }
 
   function close() {
@@ -54,6 +55,7 @@ export function mountTETour(root: HTMLElement, screen: HTMLElement, complete: ()
     masked.forEach(element => element.removeAttribute('inert'));
     previous?.focus({ preventScroll: true });
     previous = null;
+    changed();
   }
 
   function finish() { handled = true; close(); complete(); }
@@ -95,6 +97,13 @@ export function mountTETour(root: HTMLElement, screen: HTMLElement, complete: ()
 
   return {
     key,
+    frame() {
+      if (!guide.isConnected) return;
+      const spot = highlights[step];
+      const [x, y, width, height] = spot;
+      // The native shell counts from 1 too: it refuses a step 0 that has a spot.
+      return { step: step + 1, rect: { x, y, width, height } };
+    },
     show(ready: boolean, requested: boolean, language: Locale) {
       if (!requested) handled = false;
       if (!ready || !requested) { close(); return; }
