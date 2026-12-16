@@ -1040,7 +1040,10 @@ public final class CockpitBridgeState {
           }) else { throw CockpitBridgeError.invalidMessage }
         intent = .unreadAck(ids)
       case "cautionAck":
-        guard let ids = m["ids"] as? [String], CockpitCautionIdentities.valid(ids) else { throw CockpitBridgeError.invalidMessage }
+        guard let ids = m["ids"] as? [String] else { throw CockpitBridgeError.invalidMessage }
+        // The parser's bound for `ids` is the larger one of `unreadAck`; too many cautions stay a size refusal.
+        guard ids.count <= CockpitCautionIdentities.maxCount else { throw CockpitBridgeError.limit }
+        guard CockpitCautionIdentities.valid(ids) else { throw CockpitBridgeError.invalidMessage }
         intent = .cautionAck(ids)
       case "pinnedModels":
         guard let ids = m["ids"] as? [String], CockpitCautionIdentities.valid(ids), Set(ids).count == ids.count else { throw CockpitBridgeError.invalidMessage }
