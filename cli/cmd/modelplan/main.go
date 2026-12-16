@@ -892,12 +892,22 @@ func statuslineHint(style render.Style, st *store.Store, d *digest.Digest, repor
 	es := advise.Derive(advise.Input{Report: report, Digest: d, State: state, Now: now})
 	hint := ""
 	personalAllowed := true
+	var paced map[string]bool
+	if save {
+		var cc []advise.Event
+		for _, e := range es {
+			if e.Source == "claude-code" && e.InStatusLine(now) {
+				cc = append(cc, e)
+			}
+		}
+		paced = paceClaims(st.Dir, cc, now)
+	}
 	for _, e := range es {
 		if e.Source == "claude-code" && (e.Type == advise.WindowExhausted || e.Type == advise.WindowTight || e.InStatusLine(now)) {
 			personalAllowed = false
 		}
 		if e.Source == "claude-code" && e.InStatusLine(now) {
-			if advise.IsPaceWarning(e.Type) && save && (e.At == nil || !history.ClaimPaceWarning(st.Dir, e.Key, *e.At, now)) {
+			if advise.IsPaceWarning(e.Type) && save && !paced[e.Key] {
 				continue
 			}
 			if hint = style.AdviceShort(e); hint != "" {
@@ -1236,15 +1246,46 @@ func refreshCodexBarLater(st *store.Store, now time.Time) {
 	}
 }
 
+// claimPaceWarnings keeps the user pace notices this caller newly claimed. All the pace notices
+// of one window cycle (too fast, nearly out) are claimed in one step, and only the first of them
+// is shown, so the hook and the status line, in any order or process, print one notice for the
+// cycle between them (a later notice of another kind in the same cycle is still its own claim).
 func claimPaceWarnings(cache string, events []advise.Event, now time.Time) []advise.Event {
+	keep := paceClaims(cache, events, now)
 	out := make([]advise.Event, 0, len(events))
 	for _, event := range events {
-		if advise.IsPaceWarning(event.Type) && (event.At == nil || !history.ClaimPaceWarning(cache, event.Key, *event.At, now)) {
+		if advise.IsPaceWarning(event.Type) && !keep[event.Key] {
 			continue
 		}
 		out = append(out, event)
 	}
 	return out
+}
+
+// paceClaims returns the keys of the pace events this call may show: the first newly claimed
+// event per tool and window cycle. A busy or unwritable claim state shows nothing.
+func paceClaims(cache string, events []advise.Event, now time.Time) map[string]bool {
+	var keys []string
+	var resets []time.Time
+	var group []string
+	for _, event := range events {
+		if advise.IsPaceWarning(event.Type) && event.At != nil {
+			keys, resets = append(keys, event.Key), append(resets, *event.At)
+			group = append(group, advise.PaceGroup(event.Key))
+		}
+	}
+	keep := map[string]bool{}
+	if len(keys) == 0 {
+		return keep
+	}
+	claimed := history.ClaimPaceWarnings(cache, keys, resets, now)
+	shown := map[string]bool{}
+	for i, key := range keys {
+		if claimed[i] && !shown[group[i]] {
+			shown[group[i]], keep[key] = true, true
+		}
+	}
+	return keep
 }
 
 func filterSource(es []advise.Event, source string) []advise.Event {

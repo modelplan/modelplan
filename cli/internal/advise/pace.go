@@ -61,6 +61,15 @@ func paceEvents(a *quota.Account, state *State, now time.Time) []Event {
 	return out
 }
 
+// PaceGroup is the key of a pace notice without its type: the tool, plan, window and reset of
+// the cycle it belongs to, so the notices of one cycle can be claimed together.
+func PaceGroup(key string) string {
+	if i := strings.Index(key, "|"); i >= 0 {
+		return key[i+1:]
+	}
+	return key
+}
+
 func paceSeen(state *State, key string, reset time.Time) bool {
 	scope := key[:strings.LastIndex(key, "|")+1]
 	for seen := range state.Seen {
