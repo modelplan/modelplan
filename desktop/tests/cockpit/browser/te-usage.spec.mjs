@@ -72,7 +72,7 @@ test('D712: Usage changes granularity and keeps model shares within the selected
 
   const chart = page.locator('[data-role=te-usage-chart]');
   const ticks = chart.locator('[data-role=te-usage-bar]');
-  await expect(page.locator('.te-screen-title b')).toHaveText('Usage · All');
+  await expect(page.locator('.te-screen > .te-top > .te-screen-title b')).toHaveText('Usage · All');
   await expect(ticks).toHaveCount(24);
   await expect(ticks.nth(12)).toHaveAttribute('data-current', 'true');
   await expect(ticks.nth(13)).toHaveAttribute('data-future', 'true');
@@ -209,7 +209,7 @@ test('D712: Usage page one labels and counts all six subscriptions', async ({ pa
   const data = sixSubscriptionUsageSample();
   const receive = await openUsage(page, data);
   await page.getByRole('button', { name: 'Usage', exact: true }).click();
-  const title = page.locator('.te-screen-title b');
+  const title = page.locator('.te-screen > .te-top > .te-screen-title b');
   const index = page.locator('[data-role=page-index]');
   const rows = page.locator('[data-role=te-usage-rows] .te-usage-row');
   const chart = page.locator('[data-role=te-usage-chart]');

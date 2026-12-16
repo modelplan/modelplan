@@ -151,12 +151,14 @@ test.describe('Quota ranges in local time', () => {
     await page.clock.setFixedTime(midnight);
     expect(await receive('tick', { nowUnixMs: String(midnight.getTime()), reason: 'deadline' })).toBe(true);
     // Q20: after local midnight today has no record yet; it is not "this vendor gives no usage".
-    await expect(reading).toContainText('Nothing recorded today yet');
+    await expect(reading).toContainText('Nothing recorded');
+    await expect(reading).toContainText('today yet');
     await expect(reading).not.toContainText('Not reported');
     await expect(reading).not.toContainText('est.');
     for (const range of ['7d', '30d']) {
       await page.locator(`[data-role=te-range-key][data-act="${range}"]`).press('Enter');
-      await expect(reading).toContainText('As of Nov 4, 2026');
+      await expect(reading).toContainText('As of Nov 4');
+      await expect(reading).not.toContainText('2026');
       await expect(reading).not.toContainText('Not reported');
       await expect(reading).not.toContainText('est.');
     }
@@ -177,6 +179,49 @@ test.describe('Quota ranges in local time', () => {
     await page.locator('[data-role=te-range-key][data-act=today]').press('Enter');
     await expect(reading).toContainText('0 tokens');
     await expect(reading).toContainText('≈$0 est.');
+  });
+});
+
+test.describe('D895 B1 and B2: the Quota usage column on a new day', () => {
+  test.use({ timezoneId: 'America/Los_Angeles' });
+
+  const setup = async page => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: true }, shell: { ...shell, range: 'today' } });
+    const data = quotaHomeDesignFixture();
+    const scope = data.history.subscriptions[0];
+    const measured = ({ tokens, usd }) => ({ state: 'measured', tokens, unit: 'total', estimatedUsd: usd });
+    scope.usage = { today: measured({ tokens: 1000, usd: 1 }), recent7d: measured({ tokens: 2000, usd: 2 }), recent30d: measured({ tokens: 3000, usd: 3 }) };
+    const midnight = new Date('2026-11-05T08:00:00Z');
+    await page.clock.setFixedTime(new Date(midnight.getTime() - 60_000));
+    expect(await receive('display', { data })).toBe(true);
+    await page.clock.setFixedTime(midnight);
+    expect(await receive('tick', { nowUnixMs: String(midnight.getTime()), reason: 'deadline' })).toBe(true);
+    return { receive };
+  };
+
+  test('B1: English splits "Nothing recorded" and "today yet" into two 11/500 #959592 lines, Chinese is one line', async ({ page }) => {
+    const { receive } = await setup(page);
+    const lines = () => page.locator('[data-role=quota-home-usage]').first().locator('small').evaluateAll(nodes =>
+      nodes.map(node => { const s = getComputedStyle(node), r = node.getBoundingClientRect(); return { text: node.textContent, size: s.fontSize, weight: s.fontWeight, color: s.color, top: Math.round(r.top) }; }));
+    const en = await lines();
+    expect(en.map(line => line.text)).toEqual(['Nothing recorded', 'today yet']);
+    for (const line of en) expect([line.size, line.weight, line.color]).toEqual(['11px', '500', 'rgb(149, 149, 146)']);
+    expect(en[1].top).toBeGreaterThan(en[0].top);
+    expect(await receive('appearance', { ...appearance, locale: 'zh-CN', reduceMotion: true })).toBe(true);
+    expect((await lines()).map(line => line.text)).toEqual(['还没有今天的记录']);
+  });
+
+  test('B2: this column dates the 7 and 30 day figures without the year ("As of Nov 4", "截至 11月4日"); the hover text keeps it', async ({ page }) => {
+    const { receive } = await setup(page);
+    const stamp = page.locator('[data-role=quota-home-as-of]').first();
+    for (const range of ['7d', '30d']) {
+      await page.locator(`[data-role=te-range-key][data-act="${range}"]`).press('Enter');
+      await expect(stamp).toHaveText('As of Nov 4');
+      await expect(stamp).toHaveAttribute('title', 'As of Nov 4, 2026');
+    }
+    expect(await receive('appearance', { ...appearance, locale: 'zh-CN', reduceMotion: true, })).toBe(true);
+    await expect(stamp).toHaveText('截至 11月4日');
+    await expect(stamp).toHaveAttribute('title', /^截至 2026年11月4日$/);
   });
 });
 

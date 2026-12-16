@@ -204,7 +204,8 @@ test('Q18: the page key keeps a time being previewed and returns to All', () => 
   const c = stub('en', rows, {
     tapeOffset: 3 * HOUR, tapeHover: 0.3, page: 0, scope: 'r2', screenPage: 0, hardware: undefined, alerts: false, more: false, detected: [],
     actions: { action: (...args) => actions.push(args) }, refresh() {}, widgetTapeMinute: 777,
-    root: { dispatchEvent() {} }, screen: { dataset: {} }, pages: { models: { wireframe: false, onLeave() {}, onReselect() {} } },
+    root: { dispatchEvent() {}, dataset: { reduceMotion: 'true' } }, screen: { dataset: {} }, top: { cloneNode: () => ({}) }, lower: { cloneNode: () => ({}) },
+    pages: { models: { wireframe: false, onLeave() {}, onReselect() {} } },
     reminderMemory: { acknowledge() {} },
   });
   act(c, 'next');

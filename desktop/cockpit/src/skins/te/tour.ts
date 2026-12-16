@@ -33,7 +33,7 @@ export function mountTETour(root: HTMLElement, screen: HTMLElement, complete: ()
     const progress = words.progress.replace('{n}', String(step + 1)).replace('{total}', String(highlights.length));
     guide.innerHTML = `<h2 tabindex="-1">${html(title)}</h2>
       <p>${html(line)}</p>${detail ? `<p>${html(detail)}</p>` : ''}
-      <span class="te-tour-progress" role="img" aria-label="${html(progress)}">${highlights.map((_, index) => `<i${index === step ? ' class="on"' : ''}></i>`).join('')}</span>
+      <span class="te-tour-progress" role="img" aria-label="${html(progress)}">${highlights.map((_, index) => `<i${index === step ? ' class="on"' : index < step ? ' class="seen"' : ''}></i>`).join('')}</span>
       <div class="te-tour-controls">
         <button type="button" data-tour="next">${step === highlights.length - 1 ? 'Enter' : '→'} ${forward}</button>
         ${step ? `<span aria-hidden="true"> · </span><button type="button" data-tour="back">← ${words.back}</button>` : ''}

@@ -108,7 +108,7 @@ test('D712: tour copy belongs to the lower display and the dial demonstration re
   const tape = page.locator('[data-role=quota-tape]');
   await expect(tape).toBeVisible();
   await expect(page.locator('.te-tour')).toHaveAttribute('data-step', '4');
-  await expect(page.locator('.te-tour p')).toContainText('点 ◇ 看重置来源。');
+  await expect(page.locator('.te-tour p')).toContainText('点 ◇ 看重置来源');
   expect(await page.locator('.te-tour p').first().evaluate(node => getComputedStyle(node).lineHeight)).toBe('15.4px');
   const [title, lastRow, keys, tapeBox] = await Promise.all([
     page.locator('.te-tour h2').boundingBox(), page.locator('.te-top > [role=row]').last().boundingBox(),
@@ -118,4 +118,49 @@ test('D712: tour copy belongs to the lower display and the dial demonstration re
   expect(keys.y + keys.height).toBeLessThanOrEqual(tapeBox.y);
   await page.keyboard.press('ArrowRight');
   await expect(page.getByText(/^点菜单栏标志开速览/)).toBeVisible();
+});
+
+async function openTour(page, locale = 'en') {
+  await page.setViewportSize({ width: 580, height: 528 });
+  await page.goto('/?skin=te&pageId=' + pageId);
+  const send = commands();
+  const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
+  expect(await receive('load', { appearance: { ...appearance, locale, reduceMotion: true }, shell })).toBe(true);
+  expect(await receive('display', { data: sampleWithDetails() })).toBe(true);
+  expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
+  expect(await receive('appearance', { ...appearance, locale, reduceMotion: true, teTour: true })).toBe(true);
+  return page.locator('.te-tour');
+}
+
+test('D895 B3: the tour progress is five solid 8 x 4 cells, gap 2, x 378-426, y 246-250; walked and current #f0f0ec, the rest #3c3c3a, no border, no orange', async ({ page }) => {
+  const guide = await openTour(page);
+  for (let step = 1; step <= 5; step++) {
+    await expect(guide).toHaveAttribute('data-step', String(step));
+    const cells = await page.locator('.te-tour-progress i').evaluateAll(nodes => {
+      const outer = document.querySelector('[data-role=te-screen]').getBoundingClientRect(), ox = outer.left + 4, oy = outer.top + 4;
+      return nodes.map(node => { const r = node.getBoundingClientRect(), s = getComputedStyle(node);
+        return { x: +(r.left - ox).toFixed(1), right: +(r.right - ox).toFixed(1), top: +(r.top - oy).toFixed(1), bottom: +(r.bottom - oy).toFixed(1),
+          background: s.backgroundColor, border: s.borderTopWidth + ' ' + s.borderLeftWidth }; });
+    });
+    expect(cells, 'step ' + step).toHaveLength(5);
+    expect(cells.map(cell => cell.x), 'step ' + step + JSON.stringify(cells[0])).toEqual([378, 388, 398, 408, 418]);
+    for (const cell of cells) { expect(cell.right - cell.x).toBe(8); expect([cell.top, cell.bottom], 'step ' + step + JSON.stringify(cell)).toEqual([246, 250]); expect(cell.border).toBe('0px 0px'); }
+    expect(cells.map(cell => cell.background), 'step ' + step).toEqual(cells.map((_, index) => index < step ? 'rgb(240, 240, 236)' : 'rgb(60, 60, 58)'));
+    await page.keyboard.press('ArrowRight');
+  }
+});
+
+test('D895 B4: tour steps 3 and 4 have no sentence-final full stop in English and Chinese, the middle one stays', async ({ page }) => {
+  for (const [locale, middle] of [['en', 'to look ahead. Select'], ['zh-CN', '看那时谁能用。点']]) {
+    const guide = await openTour(page, locale);
+    for (let step = 1; step <= 2; step++) await page.keyboard.press('ArrowRight');
+    await expect(guide).toHaveAttribute('data-step', '3');
+    for (const text of await guide.locator('p').allTextContents()) expect(text, locale + ' step 3').not.toMatch(/[.。]$/);
+    await page.keyboard.press('ArrowRight');
+    await expect(guide).toHaveAttribute('data-step', '4');
+    const lines = await guide.locator('p').allTextContents();
+    expect(lines.length).toBeGreaterThan(0);
+    for (const text of lines) expect(text, locale + ' step 4').not.toMatch(/[.。]$/);
+    expect(lines.join(' '), locale + ' step 4 keeps the middle stop').toContain(middle);
+  }
 });

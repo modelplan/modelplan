@@ -719,9 +719,11 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-tour { position:absolute; top:242px; left:34px; right:9px; color:var(--te-ink) }
 .te-tour h2 { margin:0 0 5px; font:700 14px/18px var(--te-font); outline:none }
 .te-tour p { margin:0 0 4px; font:500 11px/14px var(--te-font); white-space:nowrap }
-.te-tour-progress { position:absolute; top:0; right:0; display:flex; gap:3px }
-.te-tour-progress i { width:8px; height:8px; border:1px solid var(--te-muted); box-sizing:border-box }
-.te-tour-progress i.on { background:var(--te-accent); border-color:var(--te-accent) }
+.te-tour-progress { position:absolute; top:8px; right:17px; display:flex; gap:2px }
+.te-deck[data-tour-step="4"] .te-tour-progress { top:10px }
+/* D895 B3: five solid 8 x 4 cells, walked and current #f0f0ec, the rest #3c3c3a; orange stays for the frame round the part. */
+.te-tour-progress i { width:8px; height:4px; border:0; background:#3c3c3a }
+.te-tour-progress i.on, .te-tour-progress i.seen { background:#f0f0ec }
 .te-tour-controls { margin-top:28px; color:var(--te-muted); white-space:nowrap }
 .te-deck[data-tour-step="4"] .te-tour { top:240px }
 .te-deck[data-tour-step="4"] .te-tour h2 { line-height:16px; margin-bottom:0 }
