@@ -1,0 +1,26 @@
+{
+  "command": [
+    "consent",
+    "--json"
+  ],
+  "syntheticHomeOnly": true,
+  "ownerHomeDenied": true,
+  "networkDenied": true,
+  "allReadersOff": true,
+  "capturePlatform": "linux_arm64",
+  "sourceRelease": "https://github.com/modelplan/modelplan/releases/tag/v0.5.90",
+  "sourceCommit": "2509b58d061d62f0cbe8a7eca547f8736ca1a107",
+  "sourceArchiveSHA256": "f33c229137f62cf086c4380a48b0e19f81a6dde37f87435b01327d7c3edff1df",
+  "rawSourceHelperSHA256": "0d91b2c260cb02ce14a5c1342ac0569625ba92554b1de4f5717684d3fd22873b",
+  "outputSHA256": "4189d3aab1b0ee2d71b5363e7c521890b7d746f1cb1775b7bc0a3de8dbcd490f",
+  "bytes": 3602,
+  "exit": 0,
+  "isolation": {
+    "filesystem": "Landlock ABI 4 limited filesystem access to a synthetic HOME with empty Claude and Codex presence directories and the verified executable; cleared environment, empty PATH; MODELPLAN_READERS, MODELPLAN_HISTORY and MODELPLAN_CODEXBAR off",
+    "network": "seccomp denied socket, socketpair and connect; an IPv4 socket probe failed with EPERM before the CLI ran",
+    "outsideDirectoryReadDenied": true,
+    "networkSocketDenied": true
+  },
+  "purpose": "complete real released-CLI contract fixture; synthetic metadata only, not an owner observation",
+  "cliVersion": "0.5.90"
+}
