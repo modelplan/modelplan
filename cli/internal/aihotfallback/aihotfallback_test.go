@@ -373,27 +373,32 @@ func TestD559_PublicationLaterConfirmsWithoutDuplicate(t *testing.T) {
 // and wins over the cap, for 429 and 503 alike.
 func TestRetryAfterBeyondTheBackoffCapIsHonoured(t *testing.T) {
 	for _, status := range []int{http.StatusTooManyRequests, http.StatusServiceUnavailable} {
-		now := now0
-		fs := newFeedServer(t, func(path string, hit int, w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Retry-After", "10800")
-			w.WriteHeader(status)
-		})
-		f := newFallback(fs, &now)
-		f.Records(true, all)
-		settle(t, f)
-		for _, step := range []time.Duration{MaxBackoff + time.Minute, 50 * time.Minute} {
-			now = now.Add(step)
-			f.Records(true, all)
-			settle(t, f)
-			if fs.total() != 4 {
-				t.Fatalf("%d: hits = %d at %v, before Retry-After (3h) elapsed", status, fs.total(), now.Sub(now0))
-			}
-		}
-		now = now.Add(10 * time.Minute)
-		f.Records(true, all)
-		settle(t, f)
-		if fs.total() != 8 {
-			t.Fatalf("%d: hits = %d after Retry-After, want 8", status, fs.total())
+		for _, delay := range []time.Duration{3 * time.Hour, 7 * 24 * time.Hour, 30 * 24 * time.Hour} {
+			t.Run(fmt.Sprintf("%d/%s", status, delay), func(t *testing.T) {
+				now := now0
+				fs := newFeedServer(t, func(path string, hit int, w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Retry-After", fmt.Sprint(int64(delay/time.Second)))
+					w.WriteHeader(status)
+				})
+				f := newFallback(fs, &now)
+				f.Records(true, all)
+				settle(t, f)
+
+				deadline := now0.Add(delay)
+				now = deadline.Add(-time.Nanosecond)
+				f.Records(true, all)
+				settle(t, f)
+				if got := fs.total(); got != len(Feeds) {
+					t.Fatalf("hits = %d before Retry-After elapsed, want %d", got, len(Feeds))
+				}
+
+				now = deadline
+				f.Records(true, all)
+				settle(t, f)
+				if got := fs.total(); got != 2*len(Feeds) {
+					t.Fatalf("hits = %d at the Retry-After deadline, want %d", got, 2*len(Feeds))
+				}
+			})
 		}
 	}
 }
