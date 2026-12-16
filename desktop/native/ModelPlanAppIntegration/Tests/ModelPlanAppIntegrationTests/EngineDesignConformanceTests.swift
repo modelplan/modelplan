@@ -43,13 +43,16 @@ import ModelPlanEngineClient
         await entry.prepare(); entry.allowDockPresentation()
         let dock = entry.composition.dock
         addTeardownBlock { @MainActor in dock.close() }
-        var selections: [String] = []
-        dock.subscriptionCockpitRequested = { selections.append($0) }
+        var selections: [TEDeckScope] = []
+        dock.teWidgetEntryRequested = { id, _ in
+            selections.append(id.map(TEDeckScope.subscription) ?? .all)
+            return true
+        }
         XCTAssertEqual(dock.dockView.teKeyLampIsOnForChecks, false)
 
         let action = NSSelectorFromString("ignitionPressed")
         _ = dock.perform(action)
-        XCTAssertEqual(selections, ["all"])
+        XCTAssertEqual(selections, [.all])
         dock.ignitionCockpitState = .dockedOpen
         XCTAssertEqual(dock.dockView.teKeyLampIsOnForChecks, true)
         dock.teGlanceOpen = true
@@ -60,7 +63,7 @@ import ModelPlanEngineClient
 
         dock.cockpitEntryEnabled = false
         _ = dock.perform(action)
-        XCTAssertEqual(selections, ["all"], "a disabled key cannot route a request")
+        XCTAssertEqual(selections, [.all], "a disabled key cannot route a request")
     }
 
     func testDragCommitSurvivesContentRebuildAndRestart() async throws {

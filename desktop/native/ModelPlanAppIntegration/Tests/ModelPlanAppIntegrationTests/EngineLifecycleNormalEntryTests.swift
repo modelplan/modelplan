@@ -1210,7 +1210,11 @@ private actor LifecycleEngine: EngineClient {
         let dock = app.composition.dock
         dock.cockpitEntryEnabled = true
         var opened: [String] = []
-        dock.subscriptionCockpitRequested = { opened.append($0) }
+        dock.teWidgetEntryRequested = { id, _ in
+            guard let id else { return false }
+            opened.append(id)
+            return true
+        }
         app.allowDockPresentation()
         await app.composition.start()
 
