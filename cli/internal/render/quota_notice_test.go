@@ -26,6 +26,12 @@ func TestQuotaNoticeLines(t *testing.T) {
 		{"days and singular units", advise.QuotaNotice{Kind: "runout", Window: "weekly", ResetsIn: 3*1440 + 4*60, RunsOutIn: n(61)},
 			"Weekly quota: at the current pace it runs out in about 1 hour 1 minute, 3 days 2 hours before the reset (resets in 3 days 4 hours).",
 			"每周额度：按现在的速度，约 1 小时 1 分后用完，比重置早 3 天 2 小时（3 天 4 小时后重置）。"},
+		{"weekly too fast, runs out before the reset", advise.QuotaNotice{Kind: "fast", Window: "weekly", ResetsIn: 9480, RunsOutIn: n(3*60 + 20), Used: 35, EvenShare: 100.0 / 7, DaysBegun: 1, DaysTotal: 7},
+			"Weekly quota: 35% used, day 1 of 7 begun (even share 14%); at the average pace so far it runs out in about 3 hours 20 minutes (resets in 6 days 14 hours).",
+			"每周额度：已用 35%，已进入第 1 天（共 7 天，均匀份额 14%）；按目前的平均速度，约 3 小时 20 分后用完（6 天 14 小时后重置）。"},
+		{"weekly nearly out, the average pace lasts", advise.QuotaNotice{Kind: "near", Window: "weekly", ResetsIn: 2 * 1440, RunsOutIn: n(3 * 1440), Used: 86, EvenShare: 500.0 / 7, DaysBegun: 5, DaysTotal: 7},
+			"Weekly quota: 86% used, day 5 of 7 begun (even share 71%); resets in 2 days.",
+			"每周额度：已用 86%，已进入第 5 天（共 7 天，均匀份额 71%）；2 天后重置。"},
 		{"already used up", advise.QuotaNotice{Kind: "out", Window: "weekly", ResetsIn: 41},
 			"Weekly quota is used up; it resets in 41 minutes.",
 			"每周额度已用完，41 分后重置。"},
@@ -49,7 +55,7 @@ func TestQuotaNoticeLines(t *testing.T) {
 				t.Errorf("%s: advice word %q in %q / %q", c.name, word, en, zh)
 			}
 		}
-		if regexp.MustCompile("%").MatchString(en + zh) {
+		if (c.n.Kind != "fast" && c.n.Kind != "near") && regexp.MustCompile("%").MatchString(en+zh) {
 			t.Errorf("%s: a percentage in %q / %q", c.name, en, zh)
 		}
 	}

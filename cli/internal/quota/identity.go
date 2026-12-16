@@ -182,6 +182,13 @@ func assignSubscription(cache, basis, identity string, now time.Time) string {
 // never reads a credential: refs come from cached readings, or from a lookup by a key the caller
 // already holds for its own read.
 func markOpenCodeStoreRefs(cache string, refs []string, now time.Time) error {
+	return markOpenCodeStoreRefsWithLock(cache, refs, func() (func(), bool) {
+		return lockFile(filepath.Join(cache, "observed", "subscriptions.lock"), now, 10*time.Second)
+	})
+}
+
+// When lock is nil the caller already holds subscriptions.lock.
+func markOpenCodeStoreRefsWithLock(cache string, refs []string, lock func() (func(), bool)) error {
 	want := map[string]bool{}
 	for _, r := range refs {
 		if r != "" {
@@ -203,11 +210,13 @@ func markOpenCodeStoreRefs(cache string, refs []string, now time.Time) error {
 	if m, ok := readSubscriptionMap(cache); !ok || !pending(m) {
 		return nil // nothing to mark (an unreadable map is Forget's to report), so no lock or write
 	}
-	unlock, ok := lockFile(filepath.Join(cache, "observed", "subscriptions.lock"), now, 10*time.Second)
-	if !ok {
-		return errors.New("identity cleanup busy")
+	if lock != nil {
+		unlock, ok := lock()
+		if !ok {
+			return errors.New("identity cleanup busy")
+		}
+		defer unlock()
 	}
-	defer unlock()
 	m, ok := readSubscriptionMap(cache)
 	if !ok {
 		return nil

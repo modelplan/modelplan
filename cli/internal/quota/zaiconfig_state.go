@@ -53,6 +53,7 @@ type ZaiConfigResult struct {
 	NextAttemptAt time.Time `json:"nextAttemptAt,omitempty"`
 	Reading       *Account  `json:"reading,omitempty"`
 	refresh       *ZaiRefreshDiagnostic
+	authHeld      bool
 }
 type zaiConfigState struct {
 	ErrorCode       string    `json:"errorCode,omitempty"`
@@ -71,6 +72,12 @@ type zaiConfigState struct {
 	GoodGeneration string                `json:"goodGeneration,omitempty"`
 	Good           *codexbarEntry        `json:"lastGood,omitempty"`
 	Refresh        *ZaiRefreshDiagnostic `json:"refresh,omitempty"`
+}
+
+// A supplied generation permits an authentication hold until a proven tool
+// state change or Settings Retry. Legacy dispatch retries after backoff.
+func (s zaiConfigState) authenticationHeld(generation string) bool {
+	return s.Availability == "expired_login" && generation != "" && s.LoginGeneration == generation
 }
 
 func zaiConfigStatePath(cache string) string {
@@ -184,6 +191,7 @@ func ReadZaiConfigCache(ctx context.Context, cache string, now time.Time) ZaiCon
 		r.ErrorCode = ReaderErrorCode(s.ErrorCode)
 	}
 	r.NextAttemptAt = s.NextAt
+	r.authHeld = s.authenticationHeld(access.LoginGeneration)
 	// A last-good reading belongs only to its capture generation. Cache-only
 	// requests for a new generation must not expose the preceding login's quota.
 	// Older unbound cache entries remain usable only by the legacy empty scope.
@@ -354,10 +362,7 @@ func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now tim
 		}
 	}
 
-	// A supplied generation permits an authentication hold until a proven tool
-	// state change/Settings Retry. Legacy dispatch has no generation handoff:
-	// retry only after its persisted adaptive backoff, never hold it forever.
-	if !IsManualRefresh(ctx) && s.Availability == "expired_login" && access.LoginGeneration != "" && s.LoginGeneration == access.LoginGeneration {
+	if !IsManualRefresh(ctx) && s.authenticationHeld(access.LoginGeneration) {
 		return zaiConfigCachedEntryScope(s, now, access.LoginGeneration, zaiConfigScope(ctx))
 	}
 	s.AttemptAt = now.UTC()

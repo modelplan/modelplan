@@ -123,10 +123,20 @@ func TestD667RowsAndCockpitShareTheSameUnreadBatch(t *testing.T) {
 		t.Fatalf("two surfaces report different IDs after acknowledgement: rows=%+v cockpit=%+v", current, got)
 	}
 
-	client.send(t, 6, "consent/grant", deny("d667-revoke", 1))
-	client.response(t, 6)
+	// A lost receipt can leave the client unsure whether the operation completed.
+	// Retrying the same ID must leave the later record unread.
+	client.send(t, 6, "unread/acknowledge", wire.UnreadAcknowledgeParams{IDs: []string{opened.Records[0].ID}})
+	if reply := client.response(t, 6); reply["error"] != nil {
+		t.Fatal(string(reply["error"]))
+	}
+	if got := cockpitFrom(7); !reflect.DeepEqual(got, current) {
+		t.Fatalf("retry changed the remaining unread set: got %+v, want %+v", got, current)
+	}
+
+	client.send(t, 8, "consent/grant", deny("d667-revoke", 1))
+	client.response(t, 8)
 	requireD667Windows(t, *rowsChanged().Projection.Unread)
-	requireD667Windows(t, cockpitFrom(7))
+	requireD667Windows(t, cockpitFrom(9))
 }
 
 type unreadPublishWait struct {

@@ -29,6 +29,7 @@ if(pageId&&origin&&root&&window.top===window&&url.searchParams.get('skin')==='te
   const mounted=skin.mount(root,{
     action:(action,tool,sources)=>bridge.action(action,tool,sources),
     acknowledge:ids=>bridge.acknowledgeCautions(ids),
+    acknowledgeUnread:ids=>bridge.acknowledgeUnread(ids),
     pin:ids=>bridge.pinModels(ids),
     plugins:{state:state=>bridge.pluginsEdit(state),running:ids=>bridge.pluginsRunning(ids),close:id=>bridge.pluginClose(id)},
   });
@@ -40,23 +41,10 @@ if(pageId&&origin&&root&&window.top===window&&url.searchParams.get('skin')==='te
   const listeners=new AbortController();
   root.addEventListener('cockpit-deadline',()=>bridge.deadlineChanged(),{signal:listeners.signal});
   if (isTE && url.searchParams.get('form') !== 'glance') bindTEKeyboardHelp(root, listeners.signal);
-  // P2-29 will supply unread records directly. Until then the existing TE reminder key owns this state.
-  let reportedUnread: boolean | undefined;
-  const unreadObserver = isTE ? new MutationObserver(() => {
-    const raw = root.querySelector<HTMLElement>('[data-role="te-alert"]')?.dataset.unread;
-    if (raw === undefined) return;
-    const unread = Number(raw) > 0;
-    if (reportedUnread !== unread && bridge.reportReminderUnread(unread)) reportedUnread = unread;
-  }) : undefined;
-  unreadObserver?.observe(root, { subtree: true, attributes: true, attributeFilter: ['data-unread'] });
-  const dispose=()=>{unreadObserver?.disconnect();listeners.abort();newsClock.onLook(null);mounted.dispose();bridge.unload();delete window.modelPlanCockpit;};
+  const dispose=()=>{listeners.abort();newsClock.onLook(null);mounted.dispose();bridge.unload();delete window.modelPlanCockpit;};
   window.modelPlanCockpit=Object.freeze({
     receive(raw:string){try{return bridge.receive(raw,source);}finally{if(bridge.disposed)dispose();}},
-    clear(raw:string){try {
-      const accepted = bridge.clear(raw, source);
-      if (accepted) reportedUnread = undefined;
-      return accepted;
-    } finally {if(bridge.disposed)dispose();}},
+    clear(raw:string){try{return bridge.clear(raw,source);}finally{if(bridge.disposed)dispose();}},
     // Recovery contract: the host's correlated health probe names its page; another page (a replaced one) never
     // answers for it. Without an argument the state is reported as before.
     state(expected?:string){return expected!==undefined&&(typeof expected!=='string'||expected.toLowerCase()!==pageId.toLowerCase())?'mismatch':bridge.state;},

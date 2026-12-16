@@ -290,6 +290,34 @@ the old report-only behaviour for a local run. The 3D porthole metrics (D644: 12
 are not measured by this harness (no timing or CPU file exists for them) and are listed as such in the summary. A run on the GUI Mac needs a new `trusted-mac.yml`
 task (its GUI leg compiles without the test SPI) and so a new pin and runner-group entry, as above.
 
+### Linux reader and engine budgets (WP-17, Stability step S2)
+
+On the nightly schedule, the hosted Linux `native-partition` job in `desktop.yml` builds the actual
+`modelplan` binary and measures app-server startup to the first Codex row from ten fresh homes containing the
+repository's Codex accounting fixture. It measures process CPU time and peak sampled RSS over 60 seconds after
+subscribing to rows in offline mode. The scheduler fixture independently advances its injected clock over 24 hours
+with six account scopes due as soon as the scheduler permits. One invocation of the synthetic reader counts as one
+request. It also counts automatic backend views and times ten manual Codex dispatches through the scheduler to the
+synthetic response. These results describe scheduler load and the offline engine. The packaged Mac app is required
+for time to first painted rows, Dock and menu-bar interaction, native window and WebKit work, the full process tree's
+idle usage, and refresh through the native client and Keychain handoff.
+
+From the repository root on Linux, with Go and Python available:
+
+```sh
+out=$(mktemp -d)
+(cd cli && go build -o "$out/modelplan" ./cmd/modelplan)
+(cd cli && MODELPLAN_READER_PERF_OUT="$out/scheduler.json" go test -count=1 -run '^TestReaderPerformance$' ./internal/appserver)
+python3 -B desktop/native/tools/perf/reader_perf.py --dir "$out" \
+  --engine "$out/modelplan" --scheduler "$out/scheduler.json"
+```
+
+For a before-and-after comparison, build the other revision separately and run the same test fixture against it.
+Pass its executable and fixture output via `--baseline-engine` and `--baseline-scheduler`. Both Markdown and
+JSON are written under `--dir`. The budget check uses the exact count in each of the 24 hours for each tool and
+the exact backend view count for the day. Latency uses generous p90 ceilings to absorb runner contention.
+`--report-only` prints over-budget results without a failing exit status.
+
 ## Nightly GUI run (D169, D193)
 
 The scheduled GUI run on `main` goes to the GUI Macs (`modelplan-mac-gui`) like the merge queue, not to hosted

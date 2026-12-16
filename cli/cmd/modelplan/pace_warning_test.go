@@ -5,19 +5,20 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"github.com/modelplan/modelplan/cli/internal/contracttest"
-	"github.com/modelplan/modelplan/cli/internal/quota"
-	"github.com/modelplan/modelplan/cli/internal/render"
-	"github.com/modelplan/modelplan/cli/internal/store"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/contracttest"
+	"github.com/modelplan/modelplan/cli/internal/quota"
+	"github.com/modelplan/modelplan/cli/internal/render"
+	"github.com/modelplan/modelplan/cli/internal/store"
 )
 
-func paceWarningFixture(t *testing.T, at time.Time, source string) (*store.Store, quota.Report) {
+func paceWarningFixture(t *testing.T, at time.Time, source string, bothWindows bool) (*store.Store, quota.Report) {
 	t.Helper()
 	st := effortTestCache(t, at)
 	t.Setenv("MODELPLAN_EFFORT_SUGGESTION", "off")
@@ -47,15 +48,32 @@ func paceWarningFixture(t *testing.T, at time.Time, source string) (*store.Store
 	reset := at.Add(time.Duration(float64(7*24*time.Hour) * .6)).Unix()
 	var lines []string
 	var latest quota.StatuslineInput
-	for _, reading := range []struct {
-		at   time.Time
-		used float64
-	}{{at.Add(-24*time.Hour - 10*time.Minute), 39.8}, {at.Add(-24 * time.Hour), 40}, {at.Add(-24*time.Hour + 10*time.Minute), 40.2}, {at, 60}} {
+	type reading struct {
+		at       time.Time
+		used     float64
+		fiveHour int
+	}
+	readings := []reading{
+		{at.Add(-24*time.Hour - 10*time.Minute), 39.8, 0},
+		{at.Add(-24 * time.Hour), 40, 0},
+		{at.Add(-24*time.Hour + 10*time.Minute), 40.2, 0},
+	}
+	if bothWindows {
+		readings = append(readings, reading{at.Add(-20 * time.Minute), 80, 30})
+	}
+	readings = append(readings, reading{at, 86, 60})
+	for _, reading := range readings {
 		if source == "claude-code" {
 			var in quota.StatuslineInput
 			raw := fmt.Sprintf(`{"session_id":"pace-thread","model":{"id":"native-z"},"effort":{"level":"medium"},"rate_limits":{"seven_day":{"used_percentage":%g,"resets_at":%d}}}`, reading.used, reset)
 			if err := json.Unmarshal([]byte(raw), &in); err != nil {
 				t.Fatal(err)
+			}
+			if bothWindows && reading.fiveHour > 0 {
+				input := fmt.Sprintf(`{"five_hour":{"used_percentage":%d,"resets_at":%d}}`, reading.fiveHour, at.Add(3*time.Hour).Unix())
+				if err := json.Unmarshal([]byte(input), in.RateLimits); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if err := quota.RecordClaudeCode(st.Dir, in, reading.at); err != nil {
 				t.Fatal(err)
@@ -94,11 +112,12 @@ func TestPaceWarningHookIsUserOnlyAndOncePerWindow(t *testing.T) {
 		for _, lang := range []string{"en", "zh"} {
 			t.Run(source+"/"+lang, func(t *testing.T) {
 				at := time.Now().UTC().Truncate(time.Second)
-				st, _ := paceWarningFixture(t, at, source)
-				style, marker := render.Style{T: render.EN}, "last-24h rate"
+				st, _ := paceWarningFixture(t, at, source, false)
+				// The user line names the tool; the model's line does not (and says "Weekly", capitalised).
+				style, marker := render.Style{T: render.EN}, "weekly quota: 86% used, day 3 of 7 begun"
 				if lang == "zh" {
 					style.T = render.ZH
-					marker = "按最近 24 小时的速度"
+					marker = map[string]string{"claude-code": "Claude Code", "codex": "Codex"}[source] + "每周额度：已用 86%"
 				}
 				for attempt := 0; attempt < 2; attempt++ {
 					var out bytes.Buffer
@@ -133,29 +152,55 @@ func TestPaceWarningHookIsUserOnlyAndOncePerWindow(t *testing.T) {
 }
 
 func TestPaceWarningStatuslineSharesHookClaim(t *testing.T) {
-	for _, first := range []string{"statusline", "hook"} {
-		t.Run(first, func(t *testing.T) {
+	for _, order := range []struct {
+		surfaces []string
+		counts   []int
+	}{
+		{[]string{"statusline", "hook", "statusline", "hook"}, []int{1, 1, 0, 0}},
+		{[]string{"hook", "statusline", "hook", "statusline"}, []int{2, 0, 0, 0}},
+		{[]string{"statusline", "statusline", "hook", "statusline"}, []int{1, 1, 0, 0}},
+	} {
+		t.Run(strings.Join(order.surfaces[:2], "-then-"), func(t *testing.T) {
 			at := time.Now().UTC().Truncate(time.Second)
-			st, report := paceWarningFixture(t, at, "claude-code")
+			st, report := paceWarningFixture(t, at, "claude-code", true)
 			style := render.Style{T: render.EN}
-			if first == "hook" {
-				var out bytes.Buffer
-				adviseHookAt(strings.NewReader(`{"session_id":"pace-thread"}`), &out, style, st, nil, common{offline: true}, "claude-code", "", "", at)
-				if !strings.Contains(out.String(), "last-24h rate") {
-					t.Fatal(out.String())
+			d := mustEffortDigest(t)
+			markers := []string{"5h quota runs out", "weekly quota: 86% used"}
+			totals := make([]int, len(markers))
+			for i, surface := range order.surfaces {
+				var shown string
+				switch surface {
+				case "statusline":
+					shown = statuslineHint(style, st, d, report, at, true)
+				case "hook":
+					var out bytes.Buffer
+					if code := adviseHookAt(strings.NewReader(`{"session_id":"pace-thread"}`), &out, style, st, nil, common{offline: true}, "claude-code", "", "", at); code != 0 {
+						t.Fatal(code)
+					}
+					var response struct {
+						SystemMessage string `json:"systemMessage"`
+					}
+					if out.Len() > 0 {
+						if err := json.Unmarshal(out.Bytes(), &response); err != nil {
+							t.Fatal(err)
+						}
+					}
+					shown = response.SystemMessage
+				}
+				count := 0
+				for j, marker := range markers {
+					n := strings.Count(shown, marker)
+					totals[j] += n
+					count += n
+				}
+				if want := order.counts[i]; count != want {
+					t.Fatalf("call %d (%s) showed %d warnings, want %d: %q", i+1, surface, count, want, shown)
 				}
 			}
-			hint := statuslineHint(style, st, mustEffortDigest(t), report, at, true)
-			if strings.Contains(hint, "last-24h rate") != (first == "statusline") {
-				t.Fatal(hint)
-			}
-			if strings.Contains(statuslineHint(style, st, mustEffortDigest(t), report, at, true), "last-24h rate") {
-				t.Fatal("repeated status-line pace warning")
-			}
-			var out bytes.Buffer
-			adviseHookAt(strings.NewReader(`{"session_id":"another-thread"}`), &out, style, st, nil, common{offline: true}, "claude-code", "", "", at)
-			if strings.Contains(out.String(), "last-24h rate") {
-				t.Fatal("hook repeated status-line warning", out.String())
+			for i, marker := range markers {
+				if totals[i] != 1 {
+					t.Errorf("%q was shown %d times, want 1", marker, totals[i])
+				}
 			}
 		})
 	}
@@ -163,10 +208,10 @@ func TestPaceWarningStatuslineSharesHookClaim(t *testing.T) {
 
 func TestPaceWarningNormalTextClaimsOnce(t *testing.T) {
 	at := time.Now().UTC().Truncate(time.Second)
-	paceWarningFixture(t, at, "claude-code")
+	paceWarningFixture(t, at, "claude-code", false)
 	for attempt := 0; attempt < 2; attempt++ {
 		code, out, err := commandRun("advise", "--offline", "--lang", "en")
-		if code != 0 || strings.Contains(out, "last-24h rate") != (attempt == 0) {
+		if code != 0 || strings.Contains(out, "weekly quota: 86% used") != (attempt == 0) {
 			t.Fatal(code, out, err)
 		}
 	}
@@ -176,12 +221,12 @@ func TestPaceWarningFullStatusline(t *testing.T) {
 	for _, lang := range []string{"en", "zh"} {
 		t.Run(lang, func(t *testing.T) {
 			at := time.Now().UTC().Truncate(time.Second)
-			paceWarningFixture(t, at, "claude-code")
+			paceWarningFixture(t, at, "claude-code", false)
 			reset := at.Add(time.Duration(float64(7*24*time.Hour) * .6)).Unix()
-			input := fmt.Sprintf(`{"model":{"id":"native-z"},"effort":{"level":"medium"},"rate_limits":{"seven_day":{"used_percentage":60,"resets_at":%d}}}`, reset)
-			marker := "last-24h rate"
+			input := fmt.Sprintf(`{"model":{"id":"native-z"},"effort":{"level":"medium"},"rate_limits":{"seven_day":{"used_percentage":86,"resets_at":%d}}}`, reset)
+			marker := "weekly quota: 86% used"
 			if lang == "zh" {
-				marker = "按最近 24 小时的速度"
+				marker = "Claude Code每周额度：已用 86%"
 			}
 			for attempt := 0; attempt < 2; attempt++ {
 				var out, stderr bytes.Buffer
@@ -196,7 +241,7 @@ func TestPaceWarningFullStatusline(t *testing.T) {
 
 func TestPaceWarningConcurrentHookStatuslineClaim(t *testing.T) {
 	at := time.Now().UTC().Truncate(time.Second)
-	st, report := paceWarningFixture(t, at, "claude-code")
+	st, report := paceWarningFixture(t, at, "claude-code", false)
 	style := render.Style{T: render.EN}
 	d := mustEffortDigest(t)
 	lock := filepath.Join(st.Dir, "observed", "pace-warning.lock")
@@ -228,7 +273,7 @@ func TestPaceWarningConcurrentHookStatuslineClaim(t *testing.T) {
 		}()
 		close(start)
 		wg.Wait()
-		count := strings.Count(hook.String(), "last-24h rate") + strings.Count(hint, "last-24h rate")
+		count := strings.Count(hook.String(), "weekly quota: 86% used") + strings.Count(hint, "weekly quota: 86% used")
 		want := 1
 		if busy {
 			want = 0
