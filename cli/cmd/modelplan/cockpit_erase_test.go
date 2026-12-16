@@ -328,3 +328,38 @@ func TestKilledWriterReleasesLedgerLockForCleanup(t *testing.T) {
 		})
 	}
 }
+
+func TestReview1905DisconnectCannotEraseAfterConsentReset(t *testing.T) {
+	consentFixtureHome(t)
+	st, err := store.Locate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache := filepath.Join(st.Dir, "observed")
+	if err := os.MkdirAll(cache, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(cache, "copilot-v1.json")
+	capture := []byte("{\"pools\":[],\"goodGeneration\":1}\n")
+	old := changeDisconnectConsent
+	t.Cleanup(func() { changeDisconnectConsent = old })
+	changeDisconnectConsent = func(file string, change func(*consent.State) error) error {
+		if err := old(file, change); err != nil {
+			return err
+		}
+		if _, err := consent.Reset(file); err != nil {
+			return err
+		}
+		if err := consent.Change(file, func(s *consent.State) error {
+			return consent.Set(s, "copilot", true, "native:copilot", "native", time.Now())
+		}); err != nil {
+			return err
+		}
+		return os.WriteFile(path, capture, 0600)
+	}
+	code, _, stderr := consentRun([]string{"disconnect", "copilot"}, "")
+	got, err := os.ReadFile(path)
+	if code == 0 || !bytes.Equal(got, capture) || err != nil {
+		t.Fatalf("stale disconnect returned %d (%s) and left %q, %v", code, stderr, got, err)
+	}
+}

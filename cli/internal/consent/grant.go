@@ -184,6 +184,7 @@ func ApplyGrant(file string, grant Grant, hooks GrantHooks) (GrantReceipt, error
 				tool.Keychain, tool.DeniedSources = r.Keychain, r.DeniedSources
 			}
 			s.Tools[d.Tool] = tool
+			s.clearDisconnectCleanup(d.Tool)
 		}
 		for _, id := range cleanup {
 			s.RevokeScope(id)
@@ -383,9 +384,10 @@ func pruneReceipts(s *State, keep string) {
 		generation uint64
 	}
 	owedKey := ReceiptKey(s.StoreEpoch, owedReceiptID)
+	disconnectKey := ReceiptKey(s.StoreEpoch, disconnectReceiptID)
 	var all []entry
 	for key, receipt := range s.Requests {
-		if key == keep || key == owedKey {
+		if key == keep || key == owedKey || key == disconnectKey {
 			continue
 		}
 		var result GrantReceipt

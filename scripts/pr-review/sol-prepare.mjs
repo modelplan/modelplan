@@ -7,7 +7,8 @@ import { appendFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { client } from "../merge-gates/github.mjs";
-import { feed, parseGlmTiers, parseLocalScope } from "../merge-gates/rules.mjs";
+import { readDataSyncEvidence } from "../merge-gates/codex.mjs";
+import { dataSyncProblem, dataSyncRunId, prRunScope, feed, parseGlmTiers, parseLocalScope } from "../merge-gates/rules.mjs";
 import { coordinatorRulings } from "./rulings.mjs";
 import { OVERSIZE_EVENT, buildSolPrompt, compileRunProblem, compileStatus, decideSol, diffOmitReason, omitGeneratedDiffs, prDelta } from "./sol.mjs";
 
@@ -34,12 +35,20 @@ const comments = await gh.all(`/issues/${n}/comments`);
 const items = feed(comments, await gh.all(`/pulls/${n}/reviews`));
 const rulings = coordinatorRulings(items);
 const head = String(pr.head?.sha ?? "");
+const localScope = parseLocalScope(env.LOCAL_REVIEW_SCOPE);
+const dispatched = env.EVENT === "workflow_dispatch";
+const codex = localScope === "off" || env.CODEX_REVIEW_MODE === "on";
+const fallbackHead = env.FALLBACK_HEAD ?? "";
+if (fallbackHead && (fallbackHead !== head || !["timeout", "quota"].includes(env.FALLBACK_REASON)))
+  stop(n, "the connector fallback dispatch has a stale head or invalid reason");
+const admittedDataSync = localScope === "off" && dispatched && !!dataSyncRunId(pr) &&
+  !dataSyncProblem({ pr, files, sync: await readDataSyncEvidence(gh, pr), requireVerdict: false });
 
 // Both readiness checks are read fresh for the exact head, whichever event started the run.
 const checks = { ci: false, compile: false };
 if (/^[0-9a-f]{40}$/.test(head)) {
-  const runs = (await gh.get(`/actions/workflows/ci.yml/runs?head_sha=${head}&event=pull_request&per_page=20`)).workflow_runs ?? [];
-  const last = runs.sort((a, b) => (a.created_at < b.created_at ? 1 : -1))[0];
+  const runs = (await gh.get(`/actions/workflows/ci.yml/runs?head_sha=${head}&event=${admittedDataSync ? "workflow_dispatch" : "pull_request"}&per_page=20`)).workflow_runs ?? [];
+  const last = (admittedDataSync ? runs.filter(prRunScope(pr)) : runs).sort((a, b) => (a.created_at < b.created_at ? 1 : -1))[0];
   checks.ci = !!last && last.status === "completed" && last.conclusion === "success";
   const st = compileStatus(await gh.get(`/commits/${head}/statuses?per_page=100`), repo);
   if (st.ok) {
@@ -48,7 +57,7 @@ if (/^[0-9a-f]{40}$/.test(head)) {
     if (problem) console.log(`pr-review-sol: mac-compile status not trusted: ${problem}`);
   }
 }
-let d = decideSol({ pr, files, items, lane: env.LANE, triggerSha: env.TRIGGER_SHA ?? "", checks, force: env.FORCE === "true", glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), codex: env.CODEX_REVIEW_MODE === "on", localScope: parseLocalScope(env.LOCAL_REVIEW_SCOPE), dispatched: env.EVENT === "workflow_dispatch", comments });
+let d = decideSol({ pr, files, items, lane: env.LANE, triggerSha: env.TRIGGER_SHA ?? "", checks, force: env.FORCE === "true", glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), codex, localScope, dispatched, comments, fallbackHead, admittedDataSync });
 if (!d.review) stop(n, d.why);
 
 const dir = join(env.RUNNER_TEMP, "pr-review-sol");

@@ -416,9 +416,10 @@ export class CockpitBridge {
     if(!this.isActive()) {this.pendingAck=ids;return false;}
     this.pendingAck=null;this.emit('action',this.requestId(),{action:'cautionAck',ids});return true;
   }
-  reportReminderUnread(unread: boolean): boolean {
-    if (!this.isVisible() || this.cleared) return false;
-    this.emit('action', this.requestId(), { action: 'teReminderUnread', key: unread ? 'yes' : 'no' });
+  acknowledgeUnread(ids: string[]): boolean {
+    if (!this.isActive() || !this.hasDisplay || this.cleared || !ids.length || ids.length > 128 ||
+        new Set(ids).size !== ids.length || ids.some(id => id.length !== 32 || !/^[a-f0-9]{32}$/.test(id))) return false;
+    this.emit('action', this.requestId(), { action: 'unreadAck', ids });
     return true;
   }
   /** b8-owner-55: the tools the host last named as detected (`detected`); `openSettingsRow` may name only these. */
