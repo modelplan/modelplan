@@ -67,6 +67,58 @@ class PendingRetryTests(unittest.TestCase):
                 self.assertEqual(projection['rowsSummary']['state'], 'pending')
 
 
+
+class FailureEvidenceTests(unittest.TestCase):
+    def test_message_bound_records_only_safe_recent_frame_fields(self):
+        with tempfile.TemporaryDirectory() as home:
+            frame = rows_frame(state='/private/path', access='synthetic-account-and-token')
+            engine = ScriptedEngine(home, [frame] * 7)
+            with engine_cli.EngineDiagnostics() as trace:
+                for _ in range(6):
+                    engine.request('rows/subscribe')
+                engine.messages = [None] * 256
+                with self.assertRaisesRegex(EngineFailure, 'message-bound') as caught:
+                    engine.request('rows/subscribe')
+            report = trace.failure(caught.exception)
+        self.assertEqual(report['outcome'], 'fail')
+        self.assertEqual(report['errorCode'], 'message-bound')
+        self.assertEqual((report['expected'], report['received']), (256, 257))
+        self.assertEqual(report['operation'], 'rows/subscribe')
+        self.assertEqual(len(report['lastEngineMessages']), 5)
+        self.assertEqual(report['lastEngineMessages'][-1],
+                         {'kind': 'result', 'id': 8, 'sequence': 2, 'rowsState': 'unknown'})
+        self.assertNotIn('/private/path', json.dumps(report))
+        self.assertNotIn('synthetic-account-and-token', json.dumps(report))
+
+    def test_timeout_records_the_request_and_recent_messages(self):
+        with tempfile.TemporaryDirectory() as home:
+            engine = ScriptedEngine(home, [rows_frame(), None])
+            with engine_cli.EngineDiagnostics() as trace:
+                engine.request('rows/subscribe')
+                with self.assertRaises(EngineTimeout) as caught:
+                    engine.request('diagnostics/get')
+            report = trace.failure(caught.exception)
+        self.assertEqual(report['outcome'], 'timeout')
+        self.assertEqual(report['errorCode'], 'output-deadline')
+        self.assertEqual(report['expected'], 'matching reply')
+        self.assertEqual(report['received'], 'no matching reply')
+        self.assertEqual(report['operation'], 'diagnostics/get')
+        self.assertEqual(report['lastEngineMessages'][-1]['rowsState'], 'pending')
+    def test_empty_state_assertion_records_expected_and_received_states(self):
+        projection = {'rowsSummary': {'state': 'no_consent'}}
+        with (tempfile.TemporaryDirectory() as home,
+              mock.patch('engine_runner.EngineProcess'),
+              mock.patch('engine_runner.fixture_hello'),
+              mock.patch('engine_runner.fresh_rows', return_value=projection)):
+            with engine_cli.EngineDiagnostics() as trace:
+                with self.assertRaisesRegex(EngineFailure, 'wrong-empty-summary-readers_off') as caught:
+                    empty_states('plain', home, 'fixture')
+            report = trace.failure(caught.exception)
+        self.assertEqual(report['case'], 'readers_off')
+        self.assertEqual(report['expected'], 'readers_off')
+        self.assertEqual(report['received'], 'no_consent')
+
+
 def valid_admission_observation():
     pins = {
         'gemini': [('cloudcode-pa.googleapis.com', '/v1internal:loadCodeAssist'),

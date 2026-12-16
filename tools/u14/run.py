@@ -7,7 +7,7 @@ import subprocess
 from candidate import dirty_paths, generate_bundle, git, regular_bytes
 from contracts import ROOT, digest, encoded, load_json, new_directory, write_private
 from engine_build import build_tools
-from engine_process import EngineFailure, EngineTimeout
+from engine_process import DIAGNOSTICS, EngineDiagnostics, EngineFailure
 from engine_runner import admission, backpressure, empty_states, plain_smoke, zero_rows, verify_baseline, shared_state, null_selectors, ADMISSION_COMPONENTS
 from shape_home import build_home
 
@@ -19,10 +19,13 @@ ENGINE_IDS = ('U3-null-selectors', *ADMISSION_COMPONENTS, 'U3-shared-state', 'U1
 
 
 def schema_check(validator, messages):
+    trace = DIAGNOSTICS.get()
+    if trace is not None:
+        trace.operation = 'wire-schema-check'
     raw = b''.join(encoded(message).replace(b'\n', b'') + b'\n' for message in messages)
     checked = subprocess.run([str(validator), str(REPO)], input=raw, capture_output=True, timeout=30)
     if checked.returncode:
-        raise EngineFailure('real-wire-schema-rejected')
+        raise EngineFailure('real-wire-schema-rejected', 0, checked.returncode)
 
 
 def run(destination, selected=None):
@@ -49,7 +52,7 @@ def run(destination, selected=None):
     baseline = build_home(load_json(ROOT / 'examples/synthetic-shape.json'), output / 'home')
     evidence = output / 'reports'
     evidence.mkdir(mode=0o700)
-    results, checks = [], []
+    results, checks, failures = [], [], {}
     tools, plain = None, None
 
     def bind(result, roles):
@@ -62,67 +65,71 @@ def run(destination, selected=None):
         return result
 
     def record(id, result, check=False):
+        if result['outcome'] in ('fail', 'timeout'):
+            failures[id] = result
         path = evidence / (id + '.json')
         write_private(path, encoded(result))
         target = checks if check else results
         target.append({'id': id, 'outcome': result['outcome'], 'evidence': [str(path)]})
 
+    trace = EngineDiagnostics()
     try:
-        tools = build_tools(REPO, builds)
-        record('runner-build', {'outcome': 'pass', **tools['metadata']}, check=True)
-        verify_baseline(output / 'home', baseline)
-        plain = plain_smoke(tools['plain'], output / 'home')
-        verify_baseline(output / 'home', baseline, mutable=('.config/modelplan/consent.json',))
-        schema_check(tools['validator'], plain.pop('wireMessages'))
-        record('unmodified-binary', bind(plain, ['plain']), check=True)
+        with trace:
+            tools = build_tools(REPO, builds)
+            record('runner-build', {'outcome': 'pass', **tools['metadata']}, check=True)
+            verify_baseline(output / 'home', baseline)
+            plain = plain_smoke(tools['plain'], output / 'home')
+            verify_baseline(output / 'home', baseline, mutable=('.config/modelplan/consent.json',))
+            schema_check(tools['validator'], plain.pop('wireMessages'))
+            record('unmodified-binary', bind(plain, ['plain']), check=True)
     except (EngineFailure, OSError, subprocess.SubprocessError, ValueError) as exc:
-        record('runner-setup', {'outcome': 'timeout' if isinstance(exc, (EngineTimeout, subprocess.TimeoutExpired)) else 'fail',
-                                'errorCode': str(exc) if isinstance(exc, EngineFailure) else type(exc).__name__}, check=True)
+        record('runner-setup', trace.failure(exc), check=True)
 
     admission_results = None
     if tools is not None and plain is not None:
         for id in sorted(selected):
             if id not in ENGINE_IDS:
                 continue
+            trace = EngineDiagnostics()
             try:
-                if id in ADMISSION_IDS:
-                    if admission_results is None:
-                        home = output / 'home-U2a-admission'
-                        scenario_baseline = build_home(load_json(ROOT / 'examples/synthetic-shape.json'), home)
-                        report = admission(tools['providers'], home, load_json(ROOT / 'examples/admission-plan.json'))
-                        schema_check(tools['validator'], report.pop('wireMessages'))
-                        verify_baseline(home, scenario_baseline)
-                        admission_results = {'U2a-admission': bind(report, ['providers'])}
-                        for component, component_result in report['subscenarios'].items():
-                            admission_results[component] = bind({**component_result,
-                                'productionConstructorUnchanged': True, 'productionU2Executed': True,
-                                'proofScope': report['proofScope'], 'testedLevel': 'L1 engine-only',
-                                'L2DeviceOutcome': 'not-run', 'cleanup': 'exited'}, ['providers'])
-                    result = admission_results[id]
-                elif id == 'U14-protocol-smoke':
-                    result = dict(plain)
-                else:
-                    home = output / ('home-' + id)
-                    scenario_baseline = build_home(load_json(ROOT / 'examples/synthetic-shape.json'), home)
-                    verify_baseline(home, scenario_baseline)
-                    roles = ['fixture']
-                    if id == 'U3-shared-state':
-                        result = shared_state(tools['fixture'], home)
-                    elif id == 'U3-null-selectors':
-                        result = null_selectors(tools['fixture'], home)
-                    elif id == 'U3-backpressure':
-                        result = backpressure(tools['fixture'], home)
-                    elif id == 'U14-empty-states':
-                        result = empty_states(tools['plain'], home, tools['fixture'])
-                        roles = ['plain', 'fixture']
+                with trace:
+                    if id in ADMISSION_IDS:
+                        if admission_results is None:
+                            home = output / 'home-U2a-admission'
+                            scenario_baseline = build_home(load_json(ROOT / 'examples/synthetic-shape.json'), home)
+                            report = admission(tools['providers'], home, load_json(ROOT / 'examples/admission-plan.json'))
+                            schema_check(tools['validator'], report.pop('wireMessages'))
+                            verify_baseline(home, scenario_baseline)
+                            admission_results = {'U2a-admission': bind(report, ['providers'])}
+                            for component, component_result in report['subscenarios'].items():
+                                admission_results[component] = bind({**component_result,
+                                    'productionConstructorUnchanged': True, 'productionU2Executed': True,
+                                    'proofScope': report['proofScope'], 'testedLevel': 'L1 engine-only',
+                                    'L2DeviceOutcome': 'not-run', 'cleanup': 'exited'}, ['providers'])
+                        result = admission_results[id]
+                    elif id == 'U14-protocol-smoke':
+                        result = dict(plain)
                     else:
-                        result = zero_rows(tools['fixture'], home, id.removeprefix('U14-zero-rows-'))
-                    schema_check(tools['validator'], result.pop('wireMessages'))
-                    bind(result, roles)
-                    verify_baseline(home, scenario_baseline, mutable=('.config/modelplan/consent.json',))
-            except (EngineFailure, OSError, subprocess.SubprocessError, ValueError, KeyError) as exc:
-                result = {'outcome': 'timeout' if isinstance(exc, (EngineTimeout, subprocess.TimeoutExpired)) else 'fail',
-                          'errorCode': str(exc) if isinstance(exc, EngineFailure) else type(exc).__name__}
+                        home = output / ('home-' + id)
+                        scenario_baseline = build_home(load_json(ROOT / 'examples/synthetic-shape.json'), home)
+                        verify_baseline(home, scenario_baseline)
+                        roles = ['fixture']
+                        if id == 'U3-shared-state':
+                            result = shared_state(tools['fixture'], home)
+                        elif id == 'U3-null-selectors':
+                            result = null_selectors(tools['fixture'], home)
+                        elif id == 'U3-backpressure':
+                            result = backpressure(tools['fixture'], home)
+                        elif id == 'U14-empty-states':
+                            result = empty_states(tools['plain'], home, tools['fixture'])
+                            roles = ['plain', 'fixture']
+                        else:
+                            result = zero_rows(tools['fixture'], home, id.removeprefix('U14-zero-rows-'))
+                        schema_check(tools['validator'], result.pop('wireMessages'))
+                        bind(result, roles)
+                        verify_baseline(home, scenario_baseline, mutable=('.config/modelplan/consent.json',))
+            except (EngineFailure, AssertionError, OSError, subprocess.SubprocessError, ValueError, KeyError) as exc:
+                result = trace.failure(exc)
                 if id in ADMISSION_IDS and admission_results is None:
                     admission_results = {component: {'outcome': 'not-run', 'dependency': 'admission-group-failed'}
                                          for component in ADMISSION_IDS}
@@ -152,6 +159,8 @@ def run(destination, selected=None):
                'manifestSha256': digest(regular_bytes(output / 'bundle/manifest.json')),
                'scenarios': {item['id']: item['outcome'] for item in manifest['scenarios']},
                'checks': {item['id']: item['outcome'] for item in manifest['checks']}}
+    if failures:
+        summary['failures'] = failures
     write_private(output / 'summary.json', encoded(summary))
     return summary
 
