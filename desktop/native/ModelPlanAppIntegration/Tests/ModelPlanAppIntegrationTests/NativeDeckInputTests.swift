@@ -81,6 +81,87 @@ extension NativeDeckInputTests {
 }
 
 extension NativeDeckInputTests {
+    func testKeyboardHelpOwnsNativeRespondersAndHardwareActions() throws {
+        _ = NSApplication.shared
+        let deck = try NativeDeckMount(appearance: .init(theme: .day, locale: .en, profile: .full, skin: .teSilver))
+        let window = NSWindow(contentRect: deck.surfaceBounds, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let page = WKWebView()
+        deck.install(page, in: try XCTUnwrap(window.contentView))
+        deck.place(in: deck.surfaceBounds, scale: 1)
+        var events: [HardwareInputEvent] = []
+        deck.onInput = { events.append($0.event) }
+        let knob = try XCTUnwrap(deck.input.parts["knob"])
+        let lever = try XCTUnwrap(deck.input.parts["range-lever"])
+        let close = try XCTUnwrap(deck.input.parts["key-close"])
+        func apply(focus: String, lock: HardwareInputLock? = nil) {
+            deck.apply(.init(context: "deck", viewRevision: 1, lamps: [], disabled: [], currentTier: .h,
+                             previewTier: .xh, sliderPosition: 1, a11ySummary: "Summary",
+                             focus: .focusRequest(.init(partId: focus)), inputLock: lock))
+        }
+        func key(_ code: UInt16, _ characters: String) throws -> Bool {
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: characters,
+                charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
+            return deck.routeKey(event)
+        }
+        apply(focus: lever.id)
+        XCTAssertTrue(window.firstResponder === lever)
+        XCTAssertTrue(try key(44, "?"))
+        apply(focus: "lcd-main", lock: .init(reason: "Keyboard shortcuts are open"))
+        XCTAssertTrue((window.firstResponder as? NSView)?.isDescendant(of: deck.lcd) == true)
+        events.removeAll()
+        deck.input.begin(close, at: .zero)
+        deck.input.end(close, at: .zero)
+        XCTAssertFalse(close.accessibilityPerformPress())
+        XCTAssertFalse(lever.accessibilityPerformDecrement())
+        XCTAssertFalse(knob.accessibilityPerformIncrement())
+        XCTAssertFalse(try key(36, "\r"), "Return belongs to WebKit")
+        XCTAssertTrue(try key(53, "\u{1b}"))
+        XCTAssertEqual(events, [.key(.init(key: "Escape", code: "Escape", modifiers: [], isRepeat: false))])
+        apply(focus: lever.id)
+        XCTAssertTrue(window.firstResponder === lever)
+        XCTAssertTrue(lever.accessibilityPerformDecrement())
+    }
+
+    func testAnAttachedSheetCancelsThePressAndOwnsDeckInput() throws {
+        _ = NSApplication.shared
+        let deck = try NativeDeckMount(appearance: .init(theme: .day, locale: .en, profile: .full, skin: .teSilver))
+        let window = NSWindow(contentRect: deck.surfaceBounds, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        deck.install(WKWebView(), in: try XCTUnwrap(window.contentView))
+        deck.place(in: deck.surfaceBounds, scale: 1)
+        var events: [HardwareInputEvent] = []
+        deck.onInput = { events.append($0.event) }
+        deck.apply(.init(context: "deck", viewRevision: 1, lamps: [], disabled: [], currentTier: .h,
+                         sliderPosition: 1, a11ySummary: "Summary"))
+        let close = try XCTUnwrap(deck.input.parts["key-close"])
+        let knob = try XCTUnwrap(deck.input.parts["knob"])
+        let point = CGPoint(x: close.bounds.midX, y: close.bounds.midY)
+        let sheet = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 160, height: 80),
+                             styleMask: [.titled], backing: .buffered, defer: false)
+        window.orderFront(nil)
+        deck.input.begin(close, at: point)
+        window.beginSheet(sheet)
+        defer {
+            if window.attachedSheet === sheet { window.endSheet(sheet) }
+            sheet.orderOut(nil)
+        }
+        XCTAssertTrue(window.attachedSheet === sheet)
+        XCTAssertTrue(deck.ownsDeckInput)
+        deck.input.end(close, at: point)
+        XCTAssertFalse(close.accessibilityPerformPress())
+        XCTAssertFalse(knob.accessibilityPerformIncrement())
+        XCTAssertFalse(events.contains { if case .commit = $0 { return true }; return false })
+        let cancelled = events.compactMap { event -> HardwareCancel? in
+            if case .cancel(let cancellation) = event { return cancellation }
+            return nil
+        }
+        XCTAssertEqual(cancelled.map(\.partId), [close.id])
+    }
+
     func testControlsStayQuietUntilTheFirstFrameAndAfterClear() throws {
         _ = NSApplication.shared
         let deck = try NativeDeckMount(appearance: .init(theme: .day, locale: .en, profile: .full, skin: .teSilver))

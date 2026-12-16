@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/te-hardware/v1/hardware.schema.json. Do not edit.
-// Schema SHA-256: 305d7643d12df4cdc116f2b468a55653d5d6fe7386e24fdc455e237f055bbf5f
+// Schema SHA-256: f49b1cad0f63777a64c50195f3ac8f45c7a4e7e713396048037d06661306e6c2
 import type { Schema } from "../src/schema.js";
 
 export type HardwareTier = "L" | "M" | "H" | "XH" | "MAX";
@@ -151,6 +151,11 @@ export interface HardwareTour {
   readonly lockReason: string;
 }
 
+export interface HardwareInputLock {
+  readonly reason: string;
+  readonly allowedPart?: string;
+}
+
 export interface HardwareFrame {
   readonly context: string;
   readonly viewRevision: number;
@@ -163,6 +168,7 @@ export interface HardwareFrame {
   readonly sliderPosition?: number;
   readonly a11ySummary: string;
   readonly focus?: HardwareFocus;
+  readonly inputLock?: HardwareInputLock;
   readonly tour?: HardwareTour;
 }
 
@@ -767,6 +773,23 @@ export const definitions: Readonly<Record<string, Schema>> = {
       }
     }
   },
+  "HardwareInputLock": {
+    "type": "object",
+    "required": [
+      "reason"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "reason": {
+        "type": "string",
+        "minLength": 1
+      },
+      "allowedPart": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  },
   "HardwareFrame": {
     "type": "object",
     "required": [
@@ -826,6 +849,10 @@ export const definitions: Readonly<Record<string, Schema>> = {
       },
       "focus": {
         "$ref": "#/$defs/HardwareFocus"
+      },
+      "inputLock": {
+        "$ref": "#/$defs/HardwareInputLock",
+        "description": "The page overlay owns input; only allowedPart can still handle hull actions."
       },
       "tour": {
         "$ref": "#/$defs/HardwareTour",

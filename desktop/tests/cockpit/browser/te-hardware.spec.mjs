@@ -157,7 +157,8 @@ const SCRIPTS = {
   'turn the key page': ['multi-page', async (t, at) => { for (const label of ['page 2', 'page 1']) { await t.press('key-next'); await t.release(); await at(label); } }],
   'page change during a press': ['normal', async (t, at) => {
     await t.press('key-sub-2'); await t.key('2', ['meta']); await at('usage page while held'); await t.release(); await at('released on the new page');
-    await t.press('key-sub-4'); await t.key('l'); await at('reminders while held'); await t.release(); await at('fourth subscription');
+    await t.press('key-sub-4'); await t.key('l'); await at('reminders while held'); await t.release(); await at('release stays behind reminders');
+    await t.key('Escape'); await at('reminders dismissed');
   }],
   'drag two detents, hold to compare, release': ['normal', async (t, at) => {
     await t.drag(1); await at('one detent'); await t.holdStart(); await at('held'); await t.holdEnd(); await at('back to the preview'); await t.exit(); await at('current');
@@ -477,15 +478,76 @@ test('the keyboard help opens from a native key and Escape closes it and does no
   const key = (name, modifiers = []) => input({ kind: 'key', key: name, code: name === '?' ? 'Slash' : name, modifiers, isRepeat: false });
   const helpIsOpen = () => page.evaluate(() => document.querySelector('dialog[open]') !== null);
   expect(await helpIsOpen()).toBe(false);
+  await input({ kind: 'focusChanged', partId: 'range-lever' });
   expect(await key('?', ['shift'])).toBe(true);
   expect(await helpIsOpen()).toBe(true);
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('button')).toBeFocused();
   const before = await page.evaluate(() => window.sent.length);
+  const shown = await lastFrame(page);
+  await input({ kind: 'commit', partId: 'key-page-usage', pointerGen: 1 });
+  await input({ kind: 'slider', partId: 'range-lever', phase: 'committed', position: 1 });
+  await input({ kind: 'knobScroll', partId: 'knob', tier: 'XH', source: 'wheel' });
+  await key('2', ['meta']);
+  await key('w', ['meta']);
+  expect(await lastFrame(page)).toMatchObject({ lamps: shown.lamps, sliderPosition: shown.sliderPosition });
+  expect((await lastFrame(page)).previewTier).toBe(shown.previewTier);
+  expect(await page.evaluate(() => window.sent.length)).toBe(before);
+  expect(shown.focus).toEqual({ kind: 'focusRequest', partId: 'lcd-main' });
   expect(await key('Escape')).toBe(true);
   expect(await helpIsOpen()).toBe(false);
+  expect((await lastFrame(page)).focus).toEqual({ kind: 'focusRequest', partId: 'range-lever' });
   // The key that closed the dialog was not also a page Escape (which would have acted on the screen under it).
   expect(await page.evaluate(() => window.sent.length)).toBe(before);
   expect(await key('Escape')).toBe(true);
   expect(await helpIsOpen()).toBe(false);
+  await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt' })));
+  await expect(dialog.getByRole('button')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(dialog).toHaveCount(0);
+  expect((await lastFrame(page)).focus).toEqual({ kind: 'focusRequest', partId: 'range-lever' });
+});
+
+test('D791: reminders own Deck input until dismissed', async ({ page }) => {
+  const { do: hardware, input, nextGen, keyEvent } = await open(page, { native: true, name: 'warning' });
+  await input({ kind: 'focusChanged', partId: 'key-alert' });
+  await hardware.key('l');
+  const reminders = page.locator('[data-role=te-reminder-list]');
+  await expect(reminders).toBeVisible();
+  const shown = await lastFrame(page);
+  expect(shown.inputLock?.allowedPart).toBe('key-alert');
+  for (const partId of ['key-all', 'key-sub-2', 'key-close', 'key-page-usage']) {
+    await input({ kind: 'commit', partId, pointerGen: nextGen() });
+  }
+  await hardware.range(1);
+  await hardware.tier(3);
+  await input(keyEvent('2', ['meta']));
+  await expect(reminders).toBeVisible();
+  expect(await lastFrame(page)).toMatchObject({ lamps: shown.lamps, sliderPosition: shown.sliderPosition });
+  expect((await lastFrame(page)).previewTier).toBeUndefined();
+  expect(await page.evaluate(() => window.sent.some(message => message.action === 'close'))).toBe(false);
+
+  await hardware.key('Escape');
+  await expect(reminders).toHaveCount(0);
+  expect((await lastFrame(page)).focus).toEqual({ kind: 'focusRequest', partId: 'key-alert' });
+  await hardware.key('l');
+  await input({ kind: 'commit', partId: 'key-alert', pointerGen: nextGen() });
+  await expect(reminders).toHaveCount(0);
+});
+
+test('D26: hiding or losing Deck focus releases the comparison before another hardware input', async ({ page }) => {
+  const { do: hardware, receive } = await open(page, { native: true });
+  for (const visible of [false, true]) {
+    await hardware.tier(3);
+    expect((await lastFrame(page)).previewTier).toBe('XH');
+    await hardware.holdStart();
+    expect((await lastFrame(page)).previewTier).toBeUndefined();
+    expect(await receive('visibility', { visible, occluded: false, key: false })).toBe(true);
+    expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
+    expect((await lastFrame(page)).previewTier).toBe('XH');
+    await hardware.tier(4);
+    expect((await lastFrame(page)).previewTier).toBe('MAX');
+  }
 });
 
 test('a tier the model does not publish is named and refused', async ({ page }) => {
@@ -576,12 +638,17 @@ test('focus leaves the glass at either end and comes back to the key that opened
   expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
 
   await input({ kind: 'focusChanged', partId: 'key-alert' });
+  const ordinaryDisabled = (await lastFrame(page)).disabled;
   expect(await receive('appearance', { ...appearance, teTour: true })).toBe(true);
   expect(await directive()).toEqual({ kind: 'focusRequest', partId: 'lcd-main' });
   const locked = await lastFrame(page);
-  expect(new Set(locked.disabled.map(part => part.partId))).toEqual(new Set([...Object.keys(PARTS), 'range-lever']));
+  expect(locked.inputLock).toEqual({ reason: locked.tour.lockReason });
+  expect(locked.disabled).toEqual(ordinaryDisabled);
   const before = await trace(page);
   for (const event of [{ kind: 'commit', partId: 'key-page-usage', pointerGen: 50 }, { kind: 'knobStep', partId: 'knob', tier: 'MAX' }, { kind: 'slider', partId: 'range-lever', phase: 'committed', position: 2 }]) await input(event);
+  await input(keyEvent('w', ['meta']));
+  await input(keyEvent('2', ['meta']));
+  await input(keyEvent('?', ['shift']));
   expect(await trace(page)).toEqual(before);
   await input(keyEvent('Escape'));
   expect(await page.evaluate(() => window.sent.filter(message => message.action === 'teTourDone').length)).toBe(1);

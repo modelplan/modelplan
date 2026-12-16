@@ -1187,6 +1187,7 @@ struct StatusNoticePresentation {
         settings.update(context: context)
     }
     func performShortcut(_ action: ShortcutAction) {
+        guard teStatusInputOwner == nil, NSApp?.keyWindow?.sheetParent == nil, NSApp?.modalWindow == nil else { return }
         // WP-17: the open-cockpit shortcut keeps its open during the launch pause like every other open entry.
         guard !terminating, !lifecyclePaused || (action == .openCockpit && inLaunchPause) else { return }
         switch action {
@@ -1826,6 +1827,12 @@ struct StatusNoticePresentation {
 
     /// G3-122: a render that arrived while the status menu was open.
     private(set) var statusRenderHeld = false
+    private var teStatusInputOwner: CockpitWindowController? {
+        guard console?.isShowing == true, let page = currentCockpitPage?(),
+              page.deckInputOwned, !page.closeCanBeUndone else { return nil }
+        return page
+    }
+
     static func teStatusMenu(language: SettingsLanguage, deck: (() -> Void)?, glance: (() -> Void)?,
                              close: (() -> Void)?, quotaBarShown: Bool, toggleQuotaBar: (() -> Void)?,
                              reset: (() -> Void)?, settings: (() -> Void)?, about: @escaping () -> Void,
@@ -2036,23 +2043,25 @@ struct StatusNoticePresentation {
             statusRangeSelector = nil
             menuItems = Self.teStatusMenu(language: language,
                 deck: available && cockpitEntryEnabled ? { [weak self] in
-                    guard let self else { return }
+                    guard let self, self.teStatusInputOwner == nil else { return }
                     self.teEntry.handle(.menuOpenDeck, display: self.teStatusDisplay)
                 } : nil,
                 glance: available && teGlance != nil ? { [weak self] in
-                    guard let self else { return }
+                    guard let self, self.teStatusInputOwner == nil else { return }
                     self.teEntry.handle(.menuOpenGlance, display: self.teStatusDisplay)
                 } : nil,
                 close: teEntry.canHandle(.menuClose) ? { [weak self] in
-                    self?.teEntry.handle(.menuClose)
-                    self?.refreshStatusTooltip()
+                    guard let self else { return }
+                    if let owner = self.teStatusInputOwner { owner.closeThroughInputOwner(); return }
+                    self.teEntry.handle(.menuClose)
+                    self.refreshStatusTooltip()
                 } : nil,
                 quotaBarShown: widgetShown,
                 toggleQuotaBar: showAvailability == .ready ? { [weak self] in
                     Task { @MainActor [weak self] in await self?.setDockShown(!widgetShown) }
                 } : nil,
-                reset: available ? { [weak self] in self?.resetPositions(restoreDockDefaults: true) } : nil,
-                settings: settingsAvailable ? { [weak self] in self?.settingsHost.action() } : nil,
+                reset: available ? { [weak self] in if self?.teStatusInputOwner == nil { self?.resetPositions(restoreDockDefaults: true) } } : nil,
+                settings: settingsAvailable ? { [weak self] in if self?.teStatusInputOwner == nil { self?.settingsHost.action() } } : nil,
                 about: { [weak self] in self?.showAbout() },
                 help: available && cockpitEntryEnabled ? { [weak self] in self?.showTEHelp() } : nil,
                 feedback: { [weak self] in self?.openFeedback() },
@@ -2264,6 +2273,7 @@ struct StatusNoticePresentation {
     private var teHelpPending = false
 
     private func showTEHelp() {
+        guard teStatusInputOwner == nil else { return }
         teHelpPending = true
         teEntry.handle(.menuOpenDeck, display: teStatusDisplay)
         presentPendingTEHelp()

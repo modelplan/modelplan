@@ -17,6 +17,7 @@ import WebKit
     var onInput: ((HardwareInput) -> Void)?
     var nextPointer: () -> Int = { 0 }
     lazy var input = DeckInput(deck: self)
+    var ownsDeckInput: Bool { input.ownsDeckInput }
     func routeKey(_ event: NSEvent) -> Bool { input.route(event) }
     func setInputSuspended(_ suspended: Bool) {
         tourOverlay.isHidden = suspended

@@ -170,3 +170,12 @@ test('hardware frame schema carries an optional tour and a typed deck rectangle'
     { ...tour, rect: { ...tour.rect, bottom: 416 } },
   ]) assert.equal(valid({ ...frame, tour: bad }), false, JSON.stringify(bad));
 });
+
+test('hardware frame schema carries page input ownership without disabling the underlying controls', () => {
+  const frame = { context: CONTEXT, viewRevision: 3, lamps: [], disabled: [], a11ySummary: '' };
+  const valid = inputLock => conforms({ ...frame, inputLock }, { $ref: '#/$defs/HardwareFrame' }, definitions);
+  assert.equal(valid({ reason: 'Keyboard shortcuts are open' }), true);
+  assert.equal(valid({ reason: 'Reminders are open', allowedPart: 'key-alert' }), true);
+  assert.equal(valid({ reason: '' }), false);
+  assert.equal(valid({ reason: 'Reminders are open', allowedPart: '' }), false);
+});

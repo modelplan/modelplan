@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: MIT
 import { teQuotaWords } from '../../strings/te/quota.js';
+import { allowsAction } from './input.js';
 import { after } from './state.js';
 import type { TE } from './state.js';
 import { tapeSpan, tapeStep } from './tape.js';
 
 export function resetTape(c: TE) {
+  const pointer = c.tapeDrag;
+  c.tapeDrag = null;
+  if (pointer !== null && c.screen.hasPointerCapture(pointer)) c.screen.releasePointerCapture(pointer);
   c.tapeTimer?.cancel();
   c.tapeOffset = 0; c.tapeHover = null; c.gap = null;
   if (c.widgetTapeMinute !== null) c.actions.action('deckTape', 'now');
@@ -47,7 +51,7 @@ export function tapePosition(c: TE, event: PointerEvent) {
 export function wireTape(c: TE) {
   let tapeLearned = false;
   c.screen.addEventListener('pointerdown', event => {
-    if (!c.active || !event.isTrusted || event.button !== 0 || !insideTape(c, event) || (event.target as Element).closest('button')) return;
+    if (!allowsAction(c, 'tape') || !event.isTrusted || event.button !== 0 || !insideTape(c, event) || (event.target as Element).closest('button')) return;
     c.tapeDrag = event.pointerId;
     tapeLearned = true;
     c.tapeTimer?.cancel();
@@ -55,6 +59,7 @@ export function wireTape(c: TE) {
     scrub(c, tapePosition(c, event) * tapeSpan(c.range));
   }, { signal: c.abort.signal });
   c.screen.addEventListener('pointermove', event => {
+    if (!allowsAction(c, 'tape')) return;
     if (c.tapeDrag === event.pointerId) { scrub(c, tapePosition(c, event) * tapeSpan(c.range)); return; }
     const tape = insideTape(c, event);
     c.tapeHover = tape ? tapePosition(c, event) : null;
@@ -71,9 +76,13 @@ export function wireTape(c: TE) {
     const tip = c.lower.querySelector<HTMLOutputElement>('.te-tape-tip');
     if (tip) tip.hidden = true;
   }, { signal: c.abort.signal });
-  c.screen.addEventListener('lostpointercapture', () => { c.tapeDrag = null; armTapeReturn(c); }, { signal: c.abort.signal });
+  c.screen.addEventListener('lostpointercapture', event => {
+    if (c.tapeDrag !== event.pointerId) return;
+    c.tapeDrag = null;
+    armTapeReturn(c);
+  }, { signal: c.abort.signal });
   c.screen.addEventListener('wheel', event => {
-    if (!c.active || !event.isTrusted || !insideTape(c, event)) return;
+    if (!allowsAction(c, 'tape') || !event.isTrusted || !insideTape(c, event)) return;
     const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
     if (!delta) return;
     scrub(c, c.tapeOffset + Math.sign(delta) * tapeStep(c.range));

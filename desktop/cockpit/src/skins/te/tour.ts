@@ -76,7 +76,7 @@ export function mountTETour(root: HTMLElement, screen: HTMLElement, complete: ()
 
   /** True: the open tour took this key. */
   function key(event: TEKey): boolean {
-    if (!guide.isConnected || event.metaKey && event.key.toLowerCase() === 'w') return false;
+    if (!guide.isConnected) return false;
     if (event.key === 'Tab') {
       const buttons = [...guide.querySelectorAll('button')];
       const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
@@ -84,7 +84,7 @@ export function mountTETour(root: HTMLElement, screen: HTMLElement, complete: ()
       event.preventDefault(); buttons[next].focus();
       return true;
     }
-    if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return true;
+    if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) { event.preventDefault(); return true; }
     if (event.key === 'Escape') finish();
     else if (event.key === 'ArrowLeft') back();
     else if (event.key === 'ArrowRight' || event.key === 'Enter' && !(event.target instanceof HTMLButtonElement)) next();
