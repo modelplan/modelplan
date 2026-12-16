@@ -345,10 +345,9 @@ extension ProcessEngineClient {
                 }
                 if let key, let entry = pending[key] {
                     let error = EngineClientError.rpc(code: failure.error.code, context: failure.error.data)
-                    // The bootstrap timer can expire while the coalesced caller's fallback request
-                    // is pending. Its busy reply must keep bootstrap recovery active on this child.
-                    if entry.method == "rows/subscribe", failure.error.code == WireErrorCode.busy,
-                       entry.purpose == .bootstrap || rowsBootstrapBusyCount > 0 {
+                    // An ordinary retry after a bootstrap timeout can still be acquiring the first rows.
+                    // Keep recovery on this child until it has an accepted sequence.
+                    if entry.method == "rows/subscribe", failure.error.code == WireErrorCode.busy, sequence == nil {
                         finishRequest(key, error: error)
                         retryBusyRowsBootstrap(id, error: error)
                         return

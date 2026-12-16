@@ -164,6 +164,22 @@ def write_sessions(home, seed, now, live_only=False):
     return written
 
 
+def freshened_seed(seed):
+    # Every session stays in the list, in order: a session's id comes from its index, so the rewrite replaces its rollout.
+    return dict(seed, history=None, sessions=[dict(s, turns=1, minutesAgo=s.get("minutesAgo", 2) / 3) if s.get("live") else s for s in seed.get("sessions", [])])
+
+
+def freshen_ready_after(seed):
+    """Seconds after recording starts before every freshened turn can have finished."""
+    live = (s for s in freshened_seed(seed)["sessions"] if s.get("live"))
+    return max((s["minutesAgo"] * 60 + rollout_seconds(s) for s in live), default=0) + 5
+
+
+def freshen_sessions(home, seed, now):
+    """The d-freshen rewrite: the seed's live sessions as one short recent turn each."""
+    return write_sessions(home, freshened_seed(seed), now, live_only=True)
+
+
 def write_files(home, files, now):
     """Plain files of the seed (Claude settings, a fake kiro-cli, reader state), relative to HOME, never outside it."""
     root = Path(home).resolve()

@@ -36,6 +36,10 @@ var profiles = map[string]profile{
 		"groups": plain, "buckets": plain, "window": plain, "disabled": plain,
 		"remainingFraction": plain, "remaining": plain, "resetTime": stamp,
 	}},
+	"kiro.usage": {keys: map[string]kind{
+		"success": plain, "data": plain, "usageBreakdowns": plain, "usageBreakdownList": plain,
+		"used": plain, "limit": plain, "currentUsageWithPrecision": plain, "usageLimitWithPrecision": plain, "billingCycleReset": stamp,
+	}},
 	"copilot.quota": {keys: map[string]kind{
 		"quotaSnapshots": plain, "premium_interactions": plain, "chat": plain,
 		"completions": plain, "usedRequests": plain, "entitlementRequests": plain,

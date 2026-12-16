@@ -85,7 +85,7 @@ containers and failure ID retain their required-key checks.
 | ConsentReceipt.CommittedGeneration | coalesced | [shared_backend.go:248](../appserver/shared_backend.go#L248), `Grant`, emits the committed generation or null. `WireConsentReceipt`/Delivery require a generation for committed receipts; absent/null both fail that contextual check, and neither creates a fabricated generation. |
 | ConsentReceipt.CleanupPending | coalesced | Same grant producer; `WireConsentReceipt` returns nil for absent/null, with no pending cleanup entries. |
 | Diagnostics.RefreshDecisions | forbidden | Omission means capability not negotiated; null or malformed data is rejected. |
-| Diagnostics.LastErrorClass | coalesced | [server.go:368](../appserver/server.go#L368), diagnostics reply; `WireDiagnostics` absent/null both mean no last-error class. |
+| Diagnostics.LastErrorClass | coalesced | [server.go:382](../appserver/server.go#L382), diagnostics reply; `WireDiagnostics` absent/null both mean no last-error class. |
 | ScopeDiag.LastRead | coalesced | [shared_backend.go:191](../appserver/shared_backend.go#L191), diagnostics projection; `WireScopeDiag` absent/null both yield no timestamp. |
 | ScopeDiag.NextDueAt | coalesced | Same projection/decoder: absent/null both yield no scheduled timestamp. |
 | RefreshRequestParams.Member | forbidden | Omission selects the legacy scopes form; null is rejected. |
@@ -148,6 +148,12 @@ containers and failure ID retain their required-key checks.
 | rows.Window.ResetsAt | coalesced | Same projection/decoder: absent/null both have no reset timestamp. |
 | rows.Window.ObservedAt | coalesced | Same projection/decoder: absent/null both have no observation timestamp. |
 | rows.Window.ValidUntil | coalesced | Same projection/decoder: absent/null both have no validity deadline. |
+| rows.Window.DisplayUntil | forbidden | [deadlines.go](../rows/deadlines.go), `windowDisplayEnd` (Q1): the earlier of the reset and the producer's retention ceiling for this window's own observation; sent only with `windowDeadlinesV1` (wire.project). Absent means no deadline is known; null is refused. |
+| rows.Window.DisplayEnds | forbidden | Same projection (Q1): "reset" or "retention", the clock that set DisplayUntil; absent exactly when DisplayUntil is. An unknown value decodes to `.unknown`. |
+| rows.Window.NextChangeAt | forbidden | Same projection (Q1), `windowNextChange`: the next stale hint, validity end or display deadline after the snapshot; absent when none is scheduled or nothing is shown. |
+| rows.Credits.ObservedAt | forbidden | [values.go](../rows/values.go), `buildAccounts` (Q1): when the balance was read; absent when unknown; sent only with `windowDeadlinesV1`. |
+| rows.Credits.DisplayUntil | forbidden | Same projection (Q1), `creditsDisplayUntil`: the balance's own retention ceiling, independent of every window; absent when unknown. |
+| rows.Account.NextChangeAt | forbidden | Same projection (Q1), `accountNextChange`: the earliest clock-only change of anything the account shows; the client asks for a new snapshot then. Absent when none is scheduled. |
 | rows.RowsSummary.NextStep | coalesced | [build.go:435](../rows/build.go#L435), `summary`; `RowsRowsSummary` absent/null both have no summary action. |
 | RowsProjection.ResetEvents | forbidden | Omission means the source is unavailable; an empty array is known empty. Explicit null or a malformed array is rejected. |
 

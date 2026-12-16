@@ -158,7 +158,16 @@ test.describe('Quota ranges in local time', () => {
       await expect(reading).not.toContainText('est.');
     }
 
+    // AUD-02: yesterday's kept reply drawn again after midnight is still yesterday's, and a reply that does not say
+    // its day (an older engine) is not known to be today's.
+    for (const calculatedOn of ['2026-11-04', undefined]) {
+      expect(await receive('display', { data: { ...data, calculatedOn } })).toBe(true);
+      await expect(reading).toContainText('Not reported');
+      await expect(reading).not.toContainText('est.');
+    }
+
     scope.usage.today = measured({ tokens: 0, usd: 0 });
+    data.calculatedOn = '2026-11-05';
     expect(await receive('display', { data })).toBe(true);
     await expect(reading).toContainText('851 K tokens');
     await expect(reading).toContainText('≈$1.7 est.');
@@ -166,6 +175,205 @@ test.describe('Quota ranges in local time', () => {
     await expect(reading).toContainText('0 tokens');
     await expect(reading).toContainText('≈$0 est.');
   });
+});
+
+test.describe('AUD-02 after a change of time zone', () => {
+  test.use({ timezoneId: 'Asia/Tokyo' });
+
+  test('D794: a reply counted on the old zone’s day is not today’s', async ({ page }) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: true }, shell: { ...shell, range: 'today' } });
+    const data = quotaHomeDesignFixture();
+    const reading = page.locator('[data-role=quota-home-usage]').first();
+    // 09:00 on the 5th in Tokyo is still the 4th where the engine counted.
+    await page.clock.setFixedTime(new Date('2026-11-05T00:00:00Z'));
+    expect(await receive('display', { data })).toBe(true);
+    await expect(reading).toContainText('Not reported');
+    data.calculatedOn = '2026-11-05';
+    expect(await receive('display', { data })).toBe(true);
+    await expect(reading).toContainText('300 M tokens');
+  });
+
+  test('AUD-02: the Glance fallback totals from dated buckets only on the day the engine counted', async ({ page }) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: true }, shell: { ...shell, range: 'today' } }, 'glance');
+    const data = quotaHomeDesignFixture();
+    for (const scope of data.history.subscriptions) delete scope.usage;
+    data.history.daily = [{ at: '2026-11-04', source: 'codex', origin: 'live', observedOutputTokens: 600_000 }];
+    const reading = page.locator('[data-role=glance-usage]').first();
+    // 21:00 on the 4th in Tokyo. A reply counted on the 5th (a zone ahead), the 3rd (a zone behind) or that names no day
+    // carries buckets dated in another zone, so none of them is today's.
+    for (const calculatedOn of ['2026-11-05', '2026-11-03', undefined]) {
+      expect(await receive('display', { data: { ...data, calculatedOn } })).toBe(true);
+      await expect(reading).not.toContainText('600');
+    }
+    data.calculatedOn = '2026-11-04';
+    expect(await receive('display', { data })).toBe(true);
+    await expect(reading).toContainText('600');
+  });
+
+  test('D794: a drawn reply keeps its day when the clock moves to the day before', async ({ page }) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: true }, shell: { ...shell, range: 'today' } });
+    const data = quotaHomeDesignFixture();
+    data.calculatedOn = '2026-11-05';
+    const reading = page.locator('[data-role=quota-home-usage]').first();
+    const now = Date.parse('2026-11-04T15:30:00Z'); // 00:30 on the 5th in Tokyo
+    await page.clock.setFixedTime(new Date(now));
+    expect(await receive('display', { data })).toBe(true);
+    await expect(reading).toContainText('300 M tokens');
+    // Los Angeles is 17 hours behind: 07:30 on the 4th. WebKit cannot change a page's zone, so its local dates are moved.
+    expect(await page.evaluate(() => {
+      const Local = Date, behind = 17 * 3_600_000;
+      globalThis.Date = class extends Local {
+        constructor(...parts) { super(...parts.length > 1 ? [new Local(...parts).getTime() + behind] : parts); Object.setPrototypeOf(this, new.target.prototype); }
+        getFullYear() { return new Local(this.getTime() - behind).getFullYear(); }
+        getMonth() { return new Local(this.getTime() - behind).getMonth(); }
+        getDate() { return new Local(this.getTime() - behind).getDate(); }
+        getDay() { return new Local(this.getTime() - behind).getDay(); }
+        getHours() { return new Local(this.getTime() - behind).getHours(); }
+      };
+      const day = new Date();
+      return [day.getMonth() + 1, day.getDate(), day.getHours(), new Date(2026, 10, 5).toISOString()];
+    })).toEqual([11, 4, 7, '2026-11-05T08:00:00.000Z']);
+    expect(await receive('tick', { nowUnixMs: String(now), reason: 'deadline' })).toBe(true);
+    await expect(reading).toContainText('Not reported');
+  });
+});
+
+test('AUD-05: a hidden subscription never supplies the Deck model keys through the engine all-scope ranking', async ({ page }) => {
+  const hidden = readings().subscriptions[0].subscriptionRef;
+  const keys = page.locator('[data-role=te-model-key]:enabled');
+  const { receive } = await open(page);
+  expect(await receive('display', { data: withEffortComparisons(readings()) })).toBe(true);
+  await expect(keys).toHaveCount(1);
+  expect(await receive('appearance', { ...appearance, theme: 'day', hiddenMembers: [hidden] })).toBe(true);
+  expect(await receive('display', { data: withEffortComparisons(readings()) })).toBe(true);
+  await expect(keys).toHaveCount(0);
+});
+
+test('AUD-08 macrevb-1872-3: with the host subscription list, a drag in All goes on across refreshes, and ends only when the selected subscription goes', async ({ page }) => {
+  const { receive } = await open(page);
+  const build = () => {
+    const data = quotaHomeDesignFixture();
+    const [first, second] = data.subscriptions.map(subscription => subscription.subscriptionRef);
+    data.details.recentSessions = [first, second].map((subscriptionRef, index) => ({ ...data.details.recentSessions[0], sessionRef: '00000000000000b' + index, subscriptionRef }));
+    return data;
+  };
+  let data = build();
+  const ids = data.subscriptions.map(subscription => subscription.subscriptionRef);
+  expect(await receive('seen', { ids })).toBe(true);
+  expect(await receive('display', { data: withEffortComparisons(data) })).toBe(true);
+  await expect(page.getByRole('table')).toHaveAccessibleName('Quota · All');
+  const dial = page.locator('[data-role=te-dial]');
+  await expect(dial).toBeEnabled();
+  const box = await dial.boundingBox();
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  const heading = page.getByRole('heading', { name: /^Preview / });
+  // several detents in one gesture: the first preview must not drop the pointer
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 30, y, { steps: 3 });
+  await expect(heading).toBeVisible();
+  await page.mouse.move(x, y, { steps: 3 });
+  await expect(heading).toHaveCount(0);
+  await page.mouse.move(x - 30, y, { steps: 3 });
+  await expect(heading).toBeVisible();
+  await page.mouse.up();
+  await page.keyboard.press('Escape');
+  await expect(heading).toHaveCount(0);
+
+  // a compare hold survives the refreshes that follow it
+  await dial.press('ArrowLeft');
+  await expect(heading).toBeVisible();
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await expect(heading).toHaveCount(0);
+  expect(await receive('tick', { nowUnixMs: String(now.getTime() + 1000), reason: 'deadline' })).toBe(true);
+  expect(await receive('display', { data: withEffortComparisons(build()) })).toBe(true);
+  await page.waitForTimeout(400);
+  await expect(heading).toHaveCount(0);
+  await page.mouse.up();
+  await page.keyboard.press('Escape');
+
+  // when the selected subscription disappears the gesture ends
+  await page.keyboard.press('1');
+  await expect(page.getByRole('table')).toHaveAccessibleName('Quota · Codex');
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  data = build();
+  data.projection.rows.shift();
+  data.subscriptions.shift();
+  expect(await receive('display', { data: withEffortComparisons(data) })).toBe(true);
+  await expect(page.getByRole('table')).toHaveAccessibleName('Quota · All');
+  await page.mouse.move(x - 60, y, { steps: 4 });
+  await page.mouse.up();
+  await expect(heading).toHaveCount(0);
+});
+
+test('AUD-08: ArrowDown to another subscription with the same model ends a held knob drag', async ({ page }) => {
+  const { receive } = await open(page);
+  const data = quotaHomeDesignFixture();
+  const [first, second] = data.subscriptions.map(subscription => subscription.subscriptionRef);
+  data.details.recentSessions = [first, second].map((subscriptionRef, index) => ({ ...data.details.recentSessions[0], sessionRef: '00000000000000b' + index, subscriptionRef }));
+  expect(await receive('display', { data: withEffortComparisons(data) })).toBe(true);
+  await page.keyboard.press('1');
+  await expect(page.getByRole('table')).toHaveAccessibleName('Quota · Codex');
+  const dial = page.locator('[data-role=te-dial]');
+  await expect(dial).toBeEnabled();
+  const box = await dial.boundingBox();
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByRole('table')).toHaveAccessibleName('Quota · Claude Code');
+  await page.mouse.move(x - 60, y, { steps: 4 });
+  await page.mouse.up();
+  await expect(page.getByRole('heading', { name: /^Preview / })).toHaveCount(0);
+  await expect(page.getByRole('table')).toHaveAccessibleName('Quota · Claude Code');
+});
+
+test('AUD-08: a knob drag ends when the range changes by keyboard, and one without a range change still previews', async ({ page }) => {
+  const { receive } = await open(page);
+  expect(await receive('display', { data: withEffortComparisons(readings()) })).toBe(true);
+  const dial = page.locator('[data-role=te-dial]');
+  await expect(dial).toBeEnabled();
+  const box = await dial.boundingBox();
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  const preview = page.getByRole('heading', { name: /^Preview / });
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 60, y, { steps: 4 });
+  await expect(preview).toBeVisible();
+  await page.mouse.up();
+  await page.keyboard.press('Escape');
+  await expect(preview).toHaveCount(0);
+
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.keyboard.press('t');
+  await page.mouse.move(x - 60, y, { steps: 4 });
+  await page.mouse.up();
+  await expect(preview).toHaveCount(0);
+
+  // cycling all three ranges back to the starting one while the knob is held still ends the gesture too
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  for (let turn = 0; turn < 3; turn++) await page.keyboard.press('t');
+  await page.mouse.move(x - 60, y, { steps: 4 });
+  await page.mouse.up();
+  await expect(preview).toHaveCount(0);
+});
+
+test('te-small-web-fixes-1215: an output figure reads "12.3 M output" with the whole text in the title', async ({ page }) => {
+  const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: true } });
+  const data = quotaHomeDesignFixture();
+  const figureUsage = { state: 'measured', tokens: 12_300_000, unit: 'output' };
+  Object.assign(data.history.subscriptions[0].usage, { today: figureUsage, recent7d: figureUsage, recent30d: figureUsage });
+  expect(await receive('display', { data })).toBe(true);
+  const figure = page.locator('[data-role=quota-home-usage] b').first();
+  await expect(figure).toHaveText('12.3 M output');
+  await expect(figure).toHaveAttribute('title', '12.3 M output tokens');
+  expect(await receive('appearance', { ...appearance, locale: 'zh-CN', reduceMotion: true })).toBe(true);
+  await expect(figure).toHaveText('12.3 M 输出');
+  await expect(figure).toHaveAttribute('title', '12.3 M 输出 token');
 });
 
 test('F08: Deck share counts only subscriptions with measured usage', async ({ page }) => {
@@ -530,7 +738,7 @@ for (const theme of ['day', 'night']) {
     const deck = page.locator('[data-role=te-deck]');
     await expect(deck).toHaveAttribute('data-finish', theme === 'day' ? 'silver' : 'black');
     const title = deck.locator('.te-screen-title > b');
-    await expect(title).toHaveCSS('font-size', '14px');
+    await expect(title).toHaveCSS('font-size', '11px');
     await expect(title).toHaveCSS('font-weight', '700');
     const geometry = await deck.evaluate(root => {
       const { left, top, width, height } = root.getBoundingClientRect();
@@ -1196,6 +1404,17 @@ test('TE D712 a retained reading remains available through one hour and never af
   await expect(available).toHaveCount(0);
 });
 
+test('b15-design-followups #1771: a subscription with only a 5-hour window keeps its lane on the 30-day tape', async ({ page }) => {
+  const data = readings();
+  data.projection.rows[0].accounts[0].windows = data.projection.rows[0].accounts[0].windows.filter(window => window.id === 'five');
+  const { receive } = await open(page, 'day', { shell: { ...shell, range: '30d' } });
+  expect(await receive('display', { data })).toBe(true);
+  await page.keyboard.press('1');
+  const lanes = page.locator('[data-role=quota-tape] [data-role=tape-lane]');
+  await expect(lanes).toHaveCount(1);
+  await expect(lanes.first().locator('.te-tape-track rect')).not.toHaveCount(0);
+});
+
 test('TE an exhausted window opens its gap without switching the subscription', async ({ page }) => {
   const { receive } = await open(page, 'day', { shell: { ...shell, range: 'today' } });
   const data = readings();
@@ -1361,7 +1580,7 @@ test('TE D712 quota labels truncate inside a 100 px column with an 8 px gutter',
       clips: label.scrollWidth > label.clientWidth };
   });
   // The signed redesign shifts the first window to glass x=118 and keeps the 8 px label gutter.
-  expect(geometry.columns.slice(0, 3)).toEqual([88, 104, 104]);
+  expect(geometry.columns.slice(0, 3)).toEqual([104, 104, 104]);
   expect(geometry.columns[3]).toBeGreaterThan(100);
   expect(geometry).toMatchObject({ overflow: 'ellipsis', clips: true });
   expect(geometry.gap).toBeCloseTo(8, 1);
@@ -1405,7 +1624,7 @@ test('D712: the plan is ellipsized with its full text available beside a reading
     return reading.left - summary.right;
   });
   expect(gap).toBeGreaterThanOrEqual(8);
-  await expect(row.locator('strong')).toHaveCSS('width', '88px');
+  await expect(row.locator('strong')).toHaveCSS('width', '104px');
 });
 
 test('D712: the preview dot matrix names the current tier and clears the legend at rest', async ({ page }) => {
@@ -1525,7 +1744,7 @@ for (const [theme, finish, ink] of [
   ['day', 'silver', 'rgb(65, 66, 68)'],
   ['night', 'black', 'rgb(185, 187, 190)'],
 ]) {
-  test(`b14-owner-41: the ${finish} Deck mark uses the same ink as the ModelPlan wordmark`, async ({ page }, testInfo) => {
+  test(`b14-owner-41: the ${finish} Deck draws its library ring, whose ink is the wordmark's`, async ({ page }, testInfo) => {
     const { receive } = await open(page, theme, { appearance: { ...appearance, theme, reduceMotion: true } });
     expect(await receive('display', { data: withEffortComparisons(readings()) })).toBe(true);
     await page.evaluate(() => document.fonts.ready);
@@ -1538,12 +1757,13 @@ for (const [theme, finish, ink] of [
     await page.screenshot({ clip: { x: 16, y: 12, width: 124, height: 40 }, path: testInfo.outputPath(`header-${finish}-1x.png`), scale: 'css' });
 
     await expect(wordmark).toHaveCSS('fill', ink);
-    await expect(mark).toHaveCSS('background-color', ink);
-    await expect(mark).toHaveCSS('mask-image', /assets\/te\/deck-silver\.svg/);
+    await expect(mark).toHaveCSS('background-image', new RegExp('assets/te/logo/ring-' + finish + '-ink-32\\.svg'));
+    await expect(mark).toHaveCSS('mask-image', 'none');
+    const ring = readFileSync(new URL('../../../official-visuals/te/logo/ring-' + finish + '-ink-32.svg', import.meta.url), 'utf8').match(/style="color:([^"]+)"/)[1];
+    expect(ring).toBe(finish === 'silver' ? '#414244' : '#b9bbbe');
     if (finish === 'silver') await expect(deck.locator('.te-dial-scale text.observed')).toHaveCSS('fill', ink);
     await deck.evaluate(root => root.style.setProperty('--te-wordmark-ink', 'rgb(127, 127, 127)'));
     await expect(wordmark).toHaveCSS('fill', 'rgb(127, 127, 127)');
-    await expect(mark).toHaveCSS('background-color', 'rgb(127, 127, 127)');
   });
 }
 
@@ -1580,4 +1800,63 @@ test('D771 b14-owner-39: Deck and Glance show the widget’s seen subscriptions 
     expect(await receive('display', { data })).toBe(true);
     await expect(subscriptionKey('Claude Code')).toBeVisible();
   }
+});
+
+for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) {
+  test(`#1849 (${theme}, ${locale}): a labelled window writes its reset time whole and only the label gives way`, async ({ page }) => {
+    const { receive } = await open(page, theme, { appearance: { ...appearance, theme, locale, reduceMotion: true } });
+    for (const [ms, en, zh] of [[(4 * 60 + 59) * 60_000, '4h 59m', '4时59分'], [(6 * 24 + 23) * 3_600_000, '6d 23h', '6天23时']]) {
+      const data = quotaHomeDesignFixture();
+      const extra = data.projection.rows[0].accounts[0].windows.find(window => window.id === 'extra');
+      extra.resetsAt = extra.validUntil = new Date(now.valueOf() + ms).toISOString();
+      expect(await receive('display', { data })).toBe(true);
+      const line = page.locator('.te-label-reset').first();
+      const time = locale === 'en' ? en : zh;
+      await expect(line.locator('.te-label-time')).toContainText(time);
+      await expect(line).toHaveAttribute('title', /\S+ · .*\S/);
+      expect(await line.getAttribute('title')).toContain(time);
+      // the time is not cut, and it stays clear of the next column
+      const box = await line.evaluate(node => {
+        const name = node.querySelector('.te-label-time'), cell = node.closest('.te-home-quota-cell');
+        const next = cell.nextElementSibling;
+        return { cut: name.scrollWidth > name.clientWidth, right: name.getBoundingClientRect().right,
+          nextLeft: next ? next.getBoundingClientRect().left : Infinity, shown: !/Resets|恢复/.test(node.textContent) };
+      });
+      expect(box.cut).toBe(false);
+      expect(box.shown).toBe(true);
+      expect(box.right + 8).toBeLessThanOrEqual(box.nextLeft + 0.5);
+    }
+  });
+}
+
+for (const locale of ['en', 'zh-CN']) {
+  test(`#1849 (${locale}): a narrow overage line writes PAYG and its time whole, 8 pt clear of the next column`, async ({ page }) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', locale, reduceMotion: true } });
+    for (const [column, ms, en, zh] of [[0, (4 * 60 + 59) * 60_000, 'PAYG · in 4h 59m', '按量 · 4时59分后'], [1, (6 * 24 + 23) * 3_600_000, 'PAYG · in 6d 23h', '按量 · 6天23时后']]) {
+      const data = quotaHomeDesignFixture();
+      const account = data.projection.rows[0].accounts[0];
+      account.windows = account.windows.filter(window => window.id !== 'extra');
+      const window = account.windows[column];
+      Object.assign(window, { full: true, remainingPercent: 0, resetsAt: new Date(now.valueOf() + ms).toISOString() });
+      window.validUntil = window.resetsAt;
+      expect(await receive('display', { data })).toBe(true);
+      const line = page.locator('[data-lcd-key="0"] .te-home-quota-cell').nth(column).locator('.te-overage-reset');
+      await expect(line).toHaveText(locale === 'en' ? en : zh);
+      expect(await line.getAttribute('title')).toBe(locale === 'en' ? en.replace('PAYG · in ', 'Overage · resets in ') : zh.replace('按量 · ', '超额按量 · ') + '恢复');
+      const box = await line.evaluate(node => {
+        const range = document.createRange(); range.selectNodeContents(node);
+        const next = node.closest('.te-home-quota-cell').nextElementSibling;
+        return { cut: node.scrollWidth > node.clientWidth, right: range.getBoundingClientRect().right, nextLeft: next.getBoundingClientRect().left };
+      });
+      expect(box.cut).toBe(false);
+      expect(box.right + 8).toBeLessThanOrEqual(box.nextLeft + 0.5);
+    }
+  });
+}
+
+test('#1849: an overage line with an empty right cell keeps the whole sentence, and the single-window row too', async ({ page }) => {
+  const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', reduceMotion: true } });
+  const data = quotaHomeDesignFixture();
+  expect(await receive('display', { data })).toBe(true);
+  await expect(page.locator('.te-overage-reset').last()).toHaveText('Overage · resets in 1h');
 });

@@ -27,6 +27,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/digest"
 	"github.com/modelplan/modelplan/cli/internal/history"
 	"github.com/modelplan/modelplan/cli/internal/localusage"
+	"github.com/modelplan/modelplan/cli/internal/netproxy"
 	"github.com/modelplan/modelplan/cli/internal/profile"
 	"github.com/modelplan/modelplan/cli/internal/publication"
 	"github.com/modelplan/modelplan/cli/internal/quota"
@@ -220,7 +221,10 @@ func env(k, def string) string {
 	return def
 }
 
-func main() { os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
+func main() {
+	netproxy.Install()
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+}
 
 // startDetached runs this binary again in the background; tests replace it.
 var startDetached = detach.Start
@@ -435,7 +439,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return exitBusy
 		}
 		if err != nil {
-			fmt.Fprintln(stderr, "sync:", err)
+			fmt.Fprintln(stderr, "sync:", publication.Explain(err, c.lang))
 			return exitErr
 		}
 		if !*quiet {
@@ -586,7 +590,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "doctor":
 		s, _ := st.State()
 		d, _, lerr := publication.Load(st)
-		out := map[string]any{"version": version, "base": publication.DisplayBase(c.base), "cache": st.Dir, "state": doctorState(s)}
+		s.LastError = store.CleanLastError(s.LastError)
+		out := map[string]any{"version": version, "base": publication.DisplayBase(c.base), "cache": st.Dir, "state": doctorState(s), "proxy": netproxy.Default.Status()}
+		if s.LastError != "" {
+			out["syncReason"] = publication.Reason(s.LastError, c.lang)
+		}
 		if d != nil {
 			out["source"], out["release"], out["models"], out["units"] = d.Source, d.Release, len(d.Models), d.Units
 		}
@@ -726,7 +734,7 @@ func load(client *publication.Client, st *store.Store, c common, stderr io.Write
 		_, err := client.Sync(ctx, false)
 		cancel()
 		if err != nil && !errors.Is(err, store.ErrBusy) {
-			fmt.Fprintln(stderr, "sync:", err, "(using cached data)")
+			fmt.Fprintln(stderr, "sync:", publication.Explain(err, c.lang), "(using cached data)")
 		}
 	}
 	d, s, err := publication.Load(st)
@@ -1083,20 +1091,7 @@ func adviseHookAt(stdin io.Reader, stdout io.Writer, style render.Style, st *sto
 				}
 			}
 		}
-		var other *advise.OtherPlan
-		looked := false
 		for _, fact := range state.QuotaNotices(in.SessionID, acct, now) {
-			if fact.Kind == "low" || fact.Kind == "wait" || (fact.Kind == "pace" && fact.Verdict == "tight") {
-				// A wait (a tight shorter window under a relaxed longer one) is no reason to step down:
-				// only a genuinely tight notice carries the step-down and cheaper-model hints.
-				if fact.Kind != "wait" {
-					fact.Down, fact.Cheaper = advise.NoticeSteps(acct, report, d, now)
-				}
-				if !looked {
-					other, looked = otherPlanWithRoom(st, report, harness, now), true
-				}
-				fact.Other = other
-			}
 			parts = append(parts, style.QuotaNotice(fact))
 		}
 	}
@@ -1160,24 +1155,13 @@ func sessionStartHook(stdout io.Writer, style render.Style, st *store.Store, har
 		model = "" // as on a prompt: the status line's reading for this session, not the start's default
 	}
 	acct := threadAccount(report, harness, model)
-	// Every session start gets the one line of where the account stands against time; a compacted
-	// or resumed one also gets back the low or run-out notice it was sent, while it still holds.
+	// A compacted or resumed thread gets back the run-out or used-up notice it was sent, while it
+	// still holds. A fresh session start says nothing.
 	var lines []string
-	level := advise.LevelNotice(acct, now)
 	if source == "compact" || source == "resume" {
-		if n := advise.Load(st.Dir).QuotaResend(session, acct, now); n != nil {
-			d, _, _ := publication.Load(st)
-			if n.Kind == "low" {
-				n.Down, n.Cheaper = advise.NoticeSteps(acct, report, d, now)
-			}
-			if level != nil && level.Window == n.Window {
-				level = nil // the resent line already says where that window stands
-			}
-			lines = append(lines, style.QuotaNotice(*n))
+		for _, n := range advise.Load(st.Dir).QuotaResend(session, acct, now) {
+			lines = append(lines, style.QuotaNotice(n))
 		}
-	}
-	if level != nil {
-		lines = append([]string{style.QuotaNotice(*level)}, lines...)
 	}
 	if len(lines) == 0 {
 		return 0
@@ -1188,9 +1172,9 @@ func sessionStartHook(stdout io.Writer, style render.Style, st *store.Store, har
 }
 
 // spendHook is a PreToolUse hook on the tools that spawn subagents (Claude Code's Agent and
-// Workflow, Codex's spawn_agent). When the main thread's quota is low it tells the user one
-// line and the model the same facts, plus a cheaper model as strong when the spawn names none.
-// Notices share the prompt's thresholds and marks and are capped per thread; a subagent's own
+// Workflow, Codex's spawn_agent). When a window of the main thread will not last to its
+// reset it tells the user and the model the same facts, nothing added. Notices share the
+// prompt's rule and marks and are capped per thread; a subagent's own
 // spawns say nothing. It reads cached readings only: no network, no refresh, and it never
 // blocks or changes the tool call.
 func spendHook(stdout io.Writer, style render.Style, st *store.Store, harness, session, model, agentID, spawnModel string, now, deadline time.Time) int {
@@ -1218,30 +1202,13 @@ func spendHook(stdout io.Writer, style render.Style, st *store.Store, harness, s
 	if len(ns) == 0 {
 		return 0
 	}
-	other := otherPlanWithRoom(st, report, harness, now)
-	for i := range ns {
-		ns[i].Other = other
-	}
-	var cheaper *advise.Step
-	if spawnModel == "" {
-		d, _, _ := publication.Load(st)
-		_, cheaper = advise.NoticeSteps(acct, report, d, now)
-	}
+	line := style.SpendNotice(ns)
 	b, _ := json.Marshal(map[string]any{
-		"systemMessage":      style.SpendNotice(ns, nil, false),
-		"hookSpecificOutput": map[string]any{"hookEventName": "PreToolUse", "additionalContext": style.SpendNotice(ns, cheaper, true)},
+		"systemMessage":      line,
+		"hookSpecificOutput": map[string]any{"hookEventName": "PreToolUse", "additionalContext": line},
 	})
 	fmt.Fprintln(stdout, string(b))
 	return 0
-}
-
-// otherPlanWithRoom: another connected plan with room for a low notice. Claude Code's prompt
-// hook skips Codex's logs, so they are read here, only when a low notice is due.
-func otherPlanWithRoom(st *store.Store, report quota.Report, harness string, now time.Time) *advise.OtherPlan {
-	if harness == "claude-code" {
-		report = quota.ReadPermitted(quotaPaths(st), now)
-	}
-	return advise.OtherPlanWithRoom(report, harness, now)
 }
 
 // refreshAccountLater asks Codex for the account reading (and CodexBar for the enabled
@@ -1539,7 +1506,15 @@ func observeAgents(st *store.Store, now time.Time) []appserver.ObserveResult {
 	in := speed.Ingest{Labels: projectLabels()}
 	results := []appserver.ObserveResult{{Source: "zai", Outcome: appserver.ObserveSkippedConsent}, {Source: "opencodego", Outcome: appserver.ObserveSkippedConsent}}
 	if consent.Allowed("zai", consent.Local) {
-		results[0].Outcome = observeOutcome(consent.LocalWrite("zai", func() error { return speed.ObserveZCode(st.Dir, home, in, now) }))
+		results[0].Outcome = observeOutcome(consent.LocalWrite("zai", func() error {
+			// b11-owner-7 (D632): ZCode's database has no account. Its new sessions bind to the ZCode
+			// subscription under the same gate as its activity (consent, the verified account the
+			// selected route names now, a GLM endpoint), whichever route read it; else they stay unbound.
+			// ZC-1: a request started before this account became current stays unbound.
+			zin := in
+			_, zin.Subscription, zin.SubscriptionSince = quota.ZCodeActivity(st.Dir, consent.Capture(), now)
+			return speed.ObserveZCode(st.Dir, home, zin, now)
+		}))
 	}
 	if consent.Allowed("opencodego", consent.Local) {
 		results[1].Outcome = observeOutcome(consent.LocalWrite("opencodego", func() error { return speed.ObserveOpenCode(st.Dir, home, in, now) }))

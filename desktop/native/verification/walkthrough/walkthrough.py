@@ -355,8 +355,9 @@ class Walkthrough:
     def await_target(self, target, timeout):
         deadline = self.host.now() + timeout
         while True:
-            if resolve(self.tree(), target) is not None:
-                return
+            node = resolve(self.tree(), target)
+            if node is not None:
+                return node
             if self.host.now() >= deadline:
                 raise WalkthroughError("timed out waiting for %s" % target)
             self.host.sleep(0.5)
@@ -430,9 +431,25 @@ class Walkthrough:
             self.measures["brightDesktop"] = False
 
     def op_freshenSessions(self, _):
-        """Rewrite the seed's live sessions to end minutesAgo before now (never after it), replacing their earlier rollouts:
-        the live strip counts only sessions active in the last 5 minutes and none whose last activity is in the future."""
-        self.measures["liveSessions"] = len(dogfood_seed.write_sessions(self.home, self.seed, datetime.datetime.now(datetime.timezone.utc), live_only=True))
+        """Write completed turns that start after the app's actual recording boundary."""
+        ledger = self.home / "Library/Caches/modelplan/observed/perf.json"
+        deadline = self.host.now() + 60
+        while True:
+            try:
+                since = json.loads(ledger.read_text(encoding="utf-8"))["since"]
+                recording_started = datetime.datetime.fromisoformat(since.replace("Z", "+00:00"))
+                break
+            except FileNotFoundError:
+                if self.host.now() >= deadline:
+                    raise WalkthroughError("recording ledger did not start before the live-session rewrite")
+                self.host.sleep(0.5)
+        self.measures["recordingSince"] = since
+        ready = recording_started.timestamp() + dogfood_seed.freshen_ready_after(self.seed)
+        now = self.host.now()
+        if ready > now:
+            self.host.sleep(ready - now)
+        now = datetime.datetime.fromtimestamp(self.host.now(), datetime.timezone.utc)
+        self.measures["liveSessions"] = len(dogfood_seed.freshen_sessions(self.home, self.seed, now))
 
     def op_park(self, _):
         self.host.helper("move", *self.point(PARK))
@@ -467,9 +484,12 @@ class Walkthrough:
         self.host.sleep(action.get("seconds", 1))
 
     def hover_tile(self, tile):
+        self.op_park(None)
+        self.op_awaitAbsent({"target": CARD_NAME, "timeout": 5})
         self.host.helper("move", *centre(tile["frame"]), 0.5)
-        self.await_target(CARD_NAME, 5)
+        card = self.await_target(CARD_NAME, 5)
         self.expected_card = tile["label"]
+        return card
 
     def op_hoverTile(self, action):
         """Use the reported tile frame, the same pointer route as a real hover."""
@@ -481,8 +501,6 @@ class Walkthrough:
             tile = tiles[action["index"]]
         else:
             raise WalkthroughError("tile not on screen: %s" % action["index"])
-        self.op_park(None)
-        self.op_awaitAbsent({"target": CARD_NAME, "timeout": 5})
         self.hover_tile(tile)
 
     def op_dragStrip(self, action):
@@ -600,9 +618,8 @@ class Walkthrough:
             raise WalkthroughError("no quota tiles on screen")
         cards = []
         self.measures["tileCards"] = cards
-        for index, tile in enumerate(tiles):
-            self.op_hoverTile({"index": index})
-            card = self.need(CARD_NAME).get("value")
+        for tile in tiles:
+            card = self.hover_tile(tile).get("value")
             cards.append({"tile": tile["label"], "frame": tile["frame"], "card": card})
             if card != tile["label"]:
                 raise WalkthroughError("card at tile %r shows %r" % (tile["label"], card))

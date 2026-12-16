@@ -236,6 +236,19 @@ func validateAccount(in Input, tool string, a Account, declared string, refs map
 	if safeSourceDetail(a.SourceDetail) != a.SourceDetail {
 		return fail("account source detail")
 	}
+	if c := a.Credits; c != nil {
+		for _, at := range []*time.Time{c.ObservedAt, c.DisplayUntil} {
+			if at != nil && !validTime(at) {
+				return fail("credits time")
+			}
+		}
+		if c.DisplayUntil != nil && (c.ObservedAt == nil || c.DisplayUntil.Before(*c.ObservedAt) || !in.Now.Before(*c.DisplayUntil)) {
+			return fail("credits display deadline")
+		}
+	}
+	if a.NextChangeAt != nil && (!validTime(a.NextChangeAt) || !a.NextChangeAt.After(in.Now)) {
+		return fail("account next change")
+	}
 	if a.Route == "" || safeRoute(a.Route) != a.Route {
 		return fail("account route")
 	}
@@ -384,7 +397,7 @@ func validateAccount(in Input, tool string, a Account, declared string, refs map
 		if w.RemainingPercent != nil && finite(w.RemainingPercent, 0, 100) == nil {
 			return fail("percentage")
 		}
-		for _, at := range []*time.Time{w.ResetsAt, w.ObservedAt, w.ValidUntil} {
+		for _, at := range []*time.Time{w.ResetsAt, w.ObservedAt, w.ValidUntil, w.DisplayUntil, w.NextChangeAt} {
 			if at != nil && !validTime(at) {
 				return fail("window time")
 			}
@@ -399,6 +412,29 @@ func validateAccount(in Input, tool string, a Account, declared string, refs map
 		current := a.ValueState == ValueStateCurrent && w.RemainingPercent != nil && w.ValidUntil != nil && in.Now.Before(*w.ValidUntil)
 		if w.Current != current {
 			return fail("window current")
+		}
+		// Q1: the display deadline names its own clock, and a value past it is never shown.
+		switch w.DisplayEnds {
+		case "":
+			if w.DisplayUntil != nil {
+				return fail("window display end")
+			}
+		case DisplayEndReset:
+			if w.DisplayUntil == nil || w.ResetsAt == nil || !w.ResetsAt.Equal(*w.DisplayUntil) {
+				return fail("window display end")
+			}
+		case DisplayEndRetention:
+			if w.DisplayUntil == nil || w.ResetsAt != nil && !w.ResetsAt.After(*w.DisplayUntil) {
+				return fail("window display end")
+			}
+		default:
+			return fail("window display end")
+		}
+		if w.DisplayUntil != nil && !in.Now.Before(*w.DisplayUntil) && w.RemainingPercent != nil {
+			return fail("window shown past its display deadline")
+		}
+		if !reflect.DeepEqual(w.NextChangeAt, windowNextChange(w, in.Now)) {
+			return fail("window next change")
 		}
 	}
 	return nil

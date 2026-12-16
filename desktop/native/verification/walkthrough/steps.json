@@ -654,8 +654,8 @@
       "profiles": [
         "dogfood"
       ],
-      "title": "Live sessions end now (dogfood)",
-      "expected": "The seed's live Codex sessions are rewritten so their last activity is a few minutes before this step (never after it) and their earlier rollouts are removed, so the cockpit's live session cards show each once (live = active in the last 5 minutes).",
+      "title": "Refresh seeded live Codex sessions",
+      "expected": "Each seeded live session has one recent, completed turn that starts after the recording ledger begins. Its earlier rollout is replaced.",
       "actions": [
         {
           "op": "freshenSessions"

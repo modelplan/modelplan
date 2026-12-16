@@ -1,0 +1,205 @@
+// SPDX-License-Identifier: MIT
+import AppKit
+import Metal
+import XCTest
+@testable import ModelPlanTEShell
+
+final class TEWindowFrameTests: XCTestCase {
+  @MainActor
+  func testD831WindowRetainsSystemChromeAndOrdersItsNineNavigationKeys() throws {
+    guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Metal device required") }
+    let surface = try Self.surface("settings")
+    let frame = try TEWindowFrame(surface: surface, finish: .silver, device: device)
+    let widgetLevel = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 2)
+    let window = frame.makeWindow(title: "Settings", above: widgetLevel)
+    XCTAssertGreaterThan(window.level.rawValue, widgetLevel.rawValue)
+    XCTAssertEqual(window.contentView?.bounds.width, 640)
+    XCTAssertNotNil(window.standardWindowButton(.closeButton))
+    XCTAssertNotNil(window.standardWindowButton(.miniaturizeButton))
+    XCTAssertEqual(window.standardWindowButton(.zoomButton)?.isEnabled, false)
+    let keys = frame.navigationKeys
+    XCTAssertEqual(keys.count, 9)
+    XCTAssertTrue(window.initialFirstResponder === keys[0])
+    for index in 0..<8 { XCTAssertTrue(keys[index].nextKeyView === keys[index + 1]) }
+
+    frame.layout()
+    let initial = frame.materialRenderCount
+    frame.layout()
+    frame.layout()
+    XCTAssertEqual(frame.materialRenderCount, initial)
+    frame.selectSection("section-about")
+    frame.layout()
+    XCTAssertEqual(frame.selectedSection, "section-about")
+    XCTAssertGreaterThan(frame.materialRenderCount, initial)
+
+    let primary = TEWindowFrame.makeKey("Done", style: .primary, finish: .silver)
+    frame.bodyView.addSubview(primary)
+    frame.setDefaultKey(primary)
+    XCTAssertTrue(window.defaultButtonCell === primary.cell)
+    frame.setDefaultKey(nil)
+    XCTAssertNil(window.defaultButtonCell)
+    frame.setBodyHeight(435, reduceMotion: true)
+    XCTAssertEqual(frame.bounds.height, 475)
+    let closed = expectation(forNotification: NSWindow.willCloseNotification, object: window)
+    window.cancelOperation(nil)
+    wait(for: [closed], timeout: 1)
+  }
+
+  @MainActor
+  func testD831WindowAppearanceTracksItsMetalFinishAndPositionsNativeTrafficLights() throws {
+    _ = NSApplication.shared
+    let surface = try Self.surface("settings")
+    for (finish, appearance): (TEWindowFrame.Finish, NSAppearance.Name) in [(.silver, .aqua), (.black, .darkAqua)] {
+      let frame = try TEWindowFrame(surface: surface, finish: finish)
+      let window = frame.makeWindow(title: "Settings")
+      defer { window.close() }
+      frame.layoutSubtreeIfNeeded()
+      XCTAssertEqual(window.appearance?.name, appearance)
+      let close = try XCTUnwrap(window.standardWindowButton(.closeButton))
+      let parent = try XCTUnwrap(close.superview)
+      let box = frame.convert(close.frame, from: parent)
+      XCTAssertEqual(box.minX, 16, accuracy: 0.5)
+      XCTAssertEqual(box.midY, 20, accuracy: 0.5)
+    }
+    let rocker = TEWindowRocker(labels: ["关", "开"], selected: 1)
+    XCTAssertEqual(rocker.fittingSize.width, 92, accuracy: 0.5)
+    XCTAssertEqual(rocker.fittingSize.height, 24, accuracy: 0.5)
+  }
+
+  @MainActor
+  func testD831PrimaryKeyAndRockerExposeNativeValues() throws {
+    let primary = TEWindowFrame.makeKey("Done", style: .primary, finish: .silver)
+    XCTAssertEqual(primary.keyEquivalent, "\r")
+    let secondary = TEWindowFrame.makeKey("Back", style: .grey, finish: .black)
+    XCTAssertTrue(secondary.keyEquivalent.isEmpty)
+    let rocker = TEWindowRocker(labels: ["Left", "Right"], selected: 0)
+    rocker.selectDetent(1)
+    XCTAssertEqual(rocker.selectedSegment, 1)
+  }
+
+  static func surface(_ id: String) throws -> TELayout.Surface {
+    let desktop = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+      .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    let url = desktop.appendingPathComponent("shared/te/layout/windows.layout.json")
+    return try XCTUnwrap(TELayout.decode(Data(contentsOf: url)).surfaces.first { $0.id == id })
+  }
+}
+
+extension TEWindowFrameTests {
+  @MainActor
+  func testD831CaptureFourWindowFramesWhenRequested() async throws {
+    guard let destination = ProcessInfo.processInfo.environment["TESHELL_WINDOW_FRAME_OUTPUT"] else {
+      throw XCTSkip("Set TESHELL_WINDOW_FRAME_OUTPUT to capture AppKit window proofs")
+    }
+    let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
+    let out = URL(fileURLWithPath: destination, isDirectory: true)
+    try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+    let surface = try Self.surface("settings")
+    let titles = ["section-general": "通用", "section-appearance": "外观", "section-widget": "额度条",
+                  "section-notify": "通知", "section-subs": "订阅", "section-models": "模型",
+                  "section-privacy": "数据与隐私", "section-diag": "诊断", "section-about": "关于"]
+    let app = NSApplication.shared
+    let appearance = app.appearance
+    let policy = app.activationPolicy()
+    defer {
+      app.appearance = appearance
+      app.setActivationPolicy(policy)
+    }
+    for finish in TEWindowFrame.Finish.allCases {
+      for dark in [false, true] {
+        app.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        let frame = try TEWindowFrame(surface: surface, finish: finish, device: device, navigationTitles: titles)
+        let window = frame.makeWindow(title: "通用")
+        defer { window.close() }
+        window.setContentSize(NSSize(width: 640, height: 475))
+        frame.layoutSubtreeIfNeeded()
+        let fixture = addControlFixture(to: frame.bodyView, finish: finish)
+        let name = finish.rawValue + (dark ? "-dark" : "-light")
+        try capture(window, frame: frame, to: out, name: name)
+        if finish == .silver && !dark {
+          app.setActivationPolicy(.regular)
+          window.center()
+          window.makeKeyAndOrderFront(nil)
+          app.activate()
+          let clock = ContinuousClock()
+          let deadline = clock.now.advanced(by: .seconds(2))
+          while (!app.isActive || !window.isKeyWindow), clock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+          }
+          window.makeFirstResponder(nil)
+          if app.isActive && window.isKeyWindow {
+            try capture(window, frame: frame, to: out, name: "frontmost")
+          }
+
+          frame.navigationKeys[1].highlight(true)
+          fixture.primary.highlight(true)
+          try capture(window, frame: frame, to: out, name: "pressed")
+          fixture.primary.highlight(false)
+          frame.navigationKeys[1].highlight(false)
+
+          fixture.popup.nextKeyView = fixture.grey
+          XCTAssertTrue(window.makeFirstResponder(fixture.popup))
+          window.selectKeyView(following: fixture.popup)
+          XCTAssertTrue(window.firstResponder === fixture.grey)
+          try capture(window, frame: frame, to: out, name: "keyboard-focus")
+
+          window.makeFirstResponder(nil)
+          fixture.grey.isEnabled = false
+          try capture(window, frame: frame, to: out, name: "disabled")
+        }
+      }
+    }
+  }
+
+  @MainActor
+  private func capture(_ window: NSWindow, frame: TEWindowFrame, to output: URL, name: String) throws {
+    frame.layoutSubtreeIfNeeded()
+    window.displayIfNeeded()
+    XCTAssertNil(frame.materialError)
+    let chrome = try XCTUnwrap(window.contentView?.superview)
+    chrome.layoutSubtreeIfNeeded()
+    let bounds = chrome.bounds
+    let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil,
+      pixelsWide: Int(bounds.width * 2), pixelsHigh: Int(bounds.height * 2), bitsPerSample: 8,
+      samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+      bytesPerRow: 0, bitsPerPixel: 0))
+    bitmap.size = bounds.size
+    chrome.cacheDisplay(in: bounds, to: bitmap)
+    let data = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+    try data.write(to: output.appendingPathComponent(name + ".png"))
+  }
+
+  @MainActor
+  private func addControlFixture(to body: NSView, finish: TEWindowFrame.Finish)
+    -> (popup: NSPopUpButton, grey: NSButton, primary: NSButton) {
+    let popup = TEWindowFrame.makePopup(["跟随系统", "中文", "English"], selected: 0, finish: finish)
+    let grey = TEWindowFrame.makeKey("录制", style: .grey, finish: finish)
+    let primary = TEWindowFrame.makeKey("重新显示", style: .primary, finish: finish)
+    let fixtures: [(NSView, CGFloat)] = [
+      (TEWindowRocker(labels: ["关", "开"], selected: 1, finish: finish), 64),
+      (popup, 100), (grey, 221),
+      (TEWindowRocker(labels: ["关", "开"], selected: 1, finish: finish), 302),
+      (TEWindowRocker(labels: ["正式", "测试"], selected: 1, finish: finish), 342), (primary, 423),
+    ]
+    for (control, top) in fixtures {
+      let size = control.intrinsicContentSize
+      XCTAssertEqual(size.height, 24)
+      control.frame = NSRect(x: body.bounds.width - 24 - size.width, y: body.bounds.height - (top - 40) - size.height,
+                             width: size.width, height: size.height)
+      body.addSubview(control)
+    }
+    let labels: [(String, CGFloat)] = [
+      ("启动", 44), ("开机时启动", 68), ("语言", 96), ("快捷键", 156),
+      ("打开完整面板", 177), ("找到额度条", 217), ("更新", 277),
+      ("自动检查更新", 298), ("更新通道", 338), ("提示与导览", 398), ("一次性提示和导览", 419),
+    ]
+    for (title, y) in labels {
+      let label = NSTextField(labelWithString: title)
+      label.textColor = TEWindowPalette(finish: finish).title
+      label.font = .systemFont(ofSize: 12, weight: .medium)
+      label.frame = NSRect(x: 8, y: body.bounds.height - (y - 40) - 16, width: 185, height: 16)
+      body.addSubview(label)
+    }
+    return (popup, grey, primary)
+  }
+}

@@ -558,6 +558,16 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 			return err
 		}
 	}
+	// native.json is also rewritten by a manual key save or remove (manualkey.go), which holds only
+	// lockManualKeys: a refresh holds ReaderLock across its network reads, so a key change cannot wait
+	// for it. Filter the cached readings under lockManualKeys too, so a key change that read
+	// native.json before this cleanup cannot write the erased readings back after it. Lock order:
+	// see lockManualKeys.
+	unlockKeys, err := lockManualKeys(p.Cache)
+	if err != nil {
+		return errors.New("readings busy; retry disconnect")
+	}
+	defer unlockKeys()
 	names := []string{"native.json", "codexbar.json"}
 	if history || identity {
 		// A01: the quota-history ledgers' provenance sidecars name the tool's cycles too.
@@ -622,6 +632,7 @@ func forgetZaiAccountNative(cache, scope string) error {
 			return errors.New("cached readings invalid")
 		}
 		if e.Provider == "zai" && (e.Admission == nil || !zaiAccountScope(e.Admission.Scope) || e.Admission.Scope == scope) {
+			e.ReadingErasedAt = nil
 			ref := glmReferenceOnly(e)
 			ref.DetectedKeyRef = ""
 			entries[i], _ = json.Marshal(ref)
@@ -729,7 +740,7 @@ func filterCachedSourceWithWriter(path, name, tool string, history bool, legacy 
 		keys = []string{"rows"}
 	}
 	if name == "perf.json" {
-		keys = []string{"rows", "sessions", "hourly", "live"}
+		keys = []string{"rows", "shed", "sessions", "hourly", "live"}
 	}
 	for _, key := range keys {
 		if doc[key] == nil || string(doc[key]) == "null" {

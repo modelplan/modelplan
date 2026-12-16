@@ -98,93 +98,25 @@ func hookWindow(kind string, remaining float64, reset time.Time) quota.Window {
 	return quota.Window{Kind: kind, UsedPercent: &used, ResetsAt: &reset, ResetMode: "fixed"}
 }
 
-func TestHookQuotaThresholdsAndRecovery(t *testing.T) {
-	for _, harness := range []string{"claude-code", "codex"} {
-		for _, lang := range []string{"en", "zh"} {
-			t.Run(harness+"/"+lang, func(t *testing.T) {
-				h := newQuotaHookTest(t, harness, lang)
-				now := time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC)
-				reset5, resetW := now.Add(3*time.Hour), now.Add(72*time.Hour)
-				read := func(left float64) {
-					h.reading(harness, now, hookWindow("five_hour", left, reset5), hookWindow("weekly", left, resetW))
-				}
-				line := func(en, zh string) string {
-					if lang == "zh" {
-						return zh
-					}
-					return en
-				}
-				// The first prompt says where the account stands against time; no low notice yet.
-				read(90)
-				want := line("Weekly quota: 90% left, 43% of the window to go · slower than time, use it freely, step up if useful; resets in 3d.",
-					"每周额度：剩 90%，周期剩 43% 时间 · 用得比时间慢，放开用，可以升档；3天后重置。")
-				if got := h.prompt("thread", now); got != want {
-					t.Fatalf("first prompt:\ngot %s\nwant %s", got, want)
-				}
-				// 25% left with 43% of the week to go runs ahead of time: told once, no threshold yet.
-				read(25)
-				want = line("Weekly quota: 25% left, 43% of the window to go · faster than time · stay at ★ or step down; resets in 3d.",
-					"每周额度：剩 25%，周期剩 43% 时间 · 用得比时间快 · 保持 ★ 或降一档；3天后重置。")
-				if got := h.prompt("thread", now); got != want {
-					t.Fatalf("25%% level change:\ngot %s\nwant %s", got, want)
-				}
-				read(18)
-				want = line("5-hour quota: 18% left, 60% of the window to go · faster than time · stay at ★ or step down; resets in 3h.\n\nWeekly quota: 18% left, 43% of the window to go · faster than time · stay at ★ or step down; resets in 3d.",
-					"5小时额度：剩 18%，周期剩 60% 时间 · 用得比时间快 · 保持 ★ 或降一档；3时后重置。\n\n每周额度：剩 18%，周期剩 43% 时间 · 用得比时间快 · 保持 ★ 或降一档；3天后重置。")
-				if got := h.prompt("thread", now); got != want {
-					t.Fatalf("20%% notice:\ngot %s\nwant %s", got, want)
-				}
-				for _, left := range []float64{18, 12, 90, 15} {
-					read(left)
-					if got := h.prompt("thread", now); got != "" {
-						t.Fatalf("repeat/correction at %g%%: %s", left, got)
-					}
-				}
-				read(8)
-				want = line("5-hour quota: 8% left, 60% of the window to go · faster than time · stay at ★ or step down; resets in 3h.\n\nWeekly quota: 8% left, 43% of the window to go · faster than time · stay at ★ or step down; resets in 3d.",
-					"5小时额度：剩 8%，周期剩 60% 时间 · 用得比时间快 · 保持 ★ 或降一档；3时后重置。\n\n每周额度：剩 8%，周期剩 43% 时间 · 用得比时间快 · 保持 ★ 或降一档；3天后重置。")
-				if got := h.prompt("thread", now); got != want {
-					t.Fatalf("10%% notice:\ngot %s\nwant %s", got, want)
-				}
-				if got := h.prompt("other-thread", now); got != want {
-					t.Fatalf("new thread: %s", got)
-				}
-				// An old reading cannot prove a reset just because the boundary passed.
-				now = reset5.Add(time.Minute)
-				if got := h.prompt("thread", now); got != "" {
-					t.Fatalf("expired reading triggered reset: %s", got)
-				}
-				reset5 = now.Add(5 * time.Hour)
-				// Half used at the start of a window is tight, but the week is relaxed: a wait, not a reset.
-				read(50)
-				want = line("5-hour quota has 50% left, refills in 5h; weekly quota is ample, no need to cut work.",
-					"5小时额度只剩 50%，5时后恢复；每周额度宽裕，不必削减任务。")
-				if got := h.prompt("thread", now); got != want {
-					t.Fatalf("50%% window:\ngot %s\nwant %s", got, want)
-				}
-				read(96)
-				want = line("5-hour window reset: 96% left, resets in 5h.", "5小时窗口已重置：剩余96%，5时后重置。")
-				if got := h.prompt("thread", now); got != want {
-					t.Fatalf("recovery:\ngot %s\nwant %s", got, want)
-				}
-				if got := h.prompt("thread", now); got != "" {
-					t.Fatalf("repeat recovery: %s", got)
-				}
-				// A thread that never had a low notice gets no reset line, only where the week stands.
-				if got := h.prompt("never-low-thread", now); strings.Contains(got, "reset") && strings.Contains(got, "window reset") || strings.Contains(got, "已重置") {
-					t.Fatalf("recovery without prior low: %s", got)
-				}
-				// A new cycle starts the thresholds over; the weekly cycle has had its 20% line.
-				read(12)
-				want = line("5-hour quota: 12% left, 100% of the window to go · faster than time · stay at ★ or step down; resets in 5h.", "5小时额度：剩 12%，周期剩 100% 时间 · 用得比时间快 · 保持 ★ 或降一档；5时后重置。")
-				if got := h.prompt("thread", now); got != want {
-					t.Fatalf("second cycle:\ngot %s\nwant %s", got, want)
-				}
-			})
-		}
+// readingRate writes a Claude Code reading whose window rose from prevUsed to its current use over
+// the last "ago", so the recent rate is known and the window's run-out is computed from it.
+func (h quotaHookTest) readingRate(observed time.Time, w quota.Window, prevUsed float64, ago time.Duration, others ...quota.Window) {
+	h.t.Helper()
+	w.ObservedAt = observed
+	for i := range others {
+		others[i].ObservedAt = observed
+	}
+	prev := observed.Add(-ago)
+	data := map[string]any{"schemaVersion": 1, "observedAt": observed, "windows": append([]quota.Window{w}, others...),
+		"recent": map[string][]quota.Sample{w.Kind: {{At: prev, Used: prevUsed, ResetsAt: w.ResetsAt}}}}
+	p := filepath.Join(h.st.Dir, "observed", "claude-code.json")
+	if err := os.MkdirAll(filepath.Dir(p), 0700); err != nil {
+		h.t.Fatal(err)
+	}
+	if err := os.WriteFile(p, publicationJSON(h.t, data), 0600); err != nil {
+		h.t.Fatal(err)
 	}
 }
-
 func (h quotaHookTest) sessionStart(thread, source string, now time.Time) string {
 	h.t.Helper()
 	var out bytes.Buffer
@@ -206,52 +138,146 @@ func (h quotaHookTest) sessionStart(thread, source string, now time.Time) string
 	return hook["additionalContext"].(string)
 }
 
-func TestHookResendsTheLowNoticeAfterCompaction(t *testing.T) {
+func quotaLine(lang, en, zh string) string {
+	if lang == "zh" {
+		return zh
+	}
+	return en
+}
+
+// A window that lasts to its reset, or whose pace is unknown, says nothing at any level (D876).
+func TestHookQuotaIsSilentWhileItLasts(t *testing.T) {
 	for _, harness := range []string{"claude-code", "codex"} {
-		t.Run(harness, func(t *testing.T) {
-			h := newQuotaHookTest(t, harness, "en")
+		for _, lang := range []string{"en", "zh"} {
+			t.Run(harness+"/"+lang, func(t *testing.T) {
+				h := newQuotaHookTest(t, harness, lang)
+				now := time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC)
+				reset5, resetW := now.Add(3*time.Hour), now.Add(72*time.Hour)
+				for _, left := range []float64{90, 25, 18, 8, 5, 2, 1} {
+					h.reading(harness, now, hookWindow("five_hour", left, reset5), hookWindow("weekly", left, resetW))
+					for _, thread := range []string{"thread", "other-thread"} {
+						if got := h.prompt(thread, now); got != "" {
+							t.Fatalf("%g%% left, pace unknown: %q", left, got)
+						}
+					}
+					if got := h.sessionStart("thread", "compact", now); got != "" {
+						t.Fatalf("%g%% left, compact: %q", left, got)
+					}
+					if got := h.sessionStart("thread", "startup", now); got != "" {
+						t.Fatalf("%g%% left, startup: %q", left, got)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestHookQuotaUsedUpStatesTheFactAndTheReset(t *testing.T) {
+	for _, harness := range []string{"claude-code", "codex"} {
+		for _, lang := range []string{"en", "zh"} {
+			t.Run(harness+"/"+lang, func(t *testing.T) {
+				h := newQuotaHookTest(t, harness, lang)
+				now := time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC)
+				reset5, resetW := now.Add(3*time.Hour), now.Add(72*time.Hour)
+				// The week is used up, the 5-hour window has plenty: only the week is named.
+				h.reading(harness, now, hookWindow("five_hour", 70, reset5), hookWindow("weekly", 0, resetW))
+				want := quotaLine(lang, "Weekly quota is used up; it resets in 3 days.", "每周额度已用完，3 天后重置。")
+				if got := h.prompt("thread", now); got != want {
+					t.Fatalf("used up:\ngot  %q\nwant %q", got, want)
+				}
+				if got := h.prompt("thread", now); got != "" {
+					t.Fatalf("repeat: %q", got)
+				}
+				if got := h.prompt("other-thread", now); got != want {
+					t.Fatalf("another thread: %q", got)
+				}
+				// Both windows used up: both named.
+				h.reading(harness, now, hookWindow("five_hour", 0, reset5), hookWindow("weekly", 0, resetW))
+				want = quotaLine(lang, "5-hour quota is used up; it resets in 3 hours.", "5小时额度已用完，3 小时后重置。")
+				if got := h.prompt("thread", now); got != want {
+					t.Fatalf("5-hour used up too: %q", got)
+				}
+				// After the reset the window lasts again and nothing is said, not even a recovery line.
+				later := now.Add(4 * time.Hour)
+				h.reading(harness, later, hookWindow("five_hour", 96, later.Add(5*time.Hour)), hookWindow("weekly", 0, resetW))
+				if got := h.prompt("thread", later); got != "" {
+					t.Fatalf("after the reset: %q", got)
+				}
+			})
+		}
+	}
+}
+
+func TestHookQuotaRunsOutFirstNamesOnlyThatWindow(t *testing.T) {
+	for _, lang := range []string{"en", "zh"} {
+		t.Run(lang, func(t *testing.T) {
+			h := newQuotaHookTest(t, "claude-code", lang)
 			now := time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC)
 			reset5, resetW := now.Add(3*time.Hour), now.Add(72*time.Hour)
-			h.reading(harness, now, hookWindow("five_hour", 70, reset5), hookWindow("weekly", 9, resetW))
-			// Nothing was sent yet, so there is no low notice to resend; the session still says where it stands.
-			if got := h.sessionStart("thread", "compact", now); got != "Weekly quota: 9% left, 43% of the window to go · faster than time · stay at ★ or step down; resets in 3d." {
-				t.Fatalf("level line only: %s", got)
+			used := func(v float64) quota.Window { w := hookWindow("five_hour", 100-v, reset5); return w }
+			// 20 points in 30 minutes leaves 40%: gone in an hour, two hours before the reset. The
+			// week at 90% left, with no history, is silent.
+			h.readingRate(now, used(60), 40, 30*time.Minute, hookWindow("weekly", 90, resetW))
+			want := quotaLine(lang,
+				"5-hour quota: at the current pace it runs out in about 1 hour, 2 hours before the reset (resets in 3 hours).",
+				"5小时额度：按现在的速度，约 1 小时后用完，比重置早 2 小时（3 小时后重置）。")
+			if got := h.prompt("thread", now); got != want {
+				t.Fatalf("run-out:\ngot  %q\nwant %q", got, want)
 			}
-			if got := h.prompt("thread", now); got != "Weekly quota: 9% left, 43% of the window to go · faster than time · stay at ★ or step down; resets in 3d." {
-				t.Fatalf("low notice: %s", got)
+			if got := h.prompt("thread", now); got != "" {
+				t.Fatalf("repeat: %q", got)
 			}
-			later := now.Add(10 * time.Minute)
-			h.reading(harness, later, hookWindow("five_hour", 70, reset5), hookWindow("weekly", 7, resetW))
-			for _, source := range []string{"compact", "resume"} {
-				if got := h.sessionStart("thread", source, later); got != "Weekly quota: 7% left, 43% of the window to go · faster than time · stay at ★ or step down; resets in 2d23h." {
-					t.Fatalf("%s resend: %q", source, got)
-				}
-			}
-			// A new or cleared session gets the one level line, never the resent low notice twice.
-			for _, source := range []string{"startup", "clear", ""} {
-				if got := h.sessionStart("thread", source, later); got != "Weekly quota: 7% left, 43% of the window to go · faster than time · stay at ★ or step down; resets in 2d23h." {
-					t.Fatalf("%s: %s", source, got)
-				}
-			}
-			if got := h.sessionStart("other-thread", "compact", later); got != "Weekly quota: 7% left, 43% of the window to go · faster than time · stay at ★ or step down; resets in 2d23h." {
-				t.Fatalf("another thread: %s", got)
-			}
-			// The resend marks nothing: the next 5% line still comes on a prompt.
-			h.reading(harness, later, hookWindow("five_hour", 70, reset5), hookWindow("weekly", 4, resetW))
-			if got := h.prompt("thread", later); got != "Weekly quota: 4% left, 43% of the window to go · faster than time · stay at ★ or step down; resets in 2d23h." {
-				t.Fatalf("5%% after resend: %s", got)
-			}
-			// A corrected reading no longer holds the notice.
-			h.reading(harness, later, hookWindow("five_hour", 70, reset5), hookWindow("weekly", 40, resetW))
-			if got := h.sessionStart("thread", "compact", later); strings.Contains(got, "40%") && strings.Contains(got, "faster") {
-				t.Fatalf("stale notice resent: %s", got)
-			}
-			t.Setenv("MODELPLAN_TASK_BRIEF", "off")
-			h.reading(harness, later, hookWindow("five_hour", 70, reset5), hookWindow("weekly", 4, resetW))
-			if got := h.sessionStart("thread", "compact", later); got != "" {
-				t.Fatalf("brief off: %s", got)
+			// The same pace but only a little used: it lasts, so nothing is said, at any level left.
+			h2 := newQuotaHookTest(t, "claude-code", lang)
+			h2.readingRate(now, used(10), 8, 30*time.Minute, hookWindow("weekly", 2, resetW))
+			if got := h2.prompt("thread", now); got != "" {
+				t.Fatalf("lasts, and the week at 2%% left with an unknown pace: %q", got)
 			}
 		})
+	}
+}
+
+func TestHookResendsTheFactAfterCompaction(t *testing.T) {
+	h := newQuotaHookTest(t, "claude-code", "en")
+	now := time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC)
+	reset5, resetW := now.Add(3*time.Hour), now.Add(72*time.Hour)
+	w := hookWindow("five_hour", 40, reset5)
+	h.readingRate(now, w, 40, 30*time.Minute, hookWindow("weekly", 90, resetW))
+	// Nothing was sent yet, so nothing is resent, and a session start says nothing.
+	for _, source := range []string{"compact", "resume", "startup", "clear", ""} {
+		if got := h.sessionStart("thread", source, now); got != "" {
+			t.Fatalf("%s before any notice: %q", source, got)
+		}
+	}
+	first := "5-hour quota: at the current pace it runs out in about 1 hour, 2 hours before the reset (resets in 3 hours)."
+	if got := h.prompt("thread", now); got != first {
+		t.Fatalf("run-out: %q", got)
+	}
+	later := now.Add(10 * time.Minute)
+	h.readingRate(later, hookWindow("five_hour", 20, reset5), 60, 10*time.Minute, hookWindow("weekly", 90, resetW))
+	for _, source := range []string{"compact", "resume"} {
+		got := h.sessionStart("thread", source, later)
+		if !strings.HasPrefix(got, "5-hour quota: at the current pace it runs out in about") || strings.Contains(got, "%") {
+			t.Fatalf("%s resend: %q", source, got)
+		}
+	}
+	for _, source := range []string{"startup", "clear", ""} {
+		if got := h.sessionStart("thread", source, later); got != "" {
+			t.Fatalf("%s: %q", source, got)
+		}
+	}
+	if got := h.sessionStart("other-thread", "compact", later); got != "" {
+		t.Fatalf("another thread: %q", got)
+	}
+	// A pace that lasts again no longer holds the notice.
+	h.reading("claude-code", later, hookWindow("five_hour", 40, reset5), hookWindow("weekly", 90, resetW))
+	if got := h.sessionStart("thread", "compact", later); got != "" {
+		t.Fatalf("stale notice resent: %q", got)
+	}
+	t.Setenv("MODELPLAN_TASK_BRIEF", "off")
+	h.readingRate(later, hookWindow("five_hour", 20, reset5), 60, 10*time.Minute)
+	if got := h.sessionStart("thread", "compact", later); got != "" {
+		t.Fatalf("brief off: %q", got)
 	}
 }
 
@@ -273,7 +299,7 @@ func TestHookQuotaUnknownStaleOffAndOwnHarness(t *testing.T) {
 				{"future", 0, func(w *quota.Window) { w.ObservedAt = now.Add(time.Minute) }},
 				{"other kind", 0, func(w *quota.Window) { w.Kind = "monthly" }},
 			} {
-				w := hookWindow("weekly", 12, reset)
+				w := hookWindow("weekly", 0, reset) // used up, so only the reading's trust is in question
 				tc.change(&w)
 				h.reading(harness, now.Add(-tc.age), w)
 				if got := h.prompt("thread", now); got != "" {
@@ -285,11 +311,11 @@ func TestHookQuotaUnknownStaleOffAndOwnHarness(t *testing.T) {
 			if harness == other {
 				other = "claude-code"
 			}
-			h.reading(other, now, hookWindow("weekly", 12, reset))
+			h.reading(other, now, hookWindow("weekly", 0, reset))
 			if got := h.prompt("thread", now); got != "" {
 				t.Fatalf("another harness's quota: %s", got)
 			}
-			h.reading(harness, now, hookWindow("weekly", 12, reset))
+			h.reading(harness, now, hookWindow("weekly", 0, reset))
 			if got := h.prompt("", now); got != "" {
 				t.Fatalf("missing thread: %s", got)
 			}
@@ -298,24 +324,8 @@ func TestHookQuotaUnknownStaleOffAndOwnHarness(t *testing.T) {
 				t.Fatalf("brief off: %s", got)
 			}
 			t.Setenv("MODELPLAN_TASK_BRIEF", "")
-			if got := h.prompt("thread", now); got != "Weekly quota: 12% left, 45% of the window to go · faster than time · stay at ★ or step down; resets in 3d4h." {
+			if got := h.prompt("thread", now); got != "Weekly quota is used up; it resets in 3 days 4 hours." {
 				t.Fatalf("unknown/stale/off consumed the notice: %s", got)
-			}
-			// A stale high reading cannot consume recovery; a fresh one can.
-			now = reset.Add(time.Minute)
-			reset = now.Add(7 * 24 * time.Hour)
-			h.reading(harness, now.Add(-61*time.Minute), hookWindow("weekly", 96, reset))
-			if got := h.prompt("thread", now); got != "" {
-				t.Fatalf("stale recovery: %s", got)
-			}
-			h.reading(harness, now, hookWindow("weekly", 96, reset))
-			t.Setenv("MODELPLAN_TASK_BRIEF", "off")
-			if got := h.prompt("thread", now); got != "" {
-				t.Fatalf("recovery with brief off: %s", got)
-			}
-			t.Setenv("MODELPLAN_TASK_BRIEF", "")
-			if got := h.prompt("thread", now); got != "Weekly window reset: 96% left, resets in 7d." {
-				t.Fatalf("fresh recovery: %s", got)
 			}
 		})
 	}
@@ -324,13 +334,14 @@ func TestHookQuotaUnknownStaleOffAndOwnHarness(t *testing.T) {
 func TestHookQuotaDoesNotConsumeMissingBrief(t *testing.T) {
 	h := newQuotaHookTest(t, "codex", "en")
 	now := time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC)
-	h.reading("codex", now, hookWindow("weekly", 12, now.Add(3*24*time.Hour)))
-	if got := h.prompt("thread", now); got != "Weekly quota: 12% left, 43% of the window to go · faster than time · stay at ★ or step down; resets in 3d." {
+	line := "Weekly quota is used up; it resets in 3 days."
+	h.reading("codex", now, hookWindow("weekly", 0, now.Add(3*24*time.Hour)))
+	if got := h.prompt("thread", now); got != line {
 		t.Fatal(got)
 	}
 	// Supply a synthetic verified publication later, without a network request.
 	h.publish()
-	if got := h.prompt("thread", now); !strings.HasPrefix(got, "ModelPlan task-start brief") || strings.Contains(got, "12%") {
+	if got := h.prompt("thread", now); !strings.HasPrefix(got, "ModelPlan task-start brief") || strings.Contains(got, "used up") {
 		t.Fatalf("late brief: %s", got)
 	}
 	if got := h.prompt("thread", now); got != "" {
@@ -342,15 +353,19 @@ func TestHookQuotaDoesNotConsumeMissingBrief(t *testing.T) {
 		t.Fatalf("cached brief off: %s", got)
 	}
 	t.Setenv("MODELPLAN_TASK_BRIEF", "")
-	if got := h.prompt("cached-thread", now); !strings.HasPrefix(got, "ModelPlan task-start brief") || !strings.HasSuffix(got, "\n\nWeekly quota: 12% left, 43% of the window to go · faster than time · stay at ★ or step down; resets in 3d.") {
+	if got := h.prompt("cached-thread", now); !strings.HasPrefix(got, "ModelPlan task-start brief") || !strings.HasSuffix(got, "\n\n"+line) {
 		t.Fatalf("brief plus factual line: %s", got)
 	}
 	if got := h.prompt("cached-thread", now); got != "" {
 		t.Fatalf("repeated brief/line: %s", got)
 	}
+	// The brief itself carries no quota instruction.
+	if got := h.prompt("fresh-thread", now); strings.Contains(got, "do not hold back") || strings.Contains(got, "low-quota notice") {
+		t.Fatalf("brief advice: %s", got)
+	}
 	// Notices and briefs remain separate state, with the same expiry.
 	s := advise.Load(h.st.Dir)
-	if len(s.Briefs) != 2 || len(s.Quotas) != 2 {
+	if len(s.Briefs) != 3 || len(s.Quotas) != 3 {
 		t.Fatalf("state = %+v", s)
 	}
 }
@@ -382,69 +397,5 @@ func (h quotaHookTest) publish(edits ...string) {
 	}
 	if err := h.st.SaveState(store.State{PublicationID: f.id, ManifestHash: publicationHash(f.manifest), Component: "client", ComponentHash: f.objectHash}); err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestHookLowNoticeNamesTheStepToStarOnlyAboveIt(t *testing.T) {
-	h := newQuotaHookTest(t, "claude-code", "en")
-	// The fixture's two-effort model, in Claude Code and with High published.
-	h.publish(`"codex":["native-z"]`, `"codex":["native-z"],"claude-code":["native-z"]`,
-		`{"effort":"high","label":"High","ability":null,"cost":null`, `{"effort":"high","label":"High","ability":55,"cost":3`)
-	now := time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC)
-	read := func(effort string, left float64) {
-		reset := now.Add(72 * time.Hour)
-		used := 100 - left
-		data := map[string]any{"schemaVersion": 1, "observedAt": now, "sessionKey": quota.SessionKey("thread-" + effort),
-			"harness": map[string]any{"model": "native-z", "effort": effort},
-			"windows": []quota.Window{{Kind: "weekly", UsedPercent: &used, ResetsAt: &reset, ResetMode: "fixed", ObservedAt: now}}}
-		p := filepath.Join(h.st.Dir, "observed", "claude-code.json")
-		if err := os.MkdirAll(filepath.Dir(p), 0700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, publicationJSON(t, data), 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	notice := func(effort string) string {
-		got := h.prompt("thread-"+effort, now)
-		return got[strings.LastIndex(got, "\n")+1:]
-	}
-	read("high", 9)
-	if got := notice("high"); !strings.HasPrefix(got, "Weekly quota: 9% left, 43% of the window to go · faster than time · stay at ★ or step down; resets in 3d. The effort is above ★: ★") || !strings.HasSuffix(got, "suggest it to the user once.") {
-		t.Fatalf("above ★: %s", got)
-	}
-	read("medium", 9)
-	if got := notice("medium"); got != "Weekly quota: 9% left, 43% of the window to go · faster than time · stay at ★ or step down; resets in 3d." {
-		t.Fatalf("at ★: %s", got)
-	}
-}
-
-func TestHookWaitNoticeCarriesNoStepDown(t *testing.T) {
-	h := newQuotaHookTest(t, "claude-code", "en")
-	h.publish(`"codex":["native-z"]`, `"codex":["native-z"],"claude-code":["native-z"]`,
-		`{"effort":"high","label":"High","ability":null,"cost":null`, `{"effort":"high","label":"High","ability":55,"cost":3`)
-	now := time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC)
-	// Above ★, a five-hour window nearly used up with 42 minutes to its reset, and an ample week:
-	// a wait, which must not suggest stepping down.
-	five, week := now.Add(42*time.Minute), now.Add(72*time.Hour)
-	used5, usedW := 92.0, 10.0
-	data := map[string]any{"schemaVersion": 1, "observedAt": now, "sessionKey": quota.SessionKey("thread-wait"),
-		"harness": map[string]any{"model": "native-z", "effort": "high"},
-		"windows": []quota.Window{
-			{Kind: "five_hour", UsedPercent: &used5, ResetsAt: &five, ResetMode: "fixed", ObservedAt: now},
-			{Kind: "weekly", UsedPercent: &usedW, ResetsAt: &week, ResetMode: "fixed", ObservedAt: now}}}
-	p := filepath.Join(h.st.Dir, "observed", "claude-code.json")
-	if err := os.MkdirAll(filepath.Dir(p), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(p, publicationJSON(t, data), 0600); err != nil {
-		t.Fatal(err)
-	}
-	got := h.prompt("thread-wait", now)
-	if !strings.Contains(got, "no need to cut work") {
-		t.Fatalf("no wait notice: %s", got)
-	}
-	if strings.Contains(got, "above ★") || strings.Contains(got, "step down") {
-		t.Fatalf("wait notice carries a step-down: %s", got)
 	}
 }

@@ -8,8 +8,9 @@ package tokenacct
 
 // OpenCodeLinkedSQL is a SQL expression (1 or 0) over a session_message row aliased m: a claude-agent
 // row that names the Claude Code session it ran in, in content[].native.sessionID or, in newer OpenCode,
-// in the first session_part with one. That row's usage is in the Claude transcript, so every OpenCode
-// reader leaves it out (one rule for the local-usage cache and the performance ledger). parts: the
+// in the first session_part with one. That row's usage is in the Claude transcript, so the
+// OpenCode readers leave it out (one rule for the local-usage cache and the performance ledger; the ledger only while
+// the Claude history is admitted). parts: the
 // database has a native session_part table with message_id and data, and session_message an id. Other
 // providers never look at parts. Malformed row JSON is never linked.
 func OpenCodeLinkedSQL(parts bool) string {

@@ -2,9 +2,12 @@
 package appserver
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
+	"io"
 	"reflect"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -69,7 +72,7 @@ func TestD667RowsAndCockpitShareTheSameUnreadBatch(t *testing.T) {
 	setWindows("weekly")
 	client := startClient(t, Config{Backend: backend, Handlers: map[string]Handler{
 		"cockpit/query": {Query: true, Private: true, Handle: func(ctx context.Context, _ json.RawMessage, stamp Stamp) (Reply, error) {
-			view, err := backend.Get(ctx)
+			view, err := BoundView(ctx, backend)
 			return Reply{Stamp: stamp, Scopes: view.Scopes, Data: wire.CockpitData{Projection: wire.Project(view.Projection)}}, err
 		}},
 	}})
@@ -192,6 +195,113 @@ func TestD667UnreadExpiresWhileRowsPublicationWaits(t *testing.T) {
 		t.Fatal("rows notification was published without the intended wait")
 	}
 	requireD667Windows(t, readUnread(update["params"]), "daily")
+}
+
+// AUD-09: a frame can wait behind an earlier one. A reminder that expires meanwhile is not shown, in
+// each of the three frames that carry reminders; one that is still due stays.
+func TestUnreadExpiresWhileAFrameWaitsForOutput(t *testing.T) {
+	for name, method := range map[string]string{"subscribe reply": "rows/subscribe", "cockpit reply": "cockpit/query", "rows update": ""} {
+		t.Run(name, func(t *testing.T) {
+			backend := newMemoryBackend()
+			expires := time.Now().Add(1500 * time.Millisecond)
+			later := expires.Add(time.Hour)
+			ref, remaining := "0123456789abcdef", 10.0
+			soon := []rows.Row{{ID: "claude", Kind: rows.KindTool, Surfaces: []rows.Surface{rows.SurfaceDock},
+				Accounts: []rows.Account{{SubscriptionRef: &ref, ValueState: rows.ValueStateCurrent, Windows: []rows.Window{
+					{ID: "weekly", Current: true, ValidUntil: &expires, RemainingPercent: &remaining},
+					{ID: "daily", Current: true, ValidUntil: &later, RemainingPercent: &remaining},
+				}}}}}
+			if method != "" {
+				backend.view.Projection.Rows = soon
+			}
+			inR, inW := io.Pipe()
+			outR, outW := io.Pipe()
+			server := New(Config{Backend: backend, WriteTimeout: 10 * time.Second, Handlers: map[string]Handler{
+				"cockpit/query": {Query: true, Private: true, Handle: func(ctx context.Context, _ json.RawMessage, stamp Stamp) (Reply, error) {
+					view, err := BoundView(ctx, backend)
+					return Reply{Stamp: stamp, Scopes: view.Scopes, Data: wire.CockpitData{Projection: wire.Project(view.Projection)}}, err
+				}},
+			}})
+			served := make(chan struct{})
+			go func() { defer close(served); _ = server.Serve(context.Background(), inR, outW) }()
+			defer func() { _ = inW.Close(); _ = outR.Close(); <-served }()
+			// Whole lines: a frame whose newline is not taken ends the session.
+			in, out := json.NewEncoder(inW), bufio.NewReader(outR)
+			send := func(id int, method string, p any) {
+				t.Helper()
+				raw, _ := json.Marshal(p)
+				if err := in.Encode(wire.Request{JSONRPC: wire.JSONRPC, ID: json.RawMessage(strconv.Itoa(id)), Method: method, Params: raw}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			read := func(want func(map[string]json.RawMessage) bool) map[string]json.RawMessage {
+				t.Helper()
+				for {
+					raw, err := out.ReadBytes('\n')
+					if err != nil {
+						t.Fatal(err)
+					}
+					var m map[string]json.RawMessage
+					if json.Unmarshal(raw, &m) == nil && want(m) {
+						return m
+					}
+				}
+			}
+			answer := func(id string) func(map[string]json.RawMessage) bool {
+				return func(m map[string]json.RawMessage) bool { return string(m["id"]) == id }
+			}
+			send(1, "initialize", wire.InitializeParams{SessionID: "aud09", ProtocolVersion: wire.ProtocolVersion, AppVersion: "test", Capabilities: []string{CapabilityUnreadRecordsV1}})
+			read(answer("1"))
+			want := answer("2")
+			if method != "" {
+				// The health notification that follows is not read yet, so the writer waits on it.
+				send(2, method, wire.Empty{})
+			} else {
+				send(2, "rows/subscribe", wire.Empty{})
+				read(answer("2"))
+				server.out.controlMessage("hold") // the writer waits on this frame until it is read
+				for held := false; !held; time.Sleep(time.Millisecond) {
+					if !time.Now().Before(expires) {
+						t.Fatal("the writer did not take the holding frame before the reminder expired")
+					}
+					server.out.mu.Lock()
+					held = len(server.out.control) == 0
+					server.out.mu.Unlock()
+				}
+				backend.mu.Lock()
+				backend.view.Projection.Rows = soon
+				backend.mu.Unlock()
+				backend.changed <- struct{}{}
+				want = func(m map[string]json.RawMessage) bool { return string(m["method"]) == "\"rows/changed\"" }
+			}
+			for queued := false; !queued; time.Sleep(time.Millisecond) {
+				if !time.Now().Before(expires) {
+					t.Fatal("the frame was not queued before the reminder expired")
+				}
+				server.mu.Lock()
+				sent := server.out
+				server.mu.Unlock()
+				sent.mu.Lock()
+				queued = len(sent.data) == 1 && method != "" || sent.latest != nil
+				sent.mu.Unlock()
+			}
+			time.Sleep(time.Until(expires) + 10*time.Millisecond)
+			m := read(want)
+			raw := m["result"]
+			if method == "" {
+				raw = m["params"]
+			}
+			var reply wire.Envelope[struct {
+				Projection struct {
+					Unread wire.UnreadState `json:"unread"`
+				} `json:"projection"`
+			}]
+			if err := json.Unmarshal(raw, &reply); err != nil {
+				t.Fatal(err)
+			}
+			requireD667Windows(t, reply.Data.Projection.Unread, "daily")
+		})
+	}
 }
 
 func requireD667Windows(t *testing.T, state wire.UnreadState, windows ...string) {
