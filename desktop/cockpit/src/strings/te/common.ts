@@ -119,7 +119,7 @@ export const tePageNames = {
   en: ['Quota', 'Usage', 'Where', 'Models'],
   'zh-CN': ['额度', '用量', '去向', '模型'],
 } as const;
-/** The prototype's words for two keys (same constant as #1868, f7793d997, so a merge keeps one source). */
+/** The prototype's words for two keys, printed by the native shell and the web body. */
 export const teShellKeyWords = {
   en: { next: 'Page', where: 'Projects' },
   'zh-CN': { next: '翻页', where: '去向' },

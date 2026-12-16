@@ -2,10 +2,11 @@
 import { COCKPIT_RANGES } from '../../range.js';
 import { teCommonWords, tePageNames, teRangeNames, teShellKeyWords } from '../../strings/te/common.js';
 import { teModelWords } from '../../strings/te/models.js';
-import { brand } from './brand.js';
+import { brand, brandLegend } from './brand.js';
 import { dotMatrix, effortMark } from './dot.js';
 import { pendingTools } from './overlays/consent.js';
-import { rowBrand } from './page.js';
+import type { TELegend } from './hardware.js';
+import { brandID } from './page.js';
 import { PAGE_SIZE, limiting } from './quota.js';
 import type { ModelKey, QuotaRow } from './quota.js';
 import type { TE } from './state.js';
@@ -121,13 +122,20 @@ export function writeKey(element: Element, html: string, text = false) {
   if (text) element.textContent = html; else element.innerHTML = html;
 }
 
+/** Every key's print goes through here, so the native shell gets what this page shows. */
+export function print<T extends TELegend>(c: TE, button: HTMLButtonElement, legend: T): T {
+  c.legends.set(button, legend);
+  return legend;
+}
+
 export function paintNav(c: TE, selected: QuotaRow | undefined, maxPage: number) {
-  writeKey(c.get('te-close'), icon(4) + c.text('close'));
-  writeKey(c.get('te-all'), c.text('all'), true);
-  c.get('te-all').setAttribute('aria-pressed', String(!selected));
+  const close = c.get<HTMLButtonElement>('te-close'), all = c.get<HTMLButtonElement>('te-all');
+  writeKey(close, icon(4) + print(c, close, { text: c.text('close'), icon: 'close' }).text);
+  writeKey(all, print(c, all, { text: c.text('all') }).text, true);
+  all.setAttribute('aria-pressed', String(!selected));
   const pageKey = c.get<HTMLButtonElement>('te-next');
   pageKey.disabled = maxPage === 0;
-  writeKey(pageKey, icon(5) + teShellKeyWords[c.appearance.locale].next);
+  writeKey(pageKey, icon(5) + print(c, pageKey, { text: teShellKeyWords[c.appearance.locale].next, icon: 'next' }).text);
 }
 
 export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: boolean, visible: QuotaRow[], visiblePending: ReturnType<typeof pendingTools>) {
@@ -136,7 +144,7 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
   c.buttons('te-range-key').forEach((button, index) => {
     const value = COCKPIT_RANGES[index];
     const label = teRangeNames[c.appearance.locale][value];
-    writeKey(button, c.appearance.locale === 'en' && value !== 'today' ? value : label, true);
+    writeKey(button, print(c, button, { text: c.appearance.locale === 'en' && value !== 'today' ? value : label }).text, true);
     button.setAttribute('aria-label', label);
     button.setAttribute('aria-pressed', String(value === c.range));
   });
@@ -149,11 +157,14 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
     button.dataset.exhausted = String(!!row && (row.failed || limiting(row.windows)?.remaining === 0));
     button.setAttribute('aria-pressed', String((!!row && row === selected) || c.scope === "consent:" + detectedOnly?.id));
     button.setAttribute('aria-label', name ? `${index + 1} · ${name}` : String(index + 1));
-    const content = `<b>${index + 1}</b>${row ? rowBrand(c, row) : detectedOnly ? brand(detectedOnly.id, name) : ''}<i class="te-running-lamp" aria-hidden="true"></i>`;
-    writeKey(button, content);
+    const mark = row ? brandID(row) : detectedOnly?.id;
+    const { text } = print(c, button, { text: String(index + 1), ...(mark === undefined ? {} : brandLegend(mark, name)),
+      ...(mark === undefined || button.dataset.exhausted === 'true' ? { dimmed: true } : {}) });
+    writeKey(button, `<b>${text}</b>${mark === undefined ? '' : brand(mark, name)}<i class="te-running-lamp" aria-hidden="true"></i>`);
   });
   c.buttons('te-page-key').forEach((button, index) => {
-    writeKey(button, icon(index) + (index === 2 ? teShellKeyWords[c.appearance.locale].where : tePageNames[c.appearance.locale][index]));
+    const { text } = print(c, button, { text: index === 2 ? teShellKeyWords[c.appearance.locale].where : tePageNames[c.appearance.locale][index], icon: ['quota', 'usage', 'where', 'models'][index] });
+    writeKey(button, icon(index) + text);
     button.setAttribute('aria-pressed', String(index === c.screenPage));
   });
   c.modelButtons.forEach((button, index) => {
@@ -161,10 +172,19 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
     button.disabled = index === 3 ? c.models.length <= 3 : !entry;
     button.setAttribute('aria-pressed', String(index === 3 ? c.more : !!entry && entry.model.id === c.modelID));
     const parts = entry?.model.name.match(/^(.*?)(?:[- ]([A-Za-z][A-Za-z-]*))$/);
-    writeKey(button, index === 3 ? `<span class="te-model-window">${c.text('more')}${c.models.length > 3 ? ' +' + (c.models.length - 3) : ''}</span>` :
-      entry ? `<span class="te-model-window"><span>${html(parts?.[1] ?? entry.model.name)}</span>
-        <span class="te-model-bottom"><span>${html(parts?.[2] ?? '')}</span><b>${entry.current === entry.model.recommended ?
-        '<i class="star">★</i>' : ''}${effortMark(entry.current)}</b></span></span>` : '');
+    if (index === 3) {
+      const { text, detail } = print<TELegend>(c, button, { text: c.text('more'), ...(c.models.length > 3 ? { detail: '+' + (c.models.length - 3) } : {}) });
+      writeKey(button, `<span class="te-model-window">${text}${detail ? ' ' + detail : ''}</span>`);
+    } else if (entry) {
+      const { text, detail, recommended } = print<TELegend>(c, button, { text: parts ? parts[1] + '\n' + parts[2] : entry.model.name, detail: effortMark(entry.current),
+        ...(entry.current === entry.model.recommended ? { recommended: true } : {}) });
+      const [name, rest = ''] = text!.split('\n');
+      writeKey(button, `<span class="te-model-window"><span>${html(name)}</span>
+        <span class="te-model-bottom"><span>${html(rest)}</span><b>${recommended ? '<i class="star">★</i>' : ''}${detail}</b></span></span>`);
+    } else {
+      c.legends.delete(button);
+      writeKey(button, '');
+    }
     button.title = index === 3 ? c.text('moreModels') : entry?.model.name ?? '';
   });
 }

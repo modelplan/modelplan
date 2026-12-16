@@ -519,6 +519,9 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
             shellSession:shell,anchor:{ [weak self] in self?.anchor?() },
             statusScreen:{ [weak self] in self?.statusScreen?() },openPoint:{ [weak self] in self?.openPoint?() },
             systemSignals:systemSignals?())
+        if UserDefaults.standard.bool(forKey: "teNativeShell") {
+            page.makeNativeDeck = { NativeDeckMount.make(appearance: $0, bundle: verified) }
+        }
         page.keepClearedPageAfterClose = coordinator?.prewarmEnabled == true
         page.ignitionFrame = { [weak self] in self?.ignitionFrame?() }
         page.widgetFrame = { [weak self] in self?.widgetFrame?() }
@@ -727,6 +730,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
             self?.recovery.didVerifyRender()
             onRenderVerified?()
         }
+        owner.coordinator?.onNothingAllowed = { [weak self] in self?.recovery.didAnswerNothingAllowed() }
         // D88: a detach, a put back or the settled open refreshes the icon highlight and the hints.
         owner.coordinator?.onShellChanged = { [weak self] in self?.onShowingChanged?() }
         owner.coordinator?.onClosed = { [weak self] in
@@ -858,6 +862,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     var isDetached: Bool { owner.shell.detached }
     var isInFront: Bool { owner.coordinator?.isInFront ?? true }
     var isVisibleToUser: Bool { wantsVisible && owner.coordinator?.isVisibleToUser == true }
+    var isClosing: Bool { wantsVisible && owner.coordinator?.isClosing == true }
     var deckFrame: CGRect? { wantsVisible ? owner.coordinator?.cockpitFrame : nil }
     func flashEdge() { if wantsVisible { owner.coordinator?.flashEdge() } }
     func setAttached(_ attached: Bool) { owner.coordinator?.setAttached(attached) }

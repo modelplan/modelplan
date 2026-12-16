@@ -17,6 +17,8 @@ function glanceRows(c: TE) {
 }
 
 export function select(c: TE, index: number) {
+  // Every scope change ends a held knob gesture first, whichever key or action asked for it.
+  c.endKnobDrag?.();
   if (c.glance) {
     const button = glanceRows(c)[index];
     if (button?.dataset.act) c.act(button.dataset.act, button);
@@ -63,6 +65,8 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     previewEffort(c, dialModel(c), action.slice('effort:'.length));
     return;
   }
+  // Every other action may change the range, scope or model the knob gesture started in: end it where the change is made.
+  c.endKnobDrag?.();
   const selected = c.rows.find(row => row.id === c.scope);
   const dismissed = action === 'all' ? consentTool(c) : undefined;
   if (/^[0-3]$/.test(action)) {
@@ -335,6 +339,12 @@ export function wireInput(c: TE) {
     drag = null;
     if (c.holdingDial) { c.holdingDial = false; c.refresh(); }
   };
+  const cancelDrag = () => {
+    const pointer = drag?.pointer;
+    release();
+    if (pointer !== undefined && dial.hasPointerCapture(pointer)) dial.releasePointerCapture(pointer);
+  };
+  c.endKnobDrag = cancelDrag;
   dial.addEventListener('pointerdown', event => {
     const key = dialModel(c);
     if (!canTurn() || !event.isTrusted || event.button !== 0 || !key?.ladder || drag) return;

@@ -11,7 +11,8 @@ struct TEShellDynamicUniforms {
     let black = I.Black.grey + I.Black.dark + I.Black.light + I.Black.model + I.Black.tier
     let raster = I.rasterKnots + I.orangeRaster + I.whiteRaster + I.coreRaster
     let tierGeometry = I.tierLitGeometry + I.tierShadeRadii + I.tierShadeCoverage
-    let tierFinish = I.tierSilverOff + I.tierBlackOff + I.tierEdges
+    let pointer = TEDesignParams.DeckPrint.white + [0.0]
+    let tierFinish = I.tierSilverOff + I.tierBlackOff + I.tierEdges + pointer
     return (glow + silver + black + I.tierOrange + I.tierWhite + raster + tierGeometry + tierFinish).map(Float.init)
   }()
 

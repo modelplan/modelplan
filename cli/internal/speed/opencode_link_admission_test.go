@@ -1,0 +1,148 @@
+package speed
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/profile"
+)
+
+// claudeHistory writes a consent store, in a private home, whose Claude local history scope is allowed (from since on) or denied.
+func claudeHistory(t testing.TB, allowed bool, since ...time.Time) {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv(profile.RootEnv, t.TempDir())
+	state := consent.Empty()
+	state.StoreEpoch = "0123456789abcdef0123456789abcdef"
+	record := consent.Record{Allowed: allowed, ConsentTextVersion: consent.TextVersion}
+	for _, at := range since {
+		record.At = at
+	}
+	state.Scopes[consent.ScopeClaudeLocalHistory] = record
+	b, err := json.Marshal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := consent.Path()
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type linkFixture struct {
+	cache, home string
+	msg         func(id, provider, content string, at time.Time, out int)
+	link        func(id string)
+}
+
+func newLinkFixture(t *testing.T) linkFixture {
+	t.Helper()
+	cache, home := t.TempDir(), t.TempDir()
+	t.Setenv("XDG_DATA_HOME", filepath.Join(home, "data"))
+	seedPerf(t, cache, t0.Add(-time.Minute))
+	db := sqliteDB(t, OpenCodeDB(home), `
+		CREATE TABLE session_v2 (id TEXT PRIMARY KEY, directory TEXT NOT NULL);
+		CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, type TEXT NOT NULL, data TEXT NOT NULL);
+		CREATE TABLE session_part (message_id TEXT, data TEXT);`)
+	exec(t, db, `INSERT INTO session_v2 VALUES ('ses-a', '/redacted')`)
+	return linkFixture{cache: cache, home: home,
+		msg: func(id, provider, content string, at time.Time, out int) {
+			data := fmt.Sprintf(`{"id":%q,"time":{"created":%d,"completed":%d},"model":{"id":"opus","providerID":%q},"content":%s,"tokens":{"input":1000,"output":%d,"reasoning":0,"cache":{"read":0,"write":0}}}`,
+				id, ms(at), ms(at.Add(2*time.Second)), provider, content, out)
+			exec(t, db, `INSERT INTO session_message VALUES (?, 'ses-a', 'assistant', ?)`, id, data)
+		},
+		link: func(id string) {
+			exec(t, db, `INSERT INTO session_part VALUES (?, '{"type":"text","native":{"sessionID":"claude-x"}}')`, id)
+		}}
+}
+
+func (f linkFixture) observe(t *testing.T, after time.Duration) {
+	t.Helper()
+	if err := ObserveOpenCode(f.cache, f.home, Ingest{}, t0.Add(after)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f linkFixture) totals(t *testing.T, after time.Duration) (reqs int, out int64) {
+	t.Helper()
+	for _, r := range view(t, f.cache, t0.Add(after)).Daily() {
+		reqs += r.ObservedRequests
+		out += r.ObservedOutputTokens
+	}
+	return
+}
+
+// MP-03. Invariant: a linked request is left out of the OpenCode ledger only while the Claude usage that holds it is in
+// the admitted view; with the Claude history denied the OpenCode usage the user allowed is kept.
+func TestOpenCodeLinkedRequestIsKeptWhileClaudeHistoryIsDenied(t *testing.T) {
+	utc(t)
+	claudeHistory(t, false)
+	f := newLinkFixture(t)
+	f.msg("linked", "claude-agent", `[{"native":{"sessionID":"claude-a"}}]`, t0, 10)
+	f.msg("plain", "openai", `[]`, t0.Add(10*time.Second), 80)
+	f.observe(t, time.Minute)
+	if reqs, out := f.totals(t, time.Minute); reqs != 2 || out != 90 {
+		t.Fatalf("Claude denied: %d requests %d output, want the linked one kept (2, 90)", reqs, out)
+	}
+}
+
+// The Claude ledger holds nothing from before its grant, so a linked request from before it stays OpenCode's own when
+// the Claude history is allowed later; one from after it is the transcript's.
+func TestOpenCodeLinkedRequestFromBeforeTheClaudeGrantIsKept(t *testing.T) {
+	utc(t)
+	claudeHistory(t, false)
+	f := newLinkFixture(t)
+	f.msg("before", "claude-agent", `[{"native":{"sessionID":"claude-a"}}]`, t0, 10)
+	f.msg("plain", "openai", `[]`, t0.Add(10*time.Second), 80)
+	f.observe(t, time.Minute)
+	claudeHistory(t, true, t0.Add(5*time.Minute))
+	f.msg("after", "claude-agent", `[{"native":{"sessionID":"claude-a"}}]`, t0.Add(10*time.Minute), 20)
+	for _, at := range []time.Duration{11 * time.Minute, 12 * time.Minute} {
+		f.observe(t, at)
+		if reqs, out := f.totals(t, at); reqs != 2 || out != 90 {
+			t.Fatalf("%v: %d requests %d output, want the earlier one kept and the later one left to Claude (2, 90)", at, reqs, out)
+		}
+	}
+}
+
+// The same when the link is written after the request was counted: the sweep takes nothing out while Claude is denied.
+func TestOpenCodeLateLinkIsKeptWhileClaudeHistoryIsDenied(t *testing.T) {
+	utc(t)
+	claudeHistory(t, false)
+	f := newLinkFixture(t)
+	f.msg("late", "claude-agent", `[]`, t0, 10)
+	f.msg("plain", "openai", `[]`, t0.Add(10*time.Second), 80)
+	f.observe(t, time.Minute)
+	f.link("late")
+	f.observe(t, 2*time.Minute)
+	if reqs, out := f.totals(t, 2*time.Minute); reqs != 2 || out != 90 {
+		t.Fatalf("Claude denied: %d requests %d output, want the linked one kept (2, 90)", reqs, out)
+	}
+}
+
+// A profile without a consent store: the Claude reader is on there by default, so the linked request is its.
+func TestOpenCodeLinkedRequestIsLeftOutWithoutAConsentStore(t *testing.T) {
+	utc(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv(profile.RootEnv, t.TempDir())
+	if !consent.Allowed("claude", consent.Local) {
+		t.Fatal("setup: the Claude reader is off")
+	}
+	f := newLinkFixture(t)
+	f.msg("linked", "claude-agent", `[{"native":{"sessionID":"claude-a"}}]`, t0, 10)
+	f.msg("plain", "openai", `[]`, t0.Add(10*time.Second), 80)
+	f.observe(t, time.Minute)
+	if reqs, out := f.totals(t, time.Minute); reqs != 1 || out != 80 {
+		t.Fatalf("no consent store: %d requests %d output, want the linked one left to Claude (1, 80)", reqs, out)
+	}
+}
