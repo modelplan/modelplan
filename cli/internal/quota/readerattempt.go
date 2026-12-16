@@ -22,6 +22,8 @@ type readerAttempt struct {
 	// ReleasedAt is when a discarded reading last gave its reservation back (readingLease.release). It
 	// outlives every later write of the reservation, so the early retry is allowed once per floor.
 	ReleasedAt *time.Time `json:"releasedAt,omitempty"`
+	// Route: the zai route AttemptAt was made for (zaiSelectedSource); "" for another provider or an earlier version.
+	Route string `json:"route,omitempty"`
 }
 
 func readerAttemptPath(cache, provider string) string {
@@ -177,15 +179,16 @@ type readerAttemptKey struct{}
 
 type admittedReaderAttempt struct {
 	at          time.Time
+	route       string
 	serverUntil time.Time
 }
 
-func startReaderAttempt(ctx context.Context, cache, provider string, now, next time.Time) (context.Context, error) {
-	attempt := readerAttempt{SchemaVersion: 1, AttemptAt: readerTime(now.UTC()), NextAttemptAt: next.UTC()}
+func startReaderAttempt(ctx context.Context, cache, provider, route string, now, next time.Time) (context.Context, error) {
+	attempt := readerAttempt{SchemaVersion: 1, Route: route, AttemptAt: readerTime(now.UTC()), NextAttemptAt: next.UTC()}
 	if err := writeReaderAttempt(cache, provider, attempt); err != nil {
 		return ctx, err
 	}
-	return context.WithValue(ctx, readerAttemptKey{}, &admittedReaderAttempt{at: now}), nil
+	return context.WithValue(ctx, readerAttemptKey{}, &admittedReaderAttempt{at: now, route: route}), nil
 }
 
 func currentReaderAttempt(ctx context.Context) *admittedReaderAttempt {
@@ -214,7 +217,7 @@ func finishReaderAttempt(ctx context.Context, cache, provider, code string, next
 		round.serverUntil = next
 	}
 	return writeReaderAttempt(cache, provider, readerAttempt{
-		SchemaVersion: 1, AttemptAt: readerTime(round.at.UTC()), ServerUntil: readerTime(round.serverUntil),
+		SchemaVersion: 1, Route: round.route, AttemptAt: readerTime(round.at.UTC()), ServerUntil: readerTime(round.serverUntil),
 		NextAttemptAt: next.UTC(), LocalFailure: localReaderFailure(code),
 	})
 }

@@ -56,3 +56,58 @@ func TestCostsSlotsAndRestPriceOnceEach(t *testing.T) {
 		t.Fatalf("usd %v priced %d unpriced %d", usd, priced, unpriced)
 	}
 }
+
+type opusStub struct{ timedStub }
+
+func (opusStub) TimeSensitive(_, model string) bool { return model == "opus" }
+
+// MP-06. Invariant: a request is charged to one hour of the hourly view. In a zone whose offset is not whole hours a UTC
+// half-hour slot can end in a different local hour than the request did, so the slot carries the local hour of its requests.
+func TestHourlyCostChargesARequestToOneHourInAFractionalOffsetZone(t *testing.T) {
+	old := time.Local
+	time.Local = time.FixedZone("NPT", 5*3600+45*60)
+	t.Cleanup(func() { time.Local = old })
+	claudeHistory(t, true)
+	f := newLinkFixture(t)
+	// Ends 09:20 UTC = 15:05 local; its UTC slot starts 09:00 UTC = 14:45 local, an hour earlier.
+	f.msg("m1", "deepseek", `[]`, t0.Add(20*time.Minute-2*time.Second), 10)
+	f.observe(t, 40*time.Minute)
+	v := view(t, f.cache, t0.Add(40*time.Minute))
+	var tokens int64
+	hours := map[string]bool{}
+	for _, r := range v.Costs(opusStub{}) {
+		if r.HourOnly {
+			tokens += r.PricedTokens + r.UnpricedTokens
+			hours[r.Hour] = true
+		}
+	}
+	if tokens != 1010 || len(hours) != 1 {
+		t.Fatalf("hourly tokens %d over hours %v, want 1010 in one hour", tokens, hours)
+	}
+}
+
+// A request counted before slots kept their hour still leaves its slot, and a slot without an hour or from another zone
+// still counts as covered when a day is rebuilt from the database.
+func TestSlotSavedWithoutAnHourIsStillMatched(t *testing.T) {
+	utc(t)
+	one := func(n int64) *int64 { return &n }
+	q := request{TokenKinds: TokenKinds{InputTokens: one(100), CacheReadTokens: one(0), CacheWriteTokens: one(0)}, out: 10, end: t0.Add(time.Minute), slot: true}
+	var r PerfRow
+	r.addSlot(q)
+	now := append([]CostSlot(nil), r.Slots...)
+	r.Slots[0].Hour = ""
+	saved := append([]CostSlot(nil), r.Slots...)
+	if r.subSlot(q); len(r.Slots) != 0 {
+		t.Fatalf("the request's slot stays after it was taken out: %+v", r.Slots)
+	}
+	elsewhere := append([]CostSlot(nil), now...)
+	elsewhere[0].Hour = "2026-01-01T00:00:00+09:00"
+	for name, old := range map[string][]CostSlot{"no hour": saved, "another zone": elsewhere, "split over two hours": {{At: now[0].At, Input: 40, Output: 4}, {At: now[0].At, Hour: now[0].Hour, Input: 60, Output: 6}}} {
+		if !zcodeSlotsCover(now, old) {
+			t.Errorf("%s: a rebuilt day that holds the same tokens is refused", name)
+		}
+	}
+	if zcodeSlotsCover(now, []CostSlot{{At: now[0].At, Input: 40}, {At: now[0].At, Hour: now[0].Hour, Input: 61}}) {
+		t.Error("a rebuilt day that holds fewer tokens is accepted")
+	}
+}

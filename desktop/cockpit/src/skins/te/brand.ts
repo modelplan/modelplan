@@ -8,8 +8,17 @@ export const brandMarks: Readonly<Record<string, string>> = {
   copilot: 'copilot.svg', opencode: 'opencode.svg', opencodego: 'opencode.svg', minimax: 'minimax.svg', qwen: 'qwen.svg',
 };
 
+const initials = (name: string) => name.slice(0, 2);
+const fileOf = (id: string) => Object.hasOwn(brandMarks, id) ? brandMarks[id] : undefined;
+
+/** The same mark for the native shell: the artwork's name without its variant, or the initials. */
+export const brandLegend = (id: string, name: string): { icon?: string; detail?: string } => {
+  const icon = fileOf(id)?.replace(/(-white)?\.\w+$/, ''), detail = initials(name);
+  return icon ? { icon } : detail ? { detail } : {};
+};
+
 export const brand = (id: string, name: string) => {
-  const file = Object.hasOwn(brandMarks, id) ? brandMarks[id] : undefined;
+  const file = fileOf(id);
   return file ? `<img class="te-vendor" alt="" src="assets/brands/${file}">` :
-    `<span class="te-vendor" aria-hidden="true">${html(name.slice(0, 2))}</span>`;
+    `<span class="te-vendor" aria-hidden="true">${html(initials(name))}</span>`;
 };

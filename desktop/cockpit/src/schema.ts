@@ -8,6 +8,8 @@ export interface Schema {
   readonly required?: readonly string[];
   readonly items?: Schema;
   readonly enum?: readonly unknown[];
+  readonly const?: unknown;
+  readonly oneOf?: readonly Schema[];
   readonly anyOf?: readonly Schema[];
   readonly format?: string;
   readonly pattern?: string;
@@ -42,6 +44,8 @@ export function conforms(value: unknown, schema: Schema, definitions: Readonly<R
     return !!reference && conforms(value,reference,definitions,depth+1);
   }
   if (schema.anyOf) return schema.anyOf.some(choice=>conforms(value,choice,definitions,depth+1));
+  if (schema.oneOf) return schema.oneOf.filter(choice=>conforms(value,choice,definitions,depth+1)).length===1;
+  if (schema.const!==undefined) return value===schema.const;
   if (schema.enum && !schema.enum.includes(value)) return false;
   switch (schema.type) {
     case 'null': return value===null;

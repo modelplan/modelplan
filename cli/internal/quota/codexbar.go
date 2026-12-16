@@ -379,6 +379,7 @@ type codexbarEntry struct {
 	// In memory only (ZCode sign-in route): the generation of the account the read opened, and
 	// whether that was another account than the read was admitted for (macrev2-1284-5).
 	zcodeGeneration string
+	zcodeAccount    string // D632: the keyed account stamp the sign-in read resolved; never stored
 	zcodeMismatch   bool
 
 	Admission *consent.CaptureStamp `json:"admission,omitempty"`
@@ -404,8 +405,10 @@ type codexbarEntry struct {
 	ZCodeLoginGeneration string `json:"zcodeLoginGeneration,omitempty"`
 	// NativeNextAttemptAt preserves a legacy request deadline when a key change erases its reading.
 	NativeNextAttemptAt *time.Time `json:"nativeNextAttemptAt,omitempty"`
-	ObservedAt          time.Time  `json:"observedAt"`
-	Windows             []Window   `json:"windows,omitempty"`
+	// ReadingErasedAt: when that change erased the reading; nil in an entry of an earlier version.
+	ReadingErasedAt *time.Time `json:"readingErasedAt,omitempty"`
+	ObservedAt      time.Time  `json:"observedAt"`
+	Windows         []Window   `json:"windows,omitempty"`
 	// SubscriptionRef: the account's reference (identity.go), from CodexBar's account id or, for a
 	// native reader, the API key; neither is kept.
 	SubscriptionRef string `json:"subscriptionRef,omitempty"`

@@ -5,6 +5,9 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -145,5 +148,54 @@ func TestDroppedKeyReadingLeavesNoWait(t *testing.T) {
 	}
 	if got := requests.Load(); got != 2 {
 		t.Fatalf("the corrected key waited for the dropped reading's reservation: %d requests, want 2", got)
+	}
+}
+
+// Invariant: a released reservation comes back as the attempt before it, with that attempt's route, and carries only
+// ReleasedAt on top. A saved login that was never read is not counted as read by the route of the dropped reading.
+func TestDiscardedZaiReadingRestoresPriorRouteAndKeepsNotRead(t *testing.T) {
+	p, cache := b15ZaiAdmitted(t)
+	now := time.Now().UTC()
+	prior := now.Add(-20 * time.Minute)
+	if _, err := startReaderAttempt(context.Background(), cache, "zai", zaiProviderFile, prior, prior.Add(5*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	before, err := readReaderAttempt(cache, "zai")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease := leaseReading(cache, "zai", now)
+	// A reading on the provider-file route (A) is made and reserved, then dropped because consent changed.
+	if _, err := startReaderAttempt(context.Background(), cache, "zai", zaiProviderFile, now, now.Add(5*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	lease.hold()
+	if !lease.release(false) {
+		t.Fatal("the discarded reading kept its reservation")
+	}
+	after, err := readReaderAttempt(cache, "zai")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.ReleasedAt == nil || !after.ReleasedAt.Equal(now) {
+		t.Fatalf("ReleasedAt not recorded: %+v", after)
+	}
+	released := after
+	released.ReleasedAt = nil
+	if !reflect.DeepEqual(released, before) || after.Route != zaiProviderFile {
+		t.Fatalf("released file %+v, want the state before the attempt %+v (route %q)", released, before, zaiProviderFile)
+	}
+	// Route B: a saved login that was never read.
+	home, _ := os.UserHomeDir()
+	if err := os.Remove(filepath.Join(home, ".zcode", "v2", "provider_config.json")); err != nil {
+		t.Fatal(err)
+	}
+	writeZCodeLogin(t, home, zcodeFixture{family: "zai", kind: "individual-coding-plan", accountKey: true})
+	grantZCodeLogin(t)
+	grantZCodeKeychain(t, "allow")
+	p = ProductionPathsWithAdmission(cache, "1.0.0", consent.Capture())
+	r := diagnosticRow(t, ReaderDiagnostics(p, now.Add(time.Second)), "zai")
+	if r.Refresh == nil || r.Refresh.Source != zaiSavedLogin || r.Refresh.Result != "not_read" || r.Refresh.Dispatched == nil {
+		t.Fatalf("saved login after the released reading: %+v, refresh %+v", r, r.Refresh)
 	}
 }
