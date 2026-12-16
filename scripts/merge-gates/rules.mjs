@@ -404,7 +404,7 @@ export function withoutStaleGlm(items, head) {
 // In connector-only scope, a fallback asks for a fresh verdict. A dispatched run can
 // start preparing before the marker is written, so all existing verdicts are advisory then.
 export function withoutPreFallbackVerdicts(items, head) {
-  const marker = items.findLastIndex((item) => fallbackMarked([item], head));
+  const marker = items.findIndex((item) => fallbackMarked([item], head));
   return items.filter((item, index) => (marker >= 0 && index > marker) || verdicts([item], head, []).size === 0);
 }
 export function sensitiveReview({ files = [] } = {}) {

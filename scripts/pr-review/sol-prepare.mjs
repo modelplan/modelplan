@@ -39,7 +39,8 @@ const localScope = parseLocalScope(env.LOCAL_REVIEW_SCOPE);
 const dispatched = env.EVENT === "workflow_dispatch";
 const codex = localScope === "off" || env.CODEX_REVIEW_MODE === "on";
 const fallbackHead = env.FALLBACK_HEAD ?? "";
-if (fallbackHead && fallbackHead !== head) stop(n, "the connector fallback was for an older head");
+if (fallbackHead && (fallbackHead !== head || !["timeout", "quota"].includes(env.FALLBACK_REASON)))
+  stop(n, "the connector fallback dispatch has a stale head or invalid reason");
 const admittedDataSync = localScope === "off" && dispatched && !!dataSyncRunId(pr) &&
   !dataSyncProblem({ pr, files, sync: await readDataSyncEvidence(gh, pr), requireVerdict: false });
 

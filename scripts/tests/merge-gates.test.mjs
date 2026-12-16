@@ -1320,8 +1320,8 @@ const syncCommit = (over = {}) => ({ sha: H, author: BOT, parents: [{ sha: OLD }
 // The dispatched checks data-sync.yml starts on the branch: same repository, no PR list, the PR's branch.
 const syncChecks = (...paths) => (paths.length ? paths : [".github/workflows/ci.yml", ".github/workflows/repo-checks.yml"])
   .map((path, i) => run(path, "success", i + 1, "completed", { event: "workflow_dispatch", head_branch: `data/sync-0.5.21-${RUN_ID}`, pull_requests: [] }));
-const evalSync = ({ p = syncPr(), files = [file("data/manifest.json"), file("data/plans.json")], comments = [comment(v("merge", H, ""))], run = syncRun(), commit = syncCommit(), runs = syncChecks(), codex = null, codexAutoReview = false } = {}) =>
-  R.evaluatePr({ pr: p, items: R.feed(comments), files, runs, statuses: [], verifiedEdge: () => false, conf, sync: { run, commit }, codex, codexAutoReview });
+const evalSync = ({ p = syncPr(), files = [file("data/manifest.json"), file("data/plans.json")], comments = [comment(v("merge", H, ""))], run = syncRun(), commit = syncCommit(), runs = syncChecks(), codex = null, codexAutoReview = false, localScope = null } = {}) =>
+  R.evaluatePr({ pr: p, items: R.feed(comments), files, runs, statuses: [], verifiedEdge: () => false, conf, sync: { run, commit }, codex, codexAutoReview, localScope });
 
 test("data-sync: a bot PR from a data-sync.yml run with a trusted exact-head verdict passes without a ci.yml run", () => {
   const r = evalSync();
@@ -1343,6 +1343,16 @@ test("macrevb-1837-1: labelled data-sync needs both exact-head reviews", () => {
   assert.equal(checked({ comments: mac, codex: clean }).state, R.SUCCESS);
   assert.equal(evalSync({ p, comments: mac }).state, R.SUCCESS, "flag unset");
   assert.equal(evalSync({ codexAutoReview: true }).state, R.SUCCESS, "unlabelled data-sync still uses its usual review");
+});
+
+test("D901: connector-only data sync still needs provenance and both dispatched checks", () => {
+  const checked = (over) => evalSync({ comments: [], localScope: "off", ...over });
+  const clean = { state: "pass" };
+  assert.equal(checked().state, R.PENDING);
+  assert.equal(checked({ codex: clean }).state, R.SUCCESS);
+  assert.equal(checked({ codex: clean, runs: syncChecks(".github/workflows/ci.yml") }).state, R.PENDING);
+  assert.equal(checked({ codex: clean, commit: syncCommit({ parents: [{ sha: OLDER }] }) }).state, R.FAILURE);
+  assert.equal(checked({ comments: [comment(C.fallbackBody("timeout", H)), comment(v("merge", H, "ghsol"))] }).state, R.SUCCESS);
 });
 
 test("data-sync: with a REVIEWER assignment only the assigned lane's merge admits the PR", () => {
@@ -3637,24 +3647,50 @@ test("D566 gate: Codex decides a non-sensitive IMPORTANT head; credentials, priv
   assert.equal(ev({ state: "pending", why: "x" }, [file("docs/a.md")]).state, R.SUCCESS);
 });
 
-test("D900 D901 D870 D663: high-risk consent under off needs an exact-head connector or fresh fallback review", () => {
-  const p = pr({ body: PORTED_BODY, labels: [{ name: "high-risk" }] });
-  const files = [file("cli/internal/consent/scopes.go")];
-  const decide = (codex, comments = [], runs = greenCi) => R.evaluatePr({
-    pr: p, files, items: R.feed(comments), runs, statuses: [compileOk], conf, portRefs: PORTED_REFS,
-    codex, codexAutoReview: true, localScope: "off", verifiedEdge: () => false,
-  }).state;
-  const reviewAt = (sha) => C.codexReview({ head: H, strictSummary: true, comments: [cxState(sha)], reviewComments: [], threads: [] });
-  const pass = reviewAt(H);
-  const wait = reviewAt(OLD);
-  const earlier = comment(v("merge", H, "macrevb"));
-  const marker = comment(C.fallbackBody("timeout", H));
-  assert.equal(decide(null), R.PENDING);
-  assert.equal(decide(wait, [earlier]), R.PENDING);
-  assert.equal(decide(pass), R.SUCCESS);
-  assert.equal(decide(pass, [], []), R.PENDING, "without the required CI the connector alone cannot admit");
-  assert.equal(decide(wait, [earlier, marker]), R.PENDING);
-  assert.equal(decide(wait, [marker, comment(v("merge", H, "ghglm"))]), R.SUCCESS);
+test("D900 D901 D870 D663: consent and gate changes need an exact-head connector or fresh fallback review", async (t) => {
+  for (const [kind, filename] of [["high-risk consent", "cli/internal/consent/scopes.go"], ["unlabelled gate", "scripts/merge-gates/rules.mjs"]]) {
+    await t.test(kind, () => {
+      const p = pr({ body: PORTED_BODY, labels: kind === "high-risk consent" ? [{ name: "high-risk" }] : [] });
+      const files = [file(filename, { patch: "@@ -1 +1 @@\n-old\n+new" })];
+      const decide = (codex, comments = [], runs = greenCi) => R.evaluatePr({
+        pr: p, files, items: R.feed(comments), runs, statuses: [compileOk], conf, portRefs: PORTED_REFS,
+        codex, codexAutoReview: true, localScope: "off", verifiedEdge: () => false,
+      }).state;
+      const reviewAt = (sha) => C.codexReview({ head: H, strictSummary: true, comments: [cxState(sha)], reviewComments: [], threads: [] });
+      const pass = reviewAt(H);
+      const wait = reviewAt(OLD);
+      const earlier = comment(v("merge", H, "macrevb"));
+      const marker = comment(C.fallbackBody("timeout", H));
+      assert.equal(decide(null), R.PENDING);
+      assert.equal(decide(wait, [earlier]), R.PENDING);
+      assert.equal(decide(pass), R.SUCCESS);
+      assert.equal(decide(pass, [], []), R.PENDING, "without the required CI the connector alone cannot admit");
+      assert.equal(decide(wait, [earlier, marker]), R.PENDING);
+      assert.equal(decide(wait, [marker, comment(v("merge", H, "ghglm"))]), R.SUCCESS);
+    });
+  }
+});
+
+test("D901: a delayed requester marker cannot strand a counting hosted fallback verdict", async () => {
+  const owner = pr({ number: 7, body: PORTED_BODY });
+  const bot = pr({ number: 7, user: { ...R.DATA_SYNC.bot, type: "Bot" } });
+  for (const [p, admittedDataSync] of [[owner, false], [bot, true]]) {
+    const writes = [];
+    const gh = { post: async (path, { body }) => { writes.push(path); return comment(body); } };
+    const repo = "modelplan/modelplan";
+    const prior = [comment(v("merge", H, "macrevb"))];
+    const input = { gh, repo, pr: p, comments: prior, head: H, reason: "quota", admittedDataSync };
+    const marked = await C.recordDispatchedFallback(input);
+    assert.deepEqual(writes, ["/issues/7/comments"]);
+    assert.equal(C.fallbackMarked(marked, H), true);
+    const hosted = comment(v("merge", H, "ghglm"));
+    const late = comment(C.fallbackBody("quota", H));
+    const items = R.feed([...marked, hosted, late]);
+    assert.deepEqual([...R.verdicts(R.withoutPreFallbackVerdicts(items, H), H, [])], [["(ghglm)", "merge"]]);
+    assert.equal(await C.recordDispatchedFallback({ ...input, comments: marked }), marked);
+    assert.equal(await C.recordDispatchedFallback({ ...input, head: OLD }), prior);
+    assert.deepEqual(writes, ["/issues/7/comments"], "existing and stale markers do not write");
+  }
 });
 
 test("WP4b workflows: the gate re-evaluates on Codex's summary and reviews; codex-review.yml stays main-only", () => {

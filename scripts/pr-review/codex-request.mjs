@@ -34,7 +34,7 @@ const localScope = parseLocalScope(env.LOCAL_REVIEW_SCOPE);   // D870: product (
 const connectorScope = localScope === "off";
 const codexOn = connectorScope || autoReview || env.CODEX_REVIEW_MODE === "on";
 const watchOn = env.VERDICT_WATCH_MODE === "on";
-const dispatchReviewer = (n, fallbackHead) => gh.post(`/actions/workflows/pr-review-sol.yml/dispatches`, { ref: "main", inputs: { pr: String(n), ...(fallbackHead ? { fallback_head: fallbackHead } : {}) } });
+const dispatchReviewer = (n, fallback = {}) => gh.post(`/actions/workflows/pr-review-sol.yml/dispatches`, { ref: "main", inputs: { pr: String(n), ...fallback } });
 
 async function one(n, triggerSha = "") {
   const pr = await gh.get(`/pulls/${n}`);
@@ -100,7 +100,7 @@ async function one(n, triggerSha = "") {
   // AUD-07: same order as above: the CODEX-FALLBACK marker (codexNext stops on it) is posted only after the dispatch was accepted. If the
   // marker post then fails, the next sweep dispatches once more, which only repeats a review of the same head.
   if (highRisk && !connectorScope) return say(`#${n} @ ${head.slice(0, 8)}: Codex ${next.reason}, high-risk review still required`);
-  await dispatchReviewer(n, connectorScope ? head : null);
+  await dispatchReviewer(n, connectorScope ? { fallback_head: head, fallback_reason: next.reason } : undefined);
   await gh.post(`/issues/${n}/comments`, { body: fallbackBody(next.reason, head, runUrl) });
   say(`#${n} @ ${head.slice(0, 8)}: Codex fallback (${next.reason}); dispatched the workflow reviewer`);
 }

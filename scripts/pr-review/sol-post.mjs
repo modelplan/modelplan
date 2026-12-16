@@ -5,7 +5,7 @@
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { client } from "../merge-gates/github.mjs";
-import { fallbackMarked, readDataSyncEvidence } from "../merge-gates/codex.mjs";
+import { fallbackMarked, readDataSyncEvidence, recordDispatchedFallback } from "../merge-gates/codex.mjs";
 import { dataSyncProblem, dataSyncRunId, feed, isShadowLane, parseGlmTiers, parseLocalScope, TRUSTED } from "../merge-gates/rules.mjs";
 import { secretHits } from "./brief.mjs";
 import { appReviewSelected } from "./app.mjs";
@@ -41,11 +41,19 @@ const n = Number(env.PR);
 const localScope = parseLocalScope(env.LOCAL_REVIEW_SCOPE);   // D870
 const codexOn = localScope === "off" || env.CODEX_REVIEW_MODE === "on";   // D566: a non-sensitive IMPORTANT head is routed like a NORMAL one
 const pr = await gh.get(`/pulls/${n}`);
-const items = feed(await gh.all(`/issues/${n}/comments`), await gh.all(`/pulls/${n}/reviews`));
+let comments = await gh.all(`/issues/${n}/comments`);
+const reviews = await gh.all(`/pulls/${n}/reviews`);
 const files = await gh.all(`/pulls/${n}/files`);
-const prAfter = await gh.get(`/pulls/${n}`);
-const admittedDataSync = localScope === "off" && fallbackMarked(items, head) && !!dataSyncRunId(pr) &&
+let prAfter = await gh.get(`/pulls/${n}`);
+const dispatchedFallback = localScope === "off" && env.FALLBACK_HEAD === head;
+const admittedDataSync = localScope === "off" && (dispatchedFallback || fallbackMarked(comments, head)) && !!dataSyncRunId(pr) &&
   !dataSyncProblem({ pr, files, sync: await readDataSyncEvidence(gh, pr), requireVerdict: false });
+if (dispatchedFallback && !fallbackMarked(comments, head)) {
+  comments = await recordDispatchedFallback({ gh, repo: env.GITHUB_REPOSITORY, pr: prAfter, comments,
+    head, reason: env.FALLBACK_REASON, runUrl: env.RUN_URL, admittedDataSync });
+  prAfter = await gh.get(`/pulls/${n}`);
+}
+const items = feed(comments, reviews);
 const check = { admittedDataSync, items, head, lane: env.LANE, posted: waiting || oversize ? null : lane, force: env.FORCE === "true", tier: Number(env.TIER), cls: env.CLS || null, files, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), codex: codexOn, localScope };
 const late = postProblem({ pr, ...check }) ?? postProblem({ pr: prAfter, ...check });
 const tierNow = prRoute(pr, files, items, codexOn, localScope).tier;   // fresh, as postProblem used it

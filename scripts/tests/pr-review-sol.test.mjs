@@ -364,8 +364,8 @@ test("workflow: trusted triggers, off until the mode variable, PR concurrency, s
   const text = readFileSync(join(root, PR_REVIEW_SOL_PATH), "utf8");
   assert.deepEqual(workflowProblems(text, PR_REVIEW_SOL_PATH), []);
   assert.deepEqual(prReviewSolProblems(text), []);
-  assert.match(text, /\(vars\.PR_REVIEW_SOL_MODE == 'shadow' \|\| vars\.PR_REVIEW_SOL_MODE == 'count'\)/);
-  assert.match(text, /LANE: \$\{\{ vars\.PR_REVIEW_SOL_MODE == 'count' && 'ghsol' \|\| 'ghsolshadow' \}\}/);
+  assert.match(text, /\(vars\.PR_REVIEW_SOL_MODE == 'shadow' \|\| vars\.PR_REVIEW_SOL_MODE == 'count' \|\|/);
+  assert.match(text, /LANE: \$\{\{ \(vars\.PR_REVIEW_SOL_MODE == 'count' \|\| \(github\.event_name == 'workflow_dispatch' && vars\.LOCAL_REVIEW_SCOPE == 'off' && inputs\.fallback_head != ''\)\) && 'ghsol' \|\| 'ghsolshadow' \}\}/);
   assert.match(text, /concurrency:\n {6}group: pr-review-sol-\$\{\{ needs\.resolve\.outputs\.pr \}\}\n {6}cancel-in-progress: false/);
   assert.match(text, /^ {4}workflows: \[ci, mac-compile, review-label\]$/m, "SOL-1: the mac-compile run's completion is a trigger (its job-token status is not)");
   assert.match(text, /github\.event\.workflow_run\.name == 'mac-compile' &&\n\s+github\.event\.workflow_run\.path == '\.github\/workflows\/mac-compile\.yml' &&\n\s+github\.event\.workflow_run\.head_branch == 'main' &&\n\s+github\.event\.workflow_run\.conclusion == 'success'/);
@@ -783,6 +783,8 @@ test("resolve: a stale delivery never reaches the PR's queue; a mac-compile run 
     assert.deepEqual((await mc()).out, { pr: "", sha: "" }, "the compiled head is no longer the PR head");
     state.head = H;
     assert.deepEqual((await resolve({ EVENT: "workflow_dispatch", PR_INPUT: "7" })).out, { pr: "7", sha: "" });
+    assert.deepEqual((await resolve({ EVENT: "workflow_dispatch", PR_INPUT: "7", FALLBACK_HEAD: H })).out, { pr: "7", sha: H });
+    assert.deepEqual((await resolve({ EVENT: "workflow_dispatch", PR_INPUT: "7", FALLBACK_HEAD: OLD })).out, { pr: "", sha: "" });
     assert.deepEqual((await resolve({ EVENT: "workflow_dispatch", PR_INPUT: "x" })).out, { pr: "", sha: "" });
   } finally { server.close(); rmSync(dir, { recursive: true, force: true }); }
 });
@@ -1828,7 +1830,7 @@ test("D663: at the Codex fallback every IMPORTANT head (sensitive, review:gpt, R
   assert.equal(S.glmAdvisory(S.prRoute(gptPr, t1, [], true).cls, 1), true);
 });
 
-test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never prints the token", async () => {
+test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never prints the token", async (t) => {
   const dir = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "codex-request-"));
   const repo = "modelplan/modelplan";
   const TOKEN = "github_pat_testtoken0123456789";
@@ -1895,18 +1897,28 @@ test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never 
       assert.equal(state.comments.length, 2, `a local verdict does not suppress the connector request (scope ${scope})`);
     }
     for (const filename of ["cli/internal/consent/scopes.go", "scripts/merge-gates/rules.mjs"]) {
-      state.files = [{ filename, patch: "@@ -1 +1 @@\n-old\n+new" }];
-      state.comments = [comment(v("merge", H, "macrevb"))];
-      state.dispatched = [];
-      const mode = { LOCAL_REVIEW_SCOPE: "off", CODEX_REVIEW_MODE: "" };
-      await run({ ...mode, PR_INPUT: "7", TRIGGER_SHA: H });
-      assert.equal(state.comments[1]?.body, C.requestBody(H), `${filename}: connector request despite local verdict`);
-      await run({ ...mode, PR_INPUT: "7", CODEX_NOW: "2026-12-04T01:30:00Z" });
-      assert.deepEqual(state.dispatched, [{ ref: "main", inputs: { pr: "7", fallback_head: H } }], filename);
-      assert.match(state.comments[2]?.body, new RegExp(`^CODEX-FALLBACK: timeout @ ${H}$`, "m"));
-      const prepare = { pr: state.pr, files: state.files, lane: S.SOL_LANE, checks: {ci: true}, codex: true, localScope: "off" };
-      assert.equal(S.decideSol({ ...prepare, items: [] }).review, false, "automatic hosted review waits for the connector");
-      assert.equal(S.decideSol({ ...prepare, items: [], dispatched: true, fallbackHead: H }).review, true, "the exact-head fallback can prepare before its marker is posted");
+      await t.test(filename, async () => {
+        state.files = [{ filename, patch: "@@ -1 +1 @@\n-old\n+new" }];
+        state.comments = [comment(v("merge", H, "macrevb"))];
+        state.dispatched = [];
+        const mode = { LOCAL_REVIEW_SCOPE: "off", CODEX_REVIEW_MODE: "" };
+        await run({ ...mode, PR_INPUT: "7", TRIGGER_SHA: H });
+        assert.equal(state.comments[1]?.body, C.requestBody(H), `${filename}: connector request despite local verdict`);
+        await run({ ...mode, PR_INPUT: "7", CODEX_NOW: "2026-12-04T01:30:00Z" });
+        assert.deepEqual(state.dispatched, [{ ref: "main", inputs: { pr: "7", fallback_head: H, fallback_reason: "timeout" } }], filename);
+        assert.match(state.comments[2]?.body, new RegExp(`^CODEX-FALLBACK: timeout @ ${H}$`, "m"));
+        state.comments = [
+          { user: ME, body: C.requestBody(H), created_at: "2026-12-04T00:50:00Z" },
+          { user: C.CODEX_BOT, body: "Usage limit reached", created_at: "2026-12-04T00:55:00Z" },
+        ];
+        state.dispatched = [];
+        await run({ ...mode, PR_INPUT: "7" });
+        assert.deepEqual(state.dispatched, [{ ref: "main", inputs: { pr: "7", fallback_head: H, fallback_reason: "quota" } }], filename);
+        assert.match(state.comments[2]?.body, new RegExp(`^CODEX-FALLBACK: quota @ ${H}$`, "m"));
+        const prepare = { pr: state.pr, files: state.files, lane: S.SOL_LANE, checks: {ci: true}, codex: true, localScope: "off" };
+        assert.equal(S.decideSol({ ...prepare, items: [] }).review, false, "automatic hosted review waits for the connector");
+        assert.equal(S.decideSol({ ...prepare, items: [], dispatched: true, fallbackHead: H }).review, true, "the exact-head fallback can prepare before its marker is posted");
+      });
     }
     state.comments = [];
     // A data-sync PR gets the connector request after its trusted exact-head verdict and its dispatched CI.
@@ -1927,7 +1939,7 @@ test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never 
     await run(offEnv);
     assert.equal(state.comments[0]?.body, C.requestBody(H), "proven bot PR under off needs no local verdict");
     await run({ ...offEnv, CODEX_NOW: "2026-12-04T02:30:00Z" });
-    assert.deepEqual(state.dispatched, [{ ref: "main", inputs: { pr: "7", fallback_head: H } }]);
+    assert.deepEqual(state.dispatched, [{ ref: "main", inputs: { pr: "7", fallback_head: H, fallback_reason: "timeout" } }]);
     state.comments = []; state.files = [{ filename: "scripts/tool.mjs" }];
     await run(offEnv);
     assert.deepEqual(state.comments, [], "provenance still rejects bot changes outside data/");

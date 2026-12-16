@@ -213,6 +213,15 @@ export const FALLBACK_RE = /^CODEX-FALLBACK: (timeout|quota) @ ([0-9a-f]{40})\s*
 export const fallbackBody = (reason, sha, runUrl = "") =>
   `CODEX-FALLBACK: ${reason} @ ${sha}\n\nNo usable Codex review for this head (${reason === "quota" ? "Codex reported its quota or usage limit" : "none within 30 minutes of the request"}); the workflow reviewer (GLM routing) reviews it instead.${runUrl ? `\nRun: ${runUrl}` : ""}`;
 export const fallbackMarked = (comments = [], sha) => comments.some((c) => isTrusted(c.user) && FALLBACK_RE.exec(String(c.body ?? ""))?.[2] === sha);
+// An accepted exact-head workflow dispatch can finish before the requester writes its marker.
+export async function recordDispatchedFallback({ gh, repo, pr, comments, head, reason, runUrl, admittedDataSync }) {
+  if (fallbackMarked(comments, head) || !["timeout", "quota"].includes(reason)) return comments;
+  if (pr.state !== "open" || pr.head?.sha !== head || pr.base?.ref !== "main" ||
+      pr.head?.repo?.full_name !== repo || pr.base?.repo?.full_name !== repo ||
+      (!isTrusted(pr.user) && !admittedDataSync)) return comments;
+  const marker = await gh.post(`/issues/${pr.number}/comments`, { body: fallbackBody(reason, head, runUrl) });
+  return [...comments, marker];
+}
 const requestedAt = (comments, sha) => comments.filter((c) => isTrusted(c.user) && String(c.body ?? "").includes(requestMark(sha))).map((c) => String(c.created_at ?? "")).sort()[0] ?? null;
 
 // What the request workflow does for one PR head. routine: NORMAL class at tier 1/2 (rules.mjs prReview); ciGreen: ci.yml
