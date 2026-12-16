@@ -300,8 +300,8 @@ func TestPaceWarningUserCopy(t *testing.T) {
 		s    Style
 		want string
 	}{
-		{Style{T: EN}, "Claude Code weekly quota runs out in ~2h at the last-24h rate, before the reset in 6h"},
-		{Style{T: ZH}, "按最近 24 小时的速度，Claude Code每周额度约 2时 后用完，早于 6时 后的重置"},
+		{Style{T: EN}, "Claude Code weekly quota runs out in ~2h at the recent rate, 4h before its reset in 6h"},
+		{Style{T: ZH}, "按最近的速度，Claude Code每周额度约 2时 后用完，比 6时 后的重置早 4时"},
 	} {
 		if got := tc.s.AdviceLine(e); got != tc.want {
 			t.Fatalf("got %q want %q", got, tc.want)
