@@ -62,8 +62,7 @@ extension NativeDeckInputTests {
         XCTAssertEqual(empty.accessibilityLabel(), "Models 2")
         XCTAssertEqual(empty.accessibilityHelp(), "No more models")
         XCTAssertFalse(empty.isAccessibilityEnabled())
-        XCTAssertFalse(next.accessibilityPerformPress())
-        deck.input.advance(from: "key-sub-4", backwards: false)
+        XCTAssertFalse(next.accessibilityPerformPress())        deck.input.advance(from: "key-sub-4", backwards: false)
         XCTAssertTrue(window.firstResponder === deck.input.parts["key-alert"])
         deck.input.advance(from: "lcd-main", backwards: false)
         let knob = try XCTUnwrap(deck.input.parts["knob"])
@@ -520,6 +519,27 @@ extension NativeDeckInputTests {
 }
 
 extension NativeDeckInputTests {
+    /// A blank More key has no legend, and a blank numbered key may have no section legend either; both still speak a
+    /// name and their disabled reason, in English and Chinese. (Swift runs only in the hosted compile.)
+    func testBlankMoreAndNumberedKeysKeepNameAndReason() throws {
+        _ = NSApplication.shared
+        for (locale, more, numbered) in [(CockpitAppearance.Locale.en, "More models", "Models 3"),
+                                         (.zhCN, "更多型号", "型号 3")] {
+            let deck = try NativeDeckMount(appearance: .init(theme: .night, locale: locale, profile: .full, skin: .teBlack))
+            let section = numbered.hasPrefix("Models") ? "Models" : "型号"
+            deck.apply(HardwareFrame(context: "blank", viewRevision: 1, lamps: [],
+                disabled: [.init(partId: "key-model-more", reason: "No more"), .init(partId: "key-model-3", reason: "No more")],
+                legends: [.init(partId: "key-page-models", text: section)], a11ySummary: ""))
+            let moreKey = try XCTUnwrap(deck.input.parts["key-model-more"])
+            XCTAssertEqual(moreKey.accessibilityLabel(), more)
+            XCTAssertEqual(moreKey.accessibilityHelp(), "No more")
+            XCTAssertFalse(moreKey.isAccessibilityEnabled())
+            let slot = try XCTUnwrap(deck.input.parts["key-model-3"])
+            XCTAssertEqual(slot.accessibilityLabel(), numbered)
+            XCTAssertEqual(slot.accessibilityHelp(), "No more")
+        }
+    }
+
     /// Two populated keys and two empty positions, with the production legend layer over the native Metal shell.
     func testTwoModelEmptyKeysOffscreenEvidence() throws {
         let renderer = try TEShellRenderer()

@@ -665,6 +665,28 @@ test('an unavailable model key or More key is blank: no print, no window, no lam
   for (const [disabled, dark] of drawn) expect(dark).toBe(disabled);
 });
 
+for (const [locale, name, reason, more] of [
+  ['zh-CN', '模型 3', '没有更多型号', '更多型号'],
+  ['en', 'Models 3', 'No more models', 'More models'],
+]) {
+  test(`a blank model key or More key keeps a name and a disabled reason in the accessibility tree (${locale})`, async ({ page }) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', locale } });
+    expect(await receive('display', { data: readings() })).toBe(true);
+    const keys = page.locator('[data-role=te-model-key]');
+    const blank = keys.nth(2), enabled = keys.nth(0);
+    await expect(blank).toBeDisabled();
+    await expect(blank).toHaveText('');
+    await expect(blank).toHaveAccessibleName(name);
+    await expect(blank).toHaveAccessibleDescription(reason);
+    await expect(keys.nth(3)).toBeDisabled();
+    await expect(keys.nth(3)).toHaveText('');
+    await expect(keys.nth(3)).toHaveAccessibleName(more);
+    await expect(keys.nth(3)).toHaveAccessibleDescription(reason);
+    await expect(enabled).toBeEnabled();
+    await expect(enabled).not.toHaveAttribute('aria-label');
+  });
+}
+
 for (const theme of ['day', 'night']) {
   test(`D700: GRIDALL and GRID22 at 1x (${theme})`, async ({ page }, testInfo) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });

@@ -299,6 +299,7 @@ struct DeckTierTarget {
                     let section = deck.controls.legends.first { $0.partId == "key-page-models" }?.text
                     name = [section, String(index)].compactMap { $0 }.joined(separator: " ")
                 }
+                if name.isEmpty, id == "key-model-more" { name = TEControlStrings.moreModelsLabel(lang) }
                 view.setAccessibilityLabel(name)
                 view.setAccessibilityValue(frame.lamps.contains { $0.partId == id + "-lamp" && $0.state == .orange } ? 1 : 0)
             }
