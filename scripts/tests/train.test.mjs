@@ -34,6 +34,44 @@ function jobs(r, over = {}) {
   return out.filter((j) => !over[keyOf(j)]?.absent);
 }
 
+test("#1952: the train requires every check in the pre-consolidation inventory", () => {
+  // The three owner checks and 17 hosted checks in origin/main before #1952.
+  // Keep this inventory independent of policy so removing a check from both the
+  // workflow and the reader cannot silently drop it from train-ok.
+  const before = [
+    "ci:claude-code-macos",
+    "desktop:app-smoke",
+    "desktop:cockpit-spi-tests",
+    "dock-host-port:contracts",
+    "macos-distribution:neutral-build",
+    "native",
+    "native-headless",
+    "official-dock:geometry",
+    "perf",
+    "repo-checks:notices-macos",
+    "sequences",
+    "transport",
+    "u10-candidate:candidate",
+    "u11-native:native",
+    "u14-engine-drive:engine-drive",
+    "u14-macos:macos-skeleton",
+    "u4-swift-wire:swift-decoder",
+    "u7-credential-agent:fake-contract",
+    "u7-helper-producer:universal-helper",
+    "verification-pointer-helper:pointer-helper",
+  ];
+  const r = run(A);
+  const verdict = (over = {}) => trainVerdict({ run: r, jobs: jobs(r, over), sha: A });
+  const all = verdict();
+  assert.equal(all.state, "pass");
+  assert.deepEqual(all.legs.map(({ key }) => key).sort(), before);
+  for (const key of before) {
+    const missing = verdict({ [key]: { absent: true } });
+    assert.equal(missing.state, "fail", key);
+    assert.deepEqual(missing.failed.map(({ key, cls }) => [key, cls]), [[key, "missing"]]);
+  }
+});
+
 test("D857: hosted-u11-native (macos-15) is the required initial U11 leg", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/train.yml", import.meta.url), "utf8");
   assert.ok(!/task: u11-native/.test(text), "no trusted-mac u11-native call in the train");
