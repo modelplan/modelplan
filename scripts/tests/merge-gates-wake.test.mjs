@@ -88,7 +88,7 @@ test("main: a source that is not admitted, or whose event is another run, reads 
   }
 });
 
-test("evaluate.mjs: a gate batch that hits the rate limit names the batch and reset", async () => {
+test("evaluate.mjs: a rate-limited merge group names its own SHA and reset", async () => {
   const reset = Math.floor(Date.now() / 1000) + 3000;
   const server = createServer((req, res) => {
     res.writeHead(403, { "content-type": "application/json", "x-ratelimit-remaining": "0", "x-ratelimit-limit": "5000", "x-ratelimit-reset": String(reset) });
@@ -98,7 +98,8 @@ test("evaluate.mjs: a gate batch that hits the rate limit names the batch and re
   const dir = mkdtempSync(join(tmpdir(), "wake-"));
   try {
     const ev = join(dir, "event.json");
-    writeFileSync(ev, JSON.stringify({ workflow_run: { event: "merge_group", head_branch: "gh-readonly-queue/main/pr-1-x", head_sha: SHA, id: 1 } }));
+    writeFileSync(ev, JSON.stringify({ workflow_run: { event: "merge_group", head_branch: "gh-readonly-queue/main/pr-1-x",
+      head_repository: { full_name: env.GITHUB_REPOSITORY }, head_sha: SHA, id: 1 } }));
     const r = await new Promise((ok) => {
       const p = spawn(process.execPath, [new URL("../merge-gates/evaluate.mjs", import.meta.url).pathname], { env: { PATH: process.env.PATH, GITHUB_EVENT_NAME: "workflow_run", GITHUB_EVENT_PATH: ev, GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_TOKEN: "x", GITHUB_API_URL: "http://127.0.0.1:" + server.address().port }, timeout: 60_000 });
       let out = ""; p.stdout.on("data", (d) => { out += d; }); p.stderr.on("data", (d) => { out += d; });
@@ -108,9 +109,24 @@ test("evaluate.mjs: a gate batch that hits the rate limit names the batch and re
     assert.notEqual(r.status, 0);
     const note = parseWakeNote(out);
     assert.ok(note, out);
-    assert.deepEqual(note.targets, [{ batch: true }]);
+    assert.deepEqual(note.targets, [{ group_sha: SHA }]);
     assert.equal(note.after, reset * 1000);
   } finally { server.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a cancelled group wake is recovered by SHA even when a newer PR batch is pending", async () => {
+  const event = { ...WR, run_number: 10, conclusion: "cancelled", display_title: `merge-gates group ${SHA} (wake 1)` };
+  const posts = [];
+  let next = { run_number: 11, display_title: "merge-gates batch", status: "pending" };
+  const gh = {
+    get: async (path) => path.includes("?branch=main") ? { workflow_runs: [next] } : { jobs: [] },
+    post: async (path, body) => posts.push([path, body]),
+  };
+  assert.deepEqual(await main(env, { gh, event }), [{ group_sha: SHA }]);
+  assert.deepEqual(posts, [["/actions/workflows/merge-gates.yml/dispatches", { ref: "main", inputs: { group_sha: SHA, wake: "2" } }]]);
+  next = { ...next, display_title: `merge-gates group ${SHA}` };
+  assert.deepEqual(await main(env, { gh, event }), []);
+  assert.equal(posts.length, 1);
 });
 
 async function replay(name, event, handler) {
@@ -154,7 +170,7 @@ test("workflow: main only, interrupted merge-gates runs only, hosted runner, min
   assert.doesNotMatch(text, /pull_request/);
 });
 
-test("evaluate.mjs: rate-limited manual CI completion retries the batch", async () => {
+test("evaluate.mjs: rate-limited manual CI completion retries its targeted group refresh and PR batch", async () => {
   const event = { action: "completed", workflow_run: {
     event: "workflow_dispatch", path: ".github/workflows/repo-checks.yml", head_branch: "feature/x",
     head_repository: { full_name: "modelplan/modelplan" }, head_sha: SHA, status: "completed", conclusion: "success",
@@ -164,7 +180,7 @@ test("evaluate.mjs: rate-limited manual CI completion retries the batch", async 
     res.end(JSON.stringify({ message: "API rate limit exceeded" }));
   };
   const result = await replay("workflow_run", event, limit);
-  assert.deepEqual(parseWakeNote(result.out)?.targets, [{ batch: true }], result.out);
+  assert.deepEqual(parseWakeNote(result.out)?.targets, [{ batch: true }, { queue_head: SHA }], result.out);
 
   const seen = [];
   const wake = await replay("workflow_dispatch", { inputs: { queue_head: SHA, wake: "1" } }, (req, res) => {
@@ -173,7 +189,7 @@ test("evaluate.mjs: rate-limited manual CI completion retries the batch", async 
     res.end(JSON.stringify(req.url === "/rate_limit" ? { resources: { core: { remaining: 5000 } } } : []));
   });
   assert.equal(wake.status, 0, wake.out);
-  assert.deepEqual(seen.sort(), ["/rate_limit", "/repos/modelplan/modelplan/git/matching-refs/heads/gh-readonly-queue/main/", "/repos/modelplan/modelplan/pulls"]);
+  assert.deepEqual(seen.sort(), ["/rate_limit", "/repos/modelplan/modelplan/git/matching-refs/heads/gh-readonly-queue/main/"]);
 });
 
 // 2026-12-16 (#1903): " #" starts a YAML comment in an unquoted one-line value, so GitHub read a cut expression and refused the whole file.

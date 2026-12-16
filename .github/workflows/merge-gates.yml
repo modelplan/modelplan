@@ -7,8 +7,8 @@
 # issue_comment and workflow_run use the default branch's workflow; workflow_dispatch uses its selected ref.
 # The evaluator checks out the default branch's rules.
 name: merge-gates
-# A runner probe (D547) is named by its nonce so the coordinator finds its own run and never another dispatch; the wake workflow recognizes batch runs by name.
-run-name: "${{ inputs.runner_probe && format('merge-gates runner probe {0}', inputs.probe_id) || (inputs.wake && format('merge-gates batch (wake {0})', inputs.wake)) || 'merge-gates batch' }}"
+# The wake workflow uses the run name to recover interrupted batches and group evaluations.
+run-name: "${{ inputs.runner_probe && format('merge-gates runner probe {0}', inputs.probe_id) || format('{0}{1}', (inputs.group_sha || github.event.workflow_run.event == 'merge_group') && format('merge-gates group {0}', inputs.group_sha || github.event.workflow_run.head_sha) || inputs.queue_head && 'merge-gates queue head' || 'merge-gates batch', inputs.wake && format(' (wake {0})', inputs.wake) || '') }}"
 on:
   issue_comment:
     types: [created, edited, deleted]
@@ -44,7 +44,7 @@ on:
   # D314: no job-level trigger (workflow_job is a webhook, not an Actions event). Hosted Mac legs never start in
   # PR or queue runs (hosted.mjs PRE_MERGE_SKIP), so those runs complete, and fire workflow_run above, once their
   # required jobs finish.
-  # Catch up any current head whose last wake was lost, even if its previously written status is terminal.
+  # Catch up pending queue heads and revisit current PR heads, including those with a terminal status.
   schedule:
     - cron: "*/10 * * * *"
   workflow_dispatch:
@@ -54,11 +54,11 @@ on:
         type: string
         default: ""
       group_sha:
-        description: Include this merge-group commit even before its ref appears
+        description: Re-evaluate one merge-group commit
         type: string
         default: ""
       queue_head:
-        description: "Wake the batch for this PR head’s group (all active groups are checked)"
+        description: Re-evaluate the active groups containing this PR head (a wake of required PR CI)
         type: string
         default: ""
       sha:
@@ -120,10 +120,11 @@ jobs:
       && github.event.workflow_run.head_branch != github.event.repository.default_branch
       && !startsWith(github.event.workflow_run.head_branch, 'gh-readonly-queue/'))
       || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' }}
-    # Each batch reads live heads, so the newest pending job can replace an older one, regardless of event.
-    # Keep this on the job so skipped events never replace a pending batch. A running batch finishes.
+    # PR batches share one waiting slot. Each immutable group SHA has its own slot, so
+    # unrelated events cannot replace the only wake for a group whose ref is not yet listed.
+    # Keep concurrency on the job so skipped events cannot replace pending work.
     concurrency:
-      group: merge-gates-${{ inputs.runner_probe == true && format('probe-{0}', github.run_id) || github.ref }}
+      group: merge-gates-${{ inputs.runner_probe == true && format('probe-{0}', github.run_id) || inputs.group_sha || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'merge_group' && github.event.workflow_run.head_sha) || inputs.queue_head && format('queue-head-retry-{0}', inputs.queue_head) || github.ref }}
       cancel-in-progress: false
     # Owner's Linux ARM64 runner by default (group modelplan-gates, which admits only this file at refs/heads/main), so the
     # gate never waits on GitHub-hosted capacity. vars.MERGE_GATES_RUNNER=hosted switches back to ubuntu-latest, and a
@@ -162,6 +163,17 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
+      # This file contains only PR head SHAs and evaluation times, including unchanged verdicts.
+      - name: Restore PR evaluation times
+        id: evaluation_times
+        if: github.ref == 'refs/heads/main' && !inputs.runner_probe && !inputs.group_sha && !inputs.queue_head && github.event.workflow_run.event != 'merge_group'
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        timeout-minutes: 1
+        continue-on-error: true
+        with:
+          path: .merge-gates-pr-evaluations.json
+          key: merge-gates-pr-evaluations-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: merge-gates-pr-evaluations-v1-
       # Mint the gates App token (statuses RW; checks, pull requests, actions, contents, merge queues read). If minting fails the
       # evaluator falls back to the job's github.token and the step is logged. The only secrets this file may read are these two.
       - id: gates_app
@@ -178,8 +190,10 @@ jobs:
         if: ${{ steps.gates_app.outcome != 'success' }}
         run: 'echo "::warning::modelplan-gates App token not minted; falling back to github.token"'
       - run: node scripts/merge-gates/evaluate.mjs
+        timeout-minutes: ${{ (inputs.group_sha || inputs.queue_head || github.event.workflow_run.event == 'merge_group') && 5 || 12 }}
         env:
           GITHUB_TOKEN: ${{ steps.gates_app.outputs.token || github.token }}
+          GATE_PR_EVALUATIONS_FILE: ${{ github.ref == 'refs/heads/main' && '.merge-gates-pr-evaluations.json' || '' }}
           # GLM-out fallback window (rules.mjs): unset = closed, so (sonnet) DESIGN/GLMREV markers never pass.
           GLM_FALLBACK_UNTIL: ${{ vars.GLM_FALLBACK_UNTIL }}
           REVIEW_GLM_TIERS: ${{ vars.REVIEW_GLM_TIERS }}
@@ -191,3 +205,11 @@ jobs:
           QUEUE_MAC_MODE: ${{ vars.QUEUE_MAC_MODE }}
           # V3-4: "on" arms the WP4 review loop and, with it, the qualified-resolver rule for Codex P0/P1 threads (codex.mjs resolverRule).
           CODEX_LOOP_MODE: ${{ vars.CODEX_LOOP_MODE }}
+      - name: Save PR evaluation times
+        if: always() && steps.evaluation_times.outcome == 'success' && hashFiles('.merge-gates-pr-evaluations.json') != ''
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        timeout-minutes: 1
+        continue-on-error: true
+        with:
+          path: .merge-gates-pr-evaluations.json
+          key: ${{ steps.evaluation_times.outputs.cache-primary-key }}
