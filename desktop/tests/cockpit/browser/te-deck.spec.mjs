@@ -651,13 +651,18 @@ test('D712/F05: a PAYG DeepSeek row shows its verified wallet, not an unattribut
   await expect(deepseek).toContainText('没有重置');
 });
 
-test('D24: the silver More key keeps a black window when unavailable', async ({ page }) => {
+test('an unavailable model key or More key is blank: no print, no window, no lamp', async ({ page }) => {
   const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', locale: 'zh-CN' } });
   expect(await receive('display', { data: readings() })).toBe(true);
-  const more = page.getByRole('button', { name: '更多', exact: true });
+  const keys = page.locator('[data-role=te-model-key]'), more = keys.nth(3);
+  const lamps = () => keys.evaluateAll(buttons => buttons.map(button => [button.disabled, getComputedStyle(button, '::after').content === 'none']));
   await expect(more).toBeDisabled();
-  await expect(more.locator('.te-model-window')).toHaveCSS('background-color', 'rgb(10, 10, 11)');
+  await expect(more).toHaveText('');
+  await expect(more.locator('.te-model-window')).toHaveCount(0);
   await expect(more).toHaveCSS('opacity', '1');
+  const drawn = await lamps();
+  expect(drawn.some(([disabled]) => !disabled)).toBe(true);
+  for (const [disabled, dark] of drawn) expect(dark).toBe(disabled);
 });
 
 for (const theme of ['day', 'night']) {

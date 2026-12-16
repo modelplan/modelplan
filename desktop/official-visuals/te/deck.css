@@ -192,7 +192,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck [data-role=te-alert][data-down=true] { --te-alert-ink:var(--te-key-pressed) }
 .te-deck .te-key:not([data-role=te-range-key]) { position:relative }
 .te-deck > .te-key:not([data-role=te-range-key]) { position:absolute }
-.te-deck :is([data-role=te-range-key], [data-role=te-close]) { --te-lamp-content:none }
+.te-deck :is([data-role=te-range-key], [data-role=te-close], [data-role=te-model-key]:disabled) { --te-lamp-content:none }
 .te-deck[data-finish=black] :is(.te-sub, [data-role=te-model-key]) { --te-unlit-lamp:#34363a }
 .te-deck:not(.te-panel) .te-key::after {
   content:var(--te-lamp-content,''); position:absolute; width:var(--te-lamp-size); height:var(--te-lamp-size); top:var(--te-lamp-inset); right:var(--te-lamp-inset);
