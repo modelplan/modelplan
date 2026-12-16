@@ -100,7 +100,10 @@ func AppendReportRows(in *rows.Input, report Report, declaredOnly bool) {
 		}
 		value.ResetCards = account.ResetCards
 		if account.Credits != nil {
-			value.Credits = &rows.CreditsInput{Balance: account.Credits.Balance, Unit: account.Credits.Unit, Currency: account.Credits.Currency, Peak: account.Credits.Peak, PeakSince: account.Credits.PeakSince}
+			value.Credits = &rows.CreditsInput{Balance: account.Credits.Balance, Unit: account.Credits.Unit, Currency: account.Credits.Currency, Peak: account.Credits.Peak, PeakSince: account.Credits.PeakSince, ObservedAt: reportTime(account.Credits.ObservedAt)}
+			if viaKeepsQuota(account.Via) {
+				value.Credits.KeepUntil = retentionCeiling(account.Credits.ObservedAt)
+			}
 		}
 		for _, window := range account.Windows {
 			source := rows.WindowSourceOther
@@ -125,6 +128,10 @@ func AppendReportRows(in *rows.Input, report Report, declaredOnly bool) {
 			if window.WindowMinutes > 0 && !window.DurationUnreported {
 				duration := int64(window.WindowMinutes) * 60
 				raw.DurationSeconds = &duration
+			}
+			if viaKeepsQuota(account.Via) {
+				// Q1: each window's own observation, never a newer envelope, sets its ceiling.
+				raw.KeepUntil = retentionCeiling(quotaWindowObservedAt(window, account.ObservedAt))
 			}
 			value.Windows = append(value.Windows, raw)
 		}

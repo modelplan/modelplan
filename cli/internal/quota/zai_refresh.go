@@ -96,26 +96,59 @@ func zaiDiagnosticRefresh(p Paths, source string, cached *ZaiRefreshDiagnostic, 
 	return r
 }
 
+// zaiAttemptPublished: a published result, or a key change that erased it, can leave the old reservation
+// without an unfinished attempt. A reservation made after the key change is a new attempt; an entry of an
+// earlier version does not tell when that was, only the deadline of the reading it erased. A reservation of an
+// earlier version names no route, so after a key change it never counts.
+func zaiAttemptPublished(p Paths, attempt readerAttempt) bool {
+	at := *attempt.AttemptAt
+	snap := loadNative(p.Cache)
+	if snap == nil {
+		return false
+	}
+	for _, entry := range snap.Providers {
+		if entry.Provider != "zai" {
+			continue
+		}
+		if entry.Status != "" {
+			return !snap.ObservedAt.Before(at)
+		}
+		erased := entry.ReadingErasedAt
+		if erased == nil {
+			erased = entry.NativeNextAttemptAt
+		}
+		return attempt.Route == "" || erased == nil || !erased.Before(at)
+	}
+	return false
+}
+
 // Used only before the current source has a completed result. A recent
 // deferral can coexist with an in-flight reservation, which alone does not
 // prove that a request was sent.
 func zaiPendingRefresh(p Paths, source string, now time.Time) (string, time.Time) {
 	budget, _ := readReaderAttempt(p.Cache, "zai")
 	var checkpoint time.Time
-	if source == zaiProviderFile || source == zaiSavedLogin {
-		checkpoint = loadZaiConfigState(p.Cache).AttemptAt
-	} else if budget.AttemptAt != nil {
-		checkpoint = *budget.AttemptAt
-		if snap := loadNative(p.Cache); snap != nil {
-			for _, entry := range snap.Providers {
-				if entry.Provider == "zai" && (entry.Status == "" || !snap.ObservedAt.Before(checkpoint)) {
-					// A published result or a key-change placeholder can
-					// keep the old deadline without an unfinished attempt.
-					checkpoint = time.Time{}
-					break
-				}
-			}
+	checkpointRoute := ""
+	configured := source == zaiProviderFile || source == zaiSavedLogin
+	if configured {
+		s := loadZaiConfigState(p.Cache)
+		checkpoint, checkpointRoute = s.AttemptAt, s.AttemptRoute
+	}
+	// The reservation and the collector's checkpoint are shared by the routes: another route's attempt says nothing
+	// about this one. An earlier version named no route and counted its reservation only on the key routes.
+	own := budget.Route == source || budget.Route == "" && !configured
+	// A checkpoint of an earlier version names none either; it is another route's when that route reserved before it.
+	if checkpointRoute == "" {
+		if at := budget.AttemptAt; at != nil && budget.Route != "" && !own && !checkpoint.Before(*at) {
+			checkpoint = time.Time{}
 		}
+	} else if checkpointRoute != source {
+		checkpoint = time.Time{}
+	}
+	// The dispatcher reserves the attempt before the collector writes its own checkpoint, so a read
+	// interrupted between the two left only the reservation (AUD-04).
+	if at := budget.AttemptAt; own && at != nil && at.After(checkpoint) && !zaiAttemptPublished(p, budget) {
+		checkpoint = *at
 	}
 	if note := zaiDeferredAt(p.Cache, source); !note.IsZero() && !note.Before(checkpoint) {
 		next := budget.NextAttemptAt
