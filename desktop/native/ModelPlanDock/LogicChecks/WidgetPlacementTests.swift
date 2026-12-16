@@ -36,6 +36,11 @@ func runWidgetLogicChecks() throws {
         try expect(v.revealDwell == DockWidgetSpec.wakeDwell && v.leaveGrace == DockWidgetSpec.leaveGrace && v.arrivalGuard == DockWidgetSpec.arrivalGuard
                    && v.insideSlack == DockWidgetSpec.slackPt && v.wakeDepth == DockWidgetSpec.wakeDepthPt, "the shared visibility policy carries the widget numbers")
         let strip = try DockSliverParameters.widgetStrip.resolve(fullSpan: 240, scale: 1)
+        let stripScales = DockSliverParameters.widgetStrip.sizeScales
+        for scale in [stripScales.small, stripScales.medium, stripScales.large] {
+            let sized = try DockSliverParameters.widgetStrip.resolve(fullSpan: 240, scale: scale)
+            try expect(sized.thickness == 6, "the collapsed strip is 6 pt at every widget size, got \(sized.thickness)")
+        }
         try expect(strip.length == 240 && strip.thickness == 6, "S14 strip: 6 pt thick, as tall as the widget")
         try expect(DockWidgetAutoHideSettings().enabled == false, "D835 auto-hide off by default")
     }

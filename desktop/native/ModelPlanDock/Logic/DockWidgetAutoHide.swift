@@ -7,9 +7,9 @@ import Foundation
 import CoreGraphics
 
 extension DockSliverParameters {
-    /// D26 section 14: the collapsed widget is a 6 pt strip, as tall as the widget, in a 20 pt wake zone.
+    /// D26 section 14: the collapsed widget is a 6 pt strip at every widget size, as tall as the widget, in a 20 pt wake zone.
     public static let widgetStrip = DockSliverParameters(visibleThickness: DockWidgetSpec.stripThicknessPt, visibleLength: .fullSpan,
-        trackingDepth: DockWidgetSpec.wakeDepthPt, sizeScales: DockSliverParameters.current.sizeScales)
+        trackingDepth: DockWidgetSpec.wakeDepthPt, sizeScales: .init(small: 1, medium: 1, large: 1))
 }
 
 /// D835: auto-hide is off by default. It exists only while the widget is on an edge (never while floating).
