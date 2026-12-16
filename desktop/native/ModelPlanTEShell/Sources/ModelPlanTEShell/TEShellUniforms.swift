@@ -47,6 +47,9 @@ enum TEShellUniforms {
   /// Uniforms the prototype sets that the recorder-studio path (uRec == 1, the only path D26 draws) never reads.
   static let unread: Set<String> = ["uRec", "uOyn", "uLcdEdge", "uWallW", "uCapSag", "uCapPower", "uSag", "uThumbElev"]
 
+  /// Uniforms the shader reads that the prototype leaves at zero, so a captured scene does not name them.
+  static let unset: Set<String> = ["uCapCrown", "uDish", "uDishR", "uRecKeyShadow"]
+
   /// Packs scene uniforms (prototype name -> values) into slotCount float4s. Unknown names are an error, so a new
   /// prototype parameter can never be dropped silently.
   static func pack(_ uniforms: [String: [Double]], overrides: [String: [Double]] = [:]) throws -> [Float] {

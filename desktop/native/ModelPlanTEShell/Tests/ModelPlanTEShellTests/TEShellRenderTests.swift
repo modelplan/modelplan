@@ -59,17 +59,19 @@ final class TEShellRenderTests: XCTestCase {
     for theme in TEShellScene.themes {
       let s = try TEShellScene.bundled(theme)
       XCTAssertNoThrow(try s.checkDrawable(), theme)
-      for name in ["uDevice", "uOrigin"] {
+      for name in TEShellUniforms.layout.keys where !TEShellUniforms.unset.contains(name) {
         var uniforms = s.uniforms
         XCTAssertNotNil(uniforms.removeValue(forKey: name), "\(theme) sets \(name)")
         let incomplete = TEShellScene(theme: s.theme, source: s.source, browser: s.browser, size: s.size, pixels: s.pixels,
                                       dpr: s.dpr, uniforms: uniforms, params: s.params)
         XCTAssertThrowsError(try incomplete.checkDrawable(), "\(theme) without \(name)")
       }
-      var flat = s.uniforms
-      flat["uDevice"] = [0, 528]
-      XCTAssertThrowsError(try TEShellScene(theme: s.theme, source: s.source, browser: s.browser, size: s.size, pixels: s.pixels,
-                                            dpr: s.dpr, uniforms: flat, params: s.params).checkDrawable(), "\(theme) zero device width")
+      for (name, values) in ["uDevice": [0, 528], "uRecK": [0], "uDpr": [0], "uOrigin": [64]] {
+        var flat = s.uniforms
+        flat[name] = values
+        XCTAssertThrowsError(try TEShellScene(theme: s.theme, source: s.source, browser: s.browser, size: s.size, pixels: s.pixels,
+                                              dpr: s.dpr, uniforms: flat, params: s.params).checkDrawable(), "\(theme) \(name) \(values)")
+      }
     }
   }
 
