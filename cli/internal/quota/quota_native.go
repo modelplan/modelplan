@@ -583,7 +583,11 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		attemptCtx := roundCtx
 		var reserveErr error
 		if x.Provider == "zai" || runtimeBudget {
-			attemptCtx, reserveErr = startReaderAttempt(roundCtx, p.Cache, x.Provider, now, now.Add(reserve))
+			route := ""
+			if x.Provider == "zai" {
+				route = zaiSelectedSource(p)
+			}
+			attemptCtx, reserveErr = startReaderAttempt(roundCtx, p.Cache, x.Provider, route, now, now.Add(reserve))
 		} else {
 			reserveErr = reserveReaderAttempt(p.Cache, x.Provider, now.Add(reserve))
 		}

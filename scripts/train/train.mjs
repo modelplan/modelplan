@@ -54,9 +54,9 @@ const where = (j) => (j?.runner_name ? j.runner_name + (j.runner_group_name ? " 
 // The hosted macOS legs (hosted.mjs) as train legs: train.yml calls each workflow in job "hosted-<stem>", so the leg's job
 // is "hosted-<stem> / <its own name>". Every one is required in every train (macrevb-1543-2): absent, cancelled or
 // skipped holds the train.
-// Hosted legs the train does not run: the legacy beta07 app journey is frozen and manual-only (its consent contract no
-// longer matches the CLI), so for the train it is not applicable rather than missing. Revive it here and in train.yml together.
-export const TRAIN_NOT_APPLICABLE = Object.freeze(["e2e-journey"]);
+// Hosted legs the train does not run (none since the legacy e2e-journey was retired, D864). Add a stem here and drop its
+// caller in train.yml together to make a leg not applicable rather than missing.
+export const TRAIN_NOT_APPLICABLE = Object.freeze([]);
 export function hostedLegs() {
   return HOSTED_MAC_LEGS.filter((l) => !TRAIN_NOT_APPLICABLE.includes(stem(l.workflow))).map((l) => ({ key: stem(l.workflow) + ":" + l.key, caller: "hosted-" + stem(l.workflow), name: l.name, runner: "any" }));
 }

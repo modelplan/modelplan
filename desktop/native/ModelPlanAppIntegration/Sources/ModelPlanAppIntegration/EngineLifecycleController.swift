@@ -22,6 +22,7 @@ import ModelPlanWire
     private var startTask: Task<Void, Never>?, stopTask: Task<Void, Never>?
     /// The resume's own start and subscriptions are in flight; the session they bring up is adopted there.
     private var starting = false
+    private struct StartupReadSuperseded: Error {}
     /// The latest session the client reported ready, while starting too: reconciled once the start attempt finishes.
     private var lastReady: EngineDeliveryContext?
     /// The last wake, told to the client before every start: the engine decides its quiet time from it.
@@ -69,6 +70,7 @@ import ModelPlanWire
             await prior?.value
             if let wokeAt = self?.wokeAt { await self?.composition.client.system(.wake, at: wokeAt) }
             guard let self, self.desired, self.generation == token, !Task.isCancelled else { return }
+            defer { self.finishStart(token) }
             do {
                 let context: EngineDeliveryContext
                 do { context = try await (useRetry ? self.composition.client.retry() : self.composition.client.start()) }
@@ -83,23 +85,49 @@ import ModelPlanWire
                 }
                 guard self.desired, self.generation == token, !Task.isCancelled else { return }
                 self.expected = context
-                do { _ = try await self.composition.client.subscribeRows(timeout: nil) }
-                catch EngineClientError.rpc(let code, _) where code == WireErrorCode.busy {
-                    // The client's bootstrap recovery will deliver the first rows. Keep this
-                    // session and let publishIfFresh wait for its accepted rows and consent.
+                try await self.retryStartupRead(for: context) {
+                    do { _ = try await self.composition.client.subscribeRows(timeout: nil) }
+                    catch EngineClientError.rpc(let code, _) where code == WireErrorCode.busy {
+                        // The client owns busy recovery for the first rows subscription.
+                    }
                 }
                 guard self.desired, self.generation == token, !Task.isCancelled else { return }
-                do { _ = try await self.composition.client.consent(timeout: nil) }
-                catch EngineClientError.unsupportedCapability { /* Older engines may not expose consent. */ }
+                try await self.retryStartupRead(for: context) {
+                    do { _ = try await self.composition.client.consent(timeout: nil) }
+                    catch EngineClientError.unsupportedCapability { /* Older engines may not expose consent. */ }
+                }
                 guard self.desired, self.generation == token, !Task.isCancelled else { return }
                 self.subscriptionReady = true; self.publishIfFresh()
-                self.finishStart(token)
+            } catch is StartupReadSuperseded {
+                // finishStart reconciles the replacement session with the store.
             } catch {
                 guard self.desired, self.generation == token, !Task.isCancelled else { return }
                 Self.log.error("Engine restart or consent failed error=\(Self.errorName(error), privacy: .public)")
                 self.subscriptionReady = false; self.delivered = false; self.onPause(); self.onStartFailed?()
-                self.finishStart(token)
             }
+        }
+    }
+    /// Retry startup reads on the connected child. Suspension cancels the task and a ready replacement takes over
+    /// through the normal supervisor path. Successful RPCs still wait for current, accepted rows before presentation.
+    private func retryStartupRead(for context: EngineDeliveryContext, _ read: @MainActor () async throws -> Void) async throws {
+        var delayMilliseconds = 250
+        while true {
+            try Task.checkCancellation()
+            if let ready = lastReady, ready.sessionID != context.sessionID, composition.client.isCurrent(ready) {
+                throw StartupReadSuperseded()
+            }
+            do {
+                try await read()
+                return
+            } catch let error as EngineClientError {
+                switch error {
+                case .deadlineExceeded, .localBusy, .staleValue: break
+                case .rpc(let code, _) where code == WireErrorCode.busy: break
+                default: throw error
+                }
+            }
+            try await Task.sleep(for: .milliseconds(delayMilliseconds))
+            delayMilliseconds = min(delayMilliseconds * 2, 2_000)
         }
     }
     func stopAndWait() async {

@@ -236,7 +236,7 @@ jobs:
   # the notices inputs changed; main pushes and manual runs always do.
   notices-macos:
     needs: [checks, mac-tail]
-    if: ${{ !cancelled() && (github.event_name != 'merge_group' || needs.mac-tail.outputs.mac == 'true') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'pull_request' || needs.checks.outputs.notices-mac == 'true') && github.event_name != 'pull_request' }}
+    if: ${{ !cancelled() && (github.event_name != 'merge_group' || needs.mac-tail.outputs.mac == 'true') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'pull_request' || needs.checks.outputs.notices-mac == 'true') && github.event_name != 'pull_request' && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on' || startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@')) }}
     runs-on: macos-latest
     timeout-minutes: 10
     steps:

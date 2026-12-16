@@ -622,6 +622,7 @@ func forgetZaiAccountNative(cache, scope string) error {
 			return errors.New("cached readings invalid")
 		}
 		if e.Provider == "zai" && (e.Admission == nil || !zaiAccountScope(e.Admission.Scope) || e.Admission.Scope == scope) {
+			e.ReadingErasedAt = nil
 			ref := glmReferenceOnly(e)
 			ref.DetectedKeyRef = ""
 			entries[i], _ = json.Marshal(ref)
@@ -729,7 +730,7 @@ func filterCachedSourceWithWriter(path, name, tool string, history bool, legacy 
 		keys = []string{"rows"}
 	}
 	if name == "perf.json" {
-		keys = []string{"rows", "sessions", "hourly", "live"}
+		keys = []string{"rows", "shed", "sessions", "hourly", "live"}
 	}
 	for _, key := range keys {
 		if doc[key] == nil || string(doc[key]) == "null" {

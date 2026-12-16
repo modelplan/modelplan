@@ -91,6 +91,10 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
 }
 /* D16.1 ch6 / fc6 and D21 black finish. */
 #cockpit.te-deck:not(.te-panel) { background:none; box-shadow:none; overflow:visible }
+/* Native mode (te-hardware v1): the shell draws the machine, cutouts and printed frames included; the page draws the two glasses.
+   Nothing else is rendered, so the body's lamps and keys cost no frames and are not in the accessibility tree. */
+.te-deck[data-hardware=native] > :not(.te-screen, .te-dot) { display:none!important }
+.te-deck[data-hardware=native] > :is(.te-screen, .te-dot) { background:none!important; border-color:transparent!important; box-shadow:none!important }
 .te-deck > :is(.te-chassis, .te-face) { position:absolute; inset:0; border-radius:inherit; pointer-events:none }
 .te-deck > .te-chassis { background:var(--te-plate-base);
   box-shadow:var(--te-plate-outline-shadow),var(--te-plate-cast-shadow) }
@@ -115,12 +119,12 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 }
 #cockpit.te-deck[data-contrast=true] { --te-muted:#c8c8c4 }
 .te-deck *, .te-deck *::before, .te-deck *::after { box-sizing:border-box }
-/* D753 option A supplies the shape; the Deck and Glance headers print it with their wordmark ink. */
+/* D828 / D878: the Deck and Glance headers draw the ringed logo from the library; each file carries its finish's ink. */
 .te-deck .te-brand {
   position:absolute; left:20px; top:16px; width:32px; height:32px;
-  background:var(--te-wordmark-ink);
-  mask:url('./assets/te/deck-silver.svg') center/contain no-repeat;
+  background:url('./assets/te/logo/ring-silver-ink-32.svg') center/contain no-repeat;
 }
+.te-deck[data-finish=black] .te-brand { background-image:url('./assets/te/logo/ring-black-ink-32.svg') }
 .te-deck .te-wordmark { position:absolute; left:60px; top:24px; fill:var(--te-wordmark-ink); font-size:13px }
 .te-deck .te-key { appearance:none; width:76px; height:40px; border:0; border-radius:var(--te-key-radius); color:var(--te-function-text);
   background:var(--te-function); box-shadow:inset 0 .5px rgba(255,255,255,.22), 0 1px 1px rgba(0,0,0,.28);
@@ -553,6 +557,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-effort-map .focus > polyline { stroke-width:1.6 }
 .te-deck .te-effort-map .secondary { color:var(--te-muted); opacity:.75 }
 .te-deck .te-effort-map circle { fill:var(--te-glass); stroke:currentColor; stroke-width:1.1 }
+.te-deck .te-effort-map .te-rocket { fill:var(--te-glass); stroke:currentColor; stroke-width:1.1; stroke-linejoin:round }
+.te-deck .te-effort-map .te-rocket path { fill:inherit; stroke:inherit }
 .te-deck .te-effort-map circle.current { stroke:var(--te-accent); stroke-width:1.6 }
 .te-deck .te-effort-map circle.preview { stroke:var(--te-ink); stroke-width:2 }
 .te-deck .te-effort-map text { fill:var(--te-muted); font:500 11px var(--te-font) }
@@ -695,7 +701,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck[data-form=glance] [data-role=te-next], .te-deck[data-form=glance] .te-pages, .te-deck[data-form=glance] .te-models,
 .te-deck[data-form=glance] .te-dot, .te-deck[data-form=glance] .te-dial-face,
 .te-deck[data-form=glance] .te-dial, .te-deck[data-form=glance] .te-detent-key { display:none }
-.te-deck[data-form=glance] .te-brand { left:12px; top:12px; width:24px; height:24px }
+.te-deck[data-form=glance] .te-brand { left:12px; top:12px; width:24px; height:24px; background-image:url('./assets/te/logo/ring-silver-ink-24.svg') }
+.te-deck[data-form=glance][data-finish=black] .te-brand { background-image:url('./assets/te/logo/ring-black-ink-24.svg') }
 .te-deck[data-form=glance] .te-wordmark { left:44px; top:12px }
 .te-deck[data-form=glance] [data-role=te-alert] { left:180px; top:12px; height:24px }
 .te-deck[data-form=glance] [data-role=te-expand] { left:264px; top:12px; height:24px; display:inline-flex; justify-content:center; align-items:center; gap:5px;
