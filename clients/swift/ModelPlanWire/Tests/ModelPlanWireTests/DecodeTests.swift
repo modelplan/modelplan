@@ -313,6 +313,27 @@ final class DecodeTests: XCTestCase {
         XCTAssertEqual(result.value.result.data.projection.invalidRowCount, 0)
     }
 
+    /// Q1: the Go producer's display deadlines (cli/internal/swiftwire/captures.go windowDeadlinesCapture) decode per
+    /// window and per wallet; the reply an older client gets has none of the keys and still decodes.
+    func testQ1WindowDeadlinesDecodeAndLegacyReplyIsUnchanged() throws {
+        let current = try WireDecoder.decodeWithDiagnostics(WireSuccess<WireRowsSnapshot>.self, from: data("rows-window-deadlines.json"))
+        let row = try XCTUnwrap(current.value.result.data.projection.rows.first { $0.id == "kimi" })
+        XCTAssertFalse(row.invalid)
+        let account = try XCTUnwrap(row.accounts.first)
+        XCTAssertNotNil(account.nextChangeAt)
+        XCTAssertNotNil(account.credits?.displayUntil)
+        XCTAssertTrue(account.windows.contains { $0.displayEnds == .reset })
+        XCTAssertTrue(account.windows.contains { $0.displayEnds == .retention })
+        XCTAssertTrue(account.windows.allSatisfy { $0.displayUntil != nil })
+
+        let legacy = try WireDecoder.decodeWithDiagnostics(WireSuccess<WireRowsSnapshot>.self, from: data("rows-window-deadlines-legacy.json"))
+        let old = try XCTUnwrap(legacy.value.result.data.projection.rows.first { $0.id == "kimi" }?.accounts.first)
+        XCTAssertNil(old.nextChangeAt)
+        XCTAssertNil(old.credits?.displayUntil)
+        XCTAssertTrue(old.windows.allSatisfy { $0.displayUntil == nil && $0.displayEnds == nil })
+        XCTAssertEqual(old.windows.count, account.windows.count)
+    }
+
     /// D544: the Go producer's DeepSeek API account (cli/internal/swiftwire/captures.go apiAccountCapture) decodes with its
     /// kind and baseline and no window; the reply an older client gets has neither key and decodes as a subscription. An
     /// unknown future kind never invalidates the row.

@@ -17,9 +17,12 @@ import WebKit
     var nextPointer: () -> Int = { 0 }
     lazy var input = DeckInput(deck: self)
     func routeKey(_ event: NSEvent) -> Bool { input.route(event) }
+    func setInputSuspended(_ suspended: Bool) { input.setSuspended(suspended) }
+    func pointerPressed() { input.pointerPressed() }
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if let window { input.attach(to: window) }
+        else if lastFrame != nil { input.cancel(.controlRemoved) }
     }
     private(set) var lastFrame: HardwareFrame?
     private var presentation: CockpitAppearance
@@ -34,7 +37,8 @@ import WebKit
         surface = deck
         presentation = appearance
         guard let device else { throw NativeDeckResources.Failure.device }
-        guard let shell = try? TEShellView(scene: resources.scene(appearance.theme), device: device, layout: deck)
+        guard let shell = try? TEShellView(scene: resources.scene(appearance.theme), device: device,
+                                           layout: deck, brandMarks: resources.marks)
         else { throw NativeDeckResources.Failure.shader }
         metal = shell
         lcd = LCDHostView(surface: deck)
@@ -89,6 +93,7 @@ import WebKit
         input.clear()
         lastFrame = nil
         controls.legends = []
+        controls.range = nil
         controls.currentTier = nil
         controls.recommendedTier = nil
         controls.disabled = []
@@ -104,7 +109,7 @@ import WebKit
         lastFrame = frame
         if let legends = frame.legends { controls.legends = legends }
         controls.currentTier = frame.currentTier
-        controls.recommendedTier = frame.recommendedTier
+        controls.recommendedTier = frame.currentTier == nil ? nil : frame.recommendedTier
         controls.disabled = Set(frame.disabled.map(\.partId))
         input.update(frame, previous: previous)
     }
@@ -114,17 +119,22 @@ import WebKit
         for level in TEEffortLevel.allCases {
             let code = level.code
             let current = frame.currentTier?.rawValue == code
-            let preview = frame.previewTier?.rawValue == code
+            let preview = frame.currentTier != nil && frame.previewTier?.rawValue == code && input.knob.offered.contains(level)
             lamps.append(.init(partId: "tier-lamp-" + code.lowercased(),
                                state: current ? .orange : (preview ? .white : .off)))
         }
-        let level = (frame.previewTier ?? frame.currentTier).flatMap { TEEffortLevel(code: $0.rawValue) }
+        let level = frame.currentTier.map { _ in input.knob.shown }
+        let local = input.knob.dragMode != nil || input.knob.nextDeadlineMs != nil
+        let angle = level.map { local ? input.knob.needleAngle : TEControlParameters.d26.knob.angle(of: $0) }
         let hardware = HardwareFrame(context: frame.context, viewRevision: frame.viewRevision, lamps: lamps,
                                      disabled: frame.disabled, a11ySummary: frame.a11ySummary)
         controls.range = frame.sliderPosition
-        metal.apply(hardware: hardware, pressed: input.pressed, knobAngle: input.knob.dragging || input.knob.nextDeadlineMs != nil ? input.knob.needleAngle : level.map(TEControlParameters.d26.knob.angle),
+        // A model key that is disabled and prints nothing has no model behind it.
+        let printed = Set(controls.legends.map(\.partId))
+        let blank = Set(frame.disabled.map(\.partId).filter { $0.hasPrefix("key-model-") && !printed.contains($0) })
+        metal.apply(hardware: hardware, pressed: input.pressed, knobAngle: angle,
                     leverPosition: input.lever.position, focus: input.focusRing,
-                    reduceMotion: presentation.reduceMotion || presentation.teMotionOff)
+                    reduceMotion: presentation.reduceMotion || presentation.teMotionOff, blankKeys: blank)
     }
 }
 
@@ -238,7 +248,8 @@ import WebKit
         for i in 0..<10 {
             let angle = CGFloat(i) * .pi / 5
             let r = i.isMultiple(of: 2) ? radius : radius * P.starRatio
-            let point = CGPoint(x: x + sin(angle) * r, y: y - cos(angle) * r)
+            let tip = CGPoint(x: 0, y: -r).applying(CGAffineTransform(rotationAngle: angle))
+            let point = CGPoint(x: x + tip.x, y: y + tip.y)
             if i == 0 { ctx.move(to: point) } else { ctx.addLine(to: point) }
         }
         ctx.closePath()

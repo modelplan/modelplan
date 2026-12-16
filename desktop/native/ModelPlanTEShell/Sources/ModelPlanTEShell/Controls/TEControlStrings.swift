@@ -28,6 +28,7 @@ public enum TEControlStrings {
     "lever.0": Entry(en: "Today", zh: "今天"),
     "lever.1": Entry(en: "7d", zh: "7天"),
     "lever.2": Entry(en: "30d", zh: "30天"),
+    "key.moreModels": Entry(en: "More models", zh: "更多型号"),
   ]
 
   public static func text(_ key: String, _ lang: Language) -> String {
@@ -45,6 +46,9 @@ public enum TEControlStrings {
 
   /// The level's spoken name ("XH · XHigh").
   public static func levelName(_ level: TEEffortLevel, _ lang: Language) -> String { text("level." + level.code, lang) }
+
+  /// The spoken name of the More key when its print is blank (it has no legend while disabled).
+  public static func moreModelsLabel(_ lang: Language) -> String { text("key.moreModels", lang) }
 
   public static func leverLabel(_ lang: Language) -> String { text("lever.label", lang) }
 

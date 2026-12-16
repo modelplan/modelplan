@@ -127,6 +127,8 @@ async function trace(page) {
         const button = element(place);
         if (button.disabled) off.push(id);
         if (id === 'knob' || id === 'key-close' || id.startsWith('key-range-')) continue;
+        // The frame sends no lamp for an empty place, so there is none to compare.
+        if (button.disabled && /^key-(sub|model)-/.test(id)) continue;
         const own = button.querySelector('.te-running-lamp, .te-reminder-lamp');
         const style = own ? getComputedStyle(own) : getComputedStyle(button, '::after');
         const colour = style.backgroundColor;
@@ -215,6 +217,84 @@ test('a page key held across a repaint still acts', async ({ page }) => {
   // A pointer sequence that ends later, after the key acted at press-down, changes nothing more.
   await input({ kind: 'cancel', partId: 'key-page-where', pointerGen: 1, reason: 'lostCapture' });
   expect((await lastFrame(page)).lamps).toEqual(lamps);
+});
+
+// The web body used to rewrite its page, model and range keys on every repaint; a press held across one ended on a node that was
+// gone, so it never clicked.
+test('web body: a key held across a repaint still acts', async ({ page }) => {
+  const { receive, do: t } = await open(page, { native: false, name: 'multi-page' });
+  const repaint = () => receive('appearance', { ...appearance, theme: 'night' });
+  const usage = page.locator('[data-role=te-page-key]').nth(1);
+  await t.press('key-page-usage'); await repaint(); await t.release();
+  await expect(usage).toHaveAttribute('aria-pressed', 'true');
+  const before = await trace(page);
+  await t.press('key-next'); await repaint(); await t.release();
+  expect((await trace(page)).top).not.toBe(before.top);
+  const models = page.locator('[data-role=te-model-key]');
+  await t.press('key-model-2'); await repaint(); await t.release();
+  await expect(models.nth(1)).toHaveAttribute('aria-pressed', 'true');
+});
+
+// The page turn wiped the whole screen, black glass and frame included, and the aluminium plate flashed behind it.
+test('web body: a page turn wipes what is drawn on the glass, not the glass', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.animated = [];
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (keyframes, options) {
+      if (keyframes.some?.(frame => 'clipPath' in frame)) window.animated.push(this.dataset.role ?? this.className);
+      return animate.call(this, keyframes, options);
+    };
+  });
+  const { do: t } = await open(page, { native: false });
+  await t.press('key-page-usage'); await t.release();
+  await expect(page.locator('[data-role=te-page-key]').nth(1)).toHaveAttribute('aria-pressed', 'true');
+  const wiped = await page.evaluate(() => window.animated);
+  expect(wiped.length).toBeGreaterThan(0);
+  expect(wiped).not.toContain('te-screen');
+  expect(await page.evaluate(() => document.querySelector('[data-role=te-screen]').getAnimations().length)).toBe(0);
+});
+
+// Each piece is clipped to its own box, but the title's white bar stands 7 px outside it: it flashed for the whole wipe.
+test('web body: halfway through a page turn the bar left of the title is not clipped', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.frozen = [];
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (keyframes, options) {
+      const animation = animate.call(this, keyframes, options);
+      if (keyframes.some?.(frame => 'clipPath' in frame)) { animation.pause(); animation.currentTime = 80; window.frozen.push(animation); }
+      return animation;
+    };
+  });
+  const { do: t } = await open(page, { native: false });
+  await t.press('key-page-usage'); await t.release();
+  await expect(page.locator('[data-role=te-page-key]').nth(1)).toHaveAttribute('aria-pressed', 'true');
+  const clip = await page.evaluate(() => {
+    const title = document.querySelector('.te-screen-title');
+    const bar = getComputedStyle(title, '::before');
+    return { clip: getComputedStyle(title).clipPath, barLeft: bar.left, frozen: window.frozen.length };
+  });
+  expect(clip.frozen).toBeGreaterThan(0);
+  expect(clip.barLeft).toBe('-7px');
+  // The box reaches 30 px past each side, so a bar 7 px outside is inside it.
+  expect(clip.clip).toMatch(/^inset\(0px -30px/);
+});
+
+// The drag compared only the model, so another subscription that shows the same model let it carry on with the old ladder.
+test('web body: a knob drag ends when the subscription changes, though the model is the same', async ({ page }) => {
+  await open(page, { native: false });
+  const shown = () => page.evaluate(() => document.querySelector('[data-role=te-detent].current')?.textContent);
+  const observed = () => page.evaluate(() => document.querySelector('[data-role=te-detent].observed')?.textContent);
+  const box = await page.locator('[data-role=te-dial]').boundingBox();
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  await page.mouse.move(x, y); await page.mouse.down();
+  await page.mouse.move(x, y - 26, { steps: 3 });
+  expect(await shown()).not.toBe(await observed());
+  await page.keyboard.press('2');
+  expect(await shown()).toBe(await observed());
+  await page.mouse.move(x, y - 52, { steps: 3 });
+  expect(await shown()).toBe(await observed());
+  await page.mouse.up();
+  expect(await shown()).toBe(await observed());
 });
 
 test('a replayed sequence neither presses twice nor changes the state', async ({ page }) => {
@@ -340,12 +420,72 @@ test('frames name parts of the layout and give a reason for every locked one', a
       expect(await receive('appearance', { ...appearance, locale })).toBe(true);
       const frame = await lastFrame(page);
       expect(frame.lamps.map(lamp => lamp.partId).filter(id => !partIds.has(id))).toEqual([]);
-      expect(frame.lamps).toHaveLength(15);
+      const empty = frame.disabled.filter(part => /^key-(sub|model)-/.test(part.partId)).length;
+      expect(frame.lamps).toHaveLength(15 - empty);
       expect(frame.disabled.map(part => part.partId).filter(id => !partIds.has(id) && !/^knob-tier-/.test(id))).toEqual([]);
       expect(frame.disabled.every(part => part.reason.length > 0)).toBe(true);
       expect(frame.a11ySummary.length).toBeGreaterThan(0);
     }
   }
+});
+
+/** Publish distinct synthetic models so an empty or small original ranking cannot collapse the requested count. */
+const withModelCount = (data, count) => {
+  const { publication } = data.details;
+  const template = publication.models[0];
+  const models = Array.from({ length: count }, (_, index) => ({
+    ...template, id: 'test-model-' + (index + 1), name: 'Test Model ' + (index + 1),
+  }));
+  data.details.publishedModels = [...(data.details.publishedModels ?? []), ...models];
+  for (const scope of ['today', 'recent7d', 'recent30d']) for (const entry of data.details.effortComparisons[scope]) {
+    entry.models = models.map((model, index) => ({ model: model.id, tokens: count - index, current: null }));
+  }
+  return data;
+};
+
+test('a model key without a model, and More without further models, is blank: disabled, no print, no lamp', async ({ page }) => {
+  for (const [count, blank] of [[0, ['key-model-1', 'key-model-2', 'key-model-3', 'key-model-more']], [2, ['key-model-3', 'key-model-more']],
+    [3, ['key-model-more']], [5, []]]) {
+    const { data } = fixture('normal');
+    await open(page, { native: true, data: withModelCount(structuredClone(data), count) });
+    const frame = await lastFrame(page);
+    for (const id of ['key-model-1', 'key-model-2', 'key-model-3', 'key-model-more']) {
+      const isBlank = blank.includes(id);
+      expect(frame.disabled.some(part => part.partId === id), count + ' ' + id + ' disabled').toBe(isBlank);
+      expect(frame.legends.some(legend => legend.partId === id), count + ' ' + id + ' print').toBe(!isBlank);
+      expect(frame.lamps.some(lamp => lamp.partId === id + '-lamp'), count + ' ' + id + ' lamp').toBe(!isBlank);
+    }
+    if (count === 5) expect(frame.legends.find(legend => legend.partId === 'key-model-more')).toMatchObject({ detail: '+2' });
+  }
+});
+
+test('a subscription key without a subscription has no lamp', async ({ page }) => {
+  await open(page, { native: true, data: scenes.empty().data });
+  const frame = await lastFrame(page);
+  const empty = frame.disabled.map(part => part.partId).filter(id => id.startsWith('key-sub-'));
+  expect(empty.length).toBeGreaterThan(0);
+  for (const id of empty) expect(frame.lamps.some(lamp => lamp.partId === id + '-lamp'), id).toBe(false);
+  expect(frame.lamps.some(lamp => lamp.partId === 'key-all-lamp')).toBe(true);
+});
+
+test('the keyboard help opens from a native key and Escape closes it and does nothing else', async ({ page }) => {
+  const { input } = await open(page, { native: true });
+  await page.evaluate(async () => {
+    const { bindTEKeyboardHelp } = await import('/src/te-keyboard-help.js');
+    bindTEKeyboardHelp(document.getElementById('cockpit'), new AbortController().signal);
+  });
+  const key = (name, modifiers = []) => input({ kind: 'key', key: name, code: name === '?' ? 'Slash' : name, modifiers, isRepeat: false });
+  const helpIsOpen = () => page.evaluate(() => document.querySelector('dialog[open]') !== null);
+  expect(await helpIsOpen()).toBe(false);
+  expect(await key('?', ['shift'])).toBe(true);
+  expect(await helpIsOpen()).toBe(true);
+  const before = await page.evaluate(() => window.sent.length);
+  expect(await key('Escape')).toBe(true);
+  expect(await helpIsOpen()).toBe(false);
+  // The key that closed the dialog was not also a page Escape (which would have acted on the screen under it).
+  expect(await page.evaluate(() => window.sent.length)).toBe(before);
+  expect(await key('Escape')).toBe(true);
+  expect(await helpIsOpen()).toBe(false);
 });
 
 test('a tier the model does not publish is named and refused', async ({ page }) => {

@@ -19,7 +19,11 @@ const slotSeconds = 30 * 60
 
 // CostSlot is the classified tokens of one row in a half hour, with one price provider when known.
 type CostSlot struct {
-	At         int64  `json:"at"` // unix seconds of the slot's start
+	At int64 `json:"at"` // unix seconds of the slot's start
+	// Hour: the local hour (as the hourly rows name it) the requests ended in. A slot is UTC and the hour local, so in a
+	// zone whose offset is not whole hours one slot can end in two hours; they are kept apart so the hourly view subtracts
+	// each request from the hour the hourly row put it in (MP-06). Empty on a slot saved before it was kept.
+	Hour       string `json:"hr,omitempty"`
 	Provider   string `json:"provider,omitempty"`
 	Input      int64  `json:"in"`
 	CacheRead  int64  `json:"cr"`
@@ -41,7 +45,7 @@ func slotOf(q request) (CostSlot, bool) {
 		return CostSlot{}, false
 	}
 	at := q.end.Unix() / slotSeconds * slotSeconds
-	return CostSlot{At: at, Provider: q.priceProvider, Input: *q.InputTokens, CacheRead: *q.CacheReadTokens, CacheWrite: *q.CacheWriteTokens, Output: max(q.out, 0)}, true
+	return CostSlot{At: at, Hour: localHour(q.end), Provider: q.priceProvider, Input: *q.InputTokens, CacheRead: *q.CacheReadTokens, CacheWrite: *q.CacheWriteTokens, Output: max(q.out, 0)}, true
 }
 
 func (r *PerfRow) addSlot(q request) {
@@ -55,7 +59,7 @@ func (r *PerfRow) addSlot(q request) {
 func (r *PerfRow) mergeSlot(s CostSlot) {
 	for i := range r.Slots {
 		x := &r.Slots[i]
-		if x.At == s.At && x.Provider == s.Provider {
+		if x.At == s.At && x.Hour == s.Hour && x.Provider == s.Provider {
 			x.Input, x.CacheRead, x.CacheWrite, x.Output = sat(x.Input, s.Input), sat(x.CacheRead, s.CacheRead), sat(x.CacheWrite, s.CacheWrite), sat(x.Output, s.Output)
 			return
 		}
@@ -64,6 +68,9 @@ func (r *PerfRow) mergeSlot(s CostSlot) {
 	sort.Slice(r.Slots, func(i, j int) bool {
 		if r.Slots[i].At != r.Slots[j].At {
 			return r.Slots[i].At < r.Slots[j].At
+		}
+		if r.Slots[i].Hour != r.Slots[j].Hour {
+			return r.Slots[i].Hour < r.Slots[j].Hour
 		}
 		return r.Slots[i].Provider < r.Slots[j].Provider
 	})
@@ -75,17 +82,36 @@ func (r *PerfRow) subSlot(q request) {
 	if !ok {
 		return
 	}
+	for _, hour := range []string{s.Hour, ""} { // "": the request was counted before slots kept their hour
+		if r.takeSlot(s, hour) {
+			return
+		}
+	}
+}
+
+func (r *PerfRow) takeSlot(s CostSlot, hour string) bool {
 	for i := range r.Slots {
 		x := &r.Slots[i]
-		if x.At != s.At || x.Provider != s.Provider || x.Input < s.Input || x.CacheRead < s.CacheRead || x.CacheWrite < s.CacheWrite || x.Output < s.Output {
+		if x.At != s.At || x.Hour != hour || x.Provider != s.Provider || x.Input < s.Input || x.CacheRead < s.CacheRead || x.CacheWrite < s.CacheWrite || x.Output < s.Output {
 			continue
 		}
 		x.Input, x.CacheRead, x.CacheWrite, x.Output = x.Input-s.Input, x.CacheRead-s.CacheRead, x.CacheWrite-s.CacheWrite, x.Output-s.Output
 		if x.Input == 0 && x.CacheRead == 0 && x.CacheWrite == 0 && x.Output == 0 {
 			r.Slots = append(r.Slots[:i], r.Slots[i+1:]...)
 		}
-		return
+		return true
 	}
+	return false
+}
+
+// hourlessSlots: the slots as sums per half hour and provider, whatever local hour their requests ended in.
+func hourlessSlots(slots []CostSlot) []CostSlot {
+	var r PerfRow
+	for _, s := range slots {
+		s.Hour = ""
+		r.mergeSlot(s)
+	}
+	return r.Slots
 }
 
 // slotsSum: the buckets of all the row's slots.
@@ -112,3 +138,11 @@ func without(b, s tokenacct.Buckets) (tokenacct.Buckets, bool) {
 
 // slotTime is the instant a slot is priced at: its start. The published windows are whole half hours.
 func slotTime(s CostSlot) time.Time { return time.Unix(s.At, 0).UTC() }
+
+// slotHourName is the local hour a slot's requests are charged to in the hourly view.
+func slotHourName(s CostSlot) string {
+	if s.Hour != "" {
+		return s.Hour
+	}
+	return localHour(slotTime(s))
+}

@@ -4,8 +4,8 @@
 // files (geometry uniforms and the material parameter table, D833). Portions of the lighting maths are derived from oyn
 // (MIT, Copyright (c) 2026 govizlora); that notice is in desktop/native/ModelPlanTEShell/LICENSE-oyn.txt and those portions keep their MIT grant.
 import Foundation
+import ModelPlanResourceLookup
 import ModelPlanTEMarks
-import ModelPlanTEWindowLayout
 
 public enum TEShellVisuals {
   public static func ringMarkURL(finish: String, points: Int, main: Bundle = .main) -> URL? {
@@ -18,8 +18,8 @@ public enum TEShellVisuals {
 
   /// URL of a bundled scene file (uniforms + params) for a theme.
   public static func sceneURL(_ theme: String, main: Bundle = .main) -> URL? {
-    TEPackagedResource.url("Scenes/\(theme).scene.json", in: "ModelPlanTEShellVisuals_ModelPlanTEShellVisuals.bundle",
-                           main: main, outsideApp: .module)
+    guard themes.contains(theme) else { return nil }
+    return ResourceLookup.file("ModelPlanTEShellVisuals", path: "Scenes/\(theme).scene.json", appURL: main.bundleURL, module: .module)
   }
 
   /// Names of the shader's material parameters, in buffer order (P[0], P[1], ...). Values live in the scene files.

@@ -1146,7 +1146,7 @@ test("Xcode selector: self-hosted needs 26.6 build 17F113, hosted keeps the imag
 
 test("packaging workflows pin Xcode 26.6 (17F113) instead of selecting the newest installed Xcode", () => {
   const dir = new URL("../../.github/workflows/", import.meta.url);
-  for (const f of ["desktop.yml", "e2e-journey.yml", "u10-candidate.yml", "macos-distribution.yml"]) {
+  for (const f of ["desktop.yml", "u10-candidate.yml", "macos-distribution.yml"]) {
     const text = fs.readFileSync(new URL(f, dir), "utf8");
     assert.doesNotMatch(text, /Select (the )?newest installed Xcode/i, `${f} selects the newest Xcode`);
     assert.doesNotMatch(text, /max\(candidates\)/, `${f} picks the max Xcode version`);
@@ -1708,8 +1708,8 @@ test("D655 step 0: a main train runs native-headless once, not again through des
   // Dropping the exclusion brings the duplicate back, and so does a second direct leg.
   assert.equal(trainNativeHeadlessRuns(train, desktop.replace("!startsWith(github.workflow_ref, '" + TRAIN_CALLER_REF + "') && ", "")), 2);
   assert.equal(trainNativeHeadlessRuns(train + "\n  again:\n    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@4357b4ddf0352ebaf9caceb47a7a7c570e63a2ff\n    with:\n      task: native-headless\n", desktop), 2);
-  // Every other desktop.yml caller (PR, push, merge group, dispatch) keeps its native-headless job: the exclusion names train.yml only.
-  assert.doesNotMatch(jobBlock(desktop, "native-headless"), /github\.event_name != 'push'/);
+  // PR, merge group and dispatch keep their native-headless job. #1477: a push leaves it to the train, only while the train is on.
+  assert.ok(/^    if: (.*)$/m.exec(jobBlock(desktop, "native-headless"))[1].endsWith(" && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on') }}"));
 });
 
 test("D617: owner-test signing runs only through the main-only macos-release sign job; the release path is unchanged", () => {

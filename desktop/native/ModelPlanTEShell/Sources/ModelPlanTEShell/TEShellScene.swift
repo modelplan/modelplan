@@ -56,6 +56,9 @@ public struct TEShellScene: Codable, Sendable {
 
   /// Throws if the renderer could not draw the scene: a draw that fails leaves the view empty.
   public func checkDrawable() throws {
+    let dimensions = uniforms["uCanvas"] ?? size
+    guard dimensions.count == 2, dimensions.allSatisfy({ Float($0).isFinite && $0 > 0 }),
+          uniforms["uOrigin"]?.count == 2 else { throw TEShellError.encode("invalid scene geometry") }
     _ = try TEShellUniforms.pack(uniforms)
     _ = try TEShellParams.pack(params)
   }

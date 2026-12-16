@@ -189,6 +189,12 @@ import ModelPlanResources
         }
         owner.checkTEUpdates = { [weak application] in application?.updateService?.checkNow() }
         owner.canCheckTEUpdates = { [weak application] in application?.updateService != nil }
+        owner.hasSubscriptions = { [weak application] in
+            guard let application else { return false }
+            if application.hasReadings { return true }
+            let consent = application.scopeConsentEntry.controller
+            return consent.settingsTools.contains { consent.isToolReading($0.tool) }
+        }
         application.settingsHost.checkTEUpdates = owner.checkTEUpdates
         owner.settings = { [weak application] in application?.settingsHost.action() }
         owner.settingsSubscriptions = { [weak application] in
@@ -345,6 +351,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     var refreshMember: ((String) -> Void)?
     var checkTEUpdates: (() -> Void)?
     var canCheckTEUpdates: (() -> Bool)?
+    var hasSubscriptions: () -> Bool = { false }
     var finishTETour: (() -> Void)?
     var deckConsent: ((String, Set<String>) -> Void)?
     var feedback: (() -> Void)?
@@ -478,6 +485,9 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         Task { @MainActor [weak self] in
             await self?.awaitPreparedBundle()
             self?.coordinator?.prewarmEnabled = true
+            // A click waits for the same bundle check and may have made its page first. That page is kept after a close
+            // like every later one (D397); without this its first close threw the Deck away.
+            self?.currentPage?.keepClearedPageAfterClose = true
             self?.coordinator?.prewarmGlance()
         }
     }
@@ -539,13 +549,15 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     /// Tests replace these to take a part away and to read the log.
     var recordDeckRefusal: @MainActor (String) -> Void = { CockpitFailureLog.record($0) }
     var makeDeck: @MainActor (CockpitAppearance, VerifiedCockpitBundle) throws -> NativeDeckMount = {
-        try NativeDeckMount(appearance: $0, bundle: $1)
+        guard StaticDockPreviewHost.hasTEFont else { throw NativeDeckResources.Failure.font }
+        return try NativeDeckMount(appearance: $0, bundle: $1)
     }
     func makePage(context: CockpitEngineContext, verified: VerifiedCockpitBundle) -> CockpitWindowController {
         let page=CockpitWindowController(bundle:verified,context:context,appearance:appearance,
             shellSession:shell,anchor:{ [weak self] in self?.anchor?() },
             statusScreen:{ [weak self] in self?.statusScreen?() },openPoint:{ [weak self] in self?.openPoint?() },
             systemSignals:systemSignals?())
+        page.hasSubscriptions = hasSubscriptions
         page.makeNativeDeck = { [weak self] in self?.nativeDeck($0, bundle: verified) }
         page.keepClearedPageAfterClose = coordinator?.prewarmEnabled == true
         page.ignitionFrame = { [weak self] in self?.ignitionFrame?() }
@@ -755,6 +767,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
             self?.recovery.didVerifyRender()
             onRenderVerified?()
         }
+        owner.coordinator?.onNothingAllowed = { [weak self] in self?.recovery.didAnswerNothingAllowed() }
         // D88: a detach, a put back or the settled open refreshes the icon highlight and the hints.
         owner.coordinator?.onShellChanged = { [weak self] in self?.onShowingChanged?() }
         owner.coordinator?.onClosed = { [weak self] in
@@ -829,8 +842,8 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         case .refreshMember(let key):owner.refreshMember?(key)
         case .deckConsent(let tool, let sources):
             owner.deckConsent?(tool, sources)
+        // A native drag already performed its feedback locally, including any late web settle.
         case .deckDetent:
-            // A native drag already performed its feedback locally, including any late web settle.
             if owner.currentPage?.hasNativeDeck != true && !owner.appearance.reduceMotion && owner.teFeel.haptics {
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
             }
@@ -887,6 +900,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     var isDetached: Bool { owner.shell.detached }
     var isInFront: Bool { owner.coordinator?.isInFront ?? true }
     var isVisibleToUser: Bool { wantsVisible && owner.coordinator?.isVisibleToUser == true }
+    var isClosing: Bool { wantsVisible && owner.coordinator?.isClosing == true }
     var deckFrame: CGRect? { wantsVisible ? owner.coordinator?.cockpitFrame : nil }
     func flashEdge() { if wantsVisible { owner.coordinator?.flashEdge() } }
     func setAttached(_ attached: Bool) { owner.coordinator?.setAttached(attached) }
@@ -903,6 +917,15 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         wantsVisible=true
         recovery.beginOpen()
         DiagnosticsLog.shared.info("cockpit", "open requested source=\(fromStatusItem ? "status-item" : "other") pending=\(showTask != nil)")
+        // D695: the click that asks for the Deck may have started its close as an outside press. Take that close back in
+        // this same turn: after the hops below it could have finished, and its end also cancels the open.
+        if owner.coordinator?.closeCanBeUndone == true {
+            CockpitTimingLog.markClick()
+            composition.dock.prepareForCockpit()
+            activate()
+            owner.coordinator?.open()
+            return
+        }
         guard showTask == nil else { return }
         // G3-42: open stages in the timing log are measured from here, before the settings hop.
         CockpitTimingLog.markClick()

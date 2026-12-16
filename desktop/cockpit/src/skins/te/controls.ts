@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { COCKPIT_RANGES } from '../../range.js';
 import { teCommonWords, tePageNames, teRangeNames, teShellKeyWords } from '../../strings/te/common.js';
+import { teHardwareWords } from '../../strings/te/hardware.js';
 import { teModelWords } from '../../strings/te/models.js';
 import { brand, brandLegend } from './brand.js';
 import { dotMatrix, effortMark } from './dot.js';
@@ -113,6 +114,15 @@ export function synchronizeActivityLamps(c: TE) {
   }
 }
 
+/** Writes a key's content only when it changed. A press held across a repaint ends on the node it began on; replacing the children takes its click away. */
+const written = new WeakMap<Element, string>();
+export function writeKey(element: Element, html: string, text = false) {
+  const next = (text ? 'text:' : 'html:') + html;
+  if (written.get(element) === next) return;
+  written.set(element, next);
+  if (text) element.textContent = html; else element.innerHTML = html;
+}
+
 /** Every key's print goes through here, so the native shell gets what this page shows (but for `teShellKeyWords`). */
 export function print<T extends TELegend>(c: TE, button: HTMLButtonElement, legend: T): T {
   c.legends.set(button, legend);
@@ -121,13 +131,13 @@ export function print<T extends TELegend>(c: TE, button: HTMLButtonElement, lege
 
 export function paintNav(c: TE, selected: QuotaRow | undefined, maxPage: number) {
   const close = c.get<HTMLButtonElement>('te-close'), all = c.get<HTMLButtonElement>('te-all');
-  close.innerHTML = icon(4) + print(c, close, { text: c.text('close'), icon: 'close' }).text;
-  all.textContent = print(c, all, { text: c.text('all') }).text;
+  writeKey(close, icon(4) + print(c, close, { text: c.text('close'), icon: 'close' }).text);
+  writeKey(all, print(c, all, { text: c.text('all') }).text, true);
   all.setAttribute('aria-pressed', String(!selected));
   const pageKey = c.get<HTMLButtonElement>('te-next');
   pageKey.disabled = maxPage === 0;
   print(c, pageKey, { text: teShellKeyWords[c.appearance.locale].next, icon: 'next' });
-  pageKey.innerHTML = icon(5) + c.text('next');
+  writeKey(pageKey, icon(5) + c.text('next'));
 }
 
 export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: boolean, visible: QuotaRow[], visiblePending: ReturnType<typeof pendingTools>) {
@@ -136,7 +146,7 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
   c.buttons('te-range-key').forEach((button, index) => {
     const value = COCKPIT_RANGES[index];
     const label = teRangeNames[c.appearance.locale][value];
-    button.textContent = print(c, button, { text: c.appearance.locale === 'en' && value !== 'today' ? value : label }).text;
+    writeKey(button, print(c, button, { text: c.appearance.locale === 'en' && value !== 'today' ? value : label }).text, true);
     button.setAttribute('aria-label', label);
     button.setAttribute('aria-pressed', String(value === c.range));
   });
@@ -152,13 +162,12 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
     const mark = row ? brandID(row) : detectedOnly?.id;
     const { text } = print(c, button, { text: String(index + 1), ...(mark === undefined ? {} : brandLegend(mark, name)),
       ...(mark === undefined || button.dataset.exhausted === 'true' ? { dimmed: true } : {}) });
-    const content = `<b>${text}</b>${mark === undefined ? '' : brand(mark, name)}<i class="te-running-lamp" aria-hidden="true"></i>`;
-    if (button.innerHTML !== content) button.innerHTML = content;
+    writeKey(button, `<b>${text}</b>${mark === undefined ? '' : brand(mark, name)}<i class="te-running-lamp" aria-hidden="true"></i>`);
   });
   c.buttons('te-page-key').forEach((button, index) => {
     const name = tePageNames[c.appearance.locale][index];
     print(c, button, { text: index === 2 ? teShellKeyWords[c.appearance.locale].where : name, icon: ['quota', 'usage', 'where', 'models'][index] });
-    button.innerHTML = icon(index) + name;
+    writeKey(button, icon(index) + name);
     button.setAttribute('aria-pressed', String(index === c.screenPage));
   });
   c.modelButtons.forEach((button, index) => {
@@ -167,19 +176,34 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
     button.setAttribute('aria-pressed', String(index === 3 ? c.more : !!entry && entry.model.id === c.modelID));
     const parts = entry?.model.name.match(/^(.*?)(?:[- ]([A-Za-z][A-Za-z-]*))$/);
     if (index === 3) {
-      const { text, detail } = print<TELegend>(c, button, { text: c.text('more'), ...(c.models.length > 3 ? { detail: '+' + (c.models.length - 3) } : {}) });
-      button.innerHTML = `<span class="te-model-window">${text}${detail ? ' ' + detail : ''}</span>`;
+      if (button.disabled) {
+        c.legends.delete(button);
+        writeKey(button, '');
+      } else {
+        const { text, detail } = print<TELegend>(c, button, { text: c.text('more'), detail: '+' + (c.models.length - 3) });
+        writeKey(button, `<span class="te-model-window">${text} ${detail}</span>`);
+      }
     } else if (entry) {
       const { text, detail, recommended } = print<TELegend>(c, button, { text: parts ? parts[1] + '\n' + parts[2] : entry.model.name, detail: effortMark(entry.current),
         ...(entry.current === entry.model.recommended ? { recommended: true } : {}) });
       const [name, rest = ''] = text!.split('\n');
-      button.innerHTML = `<span class="te-model-window"><span>${html(name)}</span>
-        <span class="te-model-bottom"><span>${html(rest)}</span><b>${recommended ? '<i class="star">★</i>' : ''}${detail}</b></span></span>`;
+      writeKey(button, `<span class="te-model-window"><span>${html(name)}</span>
+        <span class="te-model-bottom"><span>${html(rest)}</span><b>${recommended ? '<i class="star">★</i>' : ''}${detail}</b></span></span>`);
     } else {
       c.legends.delete(button);
-      button.innerHTML = '';
+      writeKey(button, '');
     }
-    button.title = index === 3 ? c.text('moreModels') : entry?.model.name ?? '';
+    // A blank key prints nothing, so its name and its disabled reason live in the accessibility metadata only:
+    // aria-label names it and the title (also the tooltip, as More has always had) gives the reason.
+    if (button.disabled) {
+      const waiting = !c.models.length && c.rows.some(row => row.consent);
+      const words = teHardwareWords[c.appearance.locale];
+      button.setAttribute('aria-label', index === 3 ? c.text('moreModels') : `${tePageNames[c.appearance.locale][3]} ${index + 1}`);
+      button.title = waiting ? words.locked : words.noMoreModels;
+    } else {
+      button.removeAttribute('aria-label');
+      button.title = index === 3 ? c.text('moreModels') : entry?.model.name ?? '';
+    }
   });
 }
 

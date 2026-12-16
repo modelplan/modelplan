@@ -5,6 +5,21 @@ import XCTest
 @testable import ModelPlanTEShell
 
 final class TEShellDynamicRenderTests: XCTestCase {
+  func testIdleDeckKeepsTheNeedleAtNoonWithoutATier() throws {
+    let layout = try deck()
+    for theme in TEShellScene.themes {
+      let scene = try TEShellScene.bundled(theme)
+      let idle = TEShellDynamicUniforms(scene: scene, frame: .rest, layout: layout, dpr: 2)
+      XCTAssertEqual(idle.overlay[2], 1)
+      XCTAssertEqual(idle.overrides["uKnob"]?[2], 0)
+      for index in 0..<Int(idle.overlay[0]) {
+        let lamp = 8 + index * 8
+        XCTAssertEqual(idle.overlay[lamp + 4], 0, "no core")
+        XCTAssertEqual(idle.overlay[lamp + 6], 0, "no glow")
+      }
+    }
+  }
+
   func testD833MetalDrawsPressureNeedleLeverFocusAndSeparateLampLayers() throws {
     guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device on this runner") }
     let renderer = try TEShellRenderer(device: device)
@@ -42,6 +57,44 @@ final class TEShellDynamicRenderTests: XCTestCase {
       XCTAssertTrue(changed(408, 32), "range lever")
       XCTAssertTrue(changed(58, 149.5), "focus outline")
       XCTAssertEqual(pixel(image, -50, -50).a, 0)
+    }
+  }
+
+  /// A model key with no model (and More with no further models) is the page key's blank disabled face: no model window.
+  func testBlankModelKeysTakeTheDisabledPath() throws {
+    let layout = try deck()
+    for theme in TEShellScene.themes {
+      let scene = try TEShellScene.bundled(theme)
+      let boxes = try XCTUnwrap(scene.uniforms["uB"]), settled = try XCTUnwrap(scene.uniforms["uBP"])
+      func material(_ id: String, _ profiles: [Double]) throws -> Double {
+        let rect = try XCTUnwrap(layout.parts.first { $0.id == id }).rect
+        let at = try XCTUnwrap(stride(from: 0, to: boxes.count - 3, by: 4).first {
+          boxes[$0] == rect.x && boxes[$0+1] == rect.y && boxes[$0+2] == rect.w && boxes[$0+3] == rect.h
+        })
+        return profiles[at + 2]
+      }
+      let ids: Set<String> = ["key-model-3", "key-model-more"]
+      let visible: Set<String> = ["key-model-2-lamp", "key-model-3-lamp", "key-model-more-lamp"]
+      let orange = TEShellAnimator.LampFrame(core: .orange, glowColor: .orange, glowOpacity: 1)
+      let frame = TEShellAnimator.Frame(lamps: ["key-model-3-lamp": orange],
+          pressDepth: ["key-model-3": 0.6, "key-model-more": 1], knobAngle: nil, leverPosition: nil,
+          focus: "key-model-3", visibleLamps: visible, disabledLampParents: ids, blankKeys: ids)
+      let uniforms = TEShellDynamicUniforms(scene: scene, frame: frame, layout: layout, dpr: 2)
+      let blank = try XCTUnwrap(uniforms.overrides["uBP"])
+      XCTAssertEqual(uniforms.overlay[0], 1, "no lens or core for either blank model key")
+      XCTAssertEqual(uniforms.overlay[1], 0, "no stale focus mark on a blank key")
+      let expected = TEShellAnimator.Frame(lamps: [:], pressDepth: [:], knobAngle: nil, leverPosition: nil,
+          focus: nil, visibleLamps: ["key-model-2-lamp"], disabledLampParents: ids, blankKeys: ids)
+      XCTAssertEqual(blank, TEShellDynamicUniforms(scene: scene, frame: expected, layout: layout, dpr: 2).overrides["uBP"],
+                     "stale press movement has no effect on the blank faces")
+      let page = try material("key-next", settled)
+      XCTAssertNotEqual(try material("key-model-3", settled), page, "a model key has its own material at rest")
+      XCTAssertEqual(try material("key-model-3", blank), page)
+      XCTAssertEqual(try material("key-model-more", blank), page)
+      XCTAssertEqual(try material("key-model-1", blank), try material("key-model-1", settled))
+      XCTAssertEqual(try material("key-model-2", blank), try material("key-model-2", settled))
+      let rest = TEShellDynamicUniforms(scene: scene, frame: .rest, layout: layout, dpr: 2)
+      XCTAssertEqual(rest.overrides["uBP"], settled)
     }
   }
 

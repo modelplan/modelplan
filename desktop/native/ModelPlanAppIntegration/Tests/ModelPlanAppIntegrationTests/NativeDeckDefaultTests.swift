@@ -31,7 +31,8 @@ import XCTest
         try PropertyListSerialization.data(fromPropertyList: ["CFBundleIdentifier": "ai.modelplan.test", "CFBundlePackageType": "APPL"],
                                            format: .xml, options: 0).write(to: app.appendingPathComponent("Contents/Info.plist"))
         var built = try XCTUnwrap(TEWindowLayoutResource.deckURL)
-        while built.pathExtension != "bundle" { built.deleteLastPathComponent() }
+        while built.pathExtension != "bundle", built.path != "/" { built.deleteLastPathComponent() }
+        guard built.pathExtension == "bundle" else { throw CocoaError(.fileNoSuchFile) }
         for name in Self.parts.keys where name != missing {
             let bundle = "\(name)_\(name).bundle"
             var source = built.deletingLastPathComponent().appendingPathComponent(bundle)
@@ -70,7 +71,7 @@ import XCTest
     private func built(_ owner: CockpitConsoleOwner, edition: String = "official") throws -> CockpitWindowController {
         let page = owner.makePage(context: try .init(sessionID: UUID(), storeEpoch: "test", generation: 1), verified: try cockpit(edition))
         page.prewarm()
-        addTeardownBlock { @MainActor in page.discard() }
+        addTeardownBlock { await MainActor.run { page.discard() } }
         return page
     }
 
@@ -86,21 +87,25 @@ import XCTest
         guard MTLCreateSystemDefaultDevice() != nil else { throw XCTSkip("no Metal device on this runner") }
     }
 
-    func testTheNativeDeckIsTheDefaultAndNoOldSettingBringsTheWebHullBack() throws {
+    func testD695DeckPageDefaultsToNativeRegardlessOfObsoleteShellSettings() throws {
         try needsMetal()
         let defaults = UserDefaults.standard, key = "teNativeShell"
-        let stored = defaults.object(forKey: key), arguments = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+        let arguments = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+        let suiteName = "ai.modelplan.test.native-default." + UUID().uuidString
+        let stored = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defaults.addSuite(named: suiteName)
         func launch(_ domain: [String: Any]) {
             // Setting a volatile domain that exists already raises.
             defaults.removeVolatileDomain(forName: UserDefaults.argumentDomain)
             defaults.setVolatileDomain(domain, forName: UserDefaults.argumentDomain)
         }
         defer {
-            defaults.set(stored, forKey: key)
+            defaults.removeSuite(named: suiteName)
+            stored.removePersistentDomain(forName: suiteName)
             launch(arguments)
         }
         for (note, old, argument) in [("none", nil, nil), ("stored", false, nil), ("argument", nil, "NO")] as [(String, Bool?, String?)] {
-            defaults.set(old, forKey: key)
+            stored.set(old, forKey: key)
             var domain = arguments
             domain[key] = argument
             launch(domain)

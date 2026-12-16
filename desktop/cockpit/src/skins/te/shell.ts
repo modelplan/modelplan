@@ -17,13 +17,12 @@ import { after, createTE } from './state.js';
 import { resetTape, wireTape } from './tape-input.js';
 import { mountTETour } from './tour.js';
 import { pendingTools } from './overlays/consent.js';
-import { nextUsageDeadline } from './usage.js';
+import { countedDay, nextUsageDeadline } from './usage.js';
 
 export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm, port?: HardwarePort) {
   const c = createTE(root, actions, form);
   c.pages = createPages();
-  let deliveredAt = 0;
-  c.refresh = () => { refresh(c, deliveredAt); c.hardware?.changed(); };
+  c.refresh = () => { refresh(c, countedDay(c.model?.data.calculatedOn)); c.hardware?.changed(); };
   c.act = (action, button) => act(c, action, button);
   buildControls(c);
   c.screen = c.get('te-screen');
@@ -104,6 +103,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
       if (c.managedSubscriptions) { c.actions.action('openSettingsRow', tool); return; }
       if (c.screenPage !== 0) { c.pages.models.onLeave(); c.screenPage = 0; }
       c.scope = 'consent:' + tool;
+      resetDial();
       resetTape(c); c.preview = null; c.more = false; c.alerts = false; c.modelID = ''; c.gap = null;
       c.refresh();
     },
@@ -111,7 +111,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
     news(items) { newsClock.host(items); if (c.model) c.refresh(); },
     detected(tools) {
       const selected = c.scope.startsWith('consent:') ? c.scope.slice(8) : '';
-      if (selected && c.detected.some(tool => tool.id === selected) && !tools.some(tool => tool.id === selected && tool.detected)) c.scope = 'all';
+      if (selected && c.detected.some(tool => tool.id === selected) && !tools.some(tool => tool.id === selected && tool.detected)) { c.scope = 'all'; resetDial(); }
       c.detected = tools; c.refresh();
     },
     clear() {
@@ -128,8 +128,6 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
     hardware: c.hardware,
     render(value: DeckModel) {
       c.model = value;
-      deliveredAt = value.now;
-      for (const page of c.pages.list) page.onDelivery?.(value.now);
       c.refresh();
     },
     dispose() { c.abort.abort(); },
