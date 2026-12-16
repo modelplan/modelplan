@@ -469,6 +469,10 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 	if err := p.eraseGuard.Check(); err != nil {
 		return err
 	}
+	// P2-30: before the early return below, which a tool that never had a cache would take.
+	if err := eraseReadSchedule(p.Cache, tool); err != nil {
+		return err
+	}
 	if tool == "codex" {
 		// Sampling 11-20 S1 follow-up: disconnecting Codex or erasing any of its scopes leaves
 		// nothing decoded from its rollouts in memory, and voids the memo writes of scans begun

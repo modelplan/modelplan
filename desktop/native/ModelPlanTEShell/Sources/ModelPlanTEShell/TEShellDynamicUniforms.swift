@@ -21,7 +21,10 @@ struct TEShellDynamicUniforms {
   var overlay: [Float] = Array(repeating: 0, count: 8 + 8 * lampSlots)
 
   init(scene: TEShellScene, frame: TEShellAnimator.Frame, layout: TELayout.Surface?, dpr: Double) {
-    if let angle = frame.knobAngle, angle.isFinite, var knob = scene.uniforms["uKnob"], knob.count == 4 {
+    // The white line belongs to the physical knob, even before the page has a model.
+    let angle = frame.knobAngle ?? 0
+    if (frame.knobAngle != nil || layout?.parts.contains(where: { $0.kind == .knob }) == true),
+       angle.isFinite, var knob = scene.uniforms["uKnob"], knob.count == 4 {
       knob[2] = angle * .pi / 180
       overrides["uKnob"] = knob
       overlay[2] = 1
@@ -36,13 +39,26 @@ struct TEShellDynamicUniforms {
       overrides["uKnob"] = knob
     }
     if var profiles = scene.uniforms["uBP"], profiles.count >= 4 {
+      func profileIndex(_ id: String) -> Int? {
+        guard let part = byID[id], part.kind == .key else { return nil }
+        return stride(from: 0, to: min(boxes.count, profiles.count) - 3, by: 4).first(where: {
+          boxes[$0] == part.rect.x && boxes[$0+1] == part.rect.y &&
+          boxes[$0+2] == part.rect.w && boxes[$0+3] == part.rect.h
+        })
+      }
       for (id, depth) in frame.pressDepth {
-        guard let part = byID[id], part.kind == .key,
-              let key = stride(from: 0, to: min(boxes.count, profiles.count) - 3, by: 4).first(where: {
-                boxes[$0] == part.rect.x && boxes[$0+1] == part.rect.y &&
-                boxes[$0+2] == part.rect.w && boxes[$0+3] == part.rect.h
-              }) else { continue }
+        guard let key = profileIndex(id) else { continue }
         profiles[key + 3] = depth
+      }
+      // A key without a model takes the face material of the page key that cannot be pressed: grey face, shallow
+      // hole edge, and no screen window (the window belongs to the model material alone).
+      if let page = profileIndex("key-next") {
+        for id in frame.blankKeys where id.hasPrefix("key-model-") {
+          if let key = profileIndex(id) {
+            profiles[key + 2] = profiles[page + 2]
+            profiles[key + 3] = 0
+          }
+        }
       }
       overrides["uBP"] = profiles
     }
@@ -60,7 +76,7 @@ struct TEShellDynamicUniforms {
         overrides["uThumb"] = moved
       }
     }
-    if let id = frame.focus, let part = byID[id] {
+    if let id = frame.focus, !frame.blankKeys.contains(id), let part = byID[id] {
       let r = part.rect
       let inset: Float = part.kind == .knob ? 3 : part.kind == .slider ? 1 : 2
       let darkFinish = scene.uniforms["uNight"]?.first == 1
@@ -70,7 +86,10 @@ struct TEShellDynamicUniforms {
       overlay[3] = part.kind == .knob ? Float(r.w / 2) : 4
       overlay.replaceSubrange(4..<8, with: [r.x, r.y, r.w, r.h].map(Float.init))
     }
-    let lamps = parts.filter { $0.kind == .lamp && (frame.visibleLamps?.contains($0.id) ?? true) }.prefix(Self.lampSlots)
+    let lamps = parts.filter { part in
+      part.kind == .lamp && !frame.blankKeys.contains(part.parent ?? part.id)
+        && (frame.visibleLamps?.contains(part.id) ?? true)
+    }.prefix(Self.lampSlots)
     overlay[0] = Float(lamps.count)
     for (index, part) in lamps.enumerated() {
       let rect = part.rect, lamp = frame.lamps[part.id]

@@ -197,6 +197,19 @@ func TestSystemReadIsCachedAndFollowsChanges(t *testing.T) {
 	}
 }
 
+func TestRefreshMakesTheNextRequestReadTheSystemAgain(t *testing.T) {
+	now := time.Unix(1000, 0)
+	reads := 0
+	text := fixture(t, "scutil-off.txt")
+	r := &Resolver{Getenv: func(string) string { return "" }, Now: func() time.Time { return now }, ReadSystem: func() string { reads++; return text }}
+	proxyFor(t, r, "https://a.example/")
+	text = fixture(t, "scutil-manual.txt")
+	r.Refresh()
+	if got := proxyFor(t, r, "https://a.example/"); got != "http://proxy.example.com:7891" || reads != 2 {
+		t.Fatalf("refresh: %q %d", got, reads)
+	}
+}
+
 func TestSystemIsReadOnlyOnMacAndFromAFixedPath(t *testing.T) {
 	var ran []string
 	run := func(name string, args ...string) string {

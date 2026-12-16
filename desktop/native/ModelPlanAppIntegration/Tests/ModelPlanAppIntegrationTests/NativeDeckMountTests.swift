@@ -8,6 +8,15 @@ import XCTest
 @testable import ModelPlanAppIntegration
 
 @MainActor final class NativeDeckMountTests: XCTestCase {
+    func testNoModelDoesNotLightOrEmphasizeATier() throws {
+        _ = NSApplication.shared
+        let deck = try NativeDeckMount(appearance: .init(theme: .day, locale: .en, profile: .full, skin: .teSilver))
+        deck.apply(.init(context: "fixture", viewRevision: 1, lamps: [], disabled: [],
+                         recommendedTier: .h, a11ySummary: "No model"))
+        XCTAssertNil(deck.controls.currentTier)
+        XCTAssertNil(deck.controls.recommendedTier)
+    }
+
     func testLCDEnvelopeExcludesKeysAndSeams() throws {
         _ = NSApplication.shared
         let deck = try NativeDeckMount(appearance: .init(theme: .day, locale: .en, profile: .full, skin: .teSilver))
@@ -27,6 +36,96 @@ import ModelPlanShellInterface
 import ScreenCaptureKit
 
 extension NativeDeckMountTests {
+    #if MODELPLAN_TEST_ONLY_SPI
+    func testReleaseDuringCloseCannotCommitAndReversalStartsClean() throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let html = Data("<!doctype html><title>deck</title>".utf8)
+        try html.write(to: root.appendingPathComponent("index.html"))
+        let manifest = try JSONSerialization.data(withJSONObject: [
+            "schemaVersion": 1, "edition": "official", "interfaceOnly": true,
+            "files": ["index.html": VerifiedCockpitBundle.digest(html)]])
+        try manifest.write(to: root.appendingPathComponent("bundle-manifest.json"))
+        let bundle = try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
+        let appearance = CockpitAppearance(theme: .day, locale: .en, profile: .full, reduceMotion: false, skin: .teSilver)
+        let page = CockpitWindowController(bundle: bundle,
+            context: try .init(sessionID: UUID(), storeEpoch: "test", generation: 1),
+            appearance: appearance, anchor: { CGRect(x: 300, y: 700, width: 20, height: 20) })
+        defer { page.discard() }
+        let deck = try NativeDeckMount(appearance: appearance)
+        page.makeNativeDeck = { _ in deck }
+        page.verificationIgnoreDesktopOcclusion = true
+        page.open()
+        XCTAssertTrue(page.hasNativeDeck)
+        var events = [HardwareInputEvent]()
+        deck.onInput = { events.append($0.event) }
+        let frame = HardwareFrame(context: "close", viewRevision: 1, lamps: [], disabled: [],
+                                  currentTier: .h, sliderPosition: 0, a11ySummary: "")
+        deck.apply(frame)
+        let lever = try XCTUnwrap(deck.input.parts["range-lever"])
+        let right = CGPoint(x: lever.bounds.maxX - 1, y: lever.bounds.midY)
+        deck.input.begin(lever, at: right, forceTouch: true)
+        page.closeAnimated()
+        events.removeAll()
+        deck.apply(frame)
+        deck.input.end(lever, at: right)
+        XCTAssertFalse(lever.accessibilityPerformIncrement())
+        XCTAssertTrue(events.isEmpty)
+        page.open()
+        events.removeAll()
+        deck.input.end(lever, at: right)
+        XCTAssertTrue(events.isEmpty)
+        XCTAssertTrue(lever.accessibilityPerformIncrement())
+        XCTAssertEqual(events.last, .slider(.init(partId: lever.id, phase: .committed, position: 1)))
+    }
+
+    func testNativePageWaitsForKnownSubscriptionsBeforeFirstReading() async throws {
+        let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../").standardizedFileURL
+        let root = repo.appendingPathComponent("desktop/cockpit/.tmp/official")
+        guard let manifest = try? Data(contentsOf: root.appendingPathComponent("bundle-manifest.json")) else {
+            throw XCTSkip("Requires the official cockpit bundle")
+        }
+        _ = NSApplication.shared
+        let bundle = try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let owner = CockpitConsoleOwner(bundle: root, settingsStore: try SettingsStore(url: directory.appendingPathComponent("settings.json")))
+        owner.appearance = .init(theme: .day, locale: .zhCN, profile: .full, reduceMotion: true, skin: .teSilver)
+        for connected in [true, false] {
+            owner.hasSubscriptions = { connected }
+            let page = owner.makePage(context: try CockpitEngineContext(sessionID: UUID(), storeEpoch: "test", generation: 1), verified: bundle)
+            defer { page.discard() }
+            page.verificationIgnoreDesktopOcclusion = true
+            page.prewarm()
+            let web = try XCTUnwrap(page.verificationWebView)
+            for _ in 0..<250 where page.queryTicket == nil { try await Task.sleep(for: .milliseconds(20)) }
+            XCTAssertNotNil(page.queryTicket)
+            page.open()
+            XCTAssertEqual(page.verificationShellState?.busy, connected)
+            let body = try await web.evaluateJavaScript("document.body.innerText") as? String
+            XCTAssertEqual(body?.contains("正在读取额度"), connected)
+            XCTAssertEqual(body?.contains("还没有订阅"), !connected)
+            let window = try XCTUnwrap(page.window)
+            let deck = try XCTUnwrap(window.contentView?.subviews.compactMap { $0 as? NativeDeckMount }.first)
+            for _ in 0..<100 where deck.lastFrame == nil { try await Task.sleep(for: .milliseconds(10)) }
+            deck.input.fullKeyboardAccess = { false }
+            let point = CGPoint(x: window.frame.midX, y: window.frame.midY)
+            for button in [NSEvent.EventType.leftMouseDown, .rightMouseDown, .otherMouseDown] {
+                let tab = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                    timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "\t",
+                    charactersIgnoringModifiers: "\t", isARepeat: false, keyCode: 48))
+                XCTAssertTrue(deck.routeKey(tab))
+                XCTAssertNotNil(deck.input.focusRing)
+                page.localPress(in: window, at: point, eventType: button)
+                XCTAssertNil(deck.input.focusRing)
+            }
+        }
+    }
+    #endif
+
     func testMountedOfficialPage() async throws {
         guard let path = ProcessInfo.processInfo.environment["TE_DECK_PROOF"] else {
             throw XCTSkip("Opt-in native window proof")
@@ -45,14 +144,12 @@ extension NativeDeckMountTests {
         let savedPolicy = app.activationPolicy()
         app.setActivationPolicy(.regular)
         defer { app.setActivationPolicy(savedPolicy) }
-        let defaults = UserDefaults.standard
-        let previous = defaults.object(forKey: "teNativeShell")
-        defer { defaults.set(previous, forKey: "teNativeShell") }
+        let makeDeck = owner.makeDeck
         let edgeCases = ProcessInfo.processInfo.environment["TE_DECK_PRINT_STATES"] == "1"
         let names = edgeCases ? ["silver", "L", "M", "XH", "MAX"] : ["silver", "black", "silver-en", "off"]
         for name in names {
             let recommendation = HardwareTier(rawValue: name)
-            defaults.set(name != "off", forKey: "teNativeShell")
+            owner.makeDeck = name == "off" ? { _, _ in throw NativeDeckResources.Failure.device } : makeDeck
             let english = name == "silver-en"
             let dark = name == "black"
             owner.appearance = .init(theme: dark ? .night : .day, locale: english ? .en : .zhCN, profile: .full,
