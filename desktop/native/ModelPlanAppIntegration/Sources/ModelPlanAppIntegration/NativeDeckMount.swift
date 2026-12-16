@@ -13,11 +13,15 @@ import WebKit
     let metal: TEShellView
     let lcd: LCDHostView
     let controls = TEControlLayer()
+    let tourOverlay: DeckTourOverlay
     var onInput: ((HardwareInput) -> Void)?
     var nextPointer: () -> Int = { 0 }
     lazy var input = DeckInput(deck: self)
     func routeKey(_ event: NSEvent) -> Bool { input.route(event) }
-    func setInputSuspended(_ suspended: Bool) { input.setSuspended(suspended) }
+    func setInputSuspended(_ suspended: Bool) {
+        tourOverlay.isHidden = suspended
+        input.setSuspended(suspended)
+    }
     func pointerPressed() { input.pointerPressed() }
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -43,6 +47,7 @@ import WebKit
         else { throw NativeDeckResources.Failure.shader }
         metal = shell
         lcd = LCDHostView(surface: deck)
+        tourOverlay = DeckTourOverlay(surface: deck, hullRadius: shell.scene.uniforms["uPlateR"]?.first ?? 15)
         super.init(frame: .zero)
         wantsLayer = true
         layer?.masksToBounds = true
@@ -52,6 +57,8 @@ import WebKit
         addSubview(metal)
         addSubview(lcd)
         addSubview(controls)
+        tourOverlay.wantsLayer = true
+        addSubview(tourOverlay)
         controls.bundle = bundle
         controls.surface = deck
         controls.presentation = appearance
@@ -78,6 +85,8 @@ import WebKit
         lcd.place(scale: scale)
         controls.frame = self.bounds
         controls.bounds = surfaceBounds
+        tourOverlay.frame = self.bounds
+        tourOverlay.bounds = surfaceBounds
     }
 
     func update(_ appearance: CockpitAppearance) {
@@ -93,6 +102,7 @@ import WebKit
     func clear() {
         input.clear()
         lastFrame = nil
+        tourOverlay.tour = nil
         controls.legends = []
         controls.range = nil
         controls.currentTier = nil
@@ -108,6 +118,7 @@ import WebKit
             controls.legends = []
         }
         lastFrame = frame
+        tourOverlay.tour = frame.tour
         if let legends = frame.legends { controls.legends = legends }
         controls.currentTier = frame.currentTier
         controls.recommendedTier = frame.currentTier == nil ? nil : frame.recommendedTier
@@ -130,12 +141,15 @@ import WebKit
         let hardware = HardwareFrame(context: frame.context, viewRevision: frame.viewRevision, lamps: lamps,
                                      disabled: frame.disabled, a11ySummary: frame.a11ySummary)
         controls.range = frame.sliderPosition
-        // A model key that is disabled and prints nothing has no model behind it.
-        let printed = Set(controls.legends.map(\.partId))
-        let blank = Set(frame.disabled.map(\.partId).filter { $0.hasPrefix("key-model-") && !printed.contains($0) })
         metal.apply(hardware: hardware, pressed: input.pressed, knobAngle: angle,
                     leverPosition: input.lever.position, focus: input.focusRing,
-                    reduceMotion: presentation.reduceMotion || presentation.teMotionOff, blankKeys: blank)
+                    reduceMotion: presentation.reduceMotion || presentation.teMotionOff, blankKeys: blankModelKeys)
+    }
+
+    // A physical model key is empty only when the page marks it unavailable and supplies no legend.
+    var blankModelKeys: Set<String> {
+        let printed = Set(controls.legends.map(\.partId))
+        return Set(controls.disabled.filter { $0.hasPrefix("key-model-") && !printed.contains($0) })
     }
 }
 

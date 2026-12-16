@@ -86,7 +86,6 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
 
   function disabled(): HardwareDisabledPart[] {
     const words = teHardwareWords[c.appearance.locale];
-    if (locked()) return [...parts.keys(), 'range-lever'].map(partId => ({ partId, reason: words.tour }));
     const waiting = !c.models.length && c.rows.some(row => row.consent);
     const list: HardwareDisabledPart[] = [];
     for (const [partId, button] of parts) {
@@ -117,8 +116,10 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
     const currentTier = dial.disabled ? undefined : tierOf(dialModel(c)?.current);
     const previewTier = dial.disabled || c.holdingDial ? undefined : tierOf(c.preview);
     const recommendedTier = tierOf(dialModel(c)?.model.recommended);
+    const tour = c.tour.frame();
     const frame: HardwareFrame = {
       ...current, lamps: lamps(), disabled: disabled(), legends: legends(),
+      ...(tour ? { tour: { ...tour, lockReason: teHardwareWords[c.appearance.locale].tour } } : {}),
       ...(currentTier ? { currentTier } : {}), ...(previewTier ? { previewTier } : {}), ...(recommendedTier ? { recommendedTier } : {}),
       sliderPosition: COCKPIT_RANGES.indexOf(c.range),
       a11ySummary: [c.top, c.get('te-dot')].map(element => element.getAttribute('aria-label')).filter(Boolean).join(' · '),
