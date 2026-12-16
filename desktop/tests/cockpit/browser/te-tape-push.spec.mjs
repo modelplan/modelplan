@@ -36,7 +36,7 @@ async function open(page, look = {}, customize = () => {}, fixture = 'normal') {
   const band = await page.locator('.te-tape-overlay').boundingBox();
   const plate = page.locator('.te-tape-preview .te-badge');
   return {
-    receive, today, band, plate, y: band.y + 12,
+    receive, send, data, today, band, plate, y: band.y + 12,
     tape: page.locator('[data-role=quota-tape]'), line: page.locator('[data-role=tape-handle]'), ghost: page.locator('.te-range-ghost'),
     range: () => page.locator('[data-role=te-range-key][aria-pressed=true]').getAttribute('data-act'),
     said: action => page.evaluate(name => window.sent.filter(message => message.action === name).map(message => message.key), action),
@@ -51,6 +51,11 @@ async function open(page, look = {}, customize = () => {}, fixture = 'normal') {
   };
 }
 const x = locator => locator.evaluate(element => element.getBoundingClientRect().x);
+// Resolve the cursor and read its geometry in one browser task. The ruler renders new nodes during motion.
+const cursorX = page => page.evaluate(() => {
+  const cursor = document.querySelector('[data-role=tape-handle]');
+  return cursor && !cursor.hidden ? cursor.getBoundingClientRect().x : null;
+});
 
 test('a push at the end widens the range once, the moment and the faint line stay, Esc restores it', async ({ page }) => {
   const deck = await open(page);
@@ -134,32 +139,32 @@ test('with motion: the ruler yields, zooms around now and lands; the tap is sent
   const shot = name => pictures ? page.screenshot({ path: pictures + '/' + name + '.png' }) : page.screenshot();
   await deck.reachEnd();
   await shot('1-end');
-  const end = deck.band.x + deck.band.width, rested = await x(deck.line);
+  const end = deck.band.x + deck.band.width, rested = await cursorX(page);
   await page.mouse.move(end + 20, deck.y);
-  expect(rested - await x(deck.line)).toBeCloseTo(4.5, 0);
+  expect(rested - await cursorX(page)).toBeCloseTo(4.5, 0);
   await shot('2-push');
+  // Hold the zoom at an intermediate frame as soon as the push starts it.
+  await page.evaluate(() => {
+    window.addEventListener('pointermove', () => {
+      const screen = document.querySelector('[data-role=te-screen]');
+      const zoom = screen.getAnimations().find(animation => animation.effect?.getTiming().duration === 220);
+      if (zoom) { zoom.pause(); zoom.currentTime = 70; window.zoom = zoom; }
+    }, { once: true });
+  });
   await page.mouse.move(end + 27, deck.y);
   expect(await deck.range()).toBe('7d');
-  // Hold the change at 40 % of its time for the picture; the loop paints it.
-  await page.locator('[data-role=te-screen]').evaluate(screen => {
-    const zoom = screen.getAnimations().find(animation => animation.effect?.getTiming().duration === 220);
-    if (zoom) { zoom.pause(); zoom.currentTime = 70; window.zoom = zoom; }
-  });
   expect(await page.evaluate(() => !!window.zoom)).toBe(true);
-  await page.waitForTimeout(60);
+  await expect.poll(() => cursorX(page)).toBeLessThan(end - 20);
   await shot('3-zoom');
-  const passing = await x(deck.line);
-  expect(passing).toBeLessThan(end - 20);
-  expect(passing).toBeGreaterThan(deck.band.x + deck.band.width / 7 + 20);
+  expect(await cursorX(page)).toBeGreaterThan(deck.band.x + deck.band.width / 7 + 20);
   await page.evaluate(() => window.zoom.finish());
-  await expect.poll(() => x(deck.line)).toBeCloseTo(deck.band.x + deck.band.width / 7, 0);
+  await expect.poll(() => cursorX(page)).toBeCloseTo(deck.band.x + deck.band.width / 7, 0);
   await page.mouse.up();
   await shot('4-after');
   expect(await deck.said('deckDetent')).toHaveLength(1);
   await page.keyboard.press('Escape');
-  await page.locator('[data-role=te-screen]').evaluate(screen => screen.getAnimations().forEach(animation => animation.finish()));
   await expect(deck.line).toBeHidden();
-  await page.waitForTimeout(200);
+  await expect(deck.tape.locator('[data-tick]')).toHaveCount(0);
   await shot('5-now');
   expect(await deck.range()).toBe('today');
 });
@@ -173,7 +178,8 @@ test('Home tape keeps a long accessible name in its own column in both finishes 
       await open(page, { theme, locale }, data => {
         data.projection.rows.find(row => row.id === 'zcode').name = { en: name, zh: name };
       });
-      const label = page.locator('.te-tape-lane > span').filter({ hasText: name });
+      const lane = page.getByRole('group', { name, exact: true });
+      const label = lane.locator(':scope > span');
       await expect(label).toHaveAttribute('title', name);
       const bounds = await label.evaluate(el => ({
         ellipsis: getComputedStyle(el).textOverflow, clipped: el.scrollWidth > el.clientWidth,
@@ -217,12 +223,31 @@ test('TS-13 a wheel notch and Shift Right both advance three hours on the seven-
 
 test('TS-11 hovering displays the time without starting a preview', async ({ page }) => {
   const deck = await open(page, { reduceMotion: false });
+  const tip = page.locator('.te-tape-tip');
   await page.mouse.move(deck.band.x + deck.band.width / 4, deck.y);
-  await expect(page.locator('.te-tape-tip')).toHaveText(/18:00/);
+  await expect(tip).toHaveText(/18:00/);
+  await expect(tip).toBeVisible();
+  await expect(deck.line).toHaveAttribute('data-hover', 'true');
+  const help = page.locator('.te-tape-help');
+  await expect(help).toHaveText('拖动或按 ▶ 看以后');
+  await expect(help).toBeVisible();
   await expect(deck.plate).toHaveCount(0);
   expect(await deck.said('deckTape')).toEqual([]);
+
+  // Deliver new rows in the same pointer event that starts the fade.
+  deck.data.projection.rows[0].name = { en: 'Updated name', zh: '更新的名字' };
+  await page.evaluate(raw => {
+    window.addEventListener('pointermove', () => {
+      const tip = document.querySelector('.te-tape-tip');
+      window.modelPlanCockpit.receive(raw);
+      window.hoverRedraw = { replaced: !tip.isConnected, visible: !document.querySelector('.te-tape-tip').hidden };
+    }, { once: true });
+  }, deck.send('display', { data: deck.data }));
   await page.mouse.move(0, 0);
-  await expect(page.locator('.te-tape-tip')).toBeHidden();
+  expect(await page.evaluate(() => window.hoverRedraw)).toEqual({ replaced: true, visible: true });
+  await expect(tip).toBeHidden();
+  await expect(deck.line).toBeHidden();
+  expect(await deck.said('deckTape')).toEqual([]);
 });
 
 test('TS-12 dragging snaps with hysteresis and rounds a free release', async ({ page }) => {
@@ -323,33 +348,57 @@ test('TS-01 four lanes align at 16 points and share the ruler origin', async ({ 
 
 test('TS-07 TS-09 a second push keeps its time and the final edge springs back', async ({ page }) => {
   const deck = await open(page, { reduceMotion: false });
+  // The Deck is fixed-width. Give the captured pointer room for a single continuous drag past it.
+  await page.setViewportSize({ width: 1700, height: 528 });
+  const edge = deck.band.x + deck.band.width, firstHandoff = edge + 27;
   await deck.reachEnd();
-  const end = deck.band.x + deck.band.width + 3;
-  await page.mouse.move(end + 24, deck.y);
-  await expect(deck.tape).toHaveAttribute('data-range', '7d');
+  const partialMoment = await deck.moment();
+  await page.mouse.move(edge + 15, deck.y);
+  expect(await cursorX(page)).toBeCloseTo(edge - 3, 0);
   await page.mouse.up();
-  await expect.poll(() => x(deck.line)).toBeCloseTo(deck.band.x + deck.band.width / 7, 0);
+  await expect.poll(() => cursorX(page)).toBeCloseTo(edge, 0);
+  await expect(deck.tape).toHaveAttribute('data-range', 'today');
+  expect(await deck.moment()).toBe(partialMoment);
+
   await deck.reachEnd();
+  const firstMoment = await deck.moment();
+  await page.mouse.move(firstHandoff, deck.y);
+  await expect(deck.tape).toHaveAttribute('data-range', '7d');
+  expect(await deck.moment()).toBe(firstMoment);
+  await expect.poll(() => cursorX(page)).toBeCloseTo(deck.band.x + deck.band.width / 7, 0);
+
+  const weekEnd = firstHandoff + Math.ceil(deck.band.width * 6 / 7);
+  await page.mouse.move(weekEnd, deck.y);
+  await expect(page.locator('.te-tape-more')).toBeVisible();
   const moment = await deck.moment();
-  await page.mouse.move(end + 24, deck.y);
+  const secondHandoff = weekEnd + 21;
+  await page.mouse.move(secondHandoff, deck.y);
   await expect(deck.tape).toHaveAttribute('data-range', '30d');
   expect(await deck.moment()).toBe(moment);
-  await page.mouse.up();
-  await expect.poll(() => x(deck.line)).toBeCloseTo(deck.band.x + deck.band.width * 7 / 30, 0);
-  await page.mouse.move(deck.band.x + deck.band.width * .8, deck.y);
-  await page.mouse.down();
-  await page.mouse.move(end, deck.y);
-  await page.waitForTimeout(180);
-  const edge = await x(deck.line);
-  await page.mouse.move(end + 10, deck.y);
-  await expect.poll(async () => edge - await x(deck.line)).toBeCloseTo(3, 0);
+  const monthBand = await page.evaluate(() => {
+    const { x, width } = document.querySelector('.te-tape-overlay').getBoundingClientRect();
+    return { x, width };
+  });
+  await expect.poll(() => cursorX(page)).toBeCloseTo(monthBand.x + monthBand.width * 7 / 30, 0);
+
+  const monthEnd = secondHandoff + Math.ceil(deck.band.width * 23 / 30);
+  const monthEdge = monthBand.x + monthBand.width;
+  await page.mouse.move(monthEnd, deck.y);
+  await expect.poll(() => cursorX(page)).toBeCloseTo(monthEdge, 0);
+  await page.waitForTimeout(150);
+  await page.mouse.move(monthEnd + 10, deck.y);
+  expect(await cursorX(page)).toBeCloseTo(monthEdge - 3, 0);
+  await page.mouse.move(monthEnd + 21, deck.y);
+  expect(await cursorX(page)).toBeCloseTo(monthEdge - 6, 0);
   await expect(page.locator('.te-tape-more')).toHaveCount(0);
+  const monthMoment = await deck.moment();
   await page.mouse.up();
-  await expect.poll(() => x(deck.line)).toBeCloseTo(edge, 0);
+  await expect.poll(() => cursorX(page)).toBeCloseTo(monthEdge, 0);
   await expect(deck.tape).toHaveAttribute('data-range', '30d');
+  expect(await deck.moment()).toBe(monthMoment);
 });
 
-test('designer captures day and night in English and Chinese at the same previewed moment', async ({ browser }) => {
+test('designer captures day and night in English and Chinese at Now and after the handoff', async ({ browser }) => {
   test.skip(!pictures, 'Set TE_TAPE_PICTURES to save designer captures');
   test.setTimeout(60_000);
   for (const theme of ['day', 'night']) {
@@ -359,16 +408,17 @@ test('designer captures day and night in English and Chinese at the same preview
         data.projection.rows.find(row => row.id === 'zcode').name = { en: 'Z.ai Coding Max', zh: 'Z.ai Coding Max' };
       });
       const shot = stage => page.screenshot({ path: `${pictures}/${theme}-${locale}-${stage}.png` });
-      for (let hour = 0; hour < 24; hour++) await deck.tape.press('Shift+ArrowRight');
+      await expect(deck.plate).toHaveCount(0);
+      await expect(deck.line).toBeHidden();
+      await shot('now');
+      await deck.reachEnd();
       const moment = await deck.moment();
-      await shot('today-edge');
-      await deck.tape.press('Shift+ArrowRight');
+      await page.mouse.move(deck.band.x + deck.band.width + 27, deck.y);
+      await page.mouse.up();
       await expect(deck.tape).toHaveAttribute('data-range', '7d');
       expect(await deck.moment()).toBe(moment);
-      await expect.poll(() => x(deck.line)).toBeCloseTo(deck.band.x + deck.band.width / 7, 0);
-      await page.locator('[data-role=te-screen]').evaluate(screen => {
-      screen.getAnimations().find(animation => animation.effect?.getTiming().duration === 150)?.finish();
-    });
+      await expect.poll(() => cursorX(page)).toBeCloseTo(deck.band.x + deck.band.width / 7, 0);
+      await expect(deck.tape).toHaveCSS('opacity', '1');
     await shot('seven-days');
       await page.close();
     }

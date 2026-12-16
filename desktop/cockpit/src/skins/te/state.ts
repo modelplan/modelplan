@@ -58,6 +58,8 @@ export interface TE extends TapeState {
   endKnobDrag?: () => void;
   nativeTapeScroll?: (input: HardwareTapeScroll) => void;
   tapeHover: number | null;
+  tapeHoverFadeUntil?: number;
+  tapeHoverHelp?: boolean;
   tapeTimer: Animation | undefined;
   tapeRest: number | undefined;
   /** The ruler on its way from `span`; `before` is the range it leaves. */
