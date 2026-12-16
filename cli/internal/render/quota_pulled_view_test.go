@@ -52,3 +52,20 @@ func TestPulledViewDoesNotSayOnTrackWhenPaceIsUnknownOrWindowWouldNotLast(t *tes
 		}
 	}
 }
+
+// With two weekly allowances the verdict describes the pool the session draws from, not the other one.
+func TestPulledViewJudgesOnlyTheActivePool(t *testing.T) {
+	over, lasts := 105.0, 97.0
+	main := pulledWeek(42, &over, nil)
+	a := pulledWeek(39, &lasts, nil)
+	a.Pool = "reserve"
+	a.Windows[0].Limit = "reserve"
+	a.Windows = append(main.Windows, a.Windows...)
+	if got := headroomKey(a); got != "normal" {
+		t.Errorf("active reserve pool lasts, verdict %q, want normal", got)
+	}
+	a.Pool = ""
+	if got := headroomKey(a); got != "normal_over" {
+		t.Errorf("active main pool does not last, verdict %q, want normal_over", got)
+	}
+}

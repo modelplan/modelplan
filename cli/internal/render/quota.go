@@ -79,8 +79,9 @@ func headroomKey(a quota.Account) string {
 	if a.Headroom != "normal" {
 		return a.Headroom
 	}
-	for _, x := range a.Windows {
-		if x.Kind == a.Deciding && x.Pace == "on_track" {
+	for i := range a.Windows {
+		x := a.Windows[i]
+		if x.Kind == a.Deciding && a.InPool(&x) && x.Pace == "on_track" {
 			if k := paceKey(x); k != "on_track" {
 				return "normal_" + strings.TrimPrefix(k, "on_track_")
 			}
