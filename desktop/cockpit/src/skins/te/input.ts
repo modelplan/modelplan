@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { COCKPIT_RANGES, nextCockpitRange } from '../../range.js';
 import type { CockpitRange } from '../../range.js';
+import { teKeyboardHelpOpen } from '../../te-keyboard-help.js';
 import { consentSources, consentTool, pendingTools } from './overlays/consent.js';
 import { PAGE_SIZE, type ModelKey } from './quota.js';
 import { gapStart } from './pages/quota.js';
@@ -302,7 +303,7 @@ export function wireInput(c: TE) {
   }, { signal: c.abort.signal });
   document.addEventListener('keydown', event => {
     const target = event.target;
-    if (!c.active || !event.isTrusted || event.ctrlKey ||
+    if (!c.active || teKeyboardHelpOpen() || !event.isTrusted || event.ctrlKey ||
       !(target instanceof Element) || (target !== document.body && !c.root.contains(target))) return;
     if (!event.metaKey && !event.altKey && navigationKeys.has(event.key)) c.root.dataset.kbdNav = '';
     if (event.key === 'Tab') return;

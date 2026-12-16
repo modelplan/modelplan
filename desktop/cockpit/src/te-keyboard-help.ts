@@ -2,8 +2,15 @@
 
 import { teKeyboardCommands, teKeyboardHelpWords } from './strings/te/keyboard-help.js';
 
+export function teKeyboardHelpOpen() {
+  return document.querySelector('dialog[data-te-keyboard-help][open]') !== null;
+}
+
 export function bindTEKeyboardHelp(root: HTMLElement, signal: AbortSignal) {
   const dialog = document.createElement('dialog');
+  dialog.dataset.teKeyboardHelp = '';
+  const changed = () => root.dispatchEvent(new Event('te-modal-change'));
+  dialog.addEventListener('close', changed);
   dialog.setAttribute('aria-labelledby', 'te-keyboard-help-title');
   dialog.addEventListener('click', event => {
     if (event.target === dialog) dialog.close();
@@ -28,15 +35,19 @@ export function bindTEKeyboardHelp(root: HTMLElement, signal: AbortSignal) {
     close.type = 'button';
     close.textContent = words.close;
     close.addEventListener('click', () => dialog.close());
+    close.onkeydown = event => {
+      if (event.key === 'Tab') event.preventDefault();
+    };
     dialog.replaceChildren(heading, list, close);
     if (!dialog.isConnected) document.body.append(dialog);
     dialog.showModal();
+    changed();
   }
 
   window.addEventListener('keydown', event => {
     const nativeHelp = event.key === 'Alt' && !event.isTrusted;
     const helpKey = event.key === '?' && event.isTrusted && !event.metaKey && !event.altKey && !event.ctrlKey;
-    if ((!nativeHelp && !helpKey) || event.repeat || root.inert || dialog.open) return;
+    if ((!nativeHelp && !helpKey) || event.repeat || root.inert || dialog.open || root.dataset.tourStep !== undefined) return;
     event.preventDefault();
     open();
   }, { signal, capture: true });
@@ -45,7 +56,7 @@ export function bindTEKeyboardHelp(root: HTMLElement, signal: AbortSignal) {
   // 'escape' is cancelled when it closed the open dialog, so the page does nothing else with that key.
   root.addEventListener('te-keyboard-help', event => {
     const { detail } = event as CustomEvent<'open' | 'escape'>;
-    if (detail === 'open') { if (!root.inert && !dialog.open) open(); }
+    if (detail === 'open') { if (!root.inert && !dialog.open && root.dataset.tourStep === undefined) open(); }
     else if (dialog.open) { dialog.close(); event.preventDefault(); }
   }, { signal });
 }

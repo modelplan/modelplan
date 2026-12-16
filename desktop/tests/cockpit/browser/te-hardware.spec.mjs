@@ -647,3 +647,18 @@ test('without a port the page is the web body', async ({ page }) => {
   await open(page, { native: false });
   expect(await page.evaluate(() => [window.hardware === undefined, document.querySelector('[data-role=te-deck]').dataset.hardware, window.frames.length])).toEqual([true, undefined, 0]);
 });
+
+test('a kept Deck releases its knob comparison when hidden and reopens ready for a new tier', async ({ page }) => {
+  const { input, receive } = await open(page, { native: true });
+  const knob = event => input({ partId: 'knob', ...event });
+  expect(await knob({ kind: 'knobStep', tier: 'XH' })).toBe(true);
+  expect(await knob({ kind: 'knobHold', phase: 'started' })).toBe(true);
+  expect((await lastFrame(page)).previewTier).toBeUndefined();
+  expect(await receive('visibility', { visible: false, occluded: true, key: false })).toBe(true);
+  expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
+  expect((await lastFrame(page)).previewTier).toBe('XH');
+  // The host can still deliver its owed end. Applying it again leaves the preview intact.
+  expect(await knob({ kind: 'cancel', pointerGen: 0, reason: 'superseded' })).toBe(true);
+  expect(await knob({ kind: 'knobStep', tier: 'MAX' })).toBe(true);
+  expect((await lastFrame(page)).previewTier).toBe('MAX');
+});

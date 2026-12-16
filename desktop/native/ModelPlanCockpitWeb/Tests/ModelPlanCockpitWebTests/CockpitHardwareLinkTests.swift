@@ -167,6 +167,25 @@ import XCTest
     XCTAssertEqual((0..<3).map { _ in rig.link.nextPointerGen() }, [1, 2, 3])
   }
 
+  func testReopenDeliversDroppedHoldEndBeforeEnablingInput() throws {
+    let rig = try Rig()
+    rig.shell.make(.knobHold(.init(partId: "knob", phase: .started)))
+    rig.answerAll(from: 0)
+    rig.delivery.send(try rig.bridge.setVisibility(.init(visible: true, occluded: false, key: true)))
+    rig.shell.make(.knobHold(.init(partId: "knob", phase: .ended)))
+    rig.delivery.invalidate()
+    var resumed = false
+    rig.link.resumeInput { resumed = true }
+    XCTAssertFalse(resumed)
+    XCTAssertEqual(rig.calls.count, 2, "the invalidated call still owns the delivery slot")
+    rig.calls[1].complete(.accepted)
+    XCTAssertEqual(rig.calls.count, 3)
+    XCTAssertEqual(rig.event(2), cancel(0))
+    XCTAssertFalse(resumed, "admission alone does not end the comparison")
+    rig.answerAll(from: 2)
+    XCTAssertTrue(resumed)
+  }
+
   // MARK: frames
 
   func testAFrameWaitsUntilThePageHasTakenEveryInputSent() throws {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/te-hardware/v1/hardware.schema.json. Do not edit.
-// Schema SHA-256: a7361d11babe01393da2fc269eaf3489e4f655377865d77dbb04d3155ff7adeb
+// Schema SHA-256: d8a379388fd287cc4b0971af928437b5d93aaa72e1305f5a87103765b0da7e1c
 
 import Foundation
 
@@ -446,6 +446,7 @@ public struct HardwareFrame: Codable, Equatable, Sendable {
   public let recommendedTier: HardwareTier?
   public let sliderPosition: Int?
   public let a11ySummary: String
+  public let modalOpen: Bool?
   public let focus: HardwareFocus?
 
   public init(
@@ -459,6 +460,7 @@ public struct HardwareFrame: Codable, Equatable, Sendable {
     recommendedTier: HardwareTier? = nil,
     sliderPosition: Int? = nil,
     a11ySummary: String,
+    modalOpen: Bool? = nil,
     focus: HardwareFocus? = nil
   ) {
     self.context = context
@@ -471,6 +473,7 @@ public struct HardwareFrame: Codable, Equatable, Sendable {
     self.recommendedTier = recommendedTier
     self.sliderPosition = sliderPosition
     self.a11ySummary = a11ySummary
+    self.modalOpen = modalOpen
     self.focus = focus
   }
 }

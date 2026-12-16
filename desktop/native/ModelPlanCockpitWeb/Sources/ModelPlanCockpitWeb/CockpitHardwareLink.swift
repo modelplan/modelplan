@@ -38,6 +38,21 @@ import ModelPlanShellInterface
   /// Page sequences of the newest frame and the newest focus directive; host sequence of the user's last focus move sent.
   private var frameSequence: UInt64 = 0, focusSequence: UInt64 = 0, focusMoved: UInt64 = 0
   private var pointerGen = 0, sentPointerGen = 0
+  private var inputResumed: (() -> Void)?
+
+  /// On a kept page, the LCD must take any dropped termination before the Deck can produce new input.
+  func resumeInput(_ resumed: @escaping () -> Void) {
+    inputResumed = resumed
+    deliveryAdvanced()
+  }
+
+  func cancelInputResume() { inputResumed = nil }
+
+  func deliveryAdvanced() {
+    guard inputResumed != nil else { return }
+    sync()
+    flush()
+  }
 
   init(bridge: CockpitBridgeState, delivery: CockpitPageDelivery) {
     self.bridge = bridge
@@ -202,7 +217,13 @@ import ModelPlanShellInterface
   private func flush() {
     while let input = owed.first {
       owed.removeFirst()
-      guard submit(input) else { owed.insert(input, at: 0); return }
+      guard submit(input) else { owed.insert(input, at: 0); break }
+    }
+    if let resumed = inputResumed,
+       !owed.contains(where: { $0.event.endsGesture }),
+       !calling.values.contains(where: { $0.event.endsGesture }) {
+      inputResumed = nil
+      resumed()
     }
   }
 
@@ -226,6 +247,14 @@ import ModelPlanShellInterface
 
 private extension HardwareInputEvent {
   var isFocusChange: Bool { if case .focusChanged = self { return true } else { return false } }
+  var endsGesture: Bool {
+    switch self {
+    case .cancel: return true
+    case .knobHold(let hold): return hold.phase == .ended
+    case .knobDrag(let drag): return drag.phase == .ended || drag.phase == .cancelled
+    default: return false
+    }
+  }
   var pointerGen: Int? {
     switch self {
     case .commit(let event): return event.pointerGen
@@ -239,6 +268,6 @@ private extension HardwareFrame {
   func with(focus: HardwareFocus?) -> HardwareFrame {
     .init(context: context, viewRevision: viewRevision, lamps: lamps, disabled: disabled, legends: legends,
           currentTier: currentTier, previewTier: previewTier, recommendedTier: recommendedTier,
-          sliderPosition: sliderPosition, a11ySummary: a11ySummary, focus: focus)
+          sliderPosition: sliderPosition, a11ySummary: a11ySummary, modalOpen: modalOpen, focus: focus)
   }
 }

@@ -260,7 +260,7 @@ struct DeckTierTarget {
         let real = frame.currentTier.flatMap { TEEffortLevel(code: $0.rawValue) } ?? knob.real
         let sameView = previous?.context == frame.context && previous?.viewRevision == frame.viewRevision
         let offered = TEEffortLevel.allCases.filter { !disabled.contains("knob-tier-" + $0.code.lowercased()) }
-        let enabled = !disabled.contains("knob") && frame.currentTier != nil && offered.contains(real)
+        let enabled = !modal && !disabled.contains("knob") && frame.currentTier != nil && offered.contains(real)
         if sameView, let held, let previous {
             let old = previous.legends?.first { $0.partId == held.id }
             let new = frame.legends?.first { $0.partId == held.id }
@@ -281,7 +281,7 @@ struct DeckTierTarget {
         for (id, view) in parts {
             let legend = deck.controls.legends.first { $0.partId == id }
             let reason = frame.disabled.first { $0.partId == id }?.reason
-            view.enabled = reason == nil && (view.part.kind != .knob || enabled)
+            view.enabled = !modal && reason == nil && (view.part.kind != .knob || enabled)
             view.setAccessibilityEnabled(view.enabled)
 
             view.setAccessibilityHelp(reason)
@@ -306,6 +306,8 @@ struct DeckTierTarget {
         }
         deck.lcd.setAccessibilityLabel(frame.a11ySummary)
         switch frame.focus {
+        case _ where modal:
+            if previous?.modalOpen != true || deck.window?.firstResponder is DeckPartView { choose("lcd-main") }
         case .focusExit(let exit):
             focusMode = .keyboard
             advance(from: exit.partId, backwards: exit.direction == .prev)
@@ -411,6 +413,7 @@ struct DeckTierTarget {
         hypot(max(0, -p.x, p.x - view.bounds.width), max(0, -p.y, p.y - view.bounds.height))
     }
     func begin(_ view: DeckPartView, at p: CGPoint, forceTouch: Bool = false) {
+        guard deck.lastFrame?.modalOpen != true else { return }
         pointerPressed()
         guard !suspended, deck.lastFrame != nil, view.enabled else { return }
         if view.part.kind == .knob, point(p, in: view).length > Self.params.knob.rimOuterRadiusPt {
@@ -571,6 +574,19 @@ struct DeckTierTarget {
         // Shift hides the question mark from charactersIgnoringModifiers.
         let typed = event.characters == "?" ? "?" : event.charactersIgnoringModifiers?.lowercased()
         guard let key = names[event.keyCode] ?? typed else { return false }
+        if deck.lastFrame?.modalOpen == true {
+            if !command, down, key == "Escape" {
+                send(.key(.init(key: key, code: key, modifiers: [], isRepeat: event.isARepeat)))
+                return true
+            }
+            // The tour can still handle its window-close shortcut. Help consumes it on the page.
+            if command, down, key == "w", !flags.contains(.control) {
+                send(.key(.init(key: key, code: "KeyW", modifiers: [.meta], isRepeat: event.isARepeat)))
+                return true
+            }
+            // Only the LCD may receive keyboard input. AppKit must not advance to the Deck.
+            return command || !inLCD
+        }
         if !down, key == " ", knob.holdingSpace {
             turn(knob.keyUp(.space).events)
             refresh()

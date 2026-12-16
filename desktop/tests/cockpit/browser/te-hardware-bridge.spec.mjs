@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 // P2-22: the page as the native shell loads it (main.ts, `hardware=native`), reached only through the bridge's messages.
 import { expect, test } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
+import { scenes } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
 import { appearance, capture, commands, pageId, sessionId, shell } from '../fixture.mjs';
+import { FIXTURES } from '../fidelity/fixtures.mjs';
+import { withEffortComparisons } from '../te-comparison-fixture.mjs';
 
 const CONTEXT = [pageId, sessionId, '41', 'epoch-z'].join('/');
 
@@ -78,4 +81,40 @@ test('the mode is off unless the host asks for it, and the Glance has none', asy
     expect(await receive(input(commit('key-page-usage', 1)))).toBe('hardware.off');
     expect(await frames()).toEqual([]);
   }
+});
+
+test('keyboard help takes Deck focus and blocks hardware until it closes', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-11-04T12:00:00Z'));
+  const { send, receive, input, frames } = await load(page, '&hardware=native');
+  const { scene, mut } = FIXTURES.normal.skin;
+  const data = withEffortComparisons(mut(scenes[scene]().data));
+  expect(await receive(send('display', { data }))).toBe(true);
+  const key = (key, modifiers = []) => ({ kind: 'key', key, code: key === '?' ? 'Slash' : key, modifiers, isRepeat: false });
+  const help = page.getByRole('dialog');
+  const frame = async () => (await frames()).at(-1).frame;
+  await receive(input({ kind: 'focusChanged', partId: 'range-lever' }));
+  expect(await receive(input({ kind: 'knobStep', partId: 'knob', tier: 'XH' }))).toBe(true);
+  const before = (await frames()).at(-1);
+  expect(before.frame.previewTier).toBe('XH');
+
+  await receive(input(key('?', ['shift'])));
+  await expect(help.getByRole('button')).toBeFocused();
+  expect(await frame()).toMatchObject({ modalOpen: true, focus: { kind: 'focusRequest', partId: 'lcd-main' } });
+  await receive(input({ kind: 'focusChanged', partId: 'key-page-usage' }));
+  for (const event of [commit('key-page-usage', 1), key('3', ['meta']),
+    { kind: 'slider', partId: 'range-lever', phase: 'committed', position: 2 },
+    { kind: 'knobStep', partId: 'knob', tier: 'MAX' }]) {
+    expect(await receive(input(event))).toBe(true);
+  }
+  expect(lit((await frames()).at(-1))).toEqual(lit(before));
+  expect(await frame()).toMatchObject({ sliderPosition: before.frame.sliderPosition });
+  expect((await frame()).previewTier).toBe(before.frame.previewTier);
+  await page.keyboard.press('Tab');
+  await expect(help.getByRole('button')).toBeFocused();
+  expect((await frame()).focus?.kind).not.toBe('focusExit');
+  await help.getByRole('button').click();
+  await expect.poll(frame).toMatchObject({ focus: { kind: 'focusRequest', partId: 'range-lever' } });
+  expect((await frame()).modalOpen).toBeFalsy();
+  expect(await receive(input(commit('key-page-usage', 2)))).toBe(true);
+  expect(lit((await frames()).at(-1))).toContain('key-page-usage-lamp');
 });

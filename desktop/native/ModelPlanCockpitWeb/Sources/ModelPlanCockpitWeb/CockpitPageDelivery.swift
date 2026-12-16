@@ -50,7 +50,8 @@ import WebKit
   init(bridge: CockpitBridgeState, host: Host) { self.bridge = bridge; self.host = host }
 
   private lazy var ordered: CockpitOrderedDelivery<OutboundMessage> = CockpitOrderedDelivery<OutboundMessage>(
-    answered: { [weak self] in self?.host.answered() }) { [weak self] message, complete in
+    answered: { [weak self] in self?.host.answered() },
+    advanced: { [weak self] in self?.hardwareLink?.deliveryAdvanced() }) { [weak self] message, complete in
     if let fake = self?.host.fake() { fake(message.raw, complete); return }
     guard let web = self?.host.web() else { complete(.missing); return }
     web.callAsyncJavaScript(message.code, arguments: ["raw": message.raw], in: nil, in: .page) { result in

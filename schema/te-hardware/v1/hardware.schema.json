@@ -209,6 +209,7 @@
         "recommendedTier": {"$ref": "#/$defs/HardwareTier", "description": "Where the star stands on the knob's scale."},
         "sliderPosition": {"type": "integer", "minimum": 0, "maximum": 2, "description": "Zero-based range detent: today, seven days, thirty days."},
         "a11ySummary": {"type": "string"},
+        "modalOpen": {"type": "boolean", "description": "The LCD owns input while the page has a modal open."},
         "focus": {"$ref": "#/$defs/HardwareFocus"}
       }
     }

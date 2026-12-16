@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/te-hardware/v1/hardware.schema.json. Do not edit.
-// Schema SHA-256: a7361d11babe01393da2fc269eaf3489e4f655377865d77dbb04d3155ff7adeb
+// Schema SHA-256: d8a379388fd287cc4b0971af928437b5d93aaa72e1305f5a87103765b0da7e1c
 import type { Schema } from "../src/schema.js";
 
 export type HardwareTier = "L" | "M" | "H" | "XH" | "MAX";
@@ -149,6 +149,7 @@ export interface HardwareFrame {
   readonly recommendedTier?: HardwareTier;
   readonly sliderPosition?: number;
   readonly a11ySummary: string;
+  readonly modalOpen?: boolean;
   readonly focus?: HardwareFocus;
 }
 
@@ -755,6 +756,10 @@ export const definitions: Readonly<Record<string, Schema>> = {
       },
       "a11ySummary": {
         "type": "string"
+      },
+      "modalOpen": {
+        "type": "boolean",
+        "description": "The LCD owns input while the page has a modal open."
       },
       "focus": {
         "$ref": "#/$defs/HardwareFocus"

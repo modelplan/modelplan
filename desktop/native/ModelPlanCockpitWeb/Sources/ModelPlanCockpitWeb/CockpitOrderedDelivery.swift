@@ -19,8 +19,9 @@ enum CockpitDeliveryResult { case accepted, missing, rejected, failed }
   /// Recovery contract: every call the page completed (accepted, refused, or answered without a bridge) is an answer
   /// from it, current or not, so it proves the page alive. A failed call may mean the process went, so it is not one.
   private let answered: (() -> Void)?
-  init(capacity: Int = 32, answered: (() -> Void)? = nil, deliver: @escaping (Message, @escaping Completion) -> Void) {
-    self.capacity = capacity; self.answered = answered; self.deliver = deliver
+  private let advanced: (() -> Void)?
+  init(capacity: Int = 32, answered: (() -> Void)? = nil, advanced: (() -> Void)? = nil, deliver: @escaping (Message, @escaping Completion) -> Void) {
+    self.capacity = capacity; self.answered = answered; self.advanced = advanced; self.deliver = deliver
   }
   /// G3-86: `coalesce` names a whole-state message (shell, untriggered appearance; recovery step 3 adds display, tick
   /// and visibility): a newer one replaces a queued older one, at the back, so host sequence order is kept. The active
@@ -54,6 +55,7 @@ enum CockpitDeliveryResult { case accepted, missing, rejected, failed }
         if result == .accepted { self.acceptedCount &+= 1 }
         if result != .failed { self.answered?() }
         if self.generation == epoch && current.isCurrent() { current.completed(result) }
+        self.advanced?()
         self.pump()
       }
       return

@@ -432,6 +432,33 @@ extension NativeDeckInputTests {
 }
 
 extension NativeDeckInputTests {
+    func testModalFrameHandsFocusToTheLCDAndDisablesDeckInput() throws {
+        try withDial { deck, _, window in
+            let input = deck.input
+            let lever = try XCTUnwrap(input.parts["range-lever"])
+            let key = try XCTUnwrap(input.parts["key-all"])
+            let web = try XCTUnwrap(deck.lcd.subviews.first as? WKWebView)
+            let previous = try XCTUnwrap(deck.lastFrame)
+            XCTAssertTrue(window.makeFirstResponder(lever))
+            var events = [HardwareInputEvent]()
+            deck.onInput = { events.append($0.event) }
+            deck.apply(.init(context: previous.context, viewRevision: previous.viewRevision, lamps: [], disabled: [],
+                             currentTier: .h, sliderPosition: 0, a11ySummary: "", modalOpen: true,
+                             focus: .focusRequest(.init(partId: "lcd-main"))))
+            let responder = try XCTUnwrap(window.firstResponder as? NSView)
+            XCTAssertTrue(responder === web || responder.isDescendant(of: web))
+            XCTAssertFalse(key.accessibilityPerformPress())
+            XCTAssertFalse(lever.accessibilityPerformIncrement())
+            XCTAssertFalse(lever.acceptsFirstResponder)
+            XCTAssertEqual(events, [.focusChanged(.init(partId: "lcd-main"))])
+            deck.apply(.init(context: previous.context, viewRevision: previous.viewRevision, lamps: [], disabled: [],
+                             currentTier: .h, sliderPosition: 0, a11ySummary: "",
+                             focus: .focusRequest(.init(partId: "range-lever"))))
+            XCTAssertTrue(window.firstResponder === lever)
+            XCTAssertTrue(lever.accessibilityPerformIncrement())
+        }
+    }
+
     func testQuestionMarkReachesThePageFromANativeKey() throws {
         try withDial { deck, _, window in
             var events = [HardwareInputEvent]()

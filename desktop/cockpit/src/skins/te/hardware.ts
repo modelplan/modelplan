@@ -2,7 +2,7 @@
 import type { HardwareDisabledPart, HardwareFocus, HardwareFrame, HardwareInput, HardwareInputEvent, HardwareLamp, HardwareLegend, HardwareTier } from '../../../generated/hardware.js';
 import { COCKPIT_RANGES } from '../../range.js';
 import { teHardwareWords } from '../../strings/te/hardware.js';
-import { effortMark } from './dot.js';
+import { teKeyboardHelpOpen } from '../../te-keyboard-help.js';
 import { dialModel, keyInput } from './input.js';
 import type { TE } from './state.js';
 
@@ -65,10 +65,12 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
   let focusPart: string | undefined;
   /** Requested, but no focusChanged since. The shell drops frames of an old view, so the next view repeats it. */
   let unconfirmed: string | undefined;
-  let touring = false, beforeTour: string | undefined;
+  let wasModal = false, beforeModal: string | undefined;
 
   const locked = () => c.root.dataset.tourStep !== undefined;
-  const available = (button: HTMLButtonElement) => c.active && !locked() && !button.disabled;
+  const modalOpen = () => locked() || teKeyboardHelpOpen();
+  const available = (button: HTMLButtonElement) => c.active && !modalOpen() && !button.disabled;
+  c.root.addEventListener('te-modal-change', () => { if (!applying) emit(); }, { signal });
 
   function lamps(): HardwareLamp[] {
     const list: HardwareLamp[] = [];
@@ -109,16 +111,18 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
 
   function emit(input?: HardwareInput) {
     if (!current || !c.appearance || signal.aborted) return;
-    if (touring !== locked()) {
-      touring = !touring;
-      if (touring) { beforeTour = focusPart; requestFocus(LCD); }
-      else if (beforeTour) requestFocus(beforeTour);
+    const modal = modalOpen();
+    if (wasModal !== modal) {
+      wasModal = modal;
+      if (modal) { beforeModal = focusPart; requestFocus(LCD); }
+      else if (beforeModal) requestFocus(beforeModal);
     }
     const currentTier = dial.disabled ? undefined : tierOf(dialModel(c)?.current);
     const previewTier = dial.disabled || c.holdingDial ? undefined : tierOf(c.preview);
     const recommendedTier = tierOf(dialModel(c)?.model.recommended);
     const frame: HardwareFrame = {
       ...current, lamps: lamps(), disabled: disabled(), legends: legends(),
+      ...(modal ? { modalOpen: true } : {}),
       ...(currentTier ? { currentTier } : {}), ...(previewTier ? { previewTier } : {}), ...(recommendedTier ? { recommendedTier } : {}),
       sliderPosition: COCKPIT_RANGES.indexOf(c.range),
       a11ySummary: [c.top, c.get('te-dot')].map(element => element.getAttribute('aria-label')).filter(Boolean).join(' · '),
@@ -171,7 +175,7 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
     // The help dialog belongs to the page (te-keyboard-help.ts); a hardware key reaches it as an event on the root.
     if (key === '?' && !input.metaKey && !input.altKey) { if (!event.isRepeat) c.root.dispatchEvent(new CustomEvent('te-keyboard-help', { detail: 'open' })); return; }
     if (key === 'Escape' && !c.root.dispatchEvent(new CustomEvent('te-keyboard-help', { detail: 'escape', cancelable: true }))) return;
-    if (c.tour.key(input) || key === 'Tab') return;
+    if (teKeyboardHelpOpen() || c.tour.key(input) || key === 'Tab') return;
     // A web click follows Enter on the focused dial; the shell's knob leaves Enter to the page.
     if (key === 'Enter' && target === dial && !input.metaKey) { if (!event.isRepeat) c.act('dial'); }
     else keyInput(c, input, target);
@@ -202,7 +206,7 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
         }
         { const held = dragging(event.pointerGen);
           if (!held) return false;
-          if (event.phase === 'cancelled') { cancelDrag(held); return true; }
+          if (event.phase === 'cancelled' || modalOpen() && event.phase === 'ended') { cancelDrag(held); return true; }
           // Its own turn repaints too, and must not end it.
           drag = undefined;
           turn(event.tier);
@@ -216,18 +220,20 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
         return true;
       case 'slider': {
         const range = COCKPIT_RANGES[event.position];
-        if (event.phase === 'committed' && range && range !== c.range && c.active && !locked()) c.act(range);
+        if (event.phase === 'committed' && range && range !== c.range && c.active && !modalOpen()) c.act(range);
         return true;
       }
       case 'key': if (c.active) press(event); return true;
-      case 'focusChanged': focusPart = event.partId; unconfirmed = undefined; return true;
+      case 'focusChanged':
+        if (!modalOpen() || event.partId === LCD) { focusPart = event.partId; unconfirmed = undefined; }
+        return true;
       case 'knobEndStop': return true;
     }
   }
 
   // Inside the glass Tab walks the page's own controls; past either end the shell takes over (the LCD is one stop in its chain).
   document.addEventListener('keydown', event => {
-    if (event.key !== 'Tab' || !event.isTrusted || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || !c.active || locked()) return;
+    if (event.key !== 'Tab' || !event.isTrusted || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || !c.active || modalOpen()) return;
     const { activeElement } = document;
     if (activeElement !== document.body && !c.screen.contains(activeElement)) return;
     event.preventDefault();
@@ -263,6 +269,7 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
       if (!applying) emit();
     },
     focus(element) {
+      if (modalOpen()) return;
       const partId = partOf(element);
       if (!partId) element.focus({ preventScroll: true });
       requestFocus(partId ?? LCD);
