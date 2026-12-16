@@ -1,7 +1,7 @@
 package speed
 
 import (
-	"slices"
+	"math"
 	"time"
 )
 
@@ -135,9 +135,9 @@ func (l *PerfLedger) claudeCounts(r dbRow) bool {
 	return admitted && !time.UnixMilli(r.start).Before(l.start("claude-code"))
 }
 
-// readyDeferredLinks selects only the recorded omissions eligible under both
-// sources' current admission. A changed OpenCode grant invalidates its proof.
-func (l *PerfLedger) readyDeferredLinks(c *DBCursor, source string, now time.Time) (ready []int64, floor time.Time, pruned bool) {
+// deferredLinkWindow returns the start interval for recovery and expires proofs
+// outside OpenCode's current retention, grant, and clear boundary.
+func (l *PerfLedger) deferredLinkWindow(c *DBCursor, source string, now time.Time) (floor time.Time, before int64, ready, changed bool) {
 	floor = dayStart(now.Add(-PerfKeep))
 	for _, at := range []time.Time{l.Since, l.start(source)} {
 		if at.After(floor) {
@@ -146,38 +146,43 @@ func (l *PerfLedger) readyDeferredLinks(c *DBCursor, source string, now time.Tim
 	}
 	epoch := currentEpoch(l.admission, source)
 	if !sameEpoch(c.DeferredLinkEpoch, epoch) {
-		pruned = len(c.DeferredLinks) > 0
-		c.DeferredLinks = nil
-		c.DeferredLinkEpoch = epoch
+		changed = len(c.DeferredLinks) > 0 || c.DeferredLinkScan != nil
+		c.DeferredLinks, c.DeferredLinkScan, c.DeferredLinkEpoch = nil, nil, epoch
 	}
-	if len(c.DeferredLinks) == 0 {
-		return nil, floor, pruned
-	}
-	_, _, claudeAdmitted := sourceAdmitted(l.admission, "claude-code")
-	claudeFloor := l.start("claude-code")
-	for id, link := range c.DeferredLinks {
-		at := time.UnixMilli(link.Start)
-		if at.Before(floor) {
-			delete(c.DeferredLinks, id)
-			pruned = true
-		} else if !claudeAdmitted || at.Before(claudeFloor) {
-			ready = append(ready, link.RowID)
+	before = math.MaxInt64
+	if _, _, admitted := sourceAdmitted(l.admission, "claude-code"); admitted {
+		at := l.start("claude-code")
+		before = at.UnixMilli()
+		if time.UnixMilli(before).Before(at) {
+			before++ // DB starts have millisecond precision.
 		}
 	}
-	slices.Sort(ready)
-	ready = slices.Compact(ready)
-	return ready[:min(len(ready), dbBatch)], floor, pruned
+	for id, link := range c.DeferredLinks {
+		if time.UnixMilli(link.Start).Before(floor) {
+			delete(c.DeferredLinks, id)
+			changed = true
+		} else if link.Start < before {
+			ready = true
+		}
+	}
+	if !ready && c.DeferredLinkScan != nil {
+		c.DeferredLinkScan = nil
+		changed = true
+	}
+	return
 }
 
-func (c *DBCursor) deferLink(r dbRow, floor time.Time) {
-	if r.start <= 0 || time.UnixMilli(r.start).Before(floor) || clip(r.model) == "" || len(c.DeferredLinks) >= maxSeenRows {
+func (l *PerfLedger) deferLink(c *DBCursor, r dbRow, floor time.Time) {
+	if r.start <= 0 || time.UnixMilli(r.start).Before(floor) || clip(r.model) == "" {
+		return
+	}
+	id := hashID(r.key)
+	if _, exists := c.DeferredLinks[id]; exists {
 		return
 	}
 	if c.DeferredLinks == nil {
 		c.DeferredLinks = map[string]deferredLink{}
 	}
-	id := hashID(r.key)
-	if _, exists := c.DeferredLinks[id]; !exists {
-		c.DeferredLinks[id] = deferredLink{RowID: r.rowid, Start: r.start}
-	}
+	c.DeferredLinks[id] = deferredLink{Start: r.start}
+	l.recordedDeferredLink = true
 }

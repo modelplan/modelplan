@@ -60,14 +60,24 @@ type DBCursor struct {
 	// the post-clear reads start over from the clear's watermark. It names the file, nothing in it.
 	File string `json:"file,omitempty"`
 	// OpenCode requests omitted in favor of Claude, keyed by the OpenCode request hash.
-	// Only the position and start in the OpenCode database are retained.
+	// The start checks consent and distinguishes reused message identities.
 	DeferredLinks     map[string]deferredLink `json:"deferredLinks,omitempty"`
 	DeferredLinkEpoch *GrantEpoch             `json:"deferredLinkEpoch,omitempty"`
+	DeferredLinkScan  *deferredLinkScan       `json:"deferredLinkScan,omitempty"`
 }
 
 type deferredLink struct {
-	RowID int64 `json:"rowid"`
 	Start int64 `json:"start"`
+}
+
+// deferredLinkScan is the position of a recovery pass, independent of the
+// normal ingest watermark. The signature at its start lets a later pass find
+// requests moved behind this position while it was in progress.
+type deferredLinkScan struct {
+	Sig      string `json:"sig"`
+	Before   int64  `json:"before"`
+	After    int64  `json:"after"`
+	Complete bool   `json:"complete,omitempty"`
 }
 
 const (
@@ -208,13 +218,16 @@ func (l *PerfLedger) scanDB(path, source, parser, anchor, postClear string, now 
 	if sig == "" || now.Sub(c.Checked) < dbEvery {
 		return false
 	}
-	var ready []int64
 	var linkFloor time.Time
-	var prunedLinks bool
+	var linkBefore int64
+	var recoverLinks, prunedLinks bool
 	if len(relink) != 0 && relink[0] != nil {
-		ready, linkFloor, prunedLinks = l.readyDeferredLinks(&c, source, now)
+		var ready bool
+		linkFloor, linkBefore, ready, prunedLinks = l.deferredLinkWindow(&c, source, now)
+		scan := c.DeferredLinkScan
+		recoverLinks = ready && (scan == nil || scan.Before != linkBefore || !scan.Complete || scan.Sig != sig || !sameFile)
 	}
-	if sig == c.Sig && sameFile && len(c.Pending) == 0 && !c.More && len(ready) == 0 {
+	if sig == c.Sig && sameFile && len(c.Pending) == 0 && !c.More && !recoverLinks {
 		if prunedLinks {
 			l.Stores[key] = c
 		}
@@ -239,8 +252,10 @@ func (l *PerfLedger) scanDB(path, source, parser, anchor, postClear string, now 
 	// counted again; the old file's row numbers, pending rows and lower progress mean nothing in
 	// the new file. The same file changed in place (appends, WAL) keeps its cursor.
 	if had && cleared > 0 && file != "" && c.File != "" && file != c.File {
-		c, had = DBCursor{Mark: c.Mark, Seen: c.Seen, DeferredLinkEpoch: c.DeferredLinkEpoch}, false
-		ready = nil
+		c, had = DBCursor{
+			Mark: c.Mark, Seen: c.Seen,
+			DeferredLinks: c.DeferredLinks, DeferredLinkEpoch: c.DeferredLinkEpoch,
+		}, false
 	}
 	if !had {
 		// The tool's history was cleared through row N of its database: read on past it, so the
@@ -351,9 +366,24 @@ func (l *PerfLedger) scanDB(path, source, parser, anchor, postClear string, now 
 		}
 	}
 	var recovered []dbRow
-	if len(ready) > 0 {
-		if recovered, err = read(db, math.MaxInt64, ready); err != nil {
+	if recoverLinks && !more {
+		// Finish the ordinary backfill first. Any rows it processes in this
+		// batch will be counted or deferred before applying the recovery page.
+		upTo := c.RowID
+		for _, r := range rows {
+			upTo = max(upTo, r.rowid)
+		}
+		scan := c.DeferredLinkScan
+		if scan == nil || scan.Before != linkBefore || scan.Complete {
+			scan = &deferredLinkScan{Sig: sig, Before: linkBefore}
+		}
+		var after int64
+		recovered, after, err = readOpenCodeRecovery(db, scan.After, upTo, linkFloor, linkBefore)
+		if err != nil {
 			return false
+		}
+		c.DeferredLinkScan = &deferredLinkScan{
+			Sig: scan.Sig, Before: linkBefore, After: after, Complete: after >= upTo,
 		}
 	}
 	if c.Seen == nil {
@@ -384,7 +414,7 @@ func (l *PerfLedger) scanDB(path, source, parser, anchor, postClear string, now 
 					pending = append(pending, r.rowid)
 				}
 			} else if removed || (!seen && !fromReset && !copied) {
-				c.deferLink(r, linkFloor)
+				l.deferLink(&c, r, linkFloor)
 			}
 			continue
 		}
@@ -423,7 +453,7 @@ func (l *PerfLedger) scanDB(path, source, parser, anchor, postClear string, now 
 		if late, err := relink[0](db, c.RowID); err == nil {
 			for _, r := range late {
 				if l.uncountLinked(&c, source, parser, r, since) {
-					c.deferLink(r, linkFloor)
+					l.deferLink(&c, r, linkFloor)
 				}
 			}
 		}
@@ -433,7 +463,7 @@ func (l *PerfLedger) scanDB(path, source, parser, anchor, postClear string, now 
 	for _, r := range recovered {
 		id := hashID(r.key)
 		link, deferred := c.DeferredLinks[id]
-		if !deferred || link.RowID != r.rowid || link.Start != r.start || !r.linked || r.end <= 0 || l.claudeCounts(r) {
+		if !deferred || link.Start != r.start || !r.linked || r.end <= 0 || clip(r.model) == "" {
 			continue
 		}
 		if _, counted := c.Seen[id]; !counted {
@@ -441,13 +471,10 @@ func (l *PerfLedger) scanDB(path, source, parser, anchor, postClear string, now 
 			c.Mark = max(c.Mark, r.start)
 			l.addDBRow(source, parser, r)
 		}
+		delete(c.DeferredLinks, id)
 	}
-	if len(ready) > 0 {
-		for id, link := range c.DeferredLinks {
-			if _, attempted := slices.BinarySearch(ready, link.RowID); attempted {
-				delete(c.DeferredLinks, id)
-			}
-		}
+	if len(c.DeferredLinks) == 0 {
+		c.DeferredLinkScan = nil
 	}
 	for id, at := range c.Seen {
 		if at < c.Mark-look || len(c.Seen) > maxSeenRows {

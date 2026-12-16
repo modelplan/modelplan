@@ -77,6 +77,25 @@ func readOpenCodeLinked(db *sql.DB, after int64) ([]dbRow, error) {
 	return queryOpenCode(db, "(m.rowid > ? AND m.rowid <= ? AND "+expr+" = 1)", max(after-dbBatch, 0), after)
 }
 
+// readOpenCodeRecovery examines one physical row page before filtering by
+// start and link status, keeping the read bounded even with sparse matches.
+func readOpenCodeRecovery(db *sql.DB, after, upTo int64, floor time.Time, before int64) ([]dbRow, int64, error) {
+	var end sql.NullInt64
+	err := db.QueryRow(`SELECT MAX(rowid) FROM (
+		SELECT rowid FROM session_message WHERE rowid > ? AND rowid <= ? ORDER BY rowid LIMIT ?
+	)`, after, upTo, dbBatch).Scan(&end)
+	if err != nil || !end.Valid {
+		return nil, upTo, err
+	}
+	start := floor.UnixMilli()
+	if time.UnixMilli(start).Before(floor) {
+		start++
+	}
+	const created = "CAST(COALESCE(json_extract(m.data, '$.time.created'), 0) AS INTEGER)"
+	rows, err := queryOpenCode(db, "m.rowid > ? AND m.rowid <= ? AND "+created+" >= ? AND "+created+" < ?", after, end.Int64, start, before)
+	return rows, end.Int64, err
+}
+
 // queryOpenCode reads the counted-kind rows of session_message that where selects; where takes its arguments from args.
 func queryOpenCode(db *sql.DB, where string, args ...any) ([]dbRow, error) {
 	dir, join, pid, pname, seq := "''", "", "''", "''", "NULL"
