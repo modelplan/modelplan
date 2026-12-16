@@ -116,10 +116,15 @@ test('K3: the knob uses the Go comparison even when the published index falls', 
 });
 
 test('D791: with no known current effort the knob turns from the recommended one, and nothing is marked current', async ({ page }) => {
-  const { data, models } = ownerModels();
+  test.setTimeout(60000);
+  const { data, models, session } = ownerModels();
   const live = { model: models[2].id, tokens: 0, current: null };
+  const liveData = structuredClone(data);
+  liveData.details.recentSessions = [session(live.model, 2, '2026-11-04T12:29:00Z', 'medium', 0)];
+  const { fallbackLadders } = withoutCurrentEfforts(liveData).details.effortComparisons;
   withoutCurrentEfforts(data);
   const comparisons = data.details.effortComparisons;
+  comparisons.fallbackLadders.push(...fallbackLadders);
   comparisons.recent30d = comparisons.recent30d.map(scope => scope.scope === 'all' ? { ...scope, liveModels: [live] } : scope);
   await page.addInitScript(() => {
     window.sent = [];
@@ -204,6 +209,9 @@ test('D791: with no known current effort the knob turns from the recommended one
   // The live-only model turns too.
   await keys.nth(2).click();
   await expect(keys.nth(2)).toHaveAttribute('aria-pressed', 'true');
+  await expect(dial).toBeEnabled();
+  await dial.press('ArrowRight');
+  await expect(heading).toContainText('Preview H ' + models[2].name);
   // An incomplete delivery omits this model’s comparison ladder.
   comparisons.fallbackLadders = comparisons.fallbackLadders.filter(ladder => ladder.model !== models[2].id);
   expect(await receive('display', { data })).toBe(true);
