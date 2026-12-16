@@ -1235,8 +1235,9 @@ test('D703: comparison uses signed ability, cost and speed, and a dot display', 
   await expect(page.locator('[data-role=comparison-value]')).toHaveText(['−25%', '×0.5', '×2.0']);
   const speed = page.locator('[data-role=comparison-value]').last().locator('..');
   const segments = await speed.locator('.te-bar i').evaluateAll(items => items.map(item => item.className));
-  expect(segments.filter(classes => classes.includes('lit'))).toHaveLength(11);
-  expect(segments.findIndex(classes => classes.includes('needle'))).toBe(4);
+  // Ruling 1216 A2: the scale is the largest ratio over the ladder (here the previewed ×2.0, so 12 cells) and the frame stands at the current tier's own cell (×1 -> 6).
+  expect(segments.filter(classes => classes.includes('lit'))).toHaveLength(12);
+  expect(segments.findIndex(classes => classes.includes('needle'))).toBe(5);
   await expect(page.locator('[data-role=te-dot] svg')).toBeVisible();
   await expect(page.locator('[data-role=te-dot]')).toHaveAccessibleName(/Preview/);
 });
