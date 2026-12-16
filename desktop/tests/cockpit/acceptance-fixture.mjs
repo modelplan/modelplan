@@ -136,6 +136,8 @@ export function acceptanceFixture(id = 'normal') {
   data.subscriptions = data.projection.rows.flatMap(row => row.accounts.map(account => ({
     subscriptionRef: account.subscriptionRef, accounts: [{ tool: row.id, account }],
   })));
+  // Replace unread records from the capture, whose subscription and window IDs belong to its own readings.
+  data.projection.unread = { records: [] };
   const [codex] = data.projection.rows;
   if (scenario.runsOutMinutes) {
     data.details.forecasts = [{ source: codex.id, subscriptionRef: codex.accounts[0].subscriptionRef, windowId: 'five',
@@ -154,6 +156,13 @@ export function acceptanceFixture(id = 'normal') {
       publishedAt: resolveTime(publishedAt), expiresAt: resolveTime(expiresAt),
       schedule: { ...schedule, from: resolveTime(schedule.from), through: resolveTime(schedule.through) } }];
     codex.accounts[0].windows = codex.accounts[0].windows.filter(window => window.id === 'week');
+  }
+  if (id === 'alerts') {
+    const [account] = codex.accounts;
+    const weekly = account.windows.find(window => window.id === 'week');
+    const expiresAt = Date.parse(weekly.resetsAt) < Date.parse(weekly.validUntil) ? weekly.resetsAt : weekly.validUntil;
+    data.projection.unread.records.push({ id: '1'.repeat(32), source: codex.id, subscriptionRef: account.subscriptionRef,
+      windowId: weekly.id, severity: 'critical', expiresAt });
   }
   if (!scenario.pending) {
     data.history = history(accounts, scenario.where);
