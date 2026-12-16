@@ -139,6 +139,8 @@ test('D791: with no known current effort the knob turns from the recommended one
   await expect(values).toHaveText(['±0%', '1.00×', '1.00×']);
   await expect(page.locator('.te-lower p')).toContainText('relative to recommended M');
   await expect(display).toHaveAttribute('aria-label', name + ' Recommended M');
+  expect(await page.locator('.te-lower p').evaluate(line => line.scrollWidth - line.clientWidth)).toBeLessThanOrEqual(0);
+  expect(await display.locator('text.name').first().evaluate(caption => caption.getBBox().x + caption.getBBox().width)).toBeLessThanOrEqual(64);
   await unmarked();
 
   const from = await page.evaluate(() => window.sent.length);

@@ -15,7 +15,7 @@ export const teCopy = {
     cost: "Cost",
     speed: "Speed",
     compare: "Compare only, nothing changes · relative to ",
-    compareRecommended: "Compare only, nothing changes · relative to recommended ",
+    compareRecommended: "Compare only · relative to recommended ",
     consentTitle: "We ask before reading",
     consentScope: "Read quota endpoints only. Windows, amounts and reset times stay on this Mac.",
     notNow: "Not now",

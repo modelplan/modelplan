@@ -46,7 +46,7 @@ export function dotMatrix(entry: ModelKey | undefined, effort: string | null, pr
   }).join('');
   return `<svg viewBox="0 0 68 80" aria-hidden="true"${preview ? ' class="preview"' : ''}>
     <rect class="bg" width="68" height="80"/>
-    <text class="name${entry ? '' : ' note'}" x="5" y="13">${escapeHTML(caption)}</text>
+    <text class="name${entry ? '' : ' note'}" x="5" y="13"${caption === 'Recommended' ? ' textLength="58" lengthAdjust="spacingAndGlyphs"' : ''}>${escapeHTML(caption)}</text>
     ${baseCaption ? `<text class="name note" x="63" y="13" text-anchor="end"${entry?.base === 'max' ?
       ' textLength="36" lengthAdjust="spacingAndGlyphs"' : ''}>${escapeHTML(baseCaption)}</text>` : ''}${cells}
     ${right ? `<text class="name" x="63" y="56" text-anchor="end">${right}</text>` : ''}${ladder}
