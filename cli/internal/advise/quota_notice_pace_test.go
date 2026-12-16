@@ -158,6 +158,64 @@ func TestWeeklyNoticesOncePerCycleAndThread(t *testing.T) {
 	}
 }
 
+func TestStaleSavePreservesWeeklyNotice(t *testing.T) {
+	const thread = "thread"
+	for _, tc := range []struct {
+		kind    string
+		used    float64
+		elapsed time.Duration
+		marked  func(QuotaMark) bool
+	}{
+		{"fast", 35, 6 * time.Hour, func(m QuotaMark) bool { return m.Fast }},
+		{"near", 90, 100 * time.Hour, func(m QuotaMark) bool { return m.Near }},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			cache := t.TempDir()
+			a := weekAt(tc.used, tc.elapsed)
+			w := &a.Windows[0]
+			key := noticeKey(&a, w)
+			want := tc.kind + ":weekly+runout"
+
+			// A prior client already saved a low notice for this window and cycle.
+			seed := Load(cache)
+			seed.Quotas = map[string]QuotaSession{thread: {
+				At: now, Windows: map[string]QuotaMark{key: {LowResetAt: *w.ResetsAt}},
+			}}
+			seed.changed = true
+			if err := seed.Save(cache, now); err != nil {
+				t.Fatal(err)
+			}
+
+			status := Load(cache)
+			if got := kinds(ClaimSpendNotices(cache, thread, &a, now, stateLockWait)); got != want {
+				t.Fatalf("spawn hook claimed %q, want %q", got, want)
+			}
+			status.NoteShown(Event{Type: BetterModel, Key: "better|test"}, now)
+			if err := status.Save(cache, now); err != nil {
+				t.Fatal(err)
+			}
+			if mark := Load(cache).Quotas[thread].Windows[key]; !tc.marked(mark) {
+				t.Errorf("stale status-line save lost %s: %+v", tc.kind, mark)
+			}
+			if got := kinds(ClaimSpendNotices(cache, thread, &a, now, stateLockWait)); got != "" {
+				t.Errorf("spawn hook repeated %q in the same session and cycle", got)
+			}
+
+			week := 7 * 24 * time.Hour
+			reset := w.ResetsAt.Add(week)
+			w.ResetsAt = &reset
+			w.ObservedAt = w.ObservedAt.Add(week)
+			a.ObservedAt = a.ObservedAt.Add(week)
+			if got := kinds(ClaimSpendNotices(cache, thread, &a, now.Add(week), stateLockWait)); got != want {
+				t.Errorf("spawn hook after a reset claimed %q, want %q", got, want)
+			}
+			if mark := Load(cache).Quotas[thread].Windows[key]; !mark.ResetAt.Equal(reset) || mark.Level != 0 {
+				t.Errorf("expected a fresh cycle at %v, got %+v", reset, mark)
+			}
+		})
+	}
+}
+
 // One line says both when a week is too fast and nearly out at once; the second is not told after.
 func TestWeeklyFastAndNearlyOutInOneLine(t *testing.T) {
 	s := Load(t.TempDir())
