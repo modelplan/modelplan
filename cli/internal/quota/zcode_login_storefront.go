@@ -18,14 +18,12 @@ import (
 // ZCode activity gate (b11-owner-4). Ported from Pulse@fd98328
 // Sources/Pulse/Usage/AgentActivity.swift:904-920 (zcodeStorefront): ZCode can use many
 // providers, so its lifecycle log is attributed to the GLM plan only while the provider of
-// ZCode's main model names a Z.ai or BigModel endpoint. Whichever ZCode route read the plan
-// (provider-file key or QR-code sign-in) does not matter here; the account binding is
-// ZCodeSubscription's.
+// ZCode's main model matches the verified quota reading's storefront.
 
 // ZCodeActivity is the ZCode folder the activity observer may watch, the subscription ZCode work
 // binds to, and since: only work that started at or after since is that subscription's (ZC-1, ZC-5).
 // since is the later of the moment this account became the route's current one and the moment
-// ZCode's main model was last switched to a GLM endpoint, each bounded from the files' modification
+// ZCode's main model was last switched to the matching storefront, each bounded from the files' modification
 // times (the change happened no later than the write that recorded it). ("", "", zero) when ZCode's
 // log must stay closed. In order, so nothing of
 // ZCode is opened for a tool or account the user has not consented to:
@@ -33,7 +31,7 @@ import (
 //  2. the ZCode route production selects, the provider-file key or the QR-code sign-in (D632),
 //     holds a verified, current reading of the account signed in now (ZCodeSubscription: ModelPlan's
 //     cache and file metadata only);
-//  3. ZCode's main model is configured against a Z.ai or BigModel endpoint (ZCodeStorefront).
+//  3. ZCode's main-model endpoint identifies the same storefront as the good reading.
 //
 // admission was captured by the caller before this ran. The one file opened here, ZCode's CLI config,
 // is opened only while the consent store is still the captured one (macrevb-1641-1).
@@ -44,8 +42,8 @@ func ZCodeActivity(cache string, admission consent.Admission, now time.Time) (ro
 		zcodeForgetCutoffs(cache, home)
 		return "", "", time.Time{}
 	}
-	ref, generation, files := zcodeBinding(cache, admission, now)
-	if ref == "" {
+	binding := zcodeBinding(cache, admission, now)
+	if binding.ref == "" || binding.storefront == "" {
 		// ZC-1, ZC-5: while the gate is closed nothing is watched, so a sign-in change (A -> B -> A)
 		// or an endpoint change (GLM -> other -> GLM) can pass unseen. Neither memo survives it: on
 		// reopening, both cutoffs are re-derived from the files as they are written now.
@@ -53,14 +51,14 @@ func ZCodeActivity(cache string, admission consent.Admission, now time.Time) (ro
 		return "", "", time.Time{}
 	}
 	storefront, glmSince := zcodeStorefrontSince(home, func() bool { return consent.CurrentFence(admission.Fence()) })
-	if storefront == "" {
+	if storefront != binding.storefront {
 		return "", "", time.Time{}
 	}
-	since = zcodeBindingSince(cache, ref+"\x00"+generation, files)
+	since = zcodeBindingSince(cache, binding.ref+"\x00"+binding.generation+"\x00"+binding.storefront, binding.files)
 	if glmSince.After(since) {
 		since = glmSince
 	}
-	return filepath.Join(home, ".zcode"), ref, since
+	return filepath.Join(home, ".zcode"), binding.ref, since
 }
 
 type zcodeBindingMemo struct {
@@ -81,7 +79,7 @@ func zcodeForgetCutoffs(cache, home string) {
 	}
 }
 
-// zcodeBindingSince (ZC-1): when the account behind key (reference and reading generation) became
+// zcodeBindingSince (ZC-1): when the account behind key (reference, generation and storefront) became
 // the route's current one, as far as this process can tell. While the same key stays current the
 // first answer is kept, so a token refresh rewriting the route's files moves nothing. A new key, or
 // the first look in this process, takes the latest modification time of the route's files: the

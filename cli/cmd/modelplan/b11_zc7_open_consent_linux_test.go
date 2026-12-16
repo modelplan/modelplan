@@ -41,7 +41,7 @@ func TestB11ZC7WithdrawnHistoryOpensNoZCodeFile(t *testing.T) {
 			withdraw := v.withdraw
 			t.Run(fmt.Sprintf("%s/%s/withdrawn=%v", v.route, c.name, withdraw), func(t *testing.T) {
 				base := time.Now().UTC().Add(time.Minute).Truncate(time.Second)
-				home, cache, _ := b11RouteHome(t, v.route, base)
+				home, cache, _ := b11RouteHome(t, v.route, "global", base)
 				configPath, logPath := filepath.Join(home, ".zcode", "cli", "config.json"), filepath.Join(home, ".zcode", "cli", "log", "synthetic.jsonl")
 				if err := os.MkdirAll(filepath.Dir(logPath), 0o700); err != nil {
 					t.Fatal(err)

@@ -56,7 +56,7 @@ func TestB11ZC5EndpointSwitchThroughTheProductionObserver(t *testing.T) {
 	base := time.Now().UTC().Add(time.Minute).Truncate(time.Second)
 	at := func(d time.Duration) time.Time { return base.Add(d) }
 	const ref = "fedcba9876543210"
-	good := map[string]any{"admission": grant.Admission, "provider": "zai", "source": "api", "status": "ok", "observedAt": base, "subscriptionRef": ref,
+	good := map[string]any{"admission": grant.Admission, "provider": "zai", "source": "api", "status": "ok", "region": "global", "observedAt": base, "subscriptionRef": ref,
 		"windows": []map[string]any{{"kind": "five_hour", "windowMinutes": 300, "usedPercent": 25.0, "resetsAt": base.Add(time.Hour), "observedAt": base}}}
 	generation := fmt.Sprintf("%x", sha256.Sum256([]byte("modelplan/consent/"+grant.Generation)))
 	writeObserved(t, filepath.Join(cache, "observed", "zai-config-v1.json"), map[string]any{"schemaVersion": 1, "attemptAt": base, "nextAt": base.Add(time.Hour), "availability": "ok",

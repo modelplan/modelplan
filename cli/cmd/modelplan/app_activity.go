@@ -55,7 +55,7 @@ func appActivityClock(cache string, elapsed func() time.Time, inventory *loginde
 		// ZCode's ledger has no account (b11-owner-4; Pulse@fd98328 AgentActivity.swift:888-920).
 		// Its log is opened only after ZCode's local-history consent, a verified reading of the
 		// account the selected ZCode route (provider-file key or QR-code sign-in) names now, and a
-		// Z.ai or BigModel endpoint for ZCode's main model; every ZCode turn binds to that account.
+		// main-model endpoint that matches the verified reading's storefront.
 		// Only a turn that started at or after zcodeSince is that account's (ZC-1 account switch,
 		// ZC-5 endpoint switch); an earlier one binds to nothing, not even through the ledger.
 		var zcodeSince time.Time
