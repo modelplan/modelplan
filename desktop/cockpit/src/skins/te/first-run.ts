@@ -15,6 +15,17 @@ type Tool = NonNullable<TESubscriptionSnapshot['subscriptionTools']>[number];
 
 const found = (tool: Tool) => tool.attached || tool.actions.includes('allow') || tool.status !== 'not-found';
 export const firstRunFound = (tools: readonly Tool[]) => tools.filter(tool => !tool.id.startsWith('declared:') && !tool.dismissed && found(tool));
+const weekdays: Record<string, string> = { Mon: '一', Tue: '二', Wed: '三', Thu: '四', Fri: '五', Sat: '六', Sun: '日' };
+
+function readout(words: Words, locale: Locale, tool: Tool) {
+  const text = tool.readout || words.readingYet;
+  if (locale === 'en') return text;
+  return text.replace(/^Weekly (\d+%) · resets (Mon|Tue|Wed|Thu|Fri|Sat|Sun) (\d{1,2}:\d{2})$/,
+    (_, remaining, day, time) => `周余 ${remaining} · 周${weekdays[day]} ${time} 重置`)
+    .replace(/^(\d+)h (\d+%) · resets (\d{1,2}:\d{2})$/,
+      (_, hours, remaining, time) => `${hours}时余 ${remaining} · ${time} 重置`);
+}
+
 const allowed = (tool: Tool) => tool.attached && tool.status === 'reading';
 
 export function firstRunPanel(post: (message: string) => void) {
@@ -57,32 +68,35 @@ export function firstRunPanel(post: (message: string) => void) {
       <small>${fill(words.foundHint, { m: here.filter(allowed).length })}</small></div>`;
     const rows = here.map(tool => {
       const selected = tool.id === opened;
+      const location = tool.localLocation || tool.location;
+      const keychain = (tool.tool ?? tool.id) === 'claude' && tool.routes.includes('local') &&
+        (!location || /keychain|钥匙串/i.test(location));
       const detail = selected ? `<div class="te-first-detail">
-        <p><i>${words.detailReads}</i>${html(subscription.quotaEndpoint)}</p>
-        <p><i>${words.detailWhere}</i>${html(tool.localLocation || tool.location || subscription.signIn)}</p>
-        <p><i>${words.detailKeeps}</i>${html(subscription.storage)}</p>
-        <p><i>${words.detailNever}</i>${html(subscription.limits)}</p></div>` : '';
+        <p><i>${words.detailReads}</i>${html(keychain ? words.quotaToken : subscription.quotaEndpoint)}</p>
+        <p><i>${keychain ? words.keychain : words.detailWhere}</i>${html(keychain ? words.keychainNote : location || subscription.signIn)}</p>
+        <p><i>${words.detailKeeps}</i>${html(words.detailStorage)}</p>
+        <p><i>${words.detailNever}</i>${html(fill(words.detailLimits, { name: tool.name }))}</p></div>` : '';
       return `<div class="te-intro-row" data-first-row="${html(tool.id)}" data-open="${selected}">
         <button type="button" class="te-sub-summary" data-first-action="open" data-first-id="${html(tool.id)}" aria-expanded="${selected}">
           <span class="te-sub-mark">${brand(tool.tool ?? tool.id, tool.name)}</span><span class="te-sub-name"><b>${html(tool.name)}</b>
-          <small>${html(tool.localLocation || tool.location)}</small></span></button>
+          <small>${html(keychain ? words.keychainSource : location)}</small></span></button>
         <span class="te-sub-status te-first-state" data-state="${allowed(tool) ? 'reading' : tool.status}">${html(state(words, tool))}</span>
         <div class="te-sub-row-action">${action(words, tool)}</div></div>${detail}`;
     }).join('');
-    const footer = missing.length ? `<div class="te-first-missing"><span>${html(fill(words.notFound, { names: missing.join('、') }))}</span>
+    const footer = missing.length ? `<div class="te-first-missing"><span>${html(fill(words.notFound, { names: missing.join(words.toolSeparator) }))}</span>
       ${link(words.connectKey, 'connect-key', '')}</div>` : '';
     return heading + (here.length ? rows : `<div class="te-sub-empty"><b>${words.nothing}</b><small>${words.nothingHint}</small></div>`) + footer;
   }
 
-  function ready(words: Words, tools: Tool[], history: boolean) {
+  function ready(words: Words, locale: Locale, tools: Tool[], history: boolean) {
     const here = firstRunFound(tools);
     const done = here.filter(allowed);
     const rest = here.filter(tool => !allowed(tool)).map(tool => tool.name);
     const heading = `<div class="te-sub-heading"><h2>${done.length === 1 ? words.readyOne : fill(words.readyTitle, { n: done.length })}</h2>
       <small>${words.readyHint}</small></div>`;
     const rows = done.map(tool => `<div class="te-first-reading" data-first-row="${html(tool.id)}"><span class="te-sub-mark">${brand(tool.tool ?? tool.id, tool.name)}</span>
-      <b>${html([tool.name, tool.plan].filter(Boolean).join(' · '))}</b><span>${html(tool.readout || words.readingYet)}</span></div>`).join('');
-    return heading + rows + (rest.length ? `<p class="te-first-note">${html(fill(words.notConnected, { names: rest.join('、') }))}</p>` : '') +
+      <b>${html([tool.name, tool.plan].filter(Boolean).join(' · '))}</b><span>${html(readout(words, locale, tool))}</span></div>`).join('');
+    return heading + rows + (rest.length ? `<p class="te-first-note">${html(fill(words.notConnected, { names: rest.join(words.toolSeparator) }))}</p>` : '') +
       (history && done.length ? `<p class="te-first-note">${words.history}</p>` : '');
   }
 
@@ -91,7 +105,7 @@ export function firstRunPanel(post: (message: string) => void) {
       const words = teFirstRunWords[locale];
       const tools = state.subscriptionTools ?? [];
       const step = state.firstRunStep ?? 1;
-      const body = step === 1 ? promise(words) : step === 2 ? list(words, locale, tools) : ready(words, tools, state.firstRunHistory === true);
+      const body = step === 1 ? promise(words) : step === 2 ? list(words, locale, tools) : ready(words, locale, tools, state.firstRunHistory === true);
       return `<div class="te-sub-manage-screen te-first" data-role="te-first-run" data-step="${step}">${body}</div>`;
     },
     activate(button: HTMLButtonElement) {

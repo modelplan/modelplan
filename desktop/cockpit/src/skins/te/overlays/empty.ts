@@ -36,11 +36,21 @@ export function unread(c: TE, selected: QuotaRow) {
 export function emptyState(c: TE) {
   const locale = c.appearance.locale, words = teFirstRunWords[locale];
   const found = foundTools(c.detected ?? []);
-  const shown = found.slice(0, 3);
+  const shown = found.slice(0, 2);
   const connect = shown.map((tool, index) => `<button type="button" ${index === 0 ? 'data-primary' : 'class="te-outline"'} data-act="consent-review:${html(tool.id)}">${
-    html(words.emptyConnect.replace('{name}', () => tool.name))}</button>`).join('');
-  const lead = found.length > 1 ? `<p class="te-muted">${html(words.emptyFound.replace('{n}', String(found.length)))}</p>` :
-    found.length ? '' : `<p class="te-muted">${teEdgeWords[locale].empty}</p>`;
-  return `<h2 data-role="te-empty">${teEdgeWords[locale].noSubscriptions}</h2>${lead}${connect}<button type="button" class="te-outline" data-act="subscriptions">${
-    words.emptyManage}</button><p class="te-muted te-doctor">${html(words.emptyDoctor)}</p>`;
+    html(words.emptyConnect.replace('{name}', () => tool.name))}${index === 0 ? ' ⏎' : ''}</button>`).join('');
+  const lead = found.length ? words.emptyFound.replace('{names}', () => found.map(tool => tool.name).join(words.toolSeparator)) : words.emptyNone;
+  const routes = found.length ?
+    `<div class="te-empty-actions">${connect}</div>
+      <p class="te-muted">${words.emptyOther}</p>
+      <div class="te-empty-actions"><button type="button" class="te-outline" data-act="subscriptions">${words.emptyManage}</button></div>` :
+    `<p><span class="te-muted">${words.emptyLocal}</span> ${['Codex', 'Claude Code', 'ZCode', 'Antigravity', 'Gemini CLI'].join(words.toolSeparator)}</p>
+      <p><span class="te-muted">${words.emptyKey}</span> ${['Kimi', 'DeepSeek'].join(words.toolSeparator)}</p>
+      <div class="te-empty-actions te-empty-start"><button type="button" data-primary data-act="subscriptions">${words.emptyStart} ⏎</button></div>`;
+  return `<section class="te-empty-state" aria-labelledby="te-empty-title">
+    <div class="te-empty-intro"><h2 id="te-empty-title" data-role="te-empty">${teEdgeWords[locale].noSubscriptions}</h2>
+      <p class="te-muted">${html(lead)}</p></div>
+    ${routes}
+    <hr><p class="te-muted">${found.length ? words.emptyDoctor : words.emptyDoctorNone}</p>
+    <code>modelplan doctor</code></section>`;
 }

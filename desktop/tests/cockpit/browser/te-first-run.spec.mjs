@@ -51,7 +51,7 @@ test('P2-44 step 2 asks per tool: allowing one sends one request naming that too
   await expect(page.locator('.te-sub-heading small')).toHaveText('Allow one by one · 2 allowed');
   // The first waiting tool is open and says what it reads.
   await expect(page.locator('[data-first-row=claude][data-open=true]')).toHaveCount(1);
-  await expect(page.locator('.te-first-detail')).toContainText('Quota endpoints');
+  await expect(page.locator('.te-first-detail')).toContainText('Quota token (Keychain item Claude Code-credentials)');
   await expect(page.getByRole('button', { name: /allow all/i })).toHaveCount(0);
   // Geometry of the prototype row: name column, state column 120, action column 104, all inside the 512 glass.
   const box = await page.evaluate(() => {
@@ -68,10 +68,10 @@ test('P2-44 step 2 asks per tool: allowing one sends one request naming that too
   // Nothing else changed until the host answers: the other rows keep their state.
   await expect(page.locator('[data-first-row=codex] .te-first-state')).toHaveText('Allowed · Pro');
   await expect(page.locator('[data-first-row=antigravity] .te-first-state')).toHaveText('Needs Full Disk Access');
-  await page.getByRole('button', { name: 'Open System Settings' }).click();
+  await page.getByRole('button', { name: 'Open Settings' }).click();
   expect((await sent(page)).at(-1)).toEqual({ action: 'manage', key: 'antigravity', value: 'permissions' });
   // Not found tools are named once, with the API key way in.
-  await expect(page.locator('.te-first-missing')).toContainText('Not found: Kimi、Gemini CLI');
+  await expect(page.locator('.te-first-missing')).toContainText('Not found: Kimi, Gemini CLI');
   await page.getByRole('button', { name: 'Connect with an API key…' }).click();
   expect((await sent(page)).at(-1)).toEqual({ action: 'firstRunSubscriptions' });
   // The host's answer for Claude Code changes that row only.
@@ -95,11 +95,19 @@ test('P2-44 step 3 shows the first numbers, names what is not connected, and say
   await expect(page.getByText('Past usage')).toHaveCount(0);
 });
 
-test('P2-44 pictures of the three steps, silver and black, Chinese and English', async ({ page }) => {
-  test.skip(!process.env.FIRST_RUN_SHOTS, 'set FIRST_RUN_SHOTS to a directory to write the pictures');
-  mkdirSync(process.env.FIRST_RUN_SHOTS, { recursive: true });
-  for (const locale of ['zh-CN', 'en']) for (const theme of ['day', 'night']) for (const step of [1, 2, 3]) {
-    await open(page, base(locale, theme, step, { subscriptionTools: tools(), firstRunHistory: step === 3 }), { width: 512, height: step === 3 ? 188 : 352 });
-    await page.screenshot({ path: `${process.env.FIRST_RUN_SHOTS}/first-${step}-${theme === 'day' ? 'silver' : 'black'}-${locale === 'en' ? 'en' : 'zh'}.png` });
+test.describe('P2-44 first-run pictures', () => {
+  test.use({ deviceScaleFactor: 2 });
+  for (const locale of ['zh-CN', 'en']) for (const theme of ['day', 'night']) {
+    test(`P2-44 pictures of the three steps (${theme}, ${locale})`, async ({ page }) => {
+      test.skip(!process.env.FIRST_RUN_SHOTS, 'set FIRST_RUN_SHOTS to a directory to write the pictures');
+      test.setTimeout(90000);
+      mkdirSync(process.env.FIRST_RUN_SHOTS, { recursive: true });
+      for (const step of [1, 2, 3]) {
+        await open(page, base(locale, theme, step, { subscriptionTools: tools(), firstRunHistory: step === 3 }),
+          { width: 512, height: step === 3 ? 188 : 352 });
+        await page.screenshot({ animations: 'disabled',
+          path: `${process.env.FIRST_RUN_SHOTS}/first-${step}-${theme === 'day' ? 'silver' : 'black'}-${locale === 'en' ? 'en' : 'zh'}.png` });
+      }
+    });
   }
 });
