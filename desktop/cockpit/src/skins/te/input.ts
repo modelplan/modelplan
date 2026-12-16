@@ -300,23 +300,72 @@ export function wireInput(c: TE) {
       c.refresh();
     } else c.act(button.dataset.act, button);
   }, { signal: c.abort.signal });
+  const dial = c.get<HTMLButtonElement>('te-dial');
+  const canTurn = () => c.active && !dial.disabled && c.root.dataset.tourStep === undefined;
+  let spaceHold: number | undefined;
+  let spaceSubject: string | undefined;
+  const endSpaceHold = () => {
+    window.clearTimeout(spaceHold);
+    spaceSubject = undefined;
+    if (c.holdingDial) { c.holdingDial = false; c.refresh(); }
+  };
   document.addEventListener('keydown', event => {
     const target = event.target;
     if (!c.active || !event.isTrusted || event.ctrlKey ||
       !(target instanceof Element) || (target !== document.body && !c.root.contains(target))) return;
     if (!event.metaKey && !event.altKey && navigationKeys.has(event.key)) c.root.dataset.kbdNav = '';
     if (event.key === 'Tab') return;
+    if (event.key === 'Escape' && spaceSubject !== undefined) {
+      endSpaceHold();
+      event.preventDefault();
+      return;
+    }
+    if (target === dial && !event.metaKey && !event.altKey && canTurn()) {
+      const key = dialModel(c);
+      if (event.key === ' ') {
+        event.preventDefault();
+        if (event.repeat || drag) return;
+        spaceSubject = subject();
+        spaceHold = window.setTimeout(() => {
+          if (spaceSubject === subject() && canTurn() && c.preview) {
+            c.holdingDial = true;
+            c.refresh();
+          }
+        }, 260);
+        return;
+      }
+      if (event.key === 'Home' || event.key === 'End') {
+        event.preventDefault();
+        if (spaceSubject !== undefined || drag) return;
+        const levels = key?.ladder?.efforts ?? [];
+        const effort = event.key === 'Home' ? levels[0] : levels[levels.length - 1];
+        if (effort) previewEffort(c, key, effort);
+        return;
+      }
+      if (spaceSubject !== undefined && navigationKeys.has(event.key) && event.key.startsWith('Arrow')) {
+        event.preventDefault();
+        return;
+      }
+    }
     keyInput(c, event, target);
-  }, { signal: c.abort.signal });
-  const dial = c.get<HTMLButtonElement>('te-dial');
-  const canTurn = () => c.active && !dial.disabled && c.root.dataset.tourStep === undefined;
+  }, { signal });
+  dial.addEventListener('keyup', event => {
+    if (event.key !== ' ' || spaceSubject === undefined) return;
+    event.preventDefault();
+    const shortPress = !c.holdingDial && spaceSubject === subject() && canTurn();
+    endSpaceHold();
+    if (shortPress) c.act('dial');
+  }, { signal });
+  dial.addEventListener('blur', () => { if (spaceSubject !== undefined) endSpaceHold(); }, { signal });
+  signal.addEventListener('abort', () => window.clearTimeout(spaceHold), { once: true });
   // D24 bindKnob dampens the trackpad inertia tail before it advances the next detent.
   let accumulated = 0, lastWheel = -Infinity, lastStep = -Infinity, gestureSteps = 0;
   dial.addEventListener('wheel', event => {
-    if (!canTurn() || !event.isTrusted) return;
+    if (!canTurn() || !event.isTrusted || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
     event.preventDefault();
+    if (spaceSubject !== undefined || drag) return;
     const now = performance.now();
-    let delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : -event.deltaX;
+    let delta = event.deltaY;
     if (event.deltaMode === WheelEvent.DOM_DELTA_LINE) delta *= 16;
     if (now - lastWheel > 150) { accumulated = 0; gestureSteps = 0; }
     lastWheel = now;
@@ -335,7 +384,11 @@ export function wireInput(c: TE) {
     return JSON.stringify([c.scope, c.modelID, key?.current, key?.base, key?.ladder?.efforts]);
   };
   const refreshed = c.refresh;
-  c.refresh = () => { refreshed(); if (drag && drag.subject !== subject()) release(); };
+  c.refresh = () => {
+    refreshed();
+    if (drag && drag.subject !== subject()) release();
+    if (spaceSubject !== undefined && spaceSubject !== subject()) endSpaceHold();
+  };
   const release = () => {
     window.clearTimeout(drag?.hold);
     drag = null;
@@ -346,11 +399,14 @@ export function wireInput(c: TE) {
     release();
     if (pointer !== undefined && dial.hasPointerCapture(pointer)) dial.releasePointerCapture(pointer);
   };
-  c.endKnobDrag = cancelDrag;
+  c.endKnobDrag = () => {
+    cancelDrag();
+    if (spaceSubject !== undefined) endSpaceHold();
+  };
   signal.addEventListener('abort', () => window.clearTimeout(drag?.hold), { once: true });
   dial.addEventListener('pointerdown', event => {
     const key = dialModel(c);
-    if (!canTurn() || !event.isTrusted || event.button !== 0 || !key?.ladder || drag) return;
+    if (!canTurn() || !event.isTrusted || event.button !== 0 || !key?.ladder || drag || spaceSubject !== undefined) return;
     const rect = dial.getBoundingClientRect();
     const initial = Math.max(0, key.ladder.efforts.indexOf(c.preview ?? key.base ?? 'high'));
     event.stopPropagation();
@@ -393,16 +449,11 @@ export function wireInput(c: TE) {
     // Pointer release handles the cap geometry. Keyboard activation still returns to the effort it turns from.
     if (event.detail > 0) event.stopPropagation();
   }, { signal: c.abort.signal });
-  // D24 bindTiers selects on pointerdown. A keyboard or accessibility click still uses the button.
+  // A trusted button click commits only when the press and release share the target.
   for (const tier of c.buttons('te-detent-key')) {
-    tier.addEventListener('pointerdown', event => {
-      if (!canTurn() || !event.isTrusted || event.button !== 0 || tier.disabled) return;
-      event.stopPropagation();
-      c.act(tier.dataset.act!);
-    }, { signal: c.abort.signal });
     tier.addEventListener('click', event => {
-      if (event.detail > 0) event.stopPropagation();
-    }, { signal: c.abort.signal });
+      if (!canTurn() || drag || spaceSubject !== undefined) event.stopPropagation();
+    }, { signal });
   }
   return () => {
     const pointer = drag?.pointer;
