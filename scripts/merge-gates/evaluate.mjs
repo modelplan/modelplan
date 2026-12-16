@@ -395,8 +395,9 @@ async function groupResultOnce(groupSha, reads) {
 }
 
 // Scheduled catch-up: a merge-queue head whose gate status is still missing or pending (its event was lost, or its
-// evaluation hit the rate limit) is evaluated again. Costs one list request plus one status read per queue commit when
-// nothing is pending, and nothing at all while the budget is low.
+// evaluation hit the rate limit) is evaluated again. This also revisits groups waiting on PR-head CI: the PR run's
+// workflow_run completion names the PR head, not any of the groups containing it.
+// Costs one list request plus one status read per queue commit when nothing is pending, and nothing while the budget is low.
 async function sweepQueue() {
   // A missing or rate-limited budget read defers the sweep (the next tick retries).
   const budget = await gh.rateLimit().catch(() => null);

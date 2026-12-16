@@ -38,7 +38,8 @@ const compileOk = { context: "mac-compile", state: "success" };
 // their own Reference: line or pass rawPort.
 const PORTED_BODY = "Reference: CodexBar@0827f30 Sources/a.swift\nPorted from:\n- CodexBar@0827f30 Sources/a.swift:f -> cli/internal/quota/kimi.go:g\nDeviations: none";
 const PORTED_REFS = { "CodexBar@0827f30 Sources/a.swift": "ok" };
-const evalPr = ({ comments = [], reviews = [], files = [file("scripts/tool.mjs")], runs = greenCi, statuses = [compileOk], verified = () => false, prove, p = pr(), decisionTests = false, portRefs = null, rawPort = false } = {}) => {
+const evalPr = ({ comments = [], reviews = [], files = [file("scripts/tool.mjs")], p = pr(),
+  runs = greenCi.map((r) => ({ ...r, head_sha: p.head.sha })), statuses = [compileOk], verified = () => false, prove, decisionTests = false, portRefs = null, rawPort = false } = {}) => {
   if (!rawPort && R.portTouch(R.prPaths(files)) && !R.parseReference(p.body).declared) { p = { ...p, body: `${p.body ?? ""}\n${PORTED_BODY}` }; portRefs ??= PORTED_REFS; }
   return R.evaluatePr({ pr: p, items: R.feed(comments, reviews), files, runs, statuses, verifiedEdge: verified, proveMainMerges: prove, conf, decisionTests, portRefs });
 };
@@ -778,6 +779,78 @@ test("train: a member scenario missing from the train's own line is reported (#6
     commits: inTrain,
   });
   assert.deepEqual(picked.map((m) => m.number), [519, 620, 665, 666]);
+});
+
+const groupStep = (prResult, pr = 7) => ({ pr, prResult, mergeProof: { ok: true } });
+const groupHead = (runs, options = {}) => evalPr({ runs, comments: [comment(v("merge"))], ...options });
+
+test("#1846: repo checks restarted by a label change at the PR head keep the group pending until completion", () => {
+  const path = ".github/workflows/repo-checks.yml";
+  const older = [...greenCi, run(path, "success", 2)];
+  const result = (current) => R.evaluateGroup({ steps: [groupStep(groupHead([...older, current]), 1846)], queueRuns: greenQueue });
+  const running = run(path, null, 3, "in_progress", { name: "repo checks" });
+  const waiting = result(running);
+  assert.equal(waiting.state, R.PENDING);
+  assert.match(waiting.why, /^#1846: running: repo checks\b/);
+  assert.equal(result({ ...running, status: "completed", conclusion: "success" }).state, R.SUCCESS);
+  assert.equal(result({ ...running, status: "completed", conclusion: "failure", run_attempt: 2 }).state, R.FAILURE);
+});
+
+test("#1738: a desktop dispatch on the PR head keeps the group pending while native is running", () => {
+  const desktop = run(".github/workflows/desktop.yml", null, 2, "in_progress", {
+    event: "workflow_dispatch", pull_requests: [], name: "desktop",
+    jobs: [{ name: "cockpit-spi-tests", status: "in_progress", conclusion: null, labels: ["macos-latest"] },
+      { name: "native (macos-latest) / native (macos-latest)", status: "in_progress", conclusion: null }],
+  });
+  const result = (r) => R.evaluateGroup({ steps: [groupStep(groupHead([...greenCi, r]), 1738)], queueRuns: greenQueue });
+  const waiting = result(desktop);
+  assert.equal(waiting.state, R.PENDING);
+  assert.match(waiting.why, /^#1738: running: desktop: native\b/);
+  const jobs = desktop.jobs.map((j) => ({ ...j, status: "completed", conclusion: "success" }));
+  assert.equal(result({ ...desktop, status: "completed", conclusion: "success", jobs }).state, R.SUCCESS);
+});
+
+test("group admission keeps failures and missing evidence ahead of running checks", () => {
+  const ci = R.ANCHOR_WORKFLOW, repoChecks = ".github/workflows/repo-checks.yml";
+  const running = run(repoChecks, null, 3, "in_progress");
+  const failed = groupHead([run(ci, "failure", 2), running]);
+  const ev = (head, queueRuns = greenQueue, ...more) => R.evaluateGroup({ steps: [groupStep(head), ...more], queueRuns });
+  assert.match(ev(failed).why, /^#7: failed: ci\.yml failure/);
+  assert.equal(ev(failed).state, R.FAILURE);
+  assert.equal(ev(groupHead([run(ci, "cancelled", 2), running])).state, R.FAILURE);
+  const grace = groupHead([run(ci, "failure", 2, "completed", { run_attempt: 1, updated_at: new Date().toISOString() }), running]);
+  assert.equal(grace.state, R.PENDING, "the PR gate still observes its retry window");
+  assert.equal(ev(grace).state, R.FAILURE, "a failed PR run still blocks the group until its retry starts");
+  const missing = ev(groupHead([running, run(ci, null, 4, "in_progress", { head_sha: OLD })]));
+  assert.equal(missing.state, R.FAILURE);
+  assert.match(missing.why, /waiting for .*ci\.yml to start/);
+  assert.equal(ev(groupHead([...greenCi, running], { comments: [] })).state, R.FAILURE, "missing review");
+  assert.equal(ev(groupHead([...greenCi, running], { comments: [comment(v("block"))] })).state, R.FAILURE);
+  assert.equal(ev(groupHead([...greenCi, running], { files: [file("desktop/native/x.swift")], statuses: [] })).state, R.FAILURE, "missing mac-compile status");
+  const pending = groupHead([...greenCi, running]);
+  assert.equal(ev(pending, greenQueue, groupStep(failed, 8)).state, R.FAILURE);
+  assert.equal(ev(pending, [...greenQueue, qrun(ci, "failure", 2)]).state, R.FAILURE);
+  assert.equal(ev(groupHead([run(ci, "failure", 2, "completed", { run_attempt: 2 }),
+    run(ci, null, 2, "in_progress", { run_attempt: 3 })])).state, R.PENDING, "current retry replaces the failed attempt");
+  assert.equal(ev(groupHead([run(ci, "failure", 2), run(ci, null, 3, "in_progress", { head_sha: OLD })])).state, R.FAILURE);
+});
+
+test("nonrequired PR runs are ignored while the group's own running checks hold it pending", () => {
+  const ci = R.ANCHOR_WORKFLOW;
+  const optional = [
+    run(".github/workflows/te-fidelity-report.yml", "failure", 2),
+    run(".github/workflows/desktop.yml", null, 3, "in_progress", {
+      event: "workflow_dispatch", display_title: `desktop PR GUI #7 @ ${H}`, pull_requests: [],
+    }),
+  ];
+  const head = groupHead([...greenCi, ...optional]);
+  const group = (queueRuns, queueCheckRuns) => R.evaluateGroup({ steps: [groupStep(head)], queueRuns, queueCheckRuns });
+  assert.equal(group(greenQueue).state, R.SUCCESS);
+  const running = [...greenQueue, qrun(ci, null, 3, "in_progress")];
+  assert.equal(group(running).state, R.PENDING);
+  const finished = qrun(".github/workflows/repo-checks.yml", "success", 2, "completed", { check_suite_id: 70 });
+  const failedCheck = { name: "required job", status: "completed", conclusion: "failure", check_suite: { id: 70 } };
+  assert.equal(group([...running, finished], [failedCheck]).state, R.FAILURE);
 });
 
 test("merge-group evaluation: the group's own CI replaces any stale-base rule", () => {
