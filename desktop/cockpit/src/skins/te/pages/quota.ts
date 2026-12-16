@@ -267,7 +267,7 @@ export function createQuotaPage(): TEPage {
       return {
         labels: !c.glance && !v.selected && !v.firstRun && !v.focusedTool ?
           `<div class="te-column-labels te-quota-home-labels"><span></span><small>${c.text('fiveHours')}</small><small>${c.text('week')}</small>
-            <small data-role="quota-home-usage-header">${tePageNames[v.appearance.locale][1]} · ${teRangeNames[v.appearance.locale][v.range]}</small></div>` : '',
+            <small data-role="quota-home-usage-header">${tePageNames[v.appearance.locale][1]} · ${teRangeNames[v.appearance.locale][c.tapeHome ?? v.range]}</small></div>` : '',
         header: plan ? () => `<small class="te-home-plan" title="${html(plan)}">${html(plan)}</small>` : undefined,
         get top() { return quotaRowsHTML(c, v.selected, v.visible, v.now, sameLocalDay(new Date(v.now), new Date(countedDay(v.model?.data.calculatedOn)))); },
         get lower() { return conclusions(c, v.selected, [...v.visible], v.now, v.firstRun); },
