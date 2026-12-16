@@ -71,3 +71,46 @@ for (const locale of ['en', 'zh-CN']) {
     await screenshot('expired');
   });
 }
+
+test('D791 D887 TE Deck explains rebuilt quota expiry alone and beside a current subscription', async ({ page }) => {
+  const rebuilt = JSON.parse(readFileSync(new URL('../../../../schema/app-cli/captures/rows-quota-display-rebuilt.json', import.meta.url)));
+  const [expired] = rebuilt.result.data.projection.rows;
+  const at = Date.parse(captured.quotaDisplay.at(-1).from);
+  await page.clock.setFixedTime(at);
+  await page.addInitScript(() => {
+    window.webkit = { messageHandlers: { cockpit: { postMessage() {} } } };
+  });
+  await page.goto('/?skin=te&pageId=' + pageId + '&form=deck');
+  const send = commands();
+  const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
+  expect(await receive('load', { appearance, shell })).toBe(true);
+  expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
+  expect(await receive('seen', { ids: [] })).toBe(true);
+
+  const data = sampleWithDetails();
+  data.subscriptions = [];
+  const current = data.projection.rows[1];
+  const observedAt = new Date(at).toISOString();
+  const until = new Date(at + 60_000).toISOString();
+  Object.assign(current, { state: 'fresh', expiresAt: null });
+  const [account] = current.accounts;
+  delete account.quotaDisplay;
+  Object.assign(account, { observedAt, freshUntil: until, valueState: 'current' });
+  for (const window of account.windows) {
+    Object.assign(window, { current: true, validUntil: until, resetsAt: until });
+  }
+
+  const headline = page.locator('.te-quota-conclusion');
+  data.projection.rows = [current];
+  expect(await receive('display', { data })).toBe(true);
+  await expect(headline).toHaveText(/^Available:/);
+
+  for (const [name, rows] of [['sole expired subscription', [expired]], ['expired beside current', [expired, current]]]) {
+    await test.step(name, async () => {
+      data.projection.rows = rows;
+      expect(await receive('display', { data })).toBe(true);
+      await expect.soft(headline).toHaveText('Readings are out of date', { timeout: 1500 });
+      await expect.soft(page.getByText('Updates after the next successful read.', { exact: true })).toBeVisible({ timeout: 1500 });
+    });
+  }
+});

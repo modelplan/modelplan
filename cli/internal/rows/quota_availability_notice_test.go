@@ -131,6 +131,50 @@ func TestD791_QuotaTimelineIsBoundedAndEndsConservatively(t *testing.T) {
 	}
 }
 
+func TestD791_RebuiltExpiryKeepsDockSurface(t *testing.T) {
+	observed, deadline := expiryTestAt(-2*time.Minute), expiryTestAt(-time.Minute)
+	window := WindowInput{Kind: "five_hour", DurationSeconds: ptr(int64(18_000)),
+		RemainingPercent: ptr(40.0), ObservedAt: observed, ResetsAt: deadline}
+	balance := CreditsInput{Balance: ptr(12.0), Unit: "money", Currency: "CNY", ObservedAt: observed, KeepUntil: deadline}
+	for _, c := range []struct {
+		name        string
+		tool        string
+		route       Route
+		windows     []WindowInput
+		credits     *CreditsInput
+		wantExpired bool
+	}{
+		{"subscription", "kimi", RouteSavedLoginAPI, []WindowInput{window}, nil, true},
+		{"established ZCode", "zai", RouteSavedLoginAPI, []WindowInput{window}, nil, true},
+		{"API balance", "deepseek", RouteAPIKeyAPI, nil, &balance, true},
+		{"no usage reported", "kimi", RouteSavedLoginAPI, nil, nil, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			in := q1Input(expiryTestNow,
+				ProfileState{ToolID: c.tool, ProfileKey: c.tool, LatestAttempt: AttemptResultSucceeded, ObservedAt: observed},
+				AccountInput{ToolID: c.tool, ProfileKey: c.tool, Route: c.route, Windows: c.windows, Credits: c.credits})
+			in.Catalogue[0].ToolID, in.Consents[0].ToolID = c.tool, c.tool
+			in.ZaiSubscriptionEstablished = c.tool == "zai"
+			projection := Build(in)
+			if err := Validate(in, projection); err != nil {
+				t.Fatal(err)
+			}
+			row := projection.Rows[0]
+			a := row.Accounts[0]
+			if a.ValueState != ValueStateNone || len(a.Windows) != 0 || a.Credits != nil {
+				t.Fatalf("rebuilt account exposes expired values: %+v", a)
+			}
+			if dock := slices.Contains(row.Surfaces, SurfaceDock); dock != c.wantExpired {
+				t.Errorf("surfaces = %v, want dock = %t", row.Surfaces, c.wantExpired)
+			}
+			d := a.QuotaDisplay[0]
+			if expired := d.AvailabilityNotice != nil && d.AvailabilityNotice.ShowWithAvailable; expired != c.wantExpired || d.Available {
+				t.Errorf("display = %+v, notice = %+v, want expired = %t and available = false", d, d.AvailabilityNotice, c.wantExpired)
+			}
+		})
+	}
+}
+
 // A row waiting for consent has no account, so it carries the verdict itself; every other row leaves it to its accounts.
 func TestD791_QuotaDisplayOfARowWithoutAnAccount(t *testing.T) {
 	in := q1Input(expiryTestNow, ProfileState{ToolID: "kimi", ProfileKey: "kimi"}, AccountInput{ToolID: "kimi", ProfileKey: "kimi"})

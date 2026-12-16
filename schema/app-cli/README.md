@@ -359,4 +359,5 @@ usability, availability and order, the two overview cells, and the shown
 windows. The optional `availabilityNotice` carries localized copy and a priority
 for the Deck conclusion. An expired reading can supply a notice alongside
 available subscriptions. Clients without the capability receive neither field.
-Capture: `rows-quota-display.json`.
+The generator captures the timeline in `rows-quota-display.json` and the
+snapshot rebuilt at its last window's deadline in `rows-quota-display-rebuilt.json`.
