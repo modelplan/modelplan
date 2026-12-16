@@ -1879,7 +1879,13 @@ test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never 
     let b = ""; req.on("data", (d) => (b += d));
     req.on("end", () => {
       if (req.method === "POST" && u === `/repos/${repo}/issues/7/comments`) { state.comments.push({ user: ME, created_at: "2026-12-04T00:50:00Z", body: JSON.parse(b).body }); return send({}); }
-      if (req.method === "POST" && u === `/repos/${repo}/actions/workflows/pr-review-sol.yml/dispatches`) { state.dispatched.push(JSON.parse(b)); res.statusCode = 204; return res.end(); }
+      if (req.method === "POST" && u === `/repos/${repo}/actions/workflows/pr-review-sol.yml/dispatches`) {
+        const dispatch = JSON.parse(b);
+        state.dispatched.push(dispatch);
+        if (dispatch.return_run_details) return send({ workflow_run_id: 43 });
+        res.statusCode = 204;
+        return res.end();
+      }
       res.statusCode = 404; res.end("{}");
     });
   });
@@ -1925,7 +1931,7 @@ test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never 
         await run({ ...mode, PR_INPUT: "7", TRIGGER_SHA: H });
         assert.equal(state.comments[1]?.body, C.requestBody(H), `${filename}: connector request despite local verdict`);
         await run({ ...mode, PR_INPUT: "7", CODEX_NOW: "2026-12-04T01:30:00Z" });
-        assert.deepEqual(state.dispatched, [{ ref: "main", inputs: { pr: "7", fallback_head: H, fallback_reason: "timeout" } }], filename);
+        assert.deepEqual(state.dispatched, [{ ref: "main", inputs: { pr: "7", fallback_head: H, fallback_reason: "timeout" }, return_run_details: true }], filename);
         assert.match(state.comments[2]?.body, new RegExp(`^CODEX-FALLBACK: timeout @ ${H}$`, "m"));
         state.comments = [
           { user: ME, body: C.requestBody(H), created_at: "2026-12-04T00:50:00Z" },
@@ -1933,7 +1939,7 @@ test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never 
         ];
         state.dispatched = [];
         await run({ ...mode, PR_INPUT: "7" });
-        assert.deepEqual(state.dispatched, [{ ref: "main", inputs: { pr: "7", fallback_head: H, fallback_reason: "quota" } }], filename);
+        assert.deepEqual(state.dispatched, [{ ref: "main", inputs: { pr: "7", fallback_head: H, fallback_reason: "quota" }, return_run_details: true }], filename);
         assert.match(state.comments[2]?.body, new RegExp(`^CODEX-FALLBACK: quota @ ${H}$`, "m"));
         const prepare = { pr: state.pr, files: state.files, lane: S.SOL_LANE, checks: {ci: true}, codex: true, localScope: "off" };
         assert.equal(S.decideSol({ ...prepare, items: [] }).review, false, "automatic hosted review waits for the connector");
@@ -1959,7 +1965,7 @@ test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never 
     await run(offEnv);
     assert.equal(state.comments[0]?.body, C.requestBody(H), "proven bot PR under off needs no local verdict");
     await run({ ...offEnv, CODEX_NOW: "2026-12-04T02:30:00Z" });
-    assert.deepEqual(state.dispatched, [{ ref: "main", inputs: { pr: "7", fallback_head: H, fallback_reason: "timeout" } }]);
+    assert.deepEqual(state.dispatched, [{ ref: "main", inputs: { pr: "7", fallback_head: H, fallback_reason: "timeout" }, return_run_details: true }]);
     state.comments = []; state.files = [{ filename: "scripts/tool.mjs" }];
     await run(offEnv);
     assert.deepEqual(state.comments, [], "provenance still rejects bot changes outside data/");
@@ -2244,8 +2250,10 @@ for (const mode of ["codex", "watch"]) {
       state.refuse = false;
       const r = await run();
       assert.equal(r.code, 0, r.log);
-      const inputs = mode === "codex" ? { pr: "7", fallback_head: H, fallback_reason: "timeout" } : { pr: "7" };
-      assert.deepEqual(state.dispatched.map((dispatch) => dispatch.inputs), [inputs], "the next sweep dispatches");
+      const dispatch = mode === "codex"
+        ? { ref: "main", inputs: { pr: "7", fallback_head: H, fallback_reason: "timeout" }, return_run_details: true }
+        : { ref: "main", inputs: { pr: "7" } };
+      assert.deepEqual(state.dispatched, [dispatch], "the next sweep dispatches");
       assert.equal(state.comments.length, before + 1, "and now records the fallback");
       assert.deepEqual(state.order, ["dispatch", "dispatch", "comment"]);
       await run();
