@@ -55,9 +55,12 @@ export const HOSTED_WORKFLOWS = Object.freeze([...new Set(HOSTED_MAC_LEGS.map((l
 // any other workflow line that names the self-hosted route or its variable value):
 //  - u11-native: D587 WP5 made it a plain table leg (no pull_request run, whatever MAC_CI_NONGUI says), so no PR head
 //    reaches an owner Mac; merge groups and main keep it.
-//  - transport and sequences (u4b, u6) are not in the table: D512 routes their macOS matrix leg to hosted macos-15 on every
-//    event (the caller passes os: macos-15, so the pinned trusted-mac.yml never picks the owner Macs). They run on PRs in
-//    a few minutes and are required like any other job. Neither workflow runs in merge groups.
+//  - transport and sequences (u4b, u6): D512 routes their macOS leg to hosted macos-15 on every event (the caller passes
+//    os: macos-15, so the pinned trusted-mac.yml never picks the owner Macs). They are TRAIN_OWN_LEGS, not table rows: the main
+//    train runs them as its own jobs (train-transport, train-sequences), not through these workflows. D890 (owner 2026-12-15):
+//    like the table legs they no longer start on a pull_request (PR_SKIP on the caller's if:), because the hosted queue made them
+//    wait 70 to 106 min (p90) and in 556 PR runs since 12-03 no Mac failure came from the tests themselves: transport-linux and
+//    sequences-linux run the same task on every PR and stay required. Merge groups still run the macOS leg (D508, mac-tail).
 // Checked against main's workflows by tests/merge-gates-hosted.test.mjs.
 // D508 (owner 2026-11-30): the guard no longer names merge_group. A group runs the legs (each workflow has a merge_group
 // trigger and a queue-scope job), and rules.mjs evaluateGroup no longer sets them aside; only a pull_request skips them.
@@ -74,10 +77,31 @@ export const legSkip = (leg) => (leg.keepsPush ? PR_SKIP : PRE_MERGE_SKIP);
 // Three more macOS legs outside the table skip the push the same way; the train runs each as its own job (never through the
 // workflow that holds it), so their guard needs no caller exception. job: the name in the train run (train/policy.json).
 export const TRAIN_OWN_SKIP = "(github.event_name != 'push' || vars.MAIN_TRAIN != 'on')";
+// pr + linux (D890): the leg also never starts on a pull_request. pr = its job name there (a skipped job, or an older run's queued
+// one, is set aside by the PR gate like a table leg); linux = the Linux twin that proves the same task and must have run green.
 export const TRAIN_OWN_LEGS = Object.freeze([
   { workflow: ".github/workflows/desktop.yml", key: "native-headless", job: "train-native-headless / native-headless (macos-latest)" },
-  { workflow: ".github/workflows/u4b-engine-client.yml", key: "transport", job: "train-transport / transport" },
-  { workflow: ".github/workflows/u6-engine-store-core.yml", key: "sequences", job: "train-sequences / sequences" },
+  { workflow: ".github/workflows/u4b-engine-client.yml", key: "transport", job: "train-transport / transport",
+    pr: /^transport \/ transport \(macos-15\)$/, linux: /^transport \(ubuntu-latest\)(?: \/ .+)?$/ },
+  { workflow: ".github/workflows/u6-engine-store-core.yml", key: "sequences", job: "train-sequences / sequences",
+    pr: /^sequences \/ sequences \(macos-15\)$/, linux: /^sequences \(ubuntu-latest\)(?: \/ .+)?$/ },
+]);
+const prLegs = (workflowPath) => TRAIN_OWN_LEGS.filter((l) => l.pr && l.workflow === String(workflowPath ?? "").split("@")[0]);
+// A TRAIN_OWN_LEGS macOS job a pull_request does not start: set aside by the PR gate (hosted legs only; merge groups never read this).
+export function isPrAsideLeg(workflowPath, job) {
+  return !!job && prLegs(workflowPath).some((l) => l.pr.test(String(job.name ?? ""))) && onHostedMac(job);
+}
+
+// Every job that can start on a macOS runner for a pull_request skips it (PR_SKIP: the table above and TRAIN_OWN_LEGS) or is in
+// this closed list, each with the reason neither Linux nor the main train can prove it before the merge. A new Mac job on a
+// pull_request that is in neither fails tests/merge-gates-hosted.test.mjs; add it to the table (or TRAIN_OWN_LEGS) first.
+export const PR_MAC_EXCEPTIONS = Object.freeze([
+  { workflow: ".github/workflows/desktop.yml", key: "native-headless",
+    why: "runs the app-integration tests against AppKit in a PR that changes Mac code (pr-scope); Linux has no AppKit and the train runs it only after the merge" },
+  { workflow: ".github/workflows/mac-compile-runner-smoke.yml", key: "smoke",
+    why: "exercises the PR's own copy of scripts/mac-compile/run.sh; the compile Macs run main's trusted copy, so neither Linux nor the train sees an edit of it" },
+  { workflow: ".github/workflows/macos-updater-compile.yml", key: "compile",
+    why: "compiles the MODELPLAN_SPARKLE=1 updater path that no other workflow builds; only a PR touching those files starts it" },
 ]);
 
 // A path that can change job names, runner labels or needs: edges. Any workflow, not only the table's: reusable
@@ -113,7 +137,7 @@ export function runWithoutHostedLegs(run) {
   if (!Array.isArray(jobs) || !jobs.length || run.conclusion === "startup_failure") return null;
   const failed = [], waiting = [], hosted = [];
   for (const j of jobs) {
-    if (isHostedMacLeg(run.path, j)) {
+    if (isHostedMacLeg(run.path, j) || isPrAsideLeg(run.path, j)) {
       const s = j.status !== "completed" ? "pending" : OK.has(j.conclusion) ? null : j.conclusion;
       if (s) hosted.push({ name: j.name, state: s });
       continue;
@@ -121,7 +145,15 @@ export function runWithoutHostedLegs(run) {
     if (j.status !== "completed") waiting.push(j.name);
     else if (!OK.has(j.conclusion)) failed.push(`${j.name} ${j.conclusion}`);
   }
-  if (!hosted.length) return null;
+  // D890: a run of u4b or u6 is judged by its Linux twin even when its macOS leg was skipped: that leg must have run and passed.
+  const twins = prLegs(run.path).filter((l) => !jobs.some((j) => l.linux.test(String(j.name ?? "")) && j.status === "completed" && j.conclusion === "success"));
+  for (const l of twins) {
+    const seen = jobs.filter((j) => l.linux.test(String(j.name ?? "")));
+    if (!seen.length) (run.status === "completed" ? failed : waiting).push(`${l.key} Linux leg missing`);
+    else if (seen.some((j) => j.status === "completed" && j.conclusion === "skipped") && !seen.some((j) => j.status !== "completed"))
+      failed.push(`${seen[0].name} skipped (the Linux leg is required)`);
+  }
+  if (!hosted.length && !twins.length) return null;
   // An unfinished run whose hosted leg has already finished is still running something else: wait for it.
   if (run.status !== "completed" && !hosted.some((h) => h.state === "pending")) return null;
   return { state: failed.length ? "failure" : waiting.length ? "pending" : "success", failed, waiting, hosted };
@@ -137,6 +169,6 @@ export function hostedInfo(hosted) {
 // Check-run ids (= job ids) of the hosted legs among runs whose jobs were read; queueCheckState skips them.
 export function hostedJobIds(runs) {
   const ids = new Set();
-  for (const r of runs) for (const j of r.jobs ?? []) if (isHostedMacLeg(r.path, j)) ids.add(j.id);
+  for (const r of runs) for (const j of r.jobs ?? []) if (isHostedMacLeg(r.path, j) || isPrAsideLeg(r.path, j)) ids.add(j.id);
   return ids;
 }

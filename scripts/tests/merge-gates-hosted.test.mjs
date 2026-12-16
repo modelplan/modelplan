@@ -387,7 +387,7 @@ test("WP5: every trusted-mac.yml caller a pull_request can start runs hosted; ow
       const os = /^\s+os: (.+)$/m.exec(body)?.[1].trim() ?? "";
       const ifLine = lines.find((l) => /^    if:/.test(l)) ?? "";
       const guarded = ifLine.includes(Hs.PR_SKIP) && !/\|\|\s*[^()]*\}\}$/.test(ifLine.replace(/\([^()]*\)/g, ""));
-      if (OWNER_TASKS.has(task) || os.includes("matrix") || os === "macos-latest" && task !== "native-headless")
+      if (OWNER_TASKS.has(task) || os.includes("matrix") || os === "macos-15" || os === "macos-latest" && task !== "native-headless")
         assert.ok(guarded || /workflow_dispatch/.test(ifLine) && !/pull_request/.test(ifLine), `${f} ${key} (${task}, ${os}) may start on pull_request`);
       else reachable.push(`${f}:${key}:${task}:${os}`);
     }
@@ -395,7 +395,8 @@ test("WP5: every trusted-mac.yml caller a pull_request can start runs hosted; ow
   // What a PR can start through the pinned workflow is hosted-only: Linux, hosted macos-15 (u4b transport, u6 sequences) and
   // desktop's native-headless (hosted macos-latest on a pull_request: trusted-mac.yml's owner route needs push/dispatch on main).
   for (const r of reachable) assert.match(r, /:(ubuntu-latest|macos-15|macos-latest)$/, r);
-  assert.ok(reachable.some((r) => /u6-engine-store-core\.yml:sequences:sequences:macos-15/.test(r)), "u6 sequences is a hosted PR leg");
+  // D890: u4b transport and u6 sequences no longer start on a pull_request (their Linux twins prove the same task there).
+  assert.deepEqual(reachable.filter((r) => /macos-15/.test(r)), [], "no hosted macos-15 leg is left on a pull_request");
   const route = readFileSync(join(root, ".github/workflows/trusted-mac.yml"), "utf8");
   assert.ok(route.includes("(inputs.task != 'native-headless' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))"), "native-headless is hosted on a pull_request");
 });
@@ -480,4 +481,104 @@ test("post-merge report: the sparse checkout holds every module the script impor
   };
   walk("scripts/merge-gates/post-merge.mjs");
   for (const f of seen) assert.ok(sparse.some((d) => f.startsWith(d + "/")), f);
+});
+
+// ---- D890: transport and sequences (u4b, u6) no longer start their macOS leg on a pull_request ----
+const U4B = ".github/workflows/u4b-engine-client.yml", U6 = ".github/workflows/u6-engine-store-core.yml";
+const MAC15 = { labels: ["macos-15"], runner_group_name: "GitHub Actions" };
+const ubuntu = (name, conclusion = "success", status = "completed") => job(name, conclusion, { labels: ["ubuntu-24.04"], runner_group_name: "GitHub Actions" }, status);
+const u4b = (jobs, over = {}) => run(U4B, over.conclusion ?? "success", jobs, { id: 8, ...over });
+const linuxU4b = (c, s) => ubuntu("transport (ubuntu-latest) / transport (ubuntu-latest)", c, s);
+
+test("D890 PR gate: the skipped macOS leg decides nothing, the Linux leg stays required and fails closed", () => {
+  const macSkipped = job("transport / transport (macos-15)", "skipped", MAC15);
+  const go = (jobs, over) => evalPr([greenCi(), u4b(jobs, over)]);
+  assert.equal(go([linuxU4b(), macSkipped]).state, R.SUCCESS, "control: Linux green, macOS skipped");
+  assert.equal(go([linuxU4b("failure"), macSkipped], { conclusion: "failure" }).state, R.FAILURE, "Linux red holds the PR");
+  assert.equal(go([linuxU4b("skipped"), macSkipped]).state, R.FAILURE, "a skipped Linux leg is never green");
+  assert.equal(go([macSkipped]).state, R.FAILURE, "a missing Linux leg is never green");
+  assert.equal(go([macSkipped], { status: "in_progress", conclusion: null }).state, R.PENDING, "a Linux leg not listed yet on a running run waits");
+  assert.equal(go([linuxU4b(null, "in_progress"), macSkipped], { status: "in_progress", conclusion: null }).state, R.PENDING);
+  // The same for u6.
+  const seq = (c) => run(U6, c === "success" ? "success" : "failure", [ubuntu("sequences (ubuntu-latest) / sequences (ubuntu-latest)", c), job("sequences / sequences (macos-15)", "skipped", MAC15)], { id: 9 });
+  assert.equal(evalPr([greenCi(), seq("success")]).state, R.SUCCESS);
+  assert.equal(evalPr([greenCi(), seq("skipped")]).state, R.FAILURE);
+});
+
+test("D890 heads already open: an older run's queued or red macOS leg is set aside at the next gate evaluation, with no new push", () => {
+  for (const mac of [job("transport / transport (macos-15)", null, MAC15, "queued"), job("transport / transport (macos-15)", "failure", MAC15), job("transport / transport (macos-15)", "cancelled", MAC15)]) {
+    const r = u4b([linuxU4b(), mac], { status: mac.status === "queued" ? "in_progress" : "completed", conclusion: mac.status === "queued" ? null : "failure" });
+    const v = evalPr([greenCi(), r]);
+    assert.equal(v.state, R.SUCCESS, mac.conclusion ?? mac.status);
+    assert.match(v.why, /info: .*post-merge only: transport/);
+  }
+  // Still gated by Linux: the queued Mac leg does not hide a Linux failure behind it.
+  const red = u4b([linuxU4b("failure"), job("transport / transport (macos-15)", null, MAC15, "queued")], { status: "in_progress", conclusion: null });
+  assert.equal(evalPr([greenCi(), red]).state, R.FAILURE);
+  // A PR that changes a workflow gets no exemption (rule 3): a queued Mac leg of such a head is judged like any job.
+  const wf = [{ filename: ".github/workflows/u4b-engine-client.yml" }];
+  const queued = u4b([linuxU4b(), job("transport / transport (macos-15)", null, MAC15, "queued")], { status: "in_progress", conclusion: null });
+  assert.equal(evalPr([greenCi(), queued], wf).state, R.PENDING);
+  // An owner-Mac or unrelated job with that name is not set aside.
+  assert.notEqual(evalPr([greenCi(), u4b([linuxU4b(), job("transport / transport (macos-15)", "failure", SELF)], { conclusion: "failure" })]).state, R.SUCCESS);
+  assert.ok(Hs.hostedJobIds([u4b([job("transport / transport (macos-15)", null, MAC15, "queued")])]).size === 1);
+});
+
+test("D890 merge group and train: the macOS leg is not set aside there (queueCommitState never reads the PR table)", () => {
+  const g = (conclusion) => run(U4B, conclusion, [linuxU4b(), job("transport / transport (macos-15)", conclusion, MAC15)], { id: 10, event: "merge_group", head_branch: "gh-readonly-queue/main/pr-7-" + H.slice(0, 8), pull_requests: [] });
+  const s = (c) => R.queueCommitState({ queueRuns: [g(c)], queueMac: "legacy" });
+  assert.equal(s("failure").state, R.FAILURE, "a red macOS leg in a merge group still turns the group red");
+  assert.match(s("failure").why, /u4b-engine-client/);
+});
+
+// ---- D890: every job that can start on a macOS runner for a pull_request skips it, or is on the closed list ----
+function topTerms(expr) {
+  const e = expr.replace(/^\s*if:\s*/, "").replace(/^\$\{\{\s*/, "").replace(/\s*\}\}\s*$/, "");
+  const terms = []; let depth = 0, from = 0;
+  for (let k = 0; k < e.length; k++) {
+    if (e[k] === "(") depth++; else if (e[k] === ")") depth--;
+    else if (!depth && e.startsWith("&&", k)) { terms.push(e.slice(from, k).trim()); from = k + 2; k++; }
+  }
+  terms.push(e.slice(from).trim());
+  return terms;
+}
+const skipsPr = (ifLine) => topTerms(ifLine).some((x) => x === Hs.PR_SKIP || x === "github.event_name == 'workflow_dispatch'" || x === "github.event_name == 'merge_group'");
+function macJobsOnPr() {
+  const out = [];
+  for (const f of readdirSync(join(root, ".github/workflows")).filter((n) => n.endsWith(".yml") && n !== "trusted-mac.yml")) {
+    const text = wfText(`.github/workflows/${f}`);
+    if (!onEvents(text).includes("pull_request")) continue;
+    for (const [key, lines] of jobBlocks(text)) {
+      const body = lines.filter((l) => !/^\s*#/.test(l)).join("\n");
+      const viaTrusted = /uses: modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@/.test(body) && /^\s+os:\s*(?!ubuntu-latest\s*$)\S/m.test(body);
+      const direct = /^\s*runs-on:.*(macos|self-hosted)|^\s+os:.*macos/m.test(body);
+      if (viaTrusted || direct) out.push({ workflow: `.github/workflows/${f}`, key, ifLine: lines.find((l) => /^    if:/.test(l)) ?? "" });
+    }
+  }
+  return out;
+}
+test("D890: a macOS job a pull_request can start skips it (PR_SKIP) or is on PR_MAC_EXCEPTIONS with its reason", () => {
+  const found = macJobsOnPr();
+  assert.ok(found.length > 15, "the scan sees the macOS jobs");
+  const listed = (j) => Hs.PR_MAC_EXCEPTIONS.some((e) => e.workflow === j.workflow && e.key === j.key);
+  const bad = found.filter((j) => !skipsPr(j.ifLine) && !listed(j)).map((j) => `${j.workflow}:${j.key}`);
+  assert.deepEqual(bad, [], "these jobs start on a macOS runner for a pull_request. Put PR_SKIP in their if: (the hosted macOS legs table HOSTED_MAC_LEGS, or TRAIN_OWN_LEGS in scripts/merge-gates/hosted.mjs: Linux or the train proves them), or, only if neither can, list them in PR_MAC_EXCEPTIONS there with the reason");
+  // The list is closed and honest: every entry is a real job that still starts on a pull_request, with a reason.
+  for (const e of Hs.PR_MAC_EXCEPTIONS) {
+    const j = found.find((x) => x.workflow === e.workflow && x.key === e.key);
+    assert.ok(j, `${e.workflow}:${e.key} is a macOS job`);
+    assert.equal(skipsPr(j.ifLine), false, `${e.key} already skips pull requests: drop it from PR_MAC_EXCEPTIONS`);
+    assert.ok(e.why.length > 40, `${e.key}: reason`);
+    assert.ok(!Hs.HOSTED_MAC_LEGS.some((l) => l.workflow === e.workflow && l.key === e.key), `${e.key} is a table leg`);
+  }
+  assert.deepEqual(Hs.PR_MAC_EXCEPTIONS.map((e) => e.key), ["native-headless", "smoke", "compile"]);
+  // The scan itself catches an unlisted job.
+  assert.equal(skipsPr("    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}"), false);
+  assert.equal(skipsPr("    if: ${{ !cancelled() && " + Hs.PR_SKIP + " && " + Hs.PUSH_SKIP + " }}"), true);
+  // transport and sequences are the two TRAIN_OWN_LEGS that skip pull requests; their Linux twins stay.
+  for (const l of Hs.TRAIN_OWN_LEGS.filter((x) => x.pr)) {
+    const j = found.find((x) => x.workflow === l.workflow && x.key === l.key);
+    assert.ok(skipsPr(j.ifLine), `${l.key} skips pull_request`);
+    assert.ok(onEvents(wfText(l.workflow)).includes("workflow_dispatch") && !/github\.event_name == 'workflow_dispatch'/.test(j.ifLine), `${l.key}: dispatch still runs the macOS copy`);
+  }
 });

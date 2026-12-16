@@ -373,6 +373,11 @@ test("#1477: every macOS leg a push skips runs in the train, and comes back to t
     assert.ok(jobs(readFileSync(join(root, leg.workflow), "utf8")).get(leg.key).ifExpr.endsWith(` && ${TRAIN_OWN_SKIP} }}`), `${id}: guard`);
     assert.match(train, new RegExp(`\\n  ${leg.key}:\\n    name: ${leg.job.split(" / ")[0]}\\n(?:    .*\\n)*?      task: ${leg.key}\\n`), `${id}: the train runs the same task`);
   }
+  // D890: transport and sequences skip a pull_request, and run in a merge group and on dispatch as before.
+  for (const leg of TRAIN_OWN_LEGS.filter((l) => l.pr)) {
+    assert.equal(legRuns(leg, "pull_request"), false, `${leg.key}: a pull request never starts the macOS leg`);
+    for (const ev of ["merge_group", "workflow_dispatch"]) assert.ok(legRuns(leg, ev), `${leg.key}: ${ev} still runs it`);
+  }
   for (const leg of [...table, ...TRAIN_OWN_LEGS]) {
     for (const off of ["", "off"]) assert.ok(legRuns(leg, "push", { train: off }), `${leg.key}: MAIN_TRAIN '${off}' gives the leg back to the push`);
     assert.ok(legRuns(leg, "workflow_dispatch"), `${leg.key}: dispatch unchanged`);
