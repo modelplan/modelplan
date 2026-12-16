@@ -248,7 +248,8 @@ function decisionTestsApply(headSha) {
 // pass) and never stops this evaluation from publishing its status (macrev2-1483-4).
 // V3-4: who may clear a Codex P0/P1 thread follows the review loop's switch (vars.CODEX_LOOP_MODE), exactly as in the request workflow.
 const codexAutoReview = env.CODEX_AUTO_REVIEW === "on";
-const localScope = parseLocalScope(env.LOCAL_REVIEW_SCOPE);   // D870: product (default) | sensitive | off
+const codexDecides = codexAutoReview || env.CODEX_REVIEW_MODE === "on";
+const localScope = parseLocalScope(env.LOCAL_REVIEW_SCOPE, codexDecides);   // D870: product (default) | sensitive | off
 const readCodexHere = (number, comments, head) => readCodexForLoop({ gh, repo, number, comments, head, loopMode: env.CODEX_LOOP_MODE, log });
 
 const ready = (pr) => pr.state === "open" && !pr.draft && !pr.labels?.some((label) => label.name === "hold");
@@ -275,9 +276,9 @@ async function prResult(number, { strictGui = false, expectedHead } = {}) {
   // GLM-out fallback window (repository variable GLM_FALLBACK_UNTIL, the GLM reset time); unset = closed.
   const now = Date.now();
   const glmFallbackUntil = parseFallbackUntil(env.GLM_FALLBACK_UNTIL || "", now);
-  const codex = localScope === "off" || codexAutoReview || env.CODEX_REVIEW_MODE === "on" ? await readCodexHere(number, comments, head) : null;
+  const codex = localScope || codexDecides ? await readCodexHere(number, comments, head) : null;
   if (codex) log({ pr: number, codex });
-  const result = evaluatePr({ codex, codexAutoReview, localScope, pr, items: feed(comments, reviews), files, runs, statuses: combined.statuses ?? [], verifiedEdge, proveMainMerges, conf, members, tiers, sync: await readDataSyncEvidence(gh, pr), glmFallbackUntil, now, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), guiMaps: maps, guiMapError, ownerGui, visual, decisionTests: decisionTestsApply(head), portRefs: portTouch(prPaths(files)) ? await resolveCitations(portCitations(pr.body), (u) => gh.get(u)) : null });
+  const result = evaluatePr({ codex, codexAutoReview, localScope, codexDecides, pr, items: feed(comments, reviews), files, runs, statuses: combined.statuses ?? [], verifiedEdge, proveMainMerges, conf, members, tiers, sync: await readDataSyncEvidence(gh, pr), glmFallbackUntil, now, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), guiMaps: maps, guiMapError, ownerGui, visual, decisionTests: decisionTestsApply(head), portRefs: portTouch(prPaths(files)) ? await resolveCitations(portCitations(pr.body), (u) => gh.get(u)) : null });
   return { pr, result: { ...result, previousGate: gateStatus(combined.statuses) } };
 }
 
@@ -305,7 +306,7 @@ async function readQueueCommit(sha) {
   const desktopJobs = desktop ? await gh.runJobs(desktop) : null;
   if (desktop) desktop.jobs = desktopJobs;
   const others = queueRuns.filter(queueRunScope(repo)).filter((r) => r !== desktop);
-  // D314 hosted workflows in legacy mode; in train mode every run, green ones too (queue-mac.mjs readQueueJobs, macrevb-1541-1).
+  // D314 hosted workflows and completed reruns in legacy mode; in train mode every run, green ones too (queue-mac.mjs readQueueJobs, macrevb-1541-1).
   // No GUI or macOS cover is read in train mode (the gate does not judge one).
   await readQueueJobs(others, { queueMac, runJobs: (r) => gh.runJobs(r), rethrow: (err) => err instanceof RateLimitError,
     log: (r, err) => log({ run: r.id, jobs: `unreadable: ${String(err).slice(0, 120)}` }) });
@@ -317,18 +318,15 @@ async function readQueueCommit(sha) {
 const QUEUE_BRANCH = "gh-readonly-queue/main/";
 const queueRefs = () => gh.all(`/git/matching-refs/heads/${QUEUE_BRANCH}`);
 
-// Queue commits whose history contains sha (the groups stacked on it). An unreadable list
-// only skips re-evaluation of those heads, which a later event of their own still performs.
+// Queue commits whose history contains sha (the groups stacked on it).
 async function laterQueueCommits(sha) {
-  try {
-    const refs = await queueRefs();
-    const out = [];
-    for (const r of refs) {
-      const s = r.object?.sha;
-      if (s && s !== sha && G.ensure(cwd, s) && G.isAncestor(cwd, sha, s)) out.push(s);
-    }
-    return out;
-  } catch (e) { if (e instanceof RateLimitError) throw e; log({ group: sha, laterGroups: `unreadable: ${String(e).slice(0, 120)}` }); return []; }
+  const refs = await queueRefs();
+  const out = [];
+  for (const r of refs) {
+    const s = r.object?.sha;
+    if (s && s !== sha && G.ensure(cwd, s) && G.isAncestor(cwd, sha, s)) out.push(s);
+  }
+  return out;
 }
 
 // D489: one queue commit's visual report and whether it needs one: its diff against its own merge_group.base_sha (from
@@ -358,7 +356,17 @@ const evaluateGroupAndPost = (groupSha) => evaluateStack([groupSha]);
 // finishes (or its retry window expires), the queue commits built on top of it are re-evaluated too; otherwise a head that
 // finished first would stay pending.
 async function refreshGroupAndLater(groupSha) {
-  await evaluateStack([groupSha, ...(await laterQueueCommits(groupSha))]);
+  let later;
+  try {
+    later = await laterQueueCommits(groupSha);
+  } catch (e) {
+    if (e instanceof RateLimitError) throw e;
+    log({ group: groupSha, laterGroups: `unreadable: ${String(e).slice(0, 120)}` });
+    // Refresh the known commit, but report the failed stack read so the workflow can be retried.
+    await evaluateGroupAndPost(groupSha);
+    throw e;
+  }
+  await evaluateStack([groupSha, ...later]);
 }
 
 // Match the exact PR head as the second parent of a queue step. Walk the first-parent

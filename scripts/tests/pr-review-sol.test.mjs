@@ -1894,7 +1894,13 @@ test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never 
     let b = ""; req.on("data", (d) => (b += d));
     req.on("end", () => {
       if (req.method === "POST" && u === `/repos/${repo}/issues/7/comments`) { state.comments.push({ user: ME, created_at: "2026-12-04T00:50:00Z", body: JSON.parse(b).body }); return send({}); }
-      if (req.method === "POST" && u === `/repos/${repo}/actions/workflows/pr-review-sol.yml/dispatches`) { state.dispatched.push(JSON.parse(b)); res.statusCode = 204; return res.end(); }
+      if (req.method === "POST" && u === `/repos/${repo}/actions/workflows/pr-review-sol.yml/dispatches`) {
+        const dispatch = JSON.parse(b);
+        state.dispatched.push(dispatch);
+        if (dispatch.return_run_details) return send({ workflow_run_id: 43 });
+        res.statusCode = 204;
+        return res.end();
+      }
       res.statusCode = 404; res.end("{}");
     });
   });
@@ -1940,7 +1946,7 @@ test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never 
         await run({ ...mode, PR_INPUT: "7", TRIGGER_SHA: H });
         assert.equal(state.comments[1]?.body, C.requestBody(H), `${filename}: connector request despite local verdict`);
         await run({ ...mode, PR_INPUT: "7", CODEX_NOW: "2026-12-04T01:30:00Z" });
-        assert.deepEqual(state.dispatched, [{ ref: "main", inputs: { pr: "7", fallback_head: H, fallback_reason: "timeout" } }], filename);
+        assert.deepEqual(state.dispatched, [{ ref: "main", inputs: { pr: "7", fallback_head: H, fallback_reason: "timeout" }, return_run_details: true }], filename);
         assert.match(state.comments[2]?.body, new RegExp(`^CODEX-FALLBACK: timeout @ ${H}$`, "m"));
         state.comments = [
           { user: ME, body: C.requestBody(H), created_at: "2026-12-04T00:50:00Z" },
@@ -1948,7 +1954,7 @@ test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never 
         ];
         state.dispatched = [];
         await run({ ...mode, PR_INPUT: "7" });
-        assert.deepEqual(state.dispatched, [{ ref: "main", inputs: { pr: "7", fallback_head: H, fallback_reason: "quota" } }], filename);
+        assert.deepEqual(state.dispatched, [{ ref: "main", inputs: { pr: "7", fallback_head: H, fallback_reason: "quota" }, return_run_details: true }], filename);
         assert.match(state.comments[2]?.body, new RegExp(`^CODEX-FALLBACK: quota @ ${H}$`, "m"));
         const prepare = { pr: state.pr, files: state.files, lane: S.SOL_LANE, checks: {ci: true}, codex: true, localScope: "off" };
         assert.equal(S.decideSol({ ...prepare, items: [] }).review, false, "automatic hosted review waits for the connector");
@@ -1974,7 +1980,7 @@ test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never 
     await run(offEnv);
     assert.equal(state.comments[0]?.body, C.requestBody(H), "proven bot PR under off needs no local verdict");
     await run({ ...offEnv, CODEX_NOW: "2026-12-04T02:30:00Z" });
-    assert.deepEqual(state.dispatched, [{ ref: "main", inputs: { pr: "7", fallback_head: H, fallback_reason: "timeout" } }]);
+    assert.deepEqual(state.dispatched, [{ ref: "main", inputs: { pr: "7", fallback_head: H, fallback_reason: "timeout" }, return_run_details: true }]);
     state.comments = []; state.files = [{ filename: "scripts/tool.mjs" }];
     await run(offEnv);
     assert.deepEqual(state.comments, [], "provenance still rejects bot changes outside data/");
@@ -2214,7 +2220,7 @@ for (const mode of ["codex", "watch"]) {
   test(`AUD-07: ${mode} fallback: a refused dispatch leaves no marker, and the next sweep dispatches and then marks it`, async () => {
     const repo = "modelplan/modelplan";
     const state = { comments: mode === "codex" ? [{ user: ME, created_at: "2026-12-04T00:50:00Z", body: C.requestBody(H) }] : [hold(H, "2026-12-04T00:00:00Z"), { user: ME, created_at: "2026-12-04T00:02:00Z", body: RW.requestNote("(macrev2)", H) }],
-      dispatched: [], refuse: true, order: [] };
+      dispatched: [], reruns: 0, fallbackRun: { id: 42, path: ".github/workflows/pr-review-sol.yml", event: "workflow_dispatch", status: "in_progress", run_attempt: 1 }, refuse: true, order: [] };
     const server = createServer((req, res) => {
       const u = req.url.split("?")[0];
       res.setHeader("content-type", "application/json");
@@ -2225,20 +2231,29 @@ for (const mode of ["codex", "watch"]) {
       if (u === `/repos/${repo}/pulls/7/reviews`) return send([]);
       if (req.method === "GET" && u === `/repos/${repo}/issues/7/comments`) return send(state.comments);
       if (u === `/repos/${repo}/actions/workflows/ci.yml/runs`) return send({ workflow_runs: [{ created_at: "2026-12-04T00:00:00Z", status: "completed", conclusion: "success" }] });
+      if (req.method === "GET" && u === `/repos/${repo}/actions/runs/42`) return send(state.fallbackRun);
       let b = ""; req.on("data", (d) => (b += d));
       req.on("end", () => {
         if (req.method === "POST" && u === `/repos/${repo}/issues/7/comments`) { state.order.push("comment"); state.comments.push({ user: ME, created_at: "2026-12-04T01:30:00Z", body: JSON.parse(b).body }); return send({}); }
         if (req.method === "POST" && u === `/repos/${repo}/actions/workflows/pr-review-sol.yml/dispatches`) {
           state.order.push("dispatch");
           if (state.refuse) { res.statusCode = 403; return res.end("{}"); }
-          state.dispatched.push(JSON.parse(b)); res.statusCode = 204; return res.end();
+          const dispatch = JSON.parse(b);
+          state.dispatched.push(dispatch);
+          if (dispatch.return_run_details) return send({ workflow_run_id: 42 });
+          res.statusCode = 204; return res.end();
+        }
+        if (req.method === "POST" && u === `/repos/${repo}/actions/runs/42/rerun`) {
+          state.reruns++;
+          state.fallbackRun.run_attempt++;
+          return send({});
         }
         res.statusCode = 404; res.end("{}");
       });
     });
     await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
     const run = () => new Promise((ok) => {
-      const c = spawn(process.execPath, [join(root, "scripts/pr-review/codex-request.mjs")], { env: { PATH: process.env.PATH, GITHUB_REPOSITORY: repo, GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`, GH_TOKEN: "t", CODEX_NOW: "2026-12-04T01:30:00Z", PR_INPUT: "7", ...(mode === "codex" ? { CODEX_REVIEW_MODE: "on" } : { VERDICT_WATCH_MODE: "on" }) } });
+      const c = spawn(process.execPath, [join(root, "scripts/pr-review/codex-request.mjs")], { env: { PATH: process.env.PATH, GITHUB_REPOSITORY: repo, GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`, GH_TOKEN: "t", CODEX_NOW: "2026-12-04T01:30:00Z", PR_INPUT: "7", ...(mode === "codex" ? { CODEX_REVIEW_MODE: "on", LOCAL_REVIEW_SCOPE: "off" } : { VERDICT_WATCH_MODE: "on" }) } });
       let log = ""; c.stdout.on("data", (d) => (log += d)); c.stderr.on("data", (d) => (log += d));
       c.on("close", (code) => ok({ code, log }));
     });
@@ -2250,11 +2265,26 @@ for (const mode of ["codex", "watch"]) {
       state.refuse = false;
       const r = await run();
       assert.equal(r.code, 0, r.log);
-      assert.deepEqual(state.dispatched, [{ ref: "main", inputs: { pr: "7" } }], "the retry dispatches");
+      const dispatch = mode === "codex"
+        ? { ref: "main", inputs: { pr: "7", fallback_head: H, fallback_reason: "timeout" }, return_run_details: true }
+        : { ref: "main", inputs: { pr: "7" } };
+      assert.deepEqual(state.dispatched, [dispatch], "the next sweep dispatches");
       assert.equal(state.comments.length, before + 1, "and now records the fallback");
       assert.deepEqual(state.order, ["dispatch", "dispatch", "comment"]);
       await run();
       assert.equal(state.dispatched.length, 1, "one accepted fallback per head");
+      assert.equal(state.reruns, 0, "leave a live attempt alone");
+      if (mode === "codex") {
+        Object.assign(state.fallbackRun, { status: "completed", conclusion: "cancelled" });
+        await run();
+        assert.equal(state.reruns, 1, "retry the cancelled fallback that posted no verdict");
+        await run();
+        assert.equal(state.reruns, 1, "attempt two is final");
+        state.fallbackRun.run_attempt = 1;
+        state.comments.push({ user: ME, created_at: "2026-12-04T01:31:00Z", body: v("merge", H, "ghglm") });
+        await run();
+        assert.equal(state.reruns, 1, "a counting verdict ends the retry path");
+      }
     } finally { server.close(); }
   });
 }
@@ -2301,7 +2331,7 @@ test("macrev2-1922-1: requester and gate agree on the resolver policy in every l
     req.on("end", () => {
       if (u === "/graphql") return send({ data: { repository: { pullRequest: { reviewThreads: { totalCount: 1, pageInfo: { hasNextPage: false }, nodes: [thread] } } } } });
       if (req.method === "POST" && u === `/repos/${repo}/issues/7/comments`) { state.comments.push({ user: ME, created_at: "2026-12-04T01:00:00Z", body: JSON.parse(b).body }); return send({}); }
-      if (req.method === "POST" && u === `/repos/${repo}/actions/workflows/pr-review-sol.yml/dispatches`) { state.dispatched.push(JSON.parse(b)); res.statusCode = 204; return res.end(); }
+      if (req.method === "POST" && u === `/repos/${repo}/actions/workflows/pr-review-sol.yml/dispatches`) { state.dispatched.push(JSON.parse(b)); return send({ workflow_run_id: 42 }); }
       res.statusCode = 404; res.end("{}");
     });
   });
@@ -2321,7 +2351,7 @@ test("macrev2-1922-1: requester and gate agree on the resolver policy in every l
       assert.equal(seen.state, gate, `gate, loop mode ${mode}: ${seen.why}`);
       const r = await request(mode);
       assert.equal(r.code, 0, r.log);
-      assert.deepEqual(state.dispatched, fallback ? [{ ref: "main", inputs: { pr: "7", fallback_head: H, fallback_reason: "timeout" } }] : [], `requester, loop mode ${mode}: ${r.log}`);
+      assert.deepEqual(state.dispatched, fallback ? [{ ref: "main", inputs: { pr: "7", fallback_head: H, fallback_reason: "timeout" }, return_run_details: true }] : [], `requester, loop mode ${mode}: ${r.log}`);
     }
   } finally { server.close(); }
 });
@@ -2346,5 +2376,50 @@ test("AUD-06: an advisory Terra merge on tier 2 does not suppress the request; c
   assert.equal(C.reviewSettled(lanes(["(macrev2shadow)", "merge"]), 2, NORMAL, []), false, "shadow lanes count nowhere");
   assert.equal(C.reviewSettled(lanes(["(codex)", "merge"]), 2, NORMAL, []), false);
   assert.equal(C.reviewSettled(lanes(), 2, NORMAL, []), false);
-  assert.match(readFileSync(join(root, "scripts/pr-review/codex-request.mjs"), "utf8"), /reviewSettled\(verdicts\(items, head, \[\]\), tier, cls, /);
+});
+
+test("AUD-06: the requester dispatches a fallback only if the head has no counting verdict", async () => {
+  const repo = "modelplan/modelplan";
+  const important = [{ filename: ".github/workflows/macos-distribution.yml", status: "modified", changes: 2, patch: "@@ -1 +1 @@\n-a\n+b" }];
+  const requested = { user: ME, created_at: "2026-12-04T00:20:00Z", body: C.requestBody(H) };
+  const state = { files: t1n, comments: [], dispatches: 0 };
+  const server = createServer((req, res) => {
+    const path = req.url.split("?")[0];
+    const send = (body) => res.end(JSON.stringify(body));
+    if (path === "/user") return send(ME);
+    if (path === `/repos/${repo}/pulls/7`) return send(pr());
+    if (path === `/repos/${repo}/pulls/7/files`) return send(state.files);
+    if (path === `/repos/${repo}/pulls/7/reviews`) return send([]);
+    if (path === `/repos/${repo}/issues/7/comments`) return send(req.method === "GET" ? state.comments : {});
+    if (req.method === "POST" && path === `/repos/${repo}/actions/workflows/pr-review-sol.yml/dispatches`) {
+      state.dispatches++;
+      return send({ workflow_run_id: 42 });
+    }
+    res.statusCode = 404;
+    return send({});
+  });
+  await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+  const request = () => new Promise((ok) => {
+    const c = spawn(process.execPath, [join(root, "scripts/pr-review/codex-request.mjs")], { env: {
+      PATH: process.env.PATH, GITHUB_REPOSITORY: repo, GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`, GH_TOKEN: "t",
+      CODEX_NOW: "2026-12-04T01:30:00Z", PR_INPUT: "7", TRIGGER_SHA: H, CODEX_REVIEW_MODE: "on", LOCAL_REVIEW_SCOPE: "sensitive",
+    } });
+    let log = "";
+    c.stdout.on("data", (d) => (log += d));
+    c.stderr.on("data", (d) => (log += d));
+    c.on("close", (code) => ok({ code, log }));
+  });
+  try {
+    for (const [label, files, lane, sha, dispatches] of [
+      ["GLM counts on a normal head", t1n, "ghglm", H, 0],
+      ["an older GLM verdict does not count", t1n, "ghglm", OLD, 1],
+      ["GLM is advisory on an important head", important, "ghglm", H, 1],
+      ["Sol counts on an important head", important, "macrev2", H, 0],
+    ]) {
+      Object.assign(state, { files, comments: [requested, comment(v("merge", sha, lane))], dispatches: 0 });
+      const result = await request();
+      assert.equal(result.code, 0, result.log);
+      assert.equal(state.dispatches, dispatches, `${label}: ${result.log}`);
+    }
+  } finally { server.close(); }
 });
