@@ -3,6 +3,7 @@ import AppKit
 import Metal
 @testable import ModelPlanCockpitWeb
 import ModelPlanSettings
+import ModelPlanTEShell
 import ModelPlanTEWindowLayout
 import WebKit
 import XCTest
