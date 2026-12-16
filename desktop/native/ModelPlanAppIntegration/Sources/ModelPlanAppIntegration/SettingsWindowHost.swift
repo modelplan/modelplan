@@ -229,6 +229,10 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
         teWindow?.close()
         if paneID == nil, !teAbout, internalDefaults.bool(forKey: "ModelPlanInternalTEWindowFrame"),
            ProductionEdition.current == .official {
+            if let existing = framePreview, !existing.isCurrent(for: application.editor) {
+                existing.hide() // The language or finish changed since it was built: show a fresh one.
+                framePreview = nil
+            }
             if framePreview == nil {
                 framePreview = try? SettingsFramePreview(editor: application.editor, presence: presence)
             }
