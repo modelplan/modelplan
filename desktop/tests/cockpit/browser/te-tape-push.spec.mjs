@@ -50,7 +50,7 @@ async function open(page, look = {}, customize = () => {}, fixture = 'normal') {
     },
   };
 }
-const x = async locator => (await locator.boundingBox())?.x ?? NaN;
+const x = locator => locator.evaluate(element => element.getBoundingClientRect().x);
 
 test('a push at the end widens the range once, the moment and the faint line stay, Esc restores it', async ({ page }) => {
   const deck = await open(page);
@@ -342,7 +342,7 @@ test('TS-07 TS-09 a second push keeps its time and the final edge springs back',
   await page.waitForTimeout(180);
   const edge = await x(deck.line);
   await page.mouse.move(end + 10, deck.y);
-  expect(edge - await x(deck.line)).toBeCloseTo(3, 0);
+  await expect.poll(async () => edge - await x(deck.line)).toBeCloseTo(3, 0);
   await expect(page.locator('.te-tape-more')).toHaveCount(0);
   await page.mouse.up();
   await expect.poll(() => x(deck.line)).toBeCloseTo(edge, 0);

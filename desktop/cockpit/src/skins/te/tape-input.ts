@@ -288,6 +288,7 @@ export function wireTape(c: TE) {
   let hand = { pointer: -1, x: 0, scale: 1 };
   const options = { signal: c.abort.signal };
   let hoverFade: Animation[] = [];
+  let hideHover: number | undefined;
   let shownHelp = false;
   let helpUntil = 0;
   const leave = () => {
@@ -296,10 +297,10 @@ export function wireTape(c: TE) {
     c.tapeHover = null;
     if (!still(c) && parts.length) {
       hoverFade = [...parts].map(part => part.animate([{ opacity: 1 }, { opacity: 0 }], { duration: FADE, fill: 'forwards' }));
-      void hoverFade[0].finished.then(() => {
-        paintTapeCursor(c);
+      hideHover = window.setTimeout(() => {
+        if (!c.abort.signal.aborted) paintTapeCursor(c);
         hoverFade.forEach(animation => animation.cancel());
-      }, () => {});
+      }, FADE);
     } else paintTapeCursor(c);
   };
   c.screen.addEventListener('pointerdown', event => {
@@ -333,6 +334,7 @@ export function wireTape(c: TE) {
     const tape = insideTape(c, event), band = tapeBand(c);
     if (!c.active || !canPreview(c) || !tape || !band || event.clientX < band.left ||
       event.clientX > band.left + band.scale * band.width) { leave(); return; }
+    clearTimeout(hideHover);
     hoverFade.forEach(animation => animation.cancel());
     c.tapeHover = tapePosition(c, event);
     paintTapeCursor(c);
@@ -352,6 +354,9 @@ export function wireTape(c: TE) {
     }
   }, options);
   c.screen.addEventListener('pointerleave', leave, options);
+  document.addEventListener('pointermove', event => {
+    if (event.target instanceof Node && !c.screen.contains(event.target)) leave();
+  }, options);
   const finishDrag = (held: NonNullable<TE['tapeDrag']>) => {
     const x = previewPosition(c), raw = held.rawOffset;
     const snapped = !held.end && raw > 0 ? nearestEvent(c, raw, held.width, 12) : undefined;
