@@ -1,13 +1,27 @@
 // SPDX-License-Identifier: MIT
-import { teEdgeWords, teTapeWeekdayWidth, teTapeWords } from '../../strings/te/quota.js';
+import { teEdgeWords, teGlanceMonthWidth, teTapeWeekdayWidth, teTapeWords } from '../../strings/te/quota.js';
 import { effectiveAt } from '../../calendar-data.js';
 import { withoutConfirmedAnnouncements } from '../../reset-events.js';
 import type { CockpitRange } from '../../range.js';
 import type { WireCockpitData, WireText } from '../../../generated/wire.js';
+import type { TE } from './state.js';
 import { canUseQuotaReading, glanceReadingCurrent, planWide, type QuotaRow, type QuotaWindow } from './quota.js';
 
 export const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
+
+/** D759: only estimated timestamps are rounded down, and the display uses the local calendar. */
+export function tapeEventTime(c: TE, at: number, now: number, estimated = false): string {
+  if (estimated) at = Math.floor(at / (HOUR / 4)) * (HOUR / 4);
+  const locale = c.appearance.locale;
+  const date = new Date(at);
+  const clock = c.shortTime(at);
+  if (date.toDateString() === new Date(now).toDateString()) return clock;
+  const day = date.toLocaleDateString(locale, at - now < 6 * DAY ? { weekday: teTapeWeekdayWidth[locale] } :
+    { month: teGlanceMonthWidth[locale], day: 'numeric' });
+  return day + ' ' + clock;
+}
+
 export const tapeSpan = (range: CockpitRange) => range === 'today' ? DAY : range === '7d' ? 7 * DAY : 30 * DAY;
 export const tapeStep = (range: CockpitRange) => range === 'today' ? HOUR : range === '7d' ? 3 * HOUR : DAY;
 export const escapeHTML = (value: unknown) => String(value ?? '').replace(/[&<>"']/g, char =>

@@ -1282,7 +1282,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
           // had taken so the next shown visibility receipt (or the open) sends the state again before any screen request.
           pluginsAccepted = nil; pluginsConfirmedOnPage = false
           // b15: cleared to an unknown floor while the engine restarts: the busy line, then the waiting state on screen.
-          if shown, restartWaitShown { publishBusyShell(); visibilityChanged() }
+          if shown, restartWaitShown { publishShellStatus(); visibilityChanged() }
         }
         waiter?.resume()
       case .action(let intent):
@@ -1859,13 +1859,20 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       delivery.send(try bridge.setShell(shell), coalesce: "shell", dropped: { [weak self] in self?.delivery.backlog.appearance = true })
     } catch { degrade("shell", error: error) }
   }
+  private var readersOffText: [String: String]?
+  public func setReadersOffText(_ text: [String: String]?) {
+    guard text != readersOffText else { return }
+    readersOffText = text
+    if usesTE { publishShellStatus() }
+  }
+
   /// b8-owner-63: the engine has not answered this page's read for a while (a busy Mac); the waiting line says so.
   public private(set) var engineBusy = false
   public func setEngineBusy(_ value: Bool) {
     guard value != engineBusy else { return }
     engineBusy = value
     CockpitFailureLog.record("engine-busy=\(value)")
-    publishBusyShell()
+    publishShellStatus()
     // b15: on a page cleared to an unknown floor, busy decides whether its waiting state is shown or withdrawn.
     if shown, bridge.clearedAwaitingFloor { visibilityChanged() }
   }
@@ -1881,7 +1888,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   }
   /// b15: the engine restarts and this shown page was cleared to an unknown floor: it shows its waiting state.
   private var restartWaitShown: Bool { engineBusy && bridge.ready && !bridge.disposed && bridge.clearedAwaitingFloor }
-  private func publishBusyShell() {
+  private func publishShellStatus() {
     guard bridge.ready, !bridge.blocked || bridge.clearedAwaitingFloor, !ending, let shell = currentShell else { return }
     do {
       delivery.send(try bridge.setShell(shell), coalesce: "shell", dropped: { [weak self] in self?.delivery.backlog.appearance = true })
@@ -1897,13 +1904,14 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     } catch { degrade("shell", error: error) }
   }
   private var currentShell: CockpitShellState? {
+    let readersOffText = usesTE ? self.readersOffText : nil
     #if MODELPLAN_TEST_ONLY_SPI
     if let shell = verificationNoWindowShell {
-      return CockpitShellState(closed: shell.profile == .closed, attached: shell.attached, forcedClosed: shell.forcedClosed, tier: shell.tier, scope: shell.scope, range: shell.range, refreshing: memberRefreshActive, busy: engineBusy || awaitingFirstReading, updateAvailable: updateAvailable)
+      return CockpitShellState(closed: shell.profile == .closed, attached: shell.attached, forcedClosed: shell.forcedClosed, tier: shell.tier, scope: shell.scope, range: shell.range, refreshing: memberRefreshActive, busy: engineBusy || awaitingFirstReading, updateAvailable: updateAvailable, readersOffText: readersOffText)
     }
     #endif
     return layout?.shellState(attached: !shellSession.detached, scope: scope, range: range, refreshing: memberRefreshActive,
-                              busy: engineBusy || awaitingFirstReading, updateAvailable: updateAvailable, scopeRevision: scopeRevision)
+                              busy: engineBusy || awaitingFirstReading, updateAvailable: updateAvailable, scopeRevision: scopeRevision, readersOffText: readersOffText)
   }
   /// `behindPendingDisplay` (glm-959-1): send while a display receipt is still pending, as an uncorrelated change
   /// that derives no deadline, so the pending display's own deadline correlation is untouched.
