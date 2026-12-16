@@ -892,31 +892,47 @@ func statuslineHint(style render.Style, st *store.Store, d *digest.Digest, repor
 	es := advise.Derive(advise.Input{Report: report, Digest: d, State: state, Now: now})
 	hint := ""
 	personalAllowed := true
-	var paced map[string]bool
+	paceByWindow := map[string][]advise.Event{}
 	if save {
-		var cc []advise.Event
 		for _, e := range es {
-			if e.Source == "claude-code" && e.InStatusLine(now) {
-				cc = append(cc, e)
+			if e.Source == "claude-code" && advise.IsPaceWarning(e.Type) && e.InStatusLine(now) {
+				group := advise.PaceGroup(e.Key)
+				paceByWindow[group] = append(paceByWindow[group], e)
 			}
 		}
-		paced = paceClaims(st.Dir, cc, now)
 	}
 	for _, e := range es {
-		if e.Source == "claude-code" && (e.Type == advise.WindowExhausted || e.Type == advise.WindowTight || e.InStatusLine(now)) {
+		if e.Source != "claude-code" {
+			continue
+		}
+		inStatusLine := e.InStatusLine(now)
+		if e.Type == advise.WindowExhausted || e.Type == advise.WindowTight || inStatusLine {
 			personalAllowed = false
 		}
-		if e.Source == "claude-code" && e.InStatusLine(now) {
-			if advise.IsPaceWarning(e.Type) && save && !paced[e.Key] {
+		if !inStatusLine {
+			continue
+		}
+		short := style.AdviceShort(e)
+		if short == "" {
+			continue
+		}
+		if save && advise.IsPaceWarning(e.Type) {
+			// Eligible kinds in this window share one line. Leave the other windows
+			// available for the next status line or hook.
+			group := advise.PaceGroup(e.Key)
+			claimed := claimPaceWarnings(st.Dir, paceByWindow[group], now)
+			delete(paceByWindow, group)
+			if len(claimed) == 0 {
 				continue
 			}
-			if hint = style.AdviceShort(e); hint != "" {
-				if save {
-					state.NoteShown(e, now)
-				}
-				break
-			}
+			e = claimed[0]
+			short = style.AdviceShort(e)
 		}
+		if save {
+			state.NoteShown(e, now)
+		}
+		hint = short
+		break
 	}
 	if save {
 		saveAdviceState(state, st.Dir, now)
