@@ -35,7 +35,7 @@ export function unread(c: TE, selected: QuotaRow) {
 /** P2-44: the empty state Glance and the Deck share. It names what this Mac has (one key to that tool's consent), then Subscriptions and the doctor command. */
 export function emptyState(c: TE) {
   const locale = c.appearance.locale, words = teFirstRunWords[locale];
-  const found = foundTools(c.detected);
+  const found = foundTools(c.detected ?? []);
   const shown = found.slice(0, 3);
   const connect = shown.map((tool, index) => `<button type="button" ${index === 0 ? 'data-primary' : 'class="te-outline"'} data-act="consent-review:${html(tool.id)}">${
     html(words.emptyConnect.replace('{name}', () => tool.name))}</button>`).join('');
