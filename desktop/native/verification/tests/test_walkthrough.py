@@ -2,6 +2,7 @@
 import argparse
 import datetime
 import json
+from itertools import chain, repeat
 import os
 from pathlib import Path
 import re
@@ -285,7 +286,7 @@ class DogfoodSeed(unittest.TestCase):
         seed = json.loads((ROOT / "seed.json").read_text(encoding="utf-8"))
         self.assertNotIn("resetCards", w.declared_quota(seed, self.NOW))
         self.assertNotIn("credits", w.codex_reading(seed, self.NOW, {"storeEpoch": "e", "generation": 1}))
-        self.assertEqual([s["id"] for s in d.select_steps(self.STEPS, seed, "en")], [s["id"] for s in self.STEPS if not s.get("profiles")])
+        self.assertEqual([s["id"] for s in d.select_steps(self.STEPS, seed, "en")], [s["id"] for s in self.STEPS if "synthetic" in s.get("profiles", ["synthetic"])])
 
     def test_step_subset_keeps_its_requirements_and_order(self):
         chosen = d.select_steps(self.STEPS, self.SEED, "zh-Hans")
@@ -297,18 +298,19 @@ class DogfoodSeed(unittest.TestCase):
 
     def test_retarget_uses_the_te_page_and_tour_labels(self):
         chosen = {s["id"]: s for s in d.select_steps(self.STEPS, self.SEED, "zh-Hans")}
+        lcd_where = {"within": {"within": w.DECK_WINDOW, "match": "role:AXWebArea"}, "match": "label^:去向 · "}
         self.assertEqual(chosen["j-page-breakdown"]["checks"],
-                         [{"on": "label:去向"}, {"opened": "label^:去向 · "},
-                          {"nonblank": {"target": "label^:去向 · ",
+                         [{"on": w.deck_part("key-page-where")}, {"opened": lcd_where},
+                          {"nonblank": {"target": lcd_where,
                                         "orText": {"within": "window:ModelPlan", "match": "value:没有项目记录"}}},
                           {"opened": {"within": "window:ModelPlan", "match": "title^:项目"}}])
         self.assertEqual(chosen["j-page-subscription"]["checks"][-1],
                          {"opened": {"within": "window:ModelPlan", "match": "title^:7天 · 每天"}})
-        self.assertEqual(chosen["j-alert-open"]["actions"][0]["target"], "label^:提醒")
+        self.assertEqual(chosen["j-alert-open"]["actions"][0]["value"], "key-alert")
         self.assertEqual(chosen["settings-window"]["checks"][0], {"opened": "settings-window"})
         self.assertEqual(chosen["settings-window"]["actions"][2]["target"],
                          {"within": "settings-window", "match": ["ax:settings.search", "ax:settings.subscriptions.manage"]})
-        self.assertEqual(chosen["deck-range-30d"]["checks"][0], {"on": {"within": w.DECK_WINDOW, "match": "label:30天"}})
+        self.assertEqual(chosen["deck-range-30d"]["checks"][0], {"partValue": {"id": "range-lever", "range": 2}})
         self.assertIn({"opened": {"within": "ax:te.glance", "match": "label^:提醒"}}, chosen["glance-open"]["checks"])
         self.assertEqual(chosen["subscriptions-window"]["actions"][-2]["target"],
                          {"within": "subscriptions-window", "match": "label:接入…"})
@@ -575,8 +577,8 @@ class Script(unittest.TestCase):
     def test_every_check_kind_is_known(self):
         known = {"differsFrom", "matches", "exists", "opened", "absent", "checked", "on", "moved", "changed", "cardNamed",
                  "collapsed", "allOnScreen", "fits", "frameSize", "sameFrame", "leftEdge", "valueIs", "newWindow", "noNewWindow", "windowClosed", "nonblank", "noGaps",
-                 "noSelection", "finish", "rows", "anyOf", "emptyBody"}
-        for step in self.STEPS:
+                 "noSelection", "finish", "rows", "anyOf", "emptyBody", "parts", "partValue", "deckTree", "legendInk"}
+        for step in [*self.STEPS, *w.load_steps(ROOT / "steps-empty.json")]:
             for check in step.get("checks", []):
                 self.assertIn(next(iter(check)), known, step["id"])
 
@@ -601,9 +603,12 @@ class LcdPageWitness(unittest.TestCase):
             walk.check(check, walk.out, {})
 
     def test_range_and_tab_steps_also_need_the_quota_table(self):
-        for step_id, key in (("deck-range-7d", "7 days"), ("j-tab-all", "All")):
-            with self.assertRaises(w.WalkthroughError, msg=step_id):
-                self.run_checks(step_id, self.tree(key))
+        for step_id, key, part, value in (("deck-range-7d", "7 days", "range-lever", "7d"),
+                                           ("j-tab-all", "All", "key-all", "1")):
+            tree = self.tree(key)
+            tree["windows"][0]["children"][0].update(id=part, enabled=True, value=value)
+            with self.assertRaisesRegex(w.WalkthroughError, "not on screen", msg=step_id):
+                self.run_checks(step_id, tree)
 
     def test_widget_steps_find_the_sliver_and_size_menu_by_identifier_only(self):
         wanted = {"widget-collapse", "widget-reveal", "widget-collapse-off", "widget-size-S", "widget-size-L", "widget-size-M"}
@@ -630,8 +635,13 @@ LEGS = ("en", "enblack", "syn")  # silver, black desktop and the synthetic profi
 
 
 def recorded(leg, page):
-    """The ModelPlan window of the recorded accessibility tree, as the helper wrote it (synthetic data only)."""
-    return json.loads((FIXTURES / ("%s-%s.json" % (leg, page))).read_text(encoding="utf-8"))
+    """Replay the recorded LCD body with the native counterparts of its original web keys."""
+    tree = json.loads((FIXTURES / ("%s-%s.json" % (leg, page))).read_text(encoding="utf-8"))
+    parts = {"Quota": "key-page-quota", "Usage": "key-page-usage", "Where": "key-page-where", "Models": "key-page-models"}
+    for node in nodes_of(tree, "AXCheckBox"):
+        if node.get("title") in parts:
+            node["id"] = parts[node["title"]]
+    return tree
 
 
 def nodes_of(tree, role):
@@ -1350,8 +1360,8 @@ class SlowAxReadTests(unittest.TestCase):
 
 
 class NativePanelWalk(unittest.TestCase):
-    """The optional native walk: the same app and seed with -teNativeShell YES, its keys proven by part id."""
-    KEY = {"id": "key-all", "label": "All", "value": "1", "role": "AXButton", "frame": [20, 52, 76, 40]}
+    """Native controls and the two synthetic no-reading journeys."""
+    KEY = {"id": "key-all", "label": "All", "value": "1", "role": "AXButton", "enabled": True, "frame": [20, 52, 76, 40]}
 
     def walk(self, *children):
         tree = {"windows": [{"role": "AXWindow", "title": "ModelPlan", "frame": [0, 0, 580, 528], "children": list(children)}],
@@ -1385,9 +1395,9 @@ class NativePanelWalk(unittest.TestCase):
             self.fails(walk, {"ids": ["key-all"]}, "key-all: 0 on screen")
 
     def test_locked_and_enabled_are_told_apart_by_the_spoken_reason(self):
-        locked = {**self.KEY, "help": "Locked during the tour"}
-        self.fails(self.walk(locked), {"ids": ["key-all"], "enabled": True}, "key-all: disabled")
-        self.fails(self.walk(self.KEY), {"ids": ["key-all"], "enabled": False}, "key-all: not disabled")
+        locked = {**self.KEY, "enabled": False, "help": "Locked during the tour"}
+        self.fails(self.walk(locked), {"ids": ["key-all"], "enabled": True}, "key-all: enabled False")
+        self.fails(self.walk(self.KEY), {"ids": ["key-all"], "enabled": False}, "key-all: enabled True")
         walk = self.walk(locked)
         walk.check({"parts": {"ids": ["key-all"], "enabled": False}}, walk.out, {})
 
@@ -1402,57 +1412,87 @@ class NativePanelWalk(unittest.TestCase):
         with mock.patch.object(walk, "tree", return_value={"windows": [], "extras": [], "truncated": True}):
             self.fails(walk, {"ids": ["key-all"]}, "incomplete tree")
 
-    def test_native_steps_reuse_the_shared_first_run_and_name_only_layout_parts(self):
-        shared = w.load_steps(ROOT / "steps.json")
-        self.assertEqual(shared, json.loads((ROOT / "steps.json").read_text(encoding="utf-8"))["steps"])
-        steps = w.load_steps(ROOT / "steps-native.json")
-        by_id = {step["id"]: step for step in shared}
-        self.assertEqual(steps[:4], [by_id[i] for i in ("first-run-window", "first-run-done", "widget-found", "tour-invite-skipped")])
-        layout = ROOT.parents[2] / "shared/te/layout/deck.layout.json"
-        parts = {p["id"] for s in json.loads(layout.read_text(encoding="utf-8"))["surfaces"] if s["id"] == "range-lever"  # the one NativeDeckMount draws
-                 for p in s["parts"] if p["focusIndex"] is not None}
-        seen = set()
-        for step in steps[4:]:
-            for action in step["actions"]:
-                self.assertTrue(hasattr(w.Walkthrough, "op_" + action["op"]), action)
-                if action["op"] == "press":
-                    self.assertIn(action["value"], parts)
-            for check in step["checks"]:
-                if "parts" in check:
-                    self.assertLessEqual(set(check["parts"]["ids"]), parts)
-                    seen |= set(check["parts"]["ids"])
-        self.assertEqual(parts - seen, {p for p in parts if p.startswith("lcd")}, "every native control is checked")
-        self.assertEqual([s["id"] for s in steps if s.get("reportOnly")], ["native-click"])
+    def test_the_full_native_tree_is_asserted_once_in_layout_order(self):
+        steps = w.load_steps(ROOT / "steps.json")
+        seed = json.loads((ROOT / "seed.json").read_text())
+        dogfood = json.loads((ROOT / "seed-dogfood.json").read_text())
+        selected = w.dogfood_seed.select_steps(steps, seed, "en")
+        checks = [c["deckTree"] for step in selected for c in step["checks"] if "deckTree" in c]
+        self.assertEqual(len(checks), 1)
+        self.assertFalse(any("deckTree" in c for step in w.dogfood_seed.select_steps(steps, dogfood, "en")
+                             for c in step["checks"]))
+        layout = json.loads((ROOT.parents[2] / "shared/te/layout/deck.layout.json").read_text())
+        parts = next(s["parts"] for s in layout["surfaces"] if s["id"] == "range-lever")
+        order = sorted((p for p in parts if p["focusIndex"] is not None and p["kind"] != "lcd"),
+                       key=lambda p: p["focusIndex"])
+        self.assertEqual([c["id"] for c in checks[0]], [part["id"] for part in order])
 
-    def test_an_unknown_reused_step_stops_the_walk(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "steps-x.json"
-            path.write_text(json.dumps({"reuse": ["gone"], "steps": []}), encoding="utf-8")
-            (Path(directory) / "steps.json").write_text(json.dumps({"steps": []}), encoding="utf-8")
-            with self.assertRaisesRegex(SystemExit, "gone"):
-                w.load_steps(path)
+    def test_tree_rejects_wrong_order_extra_role_label_or_enabled_state(self):
+        knob = {**self.KEY, "id": "knob", "label": "Tier knob", "role": "AXIncrementor",
+                "enabled": False, "help": "No tiers to compare for this model"}
+        contract = {"deckTree": [{"id": "key-all", "role": "AXButton", "label": "All", "enabled": True},
+                                 {"id": "knob", "role": "AXIncrementor", "label": "Tier knob", "enabled": False}]}
+        walk = self.walk(self.KEY, knob)
+        walk.check(contract, walk.out, {})
+        for pair in [(knob, self.KEY), (self.KEY, knob, {**self.KEY, "id": "key-extra"}),
+                     (self.KEY, {**knob, "role": "AXSlider"}), (self.KEY, {**knob, "label": "Wrong"}),
+                     (self.KEY, {**knob, "enabled": True}), (self.KEY, {**knob, "enabled": None})]:
+            with self.subTest(pair=pair), self.assertRaises(w.WalkthroughError):
+                wrong = self.walk(*pair)
+                wrong.check(contract, wrong.out, {})
 
-    def test_only_the_native_flag_adds_the_launch_argument(self):
-        self.assertEqual(w.launch_arguments("en", False), ())
-        self.assertEqual(w.launch_arguments("zh-Hans", False), ("-AppleLanguages", "(zh-Hans)"))
-        self.assertEqual(w.launch_arguments("en", True), ("-teNativeShell", "YES"))
-        self.assertEqual(w.launch_arguments("zh-Hans", True), ("-AppleLanguages", "(zh-Hans)", "-teNativeShell", "YES"))
+    def test_first_reading_fails_if_the_window_changes_or_recovery_appears(self):
+        for changed, alert, has_quota in ((False, False, True), (True, False, True),
+                                          (False, True, True), (False, False, False)):
+            walk = self.walk()
+            empty = walk.tree()
+            children = empty["windows"][0]["children"]
+            children.append({"role": "AXStaticText", "value": "No subscriptions yet", "frame": [3, 5, 30, 10]})
+            walk.seed = {"codex": {"windows": [{"remainingPercent": 63}]}}
+            reading = {"role": "AXWebArea", "children": [{**self.KEY, "value": "Codex"}]}
+            if has_quota:
+                reading["children"].append({**self.KEY, "value": "63"})
+            filled = self.walk({**self.KEY, "id": "key-sub-1", "label": "1 openai"},
+                               {**self.KEY, "id": "dock.subscription.codex"}, reading).tree()
+            if alert:
+                filled["windows"][0]["children"].append({**self.KEY, "title": "The Full Panel can’t open right now"})
+            with self.subTest(changed=changed, alert=alert, has_quota=has_quota), \
+                 mock.patch.object(walk, "full_tree", side_effect=chain([empty], repeat(filled))), \
+                 mock.patch.object(walk, "need"), \
+                 mock.patch.object(walk, "deck_window_id", side_effect=chain([1], repeat(2 if changed else 1))), \
+                 mock.patch.object(walk, "admit_empty_reader", create=True) as admit:
+                if changed or alert or not has_quota:
+                    with self.assertRaises(w.WalkthroughError):
+                        walk.op_firstDeckReading({})
+                else:
+                    walk.op_firstDeckReading({})
+                    self.assertEqual(walk.measures["deckWindowID"], 1)
+                admit.assert_called_once()
 
-    def test_the_summary_names_the_native_panel_and_its_display_limit(self):
-        manifest = {"sourceSHA": "a", "steps": [], "checks": []}
-        self.assertNotIn("native", w.summary(manifest))
-        self.assertIn("1x display", w.summary({**manifest, "nativeShell": True}))
+    def test_empty_start_and_reopen_require_rendered_legend_ink(self):
+        walk = self.walk(self.KEY)
+        with mock.patch.object(walk, "measure", return_value={"inkShare": 0}):
+            with self.assertRaisesRegex(w.WalkthroughError, "no visible ink"):
+                walk.check({"legendInk": ["key-all"]}, walk.out, {})
+        steps = {step["id"]: step for step in w.load_steps(ROOT / "steps-empty.json")}
+        for step_id in ("empty-open", "empty-reopen"):
+            self.assertTrue(any("legendInk" in c for c in steps[step_id]["checks"]))
+        self.assertEqual(steps["empty-first-reading"]["requires"], ["empty-reopen"])
 
-    def test_the_workflow_walks_the_native_panel_only_when_asked(self):
+    def test_launch_arguments_only_select_language(self):
+        self.assertEqual(w.launch_arguments("en"), ())
+        self.assertEqual(w.launch_arguments("zh-Hans"), ("-AppleLanguages", "(zh-Hans)"))
+
+    def test_workflow_runs_both_empty_states_only_in_the_synthetic_leg(self):
         text = (ROOT.parents[3] / ".github/workflows/test-build-walkthrough.yml").read_text(encoding="utf-8")
-        declared = text.split("      native:\n", 1)[1].split("permissions:", 1)[0]
-        self.assertRegex(declared, r"type: boolean\n\s+required: false\n\s+default: false\n")
-        walks = text.split("      - name: Walk the native panel\n", 1)[1].split("      - name:", 1)[0]
-        self.assertIn("if: ${{ !cancelled() && inputs.native && matrix.leg == 'synthetic' && env.APP != '' }}", walks)
-        self.assertIn("steps-native.json", walks)
-        self.assertIn("--native", walks)
-        self.assertEqual(text.count(" --native"), 1)
-
+        self.assertNotIn("inputs.native", text)
+        self.assertNotIn("--native", text)
+        step = text.split("      - name: Walk both empty Deck states\n", 1)[1].split("      - name:", 1)[0]
+        self.assertIn("matrix.leg == 'synthetic'", step)
+        self.assertIn('for state in readers-off no-subscription', step)
+        self.assertIn('--steps "$dir/steps-empty.json"', step)
+        self.assertIn('|| result=1', step)
+        self.assertIn('exit "$result"', step)
 
     def test_an_app_packaged_here_is_walked_without_its_build_folder_or_source(self):
         # Bundle.module falls back to the absolute build path, so an app missing a resource bundle runs on the Mac that built it.

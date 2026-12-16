@@ -18,7 +18,7 @@ The workflow looks for the artifact `native-app-test-<sha>` from a `desktop.yml`
 `owner_test=true`. It checks that the run is `desktop.yml` at that commit and checks the inner zip against
 `BUILD.txt`. With no live artifact it packages the ref with `--owner-test` itself; since #1594 / D665
 `desktop.yml` no longer uploads the owner test app, so new runs always package it here.
-The synthetic artifact is `walkthrough-<sha>`. The four finish and language artifacts below are the
+The synthetic artifact is `walkthrough-<sha>`. The app executes with its working directory alongside the relocated package. The four finish and language artifacts below are the
 packaged macOS capture input for batch D766 comparisons. Artifacts are kept seven days and upload even when
 an assertion fails. To test a change to the walkthrough itself, also specify `--ref <walkthrough-branch>`.
 
@@ -31,10 +31,6 @@ checking the control itself. A result from the full web shell does not establish
 native input or accessibility coverage. When the app falls back, its log records
 `native-deck unavailable reason=… shell=web`.
 
-The existing `steps.json` targets the older web controls. The packaged TE
-walkthrough and its native control steps are tracked in the linked changes.
-[Packaged TE walkthrough](https://github.com/modelplan/modelplan/pull/1841)
-[Native control steps](https://github.com/modelplan/modelplan/pull/1877)
 
 ## Why a separate hosted workflow
 
@@ -213,20 +209,20 @@ An artifact from desktop.yml was built on another runner. When the workflow has 
 and deletes the build folder and the source checkout before the walk. `Bundle.module` falls back to the absolute build path,
 so an app with a missing resource bundle starts on the Mac that built it and crashes on every other one.
 
-## Native panel (optional)
+## Native controls and empty profiles
 
-The workflow input `native` (off by default, never on a schedule) adds one more walk to the synthetic leg, after the normal
-one. It starts the same app with `-teNativeShell YES`, a second fresh profile and the same invented `seed.json`, and walks
-`steps-native.json`. That file takes its first-run steps from `steps.json` ("reuse"). The result is in the `native` folder of
-the synthetic artifact. A failure makes the run red. The normal legs run either way, so a native run never replaces them.
+Every walkthrough leg requires native part IDs. Keys use AXPress, the range lever uses AXIncrement and AXDecrement,
+and the dogfood knob still uses a scroll detent. The English synthetic leg checks the full control list in accessibility
+order, with roles, labels, enabled states and the help text of disabled controls. The displayed LCD page is also checked.
 
-The `parts` check finds each control by its accessibility id, which is the part id of `desktop/shared/te/layout/deck.layout.json`.
-The web panel has no such ids, so it cannot pass as the native one. A disabled control speaks its reason as accessibility
-help, and a lit key has the value 1. Keys are pressed through accessibility, as VoiceOver does.
+The synthetic job then walks `steps-empty.json` twice using the same relocated app and helper with new disposable
+profiles. The readers-off profile has a saved global off setting. The no-subscription profile allows the empty local
+history scope and has no quota provider or saved reading. Each walk holds the empty Deck open through the recovery
+alert grace period, checks the actual ink in each static key legend, uses All to dismiss Alerts, changes through all four
+pages, then closes and reopens the Deck. With the reopened Deck on screen, the bundled CLI grants Codex runtime
+permission and the harness publishes the invented quota through the normal observed cache file with the new consent
+stamp. The Deck must show the Codex reading while retaining the same WindowServer window ID. The profile homes and
+consent stores are disposable. Each subfolder in the synthetic artifact holds its own summary and captures.
 
-Limits:
-
-- The `ref` must contain the native shell and its input. On an older ref the argument does nothing and `native-open` fails.
-- Hosted displays are 1x. This walk proves nothing about Retina rendering, haptics, sound or a real hand.
-- A native key refuses a mouse-down without a window-server event number. The harness does not forge one, so
-  `native-click` only reports what the app did with a posted click.
+The extra step has a six-minute cap for both profiles and does no build, package download, long publication probe,
+or restart pass. Hosted displays have 1x resolution. Real VoiceOver, Retina, haptics and sound require a Mac session.

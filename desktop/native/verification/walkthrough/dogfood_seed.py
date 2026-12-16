@@ -267,12 +267,12 @@ def profile_actions(actions, profile):
 
 
 def select_steps(steps, seed, language):
-    """The steps a seed walks: a seed with walk.only walks those ids (in steps.json order), the others every step
-    without a 'profiles' list; a step with 'profiles' runs only for a seed whose walk.profile is listed. Actions are
-    filtered the same way (profile_actions)."""
+    """Select applicable steps in file order, optionally restricted by walk.only.
+    A step or action with a profiles list runs only for a matching profile. A seed without one is synthetic.
+    """
     walk = seed.get("walk", {})
-    profile, only = walk.get("profile"), walk.get("only")
-    chosen = [dict(s, actions=profile_actions(s.get("actions", []), profile or "synthetic")) if s.get("actions") else s
-              for s in steps if (s["id"] in only if only else not s.get("profiles"))
+    profile, only = walk.get("profile") or "synthetic", walk.get("only")
+    chosen = [dict(s, actions=profile_actions(s.get("actions", []), profile)) if s.get("actions") else s
+              for s in steps if (not only or s["id"] in only)
               and (not s.get("profiles") or profile in s["profiles"])]
     return retarget(chosen, targets_for(seed, language))

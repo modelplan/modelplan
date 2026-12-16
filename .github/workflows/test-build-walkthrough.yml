@@ -22,11 +22,6 @@ on:
         description: desktop.yml owner_test run holding native-app-test-<sha> (empty finds it; none found packages it here)
         type: string
         required: false
-      native:
-        description: Also walk the native panel (-teNativeShell YES) in the synthetic leg; the ref must have the native shell
-        type: boolean
-        required: false
-        default: false
 permissions:
   contents: read
   actions: read
@@ -197,23 +192,30 @@ jobs:
           python3 "$dir/walkthrough.py" --app "$APP" --out "$RUNNER_TEMP/walkthrough" --home "$RUNNER_TEMP/profile" \
             --helper "$RUNNER_TEMP/walkthrough_input" --steps "$dir/steps.json" --seed "$dir/$SEED" \
             --language "$LANGUAGE" "${finish[@]}" --source-sha "$SHA" --artifact "$ARTIFACT"
-      # Same app, helper and seed, in a second profile. A step of this leg and not a job: it needs no token and no second download.
-      - name: Walk the native panel
-        if: ${{ !cancelled() && inputs.native && matrix.leg == 'synthetic' && env.APP != '' }}
-        timeout-minutes: 20
+      # Short empty-state captures reuse the relocated app and helper, on the synthetic runner.
+      - name: Walk both empty Deck states
+        if: ${{ !cancelled() && matrix.leg == 'synthetic' && env.APP != '' }}
+        timeout-minutes: 6
         env:
           SHA: ${{ needs.resolve.outputs.sha }}
           ARTIFACT: ${{ needs.resolve.outputs.artifact }}
         run: |
           dir=desktop/native/verification/walkthrough
-          python3 "$dir/walkthrough.py" --app "$APP" --out "$RUNNER_TEMP/walkthrough/native" --home "$RUNNER_TEMP/profile-native" \
-            --helper "$RUNNER_TEMP/walkthrough_input" --steps "$dir/steps-native.json" --seed "$dir/seed.json" \
-            --source-sha "$SHA" --artifact "$ARTIFACT" --native
+          result=0
+          for state in readers-off no-subscription; do
+            python3 "$dir/walkthrough.py" --app "$APP" --out "$RUNNER_TEMP/walkthrough/$state" \
+              --home "$RUNNER_TEMP/profile-$state" --helper "$RUNNER_TEMP/walkthrough_input" \
+              --steps "$dir/steps-empty.json" --seed "$dir/seed.json" --empty-state "$state" \
+              --source-sha "$SHA" --artifact "$ARTIFACT" || result=1
+          done
+          exit "$result"
       - name: Summarise
         if: always()
         run: |
           cat "$RUNNER_TEMP/walkthrough/SUMMARY.md" >> "$GITHUB_STEP_SUMMARY" || true
-          cat "$RUNNER_TEMP/walkthrough/native/SUMMARY.md" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+          for state in readers-off no-subscription; do
+            cat "$RUNNER_TEMP/walkthrough/$state/SUMMARY.md" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
