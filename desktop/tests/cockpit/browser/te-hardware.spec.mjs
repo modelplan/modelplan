@@ -340,16 +340,16 @@ test('a replayed sequence neither presses twice nor changes the state', async ({
   // Replaying the alert toggle would close or acknowledge the open list. Check both wire and pointer replay.
   await replay(alertsPacket, packet(alerts));
 
-  const models = commit('key-page-models', 5);
+  const close = commit('key-close', 5);
   const openState = await trace(page);
-  const blockedPacket = await take(models);
+  const blockedPacket = await take(close);
   expect(await trace(page)).toEqual(openState);
-  await replay(blockedPacket, packet(models));
+  await replay(blockedPacket, packet(close));
   const escapePacket = await take(keyEvent('Escape'));
   await expect(reminders).toHaveCount(0);
 
   // An input consumed under the overlay stays spent once the same control is available again.
-  await replay(blockedPacket, packet(models));
+  await replay(blockedPacket, packet(close));
   await take(commit('key-page-models', 6));
   await take(slider(1));
   expect(await trace(page)).toMatchObject({ lit: { 'key-page-models': 'orange' }, range: 1 });
@@ -358,6 +358,9 @@ test('a replayed sequence neither presses twice nor changes the state', async ({
   await take(commit('key-alert', 7));
   await expect(reminders).toBeVisible();
   await replay(escapePacket);
+  await take(keyEvent('Escape'));
+  await take(commit('key-close', 8));
+  expect((await trace(page)).asked.filter(action => action === 'close')).toEqual(['close']);
 });
 
 test('a cancelled knob drag returns to the preview it started from and its leftovers do not count', async ({ page }) => {
