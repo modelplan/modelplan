@@ -206,10 +206,18 @@ test('MP1707-2 + Q20: the Where midnight tick clears both Today lists, with the 
   await expect(projects).toContainText('Nothing recorded today yet');
   await expect(projects.locator('h2 small')).toHaveText('Today · 0 sessions');
 
+  // AUD-02: the kept reply, drawn again on the new day, is still yesterday's; so is one that does not say its day.
+  await page.clock.setFixedTime(midnight);
+  for (const calculatedOn of ['2026-11-04', undefined]) {
+    expect(await receive('display', { data: { ...usageData(), calculatedOn } })).toBe(true);
+    await expect(sessions).toContainText('No sessions recorded');
+    await expect(projects.locator('h2 small')).toHaveText('Today · 0 sessions');
+  }
+
   const fresh = usageData();
+  fresh.calculatedOn = '2026-11-05';
   fresh.history.usage.today.sessions[1].title = 'New day work';
   fresh.history.usage.today.projects[0].label = 'New day project';
-  await page.clock.setFixedTime(midnight);
   expect(await receive('display', { data: fresh })).toBe(true);
   await expect(sessions).toContainText('New day work');
   await expect(projects).toContainText('New day project');

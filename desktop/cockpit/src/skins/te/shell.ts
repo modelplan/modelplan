@@ -17,13 +17,12 @@ import { after, createTE } from './state.js';
 import { resetTape, wireTape } from './tape-input.js';
 import { mountTETour } from './tour.js';
 import { pendingTools } from './overlays/consent.js';
-import { nextUsageDeadline } from './usage.js';
+import { countedDay, nextUsageDeadline } from './usage.js';
 
 export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm, port?: HardwarePort) {
   const c = createTE(root, actions, form);
   c.pages = createPages();
-  let deliveredAt = 0;
-  c.refresh = () => { refresh(c, deliveredAt); c.hardware?.changed(); };
+  c.refresh = () => { refresh(c, countedDay(c.model?.data.calculatedOn)); c.hardware?.changed(); };
   c.act = (action, button) => act(c, action, button);
   buildControls(c);
   c.screen = c.get('te-screen');
@@ -129,8 +128,6 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
     hardware: c.hardware,
     render(value: DeckModel) {
       c.model = value;
-      deliveredAt = value.now;
-      for (const page of c.pages.list) page.onDelivery?.(value.now);
       c.refresh();
     },
     dispose() { c.abort.abort(); },
