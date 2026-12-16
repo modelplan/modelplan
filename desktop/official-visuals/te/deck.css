@@ -434,10 +434,10 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-compare-head small { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:10px }
 .te-deck .te-comparison { display:grid; grid-template-columns:repeat(3,140px); margin-top:12px }
 .te-deck .te-comparison > div { position:relative; display:block; width:131px; height:84px }
-.te-deck .te-comparison > div > span { display:block; height:12px; color:var(--te-muted); font:500 10px/12px var(--te-font) }
+.te-deck .te-comparison > div > span:not(.te-bar) { display:block; height:12px; color:var(--te-muted); font:500 10px/12px var(--te-font) }
 .te-deck .te-comparison [data-role=comparison-value] { display:block; height:22px; margin-top:9px; font:700 19px/22px var(--te-font) }
-.te-deck .te-comparison .te-bar { width:131px; height:5px; margin-top:4px; grid-template-columns:repeat(12,10px); gap:1px }
-.te-deck .te-comparison .te-bar i { background:var(--te-empty) }
+.te-deck .te-comparison .te-bar { display:grid; width:131px; height:5px; margin-top:4px; grid-template-columns:repeat(12,10px); gap:1px }
+/* The unlit cells and the white lit cells come from .te-bar (#1879 F); a rule here would beat .lit and leave the compare bars empty. */
 .te-deck .te-comparison .needle::after { left:-1.5px; top:-1.5px; width:13px; height:8px; background:none; outline:none; border:1.2px solid var(--te-accent); box-sizing:border-box }
 .te-deck .te-comparison em { position:absolute; top:60px; transform:translateX(-50%); color:var(--te-accent); font:500 10px/12px var(--te-font); font-style:normal; white-space:nowrap }
 .te-deck .te-comparison em .star { color:var(--te-accent) }

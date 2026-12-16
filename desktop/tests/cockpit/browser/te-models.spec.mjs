@@ -572,7 +572,8 @@ test('b14-owner-29 / D771: crowded effort and model labels never overlap', async
     // The flat view rings the current tier and labels it; in 3D the current tier is the pole, named by the model's own label.
     if (view === 'ladder') await expect(chart.locator('g:has(> circle.current) [data-role=te-tier-label]')).toBeVisible();
     else await expect(chart.locator('g.focus > .model-name')).toBeVisible();
-    await expect(chart.locator('.secondary .model-name')).toHaveCount(0);
+    // The flat view names the selected model only; 3D names every model beside its pole (D26 map3d19: "Sol 6.2 ★H", "Claude XH").
+    if (view === 'ladder') await expect(chart.locator('.secondary .model-name')).toHaveCount(0);
     const labels = chart.locator('.model-name, [data-role=te-tier-label]');
     expect(await labels.evaluateAll(nodes => {
       const boxes = nodes.map(node => node.getBBox());
