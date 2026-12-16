@@ -301,13 +301,19 @@ jobs:
           esac
           # An owner/hosted pair queued before the rollout can still be finishing.
           if [ "$state" = failure ]; then
-            url=$(gh api "repos/$REPO/commits/$SHA/status" -q '[.statuses[] | select(.context == "mac-compile")][0] | select(.state == "success") | .target_url // ""')
+            url=$(gh api "repos/$REPO/commits/$SHA/status" -q '[.statuses[] | select(.context == "mac-compile")][0] | select(.state == "success") | .target_url // ""') || {
+              echo "::warning::Could not look up the prior mac-compile status for $SHA; reporting this run's failure" >&2
+              url=
+            }
             id=${url#"https://github.com/$REPO/actions/runs/"}
             if [[ $id =~ ^[0-9]+$ && $url != "$id" ]]; then
-              title=$(gh api "repos/$REPO/actions/runs/$id" -q '
+              if title=$(gh api "repos/$REPO/actions/runs/$id" -q '
                 select(.path == ".github/workflows/mac-compile.yml" and .head_branch == "main" and .conclusion == "success")
-                | .display_title')
-              if [ "$title" = "mac-compile $SHA" ] || [ "$title" = "mac-compile PR #$PR @ $SHA" ]; then exit 0; fi
+                | .display_title'); then
+                if [ "$title" = "mac-compile $SHA" ] || [ "$title" = "mac-compile PR #$PR @ $SHA" ]; then exit 0; fi
+              else
+                echo "::warning::Could not verify prior mac-compile run $id for $SHA; reporting this run's failure" >&2
+              fi
             fi
           fi
           gh api "repos/$REPO/statuses/$SHA" -f state="$state" -f context=mac-compile -f description="$desc" -f target_url="$URL" >/dev/null

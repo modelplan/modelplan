@@ -496,7 +496,8 @@ test("D169: desktop.yml starts GUI legs only on dispatch, in the merge queue and
     assert.equal(night(runs(self, ok5), { JOBS_5: jobs(["native (macos-latest) / native-headless (macos-latest)", "success"]) }), "run=true classes=full", "a non-GUI task is not a GUI pass");
     // An older GUI pass still counts when a newer skipped success sits next to it.
     assert.equal(night(runs(self, ok5, { id: 6, status: "completed", conclusion: "success" }), { JOBS_5: guiSkipped, JOBS_6: guiPassed }), "run=false classes=full");
-    assert.equal(night(runs(self, { id: 5, status: "completed", conclusion: "failure" })), "run=true classes=full", "a failed nightly is retried");
+    assert.equal(night(runs(self, a), { JOBS_4: guiPassed }), "run=false classes=full", "a Linux budget failure does not invalidate a passed GUI leg");
+    assert.equal(night(runs(self, a), { JOBS_4: guiSkipped }), "run=true classes=full", "an unsuccessful GUI leg is retried");
     // glm-866-2: an earlier nightly still queued or running at the same head already holds the GUI Mac for it.
     for (const status of ["queued", "in_progress", "waiting"])
       assert.equal(night(runs(self, { id: 5, status, conclusion: null })), "run=false classes=full", status);
@@ -747,9 +748,10 @@ test("D486: report posts every success; a failure only with no success and no ot
   const dir = fs.mkdtempSync("/tmp/mac-compile-report-");
   fs.writeFileSync(`${dir}/gh`, `#!/bin/bash
 case "$2" in
-  */commits/*/status) [ "$CURRENT" != unread ] || exit 1
+  */commits/*/status) [ "$CURRENT" != unread ] || { echo "status API unavailable" >&2; exit 1; }
     [ -z "$CURRENT" ] || echo "https://github.com/o/r/actions/runs/10";;
-  */actions/runs/10) echo "$CURRENT";;
+  */actions/runs/10) [ "$CURRENT" != unread-run ] || { echo "run API unavailable" >&2; exit 1; }
+    echo "$CURRENT";;
   */statuses/*) printf '%s\\n' "$@" > "$POST";;
   *) exit 1;;
 esac
@@ -758,15 +760,18 @@ esac
     for (const [result, current, state] of [
       ["success", "", "success"], ["skipped", "", "success"], ["failure", "", "failure"],
       ["cancelled", "", "failure"], ["failure", "mac-compile PR #9", "failure"],
-      ["failure", `mac-compile PR #9 @ ${"d".repeat(40)}`, ""], ["failure", "unread", null],
+      ["failure", `mac-compile PR #9 @ ${"d".repeat(40)}`, ""],
+      ["failure", "unread", "failure"], ["failure", "unread-run", "failure"],
     ]) {
       const post = `${dir}/post`; fs.rmSync(post, { force: true });
       const r = spawnSync("bash", ["-c", sh], { encoding: "utf8",
         env: { PATH: `${dir}:${process.env.PATH}`, REPO: "o/r", SHA: "d".repeat(40),
           URL: "run-hosted", PR: "9", POOL: "hosted", RESULT: result, CURRENT: current, POST: post } });
-      assert.equal(r.status, state === null ? 1 : 0, r.stderr);
+      assert.equal(r.status, 0, r.stderr);
       const args = fs.existsSync(post) ? fs.readFileSync(post, "utf8") : "";
-      assert.equal(/^state=(.*)$/m.exec(args)?.[1] ?? "", state ?? "");
+      assert.equal(/^state=(.*)$/m.exec(args)?.[1] ?? "", state);
+      if (current === "unread") assert.match(r.stderr, /status API unavailable/);
+      if (current === "unread-run") assert.match(r.stderr, /run API unavailable/);
     }
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
