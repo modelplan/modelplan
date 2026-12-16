@@ -2373,7 +2373,7 @@ test("post-merge audits always cover gate policy and each required workflow", ()
 });
 
 // macrev2-1922-2: every script a required check runs is a gate input. repo-checks.yml is the required repo check: each script it calls must be
-// classified. The other required workflows run build, release, data and product test tooling that is sampled with product work; that set
+// classified. In the other required workflows only a script that decides nothing is sampled with product work; it
 // is named here, so a new script in any required workflow fails until someone puts it on one side.
 const SCRIPT_REF = /(?:scripts|desktop\/native\/tools)\/[A-Za-z0-9_.\/-]*[A-Za-z0-9_]\.(?:mjs|py|sh)/g;
 const scriptsOf = (workflow) => [...new Set(readFileSync(join(root, workflow), "utf8").match(SCRIPT_REF))].filter((p) => !/(^|\/)tests?\/|\.test\.m?[jt]s$/.test(p));
@@ -2384,10 +2384,10 @@ test("post-merge audits cover every script the required repo check runs", () => 
 });
 
 test("every other required workflow's script is classified or named as sampled tooling", () => {
-  const sampled = new Set(["scripts/pin-cli.mjs", "scripts/pin-codexbar.mjs", "scripts/data-sync.mjs", "scripts/package-skill.mjs", "scripts/visual-pack-format.mjs",
-    "scripts/u11a-aggregate.py", "scripts/test-transport-fuzz.sh", "scripts/test-consent-engine.py",
-    "desktop/native/tools/package-neutral.sh", "desktop/native/tools/app-smoke/check-app-smoke.py", "desktop/native/tools/perf/perf_report.py",
-    "desktop/native/tools/distribution/fetch_credential_artifact.py", "desktop/native/tools/distribution/release.py", "desktop/native/tools/distribution/check_release_names.py"]);
+  const sampled = new Set(["scripts/u11a-aggregate.py"]); // reports statistics; nothing is admitted by its output
+  for (const p of sampled) assert.equal(R.auditGatePath(p), false, p);
+  // Called by another script or by the train only, so the scan of the workflows does not find them (macrev2-1922-4).
+  for (const p of ["scripts/visual-pack-format.mjs", "scripts/test-consent-engine.py", "desktop/native/tools/perf/perf_report.py"]) assert.equal(R.auditGatePath(p), true, p);
   const required = new Set([...R.QUEUE_WORKFLOWS, ...Object.keys(JSON.parse(readFileSync(join(root, "scripts/ci-ok/checks.json"), "utf8")).workflows)]);
   required.delete(".github/workflows/repo-checks.yml");
   for (const workflow of required) for (const p of scriptsOf(workflow)) {
