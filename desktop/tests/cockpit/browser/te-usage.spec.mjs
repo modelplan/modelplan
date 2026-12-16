@@ -323,6 +323,8 @@ test.describe('Local time outside UTC', () => {
       if (hour === 0) {
         // AUD-02: the reply still names the 4th, so the new day shows none of its buckets until the engine counts again.
         await expect(chart.getByText('No recorded usage')).toBeVisible();
+        // The tick reports the next hour by itself; checked before any display, which would report it too.
+        await expect.poll(deadline).toBe(String(Date.parse(next)));
         data.calculatedOn = '2026-11-05';
         await page.clock.setFixedTime(new Date(at));
         expect(await receive('display', { data })).toBe(true);
