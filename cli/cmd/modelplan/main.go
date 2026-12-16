@@ -27,6 +27,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/digest"
 	"github.com/modelplan/modelplan/cli/internal/history"
 	"github.com/modelplan/modelplan/cli/internal/localusage"
+	"github.com/modelplan/modelplan/cli/internal/netproxy"
 	"github.com/modelplan/modelplan/cli/internal/profile"
 	"github.com/modelplan/modelplan/cli/internal/publication"
 	"github.com/modelplan/modelplan/cli/internal/quota"
@@ -220,7 +221,10 @@ func env(k, def string) string {
 	return def
 }
 
-func main() { os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
+func main() {
+	netproxy.Install()
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+}
 
 // startDetached runs this binary again in the background; tests replace it.
 var startDetached = detach.Start
@@ -435,7 +439,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return exitBusy
 		}
 		if err != nil {
-			fmt.Fprintln(stderr, "sync:", err)
+			fmt.Fprintln(stderr, "sync:", publication.Explain(err, c.lang))
 			return exitErr
 		}
 		if !*quiet {
@@ -586,7 +590,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "doctor":
 		s, _ := st.State()
 		d, _, lerr := publication.Load(st)
-		out := map[string]any{"version": version, "base": publication.DisplayBase(c.base), "cache": st.Dir, "state": doctorState(s)}
+		s.LastError = store.CleanLastError(s.LastError)
+		out := map[string]any{"version": version, "base": publication.DisplayBase(c.base), "cache": st.Dir, "state": doctorState(s), "proxy": netproxy.Default.Status()}
+		if s.LastError != "" {
+			out["syncReason"] = publication.Reason(s.LastError, c.lang)
+		}
 		if d != nil {
 			out["source"], out["release"], out["models"], out["units"] = d.Source, d.Release, len(d.Models), d.Units
 		}
@@ -726,7 +734,7 @@ func load(client *publication.Client, st *store.Store, c common, stderr io.Write
 		_, err := client.Sync(ctx, false)
 		cancel()
 		if err != nil && !errors.Is(err, store.ErrBusy) {
-			fmt.Fprintln(stderr, "sync:", err, "(using cached data)")
+			fmt.Fprintln(stderr, "sync:", publication.Explain(err, c.lang), "(using cached data)")
 		}
 	}
 	d, s, err := publication.Load(st)
@@ -1498,7 +1506,15 @@ func observeAgents(st *store.Store, now time.Time) []appserver.ObserveResult {
 	in := speed.Ingest{Labels: projectLabels()}
 	results := []appserver.ObserveResult{{Source: "zai", Outcome: appserver.ObserveSkippedConsent}, {Source: "opencodego", Outcome: appserver.ObserveSkippedConsent}}
 	if consent.Allowed("zai", consent.Local) {
-		results[0].Outcome = observeOutcome(consent.LocalWrite("zai", func() error { return speed.ObserveZCode(st.Dir, home, in, now) }))
+		results[0].Outcome = observeOutcome(consent.LocalWrite("zai", func() error {
+			// b11-owner-7 (D632): ZCode's database has no account. Its new sessions bind to the ZCode
+			// subscription under the same gate as its activity (consent, the verified account the
+			// selected route names now, a GLM endpoint), whichever route read it; else they stay unbound.
+			// ZC-1: a request started before this account became current stays unbound.
+			zin := in
+			_, zin.Subscription, zin.SubscriptionSince = quota.ZCodeActivity(st.Dir, consent.Capture(), now)
+			return speed.ObserveZCode(st.Dir, home, zin, now)
+		}))
 	}
 	if consent.Allowed("opencodego", consent.Local) {
 		results[1].Outcome = observeOutcome(consent.LocalWrite("opencodego", func() error { return speed.ObserveOpenCode(st.Dir, home, in, now) }))

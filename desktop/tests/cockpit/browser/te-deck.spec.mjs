@@ -668,7 +668,7 @@ for (const theme of ['day', 'night']) {
     const deck = page.locator('[data-role=te-deck]');
     await expect(deck).toHaveAttribute('data-finish', theme === 'day' ? 'silver' : 'black');
     const title = deck.locator('.te-screen-title > b');
-    await expect(title).toHaveCSS('font-size', '14px');
+    await expect(title).toHaveCSS('font-size', '11px');
     await expect(title).toHaveCSS('font-weight', '700');
     const geometry = await deck.evaluate(root => {
       const { left, top, width, height } = root.getBoundingClientRect();
@@ -1332,6 +1332,17 @@ test('TE D712 a retained reading remains available through one hour and never af
   Object.assign(row.accounts[0], { observedAt: '2026-11-04T11:50:00Z', lastFailure: { code: 'network', at: '2026-11-04T11:59:00Z' } });
   expect(await receive('display', { data })).toBe(true);
   await expect(available).toHaveCount(0);
+});
+
+test('b15-design-followups #1771: a subscription with only a 5-hour window keeps its lane on the 30-day tape', async ({ page }) => {
+  const data = readings();
+  data.projection.rows[0].accounts[0].windows = data.projection.rows[0].accounts[0].windows.filter(window => window.id === 'five');
+  const { receive } = await open(page, 'day', { shell: { ...shell, range: '30d' } });
+  expect(await receive('display', { data })).toBe(true);
+  await page.keyboard.press('1');
+  const lanes = page.locator('[data-role=quota-tape] [data-role=tape-lane]');
+  await expect(lanes).toHaveCount(1);
+  await expect(lanes.first().locator('.te-tape-track rect')).not.toHaveCount(0);
 });
 
 test('TE an exhausted window opens its gap without switching the subscription', async ({ page }) => {

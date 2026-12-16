@@ -119,6 +119,11 @@ export const tePageNames = {
   en: ['Quota', 'Usage', 'Where', 'Models'],
   'zh-CN': ['额度', '用量', '去向', '模型'],
 } as const;
+/** The prototype's words for two keys, printed by the native shell. In English the web body still says Next and Where. */
+export const teShellKeyWords = {
+  en: { next: 'Page', where: 'Projects' },
+  'zh-CN': { next: '翻页', where: '去向' },
+} as const;
 export const teRangeNames = {
   en: { today: 'Today', '7d': '7 days', '30d': '30 days' },
   'zh-CN': { today: '今天', '7d': '7天', '30d': '30天' },

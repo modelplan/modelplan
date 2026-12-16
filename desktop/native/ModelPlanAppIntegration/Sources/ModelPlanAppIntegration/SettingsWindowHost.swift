@@ -85,6 +85,8 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
     var checkTEUpdates: (() -> Void)?
     var openTEPublicLink: ((URL) -> Void)?
     private var teWindow: TEAuxiliaryPanel?
+    private var framePreview: SettingsFramePreview?
+    private let internalDefaults: UserDefaults
     private var teObserver: UUID?
     private var teConsentObserver: UUID?
     private var teSubscriptions: TEManagedSubscriptions?
@@ -128,6 +130,7 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
                 activate: @escaping @MainActor () -> Void = { NSApplication.shared.activate() },
                 scopeConsentEntry: ScopeConsentEntry? = nil,
                 presence: PulseDockPresence? = nil,
+                internalDefaults: UserDefaults = .standard,
                 makeSurface: (@MainActor (SettingsEditor) -> any SettingsWindowSurface)? = nil) {
         let presence = presence ?? PulseDockPresence(currentPolicy: { NSApplication.shared.activationPolicy() },
             setPolicy: { _ = NSApplication.shared.setActivationPolicy($0) }, activate: { NSApplication.shared.activate() })
@@ -145,6 +148,7 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
         self.application = application; self.scopeConsentEntry = scopeConsentEntry; self.canPresent = canPresent; self.environment = resolveEnvironment
         self.activate = activate
         self.presence = presence
+        self.internalDefaults = internalDefaults
         self.makeSurface = makeSurface ?? { NativeSettingsWindowSurface(editor: $0, environment: resolveEnvironment, scopeConsentEntry: scopeConsentEntry, presence: presence) }
         super.init()
     }
@@ -214,6 +218,7 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
                         if let self, let state = self.teSnapshot() { self.teWindow?.update(state) }
                     }
                 }
+                framePreview?.hide()
                 surface?.hide()
                 if case .userInitiated = origin { activate() }
                 panel.show(pane, state: teSnapshot() ?? [:])
@@ -222,6 +227,21 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
             }
         }
         teWindow?.close()
+        if paneID == nil, !teAbout, internalDefaults.bool(forKey: "ModelPlanInternalTEWindowFrame"),
+           ProductionEdition.current == .official {
+            if framePreview == nil {
+                framePreview = try? SettingsFramePreview(editor: application.editor, presence: presence)
+            }
+            if let framePreview {
+                if case .userInitiated = origin { activate() }
+                guard current == request, canPresent() else { return }
+                surface?.hide()
+                framePreview.show()
+                if case .userInitiated = origin { await Task.yield(); guard current == request else { return }; activate() }
+                return
+            }
+        }
+        framePreview?.hide()
         if surface == nil { surface = makeSurface(application.editor) }
         guard let surface else { return }
         if let native = surface as? NativeSettingsWindowSurface {
@@ -252,6 +272,7 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
     /// Lifecycle loss retires pending requests; resumption never opens Settings without a new user action.
     public func suspend() {
         request &+= 1
+        framePreview?.hide()
         surface?.hide()
         teWindow?.close()
     }

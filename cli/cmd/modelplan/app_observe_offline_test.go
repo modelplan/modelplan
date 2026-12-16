@@ -24,6 +24,9 @@ import (
 var observerQuotaCalls = map[string]bool{
 	"Background": true, "ClaudeSubscription": true, "CodexHome": true, "CodexSubscription": true,
 	"RecentRollouts": true, "RecentRolloutsIn": true, "ThreadOrigin": true, "ZCodeSubscription": true,
+	// ZCodeSubscription plus the endpoint of ZCode's main model from its CLI config.json, never a
+	// key (b11-owner-4).
+	"ZCodeActivity": true,
 	// Metadata only: the confinement check right before a rollout is read (D397).
 	"ConfinedRollouts": true,
 }
