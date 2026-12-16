@@ -8,7 +8,7 @@ import { dotMatrix, effortMark } from './dot.js';
 import { pendingTools } from './overlays/consent.js';
 import type { TELegend } from './hardware.js';
 import { brandID } from './page.js';
-import { PAGE_SIZE, limiting } from './quota.js';
+import { PAGE_SIZE } from './quota.js';
 import type { ModelKey, QuotaRow } from './quota.js';
 import type { TE } from './state.js';
 import { escapeHTML as html } from './tape.js';
@@ -73,7 +73,9 @@ export function buildControls(c: TE) {
 export function paintDial(c: TE, key: ModelKey | undefined) {
   const dial = c.get<HTMLButtonElement>('te-dial');
   dial.disabled = !key?.ladder?.efforts.includes(key.ladder.current);
-  dial.setAttribute('aria-label', c.text('preview'));
+  const groupWords = teModelWords[c.appearance.locale];
+  dial.setAttribute('aria-label', key || c.modelGroup === 'ready' ? c.text('preview') :
+    `${c.text('preview')} · ${c.modelGroup === 'no_consent' ? groupWords.groupNeedsConsent : groupWords.groupNoModels}`);
   const displayedEffort = (!c.holdingDial ? c.preview : null) ?? key?.current ?? null;
   const detent = detents.findIndex(([label]) => label === effortMark(displayedEffort));
   const face = c.root.querySelector<HTMLElement>('.te-dial-face')!;
@@ -156,7 +158,7 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
     const name = row ? c.local(row.row.name) : detectedOnly?.name ?? '';
     button.disabled = !row && !detectedOnly;
     button.dataset.running = String(!!row?.workingUntil);
-    button.dataset.exhausted = String(!!row && limiting(row.windows)?.remaining === 0);
+    button.dataset.exhausted = String(row?.display.state === 'used_up');
     button.setAttribute('aria-pressed', String((!!row && row === selected) || c.scope === "consent:" + detectedOnly?.id));
     button.setAttribute('aria-label', name ? `${index + 1} · ${name}` : String(index + 1));
     const mark = row ? brandID(row) : detectedOnly?.id;
@@ -200,6 +202,10 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
       const words = teHardwareWords[c.appearance.locale];
       button.setAttribute('aria-label', index === 3 ? c.text('moreModels') : `${tePageNames[c.appearance.locale][3]} ${index + 1}`);
       button.title = waiting ? words.locked : words.noMoreModels;
+      if (index < 3 && c.modelGroup !== 'ready') {
+        const groupWords = teModelWords[c.appearance.locale];
+        button.title = c.modelGroup === 'no_consent' ? groupWords.groupNeedsConsent : groupWords.groupNoModels;
+      }
     } else {
       button.removeAttribute('aria-label');
       button.title = index === 3 ? c.text('moreModels') : entry?.model.name ?? '';
@@ -212,8 +218,11 @@ export function paintDot(c: TE, key: ModelKey | undefined, displayedEffort: stri
   const showingPreview = !!c.preview && !c.holdingDial;
   const caption = showingPreview ? teModelWords[c.appearance.locale].previewDisplay : key?.model.name ?? teModelWords[c.appearance.locale].emptyModelDisplay;
   const currentCaption = showingPreview && key?.current ? `${teModelWords[c.appearance.locale].currentDisplay} ${effortMark(key.current)}` : '';
+  const words = teModelWords[c.appearance.locale];
+  // Spec section 15: without a consented model the small screen keeps the neutral name; the reader says why.
   const label = key ? `${showingPreview ? teCommonWords[c.appearance.locale].previewBadge : ''}${key.model.name} ${effortMark(displayedEffort)}` :
-    teModelWords[c.appearance.locale].emptyModelDisplay;
+    c.modelGroup === 'no_consent' ? `${words.emptyModelDisplay} · ${words.groupNeedsConsent}` :
+    c.modelGroup === 'no_models' ? `${words.emptyModelDisplay} · ${words.groupNoModels}` : words.emptyModelDisplay;
   const accessibleLabel = currentCaption ? `${label} · ${currentCaption}` : label;
   if (dot.getAttribute('aria-label') !== accessibleLabel) {
     dot.setAttribute('aria-label', accessibleLabel);

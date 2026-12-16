@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: MIT
 import { escapeHTML as html } from './tape.js';
+import { firstRunPanel } from './first-run.js';
 import { subscriptionPanel, validSubscriptions, type TESubscriptionSnapshot } from './subscriptions.js';
 import { tePanelWords } from '../../strings/te/panels.js';
 import { teSubscriptionWords } from '../../strings/te/subscriptions.js';
 import { teTourWords } from '../../strings/te/tour.js';
 
-export type TEPanelKind = 'settings' | 'about' | 'subscriptions';
+export type TEPanelKind = 'settings' | 'about' | 'subscriptions' | 'first-run';
 type Appearance = 'system' | 'day' | 'night';
 type Motion = 'system' | 'on' | 'off';
 type Channel = 'stable' | 'beta';
 type Snapshot = TESubscriptionSnapshot & {
   version: 1; locale: 'en' | 'zh-CN'; theme: 'day' | 'night'; reduceMotion: boolean;
   appearance: Appearance; motion: Motion; contrast: boolean; channel: Channel; canUpdate: boolean;
-  keySounds: boolean; haptics: boolean; selfTest: boolean; appVersion: string; appBuild?: string;
+  keySounds: boolean; haptics: boolean; selfTest: boolean; appVersion: string; appBuild?: string; systemWindowControls?: boolean;
 };
 type Setting = 'appearance' | 'motion' | 'contrast' | 'channel' | 'keySounds' | 'haptics' | 'selfTest';
 const choices = {
@@ -29,6 +30,7 @@ function snapshot(value: unknown): value is Snapshot {
     typeof state.motion === 'string' && (choices.motion as readonly string[]).includes(state.motion) &&
     typeof state.channel === 'string' && (choices.channel as readonly string[]).includes(state.channel) &&
     typeof state.appVersion === 'string' && state.appVersion.length <= 64 &&
+    (state.systemWindowControls === undefined || typeof state.systemWindowControls === 'boolean') &&
     (state.appBuild === undefined || typeof state.appBuild === 'string' && /^\d+(?:\.\d+){0,2}$/.test(state.appBuild) && state.appBuild.length <= 32) &&
     ['reduceMotion', 'contrast', 'canUpdate', 'keySounds', 'haptics', 'selfTest'].every(key => typeof state[key] === 'boolean');
 }
@@ -39,6 +41,7 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
   root.dataset.panel = kind;
   let current: Snapshot | null = null;
   const subscriptions = kind === 'subscriptions' ? subscriptionPanel(post) : null;
+  const firstRun = kind === 'first-run' ? firstRunPanel(post) : null;
   let fade: Animation | undefined;
   const close = () => post(JSON.stringify({ action: 'close' }));
   const render = (state: Snapshot | null) => {
@@ -60,10 +63,17 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
     document.documentElement.lang = state?.locale ?? 'en';
     root.dataset.finish = state?.theme === 'night' ? 'black' : 'silver';
     root.dataset.contrast = String(!!state?.contrast);
+    // A host that draws the window chrome (system controls, later the native TE frame) gets the glass only.
+    root.dataset.chrome = kind === 'first-run' || (kind === 'subscriptions' && state?.systemWindowControls) ? 'host' : 'page';
     root.dataset.reduceMotion = String(!!state?.reduceMotion);
-    const subscriptionView = subscriptions?.render(state ?? {}, state?.locale ?? 'en');
-    const title = kind === 'subscriptions' ? teSubscriptionWords[state?.locale ?? 'en'].title : words[kind];
-    root.innerHTML = `<header><h1>${title}</h1>${subscriptionView?.add ?? ''}<button type="button" class="te-key te-panel-close" data-action="close">${words.close}</button></header>` +
+    const subscriptionView = subscriptions?.render(state ?? {}, state?.locale ?? 'en') ??
+      (firstRun ? { add: '', body: firstRun.render(state ?? {}, state?.locale ?? 'en') } : undefined);
+    const title = kind === 'subscriptions' ? teSubscriptionWords[state?.locale ?? 'en'].title : kind === 'first-run' ? '' : words[kind];
+    const closeButton = state?.systemWindowControls ? '' :
+      `<button type="button" class="te-key te-panel-close" data-action="close">${words.close}</button>`;
+    const header = kind === 'first-run' || (kind === 'subscriptions' && state?.systemWindowControls) ? '' :
+      `<header><h1>${title}</h1>${subscriptionView?.add ?? ''}${closeButton}</header>`;
+    root.innerHTML = header +
       (subscriptionView ? subscriptionView.body : !state ? '' : kind === 'settings' ? `<div class="te-panel-rows">
         ${toggle('keySounds')}${toggle('haptics')}${toggle('selfTest')}
         ${row('motion', [words.system, words.on, words.off])}${row('contrast', [words.standard, words.more])}
@@ -79,7 +89,8 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
     if (dismissed) dismissed.open = dismissedOpen;
     const screen = root.querySelector<HTMLElement>('.te-sub-manage-screen');
     if (screen) screen.scrollTop = scrollTop;
-    if (focused?.setting && focused.choice) {
+    if (focused?.subMove) root.querySelector<HTMLButtonElement>(`[data-sub-move="${CSS.escape(focused.subMove)}"]`)?.focus({ preventScroll: true });
+    else if (focused?.setting && focused.choice) {
       root.querySelector<HTMLButtonElement>(`[data-setting="${CSS.escape(focused.setting)}"][data-choice="${CSS.escape(focused.choice)}"]`)?.focus();
     }
   };
@@ -87,6 +98,27 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
   let pointerNavigated = false;
   // D24 subs25: primary mouse presses navigate. Native operations still require a button click.
   if (subscriptions) {
+    root.addEventListener('keydown', event => {
+      const handle = event.target instanceof HTMLElement ? event.target.dataset.subMove : undefined;
+      if (!event.isTrusted || !handle || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return;
+      event.preventDefault();
+      subscriptions.keyMove(handle, event.key === 'ArrowUp' ? -1 : 1);
+    });
+    root.addEventListener('dragstart', event => {
+      const handle = event.target instanceof HTMLElement ? event.target.dataset.subMove : undefined;
+      if (event.isTrusted && handle && event.dataTransfer) subscriptions.startDrag(handle, event.dataTransfer);
+    });
+    root.addEventListener('dragend', () => subscriptions.cancelDrag());
+    root.addEventListener('dragover', event => {
+      if (event.isTrusted && subscriptions.canDrop()) event.preventDefault();
+    });
+    root.addEventListener('drop', event => {
+      if (!event.isTrusted || !subscriptions.canDrop()) return;
+      event.preventDefault();
+      const target = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-sub-row]')?.dataset.subRow : undefined;
+      if (target) subscriptions.drop(target);
+      else subscriptions.cancelDrag();
+    });
     const navigation = new Set(['add', 'back', 'expand', 'pick', 'route']);
     root.addEventListener('pointerdown', event => {
       if (!event.isTrusted || !event.isPrimary || event.button !== 0) return;
@@ -114,6 +146,11 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
       render(current);
       return;
     }
+    if (firstRun && button.dataset.firstAction) {
+      firstRun.activate(button);
+      render(current);
+      return;
+    }
     const { action, setting, choice, link } = button.dataset;
     if (kind === 'settings' && (action === 'subscriptions' || action === 'replayTour')) post(JSON.stringify({ action }));
     if (kind === 'settings' && setting && choice && Object.hasOwn(choices, setting) &&
@@ -126,6 +163,13 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
     }
   });
   return Object.freeze({
+    /** The host's Add key and its Back state, for a subscription window whose chrome the host draws. */
+    setAdding(value: boolean) {
+      if (!subscriptions || !current) return false;
+      subscriptions.setAdding(value);
+      render(current);
+      return true;
+    },
     receive(value: unknown) {
       if (!snapshot(value)) return false;
       const changed = current?.theme !== value.theme && current !== null;

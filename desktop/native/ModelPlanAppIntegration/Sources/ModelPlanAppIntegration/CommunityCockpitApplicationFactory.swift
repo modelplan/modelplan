@@ -197,6 +197,9 @@ import ModelPlanResources
         owner.settingsSubscriptions = { [weak application] in
             Task { await application?.settingsHost.present(paneID: "subscriptions", origin: .userInitiated) }
         }
+        owner.coordinator?.onTEUpdateAcknowledged = { [weak application] id in application?.acknowledgeTEUpdate(id) }
+        owner.teUpdateReminder = { [weak application] in application?.teUpdateReminder }
+        application.onTEReminderChange = { [weak owner] in owner?.publishTEUpdateReminder() }
         owner.settingsUpdate = { [weak application] in Task { await application?.presentSettings(paneID: "about") } }
         owner.settingsRow = { [weak application] key in Task { await application?.presentSettingsRow(key) } }
         owner.deckConsent = { [weak application, weak owner] tool, sources in
@@ -346,6 +349,16 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     /// Owner D277 (CKP-ENG-27): the engine table's Refresh; a member key, or `all`.
     var retryReadings: (() -> Void)?
     var refreshMember: ((String) -> Void)?
+    var teUpdateReminder: (() -> UUID?)?
+    private weak var currentGlancePage: TEGlancePage?
+
+    func publishTEUpdateReminder() {
+        let id = teUpdateReminder?()
+        currentPage?.bridge.teUpdateReminder = id
+        currentGlancePage?.bridge.teUpdateReminder = id
+        coordinator?.updateAppearance(appearance)
+    }
+
     var checkTEUpdates: (() -> Void)?
     var canCheckTEUpdates: (() -> Bool)?
     var hasSubscriptions: () -> Bool = { false }
@@ -519,6 +532,8 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     func makeGlancePage(context: CockpitEngineContext) throws -> TEGlancePage {
         guard let verified = verifiedBundle else { throw CockpitBridgeError.unavailable }
         let page = TEGlancePage(bundle: verified, context: context, appearance: appearance)
+        page.bridge.teUpdateReminder = teUpdateReminder?()
+        currentGlancePage = page
         #if MODELPLAN_TEST_ONLY_SPI
         CommunityCockpitApplicationFactory.verificationGlancePage?(page)
         #endif
@@ -529,6 +544,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
             shellSession:shell,anchor:{ [weak self] in self?.anchor?() },
             statusScreen:{ [weak self] in self?.statusScreen?() },openPoint:{ [weak self] in self?.openPoint?() },
             systemSignals:systemSignals?())
+        page.bridge.teUpdateReminder = teUpdateReminder?()
         if UserDefaults.standard.bool(forKey: "teNativeShell") {
             page.hasSubscriptions = hasSubscriptions
             page.makeNativeDeck = { [weak self] appearance in
@@ -837,7 +853,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
             }
         case .openSettingsRow(let key):owner.settingsRow?(key)
         case .close:owner.coordinator?.requestClose()
-        case .detach,.putBack,.shutterToggle,.scopeSelect,.rangeSelect,.cautionAck,.teReminderUnread,.pinnedModels,.pluginsRunning,.pluginsEdit,.pluginClose,.newsLook,
+        case .detach,.putBack,.shutterToggle,.scopeSelect,.rangeSelect,.cautionAck,.teAcknowledgeUpdate,.teReminderUnread,.pinnedModels,.pluginsRunning,.pluginsEdit,.pluginClose,.newsLook,
              .glanceToDeck,.glanceOpenMember,.glanceEscape,.glanceDismiss,.glanceConsent:
             // The page owns shell controls; the coordinator validates and
             // consumes scope selection. An unexpected escape fails closed.

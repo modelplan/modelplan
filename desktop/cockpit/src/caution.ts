@@ -76,7 +76,8 @@ const LADDER=['Low','Med','High','XHigh','Max'] as const;
 const ladderLevel=(v:unknown)=>{if(typeof v!=='string')return -1;const aliases:Readonly<Record<string,number>>={low:0,med:1,medium:1,high:2,xhigh:3,max:4};return aliases[v.toLowerCase()]??-1;};
 const finite=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v);
 
-export function cautionItems(data:WireCockpitData,now:number,redBelow:number,yellowBelow?:number):CautionItem[] {
+/** `trustedRunOut` (Q2): Go's trusted run-out of a window, in ms, or null. TE passes it; the frozen Rocket keeps its own join. */
+export function cautionItems(data:WireCockpitData,now:number,redBelow:number,yellowBelow?:number,trustedRunOut?:(member:string,window:string)=>number|null):CautionItem[] {
  const lamp:{item:CautionItem;remaining:number;resetAt:number}[]=[],list:CautionItem[]=[],grey:CautionItem[]=[];
  const members=cockpitMembers(data),verified=new Set(data.subscriptions.map(s=>s.subscriptionRef));
  // CKP-MFD-55: available resets (banked resets with time left), joined only through a verified reference.
@@ -117,7 +118,7 @@ export function cautionItems(data:WireCockpitData,now:number,redBelow:number,yel
    if(!currentWindow(account,w,now)||w.remainingPercent===null)continue;
    if(w.remainingPercent<=0&&windowIsFull(data,row.id,account,w,now))continue;// D507: full at 100%, no used-up alert
    const resetAt=w.resetsAt?Date.parse(w.resetsAt):NaN,resetMinutes=Number.isFinite(resetAt)&&resetAt>now?(resetAt-now)/60000:null;
-   const out=runOutMinutes(data,row.id,account,w,now,true);
+   const runOut=trustedRunOut?.(key,w.id)??null,out=trustedRunOut?(runOut===null?null:(runOut-now)/60000):runOutMinutes(data,row.id,account,w,now,true);
    const quota={window:w.label,remaining:w.remainingPercent,runOutMinutes:out,resetMinutes};
    const at=Date.parse(account.observedAt??'');
    const s=alertSentence({kind:'quota',subscription:subscription(row),...quota});

@@ -10,7 +10,7 @@ declare global {interface Window {modelPlanCockpit?:{receive(raw:string):boolean
 const url=new URL(location.href),pageId=url.searchParams.get('pageId');
 const origin=url.protocol==='modelplan-cockpit:'&&url.hostname==='bundle'?'modelplan-cockpit://bundle':url.protocol==='http:'&&url.hostname==='127.0.0.1'?url.origin:null;
 const root=document.getElementById('cockpit'),panel=url.searchParams.get('panel');
-if(pageId&&origin&&root&&window.top===window&&url.searchParams.get('skin')==='te'&&(panel==='about'||panel==='subscriptions'||(panel==='settings'&&url.protocol==='http:'))) {
+if(pageId&&origin&&root&&window.top===window&&url.searchParams.get('skin')==='te'&&(panel==='about'||panel==='subscriptions'||panel==='first-run'||(panel==='settings'&&url.protocol==='http:'))) {
   const host = window.webkit as { messageHandlers?: {
     tePanel?: { postMessage(message: string): void };
     tePanelReady?: { postMessage(message: string): void };

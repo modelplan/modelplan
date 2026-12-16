@@ -12,6 +12,9 @@ import (
 // Omission uses the documented default. Explicit null is not a threshold.
 type CockpitQueryParams struct {
 	RedBelow int `json:"redBelow,omitempty" schema:"minimum=10,maximum=40" null:"forbidden"`
+	// HiddenSubscriptions (cockpitVisibleScopeV1) are the subscriptions the App does not show: the comparison's "all"
+	// scope leaves them out, and the reply echoes the ones applied.
+	HiddenSubscriptions []string `json:"hiddenSubscriptions,omitempty" schema:"maxItems=128,uniqueItems=true" null:"forbidden"`
 }
 
 // CockpitData contains display DTOs only. Consent context belongs in Envelope.
@@ -67,6 +70,25 @@ type CockpitDetails struct {
 	// personal model list with its current effort, and what every published effort of that model buys against it.
 	// Personal, so separate from the public publication fields above. Absent: the client shows no comparison.
 	EffortComparisons *CockpitEffortComparisons `json:"effortComparisons,omitempty" null:"forbidden"`
+	// ModelGroup (P2-44, spec section 15) is present with PublishedModels: the one answer to "which models may the
+	// model key, the small screen, the tier lamps, the stars and the knob use". It holds only the models of tool rows
+	// that have consent (allowed or implicit) and are not hidden; a row with consent but no reading yet is in the group
+	// (its models are known, its numbers are not). "All" is the union of Providers; a single subscription is its own entry.
+	ModelGroup *CockpitModelGroup `json:"modelGroup,omitempty" null:"forbidden"`
+}
+
+// CockpitModelGroup: Models of every provider are empty unless State is ready. no_consent: no tool row has consent
+// (four blank keys, neutral name, lamps off, no star, knob locked). no_models: some tool has consent but the
+// publication lists none of its models.
+type CockpitModelGroup struct {
+	State     CockpitModelGroupState     `json:"state"`
+	Providers []CockpitModelGroupProvider `json:"providers" schema:"maxItems=32"`
+}
+
+// CockpitModelGroupProvider is one consented tool row and the published model IDs of its vendor, in publication order.
+type CockpitModelGroupProvider struct {
+	RowID  string   `json:"rowId" schema:"minLength=1,maxLength=64"`
+	Models []string `json:"models" schema:"maxItems=256"`
 }
 
 // CockpitEffortComparisons is the knob's comparison, computed once in Go (arch K2). Each range lists the "all" scope
@@ -84,10 +106,14 @@ type CockpitEffortComparisons struct {
 	// Truncated: subscription scopes were left out to keep the field within its budget ("all" never is). A missing
 	// scope has no comparison; the client shows none for it.
 	Truncated bool `json:"truncated"`
+	// HiddenSubscriptions: the requested hidden subscriptions that are verified, so "all" leaves them out. Absent: "all"
+	// holds every verified subscription. A client uses "all" only when this is exactly the set it hides.
+	HiddenSubscriptions []string `json:"hiddenSubscriptions,omitempty" schema:"maxItems=128,uniqueItems=true" null:"forbidden"`
 }
 
 // CockpitComparisonScope is one range's model list for "all" or one verified subscription. "all" holds the verified
-// subscriptions and the sessions bound to none; a session bound to an unverified subscription is in no scope.
+// subscriptions (except HiddenSubscriptions) and the sessions bound to none; a session bound to an unverified
+// subscription is in no scope.
 type CockpitComparisonScope struct {
 	Scope       string                   `json:"scope" schema:"pattern=^(all|[a-f0-9]{16})$,maxLength=16"`
 	Models      []CockpitComparisonModel `json:"models" schema:"maxItems=32"`

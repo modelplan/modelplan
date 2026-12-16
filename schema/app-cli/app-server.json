@@ -79,6 +79,13 @@
         "plan": {
           "$ref": "#/$defs/Plan"
         },
+        "quotaDisplay": {
+          "items": {
+            "$ref": "#/$defs/QuotaDisplay"
+          },
+          "maxItems": 24,
+          "type": "array"
+        },
         "refreshNotBefore": {
           "anyOf": [
             {
@@ -784,6 +791,9 @@
           "maxItems": 128,
           "type": "array"
         },
+        "modelGroup": {
+          "$ref": "#/$defs/CockpitModelGroup"
+        },
         "peaks": {
           "items": {
             "$ref": "#/$defs/CockpitPeak"
@@ -1002,6 +1012,16 @@
     "CockpitEffortComparisons": {
       "additionalProperties": false,
       "properties": {
+        "hiddenSubscriptions": {
+          "items": {
+            "maxLength": 16,
+            "pattern": "^[a-f0-9]{16}$",
+            "type": "string"
+          },
+          "maxItems": 128,
+          "type": "array",
+          "uniqueItems": true
+        },
         "ladders": {
           "items": {
             "$ref": "#/$defs/CockpitEffortLadder"
@@ -1423,6 +1443,53 @@
       ],
       "type": "object"
     },
+    "CockpitModelGroup": {
+      "additionalProperties": false,
+      "properties": {
+        "providers": {
+          "items": {
+            "$ref": "#/$defs/CockpitModelGroupProvider"
+          },
+          "maxItems": 32,
+          "type": "array"
+        },
+        "state": {
+          "enum": [
+            "ready",
+            "no_consent",
+            "no_models"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "state",
+        "providers"
+      ],
+      "type": "object"
+    },
+    "CockpitModelGroupProvider": {
+      "additionalProperties": false,
+      "properties": {
+        "models": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 256,
+          "type": "array"
+        },
+        "rowId": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "rowId",
+        "models"
+      ],
+      "type": "object"
+    },
     "CockpitPeak": {
       "additionalProperties": false,
       "properties": {
@@ -1671,6 +1738,16 @@
     "CockpitQueryParams": {
       "additionalProperties": false,
       "properties": {
+        "hiddenSubscriptions": {
+          "items": {
+            "maxLength": 16,
+            "pattern": "^[a-f0-9]{16}$",
+            "type": "string"
+          },
+          "maxItems": 128,
+          "type": "array",
+          "uniqueItems": true
+        },
         "redBelow": {
           "enum": [
             10,
@@ -4930,6 +5007,112 @@
       ],
       "type": "object"
     },
+    "QuotaCell": {
+      "additionalProperties": false,
+      "properties": {
+        "scoped": {
+          "type": "boolean"
+        },
+        "windowId": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "QuotaDisplay": {
+      "additionalProperties": false,
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "cells": {
+          "items": {
+            "$ref": "#/$defs/QuotaCell"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "from": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "limitingWindowId": {
+          "type": "string"
+        },
+        "order": {
+          "maxLength": 24,
+          "type": "string"
+        },
+        "payAsYouGo": {
+          "type": "boolean"
+        },
+        "readingUsable": {
+          "type": "boolean"
+        },
+        "state": {
+          "enum": [
+            "consent",
+            "failed",
+            "stale",
+            "used_up",
+            "runs_out",
+            "normal",
+            "none"
+          ],
+          "type": "string"
+        },
+        "tightestWindowId": {
+          "type": "string"
+        },
+        "windows": {
+          "items": {
+            "$ref": "#/$defs/QuotaWindowDisplay"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "state",
+        "available",
+        "payAsYouGo",
+        "readingUsable",
+        "order",
+        "cells",
+        "windows"
+      ],
+      "type": "object"
+    },
+    "QuotaWindowDisplay": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "runsOutAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "consent",
+            "failed",
+            "stale",
+            "used_up",
+            "runs_out",
+            "normal",
+            "none"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "state"
+      ],
+      "type": "object"
+    },
     "RPCError": {
       "additionalProperties": false,
       "properties": {
@@ -6297,6 +6480,13 @@
         },
         "order": {
           "type": "integer"
+        },
+        "quotaDisplay": {
+          "items": {
+            "$ref": "#/$defs/QuotaDisplay"
+          },
+          "maxItems": 24,
+          "type": "array"
         },
         "reason": {
           "$ref": "#/$defs/Reason"

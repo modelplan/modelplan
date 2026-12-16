@@ -102,7 +102,12 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     c.screenPage = Number(action.slice(-1));
     resetTape(c); c.preview = null; c.more = false; c.alerts = false;
   } else if (action === 'alerts') {
-    if (c.alerts) c.reminderMemory.acknowledge();
+    if (c.alerts) {
+      c.reminderMemory.acknowledge();
+      if (c.openedUpdateReminder) c.actions.action('teAcknowledgeUpdate', c.openedUpdateReminder);
+    } else {
+      c.openedUpdateReminder = c.appearance.teUpdateReminder;
+    }
     c.alerts = !c.alerts; c.preview = null; c.more = false;
   }
   else if (action === 'dial') c.preview = null;

@@ -115,6 +115,8 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
         guard canPresent() else { return }
         switch intent {
         case .link(let link): openTEPublicLink?(link.url)
+        case .move(let tool, let target):
+            if let window = teWindow?.window { teSubscriptions?.move(tool: tool, to: target, window: window) }
         case .manage(let tool, let action):
             if let window = teWindow?.window { teSubscriptions?.perform(tool: tool, action: action, window: window) }
         }
@@ -171,7 +173,7 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
         }
     }
 
-    public func present(paneID: String? = nil, origin: SettingsPresentationOrigin = .programmatic, teAbout: Bool = false,
+    public func present(paneID: String? = nil, origin: SettingsPresentationOrigin = .programmatic,
                         teSubscriptionsAllowed: Bool = true, subscriptionFocus: String? = nil) async {
         request &+= 1
         let current = request
@@ -180,12 +182,12 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
         await application.reload()
         guard current == request, canPresent() else { return }
         let showsSubscriptions = paneID == "subscriptions" && teSubscriptionsAllowed && scopeConsentEntry != nil
-        if (teAbout || showsSubscriptions), let makeTEWindow {
+        if showsSubscriptions, let makeTEWindow {
             let panel: TEAuxiliaryPanel?
             if let teWindow { panel = teWindow } else { panel = await makeTEWindow() }
             guard current == request, canPresent() else { return }
             if let panel {
-                let pane: TEAuxiliaryPanel.Kind = showsSubscriptions ? .subscriptions : .about
+                let pane = TEAuxiliaryPanel.Kind.subscriptions
                 if panel.kind != pane { panel.close() }
                 teWindow = panel
                 panel.onIntent = { [weak self] in self?.updateTE($0) }
@@ -227,7 +229,7 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
             }
         }
         teWindow?.close()
-        if paneID == nil, !teAbout, internalDefaults.bool(forKey: "ModelPlanInternalTEWindowFrame"),
+        if paneID == nil || paneID == "about" || paneID == "diagnostics", internalDefaults.bool(forKey: "ModelPlanInternalTEWindowFrame"),
            ProductionEdition.current == .official {
             if let existing = framePreview, !existing.isCurrent(for: application.editor) {
                 existing.hide() // The language or finish changed since it was built: show a fresh one.
@@ -235,12 +237,15 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
             }
             if framePreview == nil {
                 framePreview = try? SettingsFramePreview(editor: application.editor, presence: presence)
+                framePreview?.onManageSubscriptions = { [weak self] in
+                    Task { await self?.present(paneID: "subscriptions", origin: .userInitiated) }
+                }
             }
             if let framePreview {
                 if case .userInitiated = origin { activate() }
                 guard current == request, canPresent() else { return }
                 surface?.hide()
-                framePreview.show()
+                framePreview.show(paneID: paneID)
                 if case .userInitiated = origin { await Task.yield(); guard current == request else { return }; activate() }
                 return
             }

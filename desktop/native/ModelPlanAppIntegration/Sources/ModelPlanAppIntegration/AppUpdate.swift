@@ -85,7 +85,7 @@ public enum AppUpdateLamp {
     public static func lit(after state: SettingsUpdateState, wasLit: Bool) -> Bool {
         switch state {
         case .available: return true
-        case .failed: return wasLit
+        case .failed, .checking: return wasLit
         default: return false
         }
     }
@@ -162,6 +162,13 @@ public enum AppUpdateServiceFactory {
     private var started = false
     private var channels = AppUpdateChannelGuard(selected: .stable)
     private var owedRetry: Task<Void, Never>?
+    private var lastState: (SettingsUpdateState, String?) = (.notChecked, nil)
+    private var stateBeforeCheck: (SettingsUpdateState, String?)?
+
+    private func report(_ state: SettingsUpdateState, version: String?) {
+        lastState = (state, version)
+        onStateChange?(state, version)
+    }
 
     init(feedURL: URL) { relay.owner = self; relay.configuredFeed = feedURL }
 
@@ -176,7 +183,7 @@ public enum AppUpdateServiceFactory {
         updater.updateCheckInterval = AppUpdateSchedule.interval(unit: Double.random(in: 0..<1))
         updater.automaticallyChecksForUpdates = automaticChecks
         controller.startUpdater()
-        onStateChange?(.notChecked, nil)
+        report(.notChecked, version: nil)
     }
 
     func apply(automaticChecks: Bool, channel: UpdateChannel) {
@@ -186,7 +193,7 @@ public enum AppUpdateServiceFactory {
         if relay.channel != channel {
             relay.channel = channel
             // A found beta must not stay on the row after switching back to stable: ask again quietly.
-            onStateChange?(.notChecked, nil)
+            report(.notChecked, version: nil)
             // A07/b15: the new channel's check is owed; it runs now, when the running session ends, or once the updater
             // is ready again.
             if channels.select(channel) { runOwedCheck() }
@@ -213,9 +220,19 @@ public enum AppUpdateServiceFactory {
         }
     }
 
-    fileprivate func sessionBegan() { channels.sessionBegan() }
+    fileprivate func sessionBegan() {
+        guard channels.started == nil else { return }
+        channels.sessionBegan()
+        stateBeforeCheck = lastState
+        report(.checking, version: nil)
+    }
 
     fileprivate func sessionEnded() {
+        if var previous = stateBeforeCheck {
+            stateBeforeCheck = nil
+            if !channels.acceptsResult { previous = (.notChecked, nil) }
+            report(previous.0, version: previous.1)
+        }
         guard channels.sessionEnded() else { return }
         // Sparkle may still count the finished session as running inside its own callback: ask on the next turn.
         Task { @MainActor [weak self] in self?.runOwedCheck() }
@@ -229,7 +246,8 @@ public enum AppUpdateServiceFactory {
     fileprivate func observe(_ outcome: AppUpdateOutcome) {
         // A07: an answer from the previous channel's feed is not this channel's.
         guard channels.acceptsResult, let (state, version) = outcome.settingsState else { return }
-        onStateChange?(state, version)
+        stateBeforeCheck = nil
+        report(state, version: version)
     }
 }
 

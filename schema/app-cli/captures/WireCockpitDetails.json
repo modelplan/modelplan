@@ -315,6 +315,20 @@
         ]
       }
     ],
-    "truncated": false
+    "truncated": false,
+    "hiddenSubscriptions": [
+      "0123456789abcdef"
+    ]
+  },
+  "modelGroup": {
+    "state": "ready",
+    "providers": [
+      {
+        "rowId": "synthetic",
+        "models": [
+          "synthetic"
+        ]
+      }
+    ]
   }
 }

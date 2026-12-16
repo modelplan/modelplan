@@ -1,0 +1,225 @@
+// SPDX-License-Identifier: MIT
+import AppKit
+import ModelPlanSettings
+import ModelPlanTEShell
+
+/// P2-40 General: start at login, language, the two shortcuts, updates and the one-time hints (settings table, "通用").
+/// Deleted by the table and no longer shown here: opening, countdown and menuDisplay (their keys leave the catalogue).
+@MainActor final class TEGeneralSection: NSObject, TESettingsSection {
+    let page: TESettingsPage
+    private let editor: SettingsEditor
+    private let finish: TEWindowFrame.Finish
+    private let openSystemSettings: (SettingsSystemPane) -> Void
+    private var observer: UUID?
+    private var structure = ""
+    private var loginRocker: TEWindowRocker?
+    private var languagePopup: NSPopUpButton?
+    private var updatesRocker: TEWindowRocker?
+    private var channelRocker: TEWindowRocker?
+    private var readouts: [ShortcutAction: TEWindowReadout] = [:]
+    private var recordKeys: [ShortcutAction: NSButton] = [:]
+    private var recording: ShortcutAction?
+    private var monitor: Any?
+
+    init(editor: SettingsEditor, finish: TEWindowFrame.Finish,
+         openSystemSettings: @escaping (SettingsSystemPane) -> Void = { _ in }) {
+        self.editor = editor
+        self.finish = finish
+        self.openSystemSettings = openSystemSettings
+        page = TESettingsPage(finish: finish)
+        super.init()
+        observer = editor.observeChanges { [weak self] in self?.refresh() }
+        refresh()
+    }
+
+    deinit {
+        MainActor.assumeIsolated {
+            if let observer { editor.removeChangeObserver(observer) }
+            if let monitor { NSEvent.removeMonitor(monitor) }
+        }
+    }
+
+    private var preferences: SettingsPreferences { editor.snapshot?.preferences ?? SettingsPreferences() }
+    private var text: TESettingsText { TESettingsText(english: preferences.language == .english) }
+
+    func refresh() {
+        guard let snapshot = editor.snapshot else { return }
+        let p = snapshot.preferences
+        let capabilities = editor.context.capabilities
+        let policy = editor.context.shortcutPolicy(preferences: p)
+        let key = [p.language.rawValue, String(capabilities.login.rawValue), String(capabilities.loginNotInApplications),
+                   String(capabilities.updateServiceAvailable), String(p.openShortcut.isUnassigned), String(p.dockShortcut.isUnassigned),
+                   String(describing: policy.openRegistration), String(describing: policy.dockRegistration)].joined(separator: "|")
+        if key != structure {
+            structure = key
+            build(p, capabilities: capabilities, policy: policy)
+        }
+        sync(p)
+    }
+
+    private func build(_ p: SettingsPreferences, capabilities: SettingsCapabilities, policy: ShortcutPolicy) {
+        cancelRecording()
+        let t = text
+        let loginRocker = TEWindowRocker(labels: [t("关", "Off"), t("开", "On")], selected: p.openAtLogin ? 1 : 0, finish: finish)
+        loginRocker.onSelection = { [weak self] index in self?.commit(.login(index == 1)) }
+        loginRocker.focusView.setAccessibilityLabel(t("开机时启动", "Open at login"))
+        self.loginRocker = loginRocker
+        let loginAvailable = capabilities.login != .unavailable
+        var loginControls: [NSView] = [loginRocker]
+        var loginNote = ""
+        if capabilities.login == .requiresApproval || capabilities.login == .unavailable {
+            loginNote = capabilities.login == .unavailable && capabilities.loginNotInApplications
+                ? t("先把 ModelPlan 放进“应用程序”文件夹", "Move ModelPlan to the Applications folder first")
+                : t("需要在 系统设置 › 登录项 里允许", "Allow it in System Settings › Login Items")
+            let open = TEWindowFrame.makeKey(t("打开系统设置", "Open System Settings"), style: .grey, finish: finish)
+            open.target = self
+            open.action = #selector(openLoginItems)
+            loginControls.insert(open, at: 0)
+        }
+
+        let popup = TEWindowFrame.makePopup([t("跟随系统", "Follow System"), "中文", "English"], selected: languageIndex(p), finish: finish)
+        popup.target = self
+        popup.action = #selector(languageChanged(_:))
+        popup.setAccessibilityLabel(t("语言", "Language"))
+        languagePopup = popup
+
+        readouts = [:]
+        recordKeys = [:]
+        let openRow = shortcutRow(.openCockpit, chord: p.openShortcut, registration: policy.openRegistration,
+                                  title: t("打开完整面板", "Open the full panel"),
+                                  note: t("在任何应用里按下都能打开", "Opens from any app"))
+        let findRow = shortcutRow(.toggleDock, chord: p.dockShortcut, registration: policy.dockRegistration,
+                                  title: t("找到额度条", "Find the Quota Bar"),
+                                  note: t("额度条被挡住或拖丢时，把它带回原位", "Brings it back when covered or lost"))
+
+        let updatesAvailable = capabilities.updateServiceAvailable
+        let updates = TEWindowRocker(labels: [t("关", "Off"), t("开", "On")], selected: p.automaticUpdates ? 1 : 0, finish: finish)
+        updates.onSelection = { [weak self] index in self?.commit(.automaticUpdates(index == 1)) }
+        updates.focusView.setAccessibilityLabel(t("自动检查更新", "Check for updates automatically"))
+        updatesRocker = updates
+        let channel = TEWindowRocker(labels: [t("正式", "Stable"), t("测试", "Beta")], selected: p.updateChannel == .beta ? 1 : 0, finish: finish)
+        channel.onSelection = { [weak self] index in self?.commit(.updateChannel(index == 1 ? .beta : .stable)) }
+        channel.focusView.setAccessibilityLabel(t("更新通道", "Update channel"))
+        channelRocker = channel
+
+        let hints = TEWindowFrame.makeKey(t("重新显示", "Show again"), style: .grey, finish: finish)
+        hints.target = self
+        hints.action = #selector(resetHints)
+        hints.setAccessibilityLabel(t("重新显示一次性提示和导览", "Show the one-time hints and tour again"))
+
+        page.setGroups([
+            .init(id: "startup", title: t("启动", "STARTUP"), rows: [
+                .init(id: "login", title: t("开机时启动", "Open at login"), note: loginNote, controls: loginControls, enabled: loginAvailable),
+                .init(id: "language", title: t("语言", "Language"),
+                      note: t("跟随系统：中文系统显示中文，其他显示英文", "Follow System: English unless macOS is in Chinese"),
+                      controls: [popup]),
+            ]),
+            .init(id: "shortcuts", title: t("快捷键", "SHORTCUTS"), rows: [openRow, findRow]),
+            .init(id: "updates", title: t("更新", "UPDATES"), rows: [
+                .init(id: "automaticUpdates", title: t("自动检查更新", "Check for updates automatically"),
+                      note: t("找到新版本时，菜单栏标志旁多一个点", "A dot by the menu bar icon means a new version"),
+                      controls: [updates], enabled: updatesAvailable),
+                .init(id: "updateChannel", title: t("更新通道", "Update channel"),
+                      note: t("测试版更早拿到新功能，也可能更早遇到问题", "Beta gets features sooner but may have problems"),
+                      controls: [channel], enabled: updatesAvailable),
+            ]),
+            .init(id: "hints", title: t("提示与导览", "HINTS AND TOUR"), rows: [
+                .init(id: "resetHints", title: t("一次性提示和导览", "One-time hints and tour"),
+                      note: t("下次打开完整面板时再出现一次", "Appear once more the next time you open the full panel"), controls: [hints]),
+            ]),
+        ])
+    }
+
+    private func shortcutRow(_ action: ShortcutAction, chord: ShortcutChord, registration: ShortcutRegistration,
+                             title: String, note: String) -> TESettingsRow {
+        let t = text
+        let readout = TEWindowFrame.makeReadout(Self.label(chord, english: t.english), empty: chord.isUnassigned, finish: finish)
+        readout.onClear = chord.isUnassigned ? nil : { [weak self] in self?.commit(.shortcut(action, .unassigned)) }
+        readouts[action] = readout
+        var controls: [NSView] = [readout]
+        if chord.isUnassigned {
+            let record = TEWindowFrame.makeKey(t("录制", "Record"), style: .grey, finish: finish)
+            record.target = self
+            record.action = action == .openCockpit ? #selector(recordOpen) : #selector(recordFind)
+            record.setAccessibilityLabel(title)
+            recordKeys[action] = record
+            controls.append(record)
+        }
+        let detail = registration == .conflict ? t("这个快捷键被别的应用占用了", "Another app already uses this shortcut") : note
+        return .init(id: action.rawValue, title: title, note: detail, controls: controls)
+    }
+
+    private func sync(_ p: SettingsPreferences) {
+        loginRocker?.selectDetent(p.openAtLogin ? 1 : 0)
+        languagePopup?.selectItem(at: languageIndex(p))
+        updatesRocker?.selectDetent(p.automaticUpdates ? 1 : 0)
+        channelRocker?.selectDetent(p.updateChannel == .beta ? 1 : 0)
+        if recording == nil {
+            readouts[.openCockpit]?.setText(Self.label(p.openShortcut, english: text.english), empty: p.openShortcut.isUnassigned)
+            readouts[.toggleDock]?.setText(Self.label(p.dockShortcut, english: text.english), empty: p.dockShortcut.isUnassigned)
+        }
+    }
+
+    private func languageIndex(_ p: SettingsPreferences) -> Int {
+        p.followsSystemLanguage ? 0 : (p.language == .chinese ? 1 : 2)
+    }
+
+    static func label(_ chord: ShortcutChord, english: Bool) -> String {
+        if chord.isUnassigned { return english ? "Not set" : "未设置" }
+        let symbols: [(ShortcutChord.Modifier, String)] = [(.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘")]
+        return symbols.filter { chord.modifiers.contains($0.0) }.map(\.1).joined(separator: " ") + " " + chord.key
+    }
+
+    /// Saves one edit. The page re-reads the saved snapshot afterwards, so a refused edit puts the control back.
+    private func commit(_ edit: SettingsB21Edit) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            _ = try? await editor.commit(edit)
+            refresh()
+        }
+    }
+
+    @objc private func languageChanged(_ sender: NSPopUpButton) {
+        switch sender.indexOfSelectedItem {
+        case 0: commit(.followSystemLanguage(resolved: SettingsLanguage.resolve(preferredLanguages: Locale.preferredLanguages)))
+        case 1: commit(.language(.chinese))
+        default: commit(.language(.english))
+        }
+    }
+
+    @objc private func resetHints() { commit(.resetHints) }
+    @objc private func openLoginItems() { openSystemSettings(.loginItems) }
+    @objc private func recordOpen() { beginRecording(.openCockpit) }
+    @objc private func recordFind() { beginRecording(.toggleDock) }
+
+    private func beginRecording(_ action: ShortcutAction) {
+        cancelRecording()
+        recording = action
+        readouts[action]?.setText(text("输入快捷键…", "Type a shortcut…"), empty: true)
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, let action = self.recording else { return event }
+            return self.handle(event, for: action) ? nil : event
+        }
+    }
+
+    private func handle(_ event: NSEvent, for action: ShortcutAction) -> Bool {
+        if event.keyCode == 53 { cancelRecording(); sync(preferences); return true }
+        guard !event.isARepeat else { return true }
+        var modifiers = Set<ShortcutChord.Modifier>()
+        for (flag, value) in [(NSEvent.ModifierFlags.command, ShortcutChord.Modifier.command), (.control, .control),
+                              (.option, .option), (.shift, .shift)] where event.modifierFlags.contains(flag) {
+            modifiers.insert(value)
+        }
+        let candidate = ShortcutChord((event.charactersIgnoringModifiers ?? "").uppercased(), modifiers: modifiers)
+        guard candidate.isValid else { return true } // Keep listening until a valid chord or Esc.
+        cancelRecording()
+        commit(.shortcut(action, candidate))
+        return true
+    }
+
+    private func cancelRecording() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        recording = nil
+    }
+}

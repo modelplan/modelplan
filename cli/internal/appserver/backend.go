@@ -204,6 +204,17 @@ func WindowDeadlinesEnabled(ctx context.Context) bool {
 	return enabled
 }
 
+// CapabilityQuotaDisplayV1 (Q2) opts in to the one display object of a quota row: rows.Account.QuotaDisplay, and
+// rows.Row.QuotaDisplay for a row without an account.
+const CapabilityQuotaDisplayV1 = "quotaDisplayV1"
+
+type quotaDisplayContextKey struct{}
+
+func QuotaDisplayEnabled(ctx context.Context) bool {
+	enabled, _ := ctx.Value(quotaDisplayContextKey{}).(bool)
+	return enabled
+}
+
 func APIAccountsEnabled(ctx context.Context) bool {
 	enabled, _ := ctx.Value(apiAccountsContextKey{}).(bool)
 	return enabled
@@ -257,6 +268,17 @@ type cockpitPeakCalendarContextKey struct{}
 
 func CockpitPeakCalendarEnabled(ctx context.Context) bool {
 	enabled, _ := ctx.Value(cockpitPeakCalendarContextKey{}).(bool)
+	return enabled
+}
+
+// CapabilityCockpitVisibleScopeV1 opts in to CockpitQueryParams.HiddenSubscriptions: the comparison's "all" scope
+// leaves out the subscriptions the App hides.
+const CapabilityCockpitVisibleScopeV1 = "cockpitVisibleScopeV1"
+
+type cockpitVisibleScopeContextKey struct{}
+
+func CockpitVisibleScopeEnabled(ctx context.Context) bool {
+	enabled, _ := ctx.Value(cockpitVisibleScopeContextKey{}).(bool)
 	return enabled
 }
 

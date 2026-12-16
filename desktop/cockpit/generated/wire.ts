@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/app-cli/app-server.json (Go wire DTOs). DO NOT EDIT.
-// Schema SHA-256: 9a746f15b3330c3a5f50cd815f965e1c325e6b1dca39ac2f1f69d326ffb29da7
+// Schema SHA-256: 0f6b14a8efabc86e4ac2e3280f2be09e8dc2ed944099fcd342791da2f1db1218
 import type { Schema } from '../src/schema.js';
 
 export type WireAccount = {
@@ -14,6 +14,7 @@ export type WireAccount = {
   readonly "nextChangeAt"?: string;
   readonly "observedAt": string | null;
   readonly "plan": WirePlan;
+  readonly "quotaDisplay"?: ReadonlyArray<WireQuotaDisplay>;
   readonly "refreshNotBefore"?: string | null | null;
   readonly "resetCards"?: WireResetCards;
   readonly "route": "saved_login_api" | "runtime_rpc" | "local_log" | "api_key_api" | "local_sqlite" | "status_line" | "browser_session" | "manual" | "unknown";
@@ -149,6 +150,7 @@ export type WireCockpitDetails = {
   readonly "alerts": ReadonlyArray<WireCockpitAlert>;
   readonly "effortComparisons"?: WireCockpitEffortComparisons;
   readonly "forecasts"?: ReadonlyArray<WireCockpitForecast>;
+  readonly "modelGroup"?: WireCockpitModelGroup;
   readonly "peaks"?: ReadonlyArray<WireCockpitPeak>;
   readonly "planModels"?: ReadonlyArray<WireCockpitPlanModels>;
   readonly "publication"?: WireCockpitPublication;
@@ -178,6 +180,7 @@ export type WireCockpitEffortComparison = {
 };
 
 export type WireCockpitEffortComparisons = {
+  readonly "hiddenSubscriptions"?: ReadonlyArray<string>;
   readonly "ladders": ReadonlyArray<WireCockpitEffortLadder>;
   readonly "publicationId": string;
   readonly "recent30d": ReadonlyArray<WireCockpitComparisonScope>;
@@ -256,6 +259,16 @@ export type WireCockpitModelCost = {
   readonly "unpricedTokens": number;
 };
 
+export type WireCockpitModelGroup = {
+  readonly "providers": ReadonlyArray<WireCockpitModelGroupProvider>;
+  readonly "state": "ready" | "no_consent" | "no_models";
+};
+
+export type WireCockpitModelGroupProvider = {
+  readonly "models": ReadonlyArray<string>;
+  readonly "rowId": string;
+};
+
 export type WireCockpitPeak = {
   readonly "endsAt": string | null;
   readonly "rowId": string;
@@ -306,6 +319,7 @@ export type WireCockpitPublicationModel = {
 };
 
 export type WireCockpitQueryParams = {
+  readonly "hiddenSubscriptions"?: ReadonlyArray<string>;
   readonly "redBelow"?: 10 | 15 | 20 | 25 | 30 | 40;
 };
 
@@ -631,6 +645,30 @@ export type WireProposedResetSource = {
   readonly "url"?: string;
 };
 
+export type WireQuotaCell = {
+  readonly "scoped"?: boolean;
+  readonly "windowId"?: string;
+};
+
+export type WireQuotaDisplay = {
+  readonly "available": boolean;
+  readonly "cells": ReadonlyArray<WireQuotaCell>;
+  readonly "from"?: string;
+  readonly "limitingWindowId"?: string;
+  readonly "order": string;
+  readonly "payAsYouGo": boolean;
+  readonly "readingUsable": boolean;
+  readonly "state": "consent" | "failed" | "stale" | "used_up" | "runs_out" | "normal" | "none";
+  readonly "tightestWindowId"?: string;
+  readonly "windows": ReadonlyArray<WireQuotaWindowDisplay>;
+};
+
+export type WireQuotaWindowDisplay = {
+  readonly "id": string;
+  readonly "runsOutAt"?: string;
+  readonly "state": "consent" | "failed" | "stale" | "used_up" | "runs_out" | "normal" | "none";
+};
+
 export type WireReason = {
   readonly "code": "ok" | "estimated" | "usage_not_reported" | "stale_reading" | "observation_time_unknown" | "not_read_yet" | "reader_busy" | "consent_changed" | "no_manual_reading" | "no_usage_windows" | "consent_required" | "consent_denied" | "consent_outdated" | "keychain_unset" | "keychain_denied" | "keychain_canceled" | "keychain_not_found" | "keychain_unavailable" | "keychain_confirmation_needed" | "login_expired" | "runtime_missing" | "update_required" | "key_missing" | "tool_not_found" | "catalogue_retired" | "http_401" | "unsupported_login" | "not_signed_in" | "privacy_blocked" | "catalogue_off" | "not_admitted" | "policy_pending" | "codexbar_not_audited" | "codexbar_not_read" | "codexbar_access_unknown" | "browser_session_consent_required" | "no_reader" | "cleanup_pending" | "file_missing" | "file_unreadable" | "parse_error" | "schema_changed" | "http_403" | "http_429" | "http_5xx" | "network" | "timeout" | "not_found" | "rpc_error" | "closed" | "region_refused" | "codex_custom_provider" | "team_unsupported" | "no_plan" | "unsupported_client" | "option_rejected" | "other" | "readers_off" | "no_consent" | "no_dock_rows";
   readonly "text": WireText;
@@ -681,6 +719,7 @@ export type WireRow = {
   readonly "name": WireName;
   readonly "nextStep": WireNextStep | null;
   readonly "order": number;
+  readonly "quotaDisplay"?: ReadonlyArray<WireQuotaDisplay>;
   readonly "reason": WireReason;
   readonly "refreshNotBefore"?: string | null | null;
   readonly "state": "off" | "needs_action" | "needs_consent" | "pending" | "unsupported" | "needs_keychain" | "failed" | "empty" | "stale" | "fresh";
@@ -822,6 +861,13 @@ export const definitions: Readonly<Record<string, Schema>> = {
       },
       "plan": {
         "$ref": "#/$defs/Plan"
+      },
+      "quotaDisplay": {
+        "items": {
+          "$ref": "#/$defs/QuotaDisplay"
+        },
+        "maxItems": 24,
+        "type": "array"
       },
       "refreshNotBefore": {
         "anyOf": [
@@ -1485,6 +1531,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
         "maxItems": 128,
         "type": "array"
       },
+      "modelGroup": {
+        "$ref": "#/$defs/CockpitModelGroup"
+      },
       "peaks": {
         "items": {
           "$ref": "#/$defs/CockpitPeak"
@@ -1703,6 +1752,16 @@ export const definitions: Readonly<Record<string, Schema>> = {
   "CockpitEffortComparisons": {
     "additionalProperties": false,
     "properties": {
+      "hiddenSubscriptions": {
+        "items": {
+          "maxLength": 16,
+          "pattern": "^[a-f0-9]{16}$",
+          "type": "string"
+        },
+        "maxItems": 128,
+        "type": "array",
+        "uniqueItems": true
+      },
       "ladders": {
         "items": {
           "$ref": "#/$defs/CockpitEffortLadder"
@@ -2124,6 +2183,53 @@ export const definitions: Readonly<Record<string, Schema>> = {
     ],
     "type": "object"
   },
+  "CockpitModelGroup": {
+    "additionalProperties": false,
+    "properties": {
+      "providers": {
+        "items": {
+          "$ref": "#/$defs/CockpitModelGroupProvider"
+        },
+        "maxItems": 32,
+        "type": "array"
+      },
+      "state": {
+        "enum": [
+          "ready",
+          "no_consent",
+          "no_models"
+        ],
+        "type": "string"
+      }
+    },
+    "required": [
+      "state",
+      "providers"
+    ],
+    "type": "object"
+  },
+  "CockpitModelGroupProvider": {
+    "additionalProperties": false,
+    "properties": {
+      "models": {
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 256,
+        "type": "array"
+      },
+      "rowId": {
+        "maxLength": 64,
+        "minLength": 1,
+        "type": "string"
+      }
+    },
+    "required": [
+      "rowId",
+      "models"
+    ],
+    "type": "object"
+  },
   "CockpitPeak": {
     "additionalProperties": false,
     "properties": {
@@ -2372,6 +2478,16 @@ export const definitions: Readonly<Record<string, Schema>> = {
   "CockpitQueryParams": {
     "additionalProperties": false,
     "properties": {
+      "hiddenSubscriptions": {
+        "items": {
+          "maxLength": 16,
+          "pattern": "^[a-f0-9]{16}$",
+          "type": "string"
+        },
+        "maxItems": 128,
+        "type": "array",
+        "uniqueItems": true
+      },
       "redBelow": {
         "enum": [
           10,
@@ -4106,6 +4222,112 @@ export const definitions: Readonly<Record<string, Schema>> = {
     ],
     "type": "object"
   },
+  "QuotaCell": {
+    "additionalProperties": false,
+    "properties": {
+      "scoped": {
+        "type": "boolean"
+      },
+      "windowId": {
+        "type": "string"
+      }
+    },
+    "required": [],
+    "type": "object"
+  },
+  "QuotaDisplay": {
+    "additionalProperties": false,
+    "properties": {
+      "available": {
+        "type": "boolean"
+      },
+      "cells": {
+        "items": {
+          "$ref": "#/$defs/QuotaCell"
+        },
+        "maxItems": 2,
+        "minItems": 2,
+        "type": "array"
+      },
+      "from": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "limitingWindowId": {
+        "type": "string"
+      },
+      "order": {
+        "maxLength": 24,
+        "type": "string"
+      },
+      "payAsYouGo": {
+        "type": "boolean"
+      },
+      "readingUsable": {
+        "type": "boolean"
+      },
+      "state": {
+        "enum": [
+          "consent",
+          "failed",
+          "stale",
+          "used_up",
+          "runs_out",
+          "normal",
+          "none"
+        ],
+        "type": "string"
+      },
+      "tightestWindowId": {
+        "type": "string"
+      },
+      "windows": {
+        "items": {
+          "$ref": "#/$defs/QuotaWindowDisplay"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "state",
+      "available",
+      "payAsYouGo",
+      "readingUsable",
+      "order",
+      "cells",
+      "windows"
+    ],
+    "type": "object"
+  },
+  "QuotaWindowDisplay": {
+    "additionalProperties": false,
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "runsOutAt": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "state": {
+        "enum": [
+          "consent",
+          "failed",
+          "stale",
+          "used_up",
+          "runs_out",
+          "normal",
+          "none"
+        ],
+        "type": "string"
+      }
+    },
+    "required": [
+      "id",
+      "state"
+    ],
+    "type": "object"
+  },
   "Reason": {
     "additionalProperties": false,
     "properties": {
@@ -4421,6 +4643,13 @@ export const definitions: Readonly<Record<string, Schema>> = {
       },
       "order": {
         "type": "integer"
+      },
+      "quotaDisplay": {
+        "items": {
+          "$ref": "#/$defs/QuotaDisplay"
+        },
+        "maxItems": 24,
+        "type": "array"
       },
       "reason": {
         "$ref": "#/$defs/Reason"
