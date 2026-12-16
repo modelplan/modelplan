@@ -129,9 +129,13 @@ function gapCover(c: TE, row: QuotaRow, window: QuotaWindow, now: number) {
   let unknown = false;
   for (const other of c.rows) {
     if (other === row || other.consent || other.account?.kind === 'api') continue;
-    const readings = other.windows.filter(planWide).filter(candidate => candidate.remaining !== null);
+    const windows = other.windows.filter(planWide);
+    const readings = windows.filter(candidate => candidate.remaining !== null);
     if (!canUseQuotaReading(other, now) || readings.length === 0) { unknown = true; continue; }
-    if (readings.every(candidate => lastsThrough(candidate, window.reset))) covering.push(other);
+    // A plan window that cannot be read may be the one that ends first: the others alone prove nothing.
+    if (readings.every(candidate => lastsThrough(candidate, window.reset))) {
+      if (readings.length === windows.length) covering.push(other); else unknown = true;
+    }
     // A window with room left but no forecast cannot be called either way. A used-up window is known not to last.
     else if (readings.some(candidate => !lastsThrough(candidate, window.reset) && (candidate.remaining ?? 0) > 0 &&
       candidate.pace === null && candidate.runOut === null)) unknown = true;

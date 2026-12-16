@@ -81,6 +81,15 @@ test('Q23: nobody lasts and one forecast is missing: "not enough readings", neve
   assert.equal(gapText(gapPage('en', unreadable)), 'Not enough readings to estimate yet');
 });
 
+test('Q23: one unreadable plan window leaves the subscription unknown, whatever its other window says', () => {
+  const half = readable => row('claude', 'Claude Code', [win(five, { remaining: null }), win(week, { reset: now + 5 * 24 * HOUR, ...readable })]);
+  assert.equal(gapText(gapPage('en', [exhausted(), half({ pace: 'on_track' })])), 'Not enough readings to estimate yet');
+  // The other window is known to end first: that subscription cannot cover, read or not.
+  assert.equal(gapText(gapPage('en', [exhausted(), half({ pace: 'tight', runOut: now + HOUR })])), 'No subscription lasts through the gap (at current pace)');
+  // Another subscription that does cover is still named.
+  assert.equal(gapText(gapPage('en', [exhausted(), half({ pace: 'on_track' }), other('gemini', 'Gemini CLI', { pace: 'surplus' })])), 'Available through the gap: Gemini CLI (at current pace)');
+});
+
 test('Q23: the used-up first line keeps the fact and the gap length; no recommendation words', () => {
   const html = gapPage('zh-CN', [exhausted(), other('claude', 'Claude Code', { pace: 'on_track' })]);
   assert.match(html, /Codex 5时额度已用完 · 15:00 恢复/);
