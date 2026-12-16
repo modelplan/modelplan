@@ -336,6 +336,9 @@ jobs:
             || { echo "::error::TEGlanceMountTests/$test did not run and pass"; exit 1; }
           grep -Fq "Test Case '-[ModelPlanAppIntegrationTests.NativeDeckMountTests testLCDEnvelopeExcludesKeysAndSeams]' passed" "$log" \
             || { echo "::error::NativeDeckMountTests did not run and pass"; exit 1; }
+          # The brand-edge check skips without the official bundle (the native partition allows that skip on the GUI leg), so it must run and pass here.
+          grep -Fq "Test Case '-[ModelPlanAppIntegrationTests.NativeDeckMountTests testBrandEdgesHavePartialCoverageAtBothBackingScales]' passed" "$log" \
+            || { echo "::error::NativeDeckMountTests/testBrandEdgesHavePartialCoverageAtBothBackingScales did not run and pass"; exit 1; }
 
   app-smoke:
     permissions:
