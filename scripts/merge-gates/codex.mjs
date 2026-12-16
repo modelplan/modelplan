@@ -130,7 +130,6 @@ export function codexReview({ comments = [], reviewComments = [], threads = [], 
   if (st.sha !== head) return pending(st.sha ? `Codex reviewed ${st.sha.slice(0, 8)}, not the head` : "Codex review names no commit");
   if (st.status !== "completed") return pending(`Codex review ${st.status ?? "status unknown"}`);
   if (typeof st.unresolved !== "boolean") return pending("Codex review state unreadable");
-  if (strictSummary && st.unresolved) return pending("Codex summary reports unresolved findings");
   if (st.unresolved && !open.length && !accounted) return pending("Codex reports unresolved findings that cannot be read");
   return { state: "pass", why: open.length ? `Codex reviewed the head; ${open.length} P2/P3 finding(s) open` : "Codex reviewed the head: no open P0/P1" };
 }

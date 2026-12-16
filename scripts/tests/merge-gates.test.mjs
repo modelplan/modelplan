@@ -3611,9 +3611,14 @@ test("D860 requires a clean, exact-head summary to count and preserves a local v
   assert.equal(strictReview([cxState(H)]).state, "pass");
   assert.equal(strictReview([cxState(OLD)]).state, "pending");
   assert.equal(strictReview([cxState(H, { status: "in_progress" })]).state, "pending");
-  assert.equal(strictReview([cxState(H, { unresolved: true })], { reviewComments: [p2] }).state, "pending");
+  // D870: only a blocking finding holds the connector result. The summary flag stays "unresolved" for a P2, which the gate can read.
+  assert.equal(strictReview([cxState(H, { unresolved: true })], { reviewComments: [p2] }).state, "pass");
+  assert.equal(strictReview([cxState(H, { unresolved: true })], { reviewComments: [cxFinding("P1")] }).state, "block");
+  assert.equal(strictReview([cxState(H, { unresolved: true })], { reviewComments: [cxFinding("P2"), cxFinding("P1")] }).state, "block");
+  // An unresolved summary without a finding that explains it stays pending.
+  assert.equal(strictReview([cxState(H, { unresolved: true })]).state, "pending");
   const args = { pr: pr(), files: NORMAL_T1, runs: greenCi, statuses: [compileOk], verifiedEdge: () => false, conf };
-  const pending = strictReview([cxState(H, { unresolved: true })], { reviewComments: [p2] });
+  const pending = strictReview([cxState(H, { unresolved: true })]);
   assert.equal(R.evaluatePr({ ...args, items: [], codex: pending, codexAutoReview: true }).state, R.PENDING);
   assert.equal(R.evaluatePr({ ...args, items: R.feed([comment(v("merge", H, "macrevb"))]), codex: pending, codexAutoReview: true }).state, R.SUCCESS);
 });
