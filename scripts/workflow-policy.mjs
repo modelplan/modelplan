@@ -575,7 +575,10 @@ const onKeys = (text) => {
 };
 const significant = (block) => (block ?? "").split("\n").filter((l) => l.trim() && !/^\s*#/.test(l)).join("\n");
 
-const GATES_APP_SECRET_LINES_MC = /^\s+(?:app-id: \$\{\{ secrets\.GATES_APP_ID \}\}|private-key: \$\{\{ secrets\.GATES_APP_PRIVATE_KEY \}\})\s*$/;
+const hasSecretExpression = (value) => {
+  const start = value.indexOf("${{");
+  return start !== -1 && /\bsecrets\b/i.test(value.slice(start));
+};
 
 // Step-ownership rules on the parsed document (reviewer 1507-2; same approach as mergeGatesProblems): the App token is minted by
 // exactly one pinned step of the report job with exactly the two secrets, consumed only as that job's status step GH_TOKEN, and no
@@ -587,6 +590,7 @@ export function macCompileAppProblems(doc) {
   const isMint = (st) => typeof st?.uses === "string" && /^actions\/create-github-app-token@/i.test(st.uses);
   const TOKEN = "${{ steps.gates_app.outputs.token || github.token }}";
   const mints = [];
+  let secretScan = doc;
   for (const [name, job] of Object.entries(jobsObj)) for (const st of stepsOf(job)) if (isMint(st)) mints.push([name, job, st]);
   if (mints.length !== 1 || mints[0][0] !== "report") problems.push("mac-compile.yml mints the gates App token only in the report job, the statuses: write job");
   else {
@@ -595,22 +599,22 @@ export function macCompileAppProblems(doc) {
     if (!GATES_APP_ACTION.test(st.uses)) problems.push("mac-compile.yml must pin actions/create-github-app-token to a full commit SHA");
     const w = st.with ?? {};
     if (st.id !== "gates_app" || Object.keys(w).length !== 2 || Object.entries(GATES_APP_SECRETS).some(([k, v]) => w[k] !== v)) problems.push("the mac-compile App-token step must be id gates_app with exactly the two gates App secrets");
+    if (GATES_APP_ACTION.test(st.uses)) {
+      const withInputs = Object.fromEntries(Object.entries(w).filter(([key, value]) => GATES_APP_SECRETS[key] !== value));
+      const steps = job.steps.map((step) => step === st ? { ...step, with: withInputs } : step);
+      secretScan = { ...doc, jobs: { ...jobsObj, report: { ...job, steps } } };
+    }
   }
   for (const [name, job] of Object.entries(jobsObj)) if (name !== "report" && job && typeof job === "object" && Object.hasOwn(job, "environment")) problems.push("only the mac-compile report job may use an environment");
   for (const [name, job] of Object.entries(jobsObj)) {
     if (job && typeof job === "object" && Object.hasOwn(job, "secrets")) problems.push("mac-compile.yml may not use secrets");
     for (const st of stepsOf(job)) {
-      const own = isMint(st) && name === "report";
-      const rest = own ? { ...st, with: undefined } : st;
-      const hasSecret = strings(rest).some((v) => { const i = v.indexOf("${{"); return i !== -1 && /\bsecrets\b/i.test(v.slice(i)); });
-      if (hasSecret) problems.push("mac-compile.yml may not use secrets");
       const hits = strings(st).filter((v) => /gates_app\.outputs/.test(v));
       const ok = name === "report" && typeof st.run === "string" && st.env?.GH_TOKEN === TOKEN && hits.length === 1 && !/\$\{\{/.test(st.run);
       if (hits.length && !ok) problems.push("the minted gates App token may be read only as the report step's GH_TOKEN");
     }
   }
-  const topStrings = strings({ ...doc, jobs: undefined });
-  if (topStrings.some((v) => /\bsecrets\b/i.test(v.slice(Math.max(v.indexOf("${{"), 0))) && v.includes("${{"))) problems.push("mac-compile.yml may not use secrets");
+  if (strings(secretScan).some(hasSecretExpression)) problems.push("mac-compile.yml may not use secrets");
   return [...new Set(problems)];
 }
 
@@ -626,7 +630,6 @@ export function macCompileProblems(text) {
   const useParsed = !parsed.error && !parsed.unavailable && parsed.doc;
   if (parsed.error) problems.push("mac-compile.yml requires a valid parsed YAML document");
   if (useParsed) problems.push(...macCompileAppProblems(parsed.doc));
-  else if (text.split("\n").some((l) => !/^\s*#/.test(l) && !GATES_APP_SECRET_LINES_MC.test(l) && /\bsecrets(?:\.|\s*\[)/.test(l))) problems.push("mac-compile.yml may not use secrets");
   const checkouts = (text.match(/uses: actions\/checkout@/g) ?? []).length;
   if (checkouts !== (text.match(/^\s+persist-credentials: false$/gm) ?? []).length) problems.push("every mac-compile.yml checkout must set persist-credentials: false");
   const jobs = jobBlocks(text);
@@ -634,6 +637,24 @@ export function macCompileProblems(text) {
   const writer = jobs.filter((j) => j.lines.some((l) => /:\s*write\b/.test(l)));
   const appUseLine = /^\s*(?:-\s+)?uses:\s*actions\/create-github-app-token@/;
   if (!useParsed) {
+    // Local fallback accepts only the canonical input block, under the pinned report step.
+    const report = jobs.find((job) => job.name === "report");
+    const steps = stepBlocks(report?.lines ?? []);
+    const mint = steps.find((step) => step[0] === "      - id: gates_app" && step.some((l) =>
+      /^ {8}uses: actions\/create-github-app-token@[0-9a-f]{40}(?:\s+#.*)?\s*$/.test(l)));
+    const withLine = mint?.indexOf("        with:") ?? -1;
+    const allowedInputs = Object.entries(GATES_APP_SECRETS).map(([key, value]) => `          ${key}: ${value}`);
+    const inputs = [];
+    if (withLine >= 0) for (const line of mint.slice(withLine + 1)) {
+      if (!line.trim() || /^\s*#/.test(line)) continue;
+      if (!/^ {9,}\S/.test(line)) break;
+      inputs.push(line);
+    }
+    const allowedCount = inputs.length === allowedInputs.length && allowedInputs.every((input, i) => inputs[i] === input)
+      ? allowedInputs.length : 0;
+    const live = decodedVariant(text).split("\n").filter((l) => !/^\s*#/.test(l));
+    if (live.filter(hasSecretExpression).length !== allowedCount || live.some((l) => /^\s*secrets\s*:/.test(l)))
+      problems.push("mac-compile.yml may not use secrets");
     const appJobs = jobs.filter((j) => j.lines.some((l) => appUseLine.test(l)));
     if (appJobs.length !== 1 || appJobs[0].name !== "report" || writer.length !== 1 || writer[0] !== appJobs[0]) problems.push("mac-compile.yml mints the gates App token only in the report job, the statuses: write job");
     else {
