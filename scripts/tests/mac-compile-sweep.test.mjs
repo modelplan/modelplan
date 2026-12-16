@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import assert from "node:assert/strict";
 import test from "node:test";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { SETTLE_MS, sweepPlan } from "../mac-compile/sweep.mjs";
 import { isWorkflowFile, workflowProblems } from "../workflow-policy.mjs";
 
@@ -81,11 +81,4 @@ test("the mac-compile trigger also runs when a PR is retargeted to main (the mis
   const text = readFileSync(new URL("../../.github/workflows/mac-compile-trigger.yml", import.meta.url), "utf8");
   assert.match(text, /types: \[opened, synchronize, reopened, ready_for_review, edited\]/);
   assert.match(text, /if: \$\{\{ !github\.event\.pull_request\.draft && \(github\.event\.action != 'edited' \|\| github\.event\.changes\.base\) \}\}/);
-});
-
-test("49880621626: a queued owner compile has no separate hosted dispatcher", () => {
-  assert.equal(existsSync(new URL("../../.github/workflows/mac-compile-overflow.yml", import.meta.url)), false);
-  const workflow = readFileSync(new URL("../../.github/workflows/mac-compile.yml", import.meta.url), "utf8");
-  assert.match(workflow, /cancel-in-progress: false/);
-  assert.match(workflow, /- id: pick\n +if:.*'auto'/);
 });

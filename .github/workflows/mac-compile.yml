@@ -39,6 +39,10 @@ on:
         description: "Build main and publish this runner's read-only build seed (trusted; no PR code)"
         type: boolean
         default: false
+      overflow:
+        description: "Hosted replacement for a cancelled owner compile of a ready PR"
+        type: boolean
+        default: false
       pool:
         description: "Where the compile runs: auto (choose an available pool), owner (compile Macs), or hosted (GitHub-hosted macos-15)"
         type: choice
@@ -46,9 +50,10 @@ on:
         default: auto
 permissions:
   contents: read
-# Serialize both pools and every trigger for a PR. The next run rechecks the head and its status.
+# Exact-head runs share a group across pools. A confirmed overflow cancellation frees its slot,
+# and PR-only dispatches keep their per-PR group. Seeds keep their own group.
 concurrency:
-  group: mac-compile-${{ github.event_name == 'workflow_dispatch' && (inputs.seed && 'seed' || inputs.pr) || github.event.workflow_run.pull_requests[0].number || github.run_id }}
+  group: mac-compile-${{ github.event_name == 'workflow_dispatch' && (inputs.seed && 'seed' || (inputs.sha && format('head-{0}', inputs.sha)) || (inputs.pr && format('pr-{0}', inputs.pr))) || (github.event.workflow_run.head_sha && format('head-{0}', github.event.workflow_run.head_sha)) || github.run_id }}
   cancel-in-progress: false
 
 jobs:
@@ -80,6 +85,7 @@ jobs:
           SHA_INPUT: ${{ github.event_name == 'workflow_dispatch' && inputs.sha || '' }}
           POOL: ${{ github.event_name == 'workflow_dispatch' && inputs.pool || 'auto' }}
           ATTEMPT: ${{ github.run_attempt }}
+          OVERFLOW: ${{ github.event_name == 'workflow_dispatch' && inputs.overflow }}
         run: |
           set -euo pipefail
           case "$POOL" in auto|owner|hosted) ;; *) echo "::error::invalid pool '$POOL'"; exit 1;; esac
@@ -105,8 +111,13 @@ jobs:
           sha=$(jq -r .head.sha <<<"$j")
           [[ $sha =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no head sha for PR #$PR"; exit 1; }
           [ -z "$SHA_INPUT" ] || [ "$SHA_INPUT" = "$sha" ] || { echo "::error::PR #$PR is at $sha, not the requested $SHA_INPUT"; exit 1; }
-          if [ "$EVENT" = workflow_run ]; then
+          if [ "$OVERFLOW" = true ]; then
+            [ "$POOL" = hosted ] && [ "$SHA_INPUT" = "$sha" ] || { echo "::error::overflow needs the hosted pool and an exact head"; exit 1; }
+          fi
+          if [ "$EVENT" = workflow_run ] || [ "$OVERFLOW" = true ]; then
             [ "$(jq -r .draft <<<"$j")" = false ] || { echo "::error::PR #$PR is a draft"; exit 1; }
+          fi
+          if [ "$EVENT" = workflow_run ]; then
             [ "$sha" = "$RUN_HEAD" ] || { echo "::error::PR #$PR moved from $RUN_HEAD to $sha; the newer head's trigger compiles it"; exit 1; }
           fi
           # Read the exact PR head's full status history: a later status can hide a result in the combined view.

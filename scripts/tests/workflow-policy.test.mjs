@@ -712,7 +712,8 @@ test("D486: compile-hosted runs the owner job's steps on macos-15 with no seed, 
   assert.match(text, /\n      pool:\n        description: .*\n        type: choice\n        options: \[auto, owner, hosted\]\n        default: auto\n/);
   assert.match(text, /\n          POOL: \$\{\{ github\.event_name == 'workflow_dispatch' && inputs\.pool \|\| 'auto' \}\}\n/);
   const group = /^  group: mac-compile-.*$/m.exec(text)[0];
-  assert.match(group, /inputs\.pr.*workflow_run\.pull_requests\[0\]\.number/);
+  assert.match(group, /inputs\.seed && 'seed' \|\| .*format\('head-\{0\}', inputs\.sha\).*format\('pr-\{0\}', inputs\.pr\)/);
+  assert.match(group, /workflow_run\.head_sha/);
   assert.doesNotMatch(group, /inputs\.pool/);
   assert.match(text, /^  cancel-in-progress: false$/m);
   // The run title does not depend on the pool (the gate and pr-review-sol.yml bind either run alike).
@@ -769,7 +770,7 @@ test("Mac compile plan routes seeds to the owner pool and checks the full PR hea
   fs.writeFileSync(`${dir}/gh`, `#!/bin/bash
 case "$*" in
   *commits/main*) echo ${sha};;
-  *pulls/9) echo '{"state":"open","base":{"ref":"main"},"head":{"sha":"${sha}","repo":{"full_name":"o/r"}},"user":{"id":11829005},"draft":false}';;
+  *pulls/9) printf '{"state":"open","base":{"ref":"main"},"head":{"sha":"${sha}","repo":{"full_name":"o/r"}},"user":{"id":11829005},"draft":%s}\\n' "\${DRAFT:-false}";;
   *"--paginate repos/o/r/commits/${sha}/statuses?per_page=100")
     [ "$HISTORY" != unread ] || exit 1
     printf '%s\\n' '[{"context":"mac-compile","state":"pending"}]' "$HISTORY";;
@@ -780,13 +781,18 @@ esac
     const out = `${dir}/out`; fs.writeFileSync(out, "");
     const r = spawnSync("bash", ["-c", sh], { env: { PATH: `${dir}:${process.env.PATH}`, GITHUB_OUTPUT: out,
       REPO: "o/r", EVENT: "workflow_dispatch", PR: "9", SEED: "false", SHA_INPUT: "", POOL: "auto",
-      ATTEMPT: "1", HISTORY: "[]", ...env } });
+      ATTEMPT: "1", OVERFLOW: "false", HISTORY: "[]", ...env } });
     return { status: r.status, out: fs.readFileSync(out, "utf8") };
   };
   try {
     assert.match(go({}).out, /^pool=auto$/m);
     assert.match(go({ POOL: "owner" }).out, /^pool=owner$/m);
     assert.match(go({ POOL: "hosted" }).out, /^pool=hosted$/m);
+    const overflow = { OVERFLOW: "true", POOL: "hosted", SHA_INPUT: sha };
+    assert.equal(go(overflow).status, 0);
+    assert.notEqual(go({ ...overflow, DRAFT: "true" }).status, 0);
+    assert.notEqual(go({ ...overflow, SHA_INPUT: "" }).status, 0);
+    assert.equal(go({ POOL: "hosted", DRAFT: "true" }).status, 0, "explicit owner dispatch can still compile a draft");
     assert.notEqual(go({ POOL: "elsewhere" }).status, 0);
     assert.notEqual(go({ SEED: "true", PR: "", POOL: "hosted" }).status, 0);
     assert.match(go({ SEED: "true", PR: "" }).out, /^pool=owner\npr=0\nsha=.*\nseed=true$/m);
