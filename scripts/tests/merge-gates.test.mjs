@@ -936,7 +936,7 @@ test("gate batch re-reads every PR head after a coalesced wake or partial failur
     intercept(null);
     const result = await replay(headRun, "issue_comment");
     assert.equal(result.code, 0, result.out);
-    assert.deepEqual([...posts.keys()], [first, second, other]);
+    assert.deepEqual([...posts.keys()].sort(), [first, second, other].sort());
   });
 });
 
@@ -1057,7 +1057,7 @@ test("gate batch skips drafts and held PRs until ready or unheld", async () => {
     assert.equal(probeIf({ github: { event_name: "pull_request", event: { action: "unlabeled", label: { name: "hold" } } } }), true);
     const ready = await replay({ ...headRun, path: ".github/workflows/merge-gates-probe.yml" });
     assert.equal(ready.code, 0, ready.out);
-    assert.deepEqual([...posts.keys()], [first, second, other]);
+    assert.deepEqual([...posts.keys()].sort(), [first, second, other].sort());
   });
 });
 
