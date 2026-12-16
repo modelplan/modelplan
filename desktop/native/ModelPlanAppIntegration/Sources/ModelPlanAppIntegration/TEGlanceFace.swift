@@ -18,9 +18,9 @@ import ModelPlanWire
     var spoken: [String] { surface.rows.map { local($0.spoken) } }
     private let keys = [CGRect(x: 180, y: 12, width: 76, height: 24),
                         CGRect(x: 264, y: 12, width: 76, height: 24)]
-    private let light = NSColor(srgbRed: 240/255, green: 240/255, blue: 236/255, alpha: 1)
-    private let grey = NSColor(srgbRed: 149/255, green: 149/255, blue: 146/255, alpha: 1)
-    private let off = NSColor(srgbRed: 60/255, green: 60/255, blue: 58/255, alpha: 1)
+    private let light = TEQuotaInk.light
+    private let grey = TEQuotaInk.muted
+    private let review = TEQuotaInk()
     private var glass: CGRect { CGRect(x: 10, y: 42, width: 332, height: 108 + 48 * max(1, surface.rows.count)) }
 
     func renderShell(using renderer: TEShellRenderer, scale: CGFloat) throws -> NSImage {
@@ -40,8 +40,7 @@ import ModelPlanWire
         text("ModelPlan", x: 44, y: 30, width: 120, size: 13, ink: dark ? light : .darkGray)
         text(chinese ? "提醒" : "Alerts", x: 196, y: 28, width: 52, size: 11, ink: light, bold: true)
         text(chinese ? "展开" : "Expand", x: 280, y: 28, width: 52, size: 11, ink: light, bold: true)
-        grey.setFill()
-        NSBezierPath(ovalIn: CGRect(x: 247, y: 18, width: 3, height: 3)).fill()
+        TEQuotaInk.lamp(CGRect(x: 247, y: 18, width: 3, height: 3), unread: false, open: false, dark: dark)
 
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
@@ -68,27 +67,30 @@ import ModelPlanWire
         text(local(row.name), x: nameX, y: y + 18, width: 134 - nameX, size: 14, ink: light, bold: true)
         text(local(row.plan), x: nameX, y: y + 34, width: 138 - nameX, size: 10,
              ink: row.emphasis == .plan ? light : grey)
-        text(local(row.label), x: 146, y: y + 18, width: 28, size: 10, ink: grey)
-        let unit = local(row.unit)
-        let valueColor = row.emphasis == .value ? light : grey
-        let valueWidth = text(local(row.value), x: 174, y: y + 18, width: unit.isEmpty ? 58 : 35,
-                              size: unit.isEmpty ? 14 : 19, ink: valueColor, bold: true)
-        text(unit, x: 174 + valueWidth, y: y + 18, width: 39 - valueWidth, size: 10, ink: valueColor)
+        text(local(row.label), x: 146, y: y + 18, width: 28, size: 10, ink: row.mark == .warning ? light : grey)
+        if row.mark == .question {
+            light.setFill()
+            CGRect(x: 174, y: y + 3, width: 15, height: 17).fill()
+            text("?", x: 177, y: y + 18, width: 12, size: 19, ink: .black, bold: true)
+        } else if row.kind == .reading {
+            for (index, offset) in [174, 179, 184].enumerated() {
+                (index == 0 ? grey : TEQuotaInk.unlit).setFill()
+                CGRect(x: CGFloat(offset), y: y + 14, width: 3, height: 3).fill()
+            }
+        } else {
+            let unit = local(row.unit)
+            let valueColor = row.emphasis == .value ? light : grey
+            let valueWidth = text(local(row.value), x: 174, y: y + 18, width: unit.isEmpty ? 58 : 35,
+                                  size: unit.isEmpty && row.kind != .add ? 14 : 19, ink: valueColor, bold: true)
+            text(unit, x: 175 + valueWidth, y: y + 18, width: 38 - valueWidth, size: 11, ink: grey)
+        }
         if row.mark == .warning {
             light.setFill()
             CGRect(x: 214, y: y + 6, width: 10, height: 12).fill()
             text("!", x: 217, y: y + 16, width: 8, size: 10, ink: .black, bold: true)
         }
-        if let bar = row.bar {
-            for i in 0..<12 {
-                (i < bar.lit ? light : off).setFill()
-                CGRect(x: 234 + CGFloat(i) * 6.4, y: y + 12, width: 5.4, height: 4).fill()
-            }
-            if let needle = bar.needle {
-                light.setFill()
-                CGRect(x: 233.5 + CGFloat(needle) * 76, y: y + 11, width: 1, height: 7).fill()
-            }
-        }
+        TEQuotaInk.bar(row.bar, at: CGRect(x: 234, y: y + 12, width: 76, height: 4),
+                       lit: row.emphasis == .none ? grey : light, unavailable: row.mark == .question)
         if let end = EngineResetTimestampContract.date(row.runningUntil), now < end {
             light.setFill()
             NSBezierPath(ovalIn: CGRect(x: 137, y: y + 10, width: 3, height: 3)).fill()
@@ -141,9 +143,7 @@ import ModelPlanWire
     }
 
     private func mark(_ row: WireSurfaceRow, at rect: CGRect) {
-        let image = row.vendorKey.flatMap(marks) ?? marks(row.rowId)
-        image?.draw(in: rect, from: .zero, operation: .sourceOver, fraction: row.markDimmed ? 0.45 : 1,
-                    respectFlipped: true, hints: nil)
+        review.vendor(row, lookup: marks, center: CGPoint(x: rect.midX, y: rect.midY), scale: rect.width / 13)
     }
 
     private func line(y: CGFloat) {
