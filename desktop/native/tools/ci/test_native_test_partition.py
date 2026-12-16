@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: MIT
+import contextlib
+import io
 import json
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import native_test_partition as partition
 
@@ -197,6 +200,30 @@ class CheckTests(unittest.TestCase):
         errors = self.run_check(source, pkg={**PKG, "headless": [], "rocketReport": ["Window/testFrozen"]})
         self.assertEqual(len(errors), 1)
         self.assertIn('allowedSkips["Window/testOrdinary"]', errors[0])
+
+    def test_compound_spi_conditions_keep_only_possible_ordinary_branches(self):
+        source = """
+        final class Window: XCTestCase {
+            #if MODELPLAN_TEST_ONLY_SPI && canImport(AppKit)
+            func testSPIOnly() throws { throw XCTSkip("requires SPI") }
+            #elseif !(canImport(AppKit) && !MODELPLAN_TEST_ONLY_SPI)
+            func testMaybeOrdinary() throws { throw XCTSkip("may compile without SPI") }
+            #else
+            func testOrdinaryElse() throws { throw XCTSkip("may compile without SPI") }
+            #endif
+            #if (MODELPLAN_TEST_ONLY_SPI || false) && canImport(AppKit)
+            func testGroupedSPIOnly() throws { throw XCTSkip("requires SPI") }
+            #elseif !MODELPLAN_TEST_ONLY_SPI || canImport(AppKit)
+            func testOrdinaryElseIf() throws { throw XCTSkip("compiled without SPI") }
+            #else
+            func testUnreachableElse() throws { throw XCTSkip("requires SPI") }
+            #endif
+        }
+        """
+        errors = self.run_check(source, pkg={**PKG, "headless": []})
+        self.assertEqual(len(errors), 3, errors)
+        for method in ("testMaybeOrdinary", "testOrdinaryElse", "testOrdinaryElseIf"):
+            self.assertTrue(any(f'allowedSkips["Window/{method}"]' in error for error in errors), errors)
 
     def test_unplaced_skip_names_the_source_without_guessing_an_entry(self):
         errors = self.run_check("final class Fast: XCTestCase { func testA() {} }", helper="""
@@ -467,6 +494,40 @@ class TrustedRocketExclusionTests(unittest.TestCase):
         manifest = {"packages": {"pkg": {}}}
         partition.load_rocket_report(manifest, frozen, require_reasons)
         return manifest["packages"]["pkg"]
+
+    def test_d709_check_validates_proposals_but_audits_with_trusted_exclusions(self):
+        for exclusion in (
+            self.frozen("Window"),
+            {"nativeGuiCases": {"pkg:Window/testC": "D709 rocket-only"}},
+        ):
+            for base, checkout, status in (({}, exclusion, 1), (exclusion, {}, 0)):
+                with self.subTest(base=base, checkout=checkout):
+                    root = self.repo(base, checkout)
+                    tests = root / "Tests"
+                    tests.mkdir()
+                    (tests / "Tests.swift").write_text("""
+                    final class Fast: XCTestCase { func testA() {} }
+                    final class Window: XCTestCase {
+                        func testC() throws { throw XCTSkip("requires a fixture") }
+                    }
+                    """)
+                    manifest = {**MANIFEST, "packages": {"pkg": dict(PKG)}}
+                    with patch.object(partition, "load_manifest", return_value=manifest):
+                        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as stderr:
+                            actual = partition.main(["check", "--root", str(root), "--rocket-frozen-ref", "origin/main"])
+                    self.assertEqual(actual, status, stderr.getvalue())
+                    if status:
+                        self.assertIn('allowedSkips["Window/testC"]', stderr.getvalue())
+
+    def test_d709_check_rejects_a_dangling_checkout_proposal(self):
+        root = self.repo({}, self.frozen("Missing"))
+        (root / "Tests").mkdir()
+        (root / "Tests" / "Fast.swift").write_text("final class Fast: XCTestCase { func testA() {} }")
+        manifest = {**MANIFEST, "packages": {"pkg": dict(PKG)}}
+        with patch.object(partition, "load_manifest", return_value=manifest):
+            with contextlib.redirect_stderr(io.StringIO()) as stderr:
+                self.assertEqual(partition.main(["check", "--root", str(root)]), 1)
+        self.assertIn("Rocket report entry Missing must name a declared case or a GUI class", stderr.getvalue())
 
     def test_entry_listed_only_in_the_pr_head_still_runs_and_fails_the_required_leg(self):
         root = self.repo({}, self.frozen("Window"))

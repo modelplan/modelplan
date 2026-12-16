@@ -123,6 +123,10 @@ def rocket_report_filters(pkg: dict) -> list[str]:
             for name in pkg.get("rocketReport", [])]
 
 
+def required_exclusion_filters(pkg: dict) -> list[str]:
+    return pkg.get("preexistingSkip", []) + rocket_report_filters(pkg)
+
+
 def package(manifest: dict, key: str) -> dict:
     try:
         return manifest["packages"][key]
@@ -169,7 +173,7 @@ def file_problems(text: str, manifest: dict) -> list[str]:
     return problems
 
 
-def check(root: Path, manifest: dict) -> list[str]:
+def check(root: Path, manifest: dict, *, proposed_rocket: dict[str, list[str]] | None = None) -> list[str]:
     errors: list[str] = []
     try:
         hosted_disabled(manifest)
@@ -191,7 +195,8 @@ def check(root: Path, manifest: dict) -> list[str]:
             if re.search(r"^\s*#if\b", text, flags=re.M):
                 errors.append(f"{key}: headless class {name} is conditionally compiled; it would vanish from the listed suite")
             errors += [f"{key}: {name} ({file.relative_to(root)}): {p}" for p in file_problems(text, manifest)]
-        for selector in pkg.get("rocketReport", []):
+        rocket_entries = pkg.get("rocketReport", []) if proposed_rocket is None else proposed_rocket[key]
+        for selector in rocket_entries:
             name, _, case = selector.partition("/")
             if name not in classes or (not case and name in headless):
                 errors.append(f"{key}: Rocket report entry {selector} must name a declared case or a GUI class")
@@ -330,6 +335,30 @@ def _location(file: Path, code: str, offset: int) -> str:
     return f"{file}:{line}"
 
 
+def _partition_condition(condition: str) -> bool | None:
+    """Evaluate the absent SPI flag and leave platform or other build conditions unknown."""
+    condition = re.sub(r"\b[A-Za-z_]\w*\s*\([^()]*\)", "?", condition)
+    while group := re.search(r"\(([^()]*)\)", condition):
+        value = _partition_condition(group[1])
+        condition = condition[:group.start()] + {True: "true", False: "false", None: "?"}[value] + condition[group.end():]
+
+    unknown = False
+    for alternative in condition.split("||"):
+        terms = []
+        for term in alternative.split("&&"):
+            literal = re.fullmatch(r"(!\s*)*(MODELPLAN_TEST_ONLY_SPI|true|false)", term.strip())
+            if literal is None:
+                terms.append(None)
+            else:
+                value = literal[2] == "true"
+                terms.append(value != (term.count("!") % 2 == 1))
+        if all(value is True for value in terms):
+            return True
+        if False not in terms:
+            unknown = True
+    return None if unknown else False
+
+
 def _partition_code(code: str) -> str:
     """The partitioned SwiftPM build omits MODELPLAN_TEST_ONLY_SPI (the SPI jobs build separately)."""
     if "#" not in code:
@@ -346,8 +375,9 @@ def _partition_code(code: str) -> str:
                 active, _ = branches.pop()
             else:
                 parent, remaining = branches[-1]
-                active = parent and remaining and condition != "MODELPLAN_TEST_ONLY_SPI"
-                branches[-1] = (parent, remaining and kind != "else" and condition != "!MODELPLAN_TEST_ONLY_SPI")
+                value = True if kind == "else" else _partition_condition(condition)
+                active = parent and remaining and value is not False
+                branches[-1] = (parent, remaining and value is not True)
         output.append(re.sub(r"[^\n]", " ", line) if directive or not active else line)
     return "".join(output)
 
@@ -381,7 +411,7 @@ def skip_problems(root: Path, pkg: dict, classes: dict[str, Path]) -> list[str]:
             scope = functions[scope].scope
         return index.get((scope, name)) or ([] if qualifier else index.get((None, name), []))
 
-    excluded = [re.compile(pattern) for pattern in pkg.get("preexistingSkip", []) + rocket_report_filters(pkg)]
+    excluded = [re.compile(pattern) for pattern in required_exclusion_filters(pkg)]
     allowed = pkg.get("allowedSkips", {})
     placed = set()
     errors = []
@@ -465,7 +495,7 @@ def plan_static(pkg: dict, listed: list[str], leg: str) -> tuple[list[str], list
     missing = [n for n in headless if f"{module}.{n}" not in present]
     if missing:
         raise PartitionError("headless classes absent from the static list: " + ", ".join(missing))
-    args = [a for s in pkg.get("preexistingSkip", []) + rocket_report_filters(pkg) for a in ("--skip", s)] + ["--filter", selector]
+    args = [a for s in required_exclusion_filters(pkg) for a in ("--skip", s)] + ["--filter", selector]
     return args, suite, {"suite": len(suite), "headless": len(suite), "list": "static"}
 
 
@@ -511,7 +541,7 @@ def narrow(pkg: dict, args: list[str], expected: list[str], summary: dict, only:
     summary = {**summary, "selected": len(keep), "selectedClasses": len(names)}
     if not keep:
         return [], [], summary
-    narrowed = [a for s in pkg.get("preexistingSkip", []) + rocket_report_filters(pkg) for a in ("--skip", s)]
+    narrowed = [a for s in required_exclusion_filters(pkg) for a in ("--skip", s)]
     if summary.get("hostedOnlyUnrun"):
         narrowed += hosted_only_skips(pkg)
     if names:
@@ -531,11 +561,11 @@ def plan(pkg: dict, listed: list[str], leg: str, only: list[str] | None = None,
     if leg not in LEGS:
         raise PartitionError(f"unknown leg {leg!r}")
     module, headless = pkg["testModule"], pkg["headless"]
-    report_filters = rocket_report_filters(pkg)
     if leg == "rocket-report":
+        report_filters = rocket_report_filters(pkg)
         report = [i for i in listed if any(re.search(pattern, i) for pattern in report_filters)]
         return [a for pattern in report_filters for a in ("--filter", pattern)], report, {"suite": len(report)}
-    skips = pkg.get("preexistingSkip", []) + report_filters
+    skips = required_exclusion_filters(pkg)
     suite = [i for i in listed if not any(re.search(pattern, i) for pattern in skips)]
     present = {i.split("/")[0] for i in suite}
     missing = [n for n in headless if f"{module}.{n}" not in present]
@@ -632,14 +662,15 @@ def main(argv: list[str] | None = None) -> int:
     try:
         manifest = load_manifest()
         repo = ns.root if ns.command in ("check", "static-list") else Path(__file__).resolve().parents[4]
+        proposed_rocket = None
         if ns.command == "check":
-            # Static rules look at the checkout's own file, so a malformed or dangling entry fails its PR.
+            # Validate proposals from the checkout before loading the exclusions used by selection.
             head = repo / FROZEN_PATH
             load_rocket_report(manifest, json.loads(head.read_text()) if head.exists() else {}, require_reasons=True)
-        else:
-            load_rocket_report(manifest, trusted_frozen(repo, ns.rocket_frozen_ref))
+            proposed_rocket = {key: pkg["rocketReport"] for key, pkg in manifest["packages"].items()}
+        load_rocket_report(manifest, trusted_frozen(repo, ns.rocket_frozen_ref))
         if ns.command == "check":
-            errors = check(ns.root, manifest)
+            errors = check(ns.root, manifest, proposed_rocket=proposed_rocket)
             if errors:
                 print("\n".join(errors), file=sys.stderr)
                 return 1
