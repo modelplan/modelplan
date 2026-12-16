@@ -66,7 +66,10 @@
               "resetsAt": "2026-10-29T10:05:00Z",
               "observedAt": "2026-10-29T09:59:00Z",
               "current": true,
-              "validUntil": "2026-10-29T10:05:00Z"
+              "validUntil": "2026-10-29T10:05:00Z",
+              "displayUntil": "2026-10-29T10:05:00Z",
+              "displayEnds": "reset",
+              "nextChangeAt": "2026-10-29T10:05:00Z"
             },
             {
               "modelScope": {
@@ -88,7 +91,10 @@
               "resetsAt": "2026-10-29T10:05:00Z",
               "observedAt": "2026-10-29T09:59:00Z",
               "current": true,
-              "validUntil": "2026-10-29T10:05:00Z"
+              "validUntil": "2026-10-29T10:05:00Z",
+              "displayUntil": "2026-10-29T10:05:00Z",
+              "displayEnds": "reset",
+              "nextChangeAt": "2026-10-29T10:05:00Z"
             },
             {
               "modelScope": {
@@ -110,9 +116,13 @@
               "resetsAt": "2026-10-29T10:05:00Z",
               "observedAt": "2026-10-29T09:59:00Z",
               "current": true,
-              "validUntil": "2026-10-29T10:05:00Z"
+              "validUntil": "2026-10-29T10:05:00Z",
+              "displayUntil": "2026-10-29T10:05:00Z",
+              "displayEnds": "reset",
+              "nextChangeAt": "2026-10-29T10:05:00Z"
             }
-          ]
+          ],
+          "nextChangeAt": "2026-10-29T10:05:00Z"
         }
       ],
       "expiresAt": "2026-10-29T10:05:00Z",
