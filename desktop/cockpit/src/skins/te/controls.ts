@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { teParams } from '../../../generated/te-params.js';
 import { COCKPIT_RANGES } from '../../range.js';
 import { teCommonWords, tePageNames, teRangeNames, teShellKeyWords } from '../../strings/te/common.js';
 import { teHardwareWords } from '../../strings/te/hardware.js';
@@ -36,7 +37,13 @@ const detents = [
   ['MAX', 120, 'max', 542, 501.1, 29.7, true],
 ] as const;
 
+export function dialAngle(effort: string | null | undefined) {
+  return detents.find(([, , id]) => id === effort)?.[1] ?? 0;
+}
+
 export function buildControls(c: TE) {
+  const { snapMs, snapEase } = teParams.knobAddendum.values;
+  c.root.style.setProperty('--te-knob-motion', snapMs + 'ms ' + snapEase);
   const dialLabels = detents.map(([label, , effort, x, y, starOffset, start]) =>
     `<text data-role="te-detent" data-effort="${effort}"${start ? ' class="te-detent-start"' : ''} x="${x}" y="${y}">${label}</text>
       <text class="te-recommended-star" x="${x + starOffset}" y="${y}">★</text>`

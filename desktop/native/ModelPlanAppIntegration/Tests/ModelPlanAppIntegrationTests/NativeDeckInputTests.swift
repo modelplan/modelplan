@@ -484,9 +484,65 @@ extension NativeDeckInputTests {
         }
     }
 
-    private func withDial(_ run: (NativeDeckMount, DeckPartView, NSWindow) throws -> Void) throws {
+    func testPA03ClockwiseRimAndDiagonalCapUseTheSameDetent() throws {
+        let clock = TEManualClock()
+        try withDial(clock: clock) { deck, knob, _ in
+            let input = deck.input
+            let center = CGPoint(x: knob.bounds.midX, y: knob.bounds.midY)
+            func rim(_ degrees: Double) -> CGPoint {
+                let radians = degrees * Double.pi / 180
+                return CGPoint(x: center.x + 21 * sin(radians), y: center.y - 21 * cos(radians))
+            }
+            input.begin(knob, at: rim(90))
+            input.move(knob, to: rim(150))
+            XCTAssertEqual(input.knob.shown, .xhigh)
+            input.move(knob, to: rim(330))
+            XCTAssertEqual(input.knob.needleAngle, 60, accuracy: 0.001)
+            input.move(knob, to: rim(290))
+            XCTAssertEqual(input.knob.needleAngle, 20, accuracy: 0.001)
+            XCTAssertEqual(input.knob.shown, .high)
+            input.end(knob, at: rim(290))
+            clock.advance(116)
+            deck.apply(dialFrame())
+            input.begin(knob, at: center)
+            input.move(knob, to: CGPoint(x: center.x + 30, y: center.y - 26))
+            XCTAssertEqual(input.knob.shown, .xhigh)
+            XCTAssertEqual(input.knob.needleAngle, 60, accuracy: 0.001)
+        }
+    }
+
+    func testPA03EscapeInterruptsTheReleaseSnapWithoutKnobFocus() throws {
+        let clock = TEManualClock()
+        try withDial(clock: clock) { deck, knob, window in
+            XCTAssertTrue(window.makeFirstResponder(try XCTUnwrap(deck.input.parts["key-all"])))
+            var events = [HardwareInputEvent]()
+            deck.onInput = { events.append($0.event) }
+            let center = CGPoint(x: knob.bounds.midX, y: knob.bounds.midY)
+            let end = CGPoint(x: center.x + 30, y: center.y - 16)
+            deck.input.begin(knob, at: center)
+            deck.input.move(knob, to: end)
+            deck.input.end(knob, at: end)
+            let machine = deck.input.knob
+            XCTAssertEqual(machine.shown, .xhigh)
+            XCTAssertTrue(machine.settlingAfterDrag)
+            clock.advance(30)
+            let before = machine.needleAngle
+            XCTAssertGreaterThan(before, 16 * 60.0 / 26)
+            XCTAssertLessThan(before, 60)
+            try key(deck, 53, "\u{1b}")
+            XCTAssertFalse(machine.settlingAfterDrag)
+            XCTAssertEqual(machine.shown, .high)
+            XCTAssertEqual(machine.needleAngle, before, accuracy: 0.001)
+            XCTAssertEqual(events.last, .knobPreviewExit(.init(partId: "knob")))
+            clock.advance(116)
+            XCTAssertEqual(machine.needleAngle, 0, accuracy: 0.001)
+        }
+    }
+
+    private func withDial(clock: TEControlClock? = nil, _ run: (NativeDeckMount, DeckPartView, NSWindow) throws -> Void) throws {
         _ = NSApplication.shared
         let deck = try NativeDeckMount(appearance: .init(theme: .day, locale: .en, profile: .full, skin: .teSilver))
+        if let clock { deck.input = DeckInput(deck: deck, clock: clock) }
         let window = NSWindow(contentRect: deck.surfaceBounds, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
