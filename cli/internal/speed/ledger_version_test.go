@@ -41,12 +41,11 @@ func schemaOf(t *testing.T, path string) int {
 	return v.SchemaVersion
 }
 
-// A build that migrates (splits ZCode input once) writes schema 2 into perf.json
+// A build that migrates (splits ZCode input once) writes its own schema into perf.json
 // and daily-long.json. An older CLI refuses anything but 1 (its loader returns not-ok, so it neither
 // reads nor writes the file), so it cannot append unsplit rows to the migrated ledger.
-func TestMigratedLedgersAreSchema2SoAnOlderCLIRefusesThem(t *testing.T) {
+func TestMigratedLedgersCarryThisSchemaSoAnOlderCLIRefusesThem(t *testing.T) {
 	utc(t)
-	writeSchema(t, 2) // after the flip; until then the ledgers stay schema 1 (ledger_mixed_version_test.go)
 	cache, home := t.TempDir(), t.TempDir()
 	seedPerf(t, cache, t0.Add(-time.Minute)) // a v1 ledger
 	db := sqliteDB(t, ZCodeDB(home), zcodeUsageSchema)
@@ -54,11 +53,11 @@ func TestMigratedLedgersAreSchema2SoAnOlderCLIRefusesThem(t *testing.T) {
 	if err := ObserveZCode(cache, home, Ingest{}, t0.Add(10*time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if v := schemaOf(t, PerfPath(cache)); v != 2 {
-		t.Fatalf("perf.json schemaVersion %d, want 2", v)
+	if v := schemaOf(t, PerfPath(cache)); v != LedgerSchema {
+		t.Fatalf("perf.json schemaVersion %d, want %d", v, LedgerSchema)
 	}
-	if v := schemaOf(t, LongPath(cache)); v != 2 {
-		t.Fatalf("daily-long.json schemaVersion %d, want 2", v)
+	if v := schemaOf(t, LongPath(cache)); v != LedgerSchema {
+		t.Fatalf("daily-long.json schemaVersion %d, want %d", v, LedgerSchema)
 	}
 }
 
@@ -66,7 +65,6 @@ func TestMigratedLedgersAreSchema2SoAnOlderCLIRefusesThem(t *testing.T) {
 // split again, whatever its rows are stamped (a stray /1 row cannot be split a second time).
 func TestZCodeSplitRunsOnlyForSchema1(t *testing.T) {
 	utc(t)
-	writeSchema(t, 2) // after the flip: the stray /1 row below sits in a schema 2 file
 	cache, home := t.TempDir(), t.TempDir()
 	seedPerf(t, cache, t0.Add(-time.Minute))
 	db := sqliteDB(t, ZCodeDB(home), zcodeUsageSchema)
@@ -78,8 +76,8 @@ func TestZCodeSplitRunsOnlyForSchema1(t *testing.T) {
 		t.Fatalf("v1 ledger not split once on load: %+v", r.TokenKinds)
 	}
 	ObserveZCode(cache, home, Ingest{}, now.Add(time.Hour))
-	if schemaOf(t, PerfPath(cache)) != 2 {
-		t.Fatal("not migrated to schema 2")
+	if schemaOf(t, PerfPath(cache)) != LedgerSchema {
+		t.Fatal("not migrated to this schema")
 	}
 	// The same build later, and a stale /1 row inside the schema 2 file: neither is split again.
 	l := readPerfFile(t, cache)
@@ -112,12 +110,12 @@ func TestNewerSchemaLedgersAreNotOverwritten(t *testing.T) {
 	now := t0.Add(10 * time.Second)
 	ObserveZCode(cache, home, Ingest{}, now)
 	l := readPerfFile(t, cache)
-	l.SchemaVersion = 3
+	l.SchemaVersion = LedgerSchema + 1
 	writePerfFile(t, cache, l)
 	lb, _ := os.ReadFile(LongPath(cache))
 	var long LongLedger
 	json.Unmarshal(lb, &long)
-	long.SchemaVersion = 3
+	long.SchemaVersion = LedgerSchema + 1
 	lb, _ = json.Marshal(long)
 	os.WriteFile(LongPath(cache), lb, 0o600)
 	perfBefore, _ := os.ReadFile(PerfPath(cache))

@@ -138,6 +138,7 @@
           "ProductionEditionTests",
           "QuotaWidgetCardPrototypeTests",
           "ResourceDockBridgeTests",
+          "SettingsFrameWindowServerTests",
           "ShowQuotaWidgetRequestTests",
           "WP15WidgetRingCardGUITests",
           "ZaiMarkSwitchTests"
@@ -372,6 +373,7 @@
           "DockRingCarryOrderTests",
           "EngineLifecycleNormalEntryTests",
           "G1SettingsJourneys",
+          "NativeDeckMountTests",
           "NativeShellBatchTests",
           "NightOnlyCockpitTests",
           "NormalEntryActivityTests",
@@ -424,6 +426,7 @@
           "NormalEntryActivityTests",
           "ProductionApplicationFactoryTests",
           "ProductionDockFactoryTests",
+          "SettingsFrameWindowServerTests",
           "ZaiMarkSwitchTests"
         ]
       }
@@ -443,6 +446,7 @@
           "EngineLifecycleNormalEntryTests",
           "EngineRowsEntryTests",
           "P1ExactPlacementTests",
+          "SettingsFrameWindowServerTests",
           "WP15WidgetRingCardGUITests",
           "WP17LaunchOpenTests"
         ]

@@ -1,8 +1,59 @@
 // SPDX-License-Identifier: MIT
 import XCTest
+import ModelPlanShellInterface
 @testable import ModelPlanCockpitWeb
 
 final class ShellLayoutTests: XCTestCase {
+    @MainActor private final class Shell: HardwareShell {
+        let layout: ShellLayout
+        var onInput: ((HardwareInput) -> Void)?
+        init(layout: ShellLayout) { self.layout = layout }
+        func apply(_ frame: HardwareFrame) { XCTFail("Mounting geometry must not apply a hardware frame") }
+    }
+
+    @MainActor func testD833MountKeepsWebGeometryAndReadsNativeLayoutThroughTheShellInterface() async throws {
+        let fitted = try fit(800)
+        let shell = Shell(layout: try ShellLayout.decode(Data("""
+            {"version":1,"family":"deck","surfaces":[{"id":"deck","width":10,"height":10,"parts":[
+             {"id":"lcd","kind":"lcd","rect":{"x":0,"y":0,"w":10,"h":10},"section":"lcd",
+              "focusIndex":null,"a11yKey":null,"parent":null,"bezel":null,"inkRect":null}]}]}
+            """.utf8)))
+        var webFrame: CGRect?, webZoom: CGFloat?
+        CockpitWindowLayout.Mount.web { frame, zoom in
+            webFrame = frame
+            webZoom = zoom
+        }.place(fitted)
+        XCTAssertEqual(webFrame, fitted.webFrame)
+        XCTAssertEqual(webZoom, fitted.scale)
+
+        var nativeFrame: CGRect?, surfaceID: String?
+        CockpitWindowLayout.Mount.shell(shell) { fit, layout in
+            nativeFrame = fit.frame
+            surfaceID = layout.surfaces.first?.id
+        }.place(fitted)
+        XCTAssertEqual(nativeFrame, fitted.frame)
+        XCTAssertEqual(surfaceID, "deck")
+    }
+
+    @MainActor func testD800LayoutKeepsTheExistingShutterTransitionRules() async {
+        let open = CGRect(x: 100, y: 50, width: 500, height: 700)
+        let closed = CGRect(x: 100, y: 50, width: 500, height: 600)
+        typealias Transition = CockpitWindowAnimation.LayoutTransition
+        func transition(to frame: CGRect, animated: Bool = false, reduceMotion: Bool = false,
+                        visible: Bool = true, entering: Bool = false) -> Transition {
+            Transition.choose(current: open, destination: frame, shutter: true, animated: animated,
+                              reduceMotion: reduceMotion, visible: visible, entering: entering)
+        }
+
+        XCTAssertEqual(transition(to: closed), .deferredTopDrop)
+        XCTAssertEqual(transition(to: closed.offsetBy(dx: 0.49, dy: 0)), .deferredTopDrop)
+        XCTAssertEqual(transition(to: closed.offsetBy(dx: 0.5, dy: 0)), .shutter)
+        XCTAssertEqual(transition(to: closed.offsetBy(dx: 0, dy: 100)), .shutter)
+        XCTAssertEqual(transition(to: closed, reduceMotion: true), .immediate)
+        XCTAssertEqual(transition(to: closed, animated: true, visible: false), .relayout)
+        XCTAssertEqual(transition(to: closed, entering: true), .immediate)
+    }
+
     /// D500: the body (hull, strip, bells) is what the room holds; only the flame under the bell row may hang below the
     /// visible frame. The body's bottom edge in screen points (the web view stands on the window's bottom edge).
     func bodyBottom(_ value: CockpitShellLayout) -> CGFloat { value.frame.minY + value.canvasHeight - CockpitShellLayout.fitBody * value.scale }

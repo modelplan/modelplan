@@ -1,0 +1,323 @@
+// SPDX-License-Identifier: MIT
+#if canImport(AppKit)
+import AppKit
+
+struct TEWindowPalette {
+  typealias S = WindowDesign.Silver
+  typealias B = WindowDesign.Black
+
+  let finish: TEWindowFrame.Finish
+  private var dark: Bool { finish == .black }
+  var appearance: NSAppearance? { NSAppearance(named: dark ? .darkAqua : .aqua) }
+  var title: NSColor { color(S.title, B.title) }
+  var seam: NSColor { color(S.controlSeam, B.controlSeam) }
+  var highlight: NSColor { .white.withAlphaComponent(dark ? B.highlightOpacity : S.highlightOpacity) }
+  var lightInk: NSColor { color(S.lightInk, B.lightInk) }
+  var well: NSColor { color(S.well, B.well) }
+  var wellShade: NSColor { color(S.wellShade, B.wellShade) }
+  var rockerOn: NSColor { color(S.rockerOn, B.rockerOn) }
+  var rockerOnInk: NSColor { color(S.rockerOnInk, B.rockerOnInk) }
+  var rockerOffInk: NSColor { color(S.rockerOffInk, B.rockerOffInk) }
+
+  func face(_ style: TEWindowFrame.KeyStyle) -> NSColor {
+    switch style {
+    case .light: color(S.lightFace, B.lightFace)
+    case .grey: color(S.greyFace, B.greyFace)
+    case .primary: color(S.primaryFace, B.primaryFace)
+    }
+  }
+
+  func ink(_ style: TEWindowFrame.KeyStyle) -> NSColor {
+    switch style {
+    case .light: lightInk
+    case .grey: color(S.greyInk, B.greyInk)
+    case .primary: color(S.primaryInk, B.primaryInk)
+    }
+  }
+
+  private func color(_ silver: [Double], _ black: [Double]) -> NSColor {
+    let rgb = dark ? black : silver
+    return NSColor(srgbRed: rgb[0] / 255, green: rgb[1] / 255, blue: rgb[2] / 255, alpha: 1)
+  }
+}
+
+@MainActor enum TEWindowDrawing {
+  typealias K = WindowDesign.Key
+  typealias T = WindowDesign.Typography
+
+  static func font(size: Double, weight: Double, text: String) -> NSFont {
+    let title = weight == T.titleWeight
+    if !title, text.unicodeScalars.contains(where: { (0x4e00...0x9fff).contains($0.value) }),
+       let font = NSFont(name: T.controlCJKFont, size: size) { return font }
+    return .systemFont(ofSize: size, weight: title ? .semibold : .medium)
+  }
+
+  static func text(_ title: String, font: NSFont? = nil, color: NSColor, tracking: Double = 0) -> NSAttributedString {
+    NSAttributedString(string: title, attributes: [.font: font ?? Self.font(size: T.controlSize, weight: T.controlWeight, text: title), .foregroundColor: color, .kern: tracking])
+  }
+
+  static func text(_ title: NSAttributedString, in rect: NSRect, leading: Bool = false) {
+    let size = title.size()
+    let origin = NSPoint(x: leading ? rect.minX : rect.midX - size.width / 2, y: rect.midY - size.height / 2)
+    title.draw(at: origin)
+  }
+
+  static func fill(_ rect: NSRect, radius: Double, color: NSColor) {
+    color.setFill()
+    NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+  }
+
+  static func focus(_ rect: NSRect, ink: NSColor) {
+    let inset = rect.insetBy(dx: K.focusInset, dy: K.focusInset)
+    let line = NSBezierPath(roundedRect: inset, xRadius: K.focusRadius, yRadius: K.focusRadius)
+    line.lineWidth = K.focusWidth
+    ink.setStroke()
+    line.stroke()
+  }
+
+  static func clipped(_ rect: NSRect, radius: Double, draw: () -> Void) {
+    NSGraphicsContext.saveGraphicsState()
+    NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).addClip()
+    draw()
+    NSGraphicsContext.restoreGraphicsState()
+  }
+
+  static func drawKey(_ rect: NSRect, radius: Double, palette: TEWindowPalette, style: TEWindowFrame.KeyStyle,
+                      pressed: Bool, enabled: Bool, content: (NSColor) -> Void) {
+    let ctx = NSGraphicsContext.current?.cgContext
+    ctx?.saveGState()
+    if !enabled {
+      ctx?.setAlpha(K.disabledOpacity)
+      ctx?.beginTransparencyLayer(auxiliaryInfo: nil)
+    }
+    NSGraphicsContext.saveGraphicsState()
+    if !pressed {
+      let shadow = NSShadow()
+      shadow.shadowOffset = NSSize(width: 0, height: -K.shadowY)
+      shadow.shadowBlurRadius = K.shadowBlur
+      shadow.shadowColor = NSColor.black.withAlphaComponent(style == .light ? K.lightShadowOpacity : K.darkShadowOpacity)
+      shadow.set()
+      fill(rect, radius: radius, color: palette.face(style))
+    }
+    NSGraphicsContext.restoreGraphicsState()
+    fill(rect.insetBy(dx: -K.seam, dy: -K.seam), radius: radius + K.seam, color: palette.seam)
+    fill(rect, radius: radius, color: pressed ? palette.face(style).blended(withFraction: K.pressMix, of: .black) ?? palette.face(style) : palette.face(style))
+    if !pressed {
+      clipped(rect, radius: radius) {
+        palette.highlight.setFill()
+        NSRect(x: rect.minX, y: rect.maxY - K.highlight, width: rect.width, height: K.highlight).fill()
+      }
+    }
+    content(palette.ink(style))
+    if !enabled { ctx?.endTransparencyLayer() }
+    ctx?.restoreGState()
+  }
+}
+
+@MainActor final class TEWindowSectionKey: NSButton {
+  let palette: TEWindowPalette
+  var onHighlight: ((Bool) -> Void)?
+
+  init(title: String, palette: TEWindowPalette, target: AnyObject, action: Selector) {
+    self.palette = palette
+    super.init(frame: .zero)
+    self.title = title
+    self.target = target
+    self.action = action
+    isBordered = false
+    focusRingType = .none
+  }
+
+  @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) is unsupported") }
+  override var acceptsFirstResponder: Bool { isEnabled }
+  override var canBecomeKeyView: Bool { isEnabled && !isHiddenOrHasHiddenAncestor }
+  override func becomeFirstResponder() -> Bool { needsDisplay = true; return super.becomeFirstResponder() }
+  override func resignFirstResponder() -> Bool { needsDisplay = true; return super.resignFirstResponder() }
+
+  override func highlight(_ flag: Bool) {
+    super.highlight(flag)
+    onHighlight?(flag)
+  }
+
+  override func draw(_ dirtyRect: NSRect) {
+    let t = WindowDesign.Typography.self
+    let ink = palette.lightInk
+    let legend = TEWindowDrawing.text(title, font: TEWindowDrawing.font(size: t.sectionSize, weight: t.sectionWeight, text: title), color: ink)
+    let box = bounds.offsetBy(dx: t.sectionLegendInset, dy: 0)
+    TEWindowDrawing.text(legend, in: box, leading: true)
+    if window?.firstResponder === self { TEWindowDrawing.focus(bounds, ink: ink) }
+  }
+}
+
+@MainActor final class TEWindowActionKey: NSButton {
+  let palette: TEWindowPalette
+  let style: TEWindowFrame.KeyStyle
+  private var ink: NSAttributedString {
+    TEWindowDrawing.text(title, color: palette.ink(style), tracking: WindowDesign.Typography.keyTracking)
+  }
+
+  init(title: String, style: TEWindowFrame.KeyStyle, palette: TEWindowPalette) {
+    self.style = style
+    self.palette = palette
+    super.init(frame: .zero)
+    self.title = title
+    isBordered = false
+    focusRingType = .none
+    if style == .primary { keyEquivalent = "\r" }
+  }
+
+  @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) is unsupported") }
+  override var acceptsFirstResponder: Bool { isEnabled }
+  override var canBecomeKeyView: Bool { isEnabled && !isHiddenOrHasHiddenAncestor }
+  override var wantsDefaultClipping: Bool { false }
+  override var isFlipped: Bool { false }
+  override var intrinsicContentSize: NSSize {
+    let k = WindowDesign.Key.self
+    return NSSize(width: max(k.minimumWidth, ceil(ink.size().width + 2 * k.pad)), height: k.height)
+  }
+
+  override func becomeFirstResponder() -> Bool { needsDisplay = true; return super.becomeFirstResponder() }
+  override func resignFirstResponder() -> Bool { needsDisplay = true; return super.resignFirstResponder() }
+
+  override func draw(_ dirtyRect: NSRect) {
+    TEWindowDrawing.drawKey(bounds, radius: WindowDesign.Key.radius, palette: palette, style: style,
+                           pressed: cell?.isHighlighted == true, enabled: isEnabled) { color in
+      TEWindowDrawing.text(ink, in: bounds)
+      if window?.firstResponder === self { TEWindowDrawing.focus(bounds, ink: color) }
+    }
+  }
+}
+
+/// Paints the popup face while AppKit owns the menu, navigation and accessibility.
+@MainActor final class TEWindowPopupKey: NSPopUpButton {
+  let palette: TEWindowPalette
+  private var ink: NSAttributedString { TEWindowDrawing.text(titleOfSelectedItem ?? "", color: palette.lightInk) }
+
+  init(options: [String], selected: Int, palette: TEWindowPalette) {
+    self.palette = palette
+    super.init(frame: .zero, pullsDown: false)
+    addItems(withTitles: options)
+    selectItem(at: selected)
+    isBordered = false
+    focusRingType = .none
+  }
+
+  @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) is unsupported") }
+  override var wantsDefaultClipping: Bool { false }
+  override var isFlipped: Bool { false }
+  override var intrinsicContentSize: NSSize {
+    let p = WindowDesign.Popup.self
+    return NSSize(width: ceil(p.leftPad + ink.size().width + p.gap + p.arrowWidth + p.rightPad),
+                  height: WindowDesign.Key.height)
+  }
+  override func selectItem(at index: Int) {
+    super.selectItem(at: index)
+    invalidateIntrinsicContentSize()
+  }
+
+  override func draw(_ dirtyRect: NSRect) {
+    let p = WindowDesign.Popup.self
+    TEWindowDrawing.drawKey(bounds, radius: p.radius, palette: palette, style: .light,
+                           pressed: cell?.isHighlighted == true, enabled: isEnabled) { color in
+      let label = NSRect(x: p.leftPad, y: 0, width: ink.size().width, height: bounds.height)
+      TEWindowDrawing.text(ink, in: label, leading: true)
+      let x = label.maxX + p.gap
+      let y = bounds.midY
+      for direction in [-1.0, 1.0] {
+        let edge = y + direction * p.arrowHeight / 2
+        let arms = y + direction * p.strokeWidth
+        let arrow = NSBezierPath()
+        arrow.move(to: NSPoint(x: x, y: arms))
+        arrow.line(to: NSPoint(x: x + p.arrowWidth / 2, y: edge))
+        arrow.line(to: NSPoint(x: x + p.arrowWidth, y: arms))
+        arrow.lineWidth = p.strokeWidth
+        color.withAlphaComponent(p.arrowOpacity).setStroke()
+        arrow.stroke()
+      }
+      if window?.firstResponder === self { TEWindowDrawing.focus(bounds, ink: color) }
+    }
+  }
+}
+
+@MainActor private final class TEWindowRockerSegments: NSSegmentedControl {
+  var palette = TEWindowPalette(finish: .silver)
+  override var wantsDefaultClipping: Bool { false }
+  override var isFlipped: Bool { false }
+  override func becomeFirstResponder() -> Bool { needsDisplay = true; return super.becomeFirstResponder() }
+  override func resignFirstResponder() -> Bool { needsDisplay = true; return super.resignFirstResponder() }
+
+  override func draw(_ dirtyRect: NSRect) {
+    let r = WindowDesign.Rocker.self
+    TEWindowDrawing.fill(bounds.insetBy(dx: -r.outsideEdge, dy: -r.outsideEdge), radius: r.radius,
+                         color: .black.withAlphaComponent(r.outsideDark))
+    TEWindowDrawing.fill(bounds, radius: r.radius, color: palette.well)
+    TEWindowDrawing.clipped(bounds, radius: r.radius) {
+      let fadeEnd = (r.upperShade - r.upperSolid) / r.upperShade
+      let gradient = NSGradient(colors: [palette.well, palette.wellShade, palette.wellShade],
+                                atLocations: [0, fadeEnd, 1], colorSpace: .sRGB)
+      gradient?.draw(in: NSRect(x: 0, y: bounds.maxY - r.upperShade, width: bounds.width, height: r.upperShade), angle: 90)
+    }
+    var left = r.inset
+    for index in 0..<segmentCount {
+      let width = self.width(forSegment: index)
+      let segment = NSRect(x: left, y: r.inset, width: width, height: bounds.height - 2 * r.inset)
+      let active = index == selectedSegment
+      if active {
+        TEWindowDrawing.fill(segment, radius: r.segmentRadius, color: palette.rockerOn)
+        TEWindowDrawing.clipped(segment, radius: r.segmentRadius) {
+          NSColor.black.withAlphaComponent(r.lowerDark).setFill()
+          NSRect(x: left, y: segment.minY, width: width, height: r.lowerEdge).fill()
+        }
+      }
+      let ink = active ? palette.rockerOnInk : palette.rockerOffInk
+      TEWindowDrawing.text(TEWindowDrawing.text(label(forSegment: index) ?? "", color: ink), in: segment)
+      left += width
+    }
+    if window?.firstResponder === self { TEWindowDrawing.focus(bounds, ink: palette.lightInk) }
+  }
+}
+
+/// AppKit handles input and accessibility. The lever machine keeps the detent selection consistent.
+@MainActor public final class TEWindowRocker: NSView {
+  private let segments: TEWindowRockerSegments
+  private let machine: TELeverMachine
+  private let size: NSSize
+  public var onSelection: ((Int) -> Void)?
+  public var selectedSegment: Int { segments.selectedSegment }
+
+  public init(labels: [String], selected: Int, finish: TEWindowFrame.Finish = .silver) {
+    let r = WindowDesign.Rocker.self
+    var params = TEControlParameters.d26.lever
+    params.positions = max(1, labels.count)
+    machine = TELeverMachine(selected: selected, params: params, clock: TESystemClock())
+    let widths = labels.map { max(r.segmentMinWidth, ceil(TEWindowDrawing.text($0, color: .black).size().width + 2 * r.textPad)) }
+    size = NSSize(width: widths.reduce(2 * r.inset, +), height: r.height)
+    segments = TEWindowRockerSegments(labels: labels, trackingMode: .selectOne, target: nil, action: nil)
+    super.init(frame: NSRect(origin: .zero, size: size))
+    segments.palette = TEWindowPalette(finish: finish)
+    segments.focusRingType = .none
+    segments.target = self
+    segments.action = #selector(selectNativeSegment)
+    segments.selectedSegment = machine.selected
+    for (index, width) in widths.enumerated() { segments.setWidth(width, forSegment: index) }
+    segments.frame = bounds
+    segments.autoresizingMask = [.width, .height]
+    addSubview(segments)
+  }
+
+  @available(*, unavailable) required init(coder: NSCoder) { fatalError("init(coder:) is unsupported") }
+  public override var intrinsicContentSize: NSSize { size }
+  public override var fittingSize: NSSize { size }
+
+  public func selectDetent(_ index: Int) {
+    machine.setSelected(index)
+    segments.selectedSegment = machine.selected
+    segments.needsDisplay = true
+  }
+
+  @objc private func selectNativeSegment() {
+    selectDetent(segments.selectedSegment)
+    onSelection?(selectedSegment)
+  }
+}
+#endif

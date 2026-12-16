@@ -88,7 +88,8 @@ type dbRow struct {
 	timed                  bool
 	durMs, ttftMs, firstAt int64
 	// linked: the request also sits in a Claude Code transcript (an OpenCode claude-agent row naming its session), which
-	// counts it: this source leaves it out, or takes it out when it was counted before its link was written.
+	// counts it while the Claude history is admitted: this source then leaves it out, or takes it out when it was
+	// counted before its link was written.
 	linked bool
 }
 
@@ -339,7 +340,7 @@ func (l *PerfLedger) scanDB(path, source, parser, anchor, postClear string, now 
 		if r.rowid > c.RowID {
 			c.RowID = r.rowid
 		}
-		if r.linked {
+		if r.linked && l.claudeCounts(r) {
 			// The Claude transcript counts it. Counted before its link was read: take it out, once.
 			l.uncountLinked(&c, source, parser, r, since)
 			continue
