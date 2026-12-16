@@ -1140,7 +1140,10 @@ func applyNative(r *Report, p Paths, now time.Time) {
 		e, ok = nativeJoin(p, x, e, ok, now)
 		bal := s.balance(x.Provider)
 		var revisionWindows []Window
+		expired := false
+		accountCount := len(r.Accounts)
 		if ok {
+			expired = e.expiredQuotaReading || expiredQuotaWindows(e.Windows, e.ObservedAt, now, "", true)
 			revisionWindows = append([]Window(nil), e.Windows...)
 			e.Windows = visibleQuotaWindows(e.Windows, e.ObservedAt, now)
 		}
@@ -1218,6 +1221,22 @@ func applyNative(r *Report, p Paths, now time.Time) {
 			}
 		}
 		r.Sources = append(r.Sources, st)
+		if len(r.Accounts) > accountCount {
+			r.Accounts[accountCount].expiredQuotaReading = expired
+		} else if ok && x.Blocked == "" && (st.Status == "empty" || st.Status == "stale") &&
+			e.Status == "ok" && !e.ObservedAt.After(now) {
+			account := Account{Source: st.Source, Plan: e.Plan, ObservedAt: e.ObservedAt,
+				Via: "native", Subscription: e.binding("api-key"), expiredQuotaReading: expired}
+			// API balances have an independent deadline. Carry only a past balance
+			// from this admitted capture for rows to withdraw and classify.
+			if x.Provider == "deepseek" && bal != nil && !bal.ObservedAt.IsZero() &&
+				!now.Before(bal.ObservedAt.Add(QuotaWindowKeep)) {
+				account.Credits = bal
+			}
+			if expired || account.Credits != nil {
+				r.expiredAccounts = append(r.expiredAccounts, account)
+			}
+		}
 		if ok && len(revisionWindows) > 0 {
 			r.RevisionAccounts = append(r.RevisionAccounts, Account{Source: st.Source, Plan: e.Plan, ObservedAt: e.ObservedAt,
 				Windows: []Window{}, RevisionWindows: revisionWindows, Via: "native", Subscription: e.binding("api-key"),
@@ -1360,7 +1379,7 @@ func nativeJoin(p Paths, x Selection, e codexbarEntry, ok bool, now time.Time) (
 		!readingGenerationAccepted(p, x.Provider, e.ReadingGeneration, "") {
 		ok = false
 	}
-	if ok && (e.Status == "ok" || len(e.Windows) != 0) && !captureAllowed(p, x.Provider, e.Admission, false) {
+	if ok && (e.Status == "ok" || len(e.Windows) != 0 || e.expiredQuotaReading) && !captureAllowed(p, x.Provider, e.Admission, false) {
 		ok = false
 	}
 	return e, ok

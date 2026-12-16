@@ -2496,7 +2496,16 @@
     {
       "file": "WireConsentFacts.json",
       "type": "WireConsentFacts",
-      "optional": [],
+      "optional": [
+        {
+          "field": "firstRunUsage",
+          "omission": true,
+          "null": true,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "coalesced"
+        }
+      ],
       "required": [
         "consentTextVersion",
         "scopes"
@@ -2723,6 +2732,26 @@
       "required": [
         "jsonrpc",
         "error"
+      ]
+    },
+    {
+      "file": "WireFirstRunUsage.json",
+      "type": "WireFirstRunUsage",
+      "optional": [
+        {
+          "field": "afterDone",
+          "omission": true,
+          "null": true,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "coalesced"
+        }
+      ],
+      "required": [
+        "title",
+        "quota",
+        "usage",
+        "toolHistory"
       ]
     },
     {

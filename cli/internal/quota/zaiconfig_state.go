@@ -249,6 +249,7 @@ func zaiConfigCachedEntryScope(s zaiConfigState, now time.Time, generation, scop
 		e.ErrorCode = s.ErrorCode
 		e.Error = zaiConfigNext(availability)
 	}
+	e.expiredQuotaReading = expiredQuotaWindows(e.Windows, e.ObservedAt, now, "", true)
 	e.Windows = decideDisplay(displayReading{windows: e.Windows, lastGoodAt: e.ObservedAt},
 		displayAttempt{}, now, displayBoundary{}).windows
 	return e

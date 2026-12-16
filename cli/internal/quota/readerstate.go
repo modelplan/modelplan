@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 
@@ -975,9 +976,14 @@ func readerString(s string) *string {
 func managedRowsAccount(provider, key string, a *Account, cache string, now time.Time, identityOff bool) rows.AccountInput {
 	// Evaluate only the freshly decoded cache copy, never the legacy Report or
 	// a persisted file. This reuses the quota window arithmetic/reset handling.
+	if provider == "claude" || provider == "gemini" {
+		// Older cache entries cannot establish plan-wide scope.
+		a.Windows = slices.DeleteFunc(slices.Clone(a.Windows), func(w Window) bool { return !w.ScopeKnown })
+	}
+	expired := expiredQuotaWindows(a.Windows, a.ObservedAt, now, a.Pool, true)
 	a.Windows = visibleQuotaWindows(a.Windows, a.ObservedAt, now)
 	Evaluate(a, now)
-	out := rows.AccountInput{ToolID: provider, ProfileKey: key, Source: a.Source, Route: rows.RouteSavedLoginAPI, PlanID: a.Plan, Beta: true}
+	out := rows.AccountInput{ToolID: provider, ProfileKey: key, Source: a.Source, Route: rows.RouteSavedLoginAPI, PlanID: a.Plan, Beta: true, ExpiredQuotaReading: expired}
 	if !identityOff {
 		out.SubscriptionRef = readerString(existingReaderSubscription(cache, provider, a.Subscription))
 	}
@@ -986,9 +992,6 @@ func managedRowsAccount(provider, key string, a *Account, cache string, now time
 		out.Credits = &rows.CreditsInput{Balance: c.Balance, Unit: c.Unit, Currency: c.Currency, Peak: c.Peak, PeakSince: c.PeakSince, ObservedAt: readerTime(c.ObservedAt), KeepUntil: retentionCeiling(c.ObservedAt)}
 	}
 	for _, w := range a.Windows {
-		if (provider == "claude" || provider == "gemini") && !w.ScopeKnown {
-			continue
-		}
 		if provider == "claude" && !displayWindowCurrent(w, a.ObservedAt, now) {
 			continue
 		}
@@ -1102,6 +1105,7 @@ func applyManaged(r *Report, p Paths, provider string, now time.Time) {
 					}
 				}
 			}
+			a.expiredQuotaReading = expiredQuotaWindows(a.Windows, a.ObservedAt, now, a.Pool, true)
 			a.Windows = visibleQuotaWindows(a.Windows, a.ObservedAt, now)
 			key := e.ProfileKey
 			if a.Subscription != nil && a.Subscription.Ref != "" {

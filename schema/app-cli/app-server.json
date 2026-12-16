@@ -3062,6 +3062,16 @@
         "consentTextVersion": {
           "type": "integer"
         },
+        "firstRunUsage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FirstRunUsage"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "scopes": {
           "items": {
             "$ref": "#/$defs/ConsentScope"
@@ -3711,6 +3721,43 @@
       "required": [
         "code",
         "at"
+      ],
+      "type": "object"
+    },
+    "FirstRunUsage": {
+      "additionalProperties": false,
+      "properties": {
+        "afterDone": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Text"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "quota": {
+          "$ref": "#/$defs/Text"
+        },
+        "title": {
+          "$ref": "#/$defs/Text"
+        },
+        "toolHistory": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Text"
+          },
+          "type": "object"
+        },
+        "usage": {
+          "$ref": "#/$defs/Text"
+        }
+      },
+      "required": [
+        "title",
+        "quota",
+        "usage",
+        "toolHistory"
       ],
       "type": "object"
     },
