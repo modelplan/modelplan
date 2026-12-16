@@ -15,6 +15,7 @@ import ModelPlanOfficialDock
 import ModelPlanDockResources
 import ModelPlanCommunityHost
 import ModelPlanEngineClient
+import ModelPlanWire
 
 /// Geometry returned by an injected appearance, already scaled in view-local points.
 struct DockHoverStation {
@@ -256,6 +257,9 @@ struct DockHelpInteraction: Equatable {
     var teGlanceOpen = false {
         didSet { if oldValue != teGlanceOpen { updateTEKeyLamp() } }
     }
+    var teSurface: (() -> TEEngineSurfaces.Display?)?
+    var teRestRequested: (() -> Void)?
+    private var mediumShells: [ObjectIdentifier: TEWidgetMediumFace.ShellCache] = [:]
     private var teWindowOpen: Bool { ignitionCockpitState != .closed || teGlanceOpen }
     private func updateTEKeyLamp() {
         for view in [dockView] + alternateViews { view.setTEWidgetDeckOpen(teWindowOpen) }
@@ -1337,7 +1341,9 @@ struct DockHelpInteraction: Equatable {
             guard let self, self.permitted, !self.retired, !self.rendering else { return }
             switch action {
             case .subscription, .notice: break // Refresh is bound only after scope and floor admission.
-            case .overflow: self.openConsole()
+            case .overflow:
+                if self.preferences.size == .medium, self.teSurface?() != nil { self.teRestRequested?() }
+                else { self.openConsole() }
             }
         }
         dockView.permitsAction = { [weak self] _, source in
@@ -1582,6 +1588,10 @@ struct DockHelpInteraction: Equatable {
         refreshDockContent()
     }
     /// Called by the accepted engine-state consumer; adds no reader or timer.
+    func refreshTESurfaces() {
+        lastPassKey = nil
+        refreshDockContent()
+    }
     public func refreshDockContent() {
         guard !retired else { return }
         workingSignals = [:]
@@ -1752,6 +1762,52 @@ struct DockHelpInteraction: Equatable {
         func applyTE(_ view: DockInstrumentView, _ oriented: SettingsPreferences) throws -> StaticDockGeometry {
             let side: CGFloat = oriented.size == .small ? 48 : oriented.size == .large ? 64 : 56
             let horizontal = oriented.dockEdge == .top || oriented.dockEdge == .bottom
+            if oriented.size == .medium, let wire = teSurface?() {
+                let surface = wire.surfaces.widget
+                let face = TEWidgetMediumFace(surface: surface, chinese: oriented.language == .chinese,
+                    dark: Self.teWidgetIsDark(oriented.te.appearance, in: view), unread: wire.unread,
+                    open: teWindowOpen, now: now, horizontal: horizontal, marks: { [weak view] key in
+                        Self.teVendorMark(key, zaiMarkEnabled: view?.zaiMarkEnabled == true)
+                    }, topMark: Self.teWidgetTopMark, font: Self.teWidgetFont)
+                let layout = face.layout
+                let key = ObjectIdentifier(view)
+                let cache = mediumShells[key] ?? TEWidgetMediumFace.ShellCache()
+                mediumShells[key] = cache
+                let slots = zip(zip(surface.rows, layout.tiles), face.spoken).enumerated().map { index, data in
+                    let ((row, rect), spoken) = data
+                    let action: DockInstrumentAction?
+                    switch row.kind {
+                    case .subscription where !row.memberId.isEmpty: action = .subscription(row.memberId)
+                    case .rest: action = .overflow
+                    default: action = nil
+                    }
+                    return DockInstrumentView.SurfaceSlot(id: row.memberId.isEmpty ? String(index) : row.memberId,
+                        rect: rect, spoken: spoken, action: action, addsSubscription: row.kind == .add)
+                }
+                let targets = slots.compactMap { slot -> String? in
+                    guard case .subscription(let member)? = slot.action else { return nil }
+                    return member
+                }
+                let retained = rows.filter { targets.contains($0.subscriptionID) }
+                try view.applyTESurface(retained, layout: layout, slots: slots, locale: oriented.language.rawValue,
+                    sentence: face.sentence, notices: presentationNotices,
+                    paint: { scale in try? face.draw(shell: cache, scale: scale) },
+                    setKeyOpen: { face.open = $0 })
+                var geometry = StaticDockGeometry(hoverRects: layout.tiles, consoleButton: layout.topKey)
+                try geometry.registerSliver(hullBounds: layout.body, expandedSize: layout.body.size,
+                    edge: oriented.dockEdge, parameters: sliverParameters, scale: sliverParameters.sizeScales.medium)
+                let length = horizontal ? layout.body.width : layout.body.height
+                for slot in slots {
+                    guard case .subscription(let id)? = slot.action else { continue }
+                    let start = Double((horizontal ? slot.rect.minX : slot.rect.minY) / length)
+                    let end = Double((horizontal ? slot.rect.maxX : slot.rect.maxY) / length)
+                    geometry.noticeStationBySubscription[id] = id
+                    geometry.noticeStationPositions[id] = (start + end) / 2
+                    geometry.quotaPitchRanges[id] = start...end
+                    geometry.quotaPitchSpans[id] = start...end
+                }
+                return geometry
+            }
             let tape = teTapePreview
             let displayTime = tape ?? now
             let samples = rows.filter { $0.pluginRing == nil }.map { row -> DockInstrumentReading in

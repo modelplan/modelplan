@@ -16,7 +16,7 @@ import ModelPlanWire
     private let chinese: Bool
     private let dark: Bool
     private let unread: Bool
-    private let open: Bool
+    var open: Bool
     private let now: Date
     private let marks: (String) -> NSImage?
     private let topMark: NSImage?

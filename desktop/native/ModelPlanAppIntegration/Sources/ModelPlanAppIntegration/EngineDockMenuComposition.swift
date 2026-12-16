@@ -26,6 +26,9 @@ public struct EngineMenuRefreshResult {
     public let provider: EngineDockMenuProvider
     public let dock: StaticDockPreviewHost
     private let adapter: EngineDockContentProvider
+    private lazy var teSurfaces = TEEngineSurfaces(store: store, client: client,
+        seen: { [weak self] in self?.seenSubscriptions?.ids },
+        onChange: { [weak self] in self?.dock.refreshTESurfaces() })
     /// D466: the content provider that owns the shared news clock (the cockpit's news bridge asks it).
     var contentProvider: EngineDockContentProvider { adapter }
     private let admittedCache = HostPairedContentCache()
@@ -161,6 +164,7 @@ public struct EngineMenuRefreshResult {
     public func applySettings(_ value: SettingsApplication) {
         latestSettings = value
         setLanguage(value.snapshot.preferences.language.rawValue)
+        teSurfaces.configure(value.snapshot.preferences)
         dock.apply(value)
         settingsDidChange?(value)
         menuDidChange?()
@@ -191,6 +195,7 @@ public struct EngineMenuRefreshResult {
         adapter.teWidgetEnabled = true
         dock = ProductionDockFactory.community(createsNativePanels: createsNativePanels, nativeEnvironment: dockEnvironment, currentDate: { clock.now() }, edition: edition)
         adapter.bindDockMenuTracking(dock)
+        dock.teSurface = { [weak self] in self?.teSurfaces.display }
         // Master spec §2.1 (D474): the card's 今天 row reads the same `cost.daily` sums as the cockpit.
         adapter.todayFigures = { [weak store] ref in
             guard let sum = CockpitCostTotals.subscription(store?.snapshot.cockpit, ref: ref, range: .today, now: clock.now()) else { return nil }
@@ -512,6 +517,6 @@ public struct EngineMenuRefreshResult {
         catch { onResult?(.failure(error)) /* No automatic retry or optimistic value. */ }
     }
     func suspendDeadlines() { deadlineLifecycleSuspended = true; activityExpiryTask?.cancel(); activityExpiryTask = nil; pairedProjection.invalidate(); deadlineDriver.suspend() }
-    func resumeDeadlines() { deadlineLifecycleSuspended = false; pairedProjection.invalidate(); deadlineDriver.replace() }
+    func resumeDeadlines() { teSurfaces.setSuspended(false); deadlineLifecycleSuspended = false; pairedProjection.invalidate(); deadlineDriver.replace() }
     public func stop() async { activityExpiryTask?.cancel(); activityExpiryTask = nil; resetNotifier?.stop(); newsPresence?.stop(); newsPresence = nil; seenBinding?.stop(); seenBinding = nil; deadlineDriver.close(); dock.close(); await client.stop(); if let resetScratch { try? FileManager.default.removeItem(at:resetScratch) } }
 }

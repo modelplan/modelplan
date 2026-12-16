@@ -28,6 +28,46 @@ enum DockGripInk {
     public var requestedNozzleDiameter: CGFloat?
     public private(set) var appliedGeometryScale: CGFloat = 1
     private var teFace: TEWidgetFace?
+    /// Ordered drawing and accessibility facts supplied by the surface owner.
+    public struct SurfaceSlot {
+        public let id: String
+        public let rect: CGRect
+        public let spoken: String
+        public let action: DockInstrumentAction?
+        public let addsSubscription: Bool
+
+        public init(id: String, rect: CGRect, spoken: String, action: DockInstrumentAction?,
+                    addsSubscription: Bool = false) {
+            self.id = id; self.rect = rect; self.spoken = spoken
+            self.action = action; self.addsSubscription = addsSubscription
+        }
+    }
+    private var teSurfaceSlots: [SurfaceSlot] = []
+    private var teSurfacePaint: ((CGFloat) -> Void)?
+    private var teSurfaceKeyOpen: ((Bool) -> Void)?
+
+    public func applyTESurface(_ rows: [DockInstrumentReading], layout: TEWidgetLayout,
+                               slots: [SurfaceSlot], locale: String, sentence: String,
+                               notices: [String: DockNotice], paint: @escaping (CGFloat) -> Void,
+                               setKeyOpen: @escaping (Bool) -> Void) throws {
+        try applyCommunity(rows, locale: locale, showsPercentages: true, face: nil)
+        teSurfaceSlots = slots
+        teSurfacePaint = paint
+        teSurfaceKeyOpen = setKeyOpen
+        frame.size = layout.body.size
+        registerGripRects([layout.dragStrip], art: [layout.grip])
+        self.notices = notices.filter { readings[$0.key] != nil }
+        setAccessibilityValue(sentence.isEmpty ? nil : sentence)
+        refreshNodes()
+        needsDisplay = true
+    }
+
+    private func clearTESurface() {
+        if teSurfacePaint != nil { setAccessibilityValue(nil) }
+        teSurfaceSlots = []
+        teSurfacePaint = nil
+        teSurfaceKeyOpen = nil
+    }
     private var communityRowHeight: CGFloat = 44
     @_spi(DockResourceChecks) public var presentedNozzleDiameters: [CGFloat] { skin?.stations.map(\.diameter) ?? [] }
     /// The host resolves the destination screen even while this view is detached/collapsed.
@@ -149,7 +189,7 @@ enum DockGripInk {
         }
         CATransaction.commit()
     }
-    public var interactionProjectionAvailable: Bool { !failed && (teFace != nil || (!community && skin != nil)) }
+    public var interactionProjectionAvailable: Bool { !failed && (teSurfacePaint != nil || teFace != nil || (!community && skin != nil)) }
     /// Registered local geometry, never a second layout or an input window.
     public func interactionTargets(edge: DockEdge) -> [DockReorderTarget] {
         guard interactionProjectionAvailable else { return [] }
@@ -159,6 +199,9 @@ enum DockGripInk {
         }
     }
     private var teOverflowRect: CGRect? {
+        if teSurfacePaint != nil {
+            return teSurfaceSlots.first { if case .overflow? = $0.action { return true }; return false }?.rect
+        }
         guard let teFace, teFace.layout.hidden > 0 else { return nil }
         return teFace.layout.tiles.last
     }
@@ -402,6 +445,7 @@ enum DockGripInk {
     }
     public var registeredHullPath: CGPath? {
         guard !failed else { return nil }
+        if teSurfacePaint != nil { return CGPath(roundedRect: bounds, cornerWidth: 9, cornerHeight: 9, transform: nil) }
         if let teFace { return CGPath(roundedRect: teFace.layout.body, cornerWidth: 9, cornerHeight: 9, transform: nil) }
         guard let skin, skin.bodyPolygon.count >= 3 else { return nil }
         let path = CGMutablePath()
@@ -499,6 +543,11 @@ enum DockGripInk {
     @_spi(DockResourceChecks) public var teTapeTimeForChecks: Date? { teFace?.tapeTime }
     @_spi(DockResourceChecks) public var teKeyLampIsOnForChecks: Bool? { teFace?.deckOpen }
     public func setTEWidgetDeckOpen(_ value: Bool) {
+        if let teSurfaceKeyOpen {
+            teSurfaceKeyOpen(value)
+            needsDisplay = true
+            return
+        }
         guard var face = teFace, face.deckOpen != value else { return }
         face.deckOpen = value
         teFace = face
@@ -512,6 +561,7 @@ enum DockGripInk {
                                 face: TEWidgetFace?) throws {
         guard Set(rows.map(\.subscriptionID)).count==rows.count else{throw DockLogicError.invalidCatalogue}
         // Publish the current face and its accessibility controls as one update.
+        clearTESurface()
         teFace = face
         clearFocusedHelpExplanation();resetVisuals();registerGripRects([]);restingInstrumentImage=nil;hoverViewport=nil;imageUsesHoverViewport=false;officialRenderer=nil;self.locale=locale;community=true;communityShowsPercentages=showsPercentages;failed=false;skin=nil;image=nil;backgroundImage=nil;alphaData=nil;notices=[:];appearanceNotices=[:]
         orderedIDs=rows.map(\.subscriptionID);readings=Dictionary(uniqueKeysWithValues:rows.map{($0.subscriptionID,$0)})
@@ -531,6 +581,7 @@ enum DockGripInk {
 
     public func applyOfficial(skin:DockInstrumentSkin,rows:[DockInstrumentReading],notices:[String:DockNotice]=[:],renderer:DockInstrumentRenderer,scale:Int,locale:String,hoverViewport:CGRect?=nil,reusesPreparedMaterial:Bool=false) throws {
         guard Set(rows.map(\.subscriptionID)).count==rows.count else{throw DockLogicError.invalidCatalogue}
+        clearTESurface()
         teFace = nil
         let renderScale = presentationBackingScale ?? window.map { Int($0.backingScaleFactor) } ?? scale
         guard (1...2).contains(scale), (1...2).contains(renderScale) else{throw DockArtworkError.invalidManifest}
@@ -637,6 +688,7 @@ enum DockGripInk {
     /// ring-click holds, so the reinstalled render fades the new number in instead of popping it. A privacy
     /// withdrawal, a failed render and the view leaving its window still drop them.
     public func retireOfficialPresentation(keepingRefreshHolds: Bool = false) {
+        clearTESurface()
         teFace = nil
         if !keepingRefreshHolds { readoutHolds = [:]; refreshSweepRing = nil }
         setAccessibilityValue(nil)
@@ -648,7 +700,7 @@ enum DockGripInk {
         workingLayerParents.values.forEach { $0.removeFromSuperlayer() }; workingLayerParents = [:]
         needsDisplay = true
     }
-    public func dispose(){teFace=nil;ringPress=nil;readoutHolds=[:];refreshSweepRing=nil;onNozzlePosesChanged=nil;onEscape=nil;setAccessibilityValue(nil);clearFocusedHelpExplanation();onHelpFocusChanged=nil;onHelpPointerMoved=nil;registeredGripRects=[];registeredGripArtRects=[];appearanceNotices=[:];nozzleEventDelegate?.cancelNozzle();nozzleEventDelegate=nil;keyboardTargetID=nil;backgroundDragDelegate?.cancelBackgroundMove();backgroundDragDelegate=nil;permitsAction=nil;if let edgeTracking{removeTrackingArea(edgeTracking);self.edgeTracking=nil};clearObservers();resetVisuals();failed=true;workingLayerParents.values.forEach{$0.removeFromSuperlayer()};workingLayerParents=[:];nodes=[:];readings=[:];orderedIDs=[];image=nil;restingInstrumentImage=nil;backgroundImage=nil;alphaData=nil;setAccessibilityChildren([]);onAction=nil;onEmptyAction=nil;permitsEmptyAction=nil;onEmptyHover=nil;emptyHovered=false;onVisualReset=nil}
+    public func dispose(){clearTESurface();teFace=nil;ringPress=nil;readoutHolds=[:];refreshSweepRing=nil;onNozzlePosesChanged=nil;onEscape=nil;setAccessibilityValue(nil);clearFocusedHelpExplanation();onHelpFocusChanged=nil;onHelpPointerMoved=nil;registeredGripRects=[];registeredGripArtRects=[];appearanceNotices=[:];nozzleEventDelegate?.cancelNozzle();nozzleEventDelegate=nil;keyboardTargetID=nil;backgroundDragDelegate?.cancelBackgroundMove();backgroundDragDelegate=nil;permitsAction=nil;if let edgeTracking{removeTrackingArea(edgeTracking);self.edgeTracking=nil};clearObservers();resetVisuals();failed=true;workingLayerParents.values.forEach{$0.removeFromSuperlayer()};workingLayerParents=[:];nodes=[:];readings=[:];orderedIDs=[];image=nil;restingInstrumentImage=nil;backgroundImage=nil;alphaData=nil;setAccessibilityChildren([]);onAction=nil;onEmptyAction=nil;permitsEmptyAction=nil;onEmptyHover=nil;emptyHovered=false;onVisualReset=nil}
     private func resetVisuals(keepingWorkingEffects:Bool=false){teActivityTimer?.invalidate();teActivityTimer=nil;hotGlow?.removeFromSuperlayer();hotGlow=nil;hotNozzleForChecks=nil;hoveredGripIndex=nil;updateGripEmphasis();cancelRefreshSweep();setNozzlePoses([:]);noticePulseLayers.forEach { $0.removeAllAnimations(); $0.removeFromSuperlayer() }; noticePulseLayers=[]
         guard !keepingWorkingEffects else{return}
         onVisualReset?();for parent in workingLayerParents.values{parent.sublayers?.forEach{$0.removeFromSuperlayer()}}}
@@ -870,6 +922,11 @@ enum DockGripInk {
     }
     public override func viewDidChangeEffectiveAppearance(){super.viewDidChangeEffectiveAppearance();invalidatePresentation()}
     public override func draw(_ dirtyRect:NSRect){
+        if !failed, let teSurfacePaint {
+            NSColor.clear.setFill(); dirtyRect.fill(using: .copy)
+            teSurfacePaint(window?.backingScaleFactor ?? CGFloat(presentationBackingScale ?? 2))
+            return
+        }
         if !failed, let teFace {
             NSColor.clear.setFill(); dirtyRect.fill(using: .copy)
             teFace.draw(order: orderedIDs, readings: readings, activityTime: teActivityTimeForChecks ?? Date().timeIntervalSince1970)
@@ -946,6 +1003,9 @@ enum DockGripInk {
         text.draw(in:g.text)
     }
     private func stationRect(_ id:String)->CGRect? {
+        if teSurfacePaint != nil {
+            return teSurfaceSlots.first { $0.action == .subscription(id) }?.rect
+        }
         if let teFace, let index = orderedIDs.firstIndex(of: id) {
             return teFace.layout.tiles.indices.contains(index) ? teFace.layout.tiles[index] : nil
         }
@@ -959,6 +1019,7 @@ enum DockGripInk {
         return CGRect(x:s.centre.x-s.diameter/2-origin.x,y:s.centre.y-s.diameter/2-origin.y,width:s.diameter,height:s.diameter)
     }
     private var emptyStationRect: CGRect? {
+        if teSurfacePaint != nil { return teSurfaceSlots.first(where: \.addsSubscription)?.rect }
         if let teFace { return !failed && orderedIDs.isEmpty ? teFace.layout.tiles.first : nil }
         if community {
             // D57/D321: the neutral edition has no skin; with no rows its one empty row is the station (same hit size as a row).
@@ -1022,7 +1083,21 @@ enum DockGripInk {
             nodes[key]=node;children.append(node);used.insert(key)
             if oldValue != value {NSAccessibility.post(element:node,notification:.valueChanged)}
         }
-        for id in orderedIDs {guard let reading=readings[id],let rect=stationRect(id) else{continue}
+        if teSurfacePaint != nil {
+            for slot in teSurfaceSlots where !slot.addsSubscription {
+                if let action = slot.action {
+                    append("surface." + slot.id, slot.spoken, nil, "", slot.rect, action)
+                } else {
+                    let node = DockInstrumentAXNode()
+                    node.setAccessibilityRole(.staticText)
+                    node.setAccessibilityParent(self)
+                    node.setAccessibilityLabel(slot.spoken)
+                    node.setAccessibilityFrameInParentSpace(accessibilityParentRect(slot.rect))
+                    children.append(node)
+                }
+            }
+        }
+        for id in teSurfacePaint == nil ? orderedIDs : [] {guard let reading=readings[id],let rect=stationRect(id) else{continue}
             let stale = reading.dataState == .stale ? (reading.unavailableReason ?? (locale.hasPrefix("zh") ? "部分读数已过期" : "Some readings are stale")) : nil
             // B4f: a plugin ring draws its number alone; VoiceOver still reads what it measures ("内存 77%").
             let spoken=reading.pluginRing?.accessibilityReadout ?? teFace?.accessibilityReadout(reading) ?? reading.readout
@@ -1046,7 +1121,7 @@ enum DockGripInk {
         if let rect = emptyStationRect {
             let key = "empty", node = nodes[key] ?? DockInstrumentAXNode(), zh = locale.hasPrefix("zh")
             node.setAccessibilityRole(.button); node.setAccessibilityParent(self); node.setAccessibilityEnabled(onEmptyAction != nil)
-            node.setAccessibilityIdentifier("dock.empty"); node.setAccessibilityLabel(zh ? "未检测到订阅" : "No subscriptions found")
+            node.setAccessibilityIdentifier("dock.empty"); node.setAccessibilityLabel(teSurfaceSlots.first(where: \.addsSubscription)?.spoken ?? (zh ? "未检测到订阅" : "No subscriptions found"))
             node.setAccessibilityHelp(zh ? "打开设置以连接订阅" : "Open Settings to connect a subscription")
             node.setAccessibilityFrameInParentSpace(accessibilityParentRect(rect))
             node.press = { [weak self, weak node] in
@@ -1092,7 +1167,7 @@ enum DockGripInk {
     }
     public func isPainted(atLocal local:NSPoint)->Bool {
         guard !isHiddenOrHasHiddenAncestor,bounds.contains(local),!failed else{return false}
-        if teFace != nil { return registeredHullPath?.contains(local) == true }
+        if teFace != nil || teSurfacePaint != nil { return registeredHullPath?.contains(local) == true }
         if community{return true}
         // This tests only this view's painted raster. The containing window's native route is a separate gate.
         let painted = restingPaintFrame
@@ -1248,6 +1323,7 @@ enum DockGripInk {
         return super.menu(for:event)
     }
     private func pointerAction(atLocal p:NSPoint)->DockInstrumentAction?{
+        if teSurfacePaint != nil { return teSurfaceSlots.first { $0.rect.contains(p) }?.action }
         if teOverflowRect?.contains(p) == true { return .overflow }
         if let skin,!community {
             let global=CGPoint(x:p.x+layoutOrigin.x,y:p.y+layoutOrigin.y)

@@ -58,7 +58,7 @@ final class TEWidgetMediumFaceTests: XCTestCase {
     private func fixture() throws -> Source {
         let base = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let file = base.appendingPathComponent("schema/app-cli/surfaces/scenes.json")
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
