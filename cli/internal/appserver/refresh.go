@@ -88,13 +88,12 @@ type RefreshScheduler struct {
 	observations   observeRing
 	observeLogged  string // the outcome codes observe-decisions.json holds
 	// The read schedule (read_schedule.go), guarded by mu.
-	quietUntil    time.Time // end of the quiet time after a wake
-	quietEnded    bool      // the user acted in it: updates flow again
-	woke          bool      // the next automatic read follows a wake
-	networkLostAt time.Time // zero while there is a route
-	failures      map[string]failureRecord
-	asked         map[string]bool // tools the user asked for since their last read began
-	parked        func(idle bool) // tests: the worker is about to wait
+	quietUntil    time.Time        // end of the quiet time after a wake
+	quietEnded    bool             // the user acted in it: updates flow again
+	woke          bool             // the next automatic read follows a wake
+	networkLostAt time.Time        // zero while there is a route
+	asked         map[string]Stamp // consent stamp of a user request made during a read
+	parked        func(idle bool)  // tests: the worker is about to wait
 }
 
 func (s *RefreshScheduler) now() time.Time {
@@ -128,7 +127,7 @@ const observeEvery = 30 * time.Second
 
 func NewRefreshScheduler(ctx context.Context, config RefreshConfig) *RefreshScheduler {
 	ctx, cancel := context.WithCancel(ctx)
-	s := &RefreshScheduler{config: config, ctx: ctx, cancel: cancel, done: make(chan struct{}), scheduled: map[string]refreshJob{}, wake: make(chan struct{}, 1), pending: map[string]time.Time{}, credentialWait: map[string]bool{}, observeDone: make(chan struct{}), autoWake: make(chan struct{}, 1), observeWake: make(chan struct{}, 1), autoNext: map[string]time.Time{}, autoReason: map[string]wire.MemberRefreshReason{}, autoLast: map[string]time.Time{}, requested: map[string]bool{}, failures: map[string]failureRecord{}, asked: map[string]bool{}, parked: config.parked}
+	s := &RefreshScheduler{config: config, ctx: ctx, cancel: cancel, done: make(chan struct{}), scheduled: map[string]refreshJob{}, wake: make(chan struct{}, 1), pending: map[string]time.Time{}, credentialWait: map[string]bool{}, observeDone: make(chan struct{}), autoWake: make(chan struct{}, 1), observeWake: make(chan struct{}, 1), autoNext: map[string]time.Time{}, autoReason: map[string]wire.MemberRefreshReason{}, autoLast: map[string]time.Time{}, requested: map[string]bool{}, asked: map[string]Stamp{}, parked: config.parked}
 	go s.work()
 	return s
 }
@@ -279,7 +278,7 @@ func (s *RefreshScheduler) request(ctx context.Context, p wire.RefreshRequestPar
 					return nil, stamp, ProtocolError{wire.CodeConsentChanged}
 				}
 				if !automatic {
-					s.userActed(key)
+					s.userActed(key, stamp)
 				}
 				at := plan.Deadline(!automatic)
 				if unifiedReader(key) {

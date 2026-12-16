@@ -56,7 +56,7 @@ func (s *RefreshScheduler) automaticPass(first bool, previous *Stamp) time.Time 
 		}
 		s.mu.Unlock()
 		*previous = stamp
-		s.forgetFailures(s.paths(admission, ticket).Cache, liveRefreshScopes(admission.State(), admission.Mode()))
+		s.forgetFailures(s.paths(admission, ticket).Cache, liveRefreshScopes(admission.State(), admission.Mode()), stamp)
 	}
 	state, mode := admission.State(), admission.Mode()
 	scopes := liveRefreshScopes(state, mode)

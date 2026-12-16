@@ -123,7 +123,7 @@ func (s *RefreshScheduler) admit(job *refreshJob) bool {
 // updates and settles the failure count. The reader's own lock and budget still apply.
 func (s *RefreshScheduler) UserRead(ctx context.Context, paths quota.Paths, scope string, stamp Stamp, read func(context.Context, time.Time) error) error {
 	s.mu.Lock()
-	s.userActed(refreshSource(scope))
+	s.userActed(refreshSource(scope), stamp)
 	settle := s.beginRead(paths.Cache, scope, stamp, true)
 	s.mu.Unlock()
 	return s.settled(ctx, paths, scope, read, settle)
@@ -138,9 +138,9 @@ func (s *RefreshScheduler) settled(ctx context.Context, paths quota.Paths, scope
 // userActed ends the withholding of updates: what the user asked for is shown at once. Automatic
 // reads still wait for the quiet time to end. An automatic read of tool that is already running
 // then answers the user too, so its failure is shown. The caller holds s.mu.
-func (s *RefreshScheduler) userActed(tool string) {
+func (s *RefreshScheduler) userActed(tool string, stamp Stamp) {
 	s.quietEnded = true
-	s.asked[tool] = true
+	s.asked[tool] = stamp
 }
 
 // HoldUpdates reports whether ordinary view updates wait for the end of the quiet time. The worker
@@ -168,45 +168,55 @@ func (s *RefreshScheduler) endQuiet(now time.Time) bool {
 // count is read again when a read settles. The caller holds s.mu.
 func (s *RefreshScheduler) beginRead(cache, scope string, stamp Stamp, manual bool) func(refreshOutcome, bool) {
 	definition, _ := consent.Definition(scope)
-	if definition.Class == consent.Local {
+	if definition.Class == consent.Local || cache == "" {
 		return func(refreshOutcome, bool) {}
 	}
 	tool := definition.Tool
-	before := s.failureRecord(cache, tool)
+	fence := fenceOf(stamp)
 	mark := failureRecord{Withheld: true}
+	var before failureRecord
 	if !manual {
 		delete(s.asked, tool)
-		if before.Streak == 0 {
-			s.setFailureRecord(cache, tool, mark)
-		}
+		_ = consent.Publish(fence, func() error {
+			before = readFailureRecord(cache, tool)
+			if before.Streak == 0 && before != mark {
+				return writeFailureRecord(cache, tool, mark)
+			}
+			return nil
+		})
 	}
 	return func(outcome refreshOutcome, interrupted bool) {
-		current := stampOfFence(consent.Capture().Fence()) == stamp
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if !current {
-			// Permission changed during the read: its result says nothing about the next grant.
-			s.setFailureRecord(cache, tool, failureRecord{})
-			return
-		}
 		if interrupted {
 			return
 		}
-		switch outcome {
-		case refreshSucceeded:
-			s.setFailureRecord(cache, tool, failureRecord{})
-		case refreshFailed:
-			if manual || s.asked[tool] || s.failureRecord(cache, tool).Streak > 0 {
-				// Shown. After a failure the user saw, an automatic one is not a first one.
-				s.setFailureRecord(cache, tool, failureRecord{Streak: 2})
-			} else {
-				s.setFailureRecord(cache, tool, failureRecord{Streak: 1, Withheld: true})
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		// Serialize the count update with consent changes, so a completed withdrawal
+		// cannot be followed by a write from the withdrawn grant.
+		_ = consent.Publish(fence, func() error {
+			current := readFailureRecord(cache, tool)
+			next := current
+			switch outcome {
+			case refreshSucceeded:
+				next = failureRecord{}
+			case refreshFailed:
+				requestStamp, requested := s.asked[tool]
+				if manual || (requested && requestStamp == stamp) || current.Streak > 0 {
+					// After a failure the user saw, an automatic one is not a first one.
+					next = failureRecord{Streak: 2}
+				} else {
+					next = failureRecord{Streak: 1, Withheld: true}
+				}
+			default:
+				if !manual && current == mark {
+					next = before
+				}
 			}
-		default:
-			if !manual && s.failureRecord(cache, tool) == mark {
-				s.setFailureRecord(cache, tool, before)
+			if current != next {
+				return writeFailureRecord(cache, tool, next)
 			}
-		}
+			return nil
+		})
 	}
 }
 
@@ -221,7 +231,7 @@ func (s *RefreshScheduler) WithholdFirstFailures(in *rows.Input, cache string) {
 		p := &in.Profiles[i]
 		if p.LatestAttempt != rows.AttemptResultFailed || p.LastFailure == nil || p.ObservedAt == nil || !hasValue(in.Accounts, p) ||
 			p.LoginChanged || p.GenerationChanged || !withholdable(p.LastFailure.Code) ||
-			!s.failureRecord(cache, p.ToolID).Withheld {
+			!readFailureRecord(cache, p.ToolID).Withheld {
 			continue
 		}
 		p.LatestAttempt, p.LastFailure = rows.AttemptResultSucceeded, nil
@@ -251,7 +261,10 @@ func withholdable(code string) bool {
 }
 
 // forgetFailures drops the records of tools without a live grant.
-func (s *RefreshScheduler) forgetFailures(cache string, live []string) {
+func (s *RefreshScheduler) forgetFailures(cache string, live []string, stamp Stamp) {
+	if cache == "" {
+		return
+	}
 	granted := map[string]bool{}
 	for _, scope := range live {
 		if definition, _ := consent.Definition(scope); definition.Class != consent.Local {
@@ -260,66 +273,57 @@ func (s *RefreshScheduler) forgetFailures(cache string, live []string) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, definition := range consent.Definitions() {
-		if definition.Class != consent.Local && !granted[definition.Tool] {
-			s.setFailureRecord(cache, definition.Tool, failureRecord{})
+	_ = consent.Publish(fenceOf(stamp), func() error {
+		for _, definition := range consent.Definitions() {
+			if definition.Class != consent.Local && !granted[definition.Tool] {
+				_ = os.Remove(failureRecordPath(cache, definition.Tool))
+			}
 		}
-	}
+		return nil
+	})
 }
 
 func failureRecordPath(cache, tool string) string {
 	return quota.ReadSchedulePath(cache, tool)
 }
 
-// failureRecord reads the count once per engine: the engine ends with every sleep, so the failure
-// before a sleep and the one after it are two in a row. The caller holds s.mu.
-func (s *RefreshScheduler) failureRecord(cache, tool string) failureRecord {
-	if record, loaded := s.failures[tool]; loaded {
-		return record
+// The persisted record is also the live source for the streak and row mask.
+// Shared consent cleanup erases it even when this process misses a withdrawal.
+func readFailureRecord(cache, tool string) failureRecord {
+	if cache == "" || !consent.ValidTool(tool) {
+		return failureRecord{}
 	}
 	var record failureRecord
-	if cache != "" && consent.ValidTool(tool) {
-		if b, err := os.ReadFile(failureRecordPath(cache, tool)); err == nil && json.Unmarshal(b, &record) != nil {
-			record = failureRecord{}
-		}
+	b, err := os.ReadFile(failureRecordPath(cache, tool))
+	if err != nil || json.Unmarshal(b, &record) != nil {
+		return failureRecord{}
 	}
-	s.failures[tool] = record
 	return record
 }
 
-// setFailureRecord: a write that fails leaves this engine's count right; a later engine may then
-// show a first failure. The caller holds s.mu.
-func (s *RefreshScheduler) setFailureRecord(cache, tool string, record failureRecord) {
-	if s.failureRecord(cache, tool) == record {
-		return
-	}
-	s.failures[tool] = record
-	if cache == "" {
-		return
-	}
+// The caller holds the consent publication lock for this grant.
+func writeFailureRecord(cache, tool string, record failureRecord) error {
 	path := failureRecordPath(cache, tool)
 	if record == (failureRecord{}) {
-		_ = os.Remove(path)
-		return
+		return os.Remove(path)
 	}
-	if os.MkdirAll(filepath.Dir(path), 0700) != nil {
-		return
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
 	}
 	b, _ := json.Marshal(record)
 	f, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
 	if err != nil {
-		return
+		return err
 	}
+	defer os.Remove(f.Name())
 	_, err = f.Write(append(b, '\n'))
 	if closed := f.Close(); err == nil {
 		err = closed
 	}
-	if err == nil {
-		err = os.Rename(f.Name(), path)
-	}
 	if err != nil {
-		_ = os.Remove(f.Name())
+		return err
 	}
+	return os.Rename(f.Name(), path)
 }
 
 // SignalHandler serves system/signal, the app's reports after the handshake.

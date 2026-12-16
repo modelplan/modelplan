@@ -839,6 +839,80 @@ func TestWithdrawalWithTheEngineStoppedErasesTheRecordAndTheNextGrantStartsFresh
 	}
 }
 
+func TestWithdrawalWithTheEngineRunningStartsAFreshStreak(t *testing.T) {
+	for _, action := range []string{"deny", "forget"} {
+		t.Run(action, func(t *testing.T) {
+			r := newScheduleRig(t)
+			r.result = func(time.Duration) error { return errSynthetic }
+			r.engine()
+			path := failureRecordPath(r.cache, "kimi")
+			wantRecord := func(want failureRecord) {
+				t.Helper()
+				b, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var got failureRecord
+				if err := json.Unmarshal(b, &got); err != nil {
+					t.Fatal(err)
+				}
+				if got != want {
+					t.Fatalf("persisted failure record = %+v, want %+v", got, want)
+				}
+			}
+			first := failureRecord{Streak: 1, Withheld: true}
+			wantRecord(first)
+			r.s.mu.Lock()
+			settleOldRead := r.s.beginRead(r.cache, scheduleScope, stampOfFence(consent.Capture().Fence()), false)
+			r.s.mu.Unlock()
+
+			// Withdraw and regrant through the same consent transaction and cleanup the CLI uses,
+			// without advancing the scheduler to another automatic pass.
+			apply := func(grant consent.Grant) {
+				t.Helper()
+				fence := consent.Capture().Fence()
+				grant.ExpectStoreEpoch, grant.ExpectGeneration = fence.StoreEpoch, fence.Generation
+				grant.ConsentTextVersion = consent.TextVersion
+				receipt, err := consent.ApplyGrant(consent.Path(), grant, consent.GrantHooks{
+					Admit: func(consent.ScopeDefinition) (consent.Record, error) { return consent.Record{}, nil },
+					Cleanup: func(scope string, forget bool) error {
+						return quota.EraseScopeGuarded(quota.Paths{Cache: r.cache}, scope, forget, nil)
+					},
+				})
+				if err != nil || !receipt.Committed || len(receipt.CleanupPending) != 0 {
+					t.Fatalf("%s: receipt %+v, error %v", grant.RequestID, receipt, err)
+				}
+			}
+			withdraw := consent.Grant{RequestID: action}
+			if action == "forget" {
+				withdraw.Forget = []string{scheduleScope}
+			} else {
+				withdraw.Deny = []string{scheduleScope}
+			}
+			apply(withdraw)
+			apply(consent.Grant{RequestID: "regrant", Allow: []string{scheduleScope}})
+			r.backend.mu.Lock()
+			r.backend.view.Stamp = stampOfFence(consent.Capture().Fence())
+			r.backend.mu.Unlock()
+			if _, err := os.Stat(path); !os.IsNotExist(err) {
+				t.Fatalf("record after regrant and before the next read: %v", err)
+			}
+			if !failureShown(r.shown("network", time.Minute)) {
+				t.Error("the old failure record still withholds a row after regrant")
+			}
+
+			r.at(11 * time.Minute)
+			r.want(0, 11*time.Minute)
+			wantRecord(first)
+			settleOldRead(refreshFailed, false)
+			wantRecord(first)
+			if failureShown(r.shown("network", time.Minute)) {
+				t.Fatal("the first failure under the new grant is visible")
+			}
+		})
+	}
+}
+
 // A kept account with a timestamp but no value to show is no reading to put in the failure's place.
 func TestATimestampWithoutValuesShowsTheFirstFailure(t *testing.T) {
 	r := newScheduleRig(t)
