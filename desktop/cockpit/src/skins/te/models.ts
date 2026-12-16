@@ -7,7 +7,7 @@ import { escapeHTML as html } from './tape.js';
 type Locale = keyof typeof teModelWords;
 type Point = { effort: string; label: string; ability: number; cost: number; speed: number | null };
 type Position = readonly [number, number];
-type Annotation = { x: number; y: number; anchor: 'start' | 'middle' | 'end'; leader?: Segment };
+type Annotation = { x: number; y: number; anchor: 'start' | 'middle' | 'end'; leader?: Segment; forced?: true };
 type Bounds = { left: number; right: number; top: number; bottom: number };
 type Segment = readonly [Position, Position];
 
@@ -143,7 +143,9 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     positions.slice(1).map((position, index) => [positions[index], position]);
   let frontier = '';
   let frontierPositions: Position[] = [];
-  if (!wireframe) {
+  // Ruling 1216 A7: with one model on the chart its best-value boundary is the model's own line, so none is drawn or named.
+  const plotted = ladders.filter(group => group.points.length > 0).length;
+  if (!wireframe && plotted > 1) {
     let best = -Infinity;
     const boundary = [...points].sort((a, b) => a.cost - b.cost || b.ability - a.ability).filter(point => {
       if (point.ability <= best) return false;
@@ -256,10 +258,11 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     const free = ({ box }: typeof rects[number]) => box.left >= (wireframe ? 4 : 32) && box.right <= 409 && box.top >= 3 && box.bottom <= (wireframe ? 189 : 158) &&
       !occupied.some(other => box.left < other.right && box.right > other.left && box.top < other.bottom && box.bottom > other.top) &&
       !segments.some(segment => crossesLabel(box, segment)) && !joins.some(segment => crossesLabel(box, segment));
-    const chosenPlace = rects.find(free) ?? (force ? rects[0] : undefined);
+    const freePlace = rects.find(free);
+    const chosenPlace = freePlace ?? (force ? rects[0] : undefined);
     if (!chosenPlace) return;
     occupied.push(chosenPlace.box);
-    return { x: chosenPlace.x, y: chosenPlace.y, anchor: chosenPlace.anchor };
+    return { x: chosenPlace.x, y: chosenPlace.y, anchor: chosenPlace.anchor, ...(freePlace ? {} : { forced: true as const }) };
   }
   const tipOf = (key: ModelKey, shown: Point[]) => shown.find(point => point.effort === key.current);
   // 3D: each model names itself beside the top of its pole with its current tier (D26 map3d19, focus first).
@@ -287,6 +290,17 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
       if (layout) tiersByPoint.set(point, layout);
     }
   }
+  // Ruling 1216 A4: the selected model's name is always on the flat chart (after the tier marks, which keep their places). The line's tail first, then every other point from the back,
+  // and when nothing is free the first place is taken anyway (a grey line's name then gives way, because the place is reserved).
+  let selectedName: Annotation | undefined;
+  const selectedShown = seriesData.find(({ key }) => key === chosen)?.shown;
+  if (!wireframe && chosen && selectedShown?.length) {
+    for (let index = selectedShown.length - 1; index >= 0 && !selectedName; index--) selectedName = place(chosen.model.name, selectedShown[index], chosen, true);
+    if (!selectedName) {
+      const [x, y] = at(selectedShown[selectedShown.length - 1]);
+      selectedName = placeBox(chosen.model.name, [[x + 9, y - 8, 'start'], [x - 9, y - 8, 'end'], [x, y - 14, 'middle']], true, true);
+    }
+  }
   const leaderHTML = (layout: Annotation) => layout.leader ? path(layout.leader, 'class="te-label-leader" aria-hidden="true"') : '';
   const anchorHTML = ({ anchor }: Annotation) => 'text-anchor="' + anchor + '"';
   const series = seriesData.map(({ key, shown }) => {
@@ -309,9 +323,9 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
           class="${current && !wireframe ? 'current' : previewed ? 'preview' : ''}"${previewed ? ' data-role="te-preview-point"' : ''}/>
         ${recommended ? '<g data-role="te-recommended-point">' : ''}${annotation}${recommended ? '</g>' : ''}</g>`;
     }).join('');
-    const position = wireframe ? names.get(key) : place(key.model.name, shown[shown.length - 1], key, true);
+    const position = wireframe ? names.get(key) : focus ? selectedName : place(key.model.name, shown[shown.length - 1], key, true);
     const name = position ? leaderHTML(position) + label(position.x, position.y, html(wireframe ? nameText(key) : key.model.name),
-      'class="model-name" ' + anchorHTML(position)) : '';
+      'class="model-name"' + (position.forced ? ' data-forced="true"' : '') + ' ' + anchorHTML(position)) : '';
     const tip = rocketTip(key, shown);
     const [tipX, tipY] = tip ? at(tip) : [0, 0];
     const [floorX, floorY] = tip ? at(tip, 0) : [0, 0];

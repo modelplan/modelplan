@@ -5,7 +5,7 @@ export const teTourWords = {
     steps: [
       ['Meet the Full Panel', 'Six steps, one minute. Esc skips; replay from Settings.', 'It only reads quota and never changes a setting.'],
       ['Number keys = pick a subscription', 'Press 1–4; All goes back; Page flips these four.', 'Orange marks your selection. A breathing white lamp means running.'],
-      ['Page keys = switch the view', 'Quota / Usage / Projects / Models; Models again = 3D.', 'Keys ⌘1–⌘4.'],
+      ['Page keys = switch the view', 'Quota / Usage / Where / Models; Models again = 3D.', 'Keys ⌘1–⌘4.'],
       ['The knob = compare tiers', 'Turn to compare ability, cost and speed with the current tier.', 'Press to return; hold to see the current tier.'],
       ['Time tape = look ahead', 'Drag, scroll or Tab then ← → to look ahead. Select ◇ for the reset source.'],
       ['Glance and the Full Panel', 'Menu-bar icon = Glance; right-click or use a Quota Bar tile for the Full Panel.', '⌘↩ switches between them; Close or ⌘W closes.'],

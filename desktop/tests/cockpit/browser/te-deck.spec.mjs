@@ -1232,7 +1232,7 @@ test('D703: comparison uses signed ability, cost and speed, and a dot display', 
   for (const [i, effort] of data.details.publication.models[0].efforts.entries()) effort.time = 5 + i * 5;
   expect(await receive('display', { data: withEffortComparisons(data) })).toBe(true);
   await page.locator('[data-role=te-dial]').press('ArrowLeft');
-  await expect(page.locator('[data-role=comparison-value]')).toHaveText(['−25%', '0.50×', '2.00×']);
+  await expect(page.locator('[data-role=comparison-value]')).toHaveText(['−25%', '×0.5', '×2.0']);
   const speed = page.locator('[data-role=comparison-value]').last().locator('..');
   const segments = await speed.locator('.te-bar i').evaluateAll(items => items.map(item => item.className));
   expect(segments.filter(classes => classes.includes('lit'))).toHaveLength(11);
@@ -1282,7 +1282,7 @@ test('D712: the comparison denominator names the current tier code and zero has 
   medium.time = 10;
   expect(await receive('display', { data: withEffortComparisons(data) })).toBe(true);
   await page.locator('[data-role=te-dial]').press('ArrowLeft');
-  await expect(page.locator('[data-role=comparison-value]')).toHaveText(['±0%', '0.50×', '2.00×']);
+  await expect(page.locator('[data-role=comparison-value]')).toHaveText(['±0%', '×0.5', '×2.0']);
   await expect(page.getByText(/比 M · 编程任务得分/)).toBeVisible();
 });
 

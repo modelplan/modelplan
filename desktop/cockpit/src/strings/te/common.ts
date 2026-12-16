@@ -121,7 +121,7 @@ export const tePageNames = {
 } as const;
 /** The prototype's words for two keys, printed by the native shell and the web body. */
 export const teShellKeyWords = {
-  en: { next: 'Page', where: 'Projects' },
+  en: { next: 'Page', where: 'Where' },
   'zh-CN': { next: '翻页', where: '去向' },
 } as const;
 export const teRangeNames = {
