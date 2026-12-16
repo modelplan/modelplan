@@ -538,8 +538,9 @@ queue. The queue's full GUI leg and the nightly stay as they are.
 job posts `mac-compile` on the PR head. The plan job validates the PR against the API. Only the Mac job runs
 PR code, with read-only permissions and no persisted credentials.
 
-- The PR trigger and sweep use automatic routing. The selector uses the owner pool when a slot is free and
-  uses GitHub-hosted macOS otherwise. Owner dispatches may set `pool=owner` or `pool=hosted`. The main seed
+- The PR trigger uses automatic routing. The selector uses the owner pool when a slot is free and
+  uses GitHub-hosted macOS otherwise. The sweep and owner dispatches default to the owner pool, and
+  manual dispatches can choose `pool=hosted`. The main seed
   always uses the owner runner. The hosted job starts cold and skips classes that need the owner runner.
 - **Five-minute overflow (D486, 2026-11-28, confirmed by D736).** The watcher checks a ready, open PR's
   current head and full compile status history. After five minutes in the owner queue it re-reads the

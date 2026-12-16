@@ -708,9 +708,9 @@ test("D486: compile-hosted runs the owner job's steps on macos-15 with no seed, 
   assert.deepEqual(diff(o, h).map((l) => l.trim()), ["SEED_WRITE: ${{ needs.plan.outputs.seed == 'true' && '1' || '0' }}", "export SEED_ROOT=$HOME/mac-compile-seed/${RUNNER_NAME:-runner}"]);
   assert.deepEqual(diff(h, o).map((l) => l.trim()), ['SEED_WRITE: "0"', "export SEED_ROOT="]);
   assert.doesNotMatch(hosted, /mac-compile-seed|secrets\.|write/);
-  // The pool input, validated in the plan job; auto routes a PR; a seed is owner-only.
-  assert.match(text, /\n      pool:\n        description: .*\n        type: choice\n        options: \[auto, owner, hosted\]\n        default: auto\n/);
-  assert.match(text, /\n          POOL: \$\{\{ github\.event_name == 'workflow_dispatch' && inputs\.pool \|\| 'auto' \}\}\n/);
+  // The pool input, validated in the plan job; a seed is owner-only; dispatch chooses owner or hosted.
+  assert.match(text, /\n      pool:\n        description: .*\n        type: choice\n        options: \[owner, hosted\]\n        default: owner\n/);
+  assert.match(text, /\n          POOL: \$\{\{ github\.event_name == 'workflow_dispatch' && inputs\.pool \|\| 'owner' \}\}\n/);
   const group = /^  group: mac-compile-.*$/m.exec(text)[0];
   assert.match(group, /inputs\.seed && 'seed' \|\| .*format\('head-\{0\}', inputs\.sha\).*format\('pr-\{0\}', inputs\.pr\)/);
   assert.match(group, /workflow_run\.head_sha/);
@@ -734,7 +734,7 @@ test("D486: compile-hosted runs the owner job's steps on macos-15 with no seed, 
   }
 });
 
-test("Mac compile report preserves an existing success and posts the selected pool result", () => {
+test("D486: report posts every success; a failure only with no success and no other unfinished or passed run for the head", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/mac-compile.yml", import.meta.url), "utf8");
   const sh = /^  report:\n(?:    .*\n)*?        run: \|\n((?:          .*\n|\n)+)/m.exec(text)[1].replace(/^          /gm, "");
   assert.doesNotMatch(sh, /\$\{\{/);
@@ -762,7 +762,18 @@ esac
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("Mac compile plan routes seeds to the owner pool and checks the full PR head status history", () => {
+test("D486: concurrent reports of the two pools never leave a failure over the other pool's success", () => {
+  const text = fs.readFileSync(new URL("../../.github/workflows/mac-compile.yml", import.meta.url), "utf8");
+  // For runs identified by SHA, the same workflow lock now covers plan, compile and report in both pools.
+  const group = /^  group: mac-compile-.*$/m.exec(text)[0];
+  assert.match(group, /format\('head-\{0\}', inputs\.sha\)/);
+  assert.match(group, /format\('head-\{0\}', github\.event\.workflow_run\.head_sha\)/);
+  assert.doesNotMatch(group, /inputs\.pool/);
+  assert.match(text, /^  cancel-in-progress: false$/m);
+  assert.match(text, /needs\.plan\.outputs\.already_done != 'true'/);
+});
+
+test("D486: the plan job accepts pool owner or hosted only, and builds a seed on the owner pool only", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/mac-compile.yml", import.meta.url), "utf8");
   const sh = /      - id: pr\n(?:        .*\n)*?        run: \|\n((?:          .*\n|\n)+)/.exec(text)[1].replace(/^          /gm, "");
   const dir = fs.mkdtempSync("/tmp/mac-compile-plan-");
@@ -780,12 +791,11 @@ esac
   const go = (env) => {
     const out = `${dir}/out`; fs.writeFileSync(out, "");
     const r = spawnSync("bash", ["-c", sh], { env: { PATH: `${dir}:${process.env.PATH}`, GITHUB_OUTPUT: out,
-      REPO: "o/r", EVENT: "workflow_dispatch", PR: "9", SEED: "false", SHA_INPUT: "", POOL: "auto",
+      REPO: "o/r", EVENT: "workflow_dispatch", PR: "9", SEED: "false", SHA_INPUT: "", POOL: "owner",
       ATTEMPT: "1", OVERFLOW: "false", HISTORY: "[]", ...env } });
     return { status: r.status, out: fs.readFileSync(out, "utf8") };
   };
   try {
-    assert.match(go({}).out, /^pool=auto$/m);
     assert.match(go({ POOL: "owner" }).out, /^pool=owner$/m);
     assert.match(go({ POOL: "hosted" }).out, /^pool=hosted$/m);
     const overflow = { OVERFLOW: "true", POOL: "hosted", SHA_INPUT: sha };

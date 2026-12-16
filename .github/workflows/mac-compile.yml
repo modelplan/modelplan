@@ -16,7 +16,7 @@
 #   (environment merge-gates, main only), falling back to github.token if minting fails.
 # Build seed: written only by a seed run (workflow_dispatch of main by the owner, owner pool), read-only for PR jobs.
 #
-# Choose a pool once per run. Auto uses the owner pool when it has a free slot, otherwise hosted macos-15.
+# The PR trigger chooses a pool before queueing. Owner dispatches default to the owner pool.
 # An owner dispatch can override the pool. Hosted builds are cold and never use or publish a seed.
 name: mac-compile
 # The title names what was compiled; pr-review-sol.yml binds a mac-compile success to a head through it.
@@ -44,10 +44,10 @@ on:
         type: boolean
         default: false
       pool:
-        description: "Where the compile runs: auto (choose an available pool), owner (compile Macs), or hosted (GitHub-hosted macos-15)"
+        description: "Where the compile runs: owner (compile Macs, default) or hosted (GitHub-hosted macos-15)"
         type: choice
-        options: [auto, owner, hosted]
-        default: auto
+        options: [owner, hosted]
+        default: owner
 permissions:
   contents: read
 # Exact-head runs share a group across pools. A confirmed overflow cancellation frees its slot,
@@ -83,16 +83,13 @@ jobs:
           RUN_HEAD: ${{ github.event.workflow_run.head_sha }}
           SEED: ${{ github.event_name == 'workflow_dispatch' && inputs.seed }}
           SHA_INPUT: ${{ github.event_name == 'workflow_dispatch' && inputs.sha || '' }}
-          POOL: ${{ github.event_name == 'workflow_dispatch' && inputs.pool || 'auto' }}
+          POOL: ${{ github.event_name == 'workflow_dispatch' && inputs.pool || 'owner' }}
           ATTEMPT: ${{ github.run_attempt }}
           OVERFLOW: ${{ github.event_name == 'workflow_dispatch' && inputs.overflow }}
         run: |
           set -euo pipefail
-          case "$POOL" in auto|owner|hosted) ;; *) echo "::error::invalid pool '$POOL'"; exit 1;; esac
-          if [ "$SEED" = true ]; then
-            [ "$POOL" != hosted ] || { echo "::error::a seed run builds on the owner pool only"; exit 1; }
-            POOL=owner
-          fi
+          case "$POOL" in owner|hosted) ;; *) echo "::error::invalid pool '$POOL'"; exit 1;; esac
+          [ "$SEED" != true ] || [ "$POOL" = owner ] || { echo "::error::a seed run builds on the owner pool only"; exit 1; }
           echo "pool=$POOL" >> "$GITHUB_OUTPUT"
           # Seed run (owner dispatch of main): no PR; main's own head is built and published to the runner's read-only seed.
           if [ "$SEED" = true ]; then
@@ -139,7 +136,7 @@ jobs:
           filter: blob:none
           persist-credentials: false
       - id: pick
-        if: steps.pr.outputs.already_done != 'true' && steps.pr.outputs.pool == 'auto'
+        if: steps.pr.outputs.already_done != 'true' && github.event_name == 'workflow_run'
         env:
           GITHUB_TOKEN: ${{ github.token }}
           LABEL: modelplan-compile
