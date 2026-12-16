@@ -69,6 +69,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
       c.scope = nextScope;
       c.hostScope = value.scope; c.hostScopeRevision = revision;
       c.engineBusy = value.busy === true;
+      c.readersOffText = value.readersOffText;
       c.refresh();
     },
     active(value) {

@@ -175,6 +175,9 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   if (c.preview && key && !c.holdingDial) return compare(c, key);
   if (selected?.consent || waiting || c.scope.startsWith('consent:')) return consentPanel(c);
   if (selected?.failed) return unread(c, selected);
+  const summary = c.model?.data.projection.rowsSummary;
+  const readersOff = summary?.state === 'readers_off' ? summary.text : c.readersOffText;
+  if (!c.glance && !c.rows.length && readersOff) return `<h2>${html(c.local(readersOff))}</h2><button type="button" data-primary data-act="subscriptions">${teCommonWords[c.appearance.locale].subscriptions}</button>`;
   // macrevb-1785-1: nothing to show while the host says the engine is busy (a restart after a crash, a slow first read):
   // a quiet waiting line, not the empty "no subscriptions" state. The host decides busy; this only displays it.
   if (!c.rows.length && c.engineBusy) return `<h2 data-role="te-engine-busy">${teEdgeWords[c.appearance.locale].busy}</h2><p class="te-muted">${teEdgeWords[c.appearance.locale].busyNote}</p>`;

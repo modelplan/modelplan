@@ -1910,3 +1910,48 @@ test('#1849: an overage line with an empty right cell keeps the whole sentence, 
   expect(await receive('display', { data })).toBe(true);
   await expect(page.locator('.te-overage-reset').last()).toHaveText('Overage · resets in 1h');
 });
+
+test('D791 P2-58: Deck stays open and shows the engine’s readers-off message', async ({ page, browser }, testInfo) => {
+  const texts = { en: 'Tool readers are disabled', zh: '工具读取器已停用' };
+  const data = readings();
+  data.projection.rows = [];
+  data.projection.rowsSummary = { state: 'readers_off', reason: { code: 'readers_off', text: texts }, text: texts, nextStep: null };
+  data.subscriptions = [];
+  data.details.recentSessions = [];
+
+  const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: true } });
+  const heading = page.getByRole('heading', { name: texts.en, exact: true });
+  expect(await receive('display', { data })).toBe(true);
+  await expect(heading).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'No subscriptions yet', exact: true })).toHaveCount(0);
+
+  const empty = structuredClone(data);
+  empty.projection.rowsSummary = { ...empty.projection.rowsSummary, state: 'empty',
+    reason: { code: 'no_dock_rows', text: { en: 'No Dock reading', zh: '尚无 Dock 读数' } } };
+  expect(await receive('display', { data: empty })).toBe(true);
+  const noSubscriptions = page.getByRole('heading', { name: 'No subscriptions yet', exact: true });
+  await expect(noSubscriptions).toBeVisible();
+  expect(await receive('shell', { ...shell, readersOffText: texts })).toBe(true);
+  await expect(heading).toBeVisible();
+  expect(await receive('shell', shell)).toBe(true);
+  await expect(noSubscriptions).toBeVisible();
+  expect(await receive('display', { data: readings() })).toBe(true);
+  await expect(page.locator('[data-role=reading-number]').first()).toBeVisible();
+  await expect(heading).toHaveCount(0);
+
+  const captureDir = process.env.DECK_FACTS_CAPTURE_DIR;
+  if (!captureDir) return;
+  for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
+    for (const [locale, language] of [['zh-CN', 'zh'], ['en', 'en']]) {
+      const capture = await browser.newPage({ baseURL: testInfo.project.use.baseURL, deviceScaleFactor: 2 });
+      try {
+        await open(capture, theme, { appearance: { ...appearance, theme, locale, reduceMotion: true },
+          shell: { ...shell, readersOffText: texts } });
+        await expect(capture.getByRole('heading', { name: texts[language], exact: true })).toBeVisible();
+        await capture.screenshot({ path: captureDir + '/' + finish + '-' + language + '@2x.png' });
+      } finally {
+        await capture.close();
+      }
+    }
+  }
+});

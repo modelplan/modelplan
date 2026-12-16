@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import type { Appearance } from '../../bridge.js';
+import type { Appearance, ShellState } from '../../bridge.js';
 import { createCautionMemory } from '../../caution-ack.js';
 import type { CockpitActions, DeckModel } from '../../deck-model.js';
 import type { DetectedTool } from '../../first-run-detection.js';
@@ -50,6 +50,7 @@ export interface TE {
   hostScopeRevision: number;
   /** The host's shell `busy` flag (native decides it: a slow read, or an engine restarting after a crash). Display only. */
   engineBusy: boolean;
+  readersOffText?: ShellState['readersOffText'];
   modelID: string;
   preview: string | null;
   holdingDial: boolean;
