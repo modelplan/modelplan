@@ -335,6 +335,14 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-lower .te-quota-conclusion { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .te-deck .te-gap-caption > span { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .te-deck .te-gap-caption > small { flex:none; white-space:nowrap }
+/* TE-D26-128: the fallback borrows the lower heading's left side without reflowing the screen. */
+.te-deck .te-lower h2:has(> [data-role=te-knob-hint]) { position:relative; color:transparent }
+.te-deck .te-lower h2:has(> [data-role=te-knob-hint]) > :not(small, [data-role=te-knob-hint]),
+.te-deck .te-lower .te-run-out-conclusion:has(> [data-role=te-knob-hint]) > small { opacity:0 }
+.te-deck .te-lower [data-role=te-knob-hint] {
+  position:absolute; left:0; top:0; color:#f0f0ec; font:500 11px/14px var(--te-font);
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis; pointer-events:none;
+}
 .te-deck .te-lower p { margin:4px 0 }
 .te-deck .te-top[data-usage=true] .te-screen-title { height:41px }
 .te-deck .te-top[data-usage=true] .te-screen-title b { color:var(--te-ink); font:700 11px/1.2 var(--te-font) }
@@ -542,12 +550,6 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-dial-lamp[data-level=XH] { left:533px; top:449px }
 .te-deck .te-dial-lamp[data-level=MAX] { left:533px; top:490px }
 .te-deck .te-dial-lamp.observed { background:var(--te-accent); box-shadow:0 0 0 1.5px rgba(223,96,76,.25),0 0 7px rgba(223,96,76,.9) }
-/* D26 r6: the tooltip sits below the instrument, clear of both readouts. */
-.te-deck [data-role=te-knob-hint]:not([hidden]) {
-  position:absolute; right:20px; top:calc(100% + 8px); z-index:1; max-width:420px; padding:4px 8px;
-  border-radius:5px; background:rgba(28,28,30,.90); color:#f2f2ee;
-  font:500 11px var(--te-font); box-shadow:0 2px 6px rgba(0,0,0,.18); pointer-events:none;
-}
 .te-deck .te-detent-key { position:absolute; width:32px; height:30px; padding:0; border:0; border-radius:6px;
   background:transparent; cursor:pointer; z-index:6 }
 /* bindTiers uses the midpoint of the printed label and lamp, offset by half the hit size. */
@@ -556,7 +558,13 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-detent-key[data-act="effort:high"] { left:484px; top:410.8px }
 .te-deck .te-detent-key[data-act="effort:xhigh"] { left:523.85px; top:433.8px }
 .te-deck .te-detent-key[data-act="effort:max"] { left:523.85px; top:479.8px }
-.te-deck .te-detent-key:enabled:hover { background:rgba(223,96,76,.14) }
+.te-deck { --te-detent-hover:#1c1d1f }
+.te-deck[data-finish=black] { --te-detent-hover:#f2f2ee }
+.te-deck:has(.te-detent-key[data-act="effort:low"]:enabled:hover) [data-effort=low],
+.te-deck:has(.te-detent-key[data-act="effort:medium"]:enabled:hover) [data-effort=medium],
+.te-deck:has(.te-detent-key[data-act="effort:high"]:enabled:hover) [data-effort=high],
+.te-deck:has(.te-detent-key[data-act="effort:xhigh"]:enabled:hover) [data-effort=xhigh],
+.te-deck:has(.te-detent-key[data-act="effort:max"]:enabled:hover) [data-effort=max] { fill:var(--te-detent-hover) }
 .te-deck .te-detent-key[data-preview=true] { box-shadow:inset 0 -2px 0 var(--te-accent) }
 .te-deck .te-detent-key:disabled { pointer-events:none }
 .te-deck .te-dial { appearance:none; position:absolute; left:460px; top:432px; padding:0;

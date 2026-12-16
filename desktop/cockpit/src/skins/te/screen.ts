@@ -43,12 +43,6 @@ export function refresh(c: TE, deliveredAt: number) {
   const key = c.models.find(entry => entry.model.id === c.modelID);
   if (c.preview && (c.preview === key?.current || !key?.ladder?.efforts.includes(c.preview))) c.preview = null;
   const displayedEffort = paintDial(c, key);
-  const hintContext = JSON.stringify([key?.model.id, key?.current, key?.model.recommended, key?.ladder?.efforts,
-    c.preview, c.appearance.locale]);
-  if (c.knobHintContext !== hintContext) {
-    c.dismissKnobHint?.();
-    c.knobHintContext = hintContext;
-  }
   paintFinish(c);
   paintNav(c, selected, maxPage);
   const reminderView = paintReminderKey(c, now);
@@ -139,7 +133,10 @@ export function refresh(c: TE, deliveredAt: number) {
     }
     c.lower.dataset.html = lowerHTML;
     fitQuotaConclusion(c);
-    if (document.fonts.status === 'loading') void document.fonts.ready.then(() => fitQuotaConclusion(c));
+    if (document.fonts.status === 'loading') void document.fonts.ready.then(() => {
+      fitQuotaConclusion(c);
+      c.syncKnobHint?.();
+    });
     if (focusedRole === 'quota-tape' || focusedRole === 'consent-title') {
       c.lower.querySelector<HTMLElement>('[data-role="' + focusedRole + '"]')?.focus({ preventScroll: true });
     }
@@ -147,7 +144,7 @@ export function refresh(c: TE, deliveredAt: number) {
   synchronizeActivityLamps(c);
   paintTapeCursor(c);
   c.tour.show(c.active && !!c.model, c.appearance.teTour === true, c.appearance.locale);
-  if (c.root.dataset.tourStep !== undefined) c.dismissKnobHint?.();
+  c.syncKnobHint?.();
 }
 
 /** Design review #1716 (1): "能用：…" stays on one line; names that do not fit become "等 N 家" / "+N". */
@@ -239,6 +236,7 @@ export function wipePage(c: TE, before: HTMLElement[] = []) {
     if (!old) return [];
     // The old page sits under the new content (z-index -1 above the glass colour) and is removed when the wipe is done.
     old.removeAttribute('data-role');
+    old.querySelector('[data-role=te-knob-hint]')?.remove();
     old.querySelectorAll('[id],[data-role],[data-act]').forEach(node => ['id', 'data-role', 'data-act'].forEach(name => node.removeAttribute(name)));
     old.querySelectorAll('button, a, [tabindex]').forEach(node => node.setAttribute('tabindex', '-1'));
     // The ghost stands beside the part, on the screen, not inside it: the live part's text, its accessible tree and its measured subtree

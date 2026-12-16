@@ -58,7 +58,7 @@ export interface TE {
   /** Set by the knob wiring: ends a held knob gesture. */
   endKnobDrag?: () => void;
   dismissKnobHint?: () => void;
-  knobHintContext?: string;
+  syncKnobHint?: () => void;
   tapeOffset: number;
   tapeHover: number | null;
   tapeTimer: Animation | undefined;

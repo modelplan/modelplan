@@ -426,43 +426,86 @@ export function wireKeyPress(c: TE) {
 }
 
 function wireKnobHint(c: TE, dial: HTMLButtonElement, canTurn: () => boolean) {
-  const hint = c.get('te-knob-hint');
+  const hint = document.createElement('span');
+  hint.dataset.role = 'te-knob-hint';
+  hint.setAttribute('aria-hidden', 'true');
   const { signal } = c.abort;
-  let timer: Animation | undefined;
+  const tiers = c.buttons('te-detent-key');
+  const targets = [dial, ...tiers];
+  const names = { en: ['Low', 'Medium', 'High', 'XHigh', 'Max'], 'zh-CN': ['低', '中', '高', '超高', '最高'] };
+  let timer: number | undefined;
+  let fade: Animation | undefined;
   let learned = false;
+  let showing = false;
+  let context = '';
   const dismiss = () => {
-    timer?.cancel();
-    timer = undefined;
-    hint.hidden = true;
+    window.clearTimeout(timer);
+    fade?.cancel();
+    showing = false;
+    hint.remove();
   };
   c.dismissKnobHint = dismiss;
-  const tiers = c.buttons('te-detent-key');
-  const names = { en: ['Low', 'Medium', 'High', 'XHigh', 'Max'], 'zh-CN': ['低', '中', '高', '超高', '最高'] };
-  for (const target of [dial, ...tiers]) {
+
+  const line = () => canTurn() && !c.hardware && !c.preview && !c.holdingDial && !c.tapeOffset &&
+    !c.alerts && !c.more && !c.note && c.lower.querySelector<HTMLElement>(
+      '.te-quota-conclusion, .te-usage-chart > h2, .te-where-projects > h2, .te-compare-head');
+  const text = (target: HTMLButtonElement) => {
+    const locale = c.appearance.locale;
+    const english = locale === 'en';
+    if (target === dial) {
+      if (c.preview) return english ? 'Hold to see current, release to compare · Click to return' : '按住看当前，松开继续比较 · 点一下回当前';
+      if (learned) return english ? 'Turn the edge or scroll to try a tier' : '沿边转或滚动试档';
+      return english ? 'Turn the edge or drag the center vertically. Click a tier to jump.' : '沿边转，中心上下拖 · 点档位可直跳';
+    }
+    const key = dialModel(c);
+    const current = target.dataset.act === 'effort:' + key?.current;
+    const recommended = target.dataset.act === 'effort:' + key?.model.recommended;
+    return [target.getAttribute('aria-label'), names[locale][tiers.indexOf(target)],
+      recommended ? (english ? '★ recommended' : '★ 推荐') : '',
+      current ? (english ? 'current (click to return)' : '当前（点一下回到当前）')
+        : (english ? 'click to preview' : '点一下预演')].filter(Boolean).join(' · ');
+  };
+  const place = (heading: HTMLElement) => {
+    // Keep right-aligned totals and notes in place, even if the hint must truncate.
+    if (hint.parentElement !== heading) heading.append(hint);
+    const right = heading.classList.contains('te-run-out-conclusion') ? null : heading.querySelector('small');
+    hint.style.right = right ? (heading.offsetWidth - right.offsetLeft + 5) + 'px' : '0';
+    hint.style.top = (7 - heading.offsetTop) + 'px';
+  };
+  c.syncKnobHint = () => {
+    if (c.hardware) return;
+    learned ||= c.preview !== null;
+    for (const target of targets) {
+      if (target.disabled) target.removeAttribute('aria-description');
+      else target.setAttribute('aria-description', text(target));
+    }
+    const key = dialModel(c);
+    const next = JSON.stringify([c.scope, c.screenPage, c.range, c.appearance.locale, key?.model.id,
+      key?.current, key?.model.recommended, key?.ladder?.efforts]);
+    const heading = line();
+    if (!heading || next !== context) dismiss();
+    else if (showing) place(heading);
+    context = next;
+  };
+
+  for (const target of targets) {
     target.addEventListener('pointerenter', event => {
-      if (event.pointerType !== 'mouse' || event.buttons || !canTurn() || target.disabled) return;
+      if (event.pointerType !== 'mouse' || event.buttons || target.disabled || !line()) return;
       dismiss();
-      learned ||= c.preview !== null;
-      const index = tiers.indexOf(target);
-      timer = after(c, dial, index < 0 && learned ? 700 : 350, () => {
-        if (!canTurn() || target.disabled || !target.matches(':hover')) return;
-        const english = c.appearance.locale === 'en';
-        if (index < 0) {
-          hint.textContent = c.preview ? (english ? 'Hold to see current, release to compare · Click to return' : '按住看当前，松开继续比较 · 点一下回当前')
-            : learned ? (english ? 'Turn the edge or scroll to try a tier' : '沿边转或滚动试档')
-            : (english ? 'Turn the edge or drag the center vertically. Click a tier to jump.' : '沿边转，中心上下拖 · 点档位可直跳');
-        } else {
-          const key = dialModel(c);
-          const current = target.dataset.act === 'effort:' + key?.current;
-          const recommended = target.dataset.act === 'effort:' + key?.model.recommended;
-          hint.textContent = [target.getAttribute('aria-label'), names[c.appearance.locale][index],
-            recommended ? (english ? '★ recommended' : '★ 推荐') : '',
-            current ? (english ? 'current (click to return)' : '当前（点一下回到当前）')
-              : (english ? 'click to preview' : '点一下预演')].filter(Boolean).join(' · ');
+      timer = window.setTimeout(() => {
+        const heading = line();
+        if (!heading || target.disabled || !target.matches(':hover')) return;
+        showing = true;
+        hint.textContent = text(target);
+        place(heading);
+        if (c.root.dataset.reduceMotion !== 'true') {
+          fade = hint.animate([
+            { opacity: 0 }, { opacity: 1, offset: 0.03 },
+            { opacity: 1, offset: 0.97 }, { opacity: 0 },
+          ], { duration: 3000, fill: 'forwards' });
         }
-        hint.hidden = false;
-        timer = after(c, dial, 3000, dismiss);
-      });
+        timer = window.setTimeout(dismiss, 3000);
+      }, 350);
     }, { signal });
     target.addEventListener('pointerleave', dismiss, { signal });
   }

@@ -36,8 +36,8 @@ const detents = [
 ] as const;
 
 export function buildControls(c: TE) {
-  const dialLabels = detents.map(([label, , , x, y, starOffset]) =>
-    `<text data-role="te-detent" x="${x}" y="${y}">${label}</text>
+  const dialLabels = detents.map(([label, , effort, x, y, starOffset]) =>
+    `<text data-role="te-detent" data-effort="${effort}" x="${x}" y="${y}">${label}</text>
       <text class="te-recommended-star" x="${x + starOffset}" y="${y}">★</text>`
   ).join('');
   const dialLamps = detents.map(([label]) => `<i class="te-dial-lamp" data-level="${label}"></i>`).join('');
@@ -66,7 +66,7 @@ export function buildControls(c: TE) {
       ${dialLamps}
     </div>
     <button class="te-dial" data-grid data-role="te-dial" data-act="dial" type="button"></button>${dialKeys}
-    ${c.glance ? c.button('te-expand', 'expand') : '<div data-role="te-knob-hint" hidden aria-hidden="true"></div>'}`;
+    ${c.glance ? c.button('te-expand', 'expand') : ''}`;
 }
 
 /** The dial, its detent scale and the finish of the deck; returns the effort shown on the dial. */
