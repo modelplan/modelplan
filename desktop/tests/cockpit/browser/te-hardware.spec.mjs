@@ -83,7 +83,16 @@ async function open(page, { native, name = 'normal', load = {}, data: given }) {
       await page.mouse.move(x, y - 26 * steps, { steps: 4 }); await page.mouse.up();
     },
     tier: index => page.locator('[data-role=te-detent-key]').nth(index).click(),
-    holdStart: async () => { await web.press('knob'); await expect.poll(() => view(page)).toBe('H'); },
+    holdStart: async () => {
+      await web.press('knob');
+      // Headless WebKit can leave the document animation pending while the pointer stays down.
+      // Advance the real hold animation and let its finish event update the Deck.
+      await part('knob').evaluate(knob => {
+        const hold = knob.getAnimations().find(animation => animation.effect?.getComputedTiming().endTime === 260);
+        hold?.finish();
+      });
+      await expect.poll(() => view(page)).toBe('H');
+    },
     holdEnd: () => page.mouse.up(),
     exit: async () => page.mouse.click(...await centre('knob')),
   };
