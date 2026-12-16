@@ -73,15 +73,19 @@ function modelPoints(key: ModelKey): Point[] {
 
 export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, preview: string | null, wantWireframe: boolean, locale: Locale) {
   const words = teModelWords[locale];
-  const ladders = models.map(key => ({ key, points: modelPoints(key) }));
+  const ladders = models.map(key => {
+    const points = modelPoints(key);
+    const current = points.find(point => point.effort === key.current);
+    const tip = current?.speed != null ? current : undefined;
+    return { key, points, current, tip };
+  });
   const available = ladders.flatMap(group => group.points);
   const focused = ladders.find(group => group.key === chosen);
   const withSpeed = available.filter(point => point.speed !== null);
   const focusedSpeeds = focused?.points.filter(point => point.speed !== null).length ?? 0;
-  // Every plotted model draws its rocket at its current tier, so one without speed there sends the whole view back to flat.
-  const currentLacksSpeed = ladders.some(group => group.points.length > 0 && !!group.key.current &&
-    group.points.find(point => point.effort === group.key.current)?.speed === null);
-  const wireframe = wantWireframe && withSpeed.length > 0 && !currentLacksSpeed &&
+  // Every plotted model needs a plottable current point for its pole and rocket.
+  const allPlottedHaveTips = ladders.every(({ points, tip }) => points.length === 0 || tip !== undefined);
+  const wireframe = wantWireframe && withSpeed.length > 0 && allPlottedHaveTips &&
     (!focused || (focusedSpeeds > 0 && focusedSpeeds === focused.points.length));
   const view = wireframe ? 'wireframe' : 'ladder';
   const fallback = wantWireframe && !wireframe;
@@ -96,7 +100,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     html: `<p class="te-muted" data-role="te-effort-map" data-view="${view}">${words.empty}</p>` };
 
   const points = wireframe ? withSpeed : available;
-  const base = focused?.points.find(point => point.effort === chosen?.current)?.cost;
+  const base = focused?.current?.cost;
   const reference = base ?? Math.min(...points.map(point => point.cost));
   const relative = (point: Point) => Math.log2(point.cost) - Math.log2(reference);
   const tickCost = costTicks.map(Math.log2);
@@ -156,15 +160,16 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     segments.push(...traceSegments(positions));
     frontierPositions = positions;
   }
-  const seriesData = ladders.map(({ key, points }) => ({ key, shown: wireframe ? points.filter(p => p.speed !== null) : points }))
+  const seriesData = ladders.map(({ key, points, tip }) => ({
+    key, shown: wireframe ? points.filter(point => point.speed !== null) : points, tip: wireframe ? tip : undefined,
+  }))
     .filter(group => group.shown.length > 0)
     .sort((a, b) => Number(b.key === chosen) - Number(a.key === chosen));
-  const tracks = new Map(seriesData.map(({ key, shown }) => {
+  const tracks = new Map(seriesData.map(({ key, shown, tip }) => {
     const positions = shown.map(point => at(point));
     const trace = traceSegments(positions);
     // 3D: one pole per model, from the floor to the top of its current tier (D26 map3d19).
-    const standing = wireframe ? shown.find(point => point.effort === key.current) : undefined;
-    if (standing) trace.push([at(standing, 0), at(standing)]);
+    if (tip) trace.push([at(tip, 0), at(tip)]);
     return [key, trace.length ? trace : [[positions[0], positions[0]] as Segment]];
   }));
   for (const track of tracks.values()) segments.push(...track);
@@ -182,9 +187,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     occupied.push({ left: x - radius, right: x + radius, top: y - radius, bottom: y + radius });
   }
   // The signed 3D view (D26 map3d19) sets a small rocket on the top of each model's pole, at its current tier.
-  const rocketTip = (key: ModelKey, shown: Point[]) => wireframe ? shown.find(point => point.effort === key.current) : undefined;
-  for (const { key, shown } of seriesData) {
-    const tip = rocketTip(key, shown);
+  for (const { tip } of seriesData) {
     if (!tip) continue;
     const [x, y] = at(tip);
     occupied.push({ left: x - 7, right: x + 7, top: y - 18, bottom: y - 2 });
@@ -272,12 +275,10 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     textBoxes.add(chosenPlace.box);
     return { x: chosenPlace.x, y: chosenPlace.y, anchor: chosenPlace.anchor, ...(freePlace ? {} : { forced: true as const }) };
   }
-  const tipOf = (key: ModelKey, shown: Point[]) => shown.find(point => point.effort === key.current);
   // 3D: each model names itself beside the top of its pole with its current tier (D26 map3d19, focus first).
   const nameText = (key: ModelKey) => key.model.name + ' ' + (key.current === key.model.recommended ? '★' : '') + effortMark(key.current);
   const names = new Map<ModelKey, Annotation>();
-  if (wireframe) for (const { key, shown } of seriesData) {
-    const tip = tipOf(key, shown);
+  for (const { key, tip } of seriesData) {
     if (!tip) continue;
     const [x, y] = at(tip);
     const layout = placeBox(nameText(key), [[x + 10, y - 8, 'start'], [x - 10, y - 8, 'end'], [x, y - 21, 'middle'], [x + 10, y + 6, 'start'],
@@ -319,7 +320,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   placeTiers(orderedTiers.filter(point => point.effort !== chosen?.current && point.effort !== chosen?.model.recommended));
   const leaderHTML = (layout: Annotation) => layout.leader ? path(layout.leader, 'class="te-label-leader" aria-hidden="true"') : '';
   const anchorHTML = ({ anchor }: Annotation) => 'text-anchor="' + anchor + '"';
-  const series = seriesData.map(({ key, shown }) => {
+  const series = seriesData.map(({ key, shown, tip }) => {
     const focus = key === chosen;
     const nodes = shown.map(point => {
       const [x, y] = at(point);
@@ -342,7 +343,6 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     const position = wireframe ? names.get(key) : focus ? selectedName : place(key.model.name, shown[shown.length - 1], key, true);
     const name = position ? leaderHTML(position) + label(position.x, position.y, html(wireframe ? nameText(key) : key.model.name),
       'class="model-name"' + (position.forced ? ' data-forced="true"' : '') + ' ' + anchorHTML(position)) : '';
-    const tip = rocketTip(key, shown);
     const [tipX, tipY] = tip ? at(tip) : [0, 0];
     const [floorX, floorY] = tip ? at(tip, 0) : [0, 0];
     const pole = tip ? `<polyline class="te-pole" points="${number(floorX)},${number(floorY)} ${number(tipX)},${number(tipY)}"/>

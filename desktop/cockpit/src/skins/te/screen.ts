@@ -207,14 +207,22 @@ export function wipePage(c: TE, before: HTMLElement[] = []) {
     const old = before[index];
     if (!old) return [];
     // The old page sits under the new content (z-index -1 above the glass colour) and is removed when the wipe is done.
-    old.removeAttribute('data-role');
-    old.querySelectorAll('[id],[data-role],[data-act]').forEach(node => ['id', 'data-role', 'data-act'].forEach(name => node.removeAttribute(name)));
-    old.querySelectorAll('button, a, [tabindex]').forEach(node => node.setAttribute('tabindex', '-1'));
-    // The ghost stands beside the part, on the screen, not inside it: the live part's text, its accessible tree and its measured subtree
-    // never contain the old page. It sits in a wrapper, so `.te-screen > .te-top` still names the live part only. The part's own glass is
-    // clear while the wipe runs, so the old page shows through where the new one is not drawn yet.
+    const liveAttributes = ['id', 'data-role', 'data-act'];
+    for (const node of [old, ...old.querySelectorAll('[id], [data-role], [data-act]')]) {
+      liveAttributes.forEach(name => node.removeAttribute(name));
+    }
+    // Keep the same paint rules with separate class names for the snapshot glass, title and Usage content.
+    const glass = part === c.top ? 'top' : 'lower';
+    old.classList.replace('te-' + glass, 'te-snapshot-' + glass);
+    for (const name of ['screen-title', 'usage-row', 'usage-rows', 'usage-labels', 'usage-chart', 'usage-slot']) {
+      for (const node of old.querySelectorAll('.te-' + name)) {
+        node.classList.replace('te-' + name, 'te-snapshot-' + name);
+      }
+    }
+    // The ghost stands beside the live glass. The live glass is clear during the wipe so the old page shows through.
     const wrapper = document.createElement('div');
     wrapper.className = 'te-ghost';
+    wrapper.inert = true;
     wrapper.setAttribute('aria-hidden', 'true');
     wrapper.style.left = part.offsetLeft + 'px'; wrapper.style.top = part.offsetTop + 'px';
     wrapper.style.width = part.offsetWidth + 'px'; wrapper.style.height = part.offsetHeight + 'px';
@@ -222,13 +230,13 @@ export function wipePage(c: TE, before: HTMLElement[] = []) {
     wrapper.append(old);
     part.style.background = 'transparent';
     c.screen.style.isolation = 'isolate';
-    // After the live parts, so a lookup of `.te-top` or `.te-lower` finds the live one first.
     c.screen.append(wrapper);
     return [{ part, old: wrapper }];
   });
   const clear = () => {
-    ghosts.forEach(({ part, old }) => { old.remove(); part.style.removeProperty('background'); });
-    if (ghosts.length) c.screen.style.removeProperty('isolation');
+    if (!ghosts.length) return;
+    ghosts.splice(0).forEach(({ part, old }) => { old.remove(); part.style.removeProperty('background'); });
+    c.screen.style.removeProperty('isolation');
   };
   const fade = c.root.dataset.reduceMotion === 'true';
   const frame = c.screen.getBoundingClientRect();

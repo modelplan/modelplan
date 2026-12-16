@@ -736,6 +736,29 @@ for (const lacks of [false, true]) {
   });
 }
 
+for (const missing of ['current', 'ability', 'cost']) {
+  test(`D26 macrevd-1896-2: 3D falls back when a plotted model has no current ${missing === 'current' ? 'tier' : missing}`, async ({ page }) => {
+    const { data, models } = ownerModels();
+    withEffortComparisons(data);
+    if (missing === 'current') {
+      const ranked = data.details.effortComparisons.recent30d.find(scope => scope.scope === 'all').models;
+      ranked.find(entry => entry.model === models[1].id).current = null;
+    } else {
+      models[1].efforts.find(effort => effort.effort === 'high')[missing] = null;
+    }
+    await openOwnerModels(page, data);
+    const key = page.getByRole('button', { name: 'Models', exact: true });
+    const map = page.locator('[data-role=te-effort-map]');
+    await key.click();
+    await expect(map.locator('g.focus, g.secondary')).toHaveCount(2);
+    await key.click();
+    await expect(map).toHaveAttribute('data-view', 'ladder');
+    await expect(map.locator('g.focus, g.secondary')).toHaveCount(2);
+    await expect(map.locator('g.secondary title').first()).toContainText(models[1].name);
+    await expect(map.locator('.te-pole, [data-role=te-rocket]')).toHaveCount(0);
+  });
+}
+
 test('te-small-web-fixes-1215: the Models page with no subscription is the Quota page\'s empty block under a bare title', async ({ page }) => {
   const made = scenes.empty();
   await page.setViewportSize({ width: 580, height: 528 });
