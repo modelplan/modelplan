@@ -313,7 +313,7 @@ test.describe('Local time outside UTC', () => {
     await expect(chart.locator('h2')).toContainText('7K');
   });
 
-  test('MP1705-5 / TE-04: scoped 7- and 30-day model breakdown stays available across local midnight', async ({ page }) => {
+  test('MP1705-5 / TE-04 / Q20: scoped 7- and 30-day model breakdown stays available across local midnight; Today says nothing is recorded yet', async ({ page }) => {
     const data = usageSample();
     const beforeMidnight = new Date('2026-11-05T07:59:00Z');
     const midnight = new Date('2026-11-05T08:00:00Z');
@@ -348,7 +348,7 @@ test.describe('Local time outside UTC', () => {
     await page.getByRole('button', { name: 'Today', exact: true }).press('Enter');
     await expect(rows.getByRole('row')).toHaveCount(0);
     await expect(rows.getByText(/Share \d+%/)).toHaveCount(0);
-    await expect(chart.getByText('No recorded usage')).toBeVisible();
+    await expect(chart.getByText('Nothing recorded today yet')).toBeVisible();
 
     cost.daily.push(bucket('2026-11-05', 'codex', 200));
     cost.hourly.push(bucket('2026-11-05T08:00:00Z', 'codex', 200));
@@ -458,7 +458,8 @@ test('D712 design 1–8: Usage shows observed row trends, tier, range, missing r
   await expect(title).toHaveCSS('font-weight', '700');
   await page.getByRole('button', { name: '30天', exact: true }).click();
   await expect(trend('Alpha')).toHaveCount(30);
-  await expect(page.getByText('本周', { exact: true })).toBeVisible();
+  // Q11: five columns counted back from today, each labelled with its own dates (the first has only 2 days).
+  await expect(page.locator('[data-role=te-usage-chart] .te-usage-slot > span')).toHaveText(['10/6–7', '10/8–14', '10/15–21', '10/22–28', '10/29–11/4']);
   const clearLegend = await page.locator('[data-role=te-usage-chart]').evaluate(chart => {
     const labels = chart.querySelector('.te-usage-bars').getBoundingClientRect();
     const legend = chart.querySelector('.te-usage-peak').getBoundingClientRect();

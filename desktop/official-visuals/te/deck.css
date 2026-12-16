@@ -695,6 +695,9 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-tour { position:absolute; top:242px; left:34px; right:9px; color:var(--te-ink) }
 .te-tour h2 { margin:0 0 5px; font:700 14px/18px var(--te-font); outline:none }
 .te-tour p { margin:0 0 4px; font:500 11px/14px var(--te-font); white-space:nowrap }
+.te-tour-progress { position:absolute; top:0; right:0; display:flex; gap:3px }
+.te-tour-progress i { width:8px; height:8px; border:1px solid var(--te-muted); box-sizing:border-box }
+.te-tour-progress i.on { background:var(--te-accent); border-color:var(--te-accent) }
 .te-tour-controls { margin-top:28px; color:var(--te-muted); white-space:nowrap }
 .te-deck[data-tour-step="4"] .te-tour { top:240px }
 .te-deck[data-tour-step="4"] .te-tour h2 { line-height:16px; margin-bottom:0 }

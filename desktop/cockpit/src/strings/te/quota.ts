@@ -5,13 +5,17 @@ export const teEdgeWords = {
   en: { freshness: 'Latest quota needs a fresh reading', noSubscriptions: 'No subscriptions yet', empty: 'Add one in Subscriptions',
     availableMore: ' +{remaining}', availableCount: '{total} subscriptions', meteredSuffix: ' (PAYG)',
     formatSettings: 'Review this reader in Subscriptions', gap: 'Gap', estimate: 'Estimated from recent usage',
-    covered: 'Could cover the gap', noCover: 'No subscription can cover the entire gap',
+    through: 'Available through the gap: ', atPace: ' (at current pace)',
+    unknownCover: 'Not enough readings to estimate yet', nobodyCovers: 'No subscription lasts through the gap (at current pace)',
+    projectedGap: '{name} {window}: projected gap about {span} (at current pace)',
     exhausted: '{name} · {window} used up · resets at {reset}', expected: 'Expected run-out', inspect: 'View gap',
     busy: 'Reading quotas…', busyNote: 'Retries on its own if the reader restarts' },
   'zh-CN': { freshness: '等待最新额度读数', noSubscriptions: '还没有订阅', empty: '在订阅管理里接入一家',
     availableMore: ' 等 {total} 家', availableCount: '{total} 家', meteredSuffix: '（按量）',
     formatSettings: '在订阅里查看这家的读取方式', gap: '空档', estimate: '按近期速度估算',
-    covered: '空档里能接上', noCover: '还没有能接上整个空档的订阅',
+    through: '那段时间还能用的：', atPace: '（按当前速度）',
+    unknownCover: '读数还不够，估不出来', nobodyCovers: '那段时间没有一直能用的订阅（按当前速度）',
+    projectedGap: '{name} {window}额预计空档约 {span}（按当前速度）',
     exhausted: '{name} {window}额度已用完 · {reset} 恢复', expected: '预计用完', inspect: '查看空档',
     busy: '正在读取额度…', busyNote: '读取服务重启时会自动重试' },
 } as const;
@@ -25,10 +29,30 @@ export function teWindowPeriod(locale: keyof typeof teCopy, seconds: number | nu
   return 'Every ' + new Intl.NumberFormat(locale, { style: 'unit', unit, unitDisplay: 'long' }).format(count);
 }
 
+/** Q23: a projected gap of 36 hours or more is written in days, a shorter one in hours. Rounded to the nearest whole unit, at least 1. */
+export function teGapSpan(locale: keyof typeof teCopy, milliseconds: number): string {
+  const hours = milliseconds / 3_600_000;
+  if (hours >= 36) { const days = Math.round(hours / 24); return locale === 'zh-CN' ? `${days} 天` : `${days} days`; }
+  const count = Math.max(1, Math.round(hours));
+  return locale === 'zh-CN' ? `${count} 小时` : `${count} ${count === 1 ? 'hour' : 'hours'}`;
+}
+
+/** The window as a word inside an English sentence (Q5/Q23): 5-hour, weekly. Chinese keeps the label (5时, 周). */
+export function teWindowWord(locale: keyof typeof teCopy, window: { role: string; durationSeconds: number | null; label: { en: string; zh: string } }): string {
+  if (locale === 'zh-CN') return window.label.zh;
+  if (window.durationSeconds === 18_000) return '5-hour';
+  return window.role === 'weekly' ? 'weekly' : window.label.en;
+}
+
+/** Q15: a trusted early run-out, written on the window's own line. The time is the same number as the conclusion line. */
+export function teRunsOutAt(locale: keyof typeof teCopy, time: string): string {
+  return locale === 'zh-CN' ? `约 ${time} 用完（按当前速度）` : `Runs out ~${time} (at current pace)`;
+}
+
 export const teQuotaWords = {
   en: {
-    slowerPace: 'Slower than time',
-    fasterPace: 'Faster than time',
+    slowerPace: 'Below even pace',
+    fasterPace: 'Above even pace',
     waitForReset: 'Wait for the reset',
     failedAll: "Can't read the latest quota · the greyed numbers are the last read",
     backToNow: 'Back to now',

@@ -134,7 +134,7 @@ test('F02: a mixed-model recent session cannot outrank its scoped model totals',
 test.describe('Quota ranges in local time', () => {
   test.use({ timezoneId: 'America/Los_Angeles' });
 
-  test('F06: D794 Deck withholds yesterday’s ranges and estimates until a new display', async ({ page }) => {
+  test('F06 + Q20: D794 Deck clears today at local midnight and dates the 7 and 30 day figures until a new display', async ({ page }) => {
     const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: true }, shell: { ...shell, range: 'today' } });
     const data = quotaHomeDesignFixture();
     const { expected } = JSON.parse(readFileSync(new URL('../../../../testdata/cost-fixture/independent-cost.json', import.meta.url), 'utf8')).window;
@@ -150,11 +150,14 @@ test.describe('Quota ranges in local time', () => {
 
     await page.clock.setFixedTime(midnight);
     expect(await receive('tick', { nowUnixMs: String(midnight.getTime()), reason: 'deadline' })).toBe(true);
-    await expect(reading).toContainText('Not reported');
+    // Q20: after local midnight today has no record yet; it is not "this vendor gives no usage".
+    await expect(reading).toContainText('Nothing recorded today yet');
+    await expect(reading).not.toContainText('Not reported');
     await expect(reading).not.toContainText('est.');
     for (const range of ['7d', '30d']) {
       await page.locator(`[data-role=te-range-key][data-act="${range}"]`).press('Enter');
-      await expect(reading).toContainText('Not reported');
+      await expect(reading).toContainText('As of Nov 4, 2026');
+      await expect(reading).not.toContainText('Not reported');
       await expect(reading).not.toContainText('est.');
     }
 
@@ -955,7 +958,7 @@ test('D703: the quota tape uses vendor lanes, follows paging and can be scrubbed
   await expect(page.locator('[data-role=tape-lane]')).toHaveCount(3);
 });
 
-test('D710 N1: a single subscription reads down its windows with their cadence and pace', async ({ page }) => {
+test('D710 N1 + Q15: a single subscription reads down its windows with their cadence and pace (above / below even pace)', async ({ page }) => {
   const { receive } = await open(page);
   const data = readings();
   data.projection.rows[0].accounts[0].windows[0].remainingPercent = 10;
@@ -965,8 +968,8 @@ test('D710 N1: a single subscription reads down its windows with their cadence a
   const windows = page.getByRole('table', { name: 'Quota · Codex' }).getByRole('row')
     .filter({ has: page.locator('[data-role=quota-value]') });
   await expect(windows).toHaveCount(3);
-  await expect(windows.nth(0)).toContainText(/5 hours.*Every 5 hours.*10%.*In 1h.*Faster than time/s);
-  await expect(windows.nth(1)).toContainText(/Week.*Every 7 days.*79%.*Slower than time/s);
+  await expect(windows.nth(0)).toContainText(/5 hours.*Every 5 hours.*10%.*In 1h.*Above even pace/s);
+  await expect(windows.nth(1)).toContainText(/Week.*Every 7 days.*79%.*Below even pace/s);
   await expect(windows.nth(2)).toContainText(/Extra model.*Used.*Wait for the reset/s);
   const tops = await windows.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().top));
   expect(tops[0]).toBeLessThan(tops[1]);
@@ -1230,7 +1233,8 @@ test('TE an exhausted window opens its gap without switching the subscription', 
     .toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit', hour12: false }));
   await expect(gap.locator('h2')).toContainText(`Codex · 5 hours used up · resets at ${resetTime}`);
   await expect(gap.locator('h2 small')).toHaveText('Gap 3h');
-  await expect(gap).toContainText('No subscription can cover the entire gap');
+  // Q23: the fixture has no forecasts, so nobody can be called either way: "not enough readings", never "none cover".
+  await expect(gap).toContainText('Not enough readings to estimate yet');
   const lanes = gap.locator('[data-role=tape-lane]');
   await expect(lanes).toHaveCount(4);
   await expect(lanes.filter({ hasText: 'Codex' }).locator('.te-tape-gap')).toHaveAttribute('data-tape-right', '87.5%');

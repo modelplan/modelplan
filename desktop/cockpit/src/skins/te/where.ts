@@ -25,6 +25,8 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
   const visibleRefs = new Set(visible.map(row => row.id));
   const history = data?.history;
   const currentDay = range !== 'today' || sameLocalDay(new Date(now), new Date(deliveredAt));
+  // Q20: after local midnight today's lists are empty at once and say so, until a new delivery brings today's records.
+  const noRecords = currentDay ? words.noSessions : words.noToday;
   const usage = currentDay && history?.coverage === 'local-history' && history.usage?.measure === 'total-tokens' ?
     history.usage[windowKey[range]] : null;
   const admitted = new Set(data?.subscriptions.map(subscription => subscription.subscriptionRef));
@@ -126,11 +128,11 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
   return {
     scopeLabel: pagedAll ? words.allCount.replace('{count}', String(rows.length)) : undefined,
     top: `<div class="te-where-sessions" data-role="te-where-sessions" role="rowgroup">${sessions}
-      ${sessionNotice || !sessions ? `<p class="te-muted">${html(sessionNotice || words.noSessions)}</p>` : ''}</div>`,
+      ${sessionNotice || !sessions ? `<p class="te-muted">${html(sessionNotice || noRecords)}</p>` : ''}</div>`,
     lower: `<section class="te-where-projects" data-role="te-where-projects">
       <h2${listedSubtotal ? ` aria-description="${words.listed}"` : ''}>${words.projects}<small>${html(summary)}${subtotalLabel}</small></h2>
       ${projects.length ? `<ul>${projects.join('')}</ul>` : otherProjects ? '' :
-        `<p class="te-muted">${legacyCapped ? words.projectTotalsUnavailable : words.noProjects}</p>`}
+        `<p class="te-muted">${legacyCapped ? words.projectTotalsUnavailable : currentDay ? words.noProjects : words.noToday}</p>`}
       ${otherProjects ? `<p class="te-muted">${words.moreProjects}</p>` : ''}</section>`,
     labels: `<div class="te-where-labels" aria-hidden="true"><span></span><small>${words.sessions}</small><small>${words.model}</small><small>${words.tokens}</small></div>`,
   };

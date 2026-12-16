@@ -4,7 +4,7 @@ import type { TEKey } from './input.js';
 import { escapeHTML as html } from './tape.js';
 
 type Locale = keyof typeof teTourWords;
-const highlights = [null, [14, 46, 88, 370], [14, 414, 340, 52],
+const highlights = [[14, 46, 88, 370], [14, 414, 340, 52],
   [430, 404, 150, 124], [104, 344, 460, 70], [478, 14, 88, 36]] as const;
 
 export function mountTETour(root: HTMLElement, screen: HTMLElement, complete: () => void, signal: AbortSignal) {
@@ -26,21 +26,21 @@ export function mountTETour(root: HTMLElement, screen: HTMLElement, complete: ()
     const words = teTourWords[locale];
     const [title, line, detail] = words.steps[step];
     const spot = highlights[step];
-    guide.dataset.step = root.dataset.tourStep = String(step);
-    guide.setAttribute('aria-label', words.steps[0][0]);
-    const forward = step === 0 ? words.start : step === highlights.length - 1 ? words.finish : words.next;
-    guide.innerHTML = `<h2 tabindex="-1">${step ? `${step} / ${highlights.length - 1} · ` : ''}${html(title)}</h2>
+    // The step attribute counts from 1 (the stylesheet's per-step layout is keyed to it).
+    guide.dataset.step = root.dataset.tourStep = String(step + 1);
+    guide.setAttribute('aria-label', words.label);
+    const forward = step === highlights.length - 1 ? words.finish : words.next;
+    const progress = words.progress.replace('{n}', String(step + 1)).replace('{total}', String(highlights.length));
+    guide.innerHTML = `<h2 tabindex="-1">${html(title)}</h2>
       <p>${html(line)}</p>${detail ? `<p>${html(detail)}</p>` : ''}
+      <span class="te-tour-progress" role="img" aria-label="${html(progress)}">${highlights.map((_, index) => `<i${index === step ? ' class="on"' : ''}></i>`).join('')}</span>
       <div class="te-tour-controls">
-        <button type="button" data-tour="next">${step === 0 || step === highlights.length - 1 ? 'Enter' : '→'} ${forward}</button>
+        <button type="button" data-tour="next">${step === highlights.length - 1 ? 'Enter' : '→'} ${forward}</button>
         ${step ? `<span aria-hidden="true"> · </span><button type="button" data-tour="back">← ${words.back}</button>` : ''}
-        <span aria-hidden="true"> · </span><button type="button" data-tour="skip">Esc ${step === 0 ? words.later : words.skip}</button>
+        <span aria-hidden="true"> · </span><button type="button" data-tour="skip">Esc ${words.skip}</button>
       </div>`;
-    border.hidden = !spot;
-    if (spot) {
-      for (const node of [shade, border]) {
-        [node.style.left, node.style.top, node.style.width, node.style.height] = spot.map(value => `${value}px`);
-      }
+    for (const node of [shade, border]) {
+      [node.style.left, node.style.top, node.style.width, node.style.height] = spot.map(value => `${value}px`);
     }
     guide.querySelector('h2')?.focus({ preventScroll: true });
   }

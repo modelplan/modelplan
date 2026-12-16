@@ -183,7 +183,7 @@ test('D712 Where uses effort codes, duration, vendor marks, compact token units 
   await expect(projects.locator('li small')).toHaveText('1 session');
 });
 
-test('MP1707-2: the Where midnight tick clears both Today lists until the next delivery', async ({ page }) => {
+test('MP1707-2 + Q20: the Where midnight tick clears both Today lists, with the new-day sentence, until the next delivery', async ({ page }) => {
   const beforeMidnight = new Date('2026-11-04T23:59:00Z');
   const midnight = new Date('2026-11-05T00:00:00Z');
   await page.setViewportSize({ width: 580, height: 528 });
@@ -202,8 +202,8 @@ test('MP1707-2: the Where midnight tick clears both Today lists until the next d
   await expect(projects.locator('h2 small')).toHaveText('Today · 2 sessions');
 
   expect(await receive('tick', { nowUnixMs: String(+midnight), reason: 'deadline' })).toBe(true);
-  await expect(sessions).toContainText('No sessions recorded');
-  await expect(projects).toContainText('No projects recorded');
+  await expect(sessions).toContainText('Nothing recorded today yet');
+  await expect(projects).toContainText('Nothing recorded today yet');
   await expect(projects.locator('h2 small')).toHaveText('Today · 0 sessions');
 
   const fresh = usageData();

@@ -9,12 +9,16 @@ import type { TE } from './state.js';
 import { escapeHTML as html } from './tape.js';
 import { quotaUsageView, usageNumber } from './usage-data.js';
 
-export function renderHomeUsage(c: TE, currentDay: boolean) {
+export function renderHomeUsage(c: TE, currentDay: boolean, deliveredAt = 0) {
   const locale = c.appearance.locale;
   const words = teHomeQuotaWords[locale], usageWords = teUsageWords[locale];
   const range = teRangeNames[locale][c.range];
   const page = tePageNames[locale][1];
-  const { values, todaySpend } = quotaUsageView(c.model?.data, c.rows, currentDay, c.range);
+  const { values, todaySpend } = quotaUsageView(c.model?.data, c.rows, currentDay, c.range, true);
+  // Q20: after local midnight today has no record yet (not "this vendor gives no usage"); 7 and 30 days keep the last figures, dated.
+  const newDay = !currentDay && c.range === 'today';
+  const asOf = !currentDay && c.range !== 'today' && deliveredAt ?
+    usageWords.asOf.replace('{date}', new Date(deliveredAt).toLocaleDateString(locale, { year: 'numeric', month: 'short', day: 'numeric' })) : '';
 
   function reading(row: QuotaRow, single: boolean) {
     const usage = values.get(row.id);
@@ -26,6 +30,7 @@ export function renderHomeUsage(c: TE, currentDay: boolean) {
           '</sup></b><small class="te-home-line-two">' + c.text('payAsYouGo') + ' · ' + c.text('noReset') + '</small>';
       }
     }
+    if (newDay) return '<small class="te-home-line-one">' + usageWords.noToday + '</small>';
     if (!usage) return '<small class="te-home-line-one">' + usageWords.noRecord +
       '</small><small class="te-home-line-two">' + words.noUsageSource + '</small>';
     const [amount, suffix] = usageNumber(usage.tokens);
@@ -36,7 +41,8 @@ export function renderHomeUsage(c: TE, currentDay: boolean) {
     const estimate = usage.usd === null ? '' : estCostText(usage.usd);
     return '<b class="te-home-line-one' + (usage.tokens === 0 ? ' te-muted' : '') + '"' + title + '>' + amount +
       ' <sup>' + [suffix, unit].filter(Boolean).join(' ') + '</sup></b>' +
-      (estimate ? '<small class="te-home-line-two">' + html(estimate) + ' ' + usageWords.estimate + '</small>' :
+      (asOf ? '<small class="te-home-line-two" data-role="quota-home-as-of">' + html(asOf) + '</small>' :
+        estimate ? '<small class="te-home-line-two">' + html(estimate) + ' ' + usageWords.estimate + '</small>' :
         usage.tokens === 0 ? '<small class="te-home-line-two">' + words.unusedRange + '</small>' : '');
   }
 

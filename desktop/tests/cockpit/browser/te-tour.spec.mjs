@@ -2,7 +2,7 @@
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
 
-test('TE tour shows six accessible steps, finishes once, and can replay after the host resets it', async ({ page }) => {
+test('Q22: TE tour shows five accessible steps, no n / 5 in the title, finishes once, and can replay after the host resets it', async ({ page }) => {
   await page.setViewportSize({ width: 580, height: 528 });
   await page.addInitScript(() => {
     window.sent = [];
@@ -15,15 +15,28 @@ test('TE tour shows six accessible steps, finishes once, and can replay after th
   expect(await receive('display', { data: sampleWithDetails() })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
   expect(await receive('appearance', { ...appearance, teTour: true })).toBe(true);
-  const guide = page.getByRole('dialog', { name: 'Meet the Full Panel' });
+  const guide = page.getByRole('dialog', { name: 'Full Panel tour' });
   await expect(guide).toBeVisible();
   await expect(guide.getByRole('heading')).toBeFocused();
-  for (let step = 1; step < 6; step++) {
+  await expect(guide.getByRole('heading')).toHaveText('Number keys = pick a subscription');
+  await expect(guide).toContainText('Press 1–4 to pick one. All goes back. Page shows the next four');
+  await expect(guide).toContainText('Orange lamp: where you are. White lamp on a number key: running');
+  await expect(guide.locator('.te-tour-progress i')).toHaveCount(5);
+  await expect(guide.locator('.te-tour-progress i.on')).toHaveCount(1);
+  for (let step = 2; step <= 5; step++) {
     await page.keyboard.press('ArrowRight');
     await expect(guide).toHaveAttribute('data-step', String(step));
+    await expect(guide.getByRole('heading')).not.toContainText('/ 5');
     if (step === 2) {
       await expect(page.locator('[data-role=te-page-key][data-act=page2]')).toHaveText('Where');
-      await expect(guide).toContainText('Quota / Usage / Where / Models');
+      await expect(guide.getByRole('heading')).toHaveText('Page keys = switch the view');
+      await expect(guide).toContainText('Quota, Usage, Where, Models. Keys ⌘1–⌘4');
+      await expect(guide).toContainText('The key with the orange lamp is this page');
+    }
+    if (step === 5) {
+      await expect(guide.getByRole('heading')).toHaveText('Glance, Full Panel, Quota Bar');
+      await expect(guide).toContainText('Menu bar mark: Glance. Quota Bar tile: Full Panel on that one');
+      await expect(guide).toContainText('⌘↩ switches Glance and Full Panel. Close or ⌘W closes');
     }
   }
   await page.keyboard.press('ArrowLeft');
@@ -35,7 +48,7 @@ test('TE tour shows six accessible steps, finishes once, and can replay after th
   expect(await completions()).toHaveLength(1);
   expect(await receive('appearance', { ...appearance, teTour: false })).toBe(true);
   expect(await receive('appearance', { ...appearance, teTour: true })).toBe(true);
-  await expect(guide).toHaveAttribute('data-step', '0');
+  await expect(guide).toHaveAttribute('data-step', '1');
   await page.keyboard.press('Escape');
   await expect(guide).toHaveCount(0);
   expect(await completions()).toHaveLength(2);
@@ -77,7 +90,7 @@ test('D712: tour copy belongs to the lower display and the dial demonstration re
   ] })).toBe(true);
   expect(await receive('appearance', { ...appearance, locale: 'zh-CN', teTour: true })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
-  const heading = page.getByRole('heading', { name: '认识完整面板' });
+  const heading = page.getByRole('heading', { name: '编号键 = 选订阅' });
   await expect(heading).toBeVisible();
   const [titleBox, screenBox] = await Promise.all([heading.boundingBox(), page.locator('[data-role=te-screen]').boundingBox()]);
   expect(titleBox.y).toBeGreaterThanOrEqual(screenBox.y + screenBox.height / 2);
@@ -87,7 +100,7 @@ test('D712: tour copy belongs to the lower display and the dial demonstration re
   await expect(firstRows.nth(0)).toContainText('~/.codex/auth.json');
   await expect(firstRows.nth(1)).toContainText('~/.zcode/v2/ 或 ~/.zcode/config.json');
   await expect(firstRows.nth(2)).toContainText('该工具的本机运行时接口');
-  for (let step = 0; step < 3; step++) await page.keyboard.press('ArrowRight');
+  for (let step = 0; step < 2; step++) await page.keyboard.press('ArrowRight');
   await expect(page.locator('[data-role=te-dial]')).toHaveCSS('opacity', '1');
   await expect(page.locator('[data-role=te-dial]')).toBeDisabled();
   expect(await receive('display', { data: sampleWithDetails() })).toBe(true);
@@ -104,5 +117,5 @@ test('D712: tour copy belongs to the lower display and the dial demonstration re
   expect(title.y).toBeGreaterThanOrEqual(lastRow.y + lastRow.height);
   expect(keys.y + keys.height).toBeLessThanOrEqual(tapeBox.y);
   await page.keyboard.press('ArrowRight');
-  await expect(page.getByText(/^点菜单栏图标 = 速览/)).toBeVisible();
+  await expect(page.getByText(/^点菜单栏标志开速览/)).toBeVisible();
 });

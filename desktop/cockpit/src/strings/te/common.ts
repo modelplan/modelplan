@@ -4,7 +4,7 @@ export const teCopy = {
   "en": {
     cannotRead: "Can't read",
     yesterday: "yesterday",
-    failed: "Failed ",
+    failed: "Can't read · ",
     last: "Last ",
     ago: " ago",
     full: "Full",
@@ -134,6 +134,19 @@ export function teDuration(locale: keyof typeof teCopy, minutes: number): string
   if (days) return `${days}d${hours ? ' ' + hours + 'h' : ''}`;
   if (hours) return `${hours}h${rest ? ' ' + rest + 'm' : ''}`;
   return `${minutes}m`;
+}
+
+/**
+ * Q12: time still to wait is never written earlier than the truth. Minutes round up first; from one day on the hours round up
+ * too and carry (140 h 1 min is 5 d 21 h, 23 h 59 m 10 s is 24 h = 1 d). Elapsed times keep using teDuration, which floors.
+ */
+export function teCountdown(locale: keyof typeof teCopy, minutes: number): string {
+  minutes = Math.max(0, Math.ceil(minutes));
+  let days = Math.floor(minutes / 1440);
+  if (!days) return teDuration(locale, minutes);
+  let hours = Math.ceil((minutes - days * 1440) / 60);
+  if (hours === 24) { days += 1; hours = 0; }
+  return locale === 'zh-CN' ? `${days}天${hours ? hours + '时' : ''}` : `${days}d${hours ? ' ' + hours + 'h' : ''}`;
 }
 
 export const teCommonWords = {

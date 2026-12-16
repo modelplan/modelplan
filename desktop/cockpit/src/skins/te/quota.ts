@@ -2,7 +2,7 @@
 import type { WireAccount, WireCockpitData, WireCockpitEffortLadder, WireCockpitPublicationModel, WireCockpitUsageScopedModel,
   WireRow, WireWindow } from '../../../generated/wire.js';
 import { cockpitMembers, memberOrder, unavailableZCodeMember } from '../../members.js';
-import { currentWindow, runOutMinutes, scopedWindow, windowIsFull } from '../../prototype-data-adapter.js';
+import { currentWindow, forecastPace, runOutMinutes, scopedWindow, windowIsFull } from '../../prototype-data-adapter.js';
 import type { CockpitRange } from '../../range.js';
 import { accountWorkingUntil } from '../../session-activity.js';
 
@@ -16,6 +16,8 @@ export interface QuotaWindow {
   reset: number;
   runOut: number | null;
   full: boolean;
+  /** The engine's pace for this window (null when it has no current forecast). Only the engine decides it lasts to its reset. */
+  pace: 'tight' | 'on_track' | 'surplus' | 'exhausted' | 'full' | null;
 }
 
 export interface QuotaRow {
@@ -69,7 +71,7 @@ function quotaRow(data: WireCockpitData, id: string, row: WireRow, account: Wire
     const remaining = retained || current ? wire.remainingPercent : null;
     const minutes = stale || !current ? null : runOutMinutes(data, row.id, account, wire, now, true);
     return { wire, remaining, reset, runOut: minutes === null ? null : now + minutes * 60_000,
-      full: current && windowIsFull(data, row.id, account, wire, now) };
+      full: current && windowIsFull(data, row.id, account, wire, now), pace: stale ? null : forecastPace(data, row.id, account, wire, now) };
   });
   const workingUntil = !account || consent ? null : accountWorkingUntil({
     ...account,
