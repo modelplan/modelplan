@@ -437,6 +437,31 @@ test('D698: Models includes unbound and unscored session models without attribut
   await expect(page.getByTitle(models[2].name, { exact: true })).toHaveCount(0);
 });
 
+test('AUD-02: the legacy ranking uses the engine\'s aggregates only on the day it counted', async ({ page }) => {
+  const { data, models } = ownerModels();
+  const ref = data.subscriptions[0].subscriptionRef;
+  const recent = '2026-11-04T11:00:00Z';
+  data.details.recentSessions = [];
+  data.history.coverage = 'local-history';
+  data.history.usage.measure = 'total-tokens';
+  data.history.usage.today = { ...data.history.usage.today, projects: [], sessions: [],
+    subscriptionProjects: [{ subscriptionRef: ref, projects: [], otherProjects: 0, sessionCount: 1, models: [
+      { model: 'unknown', modelDisplay: 'Unscored Zulu', effort: 'high', lastObservedAt: recent, tokens: 5000 },
+    ] }] };
+  const receive = await openOwnerModels(page, data, 'day', 'today');
+  const zulu = page.getByTitle('Unscored Zulu', { exact: true });
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  await page.locator('[data-role=te-subscription]').first().click();
+  await expect(zulu).toBeVisible();
+  for (const calculatedOn of ['2026-11-05', '2026-11-03', undefined]) {
+    expect(await receive('display', { data: { ...data, calculatedOn } })).toBe(true);
+    await expect(zulu).toHaveCount(0);
+  }
+  expect(await receive('display', { data })).toBe(true);
+  await expect(zulu).toBeVisible();
+  void models;
+});
+
 function ownerModels() {
   const data = sampleWithDetails();
   const ref = data.subscriptions[0].subscriptionRef;

@@ -261,6 +261,25 @@ test('MP1705-2: Usage keeps the chart and model shares after the quota reader fa
   await expect(page.getByRole('button', { name: /Retry now/ })).toBeVisible();
 });
 
+test('AUD-02: Today counts the dated buckets only on the day the engine counted', async ({ page }) => {
+  const data = usageSample();
+  const receive = await openUsage(page, data, new Date('2026-11-04T15:30:00Z'));
+  await page.getByRole('button', { name: 'Usage', exact: true }).click();
+  const chart = page.locator('[data-role=te-usage-chart]');
+  const heights = () => chart.locator('[data-role=te-usage-bar]').evaluateAll(bars => bars.reduce((sum, bar) => sum + Number(bar.dataset.height), 0));
+  await expect(chart.locator('[data-role=te-usage-bar]')).toHaveCount(24);
+  expect(await heights()).toBeGreaterThan(0);
+  // A kept reply drawn after a zone change: backward (counted on the 5th), forward (the 3rd) and one that names no day.
+  for (const calculatedOn of ['2026-11-05', '2026-11-03', undefined]) {
+    expect(await receive('display', { data: { ...data, calculatedOn } })).toBe(true);
+    expect(await heights()).toBe(0);
+    await expect(chart.getByText('No recorded usage')).toBeVisible();
+    await expect(chart.locator('h2')).not.toContainText('600K');
+  }
+  expect(await receive('display', { data })).toBe(true);
+  expect(await heights()).toBeGreaterThan(0);
+});
+
 test.describe('Local time outside UTC', () => {
   test.use({ timezoneId: 'America/Los_Angeles' });
 
@@ -301,13 +320,21 @@ test.describe('Local time outside UTC', () => {
       const nowUnixMs = String(Date.parse(at));
       await expect.poll(deadline, { timeout: 2000 }).toBe(nowUnixMs);
       expect(await receive('tick', { nowUnixMs, reason: 'deadline' })).toBe(true);
+      if (hour === 0) {
+        // AUD-02: the reply still names the 4th, so the new day shows none of its buckets until the engine counts again.
+        await expect(chart.getByText('No recorded usage')).toBeVisible();
+        data.calculatedOn = '2026-11-05';
+        await page.clock.setFixedTime(new Date(at));
+        expect(await receive('display', { data })).toBe(true);
+      }
       await expect(bars.nth(hour)).toHaveAttribute('data-current', 'true');
       await expect.poll(deadline).toBe(String(Date.parse(next)));
     }
     await expect(bars.nth(1)).toHaveAttribute('data-future', 'true');
     await expect(chart.locator('h2')).toContainText('7K');
     await page.getByRole('button', { name: '1 · Codex' }).click();
-    await expect(page.getByText(/Share \d+%/)).toHaveCount(0);
+    // The reply now names the 5th, so the model shares are the day's again.
+    await expect(page.getByText(/Share \d+%/).first()).toBeVisible();
     await page.getByRole('button', { name: 'Quota', exact: true }).click();
     await page.getByRole('button', { name: 'Usage', exact: true }).click();
     await expect(chart.locator('h2')).toContainText('7K');

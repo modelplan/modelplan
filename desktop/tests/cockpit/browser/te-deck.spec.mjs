@@ -193,6 +193,23 @@ test.describe('AUD-02 after a change of time zone', () => {
     await expect(reading).toContainText('300 M tokens');
   });
 
+  test('AUD-02: the Glance fallback totals from dated buckets only on the day the engine counted', async ({ page }) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: true }, shell: { ...shell, range: 'today' } }, 'glance');
+    const data = quotaHomeDesignFixture();
+    for (const scope of data.history.subscriptions) delete scope.usage;
+    data.history.daily = [{ at: '2026-11-04', source: 'codex', origin: 'live', observedOutputTokens: 600_000 }];
+    const reading = page.locator('[data-role=glance-usage]').first();
+    // 21:00 on the 4th in Tokyo. A reply counted on the 5th (a zone ahead), the 3rd (a zone behind) or that names no day
+    // carries buckets dated in another zone, so none of them is today's.
+    for (const calculatedOn of ['2026-11-05', '2026-11-03', undefined]) {
+      expect(await receive('display', { data: { ...data, calculatedOn } })).toBe(true);
+      await expect(reading).not.toContainText('600');
+    }
+    data.calculatedOn = '2026-11-04';
+    expect(await receive('display', { data })).toBe(true);
+    await expect(reading).toContainText('600');
+  });
+
   test('D794: a drawn reply keeps its day when the clock moves to the day before', async ({ page }) => {
     const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: true }, shell: { ...shell, range: 'today' } });
     const data = quotaHomeDesignFixture();
