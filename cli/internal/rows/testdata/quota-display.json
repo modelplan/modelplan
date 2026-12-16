@@ -1,0 +1,6673 @@
+{
+ "cases": [
+  {
+   "name": "consent over consent",
+   "row": {
+    "id": "codex",
+    "kind": "",
+    "order": 0,
+    "name": {
+     "en": "",
+     "zh": ""
+    },
+    "vendorKey": null,
+    "surfaces": null,
+    "consent": "allowed",
+    "state": "needs_consent",
+    "reason": {
+     "code": "consent_required",
+     "text": {
+      "en": "",
+      "zh": ""
+     }
+    },
+    "nextStep": null,
+    "accounts": null,
+    "expiresAt": null,
+    "stateAfterExpiry": null
+   },
+   "account": {
+    "route": "",
+    "subscriptionRef": null,
+    "accountLocator": null,
+    "plan": {
+     "id": ""
+    },
+    "beta": false,
+    "credits": null,
+    "valueState": "current",
+    "observedAt": "2026-12-15T07:59:00Z",
+    "freshUntil": "2026-12-15T09:00:00Z",
+    "lastFailure": null,
+    "windows": [
+     {
+      "id": "s",
+      "role": "session",
+      "durationSeconds": 18000,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 60,
+      "resetsAt": "2026-12-15T10:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-15T10:00:00Z"
+     },
+     {
+      "id": "w",
+      "role": "weekly",
+      "durationSeconds": 604800,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 70,
+      "resetsAt": "2026-12-18T08:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-18T08:00:00Z"
+     }
+    ]
+   },
+   "forecasts": [],
+   "display": [
+    {
+     "state": "consent",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000000.00",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": []
+    }
+   ]
+  },
+  {
+   "name": "consent over failed",
+   "row": {
+    "id": "codex",
+    "kind": "",
+    "order": 0,
+    "name": {
+     "en": "",
+     "zh": ""
+    },
+    "vendorKey": null,
+    "surfaces": null,
+    "consent": "allowed",
+    "state": "needs_consent",
+    "reason": {
+     "code": "consent_required",
+     "text": {
+      "en": "",
+      "zh": ""
+     }
+    },
+    "nextStep": null,
+    "accounts": null,
+    "expiresAt": null,
+    "stateAfterExpiry": null
+   },
+   "account": {
+    "route": "",
+    "subscriptionRef": null,
+    "accountLocator": null,
+    "plan": {
+     "id": ""
+    },
+    "beta": false,
+    "credits": null,
+    "valueState": "current",
+    "observedAt": "2026-12-15T07:59:00Z",
+    "freshUntil": "2026-12-15T09:00:00Z",
+    "lastFailure": {
+     "code": "network",
+     "at": "0001-01-01T00:00:00Z"
+    },
+    "windows": [
+     {
+      "id": "s",
+      "role": "session",
+      "durationSeconds": 18000,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 60,
+      "resetsAt": "2026-12-15T10:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-15T10:00:00Z"
+     },
+     {
+      "id": "w",
+      "role": "weekly",
+      "durationSeconds": 604800,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 70,
+      "resetsAt": "2026-12-18T08:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-18T08:00:00Z"
+     }
+    ]
+   },
+   "forecasts": [],
+   "display": [
+    {
+     "state": "consent",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000000.00",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": []
+    }
+   ]
+  },
+  {
+   "name": "consent over stale",
+   "row": {
+    "id": "codex",
+    "kind": "",
+    "order": 0,
+    "name": {
+     "en": "",
+     "zh": ""
+    },
+    "vendorKey": null,
+    "surfaces": null,
+    "consent": "allowed",
+    "state": "needs_consent",
+    "reason": {
+     "code": "consent_required",
+     "text": {
+      "en": "",
+      "zh": ""
+     }
+    },
+    "nextStep": null,
+    "accounts": null,
+    "expiresAt": null,
+    "stateAfterExpiry": null
+   },
+   "account": {
+    "route": "",
+    "subscriptionRef": null,
+    "accountLocator": null,
+    "plan": {
+     "id": ""
+    },
+    "beta": false,
+    "credits": null,
+    "valueState": "current",
+    "observedAt": "2026-12-15T07:50:00Z",
+    "freshUntil": "2026-12-15T09:00:00Z",
+    "lastFailure": null,
+    "windows": [
+     {
+      "id": "s",
+      "role": "session",
+      "durationSeconds": 18000,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 60,
+      "resetsAt": "2026-12-15T10:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-15T10:00:00Z"
+     },
+     {
+      "id": "w",
+      "role": "weekly",
+      "durationSeconds": 604800,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 70,
+      "resetsAt": "2026-12-18T08:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-18T08:00:00Z"
+     }
+    ]
+   },
+   "forecasts": [],
+   "display": [
+    {
+     "state": "consent",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000000.00",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": []
+    }
+   ]
+  },
+  {
+   "name": "consent over used_up",
+   "row": {
+    "id": "codex",
+    "kind": "",
+    "order": 0,
+    "name": {
+     "en": "",
+     "zh": ""
+    },
+    "vendorKey": null,
+    "surfaces": null,
+    "consent": "allowed",
+    "state": "needs_consent",
+    "reason": {
+     "code": "consent_required",
+     "text": {
+      "en": "",
+      "zh": ""
+     }
+    },
+    "nextStep": null,
+    "accounts": null,
+    "expiresAt": null,
+    "stateAfterExpiry": null
+   },
+   "account": {
+    "route": "",
+    "subscriptionRef": null,
+    "accountLocator": null,
+    "plan": {
+     "id": ""
+    },
+    "beta": false,
+    "credits": null,
+    "valueState": "current",
+    "observedAt": "2026-12-15T07:59:00Z",
+    "freshUntil": "2026-12-15T09:00:00Z",
+    "lastFailure": null,
+    "windows": [
+     {
+      "id": "s",
+      "role": "session",
+      "durationSeconds": 18000,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 0,
+      "resetsAt": "2026-12-15T10:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-15T10:00:00Z"
+     },
+     {
+      "id": "w",
+      "role": "weekly",
+      "durationSeconds": 604800,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 70,
+      "resetsAt": "2026-12-18T08:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-18T08:00:00Z"
+     }
+    ]
+   },
+   "forecasts": [],
+   "display": [
+    {
+     "state": "consent",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000000.00",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": []
+    }
+   ]
+  },
+  {
+   "name": "consent over runs_out",
+   "row": {
+    "id": "codex",
+    "kind": "",
+    "order": 0,
+    "name": {
+     "en": "",
+     "zh": ""
+    },
+    "vendorKey": null,
+    "surfaces": null,
+    "consent": "allowed",
+    "state": "needs_consent",
+    "reason": {
+     "code": "consent_required",
+     "text": {
+      "en": "",
+      "zh": ""
+     }
+    },
+    "nextStep": null,
+    "accounts": null,
+    "expiresAt": null,
+    "stateAfterExpiry": null
+   },
+   "account": {
+    "route": "",
+    "subscriptionRef": null,
+    "accountLocator": null,
+    "plan": {
+     "id": ""
+    },
+    "beta": false,
+    "credits": null,
+    "valueState": "current",
+    "observedAt": "2026-12-15T07:59:00Z",
+    "freshUntil": "2026-12-15T09:00:00Z",
+    "lastFailure": null,
+    "windows": [
+     {
+      "id": "s",
+      "role": "session",
+      "durationSeconds": 18000,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 60,
+      "resetsAt": "2026-12-15T10:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-15T10:00:00Z"
+     },
+     {
+      "id": "w",
+      "role": "weekly",
+      "durationSeconds": 604800,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 70,
+      "resetsAt": "2026-12-18T08:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-18T08:00:00Z"
+     }
+    ]
+   },
+   "forecasts": [
+    {
+     "windowId": "w",
+     "basis": "recent-rate",
+     "runsOutAt": "2026-12-15T09:00:00Z"
+    }
+   ],
+   "display": [
+    {
+     "state": "consent",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000000.00",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": []
+    }
+   ]
+  },
+  {
+   "name": "consent over normal",
+   "row": {
+    "id": "codex",
+    "kind": "",
+    "order": 0,
+    "name": {
+     "en": "",
+     "zh": ""
+    },
+    "vendorKey": null,
+    "surfaces": null,
+    "consent": "allowed",
+    "state": "needs_consent",
+    "reason": {
+     "code": "consent_required",
+     "text": {
+      "en": "",
+      "zh": ""
+     }
+    },
+    "nextStep": null,
+    "accounts": null,
+    "expiresAt": null,
+    "stateAfterExpiry": null
+   },
+   "account": {
+    "route": "",
+    "subscriptionRef": null,
+    "accountLocator": null,
+    "plan": {
+     "id": ""
+    },
+    "beta": false,
+    "credits": null,
+    "valueState": "current",
+    "observedAt": "2026-12-15T07:59:00Z",
+    "freshUntil": "2026-12-15T09:00:00Z",
+    "lastFailure": null,
+    "windows": [
+     {
+      "id": "s",
+      "role": "session",
+      "durationSeconds": 18000,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 60,
+      "resetsAt": "2026-12-15T10:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-15T10:00:00Z"
+     },
+     {
+      "id": "w",
+      "role": "weekly",
+      "durationSeconds": 604800,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 70,
+      "resetsAt": "2026-12-18T08:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-18T08:00:00Z"
+     }
+    ]
+   },
+   "forecasts": [],
+   "display": [
+    {
+     "state": "consent",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000000.00",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": []
+    }
+   ]
+  },
+  {
+   "name": "failed over failed",
+   "row": {
+    "id": "codex",
+    "kind": "",
+    "order": 0,
+    "name": {
+     "en": "",
+     "zh": ""
+    },
+    "vendorKey": null,
+    "surfaces": null,
+    "consent": "allowed",
+    "state": "fresh",
+    "reason": {
+     "code": "ok",
+     "text": {
+      "en": "",
+      "zh": ""
+     }
+    },
+    "nextStep": null,
+    "accounts": null,
+    "expiresAt": null,
+    "stateAfterExpiry": null
+   },
+   "account": {
+    "route": "",
+    "subscriptionRef": null,
+    "accountLocator": null,
+    "plan": {
+     "id": ""
+    },
+    "beta": false,
+    "credits": null,
+    "valueState": "current",
+    "observedAt": "2026-12-15T07:59:00Z",
+    "freshUntil": "2026-12-15T09:00:00Z",
+    "lastFailure": {
+     "code": "network",
+     "at": "0001-01-01T00:00:00Z"
+    },
+    "windows": [
+     {
+      "id": "s",
+      "role": "session",
+      "durationSeconds": 18000,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 60,
+      "resetsAt": "2026-12-15T10:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-15T10:00:00Z"
+     },
+     {
+      "id": "w",
+      "role": "weekly",
+      "durationSeconds": 604800,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 70,
+      "resetsAt": "2026-12-18T08:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-18T08:00:00Z"
+     }
+    ]
+   },
+   "forecasts": [],
+   "display": [
+    {
+     "state": "failed",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000000.00",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": []
+    }
+   ]
+  },
+  {
+   "name": "failed over stale",
+   "row": {
+    "id": "codex",
+    "kind": "",
+    "order": 0,
+    "name": {
+     "en": "",
+     "zh": ""
+    },
+    "vendorKey": null,
+    "surfaces": null,
+    "consent": "allowed",
+    "state": "fresh",
+    "reason": {
+     "code": "ok",
+     "text": {
+      "en": "",
+      "zh": ""
+     }
+    },
+    "nextStep": null,
+    "accounts": null,
+    "expiresAt": null,
+    "stateAfterExpiry": null
+   },
+   "account": {
+    "route": "",
+    "subscriptionRef": null,
+    "accountLocator": null,
+    "plan": {
+     "id": ""
+    },
+    "beta": false,
+    "credits": null,
+    "valueState": "current",
+    "observedAt": "2026-12-15T07:50:00Z",
+    "freshUntil": "2026-12-15T09:00:00Z",
+    "lastFailure": {
+     "code": "network",
+     "at": "0001-01-01T00:00:00Z"
+    },
+    "windows": [
+     {
+      "id": "s",
+      "role": "session",
+      "durationSeconds": 18000,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 60,
+      "resetsAt": "2026-12-15T10:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-15T10:00:00Z"
+     },
+     {
+      "id": "w",
+      "role": "weekly",
+      "durationSeconds": 604800,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 70,
+      "resetsAt": "2026-12-18T08:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-18T08:00:00Z"
+     }
+    ]
+   },
+   "forecasts": [],
+   "display": [
+    {
+     "state": "failed",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000000.00",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": []
+    }
+   ]
+  },
+  {
+   "name": "failed over used_up",
+   "row": {
+    "id": "codex",
+    "kind": "",
+    "order": 0,
+    "name": {
+     "en": "",
+     "zh": ""
+    },
+    "vendorKey": null,
+    "surfaces": null,
+    "consent": "allowed",
+    "state": "fresh",
+    "reason": {
+     "code": "ok",
+     "text": {
+      "en": "",
+      "zh": ""
+     }
+    },
+    "nextStep": null,
+    "accounts": null,
+    "expiresAt": null,
+    "stateAfterExpiry": null
+   },
+   "account": {
+    "route": "",
+    "subscriptionRef": null,
+    "accountLocator": null,
+    "plan": {
+     "id": ""
+    },
+    "beta": false,
+    "credits": null,
+    "valueState": "current",
+    "observedAt": "2026-12-15T07:59:00Z",
+    "freshUntil": "2026-12-15T09:00:00Z",
+    "lastFailure": {
+     "code": "network",
+     "at": "0001-01-01T00:00:00Z"
+    },
+    "windows": [
+     {
+      "id": "s",
+      "role": "session",
+      "durationSeconds": 18000,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 0,
+      "resetsAt": "2026-12-15T10:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-15T10:00:00Z"
+     },
+     {
+      "id": "w",
+      "role": "weekly",
+      "durationSeconds": 604800,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 70,
+      "resetsAt": "2026-12-18T08:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-18T08:00:00Z"
+     }
+    ]
+   },
+   "forecasts": [],
+   "display": [
+    {
+     "state": "failed",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000000.00",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": []
+    }
+   ]
+  },
+  {
+   "name": "failed over runs_out",
+   "row": {
+    "id": "codex",
+    "kind": "",
+    "order": 0,
+    "name": {
+     "en": "",
+     "zh": ""
+    },
+    "vendorKey": null,
+    "surfaces": null,
+    "consent": "allowed",
+    "state": "fresh",
+    "reason": {
+     "code": "ok",
+     "text": {
+      "en": "",
+      "zh": ""
+     }
+    },
+    "nextStep": null,
+    "accounts": null,
+    "expiresAt": null,
+    "stateAfterExpiry": null
+   },
+   "account": {
+    "route": "",
+    "subscriptionRef": null,
+    "accountLocator": null,
+    "plan": {
+     "id": ""
+    },
+    "beta": false,
+    "credits": null,
+    "valueState": "current",
+    "observedAt": "2026-12-15T07:59:00Z",
+    "freshUntil": "2026-12-15T09:00:00Z",
+    "lastFailure": {
+     "code": "network",
+     "at": "0001-01-01T00:00:00Z"
+    },
+    "windows": [
+     {
+      "id": "s",
+      "role": "session",
+      "durationSeconds": 18000,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 60,
+      "resetsAt": "2026-12-15T10:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-15T10:00:00Z"
+     },
+     {
+      "id": "w",
+      "role": "weekly",
+      "durationSeconds": 604800,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 70,
+      "resetsAt": "2026-12-18T08:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-18T08:00:00Z"
+     }
+    ]
+   },
+   "forecasts": [
+    {
+     "windowId": "w",
+     "basis": "recent-rate",
+     "runsOutAt": "2026-12-15T09:00:00Z"
+    }
+   ],
+   "display": [
+    {
+     "state": "failed",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000000.00",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": []
+    }
+   ]
+  },
+  {
+   "name": "failed over normal",
+   "row": {
+    "id": "codex",
+    "kind": "",
+    "order": 0,
+    "name": {
+     "en": "",
+     "zh": ""
+    },
+    "vendorKey": null,
+    "surfaces": null,
+    "consent": "allowed",
+    "state": "fresh",
+    "reason": {
+     "code": "ok",
+     "text": {
+      "en": "",
+      "zh": ""
+     }
+    },
+    "nextStep": null,
+    "accounts": null,
+    "expiresAt": null,
+    "stateAfterExpiry": null
+   },
+   "account": {
+    "route": "",
+    "subscriptionRef": null,
+    "accountLocator": null,
+    "plan": {
+     "id": ""
+    },
+    "beta": false,
+    "credits": null,
+    "valueState": "current",
+    "observedAt": "2026-12-15T07:59:00Z",
+    "freshUntil": "2026-12-15T09:00:00Z",
+    "lastFailure": {
+     "code": "network",
+     "at": "0001-01-01T00:00:00Z"
+    },
+    "windows": [
+     {
+      "id": "s",
+      "role": "session",
+      "durationSeconds": 18000,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 60,
+      "resetsAt": "2026-12-15T10:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-15T10:00:00Z"
+     },
+     {
+      "id": "w",
+      "role": "weekly",
+      "durationSeconds": 604800,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 70,
+      "resetsAt": "2026-12-18T08:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-18T08:00:00Z"
+     }
+    ]
+   },
+   "forecasts": [],
+   "display": [
+    {
+     "state": "failed",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000000.00",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": []
+    }
+   ]
+  },
+  {
+   "name": "stale over stale",
+   "row": {
+    "id": "codex",
+    "kind": "",
+    "order": 0,
+    "name": {
+     "en": "",
+     "zh": ""
+    },
+    "vendorKey": null,
+    "surfaces": null,
+    "consent": "allowed",
+    "state": "fresh",
+    "reason": {
+     "code": "ok",
+     "text": {
+      "en": "",
+      "zh": ""
+     }
+    },
+    "nextStep": null,
+    "accounts": null,
+    "expiresAt": null,
+    "stateAfterExpiry": null
+   },
+   "account": {
+    "route": "",
+    "subscriptionRef": null,
+    "accountLocator": null,
+    "plan": {
+     "id": ""
+    },
+    "beta": false,
+    "credits": null,
+    "valueState": "current",
+    "observedAt": "2026-12-15T07:50:00Z",
+    "freshUntil": "2026-12-15T09:00:00Z",
+    "lastFailure": null,
+    "windows": [
+     {
+      "id": "s",
+      "role": "session",
+      "durationSeconds": 18000,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 60,
+      "resetsAt": "2026-12-15T10:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-15T10:00:00Z"
+     },
+     {
+      "id": "w",
+      "role": "weekly",
+      "durationSeconds": 604800,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 70,
+      "resetsAt": "2026-12-18T08:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-18T08:00:00Z"
+     }
+    ]
+   },
+   "forecasts": [],
+   "display": [
+    {
+     "state": "stale",
+     "available": true,
+     "payAsYouGo": false,
+     "readingUsable": true,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T08:50:00.001Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T10:00:00Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000030.00",
+     "limitingWindowId": "w",
+     "tightestWindowId": "w",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-18T08:00:00Z",
+     "state": "none",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000000.00",
+     "cells": [
+      {},
+      {}
+     ],
+     "windows": []
+    }
+   ]
+  },
+  {
+   "name": "stale over used_up",
+   "row": {
+    "id": "codex",
+    "kind": "",
+    "order": 0,
+    "name": {
+     "en": "",
+     "zh": ""
+    },
+    "vendorKey": null,
+    "surfaces": null,
+    "consent": "allowed",
+    "state": "fresh",
+    "reason": {
+     "code": "ok",
+     "text": {
+      "en": "",
+      "zh": ""
+     }
+    },
+    "nextStep": null,
+    "accounts": null,
+    "expiresAt": null,
+    "stateAfterExpiry": null
+   },
+   "account": {
+    "route": "",
+    "subscriptionRef": null,
+    "accountLocator": null,
+    "plan": {
+     "id": ""
+    },
+    "beta": false,
+    "credits": null,
+    "valueState": "current",
+    "observedAt": "2026-12-15T07:50:00Z",
+    "freshUntil": "2026-12-15T09:00:00Z",
+    "lastFailure": null,
+    "windows": [
+     {
+      "id": "s",
+      "role": "session",
+      "durationSeconds": 18000,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 0,
+      "resetsAt": "2026-12-15T10:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-15T10:00:00Z"
+     },
+     {
+      "id": "w",
+      "role": "weekly",
+      "durationSeconds": 604800,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 70,
+      "resetsAt": "2026-12-18T08:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-18T08:00:00Z"
+     }
+    ]
+   },
+   "forecasts": [],
+   "display": [
+    {
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": true,
+     "order": "000000000000000100.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T08:50:00.001Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000100.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T10:00:00Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000030.00",
+     "limitingWindowId": "w",
+     "tightestWindowId": "w",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-18T08:00:00Z",
+     "state": "none",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000000.00",
+     "cells": [
+      {},
+      {}
+     ],
+     "windows": []
+    }
+   ]
+  },
+  {
+   "name": "stale over runs_out",
+   "row": {
+    "id": "codex",
+    "kind": "",
+    "order": 0,
+    "name": {
+     "en": "",
+     "zh": ""
+    },
+    "vendorKey": null,
+    "surfaces": null,
+    "consent": "allowed",
+    "state": "fresh",
+    "reason": {
+     "code": "ok",
+     "text": {
+      "en": "",
+      "zh": ""
+     }
+    },
+    "nextStep": null,
+    "accounts": null,
+    "expiresAt": null,
+    "stateAfterExpiry": null
+   },
+   "account": {
+    "route": "",
+    "subscriptionRef": null,
+    "accountLocator": null,
+    "plan": {
+     "id": ""
+    },
+    "beta": false,
+    "credits": null,
+    "valueState": "current",
+    "observedAt": "2026-12-15T07:50:00Z",
+    "freshUntil": "2026-12-15T09:00:00Z",
+    "lastFailure": null,
+    "windows": [
+     {
+      "id": "s",
+      "role": "session",
+      "durationSeconds": 18000,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 60,
+      "resetsAt": "2026-12-15T10:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-15T10:00:00Z"
+     },
+     {
+      "id": "w",
+      "role": "weekly",
+      "durationSeconds": 604800,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 70,
+      "resetsAt": "2026-12-18T08:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-18T08:00:00Z"
+     }
+    ]
+   },
+   "forecasts": [
+    {
+     "windowId": "w",
+     "basis": "recent-rate",
+     "runsOutAt": "2026-12-15T09:00:00Z"
+    }
+   ],
+   "display": [
+    {
+     "state": "stale",
+     "available": true,
+     "payAsYouGo": false,
+     "readingUsable": true,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T08:50:00.001Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T10:00:00Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000030.00",
+     "limitingWindowId": "w",
+     "tightestWindowId": "w",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-18T08:00:00Z",
+     "state": "none",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000000.00",
+     "cells": [
+      {},
+      {}
+     ],
+     "windows": []
+    }
+   ]
+  },
+  {
+   "name": "stale over normal",
+   "row": {
+    "id": "codex",
+    "kind": "",
+    "order": 0,
+    "name": {
+     "en": "",
+     "zh": ""
+    },
+    "vendorKey": null,
+    "surfaces": null,
+    "consent": "allowed",
+    "state": "fresh",
+    "reason": {
+     "code": "ok",
+     "text": {
+      "en": "",
+      "zh": ""
+     }
+    },
+    "nextStep": null,
+    "accounts": null,
+    "expiresAt": null,
+    "stateAfterExpiry": null
+   },
+   "account": {
+    "route": "",
+    "subscriptionRef": null,
+    "accountLocator": null,
+    "plan": {
+     "id": ""
+    },
+    "beta": false,
+    "credits": null,
+    "valueState": "current",
+    "observedAt": "2026-12-15T07:50:00Z",
+    "freshUntil": "2026-12-15T09:00:00Z",
+    "lastFailure": null,
+    "windows": [
+     {
+      "id": "s",
+      "role": "session",
+      "durationSeconds": 18000,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 60,
+      "resetsAt": "2026-12-15T10:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-15T10:00:00Z"
+     },
+     {
+      "id": "w",
+      "role": "weekly",
+      "durationSeconds": 604800,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 70,
+      "resetsAt": "2026-12-18T08:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-18T08:00:00Z"
+     }
+    ]
+   },
+   "forecasts": [],
+   "display": [
+    {
+     "state": "stale",
+     "available": true,
+     "payAsYouGo": false,
+     "readingUsable": true,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T08:50:00.001Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T10:00:00Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000030.00",
+     "limitingWindowId": "w",
+     "tightestWindowId": "w",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-18T08:00:00Z",
+     "state": "none",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000000.00",
+     "cells": [
+      {},
+      {}
+     ],
+     "windows": []
+    }
+   ]
+  },
+  {
+   "name": "used_up over used_up",
+   "row": {
+    "id": "codex",
+    "kind": "",
+    "order": 0,
+    "name": {
+     "en": "",
+     "zh": ""
+    },
+    "vendorKey": null,
+    "surfaces": null,
+    "consent": "allowed",
+    "state": "fresh",
+    "reason": {
+     "code": "ok",
+     "text": {
+      "en": "",
+      "zh": ""
+     }
+    },
+    "nextStep": null,
+    "accounts": null,
+    "expiresAt": null,
+    "stateAfterExpiry": null
+   },
+   "account": {
+    "route": "",
+    "subscriptionRef": null,
+    "accountLocator": null,
+    "plan": {
+     "id": ""
+    },
+    "beta": false,
+    "credits": null,
+    "valueState": "current",
+    "observedAt": "2026-12-15T07:59:00Z",
+    "freshUntil": "2026-12-15T09:00:00Z",
+    "lastFailure": null,
+    "windows": [
+     {
+      "id": "s",
+      "role": "session",
+      "durationSeconds": 18000,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 0,
+      "resetsAt": "2026-12-15T10:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-15T10:00:00Z"
+     },
+     {
+      "id": "w",
+      "role": "weekly",
+      "durationSeconds": 604800,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 70,
+      "resetsAt": "2026-12-18T08:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-18T08:00:00Z"
+     }
+    ]
+   },
+   "forecasts": [],
+   "display": [
+    {
+     "state": "used_up",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": true,
+     "order": "000000000000000100.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "used_up"
+      },
+      {
+       "id": "w",
+       "state": "normal"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T08:09:00Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": true,
+     "order": "000000000000000100.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T08:59:00.001Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000100.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T10:00:00Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000030.00",
+     "limitingWindowId": "w",
+     "tightestWindowId": "w",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-18T08:00:00Z",
+     "state": "none",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000000.00",
+     "cells": [
+      {},
+      {}
+     ],
+     "windows": []
+    }
+   ]
+  },
+  {
+   "name": "used_up over runs_out",
+   "row": {
+    "id": "codex",
+    "kind": "",
+    "order": 0,
+    "name": {
+     "en": "",
+     "zh": ""
+    },
+    "vendorKey": null,
+    "surfaces": null,
+    "consent": "allowed",
+    "state": "fresh",
+    "reason": {
+     "code": "ok",
+     "text": {
+      "en": "",
+      "zh": ""
+     }
+    },
+    "nextStep": null,
+    "accounts": null,
+    "expiresAt": null,
+    "stateAfterExpiry": null
+   },
+   "account": {
+    "route": "",
+    "subscriptionRef": null,
+    "accountLocator": null,
+    "plan": {
+     "id": ""
+    },
+    "beta": false,
+    "credits": null,
+    "valueState": "current",
+    "observedAt": "2026-12-15T07:59:00Z",
+    "freshUntil": "2026-12-15T09:00:00Z",
+    "lastFailure": null,
+    "windows": [
+     {
+      "id": "s",
+      "role": "session",
+      "durationSeconds": 18000,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 0,
+      "resetsAt": "2026-12-15T10:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-15T10:00:00Z"
+     },
+     {
+      "id": "w",
+      "role": "weekly",
+      "durationSeconds": 604800,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 70,
+      "resetsAt": "2026-12-18T08:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-18T08:00:00Z"
+     }
+    ]
+   },
+   "forecasts": [
+    {
+     "windowId": "w",
+     "basis": "recent-rate",
+     "runsOutAt": "2026-12-15T09:00:00Z"
+    }
+   ],
+   "display": [
+    {
+     "state": "used_up",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": true,
+     "order": "008202674799999100.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "used_up"
+      },
+      {
+       "id": "w",
+       "state": "runs_out",
+       "runsOutAt": "2026-12-15T09:00:00Z"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T08:09:00Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": true,
+     "order": "000000000000000100.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T08:59:00.001Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000100.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T10:00:00Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000030.00",
+     "limitingWindowId": "w",
+     "tightestWindowId": "w",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-18T08:00:00Z",
+     "state": "none",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000000.00",
+     "cells": [
+      {},
+      {}
+     ],
+     "windows": []
+    }
+   ]
+  },
+  {
+   "name": "used_up over normal",
+   "row": {
+    "id": "codex",
+    "kind": "",
+    "order": 0,
+    "name": {
+     "en": "",
+     "zh": ""
+    },
+    "vendorKey": null,
+    "surfaces": null,
+    "consent": "allowed",
+    "state": "fresh",
+    "reason": {
+     "code": "ok",
+     "text": {
+      "en": "",
+      "zh": ""
+     }
+    },
+    "nextStep": null,
+    "accounts": null,
+    "expiresAt": null,
+    "stateAfterExpiry": null
+   },
+   "account": {
+    "route": "",
+    "subscriptionRef": null,
+    "accountLocator": null,
+    "plan": {
+     "id": ""
+    },
+    "beta": false,
+    "credits": null,
+    "valueState": "current",
+    "observedAt": "2026-12-15T07:59:00Z",
+    "freshUntil": "2026-12-15T09:00:00Z",
+    "lastFailure": null,
+    "windows": [
+     {
+      "id": "s",
+      "role": "session",
+      "durationSeconds": 18000,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 0,
+      "resetsAt": "2026-12-15T10:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-15T10:00:00Z"
+     },
+     {
+      "id": "w",
+      "role": "weekly",
+      "durationSeconds": 604800,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 70,
+      "resetsAt": "2026-12-18T08:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-18T08:00:00Z"
+     }
+    ]
+   },
+   "forecasts": [],
+   "display": [
+    {
+     "state": "used_up",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": true,
+     "order": "000000000000000100.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "used_up"
+      },
+      {
+       "id": "w",
+       "state": "normal"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T08:09:00Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": true,
+     "order": "000000000000000100.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T08:59:00.001Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000100.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T10:00:00Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000030.00",
+     "limitingWindowId": "w",
+     "tightestWindowId": "w",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-18T08:00:00Z",
+     "state": "none",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000000.00",
+     "cells": [
+      {},
+      {}
+     ],
+     "windows": []
+    }
+   ]
+  },
+  {
+   "name": "runs_out over runs_out",
+   "row": {
+    "id": "codex",
+    "kind": "",
+    "order": 0,
+    "name": {
+     "en": "",
+     "zh": ""
+    },
+    "vendorKey": null,
+    "surfaces": null,
+    "consent": "allowed",
+    "state": "fresh",
+    "reason": {
+     "code": "ok",
+     "text": {
+      "en": "",
+      "zh": ""
+     }
+    },
+    "nextStep": null,
+    "accounts": null,
+    "expiresAt": null,
+    "stateAfterExpiry": null
+   },
+   "account": {
+    "route": "",
+    "subscriptionRef": null,
+    "accountLocator": null,
+    "plan": {
+     "id": ""
+    },
+    "beta": false,
+    "credits": null,
+    "valueState": "current",
+    "observedAt": "2026-12-15T07:59:00Z",
+    "freshUntil": "2026-12-15T09:00:00Z",
+    "lastFailure": null,
+    "windows": [
+     {
+      "id": "s",
+      "role": "session",
+      "durationSeconds": 18000,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 60,
+      "resetsAt": "2026-12-15T10:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-15T10:00:00Z"
+     },
+     {
+      "id": "w",
+      "role": "weekly",
+      "durationSeconds": 604800,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 70,
+      "resetsAt": "2026-12-18T08:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-18T08:00:00Z"
+     }
+    ]
+   },
+   "forecasts": [
+    {
+     "windowId": "w",
+     "basis": "recent-rate",
+     "runsOutAt": "2026-12-15T09:00:00Z"
+    }
+   ],
+   "display": [
+    {
+     "state": "runs_out",
+     "available": true,
+     "payAsYouGo": false,
+     "readingUsable": true,
+     "order": "008202674799999040.00",
+     "limitingWindowId": "w",
+     "tightestWindowId": "w",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "normal"
+      },
+      {
+       "id": "w",
+       "state": "runs_out",
+       "runsOutAt": "2026-12-15T09:00:00Z"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T08:09:00Z",
+     "state": "stale",
+     "available": true,
+     "payAsYouGo": false,
+     "readingUsable": true,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T08:59:00.001Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T10:00:00Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000030.00",
+     "limitingWindowId": "w",
+     "tightestWindowId": "w",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-18T08:00:00Z",
+     "state": "none",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000000.00",
+     "cells": [
+      {},
+      {}
+     ],
+     "windows": []
+    }
+   ]
+  },
+  {
+   "name": "runs_out over normal",
+   "row": {
+    "id": "codex",
+    "kind": "",
+    "order": 0,
+    "name": {
+     "en": "",
+     "zh": ""
+    },
+    "vendorKey": null,
+    "surfaces": null,
+    "consent": "allowed",
+    "state": "fresh",
+    "reason": {
+     "code": "ok",
+     "text": {
+      "en": "",
+      "zh": ""
+     }
+    },
+    "nextStep": null,
+    "accounts": null,
+    "expiresAt": null,
+    "stateAfterExpiry": null
+   },
+   "account": {
+    "route": "",
+    "subscriptionRef": null,
+    "accountLocator": null,
+    "plan": {
+     "id": ""
+    },
+    "beta": false,
+    "credits": null,
+    "valueState": "current",
+    "observedAt": "2026-12-15T07:59:00Z",
+    "freshUntil": "2026-12-15T09:00:00Z",
+    "lastFailure": null,
+    "windows": [
+     {
+      "id": "s",
+      "role": "session",
+      "durationSeconds": 18000,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 60,
+      "resetsAt": "2026-12-15T10:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-15T10:00:00Z"
+     },
+     {
+      "id": "w",
+      "role": "weekly",
+      "durationSeconds": 604800,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 70,
+      "resetsAt": "2026-12-18T08:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-18T08:00:00Z"
+     }
+    ]
+   },
+   "forecasts": [
+    {
+     "windowId": "w",
+     "basis": "recent-rate",
+     "runsOutAt": "2026-12-15T09:00:00Z"
+    }
+   ],
+   "display": [
+    {
+     "state": "runs_out",
+     "available": true,
+     "payAsYouGo": false,
+     "readingUsable": true,
+     "order": "008202674799999040.00",
+     "limitingWindowId": "w",
+     "tightestWindowId": "w",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "normal"
+      },
+      {
+       "id": "w",
+       "state": "runs_out",
+       "runsOutAt": "2026-12-15T09:00:00Z"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T08:09:00Z",
+     "state": "stale",
+     "available": true,
+     "payAsYouGo": false,
+     "readingUsable": true,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T08:59:00.001Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T10:00:00Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000030.00",
+     "limitingWindowId": "w",
+     "tightestWindowId": "w",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-18T08:00:00Z",
+     "state": "none",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000000.00",
+     "cells": [
+      {},
+      {}
+     ],
+     "windows": []
+    }
+   ]
+  },
+  {
+   "name": "normal over normal",
+   "row": {
+    "id": "codex",
+    "kind": "",
+    "order": 0,
+    "name": {
+     "en": "",
+     "zh": ""
+    },
+    "vendorKey": null,
+    "surfaces": null,
+    "consent": "allowed",
+    "state": "fresh",
+    "reason": {
+     "code": "ok",
+     "text": {
+      "en": "",
+      "zh": ""
+     }
+    },
+    "nextStep": null,
+    "accounts": null,
+    "expiresAt": null,
+    "stateAfterExpiry": null
+   },
+   "account": {
+    "route": "",
+    "subscriptionRef": null,
+    "accountLocator": null,
+    "plan": {
+     "id": ""
+    },
+    "beta": false,
+    "credits": null,
+    "valueState": "current",
+    "observedAt": "2026-12-15T07:59:00Z",
+    "freshUntil": "2026-12-15T09:00:00Z",
+    "lastFailure": null,
+    "windows": [
+     {
+      "id": "s",
+      "role": "session",
+      "durationSeconds": 18000,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 60,
+      "resetsAt": "2026-12-15T10:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-15T10:00:00Z"
+     },
+     {
+      "id": "w",
+      "role": "weekly",
+      "durationSeconds": 604800,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 70,
+      "resetsAt": "2026-12-18T08:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-18T08:00:00Z"
+     }
+    ]
+   },
+   "forecasts": [],
+   "display": [
+    {
+     "state": "normal",
+     "available": true,
+     "payAsYouGo": false,
+     "readingUsable": true,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "normal"
+      },
+      {
+       "id": "w",
+       "state": "normal"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T08:09:00Z",
+     "state": "stale",
+     "available": true,
+     "payAsYouGo": false,
+     "readingUsable": true,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T08:59:00.001Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T10:00:00Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000030.00",
+     "limitingWindowId": "w",
+     "tightestWindowId": "w",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-18T08:00:00Z",
+     "state": "none",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000000.00",
+     "cells": [
+      {},
+      {}
+     ],
+     "windows": []
+    }
+   ]
+  },
+  {
+   "name": "run-out without a reset is not trusted",
+   "row": {
+    "id": "codex",
+    "kind": "",
+    "order": 0,
+    "name": {
+     "en": "",
+     "zh": ""
+    },
+    "vendorKey": null,
+    "surfaces": null,
+    "consent": "allowed",
+    "state": "fresh",
+    "reason": {
+     "code": "ok",
+     "text": {
+      "en": "",
+      "zh": ""
+     }
+    },
+    "nextStep": null,
+    "accounts": null,
+    "expiresAt": null,
+    "stateAfterExpiry": null
+   },
+   "account": {
+    "route": "",
+    "subscriptionRef": null,
+    "accountLocator": null,
+    "plan": {
+     "id": ""
+    },
+    "beta": false,
+    "credits": null,
+    "valueState": "current",
+    "observedAt": "2026-12-15T07:59:00Z",
+    "freshUntil": "2026-12-15T09:00:00Z",
+    "lastFailure": null,
+    "windows": [
+     {
+      "id": "s",
+      "role": "session",
+      "durationSeconds": 18000,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 60,
+      "resetsAt": "2026-12-15T10:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-15T10:00:00Z"
+     },
+     {
+      "id": "w",
+      "role": "weekly",
+      "durationSeconds": 604800,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 70,
+      "resetsAt": null,
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z"
+     }
+    ]
+   },
+   "forecasts": [
+    {
+     "windowId": "w",
+     "basis": "recent-rate",
+     "runsOutAt": "2026-12-15T09:00:00Z"
+    }
+   ],
+   "display": [
+    {
+     "state": "normal",
+     "available": true,
+     "payAsYouGo": false,
+     "readingUsable": true,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "normal"
+      },
+      {
+       "id": "w",
+       "state": "normal"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T08:09:00Z",
+     "state": "stale",
+     "available": true,
+     "payAsYouGo": false,
+     "readingUsable": true,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T08:59:00.001Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T10:00:00Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000030.00",
+     "limitingWindowId": "w",
+     "tightestWindowId": "w",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "run-out with a zero reset is not trusted",
+   "row": {
+    "id": "codex",
+    "kind": "",
+    "order": 0,
+    "name": {
+     "en": "",
+     "zh": ""
+    },
+    "vendorKey": null,
+    "surfaces": null,
+    "consent": "allowed",
+    "state": "fresh",
+    "reason": {
+     "code": "ok",
+     "text": {
+      "en": "",
+      "zh": ""
+     }
+    },
+    "nextStep": null,
+    "accounts": null,
+    "expiresAt": null,
+    "stateAfterExpiry": null
+   },
+   "account": {
+    "route": "",
+    "subscriptionRef": null,
+    "accountLocator": null,
+    "plan": {
+     "id": ""
+    },
+    "beta": false,
+    "credits": null,
+    "valueState": "current",
+    "observedAt": "2026-12-15T07:59:00Z",
+    "freshUntil": "2026-12-15T09:00:00Z",
+    "lastFailure": null,
+    "windows": [
+     {
+      "id": "s",
+      "role": "session",
+      "durationSeconds": 18000,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 60,
+      "resetsAt": "2026-12-15T10:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-15T10:00:00Z"
+     },
+     {
+      "id": "w",
+      "role": "weekly",
+      "durationSeconds": 604800,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 70,
+      "resetsAt": "0001-01-01T00:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z"
+     }
+    ]
+   },
+   "forecasts": [
+    {
+     "windowId": "w",
+     "basis": "recent-rate",
+     "runsOutAt": "2026-12-15T09:00:00Z"
+    }
+   ],
+   "display": [
+    {
+     "state": "normal",
+     "available": true,
+     "payAsYouGo": false,
+     "readingUsable": true,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "normal"
+      },
+      {
+       "id": "w",
+       "state": "normal"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T08:09:00Z",
+     "state": "stale",
+     "available": true,
+     "payAsYouGo": false,
+     "readingUsable": true,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T08:59:00.001Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T10:00:00Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000030.00",
+     "limitingWindowId": "w",
+     "tightestWindowId": "w",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "run-out with a passed reset is not trusted",
+   "row": {
+    "id": "codex",
+    "kind": "",
+    "order": 0,
+    "name": {
+     "en": "",
+     "zh": ""
+    },
+    "vendorKey": null,
+    "surfaces": null,
+    "consent": "allowed",
+    "state": "fresh",
+    "reason": {
+     "code": "ok",
+     "text": {
+      "en": "",
+      "zh": ""
+     }
+    },
+    "nextStep": null,
+    "accounts": null,
+    "expiresAt": null,
+    "stateAfterExpiry": null
+   },
+   "account": {
+    "route": "",
+    "subscriptionRef": null,
+    "accountLocator": null,
+    "plan": {
+     "id": ""
+    },
+    "beta": false,
+    "credits": null,
+    "valueState": "current",
+    "observedAt": "2026-12-15T07:59:00Z",
+    "freshUntil": "2026-12-15T09:00:00Z",
+    "lastFailure": null,
+    "windows": [
+     {
+      "id": "s",
+      "role": "session",
+      "durationSeconds": 18000,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 60,
+      "resetsAt": "2026-12-15T10:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-15T10:00:00Z"
+     },
+     {
+      "id": "w",
+      "role": "weekly",
+      "durationSeconds": 604800,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 70,
+      "resetsAt": "2026-12-15T07:59:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z"
+     }
+    ]
+   },
+   "forecasts": [
+    {
+     "windowId": "w",
+     "basis": "recent-rate",
+     "runsOutAt": "2026-12-15T09:00:00Z"
+    }
+   ],
+   "display": [
+    {
+     "state": "normal",
+     "available": true,
+     "payAsYouGo": false,
+     "readingUsable": true,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "normal"
+      },
+      {
+       "id": "w",
+       "state": "normal"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T08:09:00Z",
+     "state": "stale",
+     "available": true,
+     "payAsYouGo": false,
+     "readingUsable": true,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T08:59:00.001Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T10:00:00Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000030.00",
+     "limitingWindowId": "w",
+     "tightestWindowId": "w",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "run-out at the reset is not early",
+   "row": {
+    "id": "codex",
+    "kind": "",
+    "order": 0,
+    "name": {
+     "en": "",
+     "zh": ""
+    },
+    "vendorKey": null,
+    "surfaces": null,
+    "consent": "allowed",
+    "state": "fresh",
+    "reason": {
+     "code": "ok",
+     "text": {
+      "en": "",
+      "zh": ""
+     }
+    },
+    "nextStep": null,
+    "accounts": null,
+    "expiresAt": null,
+    "stateAfterExpiry": null
+   },
+   "account": {
+    "route": "",
+    "subscriptionRef": null,
+    "accountLocator": null,
+    "plan": {
+     "id": ""
+    },
+    "beta": false,
+    "credits": null,
+    "valueState": "current",
+    "observedAt": "2026-12-15T07:59:00Z",
+    "freshUntil": "2026-12-15T09:00:00Z",
+    "lastFailure": null,
+    "windows": [
+     {
+      "id": "s",
+      "role": "session",
+      "durationSeconds": 18000,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 60,
+      "resetsAt": "2026-12-15T10:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-15T10:00:00Z"
+     },
+     {
+      "id": "w",
+      "role": "weekly",
+      "durationSeconds": 604800,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 70,
+      "resetsAt": "2026-12-18T08:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-18T08:00:00Z"
+     }
+    ]
+   },
+   "forecasts": [
+    {
+     "windowId": "w",
+     "basis": "recent-rate",
+     "runsOutAt": "2026-12-18T08:00:00Z"
+    }
+   ],
+   "display": [
+    {
+     "state": "normal",
+     "available": true,
+     "payAsYouGo": false,
+     "readingUsable": true,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "normal"
+      },
+      {
+       "id": "w",
+       "state": "normal"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T08:09:00Z",
+     "state": "stale",
+     "available": true,
+     "payAsYouGo": false,
+     "readingUsable": true,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T08:59:00.001Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T10:00:00Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000030.00",
+     "limitingWindowId": "w",
+     "tightestWindowId": "w",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-18T08:00:00Z",
+     "state": "none",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000000.00",
+     "cells": [
+      {},
+      {}
+     ],
+     "windows": []
+    }
+   ]
+  },
+  {
+   "name": "run-out with too few samples is not trusted",
+   "row": {
+    "id": "codex",
+    "kind": "",
+    "order": 0,
+    "name": {
+     "en": "",
+     "zh": ""
+    },
+    "vendorKey": null,
+    "surfaces": null,
+    "consent": "allowed",
+    "state": "fresh",
+    "reason": {
+     "code": "ok",
+     "text": {
+      "en": "",
+      "zh": ""
+     }
+    },
+    "nextStep": null,
+    "accounts": null,
+    "expiresAt": null,
+    "stateAfterExpiry": null
+   },
+   "account": {
+    "route": "",
+    "subscriptionRef": null,
+    "accountLocator": null,
+    "plan": {
+     "id": ""
+    },
+    "beta": false,
+    "credits": null,
+    "valueState": "current",
+    "observedAt": "2026-12-15T07:59:00Z",
+    "freshUntil": "2026-12-15T09:00:00Z",
+    "lastFailure": null,
+    "windows": [
+     {
+      "id": "s",
+      "role": "session",
+      "durationSeconds": 18000,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 60,
+      "resetsAt": "2026-12-15T10:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-15T10:00:00Z"
+     },
+     {
+      "id": "w",
+      "role": "weekly",
+      "durationSeconds": 604800,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 70,
+      "resetsAt": "2026-12-18T08:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-18T08:00:00Z"
+     }
+    ]
+   },
+   "forecasts": [
+    {
+     "windowId": "w",
+     "basis": "none",
+     "runsOutAt": "2026-12-15T09:00:00Z"
+    }
+   ],
+   "display": [
+    {
+     "state": "normal",
+     "available": true,
+     "payAsYouGo": false,
+     "readingUsable": true,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "normal"
+      },
+      {
+       "id": "w",
+       "state": "normal"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T08:09:00Z",
+     "state": "stale",
+     "available": true,
+     "payAsYouGo": false,
+     "readingUsable": true,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T08:59:00.001Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T10:00:00Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000030.00",
+     "limitingWindowId": "w",
+     "tightestWindowId": "w",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-18T08:00:00Z",
+     "state": "none",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000000.00",
+     "cells": [
+      {},
+      {}
+     ],
+     "windows": []
+    }
+   ]
+  },
+  {
+   "name": "run-out from an old window reading is not trusted",
+   "row": {
+    "id": "codex",
+    "kind": "",
+    "order": 0,
+    "name": {
+     "en": "",
+     "zh": ""
+    },
+    "vendorKey": null,
+    "surfaces": null,
+    "consent": "allowed",
+    "state": "fresh",
+    "reason": {
+     "code": "ok",
+     "text": {
+      "en": "",
+      "zh": ""
+     }
+    },
+    "nextStep": null,
+    "accounts": null,
+    "expiresAt": null,
+    "stateAfterExpiry": null
+   },
+   "account": {
+    "route": "",
+    "subscriptionRef": null,
+    "accountLocator": null,
+    "plan": {
+     "id": ""
+    },
+    "beta": false,
+    "credits": null,
+    "valueState": "current",
+    "observedAt": "2026-12-15T07:59:00Z",
+    "freshUntil": "2026-12-15T09:00:00Z",
+    "lastFailure": null,
+    "windows": [
+     {
+      "id": "s",
+      "role": "session",
+      "durationSeconds": 18000,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 60,
+      "resetsAt": "2026-12-15T10:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-15T10:00:00Z"
+     },
+     {
+      "id": "w",
+      "role": "weekly",
+      "durationSeconds": 604800,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 70,
+      "resetsAt": "2026-12-18T08:00:00Z",
+      "observedAt": "2026-12-15T07:50:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-18T08:00:00Z"
+     }
+    ]
+   },
+   "forecasts": [
+    {
+     "windowId": "w",
+     "basis": "recent-rate",
+     "runsOutAt": "2026-12-15T09:00:00Z"
+    }
+   ],
+   "display": [
+    {
+     "state": "normal",
+     "available": true,
+     "payAsYouGo": false,
+     "readingUsable": true,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "normal"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T08:09:00Z",
+     "state": "stale",
+     "available": true,
+     "payAsYouGo": false,
+     "readingUsable": true,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T08:59:00.001Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T10:00:00Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000030.00",
+     "limitingWindowId": "w",
+     "tightestWindowId": "w",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-18T08:00:00Z",
+     "state": "none",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000000.00",
+     "cells": [
+      {},
+      {}
+     ],
+     "windows": []
+    }
+   ]
+  },
+  {
+   "name": "an estimate that cannot be trusted reads as old",
+   "row": {
+    "id": "codex",
+    "kind": "",
+    "order": 0,
+    "name": {
+     "en": "",
+     "zh": ""
+    },
+    "vendorKey": null,
+    "surfaces": null,
+    "consent": "allowed",
+    "state": "fresh",
+    "reason": {
+     "code": "estimated",
+     "text": {
+      "en": "",
+      "zh": ""
+     }
+    },
+    "nextStep": null,
+    "accounts": null,
+    "expiresAt": null,
+    "stateAfterExpiry": null
+   },
+   "account": {
+    "route": "",
+    "subscriptionRef": null,
+    "accountLocator": null,
+    "plan": {
+     "id": ""
+    },
+    "beta": false,
+    "credits": null,
+    "valueState": "current",
+    "observedAt": "2026-12-15T07:59:00Z",
+    "freshUntil": "2026-12-15T09:00:00Z",
+    "lastFailure": null,
+    "windows": [
+     {
+      "id": "s",
+      "role": "session",
+      "durationSeconds": 18000,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 60,
+      "resetsAt": "2026-12-15T10:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-15T10:00:00Z"
+     },
+     {
+      "id": "w",
+      "role": "weekly",
+      "durationSeconds": 604800,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 70,
+      "resetsAt": "2026-12-18T08:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-18T08:00:00Z"
+     }
+    ]
+   },
+   "forecasts": [],
+   "display": [
+    {
+     "state": "stale",
+     "available": true,
+     "payAsYouGo": false,
+     "readingUsable": true,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T08:59:00.001Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T10:00:00Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000030.00",
+     "limitingWindowId": "w",
+     "tightestWindowId": "w",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-18T08:00:00Z",
+     "state": "none",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000000.00",
+     "cells": [
+      {},
+      {}
+     ],
+     "windows": []
+    }
+   ]
+  },
+  {
+   "name": "an overage window at 0 % is billed per use",
+   "row": {
+    "id": "codex",
+    "kind": "",
+    "order": 0,
+    "name": {
+     "en": "",
+     "zh": ""
+    },
+    "vendorKey": null,
+    "surfaces": null,
+    "consent": "allowed",
+    "state": "fresh",
+    "reason": {
+     "code": "ok",
+     "text": {
+      "en": "",
+      "zh": ""
+     }
+    },
+    "nextStep": null,
+    "accounts": null,
+    "expiresAt": null,
+    "stateAfterExpiry": null
+   },
+   "account": {
+    "route": "",
+    "subscriptionRef": null,
+    "accountLocator": null,
+    "plan": {
+     "id": ""
+    },
+    "beta": false,
+    "credits": null,
+    "valueState": "current",
+    "observedAt": "2026-12-15T07:59:00Z",
+    "freshUntil": "2026-12-15T09:00:00Z",
+    "lastFailure": null,
+    "windows": [
+     {
+      "id": "s",
+      "role": "session",
+      "durationSeconds": 18000,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 0,
+      "resetsAt": "2026-12-15T10:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "full": true,
+      "displayUntil": "2026-12-15T10:00:00Z"
+     },
+     {
+      "id": "w",
+      "role": "weekly",
+      "durationSeconds": 604800,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 70,
+      "resetsAt": "2026-12-18T08:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-18T08:00:00Z"
+     }
+    ]
+   },
+   "forecasts": [],
+   "display": [
+    {
+     "state": "normal",
+     "available": true,
+     "payAsYouGo": true,
+     "readingUsable": true,
+     "order": "100000000000000030.00",
+     "limitingWindowId": "w",
+     "tightestWindowId": "w",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "normal"
+      },
+      {
+       "id": "w",
+       "state": "normal"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T08:09:00Z",
+     "state": "stale",
+     "available": true,
+     "payAsYouGo": true,
+     "readingUsable": true,
+     "order": "100000000000000030.00",
+     "limitingWindowId": "w",
+     "tightestWindowId": "w",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T08:59:00.001Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": true,
+     "readingUsable": false,
+     "order": "100000000000000030.00",
+     "limitingWindowId": "w",
+     "tightestWindowId": "w",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T10:00:00Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000030.00",
+     "limitingWindowId": "w",
+     "tightestWindowId": "w",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-18T08:00:00Z",
+     "state": "none",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000000.00",
+     "cells": [
+      {},
+      {}
+     ],
+     "windows": []
+    }
+   ]
+  },
+  {
+   "name": "a used-up hard limit wins over an overage",
+   "row": {
+    "id": "codex",
+    "kind": "",
+    "order": 0,
+    "name": {
+     "en": "",
+     "zh": ""
+    },
+    "vendorKey": null,
+    "surfaces": null,
+    "consent": "allowed",
+    "state": "fresh",
+    "reason": {
+     "code": "ok",
+     "text": {
+      "en": "",
+      "zh": ""
+     }
+    },
+    "nextStep": null,
+    "accounts": null,
+    "expiresAt": null,
+    "stateAfterExpiry": null
+   },
+   "account": {
+    "route": "",
+    "subscriptionRef": null,
+    "accountLocator": null,
+    "plan": {
+     "id": ""
+    },
+    "beta": false,
+    "credits": null,
+    "valueState": "current",
+    "observedAt": "2026-12-15T07:59:00Z",
+    "freshUntil": "2026-12-15T09:00:00Z",
+    "lastFailure": null,
+    "windows": [
+     {
+      "id": "s",
+      "role": "session",
+      "durationSeconds": 18000,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 0,
+      "resetsAt": "2026-12-15T10:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "full": true,
+      "displayUntil": "2026-12-15T10:00:00Z"
+     },
+     {
+      "id": "w",
+      "role": "weekly",
+      "durationSeconds": 604800,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 0,
+      "resetsAt": "2026-12-18T08:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-18T08:00:00Z"
+     }
+    ]
+   },
+   "forecasts": [],
+   "display": [
+    {
+     "state": "used_up",
+     "available": false,
+     "payAsYouGo": true,
+     "readingUsable": true,
+     "order": "100000000000000100.00",
+     "limitingWindowId": "w",
+     "tightestWindowId": "w",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "normal"
+      },
+      {
+       "id": "w",
+       "state": "used_up"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T08:09:00Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": true,
+     "readingUsable": true,
+     "order": "100000000000000100.00",
+     "limitingWindowId": "w",
+     "tightestWindowId": "w",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T08:59:00.001Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": true,
+     "readingUsable": false,
+     "order": "100000000000000100.00",
+     "limitingWindowId": "w",
+     "tightestWindowId": "w",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T10:00:00Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000100.00",
+     "limitingWindowId": "w",
+     "tightestWindowId": "w",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-18T08:00:00Z",
+     "state": "none",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000000.00",
+     "cells": [
+      {},
+      {}
+     ],
+     "windows": []
+    }
+   ]
+  },
+  {
+   "name": "an old reading counts as available for an hour",
+   "row": {
+    "id": "codex",
+    "kind": "",
+    "order": 0,
+    "name": {
+     "en": "",
+     "zh": ""
+    },
+    "vendorKey": null,
+    "surfaces": null,
+    "consent": "allowed",
+    "state": "fresh",
+    "reason": {
+     "code": "ok",
+     "text": {
+      "en": "",
+      "zh": ""
+     }
+    },
+    "nextStep": null,
+    "accounts": null,
+    "expiresAt": null,
+    "stateAfterExpiry": null
+   },
+   "account": {
+    "route": "",
+    "subscriptionRef": null,
+    "accountLocator": null,
+    "plan": {
+     "id": ""
+    },
+    "beta": false,
+    "credits": null,
+    "valueState": "current",
+    "observedAt": "2026-12-15T07:00:00Z",
+    "freshUntil": "2026-12-15T09:00:00Z",
+    "lastFailure": null,
+    "windows": [
+     {
+      "id": "s",
+      "role": "session",
+      "durationSeconds": 18000,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 60,
+      "resetsAt": "2026-12-15T10:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-15T10:00:00Z"
+     },
+     {
+      "id": "w",
+      "role": "weekly",
+      "durationSeconds": 604800,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 70,
+      "resetsAt": "2026-12-18T08:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-18T08:00:00Z"
+     }
+    ]
+   },
+   "forecasts": [],
+   "display": [
+    {
+     "state": "stale",
+     "available": true,
+     "payAsYouGo": false,
+     "readingUsable": true,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T08:00:00.001Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T10:00:00Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000030.00",
+     "limitingWindowId": "w",
+     "tightestWindowId": "w",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-18T08:00:00Z",
+     "state": "none",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000000.00",
+     "cells": [
+      {},
+      {}
+     ],
+     "windows": []
+    }
+   ]
+  },
+  {
+   "name": "then it does not",
+   "row": {
+    "id": "codex",
+    "kind": "",
+    "order": 0,
+    "name": {
+     "en": "",
+     "zh": ""
+    },
+    "vendorKey": null,
+    "surfaces": null,
+    "consent": "allowed",
+    "state": "fresh",
+    "reason": {
+     "code": "ok",
+     "text": {
+      "en": "",
+      "zh": ""
+     }
+    },
+    "nextStep": null,
+    "accounts": null,
+    "expiresAt": null,
+    "stateAfterExpiry": null
+   },
+   "account": {
+    "route": "",
+    "subscriptionRef": null,
+    "accountLocator": null,
+    "plan": {
+     "id": ""
+    },
+    "beta": false,
+    "credits": null,
+    "valueState": "current",
+    "observedAt": "2026-12-15T06:59:59.999Z",
+    "freshUntil": "2026-12-15T09:00:00Z",
+    "lastFailure": null,
+    "windows": [
+     {
+      "id": "s",
+      "role": "session",
+      "durationSeconds": 18000,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 60,
+      "resetsAt": "2026-12-15T10:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-15T10:00:00Z"
+     },
+     {
+      "id": "w",
+      "role": "weekly",
+      "durationSeconds": 604800,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 70,
+      "resetsAt": "2026-12-18T08:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-18T08:00:00Z"
+     }
+    ]
+   },
+   "forecasts": [],
+   "display": [
+    {
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T10:00:00Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000030.00",
+     "limitingWindowId": "w",
+     "tightestWindowId": "w",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-18T08:00:00Z",
+     "state": "none",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000000.00",
+     "cells": [
+      {},
+      {}
+     ],
+     "windows": []
+    }
+   ]
+  },
+  {
+   "name": "a current account beside an old one stays fresh",
+   "row": {
+    "id": "codex",
+    "kind": "",
+    "order": 0,
+    "name": {
+     "en": "",
+     "zh": ""
+    },
+    "vendorKey": null,
+    "surfaces": null,
+    "consent": "allowed",
+    "state": "stale",
+    "reason": {
+     "code": "stale_reading",
+     "text": {
+      "en": "",
+      "zh": ""
+     }
+    },
+    "nextStep": null,
+    "accounts": null,
+    "expiresAt": null,
+    "stateAfterExpiry": null
+   },
+   "account": {
+    "route": "",
+    "subscriptionRef": null,
+    "accountLocator": null,
+    "plan": {
+     "id": ""
+    },
+    "beta": false,
+    "credits": null,
+    "valueState": "current",
+    "observedAt": "2026-12-15T07:59:00Z",
+    "freshUntil": "2026-12-15T09:00:00Z",
+    "lastFailure": null,
+    "windows": [
+     {
+      "id": "s",
+      "role": "session",
+      "durationSeconds": 18000,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 60,
+      "resetsAt": "2026-12-15T10:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-15T10:00:00Z"
+     },
+     {
+      "id": "w",
+      "role": "weekly",
+      "durationSeconds": 604800,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 70,
+      "resetsAt": "2026-12-18T08:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-18T08:00:00Z"
+     }
+    ]
+   },
+   "forecasts": [],
+   "display": [
+    {
+     "state": "normal",
+     "available": true,
+     "payAsYouGo": false,
+     "readingUsable": true,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "normal"
+      },
+      {
+       "id": "w",
+       "state": "normal"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T08:09:00Z",
+     "state": "stale",
+     "available": true,
+     "payAsYouGo": false,
+     "readingUsable": true,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T08:59:00.001Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T10:00:00Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000030.00",
+     "limitingWindowId": "w",
+     "tightestWindowId": "w",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-18T08:00:00Z",
+     "state": "none",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000000.00",
+     "cells": [
+      {},
+      {}
+     ],
+     "windows": []
+    }
+   ]
+  },
+  {
+   "name": "no reading",
+   "row": {
+    "id": "codex",
+    "kind": "",
+    "order": 0,
+    "name": {
+     "en": "",
+     "zh": ""
+    },
+    "vendorKey": null,
+    "surfaces": null,
+    "consent": "allowed",
+    "state": "fresh",
+    "reason": {
+     "code": "ok",
+     "text": {
+      "en": "",
+      "zh": ""
+     }
+    },
+    "nextStep": null,
+    "accounts": null,
+    "expiresAt": null,
+    "stateAfterExpiry": null
+   },
+   "account": {
+    "route": "",
+    "subscriptionRef": null,
+    "accountLocator": null,
+    "plan": {
+     "id": ""
+    },
+    "beta": false,
+    "credits": null,
+    "valueState": "none",
+    "observedAt": "2026-12-15T07:59:00Z",
+    "freshUntil": "2026-12-15T09:00:00Z",
+    "lastFailure": null,
+    "windows": []
+   },
+   "forecasts": [],
+   "display": [
+    {
+     "state": "none",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000000.00",
+     "cells": [
+      {},
+      {}
+     ],
+     "windows": []
+    }
+   ]
+  },
+  {
+   "name": "a wallet is available and billed per use",
+   "row": {
+    "id": "codex",
+    "kind": "",
+    "order": 0,
+    "name": {
+     "en": "",
+     "zh": ""
+    },
+    "vendorKey": null,
+    "surfaces": null,
+    "consent": "allowed",
+    "state": "fresh",
+    "reason": {
+     "code": "ok",
+     "text": {
+      "en": "",
+      "zh": ""
+     }
+    },
+    "nextStep": null,
+    "accounts": null,
+    "expiresAt": null,
+    "stateAfterExpiry": null
+   },
+   "account": {
+    "kind": "api",
+    "route": "",
+    "subscriptionRef": null,
+    "accountLocator": null,
+    "plan": {
+     "id": ""
+    },
+    "beta": false,
+    "credits": {
+     "balance": 5,
+     "unit": "money",
+     "displayUntil": "2026-12-16T04:00:00Z"
+    },
+    "valueState": "current",
+    "observedAt": "2026-12-15T07:59:00Z",
+    "freshUntil": "2026-12-15T09:00:00Z",
+    "lastFailure": null,
+    "windows": []
+   },
+   "forecasts": [],
+   "display": [
+    {
+     "state": "normal",
+     "available": true,
+     "payAsYouGo": true,
+     "readingUsable": true,
+     "order": "110000000000000000.00",
+     "cells": [
+      {},
+      {}
+     ],
+     "windows": []
+    },
+    {
+     "from": "2026-12-15T08:09:00Z",
+     "state": "stale",
+     "available": true,
+     "payAsYouGo": true,
+     "readingUsable": true,
+     "order": "110000000000000000.00",
+     "cells": [
+      {},
+      {}
+     ],
+     "windows": []
+    },
+    {
+     "from": "2026-12-15T08:59:00.001Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": true,
+     "readingUsable": false,
+     "order": "110000000000000000.00",
+     "cells": [
+      {},
+      {}
+     ],
+     "windows": []
+    },
+    {
+     "from": "2026-12-16T04:00:00Z",
+     "state": "none",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "010000000000000000.00",
+     "cells": [
+      {},
+      {}
+     ],
+     "windows": []
+    }
+   ]
+  },
+  {
+   "name": "an empty wallet is used up",
+   "row": {
+    "id": "codex",
+    "kind": "",
+    "order": 0,
+    "name": {
+     "en": "",
+     "zh": ""
+    },
+    "vendorKey": null,
+    "surfaces": null,
+    "consent": "allowed",
+    "state": "fresh",
+    "reason": {
+     "code": "ok",
+     "text": {
+      "en": "",
+      "zh": ""
+     }
+    },
+    "nextStep": null,
+    "accounts": null,
+    "expiresAt": null,
+    "stateAfterExpiry": null
+   },
+   "account": {
+    "kind": "api",
+    "route": "",
+    "subscriptionRef": null,
+    "accountLocator": null,
+    "plan": {
+     "id": ""
+    },
+    "beta": false,
+    "credits": {
+     "balance": 0,
+     "unit": "money"
+    },
+    "valueState": "current",
+    "observedAt": "2026-12-15T07:59:00Z",
+    "freshUntil": "2026-12-15T09:00:00Z",
+    "lastFailure": null,
+    "windows": []
+   },
+   "forecasts": [],
+   "display": [
+    {
+     "state": "used_up",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": true,
+     "order": "010000000000000000.00",
+     "cells": [
+      {},
+      {}
+     ],
+     "windows": []
+    },
+    {
+     "from": "2026-12-15T08:09:00Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": true,
+     "order": "010000000000000000.00",
+     "cells": [
+      {},
+      {}
+     ],
+     "windows": []
+    },
+    {
+     "from": "2026-12-15T08:59:00.001Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "010000000000000000.00",
+     "cells": [
+      {},
+      {}
+     ],
+     "windows": []
+    }
+   ]
+  },
+  {
+   "name": "the cells hold the short and the long window",
+   "row": {
+    "id": "codex",
+    "kind": "",
+    "order": 0,
+    "name": {
+     "en": "",
+     "zh": ""
+    },
+    "vendorKey": null,
+    "surfaces": null,
+    "consent": "allowed",
+    "state": "fresh",
+    "reason": {
+     "code": "ok",
+     "text": {
+      "en": "",
+      "zh": ""
+     }
+    },
+    "nextStep": null,
+    "accounts": null,
+    "expiresAt": null,
+    "stateAfterExpiry": null
+   },
+   "account": {
+    "route": "",
+    "subscriptionRef": null,
+    "accountLocator": null,
+    "plan": {
+     "id": ""
+    },
+    "beta": false,
+    "credits": null,
+    "valueState": "current",
+    "observedAt": "2026-12-15T07:59:00Z",
+    "freshUntil": "2026-12-15T09:00:00Z",
+    "lastFailure": null,
+    "windows": [
+     {
+      "id": "s",
+      "role": "session",
+      "durationSeconds": 18000,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 60,
+      "resetsAt": "2026-12-15T10:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-15T10:00:00Z"
+     },
+     {
+      "id": "w",
+      "role": "weekly",
+      "durationSeconds": 604800,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 70,
+      "resetsAt": "2026-12-18T08:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-18T08:00:00Z"
+     }
+    ]
+   },
+   "forecasts": [],
+   "display": [
+    {
+     "state": "normal",
+     "available": true,
+     "payAsYouGo": false,
+     "readingUsable": true,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "normal"
+      },
+      {
+       "id": "w",
+       "state": "normal"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T08:09:00Z",
+     "state": "stale",
+     "available": true,
+     "payAsYouGo": false,
+     "readingUsable": true,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T08:59:00.001Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T10:00:00Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000030.00",
+     "limitingWindowId": "w",
+     "tightestWindowId": "w",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-18T08:00:00Z",
+     "state": "none",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000000.00",
+     "cells": [
+      {},
+      {}
+     ],
+     "windows": []
+    }
+   ]
+  },
+  {
+   "name": "a tighter scoped window stands in and is marked",
+   "row": {
+    "id": "codex",
+    "kind": "",
+    "order": 0,
+    "name": {
+     "en": "",
+     "zh": ""
+    },
+    "vendorKey": null,
+    "surfaces": null,
+    "consent": "allowed",
+    "state": "fresh",
+    "reason": {
+     "code": "ok",
+     "text": {
+      "en": "",
+      "zh": ""
+     }
+    },
+    "nextStep": null,
+    "accounts": null,
+    "expiresAt": null,
+    "stateAfterExpiry": null
+   },
+   "account": {
+    "route": "",
+    "subscriptionRef": null,
+    "accountLocator": null,
+    "plan": {
+     "id": ""
+    },
+    "beta": false,
+    "credits": null,
+    "valueState": "current",
+    "observedAt": "2026-12-15T07:59:00Z",
+    "freshUntil": "2026-12-15T09:00:00Z",
+    "lastFailure": null,
+    "windows": [
+     {
+      "id": "s",
+      "role": "session",
+      "durationSeconds": 18000,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 60,
+      "resetsAt": "2026-12-15T10:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-15T10:00:00Z"
+     },
+     {
+      "id": "w",
+      "role": "weekly",
+      "durationSeconds": 604800,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 70,
+      "resetsAt": "2026-12-18T08:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-18T08:00:00Z"
+     },
+     {
+      "id": "m",
+      "role": "weekly",
+      "durationSeconds": 604800,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "fable",
+      "resetMode": "",
+      "remainingPercent": 20,
+      "resetsAt": "2026-12-18T08:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-18T08:00:00Z"
+     }
+    ]
+   },
+   "forecasts": [],
+   "display": [
+    {
+     "state": "normal",
+     "available": true,
+     "payAsYouGo": false,
+     "readingUsable": true,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "m",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "m",
+       "scoped": true
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "normal"
+      },
+      {
+       "id": "w",
+       "state": "normal"
+      },
+      {
+       "id": "m",
+       "state": "normal"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T08:09:00Z",
+     "state": "stale",
+     "available": true,
+     "payAsYouGo": false,
+     "readingUsable": true,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "m",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "m",
+       "scoped": true
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      },
+      {
+       "id": "m",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T08:59:00.001Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "m",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "m",
+       "scoped": true
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      },
+      {
+       "id": "m",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T10:00:00Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000030.00",
+     "limitingWindowId": "w",
+     "tightestWindowId": "m",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "m",
+       "scoped": true
+      }
+     ],
+     "windows": [
+      {
+       "id": "w",
+       "state": "stale"
+      },
+      {
+       "id": "m",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-18T08:00:00Z",
+     "state": "none",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000000.00",
+     "cells": [
+      {},
+      {}
+     ],
+     "windows": []
+    }
+   ]
+  },
+  {
+   "name": "a scoped window that only ties does not",
+   "row": {
+    "id": "codex",
+    "kind": "",
+    "order": 0,
+    "name": {
+     "en": "",
+     "zh": ""
+    },
+    "vendorKey": null,
+    "surfaces": null,
+    "consent": "allowed",
+    "state": "fresh",
+    "reason": {
+     "code": "ok",
+     "text": {
+      "en": "",
+      "zh": ""
+     }
+    },
+    "nextStep": null,
+    "accounts": null,
+    "expiresAt": null,
+    "stateAfterExpiry": null
+   },
+   "account": {
+    "route": "",
+    "subscriptionRef": null,
+    "accountLocator": null,
+    "plan": {
+     "id": ""
+    },
+    "beta": false,
+    "credits": null,
+    "valueState": "current",
+    "observedAt": "2026-12-15T07:59:00Z",
+    "freshUntil": "2026-12-15T09:00:00Z",
+    "lastFailure": null,
+    "windows": [
+     {
+      "id": "s",
+      "role": "session",
+      "durationSeconds": 18000,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 60,
+      "resetsAt": "2026-12-15T10:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-15T10:00:00Z"
+     },
+     {
+      "id": "w",
+      "role": "weekly",
+      "durationSeconds": 604800,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 70,
+      "resetsAt": "2026-12-18T08:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-18T08:00:00Z"
+     },
+     {
+      "id": "m",
+      "role": "weekly",
+      "durationSeconds": 604800,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "fable",
+      "resetMode": "",
+      "remainingPercent": 70,
+      "resetsAt": "2026-12-18T08:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-18T08:00:00Z"
+     }
+    ]
+   },
+   "forecasts": [],
+   "display": [
+    {
+     "state": "normal",
+     "available": true,
+     "payAsYouGo": false,
+     "readingUsable": true,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "normal"
+      },
+      {
+       "id": "w",
+       "state": "normal"
+      },
+      {
+       "id": "m",
+       "state": "normal"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T08:09:00Z",
+     "state": "stale",
+     "available": true,
+     "payAsYouGo": false,
+     "readingUsable": true,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      },
+      {
+       "id": "m",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T08:59:00.001Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      },
+      {
+       "id": "m",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T10:00:00Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000030.00",
+     "limitingWindowId": "w",
+     "tightestWindowId": "w",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "w",
+       "state": "stale"
+      },
+      {
+       "id": "m",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-18T08:00:00Z",
+     "state": "none",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000000.00",
+     "cells": [
+      {},
+      {}
+     ],
+     "windows": []
+    }
+   ]
+  },
+  {
+   "name": "a group without a plan-wide window stays empty",
+   "row": {
+    "id": "codex",
+    "kind": "",
+    "order": 0,
+    "name": {
+     "en": "",
+     "zh": ""
+    },
+    "vendorKey": null,
+    "surfaces": null,
+    "consent": "allowed",
+    "state": "fresh",
+    "reason": {
+     "code": "ok",
+     "text": {
+      "en": "",
+      "zh": ""
+     }
+    },
+    "nextStep": null,
+    "accounts": null,
+    "expiresAt": null,
+    "stateAfterExpiry": null
+   },
+   "account": {
+    "route": "",
+    "subscriptionRef": null,
+    "accountLocator": null,
+    "plan": {
+     "id": ""
+    },
+    "beta": false,
+    "credits": null,
+    "valueState": "current",
+    "observedAt": "2026-12-15T07:59:00Z",
+    "freshUntil": "2026-12-15T09:00:00Z",
+    "lastFailure": null,
+    "windows": [
+     {
+      "id": "s",
+      "role": "session",
+      "durationSeconds": 18000,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 60,
+      "resetsAt": "2026-12-15T10:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-15T10:00:00Z"
+     },
+     {
+      "id": "m",
+      "role": "weekly",
+      "durationSeconds": 604800,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "fable",
+      "resetMode": "",
+      "remainingPercent": 20,
+      "resetsAt": "2026-12-18T08:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-18T08:00:00Z"
+     }
+    ]
+   },
+   "forecasts": [],
+   "display": [
+    {
+     "state": "normal",
+     "available": true,
+     "payAsYouGo": false,
+     "readingUsable": true,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {}
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "normal"
+      },
+      {
+       "id": "m",
+       "state": "normal"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T08:09:00Z",
+     "state": "stale",
+     "available": true,
+     "payAsYouGo": false,
+     "readingUsable": true,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {}
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "m",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T08:59:00.001Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000040.00",
+     "limitingWindowId": "s",
+     "tightestWindowId": "s",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {}
+     ],
+     "windows": [
+      {
+       "id": "s",
+       "state": "stale"
+      },
+      {
+       "id": "m",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T10:00:00Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000000.00",
+     "cells": [
+      {
+       "windowId": "s"
+      },
+      {}
+     ],
+     "windows": [
+      {
+       "id": "m",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-18T08:00:00Z",
+     "state": "none",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000000.00",
+     "cells": [
+      {},
+      {}
+     ],
+     "windows": []
+    }
+   ]
+  },
+  {
+   "name": "an unnamed window of a day is short",
+   "row": {
+    "id": "codex",
+    "kind": "",
+    "order": 0,
+    "name": {
+     "en": "",
+     "zh": ""
+    },
+    "vendorKey": null,
+    "surfaces": null,
+    "consent": "allowed",
+    "state": "fresh",
+    "reason": {
+     "code": "ok",
+     "text": {
+      "en": "",
+      "zh": ""
+     }
+    },
+    "nextStep": null,
+    "accounts": null,
+    "expiresAt": null,
+    "stateAfterExpiry": null
+   },
+   "account": {
+    "route": "",
+    "subscriptionRef": null,
+    "accountLocator": null,
+    "plan": {
+     "id": ""
+    },
+    "beta": false,
+    "credits": null,
+    "valueState": "current",
+    "observedAt": "2026-12-15T07:59:00Z",
+    "freshUntil": "2026-12-15T09:00:00Z",
+    "lastFailure": null,
+    "windows": [
+     {
+      "id": "d",
+      "role": "other",
+      "durationSeconds": 86400,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 50,
+      "resetsAt": "2026-12-15T10:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-15T10:00:00Z"
+     },
+     {
+      "id": "w",
+      "role": "weekly",
+      "durationSeconds": 604800,
+      "label": {
+       "en": "",
+       "zh": ""
+      },
+      "limitKey": "main",
+      "poolKey": "main",
+      "resetMode": "",
+      "remainingPercent": 70,
+      "resetsAt": "2026-12-18T08:00:00Z",
+      "observedAt": "2026-12-15T07:59:00Z",
+      "current": true,
+      "validUntil": "2026-12-15T09:00:00Z",
+      "displayUntil": "2026-12-18T08:00:00Z"
+     }
+    ]
+   },
+   "forecasts": [],
+   "display": [
+    {
+     "state": "normal",
+     "available": true,
+     "payAsYouGo": false,
+     "readingUsable": true,
+     "order": "000000000000000050.00",
+     "limitingWindowId": "d",
+     "tightestWindowId": "d",
+     "cells": [
+      {
+       "windowId": "d"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "d",
+       "state": "normal"
+      },
+      {
+       "id": "w",
+       "state": "normal"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T08:09:00Z",
+     "state": "stale",
+     "available": true,
+     "payAsYouGo": false,
+     "readingUsable": true,
+     "order": "000000000000000050.00",
+     "limitingWindowId": "d",
+     "tightestWindowId": "d",
+     "cells": [
+      {
+       "windowId": "d"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "d",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T08:59:00.001Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000050.00",
+     "limitingWindowId": "d",
+     "tightestWindowId": "d",
+     "cells": [
+      {
+       "windowId": "d"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "d",
+       "state": "stale"
+      },
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-15T10:00:00Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000030.00",
+     "limitingWindowId": "w",
+     "tightestWindowId": "w",
+     "cells": [
+      {
+       "windowId": "d"
+      },
+      {
+       "windowId": "w"
+      }
+     ],
+     "windows": [
+      {
+       "id": "w",
+       "state": "stale"
+      }
+     ]
+    },
+    {
+     "from": "2026-12-18T08:00:00Z",
+     "state": "none",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "000000000000000000.00",
+     "cells": [
+      {},
+      {}
+     ],
+     "windows": []
+    }
+   ]
+  }
+ ],
+ "now": "2026-12-15T08:00:00Z"
+}

@@ -25,21 +25,26 @@ func sourceScope(source string) string {
 }
 
 func currentEpoch(a consent.Admission, source string) *GrantEpoch {
+	storeEpoch, revoked, admitted := sourceAdmitted(a, source)
+	if storeEpoch == "" || !admitted {
+		return nil
+	}
+	return &GrantEpoch{StoreEpoch: storeEpoch, RevokedGeneration: revoked}
+}
+
+// sourceAdmitted: whether the source's local history may be read now, with the facts of its grant. A profile without a
+// consent store has no epoch, but the readers that are on by default do read there.
+func sourceAdmitted(a consent.Admission, source string) (storeEpoch string, revoked uint64, admitted bool) {
 	scope := sourceScope(source)
 	if scope == "" {
-		return nil
+		return "", 0, false
 	}
 	// ScopeGrant reads the admission in place: this runs once per ledger row in every view, and
 	// copying the whole consent state for it dominated the views after a history import.
 	allowed, storeEpoch, revoked, at := a.ScopeGrant(scope)
 	tool, _, _ := strings.Cut(scope, ".")
-	if storeEpoch == "" || !allowed || a.CleanupPending(scope) || a.CleanupPending(tool) {
-		return nil
-	}
-	if revoked > 0 && at.IsZero() {
-		return nil
-	}
-	return &GrantEpoch{StoreEpoch: storeEpoch, RevokedGeneration: revoked}
+	admitted = allowed && !a.CleanupPending(scope) && !a.CleanupPending(tool) && (revoked == 0 || !at.IsZero())
+	return storeEpoch, revoked, admitted
 }
 
 // grantStart keeps a newly authorized scan from reclassifying observations

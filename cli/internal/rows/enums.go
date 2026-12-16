@@ -242,6 +242,15 @@ const (
 	AccountKindAPI          AccountKind = "api"
 )
 
+// DisplayEnd (Q1, D726) names the clock that ends a window's display: the window's own reset, or the
+// retention ceiling after its own observation (24 hours), whichever comes first. A tie is a reset.
+type DisplayEnd string
+
+const (
+	DisplayEndReset     DisplayEnd = "reset"
+	DisplayEndRetention DisplayEnd = "retention"
+)
+
 type WindowSource string
 
 const (
@@ -250,4 +259,17 @@ const (
 	WindowSourceSavedLogin   WindowSource = "saved_login"
 	WindowSourceAPIKey       WindowSource = "api_key"
 	WindowSourceOther        WindowSource = "other"
+)
+
+// QuotaState is the verdict, in priority order. QuotaStateNone is outside §7.4: no reading yet and nothing failed.
+type QuotaState string
+
+const (
+	QuotaStateConsent QuotaState = "consent"
+	QuotaStateFailed  QuotaState = "failed"
+	QuotaStateStale   QuotaState = "stale" // old, or an estimate that cannot be trusted
+	QuotaStateUsedUp  QuotaState = "used_up"
+	QuotaStateRunsOut QuotaState = "runs_out" // trusted: before its reset
+	QuotaStateNormal  QuotaState = "normal"
+	QuotaStateNone    QuotaState = "none"
 )

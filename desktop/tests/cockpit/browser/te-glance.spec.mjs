@@ -196,20 +196,17 @@ test('Signed Glance usage follows the host range and verified subscription bindi
 });
 
 for (const theme of ['day', 'night']) {
-  test(`Glance prints the D753 rocket in the ModelPlan wordmark ink (${theme})`, async ({ page }) => {
+  test(`Glance draws the ringed logo from the library (${theme})`, async ({ page }) => {
     await open(page, theme);
     const header = await page.locator('[data-form=glance]').evaluate(root => {
       const logo = getComputedStyle(root.querySelector('.te-brand'));
       return {
-        background: logo.backgroundColor,
         image: logo.backgroundImage,
         mask: logo.maskImage,
-        wordmark: getComputedStyle(root.querySelector('[data-role=wordmark]')).fill,
       };
     });
-    expect(header.background).toBe(header.wordmark);
-    expect(header.image).toBe('none');
-    expect(header.mask).toContain('/assets/te/deck-silver.svg');
+    expect(header.image).toContain(`/assets/te/logo/ring-${theme === 'day' ? 'silver' : 'black'}-ink-24.svg`);
+    expect(header.mask).toBe('none');
   });
 
   test(`D695 spec 1.3: the Glance form sits on the 4 pt grid at 352 × 396 (${theme})`, async ({ page }, testInfo) => {
@@ -448,18 +445,18 @@ test('Glance recovery follows overlapping hard-limit forecasts and preserves gap
   await expectRecovery(first);
   week.resetsAt = null;
   await expectRecovery(first);
+  // D26 §7.4 (P2-28): a run-out with no known reset is not trusted, so it cannot keep the subscription blocked.
   forecast.runsOutAt = '2026-11-04T12:30:00Z';
-  expect(await receive('display', { data })).toBe(true);
-  await expect(conclusion).toHaveText('Nothing available now · return time unknown');
+  await expectRecovery(first);
 });
 
-test('Glance announces an admitted run-out forecast with an unknown reset', async ({ page }) => {
+test('P2-28: Glance announces a run-out only before a known reset', async ({ page }) => {
   const { receive } = await open(page);
   const data = readings();
   const row = data.projection.rows[0];
   const account = row.accounts[0];
   const week = account.windows[1];
-  week.resetsAt = null;
+  week.resetsAt = '2026-11-04T15:00:00Z';
   data.projection.rows = [row];
   const runsOutAt = '2026-11-04T12:30:00Z';
   data.details.forecasts = [{ source: row.id, subscriptionRef: account.subscriptionRef, windowId: week.id,
@@ -470,6 +467,10 @@ test('Glance announces an admitted run-out forecast with an unknown reset', asyn
   }), runsOutAt);
   const conclusion = page.locator('[data-role=glance-conclusion]');
   await expect(conclusion.locator('[data-estimate=true]')).toContainText(`runs out ~${clock} (at current pace)`);
+  week.resetsAt = null;
+  expect(await receive('display', { data })).toBe(true);
+  await expect(conclusion).not.toContainText('runs out');
+  await expect(conclusion.locator('[data-estimate=false]')).toContainText('resets');
   week.resetsAt = '2026-11-04T12:15:00Z';
   expect(await receive('display', { data })).toBe(true);
   await expect(conclusion.locator('[data-estimate=false]')).toContainText('resets');
@@ -576,4 +577,22 @@ test('#1756 macrevb-1756-1: Glance hands the consent disclosure for that tool to
   const sent = await page.evaluate(() => window.sent.filter(message => message.type === 'action' && message.action !== 'teReminderUnread').map(({ action, key }) => ({ action, key })));
   expect(sent.length).toBeGreaterThanOrEqual(1);
   for (const message of sent) expect(message).toEqual({ action: 'glanceConsent', key: first.id });
+});
+
+test('b15-owner-16 (D879): the Glance shows every subscription, its conclusion and its tape for all, whatever the Deck selected', async ({ page }) => {
+  const { receive } = await open(page, 'day', 'en');
+  const screen = page.locator('[data-role=te-screen]');
+  const rows = page.locator('[data-role=glance-row-open]');
+  await expect(rows).toHaveCount(4);
+  const everyone = await screen.innerText();
+  const member = readings().subscriptions[0].subscriptionRef;
+  for (const revision of [1, 2]) {
+    expect(await receive('shell', { ...shell, scope: member, scopeRevision: revision })).toBe(true);
+    await expect(rows).toHaveCount(4);
+    expect(await screen.innerText()).toBe(everyone);
+  }
+  // Following the Deck's selection is not a request: no scope is sent back, and a row still opens the Deck on its subscription.
+  expect(await page.evaluate(() => window.sent.filter(message => message.action === 'scopeSelect').length)).toBe(0);
+  await rows.first().click();
+  expect(await page.evaluate(() => window.sent.filter(message => message.action === 'glanceOpenMember').map(message => message.key))).toEqual([member]);
 });

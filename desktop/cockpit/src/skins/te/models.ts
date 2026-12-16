@@ -170,6 +170,14 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     const radius = focused?.points.includes(point) && (point.effort === chosen?.current || point.effort === preview) ? 7 : 5;
     occupied.push({ left: x - radius, right: x + radius, top: y - radius, bottom: y + radius });
   }
+  // The signed 3D view (D26 map3d19) sets a small rocket on the top of each model's pole, at its current tier.
+  const rocketTip = (key: ModelKey, shown: Point[]) => wireframe ? shown.find(point => point.effort === key.current) : undefined;
+  for (const { key, shown } of seriesData) {
+    const tip = rocketTip(key, shown);
+    if (!tip) continue;
+    const [x, y] = at(tip);
+    occupied.push({ left: x - 7, right: x + 7, top: y - 18, bottom: y - 2 });
+  }
   const joins: Segment[] = [];
   function place(text: string, point: Point, key: ModelKey, name: boolean, tight = false): Annotation | undefined {
     const origin = at(point);
@@ -262,7 +270,12 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     const position = place(key.model.name, shown[shown.length - 1], key, true);
     const name = position ? leaderHTML(position) + label(position.x, position.y, html(key.model.name),
       'class="model-name" ' + anchorHTML(position)) : '';
-    return `<g class="${focus ? 'focus' : 'secondary'}">${path(shown.map(point => at(point)))}${nodes}${name}</g>`;
+    const tip = rocketTip(key, shown);
+    const [tipX, tipY] = tip ? at(tip) : [0, 0];
+    const rocket = tip ? `<g class="te-rocket" data-role="te-rocket" transform="translate(${number(tipX)} ${number(tipY - 9)}) scale(.9)" aria-hidden="true">
+      <path d="M0-8.2C2.8-6.2 4.05-2.7 4.05 1.25V5.9H-4.05V1.25C-4.05-2.7-2.8-6.2 0-8.2Z"/>
+      <path d="M-4.05 1.5-6.25 4.8V7L-4.05 6.1M4.05 1.5 6.25 4.8V7L4.05 6.1"/></g>` : '';
+    return `<g class="${focus ? 'focus' : 'secondary'}">${path(shown.map(point => at(point)))}${nodes}${rocket}${name}</g>`;
   }).join('');
 
   return { ...metadata, html: `<svg data-role="te-effort-map" data-view="${view}" class="te-effort-map" viewBox="0 0 413 174"

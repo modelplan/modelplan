@@ -156,3 +156,25 @@ func TestD730_AntigravityRecordsThePublishedCard(t *testing.T) {
 	}
 	assertRingClean(t, cache, hubToken)
 }
+
+func TestD730_KiroRecordsThePublishedCard(t *testing.T) {
+	d := lcKiro(t)
+	cache := t.TempDir()
+	if err := blackbox.Enable(cache); err != nil {
+		t.Fatal(err)
+	}
+	p := lcPaths(cache)
+	if err := ExecuteScopeRefresh(context.Background(), p, consent.ScopeKiroRuntimeUsage, d.at); err != nil {
+		t.Fatal(err)
+	}
+	record := lastRecord(t, cache)
+	card := lcObserveAt(p, "kiro", d.source, d.at)
+	if card.account == nil || record.Provider != "kiro" || record.Route != "acp" ||
+		record.Card != "fresh" || record.CardWindows != len(card.account.Windows) {
+		t.Fatalf("Kiro round does not describe the card: %+v", record)
+	}
+	if len(record.Responses) != 1 || record.Responses[0].Shape == nil {
+		t.Fatalf("Kiro usage shape missing: %+v", record)
+	}
+	assertRingClean(t, cache, "KIRO PRO")
+}

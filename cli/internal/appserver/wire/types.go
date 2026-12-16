@@ -115,8 +115,10 @@ func ProjectWithEvents(value rows.Projection, events *[]rows.ResetEvent, enabled
 	expose := len(sourceEnabled) > 0 && sourceEnabled[0]
 	members := len(sourceEnabled) > 1 && sourceEnabled[1]
 	today := len(sourceEnabled) > 3 && sourceEnabled[3]
-	api := len(sourceEnabled) > 6 && sourceEnabled[6] // after the fallback flag (D544 follows resetEventFallbackV1)
-	result := project(value, expose, members, today, api)
+	api := len(sourceEnabled) > 6 && sourceEnabled[6]       // after the fallback flag (D544 follows resetEventFallbackV1)
+	deadlines := len(sourceEnabled) > 7 && sourceEnabled[7] // Q1 windowDeadlinesV1 follows apiAccountsV1
+	display := len(sourceEnabled) > 8 && sourceEnabled[8]   // Q2 quotaDisplayV1 follows windowDeadlinesV1
+	result := project(value, expose, members, today, api, deadlines, display)
 	if len(sourceEnabled) > 4 && sourceEnabled[4] {
 		forecasts := ProjectForecasts(value, func(string) bool { return true }, time.Now())
 		result.Forecasts = &forecasts
@@ -164,25 +166,35 @@ func ProjectResetEventLinks(events []rows.ResetEvent, enabled bool) []rows.Reset
 	return out
 }
 
-func Project(value rows.Projection) RowsProjection { return project(value, false, false, false, false) }
+func Project(value rows.Projection) RowsProjection {
+	return project(value, false, false, false, false, false, false)
+}
 
 // project removes the additive fields a client did not negotiate. Without apiAccountsV1 (D544) an API
 // account loses its kind and baseline, so an older app (whose decoders refuse unknown keys) reads it as
-// the plain balance-only account it showed before.
-func project(value rows.Projection, expose, members, today, api bool) RowsProjection {
+// the plain balance-only account it showed before. Without windowDeadlinesV1 (Q1) the per-window and
+// per-wallet display deadlines and next-change instants are removed, for the same reason. Without
+// quotaDisplayV1 (Q2) the rows and accounts lose their display object.
+func project(value rows.Projection, expose, members, today, api, deadlines, display bool) RowsProjection {
 	result := RowsProjection{RowsVersion: value.RowsVersion, Rows: append([]rows.Row{}, value.Rows...), RowsSummary: value.RowsSummary}
-	if expose && members && today && api {
+	if expose && members && today && api && deadlines && display {
 		return result
 	}
 	for i := range result.Rows {
 		if !members {
 			result.Rows[i].RefreshNotBefore = nil
 		}
+		if !display {
+			result.Rows[i].QuotaDisplay = nil
+		}
 		result.Rows[i].Accounts = append([]rows.Account{}, result.Rows[i].Accounts...)
 		for j := range result.Rows[i].Accounts {
 			account := &result.Rows[i].Accounts[j]
 			if !today {
 				account.Today = nil
+			}
+			if !display {
+				account.QuotaDisplay = nil
 			}
 			if !api {
 				account.Kind = ""
@@ -195,10 +207,23 @@ func project(value rows.Projection, expose, members, today, api bool) RowsProjec
 			if !members {
 				account.RefreshNotBefore = nil
 			}
-			if !expose {
+			if !deadlines {
+				account.NextChangeAt = nil
+				if account.Credits != nil && (account.Credits.ObservedAt != nil || account.Credits.DisplayUntil != nil) {
+					credits := *account.Credits
+					credits.ObservedAt, credits.DisplayUntil = nil, nil
+					account.Credits = &credits
+				}
+			}
+			if !expose || !deadlines {
 				account.Windows = append([]rows.Window{}, account.Windows...)
 				for k := range account.Windows {
-					account.Windows[k].Source = nil
+					if !expose {
+						account.Windows[k].Source = nil
+					}
+					if !deadlines {
+						account.Windows[k].DisplayUntil, account.Windows[k].DisplayEnds, account.Windows[k].NextChangeAt = nil, "", nil
+					}
 				}
 			}
 		}

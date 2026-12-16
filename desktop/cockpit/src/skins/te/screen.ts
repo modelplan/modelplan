@@ -21,7 +21,11 @@ export function refresh(c: TE, deliveredAt: number) {
   const now = c.model?.now ?? Date.now();
   c.rows = c.model ? quotaRows(c.model.data, now, c.managedSubscriptions) : [];
   const selected = c.rows.find(row => row.id === c.scope);
-  if (c.managedSubscriptions && c.model && !selected) { c.scope = 'all'; c.gap = null; }
+  if (c.managedSubscriptions && c.model && !selected) {
+    // Only a real scope change ends a held knob gesture; All staying All is not one.
+    if (c.scope !== 'all') c.endKnobDrag?.();
+    c.scope = 'all'; c.gap = null;
+  }
   const pending = c.managedSubscriptions ? [] : pendingTools(c);
   const detectionList = !c.managedSubscriptions && pending.length > 0 && c.rows.every(row => row.consent);
   const allQuotaTitle = !detectionList && c.rows.length > PAGE_SIZE ?
@@ -190,15 +194,30 @@ export function animateReadings(c: TE) {
   for (const id of c.numbers.keys()) if (!seen.has(id)) c.numbers.delete(id);
 }
 
+/** The page turn: the new content wipes down the glass. The glass and its frame stay; only what is drawn on them moves, so the plate behind never shows. */
 export function wipePage(c: TE) {
   c.screenMotion?.cancel();
   const fade = c.root.dataset.reduceMotion === 'true';
-  c.screenMotion = c.screen.animate(fade ? [{ opacity: 0 }, { opacity: 1 }] :
-    [{ clipPath: 'inset(0 0 100% 0 round 7px)' }, { clipPath: 'inset(0 round 7px)' }],
-  { duration: fade ? 150 : 160, easing: 'ease-out' });
+  const frame = c.screen.getBoundingClientRect();
+  const height = frame.height || 1;
+  const animations = [...c.top.children, ...c.lower.children].flatMap(element => {
+    const box = element.getBoundingClientRect();
+    if (!box.height) return [];
+    // Each piece uncovers while the wipe line crosses it, so together they read as one sweep over the screen.
+    const from = Math.min(1, Math.max(0, (box.top - frame.top) / height)), to = Math.min(1, Math.max(from, (box.bottom - frame.top) / height));
+    return [element.animate(fade ? [{ opacity: 0 }, { opacity: 1 }] : [
+      // The box is wider than the piece: the title's white bar stands 7 px outside it and must not be cut (designer, #1863).
+      { clipPath: 'inset(0 -30px 100% -30px)', offset: 0 }, { clipPath: 'inset(0 -30px 100% -30px)', offset: from },
+      { clipPath: 'inset(0 -30px 0 -30px)', offset: to }, { clipPath: 'inset(0 -30px 0 -30px)', offset: 1 }],
+    // The prototype's own time and curve (D26 refresh()).
+    fade ? { duration: 150, easing: 'ease-out' } : { duration: 170, easing: 'cubic-bezier(.2,.7,.2,1)' })];
+  });
+  c.screenMotion = { cancel: () => animations.forEach(animation => animation.cancel()) };
 }
 
 export function moveForm(c: TE, open: boolean) {
+  // The native shell opens and closes the machine; the glass must not fade apart from it.
+  if (c.hardware) { if (!open) c.actions.action('close'); return; }
   c.formMotion?.cancel();
   const reduce = c.root.dataset.reduceMotion === 'true';
   const small = { opacity: 0, transform: reduce ? 'none' : 'scale(.9)' };

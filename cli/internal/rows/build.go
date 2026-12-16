@@ -157,6 +157,7 @@ func Build(in Input) Projection {
 		}
 	}
 	mergeProjectionResetCards(&out)
+	attachQuotaDisplays(out.Rows, in.Now)
 	out.RowsSummary = summary(in, out.Rows, allowed, declaredCount)
 	return out
 }

@@ -554,9 +554,9 @@ func TaskBrief(b *advise.Brief) string {
 		up = "High or XHigh of the default for a complex, cross-module task, back to the default after"
 	case "spend":
 		below = ""
-		up = "High or XHigh of the default, or the stronger model, for real work: there is room to spare, so do not hold back"
+		up = "High or XHigh of the default, or the stronger model, for real work"
 	}
-	lines = append(lines, "Say nothing about models or efforts unless the setting clearly does not fit this task; then suggest one configuration from these lines in one sentence with its multiplier and carry on ("+below+up+"). Bring up quota only to pass on a ModelPlan low-quota notice: once, in one line, with its step. If the user asks about quota or a ModelPlan hint, run `modelplan quota` or `modelplan advise` for current figures.")
+	lines = append(lines, "Say nothing about models or efforts unless the setting clearly does not fit this task; then suggest one configuration from these lines in one sentence with its multiplier and carry on ("+below+up+"). If the user asks about quota or a ModelPlan hint, run `modelplan quota` or `modelplan advise` for current figures.")
 	return strings.Join(lines, "\n")
 }
 

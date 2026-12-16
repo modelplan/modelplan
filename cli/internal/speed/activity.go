@@ -35,16 +35,24 @@ type ActivityBinding struct {
 type SessionActivity struct {
 	TurnActivity
 	Source, SessionKey, SessionRef, SubscriptionRef string
+	// StartedAt (ZCode only): when the deciding turn started, from its turn.started record, in the tail
+	// or seen there by this observer before. Zero when neither: a later record of the turn is no start.
+	// A binding that began later than this, or an unknown start, never takes the turn (b11-owner-4
+	// ZC-1, ZC-5).
+	StartedAt time.Time
 }
 type activityCache struct {
 	modified time.Time
 	size     int64
 	verdicts []SessionActivity
+	turns    []zcodeTurn // ZCode: the tail's turns, decided together with the other logs'
 }
 type ActivityObserver struct {
 	mu    sync.Mutex
 	cache map[string]activityCache
 	refs  map[string]string
+	// turns: the start and end of each ZCode turn seen in a log so far, while a log still names it.
+	turns []zcodeTurn
 }
 
 func NewActivityObserver() *ActivityObserver {
@@ -52,8 +60,14 @@ func NewActivityObserver() *ActivityObserver {
 }
 
 // Observe never overlaps a previous scan. Its cache retains verdicts, not tails,
-// content, configuration, turn IDs or credentials. Expiry is recomputed on hits.
+// content, configuration, turn IDs (a ZCode turn's is hashed) or credentials. Expiry is recomputed on hits.
 func (o *ActivityObserver) Observe(ctx context.Context, logs []LiveLog, bindings []ActivityBinding, now time.Time) []SessionActivity {
+	return o.ObserveAdmitted(ctx, func() bool { return true }, logs, bindings, now)
+}
+
+// ObserveAdmitted asks admit, the live consent check, immediately before it opens a log (a new or
+// changed one, or one whose last read failed). When admit refuses, the sample says nothing (macrevb-1641-1).
+func (o *ActivityObserver) ObserveAdmitted(ctx context.Context, admit func() bool, logs []LiveLog, bindings []ActivityBinding, now time.Time) []SessionActivity {
 	if !o.mu.TryLock() {
 		return nil
 	}
@@ -82,6 +96,9 @@ func (o *ActivityObserver) Observe(ctx context.Context, logs []LiveLog, bindings
 		owned[key] = b.SubscriptionRef
 	}
 	seen := map[string]bool{}
+	verdicts := []SessionActivity{}
+	turns := []zcodeTurn{}
+	unread := false
 	out := []SessionActivity{}
 	for i, log := range logs {
 		if i >= maxLive || ctx.Err() != nil {
@@ -94,34 +111,42 @@ func (o *ActivityObserver) Observe(ctx context.Context, logs []LiveLog, bindings
 		seen[log.Path] = true
 		cached, ok := o.cache[log.Path]
 		if !ok || !cached.modified.Equal(fi.ModTime()) || cached.size != fi.Size() {
-			verdicts, err := readActivityTail(log, fi, now)
+			if !admit() {
+				return nil
+			}
+			tail, tailTurns, err := readActivityTail(log, fi, now)
 			if err != nil {
 				delete(o.cache, log.Path)
+				unread = unread || log.Source == "zcode"
 				continue
 			}
-			cached = activityCache{fi.ModTime(), fi.Size(), verdicts}
+			cached = activityCache{fi.ModTime(), fi.Size(), tail, tailTurns}
 			o.cache[log.Path] = cached
 		}
-		for _, v := range cached.verdicts {
-			key := v.Source + "\x00" + v.SessionKey
-			if !ambiguous[key] && !v.RecordAt.Before(starts[key]) {
-				v.SubscriptionRef = owned[key]
-				v.SessionRef = knownRefs[key]
-			}
-			if v.SessionRef == "" {
-				if o.refs[key] == "" {
-					if len(o.refs) >= maxSessions {
-						continue
-					}
-					o.refs[key] = newRef()
-				}
-				v.SessionRef = o.refs[key]
-			}
-			if !now.Before(v.ExpiresAt) {
-				v.Phase = "finished"
-			}
-			out = append(out, v)
+		verdicts = append(verdicts, cached.verdicts...)
+		turns = append(turns, cached.turns...)
+	}
+	zcode, remembered := zcodeVerdicts(turns, o.turns, unread, now)
+	o.turns = remembered
+	for _, v := range append(verdicts, zcode...) {
+		key := v.Source + "\x00" + v.SessionKey
+		if !ambiguous[key] && !v.RecordAt.Before(starts[key]) {
+			v.SubscriptionRef = owned[key]
+			v.SessionRef = knownRefs[key]
 		}
+		if v.SessionRef == "" {
+			if o.refs[key] == "" {
+				if len(o.refs) >= maxSessions {
+					continue
+				}
+				o.refs[key] = newRef()
+			}
+			v.SessionRef = o.refs[key]
+		}
+		if !now.Before(v.ExpiresAt) {
+			v.Phase = "finished"
+		}
+		out = append(out, v)
 	}
 	for path := range o.cache {
 		if !seen[path] {
@@ -353,43 +378,49 @@ func turnActivity(phase string, at time.Time) TurnActivity {
 	}
 	return TurnActivity{phase, at, at.Add(grace)}
 }
-func readActivityTail(log LiveLog, fi os.FileInfo, now time.Time) ([]SessionActivity, error) {
+
+// readActivityTail reduces a log's tail to its verdict, or for ZCode's shared log to its turns.
+func readActivityTail(log LiveLog, fi os.FileInfo, now time.Time) ([]SessionActivity, []zcodeTurn, error) {
 	f, err := openLog(log.Path)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer f.Close()
 	opened, err := f.Stat()
 	if err != nil || !os.SameFile(fi, opened) {
-		return nil, os.ErrInvalid
+		return nil, nil, os.ErrInvalid
 	}
-	offset := max(int64(0), fi.Size()-liveTail)
+	tail := int64(liveTail)
+	if log.Source == "zcode" {
+		tail = zcodeTail
+	}
+	offset := max(int64(0), fi.Size()-tail)
 	if _, err = f.Seek(offset, io.SeekStart); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	idlework.Open()
-	b, err := io.ReadAll(io.LimitReader(f, liveTail))
+	b, err := io.ReadAll(io.LimitReader(f, tail))
 	idlework.Read(len(b))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer clear(b)
 	idlework.Decode()
 	after, err := f.Stat()
 	if err != nil || after.Size() != fi.Size() || !after.ModTime().Equal(fi.ModTime()) {
-		return nil, os.ErrInvalid
+		return nil, nil, os.ErrInvalid
 	}
 	if offset > 0 {
 		if n := bytes.IndexByte(b, '\n'); n >= 0 {
 			b = b[n+1:]
 		} else {
-			return nil, nil
+			return nil, nil, nil
 		}
 	}
 	lines := bytes.Split(b, []byte{'\n'})
-	seen := map[string]bool{}
 	sessions := map[string]SessionActivity{}
 	recognized := false
+	var zrecs []zcodeTailRecord // newest first
 	for i := len(lines) - 1; i >= 0; i-- {
 		var l activityLine
 		if json.Unmarshal(lines[i], &l) != nil {
@@ -426,16 +457,13 @@ func readActivityTail(log LiveLog, fi os.FileInfo, now time.Time) ([]SessionActi
 		}
 		key := fileKey(log.Path)
 		if log.Source == "zcode" {
-			if l.Session == "" || l.Turn == "" {
-				continue
+			// Pulse@fd98328 AgentActivity.swift:497: a turn id is all a lifecycle record needs; a
+			// session id is optional on any record of the turn (b11-owner-4, ZC-6). Decided below,
+			// once every record of the tail is known.
+			if l.Turn != "" {
+				zrecs = append(zrecs, zcodeTailRecord{turn: l.Turn, session: l.Session, phase: phase, at: at, started: l.Event == "turn.started"})
 			}
-			turn := l.Session + "\x00" + l.Turn
-			if seen[turn] {
-				continue
-			}
-			seen[turn] = true
-			// Match the existing DB ledger's session correlation, not the shared log file.
-			key = fileKey("zcode:" + l.Session)
+			continue
 		}
 		v := SessionActivity{TurnActivity: turnActivity(phase, at), Source: log.Source, SessionKey: key}
 		if !now.Before(v.ExpiresAt) {
@@ -445,12 +473,7 @@ func readActivityTail(log LiveLog, fi os.FileInfo, now time.Time) ([]SessionActi
 		if !exists || old.Phase == "finished" && v.Phase != "finished" {
 			sessions[key] = v
 		}
-		if log.Source != "zcode" {
-			break
-		}
-		if len(seen) >= maxSessions {
-			break
-		}
+		break // one record decides a Claude Code or Codex log
 	}
 	// ZCode writes process heartbeats to this same log while idle. Only a
 	// timestamped turn lifecycle can make it active.
@@ -462,7 +485,7 @@ func readActivityTail(log LiveLog, fi os.FileInfo, now time.Time) ([]SessionActi
 	for _, v := range sessions {
 		out = append(out, v)
 	}
-	return out, nil
+	return out, zcodeTurns(zrecs), nil
 }
 
 // ExistingActivityBindings deliberately excludes Live's historical source-level
@@ -485,4 +508,198 @@ func ExistingActivityBindings(cache string, admission consent.Admission) []Activ
 			SessionRef: r.Ref, Verified: true, NotBefore: grantStart(admission, r.Source)})
 	}
 	return out
+}
+
+// zcodeTailRecord is one ZCode lifecycle record of the tail, in memory only.
+type zcodeTailRecord struct {
+	turn, session, phase string
+	at                   time.Time
+	started              bool
+}
+
+// zcodeTurn is what one log's tail, or the observer's memory of earlier tails, says of one ZCode turn.
+// Ids are hashed. session is "" when the records it came from name none.
+type zcodeTurn struct {
+	turn, session string
+	// phase and at: the newest record that does not end the turn; none (zero) in the memory.
+	phase string
+	at    time.Time
+	// first and last turn.started, and the newest record that ended the turn.
+	started, restarted, ended time.Time
+	read                      bool // a log names the turn in this sample
+	// namedEnded and anonEnded split ended by who reported it: a record that carried a session id, and
+	// one that carried none. Only zcodeVerdicts fills them; the memory keeps the two apart, so a
+	// sessionless completion is never remembered as one session's own (macrevb-1641-2).
+	namedEnded, anonEnded time.Time
+}
+
+func (t *zcodeTurn) add(o zcodeTurn) {
+	if o.at.After(t.at) {
+		t.phase, t.at = o.phase, o.at
+	}
+	if !o.started.IsZero() && (t.started.IsZero() || o.started.Before(t.started)) {
+		t.started = o.started
+	}
+	if o.restarted.After(t.restarted) {
+		t.restarted = o.restarted
+	}
+	if o.ended.After(t.ended) {
+		t.ended = o.ended
+	}
+	if o.namedEnded.After(t.namedEnded) {
+		t.namedEnded = o.namedEnded
+	}
+	if o.anonEnded.After(t.anonEnded) {
+		t.anonEnded = o.anonEnded
+	}
+	t.read = t.read || o.read
+}
+
+// activity is the turn's verdict (Pulse@fd98328 AgentActivity.swift zcodeReading): a completion settles its
+// turn whatever else the log says of it, unless the same turn was started again after it.
+func (t *zcodeTurn) activity(now time.Time) TurnActivity {
+	if !t.ended.IsZero() && !t.restarted.After(t.ended) {
+		return turnActivity("finished", t.ended)
+	}
+	v := turnActivity(t.phase, t.at)
+	if !now.Before(v.ExpiresAt) {
+		v.Phase = "finished"
+	}
+	return v
+}
+
+// zcodeTurns reduces a tail's records (newest first) to its turns, at most maxSessions of the newest.
+func zcodeTurns(records []zcodeTailRecord) []zcodeTurn {
+	out := []zcodeTurn{}
+	index := map[[2]string]int{}
+	for _, r := range records {
+		id := [2]string{r.turn, r.session}
+		i, ok := index[id]
+		if !ok {
+			if len(out) >= maxSessions {
+				continue
+			}
+			i = len(out)
+			index[id] = i
+			t := zcodeTurn{turn: fileKey("zcode-turn:" + r.turn), read: true}
+			if r.session != "" {
+				// The existing DB ledger's session correlation, not the shared log file.
+				t.session = fileKey("zcode:" + r.session)
+			}
+			out = append(out, t)
+		}
+		fact := zcodeTurn{phase: r.phase, at: r.at}
+		if r.phase == "finished" {
+			fact = zcodeTurn{ended: r.at}
+		} else if r.started {
+			fact.started, fact.restarted = r.at, r.at
+		}
+		out[i].add(fact)
+	}
+	return out
+}
+
+// zcodeVerdicts decides ZCode's turns over all its logs together: ZCode starts a new log every day and
+// may rotate one, so a turn's start and its completion can be in different files (macrevb-1641-2). Pulse
+// pairs them inside one file only. A turn is keyed by its turn id alone, so a start with a session id and
+// a completion without one (or the reverse) are the same turn (ZC-6). A turn id that records give to
+// different sessions is ambiguous: each session then keeps its own turn, and a record that names no
+// session settles none of them. An unknown start stays unknown, so the turn binds to no account.
+//
+// known is what earlier samples saw of these turns: a start or a completion that has since left the
+// tail still counts. It is dropped with the last log that names the turn, unless a log could not be
+// read in this sample (unread).
+func zcodeVerdicts(read, known []zcodeTurn, unread bool, now time.Time) (verdicts []SessionActivity, remember []zcodeTurn) {
+	facts := append(append([]zcodeTurn{}, read...), known...)
+	session, ambiguous := map[string]string{}, map[string]bool{}
+	for _, f := range facts {
+		if f.session == "" {
+			continue
+		}
+		if s := session[f.turn]; s != "" && s != f.session {
+			ambiguous[f.turn] = true
+		}
+		session[f.turn] = f.session
+	}
+	index := map[[2]string]int{}
+	turns := []zcodeTurn{}
+	for _, f := range facts {
+		named := f.session != ""
+		if !ambiguous[f.turn] {
+			f.session = session[f.turn]
+		} else if !named {
+			continue
+		}
+		if named {
+			f.namedEnded = f.ended
+		} else {
+			f.anonEnded = f.ended
+		}
+		id := [2]string{f.turn, f.session}
+		if i, ok := index[id]; ok {
+			turns[i].add(f)
+			continue
+		}
+		index[id] = len(turns)
+		turns = append(turns, f)
+	}
+	sort.SliceStable(turns, func(i, j int) bool { return turns[i].newest().After(turns[j].newest()) })
+	sessions := map[string]int{}
+	// The memory holds at most maxSessions turns, and a turn that is still live always has a place:
+	// settled turns fill what the live ones leave, newest first. A sessionless completion kept apart
+	// costs a second entry, not a second turn, so it cannot crowd a live turn out.
+	keep := map[int]bool{}
+	live := 0
+	for i, t := range turns {
+		if (t.read || unread) && t.activity(now).Phase != "finished" && live < maxSessions {
+			keep[i] = true
+			live++
+		}
+	}
+	for i, t := range turns {
+		if live >= maxSessions {
+			break
+		}
+		if (t.read || unread) && !keep[i] {
+			keep[i] = true
+			live++
+		}
+	}
+	for i, t := range turns {
+		if !keep[i] {
+			continue
+		}
+		if t.session != "" && !t.anonEnded.IsZero() {
+			// The completion named no session: keep it apart from the session it was paired with, so a
+			// second claimant seen later drops it instead of leaving this session falsely finished.
+			remember = append(remember, zcodeTurn{turn: t.turn, ended: t.anonEnded})
+			remember = append(remember, zcodeTurn{turn: t.turn, session: t.session, started: t.started, restarted: t.restarted, ended: t.namedEnded})
+		} else {
+			remember = append(remember, zcodeTurn{turn: t.turn, session: t.session, started: t.started, restarted: t.restarted, ended: t.ended})
+		}
+		if !t.read {
+			continue
+		}
+		// A turn no record of which names a session is its own unit; it binds through the ZCode account.
+		key := t.session
+		if key == "" {
+			key = t.turn
+		}
+		v := SessionActivity{TurnActivity: t.activity(now), Source: "zcode", SessionKey: key, StartedAt: t.started}
+		i, exists := sessions[key]
+		if !exists {
+			sessions[key] = len(verdicts)
+			verdicts = append(verdicts, v)
+		} else if verdicts[i].Phase == "finished" && v.Phase != "finished" {
+			verdicts[i] = v
+		}
+	}
+	return verdicts, remember
+}
+
+func (t *zcodeTurn) newest() time.Time {
+	if t.ended.After(t.at) {
+		return t.ended
+	}
+	return t.at
 }

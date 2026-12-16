@@ -100,6 +100,22 @@
           "wrongType": true,
           "strict": false,
           "nullPolicy": "coalesced"
+        },
+        {
+          "field": "nextChangeAt",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "quotaDisplay",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
         }
       ],
       "required": [
@@ -194,6 +210,22 @@
         },
         {
           "field": "baselineSince",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "observedAt",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "displayUntil",
           "omission": true,
           "null": false,
           "wrongType": true,
@@ -340,6 +372,86 @@
       ],
       "required": [
         "id"
+      ]
+    },
+    {
+      "file": "RowsQuotaCell.json",
+      "type": "RowsQuotaCell",
+      "optional": [
+        {
+          "field": "windowId",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "scoped",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": []
+    },
+    {
+      "file": "RowsQuotaDisplay.json",
+      "type": "RowsQuotaDisplay",
+      "optional": [
+        {
+          "field": "from",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "limitingWindowId",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "tightestWindowId",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "state",
+        "available",
+        "payAsYouGo",
+        "readingUsable",
+        "order",
+        "cells",
+        "windows"
+      ]
+    },
+    {
+      "file": "RowsQuotaWindowDisplay.json",
+      "type": "RowsQuotaWindowDisplay",
+      "optional": [
+        {
+          "field": "runsOutAt",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "id",
+        "state"
       ]
     },
     {
@@ -564,6 +676,14 @@
           "wrongType": true,
           "strict": false,
           "nullPolicy": "coalesced"
+        },
+        {
+          "field": "quotaDisplay",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
         }
       ],
       "required": [
@@ -668,6 +788,30 @@
         },
         {
           "field": "full",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "displayUntil",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "displayEnds",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "nextChangeAt",
           "omission": true,
           "null": false,
           "wrongType": true,
@@ -922,6 +1066,14 @@
       "type": "WireCockpitData",
       "optional": [
         {
+          "field": "calculatedOn",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "details",
           "omission": true,
           "null": true,
@@ -997,6 +1149,14 @@
         },
         {
           "field": "effortComparisons",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "modelGroup",
           "omission": true,
           "null": false,
           "wrongType": false,
@@ -1114,7 +1274,16 @@
     {
       "file": "WireCockpitEffortComparisons.json",
       "type": "WireCockpitEffortComparisons",
-      "optional": [],
+      "optional": [
+        {
+          "field": "hiddenSubscriptions",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
       "required": [
         "publicationId",
         "today",
@@ -1332,6 +1501,24 @@
       ]
     },
     {
+      "file": "WireCockpitModelGroup.json",
+      "type": "WireCockpitModelGroup",
+      "optional": [],
+      "required": [
+        "state",
+        "providers"
+      ]
+    },
+    {
+      "file": "WireCockpitModelGroupProvider.json",
+      "type": "WireCockpitModelGroupProvider",
+      "optional": [],
+      "required": [
+        "rowId",
+        "models"
+      ]
+    },
+    {
       "file": "WireCockpitPeak.json",
       "type": "WireCockpitPeak",
       "optional": [
@@ -1477,6 +1664,14 @@
       "optional": [
         {
           "field": "redBelow",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "hiddenSubscriptions",
           "omission": true,
           "null": false,
           "wrongType": false,

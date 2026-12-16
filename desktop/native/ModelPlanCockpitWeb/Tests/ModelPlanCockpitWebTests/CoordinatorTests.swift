@@ -8,7 +8,12 @@ import XCTest
 actor HeldClient: EngineClient {
     nonisolated func isCurrent(_ context: EngineDeliveryContext) -> Bool { false }
   var requests = 0
+  var hiddenSubscriptions: [[String]] = []
   var waiter: CheckedContinuation<EngineRequestCompletion, Error>?
+  func cockpit(hiddenSubscriptions: [String], timeout: Duration?) async throws -> EngineRequestCompletion {
+    self.hiddenSubscriptions.append(hiddenSubscriptions)
+    return try await cockpit(timeout: timeout)
+  }
   func start() throws -> EngineDeliveryContext { throw EngineClientError.notReady }
   func retry() throws -> EngineDeliveryContext { throw EngineClientError.notReady }
   func complete() {
@@ -619,6 +624,26 @@ extension CoordinatorTests {
     coordinator.selectScope(ref)
     XCTAssertEqual(coordinator.selectedScope, ref)
     await coordinator.shutdown()
+  }
+  /// AUD-05: the query carries the hidden subscriptions by reference (a numbered fallback has none), and a change asks again.
+  @MainActor func testQueryCarriesTheHiddenSubscriptionsAndAChangeAsksAgain() async throws {
+    let coordinator = EngineCockpitCoordinator { PageProbe($0) }
+    let client = HeldClient(); coordinator.bind(client: client)
+    let delivery = EngineDeliveryContext(sessionID: "s-00000000-0000-0000-0000-000000000001", floor: .init(storeEpoch: "synthetic", generation: 1), revision: 1)
+    func appearance(_ hidden: [String]) -> CockpitAppearance { .init(theme: .night, locale: .en, profile: .full, hiddenMembers: hidden) }
+    coordinator.updateAppearance(appearance(["fedcba9876543210", "codex#saved_login_api#2", "0123456789abcdef"]))
+    await coordinator.consume(.context(delivery)); coordinator.open()
+    for _ in 0..<100 { if await client.requests == 1 { break }; await Task.yield() }
+    // Changed while the first query runs: one more follows it. The same set again asks nothing.
+    coordinator.updateAppearance(appearance(["0123456789abcdef"]))
+    coordinator.updateAppearance(appearance(["0123456789abcdef", "codex#saved_login_api#2"]))
+    await client.complete()
+    for _ in 0..<100 { if await client.requests == 2 { break }; await Task.yield() }
+    await client.complete(); await coordinator.joinCurrentQueryForVerification()
+    for _ in 0..<20 { await Task.yield() }
+    let sent = await client.hiddenSubscriptions
+    XCTAssertEqual(sent, [["0123456789abcdef", "fedcba9876543210"], ["0123456789abcdef"]])
+    await coordinator.shutdown(); await client.stop()
   }
   /// D371 B4e: a subscription card's footer row selects that subscription's scope (tab lit, engine table turned to it)
   /// through the coordinator, the same state as a tab click; an unknown key and a numbered fallback do nothing.

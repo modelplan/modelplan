@@ -269,6 +269,14 @@ Clients can declare `cockpitModelsV1`, together with `cockpitDetailsV1`, to rece
 order, for the Model Map and the frontier. `details.publication` keeps its
 three-model lineup. Without the capability the field is omitted.
 
+Clients can declare `cockpitVisibleScopeV1`, together with `cockpitModelsV1`, to send
+`hiddenSubscriptions` in `cockpit/query`: the references (at most 128, distinct) of the
+subscriptions they do not show. The `all` scope of `details.effortComparisons` then leaves those
+out of its ranking and its current efforts, and `effortComparisons.hiddenSubscriptions` names the
+ones that were applied; a reference that is not a verified subscription is ignored. A client uses
+`all` only when that set is exactly the one it hides. Without the capability the parameter is
+rejected.
+
 Clients can declare `cockpitSessionsV1`, together with `cockpitDetailsV1`, to receive
 `details.recentSessions`: the sessions this device recorded with a last sighting within the past
 seven days, newest first, at most 200, from admitted sources only. Each has its reference, source,
@@ -338,3 +346,31 @@ watched since the balance last rose, in the same currency (the ring's default
 "observed baseline" denominator); it is absent when unknown or not positive.
 Without the capability both fields are removed and the account reads as the
 balance-only account older apps already show.
+
+`windowDeadlinesV1` (Q1, "last read") adds the display deadlines Go computes once,
+so no client judges retention on its own. Each window may carry `displayUntil`
+(the earlier of its `resetsAt` and 24 hours after its own `observedAt`; a
+failed or partial refresh never renews it), `displayEnds` (`reset` or
+`retention`, which clock set it) and `nextChangeAt` (its next stale hint at
+10 minutes, `validUntil` or `displayUntil`). `credits` may carry its own
+`observedAt` and `displayUntil`, independent of every window. The account's
+`nextChangeAt` is the earliest of these, the account going stale and an
+activity lamp going out. A client drops a value at its `displayUntil` and asks
+for a new snapshot at `nextChangeAt`; it never extends a value past its
+deadline. Without the capability every one of these fields is removed.
+Captures: `rows-window-deadlines.json` / `rows-window-deadlines-legacy.json`.
+
+`quotaDisplayV1` (Q2) adds `quotaDisplay`, the one verdict every surface draws
+for a quota row, on each account and on a row that has no account. It is a
+short timeline: the first entry holds at the snapshot, each later one from its
+`from` on; a client draws the last entry whose `from` has come and compares no
+ages, resets or forecasts itself. `state` is, in priority order, `consent`,
+`failed`, `stale` (old, or an estimate that cannot be trusted), `used_up`,
+`runs_out` (a trusted run-out before a known, future reset) or `normal`;
+`none` means no reading yet. `available`, `payAsYouGo` and `order` (ascending
+by text) give the list of usable subscriptions; `readingUsable` says the
+reading is fresh or kept for at most an hour; `cells` are the overview's
+short and long cell, always two; `limitingWindowId` is the plan-wide window
+that stops the user first. `windows` lists only the windows whose value is
+shown. Without the capability the field is removed.
+Capture: `rows-quota-display.json`.
