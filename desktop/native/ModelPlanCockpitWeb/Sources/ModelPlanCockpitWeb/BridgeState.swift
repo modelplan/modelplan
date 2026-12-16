@@ -862,6 +862,13 @@ public final class CockpitBridgeState {
     guard let again = try JSONSerialization.jsonObject(with: JSONEncoder().encode(frame)) as? NSDictionary,
       again.isEqual(to: body), frame.sliderPosition.map((0...2).contains) ?? true
     else { throw CockpitBridgeError.invalidMessage }
+    if let tour = frame.tour {
+      let rect = tour.rect
+      guard (0...4).contains(tour.step), !tour.lockReason.isEmpty,
+        rect.x >= 0, rect.y >= 0, rect.width > 0, rect.height > 0,
+        tour.lockedParts.allSatisfy({ !$0.isEmpty })
+      else { throw CockpitBridgeError.invalidMessage }
+    }
     guard view == .init(context: frame.context, viewRevision: frame.viewRevision) else { throw CockpitBridgeError.staleContext }
     return .init(frame: frame, sequence: head.sequence, through: through)
   }

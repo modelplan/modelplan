@@ -100,7 +100,14 @@ export function mountTETour(root: HTMLElement, screen: HTMLElement, save: () => 
       return true;
     }
     if (event.key === 'Escape' && !event.repeat) finish();
-    else if (event.target instanceof Element && allows(event.target)) return false;
+    else if (event.target instanceof Element && allows(event.target)) {
+      if (event.ctrlKey || event.metaKey) return true;
+      if (event.key === 'Enter' || event.key === ' ') return false;
+      if (step === 0 && (/^[0-4]$/.test(event.key) || ['ArrowUp', 'ArrowDown'].includes(event.key))) return false;
+      if (step === 2 && /^(Arrow|Home$|End$)/.test(event.key)) return false;
+      if (step === 3 && ['ArrowLeft', 'ArrowRight'].includes(event.key)) return false;
+      return true;
+    }
     else if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return true;
     else if (event.key === 'ArrowLeft') back();
     else if (event.key === 'ArrowRight' || event.key === 'Enter' && !(event.target instanceof HTMLButtonElement)) next();
@@ -115,6 +122,11 @@ export function mountTETour(root: HTMLElement, screen: HTMLElement, save: () => 
 
   return {
     key, allows,
+    frame() {
+      if (!guide.isConnected) return;
+      const [x, y, width, height] = highlights[step];
+      return { step, rect: { x, y, width, height } };
+    },
     show(ready: boolean, requested: boolean, language: Locale) {
       if (!requested) handled = false;
       if (!ready || !requested) { close(); return; }

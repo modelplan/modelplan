@@ -154,3 +154,20 @@ test('nothing is posted after the page unloads', () => {
   f.frame();
   assert.equal(f.posted.length, count);
 });
+
+test('hardware frame schema carries an optional tour with a typed deck rectangle and step locks', () => {
+  const frame = { context: CONTEXT, viewRevision: 3, lamps: [], disabled: [], a11ySummary: '' };
+  const valid = value => conforms(value, { $ref: '#/$defs/HardwareFrame' }, definitions);
+  const tour = { step: 1, rect: { x: 14, y: 46, width: 88, height: 370 }, lockReason: 'Locked during the tour', lockedParts: ['key-alert'] };
+  assert.equal(valid(frame), true);
+  assert.equal(valid({ ...frame, tour: { ...tour, step: 0 } }), true);
+  assert.equal(valid({ ...frame, tour }), true);
+  for (const bad of [
+    { ...tour, step: 5 }, { ...tour, lockReason: '' },
+    { ...tour, rect: undefined }, { ...tour, lockedParts: [''] },
+    { ...tour, rect: { ...tour.rect, x: -1 } },
+    { ...tour, rect: { ...tour.rect, width: 0 } },
+    { ...tour, rect: { ...tour.rect, width: 1.5 } },
+    { ...tour, rect: { ...tour.rect, bottom: 416 } },
+  ]) assert.equal(valid({ ...frame, tour: bad }), false, JSON.stringify(bad));
+});

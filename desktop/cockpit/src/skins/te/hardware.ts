@@ -87,16 +87,13 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
 
   function disabled(): HardwareDisabledPart[] {
     const words = teHardwareWords[c.appearance.locale];
-
     const waiting = !c.models.length && c.rows.some(row => row.consent);
     const list: HardwareDisabledPart[] = [];
     for (const [partId, button] of parts) {
-      if (!c.tour.allows(button)) { list.push({ partId, reason: words.tour }); continue; }
       if (!button.disabled) continue;
       list.push({ partId, reason: lockedKeyReason(c, button) ||
         (waiting ? words.locked : partId === KNOB ? words.noTiers : words.noMoreModels) });
     }
-    if (locked() && !c.tour.allows(c.buttons('te-range-key')[0])) list.push({ partId: 'range-lever', reason: words.tour });
     if (!dial.disabled) tierKeys.forEach((button, index) => {
       if (button.disabled) list.push({ partId: 'knob-tier-' + tiers[index][0].toLowerCase(), reason: words.noTier });
     });
@@ -120,8 +117,12 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
     const currentTier = dial.disabled ? undefined : tierOf(dialModel(c)?.current);
     const previewTier = dial.disabled || c.holdingDial ? undefined : tierOf(c.preview);
     const recommendedTier = tierOf(dialModel(c)?.model.recommended);
+    const tour = c.tour.frame();
+    const lockedParts = tour ? [...parts].filter(([, button]) => !c.tour.allows(button)).map(([partId]) => partId) : [];
+    if (tour && !c.tour.allows(c.buttons('te-range-key')[0])) lockedParts.push('range-lever');
     const frame: HardwareFrame = {
       ...current, lamps: lamps(), disabled: disabled(), legends: legends(),
+      ...(tour ? { tour: { ...tour, lockedParts, lockReason: teHardwareWords[c.appearance.locale].tour } } : {}),
       ...(currentTier ? { currentTier } : {}), ...(previewTier ? { previewTier } : {}), ...(recommendedTier ? { recommendedTier } : {}),
       sliderPosition: COCKPIT_RANGES.indexOf(c.range),
       a11ySummary: [c.top, c.get('te-dot')].map(element => element.getAttribute('aria-label')).filter(Boolean).join(' · '),
@@ -172,7 +173,7 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
     const target = focused ?? document.body;
     const input = { key, metaKey: has('meta'), altKey: has('alt'), shiftKey: has('shift'), ctrlKey: false, repeat: event.isRepeat, target, preventDefault() {} };
     // The help dialog belongs to the page (te-keyboard-help.ts); a hardware key reaches it as an event on the root.
-    if (key === '?' && !input.metaKey && !input.altKey) { if (!event.isRepeat) c.root.dispatchEvent(new CustomEvent('te-keyboard-help', { detail: 'open' })); return; }
+    if (!locked() && key === '?' && !input.metaKey && !input.altKey) { if (!event.isRepeat) c.root.dispatchEvent(new CustomEvent('te-keyboard-help', { detail: 'open' })); return; }
     if (key === 'Escape' && !c.root.dispatchEvent(new CustomEvent('te-keyboard-help', { detail: 'escape', cancelable: true }))) return;
     if (c.tour.key(input) || key === 'Tab') return;
     // A web click follows Enter on the focused dial; the shell's knob leaves Enter to the page.

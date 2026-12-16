@@ -203,6 +203,29 @@
         "event": {"$ref": "#/$defs/HardwareInputEvent"}
       }
     },
+    "HardwareTourRect": {
+      "type": "object",
+      "required": ["x", "y", "width", "height"],
+      "additionalProperties": false,
+      "description": "Highlight in deck points, measured from the upper-left of the hull.",
+      "properties": {
+        "x": {"type": "integer", "minimum": 0},
+        "y": {"type": "integer", "minimum": 0},
+        "width": {"type": "integer", "minimum": 1},
+        "height": {"type": "integer", "minimum": 1}
+      }
+    },
+    "HardwareTour": {
+      "type": "object",
+      "required": ["step", "rect", "lockReason", "lockedParts"],
+      "additionalProperties": false,
+      "properties": {
+        "step": {"type": "integer", "minimum": 0, "maximum": 4, "description": "Zero-based tour step."},
+        "rect": {"$ref": "#/$defs/HardwareTourRect"},
+        "lockReason": {"type": "string", "minLength": 1, "description": "Localized explanation for controls locked during this step."},
+        "lockedParts": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "Part IDs locked during this step."}
+      }
+    },
     "HardwareFrame": {
       "type": "object",
       "required": ["context", "viewRevision", "lamps", "disabled", "a11ySummary"],
@@ -218,7 +241,8 @@
         "recommendedTier": {"$ref": "#/$defs/HardwareTier", "description": "Where the star stands on the knob's scale."},
         "sliderPosition": {"type": "integer", "minimum": 0, "maximum": 2, "description": "Zero-based range detent: today, seven days, thirty days."},
         "a11ySummary": {"type": "string"},
-        "focus": {"$ref": "#/$defs/HardwareFocus"}
+        "focus": {"$ref": "#/$defs/HardwareFocus"},
+        "tour": {"$ref": "#/$defs/HardwareTour", "description": "Present while the tour is open. Disabled parts still describe the underlying controls."}
       }
     }
   }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/te-hardware/v1/hardware.schema.json. Do not edit.
-// Schema SHA-256: 52ae903ea1b74b90868c01674af8d4a76af0eecd1b80d1e94da66ad0ea7fd85a
+// Schema SHA-256: dab905aa1bfc85edc52949cc189dd603746c3ead99c115c46a734c6ab8961d69
 
 import Foundation
 
@@ -450,6 +450,44 @@ public struct HardwareInput: Codable, Equatable, Sendable {
   }
 }
 
+public struct HardwareTourRect: Codable, Equatable, Sendable {
+  public let x: Int
+  public let y: Int
+  public let width: Int
+  public let height: Int
+
+  public init(
+    x: Int,
+    y: Int,
+    width: Int,
+    height: Int
+  ) {
+    self.x = x
+    self.y = y
+    self.width = width
+    self.height = height
+  }
+}
+
+public struct HardwareTour: Codable, Equatable, Sendable {
+  public let step: Int
+  public let rect: HardwareTourRect
+  public let lockReason: String
+  public let lockedParts: [String]
+
+  public init(
+    step: Int,
+    rect: HardwareTourRect,
+    lockReason: String,
+    lockedParts: [String]
+  ) {
+    self.step = step
+    self.rect = rect
+    self.lockReason = lockReason
+    self.lockedParts = lockedParts
+  }
+}
+
 public struct HardwareFrame: Codable, Equatable, Sendable {
   public let context: String
   public let viewRevision: Int
@@ -462,6 +500,7 @@ public struct HardwareFrame: Codable, Equatable, Sendable {
   public let sliderPosition: Int?
   public let a11ySummary: String
   public let focus: HardwareFocus?
+  public let tour: HardwareTour?
 
   public init(
     context: String,
@@ -474,7 +513,8 @@ public struct HardwareFrame: Codable, Equatable, Sendable {
     recommendedTier: HardwareTier? = nil,
     sliderPosition: Int? = nil,
     a11ySummary: String,
-    focus: HardwareFocus? = nil
+    focus: HardwareFocus? = nil,
+    tour: HardwareTour? = nil
   ) {
     self.context = context
     self.viewRevision = viewRevision
@@ -487,5 +527,6 @@ public struct HardwareFrame: Codable, Equatable, Sendable {
     self.sliderPosition = sliderPosition
     self.a11ySummary = a11ySummary
     self.focus = focus
+    self.tour = tour
   }
 }
