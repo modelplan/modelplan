@@ -17,7 +17,9 @@ function abilityChange(change: number | null | undefined) {
 
 export function compare(c: TE, key: ModelKey, markCurrent = false) {
   const showing = c.preview && !c.holdingDial;
-  const effort = showing ? c.preview : key.current;
+  const effort = showing ? c.preview : key.base;
+  const words = teModelWords[c.appearance.locale];
+  const recommended = !!key.base && !key.current;
   const target = key.ladder?.targets.find(target => target.effort === effort);
   const speed = target?.speedRatio ?? null;
   const measures = [
@@ -26,7 +28,7 @@ export function compare(c: TE, key: ModelKey, markCurrent = false) {
     [c.text('speed'), multiplier(speed), speed, speed === null ? null : 1],
   ] as const;
   const star = markCurrent && !showing && effort === key.model.recommended ? '<i class="star">★</i>' : '';
-  const badge = effort ? `<span class="te-badge">${showing ? teCommonWords[c.appearance.locale].previewBadge : teModelWords[c.appearance.locale].current}${star}${effortMark(effort)}</span> ` : '';
+  const badge = effort ? `<span class="te-badge">${showing ? teCommonWords[c.appearance.locale].previewBadge : recommended ? words.recommended : words.current}${star}${effortMark(effort)}</span> ` : '';
   return `<h2>${badge}${html(key.model.name)}</h2>
       <div class="te-comparison">${measures.map(([label, result, a, b]) => {
       const scale = Math.max(a ?? 0, b ?? 0) * 1.1;
@@ -34,7 +36,7 @@ export function compare(c: TE, key: ModelKey, markCurrent = false) {
       return `<div><span>${label}</span><strong data-role="comparison-value">${result}</strong>
           ${bar(shown * 100, 12, b == null || scale <= 0 ? undefined : Math.max(0, Math.round(b / scale * 12) - 1))}</div>`;
     }).join('')}</div>
-      <p>${c.text('compare')}${key.current ? effortMark(key.current) : '—'}${teModelWords[c.appearance.locale].comparisonBasis}</p>`;
+      <p>${c.text(recommended ? 'compareRecommended' : 'compare')}${effortMark(key.base)}${words.comparisonBasis}</p>`;
 }
 
 export function moreModelsHTML(c: TE) {

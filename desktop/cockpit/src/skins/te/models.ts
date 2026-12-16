@@ -92,7 +92,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     html: `<p class="te-muted" data-role="te-effort-map" data-view="${view}">${words.empty}</p>` };
 
   const points = wireframe ? withSpeed : available;
-  const base = focused?.points.find(point => point.effort === chosen?.current)?.cost;
+  const base = focused?.points.find(point => point.effort === chosen?.base)?.cost;
   const reference = base ?? Math.min(...points.map(point => point.cost));
   const relative = (point: Point) => Math.log2(point.cost) - Math.log2(reference);
   const tickCost = costTicks.map(Math.log2);

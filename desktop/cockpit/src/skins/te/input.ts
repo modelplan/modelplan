@@ -40,19 +40,19 @@ export function select(c: TE, index: number) {
 export const dialModel = (c: TE) => c.models.find(entry => entry.model.id === c.modelID);
 
 function previewEffort(c: TE, key: ModelKey | undefined, effort: string) {
-  if (!key?.current || !key.ladder?.efforts.includes(effort) || effort === (c.preview ?? key.current)) return;
+  if (!key?.base || !key.ladder?.efforts.includes(effort) || effort === (c.preview ?? key.base)) return;
   // The native knob gives its own haptic.
   if (!c.hardware && !c.appearance.reduceMotion && (c.appearance.teMotionOff || !c.reduced.matches)) c.actions.action('deckDetent');
-  c.preview = effort === key.current ? null : effort;
+  c.preview = effort === key.base ? null : effort;
   c.alerts = false; c.more = false;
   c.refresh();
 }
 
 export function stepDial(c: TE, step: number) {
   const key = dialModel(c);
-  if (!key?.ladder) return;
+  if (!key?.ladder || !key.base) return;
   const levels = key.ladder.efforts;
-  const current = levels.indexOf(c.preview ?? key.ladder.current);
+  const current = levels.indexOf(c.preview ?? key.base);
   if (current < 0) return;
   const next = levels[Math.min(levels.length - 1, Math.max(0, current + step))];
   if (next) previewEffort(c, key, next);
@@ -326,7 +326,7 @@ export function wireInput(c: TE) {
   let drag: { pointer: number; x: number; y: number; centerX: number; centerY: number; scale: number;
     initial: number; model: string; subject: string; moved: boolean; hold?: Animation } | null = null;
   /** What the knob turns: the page has moved on when this differs from where the drag began. */
-  const subject = () => JSON.stringify([c.scope, c.modelID, dialModel(c)?.current ?? null]);
+  const subject = () => JSON.stringify([c.scope, c.modelID, dialModel(c)?.current ?? null, dialModel(c)?.base ?? null]);
   const refreshed = c.refresh;
   c.refresh = () => { refreshed(); if (drag && drag.subject !== subject()) release(); };
   const release = () => {
@@ -336,9 +336,9 @@ export function wireInput(c: TE) {
   };
   dial.addEventListener('pointerdown', event => {
     const key = dialModel(c);
-    if (!canTurn() || !event.isTrusted || event.button !== 0 || !key?.ladder || drag) return;
+    if (!canTurn() || !event.isTrusted || event.button !== 0 || !key?.ladder || !key.base || drag) return;
     const rect = dial.getBoundingClientRect();
-    const initial = key.ladder.efforts.indexOf(c.preview ?? key.ladder.current);
+    const initial = key.ladder.efforts.indexOf(c.preview ?? key.base);
     if (initial < 0) return;
     event.stopPropagation();
     event.preventDefault();
@@ -376,7 +376,7 @@ export function wireInput(c: TE) {
   dial.addEventListener('lostpointercapture', release, { signal: c.abort.signal });
   dial.addEventListener('pointercancel', release, { signal: c.abort.signal });
   dial.addEventListener('click', event => {
-    // Pointer release handles the cap geometry. Keyboard activation still returns to the current effort.
+    // Pointer release handles the cap geometry. Keyboard activation still returns to the effort it turns from.
     if (event.detail > 0) event.stopPropagation();
   }, { signal: c.abort.signal });
   // D24 bindTiers selects on pointerdown. A keyboard or accessibility click still uses the button.

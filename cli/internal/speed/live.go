@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -173,9 +174,13 @@ func ActiveLogsIn(inv *logindex.Inventory, fence consent.Fence, ticket logindex.
 	return recentLogsCached(inv, fence, []liveRoot{{filepath.Join(claudeHome, "projects"), "claude-code", claudeHome != ""}, {filepath.Join(codexHome, "sessions"), "codex", codexHome != ""}}, now, now, nil, ticket)
 }
 
-// IdleLogsIn selects, per harness, the newest LiveIdleMax logs that changed after LiveIdleKeep ago but before
-// LiveWithin: sessions that went quiet before this observer started. A session recorded while it was active is
-// already in the ledger and is not re-read (ObserveLive). b8-owner-64: the strip listed two of three recent Codex
+// codexIdleLogs: the quiet Codex logs offered to ObserveLive, which gives out the LiveIdleMax places. Only the log says
+// that a thread is Codex's own auto-review, and such a thread takes none.
+const codexIdleLogs = maxLive
+
+// IdleLogsIn selects, per harness, the newest logs that changed after LiveIdleKeep ago but before LiveWithin
+// (LiveIdleMax of them; for Codex codexIdleLogs): sessions that went quiet before this observer started. A session
+// recorded while it was active is already in the ledger and is not re-read (ObserveLive). b8-owner-64: the strip listed two of three recent Codex
 // sessions because only logs changed in the last five minutes were ever tailed.
 func IdleLogsIn(inv *logindex.Inventory, fence consent.Fence, ticket logindex.Ticket, claudeHome, codexHome string, now time.Time) []LiveLog {
 	if inv == nil {
@@ -210,7 +215,11 @@ func IdleLogsIn(inv *logindex.Inventory, fence consent.Fence, ticket logindex.Ti
 	})
 	out, per := []LiveLog{}, map[string]int{}
 	for _, c := range cands {
-		if c.log.Sidechain || per[c.log.Source] == LiveIdleMax {
+		limit := LiveIdleMax
+		if c.log.Source == "codex" {
+			limit = codexIdleLogs
+		}
+		if c.log.Sidechain || per[c.log.Source] == limit {
 			continue
 		}
 		per[c.log.Source]++
@@ -333,8 +342,11 @@ var liveCandidateVisits atomic.Int64
 func ObserveLive(cache string, logs []LiveLog, labels bool, subscriptions map[string]string, now time.Time) error {
 	return observePerf(cache, now, Ingest{Labels: labels}, func(l *PerfLedger) bool {
 		changed := false
-		active := 0
+		active, idle := 0, map[string]int{}
 		for _, log := range logs {
+			if log.Idle && idle[log.Source] == LiveIdleMax {
+				continue
+			}
 			if !log.Idle {
 				if active == maxLive {
 					continue
@@ -346,9 +358,20 @@ func ObserveLive(cache string, logs []LiveLog, labels bool, subscriptions map[st
 				continue
 			}
 			if log.Idle && l.hasLive(fileKey(log.Path), log.Source) {
+				idle[log.Source]++
 				continue // already recorded while it was active; its record only ages
 			}
+			if log.Idle && reviewLogs.has(log.Path, fi) {
+				continue
+			}
 			x, ok := probeLog(log, now)
+			if log.Idle && ok && autoReview(x.cfg.model) {
+				reviewLogs.add(log.Path, fi)
+				continue
+			}
+			if log.Idle {
+				idle[log.Source]++
+			}
 			if !ok {
 				continue
 			}
@@ -369,6 +392,38 @@ func ObserveLive(cache string, logs []LiveLog, labels bool, subscriptions map[st
 		}
 		return changed
 	})
+}
+
+// reviewLogs remembers the quiet auto-review logs this process read, as they were then, so the next pass does not read
+// them again. Keys are the ledger's path hashes; nothing is stored.
+var reviewLogs reviewLogMemo
+
+type reviewLogMemo struct {
+	mu   sync.Mutex
+	seen map[string]reviewLog
+}
+
+type reviewLog struct {
+	size     int64
+	modified int64
+}
+
+func reviewLogOf(fi os.FileInfo) reviewLog { return reviewLog{fi.Size(), fi.ModTime().UnixNano()} }
+
+func (m *reviewLogMemo) has(path string, fi os.FileInfo) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	old, ok := m.seen[fileKey(path)]
+	return ok && old == reviewLogOf(fi)
+}
+
+func (m *reviewLogMemo) add(path string, fi os.FileInfo) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.seen == nil || len(m.seen) >= 4*codexIdleLogs {
+		m.seen = map[string]reviewLog{}
+	}
+	m.seen[fileKey(path)] = reviewLogOf(fi)
 }
 
 func (l *PerfLedger) hasLive(key, source string) bool {
@@ -550,7 +605,14 @@ func (l *PerfLedger) pruneLive(now time.Time) {
 	}
 	l.Live = kept
 }
-func (v PerfView) LiveSessions() []LiveSession {
+
+// LiveSessions is the session list: every running session and the newest LiveIdleMax idle ones.
+func (v PerfView) LiveSessions() []LiveSession { return v.liveSessions(LiveIdleMax) }
+
+// LiveEvidence is every live record, for reading what each thread last ran under. It is not a list to show.
+func (v PerfView) LiveEvidence() []LiveSession { return v.liveSessions(maxLive) }
+
+func (v PerfView) liveSessions(idleMax int) []LiveSession {
 	out := []LiveSession{}
 	if !v.OK || !v.Recording {
 		return out
@@ -624,12 +686,12 @@ func (v PerfView) LiveSessions() []LiveSession {
 		}
 		return out[i].LastAt.After(out[j].LastAt)
 	})
-	// Running rows are never cut; only the newest LiveIdleMax idle rows stay, however recently they finished.
+	// Running rows are never cut; only the newest idleMax idle rows stay, however recently they finished.
 	idle := 0
 	kept := out[:0]
 	for _, x := range out {
 		if x.Status != "running" {
-			if idle == LiveIdleMax {
+			if idle == idleMax {
 				continue
 			}
 			idle++

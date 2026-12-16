@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { assertChartOrder } from '../chart-order.mjs';
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
-import { withEffortComparisons } from '../te-comparison-fixture.mjs';
+import { withEffortComparisons, withoutCurrentEfforts } from '../te-comparison-fixture.mjs';
 import { scenes } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
 
 const now = new Date('2026-11-04T12:30:00Z');
@@ -99,6 +99,94 @@ test('K3: the knob uses the Go comparison even when the published index falls', 
   expect(await receive('tick', { nowUnixMs: String(+midnight), reason: 'deadline' })).toBe(true);
   await expect(values).toHaveText(['—', '—', '—']);
   await expect(dial).toBeDisabled();
+});
+
+test('D791: with no known current effort the knob turns from the recommended one, and nothing is marked current', async ({ page }) => {
+  const { data, models } = ownerModels();
+  const live = { model: models[2].id, tokens: 0, current: null };
+  withoutCurrentEfforts(data);
+  const comparisons = data.details.effortComparisons;
+  comparisons.recent30d = comparisons.recent30d.map(scope => scope.scope === 'all' ? { ...scope, liveModels: [live] } : scope);
+  await page.addInitScript(() => {
+    window.sent = [];
+    window.webkit = { messageHandlers: { cockpit: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
+  });
+  const receive = await openOwnerModels(page, data);
+  const dial = page.getByRole('button', { name: 'Effort preview' });
+  const detents = page.locator('[data-role=te-detent]'), detentKeys = page.locator('[data-role=te-detent-key]');
+  const display = page.locator('[data-role=te-dot]');
+  const heading = page.locator('.te-lower h2'), values = page.locator('[data-role=comparison-value]');
+  const map = page.locator('[data-role=te-effort-map]');
+  const pointer = () => detents.evaluateAll(labels => labels.findIndex(label => label.classList.contains('current')));
+  const unmarked = async () => {
+    await expect(page.locator('.te-deck .observed')).toHaveCount(0);
+    await expect(map.locator('circle.current')).toHaveCount(0);
+    await expect(page.locator('[data-role=te-rocket], .te-dot .cur')).toHaveCount(0);
+    await expect(page.locator('[data-role=te-screen]')).not.toContainText(/current|now/i);
+    expect(await display.getAttribute('aria-label')).not.toMatch(/now/i);
+  };
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  // The first model is in the ranking; the third has only a live record and follows it.
+  const keys = page.locator('[data-role=te-model-key]');
+  expect(await keys.evaluateAll(nodes => nodes.slice(0, 3).map(node => node.title)))
+    .toEqual([...comparisons.recent30d[0].models.map(entry => models.find(model => model.id === entry.model).name), models[2].name]);
+  await expect(keys.first().locator('b')).toHaveText('—');
+  const { name } = models.find(model => model.id === comparisons.recent30d[0].models[0].model);
+
+  await expect(dial).toBeEnabled();
+  expect(await pointer()).toBe(1);
+  await expect(heading).toHaveText('Recommended ★M ' + name);
+  await expect(values).toHaveText(['±0%', '1.00×', '1.00×']);
+  await expect(page.locator('.te-lower p')).toContainText('relative to recommended M');
+  await expect(display).toHaveAttribute('aria-label', name + ' Recommended M');
+  await unmarked();
+
+  const from = await page.evaluate(() => window.sent.length);
+  await dial.press('ArrowRight');
+  expect(await pointer()).toBe(2);
+  await expect(heading).toHaveText('Preview H ' + name);
+  const high = comparisons.fallbackLadders.find(ladder => ladder.model === comparisons.recent30d[0].models[0].model).targets[2];
+  await expect(values).toHaveText([`+${high.abilityPercent}%`, high.costRatio.toFixed(2) + '×', high.speedRatio.toFixed(2) + '×']);
+  await expect(page.locator('.te-lower p')).toContainText('relative to recommended M');
+  await expect(display).toHaveAttribute('aria-label', `Preview ${name} H · Recommended M`);
+  await unmarked();
+  // Held still, the knob shows the recommended effort again (A/B); let go, the preview is back.
+  const box = await dial.boundingBox(), centre = [box.x + box.width / 2, box.y + box.height / 2];
+  await page.mouse.move(...centre);
+  await page.mouse.down();
+  await page.clock.runFor(300);
+  await expect(heading).toHaveText('Recommended ★M ' + name);
+  await page.mouse.up();
+  await expect(heading).toHaveText('Preview H ' + name);
+  await dial.press('Enter');
+  await expect(heading).toHaveText('Recommended ★M ' + name);
+  // A drag, a detent and the 3D view.
+  await page.mouse.down();
+  await page.mouse.move(centre[0], centre[1] - 78, { steps: 6 });
+  await page.mouse.up();
+  await expect(heading).toHaveText('Preview MAX ' + name);
+  await detentKeys.nth(0).click();
+  await expect(heading).toHaveText('Preview L ' + name);
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  await expect(map).toHaveAttribute('data-view', 'wireframe');
+  await unmarked();
+  expect(await page.evaluate(at => window.sent.slice(at).filter(message => message.type === 'action'), from)).toEqual([]);
+
+  // The live-only model turns too.
+  await keys.nth(2).click();
+  await expect(keys.nth(2)).toHaveAttribute('aria-pressed', 'true');
+  // Without a recommendation there is nothing to turn from: the knob is locked.
+  comparisons.fallbackLadders = comparisons.fallbackLadders.filter(ladder => ladder.model !== models[2].id);
+  expect(await receive('display', { data })).toBe(true);
+  await expect(dial).toBeDisabled();
+  await keys.first().click();
+  await expect(dial).toBeEnabled();
+
+  // A request with an effort arrives: the same knob now has a current effort and says so.
+  const known = ownerModels().data;
+  expect(await receive('display', { data: withEffortComparisons(known) })).toBe(true);
+  await expect(heading).toHaveText(/^Current H /);
+  await expect(page.locator('[data-role=te-detent].observed')).toHaveText('H');
 });
 
 test('D697 and D698: the Models key opens the effort ladder, toggles its wireframe, and previews without applying an effort', async ({ page }) => {

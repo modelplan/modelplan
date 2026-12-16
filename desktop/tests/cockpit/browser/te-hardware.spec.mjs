@@ -6,7 +6,7 @@ import { expect, test } from '../../../cockpit/node_modules/@playwright/test/ind
 import { scenes } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
 import { FIXTURES } from '../fidelity/fixtures.mjs';
 import { appearance, commands, pageId, shell } from '../fixture.mjs';
-import { withEffortComparisons } from '../te-comparison-fixture.mjs';
+import { withEffortComparisons, withoutCurrentEfforts } from '../te-comparison-fixture.mjs';
 
 const NOW = new Date('2026-11-04T12:00:00Z');
 const layout = JSON.parse(readFileSync(new URL('../../../shared/te/layout/deck.layout.json', import.meta.url)));
@@ -424,6 +424,19 @@ test('frames name parts of the layout and give a reason for every locked one', a
       expect(frame.a11ySummary.length).toBeGreaterThan(0);
     }
   }
+});
+
+test('with no known current effort the frame leaves the knob free, names no current tier and takes its steps', async ({ page }) => {
+  const { scene, mut } = FIXTURES.normal.skin, made = scenes[scene]();
+  const deck = await open(page, { native: true, data: withoutCurrentEfforts(mut ? mut(made.data) : made.data) });
+  const before = await lastFrame(page);
+  expect(before.disabled.map(({ partId }) => partId)).not.toContain('knob');
+  expect(before).not.toHaveProperty('currentTier');
+  expect(before).not.toHaveProperty('previewTier');
+  await deck.do.tier(4);
+  const after = await lastFrame(page);
+  expect(after.previewTier).toBe('MAX');
+  expect(after).not.toHaveProperty('currentTier');
 });
 
 test('a tier the model does not publish is named and refused', async ({ page }) => {

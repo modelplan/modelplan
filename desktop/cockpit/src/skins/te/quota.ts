@@ -137,7 +137,10 @@ export function quotaDeadline(rows: QuotaRow[], now: number): number | null {
 
 export interface ModelKey {
   model: Pick<WireCockpitPublicationModel, 'id' | 'name' | 'efforts' | 'recommended'>;
+  /** The effort the model ran at last; null when nothing dates one. Only this is ever marked as current. */
   current: string | null;
+  /** What the knob turns from and compares against: current, or Go's stated stand-in for it (the recommended effort). */
+  base: string | null;
   ladder?: WireCockpitEffortLadder;
 }
 
@@ -157,14 +160,17 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
     const ranked = scopes.find(entry => entry.scope === scope);
     if (ranked) {
       const publicationMatches = comparisons.publicationId === data.details?.publication?.publicationId;
-      return ranked.models.flatMap(entry => {
+      // liveModels have no measured usage yet. They follow the ranking, so the knob has them from the first minute.
+      return [...ranked.models, ...ranked.liveModels ?? []].flatMap(entry => {
         const model = byID.get(entry.model) ?? (entry.model === 'unknown' && entry.modelDisplay ?
           { id: 'unlisted:' + entry.modelDisplay, name: entry.modelDisplay, efforts: [], recommended: '' } : undefined);
         if (!model) return [];
-        const current = entry.current?.effort;
-        const ladder = publicationMatches && model.efforts.some(level => level.effort === current) ?
-          comparisons.ladders.find(candidate => candidate.model === model.id && candidate.current === current) : undefined;
-        return [{ model, current: ladder?.current ?? null, ladder }];
+        const base = entry.current ? entry.current.effort :
+          comparisons.fallbackLadders?.find(candidate => candidate.model === model.id)?.baseline?.effort;
+        const ladder = publicationMatches && model.efforts.some(level => level.effort === base) ?
+          (entry.current ? comparisons.ladders : comparisons.fallbackLadders)?.find(candidate =>
+            candidate.model === model.id && (candidate.current || candidate.baseline?.effort) === base) : undefined;
+        return [{ model, current: ladder?.current || null, base: ladder && base ? base : null, ladder }];
       });
     }
   }
@@ -245,6 +251,6 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
     }
   }
   for (const session of sessions.values()) addUsage(session.model, session.tokens, session.position);
-  return [...usages].map(([id, use]) => ({ model: catalog.get(id)!, current: null, ...use })).sort((a, b) =>
+  return [...usages].map(([id, use]) => ({ model: catalog.get(id)!, current: null, base: null, ...use })).sort((a, b) =>
     b.tokens - a.tokens || a.position - b.position);
 }

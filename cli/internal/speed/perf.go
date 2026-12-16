@@ -118,6 +118,8 @@ type PerfSession struct {
 	FirstAt         time.Time    `json:"firstAt"` // its first counted turn's start, to the minute
 	LastAt          time.Time    `json:"lastAt"`  // its newest sample's completion, to the minute
 	Days            []SessionDay `json:"days"`
+	// LastRequests: the newest request of each model (session_request.go). Absent in an older ledger: nothing known.
+	LastRequests []SessionRequest `json:"lastRequests,omitempty"`
 }
 
 // SessionDay: what one configuration of a session produced on one local day.
@@ -500,6 +502,7 @@ func (l *PerfLedger) addSession(key, source string, t turn) {
 		}
 		x.ObservedRequests++
 		x.ObservedOutputTokens += q.out
+		s.noteRequest(q)
 		if e := q.end.UTC().Truncate(time.Minute); e.After(s.LastAt) {
 			s.LastAt = e
 		}
@@ -647,6 +650,7 @@ func (l *PerfLedger) prune(now time.Time) []byte {
 				days = append(days, d)
 			}
 		}
+		x.LastRequests = slices.DeleteFunc(x.LastRequests, func(r SessionRequest) bool { return day(r.At) < from })
 		if x.Days = days; len(days) > 0 {
 			sessions = append(sessions, x)
 		}

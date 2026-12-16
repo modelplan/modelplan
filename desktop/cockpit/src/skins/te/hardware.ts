@@ -135,7 +135,7 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
   }
 
   /** What the knob is turning. A preview the drag did not leave there means that the page moved on. */
-  const subject = () => JSON.stringify([c.scope, c.modelID, dialModel(c)?.current, c.preview]);
+  const subject = () => JSON.stringify([c.scope, c.modelID, dialModel(c)?.current, dialModel(c)?.base, c.preview]);
 
   const dragging = (gen: number) => drag?.gen === gen ? drag : undefined;
 

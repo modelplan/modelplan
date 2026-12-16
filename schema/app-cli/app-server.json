@@ -389,6 +389,13 @@
     "CockpitComparisonScope": {
       "additionalProperties": false,
       "properties": {
+        "liveModels": {
+          "items": {
+            "$ref": "#/$defs/CockpitComparisonModel"
+          },
+          "maxItems": 32,
+          "type": "array"
+        },
         "models": {
           "items": {
             "$ref": "#/$defs/CockpitComparisonModel"
@@ -993,6 +1000,13 @@
     "CockpitEffortComparisons": {
       "additionalProperties": false,
       "properties": {
+        "fallbackLadders": {
+          "items": {
+            "$ref": "#/$defs/CockpitEffortLadder"
+          },
+          "maxItems": 256,
+          "type": "array"
+        },
         "ladders": {
           "items": {
             "$ref": "#/$defs/CockpitEffortLadder"
@@ -1043,9 +1057,11 @@
     "CockpitEffortLadder": {
       "additionalProperties": false,
       "properties": {
+        "baseline": {
+          "$ref": "#/$defs/CockpitLadderBaseline"
+        },
         "current": {
           "maxLength": 64,
-          "minLength": 1,
           "type": "string"
         },
         "efforts": {
@@ -1361,6 +1377,24 @@
         "generationTps",
         "observedRequests",
         "eligibleRequests"
+      ],
+      "type": "object"
+    },
+    "CockpitLadderBaseline": {
+      "additionalProperties": false,
+      "properties": {
+        "basis": {
+          "type": "string"
+        },
+        "effort": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "effort",
+        "basis"
       ],
       "type": "object"
     },

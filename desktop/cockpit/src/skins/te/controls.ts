@@ -70,9 +70,9 @@ export function buildControls(c: TE) {
 /** The dial, its detent scale and the finish of the deck; returns the effort shown on the dial. */
 export function paintDial(c: TE, key: ModelKey | undefined) {
   const dial = c.get<HTMLButtonElement>('te-dial');
-  dial.disabled = !key?.ladder?.efforts.includes(key.ladder.current);
+  dial.disabled = !key?.base || !key.ladder?.efforts.includes(key.base);
   dial.setAttribute('aria-label', c.text('preview'));
-  const displayedEffort = (!c.holdingDial ? c.preview : null) ?? key?.current ?? null;
+  const displayedEffort = (!c.holdingDial ? c.preview : null) ?? key?.base ?? null;
   const detent = detents.findIndex(([label]) => label === effortMark(displayedEffort));
   const face = c.root.querySelector<HTMLElement>('.te-dial-face')!;
   face.style.setProperty('--te-detent', (dial.disabled ? 0 : detents[detent]?.[1] ?? 0) + 'deg');
@@ -87,7 +87,7 @@ export function paintDial(c: TE, key: ModelKey | undefined) {
   c.buttons('te-detent-key').forEach((button, index) => {
     button.disabled = dial.disabled || !key?.ladder?.efforts.includes(detents[index][2]);
     button.setAttribute('aria-pressed', String(index === detent));
-    button.dataset.preview = String(index === detent && displayedEffort !== key?.current);
+    button.dataset.preview = String(index === detent && displayedEffort !== key?.base);
   });
   return displayedEffort;
 }
@@ -172,14 +172,17 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
 export function paintDot(c: TE, key: ModelKey | undefined, displayedEffort: string | null) {
   const dot = c.get('te-dot');
   const showingPreview = !!c.preview && !c.holdingDial;
-  const caption = showingPreview ? teModelWords[c.appearance.locale].previewDisplay : key?.model.name ?? teModelWords[c.appearance.locale].emptyModelDisplay;
-  const currentCaption = showingPreview && key?.current ? `${teModelWords[c.appearance.locale].currentDisplay} ${effortMark(key.current)}` : '';
-  const label = key ? `${showingPreview ? teCommonWords[c.appearance.locale].previewBadge : ''}${key.model.name} ${effortMark(displayedEffort)}` :
-    teModelWords[c.appearance.locale].emptyModelDisplay;
-  const accessibleLabel = currentCaption ? `${label} · ${currentCaption}` : label;
+  const words = teModelWords[c.appearance.locale];
+  // With no known current effort the display shows the recommended one, and says so where a known one shows the model's name.
+  const recommended = !!key?.base && !key.current;
+  const caption = showingPreview ? words.previewDisplay : recommended ? words.recommendedDisplay : key?.model.name ?? words.emptyModelDisplay;
+  const baseCaption = showingPreview && key?.base ? `${recommended ? words.recommendedNote : words.currentDisplay} ${effortMark(key.base)}` : '';
+  const label = key ? `${showingPreview ? teCommonWords[c.appearance.locale].previewBadge : ''}${key.model.name} ${
+    recommended && !showingPreview ? words.recommended : ''}${effortMark(displayedEffort)}` : words.emptyModelDisplay;
+  const accessibleLabel = baseCaption ? `${label} · ${recommended ? words.recommended + effortMark(key.base) : baseCaption}` : label;
   if (dot.getAttribute('aria-label') !== accessibleLabel) {
     dot.setAttribute('aria-label', accessibleLabel);
-    dot.innerHTML = dotMatrix(key, displayedEffort, showingPreview, caption, currentCaption);
+    dot.innerHTML = dotMatrix(key, displayedEffort, showingPreview, caption, baseCaption);
   }
   return showingPreview;
 }
