@@ -74,6 +74,8 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
     const list: HardwareLamp[] = [];
     for (const [id, button] of parts) {
       if (id === KNOB || id === 'key-close' || id.startsWith('key-range-')) continue;
+      // An empty place (no subscription, no model, no further models) has no lamp at all.
+      if (button.disabled && (id.startsWith('key-sub-') || id.startsWith('key-model-'))) continue;
       const partId = id + '-lamp';
       if (button.getAttribute('aria-pressed') === 'true') list.push({ partId, state: 'orange' });
       else if (button.dataset.running === 'true') list.push({ partId, state: 'white', breathing: c.root.dataset.reduceMotion !== 'true' });
@@ -169,6 +171,9 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
     const focused = focusPart === undefined ? null : parts.get(focusPart) ?? document.activeElement;
     const target = focused ?? document.body;
     const input = { key, metaKey: has('meta'), altKey: has('alt'), shiftKey: has('shift'), ctrlKey: false, repeat: event.isRepeat, target, preventDefault() {} };
+    // The help dialog belongs to the page (te-keyboard-help.ts); a hardware key reaches it as an event on the root.
+    if (key === '?' && !input.metaKey && !input.altKey) { if (!event.isRepeat) c.root.dispatchEvent(new CustomEvent('te-keyboard-help', { detail: 'open' })); return; }
+    if (key === 'Escape' && !c.root.dispatchEvent(new CustomEvent('te-keyboard-help', { detail: 'escape', cancelable: true }))) return;
     if (c.tour.key(input) || key === 'Tab') return;
     // A web click follows Enter on the focused dial; the shell's knob leaves Enter to the page.
     if (key === 'Enter' && target === dial && !input.metaKey) { if (!event.isRepeat) c.act('dial'); }
