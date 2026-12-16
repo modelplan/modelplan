@@ -86,10 +86,10 @@ public final class TEShellView: MTKView, MTKViewDelegate {
   }
 
   public func apply(hardware: HardwareFrame, pressed: [String: TEPressKind], knobAngle: Double?,
-                    leverPosition: Double?, focus: String?, reduceMotion: Bool) {
+                    leverPosition: Double?, focus: String?, reduceMotion: Bool, blankKeys: Set<String> = []) {
     animator.reduceMotion = reduceMotion
     animator.setControls(pressed: pressed, knobAngle: knobAngle, leverPosition: leverPosition, focus: focus)
-    animator.setHardwareLamps(hardware.lamps, disabled: Set(hardware.disabled.map(\.partId)))
+    animator.setHardwareLamps(hardware.lamps, disabled: Set(hardware.disabled.map(\.partId)), blank: blankKeys)
     sampleFrame()
   }
 

@@ -550,13 +550,14 @@ import ModelPlanWire
     var nextPointer: () -> Int = { 0 }
     var shown: HardwareFrame?
     var holdsAKey = false
+    private(set) var installedWeb: WKWebView?
     init() throws {
       layout = try ShellLayout.decode(Data("""
         {"version":1,"family":"deck","surfaces":[{"id":"deck","width":10,"height":10,"parts":[
           {"id":"knob","kind":"knob","rect":{"x":1,"y":1,"w":2,"h":2},"section":"main","focusIndex":null,"a11yKey":null}]}]}
         """.utf8))
     }
-    func install(_ web: WKWebView, in root: NSView) { root.addSubview(web) }
+    func install(_ web: WKWebView, in root: NSView) { installedWeb = web; root.addSubview(web) }
     func place(in bounds: CGRect, scale: CGFloat) {}
     func update(_ appearance: CockpitAppearance) {}
     func routeKey(_ event: NSEvent) -> Bool { false }
@@ -640,6 +641,9 @@ import ModelPlanWire
     XCTAssertTrue(window.isVisible)
     try rig.ready(); rig.drain()
     XCTAssertTrue(rig.page.hasNativeDeck)
+    // The mock itself was installed around the page's web view, not just some deck.
+    XCTAssertNotNil(rig.deck.installedWeb, "the mock deck was installed")
+    XCTAssertTrue(rig.deck.installedWeb === rig.page.verificationWebView)
   }
 
   /// The page paints once while hidden and posts its frame then. The open must show it: the page has nothing new to say.

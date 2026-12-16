@@ -432,6 +432,25 @@ extension NativeDeckInputTests {
 }
 
 extension NativeDeckInputTests {
+    func testQuestionMarkReachesThePageFromANativeKey() throws {
+        try withDial { deck, _, window in
+            var events = [HardwareInputEvent]()
+            deck.onInput = { events.append($0.event) }
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.shift],
+                timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "?",
+                charactersIgnoringModifiers: "/", isARepeat: false, keyCode: 44))
+            XCTAssertTrue(deck.routeKey(event))
+            guard case .key(let question) = events.last else { return XCTFail("The question mark was not sent to the page") }
+            XCTAssertEqual(question.key, "?")
+            XCTAssertEqual(question.code, "Slash")
+            XCTAssertEqual(question.modifiers, [.shift])
+            // Escape follows the same road, so the page can close the dialog it opened.
+            try key(deck, 53, "\u{1b}")
+            guard case .key(let escape) = events.last else { return XCTFail("Escape was not sent to the page") }
+            XCTAssertEqual(escape.key, "Escape")
+        }
+    }
+
     private func withDial(_ run: (NativeDeckMount, DeckPartView, NSWindow) throws -> Void) throws {
         _ = NSApplication.shared
         let deck = try NativeDeckMount(appearance: .init(theme: .day, locale: .en, profile: .full, skin: .teSilver))

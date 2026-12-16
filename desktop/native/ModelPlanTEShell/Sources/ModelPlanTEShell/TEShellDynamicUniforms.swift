@@ -39,13 +39,23 @@ struct TEShellDynamicUniforms {
       overrides["uKnob"] = knob
     }
     if var profiles = scene.uniforms["uBP"], profiles.count >= 4 {
+      func profileIndex(_ id: String) -> Int? {
+        guard let part = byID[id], part.kind == .key else { return nil }
+        return stride(from: 0, to: min(boxes.count, profiles.count) - 3, by: 4).first(where: {
+          boxes[$0] == part.rect.x && boxes[$0+1] == part.rect.y &&
+          boxes[$0+2] == part.rect.w && boxes[$0+3] == part.rect.h
+        })
+      }
       for (id, depth) in frame.pressDepth {
-        guard let part = byID[id], part.kind == .key,
-              let key = stride(from: 0, to: min(boxes.count, profiles.count) - 3, by: 4).first(where: {
-                boxes[$0] == part.rect.x && boxes[$0+1] == part.rect.y &&
-                boxes[$0+2] == part.rect.w && boxes[$0+3] == part.rect.h
-              }) else { continue }
+        guard let key = profileIndex(id) else { continue }
         profiles[key + 3] = depth
+      }
+      // A key without a model takes the face material of the page key that cannot be pressed: grey face, shallow
+      // hole edge, and no screen window (the window belongs to the model material alone).
+      if let page = profileIndex("key-next") {
+        for id in frame.blankKeys where id.hasPrefix("key-model-") {
+          if let key = profileIndex(id) { profiles[key + 2] = profiles[page + 2] }
+        }
       }
       overrides["uBP"] = profiles
     }

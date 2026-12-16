@@ -22,6 +22,8 @@ public final class TEShellAnimator {
     public let focus: String?
     public let visibleLamps: Set<String>?
     public let disabledLampParents: Set<String>
+    /// Model keys with no model behind them: drawn as the blank disabled face, without screen window or lamp.
+    public var blankKeys: Set<String> = []
 
     public static let rest = Frame(lamps: [:], pressDepth: [:], knobAngle: nil, leverPosition: nil, focus: nil,
                                   visibleLamps: nil, disabledLampParents: [])
@@ -88,6 +90,7 @@ public final class TEShellAnimator {
   private var focus: String?
   private var visibleLamps: Set<String>?
   private var disabledLampParents: Set<String> = []
+  private var blankKeys: Set<String> = []
 
   public var reduceMotion = false {
     didSet {
@@ -106,6 +109,7 @@ public final class TEShellAnimator {
   public func setLamps(_ lamps: [String: LampColor]) {
     visibleLamps = nil
     disabledLampParents = []
+    blankKeys = []
     let nowMs = clock.nowMs
     for id in Set(litLamps.keys).union(lamps.keys) where litLamps[id] != lamps[id] {
       let oldColor = litLamps[id]
@@ -122,7 +126,7 @@ public final class TEShellAnimator {
   }
 
   /// An explicit off entry keeps the lens visible. Omitted lamps belong to empty slots.
-  public func setHardwareLamps(_ lamps: [HardwareLamp], disabled: Set<String>) {
+  public func setHardwareLamps(_ lamps: [HardwareLamp], disabled: Set<String>, blank: Set<String> = []) {
     let visible = Set(lamps.map(\.partId))
     var colors: [String: LampColor] = [:]
     for lamp in lamps {
@@ -135,6 +139,7 @@ public final class TEShellAnimator {
     setLamps(colors)
     visibleLamps = visible
     disabledLampParents = disabled
+    blankKeys = blank
     glows = glows.filter { visible.contains($0.key) }
   }
 
@@ -174,7 +179,8 @@ public final class TEShellAnimator {
     }
     let frame = Frame(lamps: sampleLamps(at: nowMs), pressDepth: depth,
                       knobAngle: knobAngle, leverPosition: leverPosition, focus: focus,
-                      visibleLamps: visibleLamps, disabledLampParents: disabledLampParents)
+                      visibleLamps: visibleLamps, disabledLampParents: disabledLampParents,
+                      blankKeys: blankKeys)
     guard frame != lastFrame else { return nil }
     lastFrame = frame
     return frame

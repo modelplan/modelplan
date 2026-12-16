@@ -60,6 +60,33 @@ final class TEShellDynamicRenderTests: XCTestCase {
     }
   }
 
+  /// A model key with no model (and More with no further models) is the page key's blank disabled face: no model window.
+  func testBlankModelKeysTakeTheDisabledPageKeyFace() throws {
+    let layout = try deck()
+    for theme in TEShellScene.themes {
+      let scene = try TEShellScene.bundled(theme)
+      let boxes = try XCTUnwrap(scene.uniforms["uB"]), settled = try XCTUnwrap(scene.uniforms["uBP"])
+      func material(_ id: String, _ profiles: [Double]) throws -> Double {
+        let rect = try XCTUnwrap(layout.parts.first { $0.id == id }).rect
+        let at = try XCTUnwrap(stride(from: 0, to: boxes.count - 3, by: 4).first {
+          boxes[$0] == rect.x && boxes[$0+1] == rect.y && boxes[$0+2] == rect.w && boxes[$0+3] == rect.h
+        })
+        return profiles[at + 2]
+      }
+      var frame = TEShellAnimator.Frame.rest
+      frame.blankKeys = ["key-model-3", "key-model-more"]
+      let blank = try XCTUnwrap(TEShellDynamicUniforms(scene: scene, frame: frame, layout: layout, dpr: 2).overrides["uBP"])
+      let page = try material("key-next", settled)
+      XCTAssertNotEqual(try material("key-model-3", settled), page, "a model key has its own material at rest")
+      XCTAssertEqual(try material("key-model-3", blank), page)
+      XCTAssertEqual(try material("key-model-more", blank), page)
+      XCTAssertEqual(try material("key-model-1", blank), try material("key-model-1", settled))
+      XCTAssertEqual(try material("key-model-2", blank), try material("key-model-2", settled))
+      let rest = TEShellDynamicUniforms(scene: scene, frame: .rest, layout: layout, dpr: 2)
+      XCTAssertEqual(rest.overrides["uBP"], settled)
+    }
+  }
+
   func testD833ReducedMotionAndIdleDrawRequests() throws {
     let clock = TEManualClock()
     let animator = TEShellAnimator(clock: clock)

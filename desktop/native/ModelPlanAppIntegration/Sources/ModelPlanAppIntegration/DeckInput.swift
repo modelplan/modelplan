@@ -567,7 +567,9 @@ struct DeckTierTarget {
         let command = flags.contains(.command)
         let names: [UInt16: String] = [53:"Escape", 36:"Enter", 76:"Enter", 49:" ", 48:"Tab",
                                       123:"ArrowLeft", 124:"ArrowRight", 125:"ArrowDown", 126:"ArrowUp", 115:"Home", 119:"End"]
-        guard let key = names[event.keyCode] ?? event.charactersIgnoringModifiers?.lowercased() else { return false }
+        // Shift hides the question mark from charactersIgnoringModifiers.
+        let typed = event.characters == "?" ? "?" : event.charactersIgnoringModifiers?.lowercased()
+        guard let key = names[event.keyCode] ?? typed else { return false }
         if !down, key == " ", knob.holdingSpace {
             turn(knob.keyUp(.space).events)
             refresh()
@@ -604,6 +606,12 @@ struct DeckTierTarget {
                 if down, !event.isARepeat { _ = activate(target) }
                 return true
             }
+        }
+        if key == "?" {
+            // The keyboard help is the page's dialog; the page opens it from this key like from its own.
+            guard down, !command, !flags.contains(.option) else { return false }
+            send(.key(.init(key: "?", code: "Slash", modifiers: [.shift], isRepeat: event.isARepeat)))
+            return true
         }
         let shortcuts = ["0", "1", "2", "3", "4", "q", "w", "e", "t", "l"]
         let navigation = ["Enter", "Escape", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"]

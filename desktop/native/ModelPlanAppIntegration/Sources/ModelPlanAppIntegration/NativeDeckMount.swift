@@ -140,9 +140,12 @@ import WebKit
         let hardware = HardwareFrame(context: frame.context, viewRevision: frame.viewRevision, lamps: lamps,
                                      disabled: frame.disabled, a11ySummary: frame.a11ySummary)
         controls.range = frame.sliderPosition
+        // A model key that is disabled and prints nothing has no model behind it.
+        let printed = Set(controls.legends.map(\.partId))
+        let blank = Set(frame.disabled.map(\.partId).filter { $0.hasPrefix("key-model-") && !printed.contains($0) })
         metal.apply(hardware: hardware, pressed: input.pressed, knobAngle: angle,
                     leverPosition: input.lever.position, focus: input.focusRing,
-                    reduceMotion: presentation.reduceMotion || presentation.teMotionOff)
+                    reduceMotion: presentation.reduceMotion || presentation.teMotionOff, blankKeys: blank)
     }
 }
 
