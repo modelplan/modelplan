@@ -72,11 +72,11 @@ export function reuse(cache, key, now, load, ttl = PR_REUSE_MS) {
   return value;
 }
 
-// The current batch publishes a reset time for the wake workflow. Keep decoding targeted
-// notes from evaluations that were running before batch rollout.
+// The wake note names what to retry after the budget reset: the PR batch or a targeted group evaluation.
 const WAKE = /wake-after=(\S+) wake=([^\s\]]*)(?: hop=(\d))?/;
 // Wake chain depth of a dispatch (its `wake` input); the wake stops after WAKE_MAX_HOPS, so a persistent limit never loops.
 export const WAKE_MAX_HOPS = 3;
+export const wakeHop = (name, ev) => (name === "workflow_dispatch" && /^[0-9]$/.test(String(ev?.inputs?.wake ?? "")) ? Number(ev.inputs.wake) : 0);
 export function wakeNote(resetAt, targets, hop = 0) {
   return `wake-after=${resetAt || "unknown"} wake=${targets.map((t) => (t.batch ? "batch" : t.group_sha ? `group_sha:${t.group_sha}` : t.queue_head ? `queue_head:${t.queue_head}` : t.sha ? `sha:${t.sha}` : `pr:${t.pr}`)).join(",")} hop=${hop}`;
 }

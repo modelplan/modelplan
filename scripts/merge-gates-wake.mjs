@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Recover a failed or cancelled batch with a fresh snapshot. Rate limits supply a reset time.
-// Older evaluations can still leave a target-specific wake note during rollout.
+// Recover interrupted PR batches and merge groups. Rate-limit notes supply the reset time and retry targets.
 import { client } from "./merge-gates/github.mjs";
 import { RateLimitError, WAKE_MAX_HOPS, parseWakeNote } from "./merge-gates/budget.mjs";
 import { readFileSync } from "node:fs";
@@ -19,13 +18,14 @@ export function wakeDelay(after, now) {
 export const GATES_PATH = ".github/workflows/merge-gates.yml";
 const READ_TRIES = 3;
 const BATCH = /^merge-gates batch(?: \(wake ([0-9]+)\))?$/;
+const GROUP = /^merge-gates group ([0-9a-f]{40})(?: \(wake ([0-9]+)\))?$/;
 const INTERRUPTED = new Set(["failure", "cancelled", "timed_out"]);
 
 // The source run is the canonical gate: this repository's merge-gates.yml on main, a failed attempt. The receiving workflow always runs on
 // main whatever ref the source ran on, so the source's own ref is checked here (and in the workflow's if:).
 export function admitSource(wr, repo) {
   return Boolean(wr) && String(wr.path ?? "").split("@")[0] === GATES_PATH && wr.head_branch === "main"
-    && (wr.conclusion === "failure" || (BATCH.test(wr.display_title) && INTERRUPTED.has(wr.conclusion)))
+    && (wr.conclusion === "failure" || ((BATCH.test(wr.display_title) || GROUP.test(wr.display_title)) && INTERRUPTED.has(wr.conclusion)))
     && wr.head_repository?.full_name === repo && Number.isInteger(wr.run_attempt) && wr.run_attempt >= 1;
 }
 
@@ -49,14 +49,14 @@ export async function main(env, io = {}) {
   if (!wr || String(wr.id) !== String(runId) || !admitSource(wr, repo)) { console.log(`merge-gates-wake: run ${runId} did not interrupt a main gate evaluation`); return []; }
   const gh = io.gh ?? client({ token: env.GH_TOKEN, repo, ...(env.GITHUB_API_URL ? { api: env.GITHUB_API_URL } : {}) });
   const batch = BATCH.exec(wr.display_title);
-  const hop = Number(batch?.[1] ?? 0);
-  if (batch && hop >= WAKE_MAX_HOPS) { console.log(`::warning::merge-gates batch ${runId} has exhausted its immediate retries`); return []; }
-  if (batch && wr.conclusion === "cancelled") {
-    // A cancelled pending job usually has a replacement. A newer pending batch or a finished
-    // successful one covers this wake. Skipped workflow runs do not.
+  const group = GROUP.exec(wr.display_title);
+  const hop = Number(batch?.[1] ?? group?.[2] ?? 0);
+  if ((batch || group) && hop >= WAKE_MAX_HOPS) { console.log(`::warning::merge-gates run ${runId} has exhausted its immediate retries`); return []; }
+  if ((batch || group) && wr.conclusion === "cancelled") {
+    // A newer pending or successful run for the same target covers a cancelled wake.
     const path = "/actions/workflows/merge-gates.yml/runs?branch=main&per_page=100";
     const runs = (await patient(() => gh.get(path), io)).workflow_runs ?? [];
-    if (runs.some((r) => r.run_number > wr.run_number && BATCH.test(r.display_title)
+    if (runs.some((r) => r.run_number > wr.run_number && (batch ? BATCH.test(r.display_title) : GROUP.exec(r.display_title)?.[1] === group[1])
       && (r.status === "pending" || r.conclusion === "success"))) return [];
   }
   const jobs = (await patient(() => gh.get(`/actions/runs/${runId}/attempts/${wr.run_attempt}/jobs?per_page=100`), io)).jobs ?? [];
@@ -66,17 +66,18 @@ export async function main(env, io = {}) {
     note = annotations.map((a) => parseWakeNote(a?.message)).find(Boolean) ?? null;
     if (note) break;
   }
-  if (batch) {
-    if (note?.targets.some((target) => target.batch)) await (io.sleep ?? defaultSleep)(wakeDelay(note.after, (io.now ?? Date.now)()));
-    await patient(() => gh.post("/actions/workflows/merge-gates.yml/dispatches", { ref: "main", inputs: { wake: String(hop + 1) } }), io);
-    return [{ batch: true }];
+  const targets = note?.targets ?? (batch ? [{ batch: true }] : group && wr.conclusion !== "failure" ? [{ group_sha: group[1] }] : []);
+  if (!targets.length) { console.log(`merge-gates-wake: run ${runId} has no retry target`); return []; }
+  const previousHop = batch || group ? hop : note.hop;
+  if (previousHop >= WAKE_MAX_HOPS) { console.log(`::warning title=merge-gates-wake::run ${runId}: ${previousHop} wakes already; not waking again`); return []; }
+  if (note) {
+    const wait = wakeDelay(note.after, (io.now ?? Date.now)());
+    console.log(`merge-gates-wake: run ${runId}: waiting ${Math.round(wait / 1000)}s for the API budget, then re-evaluating ${JSON.stringify(targets)}`);
+    await (io.sleep ?? defaultSleep)(wait);
   }
-  if (!note) { console.log(`merge-gates-wake: run ${runId} has no wake note (not a rate-limited evaluation): nothing to do`); return []; }
-  if (note.hop >= WAKE_MAX_HOPS) { console.log(`::warning title=merge-gates-wake::run ${runId}: ${note.hop} wakes already; not waking again`); return []; }
-  const wait = wakeDelay(note.after, (io.now ?? Date.now)());
-  console.log(`merge-gates-wake: run ${runId}: waiting ${Math.round(wait / 1000)}s for the API budget, then re-evaluating ${JSON.stringify(note.targets)}`);
-  await (io.sleep ?? defaultSleep)(wait);
-  for (const t of note.targets) await patient(() => gh.post("/actions/workflows/merge-gates.yml/dispatches", { ref: "main", inputs: { ...t, wake: String(note.hop + 1) } }), io);
-  return note.targets;
+  for (const { batch: _batch, ...target } of targets) {
+    await patient(() => gh.post("/actions/workflows/merge-gates.yml/dispatches", { ref: "main", inputs: { ...target, wake: String(previousHop + 1) } }), io);
+  }
+  return targets;
 }
 if (import.meta.url === `file://${process.argv[1]}`) await main(process.env);
