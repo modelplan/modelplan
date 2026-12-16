@@ -29,13 +29,14 @@ const detents = [
   ['L', -120, 'low', 455.8, 501.1, 23],
   ['M', -60, 'medium', 455.8, 450.1, 23],
   ['H', 0, 'high', 500, 424.6, 10],
-  ['XH', 60, 'xhigh', 544.2, 450.1, 14],
-  ['MAX', 120, 'max', 544.2, 501.1, 18],
+  // D-knob review A: XH and MAX start at x 542 (left edge, clear of the lamps at 533-538); the others stay centred.
+  ['XH', 60, 'xhigh', 542, 450.1, 21.2, true],
+  ['MAX', 120, 'max', 542, 501.1, 29.7, true],
 ] as const;
 
 export function buildControls(c: TE) {
-  const dialLabels = detents.map(([label, , , x, y, starOffset]) =>
-    `<text data-role="te-detent" x="${x}" y="${y}">${label}</text>
+  const dialLabels = detents.map(([label, , , x, y, starOffset, start]) =>
+    `<text data-role="te-detent"${start ? ' class="te-detent-start"' : ''} x="${x}" y="${y}">${label}</text>
       <text class="te-recommended-star" x="${x + starOffset}" y="${y}">★</text>`
   ).join('');
   const dialLamps = detents.map(([label]) => `<i class="te-dial-lamp" data-level="${label}"></i>`).join('');
@@ -83,6 +84,8 @@ export function paintDial(c: TE, key: ModelKey | undefined) {
   });
   face.querySelectorAll<HTMLElement>('.te-dial-lamp').forEach(lamp => {
     lamp.classList.toggle('observed', lamp.dataset.level === effortMark(key?.current));
+    // The previewed effort lights white; the orange lamp stays the current effort (D672).
+    lamp.classList.toggle('preview', !dial.disabled && displayedEffort !== key?.base && lamp.dataset.level === effortMark(displayedEffort));
   });
   c.buttons('te-detent-key').forEach((button, index) => {
     button.disabled = dial.disabled || !key?.ladder?.efforts.includes(detents[index][2]);

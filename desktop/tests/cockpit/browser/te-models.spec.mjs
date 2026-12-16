@@ -118,6 +118,15 @@ test('D791: with no known current effort the knob turns from the recommended one
   const heading = page.locator('.te-lower h2'), values = page.locator('[data-role=comparison-value]');
   const map = page.locator('[data-role=te-effort-map]');
   const pointer = () => detents.evaluateAll(labels => labels.findIndex(label => label.classList.contains('current')));
+  // D-knob review A: the previewed effort lights its lamp white; no orange arc; XH and MAX start at x 542.
+  const previewLamps = async (preview, observed) => {
+    expect(await page.locator('.te-dial-lamp.preview').evaluateAll(l => l.map(n => n.dataset.level))).toEqual(preview);
+    expect(await page.locator('.te-dial-lamp.observed').evaluateAll(l => l.map(n => n.dataset.level))).toEqual(observed);
+    for (const key of await detentKeys.all()) await expect(key).toHaveCSS('box-shadow', 'none');
+    for (const code of ['XH', 'MAX']) {
+      expect(await page.locator('[data-role=te-detent]', { hasText: new RegExp('^' + code + '$') }).evaluate(n => n.getBBox().x)).toBeCloseTo(542, 1);
+    }
+  };
   const unmarked = async () => {
     await expect(page.locator('.te-deck .observed')).toHaveCount(0);
     await expect(map.locator('circle.current')).toHaveCount(0);
@@ -151,6 +160,7 @@ test('D791: with no known current effort the knob turns from the recommended one
   await expect(values).toHaveText([`+${high.abilityPercent}%`, high.costRatio.toFixed(2) + '×', high.speedRatio.toFixed(2) + '×']);
   await expect(page.locator('.te-lower p')).toContainText('relative to recommended M');
   await expect(display).toHaveAttribute('aria-label', `Preview ${name} H · Recommended M`);
+  await previewLamps(['H'], []);
   await unmarked();
   // Held still, the knob shows the recommended effort again (A/B); let go, the preview is back.
   const box = await dial.boundingBox(), centre = [box.x + box.width / 2, box.y + box.height / 2];
@@ -162,11 +172,13 @@ test('D791: with no known current effort the knob turns from the recommended one
   await expect(heading).toHaveText('Preview H ' + name);
   await dial.press('Enter');
   await expect(heading).toHaveText('Recommended ★M ' + name);
+  await previewLamps([], []);
   // A drag, a detent and the 3D view.
   await page.mouse.down();
   await page.mouse.move(centre[0], centre[1] - 78, { steps: 6 });
   await page.mouse.up();
   await expect(heading).toHaveText('Preview MAX ' + name);
+  await previewLamps(['MAX'], []);
   await detentKeys.nth(0).click();
   await expect(heading).toHaveText('Preview L ' + name);
   await page.getByRole('button', { name: 'Models', exact: true }).click();
@@ -587,6 +599,10 @@ test('b14-owner-17 / D771 and D772: D24 dial hit zones, wheel and effort detent 
   await page.mouse.up();
   await expect(page.locator('.te-dial-index')).toHaveCSS('transform', 'matrix(-0.5, 0.866025, -0.866025, -0.5, 0, 0)');
   await expect(page.locator('.te-dial-lamp.observed')).toHaveAttribute('data-level', 'H');
+  await expect(page.locator('.te-dial-lamp.preview')).toHaveAttribute('data-level', 'MAX');
+  await expect(page.locator('.te-dial-lamp.preview')).toHaveCSS('background-image', /radial-gradient/);
+  for (const key of await page.locator('[data-role=te-detent-key]').all()) await expect(key).toHaveCSS('box-shadow', 'none');
+  expect(await page.locator('[data-role=te-detent]', { hasText: /^MAX$/ }).evaluate(n => n.getBBox().x)).toBeCloseTo(542, 1);
   expect(await page.locator('[data-role=te-effort-map]').evaluate(svg => {
     const ticks = [...svg.querySelectorAll('[data-role=te-ability-tick]')].map(tick => tick.getBBox());
     const left = Math.max(...ticks.map(box => box.x + box.width));

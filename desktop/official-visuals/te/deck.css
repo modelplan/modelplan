@@ -496,7 +496,11 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-dial-lamp[data-level=H] { left:497.5px; top:428.5px }
 .te-deck .te-dial-lamp[data-level=XH] { left:533px; top:449px }
 .te-deck .te-dial-lamp[data-level=MAX] { left:533px; top:490px }
+.te-deck .te-dial-scale text.te-detent-start { text-anchor:start }
 .te-deck .te-dial-lamp.observed { background:var(--te-accent); box-shadow:0 0 0 1.5px rgba(223,96,76,.25),0 0 7px rgba(223,96,76,.9) }
+.te-deck .te-dial-lamp.preview { background:radial-gradient(circle at 45% 40%,#fff 0 35%,#f1f0ea 70%,#d6d5cf);
+  box-shadow:inset 0 0 0 .5px rgba(0,0,0,.30),0 0 1.5px .5px rgba(255,255,250,.95),0 0 4px 1px rgba(255,255,245,.35) }
+.te-deck .te-dial-lamp.observed.preview { box-shadow:inset 0 0 0 .5px rgba(0,0,0,.30),0 0 1.5px .5px rgba(255,255,250,.95),0 0 4px 1px rgba(255,255,245,.35),0 0 0 1.5px rgba(223,96,76,.25),0 0 7px rgba(223,96,76,.9) }
 .te-deck .te-detent-key { position:absolute; width:32px; height:30px; padding:0; border:0; border-radius:6px;
   background:transparent; cursor:pointer; z-index:6 }
 /* bindTiers uses the midpoint of the printed label and lamp, offset by half the hit size. */
@@ -506,7 +510,6 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-detent-key[data-act="effort:xhigh"] { left:523.85px; top:433.8px }
 .te-deck .te-detent-key[data-act="effort:max"] { left:523.85px; top:479.8px }
 .te-deck .te-detent-key:enabled:hover { background:rgba(223,96,76,.14) }
-.te-deck .te-detent-key[data-preview=true] { box-shadow:inset 0 -2px 0 var(--te-accent) }
 .te-deck .te-detent-key:disabled { pointer-events:none }
 .te-deck .te-dial { appearance:none; position:absolute; left:460px; top:432px; padding:0;
   width:calc(var(--te-knob-size) + 2 * var(--te-knob-hit-margin)); aspect-ratio:1;
