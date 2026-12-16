@@ -1,0 +1,73 @@
+{"schemaVersion": 1, "steps": [
+  {
+    "id": "empty-open",
+    "title": "Open the empty native Deck",
+    "expected": "Open the empty native Deck",
+    "actions": [{"op": "await", "target": "status-item", "timeout": 15}, {"op": "awaitAbsent", "target": "window:ModelPlan"}, {"op": "toggleCockpit", "want": "open"}, {"op": "await", "target": {"within": "window:ModelPlan", "match": "ax:key-page-quota"}, "timeout": 12}, {"op": "park"}, {"op": "waitEmptyDeck"}],
+    "shot": {"window": "window:ModelPlan"},
+    "checks": [{"opened": "empty-quota"}, {"absent": "ax^:dock.subscription."}, {"legendInk": ["key-all", "key-page-quota", "key-page-usage", "key-page-where", "key-page-models", "key-close"]}, {"absent": "recovery-alert"}]
+  },
+  {
+    "id": "empty-all",
+    "title": "All dismisses Alerts and restores the empty Quota page",
+    "expected": "All dismisses Alerts and restores the empty Quota page",
+    "actions": [{"op": "press", "by": "id", "value": "key-alert", "within": "key-page-quota"}, {"op": "waitPartValue", "id": "key-alert", "value": "1"}, {"op": "press", "by": "id", "value": "key-all", "within": "key-page-quota"}, {"op": "waitPartValue", "id": "key-alert", "value": "0"}, {"op": "await", "target": "empty-quota", "timeout": 8}],
+    "shot": {"window": "window:ModelPlan"},
+    "checks": [{"parts": {"ids": ["key-all", "key-page-quota"], "enabled": true, "on": true}}, {"opened": "empty-quota"}, {"absent": "recovery-alert"}],
+    "requires": ["empty-open"]
+  },
+  {
+    "id": "empty-page-usage",
+    "title": "Open the Usage page with its native key",
+    "expected": "Open the Usage page with its native key",
+    "actions": [{"op": "press", "by": "id", "value": "key-page-usage", "within": "key-page-quota"}, {"op": "waitPartValue", "id": "key-page-usage", "value": "1"}, {"op": "await", "target": {"within": {"within": "window:ModelPlan", "match": "role:AXWebArea"}, "match": "label^:Usage · "}, "timeout": 8}],
+    "shot": {"window": "window:ModelPlan"},
+    "checks": [{"parts": {"ids": ["key-page-usage"], "enabled": true, "on": true}}, {"opened": {"within": {"within": "window:ModelPlan", "match": "role:AXWebArea"}, "match": "label^:Usage · "}}, {"absent": "recovery-alert"}],
+    "requires": ["empty-all"]
+  },
+  {
+    "id": "empty-page-where",
+    "title": "Open the Where page with its native key",
+    "expected": "Open the Where page with its native key",
+    "actions": [{"op": "press", "by": "id", "value": "key-page-where", "within": "key-page-quota"}, {"op": "waitPartValue", "id": "key-page-where", "value": "1"}, {"op": "await", "target": {"within": {"within": "window:ModelPlan", "match": "role:AXWebArea"}, "match": "label^:Where · "}, "timeout": 8}],
+    "shot": {"window": "window:ModelPlan"},
+    "checks": [{"parts": {"ids": ["key-page-where"], "enabled": true, "on": true}}, {"opened": {"within": {"within": "window:ModelPlan", "match": "role:AXWebArea"}, "match": "label^:Where · "}}, {"absent": "recovery-alert"}],
+    "requires": ["empty-page-usage"]
+  },
+  {
+    "id": "empty-page-models",
+    "title": "Open the Models page with its native key",
+    "expected": "Open the Models page with its native key",
+    "actions": [{"op": "press", "by": "id", "value": "key-page-models", "within": "key-page-quota"}, {"op": "waitPartValue", "id": "key-page-models", "value": "1"}, {"op": "await", "target": {"within": {"within": "window:ModelPlan", "match": "role:AXWebArea"}, "match": "label^:Models · "}, "timeout": 8}],
+    "shot": {"window": "window:ModelPlan"},
+    "checks": [{"parts": {"ids": ["key-page-models"], "enabled": true, "on": true}}, {"opened": {"within": {"within": "window:ModelPlan", "match": "role:AXWebArea"}, "match": "label^:Models · "}}, {"absent": "recovery-alert"}],
+    "requires": ["empty-page-where"]
+  },
+  {
+    "id": "empty-page-quota",
+    "title": "Open the Quota page with its native key",
+    "expected": "Open the Quota page with its native key",
+    "actions": [{"op": "press", "by": "id", "value": "key-page-quota", "within": "key-page-quota"}, {"op": "waitPartValue", "id": "key-page-quota", "value": "1"}, {"op": "await", "target": {"within": {"within": "window:ModelPlan", "match": "role:AXWebArea"}, "match": "label^:Quota · "}, "timeout": 8}],
+    "shot": {"window": "window:ModelPlan"},
+    "checks": [{"parts": {"ids": ["key-page-quota"], "enabled": true, "on": true}}, {"opened": {"within": {"within": "window:ModelPlan", "match": "role:AXWebArea"}, "match": "label^:Quota · "}}, {"absent": "recovery-alert"}],
+    "requires": ["empty-page-models"]
+  },
+  {
+    "id": "empty-reopen",
+    "title": "Close and reopen the empty Deck through its normal entry",
+    "expected": "Close and reopen the empty Deck through its normal entry",
+    "actions": [{"op": "press", "by": "id", "value": "key-close", "within": "key-page-quota"}, {"op": "awaitAbsent", "target": "window:ModelPlan"}, {"op": "toggleCockpit", "want": "open"}, {"op": "await", "target": {"within": "window:ModelPlan", "match": "ax:key-page-quota"}, "timeout": 12}, {"op": "park"}, {"op": "waitEmptyDeck"}],
+    "shot": {"window": "window:ModelPlan"},
+    "checks": [{"opened": "empty-quota"}, {"absent": "ax^:dock.subscription."}, {"legendInk": ["key-all", "key-page-quota", "key-page-usage", "key-page-where", "key-page-models", "key-close"]}, {"absent": "recovery-alert"}],
+    "requires": ["empty-page-quota"]
+  },
+  {
+    "id": "empty-first-reading",
+    "title": "Allow Codex runtime reading while the reopened Deck stays on screen",
+    "expected": "Allow Codex runtime reading while the reopened Deck stays on screen",
+    "actions": [{"op": "firstDeckReading"}],
+    "shot": {"window": "window:ModelPlan"},
+    "checks": [{"parts": {"ids": ["key-sub-1"], "enabled": true}}, {"absent": "empty-quota"}, {"opened": "ax^:dock.subscription."}, {"absent": "recovery-alert"}],
+    "requires": ["empty-reopen"]
+  }
+]}

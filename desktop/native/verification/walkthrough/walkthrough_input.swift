@@ -89,6 +89,18 @@ func describe(_ element: AXUIElement, depth: Int, walk: inout Walk) -> [String: 
         if let value = text(element, name) { node[key] = value }
     }
     if let value = frame(element) { node["frame"] = value }
+    if let id = node["id"] as? String, id.hasPrefix("key-") || id == "knob" || id == "range-lever",
+       let enabled = attribute(element, kAXEnabledAttribute) as? Bool {
+        node["enabled"] = enabled
+    }
+    if node["role"] as? String == "AXWebArea" {
+        let selected = (attribute(element, kAXSelectedTextAttribute) as? String)?.isEmpty == false
+        var range = CFRange(location: 0, length: 0)
+        if let value = attribute(element, kAXSelectedTextRangeAttribute), CFGetTypeID(value) == AXValueGetTypeID() {
+            AXValueGetValue(value as! AXValue, .cfRange, &range)
+        }
+        node["hasSelection"] = selected || range.length > 0
+    }
     if depth < walk.depthLimit, let children = attribute(element, kAXChildrenAttribute) as? [AXUIElement], !children.isEmpty {
         node["children"] = children.compactMap { describe($0, depth: depth + 1, walk: &walk) }
     }
@@ -125,7 +137,7 @@ func find(_ element: AXUIElement, attribute name: String, equals wanted: String,
     }
     return nil
 }
-func press(pid: Int32, by key: String, value: String, within scope: String? = nil) -> Bool {
+func press(pid: Int32, by key: String, value: String, within scope: String? = nil, action: String = kAXPressAction) -> Bool {
     var left = 6000
     let app = application(pid)
     let name = key == "title" ? kAXTitleAttribute : key == "subrole" ? kAXSubroleAttribute : kAXIdentifierAttribute
@@ -138,7 +150,7 @@ func press(pid: Int32, by key: String, value: String, within scope: String? = ni
             if find(root, attribute: kAXIdentifierAttribute, equals: scope, depth: 0, left: &probe) == nil { continue }
         }
         if let hit = find(root, attribute: name, equals: value, depth: 0, left: &left) {
-            return AXUIElementPerformAction(hit, kAXPressAction as CFString) == .success
+            return AXUIElementPerformAction(hit, action as CFString) == .success
         }
     }
     return false
@@ -162,9 +174,11 @@ func glide(from: CGPoint, to: CGPoint, seconds: Double, type: CGEventType) {
     }
 }
 func cursor() -> CGPoint { CGEvent(source: nil)?.location ?? .zero }
-func key(_ code: CGKeyCode) {
+func key(_ code: CGKeyCode, flags: CGEventFlags = []) {
     for down in [true, false] {
-        CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)?.post(tap: .cghidEventTap)
+        guard let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down) else { fail("cannot create key event") }
+        event.flags = flags
+        event.post(tap: .cghidEventTap)
         usleep(40_000)
     }
 }
@@ -213,7 +227,20 @@ func stats(path: String) -> [String: Any] {
         counts[bucket, default: 0] += 1
         if pixels[index] > 170, pixels[index + 1] < 90, pixels[index + 2] < 90 { red += 1 }
     }
-    return ["width": width, "height": height, "colours": counts.count, "red": red,
+    // The Deck's right margin is unpainted by controls. Sample the plate at four heights, away from rounded corners.
+    let x = min(width - 1, Int(Double(width) * 0.98))
+    let plateLuma = [0.2, 0.4, 0.6, 0.8].map { y -> Double in
+        let index = (min(height - 1, Int(Double(height) * y)) * width + x) * 4
+        return (0..<3).map { Double(pixels[index + $0]) }.reduce(0, +) / 3
+    }.reduce(0, +) / 4
+    // Ink in the center of a key contrasts with the most common background color.
+    func luma(_ rgb: UInt16) -> Int {
+        return (3 * Int((rgb >> 8) & 15) + 6 * Int((rgb >> 4) & 15) + Int(rgb & 15)) / 10
+    }
+    let background = luma(counts.max(by: { $0.value < $1.value })?.key ?? 0)
+    let ink = counts.reduce(0) { $0 + (abs(luma($1.key) - background) >= 3 ? $1.value : 0) }
+    return ["width": width, "height": height, "colours": counts.count, "red": red, "plateLuma": plateLuma,
+            "inkShare": Double(ink) / Double(max(1, width * height)),
             "dominantShare": Double(counts.values.max() ?? 0) / Double(max(1, width * height))]
 }
 /// Share of pixels whose channels differ by more than 24 of 255. Sizes must match.
@@ -234,7 +261,7 @@ func hit(x: Double, y: Double) -> [String: Any] {
 }
 
 let arguments = Array(CommandLine.arguments.dropFirst())
-guard let command = arguments.first else { fail("usage: host|modes|setmode|windows|tree|press|move|click|rightclick|down|held|up|key|stats|diff|hit") }
+guard let command = arguments.first else { fail("usage: host|modes|setmode|windows|tree|press|move|click|rightclick|down|held|up|key|scroll|stats|diff|hit") }
 switch (command, arguments.count) {
 case ("host", 1): emit(host())
 case ("windows", 2): emit(windows(pid: Int32(number(arguments[1]))))
@@ -243,13 +270,29 @@ case ("modes", 1): emit(modes())
 case ("setmode", 3): emit(["set": setMode(width: Int(number(arguments[1])), height: Int(number(arguments[2])))])
 case ("press", 4), ("press", 5):
     emit(["pressed": press(pid: Int32(number(arguments[1])), by: arguments[2], value: arguments[3], within: arguments.count > 4 ? arguments[4] : nil)])
+case ("increment", 4), ("decrement", 4):
+    let action = arguments[0] == "increment" ? kAXIncrementAction : kAXDecrementAction
+    emit(["pressed": press(pid: Int32(number(arguments[1])), by: "id", value: arguments[2], within: arguments[3], action: action)])
 case ("stats", 2): emit(stats(path: arguments[1]))
 case ("diff", 3): emit(difference(arguments[1], arguments[2]))
 case ("hit", 3): emit(hit(x: number(arguments[1]), y: number(arguments[2])))
 case ("key", 2):
-    guard let code = ["escape": CGKeyCode(53), "return": CGKeyCode(36), "space": CGKeyCode(49)][arguments[1]] else { fail("unknown key") }
-    key(code)
+    let keys: [String: (CGKeyCode, CGEventFlags)] = [
+        "escape": (53, []), "return": (36, []), "space": (49, []),
+        "cmd-a": (0, .maskCommand), "cmd-comma": (43, .maskCommand), "cmd-w": (13, .maskCommand),
+    ]
+    guard let (code, flags) = keys[arguments[1]] else { fail("unknown key") }
+    key(code, flags: flags)
     emit(["key": arguments[1]])
+case ("scroll", 2):
+    // The Deck takes one detent at 40 CSS pixels. A one-line event can fall below that threshold.
+    guard let wheel = ["up": Int32(48), "down": Int32(-48)][arguments[1]],
+          let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: wheel, wheel2: 0, wheel3: 0) else {
+        fail("cannot create scroll event")
+    }
+    event.location = cursor()
+    event.post(tap: .cghidEventTap)
+    emit(["scroll": arguments[1]])
 case ("move", 3), ("move", 4):
     let target = CGPoint(x: number(arguments[1]), y: number(arguments[2]))
     glide(from: cursor(), to: target, seconds: arguments.count == 4 ? number(arguments[3]) : 0.3, type: .mouseMoved)

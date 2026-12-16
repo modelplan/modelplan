@@ -81,8 +81,10 @@ def rollout_lines(session, start):
     """One Codex rollout: session_meta (cwd), then per turn task_started, turn_context, token_count, task_complete.
     The last line is at start + rollout_seconds(session)."""
     def line(moment, kind, payload):
-        return json.dumps({"timestamp": moment.strftime("%Y-%m-%dT%H:%M:%S.000Z"), "type": kind, "payload": payload})
-    out = [line(start, "session_meta", {"cwd": session["cwd"], "id": session.get("id", "")})]
+        # The Codex timing reader recognizes the compact header that Codex writes.
+        return json.dumps({"timestamp": moment.strftime("%Y-%m-%dT%H:%M:%S.000Z"), "type": kind, "payload": payload},
+                          separators=(",", ":"))
+    out = [line(start, "session_meta", {"cwd": session["cwd"], "id": session_id(session, start)})]
     total = {"input_tokens": 0, "cached_input_tokens": 0, "output_tokens": 0, "reasoning_output_tokens": 0}
     turns = max(1, session.get("turns", 1))
     for n in range(turns):
@@ -162,6 +164,22 @@ def write_sessions(home, seed, now, live_only=False):
     return written
 
 
+def freshened_seed(seed):
+    # Every session stays in the list, in order: a session's id comes from its index, so the rewrite replaces its rollout.
+    return dict(seed, history=None, sessions=[dict(s, turns=1, minutesAgo=s.get("minutesAgo", 2) / 3) if s.get("live") else s for s in seed.get("sessions", [])])
+
+
+def freshen_ready_after(seed):
+    """Seconds after recording starts before every freshened turn can have finished."""
+    live = (s for s in freshened_seed(seed)["sessions"] if s.get("live"))
+    return max((s["minutesAgo"] * 60 + rollout_seconds(s) for s in live), default=0) + 5
+
+
+def freshen_sessions(home, seed, now):
+    """The d-freshen rewrite: the seed's live sessions as one short recent turn each."""
+    return write_sessions(home, freshened_seed(seed), now, live_only=True)
+
+
 def write_files(home, files, now):
     """Plain files of the seed (Claude settings, a fake kiro-cli, reader state), relative to HOME, never outside it."""
     root = Path(home).resolve()
@@ -174,6 +192,35 @@ def write_files(home, files, now):
         path.write_text(body, encoding="utf-8")
         if "mode" in f:
             path.chmod(int(f["mode"], 8))
+
+
+PUBLICATION_FIXTURE = Path(__file__).resolve().parents[4] / "cli/internal/publication/testdata/b8-owner-62"
+
+
+def publication_models():
+    return json.loads((PUBLICATION_FIXTURE / "client.json").read_bytes())["data"]["models"]
+
+
+def install_publication(cache, now):
+    """Install the checked-in public revision in the disposable Go cache before the app starts."""
+    manifest_bytes = (PUBLICATION_FIXTURE / "manifest.json").read_bytes()
+    manifest = json.loads(manifest_bytes)
+    body = (PUBLICATION_FIXTURE / "client.json").read_bytes()
+    revision, ref = manifest["publicationId"], manifest["components"]["client"]
+    if identity(manifest) != revision or hashlib.sha256(body).hexdigest() != ref["hash"] or len(body) != ref["bytes"]:
+        raise ValueError("dogfood publication fixture failed integrity checks")
+    objects, release = cache / "objects", cache / "releases" / revision
+    objects.mkdir(parents=True, exist_ok=True)
+    release.mkdir(parents=True, exist_ok=True)
+    (objects / (ref["hash"] + ".json")).write_bytes(body)
+    (release / "manifest.json").write_bytes(manifest_bytes)
+    # The native host filters MODELPLAN_BASE. Use the engine's default source and defer its network check.
+    state = {"base": "https://modelplan.ai", "publicationId": revision, "publishedAt": manifest["publishedAt"],
+             "manifestHash": hashlib.sha256(manifest_bytes).hexdigest(), "component": "client", "componentHash": ref["hash"],
+             "checkedAt": stamp(now), "verifiedAt": stamp(now), "lastAttemptAt": stamp(now),
+             "nextCheckAt": stamp(now + datetime.timedelta(hours=24))}
+    (cache / "state.json").write_text(json.dumps(state), encoding="utf-8")
+    return revision
 
 
 def identity(manifest):
@@ -237,23 +284,24 @@ def retarget(value, mapping):
         return {k: retarget(v, mapping) for k, v in value.items()}
     if isinstance(value, list):
         return [retarget(v, mapping) for v in value]
+    if isinstance(value, str) and value.startswith("window-of:") and value not in mapping:
+        return "window-of:" + retarget(value.removeprefix("window-of:"), mapping)
     return mapping.get(value, value) if isinstance(value, str) else value
 
 
 def profile_actions(actions, profile):
-    """An action with 'profiles' runs only for those profiles (a seed without walk.profile is 'synthetic'), such as the
-    critical-ring pixel probe, which needs the synthetic seed's red ring."""
+    """An action with 'profiles' runs only for those profiles. The default profile is synthetic."""
     return [dict(a, then=profile_actions(a["then"], profile)) if "then" in a else a
             for a in actions if profile in a.get("profiles", (profile,))]
 
 
 def select_steps(steps, seed, language):
-    """The steps a seed walks: a seed with walk.only walks those ids (in steps.json order), the others every step
-    without a 'profiles' list; a step with 'profiles' runs only for a seed whose walk.profile is listed. Actions are
-    filtered the same way (profile_actions)."""
+    """Select applicable steps in file order, optionally restricted by walk.only.
+    A step or action with a profiles list runs only for a matching profile. A seed without one is synthetic.
+    """
     walk = seed.get("walk", {})
-    profile, only = walk.get("profile"), walk.get("only")
-    chosen = [dict(s, actions=profile_actions(s.get("actions", []), profile or "synthetic")) if s.get("actions") else s
-              for s in steps if (s["id"] in only if only else not s.get("profiles"))
+    profile, only = walk.get("profile") or "synthetic", walk.get("only")
+    chosen = [dict(s, actions=profile_actions(s.get("actions", []), profile)) if s.get("actions") else s
+              for s in steps if (not only or s["id"] in only)
               and (not s.get("profiles") or profile in s["profiles"])]
     return retarget(chosen, targets_for(seed, language))
