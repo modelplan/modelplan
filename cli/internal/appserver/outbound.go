@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 	"sync"
 	"time"
 
@@ -18,6 +19,27 @@ type message struct {
 	private bool
 	after   func()
 	stale   func(error)
+	unread  *unreadFrame
+}
+
+// unreadFrame is a queued value that carries reminders. It is kept until it is written, so that a
+// reminder which expired while the frame waited is left out (AUD-09). unread points into value and
+// belongs to this frame alone.
+type unreadFrame struct {
+	value  any
+	unread *wire.UnreadState
+}
+
+// dropExpiredUnread encodes the frame again without the reminders that expired since it was queued.
+func (m *message) dropExpiredUnread(now time.Time) error {
+	if m.unread == nil || !slices.ContainsFunc(m.unread.unread.Records, func(r wire.UnreadRecord) bool { return !now.Before(r.ExpiresAt) }) {
+		return nil
+	}
+	state := m.unread.unread
+	state.Records = slices.DeleteFunc(state.Records, func(r wire.UnreadRecord) bool { return !now.Before(r.ExpiresAt) })
+	fresh, err := encode(m.unread.value, m.stamp, m.private)
+	m.bytes = fresh.bytes
+	return err
 }
 
 type outbound struct {
@@ -76,11 +98,19 @@ func (o *outbound) reserve() bool {
 }
 func (o *outbound) release() { o.mu.Lock(); o.reserved--; o.mu.Unlock() }
 func encode(value any, stamp Stamp, private bool) (message, error) {
+	frame, carries := value.(unreadFrame)
+	if carries {
+		value = frame.value
+	}
 	b, err := json.Marshal(value)
 	if err != nil || len(b)+1 > wire.MaxFrameBytes {
 		return message{}, errFrame
 	}
-	return message{bytes: append(b, '\n'), stamp: stamp, private: private}, nil
+	m := message{bytes: append(b, '\n'), stamp: stamp, private: private}
+	if carries && frame.unread != nil {
+		m.unread = &frame
+	}
+	return m, nil
 }
 func (o *outbound) controlMessage(value any) bool { return o.controlThen(value, nil) }
 func (o *outbound) controlThen(value any, after func()) bool {
@@ -197,11 +227,15 @@ var errUnfinished = errors.New("private frame body still being written")
 
 // writeFenced writes one private frame. It reports false when the session has ended.
 func (o *outbound) writeFenced(m message) bool {
-	body, newline := m.bytes[:len(m.bytes)-1], m.bytes[len(m.bytes)-1:]
+	newline := m.bytes[len(m.bytes)-1:]
 	deadline := time.Now().Add(o.timeout)
 	started := false
 	err := o.commit(m.stamp, func() error {
 		started = true
+		if err := m.dropExpiredUnread(time.Now()); err != nil {
+			return err
+		}
+		body := m.bytes[:len(m.bytes)-1]
 		lockBound := time.Now().Add(commitTimeout)
 		if lockBound.After(deadline) {
 			lockBound = deadline
