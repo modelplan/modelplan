@@ -95,6 +95,8 @@ import AppKit
         return .ready
     }
 
+    func isUnreadable(_ row: DockInstrumentReading) -> Bool { state(row) == .failed }
+
     func stateDescription(_ row: DockInstrumentReading) -> String? {
         switch state(row) {
         case .ready:
@@ -188,32 +190,21 @@ import AppKit
         let readout = readoutRect(in: tile)
         switch state {
         case .failed:
-            let showsLastReading = showsPercentages && row.remainingPercent != nil
             let badgeWidth = ceil(type * 0.8) + 4
-            let badgeX = showsLastReading ? readout.minX : floor(readout.midX - badgeWidth / 2)
+            let badgeX = floor(readout.midX - badgeWidth / 2)
             let badge = CGRect(x: badgeX, y: readout.minY + 1, width: badgeWidth, height: type + 3)
             light.setFill()
             badge.fill()
             label("?", at: CGRect(x: badgeX, y: readout.minY, width: badgeWidth, height: readout.height),
                   size: type, ink: plate, weight: .semibold)
-            if showsLastReading {
-                let valueX = badge.maxX + 2
-                label(row.readout, at: CGRect(x: valueX, y: readout.minY + 4, width: readout.maxX - valueX,
-                                              height: readout.height - 4),
-                      size: side <= 48 ? 10 : 12, ink: muted, weight: .semibold)
-            }
+            return
         case .waiting:
             label("—", at: readout, size: type, ink: muted, weight: .semibold)
         case .ready where runsOut:
-            let badgeWidth: CGFloat = 10
             if showsPercentages {
-                let number = CGRect(x: readout.minX, y: readout.minY, width: readout.width - badgeWidth, height: readout.height)
-                drawValue(value, at: number, size: value == "100%" ? type - 4 : type,
+                drawValue(value, at: readout, size: value == "100%" ? type - 4 : type,
                           unitSize: side > 56 ? 12 : 11, ink: ink, unitInk: secondaryInk)
             }
-            let badge = CGRect(x: readout.maxX - badgeWidth, y: readout.minY + (type - 12) / 2,
-                               width: badgeWidth, height: readout.height)
-            label("!", at: badge, size: 12, ink: ink, weight: .bold)
         case .ready where overage:
             if showsPercentages {
                 let numeralSize: CGFloat = side <= 48 ? 13 : type
