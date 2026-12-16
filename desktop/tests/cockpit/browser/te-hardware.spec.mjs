@@ -289,7 +289,7 @@ test('web body: during a page turn the old page stays under the wipe and is gone
   const { do: t } = await open(page, { native: false });
   await t.press('key-page-usage'); await t.release();
   await expect(page.locator('[data-role=te-page-key]').nth(1)).toHaveAttribute('aria-pressed', 'true');
-  const ghost = await page.evaluate(() => { const g = document.querySelector('.te-top > .te-ghost'); return g && { text: g.textContent.includes('%') || g.textContent.length > 0, hidden: g.getAttribute('aria-hidden'), z: getComputedStyle(g).zIndex, events: getComputedStyle(g).pointerEvents }; });
+  const ghost = await page.evaluate(() => { const g = document.querySelector('.te-screen > .te-ghost'); return g && { text: g.textContent.includes('%') || g.textContent.length > 0, hidden: g.getAttribute('aria-hidden'), z: getComputedStyle(g).zIndex, events: getComputedStyle(g).pointerEvents }; });
   expect(ghost).toMatchObject({ hidden: 'true', z: '-1', events: 'none' });
   await page.evaluate(() => document.getAnimations().forEach(animation => { try { animation.play(); animation.finish(); } catch { animation.cancel(); } }));
   await expect(page.locator('.te-ghost')).toHaveCount(0);

@@ -262,7 +262,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-model-window { position:relative }
 /* D26 prototype: the empty-sessions line stands at y 64, 24 below the title line (it sat right under it). */
 .te-deck .te-where-empty { margin:14px 0 0 }
-.te-deck .te-ghost { position:absolute!important; inset:0; z-index:-1; pointer-events:none; height:auto!important; overflow:hidden }
+.te-deck .te-ghost { position:absolute!important; z-index:-1; pointer-events:none; overflow:hidden; box-sizing:border-box }
 /* The Glance header keeps its own title size. */
 .te-deck[data-form=glance] .te-screen-title > b { font:700 14px/1.2 var(--te-font) }
 .te-deck .te-screen-title::before { content:''; position:absolute; width:3px; height:20px; left:-7px; top:10px; background:var(--te-ink) }

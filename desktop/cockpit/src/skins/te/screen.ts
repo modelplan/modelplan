@@ -208,11 +208,20 @@ export function wipePage(c: TE, before: HTMLElement[] = []) {
     old.removeAttribute('data-role');
     old.querySelectorAll('[id],[data-role],[data-act]').forEach(node => ['id', 'data-role', 'data-act'].forEach(name => node.removeAttribute(name)));
     old.querySelectorAll('button, a, [tabindex]').forEach(node => node.setAttribute('tabindex', '-1'));
-    part.style.isolation = 'isolate';
-    part.prepend(old);
+    // The ghost stands beside the part, on the screen, not inside it: the live part's text, its accessible tree and its measured subtree
+    // never contain the old page. The part's own glass is clear while the wipe runs, so the old page shows through where the new one is not drawn yet.
+    old.style.left = part.offsetLeft + 'px'; old.style.top = part.offsetTop + 'px';
+    old.style.width = part.offsetWidth + 'px'; old.style.height = part.offsetHeight + 'px';
+    part.style.background = 'transparent';
+    c.screen.style.isolation = 'isolate';
+    // After the live parts, so a lookup of `.te-top` or `.te-lower` finds the live one first.
+    c.screen.append(old);
     return [{ part, old }];
   });
-  const clear = () => ghosts.forEach(({ part, old }) => { old.remove(); part.style.removeProperty('isolation'); });
+  const clear = () => {
+    ghosts.forEach(({ part, old }) => { old.remove(); part.style.removeProperty('background'); });
+    if (ghosts.length) c.screen.style.removeProperty('isolation');
+  };
   const fade = c.root.dataset.reduceMotion === 'true';
   const frame = c.screen.getBoundingClientRect();
   const height = frame.height || 1;

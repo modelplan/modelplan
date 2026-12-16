@@ -348,10 +348,10 @@ async function expectLocalChartLabels(chart) {
     for (const label of labels) {
       const tier = label.getAttribute('data-role') === 'te-tier-label';
       const series = label.closest('g.focus, g.secondary');
+      // In 3D a model names itself beside the top of its pole (D26 map3d19), also the selected one, which draws tier points as well.
+      const pole = !tier ? series?.querySelector('polyline.te-pole') : null;
       const owner = tier ? label.closest('g:has(> circle)')?.querySelector(':scope > circle') :
-        Array.from(series.querySelectorAll(':scope > g > circle')).at(-1);
-      // In 3D a model names itself beside the top of its pole (D26 map3d19), and only the selected model draws tier points.
-      const pole = !owner && !tier ? series?.querySelector('polyline.te-pole') : null;
+        pole ? null : Array.from(series.querySelectorAll(':scope > g > circle')).at(-1);
       if (!owner && !pole) { findings.push(label.textContent + ' has no point'); continue; }
       const [x, y] = owner ? [owner.cx.baseVal.value, owner.cy.baseVal.value] :
         pole.getAttribute('points').split(' ').pop().split(',').map(Number);
@@ -569,7 +569,9 @@ test('b14-owner-29 / D771: crowded effort and model labels never overlap', async
     await page.evaluate(() => document.fonts.ready);
     await expectLocalChartLabels(chart);
     await expect(chart.locator('[data-role=te-recommended-point] [data-role=te-tier-label]')).toHaveText('★M');
-    await expect(chart.locator('g:has(> circle.current) [data-role=te-tier-label]')).toBeVisible();
+    // The flat view rings the current tier and labels it; in 3D the current tier is the pole, named by the model's own label.
+    if (view === 'ladder') await expect(chart.locator('g:has(> circle.current) [data-role=te-tier-label]')).toBeVisible();
+    else await expect(chart.locator('g.focus > .model-name')).toBeVisible();
     await expect(chart.locator('.secondary .model-name')).toHaveCount(0);
     const labels = chart.locator('.model-name, [data-role=te-tier-label]');
     expect(await labels.evaluateAll(nodes => {
@@ -744,9 +746,9 @@ test('te-native-review-10-14: title 11/700, soft light, no title tint, quiet rul
   expect(light.events).toBe('none');
   // The failed subscription dims like an exhausted one.
   await expect(page.locator('.te-sub[data-exhausted=true]')).toHaveCount(1);
-  // Black body: the model small screen is #0a0a0b.
+  // Black body: the model small screen is #060607 (the LCD text round, #1879).
   expect(await receive('appearance', { ...appearance, theme: 'night', reduceMotion: true })).toBe(true);
-  expect(await page.locator('.te-model-window').first().evaluate(node => getComputedStyle(node).backgroundColor)).toBe('rgb(10, 10, 11)');
+  expect(await page.locator('.te-model-window').first().evaluate(node => getComputedStyle(node).backgroundColor)).toBe('rgb(6, 6, 7)');
 });
 
 test('te-native-review-13: the title line is at y 96-97, x 114-550 and the time band line at y 336', async ({ page }) => {
