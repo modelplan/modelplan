@@ -410,6 +410,27 @@ class DogfoodSeed(unittest.TestCase):
             self.assertEqual(sorted(d.write_sessions(home, self.SEED, later, live_only=True)), sorted(refreshed))
             self.assertEqual(len(rollouts(home)), len(first))
 
+    def test_the_freshen_rewrite_starts_every_turn_after_the_recording_ledger_did(self):
+        """Replays d-freshen against a ledger that began FRESHEN_SETTLE seconds after the launch: the recording ledger drops a
+        turn that started before it, and a model without a counted turn gets no baseline (the deck-knob finding, PR 1841)."""
+        launch = self.NOW
+        ledger_started = launch + datetime.timedelta(seconds=d.FRESHEN_SETTLE)
+        at = launch + datetime.timedelta(seconds=d.freshen_ready_after(self.SEED))
+        with tempfile.TemporaryDirectory() as home:
+            d.write_sessions(home, self.SEED, launch)
+            written = d.freshen_sessions(home, self.SEED, at)
+            self.assertEqual(len(written), sum(1 for s in self.SEED["sessions"] if s.get("live")))
+            for path in written:
+                lines = [json.loads(l) for l in path.read_text(encoding="utf-8").splitlines()]
+                stamps = [datetime.datetime.strptime(l["timestamp"], "%Y-%m-%dT%H:%M:%S.000Z").replace(tzinfo=datetime.timezone.utc) for l in lines]
+                started = [s for l, s in zip(lines, stamps) if l.get("payload", {}).get("type") == "task_started"]
+                self.assertEqual(len(started), 1)
+                self.assertGreaterEqual(min(started), ledger_started)
+                self.assertLessEqual(max(stamps), at)                                   # never after now
+                self.assertGreater(max(stamps), at - datetime.timedelta(minutes=5))      # still live
+            # Each seed session is on disk once: the rewrite replaced the seeding's rollout of the same session.
+            self.assertEqual(len(list((Path(home) / ".codex/sessions").glob("*/*/*/rollout-*.jsonl"))), len(self.SEED["sessions"]) + len(d.history_sessions(self.SEED["history"], launch)))
+
     def test_times_and_sessions(self):
         self.assertEqual(d.resolve_times({"a": ["@now-2m", "@now+1d", "x"]}, self.NOW), {"a": ["2026-11-27T08:58:00Z", "2026-11-28T09:00:00Z", "x"]})
         with tempfile.TemporaryDirectory() as home:

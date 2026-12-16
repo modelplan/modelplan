@@ -164,6 +164,28 @@ def write_sessions(home, seed, now, live_only=False):
     return written
 
 
+# The recording ledger counts only turns that start after it began (the app's first observation, about half a minute
+# after launch), and the comparison lists only models with counted turns. A live seed session is therefore rewritten
+# as one short turn ending a third of its minutesAgo before now, and not before the app has run FRESHEN_SETTLE seconds
+# plus that turn's length: every freshened turn then starts after the ledger did and the model has a baseline.
+FRESHEN_SETTLE = 60
+
+
+def freshened_seed(seed):
+    # Every session stays in the list, in order: a session's id comes from its index, so the rewrite replaces its rollout.
+    return dict(seed, history=None, sessions=[dict(s, turns=1, minutesAgo=s.get("minutesAgo", 2) / 3) if s.get("live") else s for s in seed.get("sessions", [])])
+
+
+def freshen_ready_after(seed):
+    """Seconds after the app launched before a freshened rewrite is certain to start every turn after the ledger did."""
+    return FRESHEN_SETTLE + max([s["minutesAgo"] * 60 + TURN_LAST for s in freshened_seed(seed)["sessions"] if s.get("live")] or [0]) + 5
+
+
+def freshen_sessions(home, seed, now):
+    """The d-freshen rewrite: the seed's live sessions as one short recent turn each (see FRESHEN_SETTLE)."""
+    return write_sessions(home, freshened_seed(seed), now, live_only=True)
+
+
 def write_files(home, files, now):
     """Plain files of the seed (Claude settings, a fake kiro-cli, reader state), relative to HOME, never outside it."""
     root = Path(home).resolve()

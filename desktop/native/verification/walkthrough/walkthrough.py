@@ -264,6 +264,7 @@ class Walkthrough:
         self.host, self.app, self.out = host, Path(app), Path(out)
         self.steps, self.seed, self.screen = steps, seed, screen
         self.pid = None
+        self.launched_at = None  # host.now() when the app was started (launch_app)
         self.remembered = None
         self.window_baseline = set()
         self.results, self.statuses = [], {}
@@ -432,7 +433,12 @@ class Walkthrough:
     def op_freshenSessions(self, _):
         """Rewrite the seed's live sessions to end minutesAgo before now (never after it), replacing their earlier rollouts:
         the live strip counts only sessions active in the last 5 minutes and none whose last activity is in the future."""
-        self.measures["liveSessions"] = len(dogfood_seed.write_sessions(self.home, self.seed, datetime.datetime.now(datetime.timezone.utc), live_only=True))
+        # The rewritten turns must start after the recording ledger did, or the models they carry never get a baseline.
+        if self.launched_at is not None:
+            wait = dogfood_seed.freshen_ready_after(self.seed) - (self.host.now() - self.launched_at)
+            if wait > 0:
+                self.host.sleep(wait)
+        self.measures["liveSessions"] = len(dogfood_seed.freshen_sessions(self.home, self.seed, datetime.datetime.now(datetime.timezone.utc)))
 
     def op_park(self, _):
         self.host.helper("move", *self.point(PARK))
@@ -1044,6 +1050,7 @@ def launch_app(host, walkthrough, exe, env, log, wait_reading=True):
     started = host.now()
     process = host.launch([str(exe)] + list(walkthrough.launch_args), env, log)
     walkthrough.pid = process.pid
+    walkthrough.launched_at = started
     first_window = first_reading = None
     deadline = started + 45
     while host.now() < deadline and process.poll() is None and (first_reading is None and wait_reading or first_window is None):

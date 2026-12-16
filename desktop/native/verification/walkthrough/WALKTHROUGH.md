@@ -143,7 +143,10 @@ can inspect each evidence gap. The `notch-geometry` job is described below.
   home directory itself, Codex scratch chats under `~/Documents/Codex/<date>/<slug>`, a `~/.codex/worktrees/<uuid>`
   worktree. A session's last activity is `minutesAgo` before the moment it is written (its turns end there, never
   after it). The `d-freshen` step (`freshenSessions`) rewrites the live ones against the step's own clock and removes
-  their earlier rollouts, so its live inputs are still within the five-minute activity window.
+  their earlier rollouts, so its live inputs are still within the five-minute activity window. The rewrite is one short
+  turn per session and waits until `FRESHEN_SETTLE` seconds plus the turn's length have passed since the launch: the
+  recording ledger drops a turn that started before it began, and a model with no counted turn gets no effort
+  comparison, so the knob would have no ladder.
 - A 30-day Codex history over four models and four project paths, imported before launch with
   `modelplan history --import --first-run --offline` (the first-run import path). The manifest checks that the CLI
   imported Codex turns.
