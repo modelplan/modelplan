@@ -1238,12 +1238,12 @@
                 "zh": ""
               },
               "label": {
-                "en": "7d",
+                "en": "wk",
                 "zh": "周余"
               },
               "labelLong": {
-                "en": "7d 99h",
-                "zh": "周 99时"
+                "en": "wk 5d",
+                "zh": "周 5天"
               },
               "value": {
                 "en": "64",
@@ -1286,12 +1286,12 @@
                 "zh": ""
               },
               "label": {
-                "en": "7d",
+                "en": "wk",
                 "zh": "周余"
               },
               "labelLong": {
-                "en": "7d 5.3d",
-                "zh": "周 5.3天"
+                "en": "wk 6d",
+                "zh": "周 6天"
               },
               "value": {
                 "en": "56",
@@ -1331,12 +1331,12 @@
                 "zh": ""
               },
               "label": {
-                "en": "7d",
+                "en": "wk",
                 "zh": "周余"
               },
               "labelLong": {
-                "en": "7d 5.9d",
-                "zh": "周 5.9天"
+                "en": "wk 6d",
+                "zh": "周 6天"
               },
               "value": {
                 "en": "88",
@@ -2283,7 +2283,7 @@
                 "zh": "恢复"
               },
               "labelLong": {
-                "en": "7d back",
+                "en": "wk back",
                 "zh": "周 恢复"
               },
               "value": {
@@ -2330,7 +2330,7 @@
                 "zh": "恢复"
               },
               "labelLong": {
-                "en": "7d back",
+                "en": "wk back",
                 "zh": "周 恢复"
               },
               "value": {
@@ -2376,7 +2376,7 @@
                 "zh": "恢复"
               },
               "labelLong": {
-                "en": "7d back",
+                "en": "wk back",
                 "zh": "周 恢复"
               },
               "value": {
@@ -3980,12 +3980,12 @@
                 "zh": ""
               },
               "label": {
-                "en": "reading",
-                "zh": "读取中"
+                "en": "",
+                "zh": ""
               },
               "labelLong": {
-                "en": "reading",
-                "zh": "读取中"
+                "en": "",
+                "zh": ""
               },
               "value": {
                 "en": "",
@@ -4022,12 +4022,12 @@
                 "zh": ""
               },
               "label": {
-                "en": "reading",
-                "zh": "读取中"
+                "en": "",
+                "zh": ""
               },
               "labelLong": {
-                "en": "reading",
-                "zh": "读取中"
+                "en": "",
+                "zh": ""
               },
               "value": {
                 "en": "",
@@ -6721,8 +6721,8 @@
                 "zh": "Kimi Code"
               },
               "plan": {
-                "en": "Kimi Code",
-                "zh": "Kimi Code"
+                "en": "",
+                "zh": ""
               },
               "label": {
                 "en": "7d",
@@ -6895,8 +6895,8 @@
                 "zh": "MiniMax"
               },
               "plan": {
-                "en": "MiniMax",
-                "zh": "MiniMax"
+                "en": "",
+                "zh": ""
               },
               "label": {
                 "en": "5h",
@@ -6948,8 +6948,8 @@
                 "zh": "DeepSeek API"
               },
               "plan": {
-                "en": "API · Pay as you go",
-                "zh": "API · 按量付费"
+                "en": "Pay as you go",
+                "zh": "按量付费"
               },
               "label": {
                 "en": "",
@@ -6968,8 +6968,8 @@
                 "zh": ""
               },
               "detail": {
-                "en": "balance · PAYG",
-                "zh": "余额 · 按量"
+                "en": "Balance",
+                "zh": "余额"
               },
               "mark": "none",
               "emphasis": "value",
@@ -7121,12 +7121,12 @@
                 "zh": ""
               },
               "label": {
-                "en": "7d",
+                "en": "wk",
                 "zh": "周余"
               },
               "labelLong": {
-                "en": "7d 99h",
-                "zh": "周 99时"
+                "en": "wk 5d",
+                "zh": "周 5天"
               },
               "value": {
                 "en": "64",
@@ -7168,12 +7168,12 @@
                 "zh": ""
               },
               "label": {
-                "en": "7d",
+                "en": "wk",
                 "zh": "周余"
               },
               "labelLong": {
-                "en": "7d 88h",
-                "zh": "周 88时"
+                "en": "wk 4d",
+                "zh": "周 4天"
               },
               "value": {
                 "en": "74",
@@ -7214,12 +7214,12 @@
                 "zh": ""
               },
               "label": {
-                "en": "7d",
+                "en": "wk",
                 "zh": "周余"
               },
               "labelLong": {
-                "en": "7d 40h",
-                "zh": "周 40时"
+                "en": "wk 2d",
+                "zh": "周 2天"
               },
               "value": {
                 "en": "34",
@@ -7260,12 +7260,12 @@
                 "zh": ""
               },
               "label": {
-                "en": "7d",
+                "en": "wk",
                 "zh": "周余"
               },
               "labelLong": {
-                "en": "7d 5.3d",
-                "zh": "周 5.3天"
+                "en": "wk 6d",
+                "zh": "周 6天"
               },
               "value": {
                 "en": "56",
@@ -7305,12 +7305,12 @@
                 "zh": ""
               },
               "label": {
-                "en": "7d",
+                "en": "wk",
                 "zh": "周余"
               },
               "labelLong": {
-                "en": "7d 5.9d",
-                "zh": "周 5.9天"
+                "en": "wk 6d",
+                "zh": "周 6天"
               },
               "value": {
                 "en": "88",
@@ -7395,16 +7395,16 @@
                 "zh": ""
               },
               "label": {
-                "en": "balance",
+                "en": "left",
                 "zh": "余额"
               },
               "labelLong": {
-                "en": "balance",
+                "en": "left",
                 "zh": "余额"
               },
               "value": {
-                "en": "$18.4",
-                "zh": "$18.4"
+                "en": "$18.46",
+                "zh": "$18.46"
               },
               "unit": {
                 "en": "",
@@ -9404,8 +9404,8 @@
                 "zh": "Kimi Code"
               },
               "plan": {
-                "en": "Kimi Code",
-                "zh": "Kimi Code"
+                "en": "",
+                "zh": ""
               },
               "label": {
                 "en": "7d",
@@ -9459,8 +9459,8 @@
                 "zh": "DeepSeek API"
               },
               "plan": {
-                "en": "API · Pay as you go",
-                "zh": "API · 按量付费"
+                "en": "Pay as you go",
+                "zh": "按量付费"
               },
               "label": {
                 "en": "",
@@ -9479,8 +9479,8 @@
                 "zh": ""
               },
               "detail": {
-                "en": "balance · PAYG",
-                "zh": "余额 · 按量"
+                "en": "Balance",
+                "zh": "余额"
               },
               "mark": "none",
               "emphasis": "value",
@@ -9759,8 +9759,8 @@
                 "zh": "Kimi Code"
               },
               "plan": {
-                "en": "Kimi Code",
-                "zh": "Kimi Code"
+                "en": "",
+                "zh": ""
               },
               "label": {
                 "en": "7d",
@@ -9814,8 +9814,8 @@
                 "zh": "DeepSeek API"
               },
               "plan": {
-                "en": "API · Pay as you go",
-                "zh": "API · 按量付费"
+                "en": "Pay as you go",
+                "zh": "按量付费"
               },
               "label": {
                 "en": "",
@@ -9834,8 +9834,8 @@
                 "zh": ""
               },
               "detail": {
-                "en": "balance · PAYG",
-                "zh": "余额 · 按量"
+                "en": "Balance",
+                "zh": "余额"
               },
               "mark": "none",
               "emphasis": "value",
@@ -9863,8 +9863,8 @@
                 "zh": "MiniMax"
               },
               "plan": {
-                "en": "MiniMax",
-                "zh": "MiniMax"
+                "en": "",
+                "zh": ""
               },
               "label": {
                 "en": "5h",
@@ -10050,12 +10050,12 @@
                 "zh": ""
               },
               "label": {
-                "en": "7d",
+                "en": "wk",
                 "zh": "周余"
               },
               "labelLong": {
-                "en": "7d 99h",
-                "zh": "周 99时"
+                "en": "wk 5d",
+                "zh": "周 5天"
               },
               "value": {
                 "en": "64",
@@ -10098,12 +10098,12 @@
                 "zh": ""
               },
               "label": {
-                "en": "7d",
+                "en": "wk",
                 "zh": "周余"
               },
               "labelLong": {
-                "en": "7d 5.3d",
-                "zh": "周 5.3天"
+                "en": "wk 6d",
+                "zh": "周 6天"
               },
               "value": {
                 "en": "56",
@@ -10143,12 +10143,12 @@
                 "zh": ""
               },
               "label": {
-                "en": "7d",
+                "en": "wk",
                 "zh": "周余"
               },
               "labelLong": {
-                "en": "7d 5.9d",
-                "zh": "周 5.9天"
+                "en": "wk 6d",
+                "zh": "周 6天"
               },
               "value": {
                 "en": "88",
@@ -10235,12 +10235,12 @@
                 "zh": ""
               },
               "label": {
-                "en": "7d",
+                "en": "wk",
                 "zh": "周余"
               },
               "labelLong": {
-                "en": "7d 88h",
-                "zh": "周 88时"
+                "en": "wk 4d",
+                "zh": "周 4天"
               },
               "value": {
                 "en": "74",
@@ -10281,12 +10281,12 @@
                 "zh": ""
               },
               "label": {
-                "en": "7d",
+                "en": "wk",
                 "zh": "周余"
               },
               "labelLong": {
-                "en": "7d 40h",
-                "zh": "周 40时"
+                "en": "wk 2d",
+                "zh": "周 2天"
               },
               "value": {
                 "en": "34",
@@ -10326,16 +10326,16 @@
                 "zh": ""
               },
               "label": {
-                "en": "balance",
+                "en": "left",
                 "zh": "余额"
               },
               "labelLong": {
-                "en": "balance",
+                "en": "left",
                 "zh": "余额"
               },
               "value": {
-                "en": "$18.4",
-                "zh": "$18.4"
+                "en": "$18.46",
+                "zh": "$18.46"
               },
               "unit": {
                 "en": "",
