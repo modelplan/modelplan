@@ -85,7 +85,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
           after(c, c.root, 300, () => { delete c.root.dataset.selfTest; });
         }
       }
-      else { c.formMotion?.cancel(); c.screenMotion?.cancel(); resetTape(c); c.refresh(); }
+      else { resetDial(); c.formMotion?.cancel(); c.screenMotion?.cancel(); resetTape(c); c.refresh(); }
     },
     nextDeadline() {
       if (!c.model) return null;

@@ -245,12 +245,12 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
   border-radius:7px; background:var(--te-frame); color:var(--te-ink); overflow:hidden;
   font:500 11px/1.2 var(--te-font) }
 .te-deck[data-form=deck] .te-screen { box-shadow:var(--te-deck-frame-shadow) }
-.te-deck .te-top, .te-deck .te-lower { background:var(--te-glass); padding:0 5px 0 30px; overflow:auto }
-.te-deck .te-top { position:relative; height:232px }
+.te-deck :is(.te-top,.te-snapshot-top), .te-deck :is(.te-lower,.te-snapshot-lower) { background:var(--te-glass); padding:0 5px 0 30px; overflow:auto }
+.te-deck :is(.te-top,.te-snapshot-top) { position:relative; height:232px }
 /* G: the title line stands at y 96-97, x 114-550, #222221; the title row has no tint. */
-.te-deck .te-screen-title { height:41px; margin:0 1px -1px -24px; padding-left:24px; padding-right:1px; position:relative;
+.te-deck :is(.te-screen-title,.te-snapshot-screen-title) { height:41px; margin:0 1px -1px -24px; padding-left:24px; padding-right:1px; position:relative;
   display:flex; align-items:center; justify-content:space-between; border-bottom:1px solid var(--te-empty) }
-.te-deck .te-screen-title > b { font:var(--te-title-type) }
+.te-deck :is(.te-screen-title,.te-snapshot-screen-title) > b { font:var(--te-title-type) }
 /* The prototype's own text rendering: without it every glyph is 25-29 % too heavy on the native shell (A). Covers the Deck, the Glance
    and the panels: they all share the .te-deck root. */
 .te-deck { -webkit-font-smoothing:antialiased }
@@ -259,33 +259,37 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
   background:linear-gradient(rgba(255,255,255,.035), rgba(255,255,255,0) 28%) }
 .te-deck .te-dot::after { content:''; position:absolute; inset:4px; pointer-events:none;
   background:linear-gradient(rgba(255,255,255,.035), rgba(255,255,255,0) 28%) }
+.te-deck .te-model-window { position:relative }
+/* D26 prototype: the empty-sessions line stands at y 64, 24 below the title line (it sat right under it). */
+.te-deck .te-where-empty { margin:14px 0 0 }
+.te-deck .te-ghost { position:absolute!important; z-index:-1; pointer-events:none; overflow:hidden; box-sizing:border-box }
 /* The Glance header keeps its own title size. */
-.te-deck[data-form=glance] .te-screen-title > b { font:700 14px/1.2 var(--te-font) }
-.te-deck .te-screen-title::before { content:''; position:absolute; width:3px; height:20px; left:-7px; top:10px; background:var(--te-ink) }
-.te-deck .te-screen-title small, .te-deck .te-column-labels, .te-deck .te-muted { color:var(--te-muted); font:inherit }
+.te-deck[data-form=glance] :is(.te-screen-title,.te-snapshot-screen-title) > b { font:700 14px/1.2 var(--te-font) }
+.te-deck :is(.te-screen-title,.te-snapshot-screen-title)::before { content:''; position:absolute; width:3px; height:20px; left:-7px; top:10px; background:var(--te-ink) }
+.te-deck :is(.te-screen-title,.te-snapshot-screen-title) small, .te-deck .te-column-labels, .te-deck .te-muted { color:var(--te-muted); font:inherit }
 .te-deck .te-column-labels { position:absolute; left:30px; right:5px; top:0; height:40px; pointer-events:none }
 .te-deck .te-column-labels, .te-deck .te-reading { display:grid; grid-template-columns:100px repeat(3, minmax(0,1fr)); gap:8px; align-items:center }
 .te-deck .te-column-labels small { font:inherit }
-.te-deck .te-top:has([data-role=page-index]) .te-column-labels { right:31px }
+.te-deck :is(.te-top,.te-snapshot-top):has([data-role=page-index]) .te-column-labels { right:31px }
 .te-deck .te-reading { min-height:var(--te-quota-row-height); position:relative }
 /* D24 rowFrame starts 40 pt below the glass and advances 48 pt per subscription. */
-.te-deck:not([data-form=glance]) .te-top[data-single=false] > :is(.te-reading, .te-first-row) {
+.te-deck:not([data-form=glance]) :is(.te-top,.te-snapshot-top)[data-single=false] > :is(.te-reading, .te-first-row) {
   height:var(--te-quota-row-height); grid-template-rows:minmax(0,1fr);
 }
-.te-deck:not([data-form=glance]) .te-top[data-single=false] > .te-reading .te-value small:not(.te-overage-reset) {
+.te-deck:not([data-form=glance]) :is(.te-top,.te-snapshot-top)[data-single=false] > .te-reading .te-value small:not(.te-overage-reset) {
   white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
 }
 /* Fill an unused neighbouring window column before wrapping an overage reset. */
-.te-deck:not([data-form=glance]) .te-top[data-single=false] > .te-reading .te-value:has(.te-overage-reset) {
+.te-deck:not([data-form=glance]) :is(.te-top,.te-snapshot-top)[data-single=false] > .te-reading .te-value:has(.te-overage-reset) {
   gap:1px; padding-block:0;
 }
-.te-deck:not([data-form=glance]) .te-top[data-single=false] > .te-reading .te-overage-reset {
+.te-deck:not([data-form=glance]) :is(.te-top,.te-snapshot-top)[data-single=false] > .te-reading .te-overage-reset {
   overflow-wrap:anywhere; line-height:14px; /* descenders: the g of "Overage" was cut at 10px */
 }
-.te-deck:not([data-form=glance]) .te-top[data-single=false] > .te-reading .te-value:has(+ .te-missing) .te-overage-reset {
+.te-deck:not([data-form=glance]) :is(.te-top,.te-snapshot-top)[data-single=false] > .te-reading .te-value:has(+ .te-missing) .te-overage-reset {
   width:calc(200% + 8px);
 }
-.te-deck .te-top[data-single=true] .te-reading strong { grid-column:1 / -1; padding:10px 0 8px }
+.te-deck :is(.te-top,.te-snapshot-top)[data-single=true] .te-reading strong { grid-column:1 / -1; padding:10px 0 8px }
 .te-deck .te-reading.te-window-list { display:block }
 .te-deck .te-reading:has(> strong + .te-missing) > strong { grid-column:1 / 3 }
 .te-deck .te-reading > strong + .te-missing { display:none }
@@ -324,54 +328,54 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-bar i { background:#3c3c3a; position:relative }
 .te-deck .te-bar .lit { background:currentColor }
 .te-deck .te-bar .needle::after { content:''; position:absolute; left:50%; top:-2px; width:1.5px; height:8px; background:var(--te-ink) }
-.te-deck .te-lower { position:relative; height:120px; padding-top:5px }
-.te-deck .te-lower h2 { display:flex; align-items:center; gap:5px; font:700 14px/1.15 var(--te-font); margin:2px 0 4px }
-.te-deck .te-lower h2[data-available] { display:block; white-space:nowrap; overflow:hidden }
-.te-deck .te-lower h2 small { margin-left:auto; color:var(--te-muted); font-size:11px; font-weight:500 }
-.te-deck .te-lower .te-quota-conclusion { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.te-deck :is(.te-lower,.te-snapshot-lower) { position:relative; height:120px; padding-top:5px }
+.te-deck :is(.te-lower,.te-snapshot-lower) h2 { display:flex; align-items:center; gap:5px; font:700 14px/1.15 var(--te-font); margin:2px 0 4px }
+.te-deck :is(.te-lower,.te-snapshot-lower) h2[data-available] { display:block; white-space:nowrap; overflow:hidden }
+.te-deck :is(.te-lower,.te-snapshot-lower) h2 small { margin-left:auto; color:var(--te-muted); font-size:11px; font-weight:500 }
+.te-deck :is(.te-lower,.te-snapshot-lower) .te-quota-conclusion { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .te-deck .te-gap-caption > span { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .te-deck .te-gap-caption > small { flex:none; white-space:nowrap }
-.te-deck .te-lower p { margin:4px 0 }
-.te-deck .te-top[data-usage=true] .te-screen-title { height:41px }
-.te-deck .te-top[data-usage=true] .te-screen-title b { color:var(--te-ink); font:700 11px/1.2 var(--te-font) }
-.te-deck .te-usage-labels, .te-deck .te-usage-row { display:grid; grid-template-columns:88px minmax(0,1fr) 84px 80px; gap:8px }
-.te-deck:lang(en) :is(.te-usage-labels,.te-usage-row) { grid-template-columns:88px minmax(0,1fr) 108px 80px }
-.te-deck .te-usage-labels { position:absolute; left:30px; right:5px; top:0; height:40px; align-items:center; pointer-events:none }
-.te-deck .te-usage-labels small { color:var(--te-muted); font:500 11px/1.2 var(--te-font) }
+.te-deck :is(.te-lower,.te-snapshot-lower) p { margin:4px 0 }
+.te-deck :is(.te-top,.te-snapshot-top)[data-usage=true] :is(.te-screen-title,.te-snapshot-screen-title) { height:41px }
+.te-deck :is(.te-top,.te-snapshot-top)[data-usage=true] :is(.te-screen-title,.te-snapshot-screen-title) b { color:var(--te-ink); font:700 11px/1.2 var(--te-font) }
+.te-deck :is(.te-usage-labels,.te-snapshot-usage-labels,.te-usage-row,.te-snapshot-usage-row) { display:grid; grid-template-columns:88px minmax(0,1fr) 84px 80px; gap:8px }
+.te-deck:lang(en) :is(.te-usage-labels,.te-snapshot-usage-labels,.te-usage-row,.te-snapshot-usage-row) { grid-template-columns:88px minmax(0,1fr) 108px 80px }
+.te-deck :is(.te-usage-labels,.te-snapshot-usage-labels) { position:absolute; left:30px; right:5px; top:0; height:40px; align-items:center; pointer-events:none }
+.te-deck :is(.te-usage-labels,.te-snapshot-usage-labels) small { color:var(--te-muted); font:500 11px/1.2 var(--te-font) }
 .te-deck .te-usage-header-meta { display:flex; gap:8px; align-items:baseline; white-space:nowrap }
-.te-deck .te-usage-row { align-items:start; min-height:48px; padding-top:4px; border-bottom:1px solid var(--te-empty) }
+.te-deck :is(.te-usage-row,.te-snapshot-usage-row) { align-items:start; min-height:48px; padding-top:4px; border-bottom:1px solid var(--te-empty) }
 .te-deck .te-usage-name { position:relative; min-width:0; white-space:nowrap; padding-right:4px }
 .te-deck .te-usage-name .te-vendor { position:absolute; top:1px; left:-22px }
 .te-deck .te-usage-name b { color:var(--te-ink); font:700 14px/20px var(--te-font) }
-.te-deck .te-usage-row small, .te-deck .te-usage-row .te-muted {
+.te-deck :is(.te-usage-row,.te-snapshot-usage-row) small, .te-deck :is(.te-usage-row,.te-snapshot-usage-row) .te-muted {
   display:block; white-space:nowrap; color:var(--te-muted); font:500 11px/1.2 var(--te-font) }
 .te-deck .te-usage-name small { margin-top:6px }
-.te-deck .te-usage-row .te-usage-price b { color:var(--te-muted); font:500 11px/24px var(--te-font) }
+.te-deck :is(.te-usage-row,.te-snapshot-usage-row) .te-usage-price b { color:var(--te-muted); font:500 11px/24px var(--te-font) }
 .te-deck .te-usage-caption { display:flex; gap:6px }
-.te-deck .te-usage-row .te-muted { padding-top:6px }
+.te-deck :is(.te-usage-row,.te-snapshot-usage-row) .te-muted { padding-top:6px }
 .te-deck .te-usage-name .star { color:var(--te-accent); font-style:normal }
 .te-deck [data-role=te-usage-trend] { display:block; width:min(100%,96px); height:20px; margin-top:3px; fill:var(--te-rule) }
 .te-deck [data-role=te-usage-trend] :is([data-current=true],[data-last=true]) { fill:var(--te-ink) }
-.te-deck .te-usage-row .te-value { color:var(--te-ink) }
-.te-deck .te-usage-row.stale .te-value { color:var(--te-muted) }
-.te-deck .te-usage-chart h2 { margin-top:4px; margin-bottom:10px; white-space:nowrap; font:700 14px/1.2 var(--te-font) }
-.te-deck .te-usage-chart[data-peak=true] h2 { margin-bottom:4px }
+.te-deck :is(.te-usage-row,.te-snapshot-usage-row) .te-value { color:var(--te-ink) }
+.te-deck :is(.te-usage-row,.te-snapshot-usage-row).stale .te-value { color:var(--te-muted) }
+.te-deck :is(.te-usage-chart,.te-snapshot-usage-chart) h2 { margin-top:4px; margin-bottom:10px; white-space:nowrap; font:700 14px/1.2 var(--te-font) }
+.te-deck :is(.te-usage-chart,.te-snapshot-usage-chart)[data-peak=true] h2 { margin-bottom:4px }
 .te-deck .te-usage-peak { position:absolute; right:5px; bottom:1px; color:var(--te-muted); font:500 11px/1.2 var(--te-font) }
 .te-deck .te-usage-bars { display:flex; white-space:nowrap }
-.te-deck .te-usage-slot { position:relative; display:grid; grid-template-rows:66px 18px; justify-items:center;
+.te-deck :is(.te-usage-slot,.te-snapshot-usage-slot) { position:relative; display:grid; grid-template-rows:66px 18px; justify-items:center;
   flex:1 1 0; min-width:0; color:var(--te-muted); font:500 11px/18px var(--te-font) }
-.te-deck .te-usage-chart[data-peak=true] .te-usage-slot { grid-template-rows:52px 18px }
-.te-deck .te-usage-slot[data-peak=true]::before { content:''; position:absolute; inset:0 0 18px;
+.te-deck :is(.te-usage-chart,.te-snapshot-usage-chart)[data-peak=true] :is(.te-usage-slot,.te-snapshot-usage-slot) { grid-template-rows:52px 18px }
+.te-deck :is(.te-usage-slot,.te-snapshot-usage-slot)[data-peak=true]::before { content:''; position:absolute; inset:0 0 18px;
   background:repeating-linear-gradient(135deg,transparent 0 2.8px,var(--te-rule) 2.8px 4px) }
-.te-deck .te-usage-slot [data-role=te-usage-bar] { align-self:end; position:relative; width:62%;
+.te-deck :is(.te-usage-slot,.te-snapshot-usage-slot) [data-role=te-usage-bar] { align-self:end; position:relative; width:62%;
   height:max(1px,var(--te-bar-height)); background:#5a5a57 }
-.te-deck[data-contrast=true] .te-usage-slot [data-role=te-usage-bar]:not([data-future=true]):not([data-current=true]) { background:var(--te-muted) }
-.te-deck .te-usage-slot [data-current=true] { background:var(--te-ink) }
-.te-deck .te-usage-slot [data-current=true] + span { color:var(--te-ink) }
-.te-deck .te-usage-slot [data-future=true] { background:var(--te-rule) }
-.te-deck .te-lower button { color:var(--te-glass); background:var(--te-ink); border:1px solid var(--te-ink); border-radius:0;
+.te-deck[data-contrast=true] :is(.te-usage-slot,.te-snapshot-usage-slot) [data-role=te-usage-bar]:not([data-future=true]):not([data-current=true]) { background:var(--te-muted) }
+.te-deck :is(.te-usage-slot,.te-snapshot-usage-slot) [data-current=true] { background:var(--te-ink) }
+.te-deck :is(.te-usage-slot,.te-snapshot-usage-slot) [data-current=true] + span { color:var(--te-ink) }
+.te-deck :is(.te-usage-slot,.te-snapshot-usage-slot) [data-future=true] { background:var(--te-rule) }
+.te-deck :is(.te-lower,.te-snapshot-lower) button { color:var(--te-glass); background:var(--te-ink); border:1px solid var(--te-ink); border-radius:0;
   font:700 11px/1 var(--te-font); padding:3px 6px; margin:4px 6px 0 0; cursor:pointer }
-.te-deck .te-lower button.te-outline { color:var(--te-ink); background:transparent }
+.te-deck :is(.te-lower,.te-snapshot-lower) button.te-outline { color:var(--te-ink); background:transparent }
 .te-deck .te-tape-note { height:13px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
 .te-deck .te-tape-note .te-warning { margin-right:4px }
 .te-deck .te-time { top:4px; position:relative; height:auto; min-height:31px; margin-left:-22px; padding:3px 0 3px 22px;
@@ -389,7 +393,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-tape-track .te-tape-gap { height:7px; border:1px solid var(--te-rule);
   background:repeating-linear-gradient(135deg,transparent 0 3px,var(--te-muted) 3px 4px,transparent 4px 7px) }
 .te-deck .te-tape-track .te-tape-reset { width:5px; height:6px; margin-left:-2px; top:6px; border-left:1px solid var(--te-muted) }
-.te-deck .te-lower button.te-tape-announced { background:var(--te-glass); width:8px; height:8px; padding:0; margin:0;
+.te-deck :is(.te-lower,.te-snapshot-lower) button.te-tape-announced { background:var(--te-glass); width:8px; height:8px; padding:0; margin:0;
   position:absolute; top:-1px; transform:translateX(-50%) rotate(45deg) }
 /* D24 screen glass y=56, separator y=280.5, first lane centre y=302, x=104…442. */
 .te-deck .te-time[data-range="30d"] { top:4px; padding-top:1px; padding-right:1px }
@@ -423,11 +427,29 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
   padding:2px 5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; z-index:2 }
 .te-deck .te-tape-preview { position:absolute; right:5px; top:3px; background:var(--te-glass); padding-left:4px }
 .te-deck .te-tape-preview button { margin:0 0 0 4px }
-.te-deck .te-comparison { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-top:8px }
-.te-deck .te-comparison + p { white-space:nowrap }
-.te-deck .te-comparison > div { display:grid; grid-template-columns:auto 1fr; gap:4px }
-.te-deck .te-comparison .te-bar { grid-column:1 / -1; width:100%; height:6px }
-.te-deck .te-comparison .needle::after { width:100%; height:100%; inset:0; background:none; outline:1px solid var(--te-accent) }
+/* D26 compare19: a plate and the model, three 140 px columns (value, 12 cells with the accent frame on the current tier, its name, its basis). */
+/* Ruling 1216 A1/A6 (screen coordinates, origin at the glass corner, lower glass at y 232): a 1 px #222221 rule across the glass at y 233-234 under the chart;
+   baselines plate and name 253 (plate 240-255), caption 276, value 304, bar y 314-319 with the accent frame at 312.5-320.5, now 333, basis 348.
+   The head selector carries h2 so it beats :is(.te-lower,.te-snapshot-lower) h2 (its gap, margin and line-height used to win). */
+.te-deck :is(.te-top,.te-snapshot-top)[data-models=true] + :is(.te-lower,.te-snapshot-lower)::before { content:''; position:absolute; left:0; right:0; top:1px; height:1px; background:#222221; pointer-events:none }
+.te-deck :is(.te-lower,.te-snapshot-lower) h2.te-compare-head { align-items:baseline; gap:10px; margin:3px 0 0; height:15px; line-height:15px }
+.te-deck .te-compare-head .te-badge { box-sizing:border-box; align-self:flex-start; height:15px; padding:2.5px 5px 0; line-height:10.8px; font-size:11px }
+.te-deck .te-compare-head .te-compare-name { position:relative; top:1px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.te-deck .te-compare-head small { position:relative; top:1px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:10px }
+.te-deck .te-comparison { --te-comparison-width:131px; display:grid; grid-template-columns:repeat(3,140px); margin-top:11px }
+.te-deck .te-comparison > div { position:relative; display:block; width:var(--te-comparison-width); height:84px }
+.te-deck .te-comparison > div > span:not(.te-bar) { position:absolute; left:0; top:0.01px; display:block; height:12px; color:var(--te-muted); font:500 11px/12px var(--te-font) }
+.te-deck .te-comparison [data-role=comparison-value] { position:absolute; left:0; top:21px; display:block; height:22px; font:700 19px/22px var(--te-font) }
+.te-deck .te-comparison .te-bar { position:absolute; left:0; top:48px; display:grid; width:var(--te-comparison-width); height:5px; grid-template-columns:repeat(12,10px); gap:1px }
+/* The unlit cells and the white lit cells come from .te-bar (#1879 F); a rule here would beat .lit and leave the compare bars empty. */
+.te-deck .te-comparison .needle::after { left:-1.5px; top:-1.5px; width:13px; height:8px; background:none; outline:none; border:1.2px solid var(--te-accent); box-sizing:border-box }
+.te-deck .te-comparison em { position:absolute; top:57.01px; left:var(--te-baseline-position); transform:translateX(-50%); color:var(--te-accent); font:500 11px/12px var(--te-font); font-style:normal; white-space:nowrap }
+/* A long recommendation label stays in its column even when the reference cell is near either edge. */
+.te-deck .te-comparison em.te-recommended-basis {
+  transform:translateX(clamp(calc(0px - var(--te-baseline-position)), -50%, calc(var(--te-comparison-width) - var(--te-baseline-position) - 100%)));
+}
+.te-deck .te-comparison em .star { color:var(--te-accent) }
+.te-deck .te-comparison > div > small { position:absolute; left:0; top:72.01px; color:var(--te-muted); font:500 11px/12px var(--te-font); white-space:nowrap }
 .te-deck .te-reminders { list-style:none; padding:0; margin:9px 0 }
 .te-deck .te-reminders li { display:grid; grid-template-columns:14px minmax(0,1fr) auto; align-items:baseline; gap:5px;
   min-height:22px; color:var(--te-muted); font:500 12px/1.35 var(--te-font) }
@@ -444,8 +466,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
   background:none; color:var(--te-ink); font:700 11px/1.35 var(--te-font) }
 .te-deck .te-reminder-action span { visibility:hidden }
 .te-deck .te-reminder-action:focus-visible span { visibility:visible }
-.te-deck .te-screen[data-consent=true] .te-top[data-single=true] { height:96px }
-.te-deck .te-screen[data-consent=true] .te-top[data-single=true] + .te-lower { height:256px; padding-top:10px }
+.te-deck .te-screen[data-consent=true] :is(.te-top,.te-snapshot-top)[data-single=true] { height:96px }
+.te-deck .te-screen[data-consent=true] :is(.te-top,.te-snapshot-top)[data-single=true] + :is(.te-lower,.te-snapshot-lower) { height:256px; padding-top:10px }
 .te-deck .te-focused-consent { display:flex; align-items:center; min-height:48px; white-space:nowrap }
 .te-deck .te-first-row { display:grid; grid-template-columns:18px 100px 1fr; align-items:center; gap:8px; min-height:44px }
 .te-deck .te-first-row button { white-space:nowrap }
@@ -553,8 +575,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-dial-index { transform:rotate(var(--te-detent,0deg)); transition:transform var(--te-knob-motion) }
 .te-deck .te-dial-index i { position:absolute; left:32.8px; top:14px; width:2.4px; height:12px; border-radius:1.2px; background:var(--te-knob-pointer) }
 .te-deck[data-reduce-motion=true] .te-dial-index { transition:none }
-.te-deck .te-top[data-where=true] .te-screen-title { height:41px }
-.te-deck .te-top[data-where=true] .te-screen-title b { color:var(--te-ink); font:700 11px/1.2 var(--te-font) }
+.te-deck :is(.te-top,.te-snapshot-top)[data-where=true] :is(.te-screen-title,.te-snapshot-screen-title) { height:41px }
+.te-deck :is(.te-top,.te-snapshot-top)[data-where=true] :is(.te-screen-title,.te-snapshot-screen-title) b { color:var(--te-ink); font:700 11px/1.2 var(--te-font) }
 .te-deck .te-where-labels, .te-deck .te-where-session { display:grid; grid-template-columns:minmax(124px,1fr) 88px 120px 66px; gap:4px }
 .te-deck .te-where-labels { position:absolute; left:30px; right:5px; top:0; height:40px; align-items:center; pointer-events:none }
 .te-deck .te-where-session { min-height:48px; padding-top:4px; align-items:baseline; border-bottom:1px solid var(--te-empty) }
@@ -574,14 +596,22 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-where-projects li b, .te-deck .te-where-projects li strong {
   color:var(--te-ink); font:700 11px/16px var(--te-font); white-space:nowrap; overflow:auto }
 .te-deck .te-where-projects li strong, .te-deck .te-where-labels small:last-child { text-align:right }
-.te-deck .te-top:has([data-role=page-index]) .te-where-labels small:last-child { padding-right:26px }
+.te-deck :is(.te-top,.te-snapshot-top):has([data-role=page-index]) .te-where-labels small:last-child { padding-right:26px }
 .te-deck .te-where-session .te-reading-clip { justify-content:flex-end }
-.te-deck .te-top[data-models=true] .te-screen-title { height:41px }
-.te-deck .te-top[data-models=true] .te-screen-title b { color:var(--te-ink); min-width:0; overflow:hidden; text-overflow:ellipsis;
+.te-deck :is(.te-top,.te-snapshot-top)[data-models=true] :is(.te-screen-title,.te-snapshot-screen-title) { height:41px }
+.te-deck :is(.te-top,.te-snapshot-top)[data-models=true] :is(.te-screen-title,.te-snapshot-screen-title) b { color:var(--te-ink); min-width:0; overflow:hidden; text-overflow:ellipsis;
   white-space:nowrap; font:700 11px/1.2 var(--te-font) }
-.te-deck .te-effort-map { display:block; width:100%; max-height:192px; color:var(--te-muted) }
+.te-deck .te-effort-map { display:block; width:100%; height:192px; color:var(--te-muted) }
 .te-deck .te-effort-map polyline { stroke:currentColor; stroke-width:1; fill:none }
-.te-deck .te-effort-map .guide { stroke:var(--te-rule) }
+/* Ruling 1216 A5 (prototype map19 / map3d19): quiet grid so the data lines lead; the vertical axis of the 3D view is the brightest of them. */
+.te-deck .te-effort-map .guide { stroke:#1e1e20 }
+.te-deck .te-effort-map .axis { stroke:#3d3d3b }
+.te-deck .te-effort-map[data-view=wireframe] .guide { stroke:#2a2a2c }
+.te-deck .te-effort-map[data-view=wireframe] .axis { stroke:#5a5a57 }
+.te-deck .te-effort-map ellipse { fill:none; stroke:currentColor; stroke-width:1 }
+.te-deck .te-effort-map .te-pole { stroke-width:1 }
+.te-deck .te-effort-map .secondary .te-pole { stroke-dasharray:2 3 }
+.te-deck .te-effort-map[data-view=wireframe] .secondary > polyline:not(.te-pole) { stroke-dasharray:1.5 3 }
 .te-deck .te-effort-map .focus { color:var(--te-ink) }
 .te-deck .te-effort-map .focus > polyline { stroke-width:1.6 }
 .te-deck .te-effort-map .secondary { color:var(--te-muted); opacity:.75 }
@@ -592,6 +622,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-effort-map circle.preview { stroke:var(--te-ink); stroke-width:2 }
 .te-deck .te-effort-map text { fill:var(--te-muted); font:500 11px var(--te-font) }
 .te-deck .te-effort-map text.model-name { fill:var(--te-ink); font-weight:700 }
+.te-deck .te-effort-map .focus text.model-name { fill:#f0f0ec }
 .te-deck .te-effort-map tspan.star { fill:var(--te-accent); font-weight:700 }
 
 .te-deck .te-effort-map .frontier { stroke-dasharray:3 3 }
@@ -601,9 +632,6 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
   gap:8px; padding-left:8px; text-align:right }
 .te-deck .te-map-header small { color:var(--te-muted); font:500 11px/1.2 var(--te-font); white-space:nowrap }
 .te-deck .te-badge .star { color:var(--te-accent); font-style:normal }
-.te-deck .te-top[data-models=true] + .te-lower .te-comparison > div { grid-template-columns:1fr; gap:3px }
-.te-deck .te-top[data-models=true] + .te-lower .te-comparison > div > span:first-child { color:var(--te-muted) }
-.te-deck .te-top[data-models=true] + .te-lower [data-role=comparison-value] { font:700 19px/20px var(--te-font) }
 #cockpit.te-panel { width:456px; height:416px; padding:16px 20px }
 #cockpit.te-panel[data-panel=about] { width:360px; height:332px }
 .te-panel > header { display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; height:24px }
@@ -696,8 +724,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-tour-border { z-index:17; border:1px solid var(--te-accent) }
 .te-deck[data-tour-step="0"] .te-tour-shade { inset:0; background:rgb(4 7 8 / .54); box-shadow:none }
 .te-deck[data-tour-step] .te-screen { z-index:16 }
-.te-deck[data-tour-step] .te-lower > * { visibility:hidden }
-.te-deck[data-tour-step="4"] .te-lower .te-time { position:absolute; top:57px; left:30px; right:5px; padding-block:0; visibility:visible }
+.te-deck[data-tour-step] :is(.te-lower,.te-snapshot-lower) > * { visibility:hidden }
+.te-deck[data-tour-step="4"] :is(.te-lower,.te-snapshot-lower) .te-time { position:absolute; top:57px; left:30px; right:5px; padding-block:0; visibility:visible }
 .te-deck[data-tour-step="3"] .te-dial { opacity:1 }
 .te-tour { position:absolute; top:242px; left:34px; right:9px; color:var(--te-ink) }
 .te-tour h2 { margin:0 0 5px; font:700 14px/18px var(--te-font); outline:none }
@@ -737,22 +765,22 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck[data-form=glance] [data-role=te-expand] { left:264px; top:12px; height:24px; display:inline-flex; justify-content:center; align-items:center; gap:5px;
   padding:0; white-space:nowrap }
 .te-deck[data-form=glance] .te-screen { left:12px; top:44px; width:328px; height:340px }
-.te-deck[data-form=glance] .te-top { height:232px; border-radius:4px 4px 0 0 }
-.te-deck[data-form=glance] .te-top:has(.te-glance-row) { padding-inline:0 }
-.te-deck[data-form=glance] .te-top:has(.te-glance-row) > .te-reading { margin-inline:30px 14px }
-.te-deck[data-form=glance] .te-screen-title {
+.te-deck[data-form=glance] :is(.te-top,.te-snapshot-top) { height:232px; border-radius:4px 4px 0 0 }
+.te-deck[data-form=glance] :is(.te-top,.te-snapshot-top):has(.te-glance-row) { padding-inline:0 }
+.te-deck[data-form=glance] :is(.te-top,.te-snapshot-top):has(.te-glance-row) > .te-reading { margin-inline:30px 14px }
+.te-deck[data-form=glance] :is(.te-screen-title,.te-snapshot-screen-title) {
   height:40px; margin-inline:-30px -5px; margin-bottom:0; padding:0 14px 8px; background:none; border:0;
 }
-.te-deck[data-form=glance] .te-top:has(.te-glance-row) .te-screen-title { margin:0 }
-.te-deck[data-form=glance] .te-screen-title::before { left:0; top:8px; height:18px }
-.te-deck[data-form=glance] .te-screen-title::after { content:''; position:absolute; left:10px; right:10px; top:32px; height:1px; background:var(--te-empty) }
+.te-deck[data-form=glance] :is(.te-top,.te-snapshot-top):has(.te-glance-row) :is(.te-screen-title,.te-snapshot-screen-title) { margin:0 }
+.te-deck[data-form=glance] :is(.te-screen-title,.te-snapshot-screen-title)::before { left:0; top:8px; height:18px }
+.te-deck[data-form=glance] :is(.te-screen-title,.te-snapshot-screen-title)::after { content:''; position:absolute; left:10px; right:10px; top:32px; height:1px; background:var(--te-empty) }
 .te-deck[data-form=glance] button[data-role=page-index] { min-height:24px; padding:0 4px; border:0; background:none;
   color:var(--te-ink); font:500 11px/1.2 var(--te-font); white-space:nowrap; cursor:pointer }
-.te-deck[data-form=glance] .te-lower { height:100px; padding:0 14px; border-radius:0 0 4px 4px }
-.te-deck[data-form=glance] .te-lower:has(.te-glance-conclusion)::before {
+.te-deck[data-form=glance] :is(.te-lower,.te-snapshot-lower) { height:100px; padding:0 14px; border-radius:0 0 4px 4px }
+.te-deck[data-form=glance] :is(.te-lower,.te-snapshot-lower):has(.te-glance-conclusion)::before {
   content:''; position:absolute; left:10px; right:10px; top:0; height:1px; background:var(--te-empty);
 }
-.te-deck[data-form=glance] .te-lower .te-glance-conclusion {
+.te-deck[data-form=glance] :is(.te-lower,.te-snapshot-lower) .te-glance-conclusion {
   display:flex; height:24px; margin:0; padding-top:4px; white-space:nowrap; overflow:hidden; gap:4px;
 }
 .te-deck[data-form=glance] .te-glance-conclusion i { flex:none; width:12px; font-style:normal }
@@ -834,10 +862,10 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-quota-home-row > .te-home-quota-cell { grid-column:2; grid-row:1; min-width:0 }
 .te-deck .te-quota-home-row > .te-home-quota-cell + .te-home-quota-cell { grid-column:3 }
 .te-deck .te-quota-home-row > .te-home-usage-value { grid-column:4; grid-row:1; height:var(--te-quota-row-height) }
-.te-deck[data-form=deck] .te-top > [data-lcd-key] {
+.te-deck[data-form=deck] :is(.te-top,.te-snapshot-top) > [data-lcd-key] {
   position:relative; margin-inline:-30px -5px; padding-inline:30px 5px;
 }
-.te-deck .te-top > [data-lcd-key]::before {
+.te-deck :is(.te-top,.te-snapshot-top) > [data-lcd-key]::before {
   content:''; position:absolute; pointer-events:none; left:0; top:var(--te-home-use-inset);
   width:var(--te-home-active-width); height:var(--te-home-active-height); background:var(--te-home-marker, transparent);
 }
@@ -846,18 +874,18 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
   width:var(--te-home-tick-width); height:var(--te-home-tick-height);
   background:var(--te-home-marker, var(--te-rule));
 }
-.te-deck .te-top > [data-lcd-key]:is(:hover,:focus-within),
-.te-deck:has([data-role=te-subscription][data-act="0"]:is(:hover,:focus-visible)) .te-top > [data-lcd-key="0"],
-.te-deck:has([data-role=te-subscription][data-act="1"]:is(:hover,:focus-visible)) .te-top > [data-lcd-key="1"],
-.te-deck:has([data-role=te-subscription][data-act="2"]:is(:hover,:focus-visible)) .te-top > [data-lcd-key="2"],
-.te-deck:has([data-role=te-subscription][data-act="3"]:is(:hover,:focus-visible)) .te-top > [data-lcd-key="3"] {
+.te-deck :is(.te-top,.te-snapshot-top) > [data-lcd-key]:is(:hover,:focus-within),
+.te-deck:has([data-role=te-subscription][data-act="0"]:is(:hover,:focus-visible)) :is(.te-top,.te-snapshot-top) > [data-lcd-key="0"],
+.te-deck:has([data-role=te-subscription][data-act="1"]:is(:hover,:focus-visible)) :is(.te-top,.te-snapshot-top) > [data-lcd-key="1"],
+.te-deck:has([data-role=te-subscription][data-act="2"]:is(:hover,:focus-visible)) :is(.te-top,.te-snapshot-top) > [data-lcd-key="2"],
+.te-deck:has([data-role=te-subscription][data-act="3"]:is(:hover,:focus-visible)) :is(.te-top,.te-snapshot-top) > [data-lcd-key="3"] {
   --te-home-marker:var(--te-ink); background:var(--te-home-hover);
 }
-.te-deck:has(.te-top > [data-lcd-key]) [data-role=te-subscription]:is(:hover,:focus-visible),
-.te-deck:has(.te-top > [data-lcd-key="0"]:is(:hover,:focus-within)) [data-role=te-subscription][data-act="0"],
-.te-deck:has(.te-top > [data-lcd-key="1"]:is(:hover,:focus-within)) [data-role=te-subscription][data-act="1"],
-.te-deck:has(.te-top > [data-lcd-key="2"]:is(:hover,:focus-within)) [data-role=te-subscription][data-act="2"],
-.te-deck:has(.te-top > [data-lcd-key="3"]:is(:hover,:focus-within)) [data-role=te-subscription][data-act="3"] { filter:brightness(1.06) }
+.te-deck:has(:is(.te-top,.te-snapshot-top) > [data-lcd-key]) [data-role=te-subscription]:is(:hover,:focus-visible),
+.te-deck:has(:is(.te-top,.te-snapshot-top) > [data-lcd-key="0"]:is(:hover,:focus-within)) [data-role=te-subscription][data-act="0"],
+.te-deck:has(:is(.te-top,.te-snapshot-top) > [data-lcd-key="1"]:is(:hover,:focus-within)) [data-role=te-subscription][data-act="1"],
+.te-deck:has(:is(.te-top,.te-snapshot-top) > [data-lcd-key="2"]:is(:hover,:focus-within)) [data-role=te-subscription][data-act="2"],
+.te-deck:has(:is(.te-top,.te-snapshot-top) > [data-lcd-key="3"]:is(:hover,:focus-within)) [data-role=te-subscription][data-act="3"] { filter:brightness(1.06) }
 .te-deck .te-quota-home-row.te-home-first-empty > strong { grid-column:1 / 3 }
 .te-deck .te-quota-home-row.te-home-first-empty > .te-home-quota-cell:first-of-type { pointer-events:none }
 .te-deck .te-home-window-scroll { height:144px; overflow-y:auto }

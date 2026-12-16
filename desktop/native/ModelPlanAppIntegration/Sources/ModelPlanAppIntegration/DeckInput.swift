@@ -257,17 +257,22 @@ struct DeckTierTarget {
         let reduce = deck.controls.presentation?.reduceMotion == true || deck.controls.presentation?.teMotionOff == true
         knob.reduceMotion = reduce
         lever.reduceMotion = reduce
-        let real = frame.currentTier.flatMap { TEEffortLevel(code: $0.rawValue) } ?? knob.real
-        let sameView = previous?.context == frame.context && previous?.viewRevision == frame.viewRevision
         let offered = TEEffortLevel.allCases.filter { !disabled.contains("knob-tier-" + $0.code.lowercased()) }
-        let enabled = !disabled.contains("knob") && frame.currentTier != nil && offered.contains(real)
+        let current = frame.currentTier.flatMap { TEEffortLevel(code: $0.rawValue) }
+        let recommended = frame.recommendedTier.flatMap { TEEffortLevel(code: $0.rawValue) }.flatMap { offered.contains($0) ? $0 : nil }
+        let real = current ?? recommended ?? (offered.contains(.high) ? .high : offered.first ?? .high)
+        let sameView = previous?.context == frame.context && previous?.viewRevision == frame.viewRevision
+        let sameSubject = sameView && previous?.currentTier == frame.currentTier && previous?.recommendedTier == frame.recommendedTier
+        let enabled = !disabled.contains("knob") && offered.contains(real)
         if sameView, let held, let previous {
             let old = previous.legends?.first { $0.partId == held.id }
             let new = frame.legends?.first { $0.partId == held.id }
             if frame.legends != nil && old != new { cancel(.formChanged, reason: .objectChanged) }
         }
-        if held?.part.kind == .knob, real != knob.real || !enabled || offered != knob.offered { cancel(.controlDisabled) }
-        if !sameView || real != knob.real || enabled != knob.enabled || offered != knob.offered {
+        if held?.part.kind == .knob, !sameSubject || real != knob.real || !enabled || offered != knob.offered {
+            cancel(.controlDisabled)
+        }
+        if !sameSubject || real != knob.real || enabled != knob.enabled || offered != knob.offered {
             turn(knob.resetSubject(real: real, enabled: enabled, offered: offered), .frame)
         }
         let preview = frame.previewTier.flatMap { TEEffortLevel(code: $0.rawValue) }
@@ -288,7 +293,8 @@ struct DeckTierTarget {
             switch view.part.kind {
             case .knob:
                 view.setAccessibilityLabel(TEControlStrings.knobLabel(lang))
-                view.setAccessibilityValue(TEControlStrings.knobValue(shown: knob.shown, real: real, enabled: enabled, lang))
+                view.setAccessibilityValue(TEControlStrings.knobValue(shown: knob.shown, real: real, enabled: enabled, lang,
+                                                                      currentKnown: current != nil, recommended: recommended))
             case .slider:
                 view.setAccessibilityLabel(TEControlStrings.leverLabel(lang))
                 view.setAccessibilityValue(TEControlStrings.leverValue(lever.selected, lang))
@@ -428,7 +434,7 @@ struct DeckTierTarget {
         switch view.part.kind {
         case .knob:
             let frame = deck.lastFrame
-            let tier = (frame?.previewTier ?? frame?.currentTier).flatMap { TEEffortLevel(code: $0.rawValue) }
+            let tier = (frame?.previewTier ?? frame?.currentTier ?? frame?.recommendedTier).flatMap { TEEffortLevel(code: $0.rawValue) }
             let animating = knob.nextDeadlineMs != nil
             turn(knob.pointerDown(at: point(p, in: view), button: .primary, pointerId: gen,
                                   displayedAngle: deck.metal.displayedKnobAngle,

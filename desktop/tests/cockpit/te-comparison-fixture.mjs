@@ -6,7 +6,7 @@ function ladderTargets(published, base) {
     const abilityDelta = level.ability - base.ability;
     const abilityRelative = base.ability > 0 ? abilityDelta / base.ability : null;
     return { effort: level.effort, abilityBaseline: base.ability, abilityTarget: level.ability, abilityDelta,
-      abilityRelative, abilityPercent: abilityRelative === null ? null : Math.round(abilityRelative * 100),
+      abilityRelative, ...(base.ability > 0 ? { abilityRatio: level.ability / base.ability } : {}), abilityPercent: abilityRelative === null ? null : Math.round(abilityRelative * 100),
       costCurrent: base.cost, costTarget: level.cost, costRatio: base.cost > 0 ? level.cost / base.cost : null,
       timeCurrent: base.time, timeTarget: level.time, speedRatio: base.time > 0 && level.time > 0 ? base.time / level.time : null };
   });

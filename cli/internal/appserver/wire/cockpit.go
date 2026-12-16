@@ -144,6 +144,7 @@ type CockpitEffortComparison struct {
 	AbilityTarget   *float64 `json:"abilityTarget" null:"coalesced"`
 	AbilityDelta    *float64 `json:"abilityDelta" null:"coalesced"`
 	AbilityRelative *float64 `json:"abilityRelative" null:"coalesced"`
+	AbilityRatio    *float64 `json:"abilityRatio,omitempty" null:"forbidden"`
 	AbilityPercent  *int     `json:"abilityPercent" null:"coalesced"`
 	CostCurrent     *float64 `json:"costCurrent" null:"coalesced"`
 	CostTarget      *float64 `json:"costTarget" null:"coalesced"`

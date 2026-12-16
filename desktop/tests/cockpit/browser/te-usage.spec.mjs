@@ -66,13 +66,49 @@ async function openUsage(page, data, instant = now) {
 
 test.use({ timezoneId: 'UTC' });
 
+test('D712 macrevd-1896-1: the outgoing Usage page is inert and has no live heading or row selectors', async ({ page }) => {
+  await openUsage(page, usageSample());
+  await page.evaluate(() => {
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (frames, options) {
+      const animation = animate.call(this, frames, options);
+      if (frames.some?.(frame => 'clipPath' in frame)) {
+        animation.pause();
+        animation.currentTime = 40;
+      }
+      return animation;
+    };
+  });
+  const glass = page.locator('.te-screen');
+  const ghosts = glass.locator(':scope > .te-ghost');
+  await page.getByRole('button', { name: 'Usage', exact: true }).click();
+  await expect(ghosts).toHaveCount(2);
+  await expect(glass.locator('.te-screen-title b')).toHaveText('Usage · All');
+
+  await page.getByRole('button', { name: '7 days', exact: true }).click();
+  await expect(ghosts).toHaveCount(2);
+  await expect(ghosts.first()).toHaveJSProperty('inert', true);
+  await expect(glass).toHaveCSS('isolation', 'isolate');
+  await expect(ghosts.first()).toContainText('Codex');
+  await expect(ghosts.locator('.te-top, .te-lower, .te-screen-title, .te-usage-row, .te-usage-labels, .te-usage-chart, .te-usage-slot')).toHaveCount(0);
+  await expect(ghosts.locator('[data-role], [data-act], [id]')).toHaveCount(0);
+  const liveRows = glass.locator('[data-role=te-usage-rows] .te-usage-row');
+  expect(await liveRows.count()).toBeGreaterThan(0);
+  await expect(glass.locator('.te-usage-row')).toHaveCount(await liveRows.count());
+  await expect(glass.locator('.te-usage-labels')).toHaveCount(1);
+
+  await page.evaluate(() => document.getAnimations().filter(animation => animation.playState === 'paused')
+    .forEach(animation => animation.finish()));
+  await expect(ghosts).toHaveCount(0);
+});
+
 test('D712: Usage changes granularity and keeps model shares within the selected subscription', async ({ page }) => {
   await openUsage(page, usageSample());
   await page.getByRole('button', { name: 'Usage', exact: true }).click();
 
   const chart = page.locator('[data-role=te-usage-chart]');
   const ticks = chart.locator('[data-role=te-usage-bar]');
-  await expect(page.locator('.te-screen-title b')).toHaveText('Usage · All');
+  await expect(page.locator('.te-screen > .te-top .te-screen-title b')).toHaveText('Usage · All');
   await expect(ticks).toHaveCount(24);
   await expect(ticks.nth(12)).toHaveAttribute('data-current', 'true');
   await expect(ticks.nth(13)).toHaveAttribute('data-future', 'true');
@@ -161,7 +197,7 @@ test('All Usage keeps the same total when its subscription rows page past four',
   await expect(top.getByText('antigravity', { exact: true })).toHaveCount(0);
   await page.locator('[data-role=te-next]').click();
   await expect(page.locator('[data-role=page-index]')).toHaveText('2/2');
-  const positions = await page.locator('.te-screen-title').evaluate(title => {
+  const positions = await page.locator('.te-screen > .te-top .te-screen-title').evaluate(title => {
     const range = title.querySelector('[data-role=te-usage-header-range]')?.getBoundingClientRect();
     const bank = title.querySelector('[data-role=page-index]')?.getBoundingClientRect();
     return range && bank && range.right < bank.left;
@@ -209,7 +245,7 @@ test('D712: Usage page one labels and counts all six subscriptions', async ({ pa
   const data = sixSubscriptionUsageSample();
   const receive = await openUsage(page, data);
   await page.getByRole('button', { name: 'Usage', exact: true }).click();
-  const title = page.locator('.te-screen-title b');
+  const title = page.locator('.te-screen > .te-top .te-screen-title b');
   const index = page.locator('[data-role=page-index]');
   const rows = page.locator('[data-role=te-usage-rows] .te-usage-row');
   const chart = page.locator('[data-role=te-usage-chart]');
@@ -479,13 +515,16 @@ test('D712 design 1–8: Usage shows observed row trends, tier, range, missing r
   const receive = await openUsage(page, withEffortComparisons(data));
   expect(await receive('appearance', { ...appearance, locale: 'zh-CN' })).toBe(true);
   await page.getByRole('button', { name: '用量', exact: true }).click();
-  const row = name => page.locator('.te-usage-row').filter({ hasText: name });
+  // The outgoing page copy has no data-role attributes.
+  const row = name => page.locator('[data-role=te-usage-rows] .te-usage-row').filter({ hasText: name });
   const trend = name => row(name).locator('[data-role=te-usage-trend] rect');
+  const table = page.getByRole('table');
+  const labels = table.locator('.te-usage-labels');
   await expect(trend('Codex')).toHaveCount(24, { timeout: 2000 });
   await expect(trend('Codex').nth(2)).toHaveAttribute('data-tokens', '1000000');
   await expect(trend('Codex').nth(12)).toHaveAttribute('data-current', 'true');
   await expect(row('Cursor')).toContainText('没有记录');
-  await expect(page.locator('.te-usage-labels')).toContainText('每小时');
+  await expect(labels).toContainText('每小时');
   await page.getByRole('button', { name: '1 · Codex' }).click();
   await expect(row('Alpha').locator('[data-role=te-usage-effort]')).toHaveText('★M');
   await expect(trend('Alpha').first()).toHaveAttribute('data-tokens', '600000');
@@ -513,8 +552,8 @@ test('D712 design 1–8: Usage shows observed row trends, tier, range, missing r
   data.history = null;
   delete data.details.effortComparisons;
   expect(await receive('display', { data })).toBe(true);
-  await expect(page.locator('.te-usage-labels')).toContainText('token');
-  await expect(page.locator('.te-usage-labels')).not.toContainText('输出');
+  await expect(labels).toContainText('token');
+  await expect(labels).not.toContainText('输出');
   await page.getByRole('button', { name: '2 · Claude Code' }).click();
   await expect(page.getByRole('table')).toHaveAccessibleName('用量 · Claude Code');
   await expect(page.getByRole('button', { name: '用量', exact: true })).toHaveAttribute('aria-pressed', 'true');

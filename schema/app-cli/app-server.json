@@ -904,6 +904,9 @@
             }
           ]
         },
+        "abilityRatio": {
+          "type": "number"
+        },
         "abilityRelative": {
           "anyOf": [
             {
@@ -4115,6 +4118,13 @@
         },
         "sessionId": {
           "type": "string"
+        },
+        "signals": {
+          "items": {
+            "$ref": "#/$defs/SystemSignal"
+          },
+          "maxItems": 4,
+          "type": "array"
         }
       },
       "required": [
@@ -5873,6 +5883,30 @@
               "const": "2.0"
             },
             "method": {
+              "const": "system/signal"
+            },
+            "params": {
+              "$ref": "#/$defs/SystemSignal"
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "id",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/RequestID"
+            },
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "method": {
               "const": "unread/acknowledge"
             },
             "params": {
@@ -6628,6 +6662,27 @@
         "code",
         "lastRead",
         "nextDueAt"
+      ],
+      "type": "object"
+    },
+    "SystemSignal": {
+      "additionalProperties": false,
+      "properties": {
+        "agoMs": {
+          "type": "integer"
+        },
+        "kind": {
+          "enum": [
+            "wake",
+            "network_lost",
+            "network_returned"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "agoMs"
       ],
       "type": "object"
     },

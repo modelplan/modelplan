@@ -15,7 +15,6 @@ export const teCopy = {
     cost: "Cost",
     speed: "Speed",
     compare: "Compare only, nothing changes · relative to ",
-    compareRecommended: "Compare only · relative to recommended ",
     consentTitle: "We ask before reading",
     consentScope: "Read quota endpoints only. Windows, amounts and reset times stay on this Mac.",
     notNow: "Not now",
@@ -72,7 +71,6 @@ export const teCopy = {
     cost: "成本",
     speed: "速度",
     compare: "只是比较，不改任何设置 · 相对当前档 ",
-    compareRecommended: "只是比较，不改任何设置 · 相对推荐档 ",
     consentTitle: "读之前先问你",
     consentScope: "只读额度相关的接口，本机保存窗口、余量和重置时间，不上传",
     notNow: "以后再说",
@@ -121,9 +119,9 @@ export const tePageNames = {
   en: ['Quota', 'Usage', 'Where', 'Models'],
   'zh-CN': ['额度', '用量', '去向', '模型'],
 } as const;
-/** The prototype's words for two keys, printed by the native shell. In English the web body still says Next and Where. */
+/** The prototype's words for two keys, printed by the native shell and the web body. */
 export const teShellKeyWords = {
-  en: { next: 'Page', where: 'Projects' },
+  en: { next: 'Page', where: 'Where' },
   'zh-CN': { next: '翻页', where: '去向' },
 } as const;
 export const teRangeNames = {

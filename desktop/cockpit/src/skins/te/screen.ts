@@ -115,6 +115,7 @@ export function refresh(c: TE, deliveredAt: number) {
       marker.style.left = marker.dataset.tapeLeft!;
       if (marker.dataset.tapeRight) marker.style.right = marker.dataset.tapeRight;
     }
+    for (const mark of c.lower.querySelectorAll<HTMLElement>('[data-now-left]')) mark.style.setProperty('--te-baseline-position', mark.dataset.nowLeft + 'px');
     for (const column of c.lower.querySelectorAll<HTMLElement>('[data-role=te-usage-bar]')) {
       column.style.setProperty('--te-bar-height', column.dataset.height! + 'px');
     }
@@ -194,12 +195,54 @@ export function animateReadings(c: TE) {
 }
 
 /** The page turn: the new content wipes down the glass. The glass and its frame stay; only what is drawn on them moves, so the plate behind never shows. */
-export function wipePage(c: TE) {
+/** What is drawn now, kept so the old page stays under the wipe (the prototype's refresh()). */
+export function snapshotGlass(c: TE): HTMLElement[] {
+  return [c.top, c.lower].map(part => part.cloneNode(true) as HTMLElement);
+}
+
+export function wipePage(c: TE, before: HTMLElement[] = []) {
   c.screenMotion?.cancel();
+  const fade0 = c.root.dataset.reduceMotion === 'true';
+  const ghosts = fade0 ? [] : [c.top, c.lower].flatMap((part, index) => {
+    const old = before[index];
+    if (!old) return [];
+    // The old page sits under the new content (z-index -1 above the glass colour) and is removed when the wipe is done.
+    const liveAttributes = ['id', 'data-role', 'data-act'];
+    for (const node of [old, ...old.querySelectorAll('[id], [data-role], [data-act]')]) {
+      liveAttributes.forEach(name => node.removeAttribute(name));
+    }
+    // Keep the same paint rules with separate class names for the snapshot glass, title and Usage content.
+    const glass = part === c.top ? 'top' : 'lower';
+    old.classList.replace('te-' + glass, 'te-snapshot-' + glass);
+    for (const name of ['screen-title', 'usage-row', 'usage-rows', 'usage-labels', 'usage-chart', 'usage-slot']) {
+      for (const node of old.querySelectorAll('.te-' + name)) {
+        node.classList.replace('te-' + name, 'te-snapshot-' + name);
+      }
+    }
+    // The ghost stands beside the live glass. The live glass is clear during the wipe so the old page shows through.
+    const wrapper = document.createElement('div');
+    wrapper.className = 'te-ghost';
+    wrapper.inert = true;
+    wrapper.setAttribute('aria-hidden', 'true');
+    wrapper.style.left = part.offsetLeft + 'px'; wrapper.style.top = part.offsetTop + 'px';
+    wrapper.style.width = part.offsetWidth + 'px'; wrapper.style.height = part.offsetHeight + 'px';
+    Object.assign(old.style, { width: '100%', height: '100%', margin: '0', boxSizing: 'border-box' });
+    wrapper.append(old);
+    part.style.background = 'transparent';
+    c.screen.style.isolation = 'isolate';
+    c.screen.append(wrapper);
+    return [{ part, old: wrapper }];
+  });
+  const clear = () => {
+    if (!ghosts.length) return;
+    ghosts.splice(0).forEach(({ part, old }) => { old.remove(); part.style.removeProperty('background'); });
+    c.screen.style.removeProperty('isolation');
+  };
   const fade = c.root.dataset.reduceMotion === 'true';
   const frame = c.screen.getBoundingClientRect();
   const height = frame.height || 1;
   const animations = [...c.top.children, ...c.lower.children].flatMap(element => {
+    if (element.classList.contains('te-ghost')) return [];
     const box = element.getBoundingClientRect();
     if (!box.height) return [];
     // Each piece uncovers while the wipe line crosses it, so together they read as one sweep over the screen.
@@ -211,7 +254,8 @@ export function wipePage(c: TE) {
     // The prototype's own time and curve (D26 refresh()).
     fade ? { duration: 150, easing: 'ease-out' } : { duration: 170, easing: 'cubic-bezier(.2,.7,.2,1)' })];
   });
-  c.screenMotion = { cancel: () => animations.forEach(animation => animation.cancel()) };
+  c.screenMotion = { cancel: () => { animations.forEach(animation => animation.cancel()); clear(); } };
+  Promise.all(animations.map(animation => animation.finished.catch(() => undefined))).then(clear);
 }
 
 export function moveForm(c: TE, open: boolean) {

@@ -20,6 +20,12 @@
       "arithmetic": "beta has no cacheWrite rate and 5000 tokens in that bucket: the request stays unpriced", "expectedUsd": null, "outputOnlyUsd": null, "totalTokens": 6100}
   },
   "fastMultiplier": {"request": "short", "multiplier": 2, "arithmetic": "0.31*2", "expectedUsd": 0.62},
+  "effortComparison": {
+    "note": "Synthetic per-task published prices. Hand-calculated MAX relative to recommended M (0.30/0.15) and observed H (0.30/0.20).",
+    "costs": [0.10, 0.15, 0.20, 0.25, 0.30],
+    "maxVsRecommended": "×2.0",
+    "maxVsObserved": "×1.5"
+  },
   "window": {
     "note": "Local calendar days relative to 'today'. dayOffset 0 is today, 40 is outside the 30-day range.",
     "days": [

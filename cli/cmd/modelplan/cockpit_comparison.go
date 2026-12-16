@@ -304,7 +304,7 @@ func cockpitEffortLadder(m *digest.Model, current string) wire.CockpitEffortLadd
 		}
 		c := digest.CompareEfforts(m, current, e.Effort)
 		out.Targets = append(out.Targets, wire.CockpitEffortComparison{Effort: e.Effort, AbilityBaseline: c.AbilityBaseline, AbilityTarget: c.AbilityTarget,
-			AbilityDelta: c.AbilityDelta, AbilityRelative: c.AbilityRelative, AbilityPercent: c.AbilityPercent, CostCurrent: c.CostCurrent,
+			AbilityDelta: c.AbilityDelta, AbilityRelative: c.AbilityRelative, AbilityRatio: c.AbilityRatio, AbilityPercent: c.AbilityPercent, CostCurrent: c.CostCurrent,
 			CostTarget: c.CostTarget, CostRatio: c.CostRatio, TimeCurrent: c.TimeCurrent, TimeTarget: c.TimeTarget, SpeedRatio: c.SpeedRatio})
 	}
 	return out

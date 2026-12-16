@@ -130,7 +130,7 @@ import WebKit
         for level in TEEffortLevel.allCases {
             let code = level.code
             let current = frame.currentTier?.rawValue == code
-            let preview = frame.currentTier != nil && frame.previewTier?.rawValue == code && input.knob.offered.contains(level)
+            let preview = input.knob.enabled && frame.previewTier?.rawValue == code && input.knob.offered.contains(level)
             lamps.append(.init(partId: "tier-lamp-" + code.lowercased(),
                                state: current ? .orange : (preview ? .white : .off)))
         }
@@ -139,8 +139,8 @@ import WebKit
         let known = frame.currentTier != nil
         let fallbackTier = frame.previewTier ?? frame.recommendedTier
         let level = known ? input.knob.shown : fallbackTier.flatMap { TEEffortLevel(code: $0.rawValue) }
-        let local = known && (input.knob.dragMode != nil || input.knob.nextDeadlineMs != nil)
-        let angle = level.map { local ? input.knob.needleAngle : TEControlParameters.d26.knob.angle(of: $0) }
+        let local = input.knob.enabled && (input.knob.dragMode != nil || input.knob.nextDeadlineMs != nil)
+        let angle = local ? input.knob.needleAngle : level.map { TEControlParameters.d26.knob.angle(of: $0) }
         let hardware = HardwareFrame(context: frame.context, viewRevision: frame.viewRevision, lamps: lamps,
                                      disabled: frame.disabled, a11ySummary: frame.a11ySummary)
         controls.range = frame.sliderPosition

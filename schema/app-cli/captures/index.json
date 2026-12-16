@@ -1116,6 +1116,14 @@
           "nullPolicy": "coalesced"
         },
         {
+          "field": "abilityRatio",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "abilityPercent",
           "omission": true,
           "null": true,
@@ -2739,7 +2747,16 @@
     {
       "file": "WireInitializeParams.json",
       "type": "WireInitializeParams",
-      "optional": [],
+      "optional": [
+        {
+          "field": "signals",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        }
+      ],
       "required": [
         "sessionId",
         "protocolVersion",
@@ -3123,6 +3140,15 @@
         "jsonrpc",
         "id",
         "result"
+      ]
+    },
+    {
+      "file": "WireSystemSignal.json",
+      "type": "WireSystemSignal",
+      "optional": [],
+      "required": [
+        "kind",
+        "agoMs"
       ]
     },
     {

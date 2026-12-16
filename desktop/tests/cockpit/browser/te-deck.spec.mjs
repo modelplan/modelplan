@@ -511,7 +511,7 @@ test('Signed Deck redesign: the Chinese page-two title leaves 8 pt before the fi
   }
   expect(await receive('display', { data })).toBe(true);
   await page.locator('[data-role=te-next]').click();
-  const title = page.locator('.te-screen-title b');
+  const title = page.locator('.te-screen > .te-top > .te-screen-title b');
   await expect(title).toContainText('全部 6 家');
   const [titleBox, headerBox] = await Promise.all([
     title.evaluate(node => { const range = document.createRange(); range.selectNodeContents(node); return range.getBoundingClientRect().right; }),
@@ -1172,10 +1172,10 @@ test('D703: the quota tape uses vendor lanes, follows paging and can be scrubbed
   expect(await receive('visibility', { visible: true, occluded: false, key: false })).toBe(true);
   await expect.poll(widgetTimes).toEqual([preview, 'now', preview, 'now', preview, 'now']);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
-  await page.getByRole('button', { name: 'Next' }).press('Enter');
+  await page.getByRole('button', { name: 'Page' }).press('Enter');
   await expect(page.locator('[data-role=tape-lane]')).toHaveText('Pending Test');
   await expect(page.locator('[data-role=page-index]')).toHaveText('2/2');
-  await page.getByRole('button', { name: 'Next' }).press('Enter');
+  await page.getByRole('button', { name: 'Page' }).press('Enter');
   await page.getByRole('button', { name: /^1 · Codex/ }).press('Enter');
   await expect(page.locator('[data-role=tape-lane]')).toHaveCount(3);
 });
@@ -1263,11 +1263,12 @@ test('D703: comparison uses signed ability, cost and speed, and a dot display', 
   for (const [i, effort] of data.details.publication.models[0].efforts.entries()) effort.time = 5 + i * 5;
   expect(await receive('display', { data: withEffortComparisons(data) })).toBe(true);
   await page.locator('[data-role=te-dial]').press('ArrowLeft');
-  await expect(page.locator('[data-role=comparison-value]')).toHaveText(['−25%', '0.50×', '2.00×']);
+  await expect(page.locator('[data-role=comparison-value]')).toHaveText(['−25%', '×0.5', '×2.0']);
   const speed = page.locator('[data-role=comparison-value]').last().locator('..');
   const segments = await speed.locator('.te-bar i').evaluateAll(items => items.map(item => item.className));
-  expect(segments.filter(classes => classes.includes('lit'))).toHaveLength(11);
-  expect(segments.findIndex(classes => classes.includes('needle'))).toBe(4);
+  // Ruling 1216 A2: the scale is the largest ratio over the ladder (here the previewed ×2.0, so 12 cells) and the frame stands at the current tier's own cell (×1 -> 6).
+  expect(segments.filter(classes => classes.includes('lit'))).toHaveLength(12);
+  expect(segments.findIndex(classes => classes.includes('needle'))).toBe(5);
   await expect(page.locator('[data-role=te-dot] svg')).toBeVisible();
   await expect(page.locator('[data-role=te-dot]')).toHaveAccessibleName(/Preview/);
 });
@@ -1313,8 +1314,8 @@ test('D712: the comparison denominator names the current tier code and zero has 
   medium.time = 10;
   expect(await receive('display', { data: withEffortComparisons(data) })).toBe(true);
   await page.locator('[data-role=te-dial]').press('ArrowLeft');
-  await expect(page.locator('[data-role=comparison-value]')).toHaveText(['±0%', '0.50×', '2.00×']);
-  await expect(page.getByText(/相对当前档 M · 同一基准任务/)).toBeVisible();
+  await expect(page.locator('[data-role=comparison-value]')).toHaveText(['±0%', '×0.5', '×2.0']);
+  await expect(page.getByText(/比 M · 编程任务得分/)).toBeVisible();
 });
 
 test('TE-08: first-run All links to individual disclosures and never grants in bulk', async ({ page }) => {

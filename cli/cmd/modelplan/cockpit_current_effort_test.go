@@ -36,8 +36,10 @@ type knobLadder struct {
 	Baseline       *struct{ Effort, Basis string }
 	Efforts        []string
 	Targets        []struct {
-		Effort    string
-		CostRatio *float64
+		Effort       string
+		AbilityRatio *float64
+		CostRatio    *float64
+		SpeedRatio   *float64
 	}
 }
 
@@ -321,6 +323,30 @@ func TestKnobNothingKnownFallsBackToTheRecommendedEffort(t *testing.T) {
 	got := r.read()
 	got.unknown(t, "alpha", "high")
 	got.unknown(t, "bravo", "medium")
+	for _, ladder := range got.FallbackLadders {
+		if ladder.Model != "bravo" {
+			continue
+		}
+		for _, target := range ladder.Targets {
+			switch target.Effort {
+			case "medium":
+				if target.AbilityRatio == nil || *target.AbilityRatio != 1 || target.SpeedRatio == nil || *target.SpeedRatio != 1 {
+					t.Fatalf("recommended effort must compare as one: %+v", target)
+				}
+			case "max":
+				if target.AbilityRatio == nil || *target.AbilityRatio != 47.58/40 ||
+					target.CostRatio == nil || *target.CostRatio != 4.0/1.5 ||
+					target.SpeedRatio == nil || *target.SpeedRatio != 0.25 {
+					t.Fatalf("MAX must use the recommended tier's within-model score, cost and time: %+v", target)
+				}
+			case "low":
+				if target.AbilityRatio != nil {
+					t.Fatalf("missing within-model score must omit the ratio: %+v", target)
+				}
+			}
+		}
+	}
+
 	if got.model(t, "all", "charlie").Current != nil {
 		t.Fatal("Charlie has no dated effort")
 	}

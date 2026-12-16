@@ -4,7 +4,7 @@ import type { CockpitRange } from '../../range.js';
 import { consentSources, consentTool, pendingTools } from './overlays/consent.js';
 import { PAGE_SIZE, type ModelKey } from './quota.js';
 import { gapStart } from './pages/quota.js';
-import { moveForm, wipePage } from './screen.js';
+import { moveForm, snapshotGlass, wipePage } from './screen.js';
 import { after, focusElement } from './state.js';
 import type { TE } from './state.js';
 import { resetTape, scrub } from './tape-input.js';
@@ -69,9 +69,9 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
   const selected = c.rows.find(row => row.id === c.scope);
   const dismissed = action === 'all' ? consentTool(c) : undefined;
   if (/^[0-3]$/.test(action)) {
-    const previous = c.scope;
+    const previous = c.scope, before = snapshotGlass(c);
     select(c, Number(action));
-    if (c.screenPage !== 0 && c.scope !== previous && !c.scope.startsWith('consent:')) wipePage(c);
+    if (c.screenPage !== 0 && c.scope !== previous && !c.scope.startsWith('consent:')) wipePage(c, before);
     return;
   }
   const previousPage = c.screenPage, previousScope = c.scope, previousRange = c.range, previousWireframe = c.pages.models.wireframe;
@@ -150,13 +150,14 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     const entry = c.models[action.startsWith('extra:') ? 3 + Number(action.slice(6)) : Number(action.slice(5))];
     if (entry) { c.modelID = entry.model.id; c.more = false; c.preview = null; }
   }
+  const before = snapshotGlass(c);
   c.refresh();
   if ((previousPage === 1 || c.screenPage === 1) && (c.screenPage !== previousPage || c.range !== previousRange)) {
     c.root.dispatchEvent(new Event('cockpit-deadline'));
   }
   if ((previousPage !== 0 || c.screenPage !== 0) &&
     (c.screenPage !== previousPage || c.range !== previousRange || c.scope !== previousScope || c.pages.models.wireframe !== previousWireframe) &&
-    c.screen.dataset.consent !== 'true') wipePage(c);
+    c.screen.dataset.consent !== 'true') wipePage(c, before);
   if (action.startsWith('consent-review:')) {
     focusElement(c, c.lower.querySelector<HTMLElement>('[data-role=consent-title]'));
   } else if (dismissed) {
@@ -327,7 +328,7 @@ export function wireInput(c: TE) {
     }
   }, { passive: false, signal: c.abort.signal });
   let drag: { pointer: number; x: number; y: number; centerX: number; centerY: number; scale: number;
-    initial: number; model: string; subject: string; moved: boolean; hold?: Animation } | null = null;
+    initial: number; model: string; subject: string; moved: boolean; hold?: number } | null = null;
   /** What the knob turns: the page has moved on when this differs from where the drag began. */
   const subject = () => {
     const key = dialModel(c);
@@ -336,7 +337,7 @@ export function wireInput(c: TE) {
   const refreshed = c.refresh;
   c.refresh = () => { refreshed(); if (drag && drag.subject !== subject()) release(); };
   const release = () => {
-    drag?.hold?.cancel();
+    window.clearTimeout(drag?.hold);
     drag = null;
     if (c.holdingDial) { c.holdingDial = false; c.refresh(); }
   };
@@ -346,6 +347,7 @@ export function wireInput(c: TE) {
     if (pointer !== undefined && dial.hasPointerCapture(pointer)) dial.releasePointerCapture(pointer);
   };
   c.endKnobDrag = cancelDrag;
+  signal.addEventListener('abort', () => window.clearTimeout(drag?.hold), { once: true });
   dial.addEventListener('pointerdown', event => {
     const key = dialModel(c);
     if (!canTurn() || !event.isTrusted || event.button !== 0 || !key?.ladder || drag) return;
@@ -356,11 +358,12 @@ export function wireInput(c: TE) {
     drag = { pointer: event.pointerId, x: event.clientX, y: event.clientY, centerX: rect.x + rect.width / 2,
       centerY: rect.y + rect.height / 2, scale: rect.width / dial.offsetWidth || 1, initial, model: c.modelID, subject: subject(), moved: false };
     dial.setPointerCapture(event.pointerId);
-    if (c.preview) drag.hold = after(c, dial, 260, () => {
-      if (!drag || drag.moved || !canTurn() || drag.model !== c.modelID) return;
+    // This is input timing. An empty animation can stall while WebKit has nothing to redraw.
+    if (c.preview) drag.hold = window.setTimeout(() => {
+      if (!drag || drag.moved || !canTurn() || drag.subject !== subject()) return;
       c.holdingDial = true;
       c.refresh();
-    });
+    }, 260);
   }, { signal: c.abort.signal });
   dial.addEventListener('pointermove', event => {
     if (!drag || !event.isTrusted || event.pointerId !== drag.pointer || c.holdingDial ||
@@ -368,7 +371,7 @@ export function wireInput(c: TE) {
     const dx = (event.clientX - drag.x) / drag.scale, dy = (event.clientY - drag.y) / drag.scale;
     if (!drag.moved && Math.hypot(dx, dy) <= 4) return;
     drag.moved = true;
-    drag.hold?.cancel();
+    window.clearTimeout(drag.hold);
     const key = dialModel(c);
     const levels = key?.ladder?.efforts ?? [];
     const next = levels[Math.min(levels.length - 1, Math.max(0, drag.initial + Math.round((dx - dy) / 26)))];

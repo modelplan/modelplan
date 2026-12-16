@@ -1,0 +1,1 @@
+After the Mac wakes, readings wait 10 seconds and then update once instead of one by one, and a network loss shorter than 10 seconds is ignored. A single failed automatic refresh no longer shows an error while the last reading is still there; a second failure in a row does. An expired sign-in, a refused permission and a refresh you start yourself still show at once.

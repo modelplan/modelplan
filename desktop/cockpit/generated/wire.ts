@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/app-cli/app-server.json (Go wire DTOs). DO NOT EDIT.
-// Schema SHA-256: 90689b65dbe266c2ff49821e95e45a58804c9a58ee89fe6e60b94306b70b1b3e
+// Schema SHA-256: 70ed9524b7befbef0a07e83990a202742202bdbe69ad5ea7b47e20c595eb2e2f
 import type { Schema } from '../src/schema.js';
 
 export type WireAccount = {
@@ -167,6 +167,7 @@ export type WireCockpitEffortComparison = {
   readonly "abilityBaseline": number | null;
   readonly "abilityDelta": number | null;
   readonly "abilityPercent": number | null;
+  readonly "abilityRatio"?: number;
   readonly "abilityRelative": number | null;
   readonly "abilityTarget": number | null;
   readonly "costCurrent": number | null;
@@ -1612,6 +1613,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
             "type": "null"
           }
         ]
+      },
+      "abilityRatio": {
+        "type": "number"
       },
       "abilityRelative": {
         "anyOf": [
