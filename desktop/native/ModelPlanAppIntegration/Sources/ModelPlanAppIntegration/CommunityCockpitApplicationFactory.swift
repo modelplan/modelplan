@@ -914,6 +914,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         // D695: the click that asks for the Deck may have started its close as an outside press. Take that close back in
         // this same turn: after the hops below it could have finished, and its end also cancels the open.
         if owner.coordinator?.closeCanBeUndone == true {
+            showTask?.cancel(); showTask = nil
             CockpitTimingLog.markClick()
             composition.dock.prepareForCockpit()
             activate()
@@ -950,6 +951,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     func requestClose() {
         DiagnosticsLog.shared.info("cockpit", "close requested pageOpened=\(pageOpened)")
         recovery.cancelPresentation()
+        showTask?.cancel(); showTask = nil
         if pageOpened { owner.coordinator?.requestClose() } else { hide() }
     }
     func render() { fallback?.render() } // typed event delivery itself owns WK display.

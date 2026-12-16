@@ -894,8 +894,16 @@ struct StatusNoticePresentation {
         if launchOpen != nil, lifecyclePaused { launchOpen = nil; statusClickAnchor = nil; refreshStatusTooltip(); return }
         // b9-owner-81: a detached cockpit that is open but not in front (covered, another app active) comes to the front
         // like the widget's red ignition does; only a click on one already in front closes it.
-        if let console, console.isShowing, console.isDetached, !console.isInFront { showConsole(fromStatusItem: true); return }
-        if let console, console.isShowing { console.requestClose(); refreshStatusTooltip() } else { showConsole(fromStatusItem: true) }
+        let clearing = currentCockpitPage?()?.isClearingAfterClose == true
+        if let console, console.isShowing {
+            let reveal = clearing ? console.isClosing : console.isDetached && !console.isInFront
+            if reveal {
+                showConsole(fromStatusItem: true)
+            } else {
+                console.requestClose()
+                refreshStatusTooltip()
+            }
+        } else { showConsole(fromStatusItem: true) }
     }
     /// OS accessibility changes are presentation facts, never saved user choices.
     func updateSystemAccessibility(_ observed: SettingsEnvironment) {
@@ -1662,7 +1670,10 @@ struct StatusNoticePresentation {
                     // Sol G3: the clicked copy anchors only this click's Glance; any later entry (the context menu,
                     // ⌘↩ in the Deck) reads AppKit's current rect, so a mark moved since then is never missed.
                     teMarkRect = press?.rect
-                    teEntry.handle(.markClick, display: teDisplay(at: press?.point), point: press?.point)
+                    let cancelsReopen = currentCockpitPage?()?.isClearingAfterClose == true &&
+                        console?.isClosing == false && !teEntry.glance.isOpen
+                    teEntry.handle(cancelsReopen ? .deckClose : .markClick,
+                                   display: teDisplay(at: press?.point), point: press?.point)
                     teMarkRect = nil
                 }
                 else {

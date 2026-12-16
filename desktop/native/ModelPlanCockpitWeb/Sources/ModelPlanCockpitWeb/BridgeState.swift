@@ -979,7 +979,7 @@ public final class CockpitBridgeState {
       // A page can stop its plugins or restore the widget's live readings when it loses focus.
       let resetsTape = action == "deckTape" && m["key"] as? String == "now"
       // F05: a blocked page's dismissal is taken without the visibility it was last sent (none is sent during a clear);
-      // the host closes only a shown window. Every other action still waits for an unblocked page.
+      // the host may close a shown window or cancel its queued reopen. Other actions wait for an unblocked page.
       let blockedDismissal = blocked && dismissal
       let visibleReminderReport = action == "teReminderUnread" && visibility.visible && !visibility.occluded
       guard Set(m.keys) == base.union(extra), ready, !blocked || blockedDismissal,

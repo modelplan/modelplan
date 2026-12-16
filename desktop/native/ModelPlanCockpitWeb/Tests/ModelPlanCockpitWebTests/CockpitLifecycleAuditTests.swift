@@ -745,6 +745,72 @@ import ModelPlanWire
     XCTAssertEqual(failures, [])
   }
 
+  private enum RequestDuringClear { case open, close, pageClose }
+
+  private func checkRequestsDuringClear(_ requests: [RequestDuringClear], endsOpen: Bool,
+                                        closeAfterReceipt: Bool = false) async throws {
+    let rig = try deckRig(), page = rig.page
+    defer { page.discard() }
+    page.keepClearedPageAfterClose = true
+    try await openVisible(rig)
+    let window = try XCTUnwrap(page.window)
+    let oldRevision = page.bridge.viewRevision
+    var closed = 0
+    page.onFrozenClose = { closed += 1 }
+    page.requestClose()
+    for _ in 0..<1_000 where rig.last("clear") == nil { await Task.yield() }
+    let clear = try XCTUnwrap(rig.last("clear"))
+    rig.drain()
+    XCTAssertTrue(page.bridge.blocked)
+    XCTAssertFalse(window.isVisible)
+    for request in requests {
+      switch request {
+      case .open: page.open()
+      case .close: page.requestClose()
+      case .pageClose: try rig.post("action", ["action": "close", "viewRevision": String(oldRevision)])
+      }
+      switch request {
+      case .open: XCTAssertFalse(page.isClosing)
+      case .close, .pageClose: XCTAssertTrue(page.isClosing)
+      }
+      XCTAssertTrue(page.isClearingAfterClose)
+      XCTAssertTrue(page.closeCanBeUndone, "Even repeated opens must reach the pending clear")
+      XCTAssertFalse(window.isVisible, "Wait for the clear receipt before showing the Deck")
+    }
+    try rig.post("cleared", answers: clear)
+    if closeAfterReceipt { page.requestClose() }
+    for _ in 0..<1_000 where page.isClearingAfterClose { await Task.yield() }
+    XCTAssertFalse(page.isClearingAfterClose)
+    XCTAssertEqual(window.isVisible, endsOpen)
+    XCTAssertEqual(closed, endsOpen ? 0 : 1)
+    XCTAssertEqual(rig.sent.filter { rig.fields($0.raw)["type"] as? String == "clear" }.count, 1)
+    XCTAssertEqual(failures, [])
+  }
+
+  func testOpenThenCloseDuringTheClearKeepsTheDeckClosed() async throws {
+    try await checkRequestsDuringClear([.open, .close], endsOpen: false)
+  }
+
+  func testCloseThenOpenDuringTheClearReopensTheDeck() async throws {
+    try await checkRequestsDuringClear([.close, .open], endsOpen: true)
+  }
+
+  func testTwoOpensDuringTheClearReopenTheDeckOnce() async throws {
+    try await checkRequestsDuringClear([.open, .open], endsOpen: true)
+  }
+
+  func testTwoClosesDuringTheClearKeepTheDeckClosed() async throws {
+    try await checkRequestsDuringClear([.close, .close], endsOpen: false)
+  }
+
+  func testPageCloseFromTheClearingViewCancelsTheQueuedReopen() async throws {
+    try await checkRequestsDuringClear([.open, .pageClose], endsOpen: false)
+  }
+
+  func testCloseAfterTheReceiptBeforeTheClearTaskResumesCancelsTheQueuedReopen() async throws {
+    try await checkRequestsDuringClear([.open], endsOpen: false, closeAfterReceipt: true)
+  }
+
   /// The same after a close that keeps the cleared page: its new view posts its frame before the deck is taken off.
   func testADeckOfAKeptPageShowsTheClearedViewOnReopen() async throws {
     let rig = try deckRig(), page = rig.page, deck = rig.deck

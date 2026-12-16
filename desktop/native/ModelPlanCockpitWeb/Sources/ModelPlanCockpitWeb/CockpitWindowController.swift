@@ -938,8 +938,10 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   /// macrevb-1742-1: a close is running (or the window is being torn down): it is not "still opening" for the entry router.
   /// With Reduce Motion, or once the animation has run, the same close goes on while the kept page is cleared; until an
   /// open asks for the page again that is still a close.
-  public var isClosing: Bool { closeCanBeUndone || ending }
-  public var closeCanBeUndone: Bool { !ending && (closeTask != nil || (freezeInProgress && !reopenAfterFreeze)) }
+  public var isClosing: Bool { ending || (closeCanBeUndone && !reopenAfterFreeze) }
+  public var isClearingAfterClose: Bool { freezeInProgress && !ending }
+  /// Repeated opens must still reach the kept page synchronously while its clear is outstanding.
+  public var closeCanBeUndone: Bool { !ending && (closeTask != nil || freezeInProgress) }
   /// D204: off the Dock if minimised, and onto the current Space without switching the user to the window's own Space.
   private func bringToFront(_ panel: NSWindow) {
     activateForFront()
@@ -1023,7 +1025,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     // F05: Command-W is the page's close gesture; a page that cannot take keys (loading, or blocked by a clear while the
     // engine restarts) never sees it, so the window closes it then.
     panel.onCloseKey = { [weak self] in
-      guard let self, self.shown, !self.ending, self.bridge.blocked else { return false }
+      guard let self, self.shown || self.reopenAfterFreeze, !self.ending, self.bridge.blocked else { return false }
       self.requestClose(); return true
     }
     panel.reachApplies = { [weak self] in self?.shellSession.detached == true } // D635: the attached cockpit keeps its constraint
@@ -1299,8 +1301,8 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
         case .putBack: setAttached(true)
         case .shutterToggle:
           toggleShutter()
-        // F05: a close taken from a blocked page (a clear pending, or the restart waiting state) closes only a shown window.
-        case .close: if shown || !bridge.blocked { closeAnimated() }
+        // F05: a dismissal from the blocked page can close a shown window or cancel its queued reopen.
+        case .close: if shown || reopenAfterFreeze || !bridge.blocked { closeAnimated() }
         case .pluginsEdit(let state):
           // The page already shows this state; the host's echo of it is not sent back. A save that fails sends the
           // committed state again (CockpitPluginBridge), which differs from this one and so reaches the page.
@@ -2111,6 +2113,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   /// D635 (找回驾驶舱 / Bring Cockpit Back): the cockpit comes to the front; a detached one that is mostly off-screen is
   /// centred on the display that holds most of it, and one on no display at all on the first display.
   public func bringCockpitBack() {
+    if isClearingAfterClose { open(); return }
     guard !deckInputOwned, let window, shown || shellSession.detached, closeTask == nil else { return }
     if shellSession.detached {
       let displays = screens()
@@ -2628,7 +2631,9 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     closeAnimated()
   }
   public func closeAnimated() {
-    guard !ending, !freezeInProgress, closeTask == nil else { return }
+    guard !ending else { return }
+    if freezeInProgress { reopenAfterFreeze = false; return }
+    guard closeTask == nil else { return }
     suspendDeckInput()
     timing(transitionTiming.beginClose())
     fadeEntranceTiming = nil
