@@ -408,6 +408,8 @@
           "RingCardHostTimingTests",
           "RingCardTimingTests",
           "SubscriptionMarksAreWhiteTests",
+          "TEGlanceFaceTests",
+          "TEWidgetMediumFaceTests",
           "WP15WidgetRingCardGUITests"
         ]
       }
