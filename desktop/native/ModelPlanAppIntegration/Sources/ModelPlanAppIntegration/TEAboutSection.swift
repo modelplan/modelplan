@@ -14,14 +14,16 @@ import ModelPlanTEShell
 
     /// The four update states of the prototype, plus the ones that cannot ask.
     enum UpdateRow: Equatable {
-        case latest, checking, off, available(String), failed, unavailable
+        case latest, notChecked, checking, off, available(String), failed, unavailable
         static func make(state: SettingsUpdateState, version: String?, automatic: Bool, serviceAvailable: Bool) -> UpdateRow {
             guard serviceAvailable else { return .unavailable }
             switch state {
             case .available: return .available(version ?? "")
             case .checking: return .checking
             case .failed: return .failed
-            case .current, .notChecked, .unavailable: return automatic ? .latest : .off
+            case .current: return automatic ? .latest : .off
+            case .notChecked: return automatic ? .notChecked : .off
+            case .unavailable: return .unavailable
             }
         }
     }
@@ -41,16 +43,38 @@ import ModelPlanTEShell
         }
     }
 
+    private static func checkedText(_ date: Date?, language: SettingsLanguage, automatic: Bool) -> String {
+        guard let date else { return "" }
+        let calendar = Calendar.current
+        let today = calendar.isDateInToday(date)
+        let english = language == .english
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: english ? "en_US_POSIX" : "zh_CN")
+        formatter.calendar = calendar
+        if today {
+            formatter.dateFormat = "HH:mm"
+        } else {
+            let sameYear = calendar.isDate(date, equalTo: Date(), toGranularity: .year)
+            formatter.dateFormat = english ? (sameYear ? "MMM d" : "MMM d, yyyy") : (sameYear ? "M月d日" : "yyyy年M月d日")
+        }
+        let value = formatter.string(from: date)
+        if english { return today ? "Checked today at \(value)" : "Last checked \(value)" }
+        if today { return "今天 \(value) 检查过" }
+        return automatic ? "\(value) 检查过" : "上次检查 \(value)"
+    }
+
     func refresh() {
         guard let p = editor.snapshot?.preferences else { return }
         let c = editor.context
         let update = UpdateRow.make(state: c.updateState, version: c.availableUpdateVersion, automatic: p.automaticUpdates,
                                     serviceAvailable: c.capabilities.updateServiceAvailable)
-        let key = [p.language.rawValue, String(describing: update), p.updateChannel.rawValue, c.about.version, c.about.cliStatus.value(p.language),
+        let checked = Self.checkedText(c.lastUpdateCheckDate, language: p.language, automatic: p.automaticUpdates)
+        let key = [p.language.rawValue, checked, String(describing: update), p.updateChannel.rawValue, c.about.version,
+                   c.about.buildNumber ?? "", c.about.cliExecutablePath ?? "", c.about.cliStatus.value(p.language),
                    String(c.capabilities.diagnosticsExportAvailable), String(c.licenseNotices.count)].joined(separator: "|")
         guard key != structure else { return }
         structure = key
-        build(p, update: update)
+        build(p, update: update, checked: checked)
     }
 
     private func link(_ title: String, _ label: String, _ link: SettingsPublicLink) -> TEWindowLink {
@@ -72,16 +96,29 @@ import ModelPlanTEShell
         return key
     }
 
-    private func build(_ p: SettingsPreferences, update: UpdateRow) {
+    private func build(_ p: SettingsPreferences, update: UpdateRow, checked: String) {
         let t = TESettingsText(english: p.language == .english)
         let c = editor.context
-        let version = TEWindowValueText(t("版本 ", "Version ") + c.about.version, finish: finish)
+        func release(_ version: String) -> String {
+            let parts = version.components(separatedBy: "-beta.")
+            guard parts.count == 2, Int(parts[1]) != nil else { return version }
+            let base = parts[0].hasSuffix(".0") && parts[0].split(separator: ".").count == 3
+                ? String(parts[0].dropLast(2)) : parts[0]
+            return base + t(" 测试版 ", " Beta ") + parts[1]
+        }
+        var version = t("版本 ", "Version ") + release(c.about.version)
+        if let build = c.about.buildNumber, !build.isEmpty {
+            version += t("（" + build + "）", " (" + build + ")")
+        }
+        let identity = TEWindowIdentity(version: version,
+            summary: t("一台看得见额度、转得动档位的小仪器", "A small instrument that shows your quota and turns the dial"), finish: finish)
         var updateNote: String
         var updateKeys: [NSView]
         switch update {
         case .available(let v):
-            let shown = SettingsAbout(appVersion: v).version
-            updateNote = t("新版本 \(shown) 可安装", "Version \(shown) is available")
+            let shown = release(SettingsAbout(appVersion: v).version)
+            updateNote = shown == "unknown" ? t("新版本可安装", "An update is available")
+                : t("新版本 \(shown) 可安装", "Version \(shown) is available")
             updateKeys = [key(t("安装…", "Install…"), label: t("安装新版本", "Install the new version"), style: .primary, action: #selector(checkForUpdates))]
         case .checking:
             updateNote = t("正在检查…", "Checking…")
@@ -95,12 +132,15 @@ import ModelPlanTEShell
         case .unavailable:
             updateNote = t("此版本不能自动更新", "This build cannot update itself")
             updateKeys = [key(t("检查更新", "Check for Updates"), label: t("检查更新", "Check for Updates"), enabled: false, action: #selector(checkForUpdates))]
-        case .latest:
-            updateNote = t("已是最新", "Up to date")
+        case .latest, .notChecked:
+            updateNote = update == .latest ? t("已是最新", "Up to date") : t("尚未检查", "Not checked")
             updateKeys = [key(t("检查更新", "Check for Updates"), label: t("检查更新", "Check for Updates"), action: #selector(checkForUpdates))]
         }
+        if !checked.isEmpty && (update == .latest || update == .off) { updateNote += " · " + checked }
         let channel = TEWindowValueText(p.updateChannel == .beta ? t("测试版", "Beta") : t("正式版", "Stable"), finish: finish)
-        let cli = TEWindowValueText(c.about.cliStatus.value(p.language), finish: finish)
+        let ready = c.about.displayCLIVersion.map { $0 + t(" · 正常", " · OK") } ?? t("正常", "OK")
+        let cliPath = c.about.cliExecutablePath.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? ""
+        let cli = TEWindowValueText(c.about.cliState == .ready ? ready : c.about.cliStatus.value(p.language), finish: finish)
         let linkRows: [(String, String, String, SettingsPublicLink)] = [
             ("website", t("网站", "Website"), "modelplan.ai ↗", .website),
             ("methodology", t("方法说明", "Methodology"), t("额度和指数怎么算 ↗", "How quota and the index are worked out ↗"), .methodology),
@@ -117,17 +157,15 @@ import ModelPlanTEShell
         notices.isEnabled = !c.licenseNotices.isEmpty
         rows.append(.init(id: "licenses", title: t("许可与商标", "Licences and trademarks"), controls: [notices], enabled: !c.licenseNotices.isEmpty))
         page.setGroups([
-            .init(id: "identity", title: "", rows: [
-                .init(id: "version", title: "ModelPlan", note: t("一台看得见额度、转得动档位的小仪器", "A small instrument that shows your quota and turns the dial"),
-                      controls: [version]),
-            ]),
+            .init(id: "identity", content: identity),
             .init(id: "update", title: t("更新", "UPDATES"), rows: [
                 .init(id: "update", title: t("更新", "Updates"), note: updateNote, controls: updateKeys,
-                      enabled: update != .checking && update != .unavailable),
+                      enabled: update != .checking && update != .unavailable,
+                      noteStyle: update == .checking ? .checking : .regular),
                 .init(id: "channel", title: t("通道", "Channel"), note: t("在 通用 › 更新通道 里改", "Change it in General › Update channel"), controls: [channel]),
             ]),
-            .init(id: "cli", title: t("命令行", "COMMAND LINE"), rows: [.init(id: "cli", title: "modelplan CLI", controls: [cli])]),
-            .init(id: "links", title: t("链接", "LINKS"), rows: rows),
+            .init(id: "cli", title: t("命令行", "COMMAND LINE"), rows: [.init(id: "cli", title: "modelplan CLI", note: cliPath, controls: [cli], noteStyle: .path)]),
+            .init(id: "links", title: t("链接", "LINKS"), rows: rows, compact: true),
             .init(id: "feedback", title: t("反馈", "FEEDBACK"), rows: [
                 .init(id: "feedback", title: t("发送反馈", "Send feedback"),
                       note: t("先给你看要填进公开表单的内容，你确认后才打开浏览器",
@@ -140,6 +178,9 @@ import ModelPlanTEShell
                                      enabled: c.capabilities.diagnosticsExportAvailable, action: #selector(exportDiagnostics))],
                       enabled: c.capabilities.diagnosticsExportAvailable),
             ]),
+            .init(id: "credits", content: TEWindowFooter(
+                t("DM Sans · JetBrains Mono（OFL）· 厂商标志归各自所有",
+                  "DM Sans · JetBrains Mono (OFL) · Vendor marks belong to their owners"), fine: true, finish: finish)),
         ])
     }
 

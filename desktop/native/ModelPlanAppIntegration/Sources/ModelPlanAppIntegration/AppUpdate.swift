@@ -15,6 +15,8 @@ import Sparkle
 @MainActor public protocol AppUpdateServing: AnyObject {
     /// Called on the main actor whenever the observed state changes; the version is set only for `.available`.
     var onStateChange: ((SettingsUpdateState, String?) -> Void)? { get set }
+    /// The updater owns this timestamp. Never substitute the time the UI received its callback.
+    var lastUpdateCheckDate: Date? { get }
     /// Starts the scheduler with the saved choices. Called once, after Settings has a snapshot.
     func start(automaticChecks: Bool, channel: UpdateChannel)
     /// The saved choices changed (Settings commit). Cheap and idempotent.
@@ -156,6 +158,7 @@ public enum AppUpdateServiceFactory {
 /// absent and forced off here), sends no system profile, and asks only for the feed URL in Info.plist.
 @MainActor final class SparkleAppUpdateService: AppUpdateServing {
     var onStateChange: ((SettingsUpdateState, String?) -> Void)?
+    var lastUpdateCheckDate: Date? { controller.updater.lastUpdateCheckDate }
     private let relay = SparkleUpdaterRelay()
     private lazy var controller = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: relay,
                                                                userDriverDelegate: relay)

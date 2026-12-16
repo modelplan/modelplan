@@ -16,6 +16,7 @@ import ModelPlanTEWindowLayout
     private let editor: SettingsEditor
     private let titleHeight: CGFloat
     private var section: TESettingsSection?
+    private var selectedPane = "section-general"
     private var closeObserver: NSObjectProtocol?
     private var editorObserver: UUID?
     private var english: Bool
@@ -95,6 +96,12 @@ import ModelPlanTEWindowLayout
 
     /// P2-40 builds the pages one by one; a section without a page yet stays empty.
     private func select(_ id: String) {
+        if id == "section-subs", let onManageSubscriptions {
+            frame.selectSection(selectedPane)
+            onManageSubscriptions()
+            return
+        }
+        selectedPane = id
         frame.setLegend(Self.names(english: english)[id] ?? window.title)
         frame.layoutSubtreeIfNeeded()
         section = nil

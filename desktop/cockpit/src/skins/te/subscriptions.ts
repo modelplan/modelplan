@@ -179,6 +179,7 @@ export function subscriptionPanel(post: (message: string) => void) {
 
   return {
     render,
+    get isAdding() { return adding; },
     /** The host's Add key (and its Back state) while the page draws no header of its own. */
     setAdding(value: boolean) { adding = value; selecting = ''; },
     keyMove(id: string, step: number) {

@@ -1,12 +1,8 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import ModelPlanTEShell
 import OSLog
 import WebKit
-
-@MainActor private final class TEAuxiliaryWindow: NSPanel {
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { true }
-}
 
 @MainActor private final class TEAuxiliaryMessages: NSObject, WKScriptMessageHandler {
     weak var panel: TEAuxiliaryPanel?
@@ -15,22 +11,10 @@ import WebKit
     }
 }
 
-/// Hosts the TE About and Subscriptions pages in the Deck’s verified static bundle.
+/// Hosts the subscription glass in the shared native TE window.
 @MainActor public final class TEAuxiliaryPanel: NSObject, WKNavigationDelegate, NSWindowDelegate {
-    public enum Kind: String { case about, subscriptions }
-    public enum Link: String {
-        case website, source, privacy, license
-        public var url: URL {
-            switch self {
-            case .website: return URL(string: "https://modelplan.ai/")!
-            case .source: return URL(string: "https://github.com/modelplan/modelplan")!
-            case .privacy: return URL(string: "https://modelplan.ai/privacy")!
-            case .license: return URL(string: "https://github.com/modelplan/modelplan/blob/main/LICENSE")!
-            }
-        }
-    }
     public enum Intent {
-        case link(Link), manage(tool: String, action: String), move(tool: String, target: String)
+        case manage(tool: String, action: String), move(tool: String, target: String)
     }
     private struct Request: Decodable {
         let action: String
@@ -38,32 +22,47 @@ import WebKit
         let value: String?
     }
     private let bundle: VerifiedCockpitBundle
+    private let surface: TELayout.Surface
+    private let glassRect: NSRect
+    private var frame: TEWindowFrame?
+    private var addKey: NSButton?
+    private var footer: NSTextField?
+    private var adding = false
+    private var changingMode = false
+    private var pageAcceptedState = false
     private var browser: WKWebView?
     private var page: URL?
-    public private(set) var kind: Kind?
     private var loaded = false
     private var deliveredJSON: String?
     private var state: [String: Any] = [:]
-    public private(set) var window: NSPanel?
+    public private(set) var window: NSWindow?
     public var onIntent: ((Intent) -> Void)?
     public var onClose: ((NSWindow) -> Void)?
 
-    public init(bundle: VerifiedCockpitBundle) { self.bundle = bundle }
+    public init?(bundle: VerifiedCockpitBundle, surface: TELayout.Surface) {
+        guard let glass = surface.parts.first(where: { $0.id == "lcd-main" })?.rect else { return nil }
+        self.bundle = bundle
+        self.surface = surface
+        self.glassRect = NSRect(x: glass.x, y: glass.y, width: glass.w, height: glass.h)
+        super.init()
+    }
 
-    public func show(_ kind: Kind, state: [String: Any]) {
-        if self.kind == kind, let window {
+    private func finish(for state: [String: Any]) -> TEWindowFrame.Finish {
+        state["theme"] as? String == "night" ? .black : .silver
+    }
+
+    private var chinese: Bool { state["locale"] as? String == "zh-CN" }
+    private var title: String { chinese ? "订阅" : "Subscriptions" }
+
+    @discardableResult
+    public func show(state: [String: Any]) -> Bool {
+        if let window {
             update(state)
             window.makeKeyAndOrderFront(nil)
-            return
+            return true
         }
-        close()
-        let size: NSSize
-        switch kind {
-        case .about: size = NSSize(width: 360, height: 332)
-        case .subscriptions: size = NSSize(width: 536, height: 448)
-        }
-        let frame = NSRect(origin: .zero, size: size)
-        let destination = URL(string: "modelplan-cockpit://bundle/index.html?skin=te&panel=\(kind.rawValue)&pageId=\(UUID())")!
+        guard let frame = try? TEWindowFrame(surface: surface, finish: finish(for: state)) else { return false }
+        let destination = URL(string: "modelplan-cockpit://bundle/index.html?skin=te&panel=subscriptions&chrome=host&pageId=\(UUID())")!
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.setURLSchemeHandler(BundleScheme(bundle), forURLScheme: "modelplan-cockpit")
@@ -71,50 +70,94 @@ import WebKit
         proxy.panel = self
         configuration.userContentController.add(proxy, name: "tePanel")
         configuration.userContentController.add(proxy, name: "tePanelReady")
-        let browser = CockpitWebView(frame: frame, configuration: configuration)
+        let browser = CockpitWebView(frame: glassRect, configuration: configuration)
         browser.navigationDelegate = self
         browser.underPageBackgroundColor = .clear
         browser.setValue(false, forKey: "drawsBackground")
 
-        let style: NSWindow.StyleMask = kind == .subscriptions ? [.titled, .closable, .miniaturizable] : [.borderless]
-        let window = TEAuxiliaryWindow(contentRect: frame, styleMask: style, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        if kind == .about {
-            window.isOpaque = false
-            window.backgroundColor = .clear
-        }
-        window.hasShadow = true
+        self.state = state
+        let window = frame.makeWindow(title: title)
         window.isMovableByWindowBackground = true
         window.delegate = self
-        window.contentView = browser
-        window.center()
-        self.kind = kind
         self.browser = browser
         self.window = window
+        mount(frame, browser: browser)
+        window.center()
         page = destination
         update(state)
         browser.load(URLRequest(url: destination))
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(browser)
+        return true
+    }
+
+    private func mount(_ frame: TEWindowFrame, browser: WKWebView) {
+        self.frame = frame
+        browser.frame = glassRect
+        frame.addSubview(browser)
+        let key = TEWindowFrame.makeKey("", style: .light, finish: frame.finish)
+        key.frame = NSRect(x: surface.width - 88, y: 8, width: 76, height: 24)
+        key.target = self
+        key.action = #selector(toggleAdding)
+        key.nextKeyView = browser
+        frame.addSubview(key)
+        addKey = key
+        let footer = NSTextField(wrappingLabelWithString: "")
+        footer.font = TEWindowFrame.latinFont(11, .medium)
+        footer.textColor = .secondaryLabelColor
+        footer.frame = NSRect(x: 20, y: glassRect.maxY + 16, width: surface.width - 40, height: 32)
+        frame.addSubview(footer)
+        self.footer = footer
+    }
+
+    private func refreshChrome() {
+        if let frame, let window, window.title != title { frame.setTitle(title, in: window) }
+        addKey?.title = adding ? (chinese ? "返回" : "Back") : (chinese ? "接入…" : "Add…")
+        addKey?.isEnabled = pageAcceptedState && !changingMode
+        footer?.stringValue = chinese
+            ? "只读额度相关的接口 · 只在这台 Mac 上存窗口、余量、重置时间 · 不上传 · 不改任何工具的设置"
+            : "Reads only quota endpoints · keeps windows, amounts and reset times on this Mac · uploads nothing · changes no tool settings"
+    }
+
+    @objc private func toggleAdding() {
+        guard pageAcceptedState, !changingMode, let browser, window?.isKeyWindow == true else { return }
+        changingMode = true
+        refreshChrome()
+        browser.callAsyncJavaScript("return window.modelPlanTEPanel.setAdding(adding)",
+                                    arguments: ["adding": !adding], in: nil, in: .page) { [weak self, weak browser] _ in
+            guard let self, let browser, self.browser === browser else { return }
+            self.changingMode = false
+            self.refreshChrome()
+        }
     }
 
     public func update(_ state: [String: Any]) {
         var state = state
-        if kind == .subscriptions { state["systemWindowControls"] = true }
+        state["systemWindowControls"] = true
         self.state = state
-        let chinese = state["locale"] as? String == "zh-CN"
-        switch kind {
-        case .about: window?.title = chinese ? "关于 ModelPlan" : "About ModelPlan"
-        case .subscriptions: window?.title = chinese ? "订阅" : "ModelPlan Subscriptions"
-        case nil: break
+        let finish = finish(for: state)
+        if let window, let browser, frame?.finish != finish,
+           let next = try? TEWindowFrame(surface: surface, finish: finish) {
+            let addWasFocused = window.firstResponder === addKey
+            next.install(in: window, title: title)
+            mount(next, browser: browser)
+            if window.isKeyWindow {
+                let responder: NSResponder? = addWasFocused ? addKey : browser
+                window.makeFirstResponder(responder)
+            }
         }
+        refreshChrome()
         guard loaded, let browser, let data = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]),
               let json = String(data: data, encoding: .utf8), json != deliveredJSON else { return }
         deliveredJSON = json
         browser.callAsyncJavaScript("return window.modelPlanTEPanel.receive(JSON.parse(json))",
                                     arguments: ["json": json], in: nil, in: .page) { [weak self, weak browser] result in
-            if case .success(let accepted) = result, accepted as? Bool == true { return }
             guard let self, let browser, self.browser === browser else { return }
+            if case .success(let accepted) = result, accepted as? Bool == true {
+                self.pageAcceptedState = true
+                self.refreshChrome()
+                return
+            }
             if self.deliveredJSON == json { self.deliveredJSON = nil }
             Logger(subsystem: "ai.modelplan.cockpit", category: "subscriptions").error("TE panel rejected its snapshot.")
         }
@@ -131,7 +174,12 @@ import WebKit
         self.window = nil
         state = [:]
         page = nil
-        kind = nil
+        frame = nil
+        addKey = nil
+        footer = nil
+        adding = false
+        changingMode = false
+        pageAcceptedState = false
         loaded = false
         deliveredJSON = nil
         onClose?(window)
@@ -155,16 +203,20 @@ import WebKit
             update(state)
             return
         }
-        guard message.name == "tePanel", loaded, window?.isKeyWindow == true else { return }
+        guard message.name == "tePanel", loaded else { return }
+        if request.action == "adding", request.key == nil, let value = request.value, ["true", "false"].contains(value) {
+            adding = value == "true"
+            refreshChrome()
+            return
+        }
+        guard window?.isKeyWindow == true else { return }
         switch request.action {
         case "close" where request.key == nil && request.value == nil: close()
-        case "link" where kind == .about && request.value == nil:
-            if let key = request.key.flatMap(Link.init(rawValue:)) { onIntent?(.link(key)) }
-        case "move" where kind == .subscriptions:
+        case "move":
             if let tool = request.key, let target = request.value {
                 onIntent?(.move(tool: tool, target: target))
             }
-        case "manage" where kind == .subscriptions:
+        case "manage":
             if let tool = request.key, let action = request.value {
                 onIntent?(.manage(tool: tool, action: action))
             }

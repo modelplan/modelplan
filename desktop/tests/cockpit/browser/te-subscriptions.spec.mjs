@@ -374,7 +374,9 @@ test('P2-43: with a host-drawn frame the page is the black glass only, with the 
     window.sent = [];
     window.webkit = { messageHandlers: { tePanel: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
   });
-  await page.goto('/?skin=te&panel=subscriptions&pageId=' + pageId);
+  await page.goto('/?skin=te&panel=subscriptions&chrome=host&pageId=' + pageId);
+  await expect(page.locator('[data-panel=subscriptions]')).toHaveAttribute('data-chrome', 'host');
+  await expect(page.locator('header, .te-sub-frame, .te-sub-panel-note')).toHaveCount(0);
   const tool = (id, name, extra = {}) => ({ id, name, plan: 'Pro', status: 'reading', attached: true, routes: ['local'], location: '',
     last: '', actions: ['move', 'dismiss', 'alias'], ...extra });
   const state = {
@@ -391,7 +393,9 @@ test('P2-43: with a host-drawn frame the page is the black glass only, with the 
   // The host's Add key reaches the page through setAdding.
   expect(await page.evaluate(() => window.modelPlanTEPanel.setAdding(true))).toBe(true);
   await expect(page.getByRole('heading', { name: 'Add a subscription' })).toBeVisible();
+  expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'adding', value: 'true' });
   expect(await page.evaluate(() => window.modelPlanTEPanel.setAdding(false))).toBe(true);
+  expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'adding', value: 'false' });
 
   // Prototype row: 48 pt, grip x 10, checkbox x 26, mark x 46, name x 70, all on one line; the plan line leaves room to the next row.
   const geometry = await page.locator('[data-sub-row=codex]').evaluate(row => {
@@ -418,6 +422,13 @@ test('P2-43: with a host-drawn frame the page is the black glass only, with the 
   const add = await page.locator('[data-sub-row=gemini] .te-sub-outline').boundingBox();
   expect(add.width).toBeLessThan(80);
   expect(add.height).toBe(18);
+  await clickControl(page, page.getByRole('button', { name: 'Add Gemini CLI' }));
+  expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'adding', value: 'true' });
+  await clickControl(page, page.getByRole('button', { name: /Agree and connect/ }));
+  expect(await page.evaluate(() => window.sent.slice(-2))).toEqual([
+    { action: 'manage', key: 'gemini', value: 'allow' },
+    { action: 'adding', value: 'false' },
+  ]);
 });
 
 test('P2-43: a hidden subscription stays in the list at its place, dimmed, unchecked, and keyboard and drag order include it', async ({ page }) => {

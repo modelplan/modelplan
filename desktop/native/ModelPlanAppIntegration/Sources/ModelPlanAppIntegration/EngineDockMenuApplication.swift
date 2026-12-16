@@ -461,7 +461,8 @@ struct StatusNoticePresentation {
             guard let self, !self.terminating else { return }
             self.applyUpdatePreferences(value.snapshot.preferences)
             if self.liveStatusMenu != nil { self.renderMenu() }
-            self.console?.applySettings(value)
+            if let console = self.console { console.applySettings(value) }
+            else if self.usesTEMenuBar { self.teGlanceContent?.applySettings(value) }
             self.dockHelp?.refresh()
         }
         composition.dock.requestAutoCollapse = { [weak self] on in
@@ -1298,7 +1299,10 @@ struct StatusNoticePresentation {
                 acknowledgedTEOffer = nil
             }
         }
-        guard context.updateState != state || context.availableUpdateVersion != offeredVersion else { return }
+        let checked = updateService?.lastUpdateCheckDate
+        guard context.updateState != state || context.availableUpdateVersion != offeredVersion
+                || context.lastUpdateCheckDate != checked else { return }
+        context.lastUpdateCheckDate = checked
         context.updateState = state
         context.availableUpdateVersion = offeredVersion
         settings.update(context: context)

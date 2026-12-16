@@ -34,13 +34,14 @@ function snapshot(value: unknown): value is Snapshot {
     ['reduceMotion', 'contrast', 'canUpdate', 'keySounds', 'haptics', 'selfTest'].every(key => typeof state[key] === 'boolean');
 }
 
-export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (message: string) => void) {
+export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (message: string) => void, initialHostChrome = false) {
   root.className = 'te-deck te-panel';
   root.dataset.role = 'te-panel';
   root.dataset.panel = kind;
   let current: Snapshot | null = null;
   const subscriptions = kind === 'subscriptions' ? subscriptionPanel(post) : null;
   let fade: Animation | undefined;
+  let hostAdding = false;
   const close = () => post(JSON.stringify({ action: 'close' }));
   const render = (state: Snapshot | null) => {
     const words = tePanelWords[state?.locale ?? 'en'];
@@ -61,14 +62,18 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
     document.documentElement.lang = state?.locale ?? 'en';
     root.dataset.finish = state?.theme === 'night' ? 'black' : 'silver';
     root.dataset.contrast = String(!!state?.contrast);
-    // A host that draws the window chrome (system controls, later the native TE frame) gets the glass only.
-    root.dataset.chrome = kind === 'subscriptions' && state?.systemWindowControls ? 'host' : 'page';
+    const hostChrome = subscriptions !== null && (state?.systemWindowControls ?? initialHostChrome);
+    root.dataset.chrome = hostChrome ? 'host' : 'page';
+    if (hostChrome && subscriptions.isAdding !== hostAdding) {
+      hostAdding = subscriptions.isAdding;
+      post(JSON.stringify({ action: 'adding', value: String(hostAdding) }));
+    }
     root.dataset.reduceMotion = String(!!state?.reduceMotion);
-    const subscriptionView = subscriptions?.render(state ?? {}, state?.locale ?? 'en');
+    const subscriptionView = subscriptions?.render(state ?? { systemWindowControls: hostChrome }, state?.locale ?? 'en');
     const title = kind === 'subscriptions' ? teSubscriptionWords[state?.locale ?? 'en'].title : words[kind];
     const closeButton = state?.systemWindowControls ? '' :
       `<button type="button" class="te-key te-panel-close" data-action="close">${words.close}</button>`;
-    const header = kind === 'subscriptions' && state?.systemWindowControls ? '' :
+    const header = hostChrome ? '' :
       `<header><h1>${title}</h1>${subscriptionView?.add ?? ''}${closeButton}</header>`;
     root.innerHTML = header +
       (subscriptionView ? subscriptionView.body : !state ? '' : kind === 'settings' ? `<div class="te-panel-rows">

@@ -12,7 +12,7 @@ import ModelPlanWire
     private let editor: SettingsEditor
     private let finish: TEWindowFrame.Finish
     private var observer: UUID?
-    private var structure = ""
+    private var structure: [[String]] = []
 
     init(editor: SettingsEditor, finish: TEWindowFrame.Finish) {
         self.editor = editor
@@ -29,7 +29,35 @@ import ModelPlanWire
         }
     }
 
-    /// The state text of one subscription: normal, or the fixed cause sentence the reader table gives for the failure.
+    /// The name already has a column. Use short labels only in this table, keeping shared help copy intact.
+    private static func shortReason(_ code: String, tool: String, text t: TESettingsText) -> String? {
+        switch ReaderCauseTable.canonical(code) {
+        case "login_expired": return t("登录过期", "Login expired")
+        case "not_signed_in": return t("未登录", "Signed out")
+        case "not_found": return t("未找到命令", "Not found")
+        case "runtime_missing": return tool == "antigravity" ? t("未运行", "Not running") : t("缺少运行环境", "No runtime")
+        case "timeout": return t("读取超时", "Timed out")
+        case "rpc_error": return t("服务出错", "Service error")
+        case "closed": return t("服务已退出", "Service closed")
+        case "http_5xx": return t("服务不可用", "Service down")
+        case "http_429": return t("请求过频", "Rate limited")
+        case "schema_changed", "unknown_store_format": return t("格式变化", "New format")
+        case "unsupported_login" where tool == "antigravity": return t("服务未核验", "Unverified")
+        case "unsupported_login": return t("登录不支持", "Login type")
+        case "unsupported_client": return t("客户端不受支持", "Unsupported")
+        case "option_rejected": return t("选项不支持", "Bad option")
+        case "keychain_unset", "keychain_unavailable", "keychain_not_found": return t("需钥匙串权限", "Keychain")
+        case "keychain_denied": return t("钥匙串拒绝", "Access denied")
+        case "key_missing": return t("缺少密钥", "Key missing")
+        case "region_refused": return t("地址不支持", "Bad endpoint")
+        case "no_plan": return t("没有套餐", "No plan")
+        case "usage_not_reported": return t("未提供用量", "No usage data")
+        case "consent_required": return t("等待授权", "Needs consent")
+        case "consent_denied": return t("未获授权", "No consent")
+        default: return nil
+        }
+    }
+
     static func state(_ sub: SettingsSubscription, hidden: Bool, language: SettingsLanguage) -> String {
         let t = TESettingsText(english: language == .english)
         if hidden { return t("隐藏 · 不读", "Hidden · not read") }
@@ -39,9 +67,8 @@ import ModelPlanWire
         case .denied: return t("没有同意读取", "Reading not allowed")
         case .readerDisabled: return t("读取器已关", "Reader is off")
         case .unavailable:
-            if let code = sub.causeCode,
-               let entry = ReaderCauseTable.entry(code: code, tool: sub.vendor, toolName: sub.name.value(language)) {
-                return t("读不到 · ", "Cannot read · ") + entry.reason.value(language)
+            if let code = sub.causeCode, let reason = shortReason(code, tool: sub.tool, text: t) {
+                return t("读不到 · ", "Can't read · ") + reason
             }
             return t("读不到", "Cannot read")
         }
@@ -51,8 +78,12 @@ import ModelPlanWire
         let t = TESettingsText(english: language == .english)
         switch sub.readRoute {
         case .apiKeyApi?: return t("API 密钥", "API key")
-        case nil: return ""
-        default: return t("本机登录", "Local sign-in")
+        case .savedLoginApi?, .runtimeRpc?: return t("本机登录", "Local sign-in")
+        case .localLog?, .localSqlite?: return t("本机记录", "Local data")
+        case .statusLine?: return t("状态栏", "Status line")
+        case .browserSession?: return t("浏览器", "Browser")
+        case .manual?: return t("手动", "Manual")
+        case nil, .knownUnknown?, .unknown?: return ""
         }
     }
 
@@ -63,18 +94,39 @@ import ModelPlanWire
         let time = DateFormatter()
         time.dateFormat = "HH:mm"
         let t = TESettingsText(english: p.language == .english)
-        let readerRows = c.subscriptions.map { sub -> TESettingsRow in
+        let readers = c.subscriptions
+        // The source classifier admits only allowed, working current readings as fresh.
+        // observedAt and SettingsReaderDiagnostic.lastRead share the account timestamp.
+        let eligible = readers.filter { $0.source == .fresh && !hiddenIDs.contains($0.id) }
+        let dates = eligible.compactMap(\.observedAt)
+        let oldest = dates.count == eligible.count ? dates.min() : nil
+        let summary = oldest.map { t("上次全部读完 ", "Last complete read ") + time.string(from: $0) } ?? ""
+        let attempts = (c.refreshHistory ?? []).suffix(12).reversed()
+        let values = readers.map { sub in
             let hidden = hiddenIDs.contains(sub.id)
             let last = (hidden ? nil : sub.observedAt).map(time.string(from:)) ?? "—"
-            let how = Self.how(sub, language: p.language)
-            let value = TEWindowValueText(Self.state(sub, hidden: hidden, language: p.language) + "  " + last, finish: finish)
-            return .init(id: "reader-" + sub.id, title: sub.name.value(p.language), note: how, controls: [value])
+            return [sub.name.value(p.language), Self.how(sub, language: p.language),
+                    Self.state(sub, hidden: hidden, language: p.language), last, sub.vendor, sub.tool]
         }
-        let history = (c.refreshHistory ?? []).suffix(12).reversed().enumerated().map { index, attempt -> TESettingsRow in
+        let key = [[p.language.rawValue, summary]] + values + attempts.map { [$0.scope, $0.relativeTime, $0.outcome, $0.reason] }
+        guard key != structure else { return }
+        structure = key
+        let zai = Bundle.main.object(forInfoDictionaryKey: "zaiMarkEnabled") as? Bool ?? false
+        let readerRows = zip(readers, values).map { sub, fields -> TEWindowTable.Row in
+            let hidden = hiddenIDs.contains(sub.id)
+            let vendor = sub.vendor == "anthropic" ? "claude" : sub.vendor
+            let mark = StaticDockPreviewHost.teVendorMark(vendor, zaiMarkEnabled: zai)
+                ?? StaticDockPreviewHost.teVendorMark(sub.tool, zaiMarkEnabled: zai)
+            return .init(name: fields[0], method: fields[1], status: fields[2], time: fields[3],
+                         failure: !hidden && sub.source == .unavailable, muted: hidden, vendor: vendor, mark: mark)
+        }
+        let history = attempts.map { attempt -> TEWindowTable.Row in
             let outcome = [attempt.outcome, attempt.reason].filter { !$0.isEmpty }.joined(separator: " · ")
-            return .init(id: "refresh-\(index)", title: attempt.scope, note: attempt.relativeTime,
-                         controls: [TEWindowValueText(outcome, finish: finish)])
+            return .init(name: attempt.scope, status: outcome, time: attempt.relativeTime)
         }
+        let readerHeading = readers.isEmpty ? t("还没有订阅", "No subscriptions yet")
+            : t("\(readers.count) 个订阅", readers.count == 1 ? "1 subscription" : "\(readers.count) subscriptions")
+        let historyHeading = t("\(history.count) 条记录", history.count == 1 ? "1 entry" : "\(history.count) entries")
         func help(_ id: String, _ title: String, _ note: String, _ label: String) -> TESettingsRow {
             let link = TEWindowLink(label, finish: finish)
             link.setAccessibilityLabel(title)
@@ -82,15 +134,15 @@ import ModelPlanWire
             link.action = #selector(openHelp)
             return .init(id: id, title: title, note: note, controls: [link])
         }
-        let key = [p.language.rawValue, readerRows.map(\.title).joined(), String(describing: readerRows.map { ($0.note, ($0.controls.first as? TEWindowValueText)?.text ?? "") }),
-                   history.map(\.id).joined(), history.map { ($0.controls.first as? TEWindowValueText)?.text ?? "" }.joined()].joined(separator: "|")
-        guard key != structure else { return }
-        structure = key
-        page.setGroups([
-            .init(id: "readers", title: t("读取器", "READERS"), rows: readerRows.isEmpty
-                ? [.init(id: "none", title: t("还没有订阅", "No subscriptions yet"))] : readerRows),
-            .init(id: "history", title: t("最近刷新", "RECENT REFRESHES"), rows: history.isEmpty
-                ? [.init(id: "none", title: t("还没有刷新记录", "No refreshes yet"))] : history),
+        var groups: [TESettingsGroup] = [
+            .init(id: "readers", title: t("读取器", "READERS"),
+                  content: TEWindowTable(heading: readerHeading, detail: summary, rows: readerRows, history: false, finish: finish)),
+        ]
+        if !history.isEmpty {
+            groups.append(.init(id: "history", title: t("最近刷新", "RECENT REFRESHES"),
+                                content: TEWindowTable(heading: historyHeading, rows: history, history: true, finish: finish)))
+        }
+        groups.append(contentsOf: [
             .init(id: "help", title: t("授权帮助", "AUTHORISATION HELP"), rows: [
                 help("disk", t("完全磁盘访问", "Full Disk Access"), t("Antigravity 要它才能读本机记录", "Antigravity needs it to read its local records"), t("怎么打开 ↗", "How to turn it on ↗")),
                 help("keychain", t("钥匙串", "Keychain"),
@@ -98,10 +150,10 @@ import ModelPlanWire
                        "Claude Code keeps its sign-in in the Keychain; macOS asks once, choose Always Allow"), t("说明 ↗", "Details ↗")),
                 help("signin", t("登录过期", "Signed out"), t("在那个工具里重新登录，再回来按“重试”", "Sign in again in that tool, then come back and press Retry"), t("说明 ↗", "Details ↗")),
             ]),
-            .init(id: "foot", title: "", rows: [
-                .init(id: "export", title: t("要发给我们看：关于 › 导出诊断…", "To send it to us: About › Export Diagnostics…")),
-            ]),
+            .init(id: "foot", content: TEWindowFooter(
+                t("要发给我们看：关于 › 导出诊断…", "To send it to us: About › Export Diagnostics…"), finish: finish)),
         ])
+        page.setGroups(groups)
     }
 
     @objc private func openHelp() { try? editor.request(.openLink(.consentHelp)) }

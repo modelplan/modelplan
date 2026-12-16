@@ -4,6 +4,7 @@ import XCTest
 import ModelPlanSettings
 import ModelPlanEngineClient
 import ModelPlanEngineStore
+import ModelPlanShell
 import ModelPlanTEShell
 import ModelPlanWire
 @testable import ModelPlanAppIntegration
@@ -72,6 +73,32 @@ import ModelPlanWire
         XCTAssertTrue(classic.contentView === classicContent)
     }
 
+    /// A change submitted before the first snapshot is refused (never half-applied), and the window cannot offer one:
+    /// `present` loads first, so the controls only exist once a snapshot does.
+    func testP239ChangeBeforeTheFirstSnapshotIsRefusedAndPresentLoadsFirst() async throws {
+        let name = "P239Unloaded-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set(true, forKey: "ModelPlanInternalTEWindowFrame")
+        let app = try application()
+        XCTAssertNil(app.editor.snapshot)
+        let storedBefore = await app.editor.store.snapshot()
+        do {
+            try await app.editor.commit(SettingsB21Edit.language(.chinese))
+            XCTFail("an edit before the first snapshot must not be accepted")
+        } catch let error as SettingsEditorError { XCTAssertEqual(error, .notLoaded) }
+        let stored = await app.editor.store.snapshot()
+        XCTAssertEqual(stored.revision, storedBefore.revision, "nothing was written")
+        XCTAssertEqual(stored.preferences.language, storedBefore.preferences.language)
+
+        let host = SettingsWindowHost(application: app, canPresent: { true }, environment: { .init() }, internalDefaults: defaults)
+        defer { host.suspend() }
+        await host.present(origin: .userInitiated)
+        XCTAssertNotNil(app.editor.snapshot, "the window is only shown after the snapshot is loaded")
+        try await app.editor.commit(SettingsB21Edit.language(.chinese))
+        XCTAssertEqual(app.editor.snapshot?.preferences.language, .chinese)
+    }
+
     /// Review finding on #1860: the cached frame kept the language and finish it was built with.
     func testP239ReopeningRebuildsTheFrameAfterLanguageOrAppearanceChanges() async throws {
         let name = "P239Reopen-" + UUID().uuidString
@@ -81,6 +108,8 @@ import ModelPlanWire
         let app = try application()
         let host = SettingsWindowHost(application: app, canPresent: { true }, environment: { .init() }, internalDefaults: defaults)
         defer { host.suspend() }
+        // The app loads the editor at launch and `host.present` reloads before it shows anything; a user never
+        // edits an unloaded editor. Load it the same way before the first edit.
         await app.reload()
         try await app.editor.commit(SettingsB21Edit.language(.chinese))
 
@@ -101,6 +130,27 @@ import ModelPlanWire
 }
 
 extension SettingsFrameWindowServerTests {
+    func testP243SubscriptionsKeyOpensTheManagerFromTheCurrentPane() async throws {
+        let app = try application()
+        await app.reload()
+        let presence = PulseDockPresence(currentPolicy: { .accessory }, setPolicy: { _ in }, activate: {})
+        let before = Set(NSApplication.shared.windows.map(\.windowNumber))
+        let preview = try SettingsFramePreview(editor: app.editor, presence: presence)
+        defer { preview.hide() }
+        preview.show(paneID: "about")
+        let window = try XCTUnwrap(NSApp.windows.first { !before.contains($0.windowNumber) && $0.isVisible })
+        let frame = try XCTUnwrap(window.contentView as? TEWindowFrame)
+        var opens = 0
+        preview.onManageSubscriptions = { opens += 1 }
+
+        let key = try XCTUnwrap(frame.navigationKeys.first { $0.identifier?.rawValue == "section-subs" })
+        key.performClick(nil)
+
+        XCTAssertEqual(opens, 1)
+        XCTAssertEqual(frame.selectedSection, "section-about")
+        XCTAssertFalse(frame.bodyView.subviews.isEmpty)
+    }
+
     func testPageSelectionFitsTheContentAndLinksKeyboardFocus() async throws {
         let name = "P240Pages-" + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
