@@ -139,10 +139,21 @@ func without(b, s tokenacct.Buckets) (tokenacct.Buckets, bool) {
 // slotTime is the instant a slot is priced at: its start. The published windows are whole half hours.
 func slotTime(s CostSlot) time.Time { return time.Unix(s.At, 0).UTC() }
 
-// slotHourName is the local hour a slot's requests are charged to in the hourly view.
-func slotHourName(s CostSlot) string {
-	if s.Hour != "" {
-		return s.Hour
+// Legacy slots can span two saved hours. Use their offset-bearing timestamps as
+// evidence, without interpreting a slot in the machine's current timezone. If
+// two saved hours overlap the slot, its tokens cannot be split between them.
+func legacySlotHour(at time.Time, saved []Hourly) string {
+	end := at.Add(slotSeconds * time.Second)
+	var hour string
+	for _, h := range saved {
+		start, err := time.Parse(time.RFC3339, h.Hour)
+		if err != nil || !start.Before(end) || !start.Add(time.Hour).After(at) {
+			continue
+		}
+		if hour != "" && h.Hour != hour {
+			return ""
+		}
+		hour = h.Hour
 	}
-	return localHour(slotTime(s))
+	return hour
 }

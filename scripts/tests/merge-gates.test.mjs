@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, chmodSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import * as R from "../merge-gates/rules.mjs";
@@ -892,7 +892,7 @@ test("macrevb-1903-1: completed PR CI wakes its group and descendants through wo
       writeFileSync(ev, JSON.stringify({ action: "completed", workflow_run: wr }));
       const result = await new Promise((ok, fail) => {
         const child = spawn(process.execPath, [join(root, "scripts/merge-gates/evaluate.mjs")], {
-          cwd: dir, timeout: 20_000, env: { PATH: process.env.PATH, LOCAL_REVIEW_SCOPE: "off", QUEUE_MAC_MODE: "legacy",
+          cwd: dir, timeout: 20_000, env: { PATH: process.env.PATH, LOCAL_REVIEW_SCOPE: "sensitive", QUEUE_MAC_MODE: "legacy",
             GITHUB_EVENT_NAME: "workflow_run", GITHUB_EVENT_PATH: ev, GITHUB_REPOSITORY: "modelplan/modelplan",
             GITHUB_TOKEN: "test", GITHUB_API_URL: "http://127.0.0.1:" + server.address().port },
         });
@@ -1320,8 +1320,8 @@ const syncCommit = (over = {}) => ({ sha: H, author: BOT, parents: [{ sha: OLD }
 // The dispatched checks data-sync.yml starts on the branch: same repository, no PR list, the PR's branch.
 const syncChecks = (...paths) => (paths.length ? paths : [".github/workflows/ci.yml", ".github/workflows/repo-checks.yml"])
   .map((path, i) => run(path, "success", i + 1, "completed", { event: "workflow_dispatch", head_branch: `data/sync-0.5.21-${RUN_ID}`, pull_requests: [] }));
-const evalSync = ({ p = syncPr(), files = [file("data/manifest.json"), file("data/plans.json")], comments = [comment(v("merge", H, ""))], run = syncRun(), commit = syncCommit(), runs = syncChecks(), codex = null, codexAutoReview = false } = {}) =>
-  R.evaluatePr({ pr: p, items: R.feed(comments), files, runs, statuses: [], verifiedEdge: () => false, conf, sync: { run, commit }, codex, codexAutoReview });
+const evalSync = ({ p = syncPr(), files = [file("data/manifest.json"), file("data/plans.json")], comments = [comment(v("merge", H, ""))], run = syncRun(), commit = syncCommit(), runs = syncChecks(), codex = null, codexAutoReview = false, localScope = null } = {}) =>
+  R.evaluatePr({ pr: p, items: R.feed(comments), files, runs, statuses: [], verifiedEdge: () => false, conf, sync: { run, commit }, codex, codexAutoReview, localScope });
 
 test("data-sync: a bot PR from a data-sync.yml run with a trusted exact-head verdict passes without a ci.yml run", () => {
   const r = evalSync();
@@ -1343,6 +1343,16 @@ test("macrevb-1837-1: labelled data-sync needs both exact-head reviews", () => {
   assert.equal(checked({ comments: mac, codex: clean }).state, R.SUCCESS);
   assert.equal(evalSync({ p, comments: mac }).state, R.SUCCESS, "flag unset");
   assert.equal(evalSync({ codexAutoReview: true }).state, R.SUCCESS, "unlabelled data-sync still uses its usual review");
+});
+
+test("D901: connector-only data sync still needs provenance and both dispatched checks", () => {
+  const checked = (over) => evalSync({ comments: [], localScope: "off", ...over });
+  const clean = { state: "pass" };
+  assert.equal(checked().state, R.PENDING);
+  assert.equal(checked({ codex: clean }).state, R.SUCCESS);
+  assert.equal(checked({ codex: clean, runs: syncChecks(".github/workflows/ci.yml") }).state, R.PENDING);
+  assert.equal(checked({ codex: clean, commit: syncCommit({ parents: [{ sha: OLDER }] }) }).state, R.FAILURE);
+  assert.equal(checked({ comments: [comment(C.fallbackBody("timeout", H)), comment(v("merge", H, "ghsol"))] }).state, R.SUCCESS);
 });
 
 test("data-sync: with a REVIEWER assignment only the assigned lane's merge admits the PR", () => {
@@ -2354,6 +2364,52 @@ test("D482 shared examples: reviewClass answers every example of review-routing.
   }
 });
 
+test("post-merge audits always cover gate policy and each required workflow", () => {
+  assert.equal(R.auditGatePath?.("scripts/workflow-policy.mjs"), true);
+  for (const path of R.QUEUE_WORKFLOWS) assert.equal(R.auditGatePath(path), true, path);
+  assert.equal(R.auditGatePath("scripts/changelog.mjs"), true);
+  assert.equal(R.auditGatePath(".github/workflows/te-fidelity-report.yml"), false);
+  assert.equal(R.auditGatePath("cli/logic.go"), false);
+});
+
+// macrev2-1922-2: every script a required check runs is a gate input. repo-checks.yml is the required repo check: each script it calls must be
+// classified. In the other required workflows only a script that decides nothing is sampled with product work; it
+// is named here, so a new script in any required workflow fails until someone puts it on one side.
+const SCRIPT_REF = /(?:scripts|desktop\/native\/tools)\/[A-Za-z0-9_.\/-]*[A-Za-z0-9_]\.(?:mjs|py|sh)/g;
+const scriptsOf = (workflow) => [...new Set(readFileSync(join(root, workflow), "utf8").match(SCRIPT_REF))].filter((p) => !/(^|\/)tests?\/|\.test\.m?[jt]s$/.test(p));
+test("post-merge audits cover every script the required repo check runs", () => {
+  const scripts = scriptsOf(".github/workflows/repo-checks.yml");
+  for (const p of ["scripts/route-selectors.mjs", "scripts/check-source-policy.mjs", "scripts/changelog.mjs", "scripts/ci-ok/final.mjs", "scripts/third-party-notices.py", "scripts/pr_open_gate_lint.py"]) assert.ok(scripts.includes(p), `the scan found ${p}`);
+  for (const p of scripts) assert.equal(R.auditGatePath(p), true, `${p} runs in repo-checks.yml but the audit classifier does not know it`);
+});
+
+test("every other required workflow's script is classified or named as sampled tooling", () => {
+  const sampled = new Set(["scripts/u11a-aggregate.py"]); // reports statistics; nothing is admitted by its output
+  for (const p of sampled) assert.equal(R.auditGatePath(p), false, p);
+  // Called by another script or by the train only, so the scan of the workflows does not find them (macrev2-1922-4).
+  for (const p of ["scripts/visual-pack-format.mjs", "scripts/test-consent-engine.py", "desktop/native/tools/perf/perf_report.py"]) assert.equal(R.auditGatePath(p), true, p);
+  const required = new Set([...R.QUEUE_WORKFLOWS, ...Object.keys(JSON.parse(readFileSync(join(root, "scripts/ci-ok/checks.json"), "utf8")).workflows)]);
+  required.delete(".github/workflows/repo-checks.yml");
+  for (const workflow of required) for (const p of scriptsOf(workflow)) {
+    if (!existsSync(join(root, p))) continue;
+    assert.ok(R.auditGatePath(p) || sampled.has(p), `${workflow} runs ${p}: classify it for the audit or name it as sampled tooling`);
+  }
+});
+
+test("post-merge audits always cover the CLI pin checks run on the PR head", () => {
+  for (const name of ["check_cli_pin_consistency.py", "test_cli_pin_consistency.py"]) {
+    const path = `desktop/native/tools/distribution/${name}`;
+    assert.equal(R.auditGatePath(path), true, path);
+  }
+});
+
+test("a routine runner-smoke edit is tier 0 before merge and mandatory after merge", () => {
+  const files = [file(".github/workflows/runner-smoke.yml", { patch: "@@ -1 +1 @@\n-timeout-minutes: 5\n+timeout-minutes: 10" })];
+  const route = R.prReview({ paths: R.prPaths(files), files, codexDecides: true, localScope: "sensitive" });
+  assert.deepEqual([route.cls, route.tier], [R.NORMAL, 0]);
+  assert.equal(R.auditGatePath(files[0].filename), true);
+});
+
 test("D520 gate: an owner-reported UI-only PR lands on the GLM verdict; reader and CI owner PRs still need a Codex lane", () => {
   const led = pr({ body: "Summary\n\nLedger: G3-130\nScenarios: none" });
   const ui = [file("desktop/cockpit/study/rocket-r1/strings/calendar.js"), file("desktop/cockpit/web/cockpit.css")];
@@ -3250,8 +3306,8 @@ test("V3-4 switch: the qualified-resolver rule is armed only with the review loo
   assert.equal(review(undefined, [{ resolved: true, resolvedBy: author, firstCommentId: p1.id }]), "block", "the default is the armed rule");
   // The evaluator reads the switch, and merge-gates.yml passes it.
   const ev = readFileSync(new URL("../merge-gates/evaluate.mjs", import.meta.url), "utf8");
-  assert.match(ev, /const codexRule = resolverRule\(env\.CODEX_LOOP_MODE\);/);
-  assert.match(ev, /readCodex\(\{ gh, repo, number, comments, head, rule: codexRule, strictSummary: codexAutoReview \|\| localScope !== "off", log \}\)/);
+  assert.match(readFileSync(new URL("../merge-gates/codex.mjs", import.meta.url), "utf8"), /readCodexForLoop = .*rule: resolverRule\(loopMode\)/);
+  assert.match(ev, /readCodexForLoop\(\{ gh, repo, number, comments, head, loopMode: env\.CODEX_LOOP_MODE, log \}\)/);
   assert.match(readFileSync(new URL("../../.github/workflows/merge-gates.yml", import.meta.url), "utf8"), /^ {10}CODEX_LOOP_MODE: \$\{\{ vars\.CODEX_LOOP_MODE \}\}$/m);
   const gh = { all: async () => [p1], graphql: async () => ({ repository: { pullRequest: { reviewThreads: { totalCount: 1, nodes: [{ isResolved: true, resolvedBy: author, comments: { nodes: [{ databaseId: p1.id }] } }] } } } }) };
   assert.equal((await C.readCodex({ gh, repo: "o/r", number: 7, comments: [cxState(H)], head: H, rule: "any" })).state, "pass");
@@ -3562,6 +3618,7 @@ test("D566 gate: Codex decides a non-sensitive IMPORTANT head; credentials, priv
     normal: { files: NORMAL_T1 },
     ordinaryGo: { files: [file("cli/internal/rows/types.go")] },
     gateScript: { files: gateHead },
+    consent: { files: [file("cli/internal/consent/scopes.go")] },
     readerTransport: { files: [file("cli/internal/readers/transport.go")] },
     wireSeam: { files: [file("cli/internal/appserver/wire/types.go")] },
     ciTrustPromoted: { files: deskCi },
@@ -3570,10 +3627,11 @@ test("D566 gate: Codex decides a non-sensitive IMPORTANT head; credentials, priv
     tierOverride: { files: NORMAL_T1, items: [comment("REVIEW-TIER: 2")] },
     docs: { files: docsHead },
   };
-  const sensitiveHeads = ["gateScript", "readerTransport", "wireSeam", "ciTrustPromoted"];
+  const sensitiveHeads = ["consent", "gateScript", "readerTransport", "wireSeam", "ciTrustPromoted"];
   const NEED = {
     sensitive: Object.fromEntries(Object.keys(heads).map((h) => [h, sensitiveHeads.includes(h) || h === "labelGate" ? "both" : "legacy"])),
     product: Object.fromEntries(Object.keys(heads).map((h) => [h, h === "docs" ? "legacy" : "both"])),
+    off: Object.fromEntries(Object.keys(heads).map((h) => [h, "connector"])),
   };
   const local = (sha = H) => [comment(v("merge", sha, "macrevb"))];
   const outcome = (scope, head, codex, comments = []) => { const h = heads[head]; return ev(codex, h.files, [...comments, ...(h.items ?? [])], h.pr ?? pr({ body: PORTED_BODY }), scope).state; };
@@ -3583,8 +3641,20 @@ test("D566 gate: Codex decides a non-sensitive IMPORTANT head; credentials, priv
     const probes = { alone: [pass, []], both: [pass, local()], localOnly: [wait, local()], hostedPlusPass: [pass, [comment(v("merge", H, "ghsol"))]], glmPlusPass: [pass, [comment(v("merge", H, "ghglm"))]] };
     for (const [name, [codex, comments]] of Object.entries(probes)) {
       const got = outcome(scope, head, codex, comments);
-      const want = need === "both" ? (name === "both" ? S_ : P_) : outcome(null, head, codex, comments);
+      const want = need === "both" ? (name === "both" ? S_ : P_)
+        : need === "connector" ? (codex === pass ? S_ : P_) : outcome(null, head, codex, comments);
       assert.equal(got, want, `${at} (${need}): ${name}`);
+    }
+    if (need === "connector") {
+      const stale = [comment(v("merge", H, "ghglm")), ...local()];
+      const fb = comment(C.fallbackBody("timeout", H));
+      const glm = comment(v("merge", H, "ghglm"));
+      assert.equal(outcome(scope, head, wait, [fb]), P_, `${at}: no fallback verdict yet`);
+      assert.equal(outcome(scope, head, wait, [...stale, fb]), P_, `${at}: earlier verdicts do not answer the fallback`);
+      assert.equal(outcome(scope, head, wait, [fb, glm]), S_, `${at}: fresh D663 verdict`);
+      assert.equal(outcome(scope, head, wait, [comment(C.fallbackBody("timeout", OLD)), glm]), P_, `${at}: older fallback marker`);
+      assert.equal(outcome(scope, head, block, local()), R.FAILURE, `${at}: connector blocks`);
+      assert.equal(outcome(scope, head, pass, [comment(v("block", H, "macrevb"))]), S_, `${at}: local block is advisory before fallback`);
     }
     if (need === "both") {
       // The connector's timeout waives only the connector; a moved head drops the local verdict; a block from either stops it.
@@ -3604,9 +3674,9 @@ test("D566 gate: Codex decides a non-sensitive IMPORTANT head; credentials, priv
   for (const h of sensitiveHeads) assert.equal(R.sensitiveReview({ files: heads[h].files }).sensitive, true, h);
   assert.equal(R.sensitiveReview({ files: heads.ordinaryGo.files }).sensitive, false, "negative control");
   assert.equal(R.sensitiveReview({ files: [file("cli/internal/appserver/wire/types_test.go")] }).sensitive, false);
-  // "off" is deferred (macrevb-1846-5, follow-up): it resolves to product, so it is never a connector-only route.
-  assert.equal(R.parseLocalScope("off"), "product");
-  assert.equal(R.reviewNeeds({ scope: R.parseLocalScope("off"), sensitive: true }), "both");
+  assert.equal(R.parseLocalScope("off"), "off");
+  assert.equal(R.reviewNeeds({ scope: R.parseLocalScope("off"), sensitive: true }), "connector");
+  assert.deepEqual(R.eligibleLanes(2, [1, 2], R.IMPORTANT, "connector"), []);
   assert.equal(R.reviewNeeds({ scope: null, sensitive: true }), "legacy");
   assert.equal(R.parseLocalScope(undefined), "product");
   assert.equal(R.parseLocalScope("sensitive"), "sensitive");
@@ -3623,6 +3693,52 @@ test("D566 gate: Codex decides a non-sensitive IMPORTANT head; credentials, priv
   assert.equal(ev({ state: "pending", why: "x" }, [file("docs/a.md")]).state, R.SUCCESS);
 });
 
+test("D900 D901 D870 D663: consent and gate changes need an exact-head connector or fresh fallback review", async (t) => {
+  for (const [kind, filename] of [["high-risk consent", "cli/internal/consent/scopes.go"], ["unlabelled gate", "scripts/merge-gates/rules.mjs"]]) {
+    await t.test(kind, () => {
+      const p = pr({ body: PORTED_BODY, labels: kind === "high-risk consent" ? [{ name: "high-risk" }] : [] });
+      const files = [file(filename, { patch: "@@ -1 +1 @@\n-old\n+new" })];
+      const decide = (codex, comments = [], runs = greenCi) => R.evaluatePr({
+        pr: p, files, items: R.feed(comments), runs, statuses: [compileOk], conf, portRefs: PORTED_REFS,
+        codex, codexAutoReview: true, localScope: "off", verifiedEdge: () => false,
+      }).state;
+      const reviewAt = (sha) => C.codexReview({ head: H, strictSummary: true, comments: [cxState(sha)], reviewComments: [], threads: [] });
+      const pass = reviewAt(H);
+      const wait = reviewAt(OLD);
+      const earlier = comment(v("merge", H, "macrevb"));
+      const marker = comment(C.fallbackBody("timeout", H));
+      assert.equal(decide(null), R.PENDING);
+      assert.equal(decide(wait, [earlier]), R.PENDING);
+      assert.equal(decide(pass), R.SUCCESS);
+      assert.equal(decide(pass, [], []), R.PENDING, "without the required CI the connector alone cannot admit");
+      assert.equal(decide(wait, [earlier, marker]), R.PENDING);
+      assert.equal(decide(wait, [marker, comment(v("merge", H, "ghglm"))]), R.SUCCESS);
+    });
+  }
+});
+
+test("D901: a delayed requester marker cannot strand a counting hosted fallback verdict", async () => {
+  const owner = pr({ number: 7, body: PORTED_BODY });
+  const bot = pr({ number: 7, user: { ...R.DATA_SYNC.bot, type: "Bot" } });
+  for (const [p, admittedDataSync] of [[owner, false], [bot, true]]) {
+    const writes = [];
+    const gh = { post: async (path, { body }) => { writes.push(path); return comment(body); } };
+    const repo = "modelplan/modelplan";
+    const prior = [comment(v("merge", H, "macrevb"))];
+    const input = { gh, repo, pr: p, comments: prior, head: H, reason: "quota", admittedDataSync };
+    const marked = await C.recordDispatchedFallback(input);
+    assert.deepEqual(writes, ["/issues/7/comments"]);
+    assert.equal(C.fallbackMarked(marked, H), true);
+    const hosted = comment(v("merge", H, "ghglm"));
+    const late = comment(C.fallbackBody("quota", H));
+    const items = R.feed([...marked, hosted, late]);
+    assert.deepEqual([...R.verdicts(R.withoutPreFallbackVerdicts(items, H), H, [])], [["(ghglm)", "merge"]]);
+    assert.equal(await C.recordDispatchedFallback({ ...input, comments: marked }), marked);
+    assert.equal(await C.recordDispatchedFallback({ ...input, head: OLD }), prior);
+    assert.deepEqual(writes, ["/issues/7/comments"], "existing and stale markers do not write");
+  }
+});
+
 test("WP4b workflows: the gate re-evaluates on Codex's summary and reviews; codex-review.yml stays main-only", () => {
   const gates = readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8");
   assert.match(gates, /github\.event\.comment\.user\.login == 'chatgpt-codex-connector\[bot\]'\n\s+&& contains\(github\.event\.comment\.body, 'codex-review-state'\)/);
@@ -3635,7 +3751,7 @@ test("WP4b workflows: the gate re-evaluates on Codex's summary and reviews; code
   for (const f of ["merge-gates.yml", "merge-gates-probe.yml", "codex-review.yml", "pr-review-sol.yml"]) assert.deepEqual(workflowProblems(readFileSync(join(root, ".github/workflows", f), "utf8"), `.github/workflows/${f}`), [], f);
   const cx = readFileSync(join(root, ".github/workflows/codex-review.yml"), "utf8");
   assert.match(cx, /^on:\n  workflow_run:\n    workflows: \[ci\]\n    types: \[completed\]\n  schedule:\n    - cron: "\*\/10 \* \* \* \*"\n  workflow_dispatch:\npermissions: \{\}$/m);
-  assert.match(cx, /\(vars\.CODEX_REVIEW_MODE == 'on' \|\| vars\.VERDICT_WATCH_MODE == 'on' \|\| vars\.CODEX_AUTO_REVIEW == 'on'\) &&\n\s+github\.repository == 'modelplan\/modelplan' && github\.ref == 'refs\/heads\/main' &&/);
+  assert.match(cx, /\(vars\.CODEX_REVIEW_MODE == 'on' \|\| vars\.VERDICT_WATCH_MODE == 'on' \|\| vars\.CODEX_AUTO_REVIEW == 'on' \|\| vars\.LOCAL_REVIEW_SCOPE == 'off'\) &&\n\s+github\.repository == 'modelplan\/modelplan' && github\.ref == 'refs\/heads\/main' &&/);
   assert.match(cx, /          ref: main\n          sparse-checkout: scripts\n          persist-credentials: false/);
   assert.equal([...cx.matchAll(/secrets\./g)].length, 1);
   assert.doesNotMatch(cx, /pull_request_target|^  pull_request:|upload-artifact/m);
@@ -3658,7 +3774,7 @@ test("macrev2-1483-4: a failed optional Codex read stays pending and never stops
   assert.equal((await C.readCodex({ gh: half, repo: "modelplan/modelplan", number: 7, comments: [cxState()], head: H })).state, "pass");
   // evaluate.mjs goes through this never-throwing reader.
   const src = readFileSync(join(root, "scripts/merge-gates/evaluate.mjs"), "utf8");
-  assert.match(src, /readCodex\(\{ gh, repo, number, comments, head, rule: codexRule, strictSummary: codexAutoReview \|\| localScope !== "off", log \}\)/);
+  assert.match(src, /readCodexForLoop\(\{ gh, repo, number, comments, head, loopMode: env\.CODEX_LOOP_MODE, log \}\)/);
   assert.doesNotMatch(src, /gh\.all\(`\/pulls\/\$\{number\}\/comments`\)/);
 });
 
