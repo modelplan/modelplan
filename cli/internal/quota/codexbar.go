@@ -549,7 +549,9 @@ func RefreshCodexBar(ctx context.Context, p Paths, bin string, now time.Time) er
 			if code == "runtime_missing" || e.Status != "error" {
 				code = "other"
 			}
-			if !accountChanged && readingSurvivesFailure(code) && len(old.Windows) != 0 &&
+			// With identity references off no account key is kept (SubscriptionRef stays empty), so nothing
+			// proves the earlier windows belong to the account the helper answers for now: withhold them.
+			if !IdentityOff() && !accountChanged && readingSurvivesFailure(code) && len(old.Windows) != 0 &&
 				captureAllowed(p, prov, old.Admission, true) {
 				if e.Status == "ok" {
 					e.Status, e.ErrorCode, e.Error = "error", "parse_error", "no usable quota windows"
