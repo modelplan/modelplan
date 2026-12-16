@@ -144,7 +144,7 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 		},
 		Detect: detectTools, LaterInstalled: seen.Observe, Paths: paths, WatchPaths: watchPaths, Ticket: codexIndex.Ticket, Offline: options.Offline, ReadOnly: options.ReadOnly,
 		Cleanup: func(scope string, forget bool, guard consent.EraseGuard) error {
-			return quota.EraseScopeGuarded(quota.ProductionPaths(st.Dir, version), scope, forget, guard)
+			return cleanupScopeGuarded(st, scope, forget, guard)
 		},
 	})
 	var backend appserver.Backend = shared

@@ -178,6 +178,9 @@ func SelectionsWithAdmission(p Paths, admission consent.Admission) ([]Selection,
 			if x, ok := by[id]; ok {
 				x.Backend = BackendOff
 				by[id] = x
+			} else if admission.CleanupPending(id) && ProviderName(id) != "" {
+				// A committed Disconnect may still be waiting to write connections.json.
+				by[id] = Selection{Provider: id, Backend: BackendOff, Origin: "consent.json"}
 			}
 			continue
 		}
