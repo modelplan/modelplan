@@ -13,7 +13,7 @@ import { act, wireInput, wireKeyPress } from './input.js';
 import { createPages } from './pages/registry.js';
 import { quotaDeadline } from './quota.js';
 import { moveForm, refresh } from './screen.js';
-import { after, createTE } from './state.js';
+import { after, createTE, focusElement } from './state.js';
 import { resetTape, wireTape } from './tape-input.js';
 import { mountTETour } from './tour.js';
 import { pendingTools } from './overlays/consent.js';
@@ -22,7 +22,15 @@ import { countedDay, nextUsageDeadline } from './usage.js';
 export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm, port?: HardwarePort) {
   const c = createTE(root, actions, form);
   c.pages = createPages();
-  c.refresh = () => { refresh(c, countedDay(c.model?.data.calculatedOn)); c.hardware?.changed(); };
+  c.refresh = () => {
+    refresh(c, countedDay(c.model?.data.calculatedOn));
+    if (!c.alerts && c.alertsOpener) {
+      const opener = c.alertsOpener;
+      c.alertsOpener = undefined;
+      if (c.active) focusElement(c, opener);
+    }
+    c.hardware?.changed();
+  };
   c.act = (action, button) => act(c, action, button);
   buildControls(c);
   c.screen = c.get('te-screen');

@@ -213,23 +213,31 @@ test('ghglm-1709-5: Alerts routes Retry and Settings by the reader’s reason', 
   await page.keyboard.down('Enter');
   await page.keyboard.up('Enter');
   expect(await actions()).toEqual(['retryReadings']);
+  await expect(list).toHaveCount(0);
+  await expect(reminderKey(page)).toBeFocused();
+  await page.keyboard.press('l');
   await subscriptions.press('Enter');
   expect(await actions()).toEqual(['retryReadings', 'openSettingsSubscriptions']);
+  await expect(list).toHaveCount(0);
 
   failed.accounts[0].lastFailure.code = 'login_expired';
   failed.surfaces = ['dock', 'menu', 'settings'];
   expect(await receive('display', { data })).toBe(true);
+  await page.keyboard.press('l');
   await expect(retry).toBeVisible();
   await retry.click();
   expect(await actions()).toEqual(['retryReadings', 'openSettingsSubscriptions', 'retryReadings']);
+  await expect(list).toHaveCount(0);
 
   failed.accounts[0].lastFailure.code = 'keychain_denied';
   failed.accounts[0].observedAt = null;
   expect(await receive('display', { data })).toBe(true);
+  await page.keyboard.press('l');
   await expect(unreadableLine).not.toContainText('上次成功');
   await expect(retry).toHaveCount(0);
   await unreadableLine.getByRole('button', { name: '「订阅管理」' }).press('Enter');
   expect(await actions()).toEqual(['retryReadings', 'openSettingsSubscriptions', 'retryReadings', 'openSettingsSubscriptions']);
+  await expect(list).toHaveCount(0);
   expect(await acks(page)).toHaveLength(0);
 });
 

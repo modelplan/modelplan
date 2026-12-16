@@ -45,6 +45,7 @@ export interface TE {
   page: number;
   scope: string;
   alerts: boolean;
+  alertsOpener?: HTMLButtonElement;
   more: boolean;
   hostScope: string;
   hostScopeRevision: number;
