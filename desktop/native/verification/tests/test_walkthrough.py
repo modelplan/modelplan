@@ -5,6 +5,9 @@ import json
 import os
 from pathlib import Path
 import re
+import select
+import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -84,6 +87,76 @@ class AcceptanceSeedTests(unittest.TestCase):
         hidden = w.acceptance_seed.load_scenario(self.source, "hidden")
         self.assertEqual(hidden["files"][0]["json"]["settings"]["subscriptions"]["hiddenIDs"],
                          [hidden["codex"]["subscriptionRef"]])
+
+    @unittest.skipUnless(shutil.which("go"), "requires Go to build the walkthrough engine")
+    def test_engine_members_follow_manifest_order(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cli = root / "modelplan"
+            subprocess.run(["go", "build", "-buildvcs=false", "-o", str(cli), "./cmd/modelplan"],
+                           cwd=ROOT.parents[3] / "cli", check=True, timeout=300)
+            for scenario, case in self.source["cases"].items():
+                with self.subTest(scenario=scenario):
+                    home = root / scenario
+                    seed = w.acceptance_seed.load_scenario(self.source, scenario)
+                    host = w.Host(None)
+                    # Linux uses XDG for the cache; the walkthrough writes the macOS layout.
+                    if sys.platform != "darwin":
+                        (home / ".cache").mkdir(parents=True)
+                        (home / ".cache/modelplan").symlink_to(home / "Library/Caches/modelplan", target_is_directory=True)
+                    env = w.seed_profile(host, cli, home, seed, datetime.datetime.now(datetime.timezone.utc))
+                    projection = self.engine_projection(cli, env)
+                    members = {}
+                    for row in projection["rows"]:
+                        if "dock" not in row["surfaces"]:
+                            continue
+                        for account in row["accounts"]:
+                            key = account.get("subscriptionRef") or row["id"] + "#" + account["route"]
+                            self.assertNotIn(key, members)
+                            members[key] = row["name"]["en"]
+
+                    settings_file = home / "Library/Application Support/ModelPlan/settings.json"
+                    saved = json.loads(settings_file.read_text())["settings"] if settings_file.exists() else {}
+                    preferences = saved.get("subscriptions", {})
+                    order = preferences.get("order", [])
+                    # D244: saved member keys come first, followed by unlisted members in engine order.
+                    ordered = sorted(members, key=lambda key: order.index(key) if key in order else len(order))
+                    expected = [] if case.get("pending") else self.source["accounts"][:case["accountCount"]]
+                    self.assertEqual([members[key] for key in ordered], [account["name"] for account in expected])
+                    hidden = set(preferences.get("hiddenIDs", []))
+                    self.assertEqual([members[key] for key in ordered if key not in hidden],
+                                     [account["name"] for index, account in enumerate(expected)
+                                      if index != case.get("hiddenIndex")])
+
+    def engine_projection(self, cli, env):
+        with subprocess.Popen([str(cli), "app-server", "--offline"], env=env,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0) as server:
+            try:
+                requests = [
+                    ("initialize", {"sessionId": "acceptance-order", "protocolVersion": "1.0",
+                                    "appVersion": "test", "capabilities": ["rows"]}),
+                    ("rows/subscribe", {}),
+                ]
+                for index, (method, params) in enumerate(requests, 1):
+                    body = json.dumps({"jsonrpc": "2.0", "id": index, "method": method, "params": params})
+                    server.stdin.write((body + "\n").encode())
+                    deadline = time.monotonic() + 10
+                    while True:
+                        self.assertTrue(select.select([server.stdout], [], [], max(0, deadline - time.monotonic()))[0],
+                                        method)
+                        line = server.stdout.readline()
+                        self.assertTrue(line, method + " closed stdout")
+                        reply = json.loads(line)
+                        if reply.get("id") == index:
+                            break
+                    self.assertIn("result", reply, reply)
+                return reply["result"]["data"]["projection"]
+            finally:
+                server.stdin.close()
+                try:
+                    server.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    server.kill()
 
 
 def ring(name, y):

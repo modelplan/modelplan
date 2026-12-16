@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
-import { acceptanceFixture, NOW } from '../acceptance-fixture.mjs';
+import { acceptanceFixture, NOW, seed } from '../acceptance-fixture.mjs';
 import { assertChartOrder } from '../chart-order.mjs';
 import { appearance, commands, pageId } from '../fixture.mjs';
 
@@ -11,7 +11,8 @@ async function open(page, scenario) {
   await page.setViewportSize({ width: 580, height: 528 });
   await page.clock.setFixedTime(new Date(NOW));
   await page.addInitScript(() => {
-    window.webkit = { messageHandlers: { cockpit: { postMessage() {} } } };
+    window.cockpitMessages = [];
+    window.webkit = { messageHandlers: { cockpit: { postMessage(message) { window.cockpitMessages.push(message); } } } };
   });
   await page.goto('/?skin=te&pageId=' + pageId);
   const send = commands();
@@ -43,6 +44,34 @@ for (const scenario of ['normal', 'where', 'warning', 'unknown-reset', 'gap', 'e
     }
   });
 }
+
+test('paged subscription keys select the manifest account and scope', async ({ page }) => {
+  for (const scenario of ['five', 'six', 'nine']) {
+    await open(page, scenario);
+    const accounts = seed.accounts.slice(0, seed.cases[scenario].accountCount);
+    const keys = page.locator('[data-role=te-subscription]');
+    const next = page.locator('[data-role=te-next]');
+    const pages = Math.ceil(accounts.length / 4);
+    for (let bank = 0; bank < pages; bank++) {
+      await expect(page.locator('[data-role=page-index]')).toHaveText(`${bank + 1}/${pages}`);
+      const visible = accounts.slice(bank * 4, (bank + 1) * 4);
+      for (const [index, account] of visible.entries()) {
+        const key = keys.nth(index);
+        await expect(key).toHaveAccessibleName(`${index + 1} · ${account.name}`);
+        await key.click();
+        await expect(key).toHaveAttribute('aria-pressed', 'true');
+        await expect(page.locator('.te-screen-title b')).toHaveText('Quota · ' + account.name);
+        const scope = await page.evaluate(() => window.cockpitMessages
+          .map(message => typeof message === 'string' ? JSON.parse(message) : message)
+          .filter(message => message.action === 'scopeSelect').at(-1)?.key);
+        expect(scope).toBe(account.ref);
+      }
+      for (let index = visible.length; index < 4; index++) await expect(keys.nth(index)).toBeDisabled();
+      await next.click();
+    }
+    await expect(page.locator('[data-role=page-index]')).toHaveText(`1/${pages}`);
+  }
+});
 
 test('normal renders today’s clock, ordered hours and per-subscription model usage', async ({ page }) => {
   await open(page, 'normal');

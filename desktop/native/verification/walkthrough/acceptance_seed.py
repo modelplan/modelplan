@@ -25,17 +25,6 @@ def load_scenario(seed, name):
     if not accounts:
         return native
 
-    preferences = {}
-    if "hiddenIndex" in case:
-        preferences["subscriptions"] = {"hiddenIDs": [accounts[case["hiddenIndex"]]["ref"]]}
-    if "redBelow" in case:
-        preferences["redBelow"] = case["redBelow"]
-    if preferences:
-        native["files"] = [{
-            "path": "Library/Application Support/ModelPlan/settings.json",
-            "json": {"schemaVersion": 1, "sparse": True, "core": {"favouriteModelIDs": []}, "settings": preferences},
-        }]
-
     codex, *declared = accounts
     native["codex"] = {
         "plan": "plus", "subscriptionRef": codex["ref"],
@@ -73,6 +62,19 @@ def load_scenario(seed, name):
         if not account.get("payAsYouGo"):
             windows.append(window(week, remaining, "weekly"))
         native["declared"].append({"planId": "synthetic-" + account["source"], "name": account["name"], "windows": windows})
+
+    # D244 uses the verified ref for Codex and the row ID plus route for each manual plan.
+    order = [codex["ref"], *["declared:" + plan["planId"] + "#manual" for plan in native["declared"]]]
+    subscriptions = {"order": order}
+    if "hiddenIndex" in case:
+        subscriptions["hiddenIDs"] = [order[case["hiddenIndex"]]]
+    preferences = {"subscriptions": subscriptions}
+    if "redBelow" in case:
+        preferences["redBelow"] = case["redBelow"]
+    native["files"] = [{
+        "path": "Library/Application Support/ModelPlan/settings.json",
+        "json": {"schemaVersion": 1, "sparse": True, "core": {"favouriteModelIDs": []}, "settings": preferences},
+    }]
 
     if case.get("where"):
         native["sessions"] = [{"model": "model-a", "cwd": "~/Workshop", "minutesAgo": 5,
