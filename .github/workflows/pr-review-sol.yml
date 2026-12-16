@@ -69,11 +69,18 @@ on:
         description: Review even if another counting lane already reviewed this head (a lane whose latest verdict at the head is a block may post a replacement; a merge is never posted over)
         type: boolean
         default: false
+      fallback_head:
+        description: Exact SHA for a connector fallback dispatched before its marker is posted
+        type: string
+      fallback_reason:
+        description: Connector fallback reason (timeout or quota)
+        type: string
 permissions: {}
 jobs:
   resolve:
     if: >-
-      (vars.PR_REVIEW_SOL_MODE == 'shadow' || vars.PR_REVIEW_SOL_MODE == 'count') &&
+      (vars.PR_REVIEW_SOL_MODE == 'shadow' || vars.PR_REVIEW_SOL_MODE == 'count' ||
+       (github.event_name == 'workflow_dispatch' && vars.LOCAL_REVIEW_SCOPE == 'off' && inputs.fallback_head != '')) &&
       github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' &&
       ((github.event_name == 'workflow_run' && github.event.workflow_run.name == 'ci' &&
         github.event.workflow_run.event == 'pull_request' &&
@@ -114,6 +121,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           WORKFLOW: ${{ github.event.workflow_run.name }}
           RUN_ID: ${{ github.event.workflow_run.id }}
+          FALLBACK_HEAD: ${{ inputs.fallback_head }}
           PR_INPUT: ${{ github.event_name == 'workflow_dispatch' && inputs.pr || github.event.workflow_run.pull_requests[0].number }}
           TRIGGER_SHA: ${{ github.event.workflow_run.head_sha }}
         run: node scripts/pr-review/sol-resolve.mjs
@@ -124,9 +132,10 @@ jobs:
     runs-on: ubuntu-24.04
     environment: pr-review
     timeout-minutes: 45
-    # Serialize by PR; a queued run waits instead of cancelling a review that is already spending tokens.
+    # A newer ordinary job can replace a pending job even with cancel-in-progress off.
+    # Keep the counting fallback in its own group for the exact PR head.
     concurrency:
-      group: pr-review-sol-${{ needs.resolve.outputs.pr }}
+      group: ${{ github.event_name == 'workflow_dispatch' && inputs.fallback_head != '' && format('pr-review-sol-fallback-{0}-{1}', needs.resolve.outputs.pr, needs.resolve.outputs.sha) || format('pr-review-sol-{0}', needs.resolve.outputs.pr) }}
       cancel-in-progress: false
     permissions:
       contents: read
@@ -137,8 +146,10 @@ jobs:
     env:
       PR: ${{ needs.resolve.outputs.pr }}
       TRIGGER_SHA: ${{ needs.resolve.outputs.sha }}
+      FALLBACK_HEAD: ${{ inputs.fallback_head }}
+      FALLBACK_REASON: ${{ inputs.fallback_reason }}
       FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force || false }}
-      LANE: ${{ vars.PR_REVIEW_SOL_MODE == 'count' && 'ghsol' || 'ghsolshadow' }}
+      LANE: ${{ (vars.PR_REVIEW_SOL_MODE == 'count' || (github.event_name == 'workflow_dispatch' && vars.LOCAL_REVIEW_SCOPE == 'off' && inputs.fallback_head != '')) && 'ghsol' || 'ghsolshadow' }}
       MODEL: ${{ vars.PR_REVIEW_SOL_MODEL || 'gpt-6.2-sol' }}
       EFFORT: medium
       REVIEW_GLM_TIERS: ${{ vars.REVIEW_GLM_TIERS }}

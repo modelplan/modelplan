@@ -95,6 +95,30 @@ func eventually(_ check: @escaping @Sendable () async -> Bool, timeout: Double =
 }
 
 final class RealBinaryTests: XCTestCase {
+    func testUnreadAcknowledgementIsSentToGoAndCannotCrossSessions() async throws {
+        let binary = try binary(), home = try home(), events = EventProbe()
+        try cli(binary, home: home, arguments: ["consent", "init", "--json"])
+        let client = ProcessEngineClient(configuration: configuration(binary, home: home), consumer: events)
+        addTeardownBlock { await client.stop() }
+
+        let context = try await client.start()
+        let params = try WireUnreadAcknowledgeParams(ids: [String(repeating: "a", count: 32)])
+        let first = try await client.acknowledgeUnread(params, in: context)
+        let repeated = try await client.acknowledgeUnread(params, in: context)
+        let receipts = await events.events.compactMap { event -> WireRequestID? in
+            if case .response(let id, .unreadAcknowledged) = event { return id }
+            return nil
+        }
+        XCTAssertEqual(receipts, [first.requestID, repeated.requestID])
+
+        let replacement = try await client.retry()
+        XCTAssertNotEqual(replacement.sessionID, context.sessionID)
+        do {
+            _ = try await client.acknowledgeUnread(params, in: context)
+            XCTFail("the previous session's request was accepted")
+        } catch EngineClientError.staleValue {}
+    }
+
     func binary() throws -> URL {
         guard let path = ProcessInfo.processInfo.environment["MODELPLAN_ENGINE_TEST_BINARY"] else {
             throw XCTSkip("Build the real Go CLI and set MODELPLAN_ENGINE_TEST_BINARY")

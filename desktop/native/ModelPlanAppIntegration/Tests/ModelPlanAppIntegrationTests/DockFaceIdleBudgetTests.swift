@@ -126,6 +126,7 @@ import ModelPlanWire
             let settings = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
             _ = try await settings.update {
                 $0.language = .english; $0.size = size; $0.dockEdge = .right; $0.showPercentages = true
+                $0.te.appearance = .night
             }
             let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
                 applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,
@@ -145,14 +146,11 @@ import ModelPlanWire
                 }
                 XCTAssertGreaterThan(red(Int(tile.maxX) - 2, Int(tile.midY)), 0.8, "\(side): light tile")
                 XCTAssertLessThan(red(Int(reference.maxX) - 2, Int(reference.midY)), 0.2, "\(side): low quota alone stays dark")
-                let badge = (Int(tile.minY) + 17..<Int(tile.maxY) - 13).flatMap { y in
-                    (Int(tile.maxX) - 12..<Int(tile.maxX) - 4).map { red($0, y) }
-                }
-                XCTAssertTrue(badge.contains { $0 < 0.2 }, "\(side): dark exclamation on the right")
-                XCTAssertTrue(badge.contains { $0 > 0.8 })
+                try checkForecastReadout(percent, tile: tile, bitmap: bitmap, viewSize: view.bounds.size)
                 let nodes = (view.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
                 let node = try XCTUnwrap(nodes.first { $0.accessibilityIdentifier() == "dock.subscription." + id })
                 let conclusion = "Est. out in \(minutes)m"
+                XCTAssertEqual(node.accessibilityValue() as? String, percent)
                 XCTAssertTrue(try XCTUnwrap(node.accessibilityHelp()).contains("\(percent) · \(conclusion)"))
                 let card = try XCTUnwrap(dock.cardContent(for: id))
                 XCTAssertEqual(card.rows.first?.value, conclusion)
@@ -172,16 +170,53 @@ import ModelPlanWire
         }
     }
 
+    private func checkForecastReadout(_ percent: String, tile: CGRect, bitmap: NSBitmapImageRep, viewSize: CGSize) throws {
+        let size: CGFloat = tile.width <= 48 ? 16 : tile.width <= 56 ? 19 : 22
+        let top: CGFloat = tile.width <= 48 ? 15 : tile.width <= 56 ? 17 : 19
+        let readout = CGRect(x: tile.minX + 4, y: tile.minY + top, width: tile.width - 7, height: size + 6)
+        let plate = NSColor(white: 0.025, alpha: 1)
+        let expected = try self.bitmap(size: viewSize) {
+            DockInstrumentView.teWidgetLegendInk.setFill()
+            tile.fill()
+            let digits = NSMutableAttributedString(string: String(percent.dropLast()), attributes: [
+                .font: StaticDockPreviewHost.teWidgetFont(size, .bold), .foregroundColor: plate
+            ])
+            digits.append(NSAttributedString(string: " %", attributes: [
+                .font: StaticDockPreviewHost.teWidgetFont(tile.width > 56 ? 12 : 11, .medium),
+                .foregroundColor: plate.withAlphaComponent(0.72)
+            ]))
+            digits.draw(in: readout)
+        }
+        // Skip the window caption above y=19. The bars and time needle start below the readout.
+        let firstY = tile.width <= 48 ? Int(readout.minY) : Int(tile.minY) + 19
+        var darkestExpected: CGFloat = 1
+        var greatestDifference: CGFloat = 0
+        for y in firstY..<Int(readout.maxY) {
+            for x in Int(readout.minX)..<Int(tile.maxX) - 1 {
+                let actual = try XCTUnwrap(bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)).redComponent
+                let target = try XCTUnwrap(expected.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)).redComponent
+                darkestExpected = min(darkestExpected, target)
+                greatestDifference = max(greatestDifference, abs(actual - target))
+            }
+        }
+        XCTAssertLessThan(darkestExpected, 0.2, "The reference contains visible percentage digits")
+        XCTAssertLessThanOrEqual(greatestDifference, 2.0 / 255, "\(tile.width): full-width \(percent) with no forecast mark")
+    }
+
     private func bitmap(of view: DockInstrumentView) throws -> NSBitmapImageRep {
-        let context = try XCTUnwrap(CGContext(data: nil, width: Int(view.bounds.width),
-            height: Int(view.bounds.height), bitsPerComponent: 8, bytesPerRow: 0,
+        try bitmap(size: view.bounds.size) { view.draw(view.bounds) }
+    }
+
+    private func bitmap(size: CGSize, drawing draw: () -> Void) throws -> NSBitmapImageRep {
+        let context = try XCTUnwrap(CGContext(data: nil, width: Int(size.width),
+            height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        context.translateBy(x: 0, y: view.bounds.height)
+        context.translateBy(x: 0, y: size.height)
         context.scaleBy(x: 1, y: -1)
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
-        view.draw(view.bounds)
+        draw()
         return NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
     }
 

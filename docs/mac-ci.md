@@ -153,7 +153,8 @@ dispatch input force a pool (`hosted` or `owner-mac`). The selector uses the rea
 slot (`MAC_CI_GUI_CAPACITY`). A GUI job queued for more than `MAC_CI_POOL_FALLBACK_MINUTES` (default 15) sends
 later runs hosted. The automatically routed hosted GUI leg uses two GitHub Actions concurrency groups (one with
 `MAC_CI_HOSTED_GUI_CAP=1`). Explicit hosted dispatch bypasses those groups. The compile selector uses its own
-capacity and the existing five-minute hosted overflow. Non-GUI test legs stay on hosted Macs.
+capacity and chooses a pool before the compile starts. D486/D736 overflow covers owner compiles that remain queued.
+Non-GUI test legs stay on hosted Macs.
 
 "Hosted" always keeps the split above: `native-hosted` takes every GUI class except the `ownerGui` ones, and the
 `ownerGui` classes never run on a hosted Mac. `gui-pool` compares gui-scope's class selection with the manifest's
@@ -289,6 +290,39 @@ prints one `PERF OVER BUDGET` line per metric and fails the step, as does fewer 
 the old report-only behaviour for a local run. The 3D porthole metrics (D644: 12 fps cap when open, 0 frames when closed or hidden, idle CPU)
 are not measured by this harness (no timing or CPU file exists for them) and are listed as such in the summary. A run on the GUI Mac needs a new `trusted-mac.yml`
 task (its GUI leg compiles without the test SPI) and so a new pin and runner-group entry, as above.
+
+### Linux reader and engine budgets (WP-17, Stability step S2)
+
+On the nightly schedule, the hosted Linux `native-partition` job in `desktop.yml` builds the actual
+`modelplan` binary and measures app-server startup across ten fresh homes containing the Codex accounting
+fixture and a synthetic local quota snapshot. The initial subscription must show a current Codex Plus account
+from local logs with the fixture's five-hour window, 77% remaining and exact reset time. The harness also
+measures process CPU time and peak sampled RSS over 60 seconds after subscribing to rows in offline mode.
+The scheduler fixture independently advances its injected clock over 24 hours
+with six account scopes due as soon as the scheduler permits. One invocation of the synthetic reader counts as one
+request. It also counts automatic backend views and times ten manual Codex dispatches through the scheduler to the
+synthetic response. These results describe scheduler load and the offline engine. The packaged Mac app is required
+for time to first painted rows, Dock and menu-bar interaction, native window and WebKit work, the full process tree's
+idle usage, and refresh through the native client and Keychain handoff.
+
+From the repository root on Linux, with Go and Python available:
+
+```sh
+out=$(mktemp -d)
+(cd cli && go build -o "$out/modelplan" ./cmd/modelplan)
+(cd cli && MODELPLAN_READER_PERF_OUT="$out/scheduler.json" go test -count=1 -run '^TestReaderPerformance$' ./internal/appserver)
+python3 -B desktop/native/tools/perf/reader_perf.py --dir "$out" \
+  --engine "$out/modelplan" --scheduler "$out/scheduler.json"
+```
+
+For a before-and-after comparison, build the other revision separately and run the same test fixture against it.
+Pass its executable and fixture output via `--baseline-engine` and `--baseline-scheduler`. Both Markdown and
+JSON are written under `--dir`. Schema 2 records startup as `firstCodexReadingMs`. Remeasure schema 1 engine
+results with this harness for a like-for-like comparison because the earlier startup endpoint accepted
+accountless rows and the idle sample used a home without quota data. Scheduler results use the same fixture
+and remain comparable. The budget check uses the exact count in each of the 24 hours for each tool and
+the exact backend view count for the day. Latency uses generous p90 ceilings to absorb runner contention.
+`--report-only` prints over-budget results without a failing exit status.
 
 ## Nightly GUI run (D169, D193)
 
@@ -531,39 +565,29 @@ queue. The queue's full GUI leg and the nightly stay as they are.
   in the CI check, and a `desktop` dispatch run with that title re-evaluates the PR it names (`merge-gates.yml`). PRs
   with no mapped class are unaffected.
 
-## Mac compile: owner pool first, hosted overflow (D486)
+## Mac compile pools
 
-`mac-compile.yml` compiles a native PR head (swift build plus the touched packages' test classes) and posts the
-commit status `mac-compile` that the merge gate and `pr-review-sol.yml` read. Its header explains the trust
-boundary; in short, only main's definition runs, the plan job re-reads the PR, only the Mac job runs PR code (read-only
-token, no secrets, no persisted credentials), and a separate hosted job posts the status.
+`mac-compile.yml` builds a native PR head and runs the touched packages' test classes. The hosted report
+job posts `mac-compile` on the PR head. The plan job validates the PR against the API. Only the Mac job runs
+PR code, with read-only permissions and no persisted credentials.
 
-- **Owner pool (default).** The `compile` job runs on the owner's compile Macs (label `modelplan-compile`, runner group
-  admitting only `mac-compile.yml@refs/heads/main`), with the per-runner read-only build seed. Every `workflow_run`
-  (from `mac-compile trigger`) and every dispatch without `pool` uses it. Job cap 70 minutes: above the longest real
-  successful owner compile (#1289, 49 min 31 s on 11-28), so a valid build is never cut off, while a hang (#1220 held
-  the single queue for an hour) still ends.
-- **Hosted pool (`pool=hosted`).** The `compile-hosted` job runs the same steps on GitHub-hosted `macos-15`: a cold
-  build, no seed read or written, cap 75 minutes (a cold `ModelPlanAppIntegration` build alone took 12.7 minutes on the
-  owner Macs; a 3-core hosted VM is about twice as slow, and a hung hosted job blocks no owner runner). Public repository,
-  so free; the account runs about 5 hosted macOS jobs at a time. A seed run is refused on the hosted pool. Hosted runs
-  have their own concurrency group (`mac-compile-<pr>-hosted`), so they never cancel the owner run.
-- **Overflow trigger.** `mac-compile-overflow.yml` follows every requested `mac-compile` run
-  (`scripts/mac-compile/overflow.mjs`). It polls the run's `compile` job every 30 seconds; when the job is still queued on
-  the owner pool more than 5 minutes after it was created, it dispatches `mac-compile.yml` for the same PR and head with
-  `pool=hosted`, using the owner's comment token like the sweep. Once per head: no dispatch when a `compile-hosted`
-  job was ever created for that head (queued, running or finished), when `mac-compile` already passed there, or when
-  the PR moved on. It cancels nothing and gives up after 15 minutes. GUI tests stay on the owner runners.
-- **Which result counts: success wins per head.** Both pools post the same `mac-compile` context, and the run title is
-  the same (`mac-compile PR #N @ <sha>` for a dispatch, `mac-compile <sha>` for a workflow_run), so the gate binds either
-  run to the head. Both pools may compile one head at the same time, so the report job decides at post time:
-  - a success always posts;
-  - a failure posts only when the head has no `mac-compile` success and no other mac-compile run for that head is
-    unfinished (it decides; its report makes the same check) or succeeded (it already posted). A failure therefore never
-    lands after, or races, the other pool's success. If both pools fail at the same moment and each sees the other
-    unfinished, neither posts; the sweep then finds no status and no running run and dispatches a fresh compile;
-  - a cancelled run (a newer head, a manual cancel) posts nothing; a job past its time cap is a failure;
-  - if a read fails, the failure posts (logged), so a real failure is never dropped.
+- The PR trigger uses automatic routing. The selector uses the owner pool when a slot is free and
+  uses GitHub-hosted macOS otherwise. The sweep and owner dispatches default to the owner pool, and
+  manual PR dispatches supply the full current head SHA and can choose `pool=hosted`. The main seed
+  always uses the owner runner. The hosted job starts cold and skips classes that need the owner runner.
+- **Five-minute overflow (D486, 2026-11-28, confirmed by D736).** The watcher checks a ready, open PR's
+  current head and full compile status history, matching each result to its run title. After five minutes
+  in the owner queue it clears redundant pending requests, then rechecks the owner job. It requests
+  owner cancellation only while the job appears unassigned. A hosted replacement requires confirmed
+  cancellation without a runner and a fresh PR check. A job observed with a runner stays on the owner pool.
+- PR runs use one concurrency group per head across both pools. The replacement is dispatched after
+  its predecessor has left that group. The plan and Sol read the status history and use evidence
+  tied to the PR head by its run title. An Actions rerun can retry a failure. Cancelled jobs publish
+  no result.
+- GitHub's cancellation endpoint has no queue-state precondition. If GitHub assigns a runner between
+  the last job read and cancellation, the watcher withholds the hosted replacement.
+- A dispatch with a SHA uses the title `mac-compile PR #N @ <sha>`. A PR trigger uses `mac-compile <sha>`.
+  The sweep and review gate use these titles to identify the PR head.
 
 ## Migration
 
