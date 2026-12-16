@@ -107,7 +107,7 @@ test('D712 macrevd-1896-1: the outgoing Usage page is inert and has no live head
       return { top: box.top + top, bottom: box.bottom - bottom, height: box.height - top - bottom };
     };
     const pages = [...document.querySelectorAll('.te-screen > .te-top > *, .te-screen > .te-lower > *')];
-    return { next: pages.map(visible).filter(box => box.height > 0.5), old: [...document.querySelectorAll('.te-ghost')].map(visible).filter(box => box.height > 0.5) };
+    return { next: pages.map(visible).filter(box => box.height > 0.5), old: [...document.querySelectorAll('.te-ghost > *')].map(visible).filter(box => box.height > 0.5) };
   });
   expect(shown.next.length).toBeGreaterThan(0);
   expect(shown.old.length).toBeGreaterThan(0);
@@ -126,6 +126,34 @@ test('D712 macrevd-1896-1: the outgoing Usage page is inert and has no live head
     .forEach(animation => animation.finish()));
   await expect(ghosts).toHaveCount(0);
 });
+
+for (const theme of ['day', 'night']) {
+  test('D712 macrev2-1896-1: bare glass keeps its colour through the page wipe, ' + theme, async ({ page }) => {
+    const receive = await openUsage(page, usageSample());
+    expect(await receive('appearance', { ...appearance, theme })).toBe(true);
+    const ghosts = page.locator('.te-screen > .te-ghost');
+    await page.getByRole('button', { name: 'Usage', exact: true }).click();
+    await expect(ghosts).toHaveCount(0);
+    await page.evaluate(() => {
+      const animate = Element.prototype.animate;
+      Element.prototype.animate = function (frames, options) {
+        const animation = animate.call(this, frames, options);
+        if (frames.some?.(frame => 'clipPath' in frame)) { animation.pause(); animation.currentTime = 40; }
+        return animation;
+      };
+    });
+    // Nothing is drawn in the top right corner of the glass, where the wipe has already passed.
+    const box = await page.locator('.te-screen > .te-top').boundingBox();
+    const corner = () => page.screenshot({ clip: { x: Math.round(box.x + box.width - 18), y: Math.round(box.y + 4), width: 4, height: 4 } });
+    const settled = await corner();
+    await page.getByRole('button', { name: '7 days', exact: true }).click();
+    await expect(ghosts).toHaveCount(2);
+    expect((await corner()).equals(settled)).toBe(true);
+    await page.evaluate(() => document.getAnimations().filter(animation => animation.playState === 'paused').forEach(animation => animation.finish()));
+    await expect(ghosts).toHaveCount(0);
+    expect((await corner()).equals(settled)).toBe(true);
+  });
+}
 
 test('D712: Usage changes granularity and keeps model shares within the selected subscription', async ({ page }) => {
   await openUsage(page, usageSample());

@@ -230,14 +230,18 @@ export function wipePage(c: TE, before: HTMLElement[] = []) {
     wrapper.style.width = part.offsetWidth + 'px'; wrapper.style.height = part.offsetHeight + 'px';
     Object.assign(old.style, { width: '100%', height: '100%', margin: '0', boxSizing: 'border-box' });
     wrapper.append(old);
+    // The wrapper carries the glass itself, so the bare glass keeps its colour while the old content is cut away.
+    const glassStyle = getComputedStyle(part);
+    wrapper.style.background = glassStyle.backgroundColor;
+    wrapper.style.borderRadius = glassStyle.borderRadius;
     part.style.background = 'transparent';
     c.screen.style.isolation = 'isolate';
     c.screen.append(wrapper);
-    return [{ part, old: wrapper }];
+    return [{ part, wrapper, old }];
   });
   const clear = () => {
     if (!ghosts.length) return;
-    ghosts.splice(0).forEach(({ part, old }) => { old.remove(); part.style.removeProperty('background'); });
+    ghosts.splice(0).forEach(({ part, wrapper }) => { wrapper.remove(); part.style.removeProperty('background'); });
     c.screen.style.removeProperty('isolation');
   };
   const fade = c.root.dataset.reduceMotion === 'true';
