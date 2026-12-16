@@ -442,6 +442,18 @@ class DriveTests(unittest.TestCase):
                         release.fetch('v0.5.47', expected, output, cache)
                 self.assertFalse(output.exists())
 
+    def test_invalid_rate_limit_header_values_are_omitted(self):
+        headers = {'X-RateLimit-Remaining': 'unknown', 'X-RateLimit-Used': '-2',
+                   'X-RateLimit-Limit': '7 units', 'X-RateLimit-Reset': 'later',
+                   'X-RateLimit-Resource': 'other', 'Retry-After': '3.5'}
+        self.assertEqual(release.diag.note(headers, status=429), 'HTTP 429')
+        valid = {'X-RateLimit-Remaining': '0', 'X-RateLimit-Used': '48',
+                 'X-RateLimit-Limit': '60', 'X-RateLimit-Reset': '1797409000',
+                 'X-RateLimit-Resource': 'core', 'Retry-After': '5'}
+        self.assertEqual(release.diag.note(valid, status=429),
+                         'HTTP 429 x-ratelimit-remaining=0 x-ratelimit-used=48 x-ratelimit-limit=60 '
+                         'x-ratelimit-resource=core x-ratelimit-reset=1797409000 retry-after=5')
+
     def test_refused_github_read_records_rate_limit_headers(self):
         headers = {'X-RateLimit-Remaining': '0', 'X-RateLimit-Resource': 'core', 'Retry-After': '60', 'Set-Cookie': 'secret'}
         error = release.urllib.error.HTTPError('https://api.github.com/x', 403, 'Forbidden', headers,
