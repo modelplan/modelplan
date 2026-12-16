@@ -54,8 +54,6 @@ struct TEGlanceRow: Equatable {
     var isActionable: Bool { kind != .reading }
 }
 
-enum TEGlancePage: Equatable { case rows, rest }
-
 enum TEGlanceKey: Equatable { case tab, backTab, activate }
 
 enum TEGlanceInput: Equatable {
@@ -103,8 +101,8 @@ enum TEGlanceEffect: Equatable {
     case setPull(CGFloat)
     case springBack(from: CGFloat, seconds: Double)
     case requestSurfaces(generation: Int, sequence: Int)
-    case drawSurfaces(page: TEGlancePage)
-    case showPage(TEGlancePage)
+    case drawSurfaces(page: TEGlanceMachine.Page)
+    case showPage(TEGlanceMachine.Page)
     case setFocusedRow(String?)
     case restoreFocus(String)
     case openSubscriptions
@@ -113,6 +111,8 @@ enum TEGlanceEffect: Equatable {
 
 /// The Glance interaction as a value type. Every input in every state has a defined result; the table is in the tests.
 struct TEGlanceMachine {
+    enum Page: Equatable { case rows, rest }
+
     enum Phase: Equatable {
         case hidden
         /// On screen at progress 0, waiting for the page's first draw until `deadline`.
@@ -134,7 +134,7 @@ struct TEGlanceMachine {
     private(set) var generation = 0
     private(set) var press: Press?
     private(set) var settle: Settle?
-    private(set) var page: TEGlancePage = .rows
+    private(set) var page: Page = .rows
     private(set) var rows: [TEGlanceRow] = []
     private(set) var restRows: [TEGlanceRow] = []
     private(set) var focusedRow: String?

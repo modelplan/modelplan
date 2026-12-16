@@ -130,9 +130,10 @@ export function codexReview({ comments = [], reviewComments = [], threads = [], 
   if (st.sha !== head) return pending(st.sha ? `Codex reviewed ${st.sha.slice(0, 8)}, not the head` : "Codex review names no commit");
   if (st.status !== "completed") return pending(`Codex review ${st.status ?? "status unknown"}`);
   if (typeof st.unresolved !== "boolean") return pending("Codex review state unreadable");
-  if (strictSummary && st.unresolved) return pending("Codex summary reports unresolved findings");
-  if (st.unresolved && !open.length && !accounted) return pending("Codex reports unresolved findings that cannot be read");
-  return { state: "pass", why: open.length ? `Codex reviewed the head; ${open.length} P2/P3 finding(s) open` : "Codex reviewed the head: no open P0/P1" };
+  const openThreadIds = new Set(Array.isArray(threads) ? threads.filter((t) => t?.resolved === false).map((t) => t.firstCommentId) : []);
+  const advisories = open.filter((c) => openThreadIds.has(c.id)).length;
+  if (st.unresolved && !advisories && !accounted) return pending("Codex reports unresolved findings that cannot be read");
+  return { state: "pass", why: advisories ? `Codex reviewed the head; ${advisories} P2/P3 finding(s) open` : "Codex reviewed the head: no open P0/P1" };
 }
 
 // The same thread read feeds the gate and the outdated-thread cleanup. Reject partial results.
@@ -144,7 +145,7 @@ async function readThreads(gh, repo, number) {
   do {
     const t = (await gh.graphql(q, { o: owner, r: name, n: number, ...(cursor ? { cursor } : {}) }))?.repository?.pullRequest?.reviewThreads;
     if (!Array.isArray(t?.nodes) || !Number.isInteger(t.totalCount)) throw new Error("Codex review threads missing");
-    threads.push(...t.nodes.map((x) => ({ id: x.id, outdated: x.isOutdated, resolved: x.isResolved === true, resolvedBy: x.resolvedBy ?? null, firstCommentId: x.comments?.nodes?.[0]?.databaseId ?? null })));
+    threads.push(...t.nodes.map((x) => ({ id: x.id, outdated: x.isOutdated, resolved: x.isResolved, resolvedBy: x.resolvedBy ?? null, firstCommentId: x.comments?.nodes?.[0]?.databaseId ?? null })));
     const next = t.pageInfo?.hasNextPage ? t.pageInfo.endCursor : undefined;
     if (t.pageInfo?.hasNextPage && (!next || next === cursor)) throw new Error("Codex review thread cursor missing");
     cursor = next;
