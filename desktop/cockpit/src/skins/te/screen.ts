@@ -13,7 +13,7 @@ import { PAGE_SIZE, modelKeys, quotaRows } from './quota.js';
 import { after } from './state.js';
 import type { TE } from './state.js';
 import { paintTapeCursor } from './tape-input.js';
-import { escapeHTML as html } from './tape.js';
+import { escapeHTML as html, tapeHTML } from './tape.js';
 import { sameLocalDay } from './usage.js';
 
 export function refresh(c: TE, deliveredAt: number) {
@@ -108,9 +108,11 @@ export function refresh(c: TE, deliveredAt: number) {
       c.top.querySelector<HTMLButtonElement>(selector)?.focus({ preventScroll: true });
     }
   }
-  if (c.lower.dataset.html !== lowerHTML) {
+  const touringTape = c.root.dataset.tourStep === '4' && !c.glance ? c.model?.data : undefined;
+  const shownLower = touringTape ? tapeHTML(touringTape, visible, selected, now, c.range, c.appearance.locale, c.local) : lowerHTML;
+  if (c.lower.dataset.html !== shownLower) {
     const focusedRole = (document.activeElement as HTMLElement | null)?.dataset.role;
-    c.lower.innerHTML = lowerHTML;
+    c.lower.innerHTML = shownLower;
     for (const marker of c.lower.querySelectorAll<HTMLElement>('[data-tape-left]')) {
       marker.style.left = marker.dataset.tapeLeft!;
       if (marker.dataset.tapeRight) marker.style.right = marker.dataset.tapeRight;
@@ -119,7 +121,7 @@ export function refresh(c: TE, deliveredAt: number) {
     for (const column of c.lower.querySelectorAll<HTMLElement>('[data-role=te-usage-bar]')) {
       column.style.setProperty('--te-bar-height', column.dataset.height! + 'px');
     }
-    c.lower.dataset.html = lowerHTML;
+    c.lower.dataset.html = shownLower;
     fitQuotaConclusion(c);
     if (document.fonts.status === 'loading') void document.fonts.ready.then(() => fitQuotaConclusion(c));
     if (focusedRole === 'quota-tape' || focusedRole === 'consent-title') {
@@ -205,12 +207,15 @@ export function animateReadings(c: TE) {
 
 /** The page turn: the new content wipes down the glass. The glass and its frame stay; only what is drawn on them moves, so the plate behind never shows. */
 /** What is drawn now, kept so the old page stays under the wipe (the prototype's refresh()). */
-export function snapshotGlass(c: TE): HTMLElement[] {
-  return [c.top, c.lower].map(part => part.cloneNode(true) as HTMLElement);
+export function snapshotGlass(c: TE, keepTitle = false): HTMLElement[] {
+  const snapshot = [c.top, c.lower].map(part => part.cloneNode(true) as HTMLElement);
+  if (keepTitle) snapshot[0].querySelector<HTMLElement>('.te-screen-title')?.style.setProperty('visibility', 'hidden');
+  return snapshot;
 }
 
-export function wipePage(c: TE, before: HTMLElement[] = []) {
+export function wipePage(c: TE, before: HTMLElement[] = [], keepTitle = false) {
   c.screenMotion?.cancel();
+  const fixedTitle = keepTitle ? c.top.querySelector('.te-screen-title') : null;
   const fade0 = c.root.dataset.reduceMotion === 'true';
   const ghosts = fade0 ? [] : [c.top, c.lower].flatMap((part, index) => {
     const old = before[index];
@@ -243,9 +248,8 @@ export function wipePage(c: TE, before: HTMLElement[] = []) {
   const frame = c.screen.getBoundingClientRect();
   const height = frame.height || 1;
   const animations = [...c.top.children, ...c.lower.children].flatMap(element => {
-    if (element.classList.contains('te-ghost')) return [];
     const box = element.getBoundingClientRect();
-    if (!box.height) return [];
+    if (!box.height || element === fixedTitle) return [];
     // Each piece uncovers while the wipe line crosses it, so together they read as one sweep over the screen.
     const from = Math.min(1, Math.max(0, (box.top - frame.top) / height)), to = Math.min(1, Math.max(from, (box.bottom - frame.top) / height));
     return [element.animate(fade ? [{ opacity: 0 }, { opacity: 1 }] : [

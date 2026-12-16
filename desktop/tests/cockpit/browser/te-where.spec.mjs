@@ -141,7 +141,7 @@ test('Where clears the running marker when verified activity expires without a n
   const session = page.getByRole('row').filter({ hasText: 'Claude work' });
   await expect(session).toContainText('Running');
   expect(await receive('tick', { nowUnixMs: String(Date.parse(expiresAt)), reason: 'deadline' })).toBe(true);
-  await expect(session).toContainText('Last seen 7m ago', { timeout: 1500 });
+  await expect(session).toContainText('7m ago', { timeout: 1500 });
   await expect(session.locator('.te-where-status i')).toHaveCount(0);
 });
 
@@ -663,4 +663,22 @@ test('ghglm-1709-8: Where names models supplied by either published list', async
   await expect(sessions).toContainText('Charlie', { timeout: 2000 });
   await expect(sessions).toContainText('Alpha');
   await expect(sessions).not.toContainText('Old Alpha');
+});
+
+test('Projects ellipsizes rows and Alerts uses a three-pixel thumb', async ({ page }) => {
+  await page.setViewportSize({ width: 580, height: 528 });
+  await page.clock.setFixedTime(now);
+  await page.goto('/?skin=te&pageId=' + pageId);
+  const send = commands();
+  const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
+  expect(await receive('load', { appearance, shell: { ...shell, range: 'today' } })).toBe(true);
+  expect(await receive('display', { data: usageData() })).toBe(true);
+  expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
+  await page.keyboard.press('Meta+3');
+  const name = page.locator('.te-where-session > span').first();
+  await expect(name).toHaveCSS('overflow-x', 'hidden', { timeout: 1500 });
+  await expect(name).toHaveCSS('text-overflow', 'ellipsis');
+  await expect(page.locator('.te-where-status').last()).toHaveText('5m ago');
+  await page.keyboard.press('l');
+  expect(await page.locator('.te-screen > .te-lower').evaluate(node => getComputedStyle(node, '::-webkit-scrollbar').width)).toBe('3px');
 });

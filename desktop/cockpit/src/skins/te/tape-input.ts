@@ -18,7 +18,7 @@ export function resetTape(c: TE) {
   if (c.tapeBaseRange !== null) c.range = c.tapeBaseRange;
   c.tapeBaseRange = null;
   c.tapeOffset = 0; c.tapeHover = null; c.gap = null;
-  if (c.widgetTapeMinute !== null) c.actions.action('deckTape', 'now');
+  if (c.widgetTapeMinute !== null && c.root.dataset.tourStep === undefined) c.actions.action('deckTape', 'now');
   c.widgetTapeMinute = null;
 }
 
@@ -41,7 +41,7 @@ export function scrub(c: TE, value: number) {
   c.tapeHover = c.tapeOffset / tapeSpan(c.range);
   if (c.tapeOffset === 0 && c.tapeDrag === null) resetTape(c);
   const minute = c.model && c.tapeOffset ? Math.floor((c.model.now + c.tapeOffset) / 60_000) * 60_000 : null;
-  if (minute !== c.widgetTapeMinute) {
+  if (minute !== c.widgetTapeMinute && c.root.dataset.tourStep === undefined) {
     c.widgetTapeMinute = minute;
     c.actions.action('deckTape', minute === null ? 'now' : String(minute));
   }
@@ -50,6 +50,17 @@ export function scrub(c: TE, value: number) {
 }
 
 export function paintTapeCursor(c: TE) {
+  const pointer = c.tapePointer;
+  const target = pointer ? document.elementFromPoint(pointer.x, pointer.y) : null;
+  const tape = target?.closest('[data-role=quota-tape]');
+  if (c.tapeDrag === null) c.tapeHover = tape && pointer ? tapePosition(c, pointer.x) : null;
+  const tip = c.lower.querySelector<HTMLOutputElement>('.te-tape-tip');
+  if (tip) {
+    const label = tape ? target?.closest<HTMLElement>('[data-tip]')?.dataset.tip ||
+      (c.tapeLearned ? '' : teQuotaWords[c.appearance.locale].dragHelp) : '';
+    tip.hidden = !label;
+    tip.textContent = label;
+  }
   const handle = c.lower.querySelector<HTMLElement>('[data-role=tape-handle]');
   if (!handle) return;
   const position = c.tapeOffset ? c.tapeOffset / tapeSpan(c.range) : c.tapeHover;
@@ -82,7 +93,6 @@ function committedOffset(c: TE, width: number) {
 }
 
 export function wireTape(c: TE) {
-  let tapeLearned = false;
   let drag: { x: number; width: number; scale: number; position: number; edgeSince: number;
     push: number; widenedAtPointer: boolean } | undefined;
   const signal = c.abort.signal;
@@ -94,12 +104,12 @@ export function wireTape(c: TE) {
     const tape = insideTape(event);
     const overlay = tape?.querySelector<HTMLElement>('.te-tape-overlay');
     if (!c.active || !event.isTrusted || event.button !== 0 || c.tapeDrag !== null || !tape || !overlay ||
-        !overlay.offsetWidth || (event.target as Element).closest('button')) return;
+        !overlay.offsetWidth || !c.tour.allows(tape) || (event.target as Element).closest('button')) return;
     // Scrubbing can replace the tape before the browser's default pointer focus runs.
     event.preventDefault();
     focusElement(c, tape);
     c.tapeDrag = event.pointerId;
-    tapeLearned = true;
+    c.tapeLearned = true;
     c.tapeTimer?.cancel();
     const position = tapePosition(c, event.clientX);
     drag = { x: event.clientX, width: overlay.offsetWidth, scale: overlay.getBoundingClientRect().width / overlay.offsetWidth,
@@ -132,20 +142,12 @@ export function wireTape(c: TE) {
       scrub(c, drag.position * tapeSpan(c.range));
       return;
     }
-    const tape = insideTape(event);
-    c.tapeHover = tape ? tapePosition(c, event.clientX) : null;
+    c.tapePointer = { x: event.clientX, y: event.clientY };
     paintTapeCursor(c);
-    const tip = c.lower.querySelector<HTMLOutputElement>('.te-tape-tip');
-    if (!tip) return;
-    const label = tape ? (event.target as Element).closest<HTMLElement>('[data-tip]')?.dataset.tip ||
-      (tapeLearned ? '' : teQuotaWords[c.appearance.locale].dragHelp) : '';
-    tip.hidden = !label;
-    tip.textContent = label;
   }, { signal });
   c.screen.addEventListener('pointerleave', () => {
-    c.tapeHover = null; paintTapeCursor(c);
-    const tip = c.lower.querySelector<HTMLOutputElement>('.te-tape-tip');
-    if (tip) tip.hidden = true;
+    c.tapePointer = undefined;
+    paintTapeCursor(c);
   }, { signal });
   c.screen.addEventListener('pointerup', event => {
     if (c.tapeDrag !== event.pointerId || !drag) return;
@@ -161,7 +163,8 @@ export function wireTape(c: TE) {
     armTapeReturn(c);
   }, { signal });
   c.screen.addEventListener('wheel', event => {
-    if (!c.active || !event.isTrusted || c.tapeDrag !== null || !insideTape(event)) return;
+    const tape = insideTape(event);
+    if (!c.active || !event.isTrusted || c.tapeDrag !== null || !tape || !c.tour.allows(tape)) return;
     // D755: the prototype advances on rightward horizontal or upward vertical motion.
     const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : -event.deltaY;
     if (!delta) return;

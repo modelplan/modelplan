@@ -179,6 +179,7 @@ struct DeckTierTarget {
     private var timer: Timer?
     private var observers: [NSObjectProtocol] = []
     private var sleepObserver: NSObjectProtocol?
+    private var wakeObserver: NSObjectProtocol?
     private var disabled = Set<String>()
 
     private var page: WKWebView? { deck.lcd.subviews.first as? WKWebView }
@@ -206,6 +207,7 @@ struct DeckTierTarget {
     deinit {
         timer?.invalidate()
         if let sleepObserver { NSWorkspace.shared.notificationCenter.removeObserver(sleepObserver) }
+        if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
         for token in observers { NotificationCenter.default.removeObserver(token) }
     }
 
@@ -576,6 +578,11 @@ struct DeckTierTarget {
             refresh()
             return true
         }
+        if down, key == "Escape", deck.lastFrame?.disabled.contains(where: { $0.partId == "key-alert" }) == true {
+            if held != nil { cancel(.escape) }
+            send(.key(.init(key: "Escape", code: "Escape", modifiers: [], isRepeat: event.isARepeat)))
+            return true
+        }
         if down, key == "Escape", held != nil { cancel(.escape); return true }
         if !command && inLCD && key != "Escape" && !(key == "Tab" && focused != "lcd-main") { return false }
         if flags.contains(.control) || flags.contains(.function) && key.count == 1 { return false }
@@ -638,6 +645,10 @@ struct DeckTierTarget {
         sleepObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification,
             object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.cancel(.systemSleep) }
+            }
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification,
+            object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.deck.controls.suppressAlertAfterWake() }
             }
     }
 }

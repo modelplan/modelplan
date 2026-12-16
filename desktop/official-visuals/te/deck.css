@@ -11,7 +11,7 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
   --te-plate-outline-shadow:0 0 0 .5px var(--te-plate-outline);
   --te-plate-cast-shadow:0 20px 36px -10px var(--te-plate-drop);
   --te-key-radius:4px;
-  --te-key-travel:1.5px; --te-key-down-time:70ms; --te-key-up-time:90ms;
+  --te-key-down-time:70ms; --te-key-up-time:90ms;
   --te-key-ease:cubic-bezier(.2,.8,.2,1);
   --te-lamp-size:3px; --te-lamp-inset:6px; --te-lamp-breath-time:2.8s;
   --te-range-left:188px; --te-range-top:20px; --te-range-width:244px; --te-range-height:24px;
@@ -128,8 +128,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-wordmark { position:absolute; left:60px; top:24px; fill:var(--te-wordmark-ink); font-size:13px }
 .te-deck .te-key { appearance:none; width:76px; height:40px; border:0; border-radius:var(--te-key-radius); color:var(--te-function-text);
   background:var(--te-function); box-shadow:inset 0 .5px rgba(255,255,255,.22), 0 1px 1px rgba(0,0,0,.28);
-  font:inherit; text-align:center; cursor:pointer; transition:transform var(--te-key-up-time) ease-out, box-shadow var(--te-key-up-time) ease-out }
-.te-deck .te-key[data-down=true] { transform:translateY(var(--te-key-travel)); box-shadow:inset 0 .5px rgb(255 255 255 / .13); transition-duration:var(--te-key-down-time) }
+  font:inherit; text-align:center; cursor:pointer; transition:box-shadow var(--te-key-up-time) ease-out }
+.te-deck .te-key[data-down=true] { box-shadow:inset 0 .5px rgb(255 255 255 / .13); transition-duration:var(--te-key-down-time) }
 /* D16.1/D17/D21 materials and D23 key travel. The rocker keeps its own finish. */
 .te-deck:not(.te-panel) .te-key:not([data-role=te-range-key]) {
   --te-key-lip:#525355; --te-key-highlight:rgba(255,255,255,.14);
@@ -139,8 +139,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
   box-shadow:inset 0 calc(-1 * var(--te-key-lip-depth)) 0 var(--te-key-lip),
     inset 0 var(--te-key-highlight-depth) 0 var(--te-key-highlight),
     0 0 0 .5px var(--te-key-outline), var(--te-key-rest-shadow);
-  transition:transform var(--te-key-up-time) var(--te-key-ease),
-    box-shadow var(--te-key-up-time) var(--te-key-ease),background-color var(--te-key-up-time) ease-out;
+  transition:box-shadow var(--te-key-up-time) var(--te-key-ease),background-color var(--te-key-up-time) ease-out;
 }
 .te-deck:not(.te-panel) :is([data-role=te-close], [data-role=te-next], [data-role=te-alert], [data-role=te-expand]).te-key:not([data-role=te-range-key]) {
   --te-key-lip-depth:2.5px; --te-key-rest-shadow:0 1.5px 2.5px var(--te-key-contact);
@@ -225,7 +224,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 }
 .te-deck[data-reduce-motion=true] .te-key,
 .te-deck[data-reduce-motion=true]:not(.te-panel) .te-key:not([data-role=te-range-key]) {
-  transform:none; transition:box-shadow 150ms;
+  transform:none; transition:none;
 }
 /* D17 rsw17 track and thumb, as layered by D21 in D24. */
 .te-deck .te-range { position:absolute; left:var(--te-range-left); top:var(--te-range-top);
@@ -451,6 +450,9 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-comparison em { position:absolute; top:57.01px; transform:translateX(-50%); color:var(--te-accent); font:500 11px/12px var(--te-font); font-style:normal; white-space:nowrap }
 .te-deck .te-comparison em .star { color:var(--te-accent) }
 .te-deck .te-comparison > div > small { position:absolute; left:0; top:72.01px; color:var(--te-muted); font:500 11px/12px var(--te-font); white-space:nowrap }
+.te-deck .te-lower:has([data-role=te-reminder-list])::-webkit-scrollbar { width:3px }
+.te-deck .te-lower:has([data-role=te-reminder-list])::-webkit-scrollbar-track { background:transparent }
+.te-deck .te-lower:has([data-role=te-reminder-list])::-webkit-scrollbar-thumb { background:#959592; border-radius:2px }
 .te-deck .te-reminders { list-style:none; padding:0; margin:9px 0 }
 .te-deck .te-reminders li { display:grid; grid-template-columns:14px minmax(0,1fr) auto; align-items:baseline; gap:5px;
   min-height:22px; color:var(--te-muted); font:500 12px/1.35 var(--te-font) }
@@ -522,6 +524,12 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-dot .preview .off { fill:#cfcfca }
 .te-deck .te-dot .preview .slot { stroke:#b9b9b4 }
 .te-deck .te-dot .preview circle.star { fill:#111 }
+.te-reading-progress { display:flex; gap:4px; padding:8px }
+.te-reading-progress i { width:4px; height:4px; background:#959592 }
+.te-deck[data-reduce-motion=false] .te-reading-progress i { animation:te-reading-cell 240ms step-end both }
+.te-deck[data-reduce-motion=false] .te-reading-progress i:nth-child(2) { animation-delay:240ms }
+.te-deck[data-reduce-motion=false] .te-reading-progress i:nth-child(3) { animation-delay:480ms }
+@keyframes te-reading-cell { to { background:#f0f0ec } }
 .te-deck .te-dot .star { fill:var(--te-accent) }
 .te-deck .te-dot .inverse { fill:var(--te-glass) }
 /* D24 knob layers, LP/LL markings, and bindTiers bounds at the 580 × 528 deck size. */
@@ -550,7 +558,11 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-detent-key[data-act="effort:high"] { left:484px; top:410.8px }
 .te-deck .te-detent-key[data-act="effort:xhigh"] { left:523.85px; top:433.8px }
 .te-deck .te-detent-key[data-act="effort:max"] { left:523.85px; top:479.8px }
-.te-deck .te-detent-key:enabled:hover { background:rgba(223,96,76,.14) }
+.te-deck:has(.te-detent-key[data-act="effort:low"]:enabled:hover) [data-role=te-detent]:nth-of-type(1),
+.te-deck:has(.te-detent-key[data-act="effort:medium"]:enabled:hover) [data-role=te-detent]:nth-of-type(3),
+.te-deck:has(.te-detent-key[data-act="effort:high"]:enabled:hover) [data-role=te-detent]:nth-of-type(5),
+.te-deck:has(.te-detent-key[data-act="effort:xhigh"]:enabled:hover) [data-role=te-detent]:nth-of-type(7),
+.te-deck:has(.te-detent-key[data-act="effort:max"]:enabled:hover) [data-role=te-detent]:nth-of-type(9) { fill:#1c1d1f }
 .te-deck .te-detent-key[data-preview=true] { box-shadow:inset 0 -2px 0 var(--te-accent) }
 .te-deck .te-detent-key:disabled { pointer-events:none }
 .te-deck .te-dial { appearance:none; position:absolute; left:460px; top:432px; padding:0;
@@ -582,13 +594,14 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-where-status span { display:block; margin-top:4px; padding-left:8px }
 .te-deck .te-where-model .star { color:var(--te-accent); font-style:normal }
 .te-deck .te-where-session sup, .te-deck .te-where-projects sup { color:var(--te-muted); font:500 11px/1 var(--te-font); vertical-align:baseline }
-.te-deck .te-where-session > span, .te-deck .te-where-session > small { white-space:nowrap; min-width:0; overflow:auto }
+.te-deck .te-where-session > span, .te-deck .te-where-session > small, .te-deck .te-where-session b {
+  white-space:nowrap; min-width:0; overflow:hidden; text-overflow:ellipsis }
 .te-deck .te-where-session strong { color:var(--te-ink); font:700 19px/20px var(--te-font); text-align:right }
 .te-deck .te-where-status i { display:inline-block; width:4px; height:4px; margin-right:4px; border-radius:50%; background:var(--te-ink) }
 .te-deck .te-where-projects ul { padding:0; margin:5px 0 0; list-style:none }
 .te-deck .te-where-projects li { display:grid; grid-template-columns:minmax(0,1fr) 80px 64px; gap:6px; line-height:16px }
 .te-deck .te-where-projects li b, .te-deck .te-where-projects li strong {
-  color:var(--te-ink); font:700 11px/16px var(--te-font); white-space:nowrap; overflow:auto }
+  color:var(--te-ink); font:700 11px/16px var(--te-font); white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .te-deck .te-where-projects li strong, .te-deck .te-where-labels small:last-child { text-align:right }
 .te-deck .te-top:has([data-role=page-index]) .te-where-labels small:last-child { padding-right:26px }
 .te-deck .te-where-session .te-reading-clip { justify-content:flex-end }

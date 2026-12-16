@@ -161,7 +161,7 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
     const mark = row ? brandID(row) : detectedOnly?.id;
     const { text } = print(c, button, { text: String(index + 1), ...(mark === undefined ? {} : brandLegend(mark, name)),
       ...(mark === undefined || button.dataset.exhausted === 'true' ? { dimmed: true } : {}) });
-    writeKey(button, `<b>${text}</b>${mark === undefined ? '' : brand(mark, name)}<i class="te-running-lamp" aria-hidden="true"></i>`);
+    writeKey(button, `<b>${text}</b>${mark === undefined ? '' : brand(mark, name)}${button.disabled ? '' : '<i class="te-running-lamp" aria-hidden="true"></i>'}`);
   });
   c.buttons('te-page-key').forEach((button, index) => {
     const { text } = print(c, button, { text: index === 2 ? teShellKeyWords[c.appearance.locale].where : tePageNames[c.appearance.locale][index], icon: ['quota', 'usage', 'where', 'models'][index] });
@@ -213,7 +213,12 @@ export function paintDot(c: TE, key: ModelKey | undefined, displayedEffort: stri
   const label = key ? `${showingPreview ? teCommonWords[c.appearance.locale].previewBadge : ''}${key.model.name} ${effortMark(displayedEffort)}` :
     teModelWords[c.appearance.locale].emptyModelDisplay;
   const accessibleLabel = currentCaption ? `${label} · ${currentCaption}` : label;
-  if (dot.getAttribute('aria-label') !== accessibleLabel) {
+  if (c.readingIndicator) {
+    if (!dot.querySelector('.te-reading-progress')) {
+      dot.removeAttribute('aria-label');
+      dot.innerHTML = '<span class="te-reading-progress" aria-hidden="true"><i></i><i></i><i></i></span>';
+    }
+  } else if (dot.getAttribute('aria-label') !== accessibleLabel) {
     dot.setAttribute('aria-label', accessibleLabel);
     dot.innerHTML = dotMatrix(key, displayedEffort, showingPreview, caption, currentCaption);
   }
