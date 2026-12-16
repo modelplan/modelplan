@@ -9,6 +9,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { appearance, commands, pageId, shell } from '../fixture.mjs';
+import { withEffortComparisons } from '../te-comparison-fixture.mjs';
 import { scenes, mutators, NOW } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
 
 export const here = dirname(fileURLToPath(import.meta.url));
@@ -110,7 +111,8 @@ export async function skinSide(env, fixture, { theme = 'silver', lang = 'en' } =
   await clockUp(page);
   await page.addInitScript(() => { window.sent = []; window.webkit = { messageHandlers: { cockpit: { postMessage: r => window.sent.push(JSON.parse(r)) } } }; });
   const sc = scenes[fixture.skin.scene]();
-  const data = fixture.skin.mut ? fixture.skin.mut(sc.data) : sc.data;
+  const delivery = fixture.skin.mut ? fixture.skin.mut(sc.data) : sc.data;
+  const data = delivery.details?.publication ? withEffortComparisons(delivery) : delivery;
   await page.goto(env.base + '/?skin=te&pageId=' + pageId);
   const send = commands();
   const rc = (t, p) => page.evaluate(r => window.modelPlanCockpit.receive(r), send(t, p));

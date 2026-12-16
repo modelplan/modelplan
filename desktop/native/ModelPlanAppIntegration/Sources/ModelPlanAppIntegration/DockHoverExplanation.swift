@@ -13,8 +13,8 @@ enum DockHoverExplanation {
                 // Only promise a refresh click when the engine negotiated member refresh.
                 let base = catalog.explanation(.nozzle)
                 return HelpExplanation(title: base.title, body: language == .chinese
-                    ? "悬停查看额度卡片，拖动喷口可移动整个额度仪表；也可用 ⌥ 加方向键移动一位。"
-                    : "Hover for the quota card or drag to move the whole Quota Gauges; Option arrows move one place.")
+                    ? "悬停查看额度卡片，拖动喷口可移动整个额度条；也可用 ⌥ 加方向键移动一位。"
+                    : "Hover for the quota card or drag to move the whole Quota Bar; Option arrows move one place.")
             }
             topic = .nozzle
         }

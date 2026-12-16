@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Optional wire null audit
 
-This inventory covers the 89 optional/nullable fields reachable from the production
+This inventory covers the 90 optional/nullable fields reachable from the production
 wire roots, including shared rows. It audits the consumer, not just Go's pointer
 representation. `null` tags describe the field's state model; required-key and
 outcome/authorization constraints apply separately. In particular, a required
@@ -67,6 +67,7 @@ containers and failure ID retain their required-key checks.
 | CockpitDetails.PublishedModels | forbidden | Omission means not negotiated or nothing published; explicit null is rejected. |
 | CockpitDetails.Forecasts | forbidden | Omission means not negotiated or nothing to report; explicit null is rejected. |
 | RowsProjection.Forecasts | forbidden | Omission means not negotiated; explicit null is rejected. |
+| RowsProjection.Unread | forbidden | Omission means not negotiated. A negotiated empty set contains `records: []`. |
 | CockpitCycleShare.Model | coalesced | Null means no verified publication ID; the local string never crosses. |
 | CockpitCycleShare.Effort | coalesced | Null means an unknown or default effort. |
 | CockpitForecast.RunsOutAt | coalesced | Null means no run-out before the reset is forecast; it is never a past or invented moment. |
@@ -84,7 +85,7 @@ containers and failure ID retain their required-key checks.
 | ConsentReceipt.CommittedGeneration | coalesced | [shared_backend.go:248](../appserver/shared_backend.go#L248), `Grant`, emits the committed generation or null. `WireConsentReceipt`/Delivery require a generation for committed receipts; absent/null both fail that contextual check, and neither creates a fabricated generation. |
 | ConsentReceipt.CleanupPending | coalesced | Same grant producer; `WireConsentReceipt` returns nil for absent/null, with no pending cleanup entries. |
 | Diagnostics.RefreshDecisions | forbidden | Omission means capability not negotiated; null or malformed data is rejected. |
-| Diagnostics.LastErrorClass | coalesced | [server.go:368](../appserver/server.go#L368), diagnostics reply; `WireDiagnostics` absent/null both mean no last-error class. |
+| Diagnostics.LastErrorClass | coalesced | [server.go:382](../appserver/server.go#L382), diagnostics reply; `WireDiagnostics` absent/null both mean no last-error class. |
 | ScopeDiag.LastRead | coalesced | [shared_backend.go:191](../appserver/shared_backend.go#L191), diagnostics projection; `WireScopeDiag` absent/null both yield no timestamp. |
 | ScopeDiag.NextDueAt | coalesced | Same projection/decoder: absent/null both yield no scheduled timestamp. |
 | RefreshRequestParams.Member | forbidden | Omission selects the legacy scopes form; null is rejected. |

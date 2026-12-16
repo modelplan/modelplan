@@ -14,6 +14,16 @@ struct CockpitUnavailableNotice {
     let slow: Bool
     let actions: [CockpitRecoveryAction] = [.settings, .dockReadings, .cancel]
     init(history: Bool, bundleProblem: Bool = false, slow: Bool = false) { self.history = history; self.bundleProblem = bundleProblem; self.slow = slow && !bundleProblem }
+    func fullPanelMessage(english: Bool) -> String {
+        if bundleProblem {
+            return english
+                ? "ModelPlan could not load the interface files used by the Full Panel and Glance. You can still use the Quota Bar. Reinstall ModelPlan and send feedback if the problem continues."
+                : "ModelPlan 无法加载完整面板和速览所用的界面文件。额度条仍可使用。请重新安装 ModelPlan；如果问题仍然存在，请发送反馈。"
+        }
+        return english
+            ? "The interface did not load. Glance and the Quota Bar still work.\nReopening ModelPlan usually helps. If it still won’t open, please send feedback."
+            : "界面没有加载成功。速览和额度条照常工作。\n重新打开 ModelPlan 通常能解决；还不行请发送反馈。"
+    }
     /// b8-owner-63: causes that mean the engine is slow, starting or restarting, not that the cockpit failed: an open that
     /// waits for the engine's first context, and a read that timed out or lost its connection. They wait the long
     /// deadline (the page stays open and says it is busy; the read is retried) before any notice.
@@ -119,6 +129,17 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
     func didVerifyRender() {
         guard host.pageOpened() else { return }
         budget.rendered(at: now())
+        retireNotice()
+    }
+
+    /// The engine answered that no tool may be read now: the open page's empty state is the answer, so a notice armed
+    /// while the engine was awaited is void. Not a rendered receipt: the rebuild budget learns nothing from it.
+    func didAnswerNothingAllowed() {
+        guard host.pageOpened() else { return }
+        retireNotice()
+    }
+
+    private func retireNotice() {
         if noticeTimer != nil, !rebuilding {
             lastEventWasOpen = true
             noticeTimer?.cancel()

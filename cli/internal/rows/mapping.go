@@ -90,6 +90,19 @@ func reasonForTool(tool string, outcome Outcome) Reason {
 	return Reason{Code: outcome.Code, Text: text}
 }
 
+func establishedZaiOutcome(outcome Outcome) Outcome {
+	switch outcome.Code {
+	case CodeNotReadYet:
+		outcome.Text = Text{EN: "Quota refresh has not completed", ZH: "额度刷新尚未完成"}
+	case CodeReaderBusy:
+		outcome.Text = Text{EN: "Quota refresh is waiting to run", ZH: "正在等待读取额度"}
+	default:
+		return outcome
+	}
+	outcome.State, outcome.Action = StateFailed, ActionRefresh
+	return outcome
+}
+
 // SignalChannel separates identical strings with different meanings. In
 // particular credential-store consent_required is not reader consent.
 type SignalChannel string
@@ -144,6 +157,7 @@ var signalCodes = map[signalKey]Code{
 	{SignalError, "codex_custom_provider"}:              CodeCodexCustomProvider,
 	{SignalError, "team_unsupported"}:                   CodeTeamUnsupported,
 	{SignalError, "no_plan"}:                            CodeNoPlan,
+	{SignalError, "no_limits"}:                          CodeNoUsageWindows,
 	{SignalError, "unsupported_client"}:                 CodeUnsupportedClient,
 	{SignalError, "option_rejected"}:                    CodeOptionRejected,
 	{SignalBlocked, "native-off"}:                       CodePrivacyBlocked,

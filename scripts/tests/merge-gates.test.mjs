@@ -2085,7 +2085,7 @@ test("D482 routing: privacy/consent/credentials/security, gates/CI/release and l
     "desktop/native/ModelPlanDock/Sources/ModelPlanDock/DockRevealMotion.swift", "cli/internal/render/quota.go",
     "desktop/cockpit/src/screens/today.ts", "scripts/tool.mjs", "cli/internal/advise/advise.go", "desktop/tests/cockpit/a.spec.mjs",
     "desktop/tests/cockpit/browser/deadline-refresh.spec.mjs", "desktop/official-visuals/cockpit/throttle/throttle.css",
-    ".github/workflows/desktop.yml", ".github/workflows/dock-journeys.yml", ".github/workflows/u11-native.yml", ".github/workflows/e2e-journey.yml",
+    ".github/workflows/desktop.yml", ".github/workflows/dock-journeys.yml", ".github/workflows/u11-native.yml",
   ]) assert.equal(cls([p]), R.NORMAL, p);
   assert.equal(R.pathTier(["cli/internal/quota/kimi.go"]), 2, "a tier-2 path ...");
   assert.equal(cls(["cli/internal/quota/kimi.go"]), R.NORMAL, "... is no longer IMPORTANT by itself");

@@ -1,0 +1,1 @@
+A Claude agent request run through OpenCode now stays in the OpenCode totals while the Claude local history is not allowed, and the hourly cost no longer charges one request to two hours in time zones with a fractional offset.

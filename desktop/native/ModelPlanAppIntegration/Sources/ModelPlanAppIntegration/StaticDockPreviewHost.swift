@@ -230,7 +230,7 @@ struct DockHelpInteraction: Equatable {
     }
     /// macrevb-1096-4: a plugin ring's card as it is now (rows, footer, action); nil keeps the rows of the last redraw.
     public var livePluginCard: ((String) -> DockPluginCard?)?
-    /// macrevb-1096-6, D371 B4e: a plugin card's footer row ("在驾驶舱查看") opens that plugin's big screen. Nil opens the cockpit.
+    /// macrevb-1096-6, D371 B4e: a plugin card's footer row ("在完整面板查看") opens that plugin's big screen. Nil opens the cockpit.
     public var pluginScreenRequested: ((String) -> Void)?
     /// D376: "Turn Off <plugin>…" on a plugin ring's and its card's right-click menu, given the ring's Dock ID
     /// ("plugin:resources"). The open card is closed first. Nil: no such item.
@@ -239,6 +239,7 @@ struct DockHelpInteraction: Equatable {
     public var pluginCloseTitle: ((String) -> String?)?
     /// D371 B4e: a subscription card's footer row opens the cockpit on that subscription (the ring's ID). Nil opens the cockpit.
     public var subscriptionCockpitRequested: ((String) -> Void)?
+    var teWidgetEntryRequested: ((String?, CGPoint) -> Bool)?
     public var showConsole: (() -> Void)?
     /// D204 (G3-94): the ignition's own press, with the screen point it came from. Nil falls back to `showConsole`.
     public var pressIgnition: ((CGPoint) -> Void)?
@@ -1128,6 +1129,7 @@ struct DockHelpInteraction: Equatable {
         cardFonts[size] = value
         return value
     }
+    static var hasTEFont: Bool { teFontName != nil }
     private static let teFontName: String? = {
         let key = "font-dm-sans"
         guard let store = cardResourceStore(zaiMarkEnabled: false), let url = try? store.checkedURL(key),
@@ -1860,7 +1862,7 @@ struct DockHelpInteraction: Equatable {
         if appearanceFallback || (rows.isEmpty && !usesTEWidget && appearance == nil) {
             let factor = passPreferences.size.nozzleDiameter / DockNozzleDiameters.current.medium
             dockView.setFrameSize(CGSize(width: 210 * factor, height: 60 * factor))
-            empty.stringValue = appearanceFallback ? (passPreferences.language == .english ? "Quota Gauges appearance unavailable" : "额度仪表外观暂不可用") : (contentEmptyText ?? CommunityReaderStatusPresentation.emptyText(next, english: passPreferences.language == .english))
+            empty.stringValue = appearanceFallback ? (passPreferences.language == .english ? "Quota Bar appearance unavailable" : "额度条外观暂不可用") : (contentEmptyText ?? CommunityReaderStatusPresentation.emptyText(next, english: passPreferences.language == .english))
             empty.setAccessibilityIdentifier("dock.empty-reader-status")
             empty.font = .systemFont(ofSize: 13 * factor)
             empty.frame = dockView.bounds.insetBy(dx: 10 * factor, dy: 10 * factor)
@@ -2032,12 +2034,16 @@ struct DockHelpInteraction: Equatable {
     }
     var tePrimaryModel: ((String, Date) -> String?)?
     func activateTETile(_ id: String) -> Bool {
-        guard usesTEWidget, cockpitEntryEnabled else { return false }
-        guard permitted, !retired, !retiring,
-              interactionView.interactionAnchor(id) != nil || interactionController?.presentation?.overflowIDs.contains(id) == true,
-              model?.inputs.contains(where: { $0.id == id }) == true else { return true }
+        let anchor = interactionView.interactionAnchor(id)
+        guard usesTEWidget, cockpitEntryEnabled, permitted, !retired, !retiring,
+              anchor != nil || interactionController?.presentation?.overflowIDs.contains(id) == true,
+              model?.inputs.contains(where: { $0.id == id }) == true else { return false }
+        let frame = anchor.flatMap { anchor in
+            interactionView.window.map { $0.convertToScreen(interactionView.convert(anchor, to: nil)) }
+        } ?? widgetScreenFrame
+        let point = frame.map { CGPoint(x: $0.midX, y: $0.midY) } ?? NSEvent.mouseLocation
+        guard teWidgetEntryRequested?(id, point) == true else { return false }
         closeHeldCardEverywhere()
-        if let enter = subscriptionCockpitRequested { enter(id) } else { openConsole() }
         return true
     }
     private func nativeEdge(_ value: SettingsDockEdge) -> DockEdge {
@@ -2585,7 +2591,7 @@ struct DockHelpInteraction: Equatable {
             items.append(.init(title: EngineRowsText.paused.value(preferences.language)))
             items.append(.init(title: nil))
         } else if cockpitEntryEnabled {
-            items.append(.init(title: english ? "Open Cockpit" : "打开驾驶舱", action: { [weak self] in self?.openConsole() }))
+            items.append(.init(title: english ? "Open Full Panel" : "打开完整面板", action: { [weak self] in self?.openConsole() }))
             items.append(.init(title: nil))
         }
         let autoCollapse = preferences.autoHide
@@ -2699,17 +2705,17 @@ struct DockHelpInteraction: Equatable {
         // them, then `newsLooksChanged`).
         publishAttention()
     }
-    /// D204 (G3-94): the ignition toggles an attached cockpit and brings a detached one to the front (the app decides).
+    /// The TE top key opens All through D695. D204 governs the legacy ignition.
     @objc private func ignitionPressed() {
         guard cockpitEntryEnabled, permitted, !retired else { return }
+        let point = ignitionScreenFrame.map { CGPoint(x: $0.midX, y: $0.midY) } ?? NSEvent.mouseLocation
         if usesTEWidget {
-            closeHeldCardEverywhere()
-            if let enter = subscriptionCockpitRequested { enter("all") } else { openConsole() }
+            if !retiring, teWidgetEntryRequested?(nil, point) == true { closeHeldCardEverywhere() }
             return
         }
         guard let pressIgnition else { openConsole(); return }
         // b8-owner-20: the widget's display at the press: the ignition's own frame on screen, the pointer only without one.
-        closeHeldCardEverywhere(); pressIgnition(ignitionScreenFrame.map { CGPoint(x: $0.midX, y: $0.midY) } ?? NSEvent.mouseLocation)
+        closeHeldCardEverywhere(); pressIgnition(point)
     }
     @objc private func openConsole() {
         guard cockpitEntryEnabled, permitted, !retired, let showConsole else { return }

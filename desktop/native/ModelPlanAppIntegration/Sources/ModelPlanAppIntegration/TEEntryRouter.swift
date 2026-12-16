@@ -8,11 +8,11 @@ enum TEEntry: Equatable {
     case markClick
     /// The mark's right-click / control-click menu (spec 1.5).
     case menuOpenDeck, menuOpenGlance, menuClose
-    /// A widget tile: the Deck (操控台) with that subscription selected.
+    /// A widget tile: the Deck (完整面板) with that subscription selected.
     case widgetTile(String)
     /// The widget's top key: the Deck on 全部.
     case widgetTopKey
-    /// Glance's 展开 / 到操控台 key, or ⌘↩ in Glance.
+    /// Glance's 展开 / 到完整面板 key, or ⌘↩ in Glance.
     case glanceToDeck
     /// A Glance quota row or its keyboard shortcut opens the Deck on that member.
     case glanceOpenMember(String)
@@ -24,7 +24,7 @@ enum TEEntry: Equatable {
     case glanceDismiss
     /// Esc in Glance once the page has no layer left to close (spec 3: 预演 → 提醒 → 白线 → 速览).
     case glanceEscape
-    /// Glance dragged down past the tear-off distance and let go (spec 3: 往下拖速览过 24 撕成操控台).
+    /// Glance dragged down past the tear-off distance and let go (spec 3: 往下拖速览过 24 撕成完整面板).
     case glanceTearOff
 }
 
@@ -62,7 +62,7 @@ enum TEDeckSight: Equatable {
 /// press that arrives while a surface still animates sees where it is going, not where it was.
 enum TEGlanceState: Equatable {
     case closed
-    /// `offersDeck`: its top key reads 到操控台 (the Deck exists elsewhere) instead of 展开.
+    /// `offersDeck`: its top key reads 到完整面板 (the Deck exists elsewhere) instead of 展开.
     case open(origin: TEEntryOrigin, offersDeck: Bool)
     var isOpen: Bool { self != .closed }
 }
@@ -70,7 +70,7 @@ enum TEGlanceState: Equatable {
 enum TEEntryEffect: Equatable {
     case showGlance(TEEntryOrigin, offersDeck: Bool)
     case closeGlance
-    /// Glance grows into the Deck where it is (spec 4: 操控台从来处放大).
+    /// Glance grows into the Deck where it is (spec 4: 完整面板从来处放大).
     case expandGlance(scope: TEDeckScope?)
     case openDeck(TEEntryOrigin, scope: TEDeckScope?)
     /// The Deck is open elsewhere: bring it forward where it is (never pulled onto this display) and flash its edge.
@@ -148,6 +148,9 @@ enum TEEntryRouter {
 @MainActor final class TEEntryCoordinator {
     struct DeckFacts: Equatable {
         var showing: Bool, visibleToUser: Bool, display: CGRect?
+        /// macrevb-1742-1: a close is running. The outside press of a widget click (its mouse-up reaches the window's
+        /// monitor before the tile's action) starts one inside the pending-open interval.
+        var closing = false
         static let closed = DeckFacts(showing: false, visibleToUser: false, display: nil)
     }
     /// One closure per effect; `display` is the entry's display (nil when unknown), `point` the press point.
@@ -184,7 +187,8 @@ enum TEEntryRouter {
 
     func sight(display: CGRect?) -> TEDeckSight {
         let facts = deckFacts(), at = now()
-        if !facts.showing || facts.visibleToUser { pendingDeck = nil }
+        // A closing Deck is not "still opening there": the entry brings it back (reveal) instead of only flashing it.
+        if !facts.showing || facts.visibleToUser || facts.closing { pendingDeck = nil }
         if let pending = pendingDeck, at >= pending.at, at - pending.at >= Self.settleMs { pendingDeck = nil }
         let pendingHere = pendingDeck.map { $0.display == nil || display == nil || $0.display == display } ?? false
         return TEDeckSight.classify(showing: facts.showing, visibleToUser: facts.visibleToUser,

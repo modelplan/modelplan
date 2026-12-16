@@ -33,8 +33,8 @@ export const teCopy = {
     preview: "Effort preview",
     close: "Close",
     expand: "Expand",
-    toDeck: "To Deck",
-    expandLabel: "Expand to the Deck (⌘↩)",
+    toDeck: "To Full Panel",
+    expandLabel: "Expand to the Full Panel (⌘↩)",
     all: "All",
     next: "Next",
     alerts: "Alerts",
@@ -89,8 +89,8 @@ export const teCopy = {
     preview: "档位预演",
     close: "收起",
     expand: "展开",
-    toDeck: "到操控台",
-    expandLabel: "展开为操控台（⌘↩）",
+    toDeck: "到完整面板",
+    expandLabel: "展开为完整面板（⌘↩）",
     all: "全部",
     next: "翻页",
     alerts: "提醒",
@@ -118,6 +118,11 @@ export const teCopy = {
 export const tePageNames = {
   en: ['Quota', 'Usage', 'Where', 'Models'],
   'zh-CN': ['额度', '用量', '去向', '模型'],
+} as const;
+/** The prototype's words for two keys, printed by the native shell. In English the web body still says Next and Where. */
+export const teShellKeyWords = {
+  en: { next: 'Page', where: 'Projects' },
+  'zh-CN': { next: '翻页', where: '去向' },
 } as const;
 export const teRangeNames = {
   en: { today: 'Today', '7d': '7 days', '30d': '30 days' },

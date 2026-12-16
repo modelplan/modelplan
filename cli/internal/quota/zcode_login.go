@@ -64,9 +64,12 @@ type zcodeLogin struct {
 	// What names the account (zcodeAccountMaterial) and the still-sealed store it came from, so
 	// the read can record it for the projection (zcodeRememberSeal). In memory only.
 	material string
-	sel      zcodeSelected
-	format   string
-	store    map[string]any
+	// identified: a non-secret identity names the account (zcodeAccountMaterial); only then may the
+	// read's account stamp become a subscription reference (D632, ZC-3).
+	identified bool
+	sel        zcodeSelected
+	format     string
+	store      map[string]any
 }
 
 var zcodeProviderIDs = map[string]map[string]string{
@@ -400,12 +403,19 @@ func readZCodeLogin(ctx context.Context, dir string, keychain *ZCodeKeychain, no
 	var registry struct {
 		Provider map[string]zcodeProvider `json:"provider"`
 	}
+	// Each file is opened only while the read's grant still stands (macrevb-1641-1).
+	if !zaiReadAdmitted(ctx) {
+		return zcodeLogin{}, "consent_required"
+	}
 	b, err := zcodeLoginRead(filepath.Join(dir, "setting.json"))
 	if err != nil {
 		return zcodeLogin{}, errorCode(err)
 	}
 	if json.Unmarshal(b, &settings) != nil {
 		return zcodeLogin{}, "parse_error"
+	}
+	if !zaiReadAdmitted(ctx) {
+		return zcodeLogin{}, "consent_required"
 	}
 	if b, err = zcodeLoginRead(filepath.Join(dir, "config.json")); err != nil {
 		return zcodeLogin{}, errorCode(err)
@@ -419,6 +429,9 @@ func readZCodeLogin(ctx context.Context, dir string, keychain *ZCodeKeychain, no
 	}
 	family, region, kind, provider, start := sel.family, sel.region, sel.kind, sel.provider, sel.start
 	var store map[string]any
+	if !zaiReadAdmitted(ctx) {
+		return zcodeLogin{}, "consent_required"
+	}
 	if b, err = zcodeLoginRead(filepath.Join(dir, "credentials.json")); err == nil {
 		if json.Unmarshal(b, &store) != nil {
 			store = nil
@@ -489,6 +502,9 @@ func readZCodeLogin(ctx context.Context, dir string, keychain *ZCodeKeychain, no
 		if zcodeJWTExpired(login.credential, now) {
 			return zcodeLogin{}, "login_expired"
 		}
+		if !zaiReadAdmitted(ctx) {
+			return zcodeLogin{}, "consent_required"
+		}
 		login.deviceMid = zcodeDeviceMid(dir)
 	} else {
 		switch {
@@ -512,12 +528,15 @@ func readZCodeLogin(ctx context.Context, dir string, keychain *ZCodeKeychain, no
 	if format == "os" && keychain.StillValid != nil && !keychain.StillValid() {
 		return zcodeLogin{}, "consent_required"
 	}
+	if !zaiReadAdmitted(ctx) { // the reset tokens' device id is one more file
+		return zcodeLogin{}, "consent_required"
+	}
 	login.reset = zcodeResetCredentials(store, open, family, kind, dir, now)
 	login.credential = strings.TrimSpace(login.credential)
 	if len(login.credential) > 8192 || strings.ContainsAny(login.credential, "\r\n\x00") {
 		return zcodeLogin{}, "unsupported_login"
 	}
-	login.material = zcodeAccountMaterial(sel, format, store, open)
+	login.material, login.identified = zcodeAccountMaterial(sel, format, store, open)
 	login.sel, login.format, login.store = sel, format, store
 	return login, ""
 }
@@ -564,10 +583,10 @@ func fetchZCodeLogin(ctx context.Context, c *http.Client, source ZaiConfigSource
 		e.ErrorCode, e.Error = code, code
 		return e
 	}
-	generation := ""
+	generation, account := "", ""
 	if source.Resolved != nil {
 		var same bool
-		if generation, same = source.Resolved(login); !same || generation == "" {
+		if generation, account, same = source.Resolved(login); !same || generation == "" {
 			e.zcodeMismatch = true
 			e.ErrorCode, e.Error = "consent_required", "consent_required"
 			return e
@@ -575,13 +594,13 @@ func fetchZCodeLogin(ctx context.Context, c *http.Client, source ZaiConfigSource
 	}
 	login.store, login.material = nil, ""
 	e = fetchZCodeLoginAs(ctx, c, source, login, now)
-	e.zcodeGeneration = generation
+	e.zcodeGeneration, e.zcodeAccount = generation, account
 	return e
 }
 
 // fetchZCodeLoginAs sends the one request of a resolved sign-in.
-func fetchZCodeLoginAs(ctx context.Context, c *http.Client, source ZaiConfigSource, login zcodeLogin, now time.Time) codexbarEntry {
-	e := codexbarEntry{Status: "error", ObservedAt: now.UTC()}
+func fetchZCodeLoginAs(ctx context.Context, c *http.Client, source ZaiConfigSource, login zcodeLogin, now time.Time) (e codexbarEntry) {
+	e = codexbarEntry{Status: "error", ObservedAt: now.UTC()}
 	if _, blocked := zaiConfigAdmission(ctx); blocked != "" {
 		e.ErrorCode, e.Error = "consent_required", "consent_required"
 		return e
@@ -591,6 +610,13 @@ func fetchZCodeLoginAs(ctx context.Context, c *http.Client, source ZaiConfigSour
 		return e
 	}
 	c = accountReadClient(consent.ScopeZaiAccountUsageSavedLogin, c)
+	defer func() {
+		noteZaiRead(ctx, c, e.ErrorCode)
+		if e.Status != "ok" {
+			e.ErrorCode = zcodeLoginFailure(e.ErrorCode)
+			e.Error = e.ErrorCode
+		}
+	}()
 	headers := map[string]string{"Authorization": "Bearer " + login.credential}
 	if login.billing {
 		if login.deviceMid != "" {
@@ -598,8 +624,7 @@ func fetchZCodeLoginAs(ctx context.Context, c *http.Client, source ZaiConfigSour
 		}
 		var r zcodeBillingResponse
 		if err := getJSONHeaders(ctx, c, zcodeBillingURL, headers, &r); err != nil {
-			e.ErrorCode = zcodeLoginFailure(errorCode(err))
-			e.Error = e.ErrorCode
+			e.ErrorCode = errorCode(err)
 			return e
 		}
 		return withZCodeResets(ctx, c, login, parseZCodeBilling(r, now), now)
@@ -611,16 +636,10 @@ func fetchZCodeLoginAs(ctx context.Context, c *http.Client, source ZaiConfigSour
 	}
 	var r zaiResponse
 	if err := getJSONHeaders(ctx, c, host+"/api/monitor/usage/quota/limit", headers, &r); err != nil {
-		e.ErrorCode = zcodeLoginFailure(errorCode(err))
-		e.Error = e.ErrorCode
+		e.ErrorCode = errorCode(err)
 		return e
 	}
-	e = withZCodeResets(ctx, c, login, parseZai(r, now), now)
-	if e.Status != "ok" {
-		e.ErrorCode = zcodeLoginFailure(e.ErrorCode)
-		e.Error = e.ErrorCode
-	}
-	return e
+	return withZCodeResets(ctx, c, login, parseZai(r, now), now)
 }
 
 // zcodeLoginFailure: a rejected ZCode credential means ZCode's sign-in has ended; the remedy is to

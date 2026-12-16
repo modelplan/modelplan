@@ -13,6 +13,112 @@ import ModelPlanSettings
 extension CommunityCockpitEntryTests {
     private final class MenuProbe { var made: [CockpitWindowController] = [] }
 
+    @MainActor func testD695WidgetActionsSelectTheirScopeInTheProductionDeck() async throws {
+        let official = Self.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
+        guard let path = ProcessInfo.processInfo.environment["MODELPLAN_U11_TEST_CLI"],
+              FileManager.default.isExecutableFile(atPath: path),
+              FileManager.default.fileExists(atPath: official.appendingPathComponent("bundle-manifest.json").path) else {
+            throw XCTSkip("The production Deck requires the canonical bundle and synthetic-test CLI")
+        }
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-widget-entry-" + UUID().uuidString).resolvingSymlinksInPath()
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let bundle = try Self.ownerTestShapedApp(at: root.appendingPathComponent("package"), helper: URL(fileURLWithPath: path), ownerTest: true, official: official)
+        let helper = bundle.appendingPathComponent("Contents/Helpers/modelplan")
+        let environment = try await Self.syntheticHome(root, helper: helper)
+        try Self.seedCodexSubscription(root)
+        let settings = try await expandedWidgetSettingsStore(applicationSupport: root.appendingPathComponent("support"), preferredLanguages: ["en"])
+        let saved = CommunityCockpitApplicationFactory.verificationPage
+        CommunityCockpitApplicationFactory.verificationPage = { $0.verificationNoWindowVisibility = .init(visible: true, occluded: false, key: true) }
+        defer { CommunityCockpitApplicationFactory.verificationPage = saved }
+        let entry = EngineRowsEntry.make(configuration: .init(executableURL: helper, applicationVersion: "synthetic-te-widget",
+            allowedEnvironment: environment, offline: true, readOnly: true), settingsStore: settings,
+            createsNativePanels: false, bundleURL: bundle, cockpitEntryEnabled: true,
+            dockEnvironment: normalEntryTestEnvironment, edition: .official,
+            isolatedResetNotificationLedger: root.appendingPathComponent("reset-notifications.json"))
+        addTeardownBlock { @MainActor in await entry.composition.stop() }
+        await entry.prepare()
+        entry.allowDockPresentation()
+        await entry.composition.start()
+
+        var scopes: [TEDeckScope] = []
+        let open = entry.teEntry.performers.openDeck
+        entry.teEntry.performers.openDeck = { origin, scope, point in
+            XCTAssertEqual(origin, .widget)
+            if let scope { scopes.append(scope) }
+            open(origin, scope, point)
+        }
+        let reveal = entry.teEntry.performers.revealDeck
+        entry.teEntry.performers.revealDeck = { scope in
+            if let scope { scopes.append(scope) }
+            reveal(scope)
+        }
+        let flash = entry.teEntry.performers.flashDeck
+        entry.teEntry.performers.flashDeck = { scope in
+            if let scope { scopes.append(scope) }
+            flash(scope)
+        }
+        let dock = entry.composition.dock
+        func subscriptionID() -> String? { dock.dockView.interactionTargets(edge: .right).first?.id }
+        func tile() -> NSAccessibilityElement? {
+            guard let id = subscriptionID() else { return nil }
+            return (dock.dockView.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
+                .first { $0.accessibilityIdentifier() == "dock.subscription." + id }
+        }
+        try await waitUntil("The real engine's Codex row reaches the visible widget") { tile() != nil }
+        let id = try XCTUnwrap(subscriptionID())
+        XCTAssertTrue(try XCTUnwrap(tile()).accessibilityPerformPress())
+        let deadline = ContinuousClock.now + .seconds(30)
+        while entry.currentCockpitPage?()?.verificationWebView == nil, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        let page = try XCTUnwrap(entry.currentCockpitPage?(), "The tile press opens the actual Deck")
+        let rendered = try XCTUnwrap(page.verificationWebView)
+        func checkScope(_ selector: String) async throws {
+            let script = "document.querySelector('#cockpit.te-deck [data-role=\(selector)][aria-pressed=true]') !== null"
+            let deadline = ContinuousClock.now + .seconds(10)
+            while ContinuousClock.now < deadline {
+                if (try? await rendered.evaluateJavaScript(script)) as? Bool == true { return }
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            XCTFail("The actual Deck did not select \(selector)")
+        }
+        try await checkScope("te-subscription")
+        XCTAssertEqual(scopes, [.subscription(id)])
+        XCTAssertTrue(NSApp.sendAction(NSSelectorFromString("ignitionPressed"), to: dock, from: nil))
+        try await checkScope("te-all")
+        XCTAssertEqual(scopes, [.subscription(id), .all])
+        XCTAssertTrue(entry.currentCockpitPage?() === page, "The top key selects All in the open Deck")
+    }
+
+    /// macrevb-1742-1 in the production Deck: a widget press's release reaches the Deck window's monitor first (an outside
+    /// close starts), then the widget's action runs. The same Deck stays open and shows the asked selection after the
+    /// close animation time. The pointer steps are the monitor's own entry points (`localPress`, `widgetPointer`), which
+    /// is what NSEvent's local monitor calls with the in-process events; the entry is the widget's `teWidgetEntry`.
+    @MainActor func testD695AWidgetClickThatStartsAnOutsideCloseKeepsTheSameDeckOpenOnTheAskedSelection() async throws {
+        try await withComposedCockpit { entry, page, _ in
+            let window = try XCTUnwrap(page.window)
+            let screen = try XCTUnwrap(window.screen ?? NSScreen.main).visibleFrame
+            let widget = CGRect(x: screen.minX + 40, y: screen.minY + 40, width: 160, height: 60)
+            XCTAssertFalse(window.frame.intersects(widget), "fixture: the widget is outside the Deck")
+            page.widgetFrame = { widget }
+            let point = CGPoint(x: widget.midX, y: widget.midY)
+            let tile = entry.composition.dock.dockView.interactionTargets(edge: .right).first?.id
+            for target in [nil, tile] as [String?] {    // the top key, then a tile
+                let current = try XCTUnwrap(entry.currentCockpitPage?(), "a Deck is open")
+                current.localPress(in: nil, at: point, eventType: .leftMouseDown)
+                current.widgetPointer(.leftMouseUp, at: point)    // the monitor: a click on the widget is an outside press
+                let animated = current.isClosing                  // false with Reduce Motion: the close is instant
+                XCTAssertTrue(entry.teWidgetEntry(subscriptionID: target, at: point))   // then the tile's / top key's action
+                try await Task.sleep(for: .milliseconds(1500))    // longer than the close animation
+                let after = try XCTUnwrap(entry.currentCockpitPage?(), "the Deck is open after the close animation time")
+                XCTAssertEqual(after.window?.isVisible, true)
+                XCTAssertFalse(after.isClosing)
+                if animated { XCTAssertTrue(after === current, "the same Deck, not a new one") }
+            }
+        }
+    }
+
     @MainActor private func withComposedCockpit(
         _ body: (_ entry: EngineDockMenuApplication, _ page: CockpitWindowController, _ settings: SettingsStore) async throws -> Void
     ) async throws {
@@ -82,7 +188,7 @@ extension CommunityCockpitEntryTests {
         try await withComposedCockpit { entry, page, settings in
             let window = try XCTUnwrap(page.window)
             let menu = try XCTUnwrap(page.contextMenuProvider?(), "the composed cockpit supplies its own right-click menu")
-            XCTAssertEqual(titles(menu), ["Settings…", "Reset Position", "Quota Gauges Size", "—", "Help…"])
+            XCTAssertEqual(titles(menu), ["Settings…", "Reset Position", "Quota Bar Size", "—", "Help…"])
             let sizes = try XCTUnwrap(menu.items[2].submenu)
             XCTAssertEqual(sizes.items.map(\.title), ["Small", "Medium", "Large"])
             XCTAssertEqual(sizes.items.map(\.state), [.off, .on, .off], "the stored size (Medium by default) is checked")

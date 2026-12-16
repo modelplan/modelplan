@@ -68,6 +68,16 @@ func doctorReaderLine(r quota.ReaderDiagnostic) string {
 	if r.NextRetry != "" {
 		extra += "  nextRetry=" + r.NextRetry
 	}
+	if r.Refresh != nil {
+		dispatched := "unknown"
+		if r.Refresh.Dispatched != nil {
+			dispatched = "no"
+			if *r.Refresh.Dispatched {
+				dispatched = "yes"
+			}
+		}
+		extra += "  source=" + r.Refresh.Source + "  dispatched=" + dispatched + "  result=" + r.Refresh.Result
+	}
 	return fmt.Sprintf("%s  detected=%s  consent=%s  admitted=%s  state=%s%s  windows=%d  last=%s  beta=%t", r.Provider, r.Detected, r.Consent, r.Admitted, r.State, extra, r.Windows, r.Last, r.Beta)
 }
 
