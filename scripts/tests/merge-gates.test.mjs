@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 import * as R from "../merge-gates/rules.mjs";
 import * as G from "../merge-gates/git.mjs";
 import * as C from "../merge-gates/codex.mjs";
+import { expireWake } from "../rerun-once.mjs";
 import { workflowProblems } from "../workflow-policy.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
@@ -886,12 +887,13 @@ async function gateReplay(check) {
       if (kind === "pulls" && suffix === "reviews") return [];
     };
     await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
-    const replay = async (wr = headRun, name = "workflow_run") => {
+    const replay = async (wr = headRun, name = "workflow_run", inputs) => {
       eventRun = wr;
       posts.clear();
       requests.length = 0;
       const ev = join(dir, "event.json");
-      writeFileSync(ev, JSON.stringify({ action: "completed", workflow_run: wr, issue: { pull_request: {}, number: 7 } }));
+      writeFileSync(ev, JSON.stringify(name === "workflow_dispatch" ? { inputs }
+        : { action: "completed", workflow_run: wr, issue: { pull_request: {}, number: 7 } }));
       const result = await new Promise((ok, fail) => {
         const child = spawn(process.execPath, [join(root, "scripts/merge-gates/evaluate.mjs")], {
           cwd: dir, timeout: 20_000, env: { PATH: process.env.PATH, LOCAL_REVIEW_SCOPE: "sensitive", QUEUE_MAC_MODE: "legacy",
@@ -975,6 +977,27 @@ test("gate batch writes the required status to a new merge group ahead of PR hea
     assert.equal(result.code, 0, result.out);
     assert.equal([...posts.keys()][0], group);
     assert.ok(posts.has(first));
+  });
+});
+
+test("AUD-03: the rerun expiry wake on main refreshes the named group and the later group", async () => {
+  await gateReplay(async ({ replay, posts, setRefs, refs, group, descendant }) => {
+    // The dispatch must include the named group even when only its descendant appears in the ref list.
+    setRefs([refs[1]]);
+    const dispatches = new Map();
+    const gh = { async post(path, body) { dispatches.set(path, body); } };
+    const now = Date.parse("2026-12-03T12:11:00Z");
+    const failed = { id: 9, event: "merge_group", head_sha: group, updated_at: "2026-12-03T12:00:00Z" };
+    assert.equal(await expireWake(gh, failed, { now: () => now, sleep: async () => {} }), true);
+    const { ref, inputs } = dispatches.get("/actions/workflows/merge-gates.yml/dispatches");
+    assert.equal(ref, "main");
+    const gates = readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8");
+    assert.match(gates, /\n  workflow_dispatch:\n    inputs:\n(?:[\s\S]*?\n)?      group_sha:/);
+    assert.match(gates, /\n          ref: \$\{\{ github\.event\.repository\.default_branch \}\}/);
+
+    const result = await replay(undefined, "workflow_dispatch", inputs);
+    assert.equal(result.code, 0, result.out);
+    assert.deepEqual([...posts].slice(0, 2), [[group, "success"], [descendant, "success"]]);
   });
 });
 
@@ -2604,10 +2627,14 @@ test("D547 (macrevb-1451-1): an unreadable or malformed advisory GUI map never b
   const ok = await GM.advisoryMaps(async () => [guiMap]);
   assert.equal(ok.error, null);
   assert.match(evalGate({ maps: ok.maps, runs: [...greenCi, guiRun("failure")] }).why, /PR GUI run failure/, "a readable map still reports a failed run");
-  const src = readFileSync(join(root, "scripts/merge-gates/evaluate.mjs"), "utf8");
-  assert.match(src, /strictGui \? \{ maps: await guiMaps\(pr, files\), error: null \} : await advisoryMaps\(/);
-  assert.match(src, /\(\) => prResult\(pulls\[0\]\.number, \{ strictGui: true \}\)/, "group members read the map strictly");
-  assert.match(src, /await prResult\(number\);|await prResult\(number\)/, "the PR-head path is advisory");
+  await gateReplay(async ({ replay, posts, group, first, intercept }) => {
+    intercept((path) => path === `/contents/${GM.MAP_PATH}`
+      ? { content: Buffer.from("{not json").toString("base64") } : undefined);
+    const result = await replay();
+    assert.notEqual(result.code, 0, result.out);
+    assert.equal(posts.get(group), R.PENDING, "group members read the map strictly");
+    assert.equal(posts.get(first), R.SUCCESS, "the PR-head path is advisory");
+  });
 });
 
 test("gui-pool: a hosted PR GUI run may skip native-owner-gui only when its recorded classes include no ownerGui class", () => {
@@ -2789,7 +2816,7 @@ test("D481: PRs with no mapped class, drafts and maps-off are unaffected; a PR G
   assert.match(evalGui({ files: [file("cli/main.go")], maps: [guiMap, extra] }).why, /^waiting for PR GUI run \(classes: SettingsB5GridTests\)/);
 });
 
-test("D481: desktop.yml's PR GUI title is what the gate binds, and merge-gates re-evaluates on it with the map checked out", () => {
+test("D481: desktop.yml's PR GUI title is what the gate binds, and merge-gates re-evaluates on it with the map checked out", async () => {
   const desktop = readFileSync(join(root, ".github/workflows/desktop.yml"), "utf8");
   const fmt = /^run-name: .*format\('(desktop PR GUI #\{0\} @ \{1\})', inputs\.pr, inputs\.sha\)/m.exec(desktop)?.[1];
   assert.ok(fmt, "run-name formats the PR GUI title from pr and sha");
@@ -2802,9 +2829,15 @@ test("D481: desktop.yml's PR GUI title is what the gate binds, and merge-gates r
   // desktop.yml sets run-name, so workflow_run.name is the run title, never "desktop": match by path.
   assert.doesNotMatch(jobIf, /workflow_run\.name == 'desktop'/, "the PR GUI clause must not match the workflow name");
   assert.match(jobIf, /workflow_run\.path == '\.github\/workflows\/desktop\.yml'/);
-  const evaluate = readFileSync(join(root, "scripts/merge-gates/evaluate.mjs"), "utf8");
-  assert.match(evaluate, /guiMaps: maps/, "evaluate.mjs passes the maps");
-  assert.match(evaluate, /wr\.event === "workflow_dispatch"/, "a PR GUI run re-evaluates its PR");
+  await gateReplay(async ({ replay, headRun, first, posts, requests, setRefs }) => {
+    setRefs([]);
+    const gui = { ...headRun, path: ".github/workflows/desktop.yml", event: "workflow_dispatch",
+      display_title: fmt.replace("{0}", "7").replace("{1}", first) };
+    const result = await replay(gui);
+    assert.equal(result.code, 0, result.out);
+    assert.ok(requests.includes(`/contents/${GM.MAP_PATH}`), "the evaluator reads the GUI map");
+    assert.equal(posts.get(first), R.SUCCESS, "a PR GUI run re-evaluates its PR");
+  });
 });
 
 // ---- D488 (owner 2026-11-28): merge-queue GUI leg for the group tail only ----
