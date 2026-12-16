@@ -92,6 +92,7 @@ extension NativeDeckInputTests {
         XCTAssertTrue(knob.isAccessibilityEnabled())
         XCTAssertEqual(knob.accessibilityValue() as? String, "Recommended ★M")
         XCTAssertNil(deck.controls.currentTier)
+        XCTAssertEqual(deck.controls.recommendedTier, .m)
         XCTAssertTrue(knob.accessibilityPerformIncrement())
         XCTAssertTrue(events.contains(.knobStep(.init(partId: "knob", tier: .xh))))
 

@@ -120,8 +120,8 @@ import WebKit
         lastFrame = frame
         if let legends = frame.legends { controls.legends = legends }
         controls.currentTier = frame.currentTier
-        controls.recommendedTier = frame.currentTier == nil ? nil : frame.recommendedTier
         controls.disabled = Set(frame.disabled.map(\.partId))
+        controls.recommendedTier = controls.disabled.contains("knob") ? nil : frame.recommendedTier
         input.update(frame, previous: previous)
     }
 
