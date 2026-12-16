@@ -294,7 +294,8 @@ func collectAntigravity(ctx context.Context, _ *http.Client, cache string, now t
 	ctx, sent := trackReadingDispatch(ctx)
 	if _, blocked := antigravityAdmission(ctx); blocked != "" || ctx.Err() != nil {
 		undo()
-		return codexbarEntry{Status: "error", ErrorCode: "consent_required", ObservedAt: now.UTC(), Error: antigravityNext("consent_required")}
+		reason := runtimeReadStopReason(ctx, blocked)
+		return codexbarEntry{Status: "error", ErrorCode: reason, ObservedAt: now.UTC(), Error: antigravityNext(reason)}
 	}
 	keepGrouped := s.Good != nil && s.GoodGeneration == access.LoginGeneration &&
 		typedCaptureAllowed(s.Good.Admission, consent.ScopeAntigravityRuntimeUsage, access.CaptureAllowed) &&
@@ -310,12 +311,14 @@ func collectAntigravity(ctx context.Context, _ *http.Client, cache string, now t
 	}
 	// CLIJIT cancels in-flight reads on revocation. Never republish their result.
 	if _, blocked := antigravityAdmission(ctx); ctx.Err() != nil || blocked != "" {
-		code := ""
+		reason := runtimeReadStopReason(ctx, blocked)
+		code := reason
 		if !sent.Load() {
 			undo()
-			code = "consent_required"
+		} else if blocked != "" {
+			code = ""
 		}
-		return codexbarEntry{Status: "error", ErrorCode: code, ObservedAt: now.UTC(), Error: antigravityNext("consent_required")}
+		return codexbarEntry{Status: "error", ErrorCode: code, ObservedAt: now.UTC(), Error: antigravityNext(reason)}
 	}
 	if e.Status == "ok" {
 		// The runtime does not verify account continuity across successful replies.

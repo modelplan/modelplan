@@ -57,34 +57,42 @@ func (s Style) weeklyNotice(n advise.QuotaNotice) string {
 	return fmt.Sprintf("%s；%s后重置。", head, s.noticeDur(n.ResetsIn))
 }
 
-// paceKey is the label key for a window's pace: a window the evaluator calls on track says so only
-// when it holds to its reset at the pace so far; while that pace is unknown, or would not last, the
-// line states that instead.
+// paceKey describes a cycle's average pace in the pulled view. A recent
+// burst still has its own countdown, even when it made the engine pace tight.
 func paceKey(x quota.Window) string {
-	if x.Pace != "on_track" {
+	if x.Pace != "on_track" && (x.Pace != "tight" || x.ResetsAt == nil || x.RunsOutInMinutes == nil) {
 		return x.Pace
 	}
 	switch lasts, known := x.LastsToReset(); {
 	case !known:
 		return "on_track_unclear"
 	case !lasts:
+		if x.Pace == "tight" {
+			return "tight"
+		}
 		return "on_track_over"
 	}
-	return x.Pace
+	return "on_track"
 }
 
-// headroomKey is the verdict key for an account: "normal" (on pace) is said only when the deciding
-// window holds to its reset at the pace so far.
+// headroomKey uses the same average-pace verdict as the deciding window.
 func headroomKey(a quota.Account) string {
-	if a.Headroom != "normal" {
+	enginePace := map[string]string{"normal": "on_track", "conserve": "tight"}[a.Headroom]
+	if enginePace == "" {
 		return a.Headroom
 	}
 	for i := range a.Windows {
-		x := a.Windows[i]
-		if x.Kind == a.Deciding && a.InPool(&x) && x.Pace == "on_track" {
-			if k := paceKey(x); k != "on_track" {
-				return "normal_" + strings.TrimPrefix(k, "on_track_")
+		x := &a.Windows[i]
+		if x.Kind == a.Deciding && a.InPool(x) && x.Pace == enginePace {
+			switch paceKey(*x) {
+			case "on_track":
+				return "normal"
+			case "on_track_unclear":
+				return "normal_unclear"
+			case "on_track_over":
+				return "normal_over"
 			}
+			break
 		}
 	}
 	return a.Headroom
@@ -302,7 +310,8 @@ func (s Style) Quota(w io.Writer, r quota.Report) {
 			if x.Kind == "spend" && x.UsedUSD != nil && x.LimitUSD == nil && x.UsedPercent == nil {
 				line = fmt.Sprintf("  %s %s", kind, s.c(hi, fmt.Sprintf("$%.2f", *x.UsedUSD)))
 			} else {
-				line = fmt.Sprintf("  %s %s %s  %s  %s  %s", pad(kind, 8), s.c(s.paceColour(x.Pace), bar(frac, 10)), s.c(hi, pad(used, 5)), s.c(dim, pad(left, 9)), s.c(tcyan, pad(reset, 10)), s.c(s.paceColour(x.Pace), q.Pace[paceKey(x)]))
+				pace := paceKey(x)
+				line = fmt.Sprintf("  %s %s %s  %s  %s  %s", pad(kind, 8), s.c(s.paceColour(pace), bar(frac, 10)), s.c(hi, pad(used, 5)), s.c(dim, pad(left, 9)), s.c(tcyan, pad(reset, 10)), s.c(s.paceColour(pace), q.Pace[pace]))
 			}
 			if x.Stale && !a.Stale {
 				line += " " + s.c(warn, q.Stale)
@@ -349,14 +358,15 @@ func (s Style) Quota(w io.Writer, r quota.Report) {
 			}
 			fmt.Fprintln(w, line)
 		}
-		verdict := q.Headroom[headroomKey(a)]
+		headroom := headroomKey(a)
+		verdict := q.Headroom[headroom]
 		if a.Headroom == "exhausted" && a.Credits != nil {
 			verdict = q.OnCredits
 		}
 		if a.Pool != "" {
 			verdict = LimitName(a.SafeLimit(a.Pool)) + " · " + verdict // the allowance the verdict is about
 		}
-		fmt.Fprintf(w, "  %s %s\n", s.c(dim, "→"), s.c(s.paceColour(map[string]string{"spend": "surplus", "conserve": "tight", "exhausted": "exhausted"}[a.Headroom]), verdict))
+		fmt.Fprintf(w, "  %s %s\n", s.c(dim, "→"), s.c(s.paceColour(map[string]string{"spend": "surplus", "conserve": "tight", "exhausted": "exhausted"}[headroom]), verdict))
 	}
 	if f := r.Refresh; f != nil {
 		line := ""

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
 )
@@ -70,5 +71,32 @@ func assertNoRuntimeCheckpoint(t *testing.T, path string) {
 	t.Helper()
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("discarded read left %s: %v", path, err)
+	}
+}
+
+func TestRuntimeReadDeadlineKeepsTimeoutReason(t *testing.T) {
+	for _, provider := range []string{"copilot", "antigravity", "zai"} {
+		t.Run(provider, func(t *testing.T) {
+			isolateHome(t)
+			cache := t.TempDir()
+			ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+			defer cancel()
+
+			var got codexbarEntry
+			switch provider {
+			case "copilot":
+				ctx = WithCopilotAccess(ctx, CopilotAccess{Allowed: true})
+				got = collectCopilot(ctx, nil, cache, claudeTestNow)
+			case "antigravity":
+				ctx = WithAntigravityAccess(ctx, AntigravityAccess{Allowed: true})
+				got = collectAntigravity(ctx, nil, cache, claudeTestNow)
+			case "zai":
+				ctx = WithZaiConfigAccess(ctx, ZaiConfigAccess{Allowed: true})
+				got = collectZaiConfig(ctx, nil, cache, claudeTestNow)
+			}
+			if got.Status != "error" || got.ErrorCode != "timeout" {
+				t.Fatalf("expired context with valid consent: status=%q code=%q", got.Status, got.ErrorCode)
+			}
+		})
 	}
 }

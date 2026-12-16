@@ -71,11 +71,10 @@ func (l *readingLease) settle(e readingEnd) bool {
 	if l == nil || e.keeps() {
 		return false
 	}
-	released := l.release(e.unsent)
-	if released || e.unsent {
+	if e.unsent {
 		l.budget.release()
 	}
-	return released
+	return l.release(e.unsent)
 }
 
 func (l *readingLease) reserveBudget(path func(string) string) error {

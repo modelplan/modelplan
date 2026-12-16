@@ -297,17 +297,20 @@ func collectCopilot(ctx context.Context, _ *http.Client, cache string, now time.
 	ctx, sent := trackReadingDispatch(ctx)
 	if _, blocked := copilotAdmission(ctx); blocked != "" || ctx.Err() != nil {
 		undo()
-		return codexbarEntry{Status: "error", ErrorCode: "consent_required", ObservedAt: now.UTC(), Error: copilotNext("consent_required")}
+		reason := runtimeReadStopReason(ctx, blocked)
+		return codexbarEntry{Status: "error", ErrorCode: reason, ObservedAt: now.UTC(), Error: copilotNext(reason)}
 	}
 	e := fetchCopilot(ctx, nil, "local", "", now)
 	// CLIJIT cancels in-flight reads on revocation. Never republish their result.
 	if _, blocked := copilotAdmission(ctx); ctx.Err() != nil || blocked != "" {
-		code := ""
+		reason := runtimeReadStopReason(ctx, blocked)
+		code := reason
 		if !sent.Load() {
 			undo()
-			code = "consent_required"
+		} else if blocked != "" {
+			code = ""
 		}
-		return codexbarEntry{Status: "error", ErrorCode: code, ObservedAt: now.UTC(), Error: copilotNext("consent_required")}
+		return codexbarEntry{Status: "error", ErrorCode: code, ObservedAt: now.UTC(), Error: copilotNext(reason)}
 	}
 	if e.Status == "ok" {
 		// The runtime does not verify account continuity across successful replies.

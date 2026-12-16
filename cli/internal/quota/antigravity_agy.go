@@ -230,7 +230,7 @@ var (
 // runAntigravityAgy starts one agy process. Consent admission is re-checked immediately before every launch: a
 // Deny, revoke or privacy downgrade committed by another process after the refresh was admitted (the reader lock
 // does not hold the consent lock) launches nothing.
-func runAntigravityAgy(ctx context.Context, bin, dir string, env []string, timeout time.Duration, args ...string) ([]byte, error) {
+func runAntigravityAgy(ctx context.Context, bin, dir string, env []string, timeout time.Duration, usage bool, args ...string) ([]byte, error) {
 	if _, blocked := antigravityAdmission(ctx); blocked != "" {
 		return nil, errAntigravityAgyRevoked
 	}
@@ -245,8 +245,12 @@ func runAntigravityAgy(ctx context.Context, bin, dir string, env []string, timeo
 	cmd.Stderr = io.Discard
 	var b bytes.Buffer
 	cmd.Stdout = &limited{w: &b, n: antigravityAgyMaxOutput + 1}
-	markReadingDispatched(ctx)
 	err = toolcli.Run(cmd)
+	// Starting a usage subprocess spends the quota attempt even if it exits
+	// without a reply. The local version probe only checks compatibility.
+	if usage && cmd.Process != nil {
+		markReadingDispatched(ctx)
+	}
 	if ctx.Err() != nil {
 		return nil, ctx.Err() // a deadline is a timeout, whatever the killed child exited with
 	}
@@ -294,7 +298,7 @@ func fetchAntigravityAgy(ctx context.Context, now time.Time) codexbarEntry {
 	defer os.RemoveAll(dir)
 	env := antigravityAgyEnv(dir)
 	if !known {
-		out, err := runAntigravityAgy(ctx, bin, dir, env, antigravityAgyVersionTimeout, "--version")
+		out, err := runAntigravityAgy(ctx, bin, dir, env, antigravityAgyVersionTimeout, false, "--version")
 		if errors.Is(err, errAntigravityAgyRevoked) {
 			return revoked
 		}
@@ -315,7 +319,7 @@ func fetchAntigravityAgy(ctx context.Context, now time.Time) codexbarEntry {
 	if antigravityAgyAtLeast(version, antigravityAgyUsageCommandVersion) {
 		args = antigravityAgyArgs
 	}
-	out, err := runAntigravityAgy(ctx, bin, dir, env, antigravityAgyUsageTimeout, args...)
+	out, err := runAntigravityAgy(ctx, bin, dir, env, antigravityAgyUsageTimeout, true, args...)
 	if errors.Is(err, errAntigravityAgyRevoked) {
 		return revoked
 	}

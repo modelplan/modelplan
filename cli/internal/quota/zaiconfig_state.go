@@ -386,12 +386,15 @@ func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now tim
 	e, key := fetchZaiConfigKey(readCtx, nativeClient, now)
 	// CLIJIT cancels in-flight reads on revocation. Never republish their result.
 	if _, blocked := zaiConfigAdmission(ctx); ctx.Err() != nil || blocked != "" {
+		reason := runtimeReadStopReason(ctx, blocked)
+		code := reason
 		if !sent.Load() {
 			undo()
 			lease.settle(readingEnd{unsent: true})
-			return codexbarEntry{Status: "error", ErrorCode: "consent_required", ObservedAt: now.UTC(), Error: zaiConfigNext("consent_required")}
+		} else if blocked != "" {
+			code = ""
 		}
-		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: zaiConfigNext("consent_required")}
+		return codexbarEntry{Status: "error", ErrorCode: code, ObservedAt: now.UTC(), Error: zaiConfigNext(reason)}
 	}
 	if zaiConfigAfterAdmission != nil {
 		zaiConfigAfterAdmission()
