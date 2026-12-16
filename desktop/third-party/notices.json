@@ -809,6 +809,37 @@
       ]
     },
     {
+      "id": "pulse-zcode-activity",
+      "kind": "source-port",
+      "name": "Pulse ZCode activity detection",
+      "version": "fd98328a9063b2be1f6e2446ebdde201915cda26",
+      "licenseSpdxId": "Apache-2.0",
+      "copyright": [
+        "Copyright (c) 2026 qunqin24"
+      ],
+      "licenseTextPath": "licenses/pulse/LICENSE.txt",
+      "licenseFiles": [
+        {
+          "path": "licenses/pulse/LICENSE.txt",
+          "sourceFile": "LICENSE",
+          "sha256": "70bb8a2fe5879d148ef66a069beb84929727879c4a0323d1045b3f166ebbab9e"
+        },
+        {
+          "path": "licenses/pulse-fd98328/THIRD_PARTY_NOTICES.md",
+          "sourceFile": "THIRD_PARTY_NOTICES.md",
+          "sha256": "cb8a3dc4e21cfd68d6f78aeb5f29c1783c4c95e190170cbef547fa9140e38752"
+        }
+      ],
+      "source": "https://github.com/qunqin24/Pulse/tree/fd98328a9063b2be1f6e2446ebdde201915cda26",
+      "usedBy": [
+        "ZCode activity gate (b11-owner-4): Swift-to-Go adaptation of Sources/Pulse/Usage/AgentActivity.swift zcodeStorefront (the main model's provider endpoint decides whether ZCode's lifecycle log is the GLM plan's); ModelPlan modifications are in cli/internal/quota/zcode_login_storefront.go (consent and per-account binding first, only two fields decoded, memoised by file metadata)",
+        "Upstream third-party notices at that revision preserved as provenance; no Pulse icons or UI are included"
+      ],
+      "paths": [
+        "cli/internal/quota/zcode_login_storefront.go"
+      ]
+    },
+    {
       "id": "pulse-native-shell",
       "kind": "source-port",
       "name": "Pulse native shell",
