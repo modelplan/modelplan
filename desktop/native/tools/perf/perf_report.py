@@ -213,6 +213,14 @@ def markdown(result: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+def write_summary(directory, stem: str, result: dict, table: str) -> None:
+    with open(os.path.join(directory, stem + ".json"), "w", encoding="utf-8") as handle:
+        json.dump(result, handle, indent=2)
+        handle.write("\n")
+    with open(os.path.join(directory, stem + ".md"), "w", encoding="utf-8") as handle:
+        handle.write(table)
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--dir", required=True)
@@ -222,12 +230,8 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     meta = dict(item.split("=", 1) for item in args.meta if "=" in item)
     result = build(args.dir, args.cores, meta)
-    with open(os.path.join(args.dir, "perf-summary.json"), "w", encoding="utf-8") as handle:
-        json.dump(result, handle, indent=2)
-        handle.write("\n")
     text = markdown(result)
-    with open(os.path.join(args.dir, "perf-summary.md"), "w", encoding="utf-8") as handle:
-        handle.write(text)
+    write_summary(args.dir, "perf-summary", result, text)
     print(text, end="")
     over = over_budget(result)
     for line in over:
