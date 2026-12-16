@@ -13,6 +13,8 @@ public enum WireProtocol {
 public enum WireErrorCode {
     public static let protocolMismatch: Int = -32010
     public static let busy: Int = -32013
+    /// No tool may be read at this consent generation (or a grant was refused).
+    public static let consentRejected: Int = -32021
 }
 
 // Generated from Go supervision; key names only, never environment values.

@@ -527,6 +527,10 @@ type zcodeTurn struct {
 	// first and last turn.started, and the newest record that ended the turn.
 	started, restarted, ended time.Time
 	read                      bool // a log names the turn in this sample
+	// namedEnded and anonEnded split ended by who reported it: a record that carried a session id, and
+	// one that carried none. Only zcodeVerdicts fills them; the memory keeps the two apart, so a
+	// sessionless completion is never remembered as one session's own (macrevb-1641-2).
+	namedEnded, anonEnded time.Time
 }
 
 func (t *zcodeTurn) add(o zcodeTurn) {
@@ -541,6 +545,12 @@ func (t *zcodeTurn) add(o zcodeTurn) {
 	}
 	if o.ended.After(t.ended) {
 		t.ended = o.ended
+	}
+	if o.namedEnded.After(t.namedEnded) {
+		t.namedEnded = o.namedEnded
+	}
+	if o.anonEnded.After(t.anonEnded) {
+		t.anonEnded = o.anonEnded
 	}
 	t.read = t.read || o.read
 }
@@ -614,10 +624,16 @@ func zcodeVerdicts(read, known []zcodeTurn, unread bool, now time.Time) (verdict
 	index := map[[2]string]int{}
 	turns := []zcodeTurn{}
 	for _, f := range facts {
+		named := f.session != ""
 		if !ambiguous[f.turn] {
 			f.session = session[f.turn]
-		} else if f.session == "" {
+		} else if !named {
 			continue
+		}
+		if named {
+			f.namedEnded = f.ended
+		} else {
+			f.anonEnded = f.ended
 		}
 		id := [2]string{f.turn, f.session}
 		if i, ok := index[id]; ok {
@@ -629,14 +645,38 @@ func zcodeVerdicts(read, known []zcodeTurn, unread bool, now time.Time) (verdict
 	}
 	sort.SliceStable(turns, func(i, j int) bool { return turns[i].newest().After(turns[j].newest()) })
 	sessions := map[string]int{}
-	for _, t := range turns {
-		if len(remember) >= maxSessions {
+	// The memory holds at most maxSessions turns, and a turn that is still live always has a place:
+	// settled turns fill what the live ones leave, newest first. A sessionless completion kept apart
+	// costs a second entry, not a second turn, so it cannot crowd a live turn out.
+	keep := map[int]bool{}
+	live := 0
+	for i, t := range turns {
+		if (t.read || unread) && t.activity(now).Phase != "finished" && live < maxSessions {
+			keep[i] = true
+			live++
+		}
+	}
+	for i, t := range turns {
+		if live >= maxSessions {
 			break
 		}
-		if !t.read && !unread {
+		if (t.read || unread) && !keep[i] {
+			keep[i] = true
+			live++
+		}
+	}
+	for i, t := range turns {
+		if !keep[i] {
 			continue
 		}
-		remember = append(remember, zcodeTurn{turn: t.turn, session: t.session, started: t.started, restarted: t.restarted, ended: t.ended})
+		if t.session != "" && !t.anonEnded.IsZero() {
+			// The completion named no session: keep it apart from the session it was paired with, so a
+			// second claimant seen later drops it instead of leaving this session falsely finished.
+			remember = append(remember, zcodeTurn{turn: t.turn, ended: t.anonEnded})
+			remember = append(remember, zcodeTurn{turn: t.turn, session: t.session, started: t.started, restarted: t.restarted, ended: t.namedEnded})
+		} else {
+			remember = append(remember, zcodeTurn{turn: t.turn, session: t.session, started: t.started, restarted: t.restarted, ended: t.ended})
+		}
 		if !t.read {
 			continue
 		}
