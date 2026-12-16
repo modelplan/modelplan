@@ -590,8 +590,10 @@ func TestTheReadAfterAKeychainGrantCountsAsTheUsers(t *testing.T) {
 			}
 			withheld := func() bool {
 				observed := now.Add(-time.Minute)
+				remaining := 40.0
 				in := rows.Input{Now: now, Profiles: []rows.ProfileState{{ToolID: "claude", LatestAttempt: rows.AttemptResultFailed,
-					AttemptedAt: &now, ObservedAt: &observed, LastFailure: &rows.FailureInput{Code: "http_5xx", At: &now}}}}
+					AttemptedAt: &now, ObservedAt: &observed, LastFailure: &rows.FailureInput{Code: "http_5xx", At: &now}}},
+					Accounts: []rows.AccountInput{{ToolID: "claude", Windows: []rows.WindowInput{{Kind: "weekly", RemainingPercent: &remaining, ObservedAt: &observed}}}}}
 				s.WithholdFirstFailures(&in, cache)
 				return in.Profiles[0].LastFailure == nil
 			}
@@ -806,6 +808,60 @@ func TestWithdrawalRemovesTheFailureRecord(t *testing.T) {
 	r.at(time.Minute)
 	if _, err := os.Stat(failureRecordPath(r.cache, "kimi")); !os.IsNotExist(err) {
 		t.Fatalf("record after withdrawal: %v", err)
+	}
+}
+
+// macrevb-1871-5: Deny and Forget through the CLI's shared cleanup while the engine is stopped erase
+// the record, and a fresh grant before the next engine starts a fresh streak.
+func TestWithdrawalWithTheEngineStoppedErasesTheRecordAndTheNextGrantStartsFresh(t *testing.T) {
+	for _, forget := range []bool{false, true} {
+		t.Run(map[bool]string{false: "deny", true: "forget"}[forget], func(t *testing.T) {
+			r := newScheduleRig(t)
+			r.result = func(time.Duration) error { return errSynthetic }
+			r.engine()
+			if _, err := os.Stat(failureRecordPath(r.cache, "kimi")); err != nil {
+				t.Fatal(err)
+			}
+			r.stop() // the engine ends; the user withdraws through the CLI
+			if err := quota.EraseScopeGuarded(quota.Paths{Cache: r.cache}, scheduleScope, forget, nil); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(failureRecordPath(r.cache, "kimi")); !os.IsNotExist(err) {
+				t.Fatalf("the cleanup reported success with the record on disk: %v", err)
+			}
+			// A fresh grant before the engine starts: its first automatic failure is a first one.
+			r.engine()
+			r.at(11 * time.Minute)
+			if failureShown(r.shown("network", time.Minute)) {
+				t.Fatal("the new grant inherited the old streak")
+			}
+		})
+	}
+}
+
+// A kept account with a timestamp but no value to show is no reading to put in the failure's place.
+func TestATimestampWithoutValuesShowsTheFirstFailure(t *testing.T) {
+	r := newScheduleRig(t)
+	r.result = func(time.Duration) error { return errSynthetic }
+	r.engine()
+	now := r.clock.read()
+	observed, remaining, reset := now.Add(-time.Minute), 40.0, now.Add(time.Hour)
+	profile := rows.ProfileState{ToolID: "kimi", ProfileKey: "p", LatestAttempt: rows.AttemptResultFailed, ObservedAt: &observed,
+		LastFailure: &rows.FailureInput{Code: "network", At: &now}}
+	for name, test := range map[string]struct {
+		account  rows.AccountInput
+		withheld bool
+	}{
+		"no window":     {rows.AccountInput{ToolID: "kimi", ProfileKey: "p"}, false},
+		"credits unset": {rows.AccountInput{ToolID: "kimi", ProfileKey: "p", Credits: &rows.CreditsInput{}}, false},
+		"other profile": {rows.AccountInput{ToolID: "kimi", ProfileKey: "q", Windows: []rows.WindowInput{{Kind: "weekly", RemainingPercent: &remaining, ResetsAt: &reset, ObservedAt: &observed}}}, false},
+		"a window":      {rows.AccountInput{ToolID: "kimi", ProfileKey: "p", Windows: []rows.WindowInput{{Kind: "weekly", RemainingPercent: &remaining, ResetsAt: &reset, ObservedAt: &observed}}}, true},
+	} {
+		in := rows.Input{Now: now, Profiles: []rows.ProfileState{profile}, Accounts: []rows.AccountInput{test.account}}
+		r.s.WithholdFirstFailures(&in, r.cache)
+		if got := in.Profiles[0].LastFailure == nil; got != test.withheld {
+			t.Errorf("%s: failure withheld = %v, want %v", name, got, test.withheld)
+		}
 	}
 }
 

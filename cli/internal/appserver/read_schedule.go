@@ -219,7 +219,7 @@ func (s *RefreshScheduler) WithholdFirstFailures(in *rows.Input, cache string) {
 	defer s.mu.Unlock()
 	for i := range in.Profiles {
 		p := &in.Profiles[i]
-		if p.LatestAttempt != rows.AttemptResultFailed || p.LastFailure == nil || p.ObservedAt == nil ||
+		if p.LatestAttempt != rows.AttemptResultFailed || p.LastFailure == nil || p.ObservedAt == nil || !hasValue(in.Accounts, p) ||
 			p.LoginChanged || p.GenerationChanged || !withholdable(p.LastFailure.Code) ||
 			!s.failureRecord(cache, p.ToolID).Withheld {
 			continue
@@ -227,6 +227,20 @@ func (s *RefreshScheduler) WithholdFirstFailures(in *rows.Input, cache string) {
 		p.LatestAttempt, p.LastFailure = rows.AttemptResultSucceeded, nil
 		p.WithinFreshness = p.FreshUntil != nil && in.Now.Before(*p.FreshUntil)
 	}
+}
+
+// hasValue: the profile's account holds something the row can show, a window or a balance. A
+// timestamp alone is no reading, and the cause is the only thing left to say (D202).
+func hasValue(accounts []rows.AccountInput, p *rows.ProfileState) bool {
+	for _, a := range accounts {
+		if a.ToolID != p.ToolID || a.ProfileKey != p.ProfileKey {
+			continue
+		}
+		if len(a.Windows) > 0 || a.Credits != nil && a.Credits.Balance != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // withholdable: the cause may clear by itself. Codes that need the user map to another state;
@@ -254,7 +268,7 @@ func (s *RefreshScheduler) forgetFailures(cache string, live []string) {
 }
 
 func failureRecordPath(cache, tool string) string {
-	return filepath.Join(cache, "read-schedule", tool+".json")
+	return quota.ReadSchedulePath(cache, tool)
 }
 
 // failureRecord reads the count once per engine: the engine ends with every sleep, so the failure
