@@ -1185,6 +1185,25 @@ test('P2-44 the empty state names the tool this Mac has and one key goes to that
   expect(await page.evaluate(() => window.sent.at(-1))).toMatchObject({ action: 'openSettingsRow', key: 'codex' });
 });
 
+for (const form of ['deck', 'glance']) for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) {
+  test(`P2-44 pictures of the shared empty state (${form}, ${theme}, ${locale})`, async ({ page }) => {
+    test.skip(!process.env.FIRST_RUN_SHOTS, 'set FIRST_RUN_SHOTS to a directory to write the pictures');
+    const { receive } = await open(page, theme, { appearance: { ...appearance, theme, locale, reduceMotion: true } }, form);
+    const data = readings();
+    data.projection.rows = [];
+    expect(await receive('display', { data })).toBe(true);
+    expect(await receive('seen', { ids: [] })).toBe(true);
+    expect(await receive('detected', { tools: [
+      { id: 'codex', name: 'Codex', detected: true, quotaSources: ['runtime'] },
+      { id: 'claude', name: 'Claude Code', detected: true, quotaSources: ['runtime'] },
+    ] })).toBe(true);
+    await expect(page.getByRole('button', { name: /Subscriptions › Connect…|订阅管理 › 接入…/ })).toBeVisible();
+    await page.locator('[data-role=te-deck]').evaluate(root => root.getAnimations({ subtree: true }).forEach(animation => animation.finish()));
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: `${process.env.FIRST_RUN_SHOTS}/empty-${form}-${theme === 'day' ? 'silver' : 'black'}-${locale === 'en' ? 'en' : 'zh'}.png` });
+  });
+}
+
 test('TE D712 a retained reading remains available through one hour and never after a failure', async ({ page }) => {
   const { receive } = await open(page);
   const data = readings();
