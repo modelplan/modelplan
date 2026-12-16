@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/app-cli/app-server.json (Go wire DTOs). DO NOT EDIT.
-// Schema SHA-256: 635d7497de00789810b9eed01640f37395df91bcad360b52b6b57938b91c8854
+// Schema SHA-256: 9a746f15b3330c3a5f50cd815f965e1c325e6b1dca39ac2f1f69d326ffb29da7
 import type { Schema } from '../src/schema.js';
 
 export type WireAccount = {
@@ -11,6 +11,7 @@ export type WireAccount = {
   readonly "freshUntil": string | null;
   readonly "kind"?: "subscription" | "api";
   readonly "lastFailure": WireFailure | null;
+  readonly "nextChangeAt"?: string;
   readonly "observedAt": string | null;
   readonly "plan": WirePlan;
   readonly "refreshNotBefore"?: string | null | null;
@@ -566,6 +567,8 @@ export type WireCredits = {
   readonly "baseline"?: number;
   readonly "baselineSince"?: string;
   readonly "currency"?: string;
+  readonly "displayUntil"?: string;
+  readonly "observedAt"?: string;
   readonly "unit": string;
 };
 
@@ -722,12 +725,15 @@ export type WireUnreadState = {
 
 export type WireWindow = {
   readonly "current": boolean;
+  readonly "displayEnds"?: "reset" | "retention";
+  readonly "displayUntil"?: string;
   readonly "durationSeconds": number | null;
   readonly "full"?: boolean;
   readonly "id": string;
   readonly "label": WireText;
   readonly "limitKey": string;
   readonly "modelScope"?: WireModelScope;
+  readonly "nextChangeAt"?: string;
   readonly "observedAt": string | null;
   readonly "poolKey": string;
   readonly "remainingPercent": number | null;
@@ -798,6 +804,10 @@ export const definitions: Readonly<Record<string, Schema>> = {
             "type": "null"
           }
         ]
+      },
+      "nextChangeAt": {
+        "format": "date-time",
+        "type": "string"
       },
       "observedAt": {
         "anyOf": [
@@ -3728,6 +3738,14 @@ export const definitions: Readonly<Record<string, Schema>> = {
         "pattern": "^[A-Z]{3}$",
         "type": "string"
       },
+      "displayUntil": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "observedAt": {
+        "format": "date-time",
+        "type": "string"
+      },
       "unit": {
         "type": "string"
       }
@@ -4651,6 +4669,17 @@ export const definitions: Readonly<Record<string, Schema>> = {
       "current": {
         "type": "boolean"
       },
+      "displayEnds": {
+        "enum": [
+          "reset",
+          "retention"
+        ],
+        "type": "string"
+      },
+      "displayUntil": {
+        "format": "date-time",
+        "type": "string"
+      },
       "durationSeconds": {
         "anyOf": [
           {
@@ -4675,6 +4704,10 @@ export const definitions: Readonly<Record<string, Schema>> = {
       },
       "modelScope": {
         "$ref": "#/$defs/ModelScope"
+      },
+      "nextChangeAt": {
+        "format": "date-time",
+        "type": "string"
       },
       "observedAt": {
         "anyOf": [
