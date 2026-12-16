@@ -138,19 +138,21 @@ extension CommunityCockpitEntryTests {
     /// first is kept after a close too.
     @MainActor func testD695APageMadeBeforeThePrewarmStartsIsKeptAfterAClose() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-early-page-" + UUID().uuidString)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        // The verifier inventories every file in the bundle. Keep the writable settings beside it.
+        let bundle = root.appendingPathComponent("bundle")
+        try FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let html = Data("synthetic".utf8)
-        try html.write(to: root.appendingPathComponent("index.html"))
+        try html.write(to: bundle.appendingPathComponent("index.html"))
         let manifest = try JSONSerialization.data(withJSONObject: ["schemaVersion": 1, "edition": "community", "interfaceOnly": true,
             "files": ["index.html": VerifiedCockpitBundle.digest(html)]])
-        try manifest.write(to: root.appendingPathComponent("bundle-manifest.json"))
+        try manifest.write(to: bundle.appendingPathComponent("bundle-manifest.json"))
         let settings = try await completedOnboarding(try EngineRowsEntry.makeSettingsStore(applicationSupport: root.appendingPathComponent("support")))
-        let owner = CockpitConsoleOwner(bundle: root, settingsStore: settings)
+        let owner = CockpitConsoleOwner(bundle: bundle, settingsStore: settings)
         let coordinator = EngineCockpitCoordinator { _ in throw CockpitBridgeError.unavailable }
         owner.coordinator = coordinator
         let page = owner.makePage(context: try .init(sessionID: UUID(), storeEpoch: "synthetic", generation: 1),
-            verified: try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest)))
+            verified: try VerifiedCockpitBundle(root: bundle, manifestSHA256: VerifiedCockpitBundle.digest(manifest)))
         XCTAssertFalse(page.keepClearedPageAfterClose, "fixture: the prewarm has not started")
         owner.startPrewarm(applied: { nil })
         try await waitUntil("the prewarm starts") { coordinator.prewarmEnabled }

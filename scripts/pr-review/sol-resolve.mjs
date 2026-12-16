@@ -6,11 +6,12 @@
 //   "mac-compile PR #<n> @ <sha>" for the owner's dispatch); the head's mac-compile status must link to this very run.
 // Every branch reads the PR's current head as its last lookup.
 //   (A status posted with the job token starts no workflow, so the run's completion is the trigger, Sol SOL-1.)
-// - workflow_dispatch: the PR input, at its current head.
-// Outputs pr (empty = nothing to review) and sha (the head the trigger was for; empty for a dispatch).
+// - workflow_dispatch: the PR input, at its current head or the SHA named by a connector fallback.
+// Outputs pr (empty = nothing to review) and sha (the head the trigger was for; empty for a regular dispatch).
 import { appendFileSync } from "node:fs";
 import { client } from "../merge-gates/github.mjs";
-import { compileRunHead, compileRunPr, compileStatus, prForSha } from "./sol.mjs";
+import { compileResult } from "../mac-compile/result.mjs";
+import { compileRunHead, compileRunPr, prForSha } from "./sol.mjs";
 
 const env = process.env;
 const repo = env.GITHUB_REPOSITORY;
@@ -32,8 +33,10 @@ const current = async (n, sha) => {
 if (env.EVENT === "workflow_dispatch") {
   const n = String(env.PR_INPUT ?? "");
   if (!/^[1-9][0-9]*$/.test(n)) out("", "", `bad PR number '${n}'`);
-  await current(n, "");
-  out(n, "");
+  const sha = env.FALLBACK_HEAD ?? "";
+  if (sha && !isSha(sha)) out("", "", "invalid connector fallback head");
+  await current(n, sha);
+  out(n, sha);
 }
 // "review-label": the label-trigger run of a pull_request (it only records that review:gpt was added); the label itself
 // is read later from the REST pull request, never from this event.
@@ -52,9 +55,10 @@ if (env.WORKFLOW === "mac-compile") {
   if (!n) out("", "", "no single open trusted PR has this head");
   const named = compileRunPr(run);
   if (named && named !== n) out("", "", `the dispatch named PR #${named}, not #${n}`);
-  // The head's latest mac-compile status must be this run's success report.
-  const st = compileStatus(await gh.get(`/commits/${sha}/statuses?per_page=100`), repo);
-  if (!st.ok || st.runId !== run.id) out("", "", st.ok ? "the head's mac-compile status is from another run" : st.why);
+  const status = await compileResult(gh, repo, sha, n, { review: true });
+  if (status?.state !== "success" || status.target_url !== `https://github.com/${repo}/actions/runs/${run.id}`) {
+    out("", "", "the latest result for this head is not this run's success");
+  }
   // Last lookup (SOL-4): the head must still be current after every other read, or a stale head could take the queue
   // slot of the current one.
   await current(n, sha);

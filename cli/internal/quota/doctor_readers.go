@@ -384,7 +384,7 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 				fillDiagnosticCache(&row, r.Availability, r.Freshness, r.ObservedAt, r.Reading, now)
 				if r.ErrorCode != "" {
 					row.State = nativeDiagnosticState(r.Availability, r.ErrorCode)
-					if wait := r.NextAttemptAt.Sub(now); wait > 0 {
+					if wait := r.NextAttemptAt.Sub(now); !r.authHeld && wait > 0 {
 						row.NextRetry = fmt.Sprintf("%ds", int64(wait.Seconds()))
 					}
 				}

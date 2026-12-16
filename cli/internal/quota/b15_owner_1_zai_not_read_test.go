@@ -222,24 +222,43 @@ func TestB15ManualRefreshBlockedByLockRecordsCause(t *testing.T) {
 	}
 }
 
-// Invariant (b15-owner-1): a failed read that is waiting out its backoff always shows its last
-// failure code and the next retry time, also when an earlier read had succeeded.
+// Doctor reports the last failure and shows a countdown only when the backoff can end in a retry.
 func TestB15DoctorZaiBackoffShowsCodeAndNextRetry(t *testing.T) {
 	p, cache := b15ZaiAdmitted(t)
 	now := time.Now()
 	good := &codexbarEntry{Status: "ok", ObservedAt: now.Add(-30 * time.Minute)}
-	access, _ := zaiConfigAdmission(productionReaderContext(context.Background(), p, "zai"))
-	s := zaiConfigState{SchemaVersion: 1, LoginGeneration: access.LoginGeneration, GoodGeneration: access.LoginGeneration, AttemptAt: now.Add(-time.Minute), NextAt: now.Add(10 * time.Minute),
-		Failures: 1, Availability: "upstream_changed", ErrorCode: "timeout", Good: good}
-	if !saveZaiConfigState(cache, s) {
-		t.Fatal("save")
+	access, blocked := zaiConfigAdmission(productionReaderContext(context.Background(), p, "zai"))
+	if blocked != "" || access.LoginGeneration == "" {
+		t.Fatalf("fixture requires an admitted ZCode route with a known generation (blocked=%q)", blocked)
 	}
-	r := diagnosticRow(t, ReaderDiagnostics(p, now), "zai")
-	if r.State != "unavailable:reader_error:timeout" || r.Cause != "timeout" {
-		t.Fatalf("backoff state hides the failure code: %+v", r)
-	}
-	if r.NextRetry != "600s" {
-		t.Fatalf("next retry %q, want 600s: %+v", r.NextRetry, r)
+	for _, tt := range []struct {
+		name, availability, code, wantNextRetry string
+	}{
+		{name: "timed-backoff", availability: "upstream_changed", code: "timeout", wantNextRetry: `"600s"`},
+		{name: "authentication-hold", availability: "expired_login", code: "http_401"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := zaiConfigState{SchemaVersion: 1, LoginGeneration: access.LoginGeneration, GoodGeneration: access.LoginGeneration, AttemptAt: now.Add(-time.Minute), NextAt: now.Add(10 * time.Minute),
+				Failures: 1, Availability: tt.availability, ErrorCode: tt.code, Good: good}
+			if !saveZaiConfigState(cache, s) {
+				t.Fatal("save")
+			}
+			r := diagnosticRow(t, ReaderDiagnostics(p, now), "zai")
+			if r.State != "unavailable:reader_error:"+tt.code || r.Cause != tt.code {
+				t.Fatalf("backoff state hides the failure code: %+v", r)
+			}
+			b, err := json.Marshal(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(b, &fields); err != nil {
+				t.Fatal(err)
+			}
+			if got := string(fields["nextRetry"]); got != tt.wantNextRetry {
+				t.Fatalf("doctor JSON nextRetry = %q, want %q (empty means omitted)", got, tt.wantNextRetry)
+			}
+		})
 	}
 }
 

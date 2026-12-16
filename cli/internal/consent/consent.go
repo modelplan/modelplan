@@ -346,6 +346,9 @@ func Set(s *State, id string, allowed bool, reader, backend string, now time.Tim
 	// Reconnecting does not clear a Keychain Deny. Only explicit Settings Retry
 	// may clear that source after informing the user; no retry is offered here.
 	s.Tools[id] = r
+	if allowed {
+		s.clearDisconnectCleanup(id)
+	}
 	setToolScopes(s, id, r)
 	return nil
 }
