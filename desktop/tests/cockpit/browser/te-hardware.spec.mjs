@@ -705,6 +705,38 @@ test('focus leaves the glass at either end and comes back to the key that opened
 });
 
 const frameCount = page => page.evaluate(() => window.frames.length);
+
+test('Alerts returns focus to its native opener when leaving the notice', async ({ page }) => {
+  const list = page.locator('[data-role=te-reminder-list]');
+  const notice = list.locator('[data-act=reminder-settings]').first();
+  const pointerExits = { 'Alerts pointer commit': 'key-alert', 'page key pointer commit': 'key-page-usage', 'All over a consent disclosure': 'key-all' };
+  for (const leave of ['Escape', ...Object.keys(pointerExits), 'notice action']) {
+    await test.step(leave, async () => {
+      const { do: shell, input } = await open(page, { native: true, name: 'pending-consent' });
+      if (pointerExits[leave] === 'key-all') await page.locator('.te-top [data-act^="consent-review:"]').first().click();
+      await input({ kind: 'focusChanged', partId: 'key-alert' });
+      if (leave === 'Escape') await shell.key('l');
+      else { await shell.press('key-alert'); await shell.release(); }
+
+      await input({ kind: 'focusChanged', partId: 'lcd-main' });
+      await notice.focus();
+      await expect(notice).toBeFocused();
+      const before = await frameCount(page);
+      if (leave === 'Escape') await shell.key('Escape');
+      else if (leave === 'notice action') {
+        await notice.click();
+        expect(await page.evaluate(() => window.sent.filter(message => message.action === 'openSettingsSubscriptions'))).toHaveLength(1);
+      } else {
+        await shell.press(pointerExits[leave]);
+        await shell.release();
+      }
+      expect.soft(await frameCount(page)).toBeGreaterThan(before);
+      expect.soft((await lastFrame(page)).focus).toEqual({ kind: 'focusRequest', partId: 'key-alert' });
+      await expect.soft(list).toHaveCount(0);
+    });
+  }
+});
+
 /** `act` is the page's own event, not an input: it must leave a new frame that asks for this focus. */
 async function asksFocus(page, act, partId) {
   const before = await frameCount(page);

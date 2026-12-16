@@ -81,7 +81,7 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
   // Every other action may change the range, scope or model the knob gesture started in: end it where the change is made.
   c.endKnobDrag?.();
   const selected = c.rows.find(row => row.id === c.scope);
-  const dismissed = action === 'all' ? consentTool(c) : undefined;
+  const dismissed = action === 'all' && !c.alertsOpener ? consentTool(c) : undefined;
   if (/^[0-3]$/.test(action)) {
     const previous = c.scope;
     select(c, Number(action));
@@ -115,12 +115,24 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     c.screenPage = Number(action.slice(-1));
     resetTape(c); c.preview = null; c.more = false; c.alerts = false;
   } else if (action === 'alerts') {
-    if (c.alerts && c.openedAlertIDs?.length) c.actions.acknowledgeUnread(c.openedAlertIDs);
+    if (c.alerts) {
+      if (c.openedAlertIDs?.length) c.actions.acknowledgeUnread(c.openedAlertIDs);
+    } else if (!c.glance) {
+      c.alertsOpener = button ?? c.get<HTMLButtonElement>('te-alert');
+    }
     c.alerts = !c.alerts; c.preview = null; c.more = false;
   }
   else if (action === 'dial') c.preview = null;
-  else if (action === 'reminder-retry' && c.alerts) c.actions.action('retryReadings');
-  else if (action === 'reminder-settings' && c.alerts) c.actions.action('openSettingsSubscriptions');
+  else if (c.alerts && (action === 'reminder-retry' || action === 'reminder-settings')) {
+    const intent = action === 'reminder-retry' ? 'retryReadings' : 'openSettingsSubscriptions';
+    if (!c.glance) {
+      c.alerts = false;
+      c.refresh();
+      c.actions.action(intent);
+      return;
+    }
+    c.actions.action(intent);
+  }
   else if (action === 'subscriptions') {
     const tool = consentTool(c)?.id ?? selected?.row.id;
     if (tool && c.detected.some(item => item.id === tool && item.detected)) c.actions.action('openSettingsRow', tool);
@@ -131,6 +143,8 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     if (!pendingTools(c).some(tool => tool.id === id)) return;
     if (c.managedSubscriptions) { c.actions.action('openSettingsRow', id); return; }
     c.scope = 'consent:' + id;
+    // Entering a disclosure puts focus on its heading below.
+    c.alertsOpener = undefined;
     resetTape(c); c.preview = null; c.more = false; c.alerts = false; c.modelID = '';
   }
   else if (action === 'consent-to-deck' && c.glance) {
