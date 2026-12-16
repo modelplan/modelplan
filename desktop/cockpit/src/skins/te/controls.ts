@@ -66,7 +66,7 @@ export function buildControls(c: TE) {
       ${dialLamps}
     </div>
     <button class="te-dial" data-grid data-role="te-dial" data-act="dial" type="button"></button>${dialKeys}
-    ${c.glance ? c.button('te-expand', 'expand') : ''}`;
+    ${c.glance ? c.button('te-expand', 'expand') : '<div data-role="te-knob-hint" hidden aria-hidden="true"></div>'}`;
 }
 
 /** The dial, its detent scale and the finish of the deck; returns the effort shown on the dial. */

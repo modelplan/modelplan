@@ -201,6 +201,13 @@ extension NativeDeckInputTests {
 }
 
 extension NativeDeckInputTests {
+    func testKnobHintSitsBelowChassisAndSharesItsRightAlignment() {
+        let chassis = CGRect(x: 120, y: 360, width: 580, height: 528)
+        let hint = NativeDeckMount.knobHintFrame(chassis: chassis, size: CGSize(width: 220, height: 22))
+        XCTAssertEqual(hint.maxY, chassis.minY - 8)
+        XCTAssertEqual(hint.maxX, chassis.maxX - 20)
+    }
+
     func testTierHitUsesThePrintedLabelAndLampOutsideTheRim() throws {
         let lamp = CGRect(x: 533, y: 490, width: 5, height: 5)
         let target = DeckTierTarget(level: .max, lamp: lamp)

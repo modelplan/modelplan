@@ -47,7 +47,8 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
     aria-label="${html(teEdgeWords[c.appearance.locale].inspect + ' · ' + c.local(row.row.name) + ' · ' + c.local(window.wire.label) + ' · ' + number + unit)}"
     aria-pressed="${c.gap?.row === row.id && c.gap.window === window.wire.id}">${reading}</button>` : reading;
   return `<span class="te-value${emphasized ? '' : ' te-secondary'}" data-role="quota-value" data-reading="${html(row.id + ':' + window.wire.id)}"
-      data-remaining="${remaining}" data-reset="${window.reset}">
+      ${!row.stale && !row.failed ? `data-reading-value="${Math.round(amount)}" ${unit ? 'data-reading-unit="%"' : ''}` : ''}
+      data-remaining="${remaining}" data-reset="${window.reset}" data-reading-owner="${html(row.id)}">
       <span class="te-reading-clip">${readingButton}${compactWindow ? `<small class="te-window-name" title="${html(compactWindow)}">${html(compactWindow)}</small>` : ''}
       ${window.runOut && !c.tapeOffset ? '<i class="te-badge te-warning">!</i>' : ''}</span>
       ${bar(amount, 12, needle)}

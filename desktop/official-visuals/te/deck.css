@@ -542,6 +542,12 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-dial-lamp[data-level=XH] { left:533px; top:449px }
 .te-deck .te-dial-lamp[data-level=MAX] { left:533px; top:490px }
 .te-deck .te-dial-lamp.observed { background:var(--te-accent); box-shadow:0 0 0 1.5px rgba(223,96,76,.25),0 0 7px rgba(223,96,76,.9) }
+/* D26 r6: the tooltip sits below the instrument, clear of both readouts. */
+.te-deck [data-role=te-knob-hint]:not([hidden]) {
+  position:absolute; right:20px; top:calc(100% + 8px); z-index:1; max-width:420px; padding:4px 8px;
+  border-radius:5px; background:rgba(28,28,30,.90); color:#f2f2ee;
+  font:500 11px var(--te-font); box-shadow:0 2px 6px rgba(0,0,0,.18); pointer-events:none;
+}
 .te-deck .te-detent-key { position:absolute; width:32px; height:30px; padding:0; border:0; border-radius:6px;
   background:transparent; cursor:pointer; z-index:6 }
 /* bindTiers uses the midpoint of the printed label and lamp, offset by half the hit size. */

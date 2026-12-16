@@ -393,6 +393,7 @@ struct DeckTierTarget {
     }
 
     func pointerPressed() {
+        deck.dismissKnobHint()
         guard !suspended else { return }
         if held != nil || knob.holdingSpace { cancel(.lostCapture) }
         hideFocusRing()
@@ -502,6 +503,7 @@ struct DeckTierTarget {
     }
 
     func cancel(_ source: TECancelSource, reason: HardwareCancelReason? = nil) {
+        deck.dismissKnobHint()
         let target = held
         forceTouchSequence = false
         feedback.endKnobPush()
@@ -519,6 +521,7 @@ struct DeckTierTarget {
         refresh()
     }
     func scroll(_ event: NSEvent) {
+        deck.dismissKnobHint()
         guard !suspended, parts["knob"]?.enabled == true else { return }
         hideFocusRing()
         if event.hasPreciseScrollingDeltas {

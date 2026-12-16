@@ -2156,3 +2156,66 @@ test.describe('P2-58 Deck forecasts', () => {
     await expect(single).not.toContainText(/0分后|恢复|用完/);
   });
 });
+
+test('TE-INT-018 rolls in both directions and replaces on context changes', async ({ page }) => {
+  const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: false } });
+  const data = readings();
+  const [codex] = data.projection.rows;
+  codex.accounts[0].windows = codex.accounts[0].windows.slice(0, 2);
+  data.projection.rows = [codex];
+  const reading = page.locator('[data-role=quota-value] [data-role=reading-number]').first();
+  await page.evaluate(() => {
+    window.readingMotions = [];
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (frames, options) {
+      if (this.matches('[data-role=reading-number]')) window.readingMotions.push({ frames, duration: options.duration });
+      return animate.call(this, frames, options);
+    };
+  });
+  const windowReading = data.projection.rows[0].accounts[0].windows[0];
+  const show = async (remaining, text) => {
+    windowReading.remainingPercent = remaining;
+    expect(await receive('display', { data })).toBe(true);
+    await expect(reading).toHaveText(text);
+    return page.evaluate(() => window.readingMotions.splice(0));
+  };
+  const starts = (motions) => motions.map(({ frames, duration }) => [frames[0].transform, duration]);
+  expect(await show(79, '79%')).toEqual([]);
+  expect(starts(await show(84, '84%'))).toEqual([['translateY(6px)', 150]]);
+  expect(starts(await show(76, '76%'))).toEqual([['translateY(-6px)', 150]]);
+  windowReading.resetsAt = '2026-11-05T13:00:00Z';
+  expect(await show(100, '100%')).toEqual([]);
+  codex.state = 'failed';
+  codex.accounts[0].valueState = 'none';
+  expect(await receive('display', { data })).toBe(true);
+  await expect(reading).toHaveCount(0);
+  expect(await page.evaluate(() => window.readingMotions.splice(0))).toEqual([]);
+  codex.state = 'fresh';
+  codex.accounts[0].valueState = 'current';
+  expect(await show(93, '93%')).toEqual([]);
+  expect(await receive('appearance', { ...appearance, reduceMotion: false, showUsedPercent: true })).toBe(true);
+  expect(await page.evaluate(() => window.readingMotions.splice(0))).toEqual([]);
+});
+
+test('TE-D26-128 shows the fallback detent hint below the chassis', async ({ page }, testInfo) => {
+  const { receive } = await open(page);
+  await page.setViewportSize({ width: 580, height: 560 });
+  expect(await receive('display', { data: withEffortComparisons(readings()) })).toBe(true);
+  const level = page.locator('[data-act="effort:low"]');
+  await expect(level).toBeEnabled();
+  const hint = page.locator('[data-role=te-knob-hint]');
+  await expect(hint).toBeHidden();
+  await level.hover();
+  await expect(hint).toBeVisible();
+  await expect(hint).toContainText('Low');
+  const chassis = await page.locator('.te-deck').boundingBox();
+  const box = await hint.boundingBox();
+  expect(box.y - (chassis.y + chassis.height)).toBeCloseTo(8);
+  expect(chassis.x + chassis.width - (box.x + box.width)).toBeCloseTo(20);
+  await page.screenshot({ path: testInfo.outputPath('knob-below-chassis.png') });
+  await page.mouse.down();
+  await expect(hint).toBeHidden();
+  await page.mouse.up();
+  await page.mouse.move(300, 300);
+  await expect(hint).toBeHidden();
+});

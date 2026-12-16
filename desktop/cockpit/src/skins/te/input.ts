@@ -312,6 +312,8 @@ export function wireInput(c: TE) {
   }, { signal: c.abort.signal });
   const dial = c.get<HTMLButtonElement>('te-dial');
   const canTurn = () => c.active && !dial.disabled && c.root.dataset.tourStep === undefined;
+  if (!c.glance) wireKnobHint(c, dial, canTurn);
+
   // D24 bindKnob dampens the trackpad inertia tail before it advances the next detent.
   let accumulated = 0, lastWheel = -Infinity, lastStep = -Infinity, gestureSteps = 0;
   dial.addEventListener('wheel', event => {
@@ -421,4 +423,50 @@ export function wireKeyPress(c: TE) {
   for (const type of ['pointerup', 'pointercancel']) {
     window.addEventListener(type, () => c.root.querySelectorAll<HTMLButtonElement>('button[data-down=true]').forEach(button => releaseKey(c, button)), { signal: c.abort.signal });
   }
+}
+
+function wireKnobHint(c: TE, dial: HTMLButtonElement, canTurn: () => boolean) {
+  const hint = c.get('te-knob-hint');
+  const { signal } = c.abort;
+  let timer: Animation | undefined;
+  let learned = false;
+  const dismiss = () => {
+    timer?.cancel();
+    timer = undefined;
+    hint.hidden = true;
+  };
+  c.dismissKnobHint = dismiss;
+  const tiers = c.buttons('te-detent-key');
+  const names = { en: ['Low', 'Medium', 'High', 'XHigh', 'Max'], 'zh-CN': ['低', '中', '高', '超高', '最高'] };
+  for (const target of [dial, ...tiers]) {
+    target.addEventListener('pointerenter', event => {
+      if (event.pointerType !== 'mouse' || event.buttons || !canTurn() || target.disabled) return;
+      dismiss();
+      learned ||= c.preview !== null;
+      const index = tiers.indexOf(target);
+      timer = after(c, dial, index < 0 && learned ? 700 : 350, () => {
+        if (!canTurn() || target.disabled || !target.matches(':hover')) return;
+        const english = c.appearance.locale === 'en';
+        if (index < 0) {
+          hint.textContent = c.preview ? (english ? 'Hold to see current, release to compare · Click to return' : '按住看当前，松开继续比较 · 点一下回当前')
+            : learned ? (english ? 'Turn the edge or scroll to try a tier' : '沿边转或滚动试档')
+            : (english ? 'Turn the edge or drag the center vertically. Click a tier to jump.' : '沿边转，中心上下拖 · 点档位可直跳');
+        } else {
+          const key = dialModel(c);
+          const current = target.dataset.act === 'effort:' + key?.current;
+          const recommended = target.dataset.act === 'effort:' + key?.model.recommended;
+          hint.textContent = [target.getAttribute('aria-label'), names[c.appearance.locale][index],
+            recommended ? (english ? '★ recommended' : '★ 推荐') : '',
+            current ? (english ? 'current (click to return)' : '当前（点一下回到当前）')
+              : (english ? 'click to preview' : '点一下预演')].filter(Boolean).join(' · ');
+        }
+        hint.hidden = false;
+        timer = after(c, dial, 3000, dismiss);
+      });
+    }, { signal });
+    target.addEventListener('pointerleave', dismiss, { signal });
+  }
+  for (const event of ['pointerdown', 'keydown', 'wheel']) c.root.addEventListener(event, dismiss, { capture: true, signal });
+  window.addEventListener('blur', dismiss, { signal });
+  signal.addEventListener('abort', dismiss, { once: true });
 }
