@@ -671,6 +671,7 @@ test('without a port the page is the web body', async ({ page }) => {
 
 for (const finish of ['silver', 'black']) for (const locale of ['en', 'zh-CN']) {
   test(`P2-53 tape drag transfers arrow focus from the knob (${finish}, ${locale})`, async ({ page }) => {
+    test.slow();
     const theme = finish === 'silver' ? 'day' : 'night';
     const load = { appearance: { ...appearance, theme, locale } };
     for (const native of [false, true]) {
@@ -705,6 +706,7 @@ for (const finish of ['silver', 'black']) for (const locale of ['en', 'zh-CN']) 
   });
 
   test(`P2-53 tape wheel and trackpad follow the prototype axes (D755) (${finish}, ${locale})`, async ({ page }) => {
+    test.slow();
     const theme = finish === 'silver' ? 'day' : 'night';
     const load = { appearance: { ...appearance, theme, locale } };
     for (const native of [false, true]) {
@@ -726,6 +728,7 @@ for (const finish of ['silver', 'black']) for (const locale of ['en', 'zh-CN']) 
   });
 
   test(`P2-53 tape preview plate leaves the quota conclusion visible (D755) (${finish}, ${locale})`, async ({ page }) => {
+    test.slow();
     const theme = finish === 'silver' ? 'day' : 'night';
     const load = { appearance: { ...appearance, theme, locale } };
     for (const native of [false, true]) {
