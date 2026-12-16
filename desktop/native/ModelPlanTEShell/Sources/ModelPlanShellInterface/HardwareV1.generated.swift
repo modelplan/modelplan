@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/te-hardware/v1/hardware.schema.json. Do not edit.
-// Schema SHA-256: f49b1cad0f63777a64c50195f3ac8f45c7a4e7e713396048037d06661306e6c2
+// Schema SHA-256: 1366869358892dd9ac7d562deeaab0ff4ccd546bc017c3c2c9ce8f8ee8ea652c
 
 import Foundation
 
@@ -472,14 +472,14 @@ public struct HardwareTour: Codable, Equatable, Sendable {
 
 public struct HardwareInputLock: Codable, Equatable, Sendable {
   public let reason: String
-  public let allowedPart: String?
+  public let allowedParts: [String]?
 
   public init(
     reason: String,
-    allowedPart: String? = nil
+    allowedParts: [String]? = nil
   ) {
     self.reason = reason
-    self.allowedPart = allowedPart
+    self.allowedParts = allowedParts
   }
 }
 

@@ -111,7 +111,7 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
     const next = inputOwner(c);
     if (next !== owner) {
       if (!owner && next) { beforeOverlay = focusPart; requestFocus(LCD); }
-      else if (owner && !next && beforeOverlay) requestFocus(beforeOverlay);
+      else if (owner && !next && !focus && beforeOverlay) requestFocus(beforeOverlay);
       owner = next;
     }
     const currentTier = dial.disabled ? undefined : tierOf(dialModel(c)?.current);
@@ -120,7 +120,7 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
     const tour = c.tour.frame();
     const words = teHardwareWords[c.appearance.locale];
     const inputLock = owner ? { reason: words[owner],
-      ...(owner === 'alerts' ? { allowedPart: 'key-alert' } : {}) } : undefined;
+      ...(owner === 'alerts' ? { allowedParts: [...parts].filter(([, button]) => allowsAction(c, button.dataset.act)).map(([id]) => id) } : {}) } : undefined;
     const frame: HardwareFrame = {
       ...current, lamps: lamps(), disabled: disabled(), legends: legends(),
       ...(inputLock ? { inputLock } : {}),

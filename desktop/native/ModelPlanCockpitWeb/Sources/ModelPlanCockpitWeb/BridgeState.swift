@@ -861,7 +861,7 @@ public final class CockpitBridgeState {
       again.isEqual(to: body), frame.sliderPosition.map((0...2).contains) ?? true
     else { throw CockpitBridgeError.invalidMessage }
     if let lock = frame.inputLock {
-      guard !lock.reason.isEmpty, lock.allowedPart?.isEmpty != true else { throw CockpitBridgeError.invalidMessage }
+      guard !lock.reason.isEmpty, lock.allowedParts?.contains(where: \.isEmpty) != true else { throw CockpitBridgeError.invalidMessage }
     }
     if let tour = frame.tour {
       guard (0...5).contains(tour.step), !tour.lockReason.isEmpty, (tour.step == 0) == (tour.rect == nil)

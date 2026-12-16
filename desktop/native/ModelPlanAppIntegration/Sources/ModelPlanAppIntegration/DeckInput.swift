@@ -293,7 +293,7 @@ struct DeckTierTarget {
         if let held, disabled.contains(held.id) { cancel(.controlDisabled) }
         for (id, view) in parts {
             let legend = deck.controls.legends.first { $0.partId == id }
-            let reason = (lock?.allowedPart == id ? nil : lock?.reason) ?? frame.disabled.first { $0.partId == id }?.reason
+            let reason = (lock?.allowedParts?.contains(id) == true ? nil : lock?.reason) ?? frame.disabled.first { $0.partId == id }?.reason
             view.enabled = reason == nil && (view.part.kind != .knob || enabled)
             view.setAccessibilityEnabled(canUse(view))
 

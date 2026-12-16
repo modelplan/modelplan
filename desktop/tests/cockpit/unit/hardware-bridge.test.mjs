@@ -175,7 +175,7 @@ test('hardware frame schema carries page input ownership without disabling the u
   const frame = { context: CONTEXT, viewRevision: 3, lamps: [], disabled: [], a11ySummary: '' };
   const valid = inputLock => conforms({ ...frame, inputLock }, { $ref: '#/$defs/HardwareFrame' }, definitions);
   assert.equal(valid({ reason: 'Keyboard shortcuts are open' }), true);
-  assert.equal(valid({ reason: 'Reminders are open', allowedPart: 'key-alert' }), true);
+  assert.equal(valid({ reason: 'Reminders are open', allowedParts: ['key-alert', 'key-page-usage'] }), true);
   assert.equal(valid({ reason: '' }), false);
-  assert.equal(valid({ reason: 'Reminders are open', allowedPart: '' }), false);
+  assert.equal(valid({ reason: 'Reminders are open', allowedParts: [''] }), false);
 });

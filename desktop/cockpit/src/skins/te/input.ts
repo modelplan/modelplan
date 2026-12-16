@@ -69,7 +69,9 @@ export function allowsAction(c: TE, action: string | undefined) {
   if (!c.active) return false;
   const owner = inputOwner(c);
   return !owner || owner === 'alerts' &&
-    (action === 'alerts' || action === 'reminder-retry' || action === 'reminder-settings');
+    (action === 'alerts' || action === 'reminder-retry' || action === 'reminder-settings' ||
+      !c.glance && action !== undefined &&
+        (/^(?:[0-3]|all|next|page[0-3]|model3)$/.test(action) || action.startsWith('consent-review:')));
 }
 
 export function act(c: TE, action: string, button?: HTMLButtonElement) {
@@ -222,7 +224,8 @@ export type TEKey = Pick<KeyboardEvent, 'key' | 'metaKey' | 'altKey' | 'ctrlKey'
 export function keyInput(c: TE, event: TEKey, target: Element) {
   const owner = inputOwner(c);
   if (owner === 'help' || owner === 'tour') return;
-  if (owner === 'alerts') {
+  const leavesAlerts = !c.glance && !event.altKey && (event.metaKey ? /^[1-4]$/ : /^[0-4]$/).test(event.key);
+  if (owner === 'alerts' && !leavesAlerts) {
     const key = event.key.toLowerCase();
     if (event.metaKey && key === 'w') moveForm(c, false);
     else if (key === 'tab' && !event.metaKey && !event.altKey) {

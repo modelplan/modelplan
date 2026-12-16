@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/te-hardware/v1/hardware.schema.json. Do not edit.
-// Schema SHA-256: f49b1cad0f63777a64c50195f3ac8f45c7a4e7e713396048037d06661306e6c2
+// Schema SHA-256: 1366869358892dd9ac7d562deeaab0ff4ccd546bc017c3c2c9ce8f8ee8ea652c
 import type { Schema } from "../src/schema.js";
 
 export type HardwareTier = "L" | "M" | "H" | "XH" | "MAX";
@@ -153,7 +153,7 @@ export interface HardwareTour {
 
 export interface HardwareInputLock {
   readonly reason: string;
-  readonly allowedPart?: string;
+  readonly allowedParts?: ReadonlyArray<string>;
 }
 
 export interface HardwareFrame {
@@ -784,9 +784,12 @@ export const definitions: Readonly<Record<string, Schema>> = {
         "type": "string",
         "minLength": 1
       },
-      "allowedPart": {
-        "type": "string",
-        "minLength": 1
+      "allowedParts": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1
+        }
       }
     }
   },
@@ -852,7 +855,7 @@ export const definitions: Readonly<Record<string, Schema>> = {
       },
       "inputLock": {
         "$ref": "#/$defs/HardwareInputLock",
-        "description": "The page overlay owns input; only allowedPart can still handle hull actions."
+        "description": "The page overlay owns input; only allowedParts can still handle hull actions."
       },
       "tour": {
         "$ref": "#/$defs/HardwareTour",

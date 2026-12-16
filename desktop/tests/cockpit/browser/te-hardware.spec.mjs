@@ -555,19 +555,16 @@ test('the keyboard help opens from a native key and Escape closes it and does no
 });
 
 test('D791: reminders own Deck input until dismissed', async ({ page }) => {
-  const { do: hardware, input, nextGen, keyEvent } = await open(page, { native: true, name: 'warning' });
+  const { do: hardware, input, nextGen } = await open(page, { native: true, name: 'warning' });
   await input({ kind: 'focusChanged', partId: 'key-alert' });
   await hardware.key('l');
   const reminders = page.locator('[data-role=te-reminder-list]');
   await expect(reminders).toBeVisible();
   const shown = await lastFrame(page);
-  expect(shown.inputLock?.allowedPart).toBe('key-alert');
-  for (const partId of ['key-all', 'key-sub-2', 'key-close', 'key-page-usage']) {
-    await input({ kind: 'commit', partId, pointerGen: nextGen() });
-  }
+  expect(shown.inputLock?.allowedParts).toEqual(expect.arrayContaining(['key-alert', 'key-page-usage']));
+  await input({ kind: 'commit', partId: 'key-close', pointerGen: nextGen() });
   await hardware.range(1);
   await hardware.tier(3);
-  await input(keyEvent('2', ['meta']));
   await expect(reminders).toBeVisible();
   expect(await lastFrame(page)).toMatchObject({ lamps: shown.lamps, sliderPosition: shown.sliderPosition });
   expect((await lastFrame(page)).previewTier).toBeUndefined();
@@ -710,9 +707,9 @@ test('Alerts returns focus to its native opener when leaving the notice', async 
   const list = page.locator('[data-role=te-reminder-list]');
   const notice = list.locator('[data-act=reminder-settings]').first();
   const pointerExits = { 'Alerts pointer commit': 'key-alert', 'page key pointer commit': 'key-page-usage', 'All over a consent disclosure': 'key-all' };
-  for (const leave of ['Escape', ...Object.keys(pointerExits), 'notice action']) {
+  for (const leave of ['Escape', ...Object.keys(pointerExits), 'page shortcut', 'notice action']) {
     await test.step(leave, async () => {
-      const { do: shell, input } = await open(page, { native: true, name: 'pending-consent' });
+      const { do: shell, input, keyEvent } = await open(page, { native: true, name: 'pending-consent' });
       if (pointerExits[leave] === 'key-all') await page.locator('.te-top [data-act^="consent-review:"]').first().click();
       await input({ kind: 'focusChanged', partId: 'key-alert' });
       if (leave === 'Escape') await shell.key('l');
@@ -723,6 +720,7 @@ test('Alerts returns focus to its native opener when leaving the notice', async 
       await expect(notice).toBeFocused();
       const before = await frameCount(page);
       if (leave === 'Escape') await shell.key('Escape');
+      else if (leave === 'page shortcut') await input(keyEvent('2', ['meta']));
       else if (leave === 'notice action') {
         await notice.click();
         expect(await page.evaluate(() => window.sent.filter(message => message.action === 'openSettingsSubscriptions'))).toHaveLength(1);

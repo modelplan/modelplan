@@ -125,6 +125,35 @@ extension NativeDeckInputTests {
         XCTAssertTrue(lever.accessibilityPerformDecrement())
     }
 
+    func testAlertsAllowsNativeNavigationAndRestoresTheOpener() throws {
+        _ = NSApplication.shared
+        let deck = try NativeDeckMount(appearance: .init(theme: .day, locale: .en, profile: .full, skin: .teSilver))
+        let window = NSWindow(contentRect: deck.surfaceBounds, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        deck.install(WKWebView(), in: try XCTUnwrap(window.contentView))
+        deck.place(in: deck.surfaceBounds, scale: 1)
+        let alert = try XCTUnwrap(deck.input.parts["key-alert"])
+        let usage = try XCTUnwrap(deck.input.parts["key-page-usage"])
+        let lever = try XCTUnwrap(deck.input.parts["range-lever"])
+        var events: [HardwareInputEvent] = []
+        deck.onInput = { events.append($0.event) }
+        deck.apply(.init(context: "deck", viewRevision: 1, lamps: [], disabled: [], currentTier: .h,
+                         sliderPosition: 1, a11ySummary: "Alerts", focus: .focusRequest(.init(partId: "lcd-main")),
+                         inputLock: .init(reason: "Reminders are open", allowedParts: [alert.id, usage.id])))
+        XCTAssertTrue((window.firstResponder as? NSView)?.isDescendant(of: deck.lcd) == true)
+        XCTAssertTrue(alert.isAccessibilityEnabled())
+        XCTAssertFalse(lever.accessibilityPerformDecrement())
+        XCTAssertTrue(usage.accessibilityPerformPress())
+        XCTAssertTrue(events.contains { event in
+            if case .commit(let commit) = event { return commit.partId == usage.id }
+            return false
+        })
+        deck.apply(.init(context: "deck", viewRevision: 1, lamps: [], disabled: [], a11ySummary: "Usage",
+                         focus: .focusRequest(.init(partId: alert.id))))
+        XCTAssertTrue(window.firstResponder === alert)
+    }
+
     func testAnAttachedSheetCancelsThePressAndOwnsDeckInput() throws {
         _ = NSApplication.shared
         let deck = try NativeDeckMount(appearance: .init(theme: .day, locale: .en, profile: .full, skin: .teSilver))

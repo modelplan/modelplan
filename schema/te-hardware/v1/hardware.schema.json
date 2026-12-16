@@ -222,7 +222,7 @@
       "additionalProperties": false,
       "properties": {
         "reason": {"type": "string", "minLength": 1},
-        "allowedPart": {"type": "string", "minLength": 1}
+        "allowedParts": {"type": "array", "items": {"type": "string", "minLength": 1}}
       }
     },
     "HardwareFrame": {
@@ -241,7 +241,7 @@
         "sliderPosition": {"type": "integer", "minimum": 0, "maximum": 2, "description": "Zero-based range detent: today, seven days, thirty days."},
         "a11ySummary": {"type": "string"},
         "focus": {"$ref": "#/$defs/HardwareFocus"},
-        "inputLock": {"$ref": "#/$defs/HardwareInputLock", "description": "The page overlay owns input; only allowedPart can still handle hull actions."},
+        "inputLock": {"$ref": "#/$defs/HardwareInputLock", "description": "The page overlay owns input; only allowedParts can still handle hull actions."},
         "tour": {"$ref": "#/$defs/HardwareTour", "description": "Present while the tour is open. Disabled parts still describe the underlying controls."}
       }
     }

@@ -123,7 +123,8 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
     glance(value: boolean) { if (c.glance && c.offersDeck !== value) { c.offersDeck = value; c.refresh(); } },
     // #1756: Glance's "Allow in the Deck" opens this tool's disclosure here, over whatever page or subscription was shown.
     consentReview(tool: string) {
-      if (c.glance || inputOwner(c) || !pendingTools(c).some(entry => entry.id === tool)) return;
+      const currentOwner = inputOwner(c);
+      if (c.glance || currentOwner === 'help' || currentOwner === 'tour' || !pendingTools(c).some(entry => entry.id === tool)) return;
       if (c.managedSubscriptions) { c.actions.action('openSettingsRow', tool); return; }
       if (c.screenPage !== 0) { c.pages.models.onLeave(); c.screenPage = 0; }
       c.scope = 'consent:' + tool;
