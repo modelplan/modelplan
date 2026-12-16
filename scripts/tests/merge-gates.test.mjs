@@ -892,7 +892,7 @@ test("macrevb-1903-1: completed PR CI wakes its group and descendants through wo
       writeFileSync(ev, JSON.stringify({ action: "completed", workflow_run: wr }));
       const result = await new Promise((ok, fail) => {
         const child = spawn(process.execPath, [join(root, "scripts/merge-gates/evaluate.mjs")], {
-          cwd: dir, timeout: 20_000, env: { PATH: process.env.PATH, LOCAL_REVIEW_SCOPE: "off", QUEUE_MAC_MODE: "legacy",
+          cwd: dir, timeout: 20_000, env: { PATH: process.env.PATH, LOCAL_REVIEW_SCOPE: "sensitive", QUEUE_MAC_MODE: "legacy",
             GITHUB_EVENT_NAME: "workflow_run", GITHUB_EVENT_PATH: ev, GITHUB_REPOSITORY: "modelplan/modelplan",
             GITHUB_TOKEN: "test", GITHUB_API_URL: "http://127.0.0.1:" + server.address().port },
         });
@@ -3251,7 +3251,7 @@ test("V3-4 switch: the qualified-resolver rule is armed only with the review loo
   // The evaluator reads the switch, and merge-gates.yml passes it.
   const ev = readFileSync(new URL("../merge-gates/evaluate.mjs", import.meta.url), "utf8");
   assert.match(ev, /const codexRule = resolverRule\(env\.CODEX_LOOP_MODE\);/);
-  assert.match(ev, /readCodex\(\{ gh, repo, number, comments, head, rule: codexRule, strictSummary: codexAutoReview \|\| localScope !== "off", log \}\)/);
+  assert.match(ev, /readCodex\(\{ gh, repo, number, comments, head, rule: codexRule, strictSummary: true, log \}\)/);
   assert.match(readFileSync(new URL("../../.github/workflows/merge-gates.yml", import.meta.url), "utf8"), /^ {10}CODEX_LOOP_MODE: \$\{\{ vars\.CODEX_LOOP_MODE \}\}$/m);
   const gh = { all: async () => [p1], graphql: async () => ({ repository: { pullRequest: { reviewThreads: { totalCount: 1, nodes: [{ isResolved: true, resolvedBy: author, comments: { nodes: [{ databaseId: p1.id }] } }] } } } }) };
   assert.equal((await C.readCodex({ gh, repo: "o/r", number: 7, comments: [cxState(H)], head: H, rule: "any" })).state, "pass");
@@ -3562,6 +3562,7 @@ test("D566 gate: Codex decides a non-sensitive IMPORTANT head; credentials, priv
     normal: { files: NORMAL_T1 },
     ordinaryGo: { files: [file("cli/internal/rows/types.go")] },
     gateScript: { files: gateHead },
+    consent: { files: [file("cli/internal/consent/scopes.go")] },
     readerTransport: { files: [file("cli/internal/readers/transport.go")] },
     wireSeam: { files: [file("cli/internal/appserver/wire/types.go")] },
     ciTrustPromoted: { files: deskCi },
@@ -3570,10 +3571,11 @@ test("D566 gate: Codex decides a non-sensitive IMPORTANT head; credentials, priv
     tierOverride: { files: NORMAL_T1, items: [comment("REVIEW-TIER: 2")] },
     docs: { files: docsHead },
   };
-  const sensitiveHeads = ["gateScript", "readerTransport", "wireSeam", "ciTrustPromoted"];
+  const sensitiveHeads = ["consent", "gateScript", "readerTransport", "wireSeam", "ciTrustPromoted"];
   const NEED = {
     sensitive: Object.fromEntries(Object.keys(heads).map((h) => [h, sensitiveHeads.includes(h) || h === "labelGate" ? "both" : "legacy"])),
     product: Object.fromEntries(Object.keys(heads).map((h) => [h, h === "docs" ? "legacy" : "both"])),
+    off: Object.fromEntries(Object.keys(heads).map((h) => [h, "connector"])),
   };
   const local = (sha = H) => [comment(v("merge", sha, "macrevb"))];
   const outcome = (scope, head, codex, comments = []) => { const h = heads[head]; return ev(codex, h.files, [...comments, ...(h.items ?? [])], h.pr ?? pr({ body: PORTED_BODY }), scope).state; };
@@ -3583,8 +3585,20 @@ test("D566 gate: Codex decides a non-sensitive IMPORTANT head; credentials, priv
     const probes = { alone: [pass, []], both: [pass, local()], localOnly: [wait, local()], hostedPlusPass: [pass, [comment(v("merge", H, "ghsol"))]], glmPlusPass: [pass, [comment(v("merge", H, "ghglm"))]] };
     for (const [name, [codex, comments]] of Object.entries(probes)) {
       const got = outcome(scope, head, codex, comments);
-      const want = need === "both" ? (name === "both" ? S_ : P_) : outcome(null, head, codex, comments);
+      const want = need === "both" ? (name === "both" ? S_ : P_)
+        : need === "connector" ? (codex === pass ? S_ : P_) : outcome(null, head, codex, comments);
       assert.equal(got, want, `${at} (${need}): ${name}`);
+    }
+    if (need === "connector") {
+      const stale = [comment(v("merge", H, "ghglm")), ...local()];
+      const fb = comment(C.fallbackBody("timeout", H));
+      const glm = comment(v("merge", H, "ghglm"));
+      assert.equal(outcome(scope, head, wait, [fb]), P_, `${at}: no fallback verdict yet`);
+      assert.equal(outcome(scope, head, wait, [...stale, fb]), P_, `${at}: earlier verdicts do not answer the fallback`);
+      assert.equal(outcome(scope, head, wait, [fb, glm]), S_, `${at}: fresh D663 verdict`);
+      assert.equal(outcome(scope, head, wait, [comment(C.fallbackBody("timeout", OLD)), glm]), P_, `${at}: older fallback marker`);
+      assert.equal(outcome(scope, head, block, local()), R.FAILURE, `${at}: connector blocks`);
+      assert.equal(outcome(scope, head, pass, [comment(v("block", H, "macrevb"))]), S_, `${at}: local block is advisory before fallback`);
     }
     if (need === "both") {
       // The connector's timeout waives only the connector; a moved head drops the local verdict; a block from either stops it.
@@ -3604,9 +3618,9 @@ test("D566 gate: Codex decides a non-sensitive IMPORTANT head; credentials, priv
   for (const h of sensitiveHeads) assert.equal(R.sensitiveReview({ files: heads[h].files }).sensitive, true, h);
   assert.equal(R.sensitiveReview({ files: heads.ordinaryGo.files }).sensitive, false, "negative control");
   assert.equal(R.sensitiveReview({ files: [file("cli/internal/appserver/wire/types_test.go")] }).sensitive, false);
-  // "off" is deferred (macrevb-1846-5, follow-up): it resolves to product, so it is never a connector-only route.
-  assert.equal(R.parseLocalScope("off"), "product");
-  assert.equal(R.reviewNeeds({ scope: R.parseLocalScope("off"), sensitive: true }), "both");
+  assert.equal(R.parseLocalScope("off"), "off");
+  assert.equal(R.reviewNeeds({ scope: R.parseLocalScope("off"), sensitive: true }), "connector");
+  assert.deepEqual(R.eligibleLanes(2, [1, 2], R.IMPORTANT, "connector"), []);
   assert.equal(R.reviewNeeds({ scope: null, sensitive: true }), "legacy");
   assert.equal(R.parseLocalScope(undefined), "product");
   assert.equal(R.parseLocalScope("sensitive"), "sensitive");
@@ -3623,6 +3637,26 @@ test("D566 gate: Codex decides a non-sensitive IMPORTANT head; credentials, priv
   assert.equal(ev({ state: "pending", why: "x" }, [file("docs/a.md")]).state, R.SUCCESS);
 });
 
+test("D900 D901 D870 D663: high-risk consent under off needs an exact-head connector or fresh fallback review", () => {
+  const p = pr({ body: PORTED_BODY, labels: [{ name: "high-risk" }] });
+  const files = [file("cli/internal/consent/scopes.go")];
+  const decide = (codex, comments = [], runs = greenCi) => R.evaluatePr({
+    pr: p, files, items: R.feed(comments), runs, statuses: [compileOk], conf, portRefs: PORTED_REFS,
+    codex, codexAutoReview: true, localScope: "off", verifiedEdge: () => false,
+  }).state;
+  const reviewAt = (sha) => C.codexReview({ head: H, strictSummary: true, comments: [cxState(sha)], reviewComments: [], threads: [] });
+  const pass = reviewAt(H);
+  const wait = reviewAt(OLD);
+  const earlier = comment(v("merge", H, "macrevb"));
+  const marker = comment(C.fallbackBody("timeout", H));
+  assert.equal(decide(null), R.PENDING);
+  assert.equal(decide(wait, [earlier]), R.PENDING);
+  assert.equal(decide(pass), R.SUCCESS);
+  assert.equal(decide(pass, [], []), R.PENDING, "without the required CI the connector alone cannot admit");
+  assert.equal(decide(wait, [earlier, marker]), R.PENDING);
+  assert.equal(decide(wait, [marker, comment(v("merge", H, "ghglm"))]), R.SUCCESS);
+});
+
 test("WP4b workflows: the gate re-evaluates on Codex's summary and reviews; codex-review.yml stays main-only", () => {
   const gates = readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8");
   assert.match(gates, /github\.event\.comment\.user\.login == 'chatgpt-codex-connector\[bot\]'\n\s+&& contains\(github\.event\.comment\.body, 'codex-review-state'\)/);
@@ -3635,7 +3669,7 @@ test("WP4b workflows: the gate re-evaluates on Codex's summary and reviews; code
   for (const f of ["merge-gates.yml", "merge-gates-probe.yml", "codex-review.yml", "pr-review-sol.yml"]) assert.deepEqual(workflowProblems(readFileSync(join(root, ".github/workflows", f), "utf8"), `.github/workflows/${f}`), [], f);
   const cx = readFileSync(join(root, ".github/workflows/codex-review.yml"), "utf8");
   assert.match(cx, /^on:\n  workflow_run:\n    workflows: \[ci\]\n    types: \[completed\]\n  schedule:\n    - cron: "\*\/10 \* \* \* \*"\n  workflow_dispatch:\npermissions: \{\}$/m);
-  assert.match(cx, /\(vars\.CODEX_REVIEW_MODE == 'on' \|\| vars\.VERDICT_WATCH_MODE == 'on' \|\| vars\.CODEX_AUTO_REVIEW == 'on'\) &&\n\s+github\.repository == 'modelplan\/modelplan' && github\.ref == 'refs\/heads\/main' &&/);
+  assert.match(cx, /\(vars\.CODEX_REVIEW_MODE == 'on' \|\| vars\.VERDICT_WATCH_MODE == 'on' \|\| vars\.CODEX_AUTO_REVIEW == 'on' \|\| vars\.LOCAL_REVIEW_SCOPE == 'off'\) &&\n\s+github\.repository == 'modelplan\/modelplan' && github\.ref == 'refs\/heads\/main' &&/);
   assert.match(cx, /          ref: main\n          sparse-checkout: scripts\n          persist-credentials: false/);
   assert.equal([...cx.matchAll(/secrets\./g)].length, 1);
   assert.doesNotMatch(cx, /pull_request_target|^  pull_request:|upload-artifact/m);
@@ -3658,7 +3692,7 @@ test("macrev2-1483-4: a failed optional Codex read stays pending and never stops
   assert.equal((await C.readCodex({ gh: half, repo: "modelplan/modelplan", number: 7, comments: [cxState()], head: H })).state, "pass");
   // evaluate.mjs goes through this never-throwing reader.
   const src = readFileSync(join(root, "scripts/merge-gates/evaluate.mjs"), "utf8");
-  assert.match(src, /readCodex\(\{ gh, repo, number, comments, head, rule: codexRule, strictSummary: codexAutoReview \|\| localScope !== "off", log \}\)/);
+  assert.match(src, /readCodex\(\{ gh, repo, number, comments, head, rule: codexRule, strictSummary: true, log \}\)/);
   assert.doesNotMatch(src, /gh\.all\(`\/pulls\/\$\{number\}\/comments`\)/);
 });
 

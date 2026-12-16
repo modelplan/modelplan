@@ -1886,13 +1886,27 @@ test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never 
     assert.ok(!r.log.includes(TOKEN));
     // D870: a risk-path (sensitive) PR is asked of the connector under every switch value: off (connector alone), sensitive and
     // the default product (the connector and the local Sol), whoever already holds a local verdict.
-    for (const scope of ["off", "sensitive", "product", undefined]) {   // "off" resolves to product (deferred)
+    for (const scope of ["off", "sensitive", "product", undefined]) {
       state.comments = []; state.files = t1;
       await run({ PR_INPUT: "7", TRIGGER_SHA: H, ...(scope ? { LOCAL_REVIEW_SCOPE: scope } : {}) });
       assert.equal(state.comments.length, 1, `the connector is asked for a sensitive head (scope ${scope})`);
       state.comments = [comment(v("merge", H, "macrevb"))];
       await run({ PR_INPUT: "7", TRIGGER_SHA: H, ...(scope ? { LOCAL_REVIEW_SCOPE: scope } : {}) });
       assert.equal(state.comments.length, 2, `a local verdict does not suppress the connector request (scope ${scope})`);
+    }
+    for (const filename of ["cli/internal/consent/scopes.go", "scripts/merge-gates/rules.mjs"]) {
+      state.files = [{ filename, patch: "@@ -1 +1 @@\n-old\n+new" }];
+      state.comments = [comment(v("merge", H, "macrevb"))];
+      state.dispatched = [];
+      const mode = { LOCAL_REVIEW_SCOPE: "off", CODEX_REVIEW_MODE: "" };
+      await run({ ...mode, PR_INPUT: "7", TRIGGER_SHA: H });
+      assert.equal(state.comments[1]?.body, C.requestBody(H), `${filename}: connector request despite local verdict`);
+      await run({ ...mode, PR_INPUT: "7", CODEX_NOW: "2026-12-04T01:30:00Z" });
+      assert.deepEqual(state.dispatched, [{ ref: "main", inputs: { pr: "7", fallback_head: H } }], filename);
+      assert.match(state.comments[2]?.body, new RegExp(`^CODEX-FALLBACK: timeout @ ${H}$`, "m"));
+      const prepare = { pr: state.pr, files: state.files, lane: S.SOL_LANE, checks: {ci: true}, codex: true, localScope: "off" };
+      assert.equal(S.decideSol({ ...prepare, items: [] }).review, false, "automatic hosted review waits for the connector");
+      assert.equal(S.decideSol({ ...prepare, items: [], dispatched: true, fallbackHead: H }).review, true, "the exact-head fallback can prepare before its marker is posted");
     }
     state.comments = [];
     // A data-sync PR gets the connector request after its trusted exact-head verdict and its dispatched CI.
@@ -1907,6 +1921,16 @@ test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never 
     assert.equal(state.comments[1]?.body, C.requestBody(H), "the sweep asks Codex for the admitted exact head");
     await run({ CODEX_AUTO_REVIEW: "on", CODEX_NOW: "2026-12-04T02:30:00Z" });
     assert.equal(state.comments.length, 2, "no GLM fallback is issued for a high-risk data-sync PR");
+    state.comments = [];
+    state.dispatched = [];
+    const offEnv = { LOCAL_REVIEW_SCOPE: "off", CODEX_REVIEW_MODE: "" };
+    await run(offEnv);
+    assert.equal(state.comments[0]?.body, C.requestBody(H), "proven bot PR under off needs no local verdict");
+    await run({ ...offEnv, CODEX_NOW: "2026-12-04T02:30:00Z" });
+    assert.deepEqual(state.dispatched, [{ ref: "main", inputs: { pr: "7", fallback_head: H } }]);
+    state.comments = []; state.files = [{ filename: "scripts/tool.mjs" }];
+    await run(offEnv);
+    assert.deepEqual(state.comments, [], "provenance still rejects bot changes outside data/");
   } finally {
     server.close();
     rmSync(dir, { recursive: true, force: true });
@@ -2025,7 +2049,7 @@ test("WP4b pr-review-sol.yml passes the Codex mode and the event to the prepare 
   const text = readFileSync(join(root, PR_REVIEW_SOL_PATH), "utf8");
   assert.match(text, /id: prep\n +env:\n(?: +#.*\n)? +CODEX_REVIEW_MODE: \$\{\{ vars\.CODEX_REVIEW_MODE \}\}\n +LOCAL_REVIEW_SCOPE: \$\{\{ vars\.LOCAL_REVIEW_SCOPE \}\}\n +EVENT: \$\{\{ github\.event_name \}\}\n +GITHUB_TOKEN: \$\{\{ github\.token \}\}\n +run: node scripts\/pr-review\/sol-prepare\.mjs/);
   assert.deepEqual(workflowProblems(text, PR_REVIEW_SOL_PATH), []);
-  assert.match(readFileSync(join(root, "scripts/pr-review/sol-prepare.mjs"), "utf8"), /codex: env\.CODEX_REVIEW_MODE === "on", localScope: parseLocalScope\(env\.LOCAL_REVIEW_SCOPE\), dispatched: env\.EVENT === "workflow_dispatch", comments/);
+  assert.match(readFileSync(join(root, "scripts/pr-review/sol-prepare.mjs"), "utf8"), /codex, localScope, dispatched, comments, fallbackHead, admittedDataSync/);
 });
 
 

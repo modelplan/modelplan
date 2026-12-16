@@ -247,7 +247,7 @@ function decisionTestsApply(headSha) {
 const codexRule = resolverRule(env.CODEX_LOOP_MODE);
 const codexAutoReview = env.CODEX_AUTO_REVIEW === "on";
 const localScope = parseLocalScope(env.LOCAL_REVIEW_SCOPE);   // D870: product (default) | sensitive | off
-const readCodexHere = (number, comments, head) => readCodex({ gh, repo, number, comments, head, rule: codexRule, strictSummary: codexAutoReview || localScope !== "off", log });
+const readCodexHere = (number, comments, head) => readCodex({ gh, repo, number, comments, head, rule: codexRule, strictSummary: true, log });
 
 async function prResult(number, { strictGui = false } = {}) {
   const pr = await gh.get(`/pulls/${number}`);
@@ -269,7 +269,7 @@ async function prResult(number, { strictGui = false } = {}) {
   // GLM-out fallback window (repository variable GLM_FALLBACK_UNTIL, the GLM reset time); unset = closed.
   const now = Date.now();
   const glmFallbackUntil = parseFallbackUntil(env.GLM_FALLBACK_UNTIL || "", now);
-  const codex = codexAutoReview || env.CODEX_REVIEW_MODE === "on" ? await readCodexHere(number, comments, head) : null;
+  const codex = localScope === "off" || codexAutoReview || env.CODEX_REVIEW_MODE === "on" ? await readCodexHere(number, comments, head) : null;
   if (codex) log({ pr: number, codex });
   const result = evaluatePr({ codex, codexAutoReview, localScope, pr, items: feed(comments, reviews), files, runs, statuses: combined.statuses ?? [], verifiedEdge, proveMainMerges, conf, members, tiers, sync: await readDataSyncEvidence(gh, pr), glmFallbackUntil, now, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), guiMaps: maps, guiMapError, ownerGui, visual, decisionTests: decisionTestsApply(head), portRefs: portTouch(prPaths(files)) ? await resolveCitations(portCitations(pr.body), (u) => gh.get(u)) : null });
   return { pr, result };

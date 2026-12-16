@@ -69,6 +69,9 @@ on:
         description: Review even if another counting lane already reviewed this head (a lane whose latest verdict at the head is a block may post a replacement; a merge is never posted over)
         type: boolean
         default: false
+      fallback_head:
+        description: Exact SHA for a connector fallback dispatched before its marker is posted
+        type: string
 permissions: {}
 jobs:
   resolve:
@@ -137,6 +140,7 @@ jobs:
     env:
       PR: ${{ needs.resolve.outputs.pr }}
       TRIGGER_SHA: ${{ needs.resolve.outputs.sha }}
+      FALLBACK_HEAD: ${{ inputs.fallback_head }}
       FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force || false }}
       LANE: ${{ vars.PR_REVIEW_SOL_MODE == 'count' && 'ghsol' || 'ghsolshadow' }}
       MODEL: ${{ vars.PR_REVIEW_SOL_MODEL || 'gpt-6.2-sol' }}

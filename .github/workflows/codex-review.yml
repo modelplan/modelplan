@@ -27,7 +27,7 @@ concurrency:
 jobs:
   request:
     if: >-
-      (vars.CODEX_REVIEW_MODE == 'on' || vars.VERDICT_WATCH_MODE == 'on' || vars.CODEX_AUTO_REVIEW == 'on') &&
+      (vars.CODEX_REVIEW_MODE == 'on' || vars.VERDICT_WATCH_MODE == 'on' || vars.CODEX_AUTO_REVIEW == 'on' || vars.LOCAL_REVIEW_SCOPE == 'off') &&
       github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' &&
       (github.event_name != 'workflow_run' ||
        (github.event.workflow_run.event == 'pull_request' &&
