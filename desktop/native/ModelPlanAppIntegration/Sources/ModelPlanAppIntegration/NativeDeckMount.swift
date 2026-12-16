@@ -256,7 +256,8 @@ import WebKit
         for i in 0..<10 {
             let angle = CGFloat(i) * .pi / 5
             let r = i.isMultiple(of: 2) ? radius : radius * P.starRatio
-            let point = CGPoint(x: x + sin(angle) * r, y: y - cos(angle) * r)
+            let tip = CGPoint(x: 0, y: -r).applying(CGAffineTransform(rotationAngle: angle))
+            let point = CGPoint(x: x + tip.x, y: y + tip.y)
             if i == 0 { ctx.move(to: point) } else { ctx.addLine(to: point) }
         }
         ctx.closePath()
