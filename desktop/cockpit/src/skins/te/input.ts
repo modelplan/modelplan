@@ -312,6 +312,8 @@ export function wireInput(c: TE) {
   }, { signal: c.abort.signal });
   const dial = c.get<HTMLButtonElement>('te-dial');
   const canTurn = () => c.active && !dial.disabled && c.root.dataset.tourStep === undefined;
+  if (!c.glance) wireKnobHint(c, dial, canTurn);
+
   // D24 bindKnob dampens the trackpad inertia tail before it advances the next detent.
   let accumulated = 0, lastWheel = -Infinity, lastStep = -Infinity, gestureSteps = 0;
   dial.addEventListener('wheel', event => {
@@ -421,4 +423,93 @@ export function wireKeyPress(c: TE) {
   for (const type of ['pointerup', 'pointercancel']) {
     window.addEventListener(type, () => c.root.querySelectorAll<HTMLButtonElement>('button[data-down=true]').forEach(button => releaseKey(c, button)), { signal: c.abort.signal });
   }
+}
+
+function wireKnobHint(c: TE, dial: HTMLButtonElement, canTurn: () => boolean) {
+  const hint = document.createElement('span');
+  hint.dataset.role = 'te-knob-hint';
+  hint.setAttribute('aria-hidden', 'true');
+  const { signal } = c.abort;
+  const tiers = c.buttons('te-detent-key');
+  const targets = [dial, ...tiers];
+  const names = { en: ['Low', 'Medium', 'High', 'XHigh', 'Max'], 'zh-CN': ['低', '中', '高', '超高', '最高'] };
+  let timer: number | undefined;
+  let fade: Animation | undefined;
+  let learned = false;
+  let showing = false;
+  let context = '';
+  const dismiss = () => {
+    window.clearTimeout(timer);
+    fade?.cancel();
+    showing = false;
+    hint.remove();
+  };
+  c.dismissKnobHint = dismiss;
+
+  const line = () => canTurn() && !c.hardware && !c.preview && !c.holdingDial && !c.tapeOffset &&
+    !c.alerts && !c.more && !c.note && c.lower.querySelector<HTMLElement>(
+      '.te-quota-conclusion, .te-usage-chart > h2, .te-where-projects > h2, .te-compare-head');
+  const text = (target: HTMLButtonElement) => {
+    const locale = c.appearance.locale;
+    const english = locale === 'en';
+    if (target === dial) {
+      if (c.preview) return english ? 'Hold to see current, release to compare · Click to return' : '按住看当前，松开继续比较 · 点一下回当前';
+      if (learned) return english ? 'Turn the edge or scroll to try a tier' : '沿边转或滚动试档';
+      return english ? 'Turn the edge or drag the center vertically. Click a tier to jump.' : '沿边转，中心上下拖 · 点档位可直跳';
+    }
+    const key = dialModel(c);
+    const current = target.dataset.act === 'effort:' + key?.current;
+    const recommended = target.dataset.act === 'effort:' + key?.model.recommended;
+    return [target.getAttribute('aria-label'), names[locale][tiers.indexOf(target)],
+      recommended ? (english ? '★ recommended' : '★ 推荐') : '',
+      current ? (english ? 'current (click to return)' : '当前（点一下回到当前）')
+        : (english ? 'click to preview' : '点一下预演')].filter(Boolean).join(' · ');
+  };
+  const place = (heading: HTMLElement) => {
+    // Keep right-aligned totals and notes in place, even if the hint must truncate.
+    if (hint.parentElement !== heading) heading.append(hint);
+    const right = heading.classList.contains('te-run-out-conclusion') ? null : heading.querySelector('small');
+    hint.style.right = right ? (heading.offsetWidth - right.offsetLeft + 5) + 'px' : '0';
+    hint.style.top = (7 - heading.offsetTop) + 'px';
+  };
+  c.syncKnobHint = () => {
+    if (c.hardware) return;
+    learned ||= c.preview !== null;
+    for (const target of targets) {
+      if (target.disabled) target.removeAttribute('aria-description');
+      else target.setAttribute('aria-description', text(target));
+    }
+    const key = dialModel(c);
+    const next = JSON.stringify([c.scope, c.screenPage, c.range, c.appearance.locale, key?.model.id,
+      key?.current, key?.model.recommended, key?.ladder?.efforts]);
+    const heading = line();
+    if (!heading || next !== context) dismiss();
+    else if (showing) place(heading);
+    context = next;
+  };
+
+  for (const target of targets) {
+    target.addEventListener('pointerenter', event => {
+      if (event.pointerType !== 'mouse' || event.buttons || target.disabled || !line()) return;
+      dismiss();
+      timer = window.setTimeout(() => {
+        const heading = line();
+        if (!heading || target.disabled || !target.matches(':hover')) return;
+        showing = true;
+        hint.textContent = text(target);
+        place(heading);
+        if (c.root.dataset.reduceMotion !== 'true') {
+          fade = hint.animate([
+            { opacity: 0 }, { opacity: 1, offset: 0.03 },
+            { opacity: 1, offset: 0.97 }, { opacity: 0 },
+          ], { duration: 3000, fill: 'forwards' });
+        }
+        timer = window.setTimeout(dismiss, 3000);
+      }, 350);
+    }, { signal });
+    target.addEventListener('pointerleave', dismiss, { signal });
+  }
+  for (const event of ['pointerdown', 'keydown', 'wheel']) c.root.addEventListener(event, dismiss, { capture: true, signal });
+  window.addEventListener('blur', dismiss, { signal });
+  signal.addEventListener('abort', dismiss, { once: true });
 }

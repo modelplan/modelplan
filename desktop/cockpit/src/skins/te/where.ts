@@ -94,7 +94,8 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
       <small class="te-where-status" role="cell">${running ? '<i aria-hidden="true"></i>' + words.running +
         (elapsed ? `<span>${html(elapsed)}</span>` : '') : elapsed ? html(words.last.replace('{at}', elapsed)) : '—'}</small>
       <small class="te-where-model" role="cell">${model}</small><strong class="te-reading-clip" role="cell"
-        data-reading="${html('where:' + range + ':' + session.sessionRef)}"><span data-role="reading-number">${tokenHTML(session.tokens.total)}</span></strong></div>`;
+        data-reading="${html('where:' + range + ':' + session.sessionRef)}" data-reading-owner="${html(row.id)}"
+        ${!row.stale && !row.failed ? `data-reading-value="${session.tokens.total}" data-reading-unit="${html(formatTokens.formatToParts(session.tokens.total).find(part => part.type === 'compact')?.value ?? '')}"` : ''}><span data-role="reading-number">${tokenHTML(session.tokens.total)}</span></strong></div>`;
   }).join('');
   const projectReadings = scopedRanking ? (selection?.projects ?? []).map(project => ({
     name: projectName(project.kind, project.label, false), tokens: project.tokens, sessions: project.sessions,

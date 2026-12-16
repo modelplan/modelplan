@@ -33,7 +33,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
   c.subKeys = c.buttons('te-subscription');
   c.modelButtons = c.buttons('te-model-key');
   const releaseDial = wireInput(c);
-  const resetDial = () => { releaseDial(); c.hardware?.dropDrag(); };
+  const resetDial = () => { c.dismissKnobHint?.(); releaseDial(); c.hardware?.dropDrag(); };
   if (!c.glance) wireTape(c);
   wireKeyPress(c);
   if (port) c.hardware = mountHardware(c, port);
@@ -84,7 +84,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
           after(c, c.root, 300, () => { delete c.root.dataset.selfTest; });
         }
       }
-      else { c.formMotion?.cancel(); c.screenMotion?.cancel(); resetTape(c); c.refresh(); }
+      else { c.dismissKnobHint?.(); c.formMotion?.cancel(); c.screenMotion?.cancel(); resetTape(c); c.refresh(); }
     },
     nextDeadline() {
       if (!c.model) return null;

@@ -24,7 +24,8 @@ export interface TE {
   /** IDs in the Alerts list on its opening paint. */
   openedAlertIDs: string[] | null;
   readonly reduced: MediaQueryList;
-  readonly numbers: Map<string, { text: string; remaining: number; reset: number }>;
+  readonly numbers: Map<string, { text: string; value: number; unit?: string; remaining: number; reset: number }>;
+  readingContext?: string;
   /** What controls.ts printed on each key; the native shell prints the same (te-hardware v1 `legends`). */
   readonly legends: Map<HTMLButtonElement, TELegend>;
   readonly keyPress: WeakMap<HTMLButtonElement, { start: number; timer?: Animation }>;
@@ -56,6 +57,8 @@ export interface TE {
   holdingDial: boolean;
   /** Set by the knob wiring: ends a held knob gesture. */
   endKnobDrag?: () => void;
+  dismissKnobHint?: () => void;
+  syncKnobHint?: () => void;
   tapeOffset: number;
   tapeHover: number | null;
   tapeTimer: Animation | undefined;

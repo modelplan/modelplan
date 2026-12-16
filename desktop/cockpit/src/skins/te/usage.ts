@@ -205,7 +205,8 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   const line = (key: string, name: string, row: QuotaRow, value: UsageCount | undefined, share: number | null, modelID?: string) => {
     const price = value && usagePrice(value);
     const [digits, suffix] = value ? usageNumber(value.tokens) : ['', ''];
-    const reading = value ? `<span class="te-value" data-reading="${html('usage:' + range + ':' + key)}">
+    const reading = value ? `<span class="te-value" data-reading="${html('usage:' + range + ':' + key)}"
+      ${!row.stale && !row.failed && !retained ? `data-reading-value="${value.tokens}" data-reading-unit="${cost ? 'total' : 'output'}:${suffix}"` : ''}>
       <span class="te-reading-clip"><b><span data-role="reading-number">${digits}<sup>${suffix}</sup></span></b></span>
       ${share === null ? '' : shareBar(share)}</span>
       <span class="te-usage-caption">${rangeText}${share === null ? '' : `<small>${words.share}${shareText(share)}</small>`}</span>` :

@@ -86,7 +86,19 @@ export function refresh(c: TE, deliveredAt: number) {
       ${detectedHTML || rowsHTML || (c.rows.length ? `<p>${c.text('noReadings')}</p>` : '')}`;
   const focusedTop = document.activeElement instanceof HTMLButtonElement && c.top.contains(document.activeElement)
     ? document.activeElement.dataset : undefined;
-  if (c.top.dataset.html !== topHTML) {
+  // The same row may stay visible while the scope, range, surface activity or playback changes.
+  const readingContext = JSON.stringify([c.screenPage, pageId, c.page, c.scope, c.hostScopeRevision, c.range, c.showUsed,
+    c.active, !!c.tapeOffset, locale, pageId === 'usage' || pageId === 'where' ? new Date(now).toDateString() : null]);
+  const readingContextChanged = c.readingContext !== readingContext;
+  if (readingContextChanged) {
+    c.numbers.clear();
+    c.readingContext = readingContext;
+    for (const number of c.top.querySelectorAll('[data-role=reading-number]')) {
+      number.getAnimations().forEach(animation => animation.cancel());
+    }
+  }
+  const repaintTop = c.top.dataset.html !== topHTML;
+  if (repaintTop) {
     const windowScroll = c.top.querySelector<HTMLElement>('[data-role=quota-home-window-scroll]');
     const scrollScope = windowScroll?.dataset.scope;
     const scrollTop = windowScroll?.scrollTop ?? 0;
@@ -98,7 +110,6 @@ export function refresh(c: TE, deliveredAt: number) {
       if (scrollFocused) nextWindowScroll.focus({ preventScroll: true });
     }
     c.top.dataset.html = topHTML;
-    animateReadings(c);
     if (focusedTop?.role === 'page-index') {
       c.top.querySelector<HTMLButtonElement>('button[data-role=page-index]')?.focus({ preventScroll: true });
     } else if (focusedTop?.member) {
@@ -108,6 +119,7 @@ export function refresh(c: TE, deliveredAt: number) {
       c.top.querySelector<HTMLButtonElement>(selector)?.focus({ preventScroll: true });
     }
   }
+  if (repaintTop || readingContextChanged) animateReadings(c);
   if (c.lower.dataset.html !== lowerHTML) {
     const focusedRole = (document.activeElement as HTMLElement | null)?.dataset.role;
     c.lower.innerHTML = lowerHTML;
@@ -121,7 +133,10 @@ export function refresh(c: TE, deliveredAt: number) {
     }
     c.lower.dataset.html = lowerHTML;
     fitQuotaConclusion(c);
-    if (document.fonts.status === 'loading') void document.fonts.ready.then(() => fitQuotaConclusion(c));
+    if (document.fonts.status === 'loading') void document.fonts.ready.then(() => {
+      fitQuotaConclusion(c);
+      c.syncKnobHint?.();
+    });
     if (focusedRole === 'quota-tape' || focusedRole === 'consent-title') {
       c.lower.querySelector<HTMLElement>('[data-role="' + focusedRole + '"]')?.focus({ preventScroll: true });
     }
@@ -129,6 +144,7 @@ export function refresh(c: TE, deliveredAt: number) {
   synchronizeActivityLamps(c);
   paintTapeCursor(c);
   c.tour.show(c.active && !!c.model, c.appearance.teTour === true, c.appearance.locale);
+  c.syncKnobHint?.();
 }
 
 /** Design review #1716 (1): "能用：…" stays on one line; names that do not fit become "等 N 家" / "+N". */
@@ -172,35 +188,38 @@ export function fitQuotaConclusion(c: TE) {
   }
 }
 
-export function animateReadings(c: TE) {
-  const seen = new Set<string>();
-  for (const value of c.top.querySelectorAll<HTMLElement>('[data-reading]')) {
-    const id = value.dataset.reading!, number = value.querySelector<HTMLElement>('[data-role=reading-number]')!;
-    const next = { text: number.textContent ?? '', remaining: Number(value.dataset.remaining), reset: Number(value.dataset.reset) };
-    const previous = c.numbers.get(id);
-    if (c.active && previous && previous.text !== next.text && !c.tapeOffset) {
-      number.animate(c.root.dataset.reduceMotion === 'true' ? [{opacity: 0}, {opacity: 1}] :
-        [{transform: 'translateY(100%)'}, {transform: 'translateY(0)'}], {duration: 150, easing: 'cubic-bezier(.2,.8,.2,1)'});
-      if (previous.remaining === 0 && next.remaining > 0 && next.reset > previous.reset && c.root.dataset.reduceMotion !== 'true') {
-        [...value.querySelectorAll('.te-bar .lit')].forEach((segment, index) =>
-          segment.animate([{opacity: 0}, {opacity: 1}], {duration: 60, delay: index * 30, fill: 'backwards'}));
-        const digits = number.firstChild;
-        if (digits && /^\d+%$/.test(next.text)) {
-          for (let step = 1; step <= 12; step++) {
-            after(c, number, step * 32, () => {
-              digits.textContent = String(Math.round((c.showUsed ? 100 - next.remaining : next.remaining) * step / 12));
-            });
-          }
-        }
-        const dot = c.get('te-dot'), original = dot.innerHTML;
+function animateReadings(c: TE) {
+  const previousReadings = new Map(c.numbers);
+  c.numbers.clear();
+  if (!c.active || c.tapeOffset) return;
+  for (const reading of c.top.querySelectorAll<HTMLElement>('[data-reading][data-reading-value]')) {
+    const id = JSON.stringify([reading.dataset.reading, reading.dataset.readingOwner]);
+    const number = reading.querySelector<HTMLElement>('[data-role=reading-number]')!;
+    const next = { text: number.textContent ?? '', value: Number(reading.dataset.readingValue),
+      unit: reading.dataset.readingUnit, remaining: Number(reading.dataset.remaining), reset: Number(reading.dataset.reset) };
+    const previous = previousReadings.get(id);
+    c.numbers.set(id, next);
+    if (!previous) continue;
+    const reduced = c.root.dataset.reduceMotion === 'true';
+    if (next.reset > previous.reset && previous.remaining === 0 && next.remaining === 100 &&
+        !reduced && c.scope === reading.dataset.readingOwner && !c.preview && !c.holdingDial &&
+        c.root.dataset.tourStep === undefined) {
+      [...reading.querySelectorAll('.te-bar .lit')].forEach((segment, index) =>
+        segment.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 60, delay: index * 30, fill: 'backwards' }));
+      const dot = c.get('te-dot'), original = dot.innerHTML;
+      if (dot.textContent !== '100 FULL') {
         dot.textContent = '100 FULL';
         after(c, dot, 1000, () => { if (dot.textContent === '100 FULL') dot.innerHTML = original; });
       }
     }
-    if (!c.tapeOffset) c.numbers.set(id, next);
-    seen.add(id);
+    if (next.unit === undefined || previous.unit !== next.unit || previous.text === next.text ||
+        previous.value === next.value || !Object.is(previous.reset, next.reset)) continue;
+    const offset = next.value > previous.value ? 6 : -6;
+    number.animate(reduced ? [{ opacity: 0 }, { opacity: 1 }] : [
+      { transform: `translateY(${offset}px)`, opacity: 0 },
+      { transform: 'translateY(0)', opacity: 1 },
+    ], { duration: 150, easing: 'cubic-bezier(.2,.8,.2,1)' });
   }
-  for (const id of c.numbers.keys()) if (!seen.has(id)) c.numbers.delete(id);
 }
 
 /** The page turn: the new content wipes down the glass. The glass and its frame stay; only what is drawn on them moves, so the plate behind never shows. */
@@ -217,6 +236,7 @@ export function wipePage(c: TE, before: HTMLElement[] = []) {
     if (!old) return [];
     // The old page sits under the new content (z-index -1 above the glass colour) and is removed when the wipe is done.
     old.removeAttribute('data-role');
+    old.querySelector('[data-role=te-knob-hint]')?.remove();
     old.querySelectorAll('[id],[data-role],[data-act]').forEach(node => ['id', 'data-role', 'data-act'].forEach(name => node.removeAttribute(name)));
     old.querySelectorAll('button, a, [tabindex]').forEach(node => node.setAttribute('tabindex', '-1'));
     // The ghost stands beside the part, on the screen, not inside it: the live part's text, its accessible tree and its measured subtree

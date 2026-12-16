@@ -36,8 +36,8 @@ const detents = [
 ] as const;
 
 export function buildControls(c: TE) {
-  const dialLabels = detents.map(([label, , , x, y, starOffset]) =>
-    `<text data-role="te-detent" x="${x}" y="${y}">${label}</text>
+  const dialLabels = detents.map(([label, , effort, x, y, starOffset]) =>
+    `<text data-role="te-detent" data-effort="${effort}" x="${x}" y="${y}">${label}</text>
       <text class="te-recommended-star" x="${x + starOffset}" y="${y}">★</text>`
   ).join('');
   const dialLamps = detents.map(([label]) => `<i class="te-dial-lamp" data-level="${label}"></i>`).join('');
