@@ -41,7 +41,7 @@ export function refresh(c: TE, deliveredAt: number) {
   c.models = c.model ? modelKeys(c.model.data, scopedRows, c.range, now, all, currentDay) : [];
   if (!c.models.some(entry => entry.model.id === c.modelID)) { c.modelID = c.models[0]?.model.id ?? ''; c.preview = null; }
   const key = c.models.find(entry => entry.model.id === c.modelID);
-  if (c.preview && (c.preview === key?.current || !key?.ladder?.efforts.includes(c.preview))) c.preview = null;
+  if (c.preview && (c.preview === key?.base || !key?.ladder?.efforts.includes(c.preview))) c.preview = null;
   const displayedEffort = paintDial(c, key);
   paintFinish(c);
   paintNav(c, selected, maxPage);
@@ -115,7 +115,7 @@ export function refresh(c: TE, deliveredAt: number) {
       marker.style.left = marker.dataset.tapeLeft!;
       if (marker.dataset.tapeRight) marker.style.right = marker.dataset.tapeRight;
     }
-    for (const mark of c.lower.querySelectorAll<HTMLElement>('[data-now-left]')) mark.style.left = mark.dataset.nowLeft + 'px';
+    for (const mark of c.lower.querySelectorAll<HTMLElement>('[data-now-left]')) mark.style.setProperty('--te-baseline-position', mark.dataset.nowLeft + 'px');
     for (const column of c.lower.querySelectorAll<HTMLElement>('[data-role=te-usage-bar]')) {
       column.style.setProperty('--te-bar-height', column.dataset.height! + 'px');
     }

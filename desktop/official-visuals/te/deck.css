@@ -441,14 +441,18 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-compare-head .te-badge { box-sizing:border-box; align-self:flex-start; height:15px; padding:2.5px 5px 0; line-height:10.8px; font-size:11px }
 .te-deck .te-compare-head .te-compare-name { position:relative; top:1px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .te-deck .te-compare-head small { position:relative; top:1px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:10px }
-.te-deck .te-comparison { display:grid; grid-template-columns:repeat(3,140px); margin-top:11px }
-.te-deck .te-comparison > div { position:relative; display:block; width:131px; height:84px }
+.te-deck .te-comparison { --te-comparison-width:131px; display:grid; grid-template-columns:repeat(3,140px); margin-top:11px }
+.te-deck .te-comparison > div { position:relative; display:block; width:var(--te-comparison-width); height:84px }
 .te-deck .te-comparison > div > span:not(.te-bar) { position:absolute; left:0; top:0.01px; display:block; height:12px; color:var(--te-muted); font:500 11px/12px var(--te-font) }
 .te-deck .te-comparison :is([data-role=comparison-value],[data-snapshot-role=comparison-value]) { position:absolute; left:0; top:21px; display:block; height:22px; font:700 19px/22px var(--te-font) }
-.te-deck .te-comparison .te-bar { position:absolute; left:0; top:48px; display:grid; width:131px; height:5px; grid-template-columns:repeat(12,10px); gap:1px }
+.te-deck .te-comparison .te-bar { position:absolute; left:0; top:48px; display:grid; width:var(--te-comparison-width); height:5px; grid-template-columns:repeat(12,10px); gap:1px }
 /* The unlit cells and the white lit cells come from .te-bar (#1879 F); a rule here would beat .lit and leave the compare bars empty. */
 .te-deck .te-comparison .needle::after { left:-1.5px; top:-1.5px; width:13px; height:8px; background:none; outline:none; border:1.2px solid var(--te-accent); box-sizing:border-box }
-.te-deck .te-comparison em { position:absolute; top:57.01px; transform:translateX(-50%); color:var(--te-accent); font:500 11px/12px var(--te-font); font-style:normal; white-space:nowrap }
+.te-deck .te-comparison em { position:absolute; top:57.01px; left:var(--te-baseline-position); transform:translateX(-50%); color:var(--te-accent); font:500 11px/12px var(--te-font); font-style:normal; white-space:nowrap }
+/* A long recommendation label stays in its column even when the reference cell is near either edge. */
+.te-deck .te-comparison em.te-recommended-basis {
+  transform:translateX(clamp(calc(0px - var(--te-baseline-position)), -50%, calc(var(--te-comparison-width) - var(--te-baseline-position) - 100%)));
+}
 .te-deck .te-comparison em .star { color:var(--te-accent) }
 .te-deck .te-comparison > div > small { position:absolute; left:0; top:72.01px; color:var(--te-muted); font:500 11px/12px var(--te-font); white-space:nowrap }
 .te-deck .te-reminders { list-style:none; padding:0; margin:9px 0 }
@@ -541,7 +545,11 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-dial-lamp[data-level=H] { left:497.5px; top:428.5px }
 .te-deck .te-dial-lamp[data-level=XH] { left:533px; top:449px }
 .te-deck .te-dial-lamp[data-level=MAX] { left:533px; top:490px }
+.te-deck .te-dial-scale text.te-detent-start { text-anchor:start }
 .te-deck .te-dial-lamp.observed { background:var(--te-accent); box-shadow:0 0 0 1.5px rgba(223,96,76,.25),0 0 7px rgba(223,96,76,.9) }
+.te-deck .te-dial-lamp.preview { background:radial-gradient(circle at 45% 40%,#fff 0 35%,#f1f0ea 70%,#d6d5cf);
+  box-shadow:inset 0 0 0 .5px rgba(0,0,0,.30),0 0 1.5px .5px rgba(255,255,250,.95),0 0 4px 1px rgba(255,255,245,.35) }
+.te-deck .te-dial-lamp.observed.preview { box-shadow:inset 0 0 0 .5px rgba(0,0,0,.30),0 0 1.5px .5px rgba(255,255,250,.95),0 0 4px 1px rgba(255,255,245,.35),0 0 0 1.5px rgba(223,96,76,.25),0 0 7px rgba(223,96,76,.9) }
 .te-deck .te-detent-key { position:absolute; width:32px; height:30px; padding:0; border:0; border-radius:6px;
   background:transparent; cursor:pointer; z-index:6 }
 /* bindTiers uses the midpoint of the printed label and lamp, offset by half the hit size. */
@@ -550,8 +558,11 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-detent-key[data-act="effort:high"] { left:484px; top:410.8px }
 .te-deck .te-detent-key[data-act="effort:xhigh"] { left:523.85px; top:433.8px }
 .te-deck .te-detent-key[data-act="effort:max"] { left:523.85px; top:479.8px }
-.te-deck .te-detent-key:enabled:hover { background:rgba(223,96,76,.14) }
-.te-deck .te-detent-key[data-preview=true] { box-shadow:inset 0 -2px 0 var(--te-accent) }
+.te-deck:has(.te-detent-key[data-act="effort:low"]:enabled:hover) .te-dial-scale [data-effort=low],
+.te-deck:has(.te-detent-key[data-act="effort:medium"]:enabled:hover) .te-dial-scale [data-effort=medium],
+.te-deck:has(.te-detent-key[data-act="effort:high"]:enabled:hover) .te-dial-scale [data-effort=high],
+.te-deck:has(.te-detent-key[data-act="effort:xhigh"]:enabled:hover) .te-dial-scale [data-effort=xhigh],
+.te-deck:has(.te-detent-key[data-act="effort:max"]:enabled:hover) .te-dial-scale [data-effort=max] { fill:#1c1d1f }
 .te-deck .te-detent-key:disabled { pointer-events:none }
 .te-deck .te-dial { appearance:none; position:absolute; left:460px; top:432px; padding:0;
   width:calc(var(--te-knob-size) + 2 * var(--te-knob-hit-margin)); aspect-ratio:1;

@@ -821,7 +821,16 @@
     {
       "file": "WireCockpitComparisonScope.json",
       "type": "WireCockpitComparisonScope",
-      "optional": [],
+      "optional": [
+        {
+          "field": "liveModels",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
       "required": [
         "scope",
         "models",
@@ -1107,6 +1116,14 @@
           "nullPolicy": "coalesced"
         },
         {
+          "field": "abilityRatio",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "abilityPercent",
           "omission": true,
           "null": true,
@@ -1170,7 +1187,16 @@
     {
       "file": "WireCockpitEffortComparisons.json",
       "type": "WireCockpitEffortComparisons",
-      "optional": [],
+      "optional": [
+        {
+          "field": "fallbackLadders",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
       "required": [
         "publicationId",
         "today",
@@ -1183,7 +1209,16 @@
     {
       "file": "WireCockpitEffortLadder.json",
       "type": "WireCockpitEffortLadder",
-      "optional": [],
+      "optional": [
+        {
+          "field": "baseline",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
       "required": [
         "model",
         "current",
@@ -1349,6 +1384,15 @@
         "outputTokens",
         "observedRequests",
         "eligibleRequests"
+      ]
+    },
+    {
+      "file": "WireCockpitLadderBaseline.json",
+      "type": "WireCockpitLadderBaseline",
+      "optional": [],
+      "required": [
+        "effort",
+        "basis"
       ]
     },
     {

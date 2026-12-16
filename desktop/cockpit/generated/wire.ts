@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/app-cli/app-server.json (Go wire DTOs). DO NOT EDIT.
-// Schema SHA-256: 9a746f15b3330c3a5f50cd815f965e1c325e6b1dca39ac2f1f69d326ffb29da7
+// Schema SHA-256: 70ed9524b7befbef0a07e83990a202742202bdbe69ad5ea7b47e20c595eb2e2f
 import type { Schema } from '../src/schema.js';
 
 export type WireAccount = {
@@ -73,6 +73,7 @@ export type WireCockpitComparisonModel = {
 };
 
 export type WireCockpitComparisonScope = {
+  readonly "liveModels"?: ReadonlyArray<WireCockpitComparisonModel>;
   readonly "models": ReadonlyArray<WireCockpitComparisonModel>;
   readonly "otherModels": number;
   readonly "scope": string;
@@ -166,6 +167,7 @@ export type WireCockpitEffortComparison = {
   readonly "abilityBaseline": number | null;
   readonly "abilityDelta": number | null;
   readonly "abilityPercent": number | null;
+  readonly "abilityRatio"?: number;
   readonly "abilityRelative": number | null;
   readonly "abilityTarget": number | null;
   readonly "costCurrent": number | null;
@@ -178,6 +180,7 @@ export type WireCockpitEffortComparison = {
 };
 
 export type WireCockpitEffortComparisons = {
+  readonly "fallbackLadders"?: ReadonlyArray<WireCockpitEffortLadder>;
   readonly "ladders": ReadonlyArray<WireCockpitEffortLadder>;
   readonly "publicationId": string;
   readonly "recent30d": ReadonlyArray<WireCockpitComparisonScope>;
@@ -187,6 +190,7 @@ export type WireCockpitEffortComparisons = {
 };
 
 export type WireCockpitEffortLadder = {
+  readonly "baseline"?: WireCockpitLadderBaseline;
   readonly "current": string;
   readonly "efforts": ReadonlyArray<string>;
   readonly "model": string;
@@ -244,6 +248,11 @@ export type WireCockpitHistorySums = {
   readonly "outputTokens": number;
   readonly "reasoningTokens"?: number;
   readonly "totalTokens"?: number;
+};
+
+export type WireCockpitLadderBaseline = {
+  readonly "basis": string;
+  readonly "effort": string;
 };
 
 export type WireCockpitModelCost = {
@@ -1125,6 +1134,13 @@ export const definitions: Readonly<Record<string, Schema>> = {
   "CockpitComparisonScope": {
     "additionalProperties": false,
     "properties": {
+      "liveModels": {
+        "items": {
+          "$ref": "#/$defs/CockpitComparisonModel"
+        },
+        "maxItems": 32,
+        "type": "array"
+      },
       "models": {
         "items": {
           "$ref": "#/$defs/CockpitComparisonModel"
@@ -1598,6 +1614,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
           }
         ]
       },
+      "abilityRatio": {
+        "type": "number"
+      },
       "abilityRelative": {
         "anyOf": [
           {
@@ -1703,6 +1722,13 @@ export const definitions: Readonly<Record<string, Schema>> = {
   "CockpitEffortComparisons": {
     "additionalProperties": false,
     "properties": {
+      "fallbackLadders": {
+        "items": {
+          "$ref": "#/$defs/CockpitEffortLadder"
+        },
+        "maxItems": 256,
+        "type": "array"
+      },
       "ladders": {
         "items": {
           "$ref": "#/$defs/CockpitEffortLadder"
@@ -1753,9 +1779,11 @@ export const definitions: Readonly<Record<string, Schema>> = {
   "CockpitEffortLadder": {
     "additionalProperties": false,
     "properties": {
+      "baseline": {
+        "$ref": "#/$defs/CockpitLadderBaseline"
+      },
       "current": {
         "maxLength": 64,
-        "minLength": 1,
         "type": "string"
       },
       "efforts": {
@@ -2071,6 +2099,24 @@ export const definitions: Readonly<Record<string, Schema>> = {
       "generationTps",
       "observedRequests",
       "eligibleRequests"
+    ],
+    "type": "object"
+  },
+  "CockpitLadderBaseline": {
+    "additionalProperties": false,
+    "properties": {
+      "basis": {
+        "type": "string"
+      },
+      "effort": {
+        "maxLength": 64,
+        "minLength": 1,
+        "type": "string"
+      }
+    },
+    "required": [
+      "effort",
+      "basis"
     ],
     "type": "object"
   },

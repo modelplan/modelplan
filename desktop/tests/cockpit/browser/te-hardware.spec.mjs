@@ -6,7 +6,7 @@ import { expect, test } from '../../../cockpit/node_modules/@playwright/test/ind
 import { scenes } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
 import { FIXTURES } from '../fidelity/fixtures.mjs';
 import { appearance, commands, pageId, shell } from '../fixture.mjs';
-import { withEffortComparisons } from '../te-comparison-fixture.mjs';
+import { withEffortComparisons, withoutCurrentEfforts } from '../te-comparison-fixture.mjs';
 
 const NOW = new Date('2026-11-04T12:00:00Z');
 const layout = JSON.parse(readFileSync(new URL('../../../shared/te/layout/deck.layout.json', import.meta.url)));
@@ -43,7 +43,7 @@ async function open(page, { native, name = 'normal', load = {}, data: given }) {
       { ...mounted.view, render: (data, now) => skin.render(deckModel(data, now)) }, () => crypto.randomUUID());
     root.addEventListener('cockpit-deadline', () => bridge.deadlineChanged());
     bridge.documentHidden(false); bridge.ready();
-    window.receive = raw => bridge.receive(raw, { origin: location.origin, isMainFrame: true });
+    window.receive = raw => bridge.receive(raw, { origin: location.origin, isMainFrame: true }) || bridge.lastReject;
     window.hardware = skin.hardware;
   }, { native, pageId });
   const send = commands();
@@ -446,6 +446,45 @@ test('frames name parts of the layout and give a reason for every locked one', a
       expect(frame.a11ySummary.length).toBeGreaterThan(0);
     }
   }
+});
+
+test('with no known current effort the frame leaves the knob free, names no current tier and takes its steps', async ({ page }) => {
+  const { scene, mut } = FIXTURES.normal.skin, made = scenes[scene]();
+  const deck = await open(page, { native: true, data: withoutCurrentEfforts(mut ? mut(made.data) : made.data) });
+  const before = await lastFrame(page);
+  expect(before.disabled.map(({ partId }) => partId)).not.toContain('knob');
+  expect(before).not.toHaveProperty('currentTier');
+  expect(before).not.toHaveProperty('previewTier');
+  await deck.do.tier(4);
+  const after = await lastFrame(page);
+  expect(after.previewTier).toBe('MAX');
+  expect(after).not.toHaveProperty('currentTier');
+});
+
+test('without a recommendation the native frame still accepts published tiers for preview', async ({ page }) => {
+  const { data } = fixture('normal');
+  for (const model of [...data.details.publication.models, ...data.details.publishedModels ?? []]) {
+    model.recommended = '';
+    model.efforts = model.efforts.filter(level => ['low', 'high'].includes(level.effort));
+    model.efforts.forEach(level => { level.star = false; });
+  }
+  withoutCurrentEfforts(data);
+  data.details.effortComparisons.fallbackLadders = data.details.publication.models.map(model => ({
+    model: model.id, current: '', efforts: model.efforts.map(level => level.effort), targets: [],
+  }));
+  const deck = await open(page, { native: true, data });
+  const frame = await lastFrame(page);
+  expect(frame.disabled.map(({ partId }) => partId).filter(id => id.startsWith('knob'))).toEqual(['knob-tier-m', 'knob-tier-xh', 'knob-tier-max']);
+  expect(frame).not.toHaveProperty('currentTier');
+  expect(frame).not.toHaveProperty('recommendedTier');
+  await deck.do.tier(2);
+  expect(await lastFrame(page)).toHaveProperty('previewTier', 'H');
+  expect(await lastFrame(page)).not.toHaveProperty('currentTier');
+  await expect(page.locator('[data-role=comparison-value]')).toHaveText(['—', '—', '—']);
+  await deck.do.holdStart();
+  expect(await lastFrame(page)).not.toHaveProperty('previewTier');
+  await deck.do.holdEnd();
+  expect(await lastFrame(page)).toHaveProperty('previewTier', 'H');
 });
 
 /** Publish distinct synthetic models so an empty or small original ranking cannot collapse the requested count. */

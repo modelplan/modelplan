@@ -36,29 +36,34 @@ function abilityChange(change: number | null | undefined) {
 
 export function compare(c: TE, key: ModelKey, markCurrent = false, hint = '') {
   const showing = c.preview && !c.holdingDial;
-  const effort = showing ? c.preview : key.current;
+  const effort = showing ? c.preview : key.base;
+  const recommended = !!key.base && !key.current;
   const targets = key.ladder?.targets ?? [];
+  const baseline = targets.find(target => target.effort === key.base);
   const target = targets.find(target => target.effort === effort);
-  const currentTarget = showing ? targets.find(target => target.effort === key.current) : target;
   const scale = barScale(targets);
   const measures = [
-    [c.text('ability'), abilityChange(target?.abilityPercent), scale.ability(target?.abilityPercent), scale.ability(currentTarget?.abilityPercent)],
-    [c.text('cost'), multiplier(target?.costRatio), scale.cost(target?.costRatio), scale.cost(currentTarget?.costRatio)],
-    [c.text('speed'), multiplier(target?.speedRatio), scale.speed(target?.speedRatio), scale.speed(currentTarget?.speedRatio)],
+    [c.text('ability'), recommended ? multiplier(target?.abilityRatio) : abilityChange(target?.abilityPercent),
+      scale.ability(target?.abilityPercent), scale.ability(baseline?.abilityPercent)],
+    [c.text('cost'), multiplier(target?.costRatio), scale.cost(target?.costRatio), scale.cost(baseline?.costRatio)],
+    [c.text('speed'), multiplier(target?.speedRatio), scale.speed(target?.speedRatio), scale.speed(baseline?.speedRatio)],
   ] as const;
   const words = teModelWords[c.appearance.locale];
-  const star = markCurrent && !showing && effort === key.model.recommended ? '<i class="star">★</i>' : '';
-  const badge = effort ? `<span class="te-badge">${showing ? teCommonWords[c.appearance.locale].previewBadge : words.current}${star}${effortMark(effort)}</span> ` : '';
-  // D26 compare19: a preview says it only compares; at rest the page's own hint (turn the knob, Models again) stands there.
+  const star = '<i class="star">★</i>';
+  const baseStar = key.base && key.base === key.model.recommended ? star : '';
+  const badgeStar = !showing && (recommended || markCurrent) ? baseStar : '';
+  const badgeText = showing ? teCommonWords[c.appearance.locale].previewBadge : recommended ? words.recommended : words.current;
+  const badge = effort ? `<span class="te-badge">${badgeText}${badgeStar}${effortMark(effort)}</span> ` : '';
   const note = showing ? words.compareOnly : hint;
-  const current = key.current ? effortMark(key.current) : '—';
-  const nowStar = key.current && key.current === key.model.recommended ? '<i class="star">★</i>' : '';
+  const base = effortMark(key.base);
+  const marker = recommended ? words.recommendedMark : words.nowMark;
+  const basis = key.base ? words.vs + (recommended ? '★' : '') + base + ' · ' : '';
   return `<h2 class="te-compare-head">${badge}<span class="te-compare-name">${html(key.model.name)}</span>${note ? `<small>${html(note)}</small>` : ''}</h2>
-      <div class="te-comparison">${measures.map(([label, result, cells, now], index) => {
-      const needle = now > 0 ? now - 1 : undefined;
+      <div class="te-comparison">${measures.map(([label, result, cells, baseCells], index) => {
+      const needle = baseCells > 0 ? baseCells - 1 : undefined;
       return `<div><span>${label}</span><strong data-role="comparison-value">${result}</strong>
-          ${bar(cells / 12 * 100, 12, needle)}${needle === undefined ? '' : `<em data-role="comparison-now" data-now-left="${needle * 11 + 5}">${words.nowMark}${nowStar}${current}</em>`}
-          <small>${key.current ? words.vs + current + ' · ' : ''}${words.captions[index]}</small></div>`;
+          ${bar(cells / 12 * 100, 12, needle)}${needle === undefined ? '' : `<em data-role="comparison-now"${recommended ? ' class="te-recommended-basis"' : ''} data-now-left="${needle * 11 + 5}">${marker}${baseStar}${base}</em>`}
+          <small>${basis}${words.captions[index]}</small></div>`;
     }).join('')}</div>`;
 }
 

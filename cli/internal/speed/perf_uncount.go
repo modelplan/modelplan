@@ -81,6 +81,7 @@ func (l *PerfLedger) subDBRow(source, parser string, r dbRow) bool {
 		if s.Key != key || s.Source != source || !sameEpoch(s.GrantEpoch, epoch) {
 			continue
 		}
+		s.dropRequest(q)
 		for j := range s.Days {
 			x := &s.Days[j]
 			if x.Day == day(at) && x.Model == cfg.model && x.EffortStatus == "unreported" && x.Effort == "" && x.Speed == "" {

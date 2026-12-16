@@ -81,6 +81,31 @@ extension NativeDeckInputTests {
 }
 
 extension NativeDeckInputTests {
+    func testUnknownCurrentTierTurnsFromRecommendation() throws {
+        let deck = try NativeDeckMount(appearance: .init(theme: .day, locale: .en, profile: .full, skin: .teSilver))
+        var events = [HardwareInputEvent]()
+        deck.onInput = { events.append($0.event) }
+        let knob = try XCTUnwrap(deck.input.parts["knob"])
+        deck.apply(.init(context: "deck", viewRevision: 1, lamps: [],
+                         disabled: [.init(partId: "knob-tier-h", reason: "Unavailable")],
+                         recommendedTier: .m, a11ySummary: "Models"))
+        XCTAssertTrue(knob.isAccessibilityEnabled())
+        XCTAssertEqual(knob.accessibilityValue() as? String, "Recommended ★M")
+        XCTAssertNil(deck.controls.currentTier)
+        XCTAssertTrue(knob.accessibilityPerformIncrement())
+        XCTAssertTrue(events.contains(.knobStep(.init(partId: "knob", tier: .xh))))
+
+        deck.apply(.init(context: "deck", viewRevision: 1, lamps: [], disabled: [],
+                         previewTier: .max, recommendedTier: .m, a11ySummary: "Models"))
+        XCTAssertEqual(knob.accessibilityValue() as? String, "Preview MAX, recommended ★M")
+        XCTAssertNil(deck.controls.currentTier)
+
+        deck.apply(.init(context: "deck", viewRevision: 2, lamps: [],
+                         disabled: [.init(partId: "knob", reason: "No efforts")], a11ySummary: "Models"))
+        XCTAssertFalse(knob.isAccessibilityEnabled())
+        XCTAssertFalse(knob.accessibilityPerformIncrement())
+    }
+
     func testControlsStayQuietUntilTheFirstFrameAndAfterClear() throws {
         _ = NSApplication.shared
         let deck = try NativeDeckMount(appearance: .init(theme: .day, locale: .en, profile: .full, skin: .teSilver))

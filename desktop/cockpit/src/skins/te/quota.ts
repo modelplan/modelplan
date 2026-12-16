@@ -147,36 +147,52 @@ export function quotaDeadline(rows: QuotaRow[], now: number): number | null {
 
 export interface ModelKey {
   model: Pick<WireCockpitPublicationModel, 'id' | 'name' | 'efforts' | 'recommended'>;
+  /** The effort the model ran at last; null when nothing dates one. Only this is ever marked as current. */
   current: string | null;
+  /** The comparison baseline, if available. A ladder can have detents without a baseline. */
+  base: string | null;
   ladder?: WireCockpitEffortLadder;
 }
 
 export function publishedModelLookup(details: WireCockpitData['details']) {
   const publication = [...details?.publishedModels ?? [], ...details?.publication?.models ?? []];
-  return new Map(publication.map(model => [model.id, model]));
+  // A model with only ranking metadata has no published effort levels.
+  return new Map(publication.map(model => [model.id, model.efforts == null ? { ...model, efforts: [] } : model]));
 }
 
 export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: CockpitRange, now: number, all: boolean, currentDay = true): ModelKey[] {
   const byID = publishedModelLookup(data.details);
   const comparisons = data.details?.effortComparisons;
   const verified = new Set(data.subscriptions.map(subscription => subscription.subscriptionRef));
-  // Go's all scope counts every verified subscription, hidden ones included; the web never recomputes that ranking (D791),
-  // so while a member is hidden the All view reads the visible rows instead. Follow-up: Go needs a ranking scoped to the visible set.
-  if (comparisons && currentDay && !(all && hasHiddenMembers(data))) {
+  const publicationMatches = comparisons?.publicationId === data.details?.publication?.publicationId;
+  // All's Go ranking and current evidence include hidden members. Rank from visible observations instead
+  // and use the public recommendation, which is independent of the hidden evidence.
+  const visibleAll = all && hasHiddenMembers(data);
+  const fallbackKey = (model: ModelKey['model']): ModelKey => {
+    const recommended = model.efforts.find(level => level.effort === model.recommended)?.effort ?? null;
+    const publishedLadder = publicationMatches ? comparisons?.fallbackLadders?.find(candidate =>
+      candidate.model === model.id && !candidate.current && (candidate.baseline?.effort ?? null) === recommended) : undefined;
+    const ladder = publishedLadder ?? ((visibleAll || !recommended) && model.efforts.length ?
+      { model: model.id, current: '', efforts: model.efforts.map(level => level.effort), targets: [] } : undefined);
+    const base = (publishedLadder?.baseline || visibleAll) && recommended && ladder?.efforts.includes(recommended) ? recommended : null;
+    return { model, current: null, base, ladder };
+  };
+  if (comparisons && currentDay && !visibleAll) {
     const subscription = rows[0]?.account?.subscriptionRef;
     const scope = all ? 'all' : subscription && subscription === rows[0]?.id && verified.has(subscription) ? subscription : undefined;
     const scopes = comparisons[range === 'today' ? 'today' : range === '7d' ? 'recent7d' : 'recent30d'];
     const ranked = scopes.find(entry => entry.scope === scope);
     if (ranked) {
-      const publicationMatches = comparisons.publicationId === data.details?.publication?.publicationId;
-      return ranked.models.flatMap(entry => {
+      // liveModels have no measured usage yet. They follow the ranking, so the knob has them from the first minute.
+      return [...ranked.models, ...ranked.liveModels ?? []].flatMap(entry => {
         const model = byID.get(entry.model) ?? (entry.model === 'unknown' && entry.modelDisplay ?
           { id: 'unlisted:' + entry.modelDisplay, name: entry.modelDisplay, efforts: [], recommended: '' } : undefined);
         if (!model) return [];
         const current = entry.current?.effort;
-        const ladder = publicationMatches && model.efforts.some(level => level.effort === current) ?
-          comparisons.ladders.find(candidate => candidate.model === model.id && candidate.current === current) : undefined;
-        return [{ model, current: ladder?.current ?? null, ladder }];
+        const ladder = publicationMatches && current && model.efforts.some(level => level.effort === current) ?
+          comparisons.ladders.find(candidate => candidate.model === model.id && candidate.current === current && candidate.efforts.includes(current)) :
+          undefined;
+        return ladder && current ? [{ model, current, base: current, ladder }] : [fallbackKey(model)];
       });
     }
   }
@@ -258,6 +274,6 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
     }
   }
   for (const session of sessions.values()) addUsage(session.model, session.tokens, session.position);
-  return [...usages].map(([id, use]) => ({ model: catalog.get(id)!, current: null, ...use })).sort((a, b) =>
+  return [...usages].map(([id, use]) => ({ ...fallbackKey(catalog.get(id)!), ...use })).sort((a, b) =>
     b.tokens - a.tokens || a.position - b.position);
 }
