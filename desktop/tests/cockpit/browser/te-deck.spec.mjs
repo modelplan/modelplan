@@ -2221,110 +2221,116 @@ test('TE-INT-018 rolls in both directions and replaces on context changes', asyn
   expect(await page.evaluate(() => window.readingMotions.splice(0))).toEqual([]);
 });
 
-test('TE-D26-128 borrows the fallback conclusion for the knob hint', async ({ page }) => {
-  test.setTimeout(90_000);
-  const { receive } = await open(page);
-  expect(await receive('display', { data: withEffortComparisons(readings()) })).toBe(true);
-  const level = page.locator('[data-act="effort:low"]');
-  const dial = page.locator('[data-role=te-dial]');
-  const lower = page.locator('.te-lower');
-  const conclusion = lower.locator('.te-quota-conclusion');
-  const hint = conclusion.locator('[data-role=te-knob-hint]');
-  const anyHint = page.locator('[data-role=te-knob-hint]');
-  const original = await conclusion.textContent();
-  expect(await page.locator('.te-deck').evaluate(deck =>
-    [window.innerWidth, window.innerHeight, deck.offsetWidth, deck.offsetHeight]
-  )).toEqual([580, 528, 580, 528]);
-  await expect(level).toBeEnabled();
+for (const finish of ['silver', 'black']) for (const locale of ['en', 'zh-CN']) {
+  test(`TE-D26-128 borrows the fallback conclusion for the knob hint (${finish}, ${locale})`, async ({ page }) => {
+    test.setTimeout(90_000);
+    const theme = finish === 'silver' ? 'day' : 'night';
+    const deckAppearance = { ...appearance, theme, locale };
+    const { receive } = await open(page, theme, { appearance: deckAppearance });
+    const english = locale === 'en';
+    const previewHeading = english ? /^Preview / : /^预演 /;
+    expect(await receive('display', { data: withEffortComparisons(readings()) })).toBe(true);
+    const level = page.locator('[data-act="effort:low"]');
+    const dial = page.locator('[data-role=te-dial]');
+    const lower = page.locator('.te-lower');
+    const conclusion = lower.locator('.te-quota-conclusion');
+    const hint = conclusion.locator('[data-role=te-knob-hint]');
+    const anyHint = page.locator('[data-role=te-knob-hint]');
+    const original = await conclusion.textContent();
+    expect(await page.locator('.te-deck').evaluate(deck =>
+      [window.innerWidth, window.innerHeight, deck.offsetWidth, deck.offsetHeight]
+    )).toEqual([580, 528, 580, 528]);
+    await expect(level).toBeEnabled();
 
-  await level.hover();
-  await expect(hint).toHaveCount(0);
-  await expect(hint).toHaveText('L · Low · click to preview');
-  const box = await hint.boundingBox();
-  const lowerBox = await lower.boundingBox();
-  expect(box.x - lowerBox.x).toBeCloseTo(30);
-  expect(box.y - lowerBox.y).toBeCloseTo(7);
-  await expect(conclusion).toHaveCSS('color', 'rgba(0, 0, 0, 0)');
-  await expect(hint).toHaveCSS('font-size', '11px');
-  await expect(hint).toHaveCSS('font-weight', '500');
-  await expect(hint).toHaveCSS('color', 'rgb(240, 240, 236)');
-  await expect(level).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-  await expect(page.locator('[data-role=te-detent][data-effort=low]')).toHaveCSS('fill', 'rgb(28, 29, 31)');
-  await expect(level).toHaveAttribute('aria-description', 'L · Low · click to preview');
+    await level.hover();
+    await expect(hint).toHaveCount(0);
+    await expect(hint).toHaveText(english ? 'L · Low · click to preview' : /^L · .+ · 点一下预演$/);
+    const box = await hint.boundingBox();
+    const lowerBox = await lower.boundingBox();
+    expect(box.x - lowerBox.x).toBeCloseTo(30);
+    expect(box.y - lowerBox.y).toBeCloseTo(7);
+    await expect(conclusion).toHaveCSS('color', 'rgba(0, 0, 0, 0)');
+    await expect(hint).toHaveCSS('font-size', '11px');
+    await expect(hint).toHaveCSS('font-weight', '500');
+    await expect(hint).toHaveCSS('color', 'rgb(240, 240, 236)');
+    await expect(level).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(page.locator('[data-role=te-detent][data-effort=low]')).toHaveCSS('fill', finish === 'silver' ? 'rgb(28, 29, 31)' : 'rgb(242, 242, 238)');
+    await expect(level).toHaveAttribute('aria-description', english ? 'L · Low · click to preview' : /^L · .+ · 点一下预演$/);
 
-  await page.mouse.move(300, 300);
-  await expect(hint).toHaveCount(0, { timeout: 250 });
-  await expect(conclusion).toHaveText(original);
-  await dial.hover();
-  await expect(hint).toContainText('Turn the edge');
-  await page.mouse.down();
-  await expect(hint).toHaveCount(0, { timeout: 250 });
-  await expect(conclusion).toHaveText(original);
-  await page.mouse.up();
-
-  await level.hover();
-  await expect(hint).toBeVisible();
-  const animation = await hint.evaluate(node => {
-    const effect = node.getAnimations()[0].effect;
-    return { duration: effect.getTiming().duration, offsets: effect.getKeyframes().map(frame => frame.computedOffset) };
-  });
-  expect(animation).toEqual({ duration: 3000, offsets: [0, 0.03, 0.97, 1] });
-  await expect(hint).toHaveCount(0, { timeout: 8000 });
-  await expect(conclusion).toHaveText(original);
-  await level.click();
-  await expect(page.getByRole('heading', { name: /^Preview / })).toBeVisible();
-  const withoutHint = async target => {
-    await target.hover();
-    await page.waitForTimeout(400);
-    await expect(anyHint).toHaveCount(0);
-  };
-  await withoutHint(dial);
-  await page.mouse.down();
-  try {
-    await expect(page.getByRole('heading', { name: /^Preview / })).toHaveCount(0);
-    await page.waitForTimeout(400);
-    await expect(anyHint).toHaveCount(0);
-  } finally {
+    await page.mouse.move(300, 300);
+    await expect(hint).toHaveCount(0, { timeout: 250 });
+    await expect(conclusion).toHaveText(original);
+    await dial.hover();
+    await expect(hint).toContainText(english ? 'Turn the edge' : '沿边转');
+    await page.mouse.down();
+    await expect(hint).toHaveCount(0, { timeout: 250 });
+    await expect(conclusion).toHaveText(original);
     await page.mouse.up();
-  }
-  await page.keyboard.press('Escape');
 
-  const tape = page.locator('[data-role=quota-tape]');
-  await tape.hover();
-  await page.mouse.wheel(0, 80);
-  await expect(page.locator('.te-tape-preview')).toBeVisible();
-  await withoutHint(level);
-  await page.locator('[data-act=tape-now]').click();
+    await level.hover();
+    await expect(hint).toBeVisible();
+    const animation = await hint.evaluate(node => {
+      const effect = node.getAnimations()[0].effect;
+      return { duration: effect.getTiming().duration, offsets: effect.getKeyframes().map(frame => frame.computedOffset) };
+    });
+    expect(animation).toEqual({ duration: 3000, offsets: [0, 0.03, 0.97, 1] });
+    await expect(hint).toHaveCount(0, { timeout: 8000 });
+    await expect(conclusion).toHaveText(original);
+    await level.click();
+    await expect(page.getByRole('heading', { name: previewHeading })).toBeVisible();
+    const withoutHint = async target => {
+      await target.hover();
+      await page.waitForTimeout(400);
+      await expect(anyHint).toHaveCount(0);
+    };
+    await withoutHint(dial);
+    await page.mouse.down();
+    try {
+      await expect(page.getByRole('heading', { name: previewHeading })).toHaveCount(0);
+      await page.waitForTimeout(400);
+      await expect(anyHint).toHaveCount(0);
+    } finally {
+      await page.mouse.up();
+    }
+    await page.keyboard.press('Escape');
 
-  const alerts = page.locator('[data-role=te-alert]');
-  await alerts.click();
-  await expect(alerts).toHaveAttribute('aria-pressed', 'true');
-  await withoutHint(level);
-  await alerts.click();
+    const tape = page.locator('[data-role=quota-tape]');
+    await tape.hover();
+    await page.mouse.wheel(0, -80);
+    await expect(page.locator('.te-tape-preview')).toBeVisible();
+    await withoutHint(level);
+    await page.locator('[data-act=tape-now]').click();
 
-  await page.locator('[data-act=page3]').click();
-  const modelNote = lower.locator('.te-compare-head small');
-  const noteBox = await modelNote.boundingBox();
-  await level.hover();
-  await expect(anyHint).toBeVisible();
-  expect(await modelNote.boundingBox()).toEqual(noteBox);
-  await expect(modelNote).toHaveCSS('opacity', '1');
-  expect(await receive('appearance', { ...appearance, teTour: true })).toBe(true);
-  await expect(page.locator('.te-deck[data-tour-step]')).toBeVisible();
-  await expect(anyHint).toHaveCount(0);
+    const alerts = page.locator('[data-role=te-alert]');
+    await alerts.click();
+    await expect(alerts).toHaveAttribute('aria-pressed', 'true');
+    await withoutHint(level);
+    await alerts.click();
 
-  expect(await receive('appearance', { ...appearance, teTour: false })).toBe(true);
-  await page.locator('[data-act=page0]').click();
-  const data = withEffortComparisons(readings());
-  const reset = new Date(+now + 3_600_000).toISOString();
-  data.details.resetEvents = [{ version: 1, id: 'hint-reason', rowId: 'codex', provider: 'openai', status: 'announced',
-    kind: 'direct_reset', planIds: [data.projection.rows[0].accounts[0].plan.id], publishedAt: now.toISOString(),
-    expiresAt: new Date(+now + 7_200_000).toISOString(), schedule: { from: reset, through: reset, precision: 'deadline' },
-    source: { kind: 'publication', publicationId: data.details.publication.publicationId } }];
-  expect(await receive('display', { data })).toBe(true);
-  await page.locator('[data-act=tape-note]').first().press('Enter');
-  const reason = lower.locator('.te-tape-note');
-  await expect(reason).toContainText('Codex');
-  await withoutHint(level);
-  await expect(reason).toContainText('Codex');
-});
+    await page.locator('[data-act=page3]').click();
+    const modelNote = lower.locator('.te-compare-head small');
+    const noteBox = await modelNote.boundingBox();
+    await level.hover();
+    await expect(anyHint).toBeVisible();
+    expect(await modelNote.boundingBox()).toEqual(noteBox);
+    await expect(modelNote).toHaveCSS('opacity', '1');
+    expect(await receive('appearance', { ...deckAppearance, teTour: true })).toBe(true);
+    await expect(page.locator('.te-deck[data-tour-step]')).toBeVisible();
+    await expect(anyHint).toHaveCount(0);
+
+    expect(await receive('appearance', { ...deckAppearance, teTour: false })).toBe(true);
+    await page.locator('[data-act=page0]').click();
+    const data = withEffortComparisons(readings());
+    const reset = new Date(+now + 3_600_000).toISOString();
+    data.details.resetEvents = [{ version: 1, id: 'hint-reason', rowId: 'codex', provider: 'openai', status: 'announced',
+      kind: 'direct_reset', planIds: [data.projection.rows[0].accounts[0].plan.id], publishedAt: now.toISOString(),
+      expiresAt: new Date(+now + 7_200_000).toISOString(), schedule: { from: reset, through: reset, precision: 'deadline' },
+      source: { kind: 'publication', publicationId: data.details.publication.publicationId } }];
+    expect(await receive('display', { data })).toBe(true);
+    await page.locator('[data-act=tape-note]').first().press('Enter');
+    const reason = lower.locator('.te-tape-note');
+    await expect(reason).toContainText('Codex');
+    await withoutHint(level);
+    await expect(reason).toContainText('Codex');
+  });
+}

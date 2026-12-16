@@ -669,72 +669,80 @@ test('without a port the page is the web body', async ({ page }) => {
   expect(await page.evaluate(() => [window.hardware === undefined, document.querySelector('[data-role=te-deck]').dataset.hardware, window.frames.length])).toEqual([true, undefined, 0]);
 });
 
-test('P2-53 tape drag transfers arrow focus from the knob', async ({ page }) => {
-  for (const native of [false, true]) {
-    const { input, keyEvent } = await open(page, { native });
-    if (native) await input({ kind: 'focusChanged', partId: 'knob' });
-    else await page.locator('[data-role=te-dial]').focus();
+for (const finish of ['silver', 'black']) for (const locale of ['en', 'zh-CN']) {
+  test(`P2-53 tape drag transfers arrow focus from the knob (${finish}, ${locale})`, async ({ page }) => {
+    const theme = finish === 'silver' ? 'day' : 'night';
+    const load = { appearance: { ...appearance, theme, locale } };
+    for (const native of [false, true]) {
+      const { input, keyEvent } = await open(page, { native, load });
+      if (native) await input({ kind: 'focusChanged', partId: 'knob' });
+      else await page.locator('[data-role=te-dial]').focus();
 
-    const tape = page.locator('[data-role=quota-tape]');
-    const { x, y, width, height } = await tape.locator('.te-tape-overlay').boundingBox();
-    await page.mouse.move(x + width / 4, y + height / 2);
-    await page.mouse.down();
-    await page.mouse.move(x + width / 2, y + height / 2, { steps: 3 });
-    await page.mouse.up();
+      const tape = page.locator('[data-role=quota-tape]');
+      const { x, y, width, height } = await tape.locator('.te-tape-overlay').boundingBox();
+      await page.mouse.move(x + width / 4, y + height / 2);
+      await page.mouse.down();
+      await page.mouse.move(x + width / 2, y + height / 2, { steps: 3 });
+      await page.mouse.up();
 
-    await expect(tape).toBeFocused();
-    if (native) {
-      expect(await page.evaluate(() => window.frames.some(({ frame }) => frame.focus?.kind === 'focusRequest' &&
-        frame.focus.partId === 'lcd-main'))).toBe(true);
-      await input({ kind: 'focusChanged', partId: 'lcd-main' });
+      await expect(tape).toBeFocused();
+      if (native) {
+        expect(await page.evaluate(() => window.frames.some(({ frame }) => frame.focus?.kind === 'focusRequest' &&
+          frame.focus.partId === 'lcd-main'))).toBe(true);
+        await input({ kind: 'focusChanged', partId: 'lcd-main' });
+      }
+      const tapeTime = () => page.evaluate(() => Number(window.sent.filter(message => message.action === 'deckTape').at(-1)?.key));
+      const dragged = await tapeTime();
+      expect(dragged).toBeGreaterThan(NOW.getTime());
+      await page.keyboard.press('ArrowRight');
+      await expect.poll(tapeTime).toBe(dragged + 3 * 3600_000);
+      await expect(tape).toBeFocused();
+      if (native) await input(keyEvent('ArrowLeft', ['shift']));
+      else await page.keyboard.press('Shift+ArrowLeft');
+      await expect.poll(tapeTime).toBe(dragged - 9 * 3600_000);
+      expect(await view(page)).toBe('H');
     }
-    const tapeTime = () => page.evaluate(() => Number(window.sent.filter(message => message.action === 'deckTape').at(-1)?.key));
-    const dragged = await tapeTime();
-    expect(dragged).toBeGreaterThan(NOW.getTime());
-    await page.keyboard.press('ArrowRight');
-    await expect.poll(tapeTime).toBe(dragged + 3 * 3600_000);
-    await expect(tape).toBeFocused();
-    if (native) await input(keyEvent('ArrowLeft', ['shift']));
-    else await page.keyboard.press('Shift+ArrowLeft');
-    await expect.poll(tapeTime).toBe(dragged - 9 * 3600_000);
-    expect(await view(page)).toBe('H');
-  }
-});
+  });
 
-test('P2-53 tape wheel and trackpad follow the prototype axes (D755)', async ({ page }) => {
-  for (const native of [false, true]) {
-    await open(page, { native });
-    const tape = page.locator('[data-role=quota-tape]');
-    const { x, y, width, height } = await tape.locator('.te-tape-overlay').boundingBox();
-    const position = x + width / 2;
-    await page.mouse.move(position, y + height / 2);
-    const keys = () => page.evaluate(() => window.sent.filter(message => message.action === 'deckTape').map(message => message.key));
-    const step = String(NOW.getTime() + 3 * 3600_000);
-    const twoSteps = String(NOW.getTime() + 6 * 3600_000);
-    const expected = [];
-    for (const [dx, dy, key] of [[0, -100, step], [100, 10, twoSteps], [-100, -10, step], [10, 100, 'now']]) {
-      await page.mouse.wheel(dx, dy);
-      expected.push(key);
-      await expect.poll(keys).toEqual(expected);
+  test(`P2-53 tape wheel and trackpad follow the prototype axes (D755) (${finish}, ${locale})`, async ({ page }) => {
+    const theme = finish === 'silver' ? 'day' : 'night';
+    const load = { appearance: { ...appearance, theme, locale } };
+    for (const native of [false, true]) {
+      await open(page, { native, load });
+      const tape = page.locator('[data-role=quota-tape]');
+      const { x, y, width, height } = await tape.locator('.te-tape-overlay').boundingBox();
+      const position = x + width / 2;
+      await page.mouse.move(position, y + height / 2);
+      const keys = () => page.evaluate(() => window.sent.filter(message => message.action === 'deckTape').map(message => message.key));
+      const step = String(NOW.getTime() + 3 * 3600_000);
+      const twoSteps = String(NOW.getTime() + 6 * 3600_000);
+      const expected = [];
+      for (const [dx, dy, key] of [[0, -100, step], [100, 10, twoSteps], [-100, -10, step], [10, 100, 'now']]) {
+        await page.mouse.wheel(dx, dy);
+        expected.push(key);
+        await expect.poll(keys).toEqual(expected);
+      }
     }
-  }
-});
+  });
 
-test('P2-53 tape preview plate leaves the quota conclusion visible (D755)', async ({ page }) => {
-  for (const native of [false, true]) {
-    await open(page, { native });
-    const tape = page.locator('[data-role=quota-tape]');
-    await tape.press('ArrowRight');
-    const plate = page.locator('.te-tape-preview');
-    const conclusion = page.locator('.te-quota-conclusion');
-    await expect(plate.getByRole('button', { name: 'Back to now' })).toBeVisible();
-    await expect(conclusion).toBeVisible();
-    const [heading, preview] = await Promise.all([conclusion.boundingBox(), plate.boundingBox()]);
-    expect(heading.x + heading.width).toBeLessThan(preview.x);
-    await tape.press('Escape');
-    await expect(plate).toHaveCount(0);
-  }
-});
+  test(`P2-53 tape preview plate leaves the quota conclusion visible (D755) (${finish}, ${locale})`, async ({ page }) => {
+    const theme = finish === 'silver' ? 'day' : 'night';
+    const load = { appearance: { ...appearance, theme, locale } };
+    for (const native of [false, true]) {
+      await open(page, { native, load });
+      const tape = page.locator('[data-role=quota-tape]');
+      await tape.press('ArrowRight');
+      const plate = page.locator('.te-tape-preview');
+      const conclusion = page.locator('.te-quota-conclusion');
+      await expect(plate.getByRole('button', { name: locale === 'en' ? 'Back to now' : '回到现在' })).toBeVisible();
+      await expect(conclusion).toBeVisible();
+      const [heading, preview] = await Promise.all([conclusion.boundingBox(), plate.boundingBox()]);
+      expect(heading.x + heading.width).toBeLessThan(preview.x);
+      await tape.press('Escape');
+      await expect(plate).toHaveCount(0);
+    }
+  });
+}
 
 test('D759: TE strip preview returns after sixty seconds of inactivity', async ({ page }) => {
   for (const native of [false, true]) {
