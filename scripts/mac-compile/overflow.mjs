@@ -92,7 +92,7 @@ async function eligibility(gh, pr, head, id) {
   const precheck = overflowPlan(eligibility);
   if (!precheck.dispatch) return precheck;
 
-  const proof = await compileResult(gh, pr.base.repo.full_name, head.sha, pr.number);
+  const proof = await compileResult(gh, pr.base.repo.full_name, head.sha, pr.number, { ignoreActive: true });
   if (proof) eligibility.statuses.push(proof);
   const result = overflowPlan(eligibility);
   if (!result.dispatch) return result;
