@@ -253,7 +253,8 @@
       "small": false,
       "releasedAt": "2026-06-01",
       "releaseEvidence": "https://github.com/anomalyco/models.dev",
-      "identityBasis": "reviewed"
+      "identityBasis": "reviewed",
+      "aaSingleSlug": "minimax-m3"
     },
     {
       "id": "auto:minimax:d2f9584a8f234dcd",
@@ -271,6 +272,10 @@
       "aa": {
         "prefix": "minimax-m4",
         "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
           "max"
         ],
         "thinkingMode": "reasoning"

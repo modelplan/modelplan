@@ -7,7 +7,7 @@ import { appendFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { client } from "../merge-gates/github.mjs";
-import { feed, parseGlmTiers } from "../merge-gates/rules.mjs";
+import { feed, parseGlmTiers, parseLocalScope } from "../merge-gates/rules.mjs";
 import { coordinatorRulings } from "./rulings.mjs";
 import { OVERSIZE_EVENT, buildSolPrompt, compileRunProblem, compileStatus, decideSol, diffOmitReason, omitGeneratedDiffs, prDelta } from "./sol.mjs";
 
@@ -48,7 +48,7 @@ if (/^[0-9a-f]{40}$/.test(head)) {
     if (problem) console.log(`pr-review-sol: mac-compile status not trusted: ${problem}`);
   }
 }
-let d = decideSol({ pr, files, items, lane: env.LANE, triggerSha: env.TRIGGER_SHA ?? "", checks, force: env.FORCE === "true", glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), codex: env.CODEX_REVIEW_MODE === "on", dispatched: env.EVENT === "workflow_dispatch", comments });
+let d = decideSol({ pr, files, items, lane: env.LANE, triggerSha: env.TRIGGER_SHA ?? "", checks, force: env.FORCE === "true", glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), codex: env.CODEX_REVIEW_MODE === "on", localScope: parseLocalScope(env.LOCAL_REVIEW_SCOPE), dispatched: env.EVENT === "workflow_dispatch", comments });
 if (!d.review) stop(n, d.why);
 
 const dir = join(env.RUNNER_TEMP, "pr-review-sol");

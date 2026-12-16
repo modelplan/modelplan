@@ -5,6 +5,7 @@ import (
 	"context"
 	"slices"
 	"sort"
+	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/appserver"
 	"github.com/modelplan/modelplan/cli/internal/appserver/queries"
@@ -19,7 +20,7 @@ type sharedCockpit struct {
 }
 
 func (s sharedCockpit) AdmitCockpit(ctx context.Context, stamp appserver.Stamp) (queries.CockpitAdmission, error) {
-	view, err := s.backend.Get(ctx)
+	view, err := appserver.BoundView(ctx, s.backend)
 	if err != nil {
 		return queries.CockpitAdmission{}, err
 	}
@@ -50,7 +51,15 @@ func (s sharedCockpit) ReadCockpit(ctx context.Context, a queries.CockpitAdmissi
 	if view.Stamp != a.Stamp || !slices.Equal(scopes, a.Scopes) {
 		return wire.CockpitData{}, appserver.ProtocolError{Code: wire.CodeConsentChanged}
 	}
-	data := wire.CockpitData{Projection: wire.ProjectWithEvents(view.Projection, view.ResetEvents, appserver.ResetEventsEnabled(ctx), appserver.WindowSourcesEnabled(ctx), appserver.MemberRefreshEnabled(ctx), appserver.ResetEventLinksEnabled(ctx), appserver.AccountTodayEnabled(ctx), false, appserver.APIAccountsEnabled(ctx)), Subscriptions: []wire.CockpitSubscription{}}
+	data := wire.CockpitData{
+		Projection: wire.ProjectWithEvents(view.Projection, view.ResetEvents,
+			appserver.ResetEventsEnabled(ctx), appserver.WindowSourcesEnabled(ctx), appserver.MemberRefreshEnabled(ctx),
+			appserver.ResetEventLinksEnabled(ctx), appserver.AccountTodayEnabled(ctx),
+			false, // cockpit forecasts are delivered by the rows subscription
+			false, // the cockpit projection contains publication reset events
+			appserver.APIAccountsEnabled(ctx), appserver.WindowDeadlinesEnabled(ctx)),
+		Subscriptions: []wire.CockpitSubscription{},
+	}
 	groups := map[string][]wire.CockpitAccount{}
 	for _, row := range data.Projection.Rows {
 		for _, account := range row.Accounts {
@@ -68,19 +77,26 @@ func (s sharedCockpit) ReadCockpit(ctx context.Context, a queries.CockpitAdmissi
 	for _, ref := range refs {
 		data.Subscriptions = append(data.Subscriptions, wire.CockpitSubscription{SubscriptionRef: ref, Accounts: groups[ref]})
 	}
-	if appserver.CockpitDetailsEnabled(ctx) {
-		details, err := s.cockpitDetails(ctx, view, a, groups)
-		if err != nil {
-			return wire.CockpitData{}, err
+	// One reply holds one day: when midnight passes while it is built, it is counted again (AUD-02).
+	for (appserver.CockpitDetailsEnabled(ctx) || appserver.CockpitHistoryEnabled(ctx)) && data.CalculatedOn != cockpitDay() {
+		data.CalculatedOn = cockpitDay()
+		if appserver.CockpitDetailsEnabled(ctx) {
+			details, err := s.cockpitDetails(ctx, view, a, groups)
+			if err != nil {
+				return wire.CockpitData{}, err
+			}
+			data.Details = &details
 		}
-		data.Details = &details
-	}
-	if appserver.CockpitHistoryEnabled(ctx) {
-		history, err := s.cockpitHistory(ctx, view, a, groups)
-		if err != nil {
-			return wire.CockpitData{}, err
+		if appserver.CockpitHistoryEnabled(ctx) {
+			history, err := s.cockpitHistory(ctx, view, a, groups)
+			if err != nil {
+				return wire.CockpitData{}, err
+			}
+			data.History = &history
 		}
-		data.History = &history
 	}
 	return data, nil
 }
+
+// cockpitDay is the local calendar day the details and the history count "today" by.
+func cockpitDay() string { return cockpitHistoryNow().Local().Format(time.DateOnly) }

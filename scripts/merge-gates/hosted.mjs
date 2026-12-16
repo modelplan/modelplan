@@ -55,9 +55,13 @@ export const HOSTED_WORKFLOWS = Object.freeze([...new Set(HOSTED_MAC_LEGS.map((l
 // any other workflow line that names the self-hosted route or its variable value):
 //  - u11-native: D587 WP5 made it a plain table leg (no pull_request run, whatever MAC_CI_NONGUI says), so no PR head
 //    reaches an owner Mac; merge groups and main keep it.
-//  - transport and sequences (u4b, u6) are not in the table: D512 routes their macOS matrix leg to hosted macos-15 on every
-//    event (the caller passes os: macos-15, so the pinned trusted-mac.yml never picks the owner Macs). They run on PRs in
-//    a few minutes and are required like any other job. Neither workflow runs in merge groups.
+//  - transport and sequences (u4b, u6): D512 routes their macOS leg to hosted macos-15 on every event (the caller passes
+//    os: macos-15, so the pinned trusted-mac.yml never picks the owner Macs). They are TRAIN_OWN_LEGS, not table rows: the main
+//    train runs them as its own jobs (train-transport, train-sequences), not through these workflows. D890 (owner 2026-12-15):
+//    their macOS leg no longer starts on a pull_request (PR_SKIP on the caller's if:), because the hosted queue made it
+//    wait 70 to 106 min (p90) and in 556 PR runs since 12-03 no Mac failure came from the tests themselves. A PR run is judged
+//    by its own jobs as for any other workflow: transport-linux and sequences-linux run the same task and must be green.
+//    Merge groups still run the macOS leg (D508, mac-tail).
 // Checked against main's workflows by tests/merge-gates-hosted.test.mjs.
 // D508 (owner 2026-11-30): the guard no longer names merge_group. A group runs the legs (each workflow has a merge_group
 // trigger and a queue-scope job), and rules.mjs evaluateGroup no longer sets them aside; only a pull_request skips them.
@@ -78,6 +82,18 @@ export const TRAIN_OWN_LEGS = Object.freeze([
   { workflow: ".github/workflows/desktop.yml", key: "native-headless", job: "train-native-headless / native-headless (macos-latest)" },
   { workflow: ".github/workflows/u4b-engine-client.yml", key: "transport", job: "train-transport / transport" },
   { workflow: ".github/workflows/u6-engine-store-core.yml", key: "sequences", job: "train-sequences / sequences" },
+]);
+
+// Every job that can start on a macOS runner for a pull_request skips it (PR_SKIP: the table above and TRAIN_OWN_LEGS) or is in
+// this closed list, each with the reason neither Linux nor the main train can prove it before the merge. A new Mac job on a
+// pull_request that is in neither fails tests/merge-gates-hosted.test.mjs; add it to the table (or TRAIN_OWN_LEGS) first.
+export const PR_MAC_EXCEPTIONS = Object.freeze([
+  { workflow: ".github/workflows/desktop.yml", key: "native-headless",
+    why: "runs the app-integration tests against AppKit in a PR that changes Mac code (pr-scope); Linux has no AppKit and the train runs it only after the merge" },
+  { workflow: ".github/workflows/mac-compile-runner-smoke.yml", key: "smoke",
+    why: "exercises the PR's own copy of scripts/mac-compile/run.sh; the compile Macs run main's trusted copy, so neither Linux nor the train sees an edit of it" },
+  { workflow: ".github/workflows/macos-updater-compile.yml", key: "compile",
+    why: "compiles the MODELPLAN_SPARKLE=1 updater path that no other workflow builds; only a PR touching those files starts it" },
 ]);
 
 // A path that can change job names, runner labels or needs: edges. Any workflow, not only the table's: reusable
