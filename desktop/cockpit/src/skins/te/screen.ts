@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { nameHTML } from './label.js';
 import { tePageNames, teRangeNames } from '../../strings/te/common.js';
 import { teEdgeWords, tePayAsYouGo } from '../../strings/te/quota.js';
 import { teTourWords } from '../../strings/te/tour.js';
@@ -81,7 +82,7 @@ export function refresh(c: TE, deliveredAt: number) {
     `<button type="button" data-role="page-index" data-act="next" aria-label="${html(c.text('next'))} · ${html(range)} · ${bank}">${html(range)} · ${bank} <span aria-hidden="true">›</span></button>` :
     `<small data-role="glance-range">${html(teUsageWords[locale].glanceRange(range))}</small>`) :
     bank ? `<small data-role="page-index">${bank}</small>` : '';
-  const topHTML = `<header class="te-screen-title"><b>${html(heading)}</b>${(pageView ? pageView.header : quotaView.header)?.(pageMarker) ?? pageMarker}</header>
+  const topHTML = `<header class="te-screen-title">${nameHTML(heading, 'b')}${(pageView ? pageView.header : quotaView.header)?.(pageMarker) ?? pageMarker}</header>
       ${pageView?.labels ?? quotaView.labels}
       ${detectedHTML || rowsHTML || (c.rows.length ? `<p>${c.text('noReadings')}</p>` : '')}`;
   const focusedTop = document.activeElement instanceof HTMLButtonElement && c.top.contains(document.activeElement)
@@ -150,6 +151,7 @@ export function fitQuotaConclusion(c: TE) {
   const preview = c.lower.querySelector<HTMLElement>('.te-tape-preview');
   heading.style.marginInlineEnd = preview ? `${preview.offsetWidth + 5}px` : '';
   if (!heading.dataset.availableNames) return;
+  heading.setAttribute('aria-label', heading.title);
   const names = JSON.parse(heading.dataset.availableNames) as string[];
   const paid = heading.hasAttribute('data-metered-tail') ? names.pop() : undefined;
   const words = teEdgeWords[c.appearance.locale], separator = c.text('listSeparator'), prefix = c.text('available');

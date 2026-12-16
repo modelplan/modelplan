@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { nameHTML } from '../label.js';
 import { teCommonWords } from '../../../strings/te/common.js';
 import { teConsentWords } from '../../../strings/te/consent.js';
 import { teTourWords } from '../../../strings/te/tour.js';
@@ -74,7 +75,7 @@ export function consentPanel(c: TE) {
     '';
   const later = `<button type="button" class="te-outline" data-act="all">${c.text('notNow')} Esc</button>`;
   const actions = sources.length ? confirm + later + manage : manage + later;
-  return `<h2 data-role="consent-title" tabindex="-1">${html(tool.name)} · ${c.text('consentTitle')}</h2><dl class="te-consent">
+  return `<h2 data-role="consent-title" tabindex="-1">${nameHTML(tool.name + ' · ' + c.text('consentTitle'))}</h2><dl class="te-consent">
       <dt>${teConsentWords[c.appearance.locale].reads}</dt><dd>${[teConsentWords[c.appearance.locale].quotaWindows, teConsentWords[c.appearance.locale].remainingAmounts, teConsentWords[c.appearance.locale].resetTimes].map(item =>
       `<div>${item}</div>`).join('')}</dd>
       <dt>${teConsentWords[c.appearance.locale].from}</dt><dd>${html(from)}</dd>
@@ -90,7 +91,7 @@ export function firstRunHTML(c: TE, firstRun: boolean, visiblePending: ReturnTyp
   const rows = visiblePending.map((tool, index) => {
     const key = c.glance ? '' : ` data-lcd-key="${index}"`;
     return `<div class="te-first-row" role="row"${key}>${key ? '<i class="te-home-tick" data-role="quota-home-tick" aria-hidden="true"></i>' : ''}${brand(tool.id, tool.name)}
-      <button type="button" data-act="consent-review:${html(tool.id)}">${html(tool.name)}</button>
+      <button type="button" data-act="consent-review:${html(tool.id)}">${nameHTML(tool.name)}</button>
       <span>${teConsentWords[c.appearance.locale].signInFound}${tourFirst ? '' : ' · ' + teConsentWords[c.appearance.locale].planUnread}${consentLocationsHTML(c, tool.id)}</span></div>`;
   }).join('');
   return rows + (tourFirst && visiblePending.length < 4 ? `<p class="te-tour-add">${teTourWords[c.appearance.locale].addHint}</p>` : '');

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { escapeHTML, nameHTML } from './label.js';
 import { teEdgeWords, teEventMonthDay, teTapeWeekdayWidth, teTapeWords } from '../../strings/te/quota.js';
 import { effectiveAt } from '../../calendar-data.js';
 import { withoutConfirmedAnnouncements } from '../../reset-events.js';
@@ -24,8 +25,7 @@ export function tapeEventTime(locale: 'en' | 'zh-CN', at: number, now: number, e
 
 export const tapeSpan = (range: CockpitRange) => range === 'today' ? DAY : range === '7d' ? 7 * DAY : 30 * DAY;
 export const tapeStep = (range: CockpitRange) => range === 'today' ? HOUR : range === '7d' ? 3 * HOUR : DAY;
-export const escapeHTML = (value: unknown) => String(value ?? '').replace(/[&<>"']/g, char =>
-  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char] ?? char);
+export { escapeHTML } from './label.js';
 
 function unavailable(window: QuotaWindow, at: number, now: number): boolean {
   return !window.full && (at < recovery(window, now)) && (window.remaining === 0 || (window.runOut !== null && at >= window.runOut));
@@ -212,7 +212,7 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
     const gapBand = gap?.row === row && (!selected || windows.includes(gap.window)) ?
       item('gap', label + ' · ' + teEdgeWords[locale].gap, now, gap.window.reset) : '';
     const laneName = compactMark && !selected ? compactMark(row) : escapeHTML(label);
-    return `<div class="te-tape-lane" data-role="tape-lane"${compactMark ? ` role="group" aria-label="${escapeHTML(label)}"` : ''}><span title="${escapeHTML(label)}">${laneName}</span>
+    return `<div class="te-tape-lane" data-role="tape-lane"${compactMark ? ` role="group" aria-label="${escapeHTML(label)}"` : ''}>${compactMark ? `<span title="${escapeHTML(label)}">${laneName}</span>` : nameHTML(label)}
       <div class="te-tape-track">${monthBands}${bands}${peaks}${gapBand}${resets}${marks}</div></div>`;
   }).join('');
   if (!html) return '';

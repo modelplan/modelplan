@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { fitName } from './label.js';
 import { teModelWords } from '../../strings/te/models.js';
 import { effortMark } from './dot.js';
 import type { ModelKey } from './quota.js';
@@ -274,13 +275,19 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   }
   const tipOf = (key: ModelKey, shown: Point[]) => shown.find(point => point.effort === key.current);
   // 3D: each model names itself beside the top of its pole with its current tier (D26 map3d19, focus first).
-  const nameText = (key: ModelKey) => key.model.name + ' ' + (key.current === key.model.recommended ? '★' : '') + effortMark(key.current);
+  const tierSuffix = (key: ModelKey) => wireframe ?
+    ' ' + (key.current === key.model.recommended ? '★' : '') + effortMark(key.current) : '';
+  // Leave room on either side of a marker for the label gap.
+  const labelWidth = (409 - 32) / 2 - 12;
+  const labels = new Map(seriesData.map(({ key }) => [
+    key, fitName(key.model.name, tierSuffix(key), text => labelMetrics(text, true).width <= labelWidth),
+  ]));
   const names = new Map<ModelKey, Annotation>();
   if (wireframe) for (const { key, shown } of seriesData) {
     const tip = tipOf(key, shown);
     if (!tip) continue;
     const [x, y] = at(tip);
-    const layout = placeBox(nameText(key), [[x + 10, y - 8, 'start'], [x - 10, y - 8, 'end'], [x, y - 21, 'middle'], [x + 10, y + 6, 'start'],
+    const layout = placeBox(labels.get(key)!, [[x + 10, y - 8, 'start'], [x - 10, y - 8, 'end'], [x, y - 21, 'middle'], [x + 10, y + 6, 'start'],
       [x - 10, y + 6, 'end'], [x + 10, y - 20, 'start'], [x - 10, y - 20, 'end']], key === chosen, key === chosen);
     if (layout) names.set(key, layout);
   }
@@ -307,13 +314,13 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   let selectedName: Annotation | undefined;
   const selectedShown = selectedSeries?.shown;
   if (!wireframe && chosen && selectedShown?.length) {
-    for (let index = selectedShown.length - 1; index >= 0 && !selectedName; index--) selectedName = place(chosen.model.name, selectedShown[index], chosen, true);
+    for (let index = selectedShown.length - 1; index >= 0 && !selectedName; index--) selectedName = place(labels.get(chosen)!, selectedShown[index], chosen, true);
     if (!selectedName) {
       const forcedPlaces = [...selectedShown].reverse().flatMap((point): Candidate[] => {
         const [x, y] = at(point);
         return [[x + 9, y - 8, 'start'], [x - 9, y - 8, 'end'], [x, y - 14, 'middle'], [x + 9, y + 14, 'start'], [x - 9, y + 14, 'end'], [x, y + 20, 'middle']];
       });
-      selectedName = placeBox(chosen.model.name, forcedPlaces, true, true);
+      selectedName = placeBox(labels.get(chosen)!, forcedPlaces, true, true);
     }
   }
   placeTiers(orderedTiers.filter(point => point.effort !== chosen?.current && point.effort !== chosen?.model.recommended));
@@ -339,9 +346,13 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
           class="${current && !wireframe ? 'current' : previewed ? 'preview' : ''}"${previewed ? ' data-role="te-preview-point"' : ''}/>
         ${recommended ? '<g data-role="te-recommended-point">' : ''}${annotation}${recommended ? '</g>' : ''}</g>`;
     }).join('');
-    const position = wireframe ? names.get(key) : focus ? selectedName : place(key.model.name, shown[shown.length - 1], key, true);
-    const name = position ? leaderHTML(position) + label(position.x, position.y, html(wireframe ? nameText(key) : key.model.name),
-      'class="model-name"' + (position.forced ? ' data-forced="true"' : '') + ' ' + anchorHTML(position)) : '';
+    const printed = labels.get(key)!;
+    const full = key.model.name + tierSuffix(key);
+    const position = wireframe ? names.get(key) : focus ? selectedName : place(printed, shown[shown.length - 1], key, true);
+    const name = position ? leaderHTML(position) + label(position.x, position.y, html(printed) +
+      (printed === full ? '' : `<title>${html(full)}</title>`),
+      'class="model-name"' + (printed === full ? '' : ` aria-label="${html(full)}"`) +
+      (position.forced ? ' data-forced="true"' : '') + ' ' + anchorHTML(position)) : '';
     const tip = rocketTip(key, shown);
     const [tipX, tipY] = tip ? at(tip) : [0, 0];
     const [floorX, floorY] = tip ? at(tip, 0) : [0, 0];

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { nameHTML } from '../label.js';
 import { cardFacts } from '../../../calendar-data.js';
 import { moneyText } from '../../../prototype-data-adapter.js';
 import { teCommonWords, tePageNames, teRangeNames } from '../../../strings/te/common.js';
@@ -181,7 +182,7 @@ function forecastConclusion(c: TE, row: QuotaRow, window: QuotaWindow, now: numb
   const compact = teEarlyRunOut(locale, '', time).detail;
   const name = selected ? '' : c.local(row.row.name) + ' ';
   return `<h2 class="te-quota-conclusion te-run-out-conclusion" title="${html(name + detail + basis)}"><i aria-hidden="true"></i>${
-    name ? `<b>${html(name)}</b>` : ''}<span data-role="deck-run-out" title="${html(detail)}" data-compact="${html(compact)}">${html(detail)}</span><small>${html(basis)}</small></h2>`;
+    name ? nameHTML(name.trimEnd(), 'b') + ' ' : ''}<span data-role="deck-run-out" title="${html(detail)}" data-compact="${html(compact)}">${html(detail)}</span><small>${html(basis)}</small></h2>`;
 }
 
 export function conclusions(c: TE, selected: QuotaRow | undefined, visible: QuotaRow[], now: number, waiting: boolean) {
@@ -267,8 +268,8 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
     const reserve = !c.glance && c.model && row.account ? cardFacts(c.model.data, { key: row.id, row: row.row, account: row.account, unstable: false }, now) : null;
     const status = observe(c, row, now) || [plan, reserve?.count ? teReserveText(c.appearance.locale, reserve.count) : ''].filter(Boolean).join(' · ');
     const summary = `<strong>${rowBrand(c, row)}<span>
-        <span class="te-reading-name" title="${html(name)}">${html(name)}</span>
-        <small title="${html(status)}">${html(status)}</small></span></strong>`;
+        ${nameHTML(name, 'span', 'te-reading-name')}
+        ${nameHTML(status, 'small')}</span></strong>`;
     const readingClass = 'te-reading' + (row.stale ? ' stale' : '');
     if (c.glance && !row.consent) return glanceRowHTML(c, row, summary, now, glanceUsage?.get(row.id));
     if (selected && !row.consent) {
@@ -282,9 +283,7 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
       `<span class="te-value te-payg-value te-payg-copy"><span class="te-reading-clip"><b>${c.text('payAsYouGo')}</b></span><small>${c.text('noReset')}</small></span>`] : null;
     const { fields, tightest } = quotaHomeSlots(row.windows);
     const key = selected || c.glance ? '' : ` data-lcd-key="${index}"`;
-    // The signed mock lets a name or plan line use the empty 5-hour cell beside it; with a reading there it ellipsizes.
-    const spill = usage && !row.consent && !payg && !fields[0] ? ' te-home-first-empty' : '';
-    return `<div role="row" class="${readingClass}${usage ? ' te-quota-home-row' : ''}${spill}"${key}>${key ? '<i class="te-home-tick" data-role="quota-home-tick" aria-hidden="true"></i>' : ''}${summary}
+    return `<div role="row" class="${readingClass}${usage ? ' te-quota-home-row' : ''}"${key}>${key ? '<i class="te-home-tick" data-role="quota-home-tick" aria-hidden="true"></i>' : ''}${summary}
         ${row.consent ? `<button type="button" class="te-consent-link"
           data-act="consent-review:${html(row.row.id)}">${c.text('consentHint')}
           ${consentLocationsHTML(c, row.row.id)}</button>` :
@@ -305,7 +304,7 @@ export function createQuotaPage(): TEPage {
         labels: !c.glance && !v.selected && !v.firstRun && !v.focusedTool ?
           `<div class="te-column-labels te-quota-home-labels"><span></span><small>${c.text('fiveHours')}</small><small>${c.text('week')}</small>
             <small data-role="quota-home-usage-header">${tePageNames[v.appearance.locale][1]} · ${teRangeNames[v.appearance.locale][v.range]}</small></div>` : '',
-        header: plan ? () => `<small class="te-home-plan" title="${html(plan)}">${html(plan)}</small>` : undefined,
+        header: plan ? () => nameHTML(plan, 'small', 'te-home-plan') : undefined,
         get top() { const counted = countedDay(v.model?.data.calculatedOn); return quotaRowsHTML(c, v.selected, v.visible, v.now, sameLocalDay(new Date(v.now), new Date(counted)), counted); },
         get lower() { return conclusions(c, v.selected, [...v.visible], v.now, v.firstRun); },
       };
