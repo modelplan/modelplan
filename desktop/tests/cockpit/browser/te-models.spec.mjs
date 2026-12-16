@@ -200,7 +200,7 @@ test('D791: with no known current effort the knob turns from the recommended one
   // The live-only model turns too.
   await keys.nth(2).click();
   await expect(keys.nth(2)).toHaveAttribute('aria-pressed', 'true');
-  // Without a recommendation there is nothing to turn from: the knob is locked.
+  // An incomplete delivery omits this model’s comparison ladder.
   comparisons.fallbackLadders = comparisons.fallbackLadders.filter(ladder => ladder.model !== models[2].id);
   expect(await receive('display', { data })).toBe(true);
   await expect(dial).toBeDisabled();
@@ -212,6 +212,62 @@ test('D791: with no known current effort the knob turns from the recommended one
   expect(await receive('display', { data: withEffortComparisons(known) })).toBe(true);
   await expect(heading).toHaveText(/^Current H /);
   await expect(page.locator('[data-role=te-detent].observed')).toHaveText('H');
+});
+
+test('P1 hidden member leaves the visible model’s recommended preview available', async ({ page }) => {
+  const { data, models, session } = ownerModels();
+  const hidden = '1122334455667788';
+  const claude = data.projection.rows.find(row => row.id === 'claude');
+  claude.accounts[0].subscriptionRef = hidden;
+  claude.accounts[0].accountLocator = hidden;
+  data.subscriptions.push({ subscriptionRef: hidden, accounts: [{ tool: 'claude', account: claude.accounts[0] }] });
+  data.details.recentSessions.push({ ...session(models[3].id, 3, '2026-11-04T12:18:00Z', 'max', 500), subscriptionRef: hidden, source: 'claude' });
+  withoutCurrentEfforts(data);
+  const receive = await openOwnerModels(page, data);
+  const dial = page.getByRole('button', { name: 'Effort preview' });
+  await expect(dial).toBeEnabled();
+  await expect(page.getByTitle(models[3].name, { exact: true })).toBeVisible();
+  expect(await receive('appearance', { ...appearance, theme: 'day', reduceMotion: true, hiddenMembers: [hidden] })).toBe(true);
+  await expect(page.getByTitle(models[3].name, { exact: true })).toHaveCount(0);
+  await expect(page.getByTitle(models[0].name, { exact: true })).toBeVisible();
+  await expect(dial).toBeEnabled();
+  await dial.press('ArrowRight');
+  await expect(page.locator('.te-lower h2')).toHaveText('Preview H ' + models[0].name);
+  await expect(page.locator('.te-lower p')).toContainText('relative to recommended M');
+  await expect(page.locator('.te-dial-lamp.observed')).toHaveCount(0);
+});
+
+test('P1 published detents work without a recommendation in All, a subscription, and More', async ({ page }) => {
+  const { data, models, session } = ownerModels();
+  for (const [i, model] of models.entries()) {
+    model.recommended = '';
+    model.efforts = model.efforts.filter(level => ['low', 'high'].includes(level.effort));
+    model.efforts.forEach(level => { level.star = false; });
+    if (i > 1) data.details.recentSessions.push(session(model.id, i, '2026-11-04T12:18:00Z', '', 500 - i));
+  }
+  withoutCurrentEfforts(data);
+  data.details.effortComparisons.fallbackLadders = models.map(model => ({
+    model: model.id, current: '', efforts: ['low', 'high'], targets: [],
+  }));
+  await openOwnerModels(page, data);
+  const dial = page.getByRole('button', { name: 'Effort preview' });
+  const keys = page.locator('[data-role=te-detent-key]');
+  for (const scope of ['All', 'subscription']) {
+    if (scope === 'subscription') await page.locator('[data-role=te-subscription]').first().click();
+    await expect(dial).toBeEnabled();
+    await expect(keys.nth(1)).toBeDisabled();
+    await keys.nth(2).click();
+    await expect(page.locator('.te-lower h2')).toHaveText('Preview H ' + models[0].name);
+    await expect(page.locator('[data-role=comparison-value]')).toHaveText(['—', '—', '—']);
+    await expect(page.locator('.te-dial-lamp.observed')).toHaveCount(0);
+    await expect(page.locator('.te-dial-lamp.preview')).toHaveAttribute('data-level', 'H');
+  }
+  await page.locator('[data-role=te-model-key]').last().click();
+  await page.getByRole('button', { name: models[3].name, exact: true }).click();
+  await expect(dial).toBeEnabled();
+  await dial.press('ArrowLeft');
+  await expect(page.locator('.te-lower h2')).toHaveText('Preview L ' + models[3].name);
+  await expect(page.locator('[data-role=comparison-value]')).toHaveText(['—', '—', '—']);
 });
 
 test('D697 and D698: the Models key opens the effort ladder, toggles its wireframe, and previews without applying an effort', async ({ page }) => {
@@ -420,7 +476,7 @@ async function openOwnerModels(page, data, theme = 'day', range = '30d') {
   await page.clock.setFixedTime(now);
   await page.goto('/?skin=te&pageId=' + pageId);
   const send = commands();
-  const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
+  const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw) || window.modelPlanCockpit.reject(), send(type, payload));
   expect(await receive('load', { appearance: { ...appearance, theme, reduceMotion: true }, shell: { ...shell, range } })).toBe(true);
   expect(await receive('display', { data })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);

@@ -42,7 +42,7 @@ export function select(c: TE, index: number) {
 export const dialModel = (c: TE) => c.models.find(entry => entry.model.id === c.modelID);
 
 function previewEffort(c: TE, key: ModelKey | undefined, effort: string) {
-  if (!key?.base || !key.ladder?.efforts.includes(effort) || effort === (c.preview ?? key.base)) return;
+  if (!key?.ladder?.efforts.includes(effort) || effort === (c.preview ?? key.base)) return;
   // The native knob gives its own haptic.
   if (!c.hardware && !c.appearance.reduceMotion && (c.appearance.teMotionOff || !c.reduced.matches)) c.actions.action('deckDetent');
   c.preview = effort === key.base ? null : effort;
@@ -52,10 +52,9 @@ function previewEffort(c: TE, key: ModelKey | undefined, effort: string) {
 
 export function stepDial(c: TE, step: number) {
   const key = dialModel(c);
-  if (!key?.ladder || !key.base) return;
+  if (!key?.ladder) return;
   const levels = key.ladder.efforts;
-  const current = levels.indexOf(c.preview ?? key.base);
-  if (current < 0) return;
+  const current = levels.indexOf(c.preview ?? key.base ?? 'high');
   const next = levels[Math.min(levels.length - 1, Math.max(0, current + step))];
   if (next) previewEffort(c, key, next);
 }
@@ -330,7 +329,10 @@ export function wireInput(c: TE) {
   let drag: { pointer: number; x: number; y: number; centerX: number; centerY: number; scale: number;
     initial: number; model: string; subject: string; moved: boolean; hold?: Animation } | null = null;
   /** What the knob turns: the page has moved on when this differs from where the drag began. */
-  const subject = () => JSON.stringify([c.scope, c.modelID, dialModel(c)?.current ?? null, dialModel(c)?.base ?? null]);
+  const subject = () => {
+    const key = dialModel(c);
+    return JSON.stringify([c.scope, c.modelID, key?.current, key?.base, key?.ladder?.efforts]);
+  };
   const refreshed = c.refresh;
   c.refresh = () => { refreshed(); if (drag && drag.subject !== subject()) release(); };
   const release = () => {
@@ -346,10 +348,9 @@ export function wireInput(c: TE) {
   c.endKnobDrag = cancelDrag;
   dial.addEventListener('pointerdown', event => {
     const key = dialModel(c);
-    if (!canTurn() || !event.isTrusted || event.button !== 0 || !key?.ladder || !key.base || drag) return;
+    if (!canTurn() || !event.isTrusted || event.button !== 0 || !key?.ladder || drag) return;
     const rect = dial.getBoundingClientRect();
-    const initial = key.ladder.efforts.indexOf(c.preview ?? key.base);
-    if (initial < 0) return;
+    const initial = Math.max(0, key.ladder.efforts.indexOf(c.preview ?? key.base ?? 'high'));
     event.stopPropagation();
     event.preventDefault();
     drag = { pointer: event.pointerId, x: event.clientX, y: event.clientY, centerX: rect.x + rect.width / 2,

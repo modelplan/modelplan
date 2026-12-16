@@ -12,25 +12,24 @@ func noted(s *PerfSession, model, effort string, at time.Time) {
 	s.noteRequest(request{cfg: config{model: model, effort: effort}, end: at})
 }
 
-// A session keeps each model's newest request, to the minute; a newer request that reported no effort replaces one that did.
+// A session keeps each model's newest exactly dated request; a newer request that reported no effort replaces one that did.
 func TestSessionKeepsEachModelsNewestRequest(t *testing.T) {
 	at := time.Date(2026, 12, 1, 10, 0, 20, 0, time.UTC)
 	var s PerfSession
 	noted(&s, "a", "low", at)
 	noted(&s, "a", "high", at.Add(20*time.Second))
-	noted(&s, "a", "max", at.Add(-time.Hour))
+	noted(&s, "a", "max", at.Add(5*time.Second))
 	noted(&s, "b", "xhigh", at)
 	noted(&s, "b", "", at.Add(time.Hour))
 	noted(&s, "c", "low", time.Time{})
-	minute := at.Truncate(time.Minute)
-	want := []SessionRequest{{Model: "a", Effort: "high", At: minute}, {Model: "b", At: minute.Add(time.Hour)}}
+	want := []SessionRequest{{Model: "a", Effort: "high", At: at.Add(20 * time.Second), Exact: true}, {Model: "b", At: at.Add(time.Hour), Exact: true}}
 	if !reflect.DeepEqual(s.LastRequests, want) {
 		t.Fatalf("%+v", s.LastRequests)
 	}
 	for i := 0; i < 2*maxSessionRequests; i++ {
 		noted(&s, string(rune('A'+i)), "low", at.Add(time.Duration(i+2)*time.Hour))
 	}
-	if len(s.LastRequests) != maxSessionRequests || s.LastRequests[len(s.LastRequests)-1].At.Before(at.Add(time.Duration(maxSessionRequests+2)*time.Hour).Truncate(time.Minute)) {
+	if len(s.LastRequests) != maxSessionRequests || s.LastRequests[len(s.LastRequests)-1].At.Before(at.Add(time.Duration(maxSessionRequests+2)*time.Hour)) {
 		t.Fatalf("the cap keeps the newest: %+v", s.LastRequests)
 	}
 }
@@ -53,6 +52,21 @@ func TestSessionRequestAgesOutAndIsUndone(t *testing.T) {
 	s.dropRequest(request{cfg: config{model: "a", effort: "high"}, end: recent.Add(20 * time.Second)})
 	if len(s.LastRequests) != 0 {
 		t.Fatalf("%+v", s.LastRequests)
+	}
+}
+
+func TestSessionRequestLegacyOverlapAndExactRemoval(t *testing.T) {
+	minute := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	s := PerfSession{LastRequests: []SessionRequest{{Model: "a", Effort: "low", At: minute}}}
+	at := minute.Add(20 * time.Second)
+	noted(&s, "a", "low", at)
+	s.dropRequest(request{cfg: config{model: "a", effort: "low"}, end: at.Add(time.Second)})
+	if len(s.LastRequests) != 1 || s.LastRequests[0].MinuteOnly() || !s.LastRequests[0].At.Equal(at) {
+		t.Fatalf("a different request must only clear potentially matching legacy evidence: %+v", s.LastRequests)
+	}
+	s.dropRequest(request{cfg: config{model: "a", effort: "low"}, end: at})
+	if len(s.LastRequests) != 0 {
+		t.Fatalf("the exact request survived undo: %+v", s.LastRequests)
 	}
 }
 

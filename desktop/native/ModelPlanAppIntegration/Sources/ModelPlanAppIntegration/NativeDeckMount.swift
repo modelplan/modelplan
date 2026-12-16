@@ -114,7 +114,8 @@ import WebKit
             lamps.append(.init(partId: "tier-lamp-" + code.lowercased(),
                                state: current ? .orange : (preview ? .white : .off)))
         }
-        let level = (frame.previewTier ?? frame.currentTier).flatMap { TEEffortLevel(code: $0.rawValue) }
+        let tier = frame.previewTier ?? frame.currentTier ?? frame.recommendedTier
+        let level = tier.flatMap { TEEffortLevel(code: $0.rawValue) }
         let hardware = HardwareFrame(context: frame.context, viewRevision: frame.viewRevision, lamps: lamps,
                                      disabled: frame.disabled, a11ySummary: frame.a11ySummary)
         controls.range = frame.sliderPosition

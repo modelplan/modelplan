@@ -43,7 +43,7 @@ async function open(page, { native, name = 'normal', load = {}, data: given }) {
       { ...mounted.view, render: (data, now) => skin.render(deckModel(data, now)) }, () => crypto.randomUUID());
     root.addEventListener('cockpit-deadline', () => bridge.deadlineChanged());
     bridge.documentHidden(false); bridge.ready();
-    window.receive = raw => bridge.receive(raw, { origin: location.origin, isMainFrame: true });
+    window.receive = raw => bridge.receive(raw, { origin: location.origin, isMainFrame: true }) || bridge.lastReject;
     window.hardware = skin.hardware;
   }, { native, pageId });
   const send = commands();
@@ -437,6 +437,32 @@ test('with no known current effort the frame leaves the knob free, names no curr
   const after = await lastFrame(page);
   expect(after.previewTier).toBe('MAX');
   expect(after).not.toHaveProperty('currentTier');
+});
+
+test('without a recommendation the native frame still accepts published tiers for preview', async ({ page }) => {
+  const { data } = fixture('normal');
+  for (const model of [...data.details.publication.models, ...data.details.publishedModels ?? []]) {
+    model.recommended = '';
+    model.efforts = model.efforts.filter(level => ['low', 'high'].includes(level.effort));
+    model.efforts.forEach(level => { level.star = false; });
+  }
+  withoutCurrentEfforts(data);
+  data.details.effortComparisons.fallbackLadders = data.details.publication.models.map(model => ({
+    model: model.id, current: '', efforts: model.efforts.map(level => level.effort), targets: [],
+  }));
+  const deck = await open(page, { native: true, data });
+  const frame = await lastFrame(page);
+  expect(frame.disabled.map(({ partId }) => partId).filter(id => id.startsWith('knob'))).toEqual(['knob-tier-m', 'knob-tier-xh', 'knob-tier-max']);
+  expect(frame).not.toHaveProperty('currentTier');
+  expect(frame).not.toHaveProperty('recommendedTier');
+  await deck.do.tier(2);
+  expect(await lastFrame(page)).toHaveProperty('previewTier', 'H');
+  expect(await lastFrame(page)).not.toHaveProperty('currentTier');
+  await expect(page.locator('[data-role=comparison-value]')).toHaveText(['—', '—', '—']);
+  await deck.do.holdStart();
+  expect(await lastFrame(page)).not.toHaveProperty('previewTier');
+  await deck.do.holdEnd();
+  expect(await lastFrame(page)).toHaveProperty('previewTier', 'H');
 });
 
 test('a tier the model does not publish is named and refused', async ({ page }) => {

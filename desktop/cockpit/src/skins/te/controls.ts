@@ -72,7 +72,7 @@ export function buildControls(c: TE) {
 /** The dial, its detent scale and the finish of the deck; returns the effort shown on the dial. */
 export function paintDial(c: TE, key: ModelKey | undefined) {
   const dial = c.get<HTMLButtonElement>('te-dial');
-  dial.disabled = !key?.base || !key.ladder?.efforts.includes(key.base);
+  dial.disabled = !key?.ladder?.efforts.some(effort => detents.some(([, , tier]) => effort === tier));
   dial.setAttribute('aria-label', c.text('preview'));
   const displayedEffort = (!c.holdingDial ? c.preview : null) ?? key?.base ?? null;
   const detent = detents.findIndex(([label]) => label === effortMark(displayedEffort));

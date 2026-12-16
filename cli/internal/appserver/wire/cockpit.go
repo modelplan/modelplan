@@ -74,15 +74,15 @@ type CockpitDetails struct {
 // (deduplicated per thread before ranking). A model's current effort is that of its newest exactly dated request in the
 // scope, whatever its age, when the publication lists that effort for the model; otherwise null. Day totals only rank,
 // and the ★ recommendation and approximate (dated fallback) models are never a current effort. Ladders hold the values
-// per model and current effort; FallbackLadders those of the models with no known one.
+// per model and current effort. FallbackLadders can be used in a scope without a known current effort.
 type CockpitEffortComparisons struct {
 	PublicationID string                   `json:"publicationId" schema:"minLength=1,maxLength=128"`
 	Today         []CockpitComparisonScope `json:"today" schema:"maxItems=129"`
 	Recent7d      []CockpitComparisonScope `json:"recent7d" schema:"maxItems=129"`
 	Recent30d     []CockpitComparisonScope `json:"recent30d" schema:"maxItems=129"`
 	Ladders       []CockpitEffortLadder    `json:"ladders" schema:"maxItems=1024"`
-	// FallbackLadders: one per listed model without a known current effort whose publication recommends one. Current is
-	// empty and Baseline names what the values compare against. A model in neither list has no ladder to turn through.
+	// FallbackLadders has one scope-independent ladder per listed model with published efforts. Current is
+	// empty and Baseline, when present, is the publication's recommendation.
 	FallbackLadders []CockpitEffortLadder `json:"fallbackLadders,omitempty" schema:"maxItems=256" null:"forbidden"`
 	// Truncated: subscription scopes were left out to keep the field within its budget ("all" never is). A missing
 	// scope has no comparison; the client shows none for it.
@@ -101,7 +101,7 @@ type CockpitComparisonScope struct {
 }
 
 // CockpitComparisonModel is a published model ID, or "unknown" with ModelDisplay for a model the publication does
-// not list. Current is null when no reliable current effort is known: the model is still listed, without a comparison.
+// not list. Current is null when no reliable current effort is known: the model is still listed and may use a fallback ladder.
 type CockpitComparisonModel struct {
 	Model        string                `json:"model" schema:"minLength=1,maxLength=128"`
 	ModelDisplay *string               `json:"modelDisplay,omitempty" null:"forbidden" schema:"minLength=1,maxLength=48"`
@@ -110,7 +110,7 @@ type CockpitComparisonModel struct {
 }
 
 // CockpitCurrentEffort is the baseline's evidence: the effort, its basis ("live": a live session record; "history": the
-// newest recorded request, when that is newer), which tool, and when (history to the minute).
+// newest recorded request, when that is newer), which tool, and when (legacy history can be rounded to the minute).
 type CockpitCurrentEffort struct {
 	Effort     string    `json:"effort" schema:"minLength=1,maxLength=64"`
 	Basis      string    `json:"basis"` // live | history
@@ -120,7 +120,7 @@ type CockpitCurrentEffort struct {
 
 // CockpitEffortLadder: Efforts is the model's published effort order (the knob's stops); Targets has one comparison
 // per effort in that order, each against Current. With no known current effort Current is empty and each is against
-// Baseline, which a client must not show as current.
+// Baseline, which a client must not show as current. With neither, Targets is empty.
 type CockpitEffortLadder struct {
 	Model    string                    `json:"model" schema:"minLength=1,maxLength=128"`
 	Current  string                    `json:"current" schema:"maxLength=64"`

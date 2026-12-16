@@ -264,6 +264,9 @@ test('AUD-08 macrevb-1872-3: with the host subscription list, a drag in All goes
   await expect(page.getByRole('table')).toHaveAccessibleName('Quota · All');
   const dial = page.locator('[data-role=te-dial]');
   await expect(dial).toBeEnabled();
+  // Keep the pointer coordinates from the settled deck, after the opening scale animation.
+  await page.locator('[data-role=te-deck]').evaluate(deck =>
+    Promise.all(deck.getAnimations().map(animation => animation.finished)));
   const box = await dial.boundingBox();
   const x = box.x + box.width / 2, y = box.y + box.height / 2;
   const heading = page.getByRole('heading', { name: /^Preview / });

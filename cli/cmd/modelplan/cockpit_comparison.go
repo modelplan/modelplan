@@ -33,9 +33,9 @@ type comparisonEntry struct {
 // subscription) it ranks the models by their total tokens, taken from the full scoped aggregates (every thread once,
 // before any list is capped), and picks each model's current effort: that of its newest exactly dated request
 // (cockpit_current_effort.go). Day totals only rank, and dated fallback (≈) models are never observed. Then each model
-// and current effort gets one K1 comparison per published effort; a model with no known current effort gets them against
-// its ★ recommendation, in FallbackLadders and marked as such. Nil without a verified client publication or
-// local history.
+// and current effort gets one K1 comparison per published effort. A scope without a current effort can use
+// FallbackLadders, which carry the public recommendation or just detents when there is no recommendation.
+// Nil without a verified client publication or local history.
 func cockpitComparisons(perf speed.PerfView, published *digest.Digest, sources map[string]bool, verified map[string]bool) *wire.CockpitEffortComparisons {
 	if published == nil || published.Source != digest.ComponentClient || published.PublicationID == "" || len(published.PublicationID) > 128 || !perf.OK {
 		return nil
@@ -138,11 +138,10 @@ func cockpitComparisons(perf speed.PerfView, published *digest.Digest, sources m
 								ladders[key] = true
 								out.Ladders = append(out.Ladders, cockpitEffortLadder(e.model, e.latest.effort))
 							}
-						} else if key := [2]string{e.key, ""}; e.model != nil && !ladders[key] {
+						}
+						if key := [2]string{e.key, ""}; e.model != nil && len(e.model.Efforts) != 0 && !ladders[key] {
 							ladders[key] = true
-							if ladder, ok := cockpitFallbackLadder(e.model); ok {
-								out.FallbackLadders = append(out.FallbackLadders, ladder)
-							}
+							out.FallbackLadders = append(out.FallbackLadders, cockpitFallbackLadder(e.model))
 						}
 						models = append(models, m)
 					}
@@ -299,8 +298,11 @@ func cockpitEffortLadder(m *digest.Model, current string) wire.CockpitEffortLadd
 		if len(out.Efforts) == 32 {
 			break
 		}
-		c := digest.CompareEfforts(m, current, e.Effort)
 		out.Efforts = append(out.Efforts, e.Effort)
+		if current == "" {
+			continue
+		}
+		c := digest.CompareEfforts(m, current, e.Effort)
 		out.Targets = append(out.Targets, wire.CockpitEffortComparison{Effort: e.Effort, AbilityBaseline: c.AbilityBaseline, AbilityTarget: c.AbilityTarget,
 			AbilityDelta: c.AbilityDelta, AbilityRelative: c.AbilityRelative, AbilityPercent: c.AbilityPercent, CostCurrent: c.CostCurrent,
 			CostTarget: c.CostTarget, CostRatio: c.CostRatio, TimeCurrent: c.TimeCurrent, TimeTarget: c.TimeTarget, SpeedRatio: c.SpeedRatio})

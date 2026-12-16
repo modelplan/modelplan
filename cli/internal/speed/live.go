@@ -613,12 +613,12 @@ func (l *PerfLedger) pruneLive(now time.Time) {
 }
 
 // LiveSessions is the session list: every running session and the newest LiveIdleMax idle ones.
-func (v PerfView) LiveSessions() []LiveSession { return v.liveSessions(LiveIdleMax) }
+func (v PerfView) LiveSessions() []LiveSession { return v.liveSessions(LiveIdleMax, false) }
 
 // LiveEvidence is every live record, for reading what each thread last ran under. It is not a list to show.
-func (v PerfView) LiveEvidence() []LiveSession { return v.liveSessions(maxLive) }
+func (v PerfView) LiveEvidence() []LiveSession { return v.liveSessions(maxLive, true) }
 
-func (v PerfView) liveSessions(idleMax int) []LiveSession {
+func (v PerfView) liveSessions(idleMax int, requestTime bool) []LiveSession {
 	out := []LiveSession{}
 	if !v.OK || !v.Recording {
 		return out
@@ -646,7 +646,10 @@ func (v PerfView) liveSessions(idleMax int) []LiveSession {
 				a.Phase = "finished"
 			}
 			x.Activity = &a
-			x.LastAt = a.RecordAt
+			// Lifecycle records can date a status change without recording a request.
+			if !requestTime {
+				x.LastAt = a.RecordAt
+			}
 			if a.Phase == "finished" {
 				x.Status = "idle"
 			} else {

@@ -248,7 +248,7 @@ func TestKnobCurrentEffortHasNoDayLimit(t *testing.T) {
 	r.observeLive()
 	got := r.read()
 	got.known(t, "alpha", "xhigh", "history")
-	if m := got.model(t, "all", "alpha"); !m.Current.ObservedAt.Equal(at.Truncate(time.Minute)) || m.Current.Source != "codex" {
+	if m := got.model(t, "all", "alpha"); !m.Current.ObservedAt.Equal(at) || m.Current.Source != "codex" {
 		t.Fatalf("evidence: %+v", *m.Current)
 	}
 }
@@ -321,10 +321,18 @@ func TestKnobNothingKnownFallsBackToTheRecommendedEffort(t *testing.T) {
 	got := r.read()
 	got.unknown(t, "alpha", "high")
 	got.unknown(t, "bravo", "medium")
-	// Nothing is published to stand in for Charlie, so it has no ladder and its knob stays locked.
-	if got.model(t, "all", "charlie").Current != nil || len(got.FallbackLadders) != 2 || len(got.Ladders) != 0 {
-		t.Fatalf("%+v", got)
+	if got.model(t, "all", "charlie").Current != nil {
+		t.Fatal("Charlie has no dated effort")
 	}
+	for _, ladder := range got.FallbackLadders {
+		if ladder.Model == "charlie" {
+			if ladder.Current != "" || ladder.Baseline != nil || len(ladder.Efforts) == 0 || len(ladder.Targets) != 0 {
+				t.Fatalf("Charlie should publish only detents: %+v", ladder)
+			}
+			return
+		}
+	}
+	t.Fatal("Charlie lost its published detents")
 }
 
 func TestKnobTwoThreadsInTheNewestMinute(t *testing.T) {
@@ -337,7 +345,7 @@ func TestKnobTwoThreadsInTheNewestMinute(t *testing.T) {
 	r.codex("bravo-alias", "low", minute.Add(20*time.Second))
 	r.observeCodex()
 	got := r.read()
-	got.unknown(t, "alpha", "high")
+	got.known(t, "alpha", "xhigh", "history")
 	got.known(t, "bravo", "low", "history") // two threads that agree
 }
 
@@ -347,16 +355,17 @@ func TestKnobTwoLiveThreadsInTheNewestMinute(t *testing.T) {
 	r.codex("alpha-alias", "xhigh", minute.Add(40*time.Second))
 	r.codex("alpha-alias", "low", minute.Add(20*time.Second))
 	r.observeLive()
-	r.read().unknown(t, "alpha", "high")
+	r.read().known(t, "alpha", "xhigh", "live")
 }
 
 func TestKnobLiveOrHistoryWhicheverIsNewer(t *testing.T) {
 	r := newKnobRig(t, 10*24*time.Hour)
-	quiet := r.codex("alpha-alias", "low", r.now.Add(-3*time.Hour))
+	minute := r.now.Add(-2 * time.Hour).Truncate(time.Minute)
+	quiet := r.codex("alpha-alias", "low", minute.Add(20*time.Second))
 	if err := speed.ObserveLive(r.cache, []speed.LiveLog{{Path: quiet, Source: "codex", Idle: true}}, false, nil, r.now); err != nil {
 		t.Fatal(err)
 	}
-	newer := r.codex("alpha-alias", "max", r.now.Add(-2*time.Hour))
+	newer := r.codex("alpha-alias", "max", minute.Add(40*time.Second))
 	r.observeCodex()
 	r.read().known(t, "alpha", "max", "history")
 	// The same request as a live record: as new as the history, so live is the basis.
@@ -364,6 +373,63 @@ func TestKnobLiveOrHistoryWhicheverIsNewer(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.read().known(t, "alpha", "max", "live")
+}
+
+// A lifecycle record can update the session's display time without dating a new model request.
+func TestKnobActivityDoesNotRedateAnOlderRequest(t *testing.T) {
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.Local)
+	old := now.Add(-50 * time.Second)
+	newer := now.Add(-30 * time.Second)
+	s := k2Session("1000000000000001", "codex", k2X, "alpha-alias", "max", newer, 100)
+	s.LastRequests = []speed.SessionRequest{{Model: "alpha-alias", Effort: "max", At: newer, Exact: true}}
+	view := k2View(now, s)
+	live := k2Live("1000000000000002", k2X, "alpha-alias", "low", old)
+	live.Activity = &speed.TurnActivity{Phase: "waiting", RecordAt: now.Add(-time.Second), ExpiresAt: now.Add(time.Minute)}
+	view.Ledger.Live = []speed.LiveRecord{live}
+	got := cockpitComparisons(view, k2Digest(), k2Sources, k2Verified)
+	for _, scope := range []string{"all", k2X} {
+		k2Current(t, k2Scope(t, got.Today, scope), "alpha", "max", "history")
+	}
+}
+
+func TestKnobLegacyMinuteRemainsReadableUntilItCannotOrderConflictingEfforts(t *testing.T) {
+	r := newKnobRig(t, 10*24*time.Hour)
+	minute := r.now.Add(-30 * time.Hour).Truncate(time.Minute)
+	r.codex("alpha-alias", "low", minute.Add(20*time.Second))
+	r.observeCodex()
+	ledger, ok := speed.LoadPerf(r.cache)
+	if !ok || len(ledger.Sessions) != 1 || len(ledger.Sessions[0].LastRequests) != 1 {
+		t.Fatal("missing session request")
+	}
+	request := &ledger.Sessions[0].LastRequests[0]
+	request.At, request.Exact = minute, false
+	legacy, err := json.Marshal(ledger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.write(speed.PerfPath(r.cache), string(legacy))
+	r.read().known(t, "alpha", "low", "history")
+
+	r.codex("alpha-alias", "xhigh", minute.Add(40*time.Second))
+	r.observeCodex()
+	r.read().unknown(t, "alpha", "high")
+
+	r.codex("alpha-alias", "max", minute.Add(time.Minute))
+	r.observeCodex()
+	got := r.read()
+	got.known(t, "alpha", "max", "history")
+	if at := got.model(t, "all", "alpha").Current.ObservedAt; !at.Equal(minute.Add(time.Minute)) {
+		t.Fatalf("the request at the exact minute boundary was lost: %s", at)
+	}
+}
+
+func TestKnobExactTieWithConflictingEffortsIsUnknown(t *testing.T) {
+	r := newKnobRig(t, 10*24*time.Hour)
+	at := r.now.Add(-30 * time.Hour)
+	r.codex("alpha-alias", "xhigh", at)
+	r.codex("alpha-alias", "low", at)
+	r.observeCodex()
+	r.read().unknown(t, "alpha", "high")
 }
 
 // A removed source takes its evidence with it, in the write that removes the rest. Claude Code's older request is then

@@ -20,7 +20,7 @@ export function compare(c: TE, key: ModelKey, markCurrent = false) {
   const effort = showing ? c.preview : key.base;
   const words = teModelWords[c.appearance.locale];
   const recommended = !!key.base && !key.current;
-  const target = key.ladder?.targets.find(target => target.effort === effort);
+  const target = key.base ? key.ladder?.targets.find(target => target.effort === effort) : undefined;
   const speed = target?.speedRatio ?? null;
   const measures = [
     [c.text('ability'), abilityChange(target?.abilityPercent), target?.abilityTarget, target?.abilityBaseline],
@@ -36,7 +36,7 @@ export function compare(c: TE, key: ModelKey, markCurrent = false) {
       return `<div><span>${label}</span><strong data-role="comparison-value">${result}</strong>
           ${bar(shown * 100, 12, b == null || scale <= 0 ? undefined : Math.max(0, Math.round(b / scale * 12) - 1))}</div>`;
     }).join('')}</div>
-      <p>${c.text(recommended ? 'compareRecommended' : 'compare')}${effortMark(key.base)}${words.comparisonBasis}</p>`;
+      ${key.base ? `<p>${c.text(recommended ? 'compareRecommended' : 'compare')}${effortMark(key.base)}${words.comparisonBasis}</p>` : ''}`;
 }
 
 export function moreModelsHTML(c: TE) {

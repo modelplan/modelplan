@@ -9,35 +9,44 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/speed"
 )
 
-// comparisonEvidence is one exactly dated request of a model. Effort is the published effort key, or "" when the
+// comparisonEvidence is one dated request of a model. Effort is the published effort key, or "" when the
 // record reported none or one the model's published ladder lacks: such a record is no baseline.
 type comparisonEvidence struct {
 	effort, source, basis string
 	at                    time.Time
+	minuteOnly            bool
 }
 
-// newestEffort is the baseline the evidence establishes, or nil: the newest record's, when it reported a published
-// effort and no other thread reported another (or none) in that minute. No older effort is carried forward.
-func newestEffort(evidence []comparisonEvidence) *comparisonEvidence {
-	var w *comparisonEvidence
-	for i := range evidence {
-		if w == nil || evidence[i].at.After(w.at) {
-			w = &evidence[i]
+// newestEffort chooses the latest request across both sources of evidence. Live wins an exact tie
+// with history. Conflicting exact times within one basis, or overlapping legacy minutes, leave it unknown.
+func newestEffort(live, history []comparisonEvidence) *comparisonEvidence {
+	var winner *comparisonEvidence
+	for _, group := range [][]comparisonEvidence{live, history} {
+		for i := range group {
+			e := &group[i]
+			if winner == nil || e.at.After(winner.at) ||
+				(e.at.Equal(winner.at) && winner.minuteOnly && !e.minuteOnly) {
+				winner = e
+			}
 		}
 	}
-	if w == nil || w.effort == "" {
+	if winner == nil || winner.effort == "" {
 		return nil
 	}
-	for _, e := range evidence {
-		if sameMinute(e.at, w.at) && e.effort != w.effort {
-			return nil
+	for _, group := range [][]comparisonEvidence{live, history} {
+		for _, e := range group {
+			if e.effort == winner.effort {
+				continue
+			}
+			if (e.minuteOnly || winner.minuteOnly) && e.at.Truncate(time.Minute).Equal(winner.at.Truncate(time.Minute)) {
+				return nil
+			}
+			if e.basis == winner.basis && e.at.Equal(winner.at) {
+				return nil
+			}
 		}
 	}
-	return w
-}
-
-func sameMinute(a, b time.Time) bool {
-	return a.Truncate(time.Minute).Equal(b.Truncate(time.Minute))
+	return winner
 }
 
 // effortEvidence holds what dates a model's effort exactly, by scope and model key: the live records, and the newest
@@ -51,9 +60,9 @@ type effortEvidence struct {
 func collectEffortEvidence(view speed.PerfView, live []speed.LiveSession, verified map[string]bool,
 	resolve func(raw, source string) (string, *string, *digest.Model), trusted func(m *digest.Model, effort, status string) string) effortEvidence {
 	out := effortEvidence{live: map[string]map[string][]comparisonEvidence{}, history: map[string]map[string][]comparisonEvidence{}}
-	add := func(into map[string]map[string][]comparisonEvidence, basis, ref, model, source, effort string, at time.Time) {
+	add := func(into map[string]map[string][]comparisonEvidence, basis, ref, model, source, effort string, at time.Time, minuteOnly bool) {
 		id, _, m := resolve(model, source)
-		if m == nil || at.After(view.Now) {
+		if m == nil || at.IsZero() || at.After(view.Now) {
 			return
 		}
 		status := "reported"
@@ -64,15 +73,15 @@ func collectEffortEvidence(view speed.PerfView, live []speed.LiveSession, verifi
 			if into[scope] == nil {
 				into[scope] = map[string][]comparisonEvidence{}
 			}
-			into[scope][id] = append(into[scope][id], comparisonEvidence{effort: trusted(m, effort, status), source: source, basis: basis, at: at})
+			into[scope][id] = append(into[scope][id], comparisonEvidence{effort: trusted(m, effort, status), source: source, basis: basis, at: at, minuteOnly: minuteOnly})
 		}
 	}
 	for _, s := range live {
-		add(out.live, "live", subscriptionOf(s), s.Model, s.Source, s.Effort, s.LastAt)
+		add(out.live, "live", subscriptionOf(s), s.Model, s.Source, s.Effort, s.LastAt, false)
 	}
 	for _, s := range view.Ledger.Sessions {
 		for _, r := range s.LastRequests {
-			add(out.history, "history", s.SubscriptionRef, r.Model, s.Source, r.Effort, r.At)
+			add(out.history, "history", s.SubscriptionRef, r.Model, s.Source, r.Effort, r.At, r.MinuteOnly())
 		}
 	}
 	return out
@@ -96,36 +105,23 @@ func evidenceScopes(ref string, verified map[string]bool) []string {
 	return []string{"all", ref}
 }
 
-// current is the model's current effort in scope, or nil. Live records decide when they are as new as the history (to
-// the minute, which is how the history is dated). used is the model's newest recorded day: when that is past the
-// evidence's, a newer request exists whose effort nothing dates.
+// current is the model's current effort in scope. A newer recorded day establishes that there
+// was a more recent request whose effort is unknown.
 func (e effortEvidence) current(scope, id string, used time.Time) *comparisonEvidence {
-	live, history := e.live[scope][id], e.history[scope][id]
-	newest := func(evidence []comparisonEvidence) (at time.Time) {
-		for _, x := range evidence {
-			if x.at.After(at) {
-				at = x.at
-			}
-		}
-		return at
-	}
-	evidence, at := live, newest(live)
-	if h := newest(history); h.Truncate(time.Minute).After(at.Truncate(time.Minute)) {
-		evidence, at = history, h
-	}
-	if at.Local().Format(time.DateOnly) < used.Local().Format(time.DateOnly) {
+	winner := newestEffort(e.live[scope][id], e.history[scope][id])
+	if winner == nil || winner.at.Local().Format(time.DateOnly) < used.Local().Format(time.DateOnly) {
 		return nil
 	}
-	return newestEffort(evidence)
+	return winner
 }
 
-// cockpitFallbackLadder: for a model with no known current effort, its ladder against the published ★ recommendation,
-// marked as such. ok is false when the publication recommends none: there is nothing to turn from.
-func cockpitFallbackLadder(m *digest.Model) (wire.CockpitEffortLadder, bool) {
-	if m.Recommended == "" || m.Effort(m.Recommended) == nil {
-		return wire.CockpitEffortLadder{}, false
+// cockpitFallbackLadder gives published detents a scope-independent comparison when the publication
+// recommends an effort. Models with efforts alone still have detents.
+func cockpitFallbackLadder(m *digest.Model) wire.CockpitEffortLadder {
+	if m.Effort(m.Recommended) == nil {
+		return cockpitEffortLadder(m, "")
 	}
 	out := cockpitEffortLadder(m, m.Recommended)
 	out.Current, out.Baseline = "", &wire.CockpitLadderBaseline{Effort: m.Recommended, Basis: "recommended"}
-	return out, true
+	return out
 }
