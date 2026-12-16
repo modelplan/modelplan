@@ -4,6 +4,7 @@ import { teConsentWords } from '../../../strings/te/consent.js';
 import { teTourWords } from '../../../strings/te/tour.js';
 import type { QuotaLocation } from '../../../first-run-detection.js';
 import { brand } from '../brand.js';
+import { PAGE_SIZE } from '../quota.js';
 import type { TE } from '../state.js';
 import { escapeHTML as html } from '../tape.js';
 
@@ -59,7 +60,12 @@ export function focusedConsentHTML(c: TE) {
 
 export function consentPanel(c: TE) {
   const tool = consentTool(c);
-  if (!tool) return `<h2>${c.text('consentTitle')}</h2><p>${teConsentWords[c.appearance.locale].chooseOne}</p>`;
+  if (!tool) {
+    const words = teConsentWords[c.appearance.locale];
+    const first = pendingTools(c)[c.page * PAGE_SIZE];
+    const primary = c.glance || !first ? '' : `<button type="button" data-primary data-act="consent-settings:${html(first.id)}">${html(words.reviewFirst(first.name))}</button>`;
+    return `<h2>${c.text('consentTitle')}</h2><p>${c.glance ? words.chooseGlance : words.chooseDeck}</p>${primary}`;
+  }
   const sources = consentSources(c, tool.id);
   const locations = sources.length ? sources : detectedLocations(c, tool.id);
   const from = locations.map(source => sourceLabel(c, tool.id, source, false)).filter(Boolean).join(' · ') ||

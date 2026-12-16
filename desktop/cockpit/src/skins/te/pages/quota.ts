@@ -38,7 +38,7 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
   const description = !reset ? '' : overage ? teOverageReset(c.appearance.locale, reset, narrow) :
     teResetText(c.appearance.locale, reset, remaining === 0 && !showLabel);
   const label = showLabel ? c.local(window.wire.label) : '';
-  const unknownReset = !c.glance && !Number.isFinite(window.reset);
+  const unknownReset = !Number.isFinite(window.reset);
   const unit = /^\d+$/.test(number) ? '%' : '';
   const gap = !c.glance && !c.tapeOffset && gapStart(window, row, now) !== null;
   const reading = `<b${unit ? '' : ' class="te-used-up"'}><span data-role="reading-number">${html(number)}<sup>${unit}</sup></span></b>`;
@@ -271,6 +271,7 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
         <small title="${html(status)}">${html(status)}</small></span></strong>`;
     const readingClass = 'te-reading' + (row.stale ? ' stale' : '');
     if (c.glance && !row.consent) return glanceRowHTML(c, row, summary, now, glanceUsage?.get(row.id));
+    if (selected && row.failed) return `<div class="te-reading" role="row">${summary}</div>`;
     if (selected && !row.consent) {
       if (!usage) return `<div class="${readingClass} te-window-list" role="rowgroup">
         <div role="row">${summary}</div>${row.windows.map(window => windowRow(c, window, row, now)).join('')}</div>`;
@@ -280,7 +281,7 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
     const payg = api ? [paygValue(moneyText(row.account?.credits ?? null, c.appearance.locale), c.text('walletBalance')),
       '<span class="te-missing"></span>',
       `<span class="te-value te-payg-value te-payg-copy"><span class="te-reading-clip"><b>${c.text('payAsYouGo')}</b></span><small>${c.text('noReset')}</small></span>`] : null;
-    const { fields, tightest } = quotaHomeSlots(row.windows);
+    const { fields, tightest } = quotaHomeSlots(row);
     const key = selected || c.glance ? '' : ` data-lcd-key="${index}"`;
     // The signed mock lets a name or plan line use the empty 5-hour cell beside it; with a reading there it ellipsizes.
     const spill = usage && !row.consent && !payg && !fields[0] ? ' te-home-first-empty' : '';
@@ -302,7 +303,7 @@ export function createQuotaPage(): TEPage {
       const selected = !c.glance ? v.selected : undefined;
       const plan = selected ? observe(c, selected, v.now) || (selected.account?.plan.name ? c.local(selected.account.plan.name) : '') : '';
       return {
-        labels: !c.glance && !v.selected && !v.firstRun && !v.focusedTool ?
+        labels: !c.glance && v.rows.length > 0 && !v.selected && !v.firstRun && !v.focusedTool ?
           `<div class="te-column-labels te-quota-home-labels"><span></span><small>${c.text('fiveHours')}</small><small>${c.text('week')}</small>
             <small data-role="quota-home-usage-header">${tePageNames[v.appearance.locale][1]} · ${teRangeNames[v.appearance.locale][v.range]}</small></div>` : '',
         header: plan ? () => `<small class="te-home-plan" title="${html(plan)}">${html(plan)}</small>` : undefined,

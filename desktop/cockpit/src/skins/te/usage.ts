@@ -233,12 +233,16 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
     .filter(([from, to]) => from < to);
   const overlapsPeak = (slot: Slot) => peaks.some(([from, to]) => from < slot.endsAt && to > slot.startsAt);
   const hasPeak = slots.some(overlapsPeak);
+  const shownRange = range === '7d' ? 'recent7d' : 'recent30d';
+  const reported = bindings.history?.subscriptions.filter(subscription => rows.some(row => row.id === subscription.subscriptionRef));
+  const measuredRange = range !== 'today' && !!reported?.length &&
+    reported.every(subscription => subscription.usage?.[shownRange]?.state === 'measured');
   const chart = slots.map((slot, index) => {
     const bar = bars[index], height = Math.round(bar.tokens * (hasPeak ? 52 : 66) / maximum);
     const peak = overlapsPeak(slot);
     return `<div class="te-usage-slot" data-peak="${peak}">
       <div data-role="te-usage-bar" data-current="${slot.current}" data-future="${slot.future}"
-        data-height="${height}" title="${html(slot.name + ' · ' + (bar.tokens ? amount(bar) + ' ' + (cost ? words.tokens : words.output) : words.empty))}"></div>
+        data-height="${height}" title="${html(slot.name + ' · ' + (bar.tokens || measuredRange ? amount(bar) + ' ' + (cost ? words.tokens : words.output) : words.empty))}"></div>
       <span>${html(slot.label)}</span></div>`;
   }).join('');
   const price = usagePrice(total);

@@ -829,3 +829,13 @@ test('TE view key selects on pointer down without activating twice', async ({ pa
   await pointer.release();
   expect(await trace(page)).toEqual(afterDown);
 });
+
+test('Q-21 native locked-key hint reaches the Deck conclusion', async ({ page }) => {
+  const { input } = await open(page, { native: true });
+  const before = await lastFrame(page);
+  const next = before.disabled.find(part => part.partId === 'key-next');
+  expect(next).toBeDefined();
+  expect(await input({ kind: 'lockedKeyHint', partId: 'key-next' })).toBe(true);
+  await expect(page.locator('.te-lower [role=status]')).toHaveText(next.reason);
+  expect((await lastFrame(page)).lamps).toEqual(before.lamps);
+});

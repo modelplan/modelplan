@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/te-hardware/v1/hardware.schema.json. Do not edit.
-// Schema SHA-256: a7361d11babe01393da2fc269eaf3489e4f655377865d77dbb04d3155ff7adeb
+// Schema SHA-256: 52ae903ea1b74b90868c01674af8d4a76af0eecd1b80d1e94da66ad0ea7fd85a
 import type { Schema } from "../src/schema.js";
 
 export type HardwareTier = "L" | "M" | "H" | "XH" | "MAX";
@@ -97,7 +97,12 @@ export interface HardwareFocusChanged {
   readonly partId?: string;
 }
 
-export type HardwareInputEvent = HardwareCommit | HardwareCancel | HardwareKnobStep | HardwareKnobDrag | HardwareKnobScroll | HardwareKnobHold | HardwareKnobPreviewExit | HardwareKnobEndStop | HardwareSlider | HardwareKey | HardwareFocusChanged;
+export interface HardwareLockedKeyHint {
+  readonly kind: "lockedKeyHint";
+  readonly partId: string;
+}
+
+export type HardwareInputEvent = HardwareCommit | HardwareCancel | HardwareKnobStep | HardwareKnobDrag | HardwareKnobScroll | HardwareKnobHold | HardwareKnobPreviewExit | HardwareKnobEndStop | HardwareSlider | HardwareKey | HardwareFocusChanged | HardwareLockedKeyHint;
 
 export interface HardwareFocusExit {
   readonly kind: "focusExit";
@@ -516,6 +521,23 @@ export const definitions: Readonly<Record<string, Schema>> = {
       }
     }
   },
+  "HardwareLockedKeyHint": {
+    "type": "object",
+    "required": [
+      "kind",
+      "partId"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "kind": {
+        "const": "lockedKeyHint"
+      },
+      "partId": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  },
   "HardwareInputEvent": {
     "oneOf": [
       {
@@ -550,6 +572,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
       },
       {
         "$ref": "#/$defs/HardwareFocusChanged"
+      },
+      {
+        "$ref": "#/$defs/HardwareLockedKeyHint"
       }
     ]
   },

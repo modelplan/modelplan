@@ -63,6 +63,8 @@ export interface TE {
   tapeDrag: number | null;
   widgetTapeMinute: number | null;
   gap: { row: string; window: string } | null;
+  lockHint: string;
+  lockHintTimer: number | undefined;
   note: string;
   noteTimer: Animation | undefined;
   rows: QuotaRow[];
@@ -103,7 +105,7 @@ export function createTE(root: HTMLElement, actions: CockpitActions, form: TEFor
     range: INITIAL_RANGE, model: null, detected: [], managedSubscriptions: false, formMotion: undefined, screenMotion: undefined, screenPage: 0,
     active: false, page: 0, scope: 'all', alerts: false, more: false, hostScope: 'all', hostScopeRevision: 0, engineBusy: false, gap: null,
     modelID: '', preview: null, holdingDial: false, tapeOffset: 0, tapeHover: null, tapeTimer: undefined,
-    tapeDrag: null, tapeBaseRange: null, widgetTapeMinute: null, note: '', noteTimer: undefined,
+    tapeDrag: null, tapeBaseRange: null, widgetTapeMinute: null, lockHint: '', lockHintTimer: undefined, note: '', noteTimer: undefined,
     rows: [], models: [],
     screen: undefined as unknown as HTMLElement, top: undefined as unknown as HTMLElement, lower: undefined as unknown as HTMLElement,
     tour: undefined as unknown as ReturnType<typeof mountTETour>, subKeys: [], modelButtons: [], pages: undefined as unknown as TEPages,

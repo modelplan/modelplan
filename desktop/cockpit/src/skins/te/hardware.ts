@@ -4,7 +4,7 @@ import { COCKPIT_RANGES } from '../../range.js';
 import { armTapeReturn } from './tape-input.js';
 import { teHardwareWords } from '../../strings/te/hardware.js';
 import { effortMark } from './dot.js';
-import { dialModel, keyInput } from './input.js';
+import { dialModel, keyInput, lockedKeyReason, showLockedKeyHint } from './input.js';
 import type { TE } from './state.js';
 
 export type TELegend = Omit<HardwareLegend, 'partId'>;
@@ -92,8 +92,8 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
     const list: HardwareDisabledPart[] = [];
     for (const [partId, button] of parts) {
       if (!button.disabled) continue;
-      list.push({ partId, reason: partId.startsWith('key-sub-') ? words.emptySlot : partId === 'key-next' ? words.onePage :
-        waiting ? words.locked : partId === KNOB ? words.noTiers : words.noMoreModels });
+      list.push({ partId, reason: lockedKeyReason(c, button) ||
+        (waiting ? words.locked : partId === KNOB ? words.noTiers : words.noMoreModels) });
     }
     if (!dial.disabled) tierKeys.forEach((button, index) => {
       if (button.disabled) list.push({ partId: 'knob-tier-' + tiers[index][0].toLowerCase(), reason: words.noTier });
@@ -221,6 +221,11 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
         return true;
       }
       case 'key': if (c.active) press(event); return true;
+      case 'lockedKeyHint': {
+        const button = parts.get(event.partId);
+        if (button) showLockedKeyHint(c, button);
+        return true;
+      }
       case 'focusChanged': focusPart = event.partId; unconfirmed = undefined; return true;
       case 'knobEndStop': return true;
     }

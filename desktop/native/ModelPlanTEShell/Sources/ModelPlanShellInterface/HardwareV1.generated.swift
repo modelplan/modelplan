@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/te-hardware/v1/hardware.schema.json. Do not edit.
-// Schema SHA-256: a7361d11babe01393da2fc269eaf3489e4f655377865d77dbb04d3155ff7adeb
+// Schema SHA-256: 52ae903ea1b74b90868c01674af8d4a76af0eecd1b80d1e94da66ad0ea7fd85a
 
 import Foundation
 
@@ -241,6 +241,16 @@ public struct HardwareFocusChanged: Codable, Equatable, Sendable {
   }
 }
 
+public struct HardwareLockedKeyHint: Codable, Equatable, Sendable {
+  public let partId: String
+
+  public init(
+    partId: String
+  ) {
+    self.partId = partId
+  }
+}
+
 public enum HardwareInputEvent: Codable, Equatable, Sendable {
   case commit(HardwareCommit)
   case cancel(HardwareCancel)
@@ -253,9 +263,10 @@ public enum HardwareInputEvent: Codable, Equatable, Sendable {
   case slider(HardwareSlider)
   case key(HardwareKey)
   case focusChanged(HardwareFocusChanged)
+  case lockedKeyHint(HardwareLockedKeyHint)
 
   private enum CodingKeys: String, CodingKey { case kind }
-  private enum Kind: String, Codable { case commit, cancel, knobStep, knobDrag, knobScroll, knobHold, knobPreviewExit, knobEndStop, slider, key, focusChanged }
+  private enum Kind: String, Codable { case commit, cancel, knobStep, knobDrag, knobScroll, knobHold, knobPreviewExit, knobEndStop, slider, key, focusChanged, lockedKeyHint }
 
   public init(from decoder: Decoder) throws {
     let fields = try decoder.container(keyedBy: CodingKeys.self)
@@ -271,6 +282,7 @@ public enum HardwareInputEvent: Codable, Equatable, Sendable {
     case .slider: self = .slider(try HardwareSlider(from: decoder))
     case .key: self = .key(try HardwareKey(from: decoder))
     case .focusChanged: self = .focusChanged(try HardwareFocusChanged(from: decoder))
+    case .lockedKeyHint: self = .lockedKeyHint(try HardwareLockedKeyHint(from: decoder))
     }
   }
 
@@ -309,6 +321,9 @@ public enum HardwareInputEvent: Codable, Equatable, Sendable {
       try payload.encode(to: encoder)
     case let .focusChanged(payload):
       try fields.encode(Kind.focusChanged, forKey: .kind)
+      try payload.encode(to: encoder)
+    case let .lockedKeyHint(payload):
+      try fields.encode(Kind.lockedKeyHint, forKey: .kind)
       try payload.encode(to: encoder)
     }
   }

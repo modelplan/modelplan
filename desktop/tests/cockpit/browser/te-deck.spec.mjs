@@ -989,7 +989,7 @@ test('TE-02: a model pool may replace an existing limit in the overview without 
   const account = codex.accounts[0];
   account.lastFailure = null;
   const [five, week] = account.windows;
-  const pools = [five, week].map(window => ({ ...window, id: window.id + '-model', poolKey: 'models', remainingPercent: 0,
+  const pools = [five, week].map(window => ({ ...window, id: window.id + '-model', poolKey: 'models', remainingPercent: 10,
     label: { en: 'Model ' + window.label.en, zh: '专项 ' + window.label.zh } }));
   account.windows = [...pools, { ...five, remainingPercent: 80 }, { ...week, remainingPercent: 60 }];
   const row = page.getByRole('row').filter({ hasText: 'Codex' });

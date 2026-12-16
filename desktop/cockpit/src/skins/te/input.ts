@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { COCKPIT_RANGES, nextCockpitRange } from '../../range.js';
 import type { CockpitRange } from '../../range.js';
+import { teHardwareWords } from '../../strings/te/hardware.js';
 import { consentSources, consentTool, pendingTools } from './overlays/consent.js';
 import { PAGE_SIZE, type ModelKey } from './quota.js';
 import { gapStart } from './pages/quota.js';
@@ -61,6 +62,9 @@ export function stepDial(c: TE, step: number) {
 }
 export function act(c: TE, action: string, button?: HTMLButtonElement) {
   if (!c.active) return;
+  const disabledKey = !c.glance && (action === 'next' ? c.get<HTMLButtonElement>('te-next') :
+    /^[0-3]$/.test(action) ? c.subKeys[Number(action)] : undefined);
+  if (disabledKey && disabledKey.disabled) { showLockedKeyHint(c, disabledKey); return; }
   if (action.startsWith('effort:')) {
     previewEffort(c, dialModel(c), action.slice('effort:'.length));
     return;
@@ -116,9 +120,14 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
   else if (action === 'reminder-retry' && c.alerts) c.actions.action('retryReadings');
   else if (action === 'reminder-settings' && c.alerts) c.actions.action('openSettingsSubscriptions');
   else if (action === 'subscriptions') {
-    const tool = consentTool(c)?.id ?? selected?.row.id;
+    const first = !c.glance && !c.rows.length && c.scope === 'all' ? pendingTools(c)[0] : undefined;
+    const tool = consentTool(c)?.id ?? selected?.row.id ?? first?.id;
     if (tool && c.detected.some(item => item.id === tool && item.detected)) c.actions.action('openSettingsRow', tool);
     else c.actions.action('openSettingsSubscriptions');
+  }
+  else if (action.startsWith('consent-settings:')) {
+    const id = action.slice('consent-settings:'.length);
+    if (!c.glance && c.scope === 'all' && pendingTools(c).some(tool => tool.id === id)) c.actions.action('openSettingsRow', id);
   }
   else if (action.startsWith('consent-review:')) {
     const id = action.slice('consent-review:'.length);
@@ -236,7 +245,8 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
     else {
       const primary = c.lower.querySelector<HTMLButtonElement>(c.alerts ? '.te-reminder-action' : '[data-primary]');
       if (!primary?.dataset.act) return;
-      if (!c.alerts && c.screen.dataset.consent === 'true' && primary.dataset.act !== 'subscriptions') return;
+      if (!c.alerts && c.screen.dataset.consent === 'true' &&
+        primary.dataset.act !== 'subscriptions' && !primary.dataset.act.startsWith('consent-settings:')) return;
       c.act(primary.dataset.act);
     }
   } else if (key === 'arrowleft' || key === 'arrowright') {
@@ -283,6 +293,21 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
   event.preventDefault();
 }
 
+export function lockedKeyReason(c: TE, button: HTMLButtonElement): string {
+  if (!button.disabled) return '';
+  const words = teHardwareWords[c.appearance.locale];
+  return button.dataset.role === 'te-next' ? words.onePage : button.dataset.role === 'te-subscription' ? words.emptySlot : '';
+}
+
+export function showLockedKeyHint(c: TE, button: HTMLButtonElement) {
+  const reason = lockedKeyReason(c, button);
+  if (!reason || !c.active || c.glance || c.root.dataset.tourStep !== undefined) return;
+  window.clearTimeout(c.lockHintTimer);
+  c.lockHint = reason;
+  c.lockHintTimer = window.setTimeout(() => { c.lockHint = ''; c.refresh(); }, 3000);
+  c.refresh();
+}
+
 export function wireInput(c: TE) {
   // The shared focus-ring CSS uses keyboard modality so pointer and host-driven focus stay quiet.
   const clearKeyboardNavigation = () => { delete c.root.dataset.kbdNav; };
@@ -295,6 +320,39 @@ export function wireInput(c: TE) {
   window.addEventListener('blur', clearKeyboardNavigation, { signal });
   document.addEventListener('visibilitychange', clearKeyboardNavigation, { signal });
   signal.addEventListener('abort', clearKeyboardNavigation, { once: true });
+  let pointedKey: HTMLButtonElement | undefined;
+  let hoverTimer: number | undefined;
+  const stopHover = () => { window.clearTimeout(hoverTimer); pointedKey = undefined; };
+  // Disabled buttons may swallow pointer events in WebKit. The Deck receives them through the chassis.
+  const keyAt = (event: PointerEvent) => {
+    if (c.glance || c.root.dataset.hardware === 'native' || !(event.target instanceof Node) || !c.root.contains(event.target)) return;
+    return [c.get<HTMLButtonElement>('te-next'), ...c.subKeys].find(key => {
+      if (!key.disabled) return false;
+      const { left, right, top, bottom } = key.getBoundingClientRect();
+      return event.clientX >= left && event.clientX < right && event.clientY >= top && event.clientY < bottom;
+    });
+  };
+  document.addEventListener('pointermove', event => {
+    const key = keyAt(event);
+    if (key === pointedKey) return;
+    stopHover();
+    if (event.pointerType === 'touch' || !key || !c.root.contains(key) || !lockedKeyReason(c, key)) return;
+    pointedKey = key;
+    hoverTimer = window.setTimeout(() => showLockedKeyHint(c, key), 350);
+  }, { capture: true, signal });
+  document.addEventListener('pointerdown', event => {
+    const key = keyAt(event);
+    if (event.button !== 0 || !key) return;
+    event.stopPropagation();
+    stopHover();
+    showLockedKeyHint(c, key);
+  }, { capture: true, signal });
+  c.root.addEventListener('pointerleave', stopHover, { signal });
+  window.addEventListener('blur', stopHover, { signal });
+  signal.addEventListener('abort', () => {
+    stopHover();
+    window.clearTimeout(c.lockHintTimer);
+  }, { once: true });
   for (const type of ['contextmenu', 'dragstart']) {
     c.root.addEventListener(type, event => event.preventDefault(), { signal });
   }

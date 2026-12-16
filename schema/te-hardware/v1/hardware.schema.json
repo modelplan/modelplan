@@ -130,7 +130,16 @@
         "partId": {"type": "string", "minLength": 1}
       }
     },
-    "HardwareInputEvent": {"oneOf": [{"$ref": "#/$defs/HardwareCommit"}, {"$ref": "#/$defs/HardwareCancel"}, {"$ref": "#/$defs/HardwareKnobStep"}, {"$ref": "#/$defs/HardwareKnobDrag"}, {"$ref": "#/$defs/HardwareKnobScroll"}, {"$ref": "#/$defs/HardwareKnobHold"}, {"$ref": "#/$defs/HardwareKnobPreviewExit"}, {"$ref": "#/$defs/HardwareKnobEndStop"}, {"$ref": "#/$defs/HardwareSlider"}, {"$ref": "#/$defs/HardwareKey"}, {"$ref": "#/$defs/HardwareFocusChanged"}]},
+    "HardwareLockedKeyHint": {
+      "type": "object",
+      "required": ["kind", "partId"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {"const": "lockedKeyHint"},
+        "partId": {"type": "string", "minLength": 1}
+      }
+    },
+    "HardwareInputEvent": {"oneOf": [{"$ref": "#/$defs/HardwareCommit"}, {"$ref": "#/$defs/HardwareCancel"}, {"$ref": "#/$defs/HardwareKnobStep"}, {"$ref": "#/$defs/HardwareKnobDrag"}, {"$ref": "#/$defs/HardwareKnobScroll"}, {"$ref": "#/$defs/HardwareKnobHold"}, {"$ref": "#/$defs/HardwareKnobPreviewExit"}, {"$ref": "#/$defs/HardwareKnobEndStop"}, {"$ref": "#/$defs/HardwareSlider"}, {"$ref": "#/$defs/HardwareKey"}, {"$ref": "#/$defs/HardwareFocusChanged"}, {"$ref": "#/$defs/HardwareLockedKeyHint"}]},
     "HardwareFocusExit": {
       "type": "object",
       "required": ["kind", "partId", "direction"],

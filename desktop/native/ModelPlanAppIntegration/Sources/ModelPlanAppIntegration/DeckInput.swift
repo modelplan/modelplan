@@ -31,6 +31,9 @@ struct DeckTierTarget {
     let part: ShellLayout.Part
     unowned let input: DeckInput
     var enabled = false
+    private var tracking: NSTrackingArea?
+    private var hintTimer: Timer?
+    fileprivate var offersLockHint: Bool { id == "key-next" || id.hasPrefix("key-sub-") }
     var id: String { part.id }
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { enabled }
@@ -53,10 +56,38 @@ struct DeckTierTarget {
         return super.hitTest(point)
     }
 
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        guard offersLockHint else { return }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        guard offersLockHint, !enabled else { return }
+        hintTimer?.invalidate()
+        hintTimer = Timer.scheduledTimer(withTimeInterval: 0.35, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.input.showLockHint(self)
+            }
+        }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        hintTimer?.invalidate()
+        hintTimer = nil
+    }
+
     private func location(_ event: NSEvent) -> CGPoint { convert(event.locationInWindow, from: nil) }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {
         guard event.type == .leftMouseDown, event.window === window, event.eventNumber > 0 else { return }
+        hintTimer?.invalidate()
+        hintTimer = nil
         input.begin(self, at: location(event), forceTouch: event.associatedEventsMask.contains(.pressure))
     }
     override func mouseDragged(with event: NSEvent) { input.move(self, to: location(event)) }
@@ -410,8 +441,15 @@ struct DeckTierTarget {
     private func outside(_ p: CGPoint, in view: NSView) -> Double {
         hypot(max(0, -p.x, p.x - view.bounds.width), max(0, -p.y, p.y - view.bounds.height))
     }
+    func showLockHint(_ view: DeckPartView) {
+        guard !suspended, view.offersLockHint, !view.enabled,
+              let window = view.window, window.isKeyWindow else { return }
+        send(.lockedKeyHint(.init(partId: view.id)))
+    }
+
     func begin(_ view: DeckPartView, at p: CGPoint, forceTouch: Bool = false) {
         pointerPressed()
+        if !view.enabled { showLockHint(view); return }
         guard !suspended, deck.lastFrame != nil, view.enabled else { return }
         if view.part.kind == .knob, point(p, in: view).length > Self.params.knob.rimOuterRadiusPt {
             guard let level = tier(at: view.convert(p, to: deck.controls)) else { return }
