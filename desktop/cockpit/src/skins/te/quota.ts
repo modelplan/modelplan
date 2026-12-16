@@ -15,6 +15,8 @@ export interface QuotaWindow {
   remaining: number | null;
   reset: number;
   runOut: number | null;
+  /** The engine's run-out time also when the reset is unknown: the Full Panel writes no warning then, but the gap list still needs it. */
+  forecastAt?: number | null;
   full: boolean;
   /** The engine's pace for this window (null when it has no current forecast). Only the engine decides it lasts to its reset. */
   pace: 'tight' | 'on_track' | 'surplus' | 'exhausted' | 'full' | null;
@@ -76,12 +78,14 @@ function quotaRow(data: WireCockpitData, id: string, row: WireRow, account: Wire
       !(time(row.expiresAt) <= now) && !(time(account.freshUntil) <= now) && currentWindow(account, wire, now);
     const remaining = (retained && beforeDisplayDeadline(wire, now)) || current ? wire.remainingPercent : null;
     const verdict = display?.windows.find(window => window.id === wire.id);
-    // Glance can give a forecast when its reset is unknown. The Deck requires a known reset.
-    const unknownGlanceReset = glance && !wire.resetsAt;
-    const minutes = (display && !unknownGlanceReset) || stale || !current ? null :
-      runOutMinutes(data, row.id, account, wire, now, unknownGlanceReset);
-    const runOut = verdict?.state === 'runs_out' ? time(verdict.runsOutAt) : minutes === null ? null : now + minutes * 60_000;
-    return { wire, remaining, reset, runOut,
+    const unknownReset = !wire.resetsAt;
+    const minutes = (display && !unknownReset) || stale || !current ? null :
+      runOutMinutes(data, row.id, account, wire, now, unknownReset);
+    const forecastAt = minutes === null ? null : now + minutes * 60_000;
+    // The gap list and Glance can use a forecast even when the Deck has no reset to compare against.
+    const runOut = unknownReset && !glance ? null :
+      verdict?.state === 'runs_out' ? time(verdict.runsOutAt) : forecastAt;
+    return { wire, remaining, reset, runOut, forecastAt: unknownReset ? forecastAt : runOut,
       full: current && windowIsFull(data, row.id, account, wire, now), pace: stale ? null : forecastPace(data, row.id, account, wire, now) };
   });
   const workingUntil = !account || consent ? null : accountWorkingUntil({
