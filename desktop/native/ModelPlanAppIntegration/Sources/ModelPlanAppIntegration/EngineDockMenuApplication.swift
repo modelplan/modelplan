@@ -1900,7 +1900,7 @@ struct StatusNoticePresentation {
             teHasUnread = false
             LivePrivateMenus.scrub(menu)
         } else {
-            teHasUnread = Self.teStatusUnread(composition.presentedContent.snapshot.rows?.projection.unread)
+            teHasUnread = Self.teStatusUnread(composition.store.snapshot.rows?.projection.unread)
         }
         let english = language == .english
         func label(_ en: String, _ zh: String) -> String { english ? en : zh }
