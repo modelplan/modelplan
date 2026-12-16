@@ -262,6 +262,18 @@ test("macrevb-1544-4: a train that starts waiting after the first read keeps its
   assert.deepEqual(posts(w, /rerun-failed-jobs/).map(([, p]) => p), ["/actions/runs/41/rerun-failed-jobs"]);
 });
 
+test("AUD-1942: a train that starts waiting during the exact-SHA read keeps its slot", async () => {
+  const w = world({ runs: [trainRun(41, R1, 1), trainRun(42, R2, 1, "in_progress", null)] });
+  w.jobs["41#1"] = attemptJobs(R1, 1, { native: STEP });
+  const list = w.gh.all;
+  w.gh.all = async (path) => {
+    if (path.includes("&head_sha=")) w.runs.push(trainRun(43, R3, 1, "pending", null));
+    return list(path);
+  };
+  await runRed({ gh: w.gh, incidentOn: true, tools: tools([R3, R2, R1, G]), revertOn: true, readRange: () => [] });
+  assert.deepEqual(posts(w, /rerun-failed-jobs/), []);
+});
+
 // The seeded GUI regression: R1 = the culprit's merge (with an unrelated docs PR before it), failing native twice.
 function seeded({ fail1 = { native: STEP }, fail2 = { native: STEP }, skip2 = LEG_JOBS.map((l) => l.key).filter((k) => !fail1[k] && !fail2[k]) } = {}) {
   const w = world();

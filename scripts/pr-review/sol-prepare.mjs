@@ -36,9 +36,9 @@ const comments = await gh.all(`/issues/${n}/comments`);
 const items = feed(comments, await gh.all(`/pulls/${n}/reviews`));
 const rulings = coordinatorRulings(items);
 const head = String(pr.head?.sha ?? "");
-const localScope = parseLocalScope(env.LOCAL_REVIEW_SCOPE);
+const codex = env.LOCAL_REVIEW_SCOPE === "off" || env.CODEX_REVIEW_MODE === "on";
+const localScope = parseLocalScope(env.LOCAL_REVIEW_SCOPE, codex);
 const dispatched = env.EVENT === "workflow_dispatch";
-const codex = localScope === "off" || env.CODEX_REVIEW_MODE === "on";
 const fallbackHead = env.FALLBACK_HEAD ?? "";
 if (fallbackHead && (fallbackHead !== head || !["timeout", "quota"].includes(env.FALLBACK_REASON)))
   stop(n, "the connector fallback dispatch has a stale head or invalid reason");
