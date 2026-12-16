@@ -7,6 +7,7 @@ import { INITIAL_RANGE } from '../../range.js';
 import type { CockpitRange } from '../../range.js';
 import { teCopy, teDuration } from '../../strings/te/common.js';
 import type { RedBelow } from '../../threshold.js';
+import type { TEHardware } from './hardware.js';
 import type { TEForm } from './index.js';
 import { createTEKeyClick } from './key-click.js';
 import type { TEPages } from './pages/registry.js';
@@ -36,7 +37,7 @@ export interface TE {
   detected: readonly DetectedTool[];
   managedSubscriptions: boolean;
   formMotion: Animation | undefined;
-  screenMotion: Animation | undefined;
+  screenMotion: { cancel(): void } | undefined;
   screenPage: number;
   active: boolean;
   page: number;
@@ -50,6 +51,8 @@ export interface TE {
   modelID: string;
   preview: string | null;
   holdingDial: boolean;
+  /** Set by the knob wiring: ends a held knob gesture. */
+  endKnobDrag?: () => void;
   tapeOffset: number;
   tapeHover: number | null;
   tapeTimer: Animation | undefined;
@@ -68,6 +71,8 @@ export interface TE {
   subKeys: HTMLButtonElement[];
   modelButtons: HTMLButtonElement[];
   pages: TEPages;
+  /** Native mode only: the machine around the two screens is drawn and pressed outside the page (te-hardware v1). */
+  hardware?: TEHardware;
   /** Set by the shell, so modules can ask for a repaint or an action without importing each other. */
   refresh: () => void;
   act: (action: string, button?: HTMLButtonElement) => void;
@@ -108,6 +113,12 @@ export function createTE(root: HTMLElement, actions: CockpitActions, form: TEFor
     buttons: role => [...root.querySelectorAll<HTMLButtonElement>(`[data-role=${role}]`)],
   };
   return c;
+}
+
+/** Moves focus; in native mode a hull key is the shell's to focus. */
+export function focusElement(c: TE, element: HTMLElement | null | undefined) {
+  if (!element) return;
+  if (c.hardware) c.hardware.focus(element); else element.focus({ preventScroll: true });
 }
 
 export function after(c: TE, owner: Element, duration: number, callback: () => void) {

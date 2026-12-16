@@ -184,6 +184,40 @@ public enum TEDesignParams {
     public static let total: Double = 6
     public static let radii: [Double] = [9, 6.6, 5.8, 3]
   }
+  public enum LampInk {
+    public static let radii: [Double] = [1.5, 2, 2.5, 3, 4, 5, 6, 8]
+    public static let orangeFar: [Double] = [232, 99, 76, 0.4, 3, 2.5, 0, 0, 0.46, 0.41, 0.36, 0.31, 0.21, 0.12, 0.06, 0]
+    public static let orangeNear: [Double] = [240, 110, 85, 0.95, 2.1, 0.75, 0, 0, 0.72, 0.48, 0.24, 0.09, 0, 0, 0, 0]
+    public static let whiteFar: [Double] = [255, 255, 245, 0.35, 2.5, 2, 0, 0, 0.45, 0.39, 0.32, 0.26, 0.14, 0.06, 0.02, 0]
+    public static let whiteNear: [Double] = [255, 255, 250, 0.95, 2, 0.75, 0, 0, 0.67, 0.43, 0.2, 0.07, 0, 0, 0, 0]
+    public static let disabledOpacity: Double = 0.3
+    public enum Silver {
+      public static let grey: [Double] = [163, 164, 166, 0, 151, 152, 154, 0.7, 151, 152, 154, 1, 0.5, 0.6, 1, 0.55, 0, 0, 0, 0.5, 0.5, 0.35, 0, 0]
+      public static let dark: [Double] = [42, 42, 44, 0, 11, 11, 12, 0.7, 11, 11, 12, 1, 0.5, 0.6, 1, 0.8, 0, 0, 0, 0.5, 0.5, 0.1, 0.15, 0]
+      public static let light: [Double] = [227, 227, 224, 0, 211, 211, 208, 0.75, 211, 211, 208, 1, 0.5, 0.4, 1, 0.22, 0, 0, 0, 0.5, 0, 0, 0, 0.07]
+      public static let model: [Double] = [227, 227, 224, 0, 211, 211, 208, 0.75, 211, 211, 208, 1, 0.5, 0.4, 1, 0.22, 0, 0, 0, 0.5, 0, 0, 0, 0.07]
+      public static let tier: [Double] = [169, 170, 169, 0, 169, 170, 169, 0.5, 169, 170, 169, 1, 0.5, 0.5, 1, 0.45, 0, 0, 0, 0.5, 0.5, 0.85, 0, 0]
+    }
+    public enum Black {
+      public static let grey: [Double] = [92, 94, 98, 0.08, 69, 71, 75, 0.5, 36, 37, 41, 1, 0.36, 0.27, 0.7, 1, 20, 21, 24, 0.45, 0.45, 0.18823529411764706, 0, 0]
+      public static let dark: [Double] = [83, 86, 90, 0.07, 41, 42, 45, 0.47, 29, 30, 32, 1, 0.36, 0.27, 1, 1, 0, 0, 0, 0.45, 0.4, 0.1607843137254902, 0, 0]
+      public static let light: [Double] = [154, 155, 158, 0, 117, 119, 122, 0.65, 117, 119, 122, 1, 0.35, 0.3, 1, 0.4, 0, 0, 0, 0.45, 0.45, 0.3333333333333333, 0, 0]
+      public static let model: [Double] = [92, 94, 98, 0.08, 69, 71, 75, 0.5, 36, 37, 41, 1, 0.36, 0.27, 0.7, 1, 20, 21, 24, 0.45, 0.45, 0.18823529411764706, 0, 0]
+      public static let tier: [Double] = [69, 71, 75, 0, 69, 71, 75, 0.5, 69, 71, 75, 1, 0.5, 0.5, 1, 0.6666666666666666, 0, 0, 0, 0.6, 0.5, 0.2, 0, 0]
+    }
+    public static let tierOrange: [Double] = [255, 182, 163, 0.12, 238, 107, 83, 0.38, 212, 83, 63, 1]
+    public static let tierWhite: [Double] = [255, 255, 255, 0.35, 241, 240, 234, 0.7, 214, 213, 207, 1]
+    public static let rasterKnots: [Double] = [1.5, 1.75, 2.25, 2.75, 3.25, 4.25, 6, 8]
+    public static let orangeRaster: [Double] = [0.14, 0.13, 0.16, -0.12, 0, 0.03, 0, 0]
+    public static let whiteRaster: [Double] = [0.11, 0.1, 0, -0.19, -0.07, 0, 0, 0]
+    public static let coreRaster: [Double] = [0.035, 0.43, 0.7, 0.025]
+    public static let tierLitGeometry: [Double] = [0.24, 0.32, 1.81, 0, 0.1, 0.2, 1.63, 0]
+    public static let tierShadeRadii: [Double] = [0, 0.6, 0.9, 1.4, 1.8, 2.3, 2.8, 3.1]
+    public static let tierShadeCoverage: [Double] = [0.1, 0.11, 0.15, 0.21, 0.42, 0.43, 0.62, 0.7]
+    public static let tierSilverOff: [Double] = [169, 170, 169, 0.45]
+    public static let tierBlackOff: [Double] = [52, 54, 58, 0.667]
+    public static let tierEdges: [Double] = [0.5, 0.6, 0.5, 0.3]
+  }
   public enum KnobAddendum {
     public static let note: String = "b14-owner-99 knob addendum (addendum-knob-interaction-zh.md). Logical pt, ms, degrees. Values listed in tuneOnDevice are first guesses to be tuned on a real Mac (marked with a dagger in the addendum). Angles: 12 o clock is 0, clockwise positive; L M H XH MAX sit at -120 -60 0 60 120."
     public enum Values {
