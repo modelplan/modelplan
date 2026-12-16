@@ -182,7 +182,11 @@ import ModelPlanWire
         XCTAssertFalse(EngineDockMenuApplication.teStatusUnread(try WireUnreadState(records: [])))
         let record = try WireUnreadRecord(id: String(repeating: "a", count: 32), source: "quota", subscriptionRef: String(repeating: "b", count: 16),
             windowId: "weekly", severity: .warning, expiresAt: try WireTimestamp("2026-12-15T20:00:00Z"))
-        XCTAssertTrue(EngineDockMenuApplication.teStatusUnread(try WireUnreadState(records: [record])))
+        let arrival = try WireUnreadRecord(id: String(repeating: "c", count: 32), source: "quota",
+            subscriptionRef: record.subscriptionRef, windowId: "daily", severity: .critical, expiresAt: record.expiresAt)
+        let frames = [[record], [record, arrival], [arrival], []]
+        let dots = try frames.map { EngineDockMenuApplication.teStatusUnread(try WireUnreadState(records: $0)) }
+        XCTAssertEqual(dots, [true, true, true, false])
     }
 
     func testD831TEStatusMenuOrderAndShortcuts() {

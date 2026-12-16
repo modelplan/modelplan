@@ -836,7 +836,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
             }
         case .openSettingsRow(let key):owner.settingsRow?(key)
         case .close:owner.coordinator?.requestClose()
-        case .detach,.putBack,.shutterToggle,.scopeSelect,.rangeSelect,.cautionAck,.teReminderUnread,.pinnedModels,.pluginsRunning,.pluginsEdit,.pluginClose,.newsLook,
+        case .detach,.putBack,.shutterToggle,.scopeSelect,.rangeSelect,.cautionAck,.unreadAck,.pinnedModels,.pluginsRunning,.pluginsEdit,.pluginClose,.newsLook,
              .glanceToDeck,.glanceOpenMember,.glanceEscape,.glanceDismiss,.glanceConsent:
             // The page owns shell controls; the coordinator validates and
             // consumes scope selection. An unexpected escape fails closed.
