@@ -2364,6 +2364,15 @@ test("D482 shared examples: reviewClass answers every example of review-routing.
   }
 });
 
+test("post-merge audits always cover gate policy and each required workflow", () => {
+  assert.equal(R.auditGatePath?.("scripts/workflow-policy.mjs"), true);
+  for (const path of R.QUEUE_WORKFLOWS) assert.equal(R.auditGatePath(path), true, path);
+  assert.equal(R.auditGatePath(".github/workflows/runner-smoke.yml"), true);
+  assert.equal(R.auditGatePath("scripts/changelog.mjs"), true);
+  assert.equal(R.auditGatePath(".github/workflows/te-fidelity-report.yml"), false);
+  assert.equal(R.auditGatePath("cli/logic.go"), false);
+});
+
 test("D520 gate: an owner-reported UI-only PR lands on the GLM verdict; reader and CI owner PRs still need a Codex lane", () => {
   const led = pr({ body: "Summary\n\nLedger: G3-130\nScenarios: none" });
   const ui = [file("desktop/cockpit/study/rocket-r1/strings/calendar.js"), file("desktop/cockpit/web/cockpit.css")];

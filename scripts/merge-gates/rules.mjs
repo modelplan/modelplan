@@ -304,6 +304,17 @@ export function reviewNeeds({ scope, sensitive = false, needsReview = true, exem
 export const parseLocalScope = (v) => (reviewRouting.localScopes.includes(v) ? v : "product");
 const LOCAL_EXEMPT = new RegExp(reviewRouting.localExempt, "i");
 const ROUTING_AREAS = reviewRouting.areas.map((a) => ({ area: a.area, re: new RegExp(a.re, "i") }));
+// The post-merge audit also covers workflows that supply required results. A
+// routine test leg in one of those workflows keeps its ordinary review routing.
+const GATE_PATH = ROUTING_AREAS.find(({ area }) => area === "gates-ci").re;
+const REQUIRED_CHECK_PATHS = new Set([
+  ...QUEUE_WORKFLOWS,
+  ...Object.keys(ciChecks.workflows),
+  "scripts/changelog.mjs", // repo-checks runs its validation mode.
+]);
+export function auditGatePath(path) {
+  return !TEST_RE.test(path) && (GATE_PATH.test(path) || REQUIRED_CHECK_PATHS.has(path));
+}
 export const NORMAL = "normal";
 export const IMPORTANT = "important";
 // paths: prPaths(files); labels: REST label objects or names; override: tierOverride(items) (only review-routing.json
