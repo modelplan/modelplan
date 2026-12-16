@@ -207,8 +207,10 @@ export function wipePage(c: TE, before: HTMLElement[] = []) {
     const old = before[index];
     if (!old) return [];
     // The old page sits under the new content (z-index -1 above the glass colour) and is removed when the wipe is done.
+    // A role also selects paint (chart bars, trend, page index), so it stays under a name that no live query reads.
     const liveAttributes = ['id', 'data-role', 'data-act'];
-    for (const node of [old, ...old.querySelectorAll('[id], [data-role], [data-act]')]) {
+    for (const node of [old, ...old.querySelectorAll<HTMLElement>('[id], [data-role], [data-act]')]) {
+      if (node.dataset.role) node.dataset.snapshotRole = node.dataset.role;
       liveAttributes.forEach(name => node.removeAttribute(name));
     }
     // Keep the same paint rules with separate class names for the snapshot glass, title and Usage content.

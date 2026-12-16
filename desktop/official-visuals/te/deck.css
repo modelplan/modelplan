@@ -270,7 +270,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-column-labels { position:absolute; left:30px; right:5px; top:0; height:40px; pointer-events:none }
 .te-deck .te-column-labels, .te-deck .te-reading { display:grid; grid-template-columns:100px repeat(3, minmax(0,1fr)); gap:8px; align-items:center }
 .te-deck .te-column-labels small { font:inherit }
-.te-deck :is(.te-top,.te-snapshot-top):has([data-role=page-index]) .te-column-labels { right:31px }
+.te-deck :is(.te-top,.te-snapshot-top):has(:is([data-role=page-index],[data-snapshot-role=page-index])) .te-column-labels { right:31px }
 .te-deck .te-reading { min-height:var(--te-quota-row-height); position:relative }
 /* D24 rowFrame starts 40 pt below the glass and advances 48 pt per subscription. */
 .te-deck:not([data-form=glance]) :is(.te-top,.te-snapshot-top)[data-single=false] > :is(.te-reading, .te-first-row) {
@@ -354,8 +354,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-usage-caption { display:flex; gap:6px }
 .te-deck :is(.te-usage-row,.te-snapshot-usage-row) .te-muted { padding-top:6px }
 .te-deck .te-usage-name .star { color:var(--te-accent); font-style:normal }
-.te-deck [data-role=te-usage-trend] { display:block; width:min(100%,96px); height:20px; margin-top:3px; fill:var(--te-rule) }
-.te-deck [data-role=te-usage-trend] :is([data-current=true],[data-last=true]) { fill:var(--te-ink) }
+.te-deck :is([data-role=te-usage-trend],[data-snapshot-role=te-usage-trend]) { display:block; width:min(100%,96px); height:20px; margin-top:3px; fill:var(--te-rule) }
+.te-deck :is([data-role=te-usage-trend],[data-snapshot-role=te-usage-trend]) :is([data-current=true],[data-last=true]) { fill:var(--te-ink) }
 .te-deck :is(.te-usage-row,.te-snapshot-usage-row) .te-value { color:var(--te-ink) }
 .te-deck :is(.te-usage-row,.te-snapshot-usage-row).stale .te-value { color:var(--te-muted) }
 .te-deck :is(.te-usage-chart,.te-snapshot-usage-chart) h2 { margin-top:4px; margin-bottom:10px; white-space:nowrap; font:700 14px/1.2 var(--te-font) }
@@ -367,9 +367,9 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck :is(.te-usage-chart,.te-snapshot-usage-chart)[data-peak=true] :is(.te-usage-slot,.te-snapshot-usage-slot) { grid-template-rows:52px 18px }
 .te-deck :is(.te-usage-slot,.te-snapshot-usage-slot)[data-peak=true]::before { content:''; position:absolute; inset:0 0 18px;
   background:repeating-linear-gradient(135deg,transparent 0 2.8px,var(--te-rule) 2.8px 4px) }
-.te-deck :is(.te-usage-slot,.te-snapshot-usage-slot) [data-role=te-usage-bar] { align-self:end; position:relative; width:62%;
+.te-deck :is(.te-usage-slot,.te-snapshot-usage-slot) :is([data-role=te-usage-bar],[data-snapshot-role=te-usage-bar]) { align-self:end; position:relative; width:62%;
   height:max(1px,var(--te-bar-height)); background:#5a5a57 }
-.te-deck[data-contrast=true] :is(.te-usage-slot,.te-snapshot-usage-slot) [data-role=te-usage-bar]:not([data-future=true]):not([data-current=true]) { background:var(--te-muted) }
+.te-deck[data-contrast=true] :is(.te-usage-slot,.te-snapshot-usage-slot) :is([data-role=te-usage-bar],[data-snapshot-role=te-usage-bar]):not([data-future=true]):not([data-current=true]) { background:var(--te-muted) }
 .te-deck :is(.te-usage-slot,.te-snapshot-usage-slot) [data-current=true] { background:var(--te-ink) }
 .te-deck :is(.te-usage-slot,.te-snapshot-usage-slot) [data-current=true] + span { color:var(--te-ink) }
 .te-deck :is(.te-usage-slot,.te-snapshot-usage-slot) [data-future=true] { background:var(--te-rule) }
@@ -439,7 +439,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-comparison { display:grid; grid-template-columns:repeat(3,140px); margin-top:11px }
 .te-deck .te-comparison > div { position:relative; display:block; width:131px; height:84px }
 .te-deck .te-comparison > div > span:not(.te-bar) { position:absolute; left:0; top:0.01px; display:block; height:12px; color:var(--te-muted); font:500 11px/12px var(--te-font) }
-.te-deck .te-comparison [data-role=comparison-value] { position:absolute; left:0; top:21px; display:block; height:22px; font:700 19px/22px var(--te-font) }
+.te-deck .te-comparison :is([data-role=comparison-value],[data-snapshot-role=comparison-value]) { position:absolute; left:0; top:21px; display:block; height:22px; font:700 19px/22px var(--te-font) }
 .te-deck .te-comparison .te-bar { position:absolute; left:0; top:48px; display:grid; width:131px; height:5px; grid-template-columns:repeat(12,10px); gap:1px }
 /* The unlit cells and the white lit cells come from .te-bar (#1879 F); a rule here would beat .lit and leave the compare bars empty. */
 .te-deck .te-comparison .needle::after { left:-1.5px; top:-1.5px; width:13px; height:8px; background:none; outline:none; border:1.2px solid var(--te-accent); box-sizing:border-box }
@@ -585,7 +585,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-where-projects li b, .te-deck .te-where-projects li strong {
   color:var(--te-ink); font:700 11px/16px var(--te-font); white-space:nowrap; overflow:auto }
 .te-deck .te-where-projects li strong, .te-deck .te-where-labels small:last-child { text-align:right }
-.te-deck :is(.te-top,.te-snapshot-top):has([data-role=page-index]) .te-where-labels small:last-child { padding-right:26px }
+.te-deck :is(.te-top,.te-snapshot-top):has(:is([data-role=page-index],[data-snapshot-role=page-index])) .te-where-labels small:last-child { padding-right:26px }
 .te-deck .te-where-session .te-reading-clip { justify-content:flex-end }
 .te-deck :is(.te-top,.te-snapshot-top)[data-models=true] :is(.te-screen-title,.te-snapshot-screen-title) { height:41px }
 .te-deck :is(.te-top,.te-snapshot-top)[data-models=true] :is(.te-screen-title,.te-snapshot-screen-title) b { color:var(--te-ink); min-width:0; overflow:hidden; text-overflow:ellipsis;
@@ -616,7 +616,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 
 .te-deck .te-effort-map .frontier { stroke-dasharray:3 3 }
 .te-deck .te-effort-map .secondary text.model-name { fill:var(--te-muted) }
-.te-deck .te-effort-map .focus [data-role=te-tier-label] { fill:var(--te-ink) }
+.te-deck .te-effort-map .focus :is([data-role=te-tier-label],[data-snapshot-role=te-tier-label]) { fill:var(--te-ink) }
 .te-deck .te-map-header { display:flex; flex:none; justify-content:flex-end; align-items:baseline;
   gap:8px; padding-left:8px; text-align:right }
 .te-deck .te-map-header small { color:var(--te-muted); font:500 11px/1.2 var(--te-font); white-space:nowrap }
@@ -648,8 +648,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck[data-self-test=true]:not(.te-panel) .te-key::after { background:var(--te-ink); box-shadow:var(--te-white-glow) }
 .te-deck[data-self-test=true] .te-dot circle { fill:var(--te-ink) }
 .te-deck[data-self-test=true] .te-bar i { background:var(--te-ink) }
-.te-deck[data-self-test=true] [data-role=reading-number] { color:transparent; position:relative }
-.te-deck[data-self-test=true] [data-role=reading-number]::after { content:'88'; position:absolute; inset:0; color:var(--te-ink) }
+.te-deck[data-self-test=true] :is([data-role=reading-number],[data-snapshot-role=reading-number]) { color:transparent; position:relative }
+.te-deck[data-self-test=true] :is([data-role=reading-number],[data-snapshot-role=reading-number])::after { content:'88'; position:absolute; inset:0; color:var(--te-ink) }
 /* D24 subs25, list25 and add25. Window-local coordinates, excluding the native window shadow. */
 #cockpit.te-panel[data-panel=subscriptions] { width:536px; height:448px; padding:0; border-radius:12px }
 .te-panel[data-panel=subscriptions] > header { display:contents }
@@ -763,7 +763,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck[data-form=glance] :is(.te-top,.te-snapshot-top):has(.te-glance-row) :is(.te-screen-title,.te-snapshot-screen-title) { margin:0 }
 .te-deck[data-form=glance] :is(.te-screen-title,.te-snapshot-screen-title)::before { left:0; top:8px; height:18px }
 .te-deck[data-form=glance] :is(.te-screen-title,.te-snapshot-screen-title)::after { content:''; position:absolute; left:10px; right:10px; top:32px; height:1px; background:var(--te-empty) }
-.te-deck[data-form=glance] button[data-role=page-index] { min-height:24px; padding:0 4px; border:0; background:none;
+.te-deck[data-form=glance] button:is([data-role=page-index],[data-snapshot-role=page-index]) { min-height:24px; padding:0 4px; border:0; background:none;
   color:var(--te-ink); font:500 11px/1.2 var(--te-font); white-space:nowrap; cursor:pointer }
 .te-deck[data-form=glance] :is(.te-lower,.te-snapshot-lower) { height:100px; padding:0 14px; border-radius:0 0 4px 4px }
 .te-deck[data-form=glance] :is(.te-lower,.te-snapshot-lower):has(.te-glance-conclusion)::before {

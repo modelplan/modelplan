@@ -84,9 +84,20 @@ test('D712 macrevd-1896-1: the outgoing Usage page is inert and has no live head
   await page.getByRole('button', { name: 'Usage', exact: true }).click();
   await expect(ghosts).toHaveCount(2);
   await expect(glass.locator('.te-screen-title b')).toHaveText('Usage · All');
+  const paint = selector => page.locator(selector).evaluateAll(nodes => nodes.map(node => {
+    const style = getComputedStyle(node);
+    return [style.width, style.height, style.alignSelf, style.backgroundColor, style.fill, style.marginTop];
+  }));
+  const liveBars = await paint('.te-screen > .te-lower [data-role=te-usage-bar]');
+  const liveTrends = await paint('.te-screen > .te-top [data-role=te-usage-trend]');
+  expect(liveBars).toHaveLength(24);
+  expect(liveTrends.length).toBeGreaterThan(0);
 
   await page.getByRole('button', { name: '7 days', exact: true }).click();
   await expect(ghosts).toHaveCount(2);
+  // The old page keeps its drawn chart under the wipe.
+  expect(await paint('.te-ghost [data-snapshot-role=te-usage-bar]')).toEqual(liveBars);
+  expect(await paint('.te-ghost [data-snapshot-role=te-usage-trend]')).toEqual(liveTrends);
   await expect(ghosts.first()).toHaveJSProperty('inert', true);
   await expect(glass).toHaveCSS('isolation', 'isolate');
   await expect(ghosts.first()).toContainText('Codex');
