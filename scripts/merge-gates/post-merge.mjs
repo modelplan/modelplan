@@ -18,6 +18,7 @@
 import { client } from "./github.mjs";
 import { HOSTED_MAC_LEGS, HOSTED_WORKFLOWS, TRAIN_OWN_LEGS, isHostedMacLeg, onHostedMac } from "./hosted.mjs";
 import { FALLBACK_LEGS, fallbackName, stem, unstarted } from "../train/fallback.mjs";
+import { sharedMacJobs } from "../train/shared-mac.mjs";
 
 export const LABEL = "post-merge-red";
 export const TITLE = "Post-merge: hosted macOS leg red on main";
@@ -53,6 +54,7 @@ function calledJobs(path, jobs) {
 
 // One train run as [{run, jobs}], one entry per workflow it called plus the train itself (TRAIN_OWN_LEGS).
 export function trainParts(run, jobs) {
+  jobs = sharedMacJobs(jobs).filter((j) => !j.invalid);
   const called = HOSTED_WORKFLOWS.map((path) => ({ run: { ...run, path, name: `main train: ${stem(path)}` }, jobs: calledJobs(path, jobs) }));
   return [...called, { run: { ...run, path: TRAIN_WORKFLOW, name: "main train" }, jobs }];
 }
@@ -76,7 +78,7 @@ export function pickRun(runs) {
 // The red rows of one run: its hosted legs that failed or timed out.
 export function redRows(run, jobs) {
   return jobs.filter((j) => isLeg(runPath(run), j) && j.status === "completed" && RED.has(j.conclusion)).map((j) => ({
-    job_id: j.id, job: j.name, conclusion: j.conclusion, workflow: run.name, path: runPath(run), run_id: run.id,
+    job_id: j.id, ...(j.step ? { step: j.step } : {}), job: j.name, conclusion: j.conclusion, workflow: run.name, path: runPath(run), run_id: run.id,
     sha: run.head_sha, url: j.html_url ?? run.html_url, test: null,
   }));
 }
@@ -149,8 +151,9 @@ export function renderBody(rows, repo) {
 // What to do with the issue: {action: "none"|"create"|"update"|"close", fresh: rows not in the previous state}.
 export function plan(open, rows) {
   if (!open) return { action: rows.length ? "create" : "none", fresh: rows };
-  const before = new Set(parseState(open.body).map((r) => r.job_id));
-  const fresh = rows.filter((r) => !before.has(r.job_id));
+  const identity = (r) => JSON.stringify([r.job_id, r.step ?? null]);
+  const before = new Set(parseState(open.body).map(identity));
+  const fresh = rows.filter((r) => !before.has(identity(r)));
   if (!rows.length) return { action: "close", fresh: [] };
   return { action: "update", fresh };
 }
@@ -168,7 +171,7 @@ async function main() {
   const known = new Map(prev.map((r) => [r.job_id, r.test]));
   const rows = [], seen = [];
   const fill = async (row, jobs) => {
-    row.test = known.get(row.job_id) ?? null;
+    row.test = row.step ? "step " + row.step : known.get(row.job_id) ?? null;
     if (row.test) return;
     const job = jobs.find((j) => j.id === row.job_id);
     let log = "";

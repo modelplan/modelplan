@@ -4,6 +4,7 @@ import test from "node:test";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import { fileURLToPath } from "node:url";
 import { reviewerCredentialProblems, TRAIN_MAC_CLAUSE, TRAIN_CONCURRENCY, TRAIN_ON, MERGE_GATES_PATH, MERGE_GATES_ROUTE, mergeGatesProblems, ALLOWED_ROUTES, GUI_LEND_GUARD, MAC_COMPILE_HOSTED_IF, MAC_COMPILE_IF, MAC_COMPILE_PATH, MAC_COMPILE_ROUTE, MAC_COMPILE_TRIGGER_PATH, NONGUI_JOBS, RUNNER_SMOKE_IF, RUNNER_SMOKE_PATH, RUNNER_SMOKE_ROUTE, runnerSmokeProblems, TRUSTED_MAC_ROUTE, draftGuardProblems, guiGuardProblems, isWorkflowFile, macCompileProblems, macCompileTriggerProblems, macConcurrencyProblems, macPathGateProblems, nonPrFilterProblems, parseWorkflowYaml, prCancelProblems, runnerSmokeNameLeakProblems, workflowProblems, macCompileAppProblems } from "../workflow-policy.mjs";
 import { stepRunHash, stepTimeoutProblems, stepsNeedingTimeout } from "../workflow-policy.mjs";
 import { AUTO_MERGE_PATH, GATES_APP_SECRETS, jobIfText } from "../workflow-policy.mjs";
@@ -14,6 +15,7 @@ import { compileResult } from "../mac-compile/result.mjs";
 import { compileRunProblem, GATES_APP_BOT } from "../pr-review/sol.mjs";
 import { spawnSync } from "node:child_process";
 import { FALLBACK_LEGS } from "../train/fallback.mjs";
+import { SHARED_MAC_LEGS } from "../train/shared-mac.mjs";
 
 // PyYAML is optional locally and on hosted images; repo-checks installs it and sets MODELPLAN_REQUIRE_YAML=1, where an
 // unavailable parser is itself a failure. The structural (parsed) assertions run only when it is present.
@@ -84,6 +86,33 @@ test("both workflow extensions are checked", () => {
   assert.ok(isWorkflowFile(".github/workflows/ci.yaml"));
   assert.ok(!isWorkflowFile(".github/workflows/nested/ci.yml"));
   assert.ok(!isWorkflowFile(".github/workflows/README.md"));
+});
+
+test("composite action run steps have a shell and use runner schema keys", { skip: !HAVE_YAML }, () => {
+  // https://github.com/actions/runner/blob/main/src/Runner.Worker/action_yaml.json#L120-L138
+  const runKeys = new Set(["name", "id", "if", "run", "env", "continue-on-error", "working-directory", "shell"]);
+  const root = fileURLToPath(new URL("../../", import.meta.url));
+  const files = spawnSync("git", ["ls-files", "-z", "--", ":(glob)**/action.yml", ":(glob)**/action.yaml"], {
+    cwd: root, encoding: "utf8",
+  });
+  assert.equal(files.status, 0, files.error?.message ?? files.stderr);
+  const problems = [];
+  for (const file of files.stdout.split("\0").filter(Boolean)) {
+    const parsed = parseWorkflowYaml(fs.readFileSync(path.join(root, file), "utf8"));
+    assert.ok(parsed.doc, `${file}: ${parsed.error ?? "expected action metadata"}`);
+    const { runs } = parsed.doc;
+    if (runs?.using?.toLowerCase() !== "composite") continue;
+    assert.ok(Array.isArray(runs.steps), `${file}: expected composite steps`);
+    for (const [index, step] of runs.steps.entries()) {
+      if (!Object.hasOwn(step, "run")) continue;
+      const label = `${file}: step ${index + 1}${step.name ? ` (${step.name})` : ""}`;
+      if (typeof step.shell !== "string" || !step.shell.trim()) problems.push(`${label}: missing or empty shell`);
+      for (const key of Object.keys(step)) {
+        if (!runKeys.has(key)) problems.push(`${label}: unexpected key ${key}`);
+      }
+    }
+  }
+  assert.deepEqual(problems, []);
 });
 
 test("macOS workflows on pull_request/push cancel superseded PR heads but never main or release runs", () => {
@@ -1964,7 +1993,7 @@ test("D857: the pinned fallback preserves each hosted workload and admits its so
   assert.deepEqual(caller.needs, "select-fallback");
   for (const [key, task] of Object.entries(FALLBACK_LEGS)) {
     const [workflow, job] = key.split(":");
-    assert.ok(plan["select-fallback"].needs.includes("hosted-" + workflow));
+    assert.ok(plan["select-fallback"].needs.includes(SHARED_MAC_LEGS[key]?.job ?? "hosted-" + workflow));
     const hosted = read(workflow + ".yml").jobs[job];
     if (task === "u11-native") {
       assert.equal(hosted.with.os, "macos-15");

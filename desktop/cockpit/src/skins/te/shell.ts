@@ -27,7 +27,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
   buildControls(c);
   c.screen = c.get('te-screen');
   c.screen.innerHTML = '<div class="te-top" role="table"></div><div class="te-lower"></div>';
-  c.tour = mountTETour(c.root, c.screen, () => { c.actions.action('teTourDone'); c.hardware?.changed(); }, c.abort.signal);
+  c.tour = mountTETour(c.root, c.screen, () => c.actions.action('teTourDone'), c.abort.signal, () => c.hardware?.changed());
   c.top = c.screen.firstElementChild as HTMLElement;
   c.lower = c.screen.lastElementChild as HTMLElement;
   c.subKeys = c.buttons('te-subscription');

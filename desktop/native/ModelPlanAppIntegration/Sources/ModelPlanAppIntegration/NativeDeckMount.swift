@@ -1,23 +1,27 @@
 // SPDX-License-Identifier: MIT
 import AppKit
-import OSLog
+import Metal
 import ModelPlanCockpitWeb
 import ModelPlanShellInterface
 import ModelPlanTEShell
-import ModelPlanTEWindowLayout
 import WebKit
 
 @MainActor final class NativeDeckMount: NSView, CockpitDeckMount {
-    let layout: ShellLayout
+    private let resources: NativeDeckResources
+    var layout: ShellLayout { resources.layout }
     let surface: ShellLayout.Surface
     let metal: TEShellView
     let lcd: LCDHostView
     let controls = TEControlLayer()
+    let tourOverlay: DeckTourOverlay
     var onInput: ((HardwareInput) -> Void)?
     var nextPointer: () -> Int = { 0 }
     lazy var input = DeckInput(deck: self)
     func routeKey(_ event: NSEvent) -> Bool { input.route(event) }
-    func setInputSuspended(_ suspended: Bool) { input.setSuspended(suspended) }
+    func setInputSuspended(_ suspended: Bool) {
+        tourOverlay.isHidden = suspended
+        input.setSuspended(suspended)
+    }
     func pointerPressed() { input.pointerPressed() }
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -29,27 +33,21 @@ import WebKit
     var surfaceBounds: CGRect { CGRect(x: 0, y: 0, width: surface.width, height: surface.height) }
     override var isFlipped: Bool { true }
 
-    static func make(appearance: CockpitAppearance, bundle: VerifiedCockpitBundle) -> NativeDeckMount? {
-        do {
-            guard StaticDockPreviewHost.hasTEFont else { throw CocoaError(.fileNoSuchFile) }
-            return try NativeDeckMount(appearance: appearance, bundle: bundle)
-        } catch {
-            Logger(subsystem: "ai.modelplan.cockpit", category: "native-deck")
-                .error("Native TE resources or renderer unavailable; using web shell (\(String(describing: type(of: error)), privacy: .public))")
-            return nil
-        }
-    }
-
-    init(appearance: CockpitAppearance, bundle: VerifiedCockpitBundle? = nil) throws {
-        guard let url = TEWindowLayoutResource.deckURL else { throw CocoaError(.fileNoSuchFile) }
-        layout = try ShellLayout.decode(Data(contentsOf: url))
-        guard let deck = layout.surfaces.first(where: { $0.id == "range-lever" }) else {
-            throw CocoaError(.fileReadCorruptFile)
-        }
+    /// Throws when this Mac or this package cannot draw the deck; the window then keeps the web shell.
+    init(appearance: CockpitAppearance, bundle: VerifiedCockpitBundle? = nil, resources main: Bundle = .main,
+         device: MTLDevice? = MTLCreateSystemDefaultDevice()) throws {
+        let resources = try NativeDeckResources(main: main)
+        self.resources = resources
+        let deck = resources.surface
         surface = deck
         presentation = appearance
-        metal = try TEShellView(scene: .bundled(appearance.theme == .night ? "black" : "silver"), layout: deck)
+        guard let device else { throw NativeDeckResources.Failure.device }
+        guard let shell = try? TEShellView(scene: resources.scene(appearance.theme), device: device,
+                                           layout: deck, brandMarks: resources.marks)
+        else { throw NativeDeckResources.Failure.shader }
+        metal = shell
         lcd = LCDHostView(surface: deck)
+        tourOverlay = DeckTourOverlay(surface: deck, hullRadius: shell.scene.uniforms["uPlateR"]?.first ?? 15)
         super.init(frame: .zero)
         wantsLayer = true
         layer?.masksToBounds = true
@@ -59,6 +57,8 @@ import WebKit
         addSubview(metal)
         addSubview(lcd)
         addSubview(controls)
+        tourOverlay.wantsLayer = true
+        addSubview(tourOverlay)
         controls.bundle = bundle
         controls.surface = deck
         controls.presentation = appearance
@@ -85,13 +85,12 @@ import WebKit
         lcd.place(scale: scale)
         controls.frame = self.bounds
         controls.bounds = surfaceBounds
+        tourOverlay.frame = self.bounds
+        tourOverlay.bounds = surfaceBounds
     }
 
     func update(_ appearance: CockpitAppearance) {
-        if appearance.theme != presentation.theme,
-           let scene = try? TEShellScene.bundled(appearance.theme == .night ? "black" : "silver") {
-            metal.show(scene)
-        }
+        if appearance.theme != presentation.theme { metal.show(resources.scene(appearance.theme)) }
         presentation = appearance
         controls.presentation = appearance
         input.setKeySounds(appearance.teKeySounds)
@@ -103,6 +102,7 @@ import WebKit
     func clear() {
         input.clear()
         lastFrame = nil
+        tourOverlay.tour = nil
         controls.legends = []
         controls.range = nil
         controls.currentTier = nil
@@ -118,6 +118,7 @@ import WebKit
             controls.legends = []
         }
         lastFrame = frame
+        tourOverlay.tour = frame.tour
         if let legends = frame.legends { controls.legends = legends }
         controls.currentTier = frame.currentTier
         controls.recommendedTier = frame.currentTier == nil ? nil : frame.recommendedTier
@@ -140,12 +141,15 @@ import WebKit
         let hardware = HardwareFrame(context: frame.context, viewRevision: frame.viewRevision, lamps: lamps,
                                      disabled: frame.disabled, a11ySummary: frame.a11ySummary)
         controls.range = frame.sliderPosition
-        // A model key that is disabled and prints nothing has no model behind it.
-        let printed = Set(controls.legends.map(\.partId))
-        let blank = Set(frame.disabled.map(\.partId).filter { $0.hasPrefix("key-model-") && !printed.contains($0) })
         metal.apply(hardware: hardware, pressed: input.pressed, knobAngle: angle,
                     leverPosition: input.lever.position, focus: input.focusRing,
-                    reduceMotion: presentation.reduceMotion || presentation.teMotionOff, blankKeys: blank)
+                    reduceMotion: presentation.reduceMotion || presentation.teMotionOff, blankKeys: blankModelKeys)
+    }
+
+    // A physical model key is empty only when the page marks it unavailable and supplies no legend.
+    var blankModelKeys: Set<String> {
+        let printed = Set(controls.legends.map(\.partId))
+        return Set(controls.disabled.filter { $0.hasPrefix("key-model-") && !printed.contains($0) })
     }
 }
 
