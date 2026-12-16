@@ -26,12 +26,12 @@ const fixture = name => {
 };
 
 /** Mounts the built page as main.ts does. `native` hands the skin a port; frames and their cause land in window.frames. */
-async function open(page, { native, name = 'normal', load = {}, data: given }) {
+async function open(page, { native, name = 'normal', load = {}, data: given, throughBridge = false }) {
   const { data, load: sceneLoad } = fixture(name);
   await page.setViewportSize({ width: 580, height: 528 });
   await page.clock.setFixedTime(NOW);
   await page.goto('/');
-  await page.evaluate(async ({ native, pageId }) => {
+  await page.evaluate(async ({ native, pageId, throughBridge }) => {
     const [{ CockpitBridge }, { deckModel }, { createTESkin }] = await Promise.all(
       ['/src/bridge.js', '/src/deck-model.js', '/src/skins/te/index.js'].map(path => import(path)));
     window.sent = []; window.frames = [];
@@ -40,16 +40,19 @@ async function open(page, { native, name = 'normal', load = {}, data: given }) {
     let bridge;
     const mounted = skin.mount(root, { action: (...call) => bridge.action(...call), acknowledge: ids => bridge.acknowledgeCautions(ids), pin() {}, plugins: {} });
     bridge = new CockpitBridge(pageId, location.origin, raw => window.sent.push(JSON.parse(raw)),
-      { ...mounted.view, render: (data, now) => skin.render(deckModel(data, now)) }, () => crypto.randomUUID());
+      {
+        ...mounted.view, hardware: throughBridge ? skin.hardware : undefined,
+        render: (data, now) => skin.render(deckModel(data, now)),
+      }, () => crypto.randomUUID());
     root.addEventListener('cockpit-deadline', () => bridge.deadlineChanged());
     bridge.documentHidden(false); bridge.ready();
     window.receive = raw => bridge.receive(raw, { origin: location.origin, isMainFrame: true });
     window.hardware = skin.hardware;
-  }, { native, pageId });
+  }, { native, pageId, throughBridge });
   const send = commands();
   const receive = (type, payload) => page.evaluate(raw => window.receive(raw), send(type, payload));
   expect(await receive('load', { appearance: { ...appearance, theme: 'day' }, shell, ...sceneLoad, ...load })).toBe(true);
-  if (native) await page.evaluate(() => window.hardware.view('deck-1', 3));
+  if (native && !throughBridge) await page.evaluate(() => window.hardware.view('deck-1', 3));
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
   expect(await receive('display', { data: given ?? data })).toBe(true);
   await page.evaluate(() => document.fonts.ready);
@@ -299,19 +302,62 @@ test('web body: a knob drag ends when the subscription changes, though the model
 });
 
 test('a replayed sequence neither presses twice nor changes the state', async ({ page }) => {
-  const { input } = await open(page, { native: true, name: 'multi-page' });
-  const sequence = [
-    { kind: 'commit', partId: 'key-next', pointerGen: 1 }, { kind: 'commit', partId: 'key-alert', pointerGen: 2 },
-    { kind: 'commit', partId: 'key-page-usage', pointerGen: 3 }, { kind: 'cancel', partId: 'key-close', pointerGen: 4, reason: 'escape' },
-    { kind: 'slider', partId: 'range-lever', phase: 'committed', position: 2 },
-  ];
-  for (const event of sequence) expect(await input(event)).toBe(true);
-  const first = await trace(page), count = await page.evaluate(() => window.frames.length);
-  expect(first.lit['key-page-usage']).toBe('orange');
-  for (const event of sequence.slice(0, 3)) expect(await input(event), event.partId).toBe(false);
-  expect(await page.evaluate(() => window.frames.length)).toBe(count);
-  for (const event of sequence.slice(3)) await input(event);
-  expect(await trace(page)).toEqual(first);
+  const { send, keyEvent } = await open(page, { native: true, name: 'multi-page', throughBridge: true });
+  const { context, viewRevision } = await lastFrame(page);
+  const packet = event => send('hardware', {
+    visible: true, occluded: false, key: true, input: { context, viewRevision, event },
+  });
+  const deliver = raw => page.evaluate(message => window.receive(message), raw);
+  const take = async event => {
+    const raw = packet(event);
+    expect(await deliver(raw), event.kind).toBe(true);
+    return raw;
+  };
+  const replay = async (...packets) => {
+    const before = await trace(page);
+    const counts = () => page.evaluate(() => [window.frames.length, window.sent.length]);
+    const lengths = await counts();
+    for (const raw of packets) expect(await deliver(raw)).toBe(false);
+    expect(await counts()).toEqual(lengths);
+    expect(await trace(page)).toEqual(before);
+  };
+
+  const commit = (partId, pointerGen) => ({ kind: 'commit', partId, pointerGen });
+  const slider = position => ({ kind: 'slider', partId: 'range-lever', phase: 'committed', position });
+  const next = commit('key-next', 1);
+  const usage = commit('key-page-usage', 2);
+  const nextPacket = await take(next);
+  const usagePacket = await take(usage);
+  const cancelPacket = await take({ kind: 'cancel', partId: 'key-close', pointerGen: 3, reason: 'escape' });
+  const monthPacket = await take(slider(2));
+  expect(await trace(page)).toMatchObject({ lit: { 'key-page-usage': 'orange' }, range: 2 });
+  await replay(nextPacket, usagePacket, cancelPacket, monthPacket, packet(next), packet(usage));
+
+  const alerts = commit('key-alert', 4);
+  const alertsPacket = await take(alerts);
+  const reminders = page.locator('[data-role=te-reminder-list]');
+  await expect(reminders).toBeVisible();
+  // Replaying the alert toggle would close or acknowledge the open list. Check both wire and pointer replay.
+  await replay(alertsPacket, packet(alerts));
+
+  const models = commit('key-page-models', 5);
+  const openState = await trace(page);
+  const blockedPacket = await take(models);
+  expect(await trace(page)).toEqual(openState);
+  await replay(blockedPacket, packet(models));
+  const escapePacket = await take(keyEvent('Escape'));
+  await expect(reminders).toHaveCount(0);
+
+  // An input consumed under the overlay stays spent once the same control is available again.
+  await replay(blockedPacket, packet(models));
+  await take(commit('key-page-models', 6));
+  await take(slider(1));
+  expect(await trace(page)).toMatchObject({ lit: { 'key-page-models': 'orange' }, range: 1 });
+  await replay(monthPacket, escapePacket);
+
+  await take(commit('key-alert', 7));
+  await expect(reminders).toBeVisible();
+  await replay(escapePacket);
 });
 
 test('a cancelled knob drag returns to the preview it started from and its leftovers do not count', async ({ page }) => {
