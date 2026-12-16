@@ -17,6 +17,10 @@ type CockpitQueryParams struct {
 // CockpitData contains display DTOs only. Consent context belongs in Envelope.
 // Go groups verified bindings so the page never interprets accounts as plans.
 type CockpitData struct {
+	// CalculatedOn is this device's local calendar day ("2026-12-15") that "today" and every range of details and
+	// history were counted against. A client that shows a kept reply on another day, or a reply without it (an older
+	// engine), does not know these numbers as today's.
+	CalculatedOn  string                `json:"calculatedOn,omitempty" schema:"pattern=^[0-9]{4}-[0-9]{2}-[0-9]{2}$,maxLength=10" null:"forbidden"`
 	Details       *CockpitDetails       `json:"details,omitempty" null:"coalesced"`
 	History       *CockpitHistory       `json:"history,omitempty" null:"coalesced"`
 	Projection    RowsProjection        `json:"projection"`

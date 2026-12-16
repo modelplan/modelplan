@@ -338,3 +338,16 @@ watched since the balance last rose, in the same currency (the ring's default
 "observed baseline" denominator); it is absent when unknown or not positive.
 Without the capability both fields are removed and the account reads as the
 balance-only account older apps already show.
+
+`windowDeadlinesV1` (Q1, "last read") adds the display deadlines Go computes once,
+so no client judges retention on its own. Each window may carry `displayUntil`
+(the earlier of its `resetsAt` and 24 hours after its own `observedAt`; a
+failed or partial refresh never renews it), `displayEnds` (`reset` or
+`retention`, which clock set it) and `nextChangeAt` (its next stale hint at
+10 minutes, `validUntil` or `displayUntil`). `credits` may carry its own
+`observedAt` and `displayUntil`, independent of every window. The account's
+`nextChangeAt` is the earliest of these, the account going stale and an
+activity lamp going out. A client drops a value at its `displayUntil` and asks
+for a new snapshot at `nextChangeAt`; it never extends a value past its
+deadline. Without the capability every one of these fields is removed.
+Captures: `rows-window-deadlines.json` / `rows-window-deadlines-legacy.json`.

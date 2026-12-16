@@ -112,12 +112,15 @@ function swift(name, node) {
 }
 
 const check = process.argv.includes("--check");
-for (const [path, compiler, imports] of [
-  ["desktop/cockpit/generated/hardware.ts", ts, ""],
-  ["desktop/native/ModelPlanTEShell/Sources/ModelPlanShellInterface/HardwareV1.generated.swift", swift, "\nimport Foundation\n"],
+// The page validates every input it receives against the schema itself.
+const tsDefinitions = `\n\nexport const definitions: Readonly<Record<string, Schema>> = ${JSON.stringify(definitions, null, 2)};`;
+
+for (const [path, compiler, imports, footer] of [
+  ["desktop/cockpit/generated/hardware.ts", ts, 'import type { Schema } from "../src/schema.js";\n', tsDefinitions],
+  ["desktop/native/ModelPlanTEShell/Sources/ModelPlanShellInterface/HardwareV1.generated.swift", swift, "\nimport Foundation\n", ""],
 ]) {
   const destination = new URL(path, root);
-  const output = `${banner}\n${imports}\n${Object.entries(definitions).map(([name, node]) => compiler(name, node)).join("\n\n")}\n`;
+  const output = `${banner}\n${imports}\n${Object.entries(definitions).map(([name, node]) => compiler(name, node)).join("\n\n")}${footer}\n`;
   if (check) {
     if (await readFile(destination, "utf8") !== output) throw new Error(`Hardware v1 drift: ${path}`);
   } else {

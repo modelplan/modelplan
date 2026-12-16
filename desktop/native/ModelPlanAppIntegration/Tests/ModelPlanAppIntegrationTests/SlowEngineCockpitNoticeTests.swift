@@ -70,6 +70,26 @@ extension CommunityCockpitEntryTests {
         }
     }
 
+    /// Readers off: the engine's "no tool is allowed" ends a notice that an earlier failure of this open armed, short or
+    /// slow, and keeps the window. It is not a rendered receipt: the rebuild budget learns nothing from it.
+    @MainActor func testNothingAllowedRetiresAnArmedNoticeAndKeepsTheWindow() async throws {
+        for reason in [CockpitUnavailableReason.query("rpc.-32099"), .query("deadlineExceeded"), .engineStopped] {
+            let rig = try RecoveryConsoleRig(noticeGrace: .seconds(4))
+            rig.surface.wantsVisible = true
+            rig.coordinator.onOpened?()
+            rig.coordinator.onUnavailable?(reason)
+            rig.clock.advance(by: 2_000)                          // inside the 4 s grace of a cold start
+            rig.coordinator.onNothingAllowed?()
+            rig.clock.advance(by: 120_000)
+            XCTAssertTrue(rig.notices.isEmpty, "\(reason.path): the engine answered, nothing is announced")
+            XCTAssertTrue(rig.surface.wantsVisible, "\(reason.path): the window stays open")
+            rig.coordinator.onUnavailable?(.query("rpc.-32099"))  // a later real failure is announced as ever
+            rig.clock.advance(by: 4_000)
+            XCTAssertEqual(rig.notices.count, 1, reason.path)
+            await rig.finish()
+        }
+    }
+
     func testB8Owner63SlowCausesAreTheEngineWaitsOnly() {
         for path in ["open.noDelivery", "query.deadlineExceeded", "query.interrupted", "query.notReady", "query.localBusy"] {
             XCTAssertTrue(CockpitUnavailableNotice.isSlow(path: path), path)
