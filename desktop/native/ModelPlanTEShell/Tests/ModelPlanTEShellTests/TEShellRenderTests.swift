@@ -66,7 +66,8 @@ final class TEShellRenderTests: XCTestCase {
                                       dpr: s.dpr, uniforms: uniforms, params: s.params)
         XCTAssertThrowsError(try incomplete.checkDrawable(), "\(theme) without \(name)")
       }
-      for (name, values) in ["uDevice": [0, 528], "uRecK": [0], "uDpr": [0], "uOrigin": [64]] {
+      let invalid: [String: [Double]] = ["uDevice": [0, 528], "uRecK": [0], "uDpr": [1e-100], "uOrigin": [64]]
+      for (name, values) in invalid {
         var flat = s.uniforms
         flat[name] = values
         XCTAssertThrowsError(try TEShellScene(theme: s.theme, source: s.source, browser: s.browser, size: s.size, pixels: s.pixels,

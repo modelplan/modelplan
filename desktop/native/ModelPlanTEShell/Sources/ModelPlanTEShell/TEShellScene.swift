@@ -63,7 +63,7 @@ public struct TEShellScene: Codable, Sendable {
             values.allSatisfy({ Float($0).isFinite })
       else { throw TEShellError.encode("incomplete scene uniform \(name)") }
     }
-    for name in ["uCanvas", "uDevice", "uDpr", "uRecK"] where uniforms[name]?.allSatisfy({ $0 > 0 }) != true {
+    for name in ["uCanvas", "uDevice", "uDpr", "uRecK"] where uniforms[name]?.allSatisfy({ Float($0) > 0 }) != true {
       throw TEShellError.encode("invalid scene geometry \(name)")
     }
     _ = try TEShellUniforms.pack(uniforms)
