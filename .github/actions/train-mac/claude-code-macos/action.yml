@@ -10,7 +10,8 @@ runs:
     - uses: actions/setup-node@v4
       with:
         node-version: "24"
-    - run: node --test claude-code/tests/*.test.mjs
+    - shell: bash
+      run: node --test claude-code/tests/*.test.mjs
     - name: Native and cockpit strings follow the label rules
       shell: bash
       run: node --test scripts/tests/lbl-coverage.test.mjs
