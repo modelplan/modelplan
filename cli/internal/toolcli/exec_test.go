@@ -114,6 +114,7 @@ func TestNoExecSiteBypassesToolcli(t *testing.T) {
 		"internal/detach/detach_other.go":  "re-runs ModelPlan's own executable, detached by design",
 		"internal/appcontract/generate.go": "developer contract generator (go build, the built CLI)",
 		"internal/testenv/home.go":         "test environment helper (go env)",
+		"internal/netproxy/netproxy.go":    "reads the macOS system proxy: fixed /usr/sbin/scutil path, fixed environment, 2 s limit, no user input",
 	}
 	execCall := regexp.MustCompile(`\bexec\.Command(Context)?\(|\bos\.StartProcess\(|\bsyscall\.(Exec|ForkExec|StartProcess)\(`)
 	bundleLiteral := regexp.MustCompile(`(?i)\.app/Contents/`)

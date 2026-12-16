@@ -148,8 +148,8 @@ func TestD825_P1_CompiledProvidersAgreeWithTheRegistryBothWays(t *testing.T) {
 			t.Errorf("%s names adapter %q but no compiled provider declares it", id, d.Adapter)
 		}
 	}
-	if len(provided) != 5 {
-		t.Errorf("want the 5 routes of Claude, Copilot and Antigravity, got %d", len(provided))
+	if len(provided) != 6 {
+		t.Errorf("want the 6 routes of Claude, Copilot, Antigravity and Kiro, got %d", len(provided))
 	}
 }
 
