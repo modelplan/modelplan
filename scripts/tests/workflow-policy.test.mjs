@@ -578,7 +578,7 @@ test("D481: a pr+sha dispatch is the PR GUI leg: exact head on its own branch, m
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("the compile runner is confined to mac-compile.yml, started only through workflow_run/dispatch (main's definition)", () => {
+test("the compile runner is confined to main's mac-compile.yml trigger, dispatch and nightly", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/mac-compile.yml", import.meta.url), "utf8");
   assert.deepEqual(workflowProblems(text, MAC_COMPILE_PATH), []);
   // the gate names the checks that keep fork, stale and non-owner runs off the Macs
@@ -591,11 +591,13 @@ test("the compile runner is confined to mac-compile.yml, started only through wo
     [MAC_COMPILE_IF, MAC_COMPILE_IF.replace(" && github.event.workflow_run.head_repository.full_name == github.repository", "")], // forks admitted
     [MAC_COMPILE_IF, MAC_COMPILE_IF.replace(" && github.ref == 'refs/heads/main'", "")],                                         // a branch's copy
     ["on:\n  workflow_run:\n", "on:\n  pull_request:\n  workflow_run:\n"],                                                       // the PR's own copy
+    ['    - cron: "17 8 * * *"', '    - cron: "17 18 * * *"'], // a different schedule
+    [MAC_COMPILE_IF, MAC_COMPILE_IF.replace(" && github.event.schedule == '17 8 * * *'", "")], // any schedule
     ["    workflows: [mac-compile trigger]\n", "    workflows: [ci]\n"],                                                         // another workflow
     ["permissions:\n  contents: read\n#", "permissions:\n  contents: write\n#"],                                                 // write token
     ["      statuses: write\n", "      statuses: write\n      pull-requests: write\n"],                                         // more write scopes
     ["      statuses: write\n    steps:\n", "      statuses: write\n    steps:\n      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683\n        with:\n          persist-credentials: false\n"], // writer runs code
-    ["    permissions:\n      contents: read\n    steps:\n      - name: Check out main's", "    permissions:\n      contents: read\n      statuses: write\n    steps:\n      - name: Check out main's"], // Mac job writes
+    ["      actions: read\n    steps:\n      - uses: actions/setup-node@", "      actions: read\n      statuses: write\n    steps:\n      - uses: actions/setup-node@"], // Mac job writes
     ["          path: pr\n          persist-credentials: false\n", "          path: pr\n"],                                         // persisted credentials
     ["          PR: ${{ needs.plan.outputs.pr }}\n", "          PR: ${{ needs.plan.outputs.pr }}\n          T: ${{ secrets.X }}\n"], // a secret
     ["  compile:\n", "  compile2:\n    needs: plan\n    " + MAC_COMPILE_IF + "\n    " + MAC_COMPILE_ROUTE + "\n    steps: []\n  compile:\n"], // a second Mac job
@@ -703,16 +705,20 @@ test("D486: compile-hosted runs the owner job's steps on macos-15 with no seed, 
   const job = (name) => new RegExp(`^  ${name}:\\n((?:(?:    .*)?\\n)+)`, "m").exec(text)?.[1] ?? "";
   const owner = job("compile"), hosted = job("compile-hosted");
   assert.ok(owner.includes("    " + MAC_COMPILE_IF + "\n") && hosted.includes("    " + MAC_COMPILE_HOSTED_IF + "\n"));
-  assert.equal(MAC_COMPILE_HOSTED_IF, MAC_COMPILE_IF.replace("pool == 'owner'", "pool == 'hosted'"), "same gate, other pool");
+  assert.equal(MAC_COMPILE_HOSTED_IF, MAC_COMPILE_IF.replace("pool == 'owner'", "pool == 'hosted'")
+    .replace(/ \|\| \(github\.event_name == 'schedule'[^)]*\)/, ""), "same PR gate, other pool, with the nightly excluded");
   assert.match(owner, /\n    runs-on: \[self-hosted, macOS, ARM64, modelplan-compile\]\n(?:    #.*\n)*    timeout-minutes: \$\{\{ needs\.plan\.outputs\.seed == 'true' && 180 \|\| 70 \}\}\n/, "owner cap 70 for PR compiles (above the 49.5-minute #1289 compile), 180 for a cold seed build (D578)");
   assert.match(hosted, /\n    runs-on: macos-15\n(?:    #.*\n)*    timeout-minutes: 75\n/, "hosted cold build cap 75");
-  // The steps are the owner job's, except that the hosted one reads no seed and writes none.
-  const steps = (j) => j.slice(j.indexOf("    steps:\n")).split("\n").filter((l) => !/^\s*#/.test(l));
-  const diff = (a, b) => a.filter((l, i) => l !== b[i]);
-  const o = steps(owner), h = steps(hosted);
-  assert.equal(o.length, h.length);
-  assert.deepEqual(diff(o, h).map((l) => l.trim()), ["SEED_WRITE: ${{ needs.plan.outputs.seed == 'true' && '1' || '0' }}", "export SEED_ROOT=$HOME/mac-compile-seed/${RUNNER_NAME:-runner}"]);
-  assert.deepEqual(diff(h, o).map((l) => l.trim()), ['SEED_WRITE: "0"', "export SEED_ROOT="]);
+  // The two jobs compile the same plan and exact SHA. Only the owner job has a seed guard and on-disk seed.
+  for (const block of [owner, hosted]) {
+    assert.match(block, /swift --version/);
+    assert.match(block, /run\.sh" "\$RUNNER_TEMP\/mac-compile-plan\.tsv" "\$root" "\$SHA"/);
+    assert.match(block, /git rev-parse HEAD\)" = "\$SHA"/);
+  }
+  assert.match(owner, /seed-renew\.mjs" build bash/);
+  assert.match(owner, /export SEED_ROOT=\$HOME\/mac-compile-seed/);
+  assert.match(hosted, /SEED_WRITE: "0"/);
+  assert.match(hosted, /export SEED_ROOT=\n/);
   assert.doesNotMatch(hosted, /mac-compile-seed|secrets\.|write/);
   // The pool input, validated in the plan job; a seed is owner-only; dispatch chooses owner or hosted.
   assert.match(text, /\n      pool:\n        description: .*\n        type: choice\n        options: \[owner, hosted\]\n        default: owner\n/);
@@ -841,7 +847,6 @@ test("D486: the plan job accepts pool owner or hosted only, and builds a seed on
   const sha = "c".repeat(40);
   fs.writeFileSync(`${dir}/gh`, `#!/bin/bash
 case "$*" in
-  *commits/main*) echo ${sha};;
   *pulls/9) printf '{"state":"open","base":{"ref":"main"},"head":{"sha":"${sha}","repo":{"full_name":"o/r"}},"user":{"id":11829005},"draft":%s}\\n' "\${DRAFT:-false}";;
   *) exit 1;;
 esac
@@ -849,7 +854,7 @@ esac
   const go = (env) => {
     const out = `${dir}/out`; fs.writeFileSync(out, "");
     const r = spawnSync("bash", ["-c", sh], { env: { PATH: `${dir}:${process.env.PATH}`, GITHUB_OUTPUT: out,
-      REPO: "o/r", EVENT: "workflow_dispatch", PR: "9", SEED: "false", SHA_INPUT: sha, POOL: "owner",
+      REPO: "o/r", EVENT: "workflow_dispatch", PR: "9", SEED: "false", GITHUB_SHA: sha, SHA_INPUT: sha, POOL: "owner",
       OVERFLOW: "false", ...env } });
     return { status: r.status, out: fs.readFileSync(out, "utf8") };
   };

@@ -4,8 +4,8 @@
 # clerk, which briefed a Mac agent with the same selection (scripts/mac-compile/plan.mjs).
 #
 # Trust boundary (public repository: fork code must never reach these Macs):
-# - Only workflow_run (after "mac-compile trigger" on a pull_request) and workflow_dispatch start it; both run main's
-#   definition, never a PR's copy, so a PR cannot drop the conditions below. The runner group admits only
+# - workflow_run follows "mac-compile trigger" on a pull_request. Owner dispatches and the nightly schedule
+#   also run main's definition. PRs cannot change these conditions. The runner group admits only
 #   modelplan/modelplan/.github/workflows/mac-compile.yml@refs/heads/main.
 # - The plan job re-reads the PR from the API: open, targets main, from this repository, by the owner account, not a
 #   draft, and (for workflow_run) still at the head the trigger ran for. Nothing from the trigger run is used.
@@ -14,17 +14,19 @@
 # - The result is posted as the commit status "mac-compile" on the PR head by a separate hosted job, the only one with
 #   statuses: write, which runs no repository code. It reads and posts with a short-lived modelplan-gates App token
 #   (environment merge-gates, main only), falling back to github.token if minting fails.
-# Build seed: written only by a seed run (workflow_dispatch of main by the owner, owner pool), read-only for PR jobs.
+# Build seed: written only by a nightly or owner-dispatched seed of main on the owner pool, read-only for PR jobs.
 #
 # The PR trigger chooses a pool before queueing. Owner dispatches default to the owner pool.
 # An owner dispatch can override the pool. Hosted builds are cold and never use or publish a seed.
 name: mac-compile
 # The title names what was compiled; pr-review-sol.yml binds a mac-compile success to a head through it.
-run-name: "${{ !inputs.seed && inputs.pr && inputs.sha && format('mac-compile PR #{0} @ {1}', inputs.pr, inputs.sha) || github.event.workflow_run.head_sha && format('mac-compile {0}', github.event.workflow_run.head_sha) || '' }}"
+run-name: "${{ (github.event_name == 'schedule' || inputs.seed) && 'mac-compile seed' || inputs.pr && inputs.sha && format('mac-compile PR #{0} @ {1}', inputs.pr, inputs.sha) || github.event.workflow_run.head_sha && format('mac-compile {0}', github.event.workflow_run.head_sha) || '' }}"
 on:
   workflow_run:
     workflows: [mac-compile trigger]
     types: [completed]
+  schedule:
+    - cron: "17 8 * * *"
   workflow_dispatch:
     inputs:
       pr:
@@ -52,12 +54,12 @@ permissions:
   contents: read
 # Both pools share a group by head. A confirmed overflow cancellation frees its slot. Seeds use their own group.
 concurrency:
-  group: mac-compile-${{ github.event_name == 'workflow_dispatch' && (inputs.seed && 'seed' || (inputs.pr && inputs.sha && format('head-{0}', inputs.sha))) || (github.event.workflow_run.head_sha && format('head-{0}', github.event.workflow_run.head_sha)) || github.run_id }}
+  group: mac-compile-${{ github.event_name == 'schedule' && 'seed' || github.event_name == 'workflow_dispatch' && (inputs.seed && 'seed' || (inputs.pr && inputs.sha && format('head-{0}', inputs.sha))) || (github.event.workflow_run.head_sha && format('head-{0}', github.event.workflow_run.head_sha)) || github.run_id }}
   cancel-in-progress: false
 
 jobs:
   plan:
-    if: ${{ github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.pull_requests[0].number) || (github.event_name == 'workflow_dispatch' && github.actor_id == '11829005')) }}
+    if: ${{ github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.pull_requests[0].number) || (github.event_name == 'workflow_dispatch' && github.actor_id == '11829005') || (github.event_name == 'schedule' && github.workflow_ref == 'modelplan/modelplan/.github/workflows/mac-compile.yml@refs/heads/main' && github.event.schedule == '17 8 * * *')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -80,7 +82,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           PR: ${{ github.event_name == 'workflow_dispatch' && inputs.pr || github.event.workflow_run.pull_requests[0].number }}
           RUN_HEAD: ${{ github.event.workflow_run.head_sha }}
-          SEED: ${{ github.event_name == 'workflow_dispatch' && inputs.seed }}
+          SEED: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.seed) }}
           SHA_INPUT: ${{ github.event_name == 'workflow_dispatch' && inputs.sha || '' }}
           POOL: ${{ github.event_name == 'workflow_dispatch' && inputs.pool || 'owner' }}
           OVERFLOW: ${{ github.event_name == 'workflow_dispatch' && inputs.overflow }}
@@ -89,10 +91,10 @@ jobs:
           case "$POOL" in owner|hosted) ;; *) echo "::error::invalid pool '$POOL'"; exit 1;; esac
           [ "$SEED" != true ] || [ "$POOL" = owner ] || { echo "::error::a seed run builds on the owner pool only"; exit 1; }
           echo "pool=$POOL" >> "$GITHUB_OUTPUT"
-          # Seed run (owner dispatch of main): no PR; main's own head is built and published to the runner's read-only seed.
+          # Pin seed code and renewal evidence to the same main SHA recorded by the workflow run.
           if [ "$SEED" = true ]; then
             [ -z "$PR" ] || { echo "::error::seed runs take no PR"; exit 1; }
-            sha=$(gh api "repos/$REPO/commits/main" -q .sha)
+            sha=$GITHUB_SHA
             [[ $sha =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no sha for main"; exit 1; }
             echo "pr=0" >> "$GITHUB_OUTPUT"; echo "sha=$sha" >> "$GITHUB_OUTPUT"; echo "seed=true" >> "$GITHUB_OUTPUT"
             exit 0
@@ -118,13 +120,18 @@ jobs:
             [ "$sha" = "$RUN_HEAD" ] || { echo "::error::PR #$PR moved from $RUN_HEAD to $sha; the newer head's trigger compiles it"; exit 1; }
           fi
           echo "pr=$PR" >> "$GITHUB_OUTPUT"; echo "sha=$sha" >> "$GITHUB_OUTPUT"
-      # Read the PR head as data using git show on this hosted job.
+      # Read PR code as data. For a seed, read and build the immutable main SHA recorded by this run.
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          ref: main
+          ref: ${{ steps.pr.outputs.seed == 'true' && github.sha || 'main' }}
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
+      - id: seed
+        if: steps.pr.outputs.seed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/mac-compile/seed-renew.mjs plan
       - id: result
         if: steps.pr.outputs.seed != 'true'
         env:
@@ -143,7 +150,7 @@ jobs:
           OWN_RUN_ID: ${{ github.run_id }}
         run: node scripts/ci-pool/select.mjs
       - id: plan
-        if: steps.result.outputs.already_done != 'true'
+        if: steps.result.outputs.already_done != 'true' && (steps.pr.outputs.seed != 'true' || steps.seed.outputs.run == 'true')
         env:
           SHA: ${{ steps.pr.outputs.sha }}
           SEED: ${{ steps.pr.outputs.seed }}
@@ -166,7 +173,7 @@ jobs:
 
   compile:
     needs: plan
-    if: ${{ needs.plan.outputs.run == 'true' && needs.plan.outputs.pool == 'owner' && github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.pull_requests[0].number) || (github.event_name == 'workflow_dispatch' && github.actor_id == '11829005')) }}
+    if: ${{ needs.plan.outputs.run == 'true' && needs.plan.outputs.pool == 'owner' && github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.pull_requests[0].number) || (github.event_name == 'workflow_dispatch' && github.actor_id == '11829005') || (github.event_name == 'schedule' && github.workflow_ref == 'modelplan/modelplan/.github/workflows/mac-compile.yml@refs/heads/main' && github.event.schedule == '17 8 * * *')) }}
     runs-on: [self-hosted, macOS, ARM64, modelplan-compile]
     # A hung compile step once held the queue for 60 minutes. The cap sits above the longest real
     # successful compile (about 50 minutes), so a valid build is never cut off; a hang ends at 70.
@@ -174,15 +181,20 @@ jobs:
     timeout-minutes: ${{ needs.plan.outputs.seed == 'true' && 180 || 70 }}
     permissions:
       contents: read
+      actions: read
     steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: needs.plan.outputs.seed == 'true'
+        with:
+          node-version: 22
       - name: Check out main's runner script
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          ref: main
+          ref: ${{ needs.plan.outputs.seed == 'true' && github.sha || 'main' }}
           path: .mac-compile-main
           sparse-checkout: scripts/mac-compile
           persist-credentials: false
-      - name: Check out the PR head
+      - name: Check out the build commit
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           ref: ${{ needs.plan.outputs.sha }}
@@ -194,6 +206,7 @@ jobs:
           PR: ${{ needs.plan.outputs.pr }}
           SHA: ${{ needs.plan.outputs.sha }}
           PLAN: ${{ needs.plan.outputs.plan }}
+          GH_TOKEN: ${{ needs.plan.outputs.seed == 'true' && github.token || '' }}
           SEED_WRITE: ${{ needs.plan.outputs.seed == 'true' && '1' || '0' }}
           # A cold scratch build of ModelPlanAppIntegration alone took 12.7 min on these runners (11-15), which
           # left too little of a 25-minute budget for its ~930 tests (a stopped run exited 143 with 0 failures).
@@ -202,14 +215,17 @@ jobs:
           set -eu
           [ "$(git rev-parse HEAD)" = "$SHA" ] || { echo "::error::checked out $(git rev-parse HEAD), expected $SHA"; exit 1; }
           case $PR in ''|*[!0-9]*) echo "::error::bad PR number '$PR'"; exit 1;; esac
-          # SwiftPM build state: a PR job only READS the per-runner seed (SEED_ROOT, written by a seed run (owner dispatch with seed=true) from
-          # main) by cloning it into its own scratch under runner temp, which the runner empties after the job. A PR can
-          # therefore never promote its build output into state another PR consumes. No seed is a cold build.
+          # PR jobs clone the per-runner seed into their own temporary scratch. Only main seed runs publish.
+          # A miss builds cold and is timed in the job summary.
           root=$RUNNER_TEMP/mac-compile
           export SEED_ROOT=$HOME/mac-compile-seed/${RUNNER_NAME:-runner}
           printf '%s\n' "$PLAN" > "$RUNNER_TEMP/mac-compile-plan.tsv"
           swift --version
-          bash "$GITHUB_WORKSPACE/.mac-compile-main/scripts/mac-compile/run.sh" "$RUNNER_TEMP/mac-compile-plan.tsv" "$root" "$SHA"
+          script="$GITHUB_WORKSPACE/.mac-compile-main/scripts/mac-compile"
+          if [ "$SEED_WRITE" = 1 ]; then
+            exec node "$script/seed-renew.mjs" build bash "$script/run.sh" "$RUNNER_TEMP/mac-compile-plan.tsv" "$root" "$SHA"
+          fi
+          exec bash "$script/run.sh" "$RUNNER_TEMP/mac-compile-plan.tsv" "$root" "$SHA"
 
   # Same steps as the owner pool, with a cold build on GitHub-hosted macOS.
   compile-hosted:
