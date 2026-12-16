@@ -712,7 +712,8 @@ for (const theme of ['day', 'night']) {
     const frame = await deck.boundingBox();
     expect([dial.x - frame.x, dial.y - frame.y, dial.width, dial.height]).toEqual([460, 432, 80, 80]);
     const prototypeLabels = { L: [455.8, 501.1], M: [455.8, 450.1], H: [500, 424.6],
-      XH: [544.2, 450.1], MAX: [544.2, 501.1] };
+      // XH and MAX start at x 542 (design review A: left edge clear of the lamps); the others are centred.
+      XH: [542, 450.1], MAX: [542, 501.1] };
     expect(Object.keys(labels)).toEqual(Object.keys(prototypeLabels));
     for (const [code, [x, y]] of Object.entries(prototypeLabels)) {
       expect(labels[code][0] - frame.x).toBeCloseTo(x, 2);
