@@ -42,7 +42,7 @@ func appActivityClock(cache string, elapsed func() time.Time, inventory *loginde
 		allowed := func(scope, tool string) bool {
 			return state.AllowsScope(scope, a.Mode()) && !a.CleanupPending(scope) && !a.CleanupPending(tool)
 		}
-		claude, codex, zcode, zcodeRef := "", "", "", ""
+		claude, codex := "", ""
 		if allowed(consent.ScopeClaudeLocalHistory, "claude") {
 			claude = os.Getenv("CLAUDE_CONFIG_DIR")
 			if claude == "" {
@@ -56,25 +56,21 @@ func appActivityClock(cache string, elapsed func() time.Time, inventory *loginde
 		// Its log is opened only after ZCode's local-history consent, a verified reading of the
 		// account the selected ZCode route (provider-file key or QR-code sign-in) names now, and a
 		// main-model endpoint that matches the verified reading's storefront.
-		// Only a turn that started at or after zcodeSince is that account's (ZC-1 account switch,
-		// ZC-5 endpoint switch); an earlier one binds to nothing, not even through the ledger.
-		var zcodeSince time.Time
-		zcode, zcodeRef, zcodeSince = quota.ZCodeActivity(cache, a, now)
-		logs := logsIndex.LogsWith(claude, codex, zcode, a.Fence(), now, elapsed(), ticket)
+		zcode := quota.ZCodeActivityAttribution(cache, a, now)
+		logs := logsIndex.LogsWith(claude, codex, zcode.Root, a.Fence(), now, elapsed(), ticket)
 		bindings := []speed.ActivityBinding{}
 		if len(logs) > 0 {
 			bindings = speed.ExistingActivityBindings(cache, a)
 		}
 		// a was captured before this sample: every log open asks the consent store as it is now.
-		values := observer.ObserveAdmitted(ctx, func() bool { return consent.CurrentFence(a.Fence()) }, logs, bindings, now)
+		values := observer.ObserveAdmitted(ctx, func() bool { return consent.CurrentFence(a.Fence()) }, logs, bindings, now, zcode.Allows)
 		out := []rows.ActivityInput{}
 		for _, v := range values {
-			if v.Source == "zcode" && (v.StartedAt.IsZero() || v.StartedAt.Before(zcodeSince)) {
-				// ZC-5: a turn whose start is unknown or before the current sign-in or endpoint cutoff may be another
-				// account's or another provider's; a per-session ledger reference does not carry it.
-				v.SubscriptionRef = ""
-			} else if v.Source == "zcode" && !v.RecordAt.Before(state.Scopes[consent.ScopeZaiLocalHistory].At) {
-				v.SubscriptionRef = zcodeRef
+			if v.Source == "zcode" {
+				if v.RecordAt.Before(state.Scopes[consent.ScopeZaiLocalHistory].At) {
+					continue
+				}
+				v.SubscriptionRef = zcode.Ref
 			}
 			if v.SubscriptionRef == "" {
 				continue

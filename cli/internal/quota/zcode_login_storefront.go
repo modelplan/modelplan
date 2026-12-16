@@ -3,16 +3,15 @@ package quota
 
 import (
 	"encoding/json"
-	"net/url"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/detect"
+	"github.com/modelplan/modelplan/cli/internal/speed"
 )
 
 // ZCode activity gate (b11-owner-4). Ported from Pulse@fd98328
@@ -20,27 +19,43 @@ import (
 // providers, so its lifecycle log is attributed to the GLM plan only while the provider of
 // ZCode's main model matches the verified quota reading's storefront.
 
-// ZCodeActivity is the ZCode folder the activity observer may watch, the subscription ZCode work
-// binds to, and since: only work that started at or after since is that subscription's (ZC-1, ZC-5).
-// since is the later of the moment this account became the route's current one and the moment
-// ZCode's main model was last switched to the matching storefront, each bounded from the files' modification
-// times (the change happened no later than the write that recorded it). ("", "", zero) when ZCode's
-// log must stay closed. In order, so nothing of
-// ZCode is opened for a tool or account the user has not consented to:
-//  1. the user allows ZCode's local history (zai.local_history, no cleanup pending);
-//  2. the ZCode route production selects, the provider-file key or the QR-code sign-in (D632),
-//     holds a verified, current reading of the account signed in now (ZCodeSubscription: ModelPlan's
-//     cache and file metadata only);
-//  3. ZCode's main-model endpoint identifies the same storefront as the good reading.
+// ZCodeActivity returns the current log root, verified subscription and the cutoff for turns
+// whose records do not identify a storefront.
+func ZCodeActivity(cache string, admission consent.Admission, now time.Time) (root, ref string, since time.Time) {
+	b := ZCodeActivityAttribution(cache, admission, now)
+	return b.Root, b.Ref, b.Since
+}
+
+type ZCodeAttribution struct {
+	Root, Ref    string
+	Since        time.Time // cutoff when the turn cannot identify its storefront
+	storefront   string
+	accountSince time.Time
+}
+
+// Allows checks the account boundary for every turn. Its own storefront, when known, replaces
+// the config timestamp as evidence of where it ran.
+func (b ZCodeAttribution) Allows(start time.Time, storefront string) bool {
+	if b.Ref == "" || start.IsZero() || start.Before(b.accountSince) {
+		return false
+	}
+	if storefront != "" {
+		return storefront == b.storefront
+	}
+	return !start.Before(b.Since)
+}
+
+// ZCodeActivityAttribution admits ZCode's history only with local-history consent, a verified
+// reading of the current account, and a main-model endpoint that matches the reading.
 //
 // admission was captured by the caller before this ran. The one file opened here, ZCode's CLI config,
 // is opened only while the consent store is still the captured one (macrevb-1641-1).
-func ZCodeActivity(cache string, admission consent.Admission, now time.Time) (root, ref string, since time.Time) {
+func ZCodeActivityAttribution(cache string, admission consent.Admission, now time.Time) ZCodeAttribution {
 	home, _ := os.UserHomeDir()
 	scope := consent.ScopeZaiLocalHistory
 	if !admission.State().AllowsScope(scope, admission.Mode()) || admission.CleanupPending(scope) || admission.CleanupPending("zai") {
 		zcodeForgetCutoffs(cache, home)
-		return "", "", time.Time{}
+		return ZCodeAttribution{}
 	}
 	binding := zcodeBinding(cache, admission, now)
 	if binding.ref == "" || binding.storefront == "" {
@@ -48,17 +63,19 @@ func ZCodeActivity(cache string, admission consent.Admission, now time.Time) (ro
 		// or an endpoint change (GLM -> other -> GLM) can pass unseen. Neither memo survives it: on
 		// reopening, both cutoffs are re-derived from the files as they are written now.
 		zcodeForgetCutoffs(cache, home)
-		return "", "", time.Time{}
+		return ZCodeAttribution{}
 	}
 	storefront, glmSince := zcodeStorefrontSince(home, func() bool { return consent.CurrentFence(admission.Fence()) })
 	if storefront != binding.storefront {
-		return "", "", time.Time{}
+		return ZCodeAttribution{}
 	}
-	since = zcodeBindingSince(cache, binding.ref+"\x00"+binding.generation+"\x00"+binding.storefront, binding.files)
-	if glmSince.After(since) {
-		since = glmSince
+	accountSince := zcodeBindingSince(cache, binding.ref+"\x00"+binding.generation+"\x00"+binding.storefront, binding.files)
+	since := glmSince
+	if accountSince.After(since) {
+		since = accountSince
 	}
-	return filepath.Join(home, ".zcode"), binding.ref, since
+	return ZCodeAttribution{Root: filepath.Join(home, ".zcode"), Ref: binding.ref, Since: since,
+		storefront: storefront, accountSince: accountSince}
 }
 
 type zcodeBindingMemo struct {
@@ -102,10 +119,12 @@ func zcodeBindingSince(cache, key string, files []string) time.Time {
 const zcodeCLIConfigLimit = 1 << 20
 
 type zcodeStorefrontMemo struct {
-	meta, storefront string
-	// since (ZC-5): when the main model was last seen switched to this storefront; kept across
-	// rewrites that leave it there.
-	since time.Time
+	info       os.FileInfo
+	storefront string
+}
+
+func sameZCodeConfig(a, b os.FileInfo) bool {
+	return os.SameFile(a, b) && a.Mode() == b.Mode() && a.Size() == b.Size() && a.ModTime().Equal(b.ModTime())
 }
 
 var zcodeStorefrontSeen sync.Map // path -> zcodeStorefrontMemo
@@ -127,9 +146,8 @@ func ZCodeStorefront(home string, admit func() bool) string {
 	return storefront
 }
 
-// zcodeStorefrontSince is ZCodeStorefront with the moment ZCode's main model was switched to that
-// storefront (ZC-5): the config file's modification time when this process first saw it there, or
-// saw it change to it; a rewrite that keeps the storefront keeps the moment.
+// A new config revision sets a new boundary even when its endpoint matches the last sample.
+// The model could have switched away and back between reads.
 func zcodeStorefrontSince(home string, admit func() bool) (string, time.Time) {
 	if home == "" {
 		return "", time.Time{}
@@ -143,10 +161,11 @@ func zcodeStorefrontSince(home string, admit func() bool) (string, time.Time) {
 		zcodeStorefrontSeen.Delete(path)
 		return "", time.Time{}
 	}
-	meta := strconv.FormatInt(fi.Size(), 10) + "." + strconv.FormatInt(fi.ModTime().UnixNano(), 10) + "." + strconv.FormatUint(uint64(fi.Mode()), 10)
-	last, seen := zcodeStorefrontSeen.Load(path)
-	if seen && last.(zcodeStorefrontMemo).meta == meta {
-		return last.(zcodeStorefrontMemo).storefront, last.(zcodeStorefrontMemo).since
+	if value, ok := zcodeStorefrontSeen.Load(path); ok {
+		last := value.(zcodeStorefrontMemo)
+		if sameZCodeConfig(last.info, fi) {
+			return last.storefront, fi.ModTime()
+		}
 	}
 	if !admit() {
 		return "", time.Time{}
@@ -156,14 +175,14 @@ func zcodeStorefrontSince(home string, admit func() bool) (string, time.Time) {
 		// Mid-write or unreadable: not memoized, the next sample looks again.
 		return "", time.Time{}
 	}
-	storefront := zcodeStorefrontOf(b)
-	clear(b)
-	since := fi.ModTime()
-	if seen && storefront != "" && last.(zcodeStorefrontMemo).storefront == storefront {
-		since = last.(zcodeStorefrontMemo).since
+	defer clear(b)
+	after, err := os.Lstat(path)
+	if err != nil || !sameZCodeConfig(fi, after) {
+		return "", time.Time{}
 	}
-	zcodeStorefrontSeen.Store(path, zcodeStorefrontMemo{meta: meta, storefront: storefront, since: since})
-	return storefront, since
+	storefront := zcodeStorefrontOf(b)
+	zcodeStorefrontSeen.Store(path, zcodeStorefrontMemo{info: fi, storefront: storefront})
+	return storefront, fi.ModTime()
 }
 
 func zcodeStorefrontOf(b []byte) string {
@@ -185,16 +204,5 @@ func zcodeStorefrontOf(b []byte) string {
 	if id == "" || !ok {
 		return ""
 	}
-	u, err := url.Parse(strings.TrimSpace(provider.Options.BaseURL))
-	if err != nil {
-		return ""
-	}
-	host := strings.ToLower(u.Hostname())
-	switch {
-	case host == "open.bigmodel.cn" || strings.HasSuffix(host, ".bigmodel.cn"):
-		return "bigmodel-cn"
-	case host == "api.z.ai" || strings.HasSuffix(host, ".z.ai"):
-		return "global"
-	}
-	return ""
+	return speed.ZCodeStorefrontForURL(provider.Options.BaseURL)
 }

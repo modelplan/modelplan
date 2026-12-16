@@ -57,6 +57,7 @@ type PerfLedger struct {
 	titles            bool                                                   // while observing: project labels are on, so session titles are kept
 	subscription      string                                                 // while observing: the harness account's reference
 	subscriptionSince time.Time                                              // while observing: work started earlier does not take subscription (ZC-1)
+	zcodeAllows       func(time.Time, string) bool                           // current ZCode attribution gate
 	cleared           Cleared                                                // while observing: the clear boundaries (cleared.go)
 	zsplit            bool                                                   // saved ZCode /1 usage was normalised on load: the next write keeps it
 }
@@ -93,6 +94,8 @@ type Ingest struct {
 	// SubscriptionSince (ZCode, b11-owner-7 ZC-1): only a request that started at or after it takes
 	// Subscription; earlier work may be another account's and stays unbound. Zero binds all.
 	SubscriptionSince time.Time
+	// ZCodeAllows tests the recorded turn's start and storefront against the verified subscription.
+	ZCodeAllows func(time.Time, string) bool
 }
 
 // PerfSession is one harness session (a Claude Code transcript, a Codex thread), known only by a
@@ -133,11 +136,11 @@ type PerfSession struct {
 // under two references, stays unbound and is shown under no account: its totals cannot be split.
 // A request read while no account is verified (no subscription) may be any account's, so it unbinds
 // its session (ruling 1641c). An unbound session, and its live record, never binds again.
-func (l *PerfLedger) bindZCodeSession(s *PerfSession, at time.Time, first bool) {
+func (l *PerfLedger) bindZCodeSession(s *PerfSession, at time.Time, first, unattributed bool) {
 	if s.Unbound {
 		return
 	}
-	if l.subscription == "" {
+	if l.subscription == "" || unattributed {
 		l.unbindZCodeSession(s)
 		return
 	}
@@ -146,10 +149,10 @@ func (l *PerfLedger) bindZCodeSession(s *PerfSession, at time.Time, first bool) 
 		earliest = at
 	}
 	switch {
-	case at.Before(l.subscriptionSince):
+	case l.zcodeAllows == nil && at.Before(l.subscriptionSince):
 		l.unbindZCodeSession(s) // before the cutoff the account is unknown: a bound session now spans it
 	case s.SubscriptionRef == "":
-		if !earliest.Before(l.subscriptionSince) {
+		if first || !earliest.Before(l.subscriptionSince) {
 			s.SubscriptionRef = l.subscription
 		}
 	case s.SubscriptionRef != l.subscription:
@@ -311,6 +314,7 @@ func observePerf(cache string, now time.Time, in Ingest, f func(*PerfLedger) boo
 		l.Files = map[string]Cursor{}
 	}
 	l.project, l.subscription, l.subscriptionSince, l.titles = projectorInfo(cache, labels), in.Subscription, in.SubscriptionSince, labels
+	l.zcodeAllows = in.ZCodeAllows
 	l.admission = consent.Capture()
 	l.cleared = LoadCleared(cache)
 	changed := false
@@ -511,7 +515,7 @@ func (l *PerfLedger) addSession(key, source string, t turn) {
 		s.FirstAt = start
 	}
 	if source == "zcode" {
-		l.bindZCodeSession(s, t.at, first)
+		l.bindZCodeSession(s, t.at, first, t.zcodeUnattributed)
 	} else if s.SubscriptionRef == "" {
 		s.SubscriptionRef = l.subscription
 	}
