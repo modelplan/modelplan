@@ -129,6 +129,17 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
     func didVerifyRender() {
         guard host.pageOpened() else { return }
         budget.rendered(at: now())
+        retireNotice()
+    }
+
+    /// The engine answered that no tool may be read now: the open page's empty state is the answer, so a notice armed
+    /// while the engine was awaited is void. Not a rendered receipt: the rebuild budget learns nothing from it.
+    func didAnswerNothingAllowed() {
+        guard host.pageOpened() else { return }
+        retireNotice()
+    }
+
+    private func retireNotice() {
         if noticeTimer != nil, !rebuilding {
             lastEventWasOpen = true
             noticeTimer?.cancel()

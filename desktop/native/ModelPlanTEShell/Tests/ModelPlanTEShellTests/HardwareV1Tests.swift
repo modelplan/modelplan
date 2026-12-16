@@ -22,7 +22,7 @@ final class HardwareV1Tests: XCTestCase {
       """#
     let frames = #"""
       [
-        {"context":"deck-1","viewRevision":42,"lamps":[{"partId":"key-all-lamp","state":"orange"},{"partId":"key-sub-1-lamp","state":"white","breathing":true},{"partId":"key-next-lamp","state":"off"}],"disabled":[{"partId":"key-next","reason":"单页"}],"currentTier":"M","previewTier":"H","sliderPosition":2,"a11ySummary":"当前 M，预演 H","focus":{"kind":"focusExit","partId":"lcd-main","direction":"next"}},
+        {"context":"deck-1","viewRevision":42,"lamps":[{"partId":"key-all-lamp","state":"orange"},{"partId":"key-sub-1-lamp","state":"white","breathing":true},{"partId":"key-next-lamp","state":"off"}],"disabled":[{"partId":"key-next","reason":"单页"}],"legends":[{"partId":"key-sub-1","text":"1","icon":"claude","dimmed":true},{"partId":"key-model-1","text":"Claude\nOpus","detail":"XH","recommended":true},{"partId":"key-model-more","text":"更多","detail":"+5"}],"currentTier":"M","previewTier":"H","recommendedTier":"XH","sliderPosition":2,"a11ySummary":"当前 M，预演 H","focus":{"kind":"focusExit","partId":"lcd-main","direction":"next"}},
         {"context":"deck-1","viewRevision":43,"lamps":[],"disabled":[],"a11ySummary":"无档位","focus":{"kind":"focusRequest","partId":"key-alert"}}
       ]
       """#

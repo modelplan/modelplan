@@ -29,9 +29,12 @@ export function renderHomeUsage(c: TE, currentDay: boolean) {
     if (!usage) return '<small class="te-home-line-one">' + usageWords.noRecord +
       '</small><small class="te-home-line-two">' + words.noUsageSource + '</small>';
     const [amount, suffix] = usageNumber(usage.tokens);
-    const unit = usage.unit === 'output' ? usageWords.output : usageWords.tokens;
+    const output = usage.unit === 'output';
+    const unit = output ? usageWords.outputShort : usageWords.tokens;
+    // The column is narrow: an output figure shows "12.3 M output" and keeps the whole text in the title.
+    const title = output ? ' title="' + html([amount, suffix, usageWords.output].filter(Boolean).join(' ')) + '"' : '';
     const estimate = usage.usd === null ? '' : estCostText(usage.usd);
-    return '<b class="te-home-line-one' + (usage.tokens === 0 ? ' te-muted' : '') + '">' + amount +
+    return '<b class="te-home-line-one' + (usage.tokens === 0 ? ' te-muted' : '') + '"' + title + '>' + amount +
       ' <sup>' + [suffix, unit].filter(Boolean).join(' ') + '</sup></b>' +
       (estimate ? '<small class="te-home-line-two">' + html(estimate) + ' ' + usageWords.estimate + '</small>' :
         usage.tokens === 0 ? '<small class="te-home-line-two">' + words.unusedRange + '</small>' : '');
