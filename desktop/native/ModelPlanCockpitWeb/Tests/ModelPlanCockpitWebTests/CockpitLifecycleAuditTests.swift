@@ -591,18 +591,20 @@ import ModelPlanWire
     var nextPointer: () -> Int = { 0 }
     var shown: HardwareFrame?
     var holdsAKey = false
-    var installed = false
+    private(set) var installedWeb: WKWebView?
     init() throws {
       layout = try ShellLayout.decode(Data("""
         {"version":1,"family":"deck","surfaces":[{"id":"deck","width":10,"height":10,"parts":[
           {"id":"knob","kind":"knob","rect":{"x":1,"y":1,"w":2,"h":2},"section":"main","focusIndex":null,"a11yKey":null}]}]}
         """.utf8))
     }
-    func install(_ web: WKWebView, in root: NSView) { installed = true; root.addSubview(web) }
+    func install(_ web: WKWebView, in root: NSView) { installedWeb = web; root.addSubview(web) }
     func place(in bounds: CGRect, scale: CGFloat) {}
     func update(_ appearance: CockpitAppearance) {}
     func routeKey(_ event: NSEvent) -> Bool { false }
     func apply(_ frame: HardwareFrame) { shown = frame }
+    func setInputSuspended(_ suspended: Bool) {}
+    func pointerPressed() {}
     func clear() {
       if holdsAKey, let shown {
         onInput?(.init(context: shown.context, viewRevision: shown.viewRevision,
@@ -679,7 +681,10 @@ import ModelPlanWire
     let window = try XCTUnwrap(rig.page.window)
     XCTAssertTrue(window.isVisible)
     try rig.ready(); rig.drain()
-    XCTAssertTrue(rig.deck.installed)
+    XCTAssertTrue(rig.page.hasNativeDeck)
+    // The mock itself was installed around the page's web view, not just some deck.
+    XCTAssertNotNil(rig.deck.installedWeb, "the mock deck was installed")
+    XCTAssertTrue(rig.deck.installedWeb === rig.page.verificationWebView)
   }
 
   /// The page paints once while hidden and posts its frame then. The open must show it: the page has nothing new to say.
