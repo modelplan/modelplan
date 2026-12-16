@@ -360,13 +360,33 @@ test("resolve: a status names a commit; exactly one open trusted PR into main mu
   assert.equal(S.prForSha([], H, repo), null);
 });
 
+test("D901: ordinary shadow jobs cannot replace a pending counting fallback in the PR review queue", () => {
+  const text = readFileSync(join(root, PR_REVIEW_SOL_PATH), "utf8");
+  const template = /^ {6}group: (.+)$/m.exec(text)?.[1];
+  assert.ok(template, "the workflow defines a concurrency group");
+  const format = (value, ...args) => value.replace(/\{(\d+)\}/g, (_, i) => args[Number(i)]);
+  const key = (event_name, fallback_head = "", sha = H) => template.replace(/\$\{\{ (.+?) \}\}/g, (_, expression) => {
+    const evaluate = new Function("github", "inputs", "needs", "format", `return (${expression});`);
+    return evaluate({ event_name }, { fallback_head }, { resolve: { outputs: { pr: "7", sha } } }, format);
+  });
+  const ordinary = key("workflow_dispatch");
+  assert.equal(ordinary, key("workflow_run"));
+  for (const reason of ["timeout", "quota"]) {
+    const fallback = key("workflow_dispatch", H);
+    const pending = new Map([[fallback, reason]]);
+    pending.set(ordinary, "newer shadow job"); // GitHub replaces pending work only inside a concurrency group.
+    assert.equal(pending.get(fallback), reason);
+    assert.notEqual(key("workflow_dispatch", OLD, OLD), fallback);
+  }
+});
+
 test("workflow: trusted triggers, off until the mode variable, PR concurrency, secrets confined to their steps", () => {
   const text = readFileSync(join(root, PR_REVIEW_SOL_PATH), "utf8");
   assert.deepEqual(workflowProblems(text, PR_REVIEW_SOL_PATH), []);
   assert.deepEqual(prReviewSolProblems(text), []);
   assert.match(text, /\(vars\.PR_REVIEW_SOL_MODE == 'shadow' \|\| vars\.PR_REVIEW_SOL_MODE == 'count' \|\|/);
   assert.match(text, /LANE: \$\{\{ \(vars\.PR_REVIEW_SOL_MODE == 'count' \|\| \(github\.event_name == 'workflow_dispatch' && vars\.LOCAL_REVIEW_SCOPE == 'off' && inputs\.fallback_head != ''\)\) && 'ghsol' \|\| 'ghsolshadow' \}\}/);
-  assert.match(text, /concurrency:\n {6}group: pr-review-sol-\$\{\{ needs\.resolve\.outputs\.pr \}\}\n {6}cancel-in-progress: false/);
+  assert.match(text, /concurrency:\n {6}group: .+\n {6}cancel-in-progress: false/);
   assert.match(text, /^ {4}workflows: \[ci, mac-compile, review-label\]$/m, "SOL-1: the mac-compile run's completion is a trigger (its job-token status is not)");
   assert.match(text, /github\.event\.workflow_run\.name == 'mac-compile' &&\n\s+github\.event\.workflow_run\.path == '\.github\/workflows\/mac-compile\.yml' &&\n\s+github\.event\.workflow_run\.head_branch == 'main' &&\n\s+github\.event\.workflow_run\.conclusion == 'success'/);
   assert.match(text, /github\.event\.workflow_run\.name == 'ci' &&\n\s+github\.event\.workflow_run\.event == 'pull_request' &&\n\s+github\.event\.workflow_run\.conclusion == 'success'/);

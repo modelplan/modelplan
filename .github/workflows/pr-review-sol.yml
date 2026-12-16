@@ -132,9 +132,10 @@ jobs:
     runs-on: ubuntu-24.04
     environment: pr-review
     timeout-minutes: 45
-    # Serialize by PR; a queued run waits instead of cancelling a review that is already spending tokens.
+    # A newer ordinary job can replace a pending job even with cancel-in-progress off.
+    # Keep the counting fallback in its own group for the exact PR head.
     concurrency:
-      group: pr-review-sol-${{ needs.resolve.outputs.pr }}
+      group: ${{ github.event_name == 'workflow_dispatch' && inputs.fallback_head != '' && format('pr-review-sol-fallback-{0}-{1}', needs.resolve.outputs.pr, needs.resolve.outputs.sha) || format('pr-review-sol-{0}', needs.resolve.outputs.pr) }}
       cancel-in-progress: false
     permissions:
       contents: read
