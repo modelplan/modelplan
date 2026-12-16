@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, chmodSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import * as R from "../merge-gates/rules.mjs";
@@ -38,7 +38,8 @@ const compileOk = { context: "mac-compile", state: "success" };
 // their own Reference: line or pass rawPort.
 const PORTED_BODY = "Reference: CodexBar@0827f30 Sources/a.swift\nPorted from:\n- CodexBar@0827f30 Sources/a.swift:f -> cli/internal/quota/kimi.go:g\nDeviations: none";
 const PORTED_REFS = { "CodexBar@0827f30 Sources/a.swift": "ok" };
-const evalPr = ({ comments = [], reviews = [], files = [file("scripts/tool.mjs")], runs = greenCi, statuses = [compileOk], verified = () => false, prove, p = pr(), decisionTests = false, portRefs = null, rawPort = false } = {}) => {
+const evalPr = ({ comments = [], reviews = [], files = [file("scripts/tool.mjs")], p = pr(),
+  runs = greenCi.map((r) => ({ ...r, head_sha: p.head.sha })), statuses = [compileOk], verified = () => false, prove, decisionTests = false, portRefs = null, rawPort = false } = {}) => {
   if (!rawPort && R.portTouch(R.prPaths(files)) && !R.parseReference(p.body).declared) { p = { ...p, body: `${p.body ?? ""}\n${PORTED_BODY}` }; portRefs ??= PORTED_REFS; }
   return R.evaluatePr({ pr: p, items: R.feed(comments, reviews), files, runs, statuses, verifiedEdge: verified, proveMainMerges: prove, conf, decisionTests, portRefs });
 };
@@ -780,6 +781,200 @@ test("train: a member scenario missing from the train's own line is reported (#6
   assert.deepEqual(picked.map((m) => m.number), [519, 620, 665, 666]);
 });
 
+const groupStep = (prResult, pr = 7) => ({ pr, prResult, mergeProof: { ok: true } });
+const groupHead = (runs, options = {}) => evalPr({ runs, comments: [comment(v("merge"))], ...options });
+
+test("#1846: repo checks restarted by a label change at the PR head keep the group pending until completion", () => {
+  const path = ".github/workflows/repo-checks.yml";
+  const older = [...greenCi, run(path, "success", 2)];
+  const result = (current) => R.evaluateGroup({ steps: [groupStep(groupHead([...older, current]), 1846)], queueRuns: greenQueue });
+  const running = run(path, null, 3, "in_progress", { name: "repo checks" });
+  const waiting = result(running);
+  assert.equal(waiting.state, R.PENDING);
+  assert.match(waiting.why, /^#1846: running: repo checks\b/);
+  assert.equal(result({ ...running, status: "completed", conclusion: "success" }).state, R.SUCCESS);
+  assert.equal(result({ ...running, status: "completed", conclusion: "failure", run_attempt: 2 }).state, R.FAILURE);
+});
+
+test("#1738: a desktop dispatch on the PR head keeps the group pending while native is running", () => {
+  const desktop = run(".github/workflows/desktop.yml", null, 2, "in_progress", {
+    event: "workflow_dispatch", pull_requests: [], name: "desktop",
+    jobs: [{ name: "cockpit-spi-tests", status: "in_progress", conclusion: null, labels: ["macos-latest"] },
+      { name: "native (macos-latest) / native (macos-latest)", status: "in_progress", conclusion: null }],
+  });
+  const result = (r) => R.evaluateGroup({ steps: [groupStep(groupHead([...greenCi, r]), 1738)], queueRuns: greenQueue });
+  const waiting = result(desktop);
+  assert.equal(waiting.state, R.PENDING);
+  assert.match(waiting.why, /^#1738: running: desktop: native\b/);
+  const jobs = desktop.jobs.map((j) => ({ ...j, status: "completed", conclusion: "success" }));
+  assert.equal(result({ ...desktop, status: "completed", conclusion: "success", jobs }).state, R.SUCCESS);
+});
+
+test("macrevb-1903-1: completed PR CI wakes its group and descendants through workflow_run", async (t) => {
+  const { spawn } = await import("node:child_process");
+  const { createServer } = await import("node:http");
+  const dir = mkdtempSync(join(tmpdir(), "gate-pr-completion-"));
+  const git = (...args) => G.git(dir, args).trim();
+  const posts = new Map(), requests = [];
+  let reply;
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url, "http://localhost");
+    const path = url.pathname.replace(/^\/repos\/modelplan\/modelplan/, "");
+    requests.push(path);
+    if (req.method === "POST") {
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      posts.set(path.split("/").at(-1), JSON.parse(body).state);
+    }
+    const data = req.method === "POST" ? {} : reply(path, url.searchParams);
+    res.writeHead(data === undefined ? 404 : 200, { "content-type": "application/json" });
+    res.end(JSON.stringify(data ?? {}));
+  });
+  try {
+    git("init", "-q", "-b", "main");
+    git("config", "user.email", "test@example.test");
+    git("config", "user.name", "Gate test");
+    git("remote", "add", "origin", ".");
+    const tree = git("mktree");
+    const commit = (name, ...parents) => git("commit-tree", tree, "-m", name, ...parents.flatMap((p) => ["-p", p]));
+    const base = commit("main");
+    git("update-ref", "refs/heads/main", base);
+    git("update-ref", "refs/remotes/origin/main", base);
+    const first = commit("PR 7", base), second = commit("PR 8", base), other = commit("PR 9", base);
+    const group = commit("group 7", base, first), descendant = commit("group 8", group, second);
+    const unrelated = commit("group 9", base, other);
+    const branch = (n, parent) => `gh-readonly-queue/main/pr-${n}-${parent}`;
+    const refs = [[7, group, base], [8, descendant, group], [9, unrelated, base]]
+      .map(([n, sha, parent]) => ({ ref: "refs/heads/" + branch(n, parent), object: { sha } }));
+    const pulls = [first, second, other].map((sha, i) => pr({ number: 7 + i, head: { ...pr().head, sha, ref: `feature/${7 + i}` } }));
+    const queueRuns = new Map(refs.map(({ ref, object: { sha } }, i) => [
+      sha, R.QUEUE_WORKFLOWS.map((path, j) => qrun(path, "success", 100 * (i + 1) + j, "completed", { head_sha: sha, head_branch: ref.slice(11) })),
+    ]));
+    let eventRun, active = refs;
+    reply = (path, query) => {
+      if (path === "/rate_limit") return { resources: { core: { remaining: 5000 } } };
+      if (path === "/git/matching-refs/heads/gh-readonly-queue/main/") return active;
+      if (path === "/actions/runs") {
+        const sha = query.get("head_sha");
+        const pull = pulls.find((p) => p.head.sha === sha);
+        return { workflow_runs: queueRuns.get(sha) ?? [
+          run(R.ANCHOR_WORKFLOW, "success", pull.number, "completed", { head_sha: sha, pull_requests: [{ number: pull.number }] }),
+          ...(sha === first ? [eventRun] : []),
+        ] };
+      }
+      if (/^\/actions\/runs\/\d+\/jobs$/.test(path)) {
+        const jobs = [eventRun.id === Number(path.split("/")[3])
+          ? { name: "native", conclusion: eventRun.conclusion }
+          : { name: "native (macos-15) / native (macos-15)", conclusion: "success" }];
+        return { jobs: jobs.map((job) => ({ ...job, status: "completed" })) };
+      }
+      const [, kind, key, suffix] = path.split("/");
+      if (kind === "commits") {
+        if (suffix === "status") return { statuses: [] };
+        if (suffix === "check-runs") return { check_runs: [] };
+        if (suffix === "pulls") return pulls.filter((p) => p.head.sha === key);
+        if (!suffix) return { commit: { verification: { verified: true } } };
+      }
+      if (kind === "pulls" && !suffix) return pulls.find((p) => p.number === Number(key));
+      if (kind === "issues" && suffix === "comments") {
+        const pull = pulls.find((p) => p.number === Number(key));
+        return [comment(v("merge", pull.head.sha))];
+      }
+      if (kind === "pulls" && suffix === "files") return [file("scripts/tool.mjs")];
+      if (kind === "pulls" && suffix === "reviews") return [];
+    };
+    await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+    const replay = async (wr, expected) => {
+      eventRun = wr;
+      posts.clear();
+      requests.length = 0;
+      const ev = join(dir, "event.json");
+      writeFileSync(ev, JSON.stringify({ action: "completed", workflow_run: wr }));
+      const result = await new Promise((ok, fail) => {
+        const child = spawn(process.execPath, [join(root, "scripts/merge-gates/evaluate.mjs")], {
+          cwd: dir, timeout: 20_000, env: { PATH: process.env.PATH, LOCAL_REVIEW_SCOPE: "sensitive", QUEUE_MAC_MODE: "legacy",
+            GITHUB_EVENT_NAME: "workflow_run", GITHUB_EVENT_PATH: ev, GITHUB_REPOSITORY: "modelplan/modelplan",
+            GITHUB_TOKEN: "test", GITHUB_API_URL: "http://127.0.0.1:" + server.address().port },
+        });
+        let out = "";
+        child.stdout.on("data", (d) => { out += d; });
+        child.stderr.on("data", (d) => { out += d; });
+        child.on("error", fail);
+        child.on("close", (code) => ok({ code, out }));
+      });
+      assert.equal(result.code, 0, result.out);
+      assert.deepEqual([...posts].filter(([sha]) => sha !== first), expected, result.out);
+      t.diagnostic(`${wr.event} ${wr.conclusion}, ${expected.length} queue head(s): ${requests.length} API requests`);
+    };
+    const headRun = run(".github/workflows/repo-checks.yml", "success", 20, "completed", { head_sha: first, head_branch: "feature/7" });
+    const dispatch = run(R.DESKTOP_WORKFLOW, "failure", 21, "completed", {
+      event: "workflow_dispatch", pull_requests: [], display_title: "desktop", head_sha: first, head_branch: "feature/7",
+    });
+    await t.test("repo checks completion publishes green on the group and descendant", async () => {
+      await replay(headRun, [[group, "success"], [descendant, "success"]]);
+    });
+    await t.test("ordinary desktop completion publishes terminal failure on both groups", async () => {
+      await replay(dispatch, [[group, "failure"], [descendant, "failure"]]);
+    });
+    await t.test("a descendant is found after the lower queue ref disappears", async () => {
+      active = refs.slice(1);
+      await replay(headRun, [[descendant, "success"]]);
+    });
+    await t.test("an unqueued ordinary dispatch starts no evaluation", async () => {
+      active = refs.slice(2);
+      await replay(dispatch, []);
+      assert.equal(posts.size, 0);
+      assert.deepEqual(requests, ["/rate_limit", "/git/matching-refs/heads/gh-readonly-queue/main/"]);
+    });
+  } finally {
+    server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("group admission keeps failures and missing evidence ahead of running checks", () => {
+  const ci = R.ANCHOR_WORKFLOW, repoChecks = ".github/workflows/repo-checks.yml";
+  const running = run(repoChecks, null, 3, "in_progress");
+  const failed = groupHead([run(ci, "failure", 2), running]);
+  const ev = (head, queueRuns = greenQueue, ...more) => R.evaluateGroup({ steps: [groupStep(head), ...more], queueRuns });
+  assert.match(ev(failed).why, /^#7: failed: ci\.yml failure/);
+  assert.equal(ev(failed).state, R.FAILURE);
+  assert.equal(ev(groupHead([run(ci, "cancelled", 2), running])).state, R.FAILURE);
+  const grace = groupHead([run(ci, "failure", 2, "completed", { run_attempt: 1, updated_at: new Date().toISOString() }), running]);
+  assert.equal(grace.state, R.PENDING, "the PR gate still observes its retry window");
+  assert.equal(ev(grace).state, R.FAILURE, "a failed PR run still blocks the group until its retry starts");
+  const missing = ev(groupHead([running, run(ci, null, 4, "in_progress", { head_sha: OLD })]));
+  assert.equal(missing.state, R.FAILURE);
+  assert.match(missing.why, /waiting for .*ci\.yml to start/);
+  assert.equal(ev(groupHead([...greenCi, running], { comments: [] })).state, R.FAILURE, "missing review");
+  assert.equal(ev(groupHead([...greenCi, running], { comments: [comment(v("block"))] })).state, R.FAILURE);
+  assert.equal(ev(groupHead([...greenCi, running], { files: [file("desktop/native/x.swift")], statuses: [] })).state, R.FAILURE, "missing mac-compile status");
+  const pending = groupHead([...greenCi, running]);
+  assert.equal(ev(pending, greenQueue, groupStep(failed, 8)).state, R.FAILURE);
+  assert.equal(ev(pending, [...greenQueue, qrun(ci, "failure", 2)]).state, R.FAILURE);
+  assert.equal(ev(groupHead([run(ci, "failure", 2, "completed", { run_attempt: 2 }),
+    run(ci, null, 2, "in_progress", { run_attempt: 3 })])).state, R.PENDING, "current retry replaces the failed attempt");
+  assert.equal(ev(groupHead([run(ci, "failure", 2), run(ci, null, 3, "in_progress", { head_sha: OLD })])).state, R.FAILURE);
+});
+
+test("nonrequired PR runs are ignored while the group's own running checks hold it pending", () => {
+  const ci = R.ANCHOR_WORKFLOW;
+  const optional = [
+    run(".github/workflows/te-fidelity-report.yml", "failure", 2),
+    run(".github/workflows/desktop.yml", null, 3, "in_progress", {
+      event: "workflow_dispatch", display_title: `desktop PR GUI #7 @ ${H}`, pull_requests: [],
+    }),
+  ];
+  const head = groupHead([...greenCi, ...optional]);
+  const group = (queueRuns, queueCheckRuns) => R.evaluateGroup({ steps: [groupStep(head)], queueRuns, queueCheckRuns });
+  assert.equal(group(greenQueue).state, R.SUCCESS);
+  const running = [...greenQueue, qrun(ci, null, 3, "in_progress")];
+  assert.equal(group(running).state, R.PENDING);
+  const finished = qrun(".github/workflows/repo-checks.yml", "success", 2, "completed", { check_suite_id: 70 });
+  const failedCheck = { name: "required job", status: "completed", conclusion: "failure", check_suite: { id: 70 } };
+  assert.equal(group([...running, finished], [failedCheck]).state, R.FAILURE);
+});
+
 test("merge-group evaluation: the group's own CI replaces any stale-base rule", () => {
   const ok = { state: R.SUCCESS, why: "ok" };
   const step = (o = {}) => ({ pr: 7, prResult: ok, mergeProof: { ok: true }, ...o });
@@ -1054,14 +1249,14 @@ test("shipped files: design rules parse, gate workflows pass the workflow policy
   const jobIf = /^    if: >-\n((?:      .*\n)+)/m.exec(gates)[1];
   assert.doesNotMatch(jobIf, /conclusion != 'cancelled'\n/, "cancelled runs are not dropped outright");
   assert.match(jobIf, /conclusion != 'cancelled' \|\| github\.event\.workflow_run\.event == 'merge_group'\n\s+\|\| github\.event\.workflow_run\.pull_requests\[0\]\.head\.sha == github\.event\.workflow_run\.head_sha\)/);
-  assert.match(gates, /group: merge-gates-\$\{\{ inputs\.runner_probe == true && format\('probe-\{0\}', github\.run_id\) \|\| github\.event\.workflow_run\.conclusion == 'cancelled' && github\.event\.workflow_run\.event != 'merge_group' && format\('cancelled-\{0\}', github\.event\.workflow_run\.head_sha\)/);
+  assert.match(gates, /group: merge-gates-\$\{\{ inputs\.runner_probe == true && format\('probe-\{0\}', github\.run_id\) .*\|\| github\.event\.workflow_run\.conclusion == 'cancelled' && github\.event\.workflow_run\.event != 'merge_group' && format\('cancelled-\{0\}', github\.event\.workflow_run\.head_sha\)/);
   assert.match(readFileSync(join(root, "scripts/merge-gates/evaluate.mjs"), "utf8"), /cancelledRunSuperseded\(wr, /, "the evaluator re-checks the live head");
 });
 
 test("merge-gates: group evaluations are keyed by queue SHA, never cancelled, and every awaited workflow triggers the gate", () => {
   const gates = readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8");
   // Group evaluations (merge_group runs, group_sha dispatches) never cancel; PR evaluations keep superseding.
-  assert.match(gates, /cancel-in-progress: \$\{\{ !\(github\.event\.workflow_run\.event == 'merge_group' \|\| inputs\.group_sha != ''\) \}\}/);
+  assert.match(gates, /cancel-in-progress: \$\{\{ !\(github\.event\.workflow_run\.event == 'merge_group' \|\| inputs\.group_sha != '' \|\| inputs\.queue_head != ''/);
   // A merge_group run never takes the cancelled-<sha> key: it shares the group of every other event for that queue SHA.
   assert.match(gates, /conclusion == 'cancelled' && github\.event\.workflow_run\.event != 'merge_group' && format\('cancelled-/);
   // Trigger-list audit: every workflow the gate awaits (anchor, queue, data-sync checks, probe) is in workflow_run.workflows.
@@ -1079,8 +1274,11 @@ test("merge-gates: concurrency routing by event shape (group_sha wins over pr; g
   const g = /^      group: merge-gates-\$\{\{ (.+) \}\}$/m.exec(gates)[1];
   const c = /^      cancel-in-progress: \$\{\{ (.+) \}\}$/m.exec(gates)[1];
   const js = (e) => e.replace(/\.(?=[A-Za-z_])/g, "?.").replace(/\[0\]/g, "?.[0]");
-  const fmt = (f, a) => f.replace("{0}", a);
-  const run = (e, ctx) => new Function("github", "inputs", "format", `return (${js(e)});`)(ctx.github ?? { event: {}, run_id: 999 }, { runner_probe: false, pr: "", group_sha: "", ...ctx.inputs }, fmt);
+  const fmt = (f, ...args) => f.replace(/\{(\d+)\}/g, (_, i) => args[i]);
+  const run = (e, ctx) => new Function("github", "inputs", "format", "startsWith", `return (${js(e)});`)(
+    ctx.github ?? { event: {}, run_id: 999 }, { runner_probe: false, pr: "", group_sha: "", queue_head: "", ...ctx.inputs },
+    fmt, (value, prefix) => (value ?? "").startsWith(prefix),
+  );
   const SHA = "a".repeat(40);
   const wr = (o) => ({ github: { run_id: 999, event: { workflow_run: { head_sha: SHA, pull_requests: [], conclusion: "success", event: "merge_group", ...o } } } });
   const key = (ctx) => run(g, ctx), cancel = (ctx) => run(c, ctx);
@@ -1093,7 +1291,18 @@ test("merge-gates: concurrency routing by event shape (group_sha wins over pr; g
   assert.equal(key({ ...disp, inputs: { group_sha: SHA } }), SHA);
   assert.equal(key({ ...disp, inputs: { group_sha: SHA, pr: "7" } }), SHA);
   assert.equal(cancel({ ...disp, inputs: { group_sha: SHA, pr: "7" } }), false);
-  // controls: PR dispatch and PR-run events keep the PR key and cancel; a cancelled PR run keeps its own key; a probe keeps its own key
+  // PR-head completions and rate-limit wakes have independent keys from advisory PR evaluations.
+  for (const event of ["pull_request", "workflow_dispatch"]) {
+    const completed = wr({ event, path: R.DESKTOP_WORKFLOW, pull_requests: [{ number: 7 }] });
+    completed.github.event_name = "workflow_run";
+    completed.github.event.action = "completed";
+    assert.equal(key(completed), `queue-head-${event}-${SHA}`);
+    assert.equal(cancel(completed), false);
+  }
+  const wake = { ...disp, inputs: { queue_head: SHA } };
+  assert.equal(key(wake), "queue-head-retry-" + SHA);
+  assert.equal(cancel(wake), false);
+  // PR dispatches and probes retain PR cancellation and probe isolation.
   assert.equal(key({ ...disp, inputs: { pr: "7" } }), "7"); assert.equal(cancel({ ...disp, inputs: { pr: "7" } }), true);
   assert.equal(key(wr({ event: "pull_request", pull_requests: [{ number: 7 }] })), 7);
   assert.equal(cancel(wr({ event: "pull_request", pull_requests: [{ number: 7 }] })), true);
@@ -1111,8 +1320,8 @@ const syncCommit = (over = {}) => ({ sha: H, author: BOT, parents: [{ sha: OLD }
 // The dispatched checks data-sync.yml starts on the branch: same repository, no PR list, the PR's branch.
 const syncChecks = (...paths) => (paths.length ? paths : [".github/workflows/ci.yml", ".github/workflows/repo-checks.yml"])
   .map((path, i) => run(path, "success", i + 1, "completed", { event: "workflow_dispatch", head_branch: `data/sync-0.5.21-${RUN_ID}`, pull_requests: [] }));
-const evalSync = ({ p = syncPr(), files = [file("data/manifest.json"), file("data/plans.json")], comments = [comment(v("merge", H, ""))], run = syncRun(), commit = syncCommit(), runs = syncChecks(), codex = null, codexAutoReview = false } = {}) =>
-  R.evaluatePr({ pr: p, items: R.feed(comments), files, runs, statuses: [], verifiedEdge: () => false, conf, sync: { run, commit }, codex, codexAutoReview });
+const evalSync = ({ p = syncPr(), files = [file("data/manifest.json"), file("data/plans.json")], comments = [comment(v("merge", H, ""))], run = syncRun(), commit = syncCommit(), runs = syncChecks(), codex = null, codexAutoReview = false, localScope = null } = {}) =>
+  R.evaluatePr({ pr: p, items: R.feed(comments), files, runs, statuses: [], verifiedEdge: () => false, conf, sync: { run, commit }, codex, codexAutoReview, localScope });
 
 test("data-sync: a bot PR from a data-sync.yml run with a trusted exact-head verdict passes without a ci.yml run", () => {
   const r = evalSync();
@@ -1134,6 +1343,16 @@ test("macrevb-1837-1: labelled data-sync needs both exact-head reviews", () => {
   assert.equal(checked({ comments: mac, codex: clean }).state, R.SUCCESS);
   assert.equal(evalSync({ p, comments: mac }).state, R.SUCCESS, "flag unset");
   assert.equal(evalSync({ codexAutoReview: true }).state, R.SUCCESS, "unlabelled data-sync still uses its usual review");
+});
+
+test("D901: connector-only data sync still needs provenance and both dispatched checks", () => {
+  const checked = (over) => evalSync({ comments: [], localScope: "off", ...over });
+  const clean = { state: "pass" };
+  assert.equal(checked().state, R.PENDING);
+  assert.equal(checked({ codex: clean }).state, R.SUCCESS);
+  assert.equal(checked({ codex: clean, runs: syncChecks(".github/workflows/ci.yml") }).state, R.PENDING);
+  assert.equal(checked({ codex: clean, commit: syncCommit({ parents: [{ sha: OLDER }] }) }).state, R.FAILURE);
+  assert.equal(checked({ comments: [comment(C.fallbackBody("timeout", H)), comment(v("merge", H, "ghsol"))] }).state, R.SUCCESS);
 });
 
 test("data-sync: with a REVIEWER assignment only the assigned lane's merge admits the PR", () => {
@@ -2085,7 +2304,7 @@ test("D482 routing: privacy/consent/credentials/security, gates/CI/release and l
     "desktop/native/ModelPlanDock/Sources/ModelPlanDock/DockRevealMotion.swift", "cli/internal/render/quota.go",
     "desktop/cockpit/src/screens/today.ts", "scripts/tool.mjs", "cli/internal/advise/advise.go", "desktop/tests/cockpit/a.spec.mjs",
     "desktop/tests/cockpit/browser/deadline-refresh.spec.mjs", "desktop/official-visuals/cockpit/throttle/throttle.css",
-    ".github/workflows/desktop.yml", ".github/workflows/dock-journeys.yml", ".github/workflows/u11-native.yml", ".github/workflows/e2e-journey.yml",
+    ".github/workflows/desktop.yml", ".github/workflows/dock-journeys.yml", ".github/workflows/u11-native.yml",
   ]) assert.equal(cls([p]), R.NORMAL, p);
   assert.equal(R.pathTier(["cli/internal/quota/kimi.go"]), 2, "a tier-2 path ...");
   assert.equal(cls(["cli/internal/quota/kimi.go"]), R.NORMAL, "... is no longer IMPORTANT by itself");
@@ -2143,6 +2362,52 @@ test("D482 shared examples: reviewClass answers every example of review-routing.
     assert.equal(r.cls, x.cls, JSON.stringify(x));
     if (x.why) assert.ok(r.why.startsWith(x.why) || r.why.includes(x.why), `${JSON.stringify(x)} -> ${r.why}`);
   }
+});
+
+test("post-merge audits always cover gate policy and each required workflow", () => {
+  assert.equal(R.auditGatePath?.("scripts/workflow-policy.mjs"), true);
+  for (const path of R.QUEUE_WORKFLOWS) assert.equal(R.auditGatePath(path), true, path);
+  assert.equal(R.auditGatePath("scripts/changelog.mjs"), true);
+  assert.equal(R.auditGatePath(".github/workflows/te-fidelity-report.yml"), false);
+  assert.equal(R.auditGatePath("cli/logic.go"), false);
+});
+
+// macrev2-1922-2: every script a required check runs is a gate input. repo-checks.yml is the required repo check: each script it calls must be
+// classified. In the other required workflows only a script that decides nothing is sampled with product work; it
+// is named here, so a new script in any required workflow fails until someone puts it on one side.
+const SCRIPT_REF = /(?:scripts|desktop\/native\/tools)\/[A-Za-z0-9_.\/-]*[A-Za-z0-9_]\.(?:mjs|py|sh)/g;
+const scriptsOf = (workflow) => [...new Set(readFileSync(join(root, workflow), "utf8").match(SCRIPT_REF))].filter((p) => !/(^|\/)tests?\/|\.test\.m?[jt]s$/.test(p));
+test("post-merge audits cover every script the required repo check runs", () => {
+  const scripts = scriptsOf(".github/workflows/repo-checks.yml");
+  for (const p of ["scripts/route-selectors.mjs", "scripts/check-source-policy.mjs", "scripts/changelog.mjs", "scripts/ci-ok/final.mjs", "scripts/third-party-notices.py", "scripts/pr_open_gate_lint.py"]) assert.ok(scripts.includes(p), `the scan found ${p}`);
+  for (const p of scripts) assert.equal(R.auditGatePath(p), true, `${p} runs in repo-checks.yml but the audit classifier does not know it`);
+});
+
+test("every other required workflow's script is classified or named as sampled tooling", () => {
+  const sampled = new Set(["scripts/u11a-aggregate.py"]); // reports statistics; nothing is admitted by its output
+  for (const p of sampled) assert.equal(R.auditGatePath(p), false, p);
+  // Called by another script or by the train only, so the scan of the workflows does not find them (macrev2-1922-4).
+  for (const p of ["scripts/visual-pack-format.mjs", "scripts/test-consent-engine.py", "desktop/native/tools/perf/perf_report.py"]) assert.equal(R.auditGatePath(p), true, p);
+  const required = new Set([...R.QUEUE_WORKFLOWS, ...Object.keys(JSON.parse(readFileSync(join(root, "scripts/ci-ok/checks.json"), "utf8")).workflows)]);
+  required.delete(".github/workflows/repo-checks.yml");
+  for (const workflow of required) for (const p of scriptsOf(workflow)) {
+    if (!existsSync(join(root, p))) continue;
+    assert.ok(R.auditGatePath(p) || sampled.has(p), `${workflow} runs ${p}: classify it for the audit or name it as sampled tooling`);
+  }
+});
+
+test("post-merge audits always cover the CLI pin checks run on the PR head", () => {
+  for (const name of ["check_cli_pin_consistency.py", "test_cli_pin_consistency.py"]) {
+    const path = `desktop/native/tools/distribution/${name}`;
+    assert.equal(R.auditGatePath(path), true, path);
+  }
+});
+
+test("a routine runner-smoke edit is tier 0 before merge and mandatory after merge", () => {
+  const files = [file(".github/workflows/runner-smoke.yml", { patch: "@@ -1 +1 @@\n-timeout-minutes: 5\n+timeout-minutes: 10" })];
+  const route = R.prReview({ paths: R.prPaths(files), files, codexDecides: true, localScope: "sensitive" });
+  assert.deepEqual([route.cls, route.tier], [R.NORMAL, 0]);
+  assert.equal(R.auditGatePath(files[0].filename), true);
 });
 
 test("D520 gate: an owner-reported UI-only PR lands on the GLM verdict; reader and CI owner PRs still need a Codex lane", () => {
@@ -3041,8 +3306,8 @@ test("V3-4 switch: the qualified-resolver rule is armed only with the review loo
   assert.equal(review(undefined, [{ resolved: true, resolvedBy: author, firstCommentId: p1.id }]), "block", "the default is the armed rule");
   // The evaluator reads the switch, and merge-gates.yml passes it.
   const ev = readFileSync(new URL("../merge-gates/evaluate.mjs", import.meta.url), "utf8");
-  assert.match(ev, /const codexRule = resolverRule\(env\.CODEX_LOOP_MODE\);/);
-  assert.match(ev, /readCodex\(\{ gh, repo, number, comments, head, rule: codexRule, strictSummary: codexAutoReview, log \}\)/);
+  assert.match(readFileSync(new URL("../merge-gates/codex.mjs", import.meta.url), "utf8"), /readCodexForLoop = .*rule: resolverRule\(loopMode\)/);
+  assert.match(ev, /readCodexForLoop\(\{ gh, repo, number, comments, head, loopMode: env\.CODEX_LOOP_MODE, log \}\)/);
   assert.match(readFileSync(new URL("../../.github/workflows/merge-gates.yml", import.meta.url), "utf8"), /^ {10}CODEX_LOOP_MODE: \$\{\{ vars\.CODEX_LOOP_MODE \}\}$/m);
   const gh = { all: async () => [p1], graphql: async () => ({ repository: { pullRequest: { reviewThreads: { totalCount: 1, nodes: [{ isResolved: true, resolvedBy: author, comments: { nodes: [{ databaseId: p1.id }] } }] } } } }) };
   assert.equal((await C.readCodex({ gh, repo: "o/r", number: 7, comments: [cxState(H)], head: H, rule: "any" })).state, "pass");
@@ -3134,11 +3399,15 @@ test("WP4b codexReview: an open P0/P1 finding blocks; resolved or P2/P3 ones do 
     assert.equal(ev2.state, R.FAILURE, "through the gate with a counting GLM merge");
     const gh = { all: async () => [noSev], graphql: async () => ({ repository: { pullRequest: { reviewThreads: { totalCount: 1, nodes: [{ isResolved: false, resolvedBy: null, comments: { nodes: [{ databaseId: noSev.id }] } }] } } } }) };
     assert.equal((await C.readCodex({ gh, repo: "o/r", number: 7, comments: [cxState(H)], head: H })).state, "block", "readCodex end to end");
-    assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [cxFinding("P2")], threads: [open(cxFinding("P2"))] }).state, "pass", "an open P2 still never blocks");
+    const p2 = cxFinding("P2");
+    assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [p2], threads: [open(p2)] }).state, "pass", "an open P2 still never blocks");
   }
   assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [cxFinding("P2")], threads: [byAuthor({ id: cxId }, { login: R.TRUSTED.login })] }).state, "pass", "P2 may be resolved by anyone");
-  assert.equal(review({ reviewComments: [cxFinding("P2")] }).state, "pass", "P2 never blocks");
-  assert.equal(review({ reviewComments: [cxFinding("P3"), cxFinding("P2")] }).state, "pass");
+  const advisoryReview = (findings) => review({
+    reviewComments: findings, threads: findings.map((c) => ({ resolved: false, firstCommentId: c.id })),
+  });
+  assert.equal(advisoryReview([cxFinding("P2")]).state, "pass", "a verified open P2 never blocks");
+  assert.equal(advisoryReview([cxFinding("P3"), cxFinding("P2")]).state, "pass");
   assert.equal(review({ reviewComments: [cxFinding(null)] }).state, "pending", "a finding without a readable severity");
   assert.equal(review({ reviewComments: [] }).state, "pending", "unresolved findings reported but none readable");
   assert.equal(review({ reviewComments: [p1], threads: null }).state, "block", "thread state unreadable: a P1 stays open");
@@ -3147,6 +3416,29 @@ test("WP4b codexReview: an open P0/P1 finding blocks; resolved or P2/P3 ones do 
   assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [cxFinding("P1", { commit: OLD })], threads: [] }).state, "block");
   // Replies and other authors' comments are not findings.
   assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [{ ...cxFinding("P1"), in_reply_to_id: 5 }, cxFinding("P1", { user: ME })], threads: [] }).state, "pass");
+});
+
+test("macrevb-1903-2: readCodex requires a verified open advisory to explain an unresolved summary", async () => {
+  const p2 = cxFinding("P2"), p1 = cxFinding("P1");
+  const node = (f, isResolved) => ({ isResolved, comments: { nodes: [{ databaseId: f.id }] } });
+  const read = (nodes, findings = [p2], rule = "qualified") => C.readCodex({
+    gh: {
+      all: async () => findings,
+      graphql: async () => {
+        if (nodes === null) throw new Error("thread read failed");
+        return { repository: { pullRequest: { reviewThreads: { totalCount: nodes.length, nodes } } } };
+      },
+    },
+    repo: "o/r", number: 7, head: H, comments: [cxState(H, { unresolved: true })], rule, strictSummary: true,
+  });
+  for (const rule of ["qualified", "any"]) {
+    assert.equal((await read([node(p2, true)], [p2], rule)).state, "pending", rule);
+    assert.equal((await read(null, [p2], rule)).state, "pending", rule);
+    assert.equal((await read([], [p2], rule)).state, "pending", rule);
+    assert.equal((await read([node(p2, undefined)], [p2], rule)).state, "pending", rule);
+    assert.equal((await read([node(p2, false)], [p2], rule)).state, "pass", rule);
+    assert.equal((await read([node(p2, false), node(p1, false)], [p2, p1], rule)).state, "block", rule);
+  }
 });
 
 test("WP4b gate: a Codex pass admits a NORMAL tier-1/2 head; a block blocks; IMPORTANT heads still need Sol", () => {
@@ -3165,8 +3457,8 @@ test("WP4b gate: a Codex pass admits a NORMAL tier-1/2 head; a block blocks; IMP
   const risky = [file("cli/internal/setup/oauth_flow.go")];
   assert.equal(ev(pass, risky).state, R.PENDING);
   assert.match(ev(pass, risky).why, /codex pass \(advice\)/);
-  assert.equal(ev(pass, risky, [comment(v("merge", H, "ghsol"))]).state, R.SUCCESS);
-  assert.equal(ev(block, risky, [comment(v("merge", H, "ghsol"))]).state, R.SUCCESS, "on a risk path Codex is advice");
+  assert.equal(ev(pass, risky, [comment(v("merge", H, "macrevb"))]).state, R.SUCCESS);
+  assert.equal(ev(block, risky, [comment(v("merge", H, "macrevb"))]).state, R.SUCCESS, "on a risk path Codex is advice");
   // A comment line naming (codex) is never the Codex verdict.
   assert.equal(ev(null, NORMAL_T1, [comment(v("merge", H, "codex"))]).state, R.PENDING);
   assert.equal(ev(wait, NORMAL_T1, [comment(v("merge", H, "codex"))]).state, R.PENDING);
@@ -3175,16 +3467,16 @@ test("WP4b gate: a Codex pass admits a NORMAL tier-1/2 head; a block blocks; IMP
 });
 
 test("D566 gate: Codex decides a non-sensitive IMPORTANT head; credentials, privacy/consent and CI-trust heads keep Sol", () => {
-  const ev = (codex, files, comments = [], p = pr()) => R.evaluatePr({ pr: p, items: R.feed(comments), files, runs: greenCi, statuses: [compileOk], verifiedEdge: () => false, conf, codex });
+  const ev = (codex, files, comments = [], p = pr(), localScope = null) => R.evaluatePr({ pr: p, items: R.feed(comments), files, runs: greenCi, statuses: [compileOk], verifiedEdge: () => false, conf, codex, localScope, portRefs: PORTED_REFS });
   const pass = { state: "pass", why: "x" }, block = { state: "block", why: "Codex P1 finding open (1)" };
   const wf = (filename, patch) => file(filename, { status: "modified", changes: 2, patch });
   // IMPORTANT but not sensitive: a gate rule change and an ordinary workflow edit.
-  const gateRule = [file("scripts/merge-gates/rules.mjs", { status: "modified", changes: 2, patch: "@@ -1 +1 @@\n-const a = 1;\n+const a = 2;" })];
-  assert.equal(R.prReview({ paths: ["scripts/merge-gates/rules.mjs"], files: gateRule }).cls, R.IMPORTANT, "codex off: unchanged");
-  assert.equal(R.prReview({ paths: ["scripts/merge-gates/rules.mjs"], files: gateRule, codexDecides: true }).codexDecided, true);
-  assert.equal(R.prReview({ paths: ["scripts/merge-gates/rules.mjs"], files: gateRule, codexDecides: true }).cls, R.IMPORTANT, "lanes stay Sol-only until the Codex fallback");
-  assert.equal(R.prReview({ paths: ["scripts/merge-gates/rules.mjs"], files: gateRule, codexDecides: true, fallback: true }).cls, R.NORMAL);
-  assert.equal(R.prReview({ paths: ["scripts/merge-gates/rules.mjs"], files: gateRule, codexDecides: true }).tier, R.prReview({ paths: ["scripts/merge-gates/rules.mjs"], files: gateRule }).tier, "the tier is unchanged");
+  const gateRule = [file(".github/workflows/macos-distribution.yml", { status: "modified", changes: 2, patch: "@@ -1 +1 @@\n-const a = 1;\n+const a = 2;" })];
+  assert.equal(R.prReview({ paths: [".github/workflows/macos-distribution.yml"], files: gateRule }).cls, R.IMPORTANT, "codex off: unchanged");
+  assert.equal(R.prReview({ paths: [".github/workflows/macos-distribution.yml"], files: gateRule, codexDecides: true }).codexDecided, true);
+  assert.equal(R.prReview({ paths: [".github/workflows/macos-distribution.yml"], files: gateRule, codexDecides: true }).cls, R.IMPORTANT, "lanes stay Sol-only until the Codex fallback");
+  assert.equal(R.prReview({ paths: [".github/workflows/macos-distribution.yml"], files: gateRule, codexDecides: true, fallback: true }).cls, R.NORMAL);
+  assert.equal(R.prReview({ paths: [".github/workflows/macos-distribution.yml"], files: gateRule, codexDecides: true }).tier, R.prReview({ paths: [".github/workflows/macos-distribution.yml"], files: gateRule }).tier, "the tier is unchanged");
   assert.equal(ev(null, gateRule).state, R.PENDING, "mode off: still Sol only");
   assert.equal(ev(pass, gateRule).state, R.SUCCESS, "Codex pass admits a non-sensitive IMPORTANT head");
   assert.equal(ev(block, gateRule).state, R.FAILURE);
@@ -3220,6 +3512,18 @@ test("D566 gate: Codex decides a non-sensitive IMPORTANT head; credentials, priv
     "workflow secrets": [wf(".github/workflows/x.yml", "@@ -1 +1,2 @@\n a\n+        GH_TOKEN: ${{ secrets.T }}")],
     "runner group": [wf(".github/workflows/x.yml", "@@ -1 +1,2 @@\n a\n+    runs-on: { group: modelplan-mac }")],
     "self-hosted runner": [wf(".github/workflows/x.yml", "@@ -1 +1,2 @@\n a\n+    runs-on: [self-hosted, mac]")],
+    "merge gate script": [file("scripts/merge-gates/rules.mjs", { status: "modified", changes: 2, patch: "@@ -1 +1 @@\n-const a = 1;\n+const a = 2;" })],
+    "reviewer script": [file("scripts/pr-review/codex-request.mjs", { status: "modified", changes: 2, patch: "@@ -1 +1 @@\n-a\n+b" })],
+    "gate workflow": [file(".github/workflows/merge-gates-probe.yml", { status: "modified", changes: 2, patch: "@@ -1 +1 @@\n-a\n+b" })],
+    "codex review workflow": [file(".github/workflows/codex-review.yml", { status: "modified", changes: 2, patch: "@@ -1 +1 @@\n-a\n+b" })],
+    "gate recovery helper": [file("scripts/merge-gates-wake.mjs", { status: "modified", changes: 2, patch: "@@ -1 +1 @@\n-a\n+b" })],
+    "rerun helper": [file("scripts/rerun-once.mjs", { status: "modified", changes: 2, patch: "@@ -1 +1 @@\n-a\n+b" })],
+    "auto-merge decision": [file("scripts/auto-merge/decide.mjs", { status: "modified", changes: 2, patch: "@@ -1 +1 @@\n-a\n+b" })],
+    "required-check judge": [file("scripts/ci-ok/final.mjs", { status: "modified", changes: 2, patch: "@@ -1 +1 @@\n-a\n+b" })],
+    "gate wake workflow": [file(".github/workflows/merge-gates-wake.yml", { status: "modified", changes: 2, patch: "@@ -1 +1 @@\n-a\n+b" })],
+    "review loop workflow": [file(".github/workflows/codex-loop.yml", { status: "modified", changes: 2, patch: "@@ -1 +1 @@\n-a\n+b" })],
+    "unread records under the consent stamp": [file("cli/internal/appserver/unread.go")],
+    "unread wire records": [file("cli/internal/appserver/wire/unread.go")],
     "gate script secrets": [wf("scripts/pr-review/post.mjs", "@@ -1 +1,2 @@\n a\n+const t = process.env.GH_TOKEN;")],
     "workflow diff missing": [file(".github/workflows/ci.yml", { status: "modified", changes: 900 })],
     "renamed workflow": [file(".github/workflows/new.yml", { status: "renamed", previous_filename: ".github/workflows/old.yml", changes: 0 })],
@@ -3230,7 +3534,13 @@ test("D566 gate: Codex decides a non-sensitive IMPORTANT head; credentials, priv
     if (R.prReview({ paths: R.prPaths(files), files }).cls !== R.IMPORTANT) continue;
     assert.equal(R.prReview({ paths: R.prPaths(files), files, codexDecides: true }).cls, R.IMPORTANT, `${name}: stays IMPORTANT`);
     assert.equal(ev(pass, files).state, R.PENDING, `${name}: a Codex pass is advice`);
-    assert.equal(ev(pass, files, [comment(v("merge", H, "ghsol"))]).state, R.SUCCESS, `${name}: Sol decides`);
+    assert.equal(ev(pass, files, [comment(v("merge", H, "macrevb"))]).state, R.SUCCESS, `${name}: Sol decides`);
+    // D870: with the local scope on a sensitive head, hosted Sol never counts and the connector is also needed.
+    if (!/\.md$/.test(files[0].filename)) for (const scope of ["sensitive", "product"]) {   // docs need no local review
+      assert.equal(ev(pass, files, [comment(v("merge", H, "ghsol"))], pr(), scope).state, R.PENDING, `${name}: ${scope}: hosted Sol alone`);
+      assert.equal(ev(pass, files, [], pr(), scope).state, R.PENDING, `${name}: ${scope}: connector alone`);
+      assert.equal(ev(pass, files, [comment(v("merge", H, "macrevb"))], pr(), scope).state, R.SUCCESS, `${name}: ${scope}: both`);
+    }
   }
   // macrevb-1508-1: a child of an existing permissions mapping (the header is context) at workflow and job level.
   const perm = (hunk) => [wf(".github/workflows/repo-checks.yml", hunk)];
@@ -3258,7 +3568,7 @@ test("D566 gate: Codex decides a non-sensitive IMPORTANT head; credentials, priv
   assert.equal(dr.cls, R.IMPORTANT);
   assert.ok(dr.tier >= 1);
   assert.equal(ev(pass, deskPerm).state, R.PENDING, "Codex alone never admits it");
-  assert.equal(ev(pass, deskPerm, [comment(v("merge", H, "ghsol"))]).state, R.SUCCESS);
+  assert.equal(ev(pass, deskPerm, [comment(v("merge", H, "macrevb"))]).state, R.SUCCESS);
   const deskBenign = desk("@@ -9,3 +9,3 @@\n     steps:\n-      - run: npm test\n+      - run: npm run test");
   assert.equal(R.prReview({ paths: R.prPaths(deskBenign), files: deskBenign, codexDecides: true }).cls, R.NORMAL, "a benign desktop edit keeps its routing");
   // macrevb-1508-5: records without a diff fail closed, by either path of a rename.
@@ -3273,7 +3583,7 @@ test("D566 gate: Codex decides a non-sensitive IMPORTANT head; credentials, priv
   }
   // D663: at the Codex fallback GLM counts on EVERY IMPORTANT head; Sol still counts; without the marker nothing changes.
   const fbOf = (sha = H) => comment(C.fallbackBody("quota", sha));
-  const glmMerge = () => comment(v("merge", H, "ghglm")), solMerge = () => comment(v("merge", H, "ghsol"));
+  const glmMerge = () => comment(v("merge", H, "ghglm")), solMerge = () => comment(v("merge", H, "macrevb"));
   const gptPr = pr({ labels: [{ name: "review:gpt" }] }), codexPr = pr({ labels: [{ name: "review:codex" }] });
   const cases = [["sensitive credentials", pr(), [file("cli/internal/setup/oauth_flow.go")]], ["sensitive CI trust", pr(), perm("@@ -3,4 +3,4 @@\n permissions:\n-  contents: read\n+  contents: write\n jobs:")], ["review:gpt label", gptPr, gateRule], ["review:codex label", codexPr, gateRule], ["no file list", pr(), []]];
   for (const [name, p, files] of cases) {
@@ -3286,17 +3596,147 @@ test("D566 gate: Codex decides a non-sensitive IMPORTANT head; credentials, priv
     assert.equal(ev(wait, files, [glmMerge(), fbOf()], p).state, R.PENDING, `${name}: D567 stale advisory GLM never counts`);
     assert.equal(ev(wait, files, [fbOf(OLD), glmMerge()], p).state, R.PENDING, `${name}: a fallback of another head does not count`);
   }
-  assert.equal(R.prReview({ paths: ["scripts/merge-gates/rules.mjs"], files: gateRule, override: 2, codexDecides: true, fallback: true }).cls, R.NORMAL, "REVIEW-TIER at the fallback");
-  assert.equal(R.prReview({ paths: ["scripts/merge-gates/rules.mjs"], files: gateRule, fallback: true }).cls, R.IMPORTANT, "fallback without Codex mode: unchanged");
+  assert.equal(R.prReview({ paths: [".github/workflows/macos-distribution.yml"], files: gateRule, override: 2, codexDecides: true, fallback: true }).cls, R.NORMAL, "REVIEW-TIER at the fallback");
+  assert.equal(R.prReview({ paths: [".github/workflows/macos-distribution.yml"], files: gateRule, fallback: true }).cls, R.IMPORTANT, "fallback without Codex mode: unchanged");
   // Explicit asks and an unreadable list stay IMPORTANT.
-  assert.equal(R.prReview({ paths: ["scripts/merge-gates/rules.mjs"], files: gateRule, labels: [{ name: "review:codex" }], codexDecides: true }).cls, R.IMPORTANT);
-  assert.equal(R.prReview({ paths: ["scripts/merge-gates/rules.mjs"], files: gateRule, override: 2, codexDecides: true }).cls, R.IMPORTANT);
+  assert.equal(R.prReview({ paths: [".github/workflows/macos-distribution.yml"], files: gateRule, labels: [{ name: "review:codex" }], codexDecides: true }).cls, R.IMPORTANT);
+  assert.equal(R.prReview({ paths: [".github/workflows/macos-distribution.yml"], files: gateRule, override: 2, codexDecides: true }).cls, R.IMPORTANT);
   assert.equal(R.prReview({ paths: [], files: [], codexDecides: true }).cls, R.IMPORTANT);
   assert.equal(R.sensitiveReview({ files: Array.from({ length: R.FILE_LIST_LIMIT }, (_, i) => file(`a${i}.ts`)) }).sensitive, true, "a truncated list");
+  // Gate tests and unrelated appserver code stay with the connector.
+  assert.equal(R.sensitiveReview({ files: [file("scripts/tests/merge-gates.test.mjs")] }).sensitive, false);
+  assert.equal(R.sensitiveReview({ files: [file("cli/internal/appserver/unread_test.go")] }).sensitive, false);
+  assert.equal(R.sensitiveReview({ files: [file("cli/internal/appserver/server.go")] }).sensitive, false);
+  // Ordinary scripts are the control: no broad scripts/** rule.
+  for (const p of ["scripts/changelog.mjs", "scripts/preflight.mjs", "scripts/data-sync.mjs", "scripts/pin-cli.mjs"]) assert.equal(R.sensitiveReview({ files: [file(p)] }).sensitive, false, p);
+  // D870 acceptance: ONE table, switch x class x entry path (macrevb-1846-5/6/7). need: both | connector | legacy.
+  const docsHead = [file("docs/a.md")];
+  const gateHead = [file("scripts/merge-gates/evaluate.mjs", { status: "modified", changes: 2, patch: "@@ -1 +1 @@\n-a\n+b" })];
+  const deskCi = [file(".github/workflows/desktop.yml", { status: "modified", changes: 2, patch: "@@ -3,3 +3,3 @@\n permissions:\n-  contents: read\n+  contents: write" })];
+  const labelled = pr({ body: PORTED_BODY, labels: [{ name: "review:gpt" }] });
+  const heads = {
+    normal: { files: NORMAL_T1 },
+    ordinaryGo: { files: [file("cli/internal/rows/types.go")] },
+    gateScript: { files: gateHead },
+    consent: { files: [file("cli/internal/consent/scopes.go")] },
+    readerTransport: { files: [file("cli/internal/readers/transport.go")] },
+    wireSeam: { files: [file("cli/internal/appserver/wire/types.go")] },
+    ciTrustPromoted: { files: deskCi },
+    labelNormal: { files: NORMAL_T1, pr: labelled },
+    labelGate: { files: gateHead, pr: labelled },
+    tierOverride: { files: NORMAL_T1, items: [comment("REVIEW-TIER: 2")] },
+    docs: { files: docsHead },
+  };
+  const sensitiveHeads = ["consent", "gateScript", "readerTransport", "wireSeam", "ciTrustPromoted"];
+  const NEED = {
+    sensitive: Object.fromEntries(Object.keys(heads).map((h) => [h, sensitiveHeads.includes(h) || h === "labelGate" ? "both" : "legacy"])),
+    product: Object.fromEntries(Object.keys(heads).map((h) => [h, h === "docs" ? "legacy" : "both"])),
+    off: Object.fromEntries(Object.keys(heads).map((h) => [h, "connector"])),
+  };
+  const local = (sha = H) => [comment(v("merge", sha, "macrevb"))];
+  const outcome = (scope, head, codex, comments = []) => { const h = heads[head]; return ev(codex, h.files, [...comments, ...(h.items ?? [])], h.pr ?? pr({ body: PORTED_BODY }), scope).state; };
+  const S_ = R.SUCCESS, P_ = R.PENDING;
+  for (const scope of ["sensitive", "product", R.parseLocalScope("bogus"), R.parseLocalScope("off")]) for (const head of Object.keys(heads)) {
+    const need = NEED[scope][head], at = `${scope}/${head}`;
+    const probes = { alone: [pass, []], both: [pass, local()], localOnly: [wait, local()], hostedPlusPass: [pass, [comment(v("merge", H, "ghsol"))]], glmPlusPass: [pass, [comment(v("merge", H, "ghglm"))]] };
+    for (const [name, [codex, comments]] of Object.entries(probes)) {
+      const got = outcome(scope, head, codex, comments);
+      const want = need === "both" ? (name === "both" ? S_ : P_)
+        : need === "connector" ? (codex === pass ? S_ : P_) : outcome(null, head, codex, comments);
+      assert.equal(got, want, `${at} (${need}): ${name}`);
+    }
+    if (need === "connector") {
+      const stale = [comment(v("merge", H, "ghglm")), ...local()];
+      const fb = comment(C.fallbackBody("timeout", H));
+      const glm = comment(v("merge", H, "ghglm"));
+      assert.equal(outcome(scope, head, wait, [fb]), P_, `${at}: no fallback verdict yet`);
+      assert.equal(outcome(scope, head, wait, [...stale, fb]), P_, `${at}: earlier verdicts do not answer the fallback`);
+      assert.equal(outcome(scope, head, wait, [fb, glm]), S_, `${at}: fresh D663 verdict`);
+      assert.equal(outcome(scope, head, wait, [comment(C.fallbackBody("timeout", OLD)), glm]), P_, `${at}: older fallback marker`);
+      assert.equal(outcome(scope, head, block, local()), R.FAILURE, `${at}: connector blocks`);
+      assert.equal(outcome(scope, head, pass, [comment(v("block", H, "macrevb"))]), S_, `${at}: local block is advisory before fallback`);
+    }
+    if (need === "both") {
+      // The connector's timeout waives only the connector; a moved head drops the local verdict; a block from either stops it.
+      const fb = comment(C.fallbackBody("timeout", H));
+      assert.equal(outcome(scope, head, wait, [fb, ...local()]), S_, `${at}: fallback, local alone`);
+      assert.equal(outcome(scope, head, wait, [fb, comment(v("merge", H, "ghglm"))]), P_, `${at}: fallback, hosted GLM`);
+      assert.equal(outcome(scope, head, wait, [fb, comment(v("merge", H, "macrevc"))]), P_, `${at}: fallback, Terra`);
+      assert.equal(outcome(scope, head, wait, [fb]), P_, `${at}: fallback, nothing`);
+      assert.equal(outcome(scope, head, pass, local(OLD)), P_, `${at}: older head's local verdict`);
+      assert.equal(outcome(scope, head, block, local()), R.FAILURE, `${at}: connector block`);
+      assert.equal(outcome(scope, head, pass, [...local(), comment(v("block", H, "ghsol"))]), R.FAILURE, `${at}: hosted block`);
+    }
+  }
+  assert.equal(NEED.product.docs, "legacy");
+  assert.equal(outcome("product", "docs", wait, []), S_, "docs head needs no review at all");
+  // The class: gate scripts, reader transport, wire seam and the CI-trust promotion are sensitive; an ordinary Go file is not.
+  for (const h of sensitiveHeads) assert.equal(R.sensitiveReview({ files: heads[h].files }).sensitive, true, h);
+  assert.equal(R.sensitiveReview({ files: heads.ordinaryGo.files }).sensitive, false, "negative control");
+  assert.equal(R.sensitiveReview({ files: [file("cli/internal/appserver/wire/types_test.go")] }).sensitive, false);
+  assert.equal(R.parseLocalScope("off"), "off");
+  assert.equal(R.reviewNeeds({ scope: R.parseLocalScope("off"), sensitive: true }), "connector");
+  assert.deepEqual(R.eligibleLanes(2, [1, 2], R.IMPORTANT, "connector"), []);
+  assert.equal(R.reviewNeeds({ scope: null, sensitive: true }), "legacy");
+  assert.equal(R.parseLocalScope(undefined), "product");
+  assert.equal(R.parseLocalScope("sensitive"), "sensitive");
+  assert.equal(R.parseLocalScope("whatever"), "product");
+  // Data-sync heads and mode-off heads are exempt.
+  assert.equal(R.prReview({ paths: R.prPaths(gateHead), files: gateHead, codexDecides: true, localScope: "product" }).localOnly, true);
+  assert.equal(R.prReview({ paths: R.prPaths(gateHead), files: gateHead, codexDecides: false, localScope: "product" }).localOnly, undefined, "Codex mode off: unchanged");
+  assert.equal(R.prReview({ paths: R.prPaths(docsHead), files: docsHead, codexDecides: true, localScope: "product" }).localOnly, undefined, "docs");
+  assert.equal(R.prReview({ paths: ["desktop/cockpit/generated/wire.ts"], files: [file("desktop/cockpit/generated/wire.ts")], codexDecides: true, localScope: "product" }).localOnly, undefined, "generated");
+  assert.deepEqual(R.eligibleLanes(1, [], R.IMPORTANT, true), ["(macrev2)", "(macrevb)", "(macrevd)"]);
   // Test files never match a path rule.
   assert.equal(R.sensitiveReview({ files: [file("cli/internal/readers/oauth_test.go")] }).sensitive, false);
   // Tier 0 and an ordinary NORMAL head are untouched.
   assert.equal(ev({ state: "pending", why: "x" }, [file("docs/a.md")]).state, R.SUCCESS);
+});
+
+test("D900 D901 D870 D663: consent and gate changes need an exact-head connector or fresh fallback review", async (t) => {
+  for (const [kind, filename] of [["high-risk consent", "cli/internal/consent/scopes.go"], ["unlabelled gate", "scripts/merge-gates/rules.mjs"]]) {
+    await t.test(kind, () => {
+      const p = pr({ body: PORTED_BODY, labels: kind === "high-risk consent" ? [{ name: "high-risk" }] : [] });
+      const files = [file(filename, { patch: "@@ -1 +1 @@\n-old\n+new" })];
+      const decide = (codex, comments = [], runs = greenCi) => R.evaluatePr({
+        pr: p, files, items: R.feed(comments), runs, statuses: [compileOk], conf, portRefs: PORTED_REFS,
+        codex, codexAutoReview: true, localScope: "off", verifiedEdge: () => false,
+      }).state;
+      const reviewAt = (sha) => C.codexReview({ head: H, strictSummary: true, comments: [cxState(sha)], reviewComments: [], threads: [] });
+      const pass = reviewAt(H);
+      const wait = reviewAt(OLD);
+      const earlier = comment(v("merge", H, "macrevb"));
+      const marker = comment(C.fallbackBody("timeout", H));
+      assert.equal(decide(null), R.PENDING);
+      assert.equal(decide(wait, [earlier]), R.PENDING);
+      assert.equal(decide(pass), R.SUCCESS);
+      assert.equal(decide(pass, [], []), R.PENDING, "without the required CI the connector alone cannot admit");
+      assert.equal(decide(wait, [earlier, marker]), R.PENDING);
+      assert.equal(decide(wait, [marker, comment(v("merge", H, "ghglm"))]), R.SUCCESS);
+    });
+  }
+});
+
+test("D901: a delayed requester marker cannot strand a counting hosted fallback verdict", async () => {
+  const owner = pr({ number: 7, body: PORTED_BODY });
+  const bot = pr({ number: 7, user: { ...R.DATA_SYNC.bot, type: "Bot" } });
+  for (const [p, admittedDataSync] of [[owner, false], [bot, true]]) {
+    const writes = [];
+    const gh = { post: async (path, { body }) => { writes.push(path); return comment(body); } };
+    const repo = "modelplan/modelplan";
+    const prior = [comment(v("merge", H, "macrevb"))];
+    const input = { gh, repo, pr: p, comments: prior, head: H, reason: "quota", admittedDataSync };
+    const marked = await C.recordDispatchedFallback(input);
+    assert.deepEqual(writes, ["/issues/7/comments"]);
+    assert.equal(C.fallbackMarked(marked, H), true);
+    const hosted = comment(v("merge", H, "ghglm"));
+    const late = comment(C.fallbackBody("quota", H));
+    const items = R.feed([...marked, hosted, late]);
+    assert.deepEqual([...R.verdicts(R.withoutPreFallbackVerdicts(items, H), H, [])], [["(ghglm)", "merge"]]);
+    assert.equal(await C.recordDispatchedFallback({ ...input, comments: marked }), marked);
+    assert.equal(await C.recordDispatchedFallback({ ...input, head: OLD }), prior);
+    assert.deepEqual(writes, ["/issues/7/comments"], "existing and stale markers do not write");
+  }
 });
 
 test("WP4b workflows: the gate re-evaluates on Codex's summary and reviews; codex-review.yml stays main-only", () => {
@@ -3311,7 +3751,7 @@ test("WP4b workflows: the gate re-evaluates on Codex's summary and reviews; code
   for (const f of ["merge-gates.yml", "merge-gates-probe.yml", "codex-review.yml", "pr-review-sol.yml"]) assert.deepEqual(workflowProblems(readFileSync(join(root, ".github/workflows", f), "utf8"), `.github/workflows/${f}`), [], f);
   const cx = readFileSync(join(root, ".github/workflows/codex-review.yml"), "utf8");
   assert.match(cx, /^on:\n  workflow_run:\n    workflows: \[ci\]\n    types: \[completed\]\n  schedule:\n    - cron: "\*\/10 \* \* \* \*"\n  workflow_dispatch:\npermissions: \{\}$/m);
-  assert.match(cx, /\(vars\.CODEX_REVIEW_MODE == 'on' \|\| vars\.VERDICT_WATCH_MODE == 'on' \|\| vars\.CODEX_AUTO_REVIEW == 'on'\) &&\n\s+github\.repository == 'modelplan\/modelplan' && github\.ref == 'refs\/heads\/main' &&/);
+  assert.match(cx, /\(vars\.CODEX_REVIEW_MODE == 'on' \|\| vars\.VERDICT_WATCH_MODE == 'on' \|\| vars\.CODEX_AUTO_REVIEW == 'on' \|\| vars\.LOCAL_REVIEW_SCOPE == 'off'\) &&\n\s+github\.repository == 'modelplan\/modelplan' && github\.ref == 'refs\/heads\/main' &&/);
   assert.match(cx, /          ref: main\n          sparse-checkout: scripts\n          persist-credentials: false/);
   assert.equal([...cx.matchAll(/secrets\./g)].length, 1);
   assert.doesNotMatch(cx, /pull_request_target|^  pull_request:|upload-artifact/m);
@@ -3327,14 +3767,14 @@ test("macrev2-1483-4: a failed optional Codex read stays pending and never stops
   assert.ok(logs.some((x) => /HTTP 502/.test(x.codexComments)));
   const ev = (files, comments) => R.evaluatePr({ pr: pr(), items: R.feed(comments), files, runs: greenCi, statuses: [compileOk], verifiedEdge: () => false, conf, codex });
   assert.equal(ev([file("cli/main.go")], []).state, R.PENDING, "routine head without another counting verdict stays pending for Codex");
-  assert.equal(ev([file("cli/internal/setup/oauth_flow.go")], [comment(v("merge", H, "ghsol"))]).state, R.SUCCESS, "IMPORTANT head: its Sol verdict still decides");
+  assert.equal(ev([file("cli/internal/setup/oauth_flow.go")], [comment(v("merge", H, "macrevb"))]).state, R.SUCCESS, "IMPORTANT head: its local Sol verdict still decides");
   assert.equal(ev([file("cli/main.go")], [comment(v("merge", H, "ghglm"))]).state, R.SUCCESS, "routine head with a GLM verdict still lands");
   // Thread read failing alone: findings present -> pending; none -> the summary decides.
   const half = { all: async () => [], graphql: async () => { throw new Error("graphql down"); } };
   assert.equal((await C.readCodex({ gh: half, repo: "modelplan/modelplan", number: 7, comments: [cxState()], head: H })).state, "pass");
   // evaluate.mjs goes through this never-throwing reader.
   const src = readFileSync(join(root, "scripts/merge-gates/evaluate.mjs"), "utf8");
-  assert.match(src, /readCodex\(\{ gh, repo, number, comments, head, rule: codexRule, strictSummary: codexAutoReview, log \}\)/);
+  assert.match(src, /readCodexForLoop\(\{ gh, repo, number, comments, head, loopMode: env\.CODEX_LOOP_MODE, log \}\)/);
   assert.doesNotMatch(src, /gh\.all\(`\/pulls\/\$\{number\}\/comments`\)/);
 });
 
@@ -3450,9 +3890,14 @@ test("D860 requires a clean, exact-head summary to count and preserves a local v
   assert.equal(strictReview([cxState(H)]).state, "pass");
   assert.equal(strictReview([cxState(OLD)]).state, "pending");
   assert.equal(strictReview([cxState(H, { status: "in_progress" })]).state, "pending");
-  assert.equal(strictReview([cxState(H, { unresolved: true })], { reviewComments: [p2] }).state, "pending");
+  // D870: only a blocking finding holds the connector result. The summary flag stays "unresolved" for a P2, which the gate can read.
+  assert.equal(strictReview([cxState(H, { unresolved: true })], { reviewComments: [p2], threads: [{ resolved: false, firstCommentId: p2.id }] }).state, "pass");
+  assert.equal(strictReview([cxState(H, { unresolved: true })], { reviewComments: [cxFinding("P1")] }).state, "block");
+  assert.equal(strictReview([cxState(H, { unresolved: true })], { reviewComments: [cxFinding("P2"), cxFinding("P1")] }).state, "block");
+  // An unresolved summary without a finding that explains it stays pending.
+  assert.equal(strictReview([cxState(H, { unresolved: true })]).state, "pending");
   const args = { pr: pr(), files: NORMAL_T1, runs: greenCi, statuses: [compileOk], verifiedEdge: () => false, conf };
-  const pending = strictReview([cxState(H, { unresolved: true })], { reviewComments: [p2] });
+  const pending = strictReview([cxState(H, { unresolved: true })]);
   assert.equal(R.evaluatePr({ ...args, items: [], codex: pending, codexAutoReview: true }).state, R.PENDING);
   assert.equal(R.evaluatePr({ ...args, items: R.feed([comment(v("merge", H, "macrevb"))]), codex: pending, codexAutoReview: true }).state, R.SUCCESS);
 });

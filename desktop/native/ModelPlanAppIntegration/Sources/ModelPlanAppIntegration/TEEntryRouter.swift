@@ -148,6 +148,9 @@ enum TEEntryRouter {
 @MainActor final class TEEntryCoordinator {
     struct DeckFacts: Equatable {
         var showing: Bool, visibleToUser: Bool, display: CGRect?
+        /// macrevb-1742-1: a close is running. The outside press of a widget click (its mouse-up reaches the window's
+        /// monitor before the tile's action) starts one inside the pending-open interval.
+        var closing = false
         static let closed = DeckFacts(showing: false, visibleToUser: false, display: nil)
     }
     /// One closure per effect; `display` is the entry's display (nil when unknown), `point` the press point.
@@ -184,7 +187,8 @@ enum TEEntryRouter {
 
     func sight(display: CGRect?) -> TEDeckSight {
         let facts = deckFacts(), at = now()
-        if !facts.showing || facts.visibleToUser { pendingDeck = nil }
+        // A closing Deck is not "still opening there": the entry brings it back (reveal) instead of only flashing it.
+        if !facts.showing || facts.visibleToUser || facts.closing { pendingDeck = nil }
         if let pending = pendingDeck, at >= pending.at, at - pending.at >= Self.settleMs { pendingDeck = nil }
         let pendingHere = pendingDeck.map { $0.display == nil || display == nil || $0.display == display } ?? false
         return TEDeckSight.classify(showing: facts.showing, visibleToUser: facts.visibleToUser,

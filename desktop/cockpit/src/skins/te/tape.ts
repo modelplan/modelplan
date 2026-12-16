@@ -137,7 +137,7 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
     selected?.windows.filter(window => !month || (window.wire.durationSeconds ?? Infinity) >= DAY / 1000);
   const lanes = (selected && selectedWindows ? selectedWindows.map(window => ({ row: selected, label: local(window.wire.label), windows: [window] })) :
     rows.map(row => ({ row, label: local(row.row.name), windows: row.windows.filter(planWide) })));
-  if (month && selected && !selected.windows.length) lanes.push({ row: selected, label: local(selected.row.name), windows: [] });
+  if (month && selected && !selectedWindows?.length) lanes.push({ row: selected, label: local(selected.row.name), windows: [] });
   const html = lanes.map(({ row, label, windows }, index) => {
     const usable = !row.failed && !row.consent && windows.some(window => window.remaining !== null);
     const compactCurrent = !compactMark || glanceReadingCurrent(row, now);

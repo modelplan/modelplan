@@ -53,6 +53,7 @@ type ZaiConfigResult struct {
 	NextAttemptAt time.Time `json:"nextAttemptAt,omitempty"`
 	Reading       *Account  `json:"reading,omitempty"`
 	refresh       *ZaiRefreshDiagnostic
+	authHeld      bool
 }
 type zaiConfigState struct {
 	ErrorCode       string    `json:"errorCode,omitempty"`
@@ -65,10 +66,18 @@ type zaiConfigState struct {
 	// AttemptGeneration: the route generation the latest attempt was admitted under (before a sign-in
 	// read files its result under the account it opened). A different current generation makes a
 	// read due at once (b8-owner-61, zcodeGenerationRetryDue).
-	AttemptGeneration string                `json:"attemptGeneration,omitempty"`
-	GoodGeneration    string                `json:"goodGeneration,omitempty"`
-	Good              *codexbarEntry        `json:"lastGood,omitempty"`
-	Refresh           *ZaiRefreshDiagnostic `json:"refresh,omitempty"`
+	AttemptGeneration string `json:"attemptGeneration,omitempty"`
+	// AttemptRoute: the configured route AttemptAt was made for (zaiSelectedSource); "" for an earlier version.
+	AttemptRoute   string                `json:"attemptRoute,omitempty"`
+	GoodGeneration string                `json:"goodGeneration,omitempty"`
+	Good           *codexbarEntry        `json:"lastGood,omitempty"`
+	Refresh        *ZaiRefreshDiagnostic `json:"refresh,omitempty"`
+}
+
+// A supplied generation permits an authentication hold until a proven tool
+// state change or Settings Retry. Legacy dispatch retries after backoff.
+func (s zaiConfigState) authenticationHeld(generation string) bool {
+	return s.Availability == "expired_login" && generation != "" && s.LoginGeneration == generation
 }
 
 func zaiConfigStatePath(cache string) string {
@@ -151,6 +160,12 @@ func zaiConfigAdmission(ctx context.Context) (ZaiConfigAccess, string) {
 	return a, ""
 }
 
+// zaiReadAdmitted asks the read's live grant, if it carries one, immediately before a credential file is opened.
+func zaiReadAdmitted(ctx context.Context) bool {
+	a, ok := ctx.Value(zaiConfigAccessKey{}).(ZaiConfigAccess)
+	return !ok || a.StillValid == nil || a.StillValid()
+}
+
 // ReadZaiConfigCache does no detection, subprocess or credential I/O. Expired
 // windows disappear without changing the original capture time or stored read.
 func ReadZaiConfigCache(ctx context.Context, cache string, now time.Time) ZaiConfigResult {
@@ -176,6 +191,7 @@ func ReadZaiConfigCache(ctx context.Context, cache string, now time.Time) ZaiCon
 		r.ErrorCode = ReaderErrorCode(s.ErrorCode)
 	}
 	r.NextAttemptAt = s.NextAt
+	r.authHeld = s.authenticationHeld(access.LoginGeneration)
 	// A last-good reading belongs only to its capture generation. Cache-only
 	// requests for a new generation must not expose the preceding login's quota.
 	// Older unbound cache entries remain usable only by the legacy empty scope.
@@ -340,21 +356,19 @@ func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now tim
 			noteZaiDeferredRefresh(ctx, cache, source, now)
 			return zaiConfigCachedEntryScope(s, now, access.LoginGeneration, zaiConfigScope(ctx))
 		}
-		ctx, err = startReaderAttempt(ctx, cache, "zai", now, now.Add(5*time.Minute))
+		ctx, err = startReaderAttempt(ctx, cache, "zai", source, now, now.Add(5*time.Minute))
 		if err != nil {
 			return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: "ZaiConfig attempt gate unavailable"}
 		}
 	}
 
-	// A supplied generation permits an authentication hold until a proven tool
-	// state change/Settings Retry. Legacy dispatch has no generation handoff:
-	// retry only after its persisted adaptive backoff, never hold it forever.
-	if !IsManualRefresh(ctx) && s.Availability == "expired_login" && access.LoginGeneration != "" && s.LoginGeneration == access.LoginGeneration {
+	if !IsManualRefresh(ctx) && s.authenticationHeld(access.LoginGeneration) {
 		return zaiConfigCachedEntryScope(s, now, access.LoginGeneration, zaiConfigScope(ctx))
 	}
 	s.AttemptAt = now.UTC()
 	s.NextAt = now.Add(5 * time.Minute).UTC()
 	s.AttemptGeneration = access.LoginGeneration
+	s.AttemptRoute = source
 	if !publishReaderCache(access.Publish, func() bool { return saveZaiConfigState(cache, s) }) {
 		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: "ZaiConfig attempt gate unavailable"}
 	}
@@ -395,7 +409,11 @@ func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now tim
 	if e.Status == "ok" {
 		e.Admission = access.Admission
 		if key != "" && !IdentityOff() {
-			e.SubscriptionRef = assignSubscription(cache, "api-key:zai", key, now)
+			e.SubscriptionRef = assignSubscription(cache, "api-key:zai", key, now) // a key is one subscription
+		} else if key == "" && e.zcodeAccount != "" && !IdentityOff() {
+			// D632 (owner 2026-12-08): ZCode's QR-code sign-in gets a local reference like the other
+			// routes. Its basis is the keyed account stamp the read resolved, never a credential.
+			e.SubscriptionRef = assignSubscription(cache, zcodeLoginBasis, e.zcodeAccount, now)
 		}
 	}
 	oldAllowed := typedCaptureAllowed(old.Admission, zaiConfigScope(ctx), access.CaptureAllowed)

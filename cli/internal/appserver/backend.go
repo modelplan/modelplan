@@ -145,6 +145,18 @@ func SessionID(ctx context.Context) string {
 	return session
 }
 
+type boundViewKey struct{}
+
+// BoundView is backend.Get for a query whose reply carries quota rows. Inside a server request the
+// reminders of that same view are captured with it and go out with the reply, whatever a refresh
+// changes while the rest of the reply is built (AUD-06). Outside a server request it is Get alone.
+func BoundView(ctx context.Context, backend Backend) (View, error) {
+	if read, ok := ctx.Value(boundViewKey{}).(func(context.Context) (View, error)); ok {
+		return read(ctx)
+	}
+	return backend.Get(ctx)
+}
+
 // ResetEventsEnabled reports the capability negotiated by the current session.
 // CapabilityResetEvents names the opt-in for public reset event projections.
 const CapabilityResetEvents = "resetEvents"
@@ -180,6 +192,17 @@ const CapabilityAccountTodayV1 = "accountTodayV1"
 const CapabilityAPIAccountsV1 = "apiAccountsV1"
 
 type apiAccountsContextKey struct{}
+
+// CapabilityWindowDeadlinesV1 (Q1) opts in to the display deadlines: rows.Window.DisplayUntil/DisplayEnds/
+// NextChangeAt, rows.Credits.ObservedAt/DisplayUntil and rows.Account.NextChangeAt.
+const CapabilityWindowDeadlinesV1 = "windowDeadlinesV1"
+
+type windowDeadlinesContextKey struct{}
+
+func WindowDeadlinesEnabled(ctx context.Context) bool {
+	enabled, _ := ctx.Value(windowDeadlinesContextKey{}).(bool)
+	return enabled
+}
 
 func APIAccountsEnabled(ctx context.Context) bool {
 	enabled, _ := ctx.Value(apiAccountsContextKey{}).(bool)

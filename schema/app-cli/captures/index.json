@@ -100,6 +100,14 @@
           "wrongType": true,
           "strict": false,
           "nullPolicy": "coalesced"
+        },
+        {
+          "field": "nextChangeAt",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
         }
       ],
       "required": [
@@ -194,6 +202,22 @@
         },
         {
           "field": "baselineSince",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "observedAt",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "displayUntil",
           "omission": true,
           "null": false,
           "wrongType": true,
@@ -673,6 +697,30 @@
           "wrongType": true,
           "strict": false,
           "nullPolicy": "forbidden"
+        },
+        {
+          "field": "displayUntil",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "displayEnds",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "nextChangeAt",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
         }
       ],
       "required": [
@@ -921,6 +969,14 @@
       "file": "WireCockpitData.json",
       "type": "WireCockpitData",
       "optional": [
+        {
+          "field": "calculatedOn",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
         {
           "field": "details",
           "omission": true,
@@ -2647,7 +2703,16 @@
     {
       "file": "WireInitializeParams.json",
       "type": "WireInitializeParams",
-      "optional": [],
+      "optional": [
+        {
+          "field": "signals",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        }
+      ],
       "required": [
         "sessionId",
         "protocolVersion",
@@ -3031,6 +3096,15 @@
         "jsonrpc",
         "id",
         "result"
+      ]
+    },
+    {
+      "file": "WireSystemSignal.json",
+      "type": "WireSystemSignal",
+      "optional": [],
+      "required": [
+        "kind",
+        "agoMs"
       ]
     },
     {

@@ -5,7 +5,8 @@
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { client } from "../merge-gates/github.mjs";
-import { feed, isShadowLane, parseGlmTiers, TRUSTED } from "../merge-gates/rules.mjs";
+import { fallbackMarked, readDataSyncEvidence, recordDispatchedFallback } from "../merge-gates/codex.mjs";
+import { dataSyncProblem, dataSyncRunId, feed, isShadowLane, parseGlmTiers, parseLocalScope, TRUSTED } from "../merge-gates/rules.mjs";
 import { secretHits } from "./brief.mjs";
 import { appReviewSelected } from "./app.mjs";
 import { postWhy, agreement, parseAnswer, postLane, postProblem, noVerdictNoted, oversizeNoted, glmAdvisory, prClass, prRoute, waitNoted, renderNoVerdictNote, renderOversizeNote, renderScopeNote, renderSolComment, renderWaitNote, scopeNoted, SCOPE_CHANGED } from "./sol.mjs";
@@ -37,18 +38,29 @@ const n = Number(env.PR);
 // (a second delivery of the same event) makes it a duplicate.
 // The PR is read on both sides of the comment lookup, so a head that moves while comments page in is caught (Sol SOL-3);
 // the window left is the single POST below.
-const codexOn = env.CODEX_REVIEW_MODE === "on";   // D566: a non-sensitive IMPORTANT head is routed like a NORMAL one
+const localScope = parseLocalScope(env.LOCAL_REVIEW_SCOPE);   // D870
+const codexOn = localScope === "off" || env.CODEX_REVIEW_MODE === "on";   // D566: a non-sensitive IMPORTANT head is routed like a NORMAL one
 const pr = await gh.get(`/pulls/${n}`);
-const items = feed(await gh.all(`/issues/${n}/comments`), await gh.all(`/pulls/${n}/reviews`));
+let comments = await gh.all(`/issues/${n}/comments`);
+const reviews = await gh.all(`/pulls/${n}/reviews`);
 const files = await gh.all(`/pulls/${n}/files`);
-const prAfter = await gh.get(`/pulls/${n}`);
-const check = { items, head, lane: env.LANE, posted: waiting || oversize ? null : lane, force: env.FORCE === "true", tier: Number(env.TIER), cls: env.CLS || null, files, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), codex: codexOn };
+let prAfter = await gh.get(`/pulls/${n}`);
+const dispatchedFallback = localScope === "off" && env.FALLBACK_HEAD === head;
+const admittedDataSync = localScope === "off" && (dispatchedFallback || fallbackMarked(comments, head)) && !!dataSyncRunId(pr) &&
+  !dataSyncProblem({ pr, files, sync: await readDataSyncEvidence(gh, pr), requireVerdict: false });
+if (dispatchedFallback && !fallbackMarked(comments, head)) {
+  comments = await recordDispatchedFallback({ gh, repo: env.GITHUB_REPOSITORY, pr: prAfter, comments,
+    head, reason: env.FALLBACK_REASON, runUrl: env.RUN_URL, admittedDataSync });
+  prAfter = await gh.get(`/pulls/${n}`);
+}
+const items = feed(comments, reviews);
+const check = { admittedDataSync, items, head, lane: env.LANE, posted: waiting || oversize ? null : lane, force: env.FORCE === "true", tier: Number(env.TIER), cls: env.CLS || null, files, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), codex: codexOn, localScope };
 const late = postProblem({ pr, ...check }) ?? postProblem({ pr: prAfter, ...check });
-const tierNow = prRoute(pr, files, items, codexOn).tier;   // fresh, as postProblem used it
+const tierNow = prRoute(pr, files, items, codexOn, localScope).tier;   // fresh, as postProblem used it
 if (late?.startsWith(SCOPE_CHANGED)) {
   // The prepared scope no longer fits the trusted tier: post a non-counting notice once, never a verdict.
   if (!scopeNoted(items, head)) {
-    const note = renderScopeNote({ head, lane: env.LANE, preparedTier: Number(env.TIER), tier: tierNow, preparedCls: env.CLS || null, cls: prClass(pr, files, items, codexOn), runUrl: env.RUN_URL });
+    const note = renderScopeNote({ head, lane: env.LANE, preparedTier: Number(env.TIER), tier: tierNow, preparedCls: env.CLS || null, cls: prClass(pr, files, items, codexOn, localScope), runUrl: env.RUN_URL });
     await gh.post(`/issues/${n}/comments`, { body: note });
     console.log(`::warning::${note.split("\n")[0]}`);
   }
@@ -107,7 +119,7 @@ if (appReviewSelected(env.REVIEWER_APP_PRS, n)) {
 }
 // macrev2-1254: a GLM answer where GLM may not decide is advice; the head still waits for a Sol/GPT verdict, so raise the
 // waiting event once (the same coordinator event as when every provider is out).
-if (provider === "glm" && lane === "ghglm" && glmAdvisory(prClass(pr, files, items, codexOn), tierNow, parseGlmTiers(env.REVIEW_GLM_TIERS)) && !waitNoted(items, head)) {
+if (provider === "glm" && lane === "ghglm" && glmAdvisory(prClass(pr, files, items, codexOn, localScope), tierNow, parseGlmTiers(env.REVIEW_GLM_TIERS)) && !waitNoted(items, head)) {
   const note = renderWaitNote({ head, lane: env.LANE, tier: tierNow, who: ["openai"], why: read(join(dir, "why")).trim() || "GPT quota out; GLM answered as advice", runUrl: env.RUN_URL });
   await gh.post(`/issues/${n}/comments`, { body: note });
 }

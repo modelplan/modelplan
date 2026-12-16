@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT
-import type { HardwareDisabledPart, HardwareFocus, HardwareFrame, HardwareInput, HardwareInputEvent, HardwareLamp, HardwareTier } from '../../../generated/hardware.js';
+import type { HardwareDisabledPart, HardwareFocus, HardwareFrame, HardwareInput, HardwareInputEvent, HardwareLamp, HardwareLegend, HardwareTier } from '../../../generated/hardware.js';
 import { COCKPIT_RANGES } from '../../range.js';
 import { teHardwareWords } from '../../strings/te/hardware.js';
 import { effortMark } from './dot.js';
 import { dialModel, keyInput } from './input.js';
 import type { TE } from './state.js';
+
+export type TELegend = Omit<HardwareLegend, 'partId'>;
 
 /** Where the page's frames go. `input` is the input this frame answers; absent when the page changed by itself. */
 export interface HardwarePort {
@@ -72,6 +74,8 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
     const list: HardwareLamp[] = [];
     for (const [id, button] of parts) {
       if (id === KNOB || id === 'key-close' || id.startsWith('key-range-')) continue;
+      // An empty place (no subscription, no model, no further models) has no lamp at all.
+      if (button.disabled && (id.startsWith('key-sub-') || id.startsWith('key-model-'))) continue;
       const partId = id + '-lamp';
       if (button.getAttribute('aria-pressed') === 'true') list.push({ partId, state: 'orange' });
       else if (button.dataset.running === 'true') list.push({ partId, state: 'white', breathing: c.root.dataset.reduceMotion !== 'true' });
@@ -96,6 +100,11 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
     return list;
   }
 
+  const legends = (): HardwareLegend[] => [...parts].flatMap(([partId, button]) => {
+    const legend = c.legends.get(button);
+    return legend ? [{ partId, ...legend }] : [];
+  });
+
   const tierOf = (effort: string | null | undefined) => tiers.find(([, name]) => name === effort)?.[0];
 
   function emit(input?: HardwareInput) {
@@ -107,9 +116,10 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
     }
     const currentTier = dial.disabled ? undefined : tierOf(dialModel(c)?.current);
     const previewTier = dial.disabled || c.holdingDial ? undefined : tierOf(c.preview);
+    const recommendedTier = tierOf(dialModel(c)?.model.recommended);
     const frame: HardwareFrame = {
-      ...current, lamps: lamps(), disabled: disabled(),
-      ...(currentTier ? { currentTier } : {}), ...(previewTier ? { previewTier } : {}),
+      ...current, lamps: lamps(), disabled: disabled(), legends: legends(),
+      ...(currentTier ? { currentTier } : {}), ...(previewTier ? { previewTier } : {}), ...(recommendedTier ? { recommendedTier } : {}),
       sliderPosition: COCKPIT_RANGES.indexOf(c.range),
       a11ySummary: [c.top, c.get('te-dot')].map(element => element.getAttribute('aria-label')).filter(Boolean).join(' · '),
     };
@@ -158,6 +168,9 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
     const focused = focusPart === undefined ? null : parts.get(focusPart) ?? document.activeElement;
     const target = focused ?? document.body;
     const input = { key, metaKey: has('meta'), altKey: has('alt'), shiftKey: has('shift'), ctrlKey: false, repeat: event.isRepeat, target, preventDefault() {} };
+    // The help dialog belongs to the page (te-keyboard-help.ts); a hardware key reaches it as an event on the root.
+    if (key === '?' && !input.metaKey && !input.altKey) { if (!event.isRepeat) c.root.dispatchEvent(new CustomEvent('te-keyboard-help', { detail: 'open' })); return; }
+    if (key === 'Escape' && !c.root.dispatchEvent(new CustomEvent('te-keyboard-help', { detail: 'escape', cancelable: true }))) return;
     if (c.tour.key(input) || key === 'Tab') return;
     // A web click follows Enter on the focused dial; the shell's knob leaves Enter to the page.
     if (key === 'Enter' && target === dial && !input.metaKey) { if (!event.isRepeat) c.act('dial'); }

@@ -10,7 +10,7 @@ grant permits no tool-file, Keychain or network access. Legacy connection settin
 alone do not grant access. The consent line is: “Read Claude Code's saved login to
 show usage. The credential is sent to Anthropic to authenticate. macOS may ask
 you to allow Keychain access.” `MODELPLAN_READERS=passive|off` suspends collection.
-The App's configured system proxy belongs on the injected HTTP client; the reader
+The proxy policy is on the default transport (`cli/internal/netproxy`); the reader
 preserves that transport and refuses redirects. CLIJIT owns command/consent wiring.
 
 ## Local sources and identity
@@ -78,7 +78,10 @@ A cross-process provider reservation enforces a five-minute floor across all
 profiles and callers, including Forget, reconnect, new grant generations and
 process restarts. The separate non-personal reservation
 `observed/reader-attempts/claude.json` contains only its next permitted attempt
-time; purging personal readings must preserve it. Unchanged readings adapt to 10/15/30 minutes; failures back
+time and `releasedAt`; purging personal readings must preserve it. One exception to the
+floor, for every saved-login reader: a reading thrown away because consent changed while it
+ran gives its reservation back, at most once per floor, unless the provider asked for a wait
+or the read failed. Unchanged readings adapt to 10/15/30 minutes; failures back
 off to 10/20/40/60 minutes and honor a longer Retry-After. Native readers share the
 existing serialization lock. Failures preserve the last good account and its
 capture time, except that a changed credential cannot inherit an unverified old

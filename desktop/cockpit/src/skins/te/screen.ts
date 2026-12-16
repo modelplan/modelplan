@@ -24,7 +24,11 @@ export function refresh(c: TE, deliveredAt: number) {
   c.tapeNow = now;
   c.rows = c.model ? quotaRows(c.model.data, now, c.managedSubscriptions) : [];
   const selected = c.rows.find(row => row.id === c.scope);
-  if (c.managedSubscriptions && c.model && !selected) { c.scope = 'all'; c.gap = null; }
+  if (c.managedSubscriptions && c.model && !selected) {
+    // Only a real scope change ends a held knob gesture; All staying All is not one.
+    if (c.scope !== 'all') c.endKnobDrag?.();
+    c.scope = 'all'; c.gap = null;
+  }
   const pending = c.managedSubscriptions ? [] : pendingTools(c);
   const detectionList = !c.managedSubscriptions && pending.length > 0 && c.rows.every(row => row.consent);
   const allQuotaTitle = !detectionList && c.rows.length > PAGE_SIZE ?

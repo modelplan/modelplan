@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -451,6 +452,22 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 	// D692: black-box rounds for this refresh. Each is written after the publication; one whose
 	// reading was not published while consent changed keeps only a consent skip, no answers (D692-3).
 	var pendingRounds []nativeBlackboxRound
+	// Every read of this round that took a reservation. settleReadings ends them all in one place, whichever
+	// way the refresh returns, while native.lock is still held; readingEnd.keeps decides for each.
+	var readings []*roundReading
+	settled := false
+	settleReadings := func(publishErr error) {
+		if settled {
+			return
+		}
+		settled = true
+		changed := errors.Is(publishErr, consent.ErrChanged) || !consent.CurrentFence(state.Fence())
+		for _, r := range readings {
+			r.end.consentChanged = changed
+			r.lease.settle(r.end)
+		}
+	}
+	defer func() { settleReadings(nil) }()
 	defer func() {
 		for _, pending := range pendingRounds {
 			r := pending.round
@@ -581,9 +598,14 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			reserve = antigravityRecheck // the reader's own gates hold the other states for five minutes or more
 		}
 		attemptCtx := roundCtx
+		lease := leaseReading(p.Cache, x.Provider, now)
 		var reserveErr error
 		if x.Provider == "zai" || runtimeBudget {
-			attemptCtx, reserveErr = startReaderAttempt(roundCtx, p.Cache, x.Provider, now, now.Add(reserve))
+			route := ""
+			if x.Provider == "zai" {
+				route = zaiSelectedSource(p)
+			}
+			attemptCtx, reserveErr = startReaderAttempt(roundCtx, p.Cache, x.Provider, route, now, now.Add(reserve))
 		} else {
 			reserveErr = reserveReaderAttempt(p.Cache, x.Provider, now.Add(reserve))
 		}
@@ -600,6 +622,9 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			}
 			continue
 		}
+		lease.hold()
+		reading := &roundReading{provider: x.Provider, lease: lease}
+		readings = append(readings, reading)
 		if err := n.reserveBudget(p.Cache, now); err != nil {
 			return err
 		}
@@ -613,7 +638,14 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		// it immediately before each dispatch), so an API key is never sent after a consent change commits.
 		// Any such change also discards this refresh at publication, so stopping the dispatch loses nothing.
 		fence := state.Fence()
-		keyCtx := readers.WithLiveAdmission(attemptCtx, func() bool { return consent.CurrentFence(fence) })
+		var stopped atomic.Bool // a dispatch was refused for the consent change: the outcome is no provider failure
+		keyCtx := readers.WithLiveAdmission(attemptCtx, func() bool {
+			if consent.CurrentFence(fence) {
+				return true
+			}
+			stopped.Store(true)
+			return false
+		})
 		loginRoute := zcodeLoginRoute(p, x.Provider)
 		var key string
 		var bal *Credits
@@ -622,6 +654,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		var stampScope string // the scope the read was sent under, when the route decides it (D529)
 		if loginRoute {
 			e = collectZaiConfig(readerCtx, nativeClient, p.Cache, now)
+			reading.received(attemptCtx, e, now, false)
 		} else {
 			if x.Provider != "opencodego" {
 				// PRIV-05 (D529): OpenCode Go resolves its permitted source first and loads only that
@@ -674,14 +707,17 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 				// OpenCode Go; OpenCode's own store is then checked for existence by detection only.
 				e = n.Fetch(keyCtx, nativeClient, x.Region, key, now)
 			}
+			reading.received(attemptCtx, e, now, stopped.Load())
 			// D90: the entered key can be replaced or removed while this read is in flight. The reading belongs to the key it
-			// was made with (possibly another account's), so when the saved key changed, drop it instead of caching it; the
-			// provider's request-budget reservation stays, and the next due read uses the new key.
+			// was made with (possibly another account's), so when the saved key changed, drop it instead of caching it.
+			// Its reservation goes with it (settleReadings), unless the provider asked for a wait.
 			if mk2, has2, err2 := loadManualKeyChecked(p.Cache, x.Provider); (err2 != nil) != (manualErr != nil) || has2 != hasManual || mk2 != mk {
+				reading.end.keyChanged = true
 				if x.Provider == "zai" {
 					if err := finishReaderAttempt(attemptCtx, p.Cache, x.Provider, e.ErrorCode, now.Add(nativeRetryAfter)); err != nil {
 						return err
 					}
+					lease.hold()
 				}
 				bb.Result(ReaderErrorCode(e.ErrorCode), e.ErrorCode == zaiNoLimitsCode, 0)
 				bb.Cache("dropped", "key_changed")
@@ -747,7 +783,8 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			// subscription); the key itself is read on this Mac, never sent, logged or stored.
 			e.DetectedKeyRef = assignSubscription(p.Cache, zaiKeyBasis, detectedZaiKey(p, x), now)
 		}
-		// D369: ZCode's sign-in is never the basis of a reference; nothing derived from it is stored.
+		// D369: ZCode's sign-in credential is never the basis of a reference. Its reference (D632) comes
+		// from the account stamp the read resolved, assigned with the typed cache (zaiconfig_state.go).
 		if e.Status == "ok" && key != "" && !IdentityOff() {
 			e.SubscriptionRef = assignSubscription(p.Cache, nativeKeyBasis(x, stampScope), key, now) // a key is one subscription
 		}
@@ -809,6 +846,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		} else {
 			finishErr = reserveReaderAttempt(p.Cache, x.Provider, next)
 		}
+		lease.hold()
 		if finishErr != nil {
 			if !diagnostic && x.Provider != "zai" {
 				return finishErr
@@ -831,7 +869,8 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 	if err := os.MkdirAll(filepath.Dir(nativePath(p.Cache)), 0o700); err != nil {
 		return err
 	}
-	if err := consent.Publish(state.Fence(), func() error {
+	dropped := map[string]bool{} // providers whose reading the publication left out: their key changed
+	publishErr := consent.Publish(state.Fence(), func() error {
 		// D90: the short snapshot-write lock (the one SetManualKey / RemoveManualKey take while they bump a generation).
 		// A reading of a manual-key provider whose key changed since this refresh began is dropped, so the previous
 		// account's quota is never published after a successful key change. Save waits here for at most one write.
@@ -844,6 +883,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		kept := s.Providers[:0]
 		for _, e := range s.Providers {
 			if ManualKeyProvider(e.Provider) && current[e.Provider] != generations[e.Provider] {
+				dropped[e.Provider] = true
 				continue
 			}
 			kept = append(kept, e)
@@ -879,8 +919,14 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			pending.round.Commit()
 		}
 		return nil
-	}); err != nil {
-		return err
+	})
+	for _, r := range readings {
+		r.end.keyChanged = r.end.keyChanged || dropped[r.provider]
+		r.end.published = publishErr == nil && !r.end.keyChanged
+	}
+	settleReadings(publishErr)
+	if publishErr != nil {
+		return publishErr
 	}
 	if len(pendingRounds) > 0 {
 		// D692-7: the card each round led to, from the production projection of what was just published.
@@ -890,6 +936,24 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		}
 	}
 	return refreshErr
+}
+
+// roundReading is one provider's read inside a native refresh, from its reservation to the publication.
+type roundReading struct {
+	provider string
+	lease    *readingLease
+	end      readingEnd
+}
+
+// received records what the read brought back. stopped: the consent change refused a dispatch, so the
+// error is not the provider's. A collector with its own typed state (Copilot, Antigravity, ZCode) that stops
+// on a consent change reports no code and counts as failed: its own gate is never reset on a consent
+// change, so a retry would only answer from its cache.
+func (r *roundReading) received(ctx context.Context, e codexbarEntry, now time.Time, stopped bool) {
+	attempt := currentReaderAttempt(ctx)
+	r.end.serverWait = e.ErrorCode == "http_429" || attempt != nil && attempt.serverUntil.After(now)
+	stopped = stopped || e.ErrorCode != "" && errors.Is(ctx.Err(), context.Canceled) // a withdrawal cancels the read in flight
+	r.end.failed = e.Status != "ok" && e.ErrorCode != "consent_required" && !stopped
 }
 
 // nativePublishHook is a test seam: it runs inside the publish write, after the generations were compared.
@@ -1728,7 +1792,7 @@ func zcodeGenerationRetryAt(p Paths) (time.Time, bool) {
 // zaiEstablishedRef (b8-owner-61 (1)): the verified reference of GLM's last reading, when it is still
 // the current route's subscription as far as this projection can tell: the aggregate entry's own
 // (a detected key's reference is looked up, never allocated) or, on ZCode's provider-file route, the
-// typed cache's last good reading. ZCode's sign-in keeps no reference (D369).
+// typed cache's last good reading. ZCode's sign-in carries its own local reference (D632) on the aggregate entry.
 func zaiEstablishedRef(p Paths, snap *nativeSnap, now time.Time) *string {
 	if IdentityOff() {
 		return nil

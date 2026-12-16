@@ -3,6 +3,7 @@ import Foundation
 import OSLog
 import ModelPlanWire
 import ModelPlanDock
+import ModelPlanShellInterface
 
 public enum CockpitBridgeError: Error {
   case invalidContext, unavailable, limit, invalidMessage, staleContext, unsupportedPageContract
@@ -172,7 +173,7 @@ public enum CockpitIntent: Equatable, Sendable {
   case openSettingsRow(String)
   /// G3-56: the caution identities the owner has acknowledged by pressing the lamp. The coordinator keeps them.
   case cautionAck([String])
-  case teReminderUnread(Bool)
+  case unreadAck([String])
   /// D136: the favourite (long-press pinned) model ids, most recent first. The coordinator keeps them across restarts.
   case pinnedModels([String])
   case openWebsite(CockpitWebsiteLink)
@@ -238,10 +239,12 @@ public struct CockpitMessageSource {
 }
 
 // Replies have scalar fields plus two bounded flat string arrays: the three-string `capabilities` of `ready` and the
-// `ids` (at most CockpitCautionIdentities.maxCount) of `cautionAck`, `pinnedModels` and `pluginsRunning`. The one
-// nested value is the `plugins` body of `pluginsEdit` (macrevc-844-1), scanned with its own bounds. No other key may
-// carry an array or an object. Reject duplicate keys at every level before JSONSerialization can collapse them.
+// `ids` of `unreadAck`, `cautionAck`, `pinnedModels` and `pluginsRunning`. The only
+// nested values are the `plugins` body of `pluginsEdit` (macrevc-844-1) and the `frame` of `hardwareFrame` (P2-22),
+// scanned with their own bounds. No other key may carry an array or an object. Reject duplicate keys at every level
+// before JSONSerialization can collapse them.
 enum FlatReply {
+  static let unreadIDLimit = 128
   static let nestedDepth = 4, nestedKeys = 64, nestedItems = 32, nestedBytes = 65_536
   static func parse(_ raw: String) throws -> [String: Any] {
     guard let bytes = raw.data(using: .utf8), bytes.count <= 1_048_576 else {
@@ -332,7 +335,8 @@ enum FlatReply {
       white()
       if i < a.count, a[i] == 34 {
         _ = try string()
-      } else if key == "plugins", i < a.count, a[i] == 123 {
+      } else if key == "plugins" || key == "frame", i < a.count, a[i] == 123 {
+        // `frame` (P2-22, `hardwareFrame`): a te-hardware v1 frame; acceptHardwareFrame checks its exact shape.
         let start = i
         nestedStart = i
         try nested(1)
@@ -346,7 +350,7 @@ enum FlatReply {
         guard i - start <= nestedBytes else { throw CockpitBridgeError.limit }
       } else if ["capabilities", "ids", "sources"].contains(key), i < a.count, a[i] == 91 {
         // Ready capabilities, action identities and the disclosed Deck sources are flat string arrays.
-        let limit = key == "ids" ? CockpitCautionIdentities.maxCount : key == "sources" ? 2 : 3
+        let limit = key == "ids" ? unreadIDLimit : key == "sources" ? 2 : 3
         i += 1; white()
         var count = 0
         while i < a.count, a[i] != 93 {
@@ -813,6 +817,75 @@ public final class CockpitBridgeState {
     retiredEpochs.removeAll()
     retiredSessions.removeAll()
   }
+  // MARK: te-hardware v1 (P2-22)
+
+  /// The view a hardware input must name and a frame must carry. bridge.ts (`hardwareView`) builds the same string. It
+  /// starts with the page: a replaced page has the same engine context and the same first revision.
+  struct HardwareView: Equatable { let context: String, viewRevision: Int }
+  /// Nil once the page is gone.
+  var hardwareView: HardwareView? {
+    guard !disposed, viewRevision <= Self.maximumSafeInteger else { return nil }
+    return .init(context: "\(hardwarePage)\(context.sessionID.uuidString)/\(context.generation)/\(context.storeEpoch)", viewRevision: Int(viewRevision))
+  }
+  private var hardwarePage: String { pageID.uuidString + "/" }
+  /// Whether the input was made on a frame of this page, in whatever view.
+  func isOfThisPage(_ input: HardwareInput) -> Bool { input.context.hasPrefix(hardwarePage) }
+  private static let maximumSafeInteger: UInt64 = 9_007_199_254_740_991
+  /// One input of the native shell, with the window state it was made in, and the host sequence that names it. Like shell
+  /// state and visibility, a page cleared to an unknown floor takes it (its Close key works during an engine restart).
+  func hardwareInput(_ input: HardwareInput) throws -> (raw: String, sequence: UInt64) {
+    guard ready, !blocked || clearedAwaitingFloor else { throw CockpitBridgeError.unavailable }
+    guard let view = hardwareView, view == .init(context: input.context, viewRevision: input.viewRevision)
+    else { throw CockpitBridgeError.staleContext }
+    let body = try JSONSerialization.jsonObject(with: JSONEncoder().encode(input))
+    let raw = try envelope("hardware", extra: [
+      "visible": visibility.visible, "occluded": visibility.occluded, "key": visibility.key, "input": body])
+    return (raw, hostSequence)
+  }
+  /// `sequence` is the page's, `through` the host sequence of the last input the page had taken when it drew the frame.
+  struct HardwareFrameMessage { let frame: HardwareFrame, sequence: UInt64, through: UInt64 }
+  /// A frame of exactly this page and view. It leaves the receipts' page sequence alone: frames are ordered among
+  /// themselves (`CockpitHardwareLink`), so one can never make a receipt look late.
+  func acceptHardwareFrame(_ raw: String, source: CockpitMessageSource) throws -> HardwareFrameMessage {
+    guard !disposed, ready, source.mainFrame, source.origin == "modelplan-cockpit://bundle" else {
+      throw CockpitBridgeError.invalidMessage
+    }
+    let m = try FlatReply.parse(raw)
+    guard let head = pageHeader(m), head.type == "hardwareFrame", Set(m.keys) == Self.headerKeys.union(["through", "frame"]),
+      let through = uint(m["through"]), through <= hostSequence, let body = m["frame"] as? [String: Any]
+    else { throw CockpitBridgeError.invalidMessage }
+    guard isCurrent(head), let view = hardwareView else { throw CockpitBridgeError.staleContext }
+    let frame = try JSONDecoder().decode(HardwareFrame.self, from: JSONSerialization.data(withJSONObject: body))
+    // The decoder ignores what it does not know; the same object must come back, so the frame is exactly v1.
+    guard let again = try JSONSerialization.jsonObject(with: JSONEncoder().encode(frame)) as? NSDictionary,
+      again.isEqual(to: body), frame.sliderPosition.map((0...2).contains) ?? true
+    else { throw CockpitBridgeError.invalidMessage }
+    guard view == .init(context: frame.context, viewRevision: frame.viewRevision) else { throw CockpitBridgeError.staleContext }
+    return .init(frame: frame, sequence: head.sequence, through: through)
+  }
+
+  private static let headerKeys: Set<String> = [
+    "version", "pageId", "requestId", "sessionId", "storeEpoch", "generation", "viewRevision",
+    "sequence", "type",
+  ]
+  private struct PageHeader {
+    let id: UUID, sessionID: UUID, storeEpoch: String, generation: UInt64, revision: UInt64, sequence: UInt64, type: String
+  }
+  /// The header of a message from this page, whatever view it was posted for.
+  private func pageHeader(_ m: [String: Any]) -> PageHeader? {
+    guard m["version"] as? Int == 2, let page = m["pageId"] as? String,
+      UUID(uuidString: page) == pageID, let request = m["requestId"] as? String,
+      let id = UUID(uuidString: request), let session = m["sessionId"] as? String,
+      let sessionID = UUID(uuidString: session), let storeEpoch = m["storeEpoch"] as? String,
+      let generation = uint(m["generation"]), let revision = uint(m["viewRevision"]), let sequence = uint(m["sequence"]),
+      let type = m["type"] as? String
+    else { return nil }
+    return .init(id: id, sessionID: sessionID, storeEpoch: storeEpoch, generation: generation, revision: revision, sequence: sequence, type: type)
+  }
+  private func isCurrent(_ head: PageHeader) -> Bool {
+    head.sessionID == context.sessionID && head.storeEpoch == context.storeEpoch && head.generation == context.generation
+      && head.revision == viewRevision
+  }
   private func uint(_ value: Any?) -> UInt64? {
     guard let s = value as? String, !s.isEmpty, s == "0" || s.first != "0", let n = UInt64(s),
       String(n) == s
@@ -824,27 +897,17 @@ public final class CockpitBridgeState {
       throw CockpitBridgeError.invalidMessage
     }
     let m = try FlatReply.parse(raw)
-    let base: Set<String> = [
-      "version", "pageId", "requestId", "sessionId", "storeEpoch", "generation", "viewRevision",
-      "sequence", "type",
-    ]
+    let base = Self.headerKeys
     // F05: a user's dismissal (the Deck's Close, the Glance's Esc and Command-W) carries nothing and reveals nothing, so
     // it closes in any engine state: while a clear blocks the page (pending, or done to an unknown floor during an engine
     // restart), and when the page posted it before it saw a clear the host has sent since (an older view revision).
     let dismissal = m["type"] as? String == "action" && (m["action"] as? String).map {
       $0 == "close" || (admitsGlanceActions && ($0 == "glanceEscape" || $0 == "glanceDismiss"))
     } == true
-    guard m["version"] as? Int == 2, let page = m["pageId"] as? String,
-      UUID(uuidString: page) == pageID, let request = m["requestId"] as? String,
-      let id = UUID(uuidString: request), let session = m["sessionId"] as? String,
-      let sessionID = UUID(uuidString: session), let storeEpoch = m["storeEpoch"] as? String,
-      let generation = uint(m["generation"]), let revision = uint(m["viewRevision"]), let sequence = uint(m["sequence"]),
-      let type = m["type"] as? String
-    else { throw CockpitBridgeError.invalidMessage }
-    let current = sessionID == context.sessionID && storeEpoch == context.storeEpoch && generation == context.generation
-      && revision == viewRevision
+    guard let head = pageHeader(m) else { throw CockpitBridgeError.invalidMessage }
+    let id = head.id, sequence = head.sequence, type = head.type, current = isCurrent(head)
     // macrevb-1810-1: an older view counts only while its clear is pending, and only the exact view that clear replaced.
-    let preClearView = blocked && preClear == PreClearView(sessionID: sessionID, storeEpoch: storeEpoch, generation: generation, revision: revision)
+    let preClearView = blocked && preClear == PreClearView(sessionID: head.sessionID, storeEpoch: head.storeEpoch, generation: head.generation, revision: head.revision)
     guard current || (dismissal && preClearView) else { throw CockpitBridgeError.invalidMessage }
     // The page emits rendered before its deadline report, but transport may
     // deliver the report and a later action first. Admit only the matching,
@@ -899,7 +962,7 @@ public final class CockpitBridgeState {
       // Strict page sequence rejects replays without a lifetime action cap.
       if let earlyDisplay, sequence <= earlyDisplay.sequence { throw CockpitBridgeError.invalidMessage }
       let action = m["action"] as? String
-      let history = action == "openHistory", scope = action == "scopeSelect" || action == "rangeSelect" || action == "refreshMember" || action == "openSettingsRow" || action == "deckTape" || action == "teReminderUnread", website = action == "openWebsite", ack = action == "cautionAck" || action == "pinnedModels"
+      let history = action == "openHistory", scope = action == "scopeSelect" || action == "rangeSelect" || action == "refreshMember" || action == "openSettingsRow" || action == "deckTape", website = action == "openWebsite", ack = action == "cautionAck" || action == "unreadAck" || action == "pinnedModels"
       let focusedField = action == "openField" && m["key"] != nil, glanceMember = action == "glanceOpenMember", glanceConsent = action == "glanceConsent"
       let running = action == "pluginsRunning", pluginEdit = action == "pluginsEdit", pluginClose = action == "pluginClose", newsLook = action == "newsLook"
       let extra:Set<String> = action == "deckConsent" ? ["action","key","sources"] : history ? ["action","tool"] : scope || focusedField || glanceConsent || glanceMember ? ["action","key"] : website ? ["action","page","value"] : ack || running ? ["action","ids"] : pluginEdit ? ["action","plugins"] : pluginClose ? ["action","id"] : newsLook ? ["action","events"] : ["action"]
@@ -908,9 +971,8 @@ public final class CockpitBridgeState {
       // F05: a blocked page's dismissal is taken without the visibility it was last sent (none is sent during a clear);
       // the host closes only a shown window. Every other action still waits for an unblocked page.
       let blockedDismissal = blocked && dismissal
-      let visibleReminderReport = action == "teReminderUnread" && visibility.visible && !visibility.occluded
       guard Set(m.keys) == base.union(extra), ready, !blocked || blockedDismissal,
-        running ? pluginsSent : visibility.active || visibleReminderReport || resetsTape || blockedDismissal, !pluginEdit || pluginsSent, !pluginClose || pluginsSent, !newsLook || newsSent
+        running ? pluginsSent : visibility.active || resetsTape || blockedDismissal, !pluginEdit || pluginsSent, !pluginClose || pluginsSent, !newsLook || newsSent
       else { throw CockpitBridgeError.invalidMessage }
       let intent: CockpitIntent
       switch action {
@@ -971,11 +1033,17 @@ public final class CockpitBridgeState {
       case "openWebsite":
         guard let link = CockpitWebsiteLink(page: m["page"] as? String, value: m["value"] as? String) else { throw CockpitBridgeError.invalidMessage }
         intent = .openWebsite(link)
-      case "teReminderUnread":
-        guard let key = m["key"] as? String, key == "yes" || key == "no" else { throw CockpitBridgeError.invalidMessage }
-        intent = .teReminderUnread(key == "yes")
+      case "unreadAck":
+        guard let ids = m["ids"] as? [String], (1...FlatReply.unreadIDLimit).contains(ids.count),
+          Set(ids).count == ids.count, ids.allSatisfy({ id in
+            id.utf8.count == 32 && id.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+          }) else { throw CockpitBridgeError.invalidMessage }
+        intent = .unreadAck(ids)
       case "cautionAck":
-        guard let ids = m["ids"] as? [String], CockpitCautionIdentities.valid(ids) else { throw CockpitBridgeError.invalidMessage }
+        guard let ids = m["ids"] as? [String] else { throw CockpitBridgeError.invalidMessage }
+        // The parser's bound for `ids` is the larger one of `unreadAck`; too many cautions stay a size refusal.
+        guard ids.count <= CockpitCautionIdentities.maxCount else { throw CockpitBridgeError.limit }
+        guard CockpitCautionIdentities.valid(ids) else { throw CockpitBridgeError.invalidMessage }
         intent = .cautionAck(ids)
       case "pinnedModels":
         guard let ids = m["ids"] as? [String], CockpitCautionIdentities.valid(ids), Set(ids).count == ids.count else { throw CockpitBridgeError.invalidMessage }

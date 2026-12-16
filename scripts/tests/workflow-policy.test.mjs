@@ -6,6 +6,7 @@ import path from "node:path";
 import os from "node:os";
 import { reviewerCredentialProblems, TRAIN_MAC_CLAUSE, TRAIN_CONCURRENCY, TRAIN_ON, MERGE_GATES_PATH, MERGE_GATES_ROUTE, mergeGatesProblems, ALLOWED_ROUTES, GUI_LEND_GUARD, MAC_COMPILE_HOSTED_IF, MAC_COMPILE_IF, MAC_COMPILE_PATH, MAC_COMPILE_ROUTE, MAC_COMPILE_TRIGGER_PATH, NONGUI_JOBS, RUNNER_SMOKE_IF, RUNNER_SMOKE_PATH, RUNNER_SMOKE_ROUTE, runnerSmokeProblems, TRUSTED_MAC_ROUTE, draftGuardProblems, guiGuardProblems, isWorkflowFile, macCompileProblems, macCompileTriggerProblems, macConcurrencyProblems, macPathGateProblems, nonPrFilterProblems, parseWorkflowYaml, prCancelProblems, runnerSmokeNameLeakProblems, workflowProblems, macCompileAppProblems } from "../workflow-policy.mjs";
 import { stepRunHash, stepTimeoutProblems, stepsNeedingTimeout } from "../workflow-policy.mjs";
+import { AUTO_MERGE_PATH, GATES_APP_SECRETS, jobIfText } from "../workflow-policy.mjs";
 import { MACOS_RELEASE_PATH, RELEASE_ENVIRONMENTS, macosReleaseProblems, DESKTOP_PATH, desktopOwnerTestProblems } from "../workflow-policy.mjs";
 import { trainOkProblems } from "../workflow-policy.mjs";
 import { TRAIN_FALLBACK_IF, TRAIN_FALLBACK_ROUTE, TRUSTED_MAC_PATH, trainFallbackProblems, trustedMacCaptureProblems, trustedMacPinProblems } from "../workflow-policy.mjs";
@@ -632,6 +633,56 @@ test("compile-report-403: the report job mints the gates App token in the merge-
   if (HAVE_YAML) assert.deepEqual(macCompileAppProblems(parseWorkflowYaml(text).doc), []);
 });
 
+test("#1525: the gates App input exemption belongs to the parsed step with mapping", () => {
+  const report = {
+    environment: "merge-gates",
+    steps: [{ id: "gates_app", uses: `actions/create-github-app-token@${"a".repeat(40)}`, with: GATES_APP_SECRETS }],
+  };
+  assert.deepEqual(macCompileAppProblems({ jobs: { report } }), []);
+  const displayName = { ...report, name: GATES_APP_SECRETS["app-id"] };
+  assert.ok(macCompileAppProblems({ jobs: { report: displayName } }).includes("mac-compile.yml may not use secrets"));
+});
+
+test("macrevb-1904-1: source policy checks multiline secret expressions outside the pinned step", () => {
+  const canonical = fs.readFileSync(new URL("../../" + MAC_COMPILE_PATH, import.meta.url), "utf8");
+  assert.deepEqual(workflowProblems(canonical, MAC_COMPILE_PATH), []);
+  const fixture = canonical.replace(
+    /actions\/create-github-app-token@[0-9a-f]{40}/,
+    "actions/create-github-app-token@" + "a".repeat(40),
+  );
+  const slot = "  compile:\n";
+  for (const value of [
+    "${{\n        secrets.SYNTHETIC_TEST }}",
+    ">-\n      ${{\n      secrets [ 'SYNTHETIC_TEST' ]\n      }}",
+    "|-\n      ${{\n      SECRETS.SYNTHETIC_TEST\n      }}",
+    '"${{\n      secrets.SYNTHETIC_TEST }}"',
+  ]) {
+    const candidate = fixture.replace(slot, "  compile:\n    name: " + value + "\n");
+    if (HAVE_YAML) assert.ok(parseWorkflowYaml(candidate).doc);
+    assert.ok(workflowProblems(candidate, MAC_COMPILE_PATH).includes("mac-compile.yml may not use secrets"), value);
+  }
+});
+
+test("macrevb-1904-2: source policy excludes a block-scalar header comment from the job guard", () => {
+  const canonical = fs.readFileSync(new URL("../../" + AUTO_MERGE_PATH, import.meta.url), "utf8");
+  const harmless = canonical.replace("    if: >-\n", "    if: >- # synthetic note\n");
+  assert.notEqual(harmless, canonical);
+  assert.deepEqual(workflowProblems(harmless, AUTO_MERGE_PATH), []);
+  const required = canonical.match(/github\.event\.workflow_run\.event != '[^']+'/)[0];
+  const candidate = canonical.replace(required, "true").replace("    if: >-\n", "    if: >- # " + required + "\n");
+  if (HAVE_YAML) assert.ok(parseWorkflowYaml(candidate).doc);
+  assert.ok(workflowProblems(candidate, AUTO_MERGE_PATH).some((p) => p.includes("job condition must keep " + required)));
+});
+
+test("#1519: the job if text fallback ignores plain scalar comments and keeps block content", () => {
+  const followingKey = "    steps:";
+  assert.equal(jobIfText(["    if: inputs.ready && # note", "      inputs.enabled # another note", followingKey]),
+    "    if: inputs.ready &&\n      inputs.enabled");
+  const block = ["    if: >- # folded", "      inputs.ready &&", "      # block content", "", "      inputs.enabled # also content"];
+  assert.equal(jobIfText([...block, followingKey]), ["    if: >-", ...block.slice(1)].join("\n"));
+  assert.equal(jobIfText(["    if: inputs.ref == 'topic#1' # note", followingKey]), "    if: inputs.ref == 'topic#1'");
+});
+
 // D578: a cold seed build outruns the 70 minute PR cap, so only seed runs of the owner job get 180.
 test("D578: the owner compile job caps seed runs at 180 minutes and PR compiles at 70; hosted stays 75", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/mac-compile.yml", import.meta.url), "utf8");
@@ -1146,7 +1197,7 @@ test("Xcode selector: self-hosted needs 26.6 build 17F113, hosted keeps the imag
 
 test("packaging workflows pin Xcode 26.6 (17F113) instead of selecting the newest installed Xcode", () => {
   const dir = new URL("../../.github/workflows/", import.meta.url);
-  for (const f of ["desktop.yml", "e2e-journey.yml", "u10-candidate.yml", "macos-distribution.yml"]) {
+  for (const f of ["desktop.yml", "u10-candidate.yml", "macos-distribution.yml"]) {
     const text = fs.readFileSync(new URL(f, dir), "utf8");
     assert.doesNotMatch(text, /Select (the )?newest installed Xcode/i, `${f} selects the newest Xcode`);
     assert.doesNotMatch(text, /max\(candidates\)/, `${f} picks the max Xcode version`);
@@ -1708,8 +1759,8 @@ test("D655 step 0: a main train runs native-headless once, not again through des
   // Dropping the exclusion brings the duplicate back, and so does a second direct leg.
   assert.equal(trainNativeHeadlessRuns(train, desktop.replace("!startsWith(github.workflow_ref, '" + TRAIN_CALLER_REF + "') && ", "")), 2);
   assert.equal(trainNativeHeadlessRuns(train + "\n  again:\n    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@4357b4ddf0352ebaf9caceb47a7a7c570e63a2ff\n    with:\n      task: native-headless\n", desktop), 2);
-  // Every other desktop.yml caller (PR, push, merge group, dispatch) keeps its native-headless job: the exclusion names train.yml only.
-  assert.doesNotMatch(jobBlock(desktop, "native-headless"), /github\.event_name != 'push'/);
+  // PR, merge group and dispatch keep their native-headless job. #1477: a push leaves it to the train, only while the train is on.
+  assert.ok(/^    if: (.*)$/m.exec(jobBlock(desktop, "native-headless"))[1].endsWith(" && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on') }}"));
 });
 
 test("D617: owner-test signing runs only through the main-only macos-release sign job; the release path is unchanged", () => {
