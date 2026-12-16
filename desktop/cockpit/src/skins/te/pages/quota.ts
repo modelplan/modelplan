@@ -116,10 +116,12 @@ export function gapStart(window: QuotaWindow, row: QuotaRow, now: number) {
   return start !== null && start < window.reset ? start : null;
 }
 
-/** Q23: does this window last until `until`? Only the engine's word counts (full, or pace on_track / surplus / full, or a run-out after `until`). */
+/** Q23: does this window last until `until`? Only the engine's word counts: full, its run-out time when it names one (a pace
+    of on_track can still carry one), else a pace of on_track / surplus / full. */
 function lastsThrough(candidate: QuotaWindow, until: number) {
-  return candidate.full || candidate.pace === 'on_track' || candidate.pace === 'surplus' || candidate.pace === 'full' ||
-    (candidate.runOut !== null && candidate.runOut >= until);
+  if (candidate.full) return true;
+  if (candidate.runOut !== null) return candidate.runOut >= until;
+  return candidate.pace === 'on_track' || candidate.pace === 'surplus' || candidate.pace === 'full';
 }
 
 /** The gap page's second line (TS §13): the first line that holds. Facts only; it never says which one to use first (D756). */
