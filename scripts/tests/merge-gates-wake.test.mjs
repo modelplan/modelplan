@@ -23,6 +23,7 @@ test("wakeTargets: the group or PR each event evaluates; probes and unrelated ev
   assert.deepEqual(wakeTargets("issue_comment", { issue: { number: 5, pull_request: {} } }), [{ pr: "5" }]);
   assert.deepEqual(wakeTargets("issue_comment", { issue: { number: 5 } }), []);
   assert.deepEqual(wakeTargets("workflow_dispatch", { inputs: { group_sha: SHA } }), [{ group_sha: SHA }]);
+  assert.deepEqual(wakeTargets("workflow_dispatch", { inputs: { queue_head: SHA } }), [{ queue_head: SHA }]);
   assert.deepEqual(wakeTargets("workflow_dispatch", { inputs: { pr: "8" } }), [{ pr: "8" }]);
   assert.deepEqual(wakeTargets("workflow_dispatch", { inputs: { runner_probe: "true", group_sha: SHA } }), []);
   assert.deepEqual(wakeTargets("schedule", {}), []);
@@ -54,15 +55,16 @@ const env = { GITHUB_REPOSITORY: "modelplan/modelplan", RUN_ID: "9", GH_TOKEN: "
 const noteMsg = (targets, hop = 0) => "limit [" + wakeNote("2026-12-05T01:54:22.000Z", targets, hop) + "]";
 
 test("main: waits for the reset, then dispatches each target once, one hop deeper", async () => {
-  const gh = fakeGh([{ message: "unrelated" }, { message: noteMsg([{ group_sha: SHA }, { pr: "1446" }, { sha: SHA }]) }]);
+  const gh = fakeGh([{ message: "unrelated" }, { message: noteMsg([{ group_sha: SHA }, { pr: "1446" }, { sha: SHA }, { queue_head: SHA }]) }]);
   const slept = [];
   const done = await main(env, { gh, event: WR, now: () => Date.parse("2026-12-05T01:37:07Z"), sleep: async (ms) => { slept.push(ms); assert.equal(gh.posts.length, 0, "no dispatch before the wait ends"); } });
   assert.deepEqual(slept, [Date.parse("2026-12-05T01:54:22Z") + WAKE_SLACK_MS - Date.parse("2026-12-05T01:37:07Z")]);
   assert.deepEqual(gh.posts.map((p) => p[1]), [
     { ref: "main", inputs: { group_sha: SHA, wake: "1" } }, { ref: "main", inputs: { pr: "1446", wake: "1" } }, { ref: "main", inputs: { sha: SHA, wake: "1" } },
+    { ref: "main", inputs: { queue_head: SHA, wake: "1" } },
   ]);
   assert.ok(gh.urls[0].includes("/attempts/2/jobs"), "the failed attempt's own jobs");
-  assert.equal(done.length, 3);
+  assert.equal(done.length, 4);
 });
 
 test("main: its own jobs read hits the rate limit first (macrevc-1509-1): waits for that reset, then still dispatches once", async () => {
@@ -184,4 +186,42 @@ test("workflow: main only, failed merge-gates runs only, hosted runner, minimal 
   assert.match(text, /persist-credentials: false/);
   assert.doesNotMatch(text, /secrets\./);
   assert.doesNotMatch(text, /pull_request/);
+});
+
+test("evaluate.mjs: rate-limited ordinary desktop completion retries queue lookup by PR-head SHA", async () => {
+  const event = { action: "completed", workflow_run: {
+    event: "workflow_dispatch", path: ".github/workflows/desktop.yml", head_branch: "feature/x",
+    head_repository: { full_name: "modelplan/modelplan" }, head_sha: SHA, status: "completed", conclusion: "success",
+  } };
+  const limit = (req, res) => {
+    res.writeHead(403, { "content-type": "application/json", "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(reset()) });
+    res.end(JSON.stringify({ message: "API rate limit exceeded" }));
+  };
+  const result = await replay("workflow_run", event, limit);
+  assert.deepEqual(parseWakeNote(result.out)?.targets, [{ queue_head: SHA }], result.out);
+
+  const seen = [];
+  const wake = await replay("workflow_dispatch", { inputs: { queue_head: SHA, wake: "1" } }, (req, res) => {
+    seen.push(new URL(req.url, "http://localhost").pathname);
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify(req.url === "/rate_limit" ? { resources: { core: { remaining: 5000 } } } : []));
+  });
+  assert.equal(wake.status, 0, wake.out);
+  assert.deepEqual(seen, ["/rate_limit", "/repos/modelplan/modelplan/git/matching-refs/heads/gh-readonly-queue/main/"]);
+});
+
+// 2026-12-16 (#1903): " #" starts a YAML comment in an unquoted one-line value, so GitHub read a cut expression and refused the whole file.
+test("no workflow value is cut inside an expression by a YAML comment", async () => {
+  const { readdirSync } = await import("node:fs");
+  const dir = new URL(".github/workflows/", root);
+  const cut = (line) => {
+    const value = /^\s*(?:- )?[\w-]+:\s+([^'"|>\s].*)$/.exec(line)?.[1].split(/\s#/)[0] ?? "";
+    return value.split("${{").length !== value.split("}}").length;
+  };
+  assert.ok(cut("  group: g-${{ startsWith(x, 'GUI #') }}"));
+  assert.ok(!cut("  group: g-${{ x }} # note"));
+  const bad = [];
+  for (const f of readdirSync(dir).filter((n) => /\.ya?ml$/.test(n)))
+    readFileSync(new URL(f, dir), "utf8").split("\n").forEach((line, i) => { if (cut(line)) bad.push(`${f}:${i + 1}`); });
+  assert.deepEqual(bad, []);
 });

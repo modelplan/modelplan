@@ -113,6 +113,8 @@ public protocol EngineClient: Actor {
     func start() async throws -> EngineDeliveryContext
     func stop() async
     func retry() async throws -> EngineDeliveryContext
+    /// Reports a wake or a network change, also while no engine runs. Never waits for the engine.
+    func system(_ signal: EngineSystemSignal, at instant: ContinuousClock.Instant) async
     func subscribeRows(timeout: Duration?) async throws -> EngineRequestCompletion
     func consent(timeout: Duration?) async throws -> EngineRequestCompletion
     func grant(_ request: WireConsentGrantParams, userAction: EngineUserAction?,
@@ -148,6 +150,7 @@ extension EngineClient {
         throw EngineClientError.unsupportedCapability
     }
     public func supportsCapability(_ capability: String) async -> Bool { false }
+    public func system(_ signal: EngineSystemSignal, at instant: ContinuousClock.Instant) async {}
     public func acceptedServerVersion() async -> String? { nil }
     public func historyImportStart(_ request: WireHistoryImportStartParams, timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
     public func historyImportStatus(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
