@@ -170,6 +170,20 @@
         "reason": {"type": "string", "minLength": 1}
       }
     },
+    "HardwareLegend": {
+      "type": "object",
+      "required": ["partId"],
+      "additionalProperties": false,
+      "description": "What is printed on one part, in the app language. A part without an entry is blank.",
+      "properties": {
+        "partId": {"type": "string", "minLength": 1},
+        "text": {"type": "string", "minLength": 1, "description": "The main words. A line feed is where the page breaks a model name."},
+        "detail": {"type": "string", "minLength": 1, "description": "Model key: its tier, or a dash when it is not known. More key: the count. Subscription key: the initials of a brand without artwork."},
+        "icon": {"type": "string", "minLength": 1, "description": "Subscription key: antigravity, claude, copilot, cursor, deepseek, gemini, kimi, minimax, openai, opencode, qwen or zai. Other keys: alert, close, models, next, quota, usage or where."},
+        "recommended": {"type": "boolean", "description": "The star stands before the detail."},
+        "dimmed": {"type": "boolean", "description": "The brand of an exhausted subscription, or the number of an empty slot, is faded."}
+      }
+    },
     "HardwareInput": {
       "type": "object",
       "required": ["context", "viewRevision", "event"],
@@ -189,8 +203,10 @@
         "viewRevision": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
         "lamps": {"type": "array", "items": {"$ref": "#/$defs/HardwareLamp"}},
         "disabled": {"type": "array", "items": {"$ref": "#/$defs/HardwareDisabledPart"}},
+        "legends": {"type": "array", "items": {"$ref": "#/$defs/HardwareLegend"}},
         "currentTier": {"$ref": "#/$defs/HardwareTier"},
         "previewTier": {"$ref": "#/$defs/HardwareTier"},
+        "recommendedTier": {"$ref": "#/$defs/HardwareTier", "description": "Where the star stands on the knob's scale."},
         "sliderPosition": {"type": "integer", "minimum": 0, "maximum": 2, "description": "Zero-based range detent: today, seven days, thirty days."},
         "a11ySummary": {"type": "string"},
         "focus": {"$ref": "#/$defs/HardwareFocus"}

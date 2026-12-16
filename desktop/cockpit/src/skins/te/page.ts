@@ -71,8 +71,8 @@ export const bar = (value: number, count = 12, needle?: number) =>
   `<span class="te-bar" aria-hidden="true">${Array.from({length: count}, (_, index) =>
     `<i class="${index < Math.round(percent(value) * count / 100) ? 'lit' : ''}${needle === index ? ' needle' : ''}"></i>`).join('')}</span>`;
 
-export const rowBrand = (c: TE, row: QuotaRow) => brand(row.row.vendorKey && Object.hasOwn(brandMarks, row.row.vendorKey) ?
-  row.row.vendorKey : row.row.id, c.local(row.row.name));
+export const brandID = (row: QuotaRow) => row.row.vendorKey && Object.hasOwn(brandMarks, row.row.vendorKey) ? row.row.vendorKey : row.row.id;
+export const rowBrand = (c: TE, row: QuotaRow) => brand(brandID(row), c.local(row.row.name));
 
 export function observe(c: TE, row: QuotaRow, now: number): string {
   if (!Number.isFinite(row.observed)) return row.failed ? c.text('cannotRead') : '';

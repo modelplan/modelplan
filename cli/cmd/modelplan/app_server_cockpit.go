@@ -20,7 +20,7 @@ type sharedCockpit struct {
 }
 
 func (s sharedCockpit) AdmitCockpit(ctx context.Context, stamp appserver.Stamp) (queries.CockpitAdmission, error) {
-	view, err := s.backend.Get(ctx)
+	view, err := appserver.BoundView(ctx, s.backend)
 	if err != nil {
 		return queries.CockpitAdmission{}, err
 	}
