@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import Network
 import OSLog
 import ModelPlanCore
 import ModelPlanEngineClient
@@ -24,6 +25,8 @@ import ModelPlanWire
     private struct StartupReadSuperseded: Error {}
     /// The latest session the client reported ready, while starting too: reconciled once the start attempt finishes.
     private var lastReady: EngineDeliveryContext?
+    /// The last wake, told to the client before every start: the engine decides its quiet time from it.
+    private var wokeAt: ContinuousClock.Instant?
     /// G3-116 / recovery step 6: the engine stopped on its own (crash limit cooldown, cleanup failure, stall). The
     /// supervisor brings it back by itself (step 5); Refresh and the next resume reconcile with it sooner.
     private(set) var engineStopped = false
@@ -37,6 +40,11 @@ import ModelPlanWire
          onReady: @escaping @MainActor () -> Void, onStartFailed: (@MainActor () -> Void)? = nil) {
         self.composition = composition; self.onPause = onPause; self.onReady = onReady; self.onStartFailed = onStartFailed
         attachment = composition.store.attach(self)
+    }
+    func report(_ signal: EngineSystemSignal) {
+        let now = ContinuousClock.now, client = composition.client
+        if signal == .wake { wokeAt = now }
+        Task { await client.system(signal, at: now) }
     }
     func suspend() { suspend(announcingPause: true) }
     /// `announcingPause: false` restarts the engine without withdrawing the presentation (owner b10-owner-120): a clock or
@@ -60,6 +68,7 @@ import ModelPlanWire
         let prior = stopTask
         startTask = Task { @MainActor [weak self] in
             await prior?.value
+            if let wokeAt = self?.wokeAt { await self?.composition.client.system(.wake, at: wokeAt) }
             guard let self, self.desired, self.generation == token, !Task.isCancelled else { return }
             defer { self.finishStart(token) }
             do {
@@ -179,6 +188,7 @@ import ModelPlanWire
     private let worker: EngineLifecycleWorker
     private let gate: LifecycleCoordinator
     private let events: SystemEvents
+    private var path: NWPathMonitor?
     init(composition: EngineDockMenuComposition, workspace: NotificationCenter, local: NotificationCenter,
          lockEvents: NotificationCenter, displayIDs: @escaping @MainActor () -> Set<UInt32>, onConsole: @escaping @MainActor () -> Bool?,
          displaysAsleep: @escaping @MainActor (Set<UInt32>) -> Bool, screenLocked: (@MainActor () -> Bool?)? = nil,
@@ -195,7 +205,22 @@ import ModelPlanWire
             if allowed { onGateOpen() } else { onPause() }
         }
     }
-    func start() { events.start() }
+    func start() {
+        let worker = self.worker
+        // The gate updates before this subscriber runs and the resume it starts is a later main-actor turn, so the
+        // wake is recorded before the engine starts.
+        _ = events.subscribe { signal in
+            if signal == .wake || signal == .screensWake { worker.report(.wake) }
+        }
+        events.start()
+        let path = NWPathMonitor()
+        path.pathUpdateHandler = { update in
+            // Only "no route" is a loss; .requiresConnection (a VPN on demand) still connects when used.
+            let lost = update.status == .unsatisfied
+            MainActor.assumeIsolated { worker.report(lost ? .networkLost : .networkReturned) }
+        }
+        path.start(queue: .main); self.path = path
+    }
     /// Spec item 2: the single wake/unlock/clock/display source for every other consumer (the cockpit).
     func subscribe(_ handler: @escaping @MainActor (SystemSignal) -> Void) -> () -> Void { events.subscribe(handler) }
     var canRetry: Bool { gate.canPresent }
@@ -203,5 +228,5 @@ import ModelPlanWire
     var engineStopped: Bool { worker.engineStopped }
     func retryPending() { guard gate.canPresent else { return }; worker.retryPending() }
     func setActivityPaused(_ paused: Bool) { gate.set(.activity, blocked: paused) }
-    func stop() async { events.stop(); await gate.stop() }
+    func stop() async { path?.cancel(); path = nil; events.stop(); await gate.stop() }
 }

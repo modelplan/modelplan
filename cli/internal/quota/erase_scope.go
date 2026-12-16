@@ -12,6 +12,49 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/speed"
 )
 
+// ReadSchedulePath is where the engine's read schedule keeps a provider's failure count (P2-30,
+// interaction spec #13). The record is derived from reads under the tool's grants, so every
+// withdrawal erases it here, not only the running scheduler.
+func ReadSchedulePath(cache, tool string) string {
+	return filepath.Join(cache, "read-schedule", tool+".json")
+}
+
+// eraseReadSchedule removes tool's record; a record that cannot be removed is an error, so a
+// withdrawal never reports success while it is on disk. The caller holds the reader lock.
+func eraseReadSchedule(cache, tool string) error {
+	if cache == "" || !consent.ValidTool(tool) {
+		return nil
+	}
+	if err := os.Remove(ReadSchedulePath(cache, tool)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// EraseAllReadSchedules drops every tool's record: a confirmed reset of the consent store makes
+// the old epoch's reads mean nothing to the next grant.
+func EraseAllReadSchedules(cache string) error {
+	if cache == "" {
+		return nil
+	}
+	// No reader lock: a reset is the recovery action and must not wait for a read; a read that
+	// settles after it finds its grant stamp changed and leaves no record.
+	return os.RemoveAll(filepath.Join(cache, "read-schedule"))
+}
+
+// eraseReadScheduleGuarded is eraseReadSchedule for a withdrawal that stores nothing else.
+func eraseReadScheduleGuarded(p Paths, tool string) error {
+	unlock, err := consent.ReaderLockWait()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := p.eraseGuard.Check(); err != nil {
+		return err
+	}
+	return eraseReadSchedule(p.Cache, tool)
+}
+
 // EraseScope is the engine's cleanup hook. It never reads tool credentials,
 // starts a provider, or erases the independent shared request reservations.
 func EraseScope(p Paths, scope string, forget bool) error {
@@ -74,7 +117,7 @@ func EraseScopeGuarded(p Paths, scope string, forget bool, guard consent.EraseGu
 		// macrev2-1493-6: unlike a refresh extension, Codex's saved sign-in produces a reading of
 		// its own; a revoke withdraws it (codexCaptureAllowed) and Forget erases it.
 		if !forget {
-			return nil
+			return eraseReadScheduleGuarded(p, tool)
 		}
 		unlock, err := consent.ReaderLockWait()
 		if err != nil {
@@ -84,6 +127,9 @@ func EraseScopeGuarded(p Paths, scope string, forget bool, guard consent.EraseGu
 		if err := p.eraseGuard.Check(); err != nil {
 			return err
 		}
+		if err := eraseReadSchedule(p.Cache, tool); err != nil {
+			return err
+		}
 		if err := forgetCodexSavedLoginReading(p.Cache); err != nil {
 			return err
 		}
@@ -91,8 +137,8 @@ func EraseScopeGuarded(p Paths, scope string, forget bool, guard consent.EraseGu
 	}
 	if known && d.Requires != "" {
 		// An extension scope stores nothing: its refreshed token lives only in memory and is
-		// keyed to the grant generation, which this revoke changes.
-		return nil
+		// keyed to the grant generation, which this revoke changes. The read schedule's count is not.
+		return eraseReadScheduleGuarded(p, tool)
 	}
 	if !known {
 		return forgetTool(p, tool, false, forget, "", scope)
