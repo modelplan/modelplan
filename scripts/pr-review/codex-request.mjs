@@ -14,7 +14,7 @@
 import { appendFileSync } from "node:fs";
 import { client } from "../merge-gates/github.mjs";
 import { dataSyncProblem, dataSyncRunId, feed, highRiskLabel, isTrusted, parseGlmTiers, parseLocalScope, prRunScope, TRUSTED, verdicts } from "../merge-gates/rules.mjs";
-import { closeOutdatedCodexThreads, codexNext, codexState, fallbackBody, readCodex, readDataSyncEvidence, requestBody, reviewSettled } from "../merge-gates/codex.mjs";
+import { closeOutdatedCodexThreads, codexNext, codexState, fallbackBody, readCodexForLoop, readDataSyncEvidence, requestBody, reviewSettled } from "../merge-gates/codex.mjs";
 import { prRoute } from "./sol.mjs";
 import { fallbackNote, requestNote, verdictWatch } from "../merge-gates/review-watch.mjs";
 
@@ -87,7 +87,7 @@ async function one(n, triggerSha = "") {
   // AUD-04: a completed Codex review suppresses the fallback only when the gate can read a pass or block from it (the shared evaluator).
   const st = codexState(comments);
   const completedHere = !!st && !st.unreadable && st.sha === head && st.status === "completed";
-  const codexUsable = !completedHere ? true : ["pass", "block"].includes((await readCodex({ gh, repo, number: n, comments, head, strictSummary: true, log: (x) => console.log(JSON.stringify(x)) })).state);
+  const codexUsable = !completedHere ? true : ["pass", "block"].includes((await readCodexForLoop({ gh, repo, number: n, comments, head, loopMode: env.CODEX_LOOP_MODE, log: (x) => console.log(JSON.stringify(x)) })).state);
   const next = codexNext({ pr, comments, routine: highRisk || (cls === "normal" || !!codexDecided) && (tier === 1 || tier === 2), ciGreen, admittedDataSync, reviewed, codexUsable, now });
   if (next.action === "none") return say(`#${n} @ ${head.slice(0, 8)}: ${next.reason}`);
   // Re-read right before writing: a newer head makes this action stale.

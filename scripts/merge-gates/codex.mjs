@@ -200,6 +200,10 @@ export async function readCodex({ gh, repo, number, comments, head, rule = "qual
   catch { return { state: "pending", why: "Codex records unreadable" }; }
 }
 
+// The one read of a Codex review for the merge gate and for the request workflow: who may clear a P0/P1 thread follows the review
+// loop's switch (resolverRule), so both see the same pass, block or pending for the same records (macrev2-1922-1).
+export const readCodexForLoop = ({ loopMode, ...args }) => readCodex({ ...args, rule: resolverRule(loopMode), strictSummary: true });
+
 // A Codex reply saying its quota or usage limit is out, posted at or after `since` (ISO time).
 const QUOTA_RE = /usage limit|quota|rate[ -]?limit|limit (?:has been |was )?reached|reached (?:your|the|its) (?:\w+ )?limit|out of credits|credits? (?:are |is )?(?:exhausted|depleted|used up)/i;
 export function codexQuota(comments = [], since = "") {

@@ -2257,8 +2257,60 @@ test("AUD-04: a completed but unusable Codex review keeps the request/fallback p
   assert.equal(next([unresolved, { ...req, created_at: "2026-12-04T00:50:00Z" }], { codexUsable: false }).action, "none", "inside the wait");
   assert.equal(next([cxDone(H), req], { codexUsable: true }).action, "none", "a usable review suppresses the fallback");
   assert.equal(next([cxDone(H), req]).action, "none", "default: unchanged for callers without the evaluator result");
-  assert.match(readFileSync(join(root, "scripts/pr-review/codex-request.mjs"), "utf8"), /readCodex\(\{ gh, repo, number: n, comments, head/);
+  assert.match(readFileSync(join(root, "scripts/pr-review/codex-request.mjs"), "utf8"), /readCodexForLoop\(\{ gh, repo, number: n, comments, head/);
 });
+
+// macrev2-1922-1: the requester and the merge gate read a Codex review through one function, so one resolver policy (the review loop's
+// switch) decides both. A summary that still says unresolved plus a P1 thread resolved by someone who is not a qualified resolver:
+// unarmed (unset, off, shadow) it is pending for both and the timed-out head goes to the fallback; armed (on) both see the P1 and hold it back.
+test("macrev2-1922-1: requester and gate agree on the resolver policy in every loop mode", async () => {
+  const repo = "modelplan/modelplan";
+  const finding = { id: 501, user: CXBOT, body: "![P1 Badge](https://img.shields.io/badge/P1-orange) A real defect", created_at: "2026-12-04T00:40:00Z" };
+  const summary = { ...cxDone(H), created_at: "2026-12-04T00:40:00Z", updated_at: "2026-12-04T00:40:00Z",
+    body: cxDone(H).body.replace('"has_unresolved_findings":false', '"has_unresolved_findings":true') };
+  const state = { comments: [], dispatched: [] };
+  const thread = { id: "T1", isOutdated: false, isResolved: true, resolvedBy: { login: "someone-else", databaseId: 7 }, comments: { nodes: [{ databaseId: 501 }] } };
+  const repoRecord = { full_name: repo };
+  const server = createServer((req, res) => {
+    const u = req.url.split("?")[0];
+    res.setHeader("content-type", "application/json");
+    const send = (x) => res.end(JSON.stringify(x));
+    if (u === "/user") return send(ME);
+    if (u === `/repos/${repo}/pulls/7`) return send(pr({ labels: [] }));
+    if (u === `/repos/${repo}/pulls/7/files`) return send(t1n);
+    if (u === `/repos/${repo}/pulls/7/reviews`) return send([]);
+    if (u === `/repos/${repo}/pulls/7/comments`) return send([finding]);
+    if (req.method === "GET" && u === `/repos/${repo}/issues/7/comments`) return send(state.comments);
+    if (u === `/repos/${repo}/actions/workflows/ci.yml/runs`) return send({ workflow_runs: [{ created_at: "2026-12-04T00:00:00Z", status: "completed", conclusion: "success", head_sha: H, head_repository: repoRecord, head_branch: "feature/x", pull_requests: [] }] });
+    let b = ""; req.on("data", (d) => (b += d));
+    req.on("end", () => {
+      if (u === "/graphql") return send({ data: { repository: { pullRequest: { reviewThreads: { totalCount: 1, pageInfo: { hasNextPage: false }, nodes: [thread] } } } } });
+      if (req.method === "POST" && u === `/repos/${repo}/issues/7/comments`) { state.comments.push({ user: ME, created_at: "2026-12-04T01:00:00Z", body: JSON.parse(b).body }); return send({}); }
+      if (req.method === "POST" && u === `/repos/${repo}/actions/workflows/pr-review-sol.yml/dispatches`) { state.dispatched.push(JSON.parse(b)); res.statusCode = 204; return res.end(); }
+      res.statusCode = 404; res.end("{}");
+    });
+  });
+  await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+  const gh = { all: async () => [finding], graphql: async () => ({ repository: { pullRequest: { reviewThreads: { totalCount: 1, pageInfo: { hasNextPage: false }, nodes: [thread] } } } }) };
+  const request = (loopMode) => new Promise((ok) => {
+    const c = spawn(process.execPath, [join(root, "scripts/pr-review/codex-request.mjs")], { env: { PATH: process.env.PATH, GITHUB_REPOSITORY: repo, GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`, GH_TOKEN: "t",
+      CODEX_NOW: "2026-12-04T01:30:00Z", PR_INPUT: "7", TRIGGER_SHA: H, LOCAL_REVIEW_SCOPE: "off", ...(loopMode === undefined ? {} : { CODEX_LOOP_MODE: loopMode }) } });
+    let log = ""; c.stdout.on("data", (d) => (log += d)); c.stderr.on("data", (d) => (log += d));
+    c.on("close", (code) => ok({ code, log }));
+  });
+  try {
+    for (const [mode, gate, fallback] of [[undefined, "pending", true], ["off", "pending", true], ["shadow", "pending", true], ["on", "block", false]]) {
+      state.comments = [summary, { user: ME, created_at: "2026-12-04T00:20:00Z", body: C.requestBody(H) }];
+      state.dispatched = [];
+      const seen = await C.readCodexForLoop({ gh, repo, number: 7, comments: state.comments, head: H, loopMode: mode });
+      assert.equal(seen.state, gate, `gate, loop mode ${mode}: ${seen.why}`);
+      const r = await request(mode);
+      assert.equal(r.code, 0, r.log);
+      assert.deepEqual(state.dispatched, fallback ? [{ ref: "main", inputs: { pr: "7", fallback_head: H, fallback_reason: "timeout" } }] : [], `requester, loop mode ${mode}: ${r.log}`);
+    }
+  } finally { server.close(); }
+});
+
 
 // AUD-06: only a verdict the gate counts at this tier and class settles the review.
 test("AUD-06: an advisory Terra merge on tier 2 does not suppress the request; counting verdicts and any block do", () => {
