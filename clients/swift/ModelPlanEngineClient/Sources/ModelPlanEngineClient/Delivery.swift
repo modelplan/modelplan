@@ -295,7 +295,7 @@ extension ProcessEngineClient {
                     }
                     capabilities = Set(result.data.capabilities); serverVersion = result.data.serverVersion; handshaken = true
                     LaunchTimingLog.shared.mark("engine-handshake")
-                    finishRequest(key)
+                    finishRequest(key); sendSystemSignals()
                     if !adopt(EngineConsentFloor(storeEpoch: envelope.storeEpoch, generation: envelope.consentGeneration)) {
                         epochUncertain = true; invalidate(.epochChanged, next: nil)
                         emit(.featureFailure(.consent, .notReady))
