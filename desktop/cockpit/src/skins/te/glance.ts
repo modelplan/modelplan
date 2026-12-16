@@ -99,7 +99,7 @@ function nextEventLine(c: TE, rows: readonly QuotaRow[], selected: QuotaRow | un
       if (at !== null) add(row, at, event.status === 'confirmed' ? 'confirmed' : 'announced');
     }
   }
-  const stamp = (event: QuotaEvent) => tapeEventTime(c, event.at, now, event.kind === 'forecast');
+  const stamp = (event: QuotaEvent) => tapeEventTime(locale, event.at, now, event.kind === 'forecast').text;
   const ordered = events.sort((a, b) => a.at - b.at);
   if (allBlocked) {
     const restore = ordered.find(event => event.kind === 'restore');

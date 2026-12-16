@@ -67,7 +67,10 @@ export function quotaPace(c: TE, window: QuotaWindow, row: QuotaRow, now: number
   const words = teQuotaWords[c.appearance.locale];
   if (remaining === 0) return words.waitForReset;
   // A trusted early run-out replaces the comparison with the one number the conclusion line also states.
-  if (window.runOut && !c.tapeOffset) return teRunsOutAt(c.appearance.locale, tapeEventTime(c, window.runOut, now, true));
+  if (window.runOut && !c.tapeOffset) {
+    const locale = c.appearance.locale;
+    return teRunsOutAt(locale, tapeEventTime(locale, window.runOut, now, true));
+  }
   const difference = (100 - remaining) - 100 * (duration - until) / duration;
   return difference > PACE_MARGIN ? words.fasterPace : difference < -PACE_MARGIN ? words.slowerPace : '';
 }
@@ -145,11 +148,11 @@ function gapDetails(c: TE, now: number, visible: QuotaRow[], selected: QuotaRow 
   if (!row || !window) return '';
   const start = gapStart(window, row, now);
   if (start === null) return '';
-  const words = teEdgeWords[c.appearance.locale], duration = window.reset - now;
+  const locale = c.appearance.locale, words = teEdgeWords[locale], duration = window.reset - now;
   const position = 100 * (start - now) / duration;
   const cover = html(gapCover(c, row, window, now));
   if (window.remaining === 0 && c.model) {
-    const parts = { name: c.local(row.row.name), window: c.local(window.wire.label), reset: c.shortTime(window.reset) };
+    const parts = { name: c.local(row.row.name), window: c.local(window.wire.label), reset: tapeEventTime(locale, window.reset, now).text };
     const caption = words.exhausted.replace(/\{(name|window|reset)\}/g, (_, key: keyof typeof parts) => parts[key]);
     return `<section data-role="te-quota-gap"><h2 class="te-gap-caption"><span title="${html(caption)}">${html(caption)}</span>
       <small>${words.gap} ${c.since((window.reset - now) / 60_000)}</small></h2>
@@ -162,14 +165,14 @@ function gapDetails(c: TE, now: number, visible: QuotaRow[], selected: QuotaRow 
   return `<section data-role="te-quota-gap"><h2 class="te-gap-caption"><span title="${html(sentence)}">${html(sentence)}</span></h2>
     <p class="te-tape-note te-muted">${cover}</p>
     <div class="te-gap-track"><i class="te-gap-run" data-tape-right="${100 - position}%"></i>
-      <i class="te-gap-dot" data-tape-left="${position}%" title="${words.expected} · ${html(c.shortTime(start))}"></i>
+      <i class="te-gap-dot" data-tape-left="${position}%" title="${words.expected} · ${html(tapeEventTime(locale, start, now, true).text)}"></i>
       <i class="te-gap-band" data-tape-left="${position}%" title="${words.gap}"></i>
-      <i class="te-gap-reset" data-role="te-gap-reset" title="${teTapeWords[c.appearance.locale].tapeRecovery} · ${html(c.shortTime(window.reset))}"></i></div></section>`;
+      <i class="te-gap-reset" data-role="te-gap-reset" title="${teTapeWords[c.appearance.locale].tapeRecovery} · ${html(tapeEventTime(locale, window.reset, now).text)}"></i></div></section>`;
 }
 
 function forecastConclusion(c: TE, row: QuotaRow, window: QuotaWindow, now: number, selected: boolean) {
   const locale = c.appearance.locale;
-  const time = tapeEventTime(c, window.runOut!, now, true);
+  const { text: time } = tapeEventTime(locale, window.runOut!, now, true);
   const { detail, basis } = teEarlyRunOut(locale, teWindowWord(locale, window.wire), time);
   const compact = teEarlyRunOut(locale, '', time).detail;
   const name = selected ? '' : c.local(row.row.name) + ' ';

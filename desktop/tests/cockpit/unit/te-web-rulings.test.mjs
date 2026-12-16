@@ -15,14 +15,14 @@ const { shareText, usageSlots } = await import(compiled + 'skins/te/usage.js');
 const { observe, readAt } = await import(compiled + 'skins/te/page.js');
 const { act } = await import(compiled + 'skins/te/input.js');
 
-const now = Date.UTC(2026, 11, 15, 12);
+const now = new Date(2026, 11, 15, 12).getTime();
 const HOUR = 3_600_000;
 const utc = at => new Date(at).toISOString().slice(11, 16);
 
 function stub(locale, rows, extra = {}) {
   const c = {
     appearance: { locale }, rows, gap: null, tapeOffset: 0, glance: false, models: [], modelID: '', preview: null, holdingDial: false,
-    scope: 'all', note: '', range: 'today', model: { data: {} }, engineBusy: false, showUsed: false, active: true,
+    scope: 'all', note: '', range: 'today', model: { data: { projection: { rows: [] } } }, engineBusy: false, showUsed: false, active: true,
     local: text => text[locale === 'zh-CN' ? 'zh' : 'en'],
     text: key => teCopy[locale][key],
     since: minutes => teCountdown(locale, minutes),
@@ -164,8 +164,8 @@ test('Q15: no sentence for old readings, overage, unknown reset; the used-up win
   assert.equal(quotaPace(c, win(five, { ...base, remaining: 0, full: true }), fresh, now), '');
   assert.equal(quotaPace(c, win(five, { ...base, reset: NaN }), fresh, now), '');
   assert.equal(quotaPace(c, win(five, { ...base, remaining: 0 }), fresh, now), 'Wait for the reset');
-  assert.equal(quotaPace(c, win(five, { ...base, runOut: Date.UTC(2026, 11, 15, 12, 30), pace: 'tight' }), fresh, now), 'Runs out ~12:30 (at current pace)');
-  assert.equal(quotaPace(stub('zh-CN', [fresh]), win(five, { ...base, runOut: Date.UTC(2026, 11, 15, 12, 30) }), fresh, now), '约 12:30 用完（按当前速度）');
+  assert.equal(quotaPace(c, win(five, { ...base, runOut: now + HOUR / 2, pace: 'tight' }), fresh, now), 'Runs out ~12:30 (at current pace)');
+  assert.equal(quotaPace(stub('zh-CN', [fresh]), win(five, { ...base, runOut: now + HOUR / 2 }), fresh, now), '约 12:30 用完（按当前速度）');
 });
 
 test('Q3: a trusted early run-out puts a small "!" block next to that window\'s number; the row itself carries no warning state', () => {

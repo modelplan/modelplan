@@ -45,8 +45,8 @@ export function teWindowWord(locale: keyof typeof teCopy, window: { role: string
 }
 
 /** Q15: a trusted early run-out, written on the window's own line. The time is the same number as the conclusion line. */
-export function teRunsOutAt(locale: keyof typeof teCopy, time: string): string {
-  return locale === 'zh-CN' ? `约 ${time} 用完（按当前速度）` : `Runs out ~${time} (at current pace)`;
+export function teRunsOutAt(locale: keyof typeof teCopy, { text: time, dated }: { text: string; dated: boolean }): string {
+  return locale === 'zh-CN' ? `约 ${time} 用完（按当前速度）` : `${dated ? 'Out' : 'Runs out'} ~${time} (at current pace)`;
 }
 
 export const teQuotaWords = {
@@ -95,7 +95,11 @@ export const teQuotaWords = {
 } as const;
 
 export const teTapeWeekdayWidth = { en: 'short', 'zh-CN': 'narrow' } as const;
-export const teGlanceMonthWidth = { en: 'short', 'zh-CN': 'numeric' } as const;
+
+export const teEventMonthDay = {
+  en: (date: Date) => date.toLocaleDateString('en', { month: 'short', day: 'numeric' }),
+  'zh-CN': (date: Date) => `${date.getMonth() + 1}月${date.getDate()}日`,
+} as const;
 
 export const teGlanceConclusion = {
   en: {
@@ -206,13 +210,13 @@ export function teEarlyRunOut(locale: keyof typeof teCopy, window: string, time:
 
 export const teHomeQuotaWords = {
   en: {
-    noUsageSource: 'Not reported', unusedRange: 'No use in this range',
+    noUsageSource: 'Not reported', unusedRange: 'None in range', unusedRangeTitle: 'No use in this range',
     mainModel: 'Top model', shareOf: (percent: number, count: number) => `${percent}% of ${count} ${count === 1 ? 'subscription' : 'subscriptions'}`,
     seeUsage: 'See {page}',
     reserve: 'Reserve', reserveExpires: 'Expires in {when}', windows: 'Quota windows',
   },
   'zh-CN': {
-    noUsageSource: '这家不给用量', unusedRange: '范围内没用',
+    noUsageSource: '这家不给用量', unusedRange: '范围内没用', unusedRangeTitle: '范围内没用',
     mainModel: '主力', shareOf: (percent: number, count: number) => `占 ${count} 家合计 ${percent}%`, seeUsage: '看「{page}」页',
     reserve: '储备', reserveExpires: '{when}后到期', windows: '额度窗口',
   },

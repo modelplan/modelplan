@@ -511,7 +511,9 @@ test('macrevb-1775-1: Go-shaped history with a covered, unused, uniquely bound r
   expect(await receive('display', { data })).toBe(true);
   const cells = page.locator('[data-role=quota-home-usage]');
   await expect(cells.nth(2)).toContainText('0 token');
-  await expect(cells.nth(2)).toContainText('No use in this range');
+  const emptyLabel = cells.nth(2).locator('small');
+  await expect(emptyLabel).toHaveText('None in range');
+  await expect(emptyLabel).toHaveAttribute('title', 'No use in this range');
   // A subscription Go does not report stays unavailable, and the page never turns it into a zero.
   await expect(cells.nth(3)).toContainText('Not reported');
   await expect(cells.nth(3)).not.toContainText('0 token');
@@ -2008,7 +2010,7 @@ function runOutReadings() {
 }
 
 test.describe('P2-58 Deck forecasts', () => {
-  test.use({ timezoneId: 'UTC' });
+  test.use({ timezoneId: 'UTC', deviceScaleFactor: 2 });
 
   test('D759 Q-04: the Deck conclusion is one clock-time sentence', async ({ page, browser }, testInfo) => {
     const captureDir = process.env.DECK_FACTS_CAPTURE_DIR;
@@ -2066,6 +2068,73 @@ test.describe('P2-58 Deck forecasts', () => {
       }
     }
   });
+
+  for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
+    for (const [locale, language] of [['zh-CN', 'zh'], ['en', 'en']]) {
+      test(`D895 x51: weekly run-out and empty usage fit (${finish}, ${language})`, async ({ page }) => {
+        const captureDir = process.env.RULINGS_TEXT_CAPTURE_DIR;
+        if (captureDir) test.setTimeout(120_000);
+        const data = quotaHomeDesignFixture();
+        const account = data.projection.rows[0].accounts[0];
+        const week = account.windows[1];
+        week.resetsAt = '2026-11-11T12:00:00Z';
+        account.windows[2].remainingPercent = 100;
+        data.calculatedOn = '2026-11-04';
+        data.history.subscriptions[0].usage.recent7d = { state: 'measured', unit: 'total', tokens: 0 };
+        const forecast = { source: 'codex', subscriptionRef: account.subscriptionRef, windowId: week.id,
+          runsOutAt: '2026-11-05T04:07:00Z', pace: 'tight', basis: 'recent-rate', observedAt: account.observedAt };
+        data.details.forecasts = [forecast];
+
+        const { receive } = await open(page, theme, {
+          appearance: { ...appearance, theme, locale, reduceMotion: true }, shell: { ...shell, range: '7d' },
+        });
+        expect(await receive('display', { data })).toBe(true);
+        const emptyText = language === 'zh' ? '范围内没用' : 'None in range';
+        const title = language === 'zh' ? emptyText : 'No use in this range';
+        const allUsage = page.locator('[data-role=quota-home-usage]').first();
+        await expect(allUsage.locator('b')).toHaveText(language === 'zh' ? /0/ : '0 tokens');
+        const emptyLabel = allUsage.locator('small');
+        await expect.soft(emptyLabel).toHaveText(emptyText, { timeout: 2000 });
+        await expect.soft(emptyLabel).toHaveAttribute('title', title);
+
+        const fits = locator => locator.evaluate(node => node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight);
+        expect.soft(await fits(emptyLabel)).toBe(true);
+        const capture = async name => {
+          if (!captureDir) return;
+          await page.evaluate(async () => {
+            await document.fonts.ready;
+            for (const animation of document.getAnimations()) {
+              if (Number.isFinite(animation.effect?.getComputedTiming().endTime)) animation.finish();
+            }
+          });
+          await expect(page.locator('[data-role=te-deck]')).toHaveCSS('opacity', '1');
+          await page.screenshot({ animations: 'disabled', path: `${captureDir}/${name}-${finish}-${language}@2x.png` });
+        };
+        await capture('empty-usage');
+
+        expect(await receive('shell', { ...shell, range: '7d', scope: account.subscriptionRef, scopeRevision: 1 })).toBe(true);
+        const note = page.getByRole('row').filter({ hasText: language === 'zh' ? '每 7 天' : 'Every 7 days' }).locator('.te-home-window-note');
+        const singleUsage = page.locator('[data-role=quota-home-single-usage] .te-home-usage-value small');
+        await expect.soft(singleUsage).toHaveText(emptyText, { timeout: 2000 });
+        expect(await fits(singleUsage)).toBe(true);
+        await expect(note).toHaveText(language === 'zh' ? '约 周四 04:00 用完（按当前速度）' : 'Out ~Thu 04:00 (at current pace)', { timeout: 2000 });
+        expect(await fits(note)).toBe(true);
+        await capture('weekly-run-out');
+
+        for (const [at, en, zh] of [
+          ['2026-11-04T12:37:00Z', 'Runs out ~12:30 (at current pace)', '约 12:30 用完（按当前速度）'],
+          ['2026-11-05T00:07:00Z', 'Out ~Thu 00:00 (at current pace)', '约 周四 00:00 用完（按当前速度）'],
+          ['2026-11-10T04:07:00Z', 'Out ~Tue 04:00 (at current pace)', '约 周二 04:00 用完（按当前速度）'],
+          ['2026-11-11T04:07:00Z', 'Out ~Nov 11 04:00 (at current pace)', '约 11月11日 04:00 用完（按当前速度）'],
+        ]) {
+          forecast.runsOutAt = at;
+          expect(await receive('display', { data })).toBe(true);
+          await expect(note).toHaveText(language === 'zh' ? zh : en);
+          expect(await fits(note)).toBe(true);
+        }
+      });
+    }
+  }
 
   test('D759 Q-05: a Deck forecast needs a known future reset', async ({ page }) => {
     const data = runOutReadings();
