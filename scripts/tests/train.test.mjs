@@ -728,6 +728,8 @@ test("D857 macrevb-1832-1: train-ok publishes success with a paginated, same-att
   const attempt = `/actions/runs/${second.id}/attempts/2/jobs?per_page=100&page=2`;
   routes[`GET ${attempt}`][0].jobs.push(replacement);
   routes["GET /git/ref/heads/green"] = [{ object: { sha: A } }];
+  // macrevb-1544-7: the publisher also reads the attempt before (legs that passed there carry over a failed-jobs-only rerun).
+  routes[`GET /actions/runs/${second.id}/attempts/1/jobs?per_page=100`] = [{ jobs: [] }];
   routes[`GET /commits/${A}/check-runs?check_name=train-ok&filter=all&per_page=100`] = [{ check_runs: [] }];
   routes["POST /check-runs"] = [{}];
   const replay = replayTrainHttp(routes);

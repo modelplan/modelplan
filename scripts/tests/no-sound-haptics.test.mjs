@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // MOT-2.3-12 prohibits app sound and haptics. D696 allows the TE dial's native alignment detent
-// with Reduce Motion off. The cockpit web page cannot create audio or vibrate.
+// with Reduce Motion off, and only while the web deck drives it: the native deck gives its own. The cockpit web page cannot create audio or vibrate.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -17,7 +17,7 @@ const DETENT_PATH = join('desktop', 'native', 'ModelPlanAppIntegration', 'Source
   'CommunityCockpitApplicationFactory.swift');
 const DETENT_BRANCH = new RegExp([
   String.raw`^([ \t]*)case \.deckDetent:`,
-  String.raw`\1    if !owner\.appearance\.reduceMotion && owner\.teFeel\.haptics \{`,
+  String.raw`\1    if owner\.currentPage\?\.hasNativeDeck != true && !owner\.appearance\.reduceMotion && owner\.teFeel\.haptics \{`,
   String.raw`\1        NSHapticFeedbackManager\.defaultPerformer\.perform\(\.alignment, performanceTime: \.now\)`,
   String.raw`\1    \}`,
   String.raw`(?=\1case \.)`,
@@ -67,6 +67,7 @@ test('D696 only exempts the guarded alignment detent in the cockpit intent handl
   assert.doesNotMatch(excludeApprovedDetent(DETENT_PATH, example), NATIVE);
   assert.match(excludeApprovedDetent('Other.swift', example), NATIVE);
   assert.match(excludeApprovedDetent(DETENT_PATH, example.replace('!owner.appearance.reduceMotion', 'true')), NATIVE);
+  assert.match(excludeApprovedDetent(DETENT_PATH, example.replace('owner.currentPage?.hasNativeDeck != true && ', '')), NATIVE);
   assert.match(excludeApprovedDetent(DETENT_PATH, example.replace('.alignment,', '.generic,')), NATIVE);
   assert.match(excludeApprovedDetent(DETENT_PATH, example + '\nNSBeep()'), NATIVE);
 });

@@ -11,15 +11,27 @@ import ModelPlanTEWindowLayout
     private let window: NSWindow
     private let presence: PulseDockPresence
     private var closeObserver: NSObjectProtocol?
+    /// The preferences this window was built from. Language and finish are fixed at build time, so the host rebuilds a
+    /// preview whose inputs no longer match the saved preferences and the system appearance.
+    private let inputs: Inputs
+    struct Inputs: Equatable { let dark: Bool, english: Bool }
+
+    static func inputs(for editor: SettingsEditor) -> Inputs {
+        let preferences = editor.snapshot?.preferences ?? SettingsPreferences()
+        let dark = preferences.te.appearance == .night || (preferences.te.appearance == .system && editor.environment.darkAppearance)
+        return Inputs(dark: dark, english: preferences.language == .english)
+    }
+
+    func isCurrent(for editor: SettingsEditor) -> Bool { inputs == Self.inputs(for: editor) }
 
     init(editor: SettingsEditor, presence: PulseDockPresence) throws {
         guard let url = TEWindowLayoutResource.url,
               let surface = try TELayout.decode(Data(contentsOf: url)).surfaces.first(where: { $0.id == "settings" }) else {
             throw CocoaError(.fileReadCorruptFile)
         }
-        let preferences = editor.snapshot?.preferences ?? SettingsPreferences()
-        let dark = preferences.te.appearance == .night || (preferences.te.appearance == .system && editor.environment.darkAppearance)
-        let english = preferences.language == .english
+        let inputs = Self.inputs(for: editor)
+        self.inputs = inputs
+        let dark = inputs.dark, english = inputs.english
         let sections = ["section-general": "general", "section-appearance": "appearance", "section-widget": "dock",
                         "section-notify": "notifications", "section-subs": "subscriptions", "section-models": "models",
                         "section-privacy": "privacy", "section-diag": "diagnostics", "section-about": "about"]
