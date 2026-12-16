@@ -312,10 +312,10 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   // Ruling 1216 A4: the selected model's name is always on the flat chart. The line's tail first, then every other point from the back,
   // and when nothing is free a place that crosses a line but touches no text is taken (a grey line's name then gives way, because the place is reserved).
   let selectedName: Annotation | undefined;
-  let selectedLabel = chosen ? labels.get(chosen) ?? chosen.model.name : '';
+  let selectedLabel = chosen?.model.name ?? '';
   const selectedShown = selectedSeries?.shown;
   if (!wireframe && chosen && selectedShown?.length) {
-    for (let index = selectedShown.length - 1; index >= 0 && !selectedName; index--) selectedName = place(labels.get(chosen)!, selectedShown[index], chosen, true);
+    for (let index = selectedShown.length - 1; index >= 0 && !selectedName; index--) selectedName = place(selectedLabel, selectedShown[index], chosen, true);
     if (!selectedName) {
       const forcedPlaces = [...selectedShown].reverse().flatMap((point): Candidate[] => {
         const [x, y] = at(point);

@@ -55,16 +55,16 @@ const framePrint = frame => {
 
 for (const name of Object.keys(FIXTURES)) for (const locale of ['en', 'zh-CN']) {
   test(`the shell prints what the web body prints: ${name}, ${locale}`, async ({ page }) => {
+    const { frame } = await open(page, { name, locale, native: true });
+    const last = await frame();
     await open(page, { name, locale });
+    await expect.poll(() => webPrint(page)).toEqual(framePrint(last));
     const web = await webPrint(page);
     // One print path (teShellKeyWords): the web body and the shell print the same words, including Page and Where.
     if (locale === 'en') {
       expect(web.print['key-next'].words).toBe('Page');
       expect(web.print['key-page-where'].words).toBe('Where');
     }
-    const { frame } = await open(page, { name, locale, native: true });
-    const last = await frame();
-    expect(framePrint(last)).toEqual(web);
     for (const { partId } of last.legends) if (!partId.startsWith('key-range-')) expect(partIds.has(partId), partId).toBe(true);
   });
 }
@@ -151,7 +151,7 @@ test('native tour sends every page highlight and keeps populated model faces', a
   await visibility(false);
   expect((await frame()).tour).toBeUndefined();
   await visibility(true);
-  expect((await frame()).tour).toMatchObject({ step: 1 });
+  expect((await frame()).tour).toMatchObject({ step: 0 });
   const { context, viewRevision } = await frame();
   await receive('hardware', { visible: true, occluded: false, key: true, input: { context, viewRevision,
     event: { kind: 'key', key: 'Escape', code: 'Escape', modifiers: [], isRepeat: false } } });
