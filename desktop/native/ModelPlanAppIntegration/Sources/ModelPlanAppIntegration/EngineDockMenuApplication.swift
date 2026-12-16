@@ -7,6 +7,7 @@ import ModelPlanEngineClient
 import ModelPlanDock
 import ModelPlanEngineStore
 import ModelPlanSettings
+import ModelPlanWire
 import os
 #if MODELPLAN_U6_DRIVE
 import ModelPlanMenuVerification
@@ -1898,6 +1899,8 @@ struct StatusNoticePresentation {
         if composition.provider.dockContent.status == .cleared {
             teHasUnread = false
             LivePrivateMenus.scrub(menu)
+        } else {
+            teHasUnread = Self.teStatusUnread(composition.presentedContent.snapshot.rows?.projection.unread)
         }
         let english = language == .english
         func label(_ en: String, _ zh: String) -> String { english ? en : zh }
@@ -2104,11 +2107,10 @@ struct StatusNoticePresentation {
     private var statusUsesTEImage = false
     private var statusTEImageHasUnread = false
     private var teHasUnread = false
-    func setTEStatusUnread(_ unread: Bool) {
-        guard teHasUnread != unread, !terminating else { return }
-        teHasUnread = unread
-        if usesTEMenuBar { renderMenu() }
-    }
+    /// P2-38 / D667: the menu-bar dot is lit exactly while the engine's unread set (rows projection `unread`, capability
+    /// `unreadRecordsV1`, owned by Go since P2-29) holds a record. There is no second source: the page's own report no
+    /// longer reaches the item, and the dot goes with the next rows delivery that acknowledges or expires the records.
+    static func teStatusUnread(_ unread: WireUnreadState?) -> Bool { !(unread?.records.isEmpty ?? true) }
 
     private func configureStatusImage(_ button: NSStatusBarButton, te: Bool) {
         let height = NSStatusBar.system.thickness
