@@ -271,10 +271,12 @@ case ("key", 2):
     key(code, flags: flags)
     emit(["key": arguments[1]])
 case ("scroll", 2):
-    guard let wheel = ["up": Int32(1), "down": Int32(-1)][arguments[1]],
-          let event = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: wheel, wheel2: 0, wheel3: 0) else {
+    // The Deck takes one detent at 40 CSS pixels. A one-line event can fall below that threshold.
+    guard let wheel = ["up": Int32(48), "down": Int32(-48)][arguments[1]],
+          let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: wheel, wheel2: 0, wheel3: 0) else {
         fail("cannot create scroll event")
     }
+    event.location = cursor()
     event.post(tap: .cghidEventTap)
     emit(["scroll": arguments[1]])
 case ("move", 3), ("move", 4):

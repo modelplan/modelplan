@@ -200,11 +200,6 @@
         {
           "op": "hoverTile",
           "index": 0
-        },
-        {
-          "op": "await",
-          "target": "ax:dock.card.text.name",
-          "timeout": 12
         }
       ],
       "shot": {
@@ -477,11 +472,6 @@
         {
           "op": "hoverTile",
           "index": 0
-        },
-        {
-          "op": "await",
-          "target": "ax:dock.card.text.name",
-          "timeout": 12
         }
       ],
       "shot": {
@@ -512,11 +502,6 @@
         {
           "op": "hoverTile",
           "index": 1
-        },
-        {
-          "op": "await",
-          "target": "ax:dock.card.text.name",
-          "timeout": 12
         }
       ],
       "shot": {
@@ -543,11 +528,6 @@
         {
           "op": "hoverTile",
           "index": 2
-        },
-        {
-          "op": "await",
-          "target": "ax:dock.card.text.name",
-          "timeout": 12
         }
       ],
       "shot": {
@@ -600,11 +580,6 @@
         {
           "op": "hoverTile",
           "target": "ax^:dock.subscription.declared:synthetic-empty"
-        },
-        {
-          "op": "await",
-          "target": "ax:dock.card.text.name",
-          "timeout": 12
         }
       ],
       "shot": {
@@ -655,14 +630,12 @@
         "dogfood"
       ],
       "title": "Refresh seeded live Codex sessions",
-      "expected": "Each seeded live session has one recent, completed turn that starts after the recording ledger begins. Its earlier rollout is replaced.",
+      "expected": "After the live rollouts are refreshed, the observer counts the seeded GPT-6.1 Sol turn and records its medium effort.",
       "actions": [
         {
-          "op": "freshenSessions"
-        },
-        {
-          "op": "wait",
-          "seconds": 3
+          "op": "freshenSessions",
+          "model": "gpt-6.1-sol",
+          "effort": "medium"
         }
       ],
       "shot": {},
@@ -1492,8 +1465,22 @@
     {
       "id": "deck-knob",
       "title": "Turn the model effort knob",
-      "expected": "A real scroll detent on the knob changes the model preview.",
+      "expected": "A real scroll detent changes GPT-6.1 Sol from its observed medium effort to a different published effort preview.",
       "actions": [
+        {
+          "op": "click",
+          "target": {
+            "within": "window:ModelPlan",
+            "match": "label:GPT-6.1 Sol M"
+          }
+        },
+        {
+          "op": "assertAbsent",
+          "target": {
+            "within": "window:ModelPlan",
+            "match": "label^:Preview "
+          }
+        },
         {
           "op": "turnKnob",
           "target": {
@@ -1503,31 +1490,10 @@
           "direction": "down"
         },
         {
-          "op": "wait",
-          "seconds": 0.6
-        },
-        {
-          "op": "when",
-          "absent": {
-            "within": "window:ModelPlan",
-            "match": "label^:Preview "
-          },
-          "then": [
-            {
-              "op": "turnKnob",
-              "target": {
-                "within": "window:ModelPlan",
-                "match": "label:Effort preview"
-              },
-              "direction": "up"
-            }
-          ]
-        },
-        {
           "op": "await",
           "target": {
             "within": "window:ModelPlan",
-            "match": "label^:Preview "
+            "match": "label^:Preview GPT-6.1 Sol "
           },
           "timeout": 5
         },
@@ -1557,7 +1523,7 @@
         {
           "opened": {
             "within": "window:ModelPlan",
-            "match": "label^:Preview "
+            "match": "label^:Preview GPT-6.1 Sol "
           }
         },
         {

@@ -432,12 +432,28 @@ class DogfoodSeed(unittest.TestCase):
 
     def test_freshen_uses_the_recording_boundary_when_the_ledger_starts_late(self):
         recording_started = self.NOW + datetime.timedelta(seconds=150)
+        model, effort = "gpt-6.1-sol", "medium"
 
         class RecordingHost(FakeHost):
+            polls = 0
+
             def sleep(self, seconds):
                 super().sleep(seconds)
-                if self.clock >= recording_started.timestamp() and not ledger.exists():
-                    ledger.write_text(json.dumps({"since": d.stamp(recording_started)}), encoding="utf-8")
+                if self.clock < recording_started.timestamp():
+                    return
+                saved = {"since": d.stamp(recording_started)}
+                for path in (home / ".codex/sessions").glob("*/*/*/rollout-*.jsonl"):
+                    lines = [json.loads(line) for line in path.read_text().splitlines()]
+                    if lines[2]["payload"]["model"] != model:
+                        continue
+                    completed = lines[-1]["timestamp"].replace(".000Z", "Z")
+                    self.polls += 1
+                    saved["live"] = [{"source": "codex", "model": model, "effort": effort,
+                                      "key": "knob", "lastAt": completed if self.polls > 1 else saved["since"]}]
+                    if self.polls != 2:
+                        saved["sessions"] = [{"source": "codex", "key": "knob"}]
+                    break
+                ledger.write_text(json.dumps(saved), encoding="utf-8")
 
         with tempfile.TemporaryDirectory() as out:
             home = Path(out)
@@ -447,11 +463,13 @@ class DogfoodSeed(unittest.TestCase):
             host.clock = recording_started.timestamp() - 3
             walk = walker(host, out, [])
             walk.home, walk.seed = home, self.SEED
-            walk.op_freshenSessions({})
+            walk.op_freshenSessions({"model": model, "effort": effort})
             self.assertEqual(walk.measures["recordingSince"], d.stamp(recording_started))
-            rollouts = list((home / ".codex/sessions").glob("*/*/*/rollout-*.jsonl"))
-            self.assertEqual(len(rollouts), sum(1 for session in self.SEED["sessions"] if session.get("live")))
-            for path in rollouts:
+            self.assertEqual(host.polls, 3)
+            self.assertEqual(walk.measures["knobSession"]["model"], model)
+            written = list((home / ".codex/sessions").glob("*/*/*/rollout-*.jsonl"))
+            self.assertEqual(len(written), sum(1 for session in self.SEED["sessions"] if session.get("live")))
+            for path in written:
                 lines = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
                 started, = [line["timestamp"] for line in lines if line["payload"].get("type") == "task_started"]
                 self.assertGreater(datetime.datetime.fromisoformat(started.replace("Z", "+00:00")), recording_started)
@@ -1093,6 +1111,67 @@ class NewChecks(unittest.TestCase):
                                  [("A", "A"), ("B", second_name)])
                 if status == "fail":
                     self.assertIn("card at tile 'B' shows 'A'", record["reason"])
+
+    def test_second_card_uses_the_same_observation_for_capture_and_checks(self):
+        step = next(s for s in DogfoodSeed.STEPS if s["id"] == "d-card-second").copy()
+        step.pop("requires")
+        card_frame = [60, 180, 240, 199]
+
+        class CardHost(FakeHost):
+            def helper(self, *args):
+                if args[0] == "move" and args[1:3] == (28, 212):
+                    self.tree = {"windows": [widget(), {"role": "AXWindow", "frame": card_frame, "children": [
+                        {"id": "dock.card.text.name", "value": card_name, "frame": [80, 190, 80, 20]}]}]}
+                if args[0] == "tree":
+                    observed = self.tree
+                    self.tree = {"windows": [widget()]}
+                    return observed
+                return super().helper(*args)
+
+        for card_name, status in (("B", "pass"), ("A", "fail")):
+            with self.subTest(card_name=card_name):
+                host = CardHost({"windows": [widget()]}, [{"id": 1, "bounds": card_frame, "onScreen": True}])
+                report = self.one(host, step)
+                self.assertEqual(report["status"], status, report["reason"])
+                self.assertEqual(report["window"]["bounds"], card_frame)
+                if status == "fail":
+                    self.assertIn("card shows 'A', expected 'B'", report["reason"])
+
+    def test_knob_requires_the_seeded_models_preview_and_changed_pixels_in_both_languages(self):
+        frame = [50, 30, 580, 528]
+        windows = [{"id": 11, "bounds": frame, "onScreen": True}]
+        for language, finish, model_label, knob_label, preview in (
+            ("en", "silver", "Models", "Effort preview", "Preview "),
+            ("en", "black", "Models", "Effort preview", "Preview "),
+            ("zh-Hans", "silver", "模型", "档位预演", "预演 "),
+            ("zh-Hans", "black", "模型", "档位预演", "预演 "),
+        ):
+            steps = d.select_steps(DogfoodSeed.STEPS, DogfoodSeed.SEED, language)
+            step = next(s for s in steps if s["id"] == "deck-knob")
+            for shown, changed, status in (("GPT-6.1 Sol", 0.1, "pass"), ("GPT-6.2 Sol", 0.1, "fail"),
+                                           ("GPT-6.1 Sol", 0, "fail")):
+                with self.subTest(language=language, finish=finish, shown=shown, changed=changed):
+                    class KnobHost(FakeHost):
+                        def helper(self, *args):
+                            if args[0] == "scroll":
+                                self.tree["windows"][0]["children"][-1]["label"] = preview + shown + " H"
+                                self.share = changed
+                            return super().helper(*args)
+
+                    tree = {"windows": [{"role": "AXWindow", "title": "ModelPlan", "frame": frame, "children": [
+                        {"label": model_label, "value": "1", "frame": [150, 450, 80, 40]},
+                        {"title": "GPT-6.1 Sol M", "value": "1", "frame": [80, 490, 80, 40]},
+                        {"label": knob_label, "frame": [480, 440, 80, 80]},
+                        {"label": "GPT-6.1 Sol M", "frame": [400, 440, 50, 80]},
+                    ]}]}
+                    host = KnobHost(tree, windows)
+                    walk = walker(host, self.out, [step])
+                    walk.finish = finish
+                    walk.statuses["j-page-effort"] = "pass"
+                    walk.crops["j-page-effort"] = "models.crop.png"
+                    record = walk.run_step(1, step)
+                    self.assertEqual(record["status"], status, record["reason"])
+                    self.assertIn(("scroll", "down"), host.calls)
 
     def test_collapsed_means_gone_or_much_smaller(self):
         big = {"windows": [{"frame": [0, 0, 90, 300], "children": [{"id": "g", "frame": [1, 1, 5, 5]}]}]}

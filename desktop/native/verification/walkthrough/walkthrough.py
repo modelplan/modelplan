@@ -276,6 +276,7 @@ class Walkthrough:
         self.crops = {}
         self.measures = {}
         self.expected_card = None
+        self.hover_tree = None
         self.facts = None
         self.ax_events = []  # slow-read events of the step being walked
         self.ax_event_count = 0
@@ -353,11 +354,15 @@ class Walkthrough:
         return self.screen[0] * fraction[0], self.screen[1] * fraction[1]
 
     def await_target(self, target, timeout):
+        return self.await_observation(target, timeout)[1]
+
+    def await_observation(self, target, timeout, complete=False):
         deadline = self.host.now() + timeout
         while True:
-            node = resolve(self.tree(), target)
-            if node is not None:
-                return node
+            tree = self.tree()
+            node = resolve(tree, target)
+            if node is not None and (not complete or not tree.get("truncated")):
+                return tree, node
             if self.host.now() >= deadline:
                 raise WalkthroughError("timed out waiting for %s" % target)
             self.host.sleep(0.5)
@@ -430,7 +435,7 @@ class Walkthrough:
         except (OSError, subprocess.SubprocessError):
             self.measures["brightDesktop"] = False
 
-    def op_freshenSessions(self, _):
+    def op_freshenSessions(self, action):
         """Write completed turns that start after the app's actual recording boundary."""
         ledger = self.home / "Library/Caches/modelplan/observed/perf.json"
         deadline = self.host.now() + 60
@@ -449,7 +454,28 @@ class Walkthrough:
         if ready > now:
             self.host.sleep(ready - now)
         now = datetime.datetime.fromtimestamp(self.host.now(), datetime.timezone.utc)
-        self.measures["liveSessions"] = len(dogfood_seed.freshen_sessions(self.home, self.seed, now))
+        rollouts = dogfood_seed.freshen_sessions(self.home, self.seed, now)
+        self.measures["liveSessions"] = len(rollouts)
+        model, effort = action["model"], action["effort"]
+        completed = {dogfood_seed.stamp(now - datetime.timedelta(minutes=s["minutesAgo"]))
+                     for s in dogfood_seed.freshened_seed(self.seed)["sessions"]
+                     if s.get("live") and s["model"] == model and s.get("effort", "medium") == effort}
+        if not completed:
+            raise WalkthroughError("no seeded turn for %s at %s" % (model, effort))
+        # The engine's observer runs every 30 seconds. Wait for the written turn to become a
+        # counted session with a matching live effort before opening the Deck's first snapshot.
+        deadline = self.host.now() + 40
+        while True:
+            saved = json.loads(ledger.read_text(encoding="utf-8"))
+            counted = {s["key"] for s in saved.get("sessions", []) if s["source"] == "codex"}
+            for record in saved.get("live", []):
+                if (record["source"] == "codex" and record["model"] == model and record["effort"] == effort
+                        and record["lastAt"] in completed and record["key"] in counted):
+                    self.measures["knobSession"] = {"model": model, "effort": effort, "lastAt": record["lastAt"]}
+                    return
+            if self.host.now() >= deadline:
+                raise WalkthroughError("observer did not count the fresh %s turn with live effort %s" % (model, effort))
+            self.host.sleep(0.5)
 
     def op_park(self, _):
         self.host.helper("move", *self.point(PARK))
@@ -487,9 +513,9 @@ class Walkthrough:
         self.op_park(None)
         self.op_awaitAbsent({"target": CARD_NAME, "timeout": 5})
         self.host.helper("move", *centre(tile["frame"]), 0.5)
-        card = self.await_target(CARD_NAME, 5)
+        tree, card = self.await_observation(CARD_NAME, 5, complete=True)
         self.expected_card = tile["label"]
-        return card
+        return tree, card
 
     def op_hoverTile(self, action):
         """Use the reported tile frame, the same pointer route as a real hover."""
@@ -501,7 +527,7 @@ class Walkthrough:
             tile = tiles[action["index"]]
         else:
             raise WalkthroughError("tile not on screen: %s" % action["index"])
-        self.hover_tile(tile)
+        self.hover_tree, _ = self.hover_tile(tile)
 
     def op_dragStrip(self, action):
         """Use the center of the TE title drag region in CockpitShellLayout (580 × 528)."""
@@ -619,7 +645,8 @@ class Walkthrough:
         cards = []
         self.measures["tileCards"] = cards
         for tile in tiles:
-            card = self.hover_tile(tile).get("value")
+            _, name = self.hover_tile(tile)
+            card = name.get("value")
             cards.append({"tile": tile["label"], "frame": tile["frame"], "card": card})
             if card != tile["label"]:
                 raise WalkthroughError("card at tile %r shows %r" % (tile["label"], card))
@@ -659,9 +686,11 @@ class Walkthrough:
         record.setdefault("measures", {})["changedShareFrom:" + step] = round(share, 5)
         return share
 
-    def check(self, check, shot_dir, record):
+    def check(self, check, shot_dir, record, observed_tree=None):
         kind, value = next(iter(check.items()))
-        tree = self.tree() if kind not in WINDOW_ONLY_CHECKS else None
+        tree = None
+        if kind not in WINDOW_ONLY_CHECKS:
+            tree = self.tree() if observed_tree is None else observed_tree
         if tree is not None and tree.get("truncated"):
             # exists, opened, absent, checked, on, moved, changed, cardNamed, collapsed, allOnScreen, fits, nonblank,
             # differsFrom and matches all read the tree: an incomplete one proves none of them.
@@ -679,7 +708,7 @@ class Walkthrough:
             failures = []
             for alternative in value:
                 try:
-                    self.check(alternative, shot_dir, record)
+                    self.check(alternative, shot_dir, record, observed_tree)
                     break
                 except WalkthroughError as error:
                     failures.append(str(error))
@@ -728,7 +757,7 @@ class Walkthrough:
         if kind == "cardNamed":
             node = resolve(tree, CARD_NAME)
             name = node.get("value") if node else None
-            if name != self.expected_card:
+            if not name or name != self.expected_card:
                 raise WalkthroughError("card shows %r, expected %r" % (name, self.expected_card))
         if kind == "collapsed":
             node = resolve(tree, value)
@@ -841,6 +870,7 @@ class Walkthrough:
         reasons, skipped = [], None
         self.measures = {}
         self.ax_events = []
+        self.hover_tree = None
         self.window_baseline = window_ids(self.windows())
         try:
             for action in step.get("actions", []):
@@ -864,7 +894,7 @@ class Walkthrough:
         # The full tree is read only when the shot or a check needs it: a slow read must not stall the others.
         crop_or_window = step.get("shot", {}).get("crop") or step.get("shot", {}).get("window")
         needs_tree = bool(crop_or_window) or any(next(iter(c)) not in WINDOW_ONLY_CHECKS for c in step.get("checks", []))
-        tree = self.tree() if needs_tree else {}
+        tree = (self.hover_tree if self.hover_tree is not None else self.tree()) if needs_tree else {}
         if needs_tree:
             (self.out / (name + ".tree.json")).write_text(json.dumps(tree, indent=1, sort_keys=True), encoding="utf-8")
             record["tree"] = name + ".tree.json"
@@ -894,7 +924,7 @@ class Walkthrough:
         if not reasons:
             for check in step.get("checks", []):
                 try:
-                    self.check(check, self.out, record)
+                    self.check(check, self.out, record, self.hover_tree)
                 except WalkthroughError as error:
                     reasons.append(str(error))
                 except Exception as error:
