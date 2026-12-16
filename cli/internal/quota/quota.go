@@ -488,7 +488,7 @@ func visibleQuotaWindows(windows []Window, observedAt, now time.Time) []Window {
 	return visible
 }
 
-// expiredQuotaWindows reports clock withdrawal of a plan-wide percentage meter.
+// expiredQuotaWindows reports clock withdrawal of a previously usable plan-wide percentage meter.
 func expiredQuotaWindows(windows []Window, observedAt, now time.Time, pool string, keep bool) bool {
 	for _, w := range windows {
 		if w.ModelIDs != nil {
@@ -501,7 +501,13 @@ func expiredQuotaWindows(windows []Window, observedAt, now time.Time, pool strin
 		if at.IsZero() || at.After(now) {
 			continue
 		}
-		reset := w.ResetsAt != nil && !w.ResetsAt.IsZero() && !w.ResetsAt.After(now)
+		reset := false
+		if w.ResetsAt != nil && !w.ResetsAt.IsZero() {
+			if !w.ResetsAt.After(at) {
+				continue // The window had already reset when it was read.
+			}
+			reset = !w.ResetsAt.After(now)
+		}
 		if !reset && (!keep || now.Before(at.Add(QuotaWindowKeep))) {
 			continue
 		}
