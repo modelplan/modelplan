@@ -22,11 +22,13 @@ import ModelPlanSettings
         _ = add(EngineRowsText.settings, #selector(openSettings), to: menu)
         _ = add(EngineRowsText.resetPosition, #selector(resetPosition), to: menu)
         let sizeItem = NSMenuItem(title: EngineRowsText.widgetSize.value(language), action: nil, keyEquivalent: "")
+        sizeItem.setAccessibilityIdentifier("deck.menu.size")
         let sizes = NSMenu(); sizes.autoenablesItems = false
         let choices: [(SettingsSize, SettingsText)] = [(.small, EngineRowsText.sizeSmall), (.medium, EngineRowsText.sizeMedium), (.large, EngineRowsText.sizeLarge)]
         for (value, text) in choices {
             let item = add(text, #selector(chooseSize(_:)), to: sizes)
             item.representedObject = value.rawValue; item.state = value == size ? .on : .off
+            item.setAccessibilityIdentifier("deck.menu.size." + String(describing: value))
         }
         sizeItem.submenu = sizes; menu.addItem(sizeItem)
         menu.addItem(.separator())
