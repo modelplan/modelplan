@@ -74,7 +74,9 @@ enum WP15Rows {
             let weekly = id == Self.weekly
             w["id"] = id; w["role"] = weekly ? "weekly" : "session"; w["durationSeconds"] = weekly ? 604_800 : 18_000
             w["label"] = weekly ? ["en": "Weekly", "zh": "每周"] : ["en": "Session", "zh": "会话"]
-            w["limitKey"] = "main"; w["poolKey"] = "main"; w.removeValue(forKey: "modelScope"); w["current"] = current
+            w["limitKey"] = "main"; w["poolKey"] = "main"; w["current"] = current
+            // The WP-15 legacy cases derive their deadlines from the resets set here.
+            for key in ["modelScope", "displayUntil", "displayEnds", "nextChangeAt"] { w.removeValue(forKey: key) }
             if let remaining { w["remainingPercent"] = remaining } else { w.removeValue(forKey: "remainingPercent") }
             if let resets { w["resetsAt"] = stamp(resets); w["validUntil"] = stamp(resets) }
             else { w.removeValue(forKey: "resetsAt"); w.removeValue(forKey: "validUntil") }
@@ -88,7 +90,7 @@ enum WP15Rows {
             row["name"] = ["en": member.name, "zh": member.name]; row["consent"] = "allowed"; row["surfaces"] = ["dock", "menu", "settings"]
             account["subscriptionRef"] = member.ref; account["accountLocator"] = member.ref; account["route"] = "runtime_rpc"
             account["lastFailure"] = NSNull(); account["plan"] = ["id": "pro", "name": ["en": "Pro", "zh": "Pro"]]
-            for key in ["activity", "resetCards", "credits", "today"] { account.removeValue(forKey: key) }
+            for key in ["activity", "resetCards", "credits", "today", "nextChangeAt"] { account.removeValue(forKey: key) }
             switch member {
             case .tight, .tightExpiredReserve:
                 let observed = base.addingTimeInterval(-120)

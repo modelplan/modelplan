@@ -45,7 +45,7 @@ func (a zcodeResetAuth) ready() bool { return a.jwt != "" && a.maas != "" && a.d
 // zcodeResetCredentials opens the two tokens from the (already decrypted-on-demand) store. Only the
 // z.ai family: zcode.z.ai is an international host. A token that is expired, oversized or carries
 // a control character is dropped, never sent.
-func zcodeResetCredentials(store map[string]any, open func(string) string, family, kind, dir string, now time.Time) zcodeResetAuth {
+func zcodeResetCredentials(ctx context.Context, store map[string]any, open func(string) string, family, kind, dir string, now time.Time) zcodeResetAuth {
 	// A team Coding Plan is looked up with the organization and project headers
 	// (bigmodelUsageQuotaProvider.ts createCodingPlanResetHeaders, resolveTeamPlanContext), which are not read
 	// here: the team keeps its quota and shows no reserve rather than a personal one.
@@ -66,6 +66,11 @@ func zcodeResetCredentials(store map[string]any, open func(string) string, famil
 	}
 	maas := token("oauth:" + family + ":access_token")
 	if maas == "" {
+		return zcodeResetAuth{}
+	}
+	// Consent is asked again here, directly before telemetry-state.json is opened: the check at the caller
+	// came before the two tokens were decoded, and a withdrawal in between must read nothing (macrevb-1641-1).
+	if !zaiReadAdmitted(ctx) {
 		return zcodeResetAuth{}
 	}
 	return zcodeResetAuth{jwt: jwt, maas: maas, deviceMid: zcodeDeviceMid(dir)}

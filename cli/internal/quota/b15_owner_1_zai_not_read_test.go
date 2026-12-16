@@ -131,17 +131,36 @@ func TestDoctorZaiReservationAfterAKeyRemovalIsAnUnfinishedAttempt(t *testing.T)
 // AUD-04 (macrevb-1866-2): the ZCode routes share one reservation and one checkpoint. A read interrupted on one route is
 // no attempt of the route selected after it.
 func TestDoctorZaiReservationCountsOnlyForItsRoute(t *testing.T) {
-	for _, reached := range []string{"reservation", "checkpoint"} {
+	for _, reached := range []string{"reservation", "checkpoint", "checkpoint of an earlier version", "reservation after an older checkpoint"} {
 		t.Run(reached, func(t *testing.T) {
 			p, cache := b15ZaiAdmitted(t)
 			now := time.Now().UTC()
-			interrupt := func(route string, at time.Time) {
+			reserve := func(route string, at time.Time) {
 				t.Helper()
 				if _, err := startReaderAttempt(context.Background(), cache, "zai", route, at, at.Add(5*time.Minute)); err != nil {
 					t.Fatal(err)
 				}
-				if reached == "checkpoint" && !saveZaiConfigState(cache, zaiConfigState{SchemaVersion: 1, AttemptAt: at, NextAt: at.Add(5 * time.Minute)}) {
-					t.Fatal("save")
+			}
+			interrupt := func(route string, at time.Time) {
+				t.Helper()
+				if reached == "reservation" {
+					reserve(route, at)
+					return
+				}
+				checkpointAt, checkpointRoute := at, route
+				switch reached {
+				case "checkpoint of an earlier version":
+					checkpointRoute = ""
+				case "reservation after an older checkpoint":
+					checkpointAt = at.Add(-10 * time.Minute)
+				}
+				reserve(route, checkpointAt)
+				if !saveZaiConfigState(cache, zaiConfigState{SchemaVersion: 1, AttemptAt: checkpointAt,
+					NextAt: checkpointAt.Add(5 * time.Minute), AttemptRoute: checkpointRoute}) {
+					t.Fatal("save checkpoint")
+				}
+				if checkpointAt.Before(at) {
+					reserve(route, at)
 				}
 			}
 			expect := func(source, result string, dispatched bool) {
@@ -150,6 +169,21 @@ func TestDoctorZaiReservationCountsOnlyForItsRoute(t *testing.T) {
 				if r.Refresh == nil || r.Refresh.Source != source || r.Refresh.Result != result || (r.Refresh.Dispatched != nil) != dispatched {
 					t.Fatalf("want %s on %s, got %+v, refresh %+v", result, source, r, r.Refresh)
 				}
+				// The quota report (panel, widget and app) says the same.
+				wantStatus, wantReason, wantError := "missing", "not read yet", ""
+				if result == "timeout" {
+					wantStatus, wantReason, wantError = "unavailable", "timeout", "timeout"
+				}
+				for _, s := range ReadPermitted(p, now).Sources {
+					if s.Source != "native:zai" {
+						continue
+					}
+					if s.Status != wantStatus || s.Reason != wantReason || s.ErrorCode != wantError {
+						t.Fatalf("want quota status %q, reason %q and error %q on %s, got %+v", wantStatus, wantReason, wantError, source, s)
+					}
+					return
+				}
+				t.Fatal("the report has no GLM source")
 			}
 			interrupt(zaiProviderFile, now.Add(-time.Minute))
 			expect(zaiProviderFile, "timeout", false)
@@ -162,7 +196,7 @@ func TestDoctorZaiReservationCountsOnlyForItsRoute(t *testing.T) {
 			grantZCodeKeychain(t, "allow")
 			p = ProductionPathsWithAdmission(cache, "1.0.0", consent.Capture())
 			expect(zaiSavedLogin, "not_read", true)
-			interrupt(zaiSavedLogin, now.Add(-10*time.Second))
+			reserve(zaiSavedLogin, now.Add(-10*time.Second))
 			expect(zaiSavedLogin, "timeout", false)
 		})
 	}
@@ -213,10 +247,15 @@ func TestB15DoctorZaiBackoffShowsCodeAndNextRetry(t *testing.T) {
 // anti-spam floor still apply); an automatic read does not.
 func TestB15ManualRefreshBypassesBackoffOnce(t *testing.T) {
 	p, cache := b15ZaiAdmitted(t)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusInternalServerError) }))
+	now := time.Now()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if checkpoint := loadZaiConfigState(cache); checkpoint.AttemptRoute != zaiProviderFile || !checkpoint.AttemptAt.Equal(now) {
+			t.Errorf("checkpoint before the read: route %q at %v", checkpoint.AttemptRoute, checkpoint.AttemptAt)
+		}
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
 	defer server.Close()
 	useClient(t, server, "api.z.ai")
-	now := time.Now()
 	back := func(at time.Time) {
 		s := zaiConfigState{SchemaVersion: 1, AttemptAt: at, NextAt: now.Add(40 * time.Minute),
 			Failures: 3, Availability: "upstream_changed", ErrorCode: "timeout"}

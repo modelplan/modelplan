@@ -49,6 +49,9 @@ import ModelPlanShellInterface
   /// A frame may also ask for focus without answering an input, and for the part that has it already. The shell moves
   /// focus inside `apply`, before the next key, and answers every such frame with `focusChanged`; without one the page
   /// asks again in its next view.
+  ///
+  /// Connect again whenever a shell that was blanked comes back on screen: the page never repeats a frame that did not
+  /// change, so the link shows the last one. A frame from before a clear is never shown again.
   func connect(_ shell: any HardwareShell) {
     self.shell = shell
     shell.onInput = { [weak self] input in self?.send(input) }
@@ -234,7 +237,8 @@ private extension HardwareInputEvent {
 }
 private extension HardwareFrame {
   func with(focus: HardwareFocus?) -> HardwareFrame {
-    .init(context: context, viewRevision: viewRevision, lamps: lamps, disabled: disabled, currentTier: currentTier,
-          previewTier: previewTier, sliderPosition: sliderPosition, a11ySummary: a11ySummary, focus: focus)
+    .init(context: context, viewRevision: viewRevision, lamps: lamps, disabled: disabled, legends: legends,
+          currentTier: currentTier, previewTier: previewTier, recommendedTier: recommendedTier,
+          sliderPosition: sliderPosition, a11ySummary: a11ySummary, focus: focus)
   }
 }

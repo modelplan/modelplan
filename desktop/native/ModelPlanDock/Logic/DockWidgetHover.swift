@@ -56,7 +56,7 @@ public struct DockWidgetHover: Sendable {
     public private(set) var card: String?
     public private(set) var generation: UInt = 0
     private var candidate: String?, candidateSince: TimeInterval?
-    private var leaveSince: TimeInterval?, closeEndsAt: TimeInterval?
+    private var switchDue: TimeInterval?, leaveSince: TimeInterval?, closeEndsAt: TimeInterval?
     private var muted: String?
     private var keyboardHeld = false
     private var trail: [CGPoint] = []
@@ -68,7 +68,7 @@ public struct DockWidgetHover: Sendable {
         switch phase {
         case .hidden: return nil
         case .opening: return candidateSince.map { $0 + DockWidgetSpec.hoverOpen }
-        case .open: return [leaveSince.map { $0 + DockWidgetSpec.hoverLeave }, candidateSince.map { $0 + DockWidgetSpec.hoverSwitch }].compactMap { $0 }.min()
+        case .open: return [leaveSince.map { $0 + DockWidgetSpec.hoverLeave }, switchDue].compactMap { $0 }.min()
         case .closing: return closeEndsAt
         }
     }
@@ -78,7 +78,7 @@ public struct DockWidgetHover: Sendable {
         lastTime = now
     }
     private mutating func become(_ p: DockWidgetHoverPhase) { phase = p; generation &+= 1 }
-    private mutating func clearTimers() { candidate = nil; candidateSince = nil; leaveSince = nil; closeEndsAt = nil }
+    private mutating func clearTimers() { candidate = nil; candidateSince = nil; switchDue = nil; leaveSince = nil; closeEndsAt = nil }
     private mutating func beginClose(at now: TimeInterval) { clearTimers(); closeEndsAt = now + DockWidgetSpec.cardClose; become(.closing) }
 
     /// Sleep, display change, a drag or an open menu: back to hidden, no timer survives. The next sample starts fresh.
@@ -105,7 +105,7 @@ public struct DockWidgetHover: Sendable {
                 if now >= (candidateSince ?? now) + DockWidgetSpec.hoverOpen { clearTimers(); card = c; become(.open) }
             } else { clearTimers(); become(.hidden) }
         case .open:
-            if onCard || over == card { candidate = nil; candidateSince = nil; leaveSince = nil }
+            if onCard || over == card { clearTimers() }
             else if let c = over {
                 leaveSince = nil
                 if c != candidate { candidate = c; candidateSince = now; generation &+= 1 }
@@ -114,9 +114,17 @@ public struct DockWidgetHover: Sendable {
                     inside = DockHoverTriangle.contains(p, apex: apex, card: cf, tolerance: DockWidgetSpec.triangleTolerancePt)
                 }
                 let wait = inside ? DockWidgetSpec.triangleMax : DockWidgetSpec.hoverSwitch
-                if now >= (candidateSince ?? now) + wait { card = c; candidate = nil; candidateSince = nil; generation &+= 1 }
+                let due = (candidateSince ?? now) + wait
+                if now >= due {
+                    card = c
+                    clearTimers()
+                    generation &+= 1
+                } else if switchDue != due {
+                    switchDue = due
+                    generation &+= 1
+                }
             } else {
-                candidate = nil; candidateSince = nil
+                candidate = nil; candidateSince = nil; switchDue = nil
                 if leaveSince == nil { leaveSince = now; generation &+= 1 }
                 if now >= (leaveSince ?? now) + DockWidgetSpec.hoverLeave { beginClose(at: now) }
             }

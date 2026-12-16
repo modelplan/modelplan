@@ -329,6 +329,19 @@ import XCTest
     XCTAssertEqual(rig.shell.frames.count, 2)
   }
 
+  func testTheShellGetsEveryFieldThePageSent() throws {
+    let rig = try Rig()
+    var message = rig.frameMessage(.m, focus: "knob")
+    var frame = try XCTUnwrap(message["frame"] as? [String: Any])
+    frame["previewTier"] = "XH"; frame["recommendedTier"] = "H"; frame["sliderPosition"] = 1
+    // More than any Deck has parts: the limits of a reply leave room for them.
+    frame["legends"] = (1...24).map { ["partId": "key-\($0)", "text": "GPT\nSol", "detail": "XH", "icon": "openai", "recommended": true, "dimmed": false] as [String: Any] }
+    message["frame"] = frame
+    rig.post(message)
+    let shown = try JSONSerialization.jsonObject(with: JSONEncoder().encode(XCTUnwrap(rig.shell.frames.last)))
+    XCTAssertEqual(shown as? NSDictionary, frame as NSDictionary)
+  }
+
   // MARK: a new view
 
   func testAClearWithAnInputInFlightLeavesTheOldViewBehind() throws {
@@ -547,5 +560,44 @@ import XCTest
     rig.frame(.l)
     XCTAssertEqual(next.frames.map(\.currentTier), [.m, .l])
     XCTAssertEqual(rig.shell.frames.count, 2)
+  }
+
+  /// The warm paint: the page draws while hidden, the window blanks the shell and takes it off, and puts it back on open.
+  func testAShellThatComesBackShowsTheLastFrameWithoutThePage() throws {
+    let rig = try Rig()
+    var message = rig.frameMessage(.m, focus: "knob")
+    var frame = try XCTUnwrap(message["frame"] as? [String: Any])
+    frame["legends"] = [["partId": "key-all", "text": "All"]]; frame["sliderPosition"] = 1
+    message["frame"] = frame
+    rig.post(message)
+    let painted = try XCTUnwrap(rig.shell.frames.last)
+    rig.delivery.invalidate()
+    rig.link.connect(rig.shell)
+    XCTAssertEqual(rig.shell.frames.count, 3)
+    let again = try XCTUnwrap(rig.shell.frames.last)
+    XCTAssertEqual([again.context, again.a11ySummary], [painted.context, painted.a11ySummary])
+    XCTAssertEqual(again.legends, painted.legends)
+    XCTAssertEqual(again.lamps, painted.lamps)
+    XCTAssertEqual(again.disabled, painted.disabled)
+    XCTAssertEqual([again.currentTier, again.previewTier], [.m, nil])
+    XCTAssertEqual(again.sliderPosition, 1)
+    XCTAssertNil(again.focus, "focus was handed over once")
+    XCTAssertTrue(rig.calls.isEmpty, "nothing was asked of the page")
+  }
+
+  func testAShellThatComesBackNeverShowsAFrameFromBeforeAClear() throws {
+    let rig = try Rig()
+    rig.frame(.m)
+    let next = try CockpitEngineContext(sessionID: rig.bridge.context.sessionID, storeEpoch: "epoch/two", generation: 8)
+    try rig.clear(adopting: next)
+    let blanked = rig.shell.frames.count
+    rig.link.connect(rig.shell)
+    XCTAssertEqual(rig.shell.frames.count, blanked, "while the clear is on its way")
+    try rig.cleared(call: 0)
+    rig.link.connect(rig.shell)
+    XCTAssertEqual(rig.shell.frames.count, blanked, "and before the new view has a frame")
+    rig.frame(.l)
+    rig.link.connect(rig.shell)
+    XCTAssertEqual(rig.shell.frames.suffix(2).map(\.currentTier), [.l, .l])
   }
 }

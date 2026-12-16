@@ -125,7 +125,7 @@ func runWidgetLogicChecks() throws {
         let f = DockWidgetGeometry.frame(of: left, size: size, on: dockLeft)
         try expect(f.minX == 80 && f.maxY == 875, "beside the Dock, under the menu bar")
         try expect(DockWidgetGeometry.systemDockTakesEdge(.left, on: dockLeft) && !DockWidgetGeometry.systemDockTakesEdge(.right, on: dockLeft), "Dock on the left only")
-        var state = DockVisibilityState()
+        var state = DockVisibilityState(policy: .widget)
         let p = DockWidgetAutoHide.presence(settings: .init(enabled: true), place: left, frame: f, display: dockLeft, displays: [dockLeft], fullscreen: false, otherSurfaceOpen: false)
         try expect(try state.step(p, at: 0).state == .suppressed(.sharedEdge), "system Dock takes the edge: hidden")
         let right = DockWidgetPlace(display: "D", edge: .right, ratio: 1)
@@ -139,19 +139,19 @@ func runWidgetLogicChecks() throws {
         try expect(DockWidgetGeometry.isOuterEdge(.left, frame: CGRect(x: 0, y: 300, width: 56, height: 240), on: A, displays: [A, B]), "A left is outer")
         let C = DockDisplayArea(id: "C", frame: CGRect(x: 1440, y: 2000, width: 800, height: 600), visibleFrame: CGRect(x: 1440, y: 2000, width: 800, height: 600))
         try expect(DockWidgetGeometry.isOuterEdge(.right, frame: right, on: A, displays: [A, C]), "a neighbour that does not overlap the widget's span")
-        var state = DockVisibilityState()
+        var state = DockVisibilityState(policy: .widget)
         let p = DockWidgetAutoHide.presence(settings: .init(enabled: true), place: DockWidgetPlace(display: "A", edge: .right, ratio: 0.5), frame: right, display: A, displays: [A, B], fullscreen: false, otherSurfaceOpen: false)
         try expect(try state.step(p, at: 0).state == .suppressed(.sharedEdge), "no strip on the shared edge")
     }
     try test("D835 S14 auto-hide: wake dwell 150 ms and leave 500 ms boundary tables") {
         for (t, want) in [(TimeInterval(0.149), false), (0.15, true), (0.151, true)] {
-            var s = DockVisibilityState(), i = DockPresence(); i.pointer = .wake
+            var s = DockVisibilityState(policy: .widget), i = DockPresence(); i.pointer = .wake
             _ = try s.step(i, at: 0)
             let exp: DockSurfaceState = want ? .expanded : .sliver
             try expect(try s.step(i, at: t).state == exp, "dwell at \(t)")
         }
         for (t, want) in [(TimeInterval(1.499), true), (1.5, false), (1.6, false)] {
-            var s = DockVisibilityState(), i = DockPresence(); i.pointer = .inside
+            var s = DockVisibilityState(policy: .widget), i = DockPresence(); i.pointer = .inside
             _ = try s.step(i, at: 0, intent: .reveal); i.pointer = .outside
             _ = try s.step(i, at: 1)
             let exp: DockSurfaceState = want ? .expanded : .sliver
@@ -159,7 +159,7 @@ func runWidgetLogicChecks() throws {
         }
     }
     try test("D835 S14 auto-hide: 300 ms arrival protection holds even when the leave grace is shorter") {
-        var policy = DockVisibilityPolicy(); policy.leaveGrace = 0.1
+        var policy = DockVisibilityPolicy.widget; policy.leaveGrace = 0.1
         var s = DockVisibilityState(policy: policy), i = DockPresence(); i.pointer = .outside
         _ = try s.step(i, at: 10, intent: .reveal)
         _ = try s.step(i, at: 10.05)
@@ -167,7 +167,7 @@ func runWidgetLogicChecks() throws {
         try expect(try s.step(i, at: 10.31).state == .sliver, "after 300 ms")
     }
     try test("D835 S14 auto-hide: protected by drag, menu, Glance or Deck; floating never hides; D835 off") {
-        var s = DockVisibilityState(), i = DockPresence(); i.pointer = .outside; i.otherSurfaceOpen = true
+        var s = DockVisibilityState(policy: .widget), i = DockPresence(); i.pointer = .outside; i.otherSurfaceOpen = true
         _ = try s.step(i, at: 0, intent: .reveal)
         try expect(try s.step(i, at: 1).state == .expanded && (try s.step(i, at: 100).state == .expanded), "Glance or Deck open: no collapse")
         i.otherSurfaceOpen = false; i.mouseButtonDown = true
@@ -180,7 +180,7 @@ func runWidgetLogicChecks() throws {
         try expect(DockWidgetAutoHide.availability(for: fl) == .unavailable(.floating) && DockWidgetAutoHide.availability(for: DockWidgetPlace(display: "A", edge: .left, ratio: 0)) == .available, "not available while floating")
         let f = DockWidgetGeometry.frame(of: fl, size: size, on: A)
         let pf = DockWidgetAutoHide.presence(settings: .init(enabled: true), place: fl, frame: f, display: A, displays: [A], fullscreen: false, otherSurfaceOpen: false)
-        var fs = DockVisibilityState()
+        var fs = DockVisibilityState(policy: .widget)
         try expect(!pf.autoHide && (try fs.step(pf, at: 0).state == .expanded), "floating stays expanded")
         let off = DockWidgetAutoHide.presence(settings: DockWidgetAutoHideSettings(), place: DockWidgetPlace(display: "A", edge: .left, ratio: 0), frame: f, display: A, displays: [A], fullscreen: false, otherSurfaceOpen: false)
         try expect(!off.autoHide, "D835 default off")
@@ -191,10 +191,10 @@ func runWidgetLogicChecks() throws {
         func p(_ on: Bool, full: Bool) -> DockPresence {
             DockWidgetAutoHide.presence(settings: .init(enabled: on), place: place, frame: f, display: A, displays: [A], fullscreen: full, otherSurfaceOpen: false)
         }
-        var s = DockVisibilityState()
+        var s = DockVisibilityState(policy: .widget)
         try expect(try s.step(p(true, full: true), at: 0).state == .suppressed(.fullscreen), "full screen")
         try expect(try s.step(p(true, full: false), at: 1).state == .sliver, "auto-hide on: back to the strip")
-        var t = DockVisibilityState()
+        var t = DockVisibilityState(policy: .widget)
         _ = try t.step(p(false, full: true), at: 0)
         try expect(try t.step(p(false, full: false), at: 1).state == .expanded, "auto-hide off: back to the widget")
     }
@@ -204,19 +204,19 @@ func runWidgetLogicChecks() throws {
         try expect(!DockWidgetStripKeyboard.isTabStop(surface: .expanded, place: left) && !DockWidgetStripKeyboard.isTabStop(surface: .suppressed(.fullscreen), place: left) && !DockWidgetStripKeyboard.isTabStop(surface: .sliver, place: fl), "not when shown, hidden or floating")
         try expect(DockWidgetStripKeyboard.activate(.enter, surface: .sliver, place: left) == DockWidgetStripKeyboard.Activation(intent: .reveal, focusTopKey: true), "Enter")
         try expect(DockWidgetStripKeyboard.activate(.space, surface: .sliver, place: left)?.focusTopKey == true && DockWidgetStripKeyboard.activate(.other, surface: .sliver, place: left) == nil, "Space, other keys nothing")
-        var s = DockVisibilityState(), i = DockPresence(); i.pointer = .outside
+        var s = DockVisibilityState(policy: .widget), i = DockPresence(); i.pointer = .outside
         let c = try s.step(i, at: 0, intent: DockWidgetStripKeyboard.activate(.enter, surface: .sliver, place: left)!.intent)
         try expect(c.didReveal, "keyboard reveal needs no dwell")
     }
     try test("D835 S14 replay: reverse in the middle of hiding (state machine and motion)") {
-        var s = DockVisibilityState(), i = DockPresence(); i.pointer = .inside
+        var s = DockVisibilityState(policy: .widget), i = DockPresence(); i.pointer = .inside
         _ = try s.step(i, at: 0, intent: .reveal); i.pointer = .outside
         _ = try s.step(i, at: 1)
         try expect(try s.step(i, at: 1.5).didCollapse, "collapsed at 500 ms")
         i.pointer = .wake
         let back = try s.step(i, at: 1.6)
         try expect(back.didReveal && back.state == .expanded, "within 120 ms: reversed with no new dwell")
-        var late = DockVisibilityState(); i.pointer = .inside
+        var late = DockVisibilityState(policy: .widget); i.pointer = .inside
         _ = try late.step(i, at: 0, intent: .reveal); i.pointer = .outside
         _ = try late.step(i, at: 1); _ = try late.step(i, at: 1.5)
         i.pointer = .wake
@@ -233,7 +233,7 @@ func runWidgetLogicChecks() throws {
         try rejects(.invalidTime) { try m.advance(to: 0.1) }
     }
     try test("D835 S14 replay: sleep and wake with a timer pending") {
-        var s = DockVisibilityState(), i = DockPresence(); i.pointer = .wake
+        var s = DockVisibilityState(policy: .widget), i = DockPresence(); i.pointer = .wake
         _ = try s.step(i, at: 0)
         let c = try s.step(i, at: 0.05, intent: .lifecycleCancel)
         try expect(c.state == .sliver && c.nextDeadline == nil, "sleep drops the dwell")
@@ -334,6 +334,7 @@ private func testHover() throws {
         try expect(!DockHoverTriangle.contains(CGPoint(x: 1382, y: 660.1), apex: apex, card: card, tolerance: 4) && DockHoverTriangle.contains(CGPoint(x: 1382, y: 660.1), apex: apex, card: card, tolerance: 5), "tolerance is the 4 pt")
         var h = try opened()
         try at(&h, 1425, 632, 0.95); try at(&h, 1420, 625, 1.0); try at(&h, 1405, 598, 1.05)
+        try expect(abs((h.nextDeadline ?? 0) - 1.27) < 1e-9, "the timer uses the protected 220 ms switch deadline")
         try at(&h, 1395, 585, 1.15); try at(&h, 1390, 578, 1.18)
         try expect(h.visibleCard == "c0", "130 ms on c1 inside the triangle: no switch")
         try at(&h, 1380, 570, 1.25)

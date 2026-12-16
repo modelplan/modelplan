@@ -13,8 +13,19 @@ public struct DockVisibilityPolicy: Equatable, Sendable {
     public var insideSlack: CGFloat = 12
     public var wakeDepth: CGFloat = 20
     /// A pointer back in the strip or widget within this time of a collapse reverses it with no new dwell (D26 section 14).
-    public var reverseWindow: TimeInterval = 0.120
-    public static let widget = DockVisibilityPolicy()
+    public var reverseWindow: TimeInterval = 0
+    fileprivate var guardsCollapseAfterReveal = false
+    public static let widget: DockVisibilityPolicy = {
+        var policy = DockVisibilityPolicy()
+        policy.revealDwell = DockWidgetSpec.wakeDwell
+        policy.leaveGrace = DockWidgetSpec.leaveGrace
+        policy.arrivalGuard = DockWidgetSpec.arrivalGuard
+        policy.insideSlack = DockWidgetSpec.slackPt
+        policy.wakeDepth = DockWidgetSpec.wakeDepthPt
+        policy.reverseWindow = DockWidgetSpec.collapseDuration
+        policy.guardsCollapseAfterReveal = true
+        return policy
+    }()
     public init() {}
     fileprivate var valid: Bool {
         [revealDwell, leaveGrace, staleLockRecovery, arrivalGuard, sampleInterval, idleSampleInterval].allSatisfy { $0.isFinite && $0 >= 0 }
@@ -105,7 +116,9 @@ public struct DockVisibilityState: Sendable {
                 if !input.protected {
                     let duration = input.recordedLocks.isEmpty ? policy.leaveGrace : policy.staleLockRecovery
                     // D26 section 14: no collapse within the arrival guard of the reveal, whatever else is due.
-                    let due = max(outsideSince! + duration, (revealedAt ?? -TimeInterval.infinity) + policy.arrivalGuard)
+                    let leaveDue = outsideSince! + duration
+                    let arrivalDue = policy.guardsCollapseAfterReveal ? revealedAt.map { $0 + policy.arrivalGuard } : nil
+                    let due = max(leaveDue, arrivalDue ?? leaveDue)
                     if now >= due {
                         forced = !input.recordedLocks.isEmpty; clear = input.recordedLocks
                         surface = .sliver; outsideSince = nil; dwellSince = nil; collapsedAt = now
