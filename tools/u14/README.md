@@ -215,12 +215,15 @@ app-server constructor bytes are identical to the ordinary source, and only the
 native HTTP-client constructor is replaced with a recording transport via a
 virtual quota file. Production `accountReadClient` and `readers.NewReadTransport`
 remain in that call chain; their source hashes are recorded. There is no
-history-source or detection override in this binary.
+history-source or view-build fault in this binary.
 
 The history/fault binary replaces the command's constructor call with the typed
 provider constructor used by the model/cursor/backpressure scenarios. It retains
-the production shared backend. Only the pending empty-state case enables its
-real repeated-revoke fault; readers-off/no-consent/empty use the ordinary binary.
+the production shared backend. Only the pending empty-state case uses the fault:
+it starts offline so automatic provider planning cannot consume the two
+attempts. After the handshake, two distinct scoped denies invalidate the normal
+view attempts, and the runner verifies the pending fallback at the settled
+consent generation. Readers-off, no-consent and empty use the ordinary binary.
 Recording transports never open a socket. Ordinary builds expose no fixture
 flag, environment switch or endpoint override. Every role records its exact
 binary, adapter, constructor-call and overlay hashes; each scenario binds the
