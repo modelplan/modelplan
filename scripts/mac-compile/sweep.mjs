@@ -8,12 +8,11 @@
 // A head whose pull_request events are less than SETTLE_MS old is left alone: the trigger and its mac-compile run are
 // normally still on their way. Pure decisions live in sweepPlan; main() does the reads and dispatches.
 import { compileRunHead, compileRunPr } from "../pr-review/sol.mjs";
-import { compileResult } from "./result.mjs";
+import { activeCompileRuns, effectiveCompileStatuses } from "./result.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { COMPILE_CONTEXT, CONTEXT, isTrusted, needsCompile, prPaths } from "../merge-gates/rules.mjs";
 
 export const SETTLE_MS = 5 * 60 * 1000;
-export const GATE_WAITING = "waiting for mac-compile";
 
 // The coordinator also waits for Swift outside desktop/native. The plan uses its dependency graph
 // to choose the native packages affected by those changes.
@@ -36,7 +35,8 @@ export function sweepPlan({ pr, files, statuses, runs, trigger = [], now = Date.
   const st = (statuses ?? []).find((s) => s.context === COMPILE_CONTEXT);
   if (st) {
     const gate = (statuses ?? []).find((s) => s.context === CONTEXT);
-    if (st.state === "success" && gate?.state === "pending" && String(gate.description ?? "").includes(GATE_WAITING)) return { action: "gate", why: "mac-compile passed, the gate has not seen it" };
+    if (st.state === "success" && ["pending", "failure"].includes(gate?.state) &&
+        String(gate.description ?? "").includes(COMPILE_CONTEXT)) return { action: "gate", why: "mac-compile passed, the gate has not seen it" };
     return none(`mac-compile is ${st.state}`);
   }
   if (runs.some((r) => compileRunHead(r) === head && (compileRunPr(r) ?? pr.number) === pr.number && r.status !== "completed")) return none("a mac-compile run is queued or running for this head");
@@ -50,11 +50,7 @@ async function main(env) {
   const repo = env.GITHUB_REPOSITORY;
   const gh = client({ token: env.GH_TOKEN, repo, ...(env.GITHUB_API_URL ? { api: env.GITHUB_API_URL } : {}) });
   const prs = await gh.all("/pulls?state=open&base=main");
-  const workflow = "/actions/workflows/mac-compile.yml";
-  const pages = await Promise.all(["queued", "in_progress", "waiting", "pending", "requested"].map(
-    (status) => gh.pages(`${workflow}/runs?status=${status}`, "workflow_runs", 1000)));
-  if (pages.some(({ complete }) => !complete)) throw new Error("incomplete active Mac compile list");
-  const runs = pages.flatMap(({ items }) => items);
+  const runs = await activeCompileRuns(gh);
   let failed = 0;
   for (const p of prs) {
     if (p.draft) continue;
@@ -63,13 +59,8 @@ async function main(env) {
       const files = await gh.all(`/pulls/${p.number}/files`);
       if (!compileCandidate(files)) continue;
       const head = pr.head.sha;
-      const statuses = (await gh.get(`/commits/${head}/status`)).statuses ?? [];
-      const latest = statuses.find((s) => s.context === COMPILE_CONTEXT);
-      if (latest && ["success", "failure", "error"].includes(latest.state)) {
-        statuses.splice(statuses.indexOf(latest), 1);
-        const result = await compileResult(gh, repo, head, p.number);
-        if (result) statuses.push(result);
-      }
+      const combined = (await gh.get(`/commits/${head}/status`)).statuses ?? [];
+      const statuses = await effectiveCompileStatuses(gh, repo, head, p.number, combined, () => runs);
       const trigger = (await gh.get(`/actions/workflows/mac-compile-trigger.yml/runs?head_sha=${head}&per_page=10`)).workflow_runs ?? [];
       const d = sweepPlan({ pr, files, statuses, runs, trigger });
       console.log(`mac-compile-sweep: #${p.number} @ ${head.slice(0, 12)}: ${d.action} (${d.why})`);
