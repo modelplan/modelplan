@@ -1130,12 +1130,6 @@ export function ciState(runs, statuses = [], { required = [ANCHOR_WORKFLOW], sco
   return { state: SUCCESS, why: "checks green", info };
 }
 
-// A finished cancelled run re-evaluates its PR only while its head is still the PR head; a run cancelled because
-// a newer push replaced it is skipped, since the newer head's own runs re-evaluate (#767).
-export function cancelledRunSuperseded(run, prHead) {
-  return run.conclusion === "cancelled" && run.head_sha !== prHead;
-}
-
 // ---- Data-sync admission ----
 // .github/workflows/data-sync.yml opens a PR as the github-actions bot. That PR is admitted, instead of failing
 // the trusted-same-repository rule, only when every check below holds; the verdict and CI rules still apply.
