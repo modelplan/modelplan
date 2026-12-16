@@ -36,8 +36,8 @@ export const INERT = Object.freeze([/^docs\//, /^[^/]+\.md$/]);
 const STATE_RE = /<!-- train-red-state (.*?) -->/s;
 const BS = String.fromCharCode(92);
 export const REVERT_BRANCH = (pr, sha) => "train-revert/pr-" + pr + "-" + sha.slice(0, 12);
-// The owner legs only (the hosted legs have their own push runs and owners).
-export const RED_POLICY = Object.freeze({ ...POLICY, hostedMain: false });
+// Owner legs and the shared Mac checks. Independently routed hosted jobs have their own report.
+export const RED_POLICY = Object.freeze({ ...POLICY, hostedMain: false, sharedMain: true });
 export const WORKFLOW_API = "/actions/workflows/" + POLICY.workflow.split("/").pop();
 
 export const inert = (path) => INERT.some((re) => re.test(path));
@@ -66,6 +66,9 @@ export function evidence(verdict, jobs, earlier = null) {
   for (const f of verdict.failed) {
     if (f.cls === "missing" && earlier && earlier.legs.some((l) => l.key === f.key && l.conclusion === "success") && !earlier.failed.some((e) => e.key === f.key)) continue;
     if (f.cls !== "product") { out.push({ ...f, cls: f.cls === "not-acquired" ? "infrastructure" : f.cls, step: null }); continue; }
+    // The Jobs API has one outcome for the whole composite, including checkout,
+    // setup and uploads. Name the check, but require finer evidence for a revert.
+    if (f.shared) { out.push({ ...f, cls: "infrastructure" }); continue; }
     const row = verdict.legs.find((l) => l.key === f.key);
     const step = failingStep((jobs ?? []).find((j) => row?.id != null && j.id === row.id));
     if (!step) out.push({ ...f, cls: "infrastructure", step: null, why: f.why + "; no failed step recorded" });

@@ -197,16 +197,36 @@ lacks or shares with the GUI Mac's session.
 `train.yml` runs the Mac and GUI suites after the merge, on one main commit at a time. A push to main starts it; a
 newer push replaces the pending run, so a train always starts on the newest commit and the replaced commits get no
 evidence. Only main's protected ref joins that group; any other ref gets its own group and its plan job refuses it.
-Its legs are existing `trusted-mac.yml` tasks: `native` (the full GUI share) and `perf` (the WP-17 cockpit
-measurement) on the GUI Mac, `native-headless` on the ordinary owner Macs, `transport` and
-`sequences` on hosted `macos-15`, and every hosted macOS leg of `scripts/merge-gates/hosted.mjs` through its own workflow,
-called from the train at the same commit (`hosted-<workflow>`; each such workflow has a `workflow_call` trigger).
+The pinned `trusted-mac.yml` runs `native` and `perf` on the owner GUI Mac and `native-headless` on the ordinary
+owner Macs. The hosted part of a complete train requests **seven Macs**, down from **17** before #1952.
+
+| Hosted jobs | Checks |
+| --- | --- |
+| `hosted-mac-checks` on `macos-15` | Sequences, transport, pointer helper, engine Drive, fake credential contract, Swift decoder, universal helper, Dock host-port contracts, Claude Code and notices |
+| `hosted-mac-evidence` on `macos-latest` | U10 candidate packaging and U14 macOS app evidence |
+| Five separate hosted jobs | Geometry, neutral build, app smoke, cockpit SPI tests and U11 native |
+
+The two shared jobs run each check as its own named step, at the train commit, with its own timeout and artifacts.
+A failed check leaves its job red and later checks run. Both jobs reuse their checkout and reset it between checks.
+Swift decoder and Claude Code use explicit 15-minute limits in the shared job. The other checks keep their original
+limits. Rerun uploads with formerly SHA-only names add the attempt to preserve earlier evidence. The U10 step
+still requires the portable contracts from its called workflow. U14 runs whether U10 passes or fails.
+
+Before the change, each of the last three successful trains requested 17 hosted Macs. Summing their standalone
+wall times gives 19:26–22:06 for the short checks and 12:22–19:29 for the two evidence checks. U11 native
+ran for 20:02–21:41. Removing repeated job startup, checkout and completion from the baseline gives
+17:21–19:47 for the short checks and 11:49–18:49 for the evidence checks. Those workload estimates were below U11
+on each baseline train. Compare the first complete trains after merge in #1952, including hosted acquisition waits
+and each shared job's actual wall time against U11 native.
+[Run 49687703451](https://github.com/modelplan/modelplan/actions/runs/49687703451),
+[run 49517098514](https://github.com/modelplan/modelplan/actions/runs/49517098514),
+[run 49499285567](https://github.com/modelplan/modelplan/actions/runs/49499285567).
 
 While `vars.MAIN_TRAIN` is `on`, a workflow's own push run skips the macOS legs the train runs (`PRE_MERGE_SKIP` and
 `TRAIN_OWN_SKIP` in `hosted.mjs`), so each main commit does not ask for the same hosted Macs twice. Path filters do not
-apply in the train, so it runs every leg, but on the newest commit: a replaced commit gets no Mac evidence of its own. With
-the variable unset or `off`, the push runs carry the legs again. A called workflow sees the train's own `push` event, so
-the guard recognises the train by `github.workflow_ref`. The exception is `universal-helper`, which keeps its push run because it
+apply in the train, so it runs every leg on the newest commit. With the variable unset or `off`, the push runs carry
+the legs again. A reusable workflow called by the train uses `github.workflow_ref` to run its own Linux checks and
+only the macOS legs still assigned to it. The `universal-helper` workflow always keeps its push run because it
 supplies the pinned credential helper from a wholly green run. `post-merge-hosted.yml` reads the finished trains (with the
 train off: the push runs) and keeps one `post-merge-red` issue for these legs, plus `native-headless`, `transport` and
 `sequences`. A leg that ran on an owner Mac after hosted misses (D857, below) is read from that job.
@@ -218,7 +238,8 @@ ref exactly (expressions ignore case) and stops a hosted fallback.
 `train-ok.yml` (main only; after each train) runs
 `scripts/train/train.mjs publish`. It judges each recent train commit from GitHub's job records against
 `scripts/train/policy.json`: the exact commit, the run's current attempt, an owner Mac for the owner legs, and every
-hosted macOS leg in the same run, with the D857 substitution below. The last read before any success
+hosted macOS leg in the same run, with the D857 substitution below. The shared jobs supply one completed step
+result per check. The reader also accepts the original job records from trains before the change. The last read before any success
 lists the train runs at that commit again: the judged run must still be the newest, completed, at the judged attempt. It publishes the check run `train-ok` (app github-actions;
 `external_id` = `train-ok:<publisher run>:<attempt>:<train run>:<train attempt>`; the newest one on a commit wins, so a
 later failed attempt supersedes an earlier success) and moves `green` forward, fast-forward only, to the newest passing
@@ -235,7 +256,8 @@ request merged into main as exactly that commit, every diff is readable, and exa
 outside `docs/` and root markdown is that PR the culprit. Two candidates, a direct push, an unreadable diff,
 infrastructure or a mix stay with the fixer. One `train-red` issue per red range records it; it closes when `green`
 passes the red. All of this runs only with `TRAIN_RED_INCIDENT=on` (unset: no rerun, no incident, no revert). The incident shows leg keys,
-classes and failing step names only, never runner names or groups. With `TRAIN_RED_INCIDENT=on` and `TRAIN_REVERT=on` (environment `train-revert`, secret `TRAIN_REVERT_TOKEN`) a culprit gets one
+classes and failing step names. A failed shared step identifies its check. Because the API reports one result covering
+setup, the workload and uploads, that result alone cannot authorize an automatic revert. With `TRAIN_RED_INCIDENT=on` and `TRAIN_REVERT=on` (environment `train-revert`, secret `TRAIN_REVERT_TOKEN`) a culprit gets one
 revert PR (`scripts/train/revert.mjs`), unarmed, through the normal review and checks. The writer re-reads green, the
 train attempt and the attribution before any write, and finds an existing PR by its branch instead of opening another.
 
@@ -261,7 +283,8 @@ pinned workloads in step with their hosted commands.
 
 If D648 defers the retry while a newer train waits, a capacity-only train publishes a neutral `train-ok` and stays
 unverified. An owner result can substitute for the missed hosted result only in the judged run and attempt, with
-proof of both misses and the owner runner. Every other required leg still has to pass before the train advances
+proof of both misses and the owner runner. If a shared job does not acquire a runner, the selector leaves the
+third hosted attempt available before starting any owner substitutions. Every other required leg still has to pass before the train advances
 `green` or authorizes a build. Actual job failures still hold the train as failures.
 
 Switch: `MAIN_TRAIN=on` (unset: nothing runs, nothing is published). Rollback: unset it; `green` stays at the last
