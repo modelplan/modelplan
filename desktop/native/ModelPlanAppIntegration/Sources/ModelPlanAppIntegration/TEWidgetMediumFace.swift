@@ -33,7 +33,9 @@ import ModelPlanWire
          topMark: NSImage?, font: @escaping (CGFloat, NSFont.Weight) -> NSFont) {
         rows = surface.rows
         layout = TEWidgetLayout(side: 56, count: rows.count, horizontal: horizontal)
-        sentence = chinese ? surface.sentence.zh : surface.sentence.en
+        let heading = chinese ? surface.sentence.zh : surface.sentence.en
+        let detail = chinese ? surface.note.zh : surface.note.en
+        sentence = [heading, detail].filter { !$0.isEmpty }.joined(separator: "\n")
         spoken = rows.map { chinese ? $0.spoken.zh : $0.spoken.en }
         self.chinese = chinese
         self.dark = dark

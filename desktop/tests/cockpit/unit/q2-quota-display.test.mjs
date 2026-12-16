@@ -10,6 +10,7 @@ linkCompiledStudy();
 const {conforms}=await import('../../../cockpit/.tmp/compiled/src/schema.js');
 const {definitions}=await import('../../../cockpit/.tmp/compiled/generated/wire.js');
 const {limitingWindow,quotaCells,quotaDeadline,quotaRows}=await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+const {setSeenSubscriptions}=await import('../../../cockpit/.tmp/compiled/src/members.js');
 const {availableRows}=await import('../../../cockpit/.tmp/compiled/src/skins/te/pages/quota.js');
 
 const read=path=>JSON.parse(readFileSync(new URL('../../../../'+path,import.meta.url),'utf8'));
@@ -75,6 +76,23 @@ test('Q2: without the object (an older engine) values stay and no conclusion is 
 test('Q2: the object leaves the independent cost fixture as it was',()=>{
  const cost=read('testdata/cost-fixture/independent-cost.json'),data={projection:{rows:[]},subscriptions:[],history:{cost}};
  assert.deepEqual(withQuotaDisplay(data),data);
+});
+
+test('D791: a rebuilt expired account draws its engine notice before seen membership arrives',()=>{
+ const data=read('schema/app-cli/captures/rows-quota-display.json').result.data;
+ const [row]=data.projection.rows;
+ const [account]=row.accounts;
+ const {from,...verdict}=account.quotaDisplay.at(-1);
+ assert.equal(verdict.availabilityNotice?.showWithAvailable,true);
+ const expired={...account,valueState:'none',windows:[],quotaDisplay:[verdict]};
+ data.projection.rows=[{...row,state:'empty',accounts:[expired]}];
+ setSeenSubscriptions([]);
+ try {
+  const [shown]=quotaRows({...data,subscriptions:[]},Date.parse(from),true);
+  assert.deepEqual(shown?.display.availabilityNotice,verdict.availabilityNotice);
+ } finally {
+  setSeenSubscriptions(null);
+ }
 });
 
 test('Q2: the Go capture conforms to the generated web schema; null is refused',()=>{

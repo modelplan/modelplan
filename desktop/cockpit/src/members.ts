@@ -52,7 +52,12 @@ const goodReading=(account:WireAccount)=>account.valueState==='current'||account
  *  engine's established placeholder was read on this Mac by proof (its membership), so it keeps its column even when its
  *  key was never in the host's set (ZCode's sign-in keeps no verified ref, so its key is a session fallback). The native
  *  widget applies the same rule (EngineDockContentProvider). */
-export const seenMember=(member:{key:string;row:WireRow;account:WireAccount}):boolean=>seenSubscriptions===null||seenSubscriptions.has(member.key)||goodReading(member.account)||unavailableZCodeMember(member.row,member.account);
+export function seenMember({key,row,account}:{key:string;row:WireRow;account:WireAccount}):boolean {
+  // Go can still prove a first reading after the only value has expired.
+  const expiredReading = account.quotaDisplay?.[0]?.availabilityNotice?.showWithAvailable === true;
+  return seenSubscriptions === null || seenSubscriptions.has(key) || goodReading(account) ||
+    expiredReading || unavailableZCodeMember(row, account);
+}
 /** Members kept out by decision 3 (never read on this Mac): the alert list still gives them their grey line. */
 export function unseenMembers(data:WireCockpitData):{key:string;row:WireRow;account:WireAccount;unstable:boolean}[]{
  return seenSubscriptions===null?[]:emittedMembers(data).filter(m=>!hiddenMembers.has(m.key)&&!seenMember(m));

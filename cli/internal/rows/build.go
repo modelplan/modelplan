@@ -2,6 +2,7 @@
 package rows
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -349,7 +350,11 @@ func buildCandidate(in Input, c *candidate) Row {
 		// (both follow the Dock surface). One line in Settings says why.
 		row.Surfaces = []Surface{SurfaceSettings}
 	}
-	if row.Kind == KindTool && unreadable(row) && !keepUnavailable {
+	// A successful reading withdrawn at its deadline still establishes the subscription.
+	keepExpired := row.Reason.Code == CodeNoUsageWindows && slices.ContainsFunc(row.Accounts, func(a Account) bool {
+		return a.expiredQuotaReading
+	})
+	if row.Kind == KindTool && unreadable(row) && !keepUnavailable && !keepExpired {
 		// G3-38 (owner decision D76): a detected subscription with no reading and no way to get
 		// one from ModelPlan has no ring. Settings and the menu still list it with the reason.
 		surfaces := row.Surfaces[:0:0]

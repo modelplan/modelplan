@@ -44,8 +44,8 @@ type Surface struct {
 	Title rows.Text    `json:"title"`
 	// Range is the Glance's fixed range, right of the title.
 	Range rows.Text `json:"range"`
-	// Sentence and Note are the Glance's conclusion and its second line. On the widget Sentence is what VoiceOver says
-	// of the tucked-away strip, empty when nothing is remarkable.
+	// Sentence and Note are the Glance's conclusion and its second line. On the widget VoiceOver reads
+	// the availability notice or the tucked-away strip's summary.
 	Sentence rows.Text `json:"sentence"`
 	Note     rows.Text `json:"note"`
 	// Rows is the first view, RestRows the view behind "+N" (empty while everything fits).

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 import { readFileSync } from 'node:fs';
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
-import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
+import { appearance, pageId, rawCommands, sampleWithDetails, shell } from '../fixture.mjs';
+import { quotaTimeline } from '../quota-display-fixture.mjs';
 
 const snapshot = JSON.parse(readFileSync(new URL('../../../../schema/app-cli/captures/rows-quota-display.json', import.meta.url)));
 const captured = snapshot.result.data.projection.rows[0].accounts[0];
@@ -16,7 +17,7 @@ for (const locale of ['en', 'zh-CN']) {
       window.webkit = { messageHandlers: { cockpit: { postMessage() {} } } };
     });
     await page.goto('/?skin=te&pageId=' + pageId + '&form=deck');
-    const send = commands();
+    const send = rawCommands();
     const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
     expect(await receive('load', { appearance: { ...appearance, locale, theme: 'night' }, shell })).toBe(true);
     expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
@@ -34,6 +35,7 @@ for (const locale of ['en', 'zh-CN']) {
         Object.assign(window, { current: true, validUntil: until, resetsAt: until, displayUntil: until });
       }
     }
+    claudeAccount.quotaDisplay = quotaTimeline(claude, claudeAccount, [], +now);
     const withdrawn = { ...captured.quotaDisplay.at(-1) };
     delete withdrawn.from;
     const codexDeadline = new Date(deadline).toISOString();
@@ -63,7 +65,8 @@ for (const locale of ['en', 'zh-CN']) {
     for (const account of [codexAccount, claudeAccount]) {
       Object.assign(account, { observedAt: captured.observedAt, freshUntil: null, valueState: 'none', windows: [], quotaDisplay: [withdrawn] });
     }
-    claude.state = 'stale';
+    for (const row of [codex, claude]) row.state = 'empty';
+    expect(await receive('seen', { ids: [] })).toBe(true);
     expect(await receive('display', { data })).toBe(true);
     await expect(headline).toHaveText(expired);
     await expect(nextRead).toBeVisible();

@@ -260,6 +260,46 @@ func TestConclusionFollowsTheFrozenOrder(t *testing.T) {
 	}
 }
 
+func TestD791SurfacesDrawTheEngineAvailabilityNotice(t *testing.T) {
+	expiring := sub{tool: "codex", windows: []rows.WindowInput{five(42, time.Minute)}}
+	deadline := now.Add(time.Minute)
+	wantHeading := text("读数已过期", "Readings are out of date")
+	wantDetail := text("下次成功读取后更新", "Updates after the next successful read.")
+
+	for _, c := range []struct {
+		name     string
+		subs     []sub
+		at       time.Time
+		forecast bool
+	}{
+		{"clock-only expiry", []sub{expiring}, deadline, false},
+		{"mixed current and expired", []sub{expiring, claudeOK}, deadline, false},
+		{"forecast still comes first in Glance", []sub{expiring, zcodeRisk}, deadline, true},
+		{"rebuilt after expiry", []sub{{tool: "codex", windows: []rows.WindowInput{five(42, -time.Minute)}}}, now, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			projection := project(c.subs...)
+			if c.at.After(now) {
+				before := at(projection, now)
+				if before.NextChangeAt == nil || !before.NextChangeAt.Equal(deadline) {
+					t.Fatalf("next change = %v, want expiry deadline %v", before.NextChangeAt, deadline)
+				}
+			}
+			got := at(projection, c.at, func(in *Input) { in.Params.Seen = ptr([]string{}) })
+			if got.Widget.Sentence != wantHeading || got.Widget.Note != wantDetail {
+				t.Errorf("widget notice = %+v / %+v, want %+v / %+v", got.Widget.Sentence, got.Widget.Note, wantHeading, wantDetail)
+			}
+			if c.forecast {
+				if got.Glance.Note.EN != "Estimate at the current pace" {
+					t.Errorf("Glance lost its forecast: %+v / %+v", got.Glance.Sentence, got.Glance.Note)
+				}
+			} else if got.Glance.Sentence != wantHeading || got.Glance.Note != wantDetail {
+				t.Errorf("Glance notice = %+v / %+v, want %+v / %+v", got.Glance.Sentence, got.Glance.Note, wantHeading, wantDetail)
+			}
+		})
+	}
+}
+
 // D26 7.4: an unknown reset is written as unknown, never as "0".
 func TestAnUnknownResetIsNeverZero(t *testing.T) {
 	for _, left := range []float64{0, 40} {

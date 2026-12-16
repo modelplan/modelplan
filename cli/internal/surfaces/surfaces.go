@@ -36,11 +36,15 @@ func Build(in Input) wire.Surfaces {
 	b := &builder{in: in}
 	list := b.members()
 	state := stateOf(list)
-	sentence, note := b.conclusion(list, state)
+	notice := availabilityNotice(list, state)
+	sentence, note := b.conclusion(list, state, notice)
 	glance := wire.Surface{State: state, Title: text("额度 · 全部", "Quota · All"), Range: text("7天", "7d"), Sentence: sentence, Note: note}
 	glance.Days = b.days()
 	glance.Rows, glance.RestRows = b.views(list, min(max(in.Params.GlanceSlots, 4), MaxSlots), b.glanceRow, b.glanceRest)
 	widget := wire.Surface{State: state, Title: text("额度条", "Widget"), Sentence: tucked(list), Days: []wire.SurfaceDay{}}
+	if notice != nil {
+		widget.Sentence, widget.Note = noticeText(notice)
+	}
 	widget.Rows, _ = b.views(list, MaxSlots, b.widgetRow, b.widgetRest)
 	widget.RestRows = []wire.SurfaceRow{} // the widget's "+N" opens the Glance at the rest
 	if len(list) == 0 {
@@ -54,7 +58,7 @@ func stateOf(list []member) wire.SurfaceState {
 	has := func(f func(member) bool) bool { return slices.ContainsFunc(list, f) }
 	consent := func(m member) bool { return m.State == rows.QuotaStateConsent }
 	switch {
-	case has(member.known):
+	case has(member.known), has(member.hasExpiredNotice):
 		return wire.SurfaceReady
 	case has(func(m member) bool { return m.tool == toolReading }):
 		return wire.SurfaceLoading
@@ -386,9 +390,36 @@ func (b *builder) spoken(m member) rows.Text {
 	return out
 }
 
+// availabilityNotice follows the same engine priority and mixed-list rule as the Deck.
+func availabilityNotice(list []member, state wire.SurfaceState) *rows.QuotaAvailabilityNotice {
+	if state != wire.SurfaceReady {
+		return nil
+	}
+	var best *rows.QuotaAvailabilityNotice
+	available := false
+	for _, m := range list {
+		available = available || m.Available
+		if notice := m.AvailabilityNotice; m.State != rows.QuotaStateConsent && notice != nil &&
+			(best == nil || notice.Priority > best.Priority) {
+			best = notice
+		}
+	}
+	if best != nil && (best.ShowWithAvailable || !available) {
+		return best
+	}
+	return nil
+}
+
+func noticeText(notice *rows.QuotaAvailabilityNotice) (heading, detail rows.Text) {
+	if notice.Detail != nil {
+		detail = *notice.Detail
+	}
+	return notice.Heading, detail
+}
+
 // conclusion is the one sentence (D26 8): the earliest projected run-out in the range, then the earliest return of
 // something used up, then no known change, then nothing usable. A fact each time, never advice (D757).
-func (b *builder) conclusion(list []member, state wire.SurfaceState) (sentence, note rows.Text) {
+func (b *builder) conclusion(list []member, state wire.SurfaceState, notice *rows.QuotaAvailabilityNotice) (sentence, note rows.Text) {
 	within := func(at *time.Time) bool {
 		if at == nil || !at.After(b.in.Now) {
 			return false
@@ -426,6 +457,8 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState) (sentence, 
 	switch {
 	case runOut != nil:
 		return wordf("%s %s额约 %s后用完", "%s %s runs out in %s", runOut.name, long(runOut), b.span(runOut.runsOutAt)), text("按当前速度估算", "Estimate at the current pace")
+	case notice != nil && notice.ShowWithAvailable:
+		return noticeText(notice)
 	case back != nil:
 		return wordf("%s %s额 %s", "%s %s %s", back.name, long(back), b.back(back.returnsAt)), rows.Text{}
 	case spent && !room && len(metered) > 0:
@@ -440,6 +473,9 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState) (sentence, 
 		return wordf("还没读 · %s 等你同意", "Nothing read yet · %s waits for consent", list[waiting].name), text("点它那一行看要读什么", "click its row to see what is read")
 	case state == wire.SurfaceUnreadable:
 		return text("现在都读不到", "Nothing can be read right now"), text("点它那一行看原因", "click its row for the reason")
+	}
+	if notice != nil && farBack == nil {
+		return noticeText(notice)
 	}
 	if sentence = text("现在都用不了", "Nothing usable right now"); farBack != nil {
 		sentence = plus(sentence, same(" · "), earliest())

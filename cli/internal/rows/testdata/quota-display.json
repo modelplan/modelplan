@@ -5680,7 +5680,14 @@
        "id": "w",
        "state": "used_up"
       }
-     ]
+     ],
+     "availabilityNotice": {
+      "priority": 1,
+      "heading": {
+       "en": "Nothing available right now",
+       "zh": "现在没有能用的订阅"
+      }
+     }
     },
     {
      "from": "2026-12-15T08:09:00Z",
@@ -5708,7 +5715,14 @@
        "id": "w",
        "state": "stale"
       }
-     ]
+     ],
+     "availabilityNotice": {
+      "priority": 2,
+      "heading": {
+       "en": "Quota availability is unknown",
+       "zh": "暂不清楚哪些订阅可用"
+      }
+     }
     },
     {
      "from": "2026-12-15T08:59:00.001Z",
@@ -5736,7 +5750,19 @@
        "id": "w",
        "state": "stale"
       }
-     ]
+     ],
+     "availabilityNotice": {
+      "priority": 3,
+      "showWithAvailable": true,
+      "heading": {
+       "en": "Readings are out of date",
+       "zh": "读数已过期"
+      },
+      "detail": {
+       "en": "Updates after the next successful read.",
+       "zh": "下次成功读取后更新"
+      }
+     }
     },
     {
      "from": "2026-12-15T10:00:00Z",
@@ -5760,7 +5786,19 @@
        "id": "w",
        "state": "stale"
       }
-     ]
+     ],
+     "availabilityNotice": {
+      "priority": 3,
+      "showWithAvailable": true,
+      "heading": {
+       "en": "Readings are out of date",
+       "zh": "读数已过期"
+      },
+      "detail": {
+       "en": "Updates after the next successful read.",
+       "zh": "下次成功读取后更新"
+      }
+     }
     },
     {
      "from": "2026-12-18T08:00:00Z",
@@ -5773,7 +5811,19 @@
       {},
       {}
      ],
-     "windows": []
+     "windows": [],
+     "availabilityNotice": {
+      "priority": 3,
+      "showWithAvailable": true,
+      "heading": {
+       "en": "Readings are out of date",
+       "zh": "读数已过期"
+      },
+      "detail": {
+       "en": "Updates after the next successful read.",
+       "zh": "下次成功读取后更新"
+      }
+     }
     }
    ]
   },

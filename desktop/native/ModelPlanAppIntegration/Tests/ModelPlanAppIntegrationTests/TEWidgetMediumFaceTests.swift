@@ -29,7 +29,21 @@ final class TEWidgetMediumFaceTests: XCTestCase {
         XCTAssertEqual(cache.drawCount, 2)
     }
 
-    @MainActor func testAllMediumScenes() throws {
+    @MainActor func testD791WidgetAccessibilityReadsBothNoticeLines() throws {
+        let source = try fixture()
+        let widget = try XCTUnwrap(source.scenes.first).surfaces.widget
+        let surface = try WireSurface(state: widget.state, title: widget.title, range: widget.range,
+                                      sentence: RowsText(en: "Engine heading", zh: "读取状态"),
+                                      note: RowsText(en: "Engine detail", zh: "下次读取后更新"),
+                                      rows: widget.rows, restRows: widget.restRows, days: widget.days)
+        for (chinese, expected) in [(false, "Engine heading\nEngine detail"), (true, "读取状态\n下次读取后更新")] {
+            let face = TEWidgetMediumFace(surface: surface, chinese: chinese, dark: true, unread: false,
+                                          now: source.now, marks: { _ in nil }, topMark: nil, font: StaticDockPreviewHost.teWidgetFont)
+            XCTAssertEqual(face.sentence, expected)
+        }
+    }
+
+    @MainActor func testD887AllMediumScenes() throws {
         let source = try fixture()
         let directory = ProcessInfo.processInfo.environment["MODELPLAN_WIDGET_SCENE_OUTPUT"].map {
             URL(fileURLWithPath: $0, isDirectory: true)
