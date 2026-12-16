@@ -101,7 +101,7 @@ def matcher(target):
         "ax": lambda n: n.get("id") == value,
         "ax^": lambda n: str(n.get("id", "")).startswith(value),
         "model-key": lambda n: n.get("id") in ("key-model-1", "key-model-2", "key-model-3")
-                               and " ".join((n.get("label") or "").split()) == value,
+                               and " ".join((n.get("label") or "").split()[:-1]) == value,
         "label": lambda n: value in (n.get("label"), n.get("title")),
         "label^": lambda n: any(str(n.get(k) or "").startswith(value) for k in ("label", "title")),
         "label~": lambda n: any(value in str(n.get(k) or "") for k in ("label", "title")),
@@ -722,14 +722,48 @@ class Walkthrough:
     def op_key(self, action):
         self.host.helper("key", action["name"])
 
-    def op_pressModel(self, action):
-        target = {"within": DECK_WINDOW, "match": "model-key:" + action["label"]}
+    def op_previewModel(self, action):
+        model, effort = action["model"], action["effort"]
+        if not any(s.get("live") and s["model"] == model and s.get("effort") == effort for s in self.seed.get("sessions", [])):
+            raise WalkthroughError("no seeded turn for %s at %s" % (model, effort))
+        published = next((m for m in dogfood_seed.publication_models()
+                          if model in m.get("harnessIds", {}).get("codex", [])), None)
+        if published is None:
+            raise WalkthroughError("no pinned publication model for " + model)
+        name = published["name"]
+        target = {"within": DECK_WINDOW, "match": "model-key:" + name}
         _, node = self.await_observation(target, 5, complete=True)
         self.op_press({"by": "id", "value": node["id"], "within": "key-page-models"})
+        selected = deck_part(node["id"])
+        tree, key = self.await_observation({"within": selected, "match": "value:1"}, 5, complete=True)
+        preview_prefix = self.localized("label^:Preview ").partition(":")[2]
+        self.prove_absent({"within": DECK_WINDOW, "match": "label^:" + preview_prefix}, tree)
 
-    def op_turnKnob(self, action):
-        self.op_hover({"target": action["target"], "seconds": 0})
-        self.host.helper("scroll", action["direction"])
+        # The seeded model has medium and low detents and a published medium recommendation.
+        # Only a model key with no observed tier may use the recommendation introduced by #1889.
+        tier = key["label"].split()[-1].lstrip("★")
+        if tier == "M":
+            before, after = "Current M", "Preview L, current M"
+            caption = ("now M", "当前 M")
+        elif tier == "—" and published.get("recommended") == "medium":
+            before, after = "Recommended ★M", "Preview L, recommended ★M"
+            caption = ("Recommended M", "推荐档 M")
+        else:
+            raise WalkthroughError("unexpected model effort on %s: %s" % (name, tier))
+        knob = deck_part("knob")
+        start = self.await_target({"within": knob, "match": self.localized("value:" + before)}, 5)
+        if start.get("role") != "AXIncrementor" or start.get("enabled") is not True:
+            raise WalkthroughError("effort knob is not an enabled incrementor")
+
+        label = preview_prefix + name + " L · " + caption[self.language == "zh-Hans"]
+        preview = {"within": DECK_WINDOW, "match": "label:" + label}
+        value = {"within": knob, "match": self.localized("value:" + after)}
+        self.op_hover({"target": knob, "seconds": 0})
+        self.host.helper("scroll", "down")
+        self.await_observation(preview, 5, complete=True)
+        self.await_observation(value, 5, complete=True)
+        self.op_park(None)
+        self.measures["knobPreview"] = {"model": model, "key": selected, "label": preview, "value": value}
 
     def op_awaitNewWindow(self, action):
         deadline = self.host.now() + action.get("timeout", 15)
@@ -852,6 +886,13 @@ class Walkthrough:
             raise WalkthroughError("not open: " + value)
         if kind == "on" and str((resolve(tree, value) or {}).get("value")) != "1":
             raise WalkthroughError("not on: %s" % value)
+        if kind == "knobPreview":
+            preview = record.get("measures", {}).get("knobPreview")
+            if not preview:
+                raise WalkthroughError("no verified knob preview")
+            self.check({"on": preview["key"]}, shot_dir, record, tree)
+            self.check({"opened": preview["label"]}, shot_dir, record, tree)
+            self.check({"opened": preview["value"]}, shot_dir, record, tree)
         if kind == "noSelection":
             window = resolve(tree, value)
             areas = [node for node, _ in walk(window) if node.get("role") == "AXWebArea" and visible(node)]
@@ -1573,8 +1614,18 @@ def run(args, host):
         if args.finish:
             seed_capture_preferences(home, args.finish, args.language)
         checks = [fresh]
-    synced = host.run([str(cli), "sync"], env, timeout=60 if empty_state else 130)
-    checks.append(outcome("publication-sync", synced.returncode == 0, {"exit": synced.returncode}))
+    if not empty_state and walk_config.get("profile") == "dogfood":
+        now = datetime.datetime.now(datetime.timezone.utc)
+        cache = home / "Library/Caches/modelplan"
+        revision = dogfood_seed.install_publication(cache, now)
+        if seed.get("resetEvents"):
+            detail = dogfood_seed.add_reset_events(cache, seed["resetEvents"], now)
+            checks.append(outcome("dogfood-reset-events", detail["patched"], detail))
+        verified = host.run([str(cli), "models", "--json", "--offline"], env, timeout=60)
+        checks.append(outcome("publication-fixture", verified.returncode == 0, {"revision": revision, "exit": verified.returncode}))
+    else:
+        synced = host.run([str(cli), "sync"], env, timeout=60 if empty_state else 130)
+        checks.append(outcome("publication-sync", synced.returncode == 0, {"exit": synced.returncode}))
     if seed.get("history"):
         # A successful exit can still mean zero turns. Record what the actual bundled reader imported.
         imported = host.run([str(cli), "history", "--import", "--first-run", "--json", "--offline"], env, timeout=180)
@@ -1586,10 +1637,6 @@ def run(args, host):
         turns = codex.get("turns", 0)
         checks.append(outcome("dogfood-history-import", imported.returncode == 0 and turns > 0,
                               {"exit": imported.returncode, "status": codex.get("status"), "codexTurns": turns}))
-    if seed.get("resetEvents"):
-        # Announced and confirmed reset news on top of the real public data (info: a changed publication format skips it).
-        detail = dogfood_seed.add_reset_events(home / "Library/Caches/modelplan", seed["resetEvents"], datetime.datetime.now(datetime.timezone.utc))
-        checks.append({"check": "dogfood-reset-events", "status": "info", "detail": detail})
     if walk_config.get("brightDesktop"):
         walkthrough.op_brightDesktop({})  # the whole walk on a light desktop, like the owner's
     try:

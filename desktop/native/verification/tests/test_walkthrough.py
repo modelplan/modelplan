@@ -519,6 +519,18 @@ class DogfoodSeed(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 w.seed_capture_preferences(home, "silver", "en")
 
+    def test_dogfood_publication_installs_the_pinned_client_and_defers_refresh(self):
+        with tempfile.TemporaryDirectory() as home:
+            cache = Path(home) / "Library/Caches/modelplan"
+            revision = d.install_publication(cache, self.NOW)
+            state = w.publication_state(Path(home))
+            self.assertEqual(revision, "6d6f937184321db6707eb88d")
+            self.assertEqual(state["publicationId"], revision)
+            self.assertEqual(state["base"], "https://modelplan.ai")
+            self.assertEqual(state["nextCheckAt"], d.stamp(self.NOW + datetime.timedelta(days=1)))
+            self.assertTrue(d.add_reset_events(cache, self.SEED["resetEvents"], self.NOW)["patched"])
+            self.assertEqual(w.publication_state(Path(home))["nextCheckAt"], state["nextCheckAt"])
+
     def test_reset_events_readdress_the_publication_or_change_nothing(self):
         import hashlib
         with tempfile.TemporaryDirectory() as cache:
@@ -595,7 +607,7 @@ class Script(unittest.TestCase):
     def test_every_check_kind_is_known(self):
         known = {"differsFrom", "matches", "exists", "opened", "absent", "checked", "on", "moved", "changed", "cardNamed",
                  "collapsed", "allOnScreen", "fits", "frameSize", "sameFrame", "leftEdge", "valueIs", "newWindow", "noNewWindow", "windowClosed", "nonblank", "noGaps",
-                 "noSelection", "finish", "rows", "anyOf", "emptyBody", "parts", "partValue", "deckTree", "legendInk"}
+                 "noSelection", "finish", "rows", "anyOf", "emptyBody", "parts", "partValue", "deckTree", "legendInk", "knobPreview"}
         for step in [*self.STEPS, *w.load_steps(ROOT / "steps-empty.json")]:
             for check in step.get("checks", []):
                 self.assertIn(next(iter(check)), known, step["id"])
@@ -1147,51 +1159,67 @@ class NewChecks(unittest.TestCase):
                 if status == "fail":
                     self.assertIn("card shows 'A', expected 'B'", report["reason"])
 
-    def test_knob_requires_the_seeded_models_preview_and_changed_pixels_in_both_languages(self):
+    def test_knob_requires_the_seeded_models_preview_value_and_changed_pixels_in_both_languages(self):
         frame = [50, 30, 580, 528]
         windows = [{"id": 11, "bounds": frame, "onScreen": True}]
-        for language, finish, current, preview in (
-            ("en", "silver", "Current M", "Preview "),
-            ("en", "black", "Current M", "Preview "),
-            ("zh-Hans", "silver", "当前 M", "预演 "),
-            ("zh-Hans", "black", "当前 M", "预演 "),
+        for language, tier, current, value, preview, caption in (
+            ("en", "★M", "Current M", "Preview L, current M", "Preview ", "now M"),
+            ("en", "—", "Recommended ★M", "Preview L, recommended ★M", "Preview ", "Recommended M"),
+            ("zh-Hans", "M", "当前 M", "预演 L，当前 M", "预演 ", "当前 M"),
+            ("zh-Hans", "—", "推荐档 ★M", "预演 L，推荐 ★M", "预演 ", "推荐档 M"),
         ):
             steps = d.select_steps(DogfoodSeed.STEPS, DogfoodSeed.SEED, language)
             step = next(s for s in steps if s["id"] == "deck-knob")
-            for shown, effort, changed, status in (
-                ("GPT-6.1 Sol", "L", 0.1, "pass"),
-                ("GPT-6.2 Sol", "L", 0.1, "fail"),
-                ("GPT-6.1 Sol", "M", 0.1, "fail"),
-                ("GPT-6.1 Sol", "L", 0, "fail"),
+            for shown, effort, knob_value, changed, status in (
+                ("GPT-6.2 Sol", "L", value, 0.1, "pass"),
+                ("GPT-6.1 Sol", "L", value, 0.1, "fail"),
+                ("GPT-6.2 Sol", "M", value, 0.1, "fail"),
+                ("GPT-6.2 Sol", "L", current, 0.1, "fail"),
+                ("GPT-6.2 Sol", "L", value, 0, "fail"),
             ):
-                with self.subTest(language=language, finish=finish, shown=shown, effort=effort, changed=changed):
+                with self.subTest(language=language, tier=tier, shown=shown, effort=effort, value=knob_value, changed=changed):
                     class KnobHost(FakeHost):
                         def helper(self, *args):
                             if args == ("press", 42, "id", "key-model-2", "key-page-models"):
                                 selected["value"] = "1"
                                 knob["value"] = current
                             if args[0] == "scroll":
-                                screen["label"] = preview + shown + " " + effort
+                                screen["label"] = preview + shown + " " + effort + " · " + caption
+                                knob["value"] = knob_value
                                 self.share = changed
                             return super().helper(*args)
 
-                    selected = {"id": "key-model-2", "label": "GPT-6.1\nSol M", "value": "0", "frame": [80, 490, 80, 40]}
-                    knob = {"id": "knob", "value": "", "frame": [480, 440, 80, 80]}
-                    screen = {"label": "GPT-6.1 Sol M", "frame": [400, 440, 50, 80]}
+                    selected = {"id": "key-model-2", "label": "GPT-6.2\nSol " + tier, "value": "0", "frame": [80, 490, 80, 40]}
+                    knob = {"id": "knob", "role": "AXIncrementor", "enabled": True, "value": "", "frame": [480, 440, 80, 80]}
+                    screen = {"label": "GPT-6.2 Sol " + tier, "frame": [400, 440, 50, 80]}
                     tree = {"windows": [{"role": "AXWindow", "title": "ModelPlan", "frame": frame, "children": [
                         {"id": "key-page-models", "value": "1", "frame": [150, 450, 80, 40]},
-                        {"id": "key-model-1", "label": "GPT-6.2\nSol M", "value": "0", "frame": [80, 450, 80, 40]},
+                        {"id": "key-model-1", "label": "GPT-6.1\nSol M", "value": "0", "frame": [80, 450, 80, 40]},
                         selected, knob, screen,
                     ]}]}
                     host = KnobHost(tree, windows)
                     walk = walker(host, self.out, [step])
-                    walk.finish = finish
-                    walk.statuses["j-page-effort"] = "pass"
+                    walk.seed = DogfoodSeed.SEED
+                    walk.language = language
+                    walk.targets = d.targets_for(walk.seed, language)
+                    walk.statuses.update({"j-page-effort": "pass", "d-freshen": "pass"})
                     walk.crops["j-page-effort"] = "models.crop.png"
                     record = walk.run_step(1, step)
                     self.assertEqual(record["status"], status, record["reason"])
                     self.assertIn(("press", 42, "id", "key-model-2", "key-page-models"), host.calls)
-                    self.assertIn(("scroll", "down"), host.calls)
+                    self.assertEqual([call for call in host.calls if call[0] == "scroll"], [("scroll", "down")])
+
+    def test_knob_step_fails_when_its_named_model_has_no_seed_session(self):
+        step = next(s for s in d.select_steps(DogfoodSeed.STEPS, DogfoodSeed.SEED, "en") if s["id"] == "deck-knob")
+        model = step["actions"][0]["model"]
+        host = FakeHost()
+        walk = walker(host, self.out, [step])
+        walk.seed = dict(DogfoodSeed.SEED, sessions=[s for s in DogfoodSeed.SEED["sessions"] if s["model"] != model])
+        walk.statuses.update({"j-page-effort": "pass", "d-freshen": "pass"})
+        result = walk.run_step(1, step)
+        self.assertEqual(result["status"], "fail")
+        self.assertIn("no seeded turn for " + model, result["reason"])
+        self.assertFalse(any(call[0] in ("press", "scroll") for call in host.calls))
 
     def test_collapsed_means_gone_or_much_smaller(self):
         big = {"windows": [{"frame": [0, 0, 90, 300], "children": [{"id": "g", "frame": [1, 1, 5, 5]}]}]}

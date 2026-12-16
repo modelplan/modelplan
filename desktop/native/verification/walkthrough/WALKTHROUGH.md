@@ -55,8 +55,9 @@ reads, in a fresh `HOME` (`CFFIXED_USER_HOME` too):
 `seed.json` holds the invented values. No credential exists in the profile, so no reader can reach a provider,
 and the runner's Keychain is empty. Never put real readings here.
 
-Before the walk the tool runs `modelplan sync`, because the app's normal entry does not fetch public data by
-itself (see `publication-fresh-profile` below). That is the only network use, and it is public data.
+The synthetic and empty-state legs run `modelplan sync` for public data. The dogfood legs install the checked-in
+`cli/internal/publication/testdata/b8-owner-62` client and manifest in the disposable profile. The app's scheduled
+publication refresh is deferred until after the walk and the bundled CLI verifies the fixture with `models --offline`.
 
 ## Files
 
@@ -157,16 +158,17 @@ can inspect each evidence gap. The `notch-geometry` job is described below.
   their earlier rollouts, so its live inputs are still within the five-minute activity window. The rewrite is one short
   turn per session. It waits for the app's recording ledger, records its `since` timestamp in the manifest and
   waits until every rewritten turn can start after that boundary and finish before the rewrite. Before opening the
-  Deck, the runner watches for a counted GPT-6.1 Sol session and its matching live medium effort with the completion
-  time of the rewritten turn. The knob step selects that model and sends a scroll event across the Deck's detent
-  threshold. It requires that model's localized Preview label and a changed Deck capture.
+  Deck, the runner watches for the selected seed session's counted turn and live medium effort at the rewritten
+  completion time. The knob step resolves the session's model ID through the pinned publication, presses its native
+  key by AX identifier, and scrolls down one detent. It checks the selected key, the localized Low preview and knob
+  value, and a changed Deck capture. The knob must report Medium as current or, with #1889 and an unknown current
+  tier, as recommended.
 - A 30-day Codex history over four models and four project paths, imported before launch with
   `modelplan history --import --first-run --offline` (the first-run import path). The manifest checks that the CLI
   imported Codex turns.
-- Reset news: an announced reset credit (AIHot link) and a confirmed one, added to the synced public data after
-  `modelplan sync` (`add_reset_events`: the client object, manifest and state are re-addressed exactly as the CLI
-  verifies them; when the manifest's identity cannot be reproduced nothing is changed and the check
-  `dogfood-reset-events` says why).
+- Reset news: an announced reset credit (AIHot link) and a confirmed one, added to the pinned client before launch.
+  `add_reset_events` re-addresses the client object, manifest and state as the CLI verifies them. `dogfood-reset-events`
+  fails if the patch cannot be applied.
 - `walk.brightDesktop` sets the light desktop picture before the first step, so every shot shows seams and halos as
   the owner sees them. `walk.skipFreshProfile` skips the 120-second fresh-profile probe (the synthetic leg keeps it).
 
