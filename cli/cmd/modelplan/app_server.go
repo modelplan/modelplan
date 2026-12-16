@@ -239,7 +239,13 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 		}
 	}
 	config := appserver.Config{Version: version, Backend: backend, Handlers: handlers,
-		SessionStarted: sessionStarted, RefreshDecisions: decisions, Now: clock}
+		SessionStarted: sessionStarted, RefreshDecisions: decisions, Now: clock, LastErrorClass: func() string {
+			state, err := st.State()
+			if err != nil {
+				return ""
+			}
+			return store.CleanLastError(state.LastError)
+		}}
 	if !options.ReadOnly {
 		config.DesktopNoticeMarksPath = filepath.Join(st.Dir, "desktop-notice-marks.json")
 	}
