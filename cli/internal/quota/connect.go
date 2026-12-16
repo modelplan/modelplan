@@ -457,6 +457,48 @@ func ForgetToolGuarded(p Paths, tool string, guard consent.EraseGuard) error {
 	return forgetTool(p, tool, true, false, "", "")
 }
 
+// cleanupLockWait bounds how long an erase waits for the quota-history and ledger locks. Their other
+// holders (the engine's own activity observer and history writers) keep them only briefly, so a try-lock
+// that gave up at the first contention made every retry of an owed erasure lose the same race
+// (engine Drive U3-shared-revoke-receipt, startup-cleanup-not-retried).
+var cleanupLockWait = 2 * time.Second
+
+// acquireCleanupLocks takes the observed/*.lock files and the speed ledger locks together. A round that
+// finds any of them busy releases what it took (no hold-and-wait) and tries again until wait has passed.
+func acquireCleanupLocks(cache, observed string, names []string, wait time.Duration) (func(), bool) {
+	deadline := time.Now().Add(wait)
+	for {
+		var releases []func()
+		release := func() {
+			for i := len(releases) - 1; i >= 0; i-- {
+				releases[i]()
+			}
+		}
+		busy := false
+		for _, name := range names {
+			path := filepath.Join(observed, name)
+			f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+			if err != nil {
+				busy = true
+				break
+			}
+			f.Close()
+			releases = append(releases, func() { os.Remove(path) })
+		}
+		if !busy {
+			if unlockLedgers, ok := speed.LockLedgersForCleanup(cache); ok {
+				releases = append(releases, unlockLedgers)
+				return release, true
+			}
+		}
+		release()
+		if !time.Now().Before(deadline) {
+			return nil, false
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope string) error {
 	admission, err := consent.ReaderLockWait()
 	if err != nil {
@@ -483,26 +525,11 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 	if tool == "codex" {
 		locks = append(locks, "codex-account.lock")
 	}
-	var releases []func()
-	defer func() {
-		for _, release := range releases {
-			release()
-		}
-	}()
-	for _, name := range locks {
-		path := filepath.Join(observed, name)
-		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-		if err != nil {
-			return errors.New("readings busy; retry disconnect")
-		}
-		f.Close()
-		releases = append(releases, func() { os.Remove(path) })
-	}
-	unlockLedgers, ok := speed.LockLedgersForCleanup(p.Cache)
+	releaseLocks, ok := acquireCleanupLocks(p.Cache, observed, locks, cleanupLockWait)
 	if !ok {
 		return errors.New("readings busy; retry disconnect")
 	}
-	defer unlockLedgers()
+	defer releaseLocks()
 	var legacy map[string]string
 	if history {
 		if err := markHistoryCleared(p.Cache, tool); err != nil {
