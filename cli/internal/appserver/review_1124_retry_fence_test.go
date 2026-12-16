@@ -137,3 +137,83 @@ func TestReviewRetryCannotEraseARecoveredProfilesNewCapture(t *testing.T) {
 		t.Fatal("authorized erasure still owed", owed)
 	}
 }
+
+// macrevd-1905-2: initialization must stay inside the native client's 30-second budget even
+// when each owed erase would independently spend two seconds waiting for a shared lock.
+func TestReview1905StartupBudgetWithOwedScopes(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("MODELPLAN_READERS", "automatic")
+	consent.SetReadOnlyProcess(false)
+	cache := filepath.Join(home, "cache")
+	observed := filepath.Join(cache, "observed")
+	if err := os.MkdirAll(observed, 0700); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(observed, "pace.lock")
+	if err := os.WriteFile(marker, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	state, err := consent.EnsureStore(consent.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var scopes []string
+	for _, d := range consent.Definitions() {
+		if d.Class != consent.Local && d.Requires == "" {
+			scopes = append(scopes, d.ID)
+		}
+	}
+	if len(scopes) < 16 {
+		t.Fatalf("need at least 16 scopes that take the observed locks, got %v", scopes)
+	}
+	scopes = scopes[:16]
+	receipt, err := consent.ApplyGrant(consent.Path(), consent.Grant{
+		RequestID: "startup-owed", ExpectStoreEpoch: state.StoreEpoch,
+		ExpectGeneration: state.Generation, ConsentTextVersion: consent.TextVersion, Deny: scopes,
+	}, consent.GrantHooks{Cleanup: func(string, bool) error { return consent.ErrBusy }})
+	if err != nil || len(receipt.CleanupPending) != len(scopes) {
+		t.Fatalf("expected %d owed scopes, got %+v, %v", len(scopes), receipt, err)
+	}
+
+	blocked := make(chan struct{}, 1)
+	config := reviewConfig(home, false, nil)
+	config.Cleanup = func(scope string, forget bool, guard consent.EraseGuard) error {
+		err := quota.EraseScopeGuarded(quota.Paths{Cache: cache}, scope, forget, guard)
+		if err != nil {
+			select {
+			case blocked <- struct{}{}:
+			default:
+			}
+		}
+		return err
+	}
+	start := time.Now()
+	backend, err := NewSharedBackend(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := startClient(t, Config{Backend: backend})
+	client.initialize(t)
+	if elapsed := time.Since(start); elapsed >= 30*time.Second {
+		t.Fatalf("initialize exceeded client budget with %d owed scopes: %s", len(scopes), elapsed)
+	}
+	select {
+	case <-blocked:
+	case <-time.After(10 * time.Second):
+		t.Fatal("cleanup never attempted the held lock")
+	}
+	if got := owedScopes(t); len(got) != len(scopes) {
+		t.Fatalf("blocked erasures must stay owed, got %v", got)
+	}
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for ; time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if len(owedScopes(t)) == 0 && !backend.cleanupBusy.Load() {
+			return
+		}
+	}
+	t.Fatalf("erasure still owed after releasing the marker: %v", owedScopes(t))
+}

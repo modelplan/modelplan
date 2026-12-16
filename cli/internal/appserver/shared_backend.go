@@ -131,7 +131,8 @@ func NewSharedBackend(config SharedConfig) (*SharedBackend, error) {
 	b := &SharedBackend{config: config, resetMemo: resetevents.NewMemo(), fallbackMemo: resetevents.NewMemo(),
 		changes: make(chan struct{}, 1), watchWake: make(chan struct{}, 1)}
 	if !config.ReadOnly {
-		_ = consent.RetryCleanup(consent.Path(), config.Cleanup)
+		// The watch loop retries owed erasures as soon as Serve starts. Waiting for
+		// them here would add a separate lock deadline for each scope to initialize.
 		// Engine-start migration: apply D240 (and close what v0.5.60's grant left open) before
 		// any view or automatic refresh can admit a later-installed tool's runtime reader.
 		b.allowLaterLocalLogs(context.Background())
@@ -258,8 +259,10 @@ func (b *SharedBackend) allowLaterLocalLogs(ctx context.Context) {
 	if len(scopes) == 0 {
 		request = "d240-close-later-%d"
 	}
-	_, _ = b.Grant(ctx, wire.ConsentGrantParams{RequestID: fmt.Sprintf(request, state.Generation), ExpectStoreEpoch: state.StoreEpoch,
-		ExpectGeneration: state.Generation, TextVersion: consent.TextVersion, Allow: scopes, Deny: deny})
+	// Persist the scope changes before exposing the view. Any erasure they owe is
+	// picked up by the watch loop, alongside cleanup owed from earlier launches.
+	_, _ = b.grant(ctx, wire.ConsentGrantParams{RequestID: fmt.Sprintf(request, state.Generation), ExpectStoreEpoch: state.StoreEpoch,
+		ExpectGeneration: state.Generation, TextVersion: consent.TextVersion, Allow: scopes, Deny: deny}, nil)
 }
 
 func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.Ticket, changed bool) View {
@@ -511,6 +514,12 @@ func (b *SharedBackend) paths(admission consent.Admission) quota.Paths {
 }
 
 func (b *SharedBackend) Grant(ctx context.Context, p wire.ConsentGrantParams) (GrantResult, error) {
+	return b.grant(ctx, p, func(scope string, forget bool) error {
+		return b.config.Cleanup(scope, forget, nil)
+	})
+}
+
+func (b *SharedBackend) grant(ctx context.Context, p wire.ConsentGrantParams, cleanup func(string, bool) error) (GrantResult, error) {
 	if err := ctx.Err(); err != nil {
 		return GrantResult{}, err
 	}
@@ -560,7 +569,7 @@ func (b *SharedBackend) Grant(ctx context.Context, p wire.ConsentGrantParams) (G
 			}
 		}
 		return record, nil
-	}, Cleanup: func(scope string, forget bool) error { return b.config.Cleanup(scope, forget, nil) }})
+	}, Cleanup: cleanup})
 	if err != nil && !receipt.Committed {
 		return GrantResult{}, grantError(err)
 	}

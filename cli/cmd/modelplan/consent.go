@@ -288,6 +288,7 @@ func disconnectTools(args []string, all bool, stdout, stderr io.Writer, st *stor
 	// Select current records and capture cookie obligations under the same lock
 	// as revocation. --all also includes grants committed after the initial list.
 	cookies := map[string]bool{}
+	var revokedAt time.Time
 	err := changeDisconnectConsent(consent.Path(), func(current *consent.State) error {
 		if all {
 			for id := range current.Tools {
@@ -302,9 +303,10 @@ func disconnectTools(args []string, all bool, stdout, stderr io.Writer, st *stor
 			}
 		}
 		ids = unique
+		revokedAt = time.Now().UTC()
 		for _, id := range ids {
 			cookies[id] = current.Tools[id].BrowserCookieCache
-			if err := consent.Set(current, id, false, "", "", time.Now()); err != nil {
+			if err := consent.Set(current, id, false, "", "", revokedAt); err != nil {
 				return err
 			}
 		}
@@ -316,15 +318,22 @@ func disconnectTools(args []string, all bool, stdout, stderr io.Writer, st *stor
 	}
 	if err == nil {
 		for _, id := range ids {
-			if err = forgetConsentTool(st, id, cookies[id]); err != nil {
+			guard := func() error {
+				current, err := consent.Load(consent.Path())
+				if err != nil {
+					return err
+				}
+				return checkDisconnectRevocation(current, id, revokedAt)
+			}
+			if err = forgetConsentToolGuarded(st, id, cookies[id], guard); err != nil {
 				break
 			}
 			if cookies[id] {
 				err = consent.Change(consent.Path(), func(current *consent.State) error {
-					r := current.Tools[id]
-					if r.Allowed {
-						return errors.New("consent changed during cookie cleanup; retry")
+					if err := checkDisconnectRevocation(*current, id, revokedAt); err != nil {
+						return err
 					}
+					r := current.Tools[id]
 					r.BrowserCookieCache = false
 					current.Tools[id] = r
 					return nil
@@ -351,25 +360,50 @@ func disconnectTools(args []string, all bool, stdout, stderr io.Writer, st *stor
 	return 0
 }
 
+// checkDisconnectRevocation binds a CLI Disconnect to the tool record it wrote.
+// A reset drops that record, and a subsequent grant or revoke replaces its timestamp.
+func checkDisconnectRevocation(state consent.State, id string, revokedAt time.Time) error {
+	record, ok := state.Tools[id]
+	if !ok || record.Allowed || !record.At.Equal(revokedAt) {
+		return consent.ErrChanged
+	}
+	return nil
+}
+
 // Revocation is durable before this runs. Forget preserves rate gates, source
 // denials, identities and other tools; failed cookie cleanup stays obligatory.
 func forgetConsentTool(st *store.Store, id string, cookies bool) error {
+	return forgetConsentToolGuarded(st, id, cookies, nil)
+}
+
+func forgetConsentToolGuarded(st *store.Store, id string, cookies bool, guard consent.EraseGuard) error {
 	p := quotaPaths(st)
+	if err := quota.ForgetToolGuarded(p, id, guard); err != nil {
+		return err
+	}
 	if quota.ProviderName(id) != "" {
-		if err := quota.SetConnection(p.ConnectionsFile, quota.QuotaSource{Provider: id, Backend: quota.BackendNative, Enabled: false}); err != nil {
+		if err := disconnectProvider(p, id, guard); err != nil {
 			return err
 		}
 	}
-	if err := quota.ForgetTool(p, id); err != nil {
-		return err
-	}
-	if err := localusage.ForgetProductionHistory(st.Dir, id); err != nil {
-		return err
-	}
 	if cookies {
-		return quota.ClearBrowserCookies(context.Background(), p, id)
+		return quota.ClearBrowserCookiesGuarded(context.Background(), p, id, guard)
 	}
 	return nil
+}
+
+func disconnectProvider(p quota.Paths, id string, guard consent.EraseGuard) error {
+	if guard != nil {
+		unlock, err := consent.ReaderLockWait()
+		if err != nil {
+			return err
+		}
+		defer unlock()
+		if err := guard.Check(); err != nil {
+			return err
+		}
+	}
+	return quota.SetConnection(p.ConnectionsFile, quota.QuotaSource{Provider: id, Backend: quota.BackendNative, Enabled: false})
 }
 
 // A newly found tool gets a single CLI hint. Explicit previews/detection never
