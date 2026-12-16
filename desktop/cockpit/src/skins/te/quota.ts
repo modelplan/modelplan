@@ -38,8 +38,8 @@ export interface QuotaRow {
 const time = (value?: string | null) => value ? Date.parse(value) : NaN;
 const needsConsent = (row: WireRow) => row.state === 'needs_consent' || row.consent === 'denied' || row.consent === 'unset' || row.reason.code === 'consent_changed';
 
-export function quotaRows(data: WireCockpitData, now: number, managedSubscriptions = false): QuotaRow[] {
-  const rows = cockpitMembers(data).map(({ key, row, account }) => quotaRow(data, key, row, account, now));
+export function quotaRows(data: WireCockpitData, now: number, managedSubscriptions = false, glance = false): QuotaRow[] {
+  const rows = cockpitMembers(data).map(({ key, row, account }) => quotaRow(data, key, row, account, now, glance));
   // The host's widget catalogue is the membership boundary. Pending tools belong in Subscriptions.
   if (managedSubscriptions) return rows.filter(({ row, account, consent, failed }) => {
     if (consent || row.state === 'unsupported') return false;
@@ -54,11 +54,11 @@ export function quotaRows(data: WireCockpitData, now: number, managedSubscriptio
     const index = order.indexOf(row.id);
     return index < 0 ? order.length + (positions.get(row.row.id) ?? 0) : index;
   };
-  return [...rows, ...consentRows.map(row => quotaRow(data, 'consent:' + row.id, row, undefined, now))]
+  return [...rows, ...consentRows.map(row => quotaRow(data, 'consent:' + row.id, row, undefined, now, glance))]
     .sort((a, b) => rank(a) - rank(b));
 }
 
-function quotaRow(data: WireCockpitData, id: string, row: WireRow, account: WireAccount | undefined, now: number): QuotaRow {
+function quotaRow(data: WireCockpitData, id: string, row: WireRow, account: WireAccount | undefined, now: number, glance: boolean): QuotaRow {
   const observed = time(account?.observedAt);
   const timeline = account ? account.quotaDisplay : row.quotaDisplay;
   const display = timeline?.filter(entry => !entry.from || time(entry.from) <= now).at(-1);
@@ -76,7 +76,10 @@ function quotaRow(data: WireCockpitData, id: string, row: WireRow, account: Wire
       !(time(row.expiresAt) <= now) && !(time(account.freshUntil) <= now) && currentWindow(account, wire, now);
     const remaining = (retained && beforeDisplayDeadline(wire, now)) || current ? wire.remainingPercent : null;
     const verdict = display?.windows.find(window => window.id === wire.id);
-    const minutes = display || stale || !current ? null : runOutMinutes(data, row.id, account, wire, now);
+    // Glance can give a forecast when its reset is unknown. The Deck requires a known reset.
+    const unknownGlanceReset = glance && !wire.resetsAt;
+    const minutes = (display && !unknownGlanceReset) || stale || !current ? null :
+      runOutMinutes(data, row.id, account, wire, now, unknownGlanceReset);
     const runOut = verdict?.state === 'runs_out' ? time(verdict.runsOutAt) : minutes === null ? null : now + minutes * 60_000;
     return { wire, remaining, reset, runOut,
       full: current && windowIsFull(data, row.id, account, wire, now), pace: stale ? null : forecastPace(data, row.id, account, wire, now) };
