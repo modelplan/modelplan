@@ -3,9 +3,11 @@ package appserver
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/consent"
@@ -180,5 +182,80 @@ func TestB8Owner38LegacyUnsetKeyDescriptorYieldsToTheSignIn(t *testing.T) {
 	}
 	if got := reason("key set"); got == rows.CodeKeyMissing {
 		t.Fatalf("key set: row reason %q", got)
+	}
+}
+
+// AUD-04 (CR-1866-ckpt2): two attempts of the provider-file route, the second interrupted before the collector's own
+// checkpoint, say nothing about the sign-in selected after them: the row waits for its first reading, it did not time out.
+func TestZCodeSignInRowIgnoresAttemptsOfAnotherRoute(t *testing.T) {
+	testenv.IsolateHome(t)
+	t.Setenv("MODELPLAN_READERS", "")
+	t.Setenv("Z_AI_API_KEY", "")
+	home, _ := os.UserHomeDir()
+	put := func(path, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"setting.json", "config.json", "credentials.json"} {
+		put(filepath.Join(home, ".zcode", "v2", name), "{}")
+	}
+	if _, err := consent.EnsureStore(consent.Path()); err != nil {
+		t.Fatal(err)
+	}
+	cache, now := t.TempDir(), time.Now().UTC()
+	writeAttempt := func(name, routeField, route, nextField string, at time.Time) {
+		t.Helper()
+		body, err := json.Marshal(map[string]any{
+			"schemaVersion": 1, "attemptAt": at, routeField: route, nextField: at.Add(5 * time.Minute),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		put(filepath.Join(cache, "observed", name), string(body))
+	}
+	reserve := func(route string, at time.Time) {
+		t.Helper()
+		writeAttempt("reader-attempts/zai.json", "route", route, "nextAttemptAt", at)
+	}
+	writeAttempt("zai-config-v1.json", "attemptRoute", "provider-file", "nextAt", now.Add(-11*time.Minute))
+	reserve("provider-file", now.Add(-time.Minute))
+	b, err := NewSharedBackend(SharedConfig{Detect: func() detect.Report {
+		return detect.Report{Tools: []detect.Tool{{Entry: detect.Entry{ProviderID: "zai", Preferred: "native", ReaderID: "native:zai"}, Detected: true}}}
+	}, Paths: func(a consent.Admission) quota.Paths { return quota.ProductionPathsWithAdmission(cache, "1.0.0", a) },
+		Cleanup: func(string, bool, consent.EraseGuard) error { return nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const login = consent.ScopeZaiAccountUsageSavedLogin
+	state := consent.Capture().State()
+	if _, err := b.Grant(context.Background(), wire.ConsentGrantParams{RequestID: "sign-in", ExpectStoreEpoch: state.StoreEpoch, ExpectGeneration: state.Generation,
+		TextVersion: consent.TextVersion, Allow: []string{login}, Keychain: map[string]wire.KeychainChoice{login: wire.KeychainAllow}}); err != nil {
+		t.Fatal(err)
+	}
+	reason := func() rows.Code {
+		t.Helper()
+		view, err := b.Get(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range view.Projection.Rows {
+			if row.ID == "zai" {
+				return row.Reason.Code
+			}
+		}
+		t.Fatal("no ZCode row")
+		return ""
+	}
+	if got := reason(); got != rows.CodeNotReadYet {
+		t.Fatalf("after attempts of the provider file: %q, want %q", got, rows.CodeNotReadYet)
+	}
+	reserve("saved-login", now.Add(-10*time.Second))
+	if got := reason(); got != rows.CodeTimeout {
+		t.Fatalf("after its own interrupted attempt: %q, want %q", got, rows.CodeTimeout)
 	}
 }

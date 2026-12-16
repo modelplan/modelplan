@@ -57,5 +57,6 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           CODEX_AUTO_REVIEW: ${{ vars.CODEX_AUTO_REVIEW }}
           CODEX_REVIEW_MODE: ${{ vars.CODEX_REVIEW_MODE }}
+          LOCAL_REVIEW_SCOPE: ${{ vars.LOCAL_REVIEW_SCOPE }}
           VERDICT_WATCH_MODE: ${{ vars.VERDICT_WATCH_MODE }}
         run: node scripts/pr-review/codex-request.mjs

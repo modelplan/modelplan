@@ -14,7 +14,7 @@ import { renderHomeUsage } from '../quota-home-usage.js';
 import type { QuotaRow, QuotaWindow } from '../quota.js';
 import type { TE } from '../state.js';
 import { escapeHTML as html, projectedRemaining, tapeHTML } from '../tape.js';
-import { sameLocalDay, subscriptionUsageTotals } from '../usage.js';
+import { countedDay, sameLocalDay, subscriptionUsageTotals } from '../usage.js';
 
 /** A labelled window's line (#1849): the time is always written whole and only the label is cut; the title carries the full sentence. */
 function labelReset(c: TE, label: string, time: string, reset: string, depleted: boolean) {
@@ -241,10 +241,8 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
 }
 
 export function createQuotaPage(): TEPage {
-  let deliveredAt = 0;
   return {
     id: 'quota',
-    onDelivery(now) { deliveredAt = now; },
     render(c, v) {
       const selected = !c.glance ? v.selected : undefined;
       const plan = selected ? observe(c, selected, v.now) || (selected.account?.plan.name ? c.local(selected.account.plan.name) : '') : '';
@@ -253,7 +251,7 @@ export function createQuotaPage(): TEPage {
           `<div class="te-column-labels te-quota-home-labels"><span></span><small>${c.text('fiveHours')}</small><small>${c.text('week')}</small>
             <small data-role="quota-home-usage-header">${tePageNames[v.appearance.locale][1]} · ${teRangeNames[v.appearance.locale][v.range]}</small></div>` : '',
         header: plan ? () => `<small class="te-home-plan" title="${html(plan)}">${html(plan)}</small>` : undefined,
-        get top() { return quotaRowsHTML(c, v.selected, v.visible, v.now, sameLocalDay(new Date(v.now), new Date(deliveredAt))); },
+        get top() { return quotaRowsHTML(c, v.selected, v.visible, v.now, sameLocalDay(new Date(v.now), new Date(countedDay(v.model?.data.calculatedOn)))); },
         get lower() { return conclusions(c, v.selected, [...v.visible], v.now, v.firstRun); },
       };
     },

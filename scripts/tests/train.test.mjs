@@ -184,6 +184,18 @@ test("canary: every hosted macOS leg is required in the train: absent, cancelled
   assert.equal(hostedLegs().length, 15, "sixteen hosted workflows minus the frozen journey");
 });
 
+// D890: transport and sequences no longer run on pull requests, so the train is the first Mac run of them: red, skipped or absent holds it.
+test("D890: the train still requires transport and sequences on a Mac; a red one turns it red", () => {
+  const r = run(A);
+  for (const key of ["transport", "sequences"]) {
+    for (const [over, cls] of [[{ conclusion: "failure" }, "product"], [{ conclusion: "skipped" }, "missing"], [{ absent: true }, "missing"]]) {
+      const v = trainVerdict({ run: r, jobs: jobs(r, { [key]: over }), sha: A });
+      assert.equal(v.state, "fail", key + " " + JSON.stringify(over));
+      assert.deepEqual(v.failed.map((f) => [f.key, f.cls]), [[key, cls]]);
+    }
+  }
+});
+
 // A fake GitHub: routes by path, records writes. gh.app: the gates App view (its own bypass; the only green writer).
 // state.later / state.replace change what a listing of the runs AT a commit returns (a newer run, a rerun of the same id);
 // hooks[name]() runs when that read happens, to move evidence between two reads.
