@@ -134,20 +134,36 @@ public enum DiagnosticsBundle {
 
     /// Zips a staged folder (macOS `ditto`, the Finder's own archive format) to `destination`.
     public static func zip(_ folder: URL, to destination: URL) throws {
+        try zip(folder, to: destination, compress: makeZip)
+    }
+
+    /// One archive write at a time: the Save panel and a direct call can both reach the same destination.
+    private static let writeLock = NSLock()
+
+    /// Compresses into a private staging folder beside `destination` (same volume), then publishes with one atomic
+    /// `rename`, so the previous archive stays whole until a complete replacement exists, even if two writers overlap.
+    static func zip(_ folder: URL, to destination: URL, compress: (URL, URL) throws -> Void) throws {
+        writeLock.lock(); defer { writeLock.unlock() }
         let manager = FileManager.default
-        let partial = destination.deletingLastPathComponent().appendingPathComponent("." + destination.lastPathComponent + ".partial")
-        try? manager.removeItem(at: partial)
+        let staging = destination.deletingLastPathComponent()
+            .appendingPathComponent("." + destination.lastPathComponent + "." + UUID().uuidString + ".staging", isDirectory: true)
+        try manager.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? manager.removeItem(at: staging) }
+        let partial = staging.appendingPathComponent("archive.zip")
+        try compress(folder, partial)
+        guard manager.fileExists(atPath: partial.path) else { throw CocoaError(.fileNoSuchFile) }
+        guard rename(partial.path, destination.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    }
+
+    private static func makeZip(_ folder: URL, to partial: URL) throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
         process.arguments = ["-c", "-k", "--sequesterRsrc", "--keepParent", folder.path, partial.path]
         process.standardInput = FileHandle.nullDevice; process.standardOutput = FileHandle.nullDevice; process.standardError = FileHandle.nullDevice
         try process.run(); process.waitUntilExit()
         guard process.terminationReason == .exit, process.terminationStatus == 0 else {
-            try? manager.removeItem(at: partial)
             throw CocoaError(.fileWriteUnknown)
         }
-        if manager.fileExists(atPath: destination.path) { try manager.removeItem(at: destination) }
-        try manager.moveItem(at: partial, to: destination)
     }
 
     /// Stages into a private temporary folder, zips to `destination`, and removes the staging folder.

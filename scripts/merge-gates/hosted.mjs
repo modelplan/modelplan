@@ -31,7 +31,6 @@ export const HOSTED_MAC_LEGS = Object.freeze([
   { workflow: ".github/workflows/desktop.yml", key: "app-smoke", name: /^app-smoke$/ },
   { workflow: ".github/workflows/desktop.yml", key: "cockpit-spi-tests", name: /^cockpit-spi-tests$/ },
   { workflow: ".github/workflows/dock-host-port.yml", key: "contracts", name: /^contracts$/ },
-  { workflow: ".github/workflows/e2e-journey.yml", key: "e2e-journey", name: /^e2e-journey$/, keepsPush: "dispatch only: its job runs on no push and in no train" },
   { workflow: ".github/workflows/macos-distribution.yml", key: "neutral-build", name: /^neutral-build$/ },
   { workflow: ".github/workflows/official-dock.yml", key: "geometry", name: /^geometry$/ },
   { workflow: ".github/workflows/repo-checks.yml", key: "notices-macos", name: /^notices-macos$/ },

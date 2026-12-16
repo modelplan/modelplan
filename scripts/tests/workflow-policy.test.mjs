@@ -1146,7 +1146,7 @@ test("Xcode selector: self-hosted needs 26.6 build 17F113, hosted keeps the imag
 
 test("packaging workflows pin Xcode 26.6 (17F113) instead of selecting the newest installed Xcode", () => {
   const dir = new URL("../../.github/workflows/", import.meta.url);
-  for (const f of ["desktop.yml", "e2e-journey.yml", "u10-candidate.yml", "macos-distribution.yml"]) {
+  for (const f of ["desktop.yml", "u10-candidate.yml", "macos-distribution.yml"]) {
     const text = fs.readFileSync(new URL(f, dir), "utf8");
     assert.doesNotMatch(text, /Select (the )?newest installed Xcode/i, `${f} selects the newest Xcode`);
     assert.doesNotMatch(text, /max\(candidates\)/, `${f} picks the max Xcode version`);

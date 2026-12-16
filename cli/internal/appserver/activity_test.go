@@ -75,3 +75,33 @@ func TestReportedAtMostOnceAMinute(t *testing.T) {
 		t.Fatal("reported twice")
 	}
 }
+
+// macrevb-1641-1: a permission withdrawn while the observer's sample runs publishes nothing of it,
+// under the old admission or the new one.
+func TestActivityOfAWithdrawnSampleIsNotPublished(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("MODELPLAN_READERS", "")
+	s, err := consent.EnsureStore(consent.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().UTC()
+	b := &SharedBackend{changes: make(chan struct{}, 1)}
+	b.config.Activity = func(_ context.Context, a consent.Admission, _ logindex.Ticket, _ time.Time) []rows.ActivityInput {
+		if _, err := consent.ApplyGrant(consent.Path(), consent.Grant{RequestID: "withdraw", ExpectStoreEpoch: s.StoreEpoch, ExpectGeneration: s.Generation,
+			ConsentTextVersion: consent.TextVersion, Deny: []string{consent.ScopeZaiLocalHistory}}, consent.GrantHooks{}); err != nil {
+			t.Error(err)
+		}
+		return []rows.ActivityInput{{ToolID: "zai", SubscriptionRef: "aaaaaaaaaaaaaaaa", SessionRef: "bbbbbbbbbbbbbbbb", BindingVerified: true, Phase: "model", RecordAt: at, ExpiresAt: at.Add(time.Minute)}}
+	}
+	before := stampOf(consent.Capture().Fence())
+	b.observeActivity(context.Background(), at)
+	after := stampOf(consent.Capture().Fence())
+	if before == after {
+		t.Fatal("setup: the withdrawal was not recorded")
+	}
+	if got := append(b.activityFor(before), b.activityFor(after)...); len(got) != 0 {
+		t.Fatalf("a withdrawn sample was published: %+v", got)
+	}
+}
