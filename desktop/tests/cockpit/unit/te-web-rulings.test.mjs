@@ -2,7 +2,10 @@
 // Design rulings 12-16 (accept-1216/design-rulings-zh.md) for the Full Panel web pages. The number in each test name is the question.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { linkCompiledStudy } from '../compiled-study-link.mjs';
 
+globalThis.document ??= { documentElement: {} };
+linkCompiledStudy();
 const compiled = '../../../cockpit/.tmp/compiled/src/';
 const { conclusions, quotaPace, value } = await import(compiled + 'skins/te/pages/quota.js');
 const { teCopy, teCountdown } = await import(compiled + 'strings/te/common.js');
