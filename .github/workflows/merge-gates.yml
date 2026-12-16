@@ -156,6 +156,8 @@ jobs:
           filter: blob:none
           sparse-checkout: |
             scripts/merge-gates
+            scripts/mac-compile
+            scripts/pr-review
             scripts/ci-ok
             desktop/native/verification
             desktop/native/tools/ci
