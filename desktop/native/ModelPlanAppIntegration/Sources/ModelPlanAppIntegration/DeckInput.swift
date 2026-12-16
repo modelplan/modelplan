@@ -179,7 +179,6 @@ struct DeckTierTarget {
     private var timer: Timer?
     private var observers: [NSObjectProtocol] = []
     private var sleepObserver: NSObjectProtocol?
-    private var disabled = Set<String>()
 
     private var page: WKWebView? { deck.lcd.subviews.first as? WKWebView }
 
@@ -253,14 +252,15 @@ struct DeckTierTarget {
     func update(_ frame: HardwareFrame, previous: HardwareFrame?) {
         guard !suspended else { return }
         let lang: TEControlStrings.Language = deck.controls.presentation?.locale == .en ? .en : .zh
-        disabled = Set(frame.disabled.map(\.partId))
+        let disabled = Set(frame.disabled.map(\.partId))
+        let tourLock = frame.tour?.lockReason
         let reduce = deck.controls.presentation?.reduceMotion == true || deck.controls.presentation?.teMotionOff == true
         knob.reduceMotion = reduce
         lever.reduceMotion = reduce
         let real = frame.currentTier.flatMap { TEEffortLevel(code: $0.rawValue) } ?? knob.real
         let sameView = previous?.context == frame.context && previous?.viewRevision == frame.viewRevision
         let offered = TEEffortLevel.allCases.filter { !disabled.contains("knob-tier-" + $0.code.lowercased()) }
-        let enabled = !disabled.contains("knob") && frame.currentTier != nil && offered.contains(real)
+        let enabled = tourLock == nil && !disabled.contains("knob") && frame.currentTier != nil && offered.contains(real)
         if sameView, let held, let previous {
             let old = previous.legends?.first { $0.partId == held.id }
             let new = frame.legends?.first { $0.partId == held.id }
@@ -277,10 +277,10 @@ struct DeckTierTarget {
         }
         knob.reconcile(preview: preview)
         if let index = frame.sliderPosition, !lever.isDragging, lever.selected != index { lever.setSelected(index) }
-        if let held, disabled.contains(held.id) { cancel(.controlDisabled) }
+        if let held, tourLock != nil || disabled.contains(held.id) { cancel(.controlDisabled) }
         for (id, view) in parts {
             let legend = deck.controls.legends.first { $0.partId == id }
-            let reason = frame.disabled.first { $0.partId == id }?.reason
+            let reason = tourLock ?? frame.disabled.first { $0.partId == id }?.reason
             view.enabled = reason == nil && (view.part.kind != .knob || enabled)
             view.setAccessibilityEnabled(view.enabled)
 

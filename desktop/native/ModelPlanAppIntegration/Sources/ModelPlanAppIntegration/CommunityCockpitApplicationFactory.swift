@@ -523,19 +523,35 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         #endif
         return page
     }
+    /// The shell of a TE page (P2-26): no preference or launch argument chooses it. Where the deck cannot be drawn the
+    /// window keeps the web shell, and the log says why, once per reason.
+    private func nativeDeck(_ appearance: CockpitAppearance, bundle: VerifiedCockpitBundle) -> NativeDeckMount? {
+        do {
+            let deck = try makeDeck(appearance, bundle)
+            deck.input.hapticsEnabled = { [weak self] in self?.teFeel.haptics == true }
+            return deck
+        } catch {
+            let reason = CockpitFailureLog.errorName(error)
+            if nativeDeckRefusals.insert(reason).inserted {
+                recordDeckRefusal("native-deck unavailable reason=\(reason) shell=web")
+            }
+            return nil
+        }
+    }
+    private(set) var nativeDeckRefusals = Set<String>()
+    /// Tests replace these to take a part away and to read the log.
+    var recordDeckRefusal: @MainActor (String) -> Void = { CockpitFailureLog.record($0) }
+    var makeDeck: @MainActor (CockpitAppearance, VerifiedCockpitBundle) throws -> NativeDeckMount = {
+        guard StaticDockPreviewHost.hasTEFont else { throw NativeDeckResources.Failure.font }
+        return try NativeDeckMount(appearance: $0, bundle: $1)
+    }
     func makePage(context: CockpitEngineContext, verified: VerifiedCockpitBundle) -> CockpitWindowController {
         let page=CockpitWindowController(bundle:verified,context:context,appearance:appearance,
             shellSession:shell,anchor:{ [weak self] in self?.anchor?() },
             statusScreen:{ [weak self] in self?.statusScreen?() },openPoint:{ [weak self] in self?.openPoint?() },
             systemSignals:systemSignals?())
-        if UserDefaults.standard.bool(forKey: "teNativeShell") {
-            page.hasSubscriptions = hasSubscriptions
-            page.makeNativeDeck = { [weak self] appearance in
-                guard let deck = NativeDeckMount.make(appearance: appearance, bundle: verified) else { return nil }
-                deck.input.hapticsEnabled = { [weak self] in self?.teFeel.haptics == true }
-                return deck
-            }
-        }
+        page.hasSubscriptions = hasSubscriptions
+        page.makeNativeDeck = { [weak self] in self?.nativeDeck($0, bundle: verified) }
         page.keepClearedPageAfterClose = coordinator?.prewarmEnabled == true
         page.ignitionFrame = { [weak self] in self?.ignitionFrame?() }
         page.widgetFrame = { [weak self] in self?.widgetFrame?() }

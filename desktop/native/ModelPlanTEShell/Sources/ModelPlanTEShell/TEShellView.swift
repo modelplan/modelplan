@@ -13,11 +13,14 @@ public final class TEShellView: MTKView, MTKViewDelegate {
   private let animator: TEShellAnimator
   private var frameState = TEShellAnimator.Frame.rest
   private var ticker: Timer?
+  private let brandMarks: [String: NSImage]?
   private let brandMark = NSImageView(frame: .zero)
 
   public init(scene: TEShellScene, device: MTLDevice? = MTLCreateSystemDefaultDevice(),
-              layout: TELayout.Surface? = nil, clock: TEControlClock = TESystemClock()) throws {
+              layout: TELayout.Surface? = nil, clock: TEControlClock = TESystemClock(),
+              brandMarks: [String: NSImage]? = nil) throws {
     self.scene = scene
+    self.brandMarks = brandMarks
     surface = layout
     animator = TEShellAnimator(clock: clock)
     // On screen the drawable is BGRA; still a non-sRGB format, so the shader's sRGB-encoded values pass through as is.
@@ -57,7 +60,12 @@ public final class TEShellView: MTKView, MTKViewDelegate {
 
   private func loadBrandMark() {
     guard let rect = markRect, let points = Int(exactly: rect.w) else { return }
-    brandMark.image = TEShellVisuals.ringMarkURL(finish: scene.theme, points: points).flatMap { NSImage(contentsOf: $0) }
+    brandMark.image = brandMarks?[scene.theme] ?? Self.brandMark(scene.theme, points: points)
+  }
+
+  /// The ring mark beside the wordmark; nil when its file is missing or unreadable.
+  public static func brandMark(_ theme: String, points: Int, main: Bundle = .main) -> NSImage? {
+    TEShellVisuals.ringMarkURL(finish: theme, points: points, main: main).flatMap { NSImage(contentsOf: $0) }
   }
 
   public override func layout() {
