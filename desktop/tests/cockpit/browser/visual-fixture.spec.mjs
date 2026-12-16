@@ -4,6 +4,7 @@ import {appearance,commands,pageId,sample,shell} from '../fixture.mjs';
 import {renderVisualDeck,visualFixture} from '../visual-fixture.mjs';
 
 for(const locale of ['en','zh-CN'])test(`visual fixture populates the synthetic last-seen strip and test-only faders (${locale})`,async({page})=>{
+ await page.clock.setFixedTime(new Date(2026,10,4,12));
  await page.goto('/?pageId='+pageId);await page.waitForFunction(()=>!!window.modelPlanCockpit);
  const send=commands(),receive=raw=>page.evaluate(raw=>window.modelPlanCockpit.receive(raw),raw);
  // This fixture supplies today's readings, not seven-day history.
