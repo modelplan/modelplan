@@ -16,6 +16,59 @@ import walkthrough as w  # noqa: E402
 import dogfood_seed as d  # noqa: E402
 
 
+class AcceptanceSeedTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.source = json.loads((ROOT / "seed-acceptance.json").read_text())
+        cls.now = datetime.datetime.fromisoformat(cls.source["clock"].replace("Z", "+00:00"))
+
+    def reading(self, scenario):
+        seed = w.acceptance_seed.load_scenario(self.source, scenario)
+        return w.codex_reading(seed, self.now, {"storeEpoch": "synthetic", "generation": 1})
+
+    def test_distinct_reset_times_and_scoped_window(self):
+        codex = self.reading("normal")
+        self.assertEqual(codex["subscriptionRef"], "0000000000000030")
+        self.assertEqual([window["resetsAt"] for window in codex["windows"]],
+                         ["2026-11-04T13:00:00Z", "2026-11-08T12:00:00Z", "2026-11-04T18:00:00Z"])
+        self.assertEqual(codex["windows"][2]["windowMinutes"], 1440)
+        self.assertEqual(codex["windows"][2]["modelIds"], ["model-a"])
+        self.assertIsNone(self.reading("unknown-reset")["windows"][0]["resetsAt"])
+        reset = self.reading("extra-reset")["credits"]
+        self.assertEqual(reset["count"], 1)
+        self.assertEqual(reset["items"][0]["expiresAt"], "2026-11-05T12:00:00Z")
+
+    def test_warning_reading_supports_the_shared_run_out_clock(self):
+        five = self.reading("warning")["windows"][0]
+        observed = datetime.datetime.fromisoformat(five["observedAt"].replace("Z", "+00:00"))
+        reset = datetime.datetime.fromisoformat(five["resetsAt"].replace("Z", "+00:00"))
+        elapsed = datetime.timedelta(minutes=five["windowMinutes"]) - (reset - observed)
+        runs_out = observed + elapsed * (100 - five["usedPercent"]) / five["usedPercent"]
+        self.assertEqual(runs_out, self.now + datetime.timedelta(minutes=30))
+
+    def test_gap_and_exhausted_use_distinct_seeds(self):
+        self.assertEqual(self.reading("exhausted")["windows"][0]["resetsAt"], "2026-11-04T13:00:00Z")
+        self.assertEqual(self.reading("gap")["windows"][0]["resetsAt"], "2026-11-04T15:00:00Z")
+        metered = self.reading("pay-as-you-go")["windows"][0]
+        self.assertEqual(metered["usedPercent"], 100)
+        self.assertTrue(metered["overageAllowed"])
+
+    def test_packaged_profiles_derive_count_and_codex_history_from_shared_source(self):
+        normal = w.acceptance_seed.load_scenario(self.source, "normal")
+        self.assertEqual(len(normal["declared"]), 3)
+        self.assertEqual(len(w.acceptance_seed.load_scenario(self.source, "nine")["declared"]), 8)
+        self.assertEqual(sum(row["inputTokens"] for row in normal["sessions"]), 9_000_000)
+        self.assertEqual(sum(row["inputTokens"] for row in normal["sessions"] if row["minutesAgo"] < 720), 3_000_000)
+        off = w.acceptance_seed.load_scenario(self.source, "readers-off")
+        self.assertTrue(off["readersOff"])
+        self.assertNotIn("codex", off)
+        self.assertFalse(off["walk"]["readingsExpected"])
+        self.assertFalse(w.acceptance_seed.load_scenario(self.source, "empty")["readersOff"])
+        hidden = w.acceptance_seed.load_scenario(self.source, "hidden")
+        self.assertEqual(hidden["files"][0]["json"]["settings"]["subscriptions"]["hiddenIDs"],
+                         [hidden["codex"]["subscriptionRef"]])
+
+
 def ring(name, y):
     return {"id": "dock.subscription." + name, "role": "AXButton", "value": "50%", "frame": [10.0, y, 44.0, 44.0]}
 

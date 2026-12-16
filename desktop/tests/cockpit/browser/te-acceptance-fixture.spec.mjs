@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: MIT
+import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
+import { acceptanceFixture, NOW } from '../acceptance-fixture.mjs';
+import { assertChartOrder } from '../chart-order.mjs';
+import { appearance, commands, pageId } from '../fixture.mjs';
+
+test.use({ timezoneId: 'UTC' });
+
+async function open(page, scenario) {
+  const { data, load } = acceptanceFixture(scenario);
+  await page.setViewportSize({ width: 580, height: 528 });
+  await page.clock.setFixedTime(new Date(NOW));
+  await page.addInitScript(() => {
+    window.webkit = { messageHandlers: { cockpit: { postMessage() {} } } };
+  });
+  await page.goto('/?skin=te&pageId=' + pageId);
+  const send = commands();
+  const receive = async (type, payload) => {
+    const rejection = await page.evaluate(raw => window.modelPlanCockpit.receive(raw)
+      ? null : window.modelPlanCockpit.reject(), send(type, payload));
+    expect(rejection, type + ' message rejection').toBe(null);
+  };
+  await receive('load', { ...load, appearance: { ...appearance, reduceMotion: true } });
+  await receive('visibility', { visible: true, occluded: false, key: true });
+  await receive('display', { data });
+}
+
+for (const scenario of ['normal', 'where', 'warning', 'unknown-reset', 'gap', 'exhausted', 'pay-as-you-go', 'refilled', 'read-failed',
+  'stale', 'extra-reset', 'consent', 'reading', 'empty', 'readers-off', 'one', 'six', 'nine', 'alerts', 'hidden', 'keychain-denied']) {
+  test(`acceptance display accepts ${scenario}`, async ({ page }) => {
+    await open(page, scenario);
+    await expect(page.locator('[data-role=te-deck]')).toBeVisible();
+    if (scenario === 'normal') {
+      const keys = page.locator('[data-role=te-subscription]:not([disabled])');
+      await expect(keys).toHaveCount(4);
+      assertChartOrder(await keys.evaluateAll(nodes => nodes.map(node => ({
+        id: node.getAttribute('aria-label'), pos: node.getBoundingClientRect().y,
+      }))), ['1 · Codex', '2 · Claude Code', '3 · Cursor', '4 · Gemini CLI'], 'acceptance subscription key order');
+      await expect(page.getByRole('row').filter({ hasText: 'Codex' })).toContainText('79%');
+    }
+    if (scenario === 'hidden') {
+      await expect(page.getByRole('button', { name: /Codex/ })).toHaveCount(0);
+    }
+  });
+}
+
+test('normal renders today’s clock, ordered hours and per-subscription model usage', async ({ page }) => {
+  await open(page, 'normal');
+  await page.getByRole('button', { name: 'Usage', exact: true }).click();
+  const bars = page.locator('[data-role=te-usage-bar]');
+  await expect(bars).toHaveCount(24);
+  await expect(bars.nth(12)).toHaveAttribute('data-current', 'true');
+  await expect(bars.nth(13)).toHaveAttribute('data-future', 'true');
+  assertChartOrder(await bars.evaluateAll(nodes => nodes.map((node, index) => ({
+    id: String(index), pos: node.getBoundingClientRect().x,
+  }))), Array.from({ length: 24 }, (_, index) => String(index)), 'today’s hour order');
+  await page.getByRole('button', { name: '1 · Codex' }).click();
+  await expect(page.locator('[data-role=te-usage-rows]')).toContainText('Alpha');
+});
+
+test('Where shows the four synthetic sessions and their 20K project', async ({ page }) => {
+  await open(page, 'where');
+  await page.getByRole('button', { name: 'Where', exact: true }).click();
+  const sessions = page.locator('[data-role=te-where-sessions]');
+  for (const name of ['codex', 'claude', 'cursor', 'gemini']) {
+    await expect(sessions).toContainText(name + ' work');
+  }
+  await expect(page.locator('[data-role=te-where-projects]')).toContainText('20K');
+});
+
+test('the weekly reminder is unread on first open', async ({ page }) => {
+  await open(page, 'alerts');
+  const key = page.locator('[data-role=te-alert]');
+  await expect(key).toHaveAttribute('data-unread', /^[1-9]\d*$/);
+  await key.press('Enter');
+  await expect(page.locator('[data-role=te-reminder-list]')).toContainText('Codex');
+});

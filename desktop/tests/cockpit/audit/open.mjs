@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
-// Opens the built TE skin on one fixture for the product audit (D863). Same scenes, mutators and wire commands as the fidelity harness and the
+// Opens the built TE skin on one fixture for the product audit (D863). Same scenes and wire commands as the fidelity harness and the
 // browser specs; it works on any Playwright page (the PR shard's spec and the nightly runner share it), with the clock fixed and Reduce Motion on.
 import { appearance, commands, pageId, shell } from '../fixture.mjs';
-import { scenes, mutators, NOW } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
+import { scenes, NOW } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
+import { acceptanceFixture } from '../acceptance-fixture.mjs';
 import { FIXTURES } from '../fidelity/fixtures.mjs';
 
 const running = FIXTURES.normal.skin.mut;
@@ -11,8 +12,7 @@ const tokens = total => ({ total, input: total, output: 0, cacheRead: 0, cacheWr
 
 /** A canary project in the usage history and the recent sessions of some sources: if its text reaches the screen, that source's data leaked. */
 function withCanary(data, sources) {
-  const rich = mutators.rich(data);
-  const usage = rich.history.usage;
+  const usage = data.history.usage;
   const now = '2026-11-04T11:55:00Z', start = '2026-11-04T10:01:00Z';
   const template = structuredClone(usage.today.projects[0]);
   for (const range of ['today', 'recent7d', 'recent30d']) {
@@ -23,8 +23,8 @@ function withCanary(data, sources) {
     if (secret.length) block.projects.push({ ...template, ref: 'canary', label: CANARY, sessions: secret.length, sources, firstObservedAt: start, lastObservedAt: now, tokens: tokens(9_000_000) });
     if (secret.length === block.sessions.length) block.projects = block.projects.filter(p => p.ref === 'canary');
   }
-  for (const s of rich.details.recentSessions) if (sources.includes(s.source)) s.projectLabel = CANARY;
-  return rich;
+  for (const s of data.details.recentSessions) if (sources.includes(s.source)) s.projectLabel = CANARY;
+  return data;
 }
 const unconsent = row => Object.assign(row, { consent: 'unset', state: 'needs_consent', accounts: [], vendorKey: null });
 
@@ -56,6 +56,9 @@ export const SCENARIOS = {
   } },
   'zcode-peak': { label: 'ZCode inside a confirmed peak window', scene: 'default', mut: d => {
     const data = running(d);
+    // The audit-only peak uses the ZCode row from the shared set.
+    const [zcode] = acceptanceFixture('nine').data.projection.rows.filter(row => row.id === 'zcode');
+    data.projection.rows.push(zcode);
     data.details.peaks = [{ rowId: 'zcode', startsAt: '2026-11-04T11:00:00Z', endsAt: '2026-11-04T15:00:00Z', status: 'confirmed' }];
     return data;
   } },
@@ -72,8 +75,8 @@ export async function openState(page, base, scenario, { finish = 'silver', lang 
   await page.clock.setFixedTime(new Date(NOW));
   await page.addInitScript(() => { window.sent = []; window.webkit = { messageHandlers: { cockpit: { postMessage: r => window.sent.push(JSON.parse(r)) } } }; });
   const spec = SCENARIOS[scenario];
-  const sc = scenes[spec.scene]();
-  const data = spec.mut ? spec.mut(sc.data) : sc.data;
+  const sc = spec ? scenes[spec.scene]() : acceptanceFixture(scenario);
+  const data = spec?.mut ? spec.mut(sc.data) : sc.data;
   await page.goto(base + '/?skin=te&pageId=' + pageId + '&form=' + form);
   const send = commands();
   const rc = (t, p) => page.evaluate(r => window.modelPlanCockpit.receive(r), send(t, p));

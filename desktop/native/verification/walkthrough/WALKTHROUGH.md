@@ -190,3 +190,15 @@ wrong order or emphasis, stale wording, decision conformance) and has one review
 owner-report rows that block the next owner build until they are fixed or deferred. That part lives with the
 coordinator, not in this repository, because the approved designs are private.
 
+
+### Beta.5 acceptance data
+
+Use `--seed desktop/native/verification/walkthrough/seed-acceptance.json` with
+`--acceptance-case CASE` and the applicable `--steps` when running an acceptance
+profile. The browser adapter imports the same seed. The reference clock is
+fixed in the browser and relative to launch in the package. The package
+adapter writes Codex readings and rollouts, local declarations, and the
+synthetic reset announcement and saved visibility. Its declared plans exercise account count and
+ordering. Provider-specific failures and pay-as-you-go, live refresh, the
+forecast with an unknown reset, and multi-provider history still require
+native seeding and evidence before this profile can certify the answer sheet.

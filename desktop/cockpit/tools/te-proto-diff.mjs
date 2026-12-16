@@ -14,7 +14,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { STYLE_PROPS, diffBox, diffStyles, applyExplained, verdict, renderReport, interactionMissing } from './te-proto-diff-lib.mjs';
-import { scenes, mutators, NOW } from './te-proto-diff-scenes.mjs';
+import { scenes, NOW } from './te-proto-diff-scenes.mjs';
 import { appearance, commands, pageId, shell } from '../../tests/cockpit/fixture.mjs';
 import { withEffortComparisons } from '../../tests/cockpit/te-comparison-fixture.mjs';
 
@@ -36,8 +36,8 @@ const DSF = Number(arg('dsf', '1'));   // device scale of the renders; 2 for cri
 const STATES = {
   'quota-4plans': { proto: { steps: [] }, impl: { scene: 'default', steps: [] } },
   'quota-single': { proto: { steps: [{ keys: [5] }] }, impl: { scene: 'default', steps: [{ click: '[data-role=te-subscription]' }, { wait: 500 }] } },
-  'usage-7d': { proto: { steps: [{ keys: [12, 1] }] }, impl: { scene: 'default', mut: 'rich', steps: [{ key: 'Meta+2' }, { wait: 500 }] } },
-  'where-all': { proto: { steps: [{ keys: [13] }] }, impl: { scene: 'default', mut: 'rich', steps: [{ key: 'Meta+3' }, { wait: 500 }] } },
+  'usage-7d': { proto: { steps: [{ keys: [12, 1] }] }, impl: { scene: 'default', steps: [{ key: 'Meta+2' }, { wait: 500 }] } },
+  'where-all': { proto: { steps: [{ keys: [13] }] }, impl: { scene: 'where', steps: [{ key: 'Meta+3' }, { wait: 500 }] } },
   'models-ladder': { proto: { steps: [{ keys: [14] }] }, impl: { scene: 'default', steps: [{ key: 'Meta+4' }, { wait: 600 }] } },
   'knob-preview': { proto: { steps: [{ eval: 'D14.knob(-1)' }] }, impl: { scene: 'default', steps: [{ hover: '[data-role=te-dial]' }, { key: 'ArrowLeft' }, { wait: 500 }] } },
   'quota-tape': { proto: { steps: [{ eval: 'D14.tapeTo(4)' }] }, impl: { scene: 'default', steps: [{ hover: '[data-role=quota-tape]' }, { key: 'ArrowRight' }, { key: 'ArrowRight' }, { key: 'ArrowRight' }, { wait: 300 }] } },
@@ -122,8 +122,7 @@ async function implSide(browser, base, state, theme) {
   const ctx = await browser.newContext({ viewport: { width: 580, height: 528 }, deviceScaleFactor: DSF });
   const page = await ctx.newPage();
   const sc = scenes[j.scene]();
-  const delivery = j.mut ? mutators[j.mut](sc.data) : sc.data;
-  const data = delivery.details?.publication ? withEffortComparisons(delivery) : delivery;
+  const data = sc.data.details?.publication ? withEffortComparisons(sc.data) : sc.data;
   await page.clock.setFixedTime(new Date(NOW));
   await page.addInitScript(() => { window.sent = []; window.webkit = { messageHandlers: { cockpit: { postMessage: (r) => window.sent.push(JSON.parse(r)) } } }; });
   await page.goto(base + '/?skin=te&pageId=' + pageId);
