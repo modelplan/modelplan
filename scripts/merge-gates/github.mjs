@@ -21,17 +21,17 @@ export function client({ token, repo, api = "https://api.github.com" }) {
   const jobMemo = new Map();
   const jobFlight = new Map();
   const jobUses = new Map();
-  async function req(method, path, body) {
+  async function req(method, path, body, retry = true) {
     const url = path.startsWith("http") ? path : `${api}/repos/${repo}${path}`;
     for (let attempt = 0, waited = false; ; attempt++) {
       stats.requests++;
       const r = await fetch(url, { method, headers, body: body ? JSON.stringify(body) : undefined });
-      if (r.status >= 500 && attempt < 2) { await new Promise((ok) => setTimeout(ok, 2000 * (attempt + 1))); continue; }
+      if (retry && r.status >= 500 && attempt < 2) { await new Promise((ok) => setTimeout(ok, 2000 * (attempt + 1))); continue; }
       if (!r.ok) {
         const text = (await r.text()).slice(0, 200);
         if (isRateLimit(r.status, r.headers, text)) {
           const secs = resetSeconds(r.headers);
-          if (!waited && shouldWait(secs)) { waited = true; await new Promise((ok) => setTimeout(ok, (secs + 1) * 1000)); continue; }
+          if (retry && !waited && shouldWait(secs)) { waited = true; await new Promise((ok) => setTimeout(ok, (secs + 1) * 1000)); continue; }
           const resetAt = secs == null ? null : new Date(Date.now() + secs * 1000).toISOString();
           throw new RateLimitError(`${method} ${path}: HTTP ${r.status} rate limit exceeded${resetAt ? `, budget resets at ${resetAt}` : ""}${rateLimitNote(r.headers)}`, resetAt);
         }
@@ -119,7 +119,7 @@ export function client({ token, repo, api = "https://api.github.com" }) {
     }
     return moved;
   }
-  const post = async (path, body) => (await req("POST", path, body)).json;
+  const post = async (path, body, { retry = true } = {}) => (await req("POST", path, body, retry)).json;
   const patch = async (path, body) => (await req("PATCH", path, body)).json;
   // GraphQL (D488 reads the merge queue); a response with errors throws, like a failed REST call.
   async function graphql(query, variables = {}) {
