@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Design rulings 12-16 (accept-1216/design-rulings-zh.md) for the Full Panel web pages. The number in each test name is the question.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { linkCompiledStudy } from '../compiled-study-link.mjs';
 
@@ -8,6 +9,7 @@ globalThis.document ??= { documentElement: {} };
 linkCompiledStudy();
 const compiled = '../../../cockpit/.tmp/compiled/src/';
 const { conclusions, quotaPace, value } = await import(compiled + 'skins/te/pages/quota.js');
+const { quotaRows } = await import(compiled + 'skins/te/quota.js');
 const { teCopy, teCountdown } = await import(compiled + 'strings/te/common.js');
 const { teGapSpan } = await import(compiled + 'strings/te/quota.js');
 const { usageNumber } = await import(compiled + 'skins/te/usage-data.js');
@@ -72,6 +74,24 @@ test('Q23: a run-out time before the gap ends wins over a pace of on_track', () 
   const late = other('b', 'Beta', { pace: 'on_track', runOut: now + 4 * HOUR });
   assert.equal(gapText(gapPage('en', [exhausted(), early, late])), 'Available through the gap: Beta (at current pace)');
   assert.equal(gapText(gapPage('en', [exhausted(), early])), 'No subscription lasts through the gap (at current pace)');
+});
+
+test('Q23: a run-out the engine names still counts in the gap list when the reset is unknown', () => {
+  const capture = JSON.parse(readFileSync(new URL('../../../../schema/app-cli/captures/rows-window-deadlines.json', import.meta.url), 'utf8')).result.data.projection;
+  const kimi = structuredClone(capture.rows.find(item => item.id === 'kimi')), account = kimi.accounts[0];
+  const weekly = { ...account.windows.find(item => item.role === 'weekly'), current: true, validUntil: '2099-01-01T00:00:00Z' };
+  for (const key of ['resetsAt', 'displayUntil', 'displayEnds', 'nextChangeAt']) delete weekly[key];
+  Object.assign(kimi, { state: 'fresh', expiresAt: '2099-01-01T00:00:00Z' });
+  Object.assign(account, { valueState: 'current', subscriptionRef: 'kimi-ref', freshUntil: '2099-01-01T00:00:00Z', observedAt: new Date(now).toISOString(), windows: [weekly] });
+  delete account.lastFailure;
+  const gapText20 = minutes => {
+    const forecast = { source: 'kimi', subscriptionRef: 'kimi-ref', windowId: weekly.id, pace: 'tight', runsOutAt: new Date(now + minutes * 60_000).toISOString() };
+    const [read] = quotaRows({ projection: { ...capture, rows: [kimi] }, subscriptions: [], details: { forecasts: [forecast] } }, now);
+    assert.equal(read.windows[0].runOut, null, 'the Full Panel writes no warning without a reset');
+    return gapText(gapPage('en', [row('codex', 'Codex', [win(five, { remaining: 0, reset: now + 20 * 60_000 })]), read]));
+  };
+  assert.match(gapText20(40), /^Available through the gap: Kimi/);
+  assert.equal(gapText20(10), 'No subscription lasts through the gap (at current pace)');
 });
 
 test('Q23: nobody lasts, but every forecast is known: say so with the pace basis', () => {

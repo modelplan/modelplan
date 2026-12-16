@@ -15,6 +15,8 @@ export interface QuotaWindow {
   remaining: number | null;
   reset: number;
   runOut: number | null;
+  /** The engine's run-out time also when the reset is unknown: the Full Panel writes no warning then, but the gap list still needs it. */
+  forecastAt?: number | null;
   full: boolean;
   /** The engine's pace for this window (null when it has no current forecast). Only the engine decides it lasts to its reset. */
   pace: 'tight' | 'on_track' | 'surplus' | 'exhausted' | 'full' | null;
@@ -71,8 +73,11 @@ function quotaRow(data: WireCockpitData, id: string, row: WireRow, account: Wire
     const current = !failed && row.state === 'fresh' &&
       !(time(row.expiresAt) <= now) && !(time(account.freshUntil) <= now) && currentWindow(account, wire, now);
     const remaining = (retained && beforeDisplayDeadline(wire, now)) || current ? wire.remainingPercent : null;
-    const minutes = stale || !current ? null : runOutMinutes(data, row.id, account, wire, now, unknownReset);
-    return { wire, remaining, reset, runOut: minutes === null ? null : now + minutes * 60_000,
+    const runsOut = (withoutReset: boolean) => {
+      const minutes = stale || !current ? null : runOutMinutes(data, row.id, account, wire, now, withoutReset);
+      return minutes === null ? null : now + minutes * 60_000;
+    };
+    return { wire, remaining, reset, runOut: runsOut(unknownReset), forecastAt: runsOut(true),
       full: current && windowIsFull(data, row.id, account, wire, now), pace: stale ? null : forecastPace(data, row.id, account, wire, now) };
   });
   const workingUntil = !account || consent ? null : accountWorkingUntil({

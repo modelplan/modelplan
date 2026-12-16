@@ -116,11 +116,14 @@ export function gapStart(window: QuotaWindow, row: QuotaRow, now: number) {
   return start !== null && start < window.reset ? start : null;
 }
 
+const runsOutAt = (window: QuotaWindow) => window.forecastAt ?? window.runOut;
+
 /** Q23: does this window last until `until`? Only the engine's word counts: full, its run-out time when it names one (a pace
     of on_track can still carry one), else a pace of on_track / surplus / full. */
 function lastsThrough(candidate: QuotaWindow, until: number) {
   if (candidate.full) return true;
-  if (candidate.runOut !== null) return candidate.runOut >= until;
+  const at = runsOutAt(candidate);
+  if (at !== null) return at >= until;
   return candidate.pace === 'on_track' || candidate.pace === 'surplus' || candidate.pace === 'full';
 }
 
@@ -140,7 +143,7 @@ function gapCover(c: TE, row: QuotaRow, window: QuotaWindow, now: number) {
     }
     // A window with room left but no forecast cannot be called either way. A used-up window is known not to last.
     else if (readings.some(candidate => !lastsThrough(candidate, window.reset) && (candidate.remaining ?? 0) > 0 &&
-      candidate.pace === null && candidate.runOut === null)) unknown = true;
+      candidate.pace === null && runsOutAt(candidate) === null)) unknown = true;
   }
   // Subscription order (the number keys); pay-as-you-go ones last.
   const ordered = [...covering.filter(other => !payAsYouGo(c, other, now)), ...covering.filter(other => payAsYouGo(c, other, now))];
