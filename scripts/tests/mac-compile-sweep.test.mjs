@@ -17,6 +17,12 @@ test("sweep: a ready native PR with no mac-compile status or run gets one dispat
   assert.equal(plan({ trigger: [{ status: "completed", created_at: old }] }), "compile", "an old trigger run does not hide a missing compile");
 });
 
+test("1932: the sweep covers a shared Swift package without a native trigger", () => {
+  const files = [{ filename: "clients/swift/ModelPlanWire/Sources/ModelPlanWire/Generated.swift" }];
+  assert.equal(plan({ files }), "compile");
+  assert.equal(plan({ files, runs: [{ display_title: `mac-compile PR #1129 @ ${H}`, status: "queued" }] }), "none");
+});
+
 test("sweep: leaves alone what is not missing or not its business", () => {
   assert.equal(plan({ pr: pr({ draft: true }) }), "none");
   assert.equal(plan({ pr: pr({ base: { ref: "other", repo: { full_name: "modelplan/modelplan" } } }) }), "none");
