@@ -409,7 +409,7 @@ private let glanceRest: [TEGlanceRow] = [
         late += rig.send(.tick, after: 1)
         late += rig.run(for: 60)
         XCTAssertEqual(late, [])
-        XCTAssertEqual(rig.machine.phase, .hidden); XCTAssertFalse(rig.machine.isVisible); XCTAssertNil(rig.machine.nextDeadline)
+        XCTAssertEqual(rig.machine.phase, .hidden); XCTAssertFalse(rig.machine.isShown); XCTAssertNil(rig.machine.nextDeadline)
         // It also does not hand the focus back into a Mac that just woke.
         XCTAssertNil(rig.machine.returnFocus)
     }

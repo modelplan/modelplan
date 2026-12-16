@@ -147,7 +147,7 @@ struct TEGlanceMachine {
 
     init() {}
 
-    var isVisible: Bool {
+    var isShown: Bool {
         switch phase {
         case .waiting, .open: return true
         case .moving(let opening, _, _, _, _): return opening
@@ -198,11 +198,11 @@ struct TEGlanceMachine {
             guard case .waiting = phase, ticket == generation else { return [] }
             return beginMove(opening: true, from: 0, now)
         case .surfacesChanged:
-            guard isVisible else { return [] }
+            guard isShown else { return [] }
             requestedSequence += 1
             return [.requestSurfaces(generation: generation, sequence: requestedSequence)]
         case let .surfaces(ticket, sequence, newRows, newRest):
-            guard isVisible, ticket == generation, sequence > appliedSequence else { return [] }
+            guard isShown, ticket == generation, sequence > appliedSequence else { return [] }
             return apply(sequence, newRows, newRest)
         case let .pointerDown(row, primary): return pointerDown(row, primary)
         case let .pointerMoved(down): return pointerMoved(down)
@@ -212,7 +212,7 @@ struct TEGlanceMachine {
         case let .escape(pageTakesIt):
             // D26 7.2: Esc while pulling = spring back, and nothing else.
             if press != nil { return cancelPress(now) }
-            guard isVisible, !pageTakesIt else { return [] }
+            guard isShown, !pageTakesIt else { return [] }
             return [.route(.glanceEscape)]
         case .commandReturn: return command(.glanceToDeck, now)
         case .commandW, .clickAway: return command(.glanceDismiss, now)
@@ -421,7 +421,7 @@ struct TEGlanceMachine {
 
     /// A newer form command (⌘↩, ⌘W, a click away): the pull is void at once, whatever the coordinator then decides.
     private mutating func command(_ entry: TEEntry, _ now: Double) -> [TEGlanceEffect] {
-        guard isVisible else { return [] }
+        guard isShown else { return [] }
         return cancelPress(now) + [.route(entry)]
     }
 
