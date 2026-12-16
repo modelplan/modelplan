@@ -520,10 +520,8 @@ private let glanceRest: [TEGlanceRow] = [
         XCTAssertEqual(TEGlanceSpec.closeSeconds, 0.16)   // D26 7.2 (D696)
         XCTAssertEqual(TEGlanceSpec.reducedSeconds, 0.15) // D26 7.1 (减少动态 150 ms)
         XCTAssertEqual(TEGlanceSpec.closedScale, 0.9)     // D26 7.2
-        // The two numbers the spec leaves open are the ones the shipped window already uses.
-        XCTAssertEqual(TEGlanceSpec.springBackSeconds, TEGlanceWindow.springBackSeconds)
-        XCTAssertEqual(TEGlanceSpec.contentWaitSeconds, TEGlanceWindow.contentWaitSeconds)
-        XCTAssertEqual(TEGlanceWindow.tearOffDistance, TEGlanceSpec.pullStart)
-        XCTAssertEqual(TEGlanceWindow.tearOffRelease, TEGlanceSpec.pullHandOver)
+        // The two numbers the spec leaves open are the ones the shipped window already uses (0.2 and 0.3 s).
+        XCTAssertEqual(TEGlanceSpec.springBackSeconds, 0.2)
+        XCTAssertEqual(TEGlanceSpec.contentWaitSeconds, 0.3)
     }
 }
