@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -58,12 +59,28 @@ class AcceptanceSeedTests(unittest.TestCase):
         self.assertEqual(len(normal["declared"]), 3)
         self.assertEqual(len(w.acceptance_seed.load_scenario(self.source, "nine")["declared"]), 8)
         self.assertEqual(sum(row["inputTokens"] for row in normal["sessions"]), 9_000_000)
-        self.assertEqual(sum(row["inputTokens"] for row in normal["sessions"] if row["minutesAgo"] < 720), 3_000_000)
+        self.assertEqual(sum(row["inputTokens"] for row in normal["sessions"] if row["localDay"] == 0), 3_000_000)
         off = w.acceptance_seed.load_scenario(self.source, "readers-off")
         self.assertTrue(off["readersOff"])
         self.assertNotIn("codex", off)
         self.assertFalse(off["walk"]["readingsExpected"])
         self.assertFalse(w.acceptance_seed.load_scenario(self.source, "empty")["readersOff"])
+        self.addCleanup(time.tzset)
+        with mock.patch.dict(os.environ):
+            for zone in ("UTC", "Asia/Shanghai", "America/Los_Angeles"):
+                os.environ["TZ"] = zone
+                time.tzset()
+                for clock in ("00:20", "06:00", "12:00", "23:50"):
+                    now = datetime.datetime.fromisoformat("2026-11-04T" + clock).astimezone()
+                    totals = {}
+                    for row in normal["sessions"]:
+                        start = d.seed_session_start(row, now)
+                        end = start + datetime.timedelta(seconds=d.rollout_seconds(row))
+                        self.assertLessEqual(end, now)
+                        day = (end.astimezone().date() - now.date()).days
+                        self.assertEqual(start.astimezone().date(), end.astimezone().date())
+                        totals[day] = totals.get(day, 0) + row["inputTokens"]
+                    self.assertEqual(totals, {-5: 4_000_000, -1: 2_000_000, 0: 3_000_000}, (zone, clock))
         hidden = w.acceptance_seed.load_scenario(self.source, "hidden")
         self.assertEqual(hidden["files"][0]["json"]["settings"]["subscriptions"]["hiddenIDs"],
                          [hidden["codex"]["subscriptionRef"]])

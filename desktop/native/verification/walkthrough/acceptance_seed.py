@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: MIT
 """Adapt the shared acceptance scenario to the packaged walk's synthetic HOME."""
-import datetime
 
 
 def load_scenario(seed, name):
@@ -79,10 +78,9 @@ def load_scenario(seed, name):
         native["sessions"] = [{"model": "model-a", "cwd": "~/Workshop", "minutesAgo": 5,
                                "inputTokens": seed["whereTokens"][0]}]
     else:
-        clock = datetime.datetime.fromisoformat(seed["clock"].replace("Z", "+00:00"))
         native["sessions"] = [
             {"model": record["model"], "cwd": "~/Workshop",
-             "minutesAgo": (clock.hour - record["hour"] - 24 * record["day"]) * 60,
+             "localDay": record["day"], "localHour": record["hour"],
              "inputTokens": record["priced"] + record.get("unpriced", 0)}
             for record in seed["usageLedger"] if record["account"] == 0
         ]
