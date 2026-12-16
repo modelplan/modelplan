@@ -127,6 +127,7 @@ test('only an input of the v1 schema reaches the page', () => {
     { ...commit(1), extra: true }, commit(-1), commit(1.5), commit(1, ''), { kind: 'press', partId: 'key-next', pointerGen: 1 }, { kind: 'commit', partId: 'key-next' },
     { kind: 'slider', partId: 'range-lever', phase: 'committed', position: 3 }, { kind: 'knobStep', partId: 'knob', tier: 'XL' },
     { kind: 'key', key: 'l', code: 'KeyL', modifiers: ['hyper'], isRepeat: false },
+    { kind: 'lockedKeyHint', partId: '' },
   ];
   for (const event of bad) {
     assert.equal(f.receive(f.input(event)), false, JSON.stringify(event));
@@ -135,7 +136,10 @@ test('only an input of the v1 schema reaches the page', () => {
   assert.equal(f.receive(f.send('hardware', { visible: true, occluded: false, input: { context: CONTEXT, viewRevision: 3, event: commit(1) } })), false, 'no key state');
   assert.deepEqual(f.taken, []);
   const shapes = JSON.parse(JSON.stringify(definitions.HardwareInputEvent.oneOf)).map(choice => choice.$ref);
-  assert.equal(shapes.length, 11);
+  assert.equal(shapes.length, 12);
+  const hint = { kind: 'lockedKeyHint', partId: 'key-next' };
+  assert.equal(f.receive(f.input(hint)), true);
+  assert.deepEqual(f.taken, [{ ...hint, active: true }]);
   assert.equal(conforms({ kind: 'focusChanged' }, { $ref: '#/$defs/HardwareInputEvent' }, definitions), true);
 });
 

@@ -1913,23 +1913,36 @@ for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) {
     const { receive } = await open(page, theme, { appearance: { ...appearance, theme, locale, reduceMotion: true } });
     for (const [ms, en, zh] of [[(4 * 60 + 59) * 60_000, '4h 59m', '4时59分'], [(6 * 24 + 23) * 3_600_000, '6d 23h', '6天23时']]) {
       const data = quotaHomeDesignFixture();
-      const extra = data.projection.rows[0].accounts[0].windows.find(window => window.id === 'extra');
+      const account = data.projection.rows[0].accounts[0];
+      const extra = account.windows.find(window => window.id === 'extra');
+      const primary = account.windows[ms <= 5 * 3_600_000 ? 0 : 1];
+      // A current, tighter specialty is shown in the All view. Keep the next column occupied.
+      Object.assign(extra, {
+        role: primary.role, durationSeconds: primary.durationSeconds, remainingPercent: 12,
+        label: { en: 'Extra model capacity for extended workloads', zh: '专项型号可用额度适用于扩展工作负载' },
+      });
       extra.resetsAt = extra.validUntil = new Date(now.valueOf() + ms).toISOString();
       expect(await receive('display', { data })).toBe(true);
-      const line = page.locator('.te-label-reset').first();
+      const line = page.locator('.te-top [data-lcd-key="0"] [data-reading$=":extra"] .te-label-reset');
       const time = locale === 'en' ? en : zh;
-      await expect(line.locator('.te-label-time')).toContainText(time);
-      await expect(line).toHaveAttribute('title', /\S+ · .*\S/);
-      expect(await line.getAttribute('title')).toContain(time);
-      // the time is not cut, and it stays clear of the next column
+      await expect(line.locator('.te-label-time')).toHaveText(locale === 'en' ? `· In ${time}` : `· ${time}后`);
+      const label = locale === 'en' ? extra.label.en : extra.label.zh;
+      await expect(line).toHaveAttribute('title', locale === 'en' ? `${label} · In ${time}` : `${label} · ${time}后`);
       const box = await line.evaluate(node => {
-        const name = node.querySelector('.te-label-time'), cell = node.closest('.te-home-quota-cell');
-        const next = cell.nextElementSibling;
-        return { cut: name.scrollWidth > name.clientWidth, right: name.getBoundingClientRect().right,
-          nextLeft: next ? next.getBoundingClientRect().left : Infinity, shown: !/Resets|恢复/.test(node.textContent) };
+        const time = node.querySelector('.te-label-time');
+        const label = node.querySelector('.te-label-name');
+        const next = node.closest('.te-home-quota-cell').nextElementSibling;
+        return {
+          labelCut: label.scrollWidth > label.clientWidth && getComputedStyle(label).textOverflow === 'ellipsis',
+          timeCut: time.scrollWidth > time.clientWidth,
+          right: time.getBoundingClientRect().right,
+          lineRight: node.getBoundingClientRect().right,
+          nextLeft: next.getBoundingClientRect().left,
+        };
       });
-      expect(box.cut).toBe(false);
-      expect(box.shown).toBe(true);
+      expect(box.labelCut).toBe(true);
+      expect(box.timeCut).toBe(false);
+      expect(box.right).toBeLessThanOrEqual(box.lineRight + 0.5);
       expect(box.right + 8).toBeLessThanOrEqual(box.nextLeft + 0.5);
     }
   });
@@ -2025,8 +2038,11 @@ test.describe('P2-58 Deck forecasts', () => {
     await expect(conclusion.locator('.te-badge')).toHaveCount(0);
     await expect(conclusion.locator('small')).toHaveCSS('font-size', '11px');
     await expect(conclusion.locator('[data-role=deck-run-out]')).toHaveCSS('font-size', '14px');
-    const parts = await conclusion.locator('b, [data-role=deck-run-out], small').evaluateAll(nodes =>
-      nodes.map((node, index) => ({ id: ['name', 'event', 'basis'][index], pos: node.getBoundingClientRect().left })));
+    const parts = await conclusion.locator(':scope > b, :scope > [data-role=deck-run-out], :scope > small').evaluateAll(nodes =>
+      nodes.map(node => ({
+        id: node.matches('b') ? 'name' : node.matches('small') ? 'basis' : 'event',
+        pos: node.getBoundingClientRect().left,
+      })));
     assertChartOrder(parts, ['name', 'event', 'basis'], 'D759 run-out line');
     const usage = page.getByRole('row').filter({ hasText: 'Codex' }).locator('[data-role=quota-home-usage]');
     await expect(usage).toContainText('561 K tokens');
