@@ -48,7 +48,9 @@ export function consentLocationsHTML(c: TE, tool: string) {
     const label = sourceLabel(c, tool, location, true);
     return label ? `<small title="${html(sourceLabel(c, tool, location, false) ?? label)}">${html(label)}</small>` : '';
   });
-  return labels.join('') || `<small>${teConsentWords[c.appearance.locale].unknownSource}</small>`;
+  const words = teConsentWords[c.appearance.locale];
+  // The short form fits the Glance row (one 11 pt line, no ellipsis); the full sentence stays in the tooltip and the consent panel.
+  return labels.join('') || `<small title="${html(words.unknownSource)}">${words.unknownSourceShort}</small>`;
 }
 
 export function focusedConsentHTML(c: TE) {

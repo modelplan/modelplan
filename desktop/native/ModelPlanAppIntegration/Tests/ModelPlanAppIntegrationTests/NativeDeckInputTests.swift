@@ -1,0 +1,501 @@
+// SPDX-License-Identifier: MIT
+import AppKit
+import WebKit
+import ModelPlanCockpitWeb
+import ModelPlanShellInterface
+import ModelPlanTEShell
+import XCTest
+@testable import ModelPlanAppIntegration
+
+@MainActor final class NativeDeckInputTests: XCTestCase {
+    func testCommitRequiresReleaseAndStaysCancelledAfterSlidingBack() throws {
+        let deck = try NativeDeckMount(appearance: .init(theme: .day, locale: .en, profile: .full, skin: .teSilver))
+        var events = [HardwareInputEvent]()
+        deck.onInput = { events.append($0.event) }
+        var sequence = 0
+        deck.nextPointer = { sequence += 1; return sequence }
+        deck.apply(.init(context: "a", viewRevision: 1, lamps: [], disabled: [], a11ySummary: "Reading"))
+        let key = try XCTUnwrap(deck.input.parts["key-close"])
+        XCTAssertEqual(key.accessibilityRole(), .button)
+        let center = CGPoint(x: key.bounds.midX, y: key.bounds.midY)
+        deck.input.begin(key, at: center)
+        XCTAssertTrue(events.isEmpty)
+        deck.input.move(key, to: CGPoint(x: -3, y: 0))
+        deck.input.end(key, at: center)
+        XCTAssertEqual(events, [.cancel(.init(partId: "key-close", pointerGen: 1, reason: .slidOff))])
+        deck.input.begin(key, at: center)
+        deck.input.end(key, at: center)
+        XCTAssertEqual(events.last, .commit(.init(partId: "key-close", pointerGen: 2)))
+        deck.input.begin(key, at: center)
+        deck.input.cancel(.windowResignedKey)
+        deck.input.end(key, at: center)
+        XCTAssertEqual(events.last, .cancel(.init(partId: "key-close", pointerGen: 3, reason: .windowResignedKey)))
+    }
+}
+
+extension NativeDeckInputTests {
+    func testControlsFollowLayoutAndPageFocusAndExposeDisabledReasons() throws {
+        _ = NSApplication.shared
+        let deck = try NativeDeckMount(appearance: .init(theme: .night, locale: .en, profile: .full, skin: .teBlack))
+        let window = NSWindow(contentRect: deck.surfaceBounds, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let page = WKWebView()
+        deck.install(page, in: try XCTUnwrap(window.contentView))
+        deck.place(in: deck.surfaceBounds, scale: 1)
+        var events = [HardwareInputEvent]()
+        deck.onInput = { events.append($0.event) }
+        let frame = HardwareFrame(context: "test", viewRevision: 1, lamps: [],
+            disabled: [.init(partId: "key-next", reason: "One page"), .init(partId: "key-model-2", reason: "No more models")],
+            legends: [.init(partId: "key-all", text: "All"), .init(partId: "key-next", text: "Next"),
+                      .init(partId: "key-page-models", text: "Models")],
+            currentTier: .h, sliderPosition: 1, a11ySummary: "Four plans",
+            focus: .focusRequest(.init(partId: "key-all")))
+        deck.apply(frame)
+        let all = try XCTUnwrap(deck.input.parts["key-all"])
+        XCTAssertTrue(window.firstResponder === all)
+        XCTAssertEqual(all.accessibilityLabel(), "All")
+        XCTAssertEqual(events.last, .focusChanged(.init(partId: "key-all")))
+        let next = try XCTUnwrap(deck.input.parts["key-next"])
+        XCTAssertEqual(next.accessibilityHelp(), "One page")
+        let empty = try XCTUnwrap(deck.input.parts["key-model-2"])
+        XCTAssertEqual(empty.accessibilityLabel(), "Models 2")
+        XCTAssertEqual(empty.accessibilityHelp(), "No more models")
+        XCTAssertFalse(empty.isAccessibilityEnabled())
+        XCTAssertFalse(next.accessibilityPerformPress())
+        deck.input.advance(from: "key-sub-4", backwards: false)
+        XCTAssertTrue(window.firstResponder === deck.input.parts["key-alert"])
+        deck.input.advance(from: "lcd-main", backwards: false)
+        let knob = try XCTUnwrap(deck.input.parts["knob"])
+        XCTAssertTrue(window.firstResponder === knob)
+        XCTAssertEqual(knob.accessibilityRole(), .incrementor)
+        XCTAssertTrue(knob.accessibilityPerformIncrement())
+        XCTAssertTrue(events.contains(.knobStep(.init(partId: "knob", tier: .xh))))
+        let lever = try XCTUnwrap(deck.input.parts["range-lever"])
+        XCTAssertEqual(lever.accessibilityRole(), .slider)
+        XCTAssertTrue(lever.accessibilityPerformDecrement())
+        XCTAssertTrue(events.contains(.slider(.init(partId: lever.id, phase: .committed, position: 0))))
+        XCTAssertTrue(all.accessibilityPerformPress())
+        XCTAssertTrue(deck.input.pressed.keys.contains("key-all"))
+    }
+}
+
+extension NativeDeckInputTests {
+    func testControlsStayQuietUntilTheFirstFrameAndAfterClear() throws {
+        _ = NSApplication.shared
+        let deck = try NativeDeckMount(appearance: .init(theme: .day, locale: .en, profile: .full, skin: .teSilver))
+        var messages = [HardwareInputEvent]()
+        deck.onInput = { messages.append($0.event) }
+        let key = try XCTUnwrap(deck.input.parts["key-all"])
+        func checkQuiet() {
+            XCTAssertTrue(deck.input.parts.values.allSatisfy { !$0.enabled && !$0.isAccessibilityEnabled() })
+            XCTAssertNil(deck.controls.range)
+            XCTAssertNil(deck.controls.currentTier)
+            XCTAssertNil(deck.controls.recommendedTier)
+            XCTAssertTrue(deck.controls.legends.isEmpty)
+            deck.input.begin(key, at: .zero)
+            deck.input.end(key, at: .zero)
+            XCTAssertFalse(key.accessibilityPerformPress())
+            XCTAssertTrue(deck.input.pressed.isEmpty)
+            XCTAssertTrue(messages.isEmpty)
+        }
+        checkQuiet()
+        deck.apply(.init(context: "first", viewRevision: 1, lamps: [.init(partId: "key-all-lamp", state: .orange)],
+                         disabled: [], legends: [.init(partId: "key-all", text: "All")], currentTier: .h,
+                         sliderPosition: 2, a11ySummary: "All"))
+        XCTAssertTrue(key.enabled)
+        deck.clear()
+        checkQuiet()
+    }
+
+    func testFocusRingFollowsNavigationRatherThanInitialResponderOrShortcuts() throws {
+        _ = NSApplication.shared
+        let deck = try NativeDeckMount(appearance: .init(theme: .day, locale: .en, profile: .full, skin: .teSilver))
+        let window = NSWindow(contentRect: deck.surfaceBounds, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        deck.install(WKWebView(), in: try XCTUnwrap(window.contentView))
+        deck.place(in: deck.surfaceBounds, scale: 1)
+        let frame = HardwareFrame(context: "synthetic", viewRevision: 1, lamps: [], disabled: [],
+                                  currentTier: .h, sliderPosition: 1, a11ySummary: "Summary")
+        deck.input.fullKeyboardAccess = { false }
+        deck.apply(frame)
+        let lever = try XCTUnwrap(deck.input.parts["range-lever"])
+        XCTAssertTrue(window.makeFirstResponder(lever))
+        func press(_ code: UInt16, _ text: String, flags: NSEvent.ModifierFlags = []) throws {
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: text,
+                charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
+            XCTAssertTrue(deck.routeKey(event))
+        }
+        deck.input.fullKeyboardAccess = { true }
+        XCTAssertEqual(deck.input.focusRing, "range-lever")
+        deck.input.fullKeyboardAccess = { false }
+        XCTAssertNil(deck.input.focusRing)
+        try press(18, "1", flags: .command)
+        XCTAssertNil(deck.input.focusRing)
+        try press(124, "\u{F703}")
+        XCTAssertEqual(deck.input.focusRing, "range-lever")
+        let point = CGPoint(x: lever.bounds.midX, y: lever.bounds.midY)
+        deck.input.fullKeyboardAccess = { true }
+        deck.input.begin(lever, at: point)
+        deck.input.end(lever, at: point)
+        XCTAssertNil(deck.input.focusRing)
+        try press(48, "\t")
+        XCTAssertEqual(deck.input.focusRing, "key-close")
+        try press(48, "\t")
+        XCTAssertEqual(deck.input.focusRing, "key-all")
+        deck.input.begin(lever, at: point)
+        deck.input.end(lever, at: point)
+        XCTAssertNil(deck.input.focusRing)
+        try press(48, "\t", flags: .shift)
+        XCTAssertEqual(deck.input.focusRing, "range-lever")
+        deck.input.fullKeyboardAccess = { false }
+        deck.clear()
+        deck.apply(frame)
+        XCTAssertTrue(window.makeFirstResponder(lever))
+        XCTAssertNil(deck.input.focusRing)
+    }
+
+    func testWindowShortcutsAndLCDTabHandoff() throws {
+        _ = NSApplication.shared
+        let deck = try NativeDeckMount(appearance: .init(theme: .day, locale: .en, profile: .full, skin: .teSilver))
+        let window = NSWindow(contentRect: deck.surfaceBounds, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let page = WKWebView()
+        deck.install(page, in: try XCTUnwrap(window.contentView))
+        deck.place(in: deck.surfaceBounds, scale: 1)
+        var events = [HardwareInputEvent]()
+        deck.onInput = { events.append($0.event) }
+        func frame(_ focus: HardwareFocus? = nil) -> HardwareFrame {
+            .init(context: "deck", viewRevision: 3, lamps: [], disabled: [], currentTier: .h,
+                  sliderPosition: 1, a11ySummary: "Summary", focus: focus)
+        }
+        deck.apply(frame())
+        func route(_ code: UInt16, _ text: String, _ flags: NSEvent.ModifierFlags = []) throws -> Bool {
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: text,
+                charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
+            return deck.routeKey(event)
+        }
+        for (code, text, expected, flags): (UInt16, String, String, NSEvent.ModifierFlags) in [
+            (13, "w", "w", .command), (53, "\u{1b}", "Escape", []), (36, "\r", "Enter", .command),
+            (18, "1", "1", .command), (19, "2", "2", .command), (20, "3", "3", .command), (21, "4", "4", .command)
+        ] {
+            XCTAssertTrue(try route(code, text, flags))
+            guard case .key(let key) = events.last else { return XCTFail("Missing shortcut") }
+            XCTAssertEqual(key.key, expected)
+            XCTAssertEqual(key.modifiers, flags.isEmpty ? [] : [.meta])
+        }
+        deck.apply(frame(.focusRequest(.init(partId: "lcd-main"))))
+        XCTAssertFalse(try route(48, "\t"))
+        deck.apply(frame(.focusExit(.init(partId: "lcd-main", direction: .next))))
+        XCTAssertTrue(window.firstResponder === deck.input.parts["knob"])
+        deck.apply(frame(.focusExit(.init(partId: "lcd-main", direction: .prev))))
+        XCTAssertTrue(window.firstResponder === deck.input.parts["key-model-more"])
+        deck.clear()
+        XCTAssertFalse(try route(13, "w", .command))
+        XCTAssertFalse(try XCTUnwrap(deck.input.parts["key-all"]).accessibilityPerformPress())
+    }
+}
+
+extension NativeDeckInputTests {
+    func testTierHitUsesThePrintedLabelAndLampOutsideTheRim() throws {
+        let lamp = CGRect(x: 533, y: 490, width: 5, height: 5)
+        let target = DeckTierTarget(level: .max, lamp: lamp)
+        let center = CGPoint(x: 500, y: 472)
+        XCTAssertTrue(target.contains(CGPoint(x: 557, y: 493), center: center))
+        XCTAssertTrue(target.contains(CGPoint(x: 535, y: 493), center: center))
+        XCTAssertFalse(target.contains(CGPoint(x: 531, y: 489), center: center))
+        XCTAssertFalse(target.contains(CGPoint(x: 557, y: 507), center: center))
+    }
+}
+
+extension NativeDeckInputTests {
+    func testViewKeysCommitOnceAtPressAndIgnoreSlideOut() throws {
+        let deck = try NativeDeckMount(appearance: .init(theme: .day, locale: .en, profile: .full, skin: .teSilver))
+        var events = [HardwareInputEvent]()
+        deck.onInput = { events.append($0.event) }
+        var sequence = 0
+        deck.nextPointer = { sequence += 1; return sequence }
+        deck.apply(.init(context: "deck", viewRevision: 1, lamps: [], disabled: [], a11ySummary: ""))
+        for view in deck.input.parts.values where view.part.kind == .key && view.id != "key-close" {
+            events.removeAll()
+            deck.input.begin(view, at: .zero)
+            let expected = HardwareInputEvent.commit(.init(partId: view.id, pointerGen: sequence))
+            XCTAssertEqual(events, [expected], view.id)
+            XCTAssertNotNil(deck.input.pressed[view.id])
+            deck.input.move(view, to: CGPoint(x: -3, y: 0))
+            deck.input.end(view, at: CGPoint(x: -3, y: 0))
+            XCTAssertEqual(events, [expected], view.id)
+        }
+        let next = try XCTUnwrap(deck.input.parts["key-next"])
+        deck.apply(.init(context: "deck", viewRevision: 2, lamps: [],
+                         disabled: [.init(partId: next.id, reason: "One page")], a11ySummary: ""))
+        events.removeAll()
+        deck.input.begin(next, at: .zero)
+        XCTAssertTrue(events.isEmpty)
+    }
+
+    private final class Counter: TEHapticPerforming {
+        var events: [TEHapticKind] = []
+        func perform(_ kind: TEHapticKind) { events.append(kind) }
+    }
+
+    func testNeedleTracksAtThresholdAndRegrabsTheLastPaintedAngle() throws {
+        _ = NSApplication.shared
+        let deck = try NativeDeckMount(appearance: .init(theme: .day, locale: .en, profile: .full, skin: .teSilver))
+        let clock = TEManualClock()
+        let input = DeckInput(deck: deck, clock: clock)
+        deck.input = input
+        let knob = try XCTUnwrap(input.parts["knob"])
+        let center = CGPoint(x: knob.bounds.midX, y: knob.bounds.midY)
+        let frame = HardwareFrame(context: "deck", viewRevision: 1, lamps: [], disabled: [],
+                                  currentTier: .h, sliderPosition: 1, a11ySummary: "")
+        deck.apply(frame)
+        func up(_ delta: CGFloat) -> CGPoint { CGPoint(x: center.x, y: center.y - delta) }
+        input.begin(knob, at: center)
+        input.move(knob, to: up(3))
+        XCTAssertEqual(input.knob.needleAngle, 0)
+        input.move(knob, to: up(4))
+        XCTAssertEqual(input.knob.needleAngle, 4 * 60.0 / 26, accuracy: 0.001)
+        XCTAssertEqual(input.knob.shown, .high)
+        input.move(knob, to: up(16))
+        let selected = input.knob.shown
+        XCTAssertNotEqual(selected, .high)
+        input.end(knob, at: up(16))
+        let painted = input.knob.needleAngle
+        clock.advance(40)
+        XCTAssertGreaterThan(input.knob.needleAngle, painted)
+        input.begin(knob, at: center)
+        XCTAssertEqual(input.knob.needleAngle, painted, accuracy: 0.001)
+        XCTAssertEqual(input.knob.shown, selected)
+        input.move(knob, to: up(4))
+        XCTAssertEqual(input.knob.needleAngle, painted + 4 * 60.0 / 26, accuracy: 0.001)
+        input.end(knob, at: up(4))
+        clock.advance(116)
+        XCTAssertEqual(input.knob.needleAngle, 60, accuracy: 0.001)
+    }
+
+    func testForceTouchDragFeedbackIsLocalAndCorrectionsAreSilent() throws {
+        let deck = try NativeDeckMount(appearance: .init(theme: .day, locale: .en, profile: .full, skin: .teSilver))
+        let counter = Counter(), clock = TEManualClock()
+        let input = DeckInput(deck: deck, clock: clock, haptics: counter)
+        deck.input = input
+        var enabled = true
+        input.hapticsEnabled = { enabled }
+        let knob = try XCTUnwrap(input.parts["knob"])
+        let center = CGPoint(x: knob.bounds.midX, y: knob.bounds.midY)
+        let frame = HardwareFrame(context: "deck", viewRevision: 1, lamps: [], disabled: [],
+                                  currentTier: .h, sliderPosition: 0, a11ySummary: "")
+        deck.apply(frame)
+        input.begin(knob, at: center, forceTouch: true)
+        func drag(_ dy: Double) {
+            clock.advance(81)
+            input.move(knob, to: CGPoint(x: center.x, y: center.y - dy))
+        }
+        drag(26)
+        XCTAssertEqual(counter.events, [.detent])
+        drag(52)
+        drag(62)
+        drag(80)
+        XCTAssertEqual(counter.events, [.detent, .detent, .endStop])
+        input.end(knob, at: center)
+        clock.advance(81)
+        input.update(.init(context: "deck", viewRevision: 1, lamps: [], disabled: [],
+                           currentTier: .l, sliderPosition: 2, a11ySummary: ""), previous: frame)
+        XCTAssertEqual(counter.events.count, 3)
+        input.begin(knob, at: center)
+        drag(26)
+        input.end(knob, at: center)
+        enabled = false
+        input.begin(knob, at: center, forceTouch: true)
+        drag(26)
+        input.end(knob, at: center)
+        XCTAssertEqual(counter.events.count, 3)
+        enabled = true
+        let lever = try XCTUnwrap(input.parts["range-lever"])
+        input.begin(lever, at: CGPoint(x: 200, y: 12), forceTouch: true)
+        input.move(lever, to: CGPoint(x: 100, y: 12))
+        XCTAssertEqual(counter.events.count, 3)
+        input.end(lever, at: CGPoint(x: 100, y: 12))
+        XCTAssertEqual(counter.events, [.detent, .detent, .endStop, .leverSeat])
+    }
+}
+
+extension NativeDeckInputTests {
+    private final class SoundCounter: TESoundPlaying {
+        var cues: [TESoundCue] = []
+        func startLatencyMs(for cue: TESoundCue) -> Double? { 0 }
+        func play(_ cue: TESoundCue) { cues.append(cue) }
+    }
+
+    func testKeySoundFollowsLivePreferenceAndPhysicalRelease() throws {
+        func appearance(_ enabled: Bool) -> CockpitAppearance {
+            .init(theme: .day, locale: .en, profile: .full, skin: .teSilver, teKeySounds: enabled)
+        }
+        let deck = try NativeDeckMount(appearance: .init(theme: .day, locale: .en, profile: .full, skin: .teSilver))
+        let clock = TEManualClock(), sound = SoundCounter()
+        let input = DeckInput(deck: deck, clock: clock, sound: sound)
+        deck.input = input
+        deck.apply(.init(context: "deck", viewRevision: 1, lamps: [],
+                         disabled: [.init(partId: "key-next", reason: "One page")], a11ySummary: ""))
+        let all = try XCTUnwrap(input.parts["key-all"])
+        let close = try XCTUnwrap(input.parts["key-close"])
+        input.begin(all, at: .zero)
+        clock.advance(50)
+        input.end(all, at: .zero)
+        XCTAssertTrue(sound.cues.isEmpty)
+        deck.update(appearance(true))
+        input.begin(try XCTUnwrap(input.parts["key-next"]), at: .zero)
+        XCTAssertTrue(sound.cues.isEmpty)
+        input.begin(all, at: .zero)
+        XCTAssertEqual(sound.cues, [.press(0)])
+        clock.advance(50)
+        input.end(all, at: .zero)
+        XCTAssertEqual(sound.cues, [.press(0), .release])
+        input.begin(close, at: .zero)
+        clock.advance(50)
+        input.move(close, to: CGPoint(x: -3, y: 0))
+        input.end(close, at: .zero)
+        XCTAssertEqual(sound.cues, [.press(0), .release, .press(1), .release])
+        XCTAssertTrue(input.activate(all))
+        XCTAssertEqual(sound.cues.last, .press(2))
+        input.begin(close, at: .zero)
+        clock.advance(50)
+        deck.update(appearance(false))
+        input.end(close, at: .zero)
+        XCTAssertEqual(sound.cues.last, .press(0))
+        deck.update(appearance(true))
+        input.begin(close, at: .zero)
+        let beforeClose = sound.cues
+        clock.advance(100)
+        deck.setInputSuspended(true)
+        input.end(close, at: .zero)
+        XCTAssertFalse(input.activate(all))
+        XCTAssertEqual(sound.cues, beforeClose)
+    }
+}
+
+extension NativeDeckInputTests {
+    private func dialFrame(_ preview: HardwareTier? = nil, missing: [String] = []) -> HardwareFrame {
+        .init(context: "dial", viewRevision: 1, lamps: [],
+              disabled: missing.map { .init(partId: "knob-tier-" + $0, reason: "Unavailable") },
+              currentTier: .h, previewTier: preview, sliderPosition: 0, a11ySummary: "")
+    }
+
+    func testOnlyOfferedTiersCanStepPulseOrSettle() throws {
+        _ = NSApplication.shared
+        let deck = try NativeDeckMount(appearance: .init(theme: .day, locale: .en, profile: .full, skin: .teSilver))
+        let clock = TEManualClock(), pulses = Counter()
+        let input = DeckInput(deck: deck, clock: clock, haptics: pulses)
+        deck.input = input
+        input.hapticsEnabled = { true }
+        let knob = try XCTUnwrap(input.parts["knob"])
+        var events = [HardwareInputEvent]()
+        deck.onInput = { events.append($0.event) }
+        deck.apply(dialFrame(missing: ["l", "m", "xh"]))
+        let center = CGPoint(x: knob.bounds.midX, y: knob.bounds.midY)
+        input.begin(knob, at: center, forceTouch: true)
+        input.move(knob, to: CGPoint(x: center.x, y: center.y - 26))
+        XCTAssertTrue(pulses.events.isEmpty)
+        XCTAssertEqual(input.knob.shown, .high)
+        clock.advance(90)
+        input.move(knob, to: CGPoint(x: center.x, y: center.y - 52))
+        input.end(knob, at: center)
+        clock.advance(120)
+        XCTAssertEqual(pulses.events, [.detent])
+        XCTAssertEqual(input.knob.needleAngle, 120, accuracy: 0.001)
+        XCTAssertTrue(knob.accessibilityPerformDecrement())
+        XCTAssertEqual(events.last, .knobStep(.init(partId: "knob", tier: .h)))
+        input.knob.scrollNotches(1)
+        XCTAssertEqual(input.knob.shown, .max)
+        _ = input.knob.keyDown(.home, isRepeat: false)
+        XCTAssertEqual(input.knob.shown, .high)
+        XCTAssertFalse(input.knob.labelDown(.xhigh, button: .primary, pointerId: 2).isEmpty)
+        input.knob.scrollContinuous(dx: 0, dy: TEDesignParams.KnobAddendum.Values.wheelFirstPt, phase: .began)
+        XCTAssertEqual(input.knob.shown, .max)
+        deck.apply(dialFrame(.max, missing: ["l", "m", "xh"]))
+        input.begin(knob, at: center)
+        deck.apply(dialFrame(missing: ["l", "m", "xh", "max"]))
+        input.end(knob, at: center)
+        XCTAssertEqual(input.knob.shown, .high)
+        XCTAssertEqual(input.knob.needleAngle, 0)
+        let lever = try XCTUnwrap(input.parts["range-lever"])
+        clock.advance(100)
+        input.begin(lever, at: .init(x: lever.bounds.maxX - 1, y: lever.bounds.midY), forceTouch: true)
+        deck.setInputSuspended(true)
+        input.end(lever, at: .zero)
+        XCTAssertEqual(pulses.events, [.detent])
+    }
+}
+
+extension NativeDeckInputTests {
+    private func withDial(_ run: (NativeDeckMount, DeckPartView, NSWindow) throws -> Void) throws {
+        _ = NSApplication.shared
+        let deck = try NativeDeckMount(appearance: .init(theme: .day, locale: .en, profile: .full, skin: .teSilver))
+        let window = NSWindow(contentRect: deck.surfaceBounds, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        deck.install(WKWebView(), in: try XCTUnwrap(window.contentView))
+        deck.apply(dialFrame())
+        let knob = try XCTUnwrap(deck.input.parts["knob"])
+        XCTAssertTrue(window.makeFirstResponder(knob))
+        try run(deck, knob, window)
+    }
+
+    private func key(_ deck: NativeDeckMount, _ code: UInt16, _ text: String, up: Bool = false) throws {
+        let e = try XCTUnwrap(NSEvent.keyEvent(with: up ? .keyUp : .keyDown, location: .zero, modifierFlags: [],
+            timestamp: 0, windowNumber: try XCTUnwrap(deck.window).windowNumber, context: nil, characters: text,
+            charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
+        if !deck.routeKey(e), !up { XCTFail("Unhandled key " + text) }
+    }
+
+    func testReturnDropsPreviewForVoiceOverAndNextStep() throws {
+        try withDial { deck, knob, _ in
+            let initial = try XCTUnwrap(knob.accessibilityValue() as? String)
+            XCTAssertTrue(knob.accessibilityPerformIncrement())
+            deck.apply(dialFrame(.xh))
+            XCTAssertNotEqual(knob.accessibilityValue() as? String, initial)
+            try key(deck, 36, "\r")
+            deck.apply(dialFrame())
+            XCTAssertEqual(knob.accessibilityValue() as? String, initial)
+            XCTAssertFalse(deck.input.knob.previewActive)
+            XCTAssertTrue(knob.accessibilityPerformIncrement())
+            XCTAssertEqual(deck.input.knob.shown, .xhigh)
+            deck.apply(dialFrame(.max))
+            XCTAssertEqual(deck.input.knob.shown, .max)
+        }
+    }
+}
+
+extension NativeDeckInputTests {
+    func testTabDuringSpaceCancelsPendingAndActiveComparison() throws {
+        try withDial { deck, knob, window in
+            for active in [false, true] {
+                XCTAssertTrue(window.makeFirstResponder(knob))
+                deck.apply(dialFrame(.xh))
+                try key(deck, 49, " ")
+                XCTAssertTrue(deck.input.knob.capPressed)
+                if active {
+                    RunLoop.current.run(until: Date().addingTimeInterval(0.32))
+                    XCTAssertTrue(deck.input.knob.comparing)
+                }
+                try key(deck, 48, "\t")
+                XCTAssertTrue(window.firstResponder === deck.input.parts["range-lever"])
+                try key(deck, 49, " ", up: true)
+                RunLoop.current.run(until: Date().addingTimeInterval(0.32))
+                XCTAssertFalse(deck.input.knob.comparing)
+                XCTAssertFalse(deck.input.knob.capPressed)
+            }
+            for notice in [NSWindow.didResignKeyNotification, NSApplication.willResignActiveNotification] {
+                XCTAssertTrue(window.makeFirstResponder(knob))
+                deck.apply(dialFrame(.xh))
+                try key(deck, 49, " ")
+                NotificationCenter.default.post(name: notice, object: window)
+                XCTAssertFalse(deck.input.knob.holdingSpace)
+            }
+        }
+    }
+}

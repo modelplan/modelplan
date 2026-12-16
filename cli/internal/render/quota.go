@@ -13,152 +13,76 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
-// QuotaNotice is a single factual line for the prompt hook's model context, with the one step
-// advise.NoticeSteps allows (to ★ from above it, or a cheaper model as strong). It always says
-// both numbers (allowance left, share of the window still to go) and what they mean.
+// QuotaNotice is the one factual line a thread gets when a window will not last to its reset.
+// It says when the window runs out (or that it is used up) and when it resets; no advice, no
+// step, no bare percentage left. A window that lasts, or whose pace is unknown, has no notice.
+//
+//	Weekly quota: at the current pace it runs out in about 3 hours, 5 hours before the reset (resets in 8 hours).
+//	Weekly quota is used up; it resets in 8 hours.
 func (s Style) QuotaNotice(n advise.QuotaNotice) string {
-	q := s.qt()
-	share, hasShare := noticeShare(n)
 	if s.T == EN {
 		label := map[string]string{"five_hour": "5-hour quota", "weekly": "Weekly quota"}[n.Window]
-		if n.Kind == "reset" {
-			label = map[string]string{"five_hour": "5-hour window reset", "weekly": "Weekly window reset"}[n.Window]
+		if n.Kind == "out" || n.RunsOutIn == nil || *n.RunsOutIn >= n.ResetsIn {
+			return fmt.Sprintf("%s is used up; it resets in %s.", label, s.noticeDur(n.ResetsIn))
 		}
-		var x string
-		switch {
-		case n.Kind == "wait":
-			longer := map[string]string{"weekly": "weekly", "monthly": "monthly"}[n.Longer]
-			x = fmt.Sprintf("5-hour quota has %g%% left, refills in %s; %s quota is ample, no need to cut work", n.Remaining, q.Dur(n.ResetsIn), longer)
-		case n.Kind == "reset" || !hasShare:
-			x = fmt.Sprintf("%s: %g%% left, resets in %s", label, n.Remaining, q.Dur(n.ResetsIn))
-			if n.RunsOutIn != nil {
-				x += fmt.Sprintf("; at the %s rate it runs out in ~%s", map[string]string{"day": "last day's", "recent": "recent"}[n.RateOver], q.Dur(*n.RunsOutIn))
-			}
-		default:
-			x = fmt.Sprintf("%s: %g%% left, %d%% of the window to go · ", label, n.Remaining, share)
-			verdict := n.Verdict
-			if n.Kind == "low" {
-				verdict = "tight"
-			}
-			switch {
-			case verdict == "surplus":
-				x += fmt.Sprintf("slower than time, use it freely, step up if useful; resets in %s", q.Dur(n.ResetsIn))
-			case verdict == "tight" && n.RunsOutIn != nil:
-				x += fmt.Sprintf("at the %s rate it runs out in ~%s, before the reset in %s · stay at ★ or step down", map[string]string{"day": "last day's", "recent": "recent"}[n.RateOver], q.Dur(*n.RunsOutIn), q.Dur(n.ResetsIn))
-			case verdict == "tight":
-				x += fmt.Sprintf("faster than time · stay at ★ or step down; resets in %s", q.Dur(n.ResetsIn))
-			default:
-				x += fmt.Sprintf("on pace, use the ★ effort, no need to save; resets in %s", q.Dur(n.ResetsIn))
-			}
-		}
-		x += s.otherPlan(n.Other)
-		x += "."
-		if d := n.Down; d != nil {
-			x += fmt.Sprintf(" The effort is above ★: ★%s uses ×%.2f the quota of the current effort%s; suggest it to the user once.", d.Label, *d.CostRatio, pts(d.AbilityDelta, " (%+.1f pts)"))
-		} else if c := n.Cheaper; c != nil && c.CostRatio != nil {
-			x += fmt.Sprintf(" %s %s scores as well at ×%.2f the cost%s.", c.ModelName, c.Label, *c.CostRatio, pts(c.AbilityDelta, " (%+.1f pts)"))
-		}
-		return x
+		return fmt.Sprintf("%s: at the current pace it runs out in about %s, %s before the reset (resets in %s).", label, s.noticeDur(*n.RunsOutIn), s.noticeDur(n.ResetsIn-*n.RunsOutIn), s.noticeDur(n.ResetsIn))
 	}
 	label := map[string]string{"five_hour": "5小时额度", "weekly": "每周额度"}[n.Window]
-	if n.Kind == "reset" {
-		label = map[string]string{"five_hour": "5小时窗口已重置", "weekly": "每周窗口已重置"}[n.Window]
+	if n.Kind == "out" || n.RunsOutIn == nil || *n.RunsOutIn >= n.ResetsIn {
+		return fmt.Sprintf("%s已用完，%s后重置。", label, s.noticeDur(n.ResetsIn))
 	}
-	var x string
-	switch {
-	case n.Kind == "wait":
-		longer := map[string]string{"weekly": "每周", "monthly": "每月"}[n.Longer]
-		x = fmt.Sprintf("5小时额度只剩 %g%%，%s后恢复；%s额度宽裕，不必削减任务", n.Remaining, q.Dur(n.ResetsIn), longer)
-	case n.Kind == "reset" || !hasShare:
-		x = fmt.Sprintf("%s：剩余%g%%，%s后重置", label, n.Remaining, q.Dur(n.ResetsIn))
-		if n.RunsOutIn != nil {
-			x += fmt.Sprintf("；按%s的用量约%s后用完", map[string]string{"day": "最近一天", "recent": "最近"}[n.RateOver], q.Dur(*n.RunsOutIn))
-		}
-	default:
-		x = fmt.Sprintf("%s：剩 %g%%，周期剩 %d%% 时间 · ", label, n.Remaining, share)
-		verdict := n.Verdict
-		if n.Kind == "low" {
-			verdict = "tight"
+	return fmt.Sprintf("%s：按现在的速度，约 %s后用完，比重置早 %s（%s后重置）。", label, s.noticeDur(*n.RunsOutIn), s.noticeDur(n.ResetsIn-*n.RunsOutIn), s.noticeDur(n.ResetsIn))
+}
+
+// noticeDur is a countdown for a sentence: "41 分", "3 小时", "2 天 4 小时" (English: 41 minutes,
+// 3 hours, 2 days 4 hours).
+func (s Style) noticeDur(min int) string {
+	if s.T == EN {
+		unit := func(n int, one string) string {
+			if n == 1 {
+				return fmt.Sprintf("%d %s", n, one)
+			}
+			return fmt.Sprintf("%d %ss", n, one)
 		}
 		switch {
-		case verdict == "surplus":
-			x += fmt.Sprintf("用得比时间慢，放开用，可以升档；%s后重置", q.Dur(n.ResetsIn))
-		case verdict == "tight" && n.RunsOutIn != nil:
-			x += fmt.Sprintf("按%s的用量约%s后用完，早于%s后的重置 · 保持 ★ 或降一档", map[string]string{"day": "最近一天", "recent": "最近"}[n.RateOver], q.Dur(*n.RunsOutIn), q.Dur(n.ResetsIn))
-		case verdict == "tight":
-			x += fmt.Sprintf("用得比时间快 · 保持 ★ 或降一档；%s后重置", q.Dur(n.ResetsIn))
-		default:
-			x += fmt.Sprintf("节奏正常，按 ★ 推荐档用，不必节省；%s后重置", q.Dur(n.ResetsIn))
+		case min < 60:
+			return unit(min, "minute")
+		case min < 48*60:
+			if min%60 == 0 {
+				return unit(min/60, "hour")
+			}
+			return unit(min/60, "hour") + " " + unit(min%60, "minute")
 		}
-	}
-	x += s.otherPlan(n.Other)
-	x += "。"
-	if d := n.Down; d != nil {
-		x += fmt.Sprintf("当前档位高于★：★%s 的额度消耗是当前档的 ×%.2f%s，可以向用户提一次。", d.Label, *d.CostRatio, pts(d.AbilityDelta, "（%+.1f 分）"))
-	} else if c := n.Cheaper; c != nil && c.CostRatio != nil {
-		x += fmt.Sprintf("%s %s 能力相当，成本 ×%.2f%s。", c.ModelName, c.Label, *c.CostRatio, pts(c.AbilityDelta, "（%+.1f 分）"))
-	}
-	return x
-}
-
-// noticeWindowMinutes are the window lengths a notice falls back to when it carries none.
-var noticeWindowMinutes = map[string]int{"five_hour": 300, "weekly": 10080}
-
-// noticeShare is the share of the window still to go, from the countdown the notice already
-// carries and the window's length. Reset and wait notices have none.
-func noticeShare(n advise.QuotaNotice) (int, bool) {
-	length := n.WindowMinutes
-	if length <= 0 {
-		length = noticeWindowMinutes[n.Window]
-	}
-	if n.Kind == "reset" || n.Kind == "wait" || length <= 0 {
-		return 0, false
-	}
-	return int(math.Round(math.Max(0, math.Min(100, float64(n.ResetsIn)/float64(length)*100)))), true
-}
-
-// otherPlan names another connected plan with room, after a low notice's facts.
-func (s Style) otherPlan(o *advise.OtherPlan) string {
-	if o == nil {
-		return ""
-	}
-	q := s.qt()
-	kind := q.Kinds[o.Window]
-	if kind == "" {
-		kind = q.Kinds["unknown"]
-	}
-	if s.T == EN {
-		if k, ok := map[string]string{"five_hour": "5-hour", "weekly": "weekly", "monthly": "monthly"}[o.Window]; ok {
-			kind = k
+		d, h := min/1440, (min%1440)/60
+		if h > 0 {
+			return unit(d, "day") + " " + unit(h, "hour")
 		}
-		return fmt.Sprintf("; %s still has %g%% of its %s quota left, resets in %s", o.Name, o.Remaining, kind, q.Dur(o.ResetsIn))
+		return unit(d, "day")
 	}
-	return fmt.Sprintf("；%s %s额度还剩%g%%，%s后重置", o.Name, kind, o.Remaining, q.Dur(o.ResetsIn))
+	switch {
+	case min < 60:
+		return fmt.Sprintf("%d 分", min)
+	case min < 48*60:
+		if min%60 == 0 {
+			return fmt.Sprintf("%d 小时", min/60)
+		}
+		return fmt.Sprintf("%d 小时 %d 分", min/60, min%60)
+	}
+	d, h := min/1440, (min%1440)/60
+	if h > 0 {
+		return fmt.Sprintf("%d 天 %d 小时", d, h)
+	}
+	return fmt.Sprintf("%d 天", d)
 }
 
-// SpendNotice is the warning when the main thread spawns subagents while its quota is low.
-// The user gets the facts; the model also gets, when the spawn names no model (the subagent
-// then runs on the thread's own), a cheaper model that scores as well. Subagents cannot pick an
-// effort, so no effort step is named.
-func (s Style) SpendNotice(ns []advise.QuotaNotice, cheaper *advise.Step, forModel bool) string {
+// SpendNotice is the line when the main thread spawns subagents while a window will not last
+// to its reset: the same facts as the prompt's notice, nothing added.
+func (s Style) SpendNotice(ns []advise.QuotaNotice) string {
 	lines := make([]string, 0, len(ns))
 	for _, n := range ns {
-		n.Down, n.Cheaper = nil, nil
 		lines = append(lines, s.QuotaNotice(n))
 	}
-	x := strings.Join(lines, " ")
-	if s.T == EN {
-		x = "Quota is tight; keep an eye on usage when spawning subagents. " + x
-		if forModel && cheaper != nil && cheaper.CostRatio != nil {
-			x += fmt.Sprintf(" For subagents that do not need this model, %s %s scores as well at ×%.2f the cost%s; use it if the task allows.", cheaper.ModelName, cheaper.Label, *cheaper.CostRatio, pts(cheaper.AbilityDelta, " (%+.1f pts)"))
-		}
-		return x
-	}
-	x = "额度偏紧，派子代理时可以留意一下用量。" + x
-	if forModel && cheaper != nil && cheaper.CostRatio != nil {
-		x += fmt.Sprintf("不需要当前模型的子代理，任务允许时可以改用 %s %s，能力相当，成本 ×%.2f%s。", cheaper.ModelName, cheaper.Label, *cheaper.CostRatio, pts(cheaper.AbilityDelta, "（%+.1f 分）"))
-	}
-	return x
+	return strings.Join(lines, " ")
 }
 
 // pts formats an ability difference, or nothing when it is not published.

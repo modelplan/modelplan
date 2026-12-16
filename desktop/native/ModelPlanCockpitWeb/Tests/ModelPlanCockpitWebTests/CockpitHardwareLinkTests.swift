@@ -1,0 +1,603 @@
+// SPDX-License-Identifier: MIT
+import Foundation
+import ModelPlanShellInterface
+import XCTest
+
+@testable import ModelPlanCockpitWeb
+
+/// P2-22: te-hardware v1 over the page's delivery queue, with the real bridge state and queue and a page that answers when
+/// the test says so. The page's own end is hardware-bridge.test.mjs and te-hardware-bridge.spec.mjs.
+@MainActor final class CockpitHardwareLinkTests: XCTestCase {
+  @MainActor private final class Shell: HardwareShell {
+    let layout: ShellLayout
+    var onInput: ((HardwareInput) -> Void)?
+    var frames: [HardwareFrame] = []
+    /// Moves focus as asked and says so, inside `apply`.
+    var confirmsFocus = false
+    init() throws {
+      layout = try ShellLayout.decode(Data("""
+        {"version":1,"family":"deck","surfaces":[{"id":"deck","width":10,"height":10,"parts":[
+          {"id":"knob","kind":"knob","rect":{"x":1,"y":1,"w":2,"h":2},"section":"main","focusIndex":null,"a11yKey":null}]}]}
+        """.utf8))
+    }
+    func apply(_ frame: HardwareFrame) {
+      frames.append(frame)
+      if confirmsFocus, case .focusRequest(let request)? = frame.focus { make(.focusChanged(.init(partId: request.partId))) }
+    }
+    /// As the shell does: the input names the view of the frame on show.
+    func make(_ event: HardwareInputEvent) {
+      guard let frame = frames.last else { return XCTFail("no frame on show") }
+      onInput?(.init(context: frame.context, viewRevision: frame.viewRevision, event: event))
+    }
+    func press(_ gen: Int, _ part: String = "key-next") { make(.commit(.init(partId: part, pointerGen: gen))) }
+  }
+
+  @MainActor private final class Rig {
+    struct Call { let message: [String: Any], complete: (CockpitDeliveryResult) -> Void }
+    let bridge: CockpitBridgeState
+    let shell: Shell
+    var calls: [Call] = [], reports: [CockpitWindowFailure] = []
+    var ending = false
+    /// The page's output sequence; the ready receipt took 1.
+    var output: UInt64 = 1
+    private(set) var delivery: CockpitPageDelivery!
+    var link: CockpitHardwareLink { delivery.hardware }
+    let source = CockpitMessageSource(mainFrame: true, origin: "modelplan-cockpit://bundle")
+
+    /// Every rig is a page of its own; `context` makes it one of the same engine session.
+    init(context: CockpitEngineContext? = nil) throws {
+      bridge = CockpitBridgeState(context: try context ?? CockpitEngineContext(sessionID: UUID(), storeEpoch: "epoch/one", generation: 7))
+      shell = try Shell()
+      var host = CockpitPageDelivery.Host(
+        web: { nil }, ending: { [weak self] in self?.ending ?? true }, answered: {}, late: { _ in },
+        report: { [weak self] failure, _, _ in self?.reports.append(failure) }, resendPlugins: {}, resend: { _ in })
+      host.fake = { [weak self] in { raw, complete in
+        let message = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any]
+        self?.calls.append(.init(message: message ?? [:], complete: complete))
+      } }
+      delivery = CockpitPageDelivery(bridge: bridge, host: host)
+      let load = try bridge.load(.init(theme: .night, locale: .en, profile: .full, skin: .teSilver),
+                                 shell: .init(closed: false, attached: true, forcedClosed: false, tier: .tall))
+      let request = (try JSONSerialization.jsonObject(with: Data(load.utf8)) as? [String: Any])?["requestId"]
+      var ready = header(sequence: 1)
+      ready["type"] = "ready"; ready["requestId"] = request; ready["appearanceVersion"] = 2
+      ready["capabilities"] = ["appearanceUpdates", "shellState", "shellActions"]
+      XCTAssertEqual(try bridge.accept(Self.text(ready), source: source), .ready)
+      _ = try bridge.setVisibility(.init(visible: true, occluded: false, key: true))
+      link.connect(shell)
+      frame(.h)
+      XCTAssertEqual(shell.frames.map(\.currentTier), [.h])
+    }
+
+    static func text(_ message: [String: Any]) throws -> String {
+      String(decoding: try JSONSerialization.data(withJSONObject: message), as: UTF8.self)
+    }
+    func header(sequence: UInt64) -> [String: Any] {
+      ["version": 2, "pageId": bridge.pageID.uuidString, "requestId": UUID().uuidString,
+       "sessionId": bridge.context.sessionID.uuidString, "storeEpoch": bridge.context.storeEpoch,
+       "generation": String(bridge.context.generation), "viewRevision": String(bridge.viewRevision), "sequence": String(sequence)]
+    }
+    func frameMessage(_ tier: HardwareTier, through: UInt64 = 0, focus: String? = nil) -> [String: Any] {
+      output += 1
+      var frame: [String: Any] = [
+        "context": bridge.hardwareView?.context ?? "", "viewRevision": Int(bridge.viewRevision),
+        "lamps": [["partId": "key-next-lamp", "state": "white", "breathing": true]],
+        "disabled": [["partId": "key-model-more", "reason": "No more models"]],
+        "currentTier": tier.rawValue, "a11ySummary": "Quota",
+      ]
+      if let focus { frame["focus"] = ["kind": "focusRequest", "partId": focus] }
+      var message = header(sequence: output)
+      message["type"] = "hardwareFrame"; message["through"] = String(through); message["frame"] = frame
+      return message
+    }
+    @discardableResult func post(_ message: [String: Any]) -> Bool {
+      guard let raw = try? Self.text(message) else { XCTFail("not JSON"); return false }
+      return link.receive(raw, source: source)
+    }
+    /// The page posts a frame. `tier` tells the pictures apart.
+    func frame(_ tier: HardwareTier, through: UInt64 = 0, focus: String? = nil) { post(frameMessage(tier, through: through, focus: focus)) }
+
+    func sequence(_ call: Int) -> UInt64 { UInt64(calls[call].message["sequence"] as? String ?? "") ?? 0 }
+    func event(_ call: Int) -> NSDictionary? {
+      (calls[call].message["input"] as? [String: Any])?["event"] as? NSDictionary
+    }
+    /// The page takes every call so far that waits, in order, and answers each input with a frame.
+    func answerAll(from first: Int, _ tier: HardwareTier = .h) {
+      var index = first
+      while index < calls.count {
+        if calls[index].message["type"] as? String == "hardware" { frame(tier, through: sequence(index)) }
+        calls[index].complete(.accepted)
+        index += 1
+      }
+    }
+    /// The window's clear, up to the call to the page.
+    func clear(adopting next: CockpitEngineContext?) throws {
+      delivery.invalidate()
+      delivery.send(try bridge.clear(adopting: next), clear: true)
+    }
+    func cleared(call: Int) throws {
+      calls[call].complete(.accepted)
+      output += 1
+      var message = header(sequence: output)
+      message["type"] = "cleared"; message["requestId"] = calls[call].message["requestId"]
+      XCTAssertEqual(try bridge.accept(Self.text(message), source: source), .cleared)
+    }
+  }
+
+  private func cancel(_ gen: Int, _ reason: String = "superseded", part: String = "knob") -> NSDictionary {
+    ["kind": "cancel", "partId": part, "pointerGen": gen, "reason": reason]
+  }
+  private func drag(_ gen: Int, _ phase: HardwareDragPhase, _ tier: HardwareTier? = nil) -> HardwareInputEvent {
+    .knobDrag(.init(partId: "knob", pointerGen: gen, mode: .rim, phase: phase, tier: tier))
+  }
+
+  // MARK: inputs
+
+  func testInputsReachThePageInOrderOneAtATimeAndOnce() throws {
+    let rig = try Rig()
+    rig.shell.press(1)
+    rig.shell.make(.key(.init(key: "l", code: "KeyL", modifiers: [.meta], isRepeat: false)))
+    rig.shell.press(2)
+    XCTAssertEqual(rig.calls.count, 1)
+    rig.answerAll(from: 0)
+    XCTAssertEqual(rig.calls.map { $0.message["type"] as? String }, ["hardware", "hardware", "hardware"])
+    XCTAssertEqual((0..<3).map { rig.event($0)?["kind"] as? String }, ["commit", "key", "commit"])
+    XCTAssertEqual((0..<3).map(rig.sequence), [rig.sequence(0), rig.sequence(0) + 1, rig.sequence(0) + 2])
+    XCTAssertEqual(rig.event(1), ["kind": "key", "key": "l", "code": "KeyL", "modifiers": ["meta"], "isRepeat": false])
+    let input = try XCTUnwrap(rig.calls[0].message["input"] as? [String: Any])
+    XCTAssertEqual(input["context"] as? String, "\(rig.bridge.pageID.uuidString)/\(rig.bridge.context.sessionID.uuidString)/7/epoch/one", "bridge.ts builds the same string")
+    // A second completion of the same call changes nothing.
+    rig.calls[0].complete(.rejected)
+    XCTAssertEqual(rig.calls.count, 3)
+  }
+
+  func testAnInputCarriesTheWindowStateItWasMadeIn() throws {
+    let rig = try Rig()
+    rig.shell.press(1)
+    _ = try rig.bridge.setVisibility(.init(visible: true, occluded: false, key: false))
+    rig.shell.make(.cancel(.init(partId: "knob", pointerGen: 2, reason: .windowResignedKey)))
+    rig.answerAll(from: 0)
+    XCTAssertEqual(rig.calls.map { $0.message["key"] as? Bool }, [true, false])
+    XCTAssertEqual(rig.calls.map { $0.message["visible"] as? Bool }, [true, true])
+    XCTAssertEqual(rig.calls.map { $0.message["occluded"] as? Bool }, [false, false])
+  }
+
+  func testPointerNumbersGrowOverEveryPart() throws {
+    let rig = try Rig()
+    XCTAssertEqual((0..<3).map { _ in rig.link.nextPointerGen() }, [1, 2, 3])
+  }
+
+  // MARK: frames
+
+  func testAFrameWaitsUntilThePageHasTakenEveryInputSent() throws {
+    let rig = try Rig()
+    rig.shell.press(1)
+    rig.shell.press(2)
+    rig.frame(.l)
+    XCTAssertEqual(rig.shell.frames.count, 1, "drawn before either input")
+    rig.calls[0].complete(.accepted)
+    rig.frame(.m, through: rig.sequence(0))
+    XCTAssertEqual(rig.shell.frames.count, 1, "drawn before the second input")
+    rig.calls[1].complete(.accepted)
+    XCTAssertEqual(rig.shell.frames.count, 1, "the call returning is not the answer")
+    rig.frame(.xh, through: rig.sequence(1))
+    XCTAssertEqual(rig.shell.frames.map(\.currentTier), [.h, .xh], "only the newest is shown")
+    rig.frame(.max, through: rig.sequence(1))
+    XCTAssertEqual(rig.shell.frames.last?.currentTier, .max, "a change of the page's own")
+  }
+
+  func testARefusedInputIsAcknowledgedWithoutAFrame() throws {
+    let rig = try Rig()
+    rig.shell.press(1)
+    rig.calls[0].complete(.rejected)
+    XCTAssertEqual(rig.shell.frames.map(\.currentTier), [.h, .h], "the shell may have moved ahead: the last frame decides")
+    rig.shell.press(2)
+    rig.frame(.l)
+    rig.calls[1].complete(.rejected)
+    XCTAssertEqual(rig.shell.frames.map(\.currentTier), [.h, .h, .l], "the frame that waited for the refused input")
+    XCTAssertEqual(rig.reports, [])
+  }
+
+  func testFocusOutlivesItsFrameAndIsHandedOverOnce() throws {
+    let rig = try Rig()
+    rig.shell.press(1)
+    rig.shell.press(2)
+    rig.calls[0].complete(.accepted)
+    rig.frame(.l, through: rig.sequence(0), focus: "key-alert")
+    rig.frame(.m, through: rig.sequence(1))
+    XCTAssertEqual(rig.shell.frames.count, 2)
+    XCTAssertEqual(rig.shell.frames[1].currentTier, .m)
+    XCTAssertEqual(rig.shell.frames[1].focus, .focusRequest(.init(partId: "key-alert")))
+    rig.frame(.h, through: rig.sequence(1))
+    XCTAssertNil(rig.shell.frames[2].focus)
+    rig.calls[1].complete(.accepted)
+    // Put back after a refusal: the picture again, not the focus.
+    rig.frame(.xh, through: rig.sequence(1), focus: "knob")
+    rig.shell.press(3)
+    rig.calls[2].complete(.rejected)
+    XCTAssertEqual(rig.shell.frames.suffix(2).map(\.currentTier), [.xh, .xh])
+    XCTAssertNil(rig.shell.frames.last?.focus)
+  }
+
+  func testTheNewestFocusWinsAndAMoveByTheUserRetiresAnOlderOne() throws {
+    let rig = try Rig()
+    rig.shell.press(1)
+    rig.shell.press(2)
+    rig.calls[0].complete(.accepted)
+    rig.frame(.l, through: rig.sequence(0), focus: "key-alert")
+    rig.calls[1].complete(.accepted)
+    rig.frame(.m, through: rig.sequence(1), focus: "knob")
+    XCTAssertEqual(rig.shell.frames.last?.focus, .focusRequest(.init(partId: "knob")))
+
+    rig.shell.press(3)
+    rig.shell.make(.focusChanged(.init(partId: "key-close")))
+    rig.calls[2].complete(.accepted)
+    rig.frame(.l, through: rig.sequence(2), focus: "key-alert")
+    rig.calls[3].complete(.accepted)
+    rig.frame(.m, through: rig.sequence(3))
+    XCTAssertEqual(rig.shell.frames.last?.currentTier, .m)
+    XCTAssertNil(rig.shell.frames.last?.focus, "the page asked before it heard of the move")
+    rig.frame(.h, through: rig.sequence(3), focus: "key-alert")
+    XCTAssertEqual(rig.shell.frames.last?.focus, .focusRequest(.init(partId: "key-alert")))
+  }
+
+  func testEveryRequestIsConfirmedAlsoForThePartThatHasFocus() throws {
+    let rig = try Rig()
+    rig.shell.confirmsFocus = true
+    for call in 0..<2 {
+      rig.frame(.l, through: call == 0 ? 0 : rig.sequence(call - 1), focus: "key-alert")
+      XCTAssertEqual(rig.shell.frames.last?.focus, .focusRequest(.init(partId: "key-alert")))
+      XCTAssertEqual(rig.calls.count, call + 1)
+      XCTAssertEqual(rig.event(call), ["kind": "focusChanged", "partId": "key-alert"])
+      rig.calls[call].complete(.accepted)
+    }
+  }
+
+  func testAConfirmationDoesNotRetireANewerRequest() throws {
+    let rig = try Rig()
+    rig.shell.confirmsFocus = true
+    rig.frame(.l, focus: "key-sub-1")
+    // Asked before the page heard of the first confirmation.
+    rig.frame(.m, focus: "key-sub-2")
+    rig.frame(.m, through: rig.sequence(0))
+    XCTAssertEqual(rig.shell.frames.last?.focus, .focusRequest(.init(partId: "key-sub-2")))
+    rig.calls[0].complete(.accepted)
+    XCTAssertEqual(rig.event(1), ["kind": "focusChanged", "partId": "key-sub-2"])
+  }
+
+  func testARequestWithoutAnInputMovesFocusBeforeTheNextKey() throws {
+    let rig = try Rig()
+    rig.shell.confirmsFocus = true
+    rig.frame(.h, focus: "key-sub-1")
+    XCTAssertEqual(rig.shell.frames.last?.focus, .focusRequest(.init(partId: "key-sub-1")), "handed over before receive returns")
+    rig.shell.make(.key(.init(key: "ArrowDown", code: "ArrowDown", modifiers: [], isRepeat: false)))
+    rig.answerAll(from: 0)
+    XCTAssertEqual((0..<2).map { rig.event($0)?["kind"] as? String }, ["focusChanged", "key"])
+  }
+
+  func testAMoveDuringAClearOutlivesTheRequestThePageRepeats() throws {
+    let rig = try Rig()
+    rig.frame(.h, focus: "key-alert")
+    try rig.clear(adopting: rig.bridge.context)
+    rig.shell.make(.focusChanged(.init(partId: "key-close")))
+    try rig.cleared(call: 0)
+    rig.frame(.m, focus: "key-alert")
+    XCTAssertEqual(rig.shell.frames.last?.currentTier, .m)
+    XCTAssertNil(rig.shell.frames.last?.focus)
+    XCTAssertEqual(rig.event(1), ["kind": "focusChanged", "partId": "key-close"])
+  }
+
+  func testRepeatedAndReorderedFrames() throws {
+    let rig = try Rig()
+    let older = rig.frameMessage(.l, focus: "key-alert"), newer = rig.frameMessage(.m)
+    XCTAssertTrue(rig.post(newer))
+    XCTAssertTrue(rig.post(older))
+    XCTAssertEqual(rig.shell.frames.map(\.currentTier), [.h, .m, .m], "the late one brings only its focus")
+    XCTAssertEqual(rig.shell.frames.last?.focus, .focusRequest(.init(partId: "key-alert")))
+    XCTAssertTrue(rig.post(newer))
+    XCTAssertTrue(rig.post(older))
+    XCTAssertEqual(rig.shell.frames.count, 3)
+  }
+
+  func testOnlyAnExactV1FrameOfThisPageIsShown() throws {
+    let rig = try Rig()
+    func change(_ edit: (inout [String: Any]) -> Void) -> [String: Any] {
+      var message = rig.frameMessage(.l)
+      edit(&message)
+      return message
+    }
+    func changeFrame(_ key: String, _ value: Any) -> [String: Any] {
+      change { message in
+        var frame = message["frame"] as? [String: Any] ?? [:]
+        frame[key] = value
+        message["frame"] = frame
+      }
+    }
+    for message in [
+      changeFrame("extra", true), changeFrame("previewTier", NSNull()), changeFrame("previewTier", "XL"), changeFrame("sliderPosition", 3),
+      changeFrame("context", "another"), changeFrame("viewRevision", 9), change { $0["through"] = "9999" }, change { $0["through"] = nil },
+      change { $0["extra"] = "x" }, change { $0["pageId"] = UUID().uuidString }, change { $0["generation"] = "6" },
+    ] {
+      XCTAssertTrue(rig.post(message), "a hardware frame, whatever is in it, is not for the other receiver")
+      XCTAssertEqual(rig.shell.frames.count, 1, "\(message)")
+    }
+    XCTAssertFalse(rig.post(change { $0["type"] = "rendered"; $0["frame"] = nil; $0["through"] = nil }))
+    XCTAssertFalse(rig.link.receive(try Rig.text(rig.frameMessage(.l)).replacingOccurrences(of: "\"type\":\"hardwareFrame\"", with: #""a":"\"type\":\"hardwareFrame\"""#), source: rig.source))
+    XCTAssertTrue(rig.link.receive(try Rig.text(rig.frameMessage(.l)), source: .init(mainFrame: false, origin: rig.source.origin)))
+    XCTAssertEqual(rig.shell.frames.count, 1)
+    rig.frame(.m)
+    XCTAssertEqual(rig.shell.frames.count, 2)
+  }
+
+  func testTheShellGetsEveryFieldThePageSent() throws {
+    let rig = try Rig()
+    var message = rig.frameMessage(.m, focus: "knob")
+    var frame = try XCTUnwrap(message["frame"] as? [String: Any])
+    frame["previewTier"] = "XH"; frame["recommendedTier"] = "H"; frame["sliderPosition"] = 1
+    // More than any Deck has parts: the limits of a reply leave room for them.
+    frame["legends"] = (1...24).map { ["partId": "key-\($0)", "text": "GPT\nSol", "detail": "XH", "icon": "openai", "recommended": true, "dimmed": false] as [String: Any] }
+    message["frame"] = frame
+    rig.post(message)
+    let shown = try JSONSerialization.jsonObject(with: JSONEncoder().encode(XCTUnwrap(rig.shell.frames.last)))
+    XCTAssertEqual(shown as? NSDictionary, frame as NSDictionary)
+  }
+
+  // MARK: a new view
+
+  func testAClearWithAnInputInFlightLeavesTheOldViewBehind() throws {
+    let rig = try Rig()
+    rig.shell.press(1)
+    rig.shell.press(2)
+    let late = rig.frameMessage(.l, through: rig.sequence(0), focus: "key-alert")
+    try rig.clear(adopting: .init(sessionID: rig.bridge.context.sessionID, storeEpoch: "epoch/one", generation: 8))
+    XCTAssertEqual(rig.calls.count, 1, "the call in flight ends first")
+    XCTAssertEqual(rig.shell.frames.map(\.currentTier), [.h, .h], "the dropped presses did not count: the picture on show, again")
+    rig.shell.frames.removeFirst()
+    rig.post(late)
+    rig.calls[0].complete(.accepted)
+    XCTAssertEqual(rig.calls.map { $0.message["type"] as? String }, ["hardware", "clear"], "the queued press is gone")
+    // The shell still shows the old view while the clear is on its way.
+    rig.shell.press(3)
+    XCTAssertEqual(rig.calls.count, 2)
+    XCTAssertEqual(rig.shell.frames.count, 1, "nothing of the old view is shown again")
+    try rig.cleared(call: 1)
+    rig.shell.press(4)
+    XCTAssertEqual(rig.calls.count, 2, "until the shell shows the new view, its presses are for the old one")
+    rig.frame(.m)
+    XCTAssertEqual(rig.shell.frames.map(\.currentTier), [.h, .m], "nothing of the old view holds the new frame back")
+    XCTAssertNil(rig.shell.frames.last?.focus)
+    XCTAssertTrue(try XCTUnwrap(rig.shell.frames.last).context.contains("/8/"))
+    rig.shell.press(5)
+    XCTAssertEqual(rig.event(2), ["kind": "commit", "partId": "key-next", "pointerGen": 5])
+    rig.post(late)
+    XCTAssertEqual(rig.shell.frames.count, 2)
+  }
+
+  func testAReceiptBehindAFrameIsStillTaken() throws {
+    let rig = try Rig()
+    try rig.clear(adopting: rig.bridge.context)
+    rig.calls[0].complete(.accepted)
+    var receipt = rig.header(sequence: rig.output + 1)
+    receipt["type"] = "cleared"; receipt["requestId"] = rig.calls[0].message["requestId"]
+    rig.output += 1
+    rig.frame(.m)
+    XCTAssertEqual(try rig.bridge.accept(Rig.text(receipt), source: rig.source), .cleared)
+  }
+
+  func testAnEngineRestartKeepsThePageUsableAndTheFocusKnown() throws {
+    let rig = try Rig()
+    rig.shell.press(1)
+    rig.shell.make(.focusChanged(.init(partId: "key-all")))
+    try rig.clear(adopting: nil)
+    rig.calls[0].complete(.accepted)
+    rig.shell.make(.focusChanged(.init(partId: "key-close")))
+    try rig.cleared(call: 1)
+    XCTAssertTrue(rig.bridge.blocked && rig.bridge.clearedAwaitingFloor)
+    rig.frame(.l)
+    XCTAssertEqual(rig.event(2), ["kind": "focusChanged", "partId": "key-close"], "the last focus, once, although the clear overtook it")
+    rig.shell.press(2, "key-close")
+    rig.answerAll(from: 2)
+    XCTAssertEqual(rig.calls.count, 4)
+    XCTAssertEqual(rig.event(3)?["partId"] as? String, "key-close")
+    // The engine is back with another context.
+    try rig.clear(adopting: .init(sessionID: UUID(), storeEpoch: "epoch/two", generation: 1))
+    try rig.cleared(call: 4)
+    rig.frame(.max)
+    XCTAssertEqual(rig.shell.frames.last?.currentTier, .max)
+    rig.shell.press(3)
+    XCTAssertEqual(rig.calls.count, 6)
+  }
+
+  func testAReloadedPageTakesNothingFromTheOldOne() throws {
+    let old = try Rig()
+    old.shell.press(1)
+    let late = old.frameMessage(.l, through: old.sequence(0))
+    let input = HardwareInput(context: old.shell.frames[0].context, viewRevision: 0, event: .commit(.init(partId: "key-next", pointerGen: 2)))
+    let new = try Rig()
+    XCTAssertTrue(new.post(late))
+    XCTAssertEqual(new.shell.frames.count, 1)
+    new.link.send(input)
+    XCTAssertEqual(new.calls.count, 0, "a press made on the old page")
+    // Teardown: the window ends the page, then drops its queue.
+    old.ending = true
+    old.delivery.invalidate()
+    old.bridge.dispose()
+    old.calls[0].complete(.accepted)
+    old.post(late)
+    old.shell.press(3)
+    XCTAssertEqual(old.calls.count, 1)
+    XCTAssertEqual(old.shell.frames.count, 1)
+  }
+
+  /// A web page replaced while the engine goes on: the same engine context, and both pages start at revision 0.
+  func testAReplacedPageOfTheSameEngineSessionTakesNothingFromTheOldOne() throws {
+    let old = try Rig()
+    old.shell.press(40)
+    let late = old.frameMessage(.l, through: 0, focus: "key-alert")
+    let onTheOldPage = old.shell.frames[0]
+    let new = try Rig(context: old.bridge.context)
+    XCTAssertEqual(new.bridge.context, old.bridge.context)
+    XCTAssertEqual(new.shell.frames[0].viewRevision, onTheOldPage.viewRevision)
+    new.frame(.m, focus: "key-all")
+    let shown = new.shell.frames.count
+    let events: [HardwareInputEvent] = [
+      .commit(.init(partId: "key-next", pointerGen: 41)), .focusChanged(.init(partId: "key-close")),
+      .cancel(.init(partId: "knob", pointerGen: 42, reason: .superseded)), drag(43, .ended, .max),
+      .knobHold(.init(partId: "knob", phase: .ended)),
+    ]
+    for event in events { new.link.send(.init(context: onTheOldPage.context, viewRevision: onTheOldPage.viewRevision, event: event)) }
+    XCTAssertTrue(new.post(late))
+    XCTAssertEqual(new.calls.count, 0)
+    XCTAssertTrue(new.shell.frames.dropFirst(shown).allSatisfy { $0.currentTier == .m }, "only this page's picture, again")
+    XCTAssertTrue(new.shell.frames.allSatisfy { $0.context == new.bridge.hardwareView?.context })
+    // Fresh input works, numbered from 1, and nothing of the old page goes before or after it.
+    new.shell.press(1)
+    new.shell.make(.focusChanged(.init(partId: "key-all")))
+    new.answerAll(from: 0)
+    XCTAssertEqual(new.calls.count, 2)
+    XCTAssertEqual(new.event(0), ["kind": "commit", "partId": "key-next", "pointerGen": 1])
+    XCTAssertEqual(new.event(1), ["kind": "focusChanged", "partId": "key-all"])
+    // The page that ended has nothing to show to anybody.
+    old.bridge.dispose()
+    let another = try Shell()
+    old.link.connect(another)
+    XCTAssertEqual(another.frames.count, 0)
+  }
+
+  /// The bridge's view moves on inside `clear`, before the page has heard of it and before anything else asks the link.
+  func testAShellThatConnectsAfterAClearGetsNothingOfTheOldView() throws {
+    for held in [false, true] {
+      for generation: UInt64 in [7, 8] {
+        let rig = try Rig()
+        if held { rig.shell.press(1) }
+        rig.frame(.m, focus: "key-alert")
+        XCTAssertEqual(rig.shell.frames.last?.currentTier, held ? .h : .m)
+        let session = rig.bridge.context.sessionID
+        _ = try rig.bridge.clear(adopting: .init(sessionID: session, storeEpoch: "epoch/one", generation: generation))
+        let late = try Shell()
+        rig.link.connect(late)
+        XCTAssertEqual(late.frames.count, 0, "held \(held), generation \(generation)")
+        rig.frame(.l)
+        XCTAssertEqual(late.frames.map(\.currentTier), [.l], "held \(held), generation \(generation)")
+        XCTAssertNil(late.frames.last?.focus)
+      }
+    }
+  }
+
+  // MARK: what cannot be delivered
+
+  func testACallThatDiedIsNotRepeatedButItsGestureEnds() throws {
+    let rig = try Rig()
+    rig.shell.make(drag(4, .began))
+    rig.shell.make(drag(4, .ended, .xh))
+    rig.answerAll(from: 0, .h)
+    rig.shell.make(drag(5, .began))
+    rig.calls[2].complete(.accepted)
+    rig.frame(.h, through: rig.sequence(2))
+    rig.shell.make(drag(5, .ended, .max))
+    let shown = rig.shell.frames.count
+    rig.calls[3].complete(.failed)
+    XCTAssertEqual(rig.event(4), cancel(5), "nobody knows how far it got: the page ends the drag where it began")
+    XCTAssertEqual(rig.shell.frames.count, shown + 1)
+    rig.answerAll(from: 4)
+    XCTAssertEqual(rig.calls.count, 5)
+    // A press that died is not made up for.
+    rig.shell.press(6)
+    rig.calls[5].complete(.failed)
+    XCTAssertEqual(rig.calls.count, 6)
+    XCTAssertEqual(rig.reports, [])
+  }
+
+  func testAFullQueueRefusesTheInputAndKeepsTheOrder() throws {
+    let rig = try Rig()
+    rig.shell.make(drag(1, .began))
+    for gen in 2...32 { rig.shell.press(gen) }
+    XCTAssertEqual(rig.delivery.outstanding, 32)
+    rig.shell.press(33)
+    rig.shell.make(drag(1, .ended, .max))
+    rig.shell.make(.focusChanged(.init(partId: "key-all")))
+    rig.shell.make(.focusChanged(.init(partId: "key-close")))
+    XCTAssertEqual(rig.delivery.outstanding, 32)
+    rig.answerAll(from: 0)
+    // 32 admitted; then what the page must still hear; never the press that was refused.
+    XCTAssertEqual(rig.calls.count, 34)
+    XCTAssertEqual((1..<32).map { rig.event($0)?["pointerGen"] as? Int }, (2...32).map { $0 })
+    XCTAssertEqual(rig.event(32), cancel(1))
+    XCTAssertEqual(rig.event(33), ["kind": "focusChanged", "partId": "key-close"])
+    XCTAssertEqual(rig.delivery.outstanding, 0)
+    let shown = rig.shell.frames.count
+    rig.frame(.l, through: rig.sequence(33))
+    XCTAssertEqual(rig.shell.frames.count, shown + 1, "no refused input holds a frame back")
+    rig.shell.press(34)
+    XCTAssertEqual(rig.event(34)?["pointerGen"] as? Int, 34)
+  }
+
+  func testWhatIsOwedGoesBeforeTheNextInput() throws {
+    let rig = try Rig()
+    rig.shell.make(.knobHold(.init(partId: "knob", phase: .started)))
+    rig.shell.press(3)
+    rig.shell.make(.knobHold(.init(partId: "knob", phase: .ended)))
+    // Hidden without a clear: the queue goes, the view stays.
+    rig.delivery.invalidate()
+    rig.calls[0].complete(.accepted)
+    XCTAssertEqual(rig.calls.count, 1)
+    rig.frame(.l, through: rig.sequence(0))
+    XCTAssertEqual(rig.shell.frames.last?.currentTier, .l, "dropped inputs hold no frame back")
+    rig.answerAll(from: 1)
+    rig.shell.press(4)
+    rig.answerAll(from: 2)
+    XCTAssertEqual(rig.calls.count, 3)
+    XCTAssertEqual(rig.event(1), cancel(3), "numbered like the newest input sent, so press 4 still counts")
+    XCTAssertEqual(rig.event(2)?["pointerGen"] as? Int, 4)
+  }
+
+  func testAShellThatConnectsLateGetsTheNewestFrame() throws {
+    let rig = try Rig()
+    rig.frame(.m)
+    let next = try Shell()
+    rig.link.connect(next)
+    XCTAssertEqual(next.frames.map(\.currentTier), [.m])
+    rig.frame(.l)
+    XCTAssertEqual(next.frames.map(\.currentTier), [.m, .l])
+    XCTAssertEqual(rig.shell.frames.count, 2)
+  }
+
+  /// The warm paint: the page draws while hidden, the window blanks the shell and takes it off, and puts it back on open.
+  func testAShellThatComesBackShowsTheLastFrameWithoutThePage() throws {
+    let rig = try Rig()
+    var message = rig.frameMessage(.m, focus: "knob")
+    var frame = try XCTUnwrap(message["frame"] as? [String: Any])
+    frame["legends"] = [["partId": "key-all", "text": "All"]]; frame["sliderPosition"] = 1
+    message["frame"] = frame
+    rig.post(message)
+    let painted = try XCTUnwrap(rig.shell.frames.last)
+    rig.delivery.invalidate()
+    rig.link.connect(rig.shell)
+    XCTAssertEqual(rig.shell.frames.count, 3)
+    let again = try XCTUnwrap(rig.shell.frames.last)
+    XCTAssertEqual([again.context, again.a11ySummary], [painted.context, painted.a11ySummary])
+    XCTAssertEqual(again.legends, painted.legends)
+    XCTAssertEqual(again.lamps, painted.lamps)
+    XCTAssertEqual(again.disabled, painted.disabled)
+    XCTAssertEqual([again.currentTier, again.previewTier], [.m, nil])
+    XCTAssertEqual(again.sliderPosition, 1)
+    XCTAssertNil(again.focus, "focus was handed over once")
+    XCTAssertTrue(rig.calls.isEmpty, "nothing was asked of the page")
+  }
+
+  func testAShellThatComesBackNeverShowsAFrameFromBeforeAClear() throws {
+    let rig = try Rig()
+    rig.frame(.m)
+    let next = try CockpitEngineContext(sessionID: rig.bridge.context.sessionID, storeEpoch: "epoch/two", generation: 8)
+    try rig.clear(adopting: next)
+    let blanked = rig.shell.frames.count
+    rig.link.connect(rig.shell)
+    XCTAssertEqual(rig.shell.frames.count, blanked, "while the clear is on its way")
+    try rig.cleared(call: 0)
+    rig.link.connect(rig.shell)
+    XCTAssertEqual(rig.shell.frames.count, blanked, "and before the new view has a frame")
+    rig.frame(.l)
+    rig.link.connect(rig.shell)
+    XCTAssertEqual(rig.shell.frames.suffix(2).map(\.currentTier), [.l, .l])
+  }
+}

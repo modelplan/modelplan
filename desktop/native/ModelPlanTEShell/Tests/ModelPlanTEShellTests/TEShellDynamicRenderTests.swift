@@ -5,6 +5,21 @@ import XCTest
 @testable import ModelPlanTEShell
 
 final class TEShellDynamicRenderTests: XCTestCase {
+  func testIdleDeckKeepsTheNeedleAtNoonWithoutATier() throws {
+    let layout = try deck()
+    for theme in TEShellScene.themes {
+      let scene = try TEShellScene.bundled(theme)
+      let idle = TEShellDynamicUniforms(scene: scene, frame: .rest, layout: layout, dpr: 2)
+      XCTAssertEqual(idle.overlay[2], 1)
+      XCTAssertEqual(idle.overrides["uKnob"]?[2], 0)
+      for index in 0..<Int(idle.overlay[0]) {
+        let lamp = 8 + index * 8
+        XCTAssertEqual(idle.overlay[lamp + 4], 0, "no core")
+        XCTAssertEqual(idle.overlay[lamp + 6], 0, "no glow")
+      }
+    }
+  }
+
   func testD833MetalDrawsPressureNeedleLeverFocusAndSeparateLampLayers() throws {
     guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device on this runner") }
     let renderer = try TEShellRenderer(device: device)
@@ -31,9 +46,12 @@ final class TEShellDynamicRenderTests: XCTestCase {
         return a.r != b.r || a.g != b.g || a.b != b.b
       }
       let core = pixel(image, 88.5, 155.5)
-      XCTAssertGreaterThan(Int(core.r) - Int(core.b), 35)
+      XCTAssertGreaterThan(core.r, 230)
+      XCTAssertGreaterThan(core.g, 200)
+      let orangeEdge = pixel(image, 89.5, 155.5)
+      XCTAssertGreaterThan(Int(orangeEdge.r) - Int(orangeEdge.b), 35)
       let glowOnly = pixel(image, 88.5, 107.5)
-      XCTAssertLessThan(Int(glowOnly.r) - Int(glowOnly.b), 30)
+      XCTAssertLessThan(glowOnly.r, 100)
       XCTAssertTrue(changed(27, 155), "press depth")
       XCTAssertTrue(changed(512, 465), "knob needle")
       XCTAssertTrue(changed(408, 32), "range lever")
