@@ -248,7 +248,8 @@ function decisionTestsApply(headSha) {
 // pass) and never stops this evaluation from publishing its status (macrev2-1483-4).
 // V3-4: who may clear a Codex P0/P1 thread follows the review loop's switch (vars.CODEX_LOOP_MODE), exactly as in the request workflow.
 const codexAutoReview = env.CODEX_AUTO_REVIEW === "on";
-const localScope = parseLocalScope(env.LOCAL_REVIEW_SCOPE);   // D870: product (default) | sensitive | off
+const codexDecides = codexAutoReview || env.CODEX_REVIEW_MODE === "on";
+const localScope = parseLocalScope(env.LOCAL_REVIEW_SCOPE, codexDecides);   // D870: product (default) | sensitive | off
 const readCodexHere = (number, comments, head) => readCodexForLoop({ gh, repo, number, comments, head, loopMode: env.CODEX_LOOP_MODE, log });
 
 const ready = (pr) => pr.state === "open" && !pr.draft && !pr.labels?.some((label) => label.name === "hold");
@@ -275,9 +276,9 @@ async function prResult(number, { strictGui = false, expectedHead } = {}) {
   // GLM-out fallback window (repository variable GLM_FALLBACK_UNTIL, the GLM reset time); unset = closed.
   const now = Date.now();
   const glmFallbackUntil = parseFallbackUntil(env.GLM_FALLBACK_UNTIL || "", now);
-  const codex = localScope === "off" || codexAutoReview || env.CODEX_REVIEW_MODE === "on" ? await readCodexHere(number, comments, head) : null;
+  const codex = localScope || codexDecides ? await readCodexHere(number, comments, head) : null;
   if (codex) log({ pr: number, codex });
-  const result = evaluatePr({ codex, codexAutoReview, localScope, pr, items: feed(comments, reviews), files, runs, statuses: combined.statuses ?? [], verifiedEdge, proveMainMerges, conf, members, tiers, sync: await readDataSyncEvidence(gh, pr), glmFallbackUntil, now, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), guiMaps: maps, guiMapError, ownerGui, visual, decisionTests: decisionTestsApply(head), portRefs: portTouch(prPaths(files)) ? await resolveCitations(portCitations(pr.body), (u) => gh.get(u)) : null });
+  const result = evaluatePr({ codex, codexAutoReview, localScope, codexDecides, pr, items: feed(comments, reviews), files, runs, statuses: combined.statuses ?? [], verifiedEdge, proveMainMerges, conf, members, tiers, sync: await readDataSyncEvidence(gh, pr), glmFallbackUntil, now, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), guiMaps: maps, guiMapError, ownerGui, visual, decisionTests: decisionTestsApply(head), portRefs: portTouch(prPaths(files)) ? await resolveCitations(portCitations(pr.body), (u) => gh.get(u)) : null });
   return { pr, result: { ...result, previousGate: gateStatus(combined.statuses) } };
 }
 
@@ -305,7 +306,7 @@ async function readQueueCommit(sha) {
   const desktopJobs = desktop ? await gh.runJobs(desktop) : null;
   if (desktop) desktop.jobs = desktopJobs;
   const others = queueRuns.filter(queueRunScope(repo)).filter((r) => r !== desktop);
-  // D314 hosted workflows in legacy mode; in train mode every run, green ones too (queue-mac.mjs readQueueJobs, macrevb-1541-1).
+  // D314 hosted workflows and completed reruns in legacy mode; in train mode every run, green ones too (queue-mac.mjs readQueueJobs, macrevb-1541-1).
   // No GUI or macOS cover is read in train mode (the gate does not judge one).
   await readQueueJobs(others, { queueMac, runJobs: (r) => gh.runJobs(r), rethrow: (err) => err instanceof RateLimitError,
     log: (r, err) => log({ run: r.id, jobs: `unreadable: ${String(err).slice(0, 120)}` }) });

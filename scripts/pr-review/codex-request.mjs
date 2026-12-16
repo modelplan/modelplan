@@ -12,8 +12,8 @@
 // only from the owner. It is used for the API only and never printed.
 //   PR_INPUT + TRIGGER_SHA: one PR (a ci completion at that head); neither: every open PR into main (the 10-minute sweep).
 import { appendFileSync } from "node:fs";
-import { client } from "../merge-gates/github.mjs";
-import { dataSyncProblem, dataSyncRunId, feed, highRiskLabel, isTrusted, parseGlmTiers, parseLocalScope, prRunScope, TRUSTED, verdicts } from "../merge-gates/rules.mjs";
+import { client, firstCompletedAttempt } from "../merge-gates/github.mjs";
+import { dataSyncProblem, dataSyncRunId, feed, highRiskLabel, isTrusted, parseGlmTiers, parseLocalScope, prRunScope, TRUSTED, verdicts, withoutPreFallbackVerdicts, withoutStaleGlm } from "../merge-gates/rules.mjs";
 import { closeOutdatedCodexThreads, codexNext, codexState, fallbackBody, readCodexForLoop, readDataSyncEvidence, requestBody, reviewSettled } from "../merge-gates/codex.mjs";
 import { prRoute } from "./sol.mjs";
 import { fallbackNote, requestNote, verdictWatch } from "../merge-gates/review-watch.mjs";
@@ -30,11 +30,14 @@ if (!isTrusted(me)) fail("the comment token does not belong to the trusted accou
 const now = env.CODEX_NOW ? Date.parse(env.CODEX_NOW) : Date.now();
 const runUrl = env.RUN_URL ?? "";
 const autoReview = env.CODEX_AUTO_REVIEW === "on";
-const localScope = parseLocalScope(env.LOCAL_REVIEW_SCOPE);   // D870: product (default) | sensitive | off
+const codexOn = autoReview || env.CODEX_REVIEW_MODE === "on" || env.LOCAL_REVIEW_SCOPE === "off";
+const localScope = parseLocalScope(env.LOCAL_REVIEW_SCOPE, codexOn);
 const connectorScope = localScope === "off";
-const codexOn = connectorScope || autoReview || env.CODEX_REVIEW_MODE === "on";
 const watchOn = env.VERDICT_WATCH_MODE === "on";
-const dispatchReviewer = (n, fallback = {}) => gh.post(`/actions/workflows/pr-review-sol.yml/dispatches`, { ref: "main", inputs: { pr: String(n), ...fallback } });
+const reviewerWorkflow = ".github/workflows/pr-review-sol.yml";
+const dispatchReviewer = (n, fallback = {}) => gh.post("/actions/workflows/pr-review-sol.yml/dispatches", {
+  ref: "main", inputs: { pr: String(n), ...fallback }, ...(fallback.fallback_head ? { return_run_details: true } : {}),
+});
 
 async function one(n, triggerSha = "") {
   const pr = await gh.get(`/pulls/${n}`);
@@ -52,7 +55,7 @@ async function one(n, triggerSha = "") {
     const resolved = await closeOutdatedCodexThreads({ gh, repo, pr, comments, admittedDataSync });
     if (resolved) say(`#${n} @ ${head.slice(0, 8)}: resolved ${resolved} outdated Codex thread(s)`);
   }
-  const { tier, cls, codexDecided, localOnly, connectorOnly } = prRoute(pr, files, items, codexOn, admittedDataSync && !connectorScope ? null : localScope);
+  const { tier, cls, codexDecided, localOnly, connectorOnly, connectorFallback } = prRoute(pr, files, items, codexOn, admittedDataSync && !connectorScope ? null : localScope);
   let ciGreen = !!triggerSha;
   if (!ciGreen && /^[0-9a-f]{40}$/.test(head)) {
     const event = admittedDataSync ? "workflow_dispatch" : "pull_request";
@@ -81,27 +84,47 @@ async function one(n, triggerSha = "") {
       return;
     }
   }
-  if (!codexOn) return;
+  if (!codexOn && !localOnly) return;
   // AUD-06: a verdict suppresses the request only when the gate would count it at this tier and class (an advisory Terra merge on tier 2 does not).
-  const reviewed = !highRisk && !localOnly && !connectorOnly && reviewSettled(verdicts(items, head, []), tier, cls, parseGlmTiers(env.REVIEW_GLM_TIERS));
+  const settled = (entries) => {
+    if (connectorFallback) entries = withoutPreFallbackVerdicts(entries, head);
+    else if (codexDecided && cls === "normal") entries = withoutStaleGlm(entries, head);
+    return (!highRisk || connectorScope) && !localOnly && !connectorOnly &&
+      reviewSettled(verdicts(entries, head, []), tier, cls, parseGlmTiers(env.REVIEW_GLM_TIERS));
+  };
   // AUD-04: a completed Codex review suppresses the fallback only when the gate can read a pass or block from it (the shared evaluator).
   const st = codexState(comments);
   const completedHere = !!st && !st.unreadable && st.sha === head && st.status === "completed";
   const codexUsable = !completedHere ? true : ["pass", "block"].includes((await readCodexForLoop({ gh, repo, number: n, comments, head, loopMode: env.CODEX_LOOP_MODE, log: (x) => console.log(JSON.stringify(x)) })).state);
-  const next = codexNext({ pr, comments, routine: highRisk || (cls === "normal" || !!codexDecided) && (tier === 1 || tier === 2), ciGreen, admittedDataSync, reviewed, codexUsable, now });
+  const next = codexNext({ pr, comments, routine: highRisk || (cls === "normal" || !!codexDecided) && (tier === 1 || tier === 2), ciGreen, admittedDataSync, reviewed: settled(items), codexUsable, localOnly, now });
   if (next.action === "none") return say(`#${n} @ ${head.slice(0, 8)}: ${next.reason}`);
+  let fallbackRun;
+  if (next.action === "check-fallback") {
+    if (highRisk && !connectorScope) return;
+    fallbackRun = `/actions/runs/${next.runId}`;
+    const run = await gh.get(fallbackRun);
+    if (!firstCompletedAttempt(run) || run.path?.split("@")[0] !== reviewerWorkflow || run.event !== "workflow_dispatch")
+      return say(`#${n}: fallback run ${next.runId} is active, exhausted, or unrecognized`);
+    // The attempt may have posted a verdict after the first comment read, before it finished.
+    const latest = await Promise.all([gh.all(`/issues/${n}/comments`), gh.all(`/pulls/${n}/reviews`)]);
+    if (settled(feed(...latest))) return say(`#${n}: fallback run ${next.runId} posted a verdict`);
+    if (!firstCompletedAttempt(await gh.get(fallbackRun))) return;
+  }
   // Re-read right before writing: a newer head makes this action stale.
   const current = await gh.get(`/pulls/${n}`);
   if (current?.head?.sha !== head || admittedDataSync && !connectorScope && !highRiskLabel(current.labels)) return say(`#${n}: review target changed; nothing posted`);
+  if (fallbackRun) {
+    await gh.post(fallbackRun + "/rerun", {});
+    return say(`#${n}: reran fallback run ${next.runId} once`);
+  }
   if (next.action === "request") {
     await gh.post(`/issues/${n}/comments`, { body: requestBody(head) });
     return say(`#${n} @ ${head.slice(0, 8)}: asked Codex to review`);
   }
-  // AUD-07: same order as above: the CODEX-FALLBACK marker (codexNext stops on it) is posted only after the dispatch was accepted. If the
-  // marker post then fails, the next sweep dispatches once more, which only repeats a review of the same head.
+  // AUD-07: record the fallback only after GitHub accepts the dispatch. The returned run id also lets later sweeps check its attempt.
   if (highRisk && !connectorScope) return say(`#${n} @ ${head.slice(0, 8)}: Codex ${next.reason}, high-risk review still required`);
-  await dispatchReviewer(n, connectorScope ? { fallback_head: head, fallback_reason: next.reason } : undefined);
-  await gh.post(`/issues/${n}/comments`, { body: fallbackBody(next.reason, head, runUrl) });
+  const run = await dispatchReviewer(n, localOnly ? undefined : { fallback_head: head, fallback_reason: next.reason });
+  await gh.post(`/issues/${n}/comments`, { body: fallbackBody(next.reason, head, runUrl, run?.workflow_run_id) });
   say(`#${n} @ ${head.slice(0, 8)}: Codex fallback (${next.reason}); dispatched the workflow reviewer`);
 }
 

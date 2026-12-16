@@ -273,14 +273,14 @@ export async function runRed({ gh, tools, incidentOn = false, revertOn, dryRun =
   if (dryRun) return null;
   let reran = false;
   if (p.rerun) {
-    // macrevb-1544-4: the waiting slot is read again just before the request; a train that started waiting since the
-    // first read keeps it, and the rerun follows on a later pass. The run itself must still be the judged attempt.
+    // Check the exact SHA first, then read the branch-wide waiting slot immediately before the write.
+    const exact = await latestRunAt(gh, p.rerunSha);
     const fresh = await gh.all(WORKFLOW_API + "/runs?branch=main", "workflow_runs", 100);
+    const newest = latestPerSha(fresh).get(p.rerunSha) ?? exact;
+    const sameAttempt = (r) => r?.id === p.rerun && r.status === "completed" && r.run_attempt === p.rerunAttempt;
     const waiting = fresh.filter((r) => WAITING.has(r.status));
-    // macrevb-1544-8: the newest run at that commit, not the old run by id: a newer run (or a rerun) there supersedes it.
-    const newest = waiting.length ? null : await latestRunAt(gh, p.rerunSha);
     if (waiting.length) say({ deferred: p.rerun, why: "train " + waiting.map((r) => r.id).join(", ") + " is waiting in the concurrency group" });
-    else if (!newest || newest.id !== p.rerun || newest.status !== "completed" || newest.run_attempt !== p.rerunAttempt) say({ deferred: p.rerun, why: "run " + p.rerun + " is no longer the newest completed run at " + p.rerunSha.slice(0, 12) });
+    else if (!sameAttempt(exact) || !sameAttempt(newest)) say({ deferred: p.rerun, why: "run " + p.rerun + " is no longer the newest completed run at " + p.rerunSha.slice(0, 12) });
     else { await gh.post("/actions/runs/" + p.rerun + "/rerun-failed-jobs", {}); reran = true; say({ reran: p.rerun }); }
   }
   let out = null;

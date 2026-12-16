@@ -214,23 +214,23 @@ export function codexQuota(comments = [], since = "") {
 export const requestMark = (sha) => `<!-- codex-review-request: ${sha} -->`;
 export const requestBody = (sha) => `@codex review\n\n${requestMark(sha)}`;
 export const FALLBACK_RE = /^CODEX-FALLBACK: (timeout|quota) @ ([0-9a-f]{40})\s*$/m;
-export const fallbackBody = (reason, sha, runUrl = "") =>
-  `CODEX-FALLBACK: ${reason} @ ${sha}\n\nNo usable Codex review for this head (${reason === "quota" ? "Codex reported its quota or usage limit" : "none within 30 minutes of the request"}); the workflow reviewer (GLM routing) reviews it instead.${runUrl ? `\nRun: ${runUrl}` : ""}`;
+export const fallbackBody = (reason, sha, runUrl = "", runId = null) =>
+  `CODEX-FALLBACK: ${reason} @ ${sha}\n\nNo usable Codex review for this head (${reason === "quota" ? "Codex reported its quota or usage limit" : "none within 30 minutes of the request"}); the workflow reviewer (GLM routing) reviews it instead.${runUrl ? `\nRun: ${runUrl}` : ""}${runId ? `\nFallback run: ${runId}` : ""}`;
 export const fallbackMarked = (comments = [], sha) => comments.some((c) => isTrusted(c.user) && FALLBACK_RE.exec(String(c.body ?? ""))?.[2] === sha);
 // An accepted exact-head workflow dispatch can finish before the requester writes its marker.
-export async function recordDispatchedFallback({ gh, repo, pr, comments, head, reason, runUrl, admittedDataSync }) {
+export async function recordDispatchedFallback({ gh, repo, pr, comments, head, reason, runUrl, runId, admittedDataSync }) {
   if (fallbackMarked(comments, head) || !["timeout", "quota"].includes(reason)) return comments;
   if (pr.state !== "open" || pr.head?.sha !== head || pr.base?.ref !== "main" ||
       pr.head?.repo?.full_name !== repo || pr.base?.repo?.full_name !== repo ||
       (!isTrusted(pr.user) && !admittedDataSync)) return comments;
-  const marker = await gh.post(`/issues/${pr.number}/comments`, { body: fallbackBody(reason, head, runUrl) });
+  const marker = await gh.post(`/issues/${pr.number}/comments`, { body: fallbackBody(reason, head, runUrl, runId) });
   return [...comments, marker];
 }
 const requestedAt = (comments, sha) => comments.filter((c) => isTrusted(c.user) && String(c.body ?? "").includes(requestMark(sha))).map((c) => String(c.created_at ?? "")).sort()[0] ?? null;
 
 // What the request workflow does for one PR head. routine: NORMAL class at tier 1/2 (rules.mjs prReview); ciGreen: ci.yml
 // passed at the head (the PR-stage checks the review waits for); reviewed: a counting workflow VERDICT already exists at the
-// head. Returns { action: none|request|fallback, reason }. At most one request and one fallback per head.
+// head. At most one request and one fallback dispatch per head; a tracked fallback can be rerun once.
 // AUD-06: does one of the head's verdicts (Map lane -> merge|block, rules.mjs verdicts) settle the review the way the merge gate counts it? A block
 // from any non-shadow lane stops the gate; a merge counts only from a lane eligible at this tier and class (Terra is advice on tier 2, D482).
 export function reviewSettled(lanes, tier, cls, glmTiers) {
@@ -241,7 +241,7 @@ export function reviewSettled(lanes, tier, cls, glmTiers) {
   return [...lanes].some(([lane, v]) => lane !== CODEX_LANE && !isShadowLane(lane) && (v === "block" ? blocks(lane) : eligible.includes(lane)));
 }
 
-export function codexNext({ pr, comments = [], routine, ciGreen, admittedDataSync = false, reviewed = false, codexUsable = true, now = Date.now(), waitMs = CODEX_WAIT_MS }) {
+export function codexNext({ pr, comments = [], routine, ciGreen, admittedDataSync = false, reviewed = false, codexUsable = true, localOnly = false, now = Date.now(), waitMs = CODEX_WAIT_MS }) {
   const none = (reason) => ({ action: "none", reason });
   const head = String(pr?.head?.sha ?? "");
   if (!SHA.test(head)) return none("no head");
@@ -249,12 +249,16 @@ export function codexNext({ pr, comments = [], routine, ciGreen, admittedDataSyn
   if ((!isTrusted(pr.user) && !admittedDataSync) || pr.head?.repo?.full_name !== pr.base?.repo?.full_name) return none("not a trusted same-repository PR");
   if (!routine) return none("not a routine tier (Sol path or no review needed)");
   if (!ciGreen) return none("ci has not passed at this head");
-  if (fallbackMarked(comments, head)) return none("fallback already taken for this head");
   if (reviewed) return none("a workflow verdict already exists at this head");
   const st = codexState(comments);
   // AUD-04: "completed" alone is not a review the gate can use (unresolved findings it cannot read, no severity); then the normal request/fallback
   // clock applies, so the GLM fallback stays eligible. codexUsable comes from the shared evaluator (codexReview via readCodex).
   if (st && !st.unreadable && st.sha === head && st.status === "completed" && codexUsable) return none("Codex reviewed this head");
+  if (fallbackMarked(comments, head)) {
+    const runId = comments.filter((c) => fallbackMarked([c], head))
+      .map((c) => Number(/^Fallback run: ([1-9][0-9]*)$/m.exec(c.body)?.[1])).findLast(Number.isSafeInteger);
+    return !localOnly && runId ? { action: "check-fallback", runId } : none("fallback already taken for this head");
+  }
   const asked = requestedAt(comments, head);
   if (!asked) return { action: "request", reason: "no request for this head" };
   if (codexQuota(comments, asked)) return { action: "fallback", reason: "quota" };

@@ -13,6 +13,8 @@ export function rateLimitNote(headers) {
   return parts.length ? ` [${parts.join(" ")}]` : "";
 }
 
+export const firstCompletedAttempt = (run) => run?.run_attempt === 1 && run.status === "completed";
+
 export function client({ token, repo, api = "https://api.github.com" }) {
   const headers = { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "modelplan-merge-gates" };
   if (token) headers.authorization = `Bearer ${token}`;

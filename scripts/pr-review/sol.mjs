@@ -46,7 +46,7 @@ export const REVIEW_TIERS = Object.freeze([0, 1, 2]);
 // prRoute: { tier, cls } exactly as the gate computes them (rules.mjs prReview: an IMPORTANT PR is at least tier 1).
 // codexDecides (D566): vars.CODEX_REVIEW_MODE is "on", so a non-sensitive IMPORTANT head is routed like a NORMAL one.
 // Before the Codex fallback marker (fallbackMarked, a CODEX-FALLBACK note for this head) a codexDecided head is still IMPORTANT for lane purposes.
-export const prRoute = (pr, files, items = [], codexDecides = false, localScope = null, fallback = false) => prReview({ localScope, paths: prPaths(files), labels: pr?.labels, override: tierOverride(items), ledger: ledgerPr(pr), fileCount: files.length, renamed: hasRename(files), files, codexDecides, fallback: codexDecides && (fallback || fallbackMarked(items, String(pr?.head?.sha ?? "").toLowerCase())) });
+export const prRoute = (pr, files, items = [], codexDecides = false, localScope = null, fallback = false) => prReview({ localScope, paths: prPaths(files), labels: pr?.labels, override: tierOverride(items), ledger: ledgerPr(pr), fileCount: files.length, renamed: hasRename(files), files, codexDecides, fallback: (codexDecides || !!localScope) && (fallback || fallbackMarked(items, String(pr?.head?.sha ?? "").toLowerCase())) });
 export const prClass = (pr, files, items = [], codexDecides = false, localScope = null) => prRoute(pr, files, items, codexDecides, localScope).cls;
 // A fork or a stranger's PR (D395-4): reviewed only on the owner's dispatch, by GLM, as advice.
 export const outsidePr = (pr) => !isTrusted(pr?.user) || !pr?.head?.repo?.full_name || pr.head.repo.full_name !== pr.base?.repo?.full_name;
@@ -105,7 +105,7 @@ export function decideSol({ pr, files, items, lane, triggerSha = "", checks = { 
   if (!SHA.test(head)) return skip("head is not a full sha");
   if (triggerSha && triggerSha.toLowerCase() !== head) return skip("the trigger was for an older head");
   const paths = prPaths(files);
-  const dispatchedFallback = codex && localScope === "off" && dispatched && fallbackHead === head;
+  const dispatchedFallback = codex && dispatched && fallbackHead === head;
   const { tier, cls, codexDecided, localOnly, connectorOnly, connectorFallback } = prRoute(pr, files, items, codex, localScope, dispatchedFallback);
   if (connectorOnly && !outside) return skip("the connector decides this head before fallback");
   if (connectorFallback) items = withoutPreFallbackVerdicts(items, head);

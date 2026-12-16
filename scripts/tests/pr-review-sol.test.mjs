@@ -2199,7 +2199,7 @@ for (const mode of ["codex", "watch"]) {
   test(`AUD-07: ${mode} fallback: a refused dispatch leaves no marker, and the next sweep dispatches and then marks it`, async () => {
     const repo = "modelplan/modelplan";
     const state = { comments: mode === "codex" ? [{ user: ME, created_at: "2026-12-04T00:50:00Z", body: C.requestBody(H) }] : [hold(H, "2026-12-04T00:00:00Z"), { user: ME, created_at: "2026-12-04T00:02:00Z", body: RW.requestNote("(macrev2)", H) }],
-      dispatched: [], refuse: true, order: [] };
+      dispatched: [], reruns: 0, fallbackRun: { id: 42, path: ".github/workflows/pr-review-sol.yml", event: "workflow_dispatch", status: "in_progress", run_attempt: 1 }, refuse: true, order: [] };
     const server = createServer((req, res) => {
       const u = req.url.split("?")[0];
       res.setHeader("content-type", "application/json");
@@ -2210,20 +2210,29 @@ for (const mode of ["codex", "watch"]) {
       if (u === `/repos/${repo}/pulls/7/reviews`) return send([]);
       if (req.method === "GET" && u === `/repos/${repo}/issues/7/comments`) return send(state.comments);
       if (u === `/repos/${repo}/actions/workflows/ci.yml/runs`) return send({ workflow_runs: [{ created_at: "2026-12-04T00:00:00Z", status: "completed", conclusion: "success" }] });
+      if (req.method === "GET" && u === `/repos/${repo}/actions/runs/42`) return send(state.fallbackRun);
       let b = ""; req.on("data", (d) => (b += d));
       req.on("end", () => {
         if (req.method === "POST" && u === `/repos/${repo}/issues/7/comments`) { state.order.push("comment"); state.comments.push({ user: ME, created_at: "2026-12-04T01:30:00Z", body: JSON.parse(b).body }); return send({}); }
         if (req.method === "POST" && u === `/repos/${repo}/actions/workflows/pr-review-sol.yml/dispatches`) {
           state.order.push("dispatch");
           if (state.refuse) { res.statusCode = 403; return res.end("{}"); }
-          state.dispatched.push(JSON.parse(b)); res.statusCode = 204; return res.end();
+          const dispatch = JSON.parse(b);
+          state.dispatched.push(dispatch);
+          if (dispatch.return_run_details) return send({ workflow_run_id: 42 });
+          res.statusCode = 204; return res.end();
+        }
+        if (req.method === "POST" && u === `/repos/${repo}/actions/runs/42/rerun`) {
+          state.reruns++;
+          state.fallbackRun.run_attempt++;
+          return send({});
         }
         res.statusCode = 404; res.end("{}");
       });
     });
     await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
     const run = () => new Promise((ok) => {
-      const c = spawn(process.execPath, [join(root, "scripts/pr-review/codex-request.mjs")], { env: { PATH: process.env.PATH, GITHUB_REPOSITORY: repo, GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`, GH_TOKEN: "t", CODEX_NOW: "2026-12-04T01:30:00Z", PR_INPUT: "7", ...(mode === "codex" ? { CODEX_REVIEW_MODE: "on" } : { VERDICT_WATCH_MODE: "on" }) } });
+      const c = spawn(process.execPath, [join(root, "scripts/pr-review/codex-request.mjs")], { env: { PATH: process.env.PATH, GITHUB_REPOSITORY: repo, GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`, GH_TOKEN: "t", CODEX_NOW: "2026-12-04T01:30:00Z", PR_INPUT: "7", ...(mode === "codex" ? { CODEX_REVIEW_MODE: "on", LOCAL_REVIEW_SCOPE: "off" } : { VERDICT_WATCH_MODE: "on" }) } });
       let log = ""; c.stdout.on("data", (d) => (log += d)); c.stderr.on("data", (d) => (log += d));
       c.on("close", (code) => ok({ code, log }));
     });
@@ -2235,11 +2244,24 @@ for (const mode of ["codex", "watch"]) {
       state.refuse = false;
       const r = await run();
       assert.equal(r.code, 0, r.log);
-      assert.deepEqual(state.dispatched, [{ ref: "main", inputs: { pr: "7" } }], "the retry dispatches");
+      const inputs = mode === "codex" ? { pr: "7", fallback_head: H, fallback_reason: "timeout" } : { pr: "7" };
+      assert.deepEqual(state.dispatched.map((dispatch) => dispatch.inputs), [inputs], "the next sweep dispatches");
       assert.equal(state.comments.length, before + 1, "and now records the fallback");
       assert.deepEqual(state.order, ["dispatch", "dispatch", "comment"]);
       await run();
       assert.equal(state.dispatched.length, 1, "one accepted fallback per head");
+      assert.equal(state.reruns, 0, "leave a live attempt alone");
+      if (mode === "codex") {
+        Object.assign(state.fallbackRun, { status: "completed", conclusion: "cancelled" });
+        await run();
+        assert.equal(state.reruns, 1, "retry the cancelled fallback that posted no verdict");
+        await run();
+        assert.equal(state.reruns, 1, "attempt two is final");
+        state.fallbackRun.run_attempt = 1;
+        state.comments.push({ user: ME, created_at: "2026-12-04T01:31:00Z", body: v("merge", H, "ghglm") });
+        await run();
+        assert.equal(state.reruns, 1, "a counting verdict ends the retry path");
+      }
     } finally { server.close(); }
   });
 }

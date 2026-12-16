@@ -187,12 +187,12 @@ export function runWithoutTrainLegs(run) {
 }
 
 // The production reader of one queue commit's job lists (evaluate.mjs readQueueCommit, for the head and every member; desktop's
-// run is read there separately). legacy: the runs of the D314 hosted workflows, as before. train: every queue run, green ones
+// run is read there separately). Legacy reads the D314 hosted workflows and completed reruns (a suite id spans attempts). Train reads every queue run, green ones
 // too, so every scope decision record is read (macrevb-1541-1). runJobs(run) -> jobs (gh.runJobs); rethrow(e): errors that stop
 // the evaluation (rate limit); any other read error leaves run.jobs unset, which train mode judges pending.
 export async function readQueueJobs(runs, { queueMac, runJobs, rethrow = () => false, log = () => {} }) {
   const want = runs.filter((r) => !Array.isArray(r.jobs)
-    && (queueMac === TRAIN || HOSTED_WORKFLOWS.includes(String(r.path ?? "").split("@")[0])));
+    && (queueMac === TRAIN || (r.run_attempt > 1 && r.status === "completed") || HOSTED_WORKFLOWS.includes(String(r.path ?? "").split("@")[0])));
   await Promise.all(want.map(async (r) => {
     try { r.jobs = await runJobs(r); }
     catch (e) { if (rethrow(e)) throw e; log(r, e); }
