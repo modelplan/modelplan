@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { teQuotaWords } from '../../strings/te/quota.js';
-import { after } from './state.js';
+import { after, focusElement } from './state.js';
 import type { TE } from './state.js';
 import { tapeSpan, tapeStep } from './tape.js';
 
@@ -47,7 +47,11 @@ export function tapePosition(c: TE, event: PointerEvent) {
 export function wireTape(c: TE) {
   let tapeLearned = false;
   c.screen.addEventListener('pointerdown', event => {
-    if (!c.active || !event.isTrusted || event.button !== 0 || !insideTape(c, event) || (event.target as Element).closest('button')) return;
+    const tape = insideTape(c, event);
+    if (!c.active || !event.isTrusted || event.button !== 0 || !tape || (event.target as Element).closest('button')) return;
+    // Scrubbing can replace the tape before the browser's default pointer focus runs.
+    event.preventDefault();
+    focusElement(c, tape);
     c.tapeDrag = event.pointerId;
     tapeLearned = true;
     c.tapeTimer?.cancel();
@@ -74,7 +78,8 @@ export function wireTape(c: TE) {
   c.screen.addEventListener('lostpointercapture', () => { c.tapeDrag = null; armTapeReturn(c); }, { signal: c.abort.signal });
   c.screen.addEventListener('wheel', event => {
     if (!c.active || !event.isTrusted || !insideTape(c, event)) return;
-    const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+    // D755: the prototype advances on rightward horizontal or upward vertical motion.
+    const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : -event.deltaY;
     if (!delta) return;
     scrub(c, c.tapeOffset + Math.sign(delta) * tapeStep(c.range));
     event.preventDefault();
