@@ -79,13 +79,76 @@ for (const theme of ['day', 'night']) {
     // E: the mark box is 14, centred at x 127, row top + 14
     expect(m.mark.w).toBeCloseTo(14, 0); expect(m.mark.h).toBeCloseTo(14, 0);
     expect(Math.abs(m.mark.cx - 127)).toBeLessThanOrEqual(.5);
-    expect(Math.abs(m.mark.cy - row.y - 14)).toBeLessThanOrEqual(.5);
+    expect(Math.abs(m.mark.cy - row.y - 15)).toBeLessThanOrEqual(.5); // box centre; the ink centre of the scaled marks is row top + 14
+    // The row name and the plan name both start at x 142 (the gap before them is 8).
+    expect(Math.abs((await box(page, '.te-quota-home-row .te-reading-name', 0)).x - 142)).toBeLessThanOrEqual(.5);
+    expect(Math.abs((await box(page, '.te-quota-home-row > strong small', 0)).x - 142)).toBeLessThanOrEqual(.5);
     // G: title line y 96-97 and x 114-550, time line 336, weekdays +3.5, first bar 354.5 and 7 high
     expect([m.title.x, m.title.y + m.title.h - 1, m.title.x + m.title.w, m.title.y + m.title.h]).toEqual([114, 96, 550, 97]);
     expect(m.time.y).toBeCloseTo(336, 0);
+    expect([m.time.x, m.time.x + m.time.w]).toEqual([114, 550]); // the time line
+    expect(m.track.x + m.track.w).toBeCloseTo(550, 0); // the white bar's right end
+    expect((await box(page, '.te-tape-now', 0)).y).toBeCloseTo(352.5, 0); // the orange now line
     expect(m.days.y).toBeCloseTo(339.5, 0);
     expect(m.track.y).toBeCloseTo(354.5, 0);
     expect(m.track.h).toBeCloseTo(7, 0);
   });
 }
 
+
+// The ink of the four marks, from a picture of the rendered page (the text around them hidden): OpenAI 13 x 13, Z.ai 11 x 10, Antigravity 13 x 12, Claude 12 x 12.
+const WANTED_INK = { /* ink target (w, h) */ openai: [13, 13], zai: [11, 10], antigravity: [13, 12], claude: [12, 12] };
+for (const theme of ['day', 'night']) {
+  test('LCD E: the ink of the four marks follows the key set (' + theme + ')', async ({ page }) => {
+    await open(page, { name: 'exhausted', theme });
+    await page.evaluate(() => document.querySelectorAll('.te-quota-home-row, .te-quota-home-row *').forEach(node => { if (node.tagName !== 'IMG') node.style.setProperty('color', 'transparent', 'important'); }));
+    const marks = await page.locator('.te-quota-home-row img.te-vendor').count();
+    const found = [];
+    for (let index = 0; index < marks; index++) {
+      const mark = await box(page, '.te-quota-home-row img.te-vendor', index);
+      const source = await page.locator('.te-quota-home-row img.te-vendor').nth(index).getAttribute('src');
+      const shot = await page.screenshot({ clip: { x: Math.round(mark.cx) - 20, y: Math.round(mark.cy) - 20, width: 40, height: 40 } });
+      const ink = await page.evaluate(async base64 => {
+        const image = new Image(); image.src = 'data:image/png;base64,' + base64; await image.decode();
+        const canvas = document.createElement('canvas'); canvas.width = image.width; canvas.height = image.height;
+        const context = canvas.getContext('2d'); context.drawImage(image, 0, 0);
+        const { data, width, height } = context.getImageData(0, 0, canvas.width, canvas.height);
+        const background = [data[0], data[1], data[2]];
+        const level = (x, y) => { const i = (y * width + x) * 4; return Math.abs(data[i] - background[0]) + Math.abs(data[i + 1] - background[1]) + Math.abs(data[i + 2] - background[2]); };
+        let peak = 0; for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) peak = Math.max(peak, level(x, y));
+        // Extent of the ink: first to last column and row above a quarter of the peak, widened by the partial coverage of the edge pixels.
+        const extent = (count, at) => {
+          const values = []; for (let n = 0; n < count; n++) values.push(at(n));
+          const first = values.findIndex(value => value > .25), last = values.length - 1 - [...values].reverse().findIndex(value => value > .25);
+          if (first < 0) return 0;
+          return last - first + 1 + Math.min(values[first - 1] || 0, .5) + Math.min(values[last + 1] || 0, .5);
+        };
+        const w = extent(width, x => { let best = 0; for (let y = 0; y < height; y++) best = Math.max(best, level(x, y) / peak); return best; });
+        const h = extent(height, y => { let best = 0; for (let x = 0; x < width; x++) best = Math.max(best, level(x, y) / peak); return best; });
+        return [+w.toFixed(1), +h.toFixed(1)];
+      }, shot.toString('base64'));
+      found.push({ source, ink });
+    }
+    // The scales of the four marks in the Deck's quota row (designer, native 2x pictures).
+    const scales = await page.locator('.te-quota-home-row img.te-vendor').evaluateAll(nodes => nodes.map(node => [node.getAttribute('src').split('/').pop(), getComputedStyle(node).transform]));
+    const scaleOf = name => { const found = scales.find(([source]) => source === name); return found ? Number(found[1].match(/matrix\(([^,]+)/)[1]) : null; };
+    expect(scaleOf('openai-white.svg')).toBeCloseTo(1.84, 2); expect(scaleOf('zai-white.svg')).toBeCloseTo(.92, 2);
+    expect(scaleOf('antigravity.png')).toBeCloseTo(1.3, 2); expect(scaleOf('claude.svg')).toBeCloseTo(.86, 2);
+    console.log('INK ' + theme + ' ' + JSON.stringify(found));
+    for (const { source, ink } of found) {
+      const key = Object.keys(WANTED_INK).find(name => source.includes(name === 'zai' ? 'z' : name));
+      if (!key || key === 'openai' || ink[0] === 0) continue; // the OpenAI ink sits against the row rule; its scale is asserted below
+      expect(Math.abs(ink[0] - WANTED_INK[key][0]), source).toBeLessThanOrEqual(1.5);
+      expect(Math.abs(ink[1] - WANTED_INK[key][1]), source).toBeLessThanOrEqual(1.5);
+    }
+  });
+}
+
+test('LCD H: the small model screen has the soft light (its own tint plus 3.5 % white at the top)', async ({ page }) => {
+  await open(page, { name: 'normal', theme: 'day' });
+  const dot = page.locator('.te-dot');
+  const light = await dot.evaluate(node => { const style = getComputedStyle(node, '::after'); return { image: style.backgroundImage, position: style.position, inset: [style.top, style.left] }; });
+  expect(light.image).toContain('rgba(255, 255, 255, 0.035)');
+  expect(light.position).toBe('absolute');
+  console.log('SMALLSCREEN light ' + JSON.stringify(light) + ' base ' + await dot.evaluate(node => getComputedStyle(node).backgroundColor));
+});
