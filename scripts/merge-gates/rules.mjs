@@ -1389,8 +1389,9 @@ const OK_CHECK = new Set(["success", "skipped", "neutral"]);
 export function queueCheckState(queueRuns, queueCheckRuns, repo = REPO, { hosted = false, train = false, completedOnly = false, now = Date.now() } = {}) {
   const counted = latestRuns(queueRuns, queueRunScope(repo));
   // While CI is pending, a finished run can still expose a failed job. Leave suites with an active attempt or
-  // an automatic retry window to the workflow judge so their old job records cannot pre-empt the retry.
-  const suites = new Set(counted.filter((r) => !completedOnly || (r.status === "completed" && !rerunPending(r, now)))
+  // an automatic retry window to the workflow judge so their old job records cannot pre-empt the retry. So does a run
+  // whose job list is not read: without it, a set-aside macOS leg cannot be told from a required job.
+  const suites = new Set(counted.filter((r) => !completedOnly || (r.status === "completed" && !rerunPending(r, now) && (!(train || hosted) || Array.isArray(r.jobs))))
     .map((r) => r.check_suite_id).filter((x) => x != null));
   const skip = train ? trainJobIds(counted) : hosted ? hostedJobIds(counted) : new Set();
   const failed = [], waiting = [];
