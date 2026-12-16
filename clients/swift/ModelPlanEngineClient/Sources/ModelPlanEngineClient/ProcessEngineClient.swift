@@ -111,6 +111,9 @@ public actor ProcessEngineClient: EngineClient {
     var credentialWorkers: [String: CredentialWorker] = [:]
     /// WP-17: public calls answered by the session's own bootstrap request instead of a second one (test seam).
     var coalescedRequests = 0
+    /// SystemSignals.swift: what the app reported, and what the running engine was told of it.
+    var wokeAt: ContinuousClock.Instant?, networkChangedAt: ContinuousClock.Instant?, networkLost = false
+    var announcedWake: ContinuousClock.Instant?, announcedLoss = false
 
     public init(configuration: EngineClientConfiguration, initialFloor: EngineConsentFloor? = nil,
                 credentialAgent: (any CredentialAgent)? = nil,
@@ -239,7 +242,7 @@ public actor ProcessEngineClient: EngineClient {
             LaunchTimingLog.shared.mark("engine-spawn")
             let params = try WireInitializeParams(sessionId: sessionID, protocolVersion: WireProtocol.version,
                 appVersion: configuration.applicationVersion,
-                capabilities: Self.declaredCapabilities(withCredentials: credentialAgent != nil))
+                capabilities: Self.declaredCapabilities(withCredentials: credentialAgent != nil), signals: launchSignals())
             _ = try enqueue("initialize", params: wireJSON(params), purpose: .initialize, timeout: runtime.requestTimeout)
         } catch {
             failStarts(error as? EngineClientError ?? .invalidConfiguration)

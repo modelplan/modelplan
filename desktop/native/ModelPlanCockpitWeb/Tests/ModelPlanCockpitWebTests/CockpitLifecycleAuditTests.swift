@@ -158,6 +158,47 @@ import ModelPlanWire
     XCTAssertEqual(failures, [])
   }
 
+  /// Keeps the main actor busy past the close's 120 ms wait, so that wait has ended when the next line runs.
+  private func blockPastTheCloseWait() { Thread.sleep(forTimeInterval: 0.4) }
+
+  /// D695: the close's wait ends, and an open runs before the close's last step reaches the main actor. The open owns the
+  /// window: the old close must not finish under it.
+  func testAnOpenAfterTheCloseWaitEndedKeepsThePage() async throws {
+    let icon = try menuBarIcon()
+    let page = try page(try bundle(), reduceMotion: false, icon: icon)
+    defer { page.discard() }
+    page.open(); detachSyntheticLoad(page)
+    var discarded = false
+    page.verificationDidDiscard = { discarded = true }
+    page.requestClose()
+    XCTAssertTrue(page.isClosing)
+    for _ in 0..<5 { await Task.yield() } // the close's wait has started
+    blockPastTheCloseWait()
+    page.open()
+    try await Task.sleep(for: .milliseconds(100))
+    XCTAssertFalse(discarded, "the cancelled close did not finish")
+    XCTAssertNotNil(page.window)
+    XCTAssertFalse(page.isClosing)
+  }
+
+  /// D695, D397: with Reduce Motion the window goes at once and the kept page is then cleared. That is still the close, so
+  /// an entry must see it as one and can take it back.
+  func testAKeptPageBeingClearedCountsAsClosingUntilAnOpenAsksForIt() async throws {
+    let icon = try menuBarIcon()
+    let page = try page(try bundle(), reduceMotion: true, icon: icon)
+    defer { page.discard() }
+    page.keepClearedPageAfterClose = true
+    page.verificationNoWindowDelivery = { _, _ in } // the page never answers, so the clear stays pending
+    page.open(); detachSyntheticLoad(page)
+    try readyReply(page)
+    page.requestClose()
+    XCTAssertTrue(page.isClosing)
+    XCTAssertTrue(page.closeCanBeUndone)
+    page.open()
+    XCTAssertFalse(page.isClosing, "the page comes back when the clear ends")
+    XCTAssertNotNil(page.window)
+  }
+
   /// Finding 2 (P2): a close drops a display still queued behind an in-flight call. A re-open during the fade confirms
   /// visibility on the same, already-shown page; it must then ask for fresh data instead of waiting for the dropped one.
   func testReopeningDuringTheCloseFadeAsksForTheDisplayTheCloseDropped() async throws {
@@ -550,13 +591,14 @@ import ModelPlanWire
     var nextPointer: () -> Int = { 0 }
     var shown: HardwareFrame?
     var holdsAKey = false
+    private(set) var installedWeb: WKWebView?
     init() throws {
       layout = try ShellLayout.decode(Data("""
         {"version":1,"family":"deck","surfaces":[{"id":"deck","width":10,"height":10,"parts":[
           {"id":"knob","kind":"knob","rect":{"x":1,"y":1,"w":2,"h":2},"section":"main","focusIndex":null,"a11yKey":null}]}]}
         """.utf8))
     }
-    func install(_ web: WKWebView, in root: NSView) { root.addSubview(web) }
+    func install(_ web: WKWebView, in root: NSView) { installedWeb = web; root.addSubview(web) }
     func place(in bounds: CGRect, scale: CGFloat) {}
     func update(_ appearance: CockpitAppearance) {}
     func routeKey(_ event: NSEvent) -> Bool { false }
@@ -640,6 +682,9 @@ import ModelPlanWire
     XCTAssertTrue(window.isVisible)
     try rig.ready(); rig.drain()
     XCTAssertTrue(rig.page.hasNativeDeck)
+    // The mock itself was installed around the page's web view, not just some deck.
+    XCTAssertNotNil(rig.deck.installedWeb, "the mock deck was installed")
+    XCTAssertTrue(rig.deck.installedWeb === rig.page.verificationWebView)
   }
 
   /// The page paints once while hidden and posts its frame then. The open must show it: the page has nothing new to say.

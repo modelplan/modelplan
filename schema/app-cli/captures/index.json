@@ -1066,6 +1066,14 @@
       "type": "WireCockpitData",
       "optional": [
         {
+          "field": "calculatedOn",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "details",
           "omission": true,
           "null": true,
@@ -2791,7 +2799,16 @@
     {
       "file": "WireInitializeParams.json",
       "type": "WireInitializeParams",
-      "optional": [],
+      "optional": [
+        {
+          "field": "signals",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        }
+      ],
       "required": [
         "sessionId",
         "protocolVersion",
@@ -3362,6 +3379,15 @@
         "basis",
         "timeZone",
         "glanceSlots"
+      ]
+    },
+    {
+      "file": "WireSystemSignal.json",
+      "type": "WireSystemSignal",
+      "optional": [],
+      "required": [
+        "kind",
+        "agoMs"
       ]
     },
     {

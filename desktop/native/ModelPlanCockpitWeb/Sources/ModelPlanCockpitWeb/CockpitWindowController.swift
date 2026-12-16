@@ -937,7 +937,10 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       occluded: occlusionReported && !window.occlusionState.contains(.visible), appHidden: NSApp.isHidden).visible
   }
   /// macrevb-1742-1: a close is running (or the window is being torn down): it is not "still opening" for the entry router.
-  public var isClosing: Bool { closeTask != nil || ending }
+  /// With Reduce Motion, or once the animation has run, the same close goes on while the kept page is cleared; until an
+  /// open asks for the page again that is still a close.
+  public var isClosing: Bool { closeCanBeUndone || ending }
+  public var closeCanBeUndone: Bool { !ending && (closeTask != nil || (freezeInProgress && !reopenAfterFreeze)) }
   /// D204: off the Dock if minimised, and onto the current Space without switching the user to the window's own Space.
   private func bringToFront(_ panel: NSWindow) {
     activateForFront()
@@ -2646,6 +2649,8 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     closeTask = Task { @MainActor [weak self] in
       // The rack's last frame lands on the driver's next tick; a reversed close waits one more beat for it.
       do { try await Task.sleep(for: .milliseconds(Int(duration * 1_000) + (reverse ? 40 : 0))) } catch { return }
+      // The wait can end just before an open cancels this task: that open owns the window now.
+      guard !Task.isCancelled else { return }
       self?.finishUserClose()
     }
   }

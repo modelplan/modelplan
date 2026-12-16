@@ -8,6 +8,7 @@ import { join } from "node:path";
 import * as R from "../merge-gates/rules.mjs";
 import * as Hs from "../merge-gates/hosted.mjs";
 import * as P from "../merge-gates/post-merge.mjs";
+import { parseWorkflowYaml } from "../workflow-policy.mjs";
 import { workflowProblems } from "../workflow-policy.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
@@ -387,7 +388,7 @@ test("WP5: every trusted-mac.yml caller a pull_request can start runs hosted; ow
       const os = /^\s+os: (.+)$/m.exec(body)?.[1].trim() ?? "";
       const ifLine = lines.find((l) => /^    if:/.test(l)) ?? "";
       const guarded = ifLine.includes(Hs.PR_SKIP) && !/\|\|\s*[^()]*\}\}$/.test(ifLine.replace(/\([^()]*\)/g, ""));
-      if (OWNER_TASKS.has(task) || os.includes("matrix") || os === "macos-latest" && task !== "native-headless")
+      if (OWNER_TASKS.has(task) || os.includes("matrix") || os === "macos-15" || os === "macos-latest" && task !== "native-headless")
         assert.ok(guarded || /workflow_dispatch/.test(ifLine) && !/pull_request/.test(ifLine), `${f} ${key} (${task}, ${os}) may start on pull_request`);
       else reachable.push(`${f}:${key}:${task}:${os}`);
     }
@@ -395,7 +396,8 @@ test("WP5: every trusted-mac.yml caller a pull_request can start runs hosted; ow
   // What a PR can start through the pinned workflow is hosted-only: Linux, hosted macos-15 (u4b transport, u6 sequences) and
   // desktop's native-headless (hosted macos-latest on a pull_request: trusted-mac.yml's owner route needs push/dispatch on main).
   for (const r of reachable) assert.match(r, /:(ubuntu-latest|macos-15|macos-latest)$/, r);
-  assert.ok(reachable.some((r) => /u6-engine-store-core\.yml:sequences:sequences:macos-15/.test(r)), "u6 sequences is a hosted PR leg");
+  // D890: u4b transport and u6 sequences no longer start on a pull_request (their Linux twins prove the same task there).
+  assert.deepEqual(reachable.filter((r) => /macos-15/.test(r)), [], "no hosted macos-15 leg is left on a pull_request");
   const route = readFileSync(join(root, ".github/workflows/trusted-mac.yml"), "utf8");
   assert.ok(route.includes("(inputs.task != 'native-headless' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))"), "native-headless is hosted on a pull_request");
 });
@@ -480,4 +482,114 @@ test("post-merge report: the sparse checkout holds every module the script impor
   };
   walk("scripts/merge-gates/post-merge.mjs");
   for (const f of seen) assert.ok(sparse.some((d) => f.startsWith(d + "/")), f);
+});
+
+// ---- D890: transport and sequences (u4b, u6) no longer start their macOS leg on a pull_request ----
+const U4B = ".github/workflows/u4b-engine-client.yml", U6 = ".github/workflows/u6-engine-store-core.yml";
+const MAC15 = { labels: ["macos-15"], runner_group_name: "GitHub Actions" };
+const ubuntu = (name, conclusion = "success", status = "completed") => job(name, conclusion, { labels: ["ubuntu-24.04"], runner_group_name: "GitHub Actions" }, status);
+const u4b = (jobs, over = {}) => run(U4B, over.conclusion ?? "success", jobs, { id: 8, ...over });
+const linuxU4b = (c, s) => ubuntu("transport (ubuntu-latest) / transport (ubuntu-latest)", c, s);
+
+test("D890 merge group and train: the macOS leg is not set aside there (queueCommitState never reads the PR table)", () => {
+  const g = (conclusion) => run(U4B, conclusion, [linuxU4b(), job("transport / transport (macos-15)", conclusion, MAC15)], { id: 10, event: "merge_group", head_branch: "gh-readonly-queue/main/pr-7-" + H.slice(0, 8), pull_requests: [] });
+  const s = (c) => R.queueCommitState({ queueRuns: [g(c)], queueMac: "legacy" });
+  assert.equal(s("failure").state, R.FAILURE, "a red macOS leg in a merge group still turns the group red");
+  assert.match(s("failure").why, /u4b-engine-client/);
+});
+
+// ---- D890: every job that can start on a macOS runner for a pull_request skips it, or is on the closed list ----
+function topTerms(expr) {
+  const e = expr.replace(/^\s*if:\s*/, "").replace(/^\$\{\{\s*/, "").replace(/\s*\}\}\s*$/, "");
+  const terms = []; let depth = 0, from = 0;
+  for (let k = 0; k < e.length; k++) {
+    if (e[k] === "(") depth++; else if (e[k] === ")") depth--;
+    else if (!depth && e.startsWith("&&", k)) { terms.push(e.slice(from, k).trim()); from = k + 2; k++; }
+  }
+  terms.push(e.slice(from).trim());
+  return terms;
+}
+const skipsPr = (ifLine) => topTerms(ifLine).some((x) => x === Hs.PR_SKIP || x === "github.event_name == 'workflow_dispatch'" || x === "github.event_name == 'merge_group'");
+
+// ---- The scan: every job of a workflow with a pull_request trigger ----
+// Read from the parsed YAML (scripts/workflow-policy.mjs parseWorkflowYaml). A job passes only if a pull_request cannot start it on a Mac:
+// it skips pull requests (skipsPr), runs-on is a literal Linux label, or it calls trusted-mac.yml with the literal os ubuntu-latest.
+// Everything else (a macOS or self-hosted literal, any expression, any other reusable workflow) must be on a closed list below.
+const TRUSTED_USES = /^modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@/;
+const eventsOf = (doc) => { const on = doc?.on; return typeof on === "string" ? [on] : Array.isArray(on) ? on : Object.keys(on ?? {}); };
+const LITERAL_LINUX = /^ubuntu-[\w.-]+$/;
+// Jobs with an expression or a reusable workflow that start only on Linux (or the CI pool), never on a Mac; one reason each.
+// Empty today: every job in the real workflows is a literal Linux label, a trusted-mac.yml call on ubuntu-latest, skips pull requests, or is a PR_MAC_EXCEPTIONS entry.
+const PR_LINUX_EXPRESSION_JOBS = [];
+export function unlistedPrJobs(files, macListed = Hs.PR_MAC_EXCEPTIONS, linuxListed = PR_LINUX_EXPRESSION_JOBS) {
+  const out = [];
+  for (const path of [...files.keys()].sort()) {
+    const r = parseWorkflowYaml(files.get(path));
+    if (r.error) throw new Error(path + ": " + r.error);
+    if (!eventsOf(r.doc).includes("pull_request")) continue;
+    for (const [key, job] of Object.entries(r.doc.jobs ?? {})) {
+      const uses = typeof job.uses === "string" ? job.uses : "";
+      const os = job.with?.os; // left out = the workflow's own default, which is a Mac: it must be written
+      if (skipsPr(String(job.if ?? ""))) continue;
+      if (typeof job["runs-on"] === "string" && LITERAL_LINUX.test(job["runs-on"])) continue;
+      if (TRUSTED_USES.test(uses) && os === "ubuntu-latest") continue;
+      if ([...macListed, ...linuxListed].some((e) => e.workflow === path && e.key === key)) continue;
+      out.push(path + ":" + key);
+    }
+  }
+  return out;
+}
+const workflowFiles = () => new Map(readdirSync(join(root, ".github/workflows")).filter((n) => /\.ya?ml$/.test(n)).map((n) => [".github/workflows/" + n, wfText(".github/workflows/" + n)]));
+const noYaml = () => parseWorkflowYaml("a: 1").unavailable;
+test("D890: a job a pull_request can start on a Mac is skipped, Linux, or on a closed list with its reason", (t) => {
+  if (noYaml()) return t.skip("PyYAML is not installed here (repo-checks requires it)");
+  const files = workflowFiles();
+  assert.deepEqual(unlistedPrJobs(files), [], "a pull_request can start these jobs on a Mac or through an expression. Put PR_SKIP in their if:, or list them with a reason (PR_MAC_EXCEPTIONS in scripts/merge-gates/hosted.mjs for a Mac job; PR_LINUX_EXPRESSION_JOBS here for an expression or reusable workflow that runs only on Linux)");
+  const needed = new Set(unlistedPrJobs(files, [], []));
+  assert.ok(needed.size >= 3, "the scan sees the jobs");
+  for (const e of [...Hs.PR_MAC_EXCEPTIONS, ...PR_LINUX_EXPRESSION_JOBS]) {
+    assert.ok(needed.has(e.workflow + ":" + e.key), e.workflow + ":" + e.key + " no longer needs listing: drop it");
+    assert.ok(e.why.length > 20, e.key + ": reason");
+  }
+  for (const e of PR_LINUX_EXPRESSION_JOBS) assert.ok(!Hs.PR_MAC_EXCEPTIONS.some((m) => m.workflow === e.workflow && m.key === e.key), e.key + " is on both lists");
+  for (const e of Hs.PR_MAC_EXCEPTIONS) assert.ok(!Hs.HOSTED_MAC_LEGS.some((l) => l.workflow === e.workflow && l.key === e.key), e.key + " is a table leg");
+  assert.deepEqual(Hs.PR_MAC_EXCEPTIONS.map((e) => e.key), ["native-headless", "smoke", "compile"]);
+  // transport and sequences skip pull requests; dispatch still runs the macOS copy.
+  for (const key of ["transport", "sequences"]) {
+    const l = Hs.TRAIN_OWN_LEGS.find((x) => x.key === key);
+    const job = parseWorkflowYaml(wfText(l.workflow)).doc.jobs[key];
+    assert.ok(skipsPr(String(job.if ?? "")), key + " skips pull_request");
+    assert.ok(onEvents(wfText(l.workflow)).includes("workflow_dispatch") && !/github\.event_name == 'workflow_dispatch'/.test(String(job.if ?? "")), key + ": dispatch still runs the macOS copy");
+  }
+});
+test("D890 fixtures: a Mac literal, an unlisted expression or matrix axis fails; the same listed and a literal Linux job pass", (t) => {
+  if (noYaml()) return t.skip("PyYAML is not installed here (repo-checks requires it)");
+  const wf = (jobs) => new Map([[".github/workflows/a.yml", "on:\n  pull_request:\njobs:\n  j:\n" + jobs]]);
+  const bad = (jobs, listed = []) => unlistedPrJobs(wf(jobs), [], listed);
+  const listed = [{ workflow: ".github/workflows/a.yml", key: "j", why: "fixture" }];
+  const trusted = "    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@" + "a".repeat(40) + "\n";
+  assert.equal(bad("    runs-on: macos-15\n").length, 1);
+  assert.equal(bad("    runs-on: self-hosted\n").length, 1);
+  assert.equal(bad("    runs-on: ${{ matrix.os }}\n    strategy:\n      matrix:\n        os: [ubuntu-latest, macos-14]\n").length, 1);
+  assert.equal(bad("    runs-on: ${{ matrix['os'] }}\n    strategy:\n      matrix:\n        os: [ubuntu-latest, macos-14]\n").length, 1);
+  assert.equal(bad("    runs-on: ${{ matrix.box }}\n    strategy:\n      matrix:\n        include:\n          - box: macos-15\n").length, 1, "a runner axis of another name");
+  assert.equal(bad(trusted + "    with:\n      os: macos-15\n").length, 1);
+  assert.equal(bad(trusted + "    with:\n      task: transport\n").length, 1, "os left out: trusted-mac.yml defaults to macos-latest");
+  assert.equal(bad(trusted).length, 1, "no with: at all");
+  assert.equal(bad("    uses: ./.github/workflows/x.yml\n").length, 1);
+  assert.equal(bad("    runs-on: macos-15\n", listed).length, 0, "listed");
+  assert.equal(bad("    runs-on: ${{ matrix.os }}\n", listed).length, 0, "listed");
+  assert.equal(bad("    runs-on: ubuntu-24.04\n").length, 0, "literal Linux");
+  assert.equal(bad(trusted + "    with:\n      os: ubuntu-latest\n").length, 0, "trusted-mac.yml on Linux");
+  assert.equal(bad("    if: ${{ " + Hs.PR_SKIP + " }}\n    runs-on: macos-15\n").length, 0, "skips pull requests");
+  assert.equal(unlistedPrJobs(new Map([[".github/workflows/a.yml", "on:\n  push:\njobs:\n  j:\n    runs-on: macos-15\n"]]), [], []).length, 0, "no pull_request trigger");
+  assert.equal(skipsPr("    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}"), false);
+  assert.equal(skipsPr("    if: ${{ !cancelled() && " + Hs.PR_SKIP + " && " + Hs.PUSH_SKIP + " }}"), true);
+});
+test("D890: transport-linux and sequences-linux have exactly the known if:, which a pull_request always passes", () => {
+  const known = "${{ !cancelled() && !failure() && (github.event_name != 'merge_group' || needs.queue-scope.outputs.run == 'true') }}";
+  for (const [file, key] of [[U4B, "transport-linux"], [U6, "sequences-linux"]]) {
+    const cond = String(parseWorkflowYaml(wfText(file)).doc.jobs[key].if ?? "");
+    assert.equal(cond, known, key + ": a changed condition needs a new proof that a pull_request still runs it");
+  }
 });

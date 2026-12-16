@@ -432,6 +432,25 @@ extension NativeDeckInputTests {
 }
 
 extension NativeDeckInputTests {
+    func testQuestionMarkReachesThePageFromANativeKey() throws {
+        try withDial { deck, _, window in
+            var events = [HardwareInputEvent]()
+            deck.onInput = { events.append($0.event) }
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.shift],
+                timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "?",
+                charactersIgnoringModifiers: "/", isARepeat: false, keyCode: 44))
+            XCTAssertTrue(deck.routeKey(event))
+            guard case .key(let question) = events.last else { return XCTFail("The question mark was not sent to the page") }
+            XCTAssertEqual(question.key, "?")
+            XCTAssertEqual(question.code, "Slash")
+            XCTAssertEqual(question.modifiers, [.shift])
+            // Escape follows the same road, so the page can close the dialog it opened.
+            try key(deck, 53, "\u{1b}")
+            guard case .key(let escape) = events.last else { return XCTFail("Escape was not sent to the page") }
+            XCTAssertEqual(escape.key, "Escape")
+        }
+    }
+
     private func withDial(_ run: (NativeDeckMount, DeckPartView, NSWindow) throws -> Void) throws {
         _ = NSApplication.shared
         let deck = try NativeDeckMount(appearance: .init(theme: .day, locale: .en, profile: .full, skin: .teSilver))
@@ -495,6 +514,115 @@ extension NativeDeckInputTests {
                 try key(deck, 49, " ")
                 NotificationCenter.default.post(name: notice, object: window)
                 XCTAssertFalse(deck.input.knob.holdingSpace)
+            }
+        }
+    }
+}
+
+extension NativeDeckInputTests {
+    /// A blank More key has no legend, and a blank numbered key may have no section legend either; both still speak a
+    /// name and their disabled reason, in English and Chinese. (Swift runs only in the hosted compile.)
+    func testBlankMoreAndNumberedKeysKeepNameAndReason() throws {
+        _ = NSApplication.shared
+        for (locale, more, numbered) in [(CockpitAppearance.Locale.en, "More models", "Models 3"),
+                                         (.zhCN, "更多型号", "型号 3")] {
+            let deck = try NativeDeckMount(appearance: .init(theme: .night, locale: locale, profile: .full, skin: .teBlack))
+            let section = numbered.hasPrefix("Models") ? "Models" : "型号"
+            deck.apply(HardwareFrame(context: "blank", viewRevision: 1, lamps: [],
+                disabled: [.init(partId: "key-model-more", reason: "No more"), .init(partId: "key-model-3", reason: "No more")],
+                legends: [.init(partId: "key-page-models", text: section)], a11ySummary: ""))
+            let moreKey = try XCTUnwrap(deck.input.parts["key-model-more"])
+            XCTAssertEqual(moreKey.accessibilityLabel(), more)
+            XCTAssertEqual(moreKey.accessibilityHelp(), "No more")
+            XCTAssertFalse(moreKey.isAccessibilityEnabled())
+            let slot = try XCTUnwrap(deck.input.parts["key-model-3"])
+            XCTAssertEqual(slot.accessibilityLabel(), numbered)
+            XCTAssertEqual(slot.accessibilityHelp(), "No more")
+        }
+    }
+
+    /// Two populated keys and two empty positions, with the production legend layer over the native Metal shell.
+    func testTwoModelEmptyKeysOffscreenEvidence() throws {
+        let renderer = try TEShellRenderer()
+        let output = ProcessInfo.processInfo.environment["MODELPLAN_EMPTY_KEYS_PROOF"]
+        let empty: Set<String> = ["key-model-3", "key-model-more"]
+        let legends: [HardwareLegend] = [
+            .init(partId: "key-close", text: "Collapse", icon: "close"),
+            .init(partId: "key-range-today", text: "Today"),
+            .init(partId: "key-range-7d", text: "7d"),
+            .init(partId: "key-range-30d", text: "30d"),
+            .init(partId: "key-all", text: "All"),
+            .init(partId: "key-sub-1", text: "1", dimmed: true),
+            .init(partId: "key-sub-2", text: "2", dimmed: true),
+            .init(partId: "key-sub-3", text: "3", dimmed: true),
+            .init(partId: "key-sub-4", text: "4", dimmed: true),
+            .init(partId: "key-next", icon: "next"),
+            .init(partId: "key-alert", text: "Alerts", icon: "alert"),
+            .init(partId: "key-page-quota", text: "Quota", icon: "quota"),
+            .init(partId: "key-page-usage", text: "Usage", icon: "usage"),
+            .init(partId: "key-page-where", text: "Projects", icon: "where"),
+            .init(partId: "key-page-models", text: "Models", icon: "models"),
+            .init(partId: "key-model-1", text: "Sol 6.2", detail: "M"),
+            .init(partId: "key-model-2", text: "GLM-5.4", detail: "H", recommended: true),
+        ]
+        let lamps: [HardwareLamp] = [
+            .init(partId: "key-all-lamp", state: .orange),
+            .init(partId: "key-alert-lamp", state: .off),
+            .init(partId: "key-page-quota-lamp", state: .orange),
+            .init(partId: "key-model-1-lamp", state: .off),
+            .init(partId: "key-model-2-lamp", state: .orange),
+        ]
+        let frame = HardwareFrame(context: "empty-model-proof", viewRevision: 1, lamps: lamps,
+            disabled: empty.sorted().map { .init(partId: $0, reason: "No model") } +
+                [.init(partId: "key-next", reason: "One page")], legends: legends,
+            currentTier: .h, recommendedTier: .h, sliderPosition: 1, a11ySummary: "Two synthetic models")
+        for dark in [false, true] {
+            let appearance = CockpitAppearance(theme: dark ? .night : .day, locale: .en,
+                                               profile: .full, skin: dark ? .teBlack : .teSilver)
+            let deck = try NativeDeckMount(appearance: appearance)
+            deck.apply(frame)
+            XCTAssertEqual(deck.controls.legends.filter { $0.partId.hasPrefix("key-model-") }.count, 2)
+            for id in empty {
+                let target = try XCTUnwrap(deck.input.parts[id])
+                XCTAssertFalse(target.enabled)
+                deck.input.begin(target, at: CGPoint(x: target.bounds.midX, y: target.bounds.midY))
+                XCTAssertNil(deck.input.pressed[id])
+            }
+            let animator = TEShellAnimator(clock: TEManualClock())
+            animator.reduceMotion = true
+            animator.setHardwareLamps(lamps, disabled: empty, blank: empty)
+            let drawing = try XCTUnwrap(animator.nextFrame())
+            let theme = dark ? "black" : "silver"
+            let scene = try TEShellScene.bundled(theme)
+            let shell = try renderer.render(scene, dpr: 2, frame: drawing, layout: deck.surface)
+            let bitmap = try XCTUnwrap(NSBitmapImageRep(data: shell.pngData()))
+            let cgImage = try XCTUnwrap(bitmap.cgImage)
+            let origin = try XCTUnwrap(scene.uniforms["uOrigin"])
+            let width = Int(deck.surface.width * 2), height = Int(deck.surface.height * 2)
+            let plate = try XCTUnwrap(cgImage.cropping(to: CGRect(x: origin[0] * 2, y: origin[1] * 2,
+                                                                width: Double(width), height: Double(height))))
+            let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+            let ctx = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                             bytesPerRow: 0, space: space,
+                                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            ctx.draw(plate, in: CGRect(x: 0, y: 0, width: width, height: height))
+            ctx.translateBy(x: 0, y: CGFloat(height))
+            ctx.scaleBy(x: 2, y: -2)
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+            let rocket = try XCTUnwrap(deck.metal.subviews.compactMap { ($0 as? NSImageView)?.image }.first)
+            let brand = try XCTUnwrap(deck.surface.parts.first { $0.id == "wordmark-logo" }).rect
+            rocket.draw(in: CGRect(x: brand.x, y: brand.y, width: brand.w, height: brand.h),
+                        from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            deck.controls.draw(deck.surfaceBounds)
+            NSGraphicsContext.restoreGraphicsState()
+            let image = try XCTUnwrap(ctx.makeImage())
+            XCTAssertEqual(image.width, 1160)
+            XCTAssertEqual(image.height, 1056)
+            if let output {
+                let file = URL(fileURLWithPath: output, isDirectory: true).appendingPathComponent("two-models-\(theme)@2x.png")
+                let data = try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+                try data.write(to: file)
             }
         }
     }

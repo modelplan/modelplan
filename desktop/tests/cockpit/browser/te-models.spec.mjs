@@ -99,6 +99,17 @@ test('K3: the knob uses the Go comparison even when the published index falls', 
   expect(await receive('tick', { nowUnixMs: String(+midnight), reason: 'deadline' })).toBe(true);
   await expect(values).toHaveText(['—', '—', '—']);
   await expect(dial).toBeDisabled();
+
+  // AUD-02: the ranking and the current effort belong to the day the engine counted, not to the reply's arrival.
+  await page.clock.setFixedTime(midnight);
+  for (const calculatedOn of [data.calculatedOn, undefined]) {
+    expect(await receive('display', { data: { ...data, calculatedOn } })).toBe(true);
+    await expect(values).toHaveText(['—', '—', '—']);
+    await expect(dial).toBeDisabled();
+  }
+  data.calculatedOn = '2026-11-05';
+  expect(await receive('display', { data })).toBe(true);
+  await expect(dial).toBeEnabled();
 });
 
 test('D697 and D698: the Models key opens the effort ladder, toggles its wireframe, and previews without applying an effort', async ({ page }) => {
@@ -424,6 +435,31 @@ test('D698: Models includes unbound and unscored session models without attribut
   await expect(page.getByTitle('Unscored Nova', { exact: true })).toHaveCount(0);
   await expect(page.getByTitle('Unlisted Foreign', { exact: true })).toHaveCount(0);
   await expect(page.getByTitle(models[2].name, { exact: true })).toHaveCount(0);
+});
+
+test('AUD-02: the legacy ranking uses the engine\'s aggregates only on the day it counted', async ({ page }) => {
+  const { data, models } = ownerModels();
+  const ref = data.subscriptions[0].subscriptionRef;
+  const recent = '2026-11-04T11:00:00Z';
+  data.details.recentSessions = [];
+  data.history.coverage = 'local-history';
+  data.history.usage.measure = 'total-tokens';
+  data.history.usage.today = { ...data.history.usage.today, projects: [], sessions: [],
+    subscriptionProjects: [{ subscriptionRef: ref, projects: [], otherProjects: 0, sessionCount: 1, models: [
+      { model: 'unknown', modelDisplay: 'Unscored Zulu', effort: 'high', lastObservedAt: recent, tokens: 5000 },
+    ] }] };
+  const receive = await openOwnerModels(page, data, 'day', 'today');
+  const zulu = page.getByTitle('Unscored Zulu', { exact: true });
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  await page.locator('[data-role=te-subscription]').first().click();
+  await expect(zulu).toBeVisible();
+  for (const calculatedOn of ['2026-11-05', '2026-11-03', undefined]) {
+    expect(await receive('display', { data: { ...data, calculatedOn } })).toBe(true);
+    await expect(zulu).toHaveCount(0);
+  }
+  expect(await receive('display', { data })).toBe(true);
+  await expect(zulu).toBeVisible();
+  void models;
 });
 
 function ownerModels() {

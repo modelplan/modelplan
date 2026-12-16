@@ -469,6 +469,10 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 	if err := p.eraseGuard.Check(); err != nil {
 		return err
 	}
+	// P2-30: before the early return below, which a tool that never had a cache would take.
+	if err := eraseReadSchedule(p.Cache, tool); err != nil {
+		return err
+	}
 	if tool == "codex" {
 		// Sampling 11-20 S1 follow-up: disconnecting Codex or erasing any of its scopes leaves
 		// nothing decoded from its rollouts in memory, and voids the memo writes of scans begun
@@ -558,6 +562,16 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 			return err
 		}
 	}
+	// native.json is also rewritten by a manual key save or remove (manualkey.go), which holds only
+	// lockManualKeys: a refresh holds ReaderLock across its network reads, so a key change cannot wait
+	// for it. Filter the cached readings under lockManualKeys too, so a key change that read
+	// native.json before this cleanup cannot write the erased readings back after it. Lock order:
+	// see lockManualKeys.
+	unlockKeys, err := lockManualKeys(p.Cache)
+	if err != nil {
+		return errors.New("readings busy; retry disconnect")
+	}
+	defer unlockKeys()
 	names := []string{"native.json", "codexbar.json"}
 	if history || identity {
 		// A01: the quota-history ledgers' provenance sidecars name the tool's cycles too.

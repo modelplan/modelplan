@@ -1,0 +1,1 @@
+Clicking the Quota Bar while the Full Panel is open now always keeps the same panel. Right after launch, with Reduce Motion on, or on a busy Mac, that click could replace the panel with a new one or leave none open.

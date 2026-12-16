@@ -177,6 +177,7 @@ func Generate(root string) ([]byte, error) {
 	incoming := []any{}
 	requestMethods := map[string]string{"initialize": "InitializeParams", "shutdown": "", "rows/subscribe": "", "consent/get": "", "consent/grant": "ConsentGrantParams", "credentials/result": "CredentialResult", "diagnostics/get": "", "$/cancel": "CancelParams", "history/query": "HistoryQueryParams", "cockpit/query": "CockpitQueryParams", "publication/get": "", "refresh/request": "RefreshRequestParams", "plugin/install": "PluginInstallParams", "readerkey/set": "ReaderKeyParams", "readerkey/test": "ReaderKeyParams", "readerkey/remove": "ReaderKeyParams", "readerkey/status": "ReaderKeyParams", "history/import_start": "HistoryImportStartParams", "history/import_status": "", "history/import_cancel": "", "history/import_remove": ""}
 	requestMethods["unread/acknowledge"] = "UnreadAcknowledgeParams"
+	requestMethods["system/signal"] = "SystemSignal"
 	requestMethods["surfaces/query"] = "SurfacesQueryParams"
 	for _, method := range sortedKeys(requestMethods) {
 		param := requestMethods[method]
