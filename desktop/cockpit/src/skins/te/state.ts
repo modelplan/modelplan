@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
-import type { Appearance } from '../../bridge.js';
+import type { Appearance, ShellState } from '../../bridge.js';
 import { createCautionMemory } from '../../caution-ack.js';
 import type { CockpitActions, DeckModel } from '../../deck-model.js';
 import type { DetectedTool } from '../../first-run-detection.js';
 import { INITIAL_RANGE } from '../../range.js';
 import type { CockpitRange } from '../../range.js';
-import { teCopy, teDuration } from '../../strings/te/common.js';
+import { teCopy, teCountdown } from '../../strings/te/common.js';
 import type { RedBelow } from '../../threshold.js';
 import type { TEHardware, TELegend } from './hardware.js';
 import type { TEForm } from './index.js';
@@ -50,6 +50,7 @@ export interface TE {
   hostScopeRevision: number;
   /** The host's shell `busy` flag (native decides it: a slow read, or an engine restarting after a crash). Display only. */
   engineBusy: boolean;
+  readersOffText?: ShellState['readersOffText'];
   modelID: string;
   preview: string | null;
   holdingDial: boolean;
@@ -109,7 +110,7 @@ export function createTE(root: HTMLElement, actions: CockpitActions, form: TEFor
     text: key => teCopy[c.appearance.locale][key],
     local: value => value[c.appearance.locale === 'zh-CN' ? 'zh' : 'en'],
     shortTime: at => new Date(at).toLocaleTimeString(c.appearance.locale, { hour: '2-digit', minute: '2-digit', hour12: false }),
-    since: minutes => teDuration(c.appearance.locale, Math.max(0, Math.ceil(minutes))),
+    since: minutes => teCountdown(c.appearance.locale, minutes),
     button: (role, action, css = '') =>
       `<button type="button" data-grid data-role="${role}" data-act="${action}" class="te-key ${css}"></button>`,
     get: <T extends HTMLElement>(role: string) => root.querySelector<T>(`[data-role=${role}]`)!,

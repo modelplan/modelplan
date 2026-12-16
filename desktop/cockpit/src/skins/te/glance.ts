@@ -3,7 +3,7 @@ import { effectiveAt } from '../../calendar-data.js';
 import { estCostText } from '../../prototype-cost.js';
 import { withoutConfirmedAnnouncements } from '../../reset-events.js';
 import type { WireResetEvent } from '../../../generated/wire.js';
-import { teGlanceConclusion, teGlanceMonthWidth, teQuotaWords, teShortWindow, teTapeWeekdayWidth, teTapeWords } from '../../strings/te/quota.js';
+import { teGlanceConclusion, teQuotaWords, teShortWindow, teTapeWords } from '../../strings/te/quota.js';
 import { teUsageWords } from '../../strings/te/usage.js';
 import { icon } from './controls.js';
 import { rowBrand } from './page.js';
@@ -11,7 +11,7 @@ import { value } from './pages/quota.js';
 import { glanceReadingCurrent, limiting, PAGE_SIZE, planWide } from './quota.js';
 import type { QuotaRow, QuotaWindow } from './quota.js';
 import type { TE } from './state.js';
-import { escapeHTML as html, HOUR, nextUnblockedReset, tapeHTML, tapeSpan } from './tape.js';
+import { escapeHTML as html, HOUR, nextUnblockedReset, tapeEventTime, tapeHTML, tapeSpan } from './tape.js';
 import { usageNumber, type QuotaUsage } from './usage-data.js';
 
 /** Glance's window column (prototype compactSVG): 5h / 7d / 30d, 5时 / 周 / 30天; never truncated. */
@@ -99,15 +99,7 @@ function nextEventLine(c: TE, rows: readonly QuotaRow[], selected: QuotaRow | un
       if (at !== null) add(row, at, event.status === 'confirmed' ? 'confirmed' : 'announced');
     }
   }
-  const stamp = (event: QuotaEvent) => {
-    const at = event.kind === 'forecast' ? Math.floor(event.at / (HOUR / 4)) * (HOUR / 4) : event.at;
-    const date = new Date(at), today = new Date(now);
-    const clock = c.shortTime(at);
-    if (date.toDateString() === today.toDateString()) return clock;
-    const day = date.toLocaleDateString(locale, at - now < 6 * 24 * HOUR ? { weekday: teTapeWeekdayWidth[locale] } :
-      { month: teGlanceMonthWidth[locale], day: 'numeric' });
-    return day + ' ' + clock;
-  };
+  const stamp = (event: QuotaEvent) => tapeEventTime(locale, event.at, now, event.kind === 'forecast').text;
   const ordered = events.sort((a, b) => a.at - b.at);
   if (allBlocked) {
     const restore = ordered.find(event => event.kind === 'restore');

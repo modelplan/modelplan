@@ -4,7 +4,7 @@ import type { CockpitRange } from '../../range.js';
 import { consentSources, consentTool, pendingTools } from './overlays/consent.js';
 import { PAGE_SIZE, type ModelKey } from './quota.js';
 import { gapStart } from './pages/quota.js';
-import { moveForm, wipePage } from './screen.js';
+import { moveForm, snapshotGlass, wipePage } from './screen.js';
 import { after, focusElement } from './state.js';
 import type { TE } from './state.js';
 import { resetTape, scrub } from './tape-input.js';
@@ -70,9 +70,9 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
   const selected = c.rows.find(row => row.id === c.scope);
   const dismissed = action === 'all' ? consentTool(c) : undefined;
   if (/^[0-3]$/.test(action)) {
-    const previous = c.scope;
+    const previous = c.scope, before = snapshotGlass(c);
     select(c, Number(action));
-    if (c.screenPage !== 0 && c.scope !== previous && !c.scope.startsWith('consent:')) wipePage(c);
+    if (c.screenPage !== 0 && c.scope !== previous && !c.scope.startsWith('consent:')) wipePage(c, before);
     return;
   }
   const previousPage = c.screenPage, previousScope = c.scope, previousRange = c.range, previousWireframe = c.pages.models.wireframe;
@@ -86,7 +86,8 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     return;
   }
   else if (action === 'all' || action === 'next') {
-    resetTape(c);
+    // Q18: paging leaves a time being previewed where it is (TS §9 lists no path that ends a preview by paging).
+    if (action === 'next') c.gap = null; else resetTape(c);
     c.scope = 'all';
     if (!c.glance) c.actions.action('scopeSelect', 'all');
     c.preview = null; c.more = false; c.alerts = false; c.modelID = '';
@@ -151,13 +152,14 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     const entry = c.models[action.startsWith('extra:') ? 3 + Number(action.slice(6)) : Number(action.slice(5))];
     if (entry) { c.modelID = entry.model.id; c.more = false; c.preview = null; }
   }
+  const before = snapshotGlass(c);
   c.refresh();
   if ((previousPage === 1 || c.screenPage === 1) && (c.screenPage !== previousPage || c.range !== previousRange)) {
     c.root.dispatchEvent(new Event('cockpit-deadline'));
   }
   if ((previousPage !== 0 || c.screenPage !== 0) &&
     (c.screenPage !== previousPage || c.range !== previousRange || c.scope !== previousScope || c.pages.models.wireframe !== previousWireframe) &&
-    c.screen.dataset.consent !== 'true') wipePage(c);
+    c.screen.dataset.consent !== 'true') wipePage(c, before);
   if (action.startsWith('consent-review:')) {
     focusElement(c, c.lower.querySelector<HTMLElement>('[data-role=consent-title]'));
   } else if (dismissed) {
