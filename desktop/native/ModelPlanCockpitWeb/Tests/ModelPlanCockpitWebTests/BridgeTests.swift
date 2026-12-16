@@ -67,22 +67,24 @@ final class BridgeTests: XCTestCase {
     XCTAssertThrowsError(try state.accept(reply(load, "ready", 1, extra: ["yellowBelow": 60]), source: source))
     XCTAssertEqual(try state.accept(reply(load, "ready", 1), source: source), .ready)
   }
-  func testD667VisibleNonKeyReminderReportsHaveTheirOwnAdmission() throws {
+  func testD667UnreadAcknowledgementRequiresActiveCurrentPageAndExactRecordIDs() throws {
     let state = CockpitBridgeState(context: try context())
     let load = try ready(state)
-    _ = try state.setVisibility(.init(visible: true, occluded: false, key: false))
-    func report(_ envelope: String, _ sequence: Int, _ key: String) throws -> String {
-      try reply(envelope, "action", sequence, extra: ["action": "teReminderUnread", "key": key])
+    let ids = (0..<128).map { String(format: "%032x", $0) }
+    func action(_ envelope: String, _ sequence: Int, _ ids: [String]) throws -> String {
+      try reply(envelope, "action", sequence, extra: ["action": "unreadAck", "ids": ids])
     }
-    XCTAssertEqual(try state.accept(report(load, 2, "yes"), source: source), .action(.teReminderUnread(true)))
-    XCTAssertEqual(try state.accept(report(load, 3, "no"), source: source), .action(.teReminderUnread(false)))
-    XCTAssertThrowsError(try state.accept(reply(load, "action", 4, extra: ["action": "openSettings"]), source: source))
-    _ = try state.setVisibility(.init(visible: false, occluded: true, key: false))
-    XCTAssertThrowsError(try state.accept(report(load, 4, "yes"), source: source))
     _ = try state.setVisibility(.init(visible: true, occluded: false, key: false))
+    XCTAssertThrowsError(try state.accept(action(load, 2, ids), source: source))
+    _ = try state.setVisibility(.init(visible: true, occluded: false, key: true))
+    for invalid in [[], [ids[0], ids[0]], ids + [String(repeating: "b", count: 32)], ["local-caution"], [String(repeating: "A", count: 32)]] {
+      XCTAssertThrowsError(try state.accept(action(load, 2, invalid), source: source))
+    }
+    XCTAssertEqual(try state.accept(action(load, 2, ids), source: source), .action(.unreadAck(ids)))
+    XCTAssertThrowsError(try state.accept(action(load, 2, ids), source: source))
     let clear = try state.clear()
-    XCTAssertThrowsError(try state.accept(report(clear, 4, "yes"), source: source))
-    XCTAssertThrowsError(try state.accept(report(load, 4, "yes"), source: source))
+    XCTAssertThrowsError(try state.accept(action(clear, 3, ids), source: source))
+    XCTAssertThrowsError(try state.accept(action(load, 3, ids), source: source))
   }
   func testActualSourceAndContextAreRequired() throws {
     let state = CockpitBridgeState(context: try context())
