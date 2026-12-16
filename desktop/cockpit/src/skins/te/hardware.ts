@@ -5,6 +5,7 @@ import { teHardwareWords } from '../../strings/te/hardware.js';
 import { effortMark } from './dot.js';
 import { dialModel, keyInput } from './input.js';
 import type { TE } from './state.js';
+import { leverPosition } from './tape-push.js';
 
 export type TELegend = Omit<HardwareLegend, 'partId'>;
 
@@ -121,6 +122,7 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
       ...current, lamps: lamps(), disabled: disabled(), legends: legends(),
       ...(currentTier ? { currentTier } : {}), ...(previewTier ? { previewTier } : {}), ...(recommendedTier ? { recommendedTier } : {}),
       sliderPosition: COCKPIT_RANGES.indexOf(c.range),
+      ...(c.tapeOffset ? { sliderPreview: Math.round(1000 * leverPosition(c.tapeOffset)) } : {}),
       a11ySummary: [c.top, c.get('te-dot')].map(element => element.getAttribute('aria-label')).filter(Boolean).join(' · '),
     };
     const key = JSON.stringify(frame);
@@ -214,6 +216,7 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
         hold(false);
         if (c.preview && available(dial)) c.act('dial');
         return true;
+      case 'tapeScroll': if (c.active && !locked()) c.nativeTapeScroll?.(event); return true;
       case 'slider': {
         const range = COCKPIT_RANGES[event.position];
         if (event.phase === 'committed' && range && (range !== c.range || c.tapeHome) && c.active && !locked()) c.act(range);

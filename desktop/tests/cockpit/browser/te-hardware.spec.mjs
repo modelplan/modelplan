@@ -647,3 +647,40 @@ test('without a port the page is the web body', async ({ page }) => {
   await open(page, { native: false });
   expect(await page.evaluate(() => [window.hardware === undefined, document.querySelector('[data-role=te-deck]').dataset.hardware, window.frames.length])).toEqual([true, undefined, 0]);
 });
+
+test('TS-08 native range replay receives the same faint line through a scale handoff', async ({ page }) => {
+  await open(page, { native: true, load: { shell: { ...shell, range: 'today' } } });
+  const tape = page.locator('[data-role=quota-tape]');
+  const band = await page.locator('.te-tape-overlay').boundingBox();
+  await page.mouse.move(band.x + band.width * .75, band.y + 12);
+  await page.mouse.down();
+  await page.mouse.move(band.x + band.width + 1, band.y + 12);
+  await expect(page.locator('.te-tape-more')).toBeVisible();
+  const frame = () => page.evaluate(() => window.frames.at(-1).frame);
+  expect(await frame()).toMatchObject({ sliderPosition: 0, sliderPreview: 1000 });
+  await page.mouse.move(band.x + band.width + 25, band.y + 12);
+  expect(await frame()).toMatchObject({ sliderPosition: 1, sliderPreview: 1000 });
+  await page.mouse.up();
+  await tape.press('Escape');
+  expect(await frame()).toMatchObject({ sliderPosition: 0 });
+  expect((await frame()).sliderPreview).toBeUndefined();
+});
+
+test('TS-10 only live horizontal contact can push past the edge', async ({ page }) => {
+  const { input } = await open(page, { native: true, load: { shell: { ...shell, range: 'today' } } });
+  const band = await page.locator('.te-tape-overlay').boundingBox();
+  const scroll = (phase, dx = 0) => input({ kind: 'tapeScroll', phase,
+    x: Math.round(band.x + band.width / 2), y: Math.round(band.y + 12), delta: dx * 1000 });
+  const range = page.locator('[data-role=quota-tape]');
+  await scroll('began');
+  await scroll('changed', 400);
+  await expect(page.locator('.te-tape-more')).toBeVisible();
+  await scroll('ended');
+  await scroll('momentum', 32);
+  await expect(range).toHaveAttribute('data-range', 'today');
+  await scroll('began');
+  await expect(page.locator('.te-tape-more')).toBeVisible();
+  await scroll('changed', 20);
+  await expect(range).toHaveAttribute('data-range', '7d');
+  await scroll('ended');
+});

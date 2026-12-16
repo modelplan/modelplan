@@ -12,9 +12,10 @@ import { quotaUsageView, usageNumber } from './usage-data.js';
 export function renderHomeUsage(c: TE, currentDay: boolean) {
   const locale = c.appearance.locale;
   const words = teHomeQuotaWords[locale], usageWords = teUsageWords[locale];
-  const range = teRangeNames[locale][c.range];
+  const committedRange = c.tapeHome ?? c.range;
+  const range = teRangeNames[locale][committedRange];
   const page = tePageNames[locale][1];
-  const { values, todaySpend } = quotaUsageView(c.model?.data, c.rows, currentDay, c.range);
+  const { values, todaySpend } = quotaUsageView(c.model?.data, c.rows, currentDay, committedRange);
 
   function reading(row: QuotaRow, single: boolean) {
     const usage = values.get(row.id);

@@ -2,9 +2,10 @@
 import { teRangeNames } from '../../strings/te/common.js';
 import { teQuotaWords, teTapeSpoken } from '../../strings/te/quota.js';
 import { COCKPIT_RANGES, type CockpitRange } from '../../range.js';
-import { after } from './state.js';
+import { quotaEvents } from './glance.js';
+import { after, focusElement } from './state.js';
 import type { TE } from './state.js';
-import { tapeSpan, tapeStep, type TapeView } from './tape.js';
+import { HOUR, tapeSpan, tapeStep, type TapeView } from './tape.js';
 import { TAPE_PUSH, backToNow, choose, drag, grab, leverPosition, release, rest, shownSpan, step } from './tape-push.js';
 
 const ZOOM = 220, SPRING = 120, GLIDE = 160, FADE = 150, RETURN = 60_000;
@@ -40,27 +41,65 @@ function zoomFrom(c: TE, span: number, before?: CockpitRange) {
   animateTape(c);
 }
 
-function tellWidget(c: TE) {
-  const minute = c.model && c.tapeOffset ? Math.floor((c.model.now + c.tapeOffset) / 60_000) * 60_000 : null;
+function updateReadings(c: TE, immediately = true) {
+  const now = performance.now(), delay = 50 - (now - c.tapeLastRead);
+  if (!immediately && delay > 0) {
+    c.tapeReadingTimer ??= after(c, c.screen, delay, () => {
+      updateReadings(c);
+      c.refresh();
+    });
+    return;
+  }
+  c.tapeReadingTimer?.cancel();
+  c.tapeReadingTimer = undefined;
+  c.tapeLastRead = now;
+  c.tapeReadingAt = c.model && c.tapeOffset ? c.model.now + c.tapeOffset : null;
+  const minute = c.tapeReadingAt === null ? null : Math.floor(c.tapeReadingAt / 60_000) * 60_000;
   if (minute === c.widgetTapeMinute) return;
   c.widgetTapeMinute = minute;
   c.actions.action('deckTape', minute === null ? 'now' : String(minute));
 }
 
+export function readingOffset(c: TE, now: number) {
+  return c.tapeReadingAt === null ? 0 : Math.max(0, c.tapeReadingAt - now);
+}
+
 /** Back to now, in the range the user chose. `glide` shows the way back when the tape stays in view. */
 export function resetTape(c: TE, glide = false) {
-  const { span } = tapeView(c), before = c.range, x = c.tapeOffset / span;
-  for (const timer of [c.tapeTimer, c.tapeRest, c.tapeZoom?.timer, c.tapeGlide?.timer]) timer?.cancel();
+  const { span } = tapeView(c), before = c.range, x = previewPosition(c);
+  for (const timer of [c.tapeTimer, c.tapeZoom?.timer, c.tapeGlide?.timer]) timer?.cancel();
+  clearTimeout(c.tapeRest);
   c.tapeTimer = c.tapeRest = c.tapeZoom = c.tapeGlide = undefined;
   backToNow(c);
   c.tapeHover = null; c.gap = null;
-  tellWidget(c);
+  updateReadings(c);
   speak(c);
   if (!glide) return;
+  fadePlate(c);
   if (before !== c.range) zoomFrom(c, span, before);
-  if (!x || still(c)) return;
-  const timer = after(c, c.screen, GLIDE, () => { c.tapeGlide = undefined; c.refresh(); });
-  timer.effect!.updateTiming({ easing: 'cubic-bezier(.2,.8,.2,1)' });
+  if (x) glideFrom(c, x, GLIDE);
+}
+
+function fadePlate(c: TE) {
+  const plate = c.lower.querySelector<HTMLElement>('.te-tape-preview');
+  if (!plate || still(c)) return;
+  const copy = plate.cloneNode(true) as HTMLElement;
+  copy.inert = true;
+  copy.setAttribute('aria-hidden', 'true');
+  copy.style.top = `${c.lower.offsetTop + plate.offsetTop}px`;
+  copy.style.left = `${c.lower.offsetLeft + plate.offsetLeft}px`;
+  copy.style.right = 'auto';
+  c.screen.append(copy);
+  const animation = copy.animate([{ opacity: 1 }, { opacity: 0 }], 90);
+  void animation.finished.then(() => copy.remove(), () => copy.remove());
+}
+
+function glideFrom(c: TE, x: number, duration: number, easing = 'cubic-bezier(.2,.8,.2,1)') {
+  c.tapeGlide?.timer.cancel();
+  c.tapeGlide = undefined;
+  if (still(c)) return;
+  const timer = after(c, c.screen, duration, () => { c.tapeGlide = undefined; paintTapeCursor(c); });
+  timer.effect!.updateTiming({ easing });
   c.tapeGlide = { x, timer };
   animateTape(c);
 }
@@ -76,7 +115,8 @@ export function pickRange(c: TE, range: CockpitRange) {
   const { span } = tapeView(c), before = c.range, previewing = !!c.tapeOffset;
   c.gap = null;
   choose(c, range);
-  tellWidget(c);
+  updateReadings(c);
+  speak(c);
   if (previewing && before !== range) zoomFrom(c, span, before);
   keepTape(c);
 }
@@ -92,15 +132,19 @@ function speak(c: TE) {
 function waitForRest(c: TE) {
   const end = c.tapeDrag?.end;
   if (!end || end.rested || c.tapeRest) return;
-  c.tapeRest = after(c, c.screen, Math.max(1, TAPE_PUSH.settle - (performance.now() - end.since)), () => {
+  const wait = Math.max(1, TAPE_PUSH.settle - (performance.now() - end.since));
+  c.tapeRest = window.setTimeout(() => {
     c.tapeRest = undefined;
+    if (c.abort.signal.aborted) return;
     if (rest(c, performance.now())) c.refresh(); else waitForRest(c);
-  });
+  }, wait);
 }
 
 /** Applies one input and starts what it leads to: the wider scale, the spring back, the rest at the end, the way home. */
 function change(c: TE, input: () => boolean | void) {
   const { span } = tapeView(c), before = c.range, pushed = shownSpan(c) !== tapeSpan(before);
+  c.tapeGlide?.timer.cancel();
+  c.tapeGlide = undefined;
   const widened = input() === true;
   c.tapeHover = null;
   if (widened) {
@@ -110,7 +154,7 @@ function change(c: TE, input: () => boolean | void) {
   } else if (pushed && !c.tapeDrag?.end) zoomFrom(c, span);
   if (!c.tapeDrag && !c.tapeOffset && c.tapeHome) resetTape(c, true);
   waitForRest(c);
-  tellWidget(c);
+  updateReadings(c, !c.tapeDrag || widened || !!c.tapeDrag.end);
   keepTape(c);
   if (widened || !c.tapeDrag) speak(c);
   c.refresh();
@@ -141,10 +185,89 @@ export function paintTapeCursor(c: TE) {
     label.style.opacity = String(label.dataset.tick === 'old' ? Math.max(0, 1 - time / 60) : Math.min(1, Math.max(0, (time - 100) / 120)));
   }
   const handle = tape.querySelector<HTMLElement>('[data-role=tape-handle]')!;
-  const position = c.tapeGlide ? c.tapeGlide.x * (1 - progress(c.tapeGlide.timer)) :
-    c.tapeOffset ? Math.min(1, c.tapeOffset / tapeView(c).span) : c.tapeHover;
+  const preview = !!c.tapeOffset || !!c.tapeGlide;
+  const position = preview ? previewPosition(c) : c.tapeHover;
+  handle.dataset.hover = String(!preview);
   handle.hidden = position === null;
   if (position !== null) handle.style.left = position * 100 + '%';
+  const tip = tape.querySelector<HTMLOutputElement>('.te-tape-tip')!;
+  if (c.tapeHover !== null && !preview) {
+    tip.hidden = false;
+    tip.textContent = c.shortTime((c.model?.now ?? Date.now()) + c.tapeHover * tapeView(c).span);
+    tip.style.left = `clamp(0px, calc(${c.tapeHover * 100}% - 2ch), calc(100% - 5ch))`;
+  } else {
+    tip.hidden = true;
+  }
+}
+
+function previewPosition(c: TE) {
+  const to = Math.min(1, c.tapeOffset / tapeView(c).span);
+  const glide = c.tapeGlide;
+  return glide ? glide.x + (to - glide.x) * progress(glide.timer) : to;
+}
+
+export function tapeEventList(c: TE) {
+  const selected = c.rows.find(row => row.id === c.scope);
+  return quotaEvents(c, selected ? [selected] : c.rows, c.model?.now ?? Date.now()).ordered;
+}
+
+export function eventNeighbours(c: TE, events = tapeEventList(c)) {
+  const now = c.model?.now ?? Date.now();
+  const at = now + c.tapeOffset;
+  return { current: events.find(event => event.at === at), next: events.find(event => event.at > at),
+    previous: events.filter(event => event.at < at).at(-1) };
+}
+
+export function moveToEvent(c: TE, forward: boolean) {
+  if (c.tapeDrag) return;
+  const event = eventNeighbours(c)[forward ? 'next' : 'previous'];
+  if (!event) {
+    if (!forward && c.tapeOffset) { resetTape(c, true); c.refresh(); }
+    return;
+  }
+  const x = previewPosition(c), moment = event.at - (c.model?.now ?? Date.now());
+  change(c, () => {
+    const widen = tapeSpan(c.range) < moment;
+    if (widen) {
+      c.tapeHome ??= c.range;
+      c.range = COCKPIT_RANGES.find(range => tapeSpan(range) >= moment)!;
+    }
+    c.tapeOffset = moment;
+    return widen;
+  });
+  glideFrom(c, x, GLIDE);
+  paintTapeCursor(c);
+}
+
+function nearestEvent(c: TE, rawOffset: number, width: number, radius: number) {
+  const now = c.model?.now ?? Date.now(), span = tapeSpan(c.range);
+  const limit = radius * span / width;
+  let gap = limit, nearest: number | undefined;
+  for (const event of tapeEventList(c)) {
+    const offset = event.at - now, distance = Math.abs(offset - rawOffset);
+    if (offset <= span && distance <= gap) { nearest = offset; gap = distance; }
+  }
+  return nearest;
+}
+
+function snapDrag(c: TE) {
+  const held = c.tapeDrag!;
+  if (held.end || held.rawOffset === 0) { held.snapped = undefined; return; }
+  const leave = 6 * tapeSpan(c.range) / held.width;
+  if (held.snapped === undefined || Math.abs(held.rawOffset - held.snapped) > leave) {
+    held.snapped = nearestEvent(c, held.rawOffset, held.width, 4);
+  }
+  c.tapeOffset = held.snapped ?? held.rawOffset;
+}
+
+const roundOffset = (offset: number, range: CockpitRange) => {
+  const unit = range === 'today' ? HOUR / 4 : range === '7d' ? HOUR : 6 * HOUR;
+  return Math.round(offset / unit) * unit;
+};
+
+export function plateOffset(c: TE) {
+  const held = c.tapeDrag;
+  return held && held.snapped === undefined && !held.end && !c.tapeZoom ? roundOffset(c.tapeOffset, c.range) : c.tapeOffset;
 }
 
 export function insideTape(c: TE, event: Event) {
@@ -160,51 +283,141 @@ export function tapePosition(c: TE, event: PointerEvent) {
 }
 
 export function wireTape(c: TE) {
-  let tapeLearned = false;
+  let wheelSettle: Animation | undefined;
+  let trackpad: TE['tapeDrag'] = null;
   let hand = { pointer: -1, x: 0, scale: 1 };
+  const options = { signal: c.abort.signal };
+  let hoverFade: Animation[] = [];
+  let shownHelp = false;
+  let helpUntil = 0;
+  const leave = () => {
+    if (c.tapeHover === null) return;
+    const parts = c.lower.querySelectorAll<HTMLElement>('.te-tape-cursor[data-hover=true], .te-tape-tip');
+    c.tapeHover = null;
+    if (!still(c) && parts.length) {
+      hoverFade = [...parts].map(part => part.animate([{ opacity: 1 }, { opacity: 0 }], { duration: FADE, fill: 'forwards' }));
+      void hoverFade[0].finished.then(() => {
+        paintTapeCursor(c);
+        hoverFade.forEach(animation => animation.cancel());
+      }, () => {});
+    } else paintTapeCursor(c);
+  };
   c.screen.addEventListener('pointerdown', event => {
-    if (!c.active || !event.isTrusted || event.button !== 0 || c.tapeDrag || !insideTape(c, event) || (event.target as Element).closest('button')) return;
+    const tape = insideTape(c, event);
+    if (!c.active || !event.isTrusted || event.button !== 0 || c.tapeDrag || !tape || (event.target as Element).closest('button')) return;
     const band = tapeBand(c);
     if (!band || !canPreview(c)) return;
+    wheelSettle?.cancel();
+    hoverFade.forEach(animation => animation.cancel());
     if (c.tapeOffset && (event.target as Element).closest('.te-tape-now')) { resetTape(c, true); c.refresh(); return; }
-    tapeLearned = true;
+    focusElement(c, tape);
+    c.preview = null;
     hand = { pointer: event.pointerId, x: event.clientX, scale: band.scale };
     c.screen.setPointerCapture(event.pointerId);
-    change(c, () => grab(c, tapePosition(c, event), band.width, performance.now()));
-  }, { signal: c.abort.signal });
+    change(c, () => { grab(c, tapePosition(c, event), band.width, performance.now()); snapDrag(c); });
+  }, options);
   c.screen.addEventListener('pointermove', event => {
     if (c.tapeDrag) {
       if (event.pointerId !== hand.pointer) return;
       // At the edge of the display the pointer stands still and only the movement goes on.
       const dx = event.clientX - hand.x || event.movementX;
       hand.x = event.clientX;
-      if (dx) change(c, () => drag(c, dx / hand.scale, performance.now()));
+      if (dx) change(c, () => {
+        const widened = drag(c, dx / hand.scale, performance.now());
+        if (widened) c.tapeDrag!.snapped = undefined;
+        else snapDrag(c);
+        return widened;
+      });
       return;
     }
-    const tape = canPreview(c) ? insideTape(c, event) : null;
-    c.tapeHover = tape ? tapePosition(c, event) : null;
+    const tape = insideTape(c, event), band = tapeBand(c);
+    if (!c.active || !canPreview(c) || !tape || !band || event.clientX < band.left ||
+      event.clientX > band.left + band.scale * band.width) { leave(); return; }
+    hoverFade.forEach(animation => animation.cancel());
+    c.tapeHover = tapePosition(c, event);
     paintTapeCursor(c);
-    const tip = c.lower.querySelector<HTMLOutputElement>('.te-tape-tip');
-    if (!tip) return;
-    const label = insideTape(c, event) ? (event.target as Element).closest<HTMLElement>('[data-tip]')?.dataset.tip ||
-      (tapeLearned || !tape ? '' : teQuotaWords[c.appearance.locale].dragHelp) : '';
-    tip.hidden = !label;
-    tip.textContent = label;
-  }, { signal: c.abort.signal });
-  c.screen.addEventListener('pointerleave', () => {
-    c.tapeHover = null; paintTapeCursor(c);
-    const tip = c.lower.querySelector<HTMLOutputElement>('.te-tape-tip');
-    if (tip) tip.hidden = true;
-  }, { signal: c.abort.signal });
+    if (!shownHelp) {
+      shownHelp = true;
+      try {
+        if (!localStorage.getItem('te-tape-hover-help')) {
+          localStorage.setItem('te-tape-hover-help', '1');
+          helpUntil = performance.now() + 4000;
+        }
+      } catch { helpUntil = performance.now() + 4000; }
+    }
+    const help = tape.querySelector<HTMLOutputElement>('.te-tape-help')!;
+    if (help.hidden && performance.now() < helpUntil) {
+      help.hidden = false;
+      after(c, help, helpUntil - performance.now(), () => { help.hidden = true; });
+    }
+  }, options);
+  c.screen.addEventListener('pointerleave', leave, options);
+  const finishDrag = (held: NonNullable<TE['tapeDrag']>) => {
+    const x = previewPosition(c), raw = held.rawOffset;
+    const snapped = !held.end && raw > 0 ? nearestEvent(c, raw, held.width, 12) : undefined;
+    const target = held.end ? c.tapeOffset : snapped ?? roundOffset(raw, c.range);
+    const glide = snapped !== undefined && target !== c.tapeOffset;
+    change(c, () => { release(c); c.tapeOffset = target; });
+    if (glide) glideFrom(c, x, SPRING, 'ease-out');
+  };
   c.screen.addEventListener('lostpointercapture', event => {
-    if (c.tapeDrag && event.pointerId === hand.pointer) change(c, () => release(c));
-  }, { signal: c.abort.signal });
+    if (c.tapeDrag && event.pointerId === hand.pointer) finishDrag(c.tapeDrag);
+  }, options);
+  const settleWheel = (width: number) => {
+    wheelSettle?.cancel();
+    const time = c.tapeOffset, range = c.range;
+    wheelSettle = after(c, c.screen, FADE, () => {
+      if (!time || time === tapeSpan(range) || c.tapeDrag || time !== c.tapeOffset || range !== c.range) return;
+      const target = nearestEvent(c, time, width, 12);
+      if (target === undefined || target === time) return;
+      const x = previewPosition(c);
+      change(c, () => { c.tapeOffset = target; });
+      glideFrom(c, x, SPRING, 'ease-out');
+    });
+  };
+  c.nativeTapeScroll = ({ phase, x, y, delta }) => {
+    const band = tapeBand(c);
+    if (phase === 'ended') {
+      if (trackpad && trackpad === c.tapeDrag) finishDrag(trackpad);
+      trackpad = null;
+      if (band) settleWheel(band.width);
+      return;
+    }
+    if (!band || !canPreview(c)) return;
+    if (phase === 'began') {
+      const target = document.elementFromPoint(x, y);
+      if (!target?.closest('[data-role=quota-tape]') || c.tapeDrag) return;
+      wheelSettle?.cancel();
+      c.preview = null;
+      change(c, () => {
+        grab(c, c.tapeOffset / tapeSpan(c.range), band.width, performance.now());
+        trackpad = c.tapeDrag;
+      });
+    }
+    if (phase === 'began' || phase === 'changed') {
+      if (delta && trackpad && trackpad === c.tapeDrag) change(c, () => {
+        const widened = drag(c, delta / 1000, performance.now());
+        if (widened) c.tapeDrag!.snapped = undefined;
+        else snapDrag(c);
+        return widened;
+      });
+    } else if (!c.tapeDrag && document.elementFromPoint(x, y)?.closest('[data-role=quota-tape]')) {
+      const stepSize = phase === 'wheel' ? Math.sign(delta) * tapeStep(c.range) : delta * tapeSpan(c.range) / (1000 * band.width);
+      stepTape(c, stepSize);
+      settleWheel(band.width);
+    }
+  };
   c.screen.addEventListener('wheel', event => {
-    if (!c.active || !event.isTrusted || !insideTape(c, event)) return;
-    const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+    const tape = insideTape(c, event), band = tapeBand(c);
+    if (!c.active || !event.isTrusted || !tape || !band || c.tapeDrag || !canPreview(c)) return;
+    const horizontal = Math.abs(event.deltaX) > Math.abs(event.deltaY);
+    // Native horizontal scroll comes through the bridge with its contact phase.
+    if (horizontal && c.hardware) { event.preventDefault(); return; }
+    const delta = horizontal ? event.deltaX : event.deltaY;
     if (!delta) return;
-    // WebKit does not say whether fingers are still on the trackpad, so scrolling never widens the range.
+    c.preview = null;
     stepTape(c, Math.sign(delta) * tapeStep(c.range));
+    settleWheel(band.width);
     event.preventDefault();
-  }, { passive: false, signal: c.abort.signal });
+  }, { ...options, passive: false });
 }

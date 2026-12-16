@@ -1030,6 +1030,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       deck = mount
       mount.install(view, in: root)
       mount.nextPointer = { [weak self] in self?.delivery.hardware.nextPointerGen() ?? 0 }
+      panel.routeHardwareScroll = { [weak mount] in mount?.routeScroll($0) }
       panel.routeHardwareKey = { [weak mount] in mount?.routeKey($0) ?? false }
       delivery.hardware.connect(mount)
     } else {

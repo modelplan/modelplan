@@ -41,7 +41,7 @@ export function refresh(c: TE, deliveredAt: number) {
   const all = c.scope === 'all';
   const scopedRows = all ? c.rows : selected ? [selected] : [];
   const currentDay = sameLocalDay(new Date(now), new Date(deliveredAt));
-  c.models = c.model ? modelKeys(c.model.data, scopedRows, c.range, now, all, currentDay) : [];
+  c.models = c.model ? modelKeys(c.model.data, scopedRows, c.tapeHome ?? c.range, now, all, currentDay) : [];
   if (!c.models.some(entry => entry.model.id === c.modelID)) { c.modelID = c.models[0]?.model.id ?? ''; c.preview = null; }
   const key = c.models.find(entry => entry.model.id === c.modelID);
   if (c.preview && (c.preview === key?.current || !key?.ladder?.efforts.includes(c.preview))) c.preview = null;
@@ -112,8 +112,12 @@ export function refresh(c: TE, deliveredAt: number) {
     }
   }
   if (c.lower.dataset.html !== lowerHTML) {
-    const focusedRole = (document.activeElement as HTMLElement | null)?.dataset.role;
+    const active = document.activeElement as HTMLElement | null;
+    const focusedRole = active?.dataset.role;
+    const tapeAction = active?.closest('.te-tape-event-controls') ? active.dataset.act : undefined;
     c.lower.innerHTML = lowerHTML;
+    const tape = c.lower.querySelector<HTMLElement>('[data-role=quota-tape]');
+    if (tape) tape.style.setProperty('--te-tape-lanes', tape.dataset.lanes!);
     for (const marker of c.lower.querySelectorAll<HTMLElement>('[data-tape-left]')) {
       marker.style.left = marker.dataset.tapeLeft!;
       if (marker.dataset.tapeRight) marker.style.right = marker.dataset.tapeRight;
@@ -124,7 +128,10 @@ export function refresh(c: TE, deliveredAt: number) {
     c.lower.dataset.html = lowerHTML;
     fitQuotaConclusion(c);
     if (document.fonts.status === 'loading') void document.fonts.ready.then(() => fitQuotaConclusion(c));
-    if (focusedRole === 'quota-tape' || focusedRole === 'consent-title') {
+    if (tapeAction) {
+      const control = c.lower.querySelector<HTMLButtonElement>(`[data-act="${tapeAction}"]:not(:disabled)`);
+      (control ?? c.lower.querySelector<HTMLElement>('[data-role=quota-tape]'))?.focus({ preventScroll: true });
+    } else if (focusedRole === 'quota-tape' || focusedRole === 'consent-title') {
       c.lower.querySelector<HTMLElement>('[data-role="' + focusedRole + '"]')?.focus({ preventScroll: true });
     }
   }
@@ -139,7 +146,8 @@ export function fitQuotaConclusion(c: TE) {
   const heading = c.lower.querySelector<HTMLElement>('.te-quota-conclusion');
   if (!heading) return;
   const preview = c.lower.querySelector<HTMLElement>('.te-tape-preview');
-  heading.style.marginInlineEnd = preview ? `${preview.offsetWidth + 5}px` : '';
+  const navigation = c.lower.querySelector<HTMLElement>('.te-tape-event-controls');
+  heading.style.marginInlineEnd = `${(preview?.offsetWidth ?? 0) + (navigation?.offsetWidth ?? 0) + 8}px`;
   if (!heading.dataset.availableNames) return;
   const names = JSON.parse(heading.dataset.availableNames) as string[];
   const paid = heading.hasAttribute('data-metered-tail') ? names.pop() : undefined;

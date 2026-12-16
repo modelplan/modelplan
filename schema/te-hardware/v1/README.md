@@ -6,4 +6,6 @@ The host sends `HardwareInput` with a tagged `event`. The page sends `HardwareFr
 
 `legends` and `recommendedTier` carry what the page prints on the machine: the words, brands and tiers of the keys, the range labels and the star on the knob's scale. The page decides them; the renderer only prints them. Both are optional, and a frame without `legends` says nothing about the print.
 
+For `tapeScroll`, the native host sends the LCD point, the horizontal delta, and the AppKit scroll phase. The page hit-tests the LCD and lets only live contact push through the end of the tape. `sliderPreview` is a position on the lever's full scale, independent of the selected detent. Its absence clears the mark.
+
 Run `node scripts/generate-te-hardware.mjs` to renew the TypeScript and Swift types. Use `--check` to verify them. The schema carries transport constraints such as safe integer revisions and valid lever positions. The generated types do not attach a transport or control handlers.

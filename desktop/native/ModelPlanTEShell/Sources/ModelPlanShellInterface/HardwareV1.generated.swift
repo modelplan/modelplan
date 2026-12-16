@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/te-hardware/v1/hardware.schema.json. Do not edit.
-// Schema SHA-256: a7361d11babe01393da2fc269eaf3489e4f655377865d77dbb04d3155ff7adeb
+// Schema SHA-256: e83f07e260e8287ea904c2d8f7e03f722b779b27e14c2b8f11e5080c8bae418c
 
 import Foundation
 
@@ -160,6 +160,33 @@ public struct HardwareKnobScroll: Codable, Equatable, Sendable {
   }
 }
 
+public enum HardwareTapeScrollPhase: String, Codable, Equatable, Sendable {
+  case began
+  case changed
+  case ended
+  case momentum
+  case wheel
+}
+
+public struct HardwareTapeScroll: Codable, Equatable, Sendable {
+  public let phase: HardwareTapeScrollPhase
+  public let x: Int
+  public let y: Int
+  public let delta: Int
+
+  public init(
+    phase: HardwareTapeScrollPhase,
+    x: Int,
+    y: Int,
+    delta: Int
+  ) {
+    self.phase = phase
+    self.x = x
+    self.y = y
+    self.delta = delta
+  }
+}
+
 public struct HardwareKnobHold: Codable, Equatable, Sendable {
   public let partId: String
   public let phase: HardwareHoldPhase
@@ -247,6 +274,7 @@ public enum HardwareInputEvent: Codable, Equatable, Sendable {
   case knobStep(HardwareKnobStep)
   case knobDrag(HardwareKnobDrag)
   case knobScroll(HardwareKnobScroll)
+  case tapeScroll(HardwareTapeScroll)
   case knobHold(HardwareKnobHold)
   case knobPreviewExit(HardwareKnobPreviewExit)
   case knobEndStop(HardwareKnobEndStop)
@@ -255,7 +283,7 @@ public enum HardwareInputEvent: Codable, Equatable, Sendable {
   case focusChanged(HardwareFocusChanged)
 
   private enum CodingKeys: String, CodingKey { case kind }
-  private enum Kind: String, Codable { case commit, cancel, knobStep, knobDrag, knobScroll, knobHold, knobPreviewExit, knobEndStop, slider, key, focusChanged }
+  private enum Kind: String, Codable { case commit, cancel, knobStep, knobDrag, knobScroll, tapeScroll, knobHold, knobPreviewExit, knobEndStop, slider, key, focusChanged }
 
   public init(from decoder: Decoder) throws {
     let fields = try decoder.container(keyedBy: CodingKeys.self)
@@ -265,6 +293,7 @@ public enum HardwareInputEvent: Codable, Equatable, Sendable {
     case .knobStep: self = .knobStep(try HardwareKnobStep(from: decoder))
     case .knobDrag: self = .knobDrag(try HardwareKnobDrag(from: decoder))
     case .knobScroll: self = .knobScroll(try HardwareKnobScroll(from: decoder))
+    case .tapeScroll: self = .tapeScroll(try HardwareTapeScroll(from: decoder))
     case .knobHold: self = .knobHold(try HardwareKnobHold(from: decoder))
     case .knobPreviewExit: self = .knobPreviewExit(try HardwareKnobPreviewExit(from: decoder))
     case .knobEndStop: self = .knobEndStop(try HardwareKnobEndStop(from: decoder))
@@ -291,6 +320,9 @@ public enum HardwareInputEvent: Codable, Equatable, Sendable {
       try payload.encode(to: encoder)
     case let .knobScroll(payload):
       try fields.encode(Kind.knobScroll, forKey: .kind)
+      try payload.encode(to: encoder)
+    case let .tapeScroll(payload):
+      try fields.encode(Kind.tapeScroll, forKey: .kind)
       try payload.encode(to: encoder)
     case let .knobHold(payload):
       try fields.encode(Kind.knobHold, forKey: .kind)
@@ -445,6 +477,7 @@ public struct HardwareFrame: Codable, Equatable, Sendable {
   public let previewTier: HardwareTier?
   public let recommendedTier: HardwareTier?
   public let sliderPosition: Int?
+  public let sliderPreview: Int?
   public let a11ySummary: String
   public let focus: HardwareFocus?
 
@@ -458,6 +491,7 @@ public struct HardwareFrame: Codable, Equatable, Sendable {
     previewTier: HardwareTier? = nil,
     recommendedTier: HardwareTier? = nil,
     sliderPosition: Int? = nil,
+    sliderPreview: Int? = nil,
     a11ySummary: String,
     focus: HardwareFocus? = nil
   ) {
@@ -470,6 +504,7 @@ public struct HardwareFrame: Codable, Equatable, Sendable {
     self.previewTier = previewTier
     self.recommendedTier = recommendedTier
     self.sliderPosition = sliderPosition
+    self.sliderPreview = sliderPreview
     self.a11ySummary = a11ySummary
     self.focus = focus
   }

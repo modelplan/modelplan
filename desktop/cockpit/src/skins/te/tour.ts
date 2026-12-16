@@ -20,7 +20,7 @@ export function mountTETour(root: HTMLElement, screen: HTMLElement, complete: ()
   guide.setAttribute('role', 'dialog');
   guide.setAttribute('aria-modal', 'true');
   let previous: HTMLElement | null = null;
-  let locale: Locale = 'en', step = 0, handled = false;
+  let locale: Locale = 'en', step = 1, handled = false;
 
   function paint() {
     const words = teTourWords[locale];
@@ -28,13 +28,13 @@ export function mountTETour(root: HTMLElement, screen: HTMLElement, complete: ()
     const spot = highlights[step];
     guide.dataset.step = root.dataset.tourStep = String(step);
     guide.setAttribute('aria-label', words.steps[0][0]);
-    const forward = step === 0 ? words.start : step === highlights.length - 1 ? words.finish : words.next;
-    guide.innerHTML = `<h2 tabindex="-1">${step ? `${step} / ${highlights.length - 1} · ` : ''}${html(title)}</h2>
+    const forward = step === highlights.length - 1 ? words.finish : words.next;
+    guide.innerHTML = `<h2 tabindex="-1">${step} / ${highlights.length - 1} · ${html(title)}</h2>
       <p>${html(line)}</p>${detail ? `<p>${html(detail)}</p>` : ''}
       <div class="te-tour-controls">
-        <button type="button" data-tour="next">${step === 0 || step === highlights.length - 1 ? 'Enter' : '→'} ${forward}</button>
-        ${step ? `<span aria-hidden="true"> · </span><button type="button" data-tour="back">← ${words.back}</button>` : ''}
-        <span aria-hidden="true"> · </span><button type="button" data-tour="skip">Esc ${step === 0 ? words.later : words.skip}</button>
+        <button type="button" data-tour="next">${step === highlights.length - 1 ? 'Enter' : '→'} ${forward}</button>
+        ${step > 1 ? `<span aria-hidden="true"> · </span><button type="button" data-tour="back">← ${words.back}</button>` : ''}
+        <span aria-hidden="true"> · </span><button type="button" data-tour="skip">Esc ${words.skip}</button>
       </div>`;
     border.hidden = !spot;
     if (spot) {
@@ -61,7 +61,7 @@ export function mountTETour(root: HTMLElement, screen: HTMLElement, complete: ()
     if (step === highlights.length - 1) finish();
     else { step += 1; paint(); }
   }
-  function back() { if (step > 0) { step -= 1; paint(); } }
+  function back() { if (step > 1) { step -= 1; paint(); } }
 
   guide.addEventListener('click', event => {
     if (!event.isTrusted || !(event.target instanceof HTMLButtonElement)) return;
@@ -103,7 +103,7 @@ export function mountTETour(root: HTMLElement, screen: HTMLElement, complete: ()
         if (language !== locale) { locale = language; paint(); }
         return;
       }
-      locale = language; step = 0;
+      locale = language; step = 1;
       previous = document.activeElement instanceof HTMLElement && root.contains(document.activeElement) ? document.activeElement : null;
       masked.forEach(element => element.setAttribute('inert', ''));
       root.append(shade, border);

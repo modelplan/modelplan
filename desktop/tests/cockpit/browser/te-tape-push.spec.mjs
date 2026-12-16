@@ -5,12 +5,15 @@ import { scenes } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
 import { FIXTURES } from '../fidelity/fixtures.mjs';
 import { appearance, commands, pageId, shell } from '../fixture.mjs';
 
+test.use({ timezoneId: 'UTC' });
+
 const now = new Date('2026-11-04T12:00:00Z');
 const pictures = process.env.TE_TAPE_PICTURES;
 
-async function open(page, look = {}) {
-  const { scene, mut } = FIXTURES.normal.skin;
+async function open(page, look = {}, customize = () => {}, fixture = 'normal') {
+  const { scene, mut } = FIXTURES[fixture].skin;
   const made = scenes[scene](), data = mut ? mut(made.data) : made.data;
+  customize(data);
   await page.setViewportSize({ width: 580, height: 528 });
   await page.clock.setFixedTime(now);
   await page.addInitScript(() => {
@@ -24,7 +27,12 @@ async function open(page, look = {}) {
   expect(await receive('load', { ...load, appearance: { ...appearance, locale: 'zh-CN', theme: 'day', reduceMotion: true, ...look }, shell: today })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
   expect(await receive('display', { data })).toBe(true);
-  await page.evaluate(() => document.fonts.ready);
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    for (const animation of document.querySelector('[data-role=te-deck]').getAnimations()) {
+      if ([150, 180].includes(animation.effect?.getTiming().duration)) animation.finish();
+    }
+  });
   const band = await page.locator('.te-tape-overlay').boundingBox();
   const plate = page.locator('.te-tape-preview .te-badge');
   return {
@@ -37,18 +45,18 @@ async function open(page, look = {}) {
     async reachEnd() {
       await page.mouse.move(band.x + band.width * .6, band.y + 12);
       await page.mouse.down();
-      await page.mouse.move(band.x + band.width + 2, band.y + 12, { steps: 4 });
+      await page.mouse.move(band.x + band.width + 5, band.y + 12);
       await expect(page.locator('.te-tape-more')).toBeVisible();
     },
   };
 }
-const x = async locator => (await locator.boundingBox()).x;
+const x = async locator => (await locator.boundingBox())?.x ?? NaN;
 
 test('a push at the end widens the range once, the moment and the faint line stay, Esc restores it', async ({ page }) => {
   const deck = await open(page);
   await deck.reachEnd();
   const moment = await deck.moment(), ghost = await x(deck.ghost), reading = await page.locator('.te-top').textContent();
-  const end = deck.band.x + deck.band.width + 2;
+  const end = deck.band.x + deck.band.width + 5;
   await page.mouse.move(end + 15, deck.y);
   expect(await deck.range()).toBe('today');
   await page.mouse.move(end + 23, deck.y);
@@ -87,7 +95,7 @@ test('a flick and the wheel stop at the end', async ({ page }) => {
 
 test('Shift and the right arrow reach the end first; a new press widens; 60 s without input goes back', async ({ page }) => {
   const deck = await open(page);
-  for (let i = 0; i < 6; i++) await deck.tape.press('Shift+ArrowRight');
+  for (let i = 0; i < 24; i++) await deck.tape.press('Shift+ArrowRight');
   const moment = await deck.moment();
   expect(await deck.range()).toBe('today');
   await page.keyboard.down('Shift');
@@ -127,10 +135,10 @@ test('with motion: the ruler yields, zooms around now and lands; the tap is sent
   await deck.reachEnd();
   await shot('1-end');
   const end = deck.band.x + deck.band.width, rested = await x(deck.line);
-  await page.mouse.move(end + 17, deck.y);
+  await page.mouse.move(end + 20, deck.y);
   expect(rested - await x(deck.line)).toBeCloseTo(4.5, 0);
   await shot('2-push');
-  await page.mouse.move(end + 25, deck.y);
+  await page.mouse.move(end + 27, deck.y);
   expect(await deck.range()).toBe('7d');
   // Hold the change at 40 % of its time for the picture; the loop paints it.
   await page.locator('[data-role=te-screen]').evaluate(screen => {
@@ -154,4 +162,226 @@ test('with motion: the ruler yields, zooms around now and lands; the tap is sent
   await page.waitForTimeout(200);
   await shot('5-now');
   expect(await deck.range()).toBe('today');
+});
+
+test('Home tape keeps a long accessible name in its own column in both finishes and languages', async ({ browser }) => {
+  test.setTimeout(60_000);
+  const name = 'Z.ai Coding Max';
+  for (const theme of ['day', 'night']) {
+    for (const locale of ['en', 'zh-CN']) {
+      const page = await browser.newPage({ timezoneId: 'UTC' });
+      await open(page, { theme, locale }, data => {
+        data.projection.rows.find(row => row.id === 'zcode').name = { en: name, zh: name };
+      });
+      const label = page.locator('.te-tape-lane > span').filter({ hasText: name });
+      await expect(label).toHaveAttribute('title', name);
+      const bounds = await label.evaluate(el => ({
+        ellipsis: getComputedStyle(el).textOverflow, clipped: el.scrollWidth > el.clientWidth,
+        gap: el.nextElementSibling.getBoundingClientRect().left - el.getBoundingClientRect().right,
+      }));
+      expect(bounds.ellipsis).toBe('ellipsis');
+      expect(bounds.clipped).toBe(true);
+      expect(bounds.gap).toBeGreaterThanOrEqual(4);
+      await expect(label).toHaveText(name);
+      await page.close();
+    }
+  }
+});
+
+test('TS-02 the ruler uses local midnights and Mondays', async ({ browser }) => {
+  const page = await browser.newPage({ timezoneId: 'UTC' });
+  await open(page);
+  const labels = page.locator('.te-tape-days [data-role=tape-day]');
+  await expect(labels).toHaveText(['12:00', '18:00', '四', '06:00']);
+  await page.locator('[data-act="7d"]').click();
+  await expect(labels).toHaveText(['7天', '四', '五', '六', '日', '一', '二', '三']);
+  await page.locator('[data-act="30d"]').click();
+  await expect(labels).toHaveText(['30天', '11/09', '11/16', '11/23', '11/30']);
+  await page.close();
+});
+
+test('TS-13 a wheel notch and Shift Right both advance three hours on the seven-day ruler', async ({ page }) => {
+  const deck = await open(page, {}, data => {
+    for (const row of data.projection.rows) {
+      for (const window of row.accounts[0].windows) window.resetsAt = '2026-11-06T12:00:00Z';
+    }
+  });
+  await page.locator('[data-act="7d"]').click();
+  await deck.tape.press('Shift+ArrowRight');
+  await expect.poll(async () => await x(deck.line) - deck.band.x).toBeCloseTo(deck.band.width * 3 / 168, 0);
+  await page.keyboard.press('Escape');
+  await page.mouse.move(deck.band.x + 30, deck.y);
+  await page.mouse.wheel(0, 100);
+  await expect.poll(async () => await x(deck.line) - deck.band.x).toBeCloseTo(deck.band.width * 3 / 168, 0);
+});
+
+test('TS-11 hovering displays the time without starting a preview', async ({ page }) => {
+  const deck = await open(page, { reduceMotion: false });
+  await page.mouse.move(deck.band.x + deck.band.width / 4, deck.y);
+  await expect(page.locator('.te-tape-tip')).toHaveText(/18:00/);
+  await expect(deck.plate).toHaveCount(0);
+  expect(await deck.said('deckTape')).toEqual([]);
+  await page.mouse.move(0, 0);
+  await expect(page.locator('.te-tape-tip')).toBeHidden();
+});
+
+test('TS-12 dragging snaps with hysteresis and rounds a free release', async ({ page }) => {
+  const deck = await open(page, {}, data => {
+    for (const [index, row] of data.projection.rows.entries()) {
+      for (const window of row.accounts[0].windows) {
+        window.resetsAt = index === 0 ? '2026-11-04T13:00:00Z' : '2026-11-20T12:00:00Z';
+      }
+    }
+  });
+  const at = deck.band.x + deck.band.width / 24;
+  await page.mouse.move(at + 3, deck.y);
+  await page.mouse.down();
+  await expect.poll(() => x(deck.line)).toBeCloseTo(at, 0);
+  await page.mouse.move(at + 5, deck.y);
+  await expect.poll(() => x(deck.line)).toBeCloseTo(at, 0);
+  await page.mouse.move(at + 8, deck.y);
+  await expect.poll(() => x(deck.line)).toBeCloseTo(at + 8, 0);
+  await page.mouse.up();
+  await expect.poll(() => x(deck.line)).toBeCloseTo(at, 0);
+  const distant = deck.band.x + deck.band.width * 8.32 / 24;
+  await page.mouse.move(distant, deck.y);
+  await page.mouse.down();
+  await page.mouse.up();
+  await expect.poll(() => x(deck.line)).toBeCloseTo(deck.band.x + deck.band.width * 8.25 / 24, 0);
+});
+
+test('TS-03 TS-04 TS-05 next and previous preview the same event as the conclusion', async ({ page }) => {
+  await open(page);
+  const previous = page.getByRole('button', { name: '上一件' });
+  const next = page.getByRole('button', { name: '下一件' });
+  const conclusion = page.locator('.te-quota-conclusion');
+  await expect(previous).toBeDisabled();
+  await expect(next).toBeEnabled();
+  const event = await conclusion.textContent();
+  await next.click();
+  await expect(conclusion).toContainText(event);
+  await expect(conclusion).toContainText('预演');
+  await expect(page.locator('.te-tape-preview')).toBeVisible();
+  await previous.click();
+  await expect(conclusion).toHaveText(event);
+  await expect(page.locator('.te-tape-preview')).toHaveCount(0);
+});
+
+test('TS-15 stale lanes retain their known reset and stay out of the event list', async ({ page }) => {
+  await open(page, {}, data => {
+    const row = data.projection.rows[0];
+    row.accounts[0].observedAt = '2026-11-04T11:35:00Z';
+    for (const window of row.accounts[0].windows) window.resetsAt = '2026-11-04T13:00:00Z';
+  });
+  const lane = page.locator('[data-role=tape-lane]').filter({ hasText: 'Codex' });
+  await expect(lane.locator('.te-tape-retained')).toHaveCount(1);
+  await expect(lane.locator('.te-tape-retained-reset')).toHaveCount(1);
+  await expect(lane.locator('.te-tape-available')).toHaveCount(0);
+  await expect(page.locator('.te-quota-conclusion')).not.toContainText('Codex');
+});
+
+test('TS-18 next event on the second bank leaves the first bank on screen', async ({ page }) => {
+  await open(page, {}, data => {
+    for (const [index, row] of data.projection.rows.entries()) {
+      for (const window of row.accounts[0].windows) window.resetsAt =
+        index === 4 ? '2026-11-04T13:00:00Z' : '2026-11-05T13:00:00Z';
+    }
+  }, 'multi-page');
+  await expect(page.locator('[data-role=page-index]')).toHaveText('1/2');
+  await expect(page.locator('.te-quota-conclusion')).toContainText('（第 2 页）');
+  await page.getByRole('button', { name: '下一件' }).click();
+  await expect(page.locator('[data-role=page-index]')).toHaveText('1/2');
+  await expect(page.locator('.te-quota-conclusion')).toContainText('（第 2 页）');
+});
+
+test('TS-16 overage shows a thin band and the reset says back within quota', async ({ page }) => {
+  await open(page, { locale: 'en' }, data => {
+    for (const [index, row] of data.projection.rows.entries()) {
+      const account = row.accounts[0];
+      if (index === 3) row.name = { en: 'Gemini CLI', zh: 'Gemini CLI' };
+      for (const window of account.windows) window.resetsAt =
+        index === 3 ? '2026-11-04T13:00:00Z' : '2026-11-06T13:00:00Z';
+    }
+  });
+  const lane = page.locator('[data-role=tape-lane]').filter({ hasText: 'Gemini CLI' });
+  await expect(lane.locator('.te-tape-metered')).toHaveCount(1);
+  await expect(lane.locator('.te-tape-available')).toHaveCount(1);
+  await expect(page.locator('.te-quota-conclusion')).toHaveText('Gemini CLI back within quota 13:00 (pay-as-you-go now)');
+});
+
+test('TS-01 four lanes align at 16 points and share the ruler origin', async ({ page }) => {
+  const deck = await open(page);
+  const tracks = page.locator('.te-tape-track');
+  const first = await tracks.nth(0).boundingBox(), second = await tracks.nth(1).boundingBox();
+  expect(second.y - first.y).toBeCloseTo(16, 0);
+  expect(deck.band.height).toBeCloseTo(64, 0);
+  expect(first.x).toBeCloseTo(deck.band.x, 0);
+  const reset = await tracks.nth(0).locator('.te-tape-reset').first().boundingBox();
+  const centre = reset.x + 2;
+  expect(centre - first.x).toBeCloseTo(deck.band.width / 24, 0);
+});
+
+test('TS-07 TS-09 a second push keeps its time and the final edge springs back', async ({ page }) => {
+  const deck = await open(page, { reduceMotion: false });
+  await deck.reachEnd();
+  const end = deck.band.x + deck.band.width + 3;
+  await page.mouse.move(end + 24, deck.y);
+  await expect(deck.tape).toHaveAttribute('data-range', '7d');
+  await page.mouse.up();
+  await expect.poll(() => x(deck.line)).toBeCloseTo(deck.band.x + deck.band.width / 7, 0);
+  await deck.reachEnd();
+  const moment = await deck.moment();
+  await page.mouse.move(end + 24, deck.y);
+  await expect(deck.tape).toHaveAttribute('data-range', '30d');
+  expect(await deck.moment()).toBe(moment);
+  await page.mouse.up();
+  await expect.poll(() => x(deck.line)).toBeCloseTo(deck.band.x + deck.band.width * 7 / 30, 0);
+  await page.mouse.move(deck.band.x + deck.band.width * .8, deck.y);
+  await page.mouse.down();
+  await page.mouse.move(end, deck.y);
+  await page.waitForTimeout(180);
+  const edge = await x(deck.line);
+  await page.mouse.move(end + 10, deck.y);
+  expect(edge - await x(deck.line)).toBeCloseTo(3, 0);
+  await expect(page.locator('.te-tape-more')).toHaveCount(0);
+  await page.mouse.up();
+  await expect.poll(() => x(deck.line)).toBeCloseTo(edge, 0);
+  await expect(deck.tape).toHaveAttribute('data-range', '30d');
+});
+
+test('designer captures day and night in English and Chinese at the same previewed moment', async ({ browser }) => {
+  test.skip(!pictures, 'Set TE_TAPE_PICTURES to save designer captures');
+  test.setTimeout(60_000);
+  for (const theme of ['day', 'night']) {
+    for (const locale of ['en', 'zh-CN']) {
+      const page = await browser.newPage({ timezoneId: 'UTC', deviceScaleFactor: 2 });
+      const deck = await open(page, { theme, locale }, data => {
+        data.projection.rows.find(row => row.id === 'zcode').name = { en: 'Z.ai Coding Max', zh: 'Z.ai Coding Max' };
+      });
+      const shot = stage => page.screenshot({ path: `${pictures}/${theme}-${locale}-${stage}.png` });
+      for (let hour = 0; hour < 24; hour++) await deck.tape.press('Shift+ArrowRight');
+      const moment = await deck.moment();
+      await shot('today-edge');
+      await deck.tape.press('Shift+ArrowRight');
+      await expect(deck.tape).toHaveAttribute('data-range', '7d');
+      expect(await deck.moment()).toBe(moment);
+      await expect.poll(() => x(deck.line)).toBeCloseTo(deck.band.x + deck.band.width / 7, 0);
+      await page.locator('[data-role=te-screen]').evaluate(screen => {
+      screen.getAnimations().find(animation => animation.effect?.getTiming().duration === 150)?.finish();
+    });
+    await shot('seven-days');
+      await page.close();
+    }
+  }
+});
+
+test('TS-20 the tour opens on numbered keys and teaches the push on step four', async ({ page }) => {
+  await open(page, { teTour: true });
+  const tour = page.getByRole('dialog');
+  await expect(tour.getByRole('heading')).toHaveText(/1 \/ 5.*编号键/);
+  for (let i = 0; i < 3; i++) await tour.locator('[data-tour=next]').click();
+  await expect(tour.getByRole('heading')).toHaveText(/4 \/ 5.*时间带/);
+  await expect(tour).toContainText('到头再推一把，看得更远');
+  await tour.locator('[data-tour=next]').click();
+  await expect(tour.getByRole('heading')).toHaveText(/5 \/ 5.*速览/);
 });

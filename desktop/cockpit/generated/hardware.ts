@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/te-hardware/v1/hardware.schema.json. Do not edit.
-// Schema SHA-256: a7361d11babe01393da2fc269eaf3489e4f655377865d77dbb04d3155ff7adeb
+// Schema SHA-256: e83f07e260e8287ea904c2d8f7e03f722b779b27e14c2b8f11e5080c8bae418c
 import type { Schema } from "../src/schema.js";
 
 export type HardwareTier = "L" | "M" | "H" | "XH" | "MAX";
@@ -60,6 +60,16 @@ export interface HardwareKnobScroll {
   readonly tier: HardwareTier;
 }
 
+export type HardwareTapeScrollPhase = "began" | "changed" | "ended" | "momentum" | "wheel";
+
+export interface HardwareTapeScroll {
+  readonly kind: "tapeScroll";
+  readonly phase: HardwareTapeScrollPhase;
+  readonly x: number;
+  readonly y: number;
+  readonly delta: number;
+}
+
 export interface HardwareKnobHold {
   readonly kind: "knobHold";
   readonly partId: string;
@@ -97,7 +107,7 @@ export interface HardwareFocusChanged {
   readonly partId?: string;
 }
 
-export type HardwareInputEvent = HardwareCommit | HardwareCancel | HardwareKnobStep | HardwareKnobDrag | HardwareKnobScroll | HardwareKnobHold | HardwareKnobPreviewExit | HardwareKnobEndStop | HardwareSlider | HardwareKey | HardwareFocusChanged;
+export type HardwareInputEvent = HardwareCommit | HardwareCancel | HardwareKnobStep | HardwareKnobDrag | HardwareKnobScroll | HardwareTapeScroll | HardwareKnobHold | HardwareKnobPreviewExit | HardwareKnobEndStop | HardwareSlider | HardwareKey | HardwareFocusChanged;
 
 export interface HardwareFocusExit {
   readonly kind: "focusExit";
@@ -148,6 +158,7 @@ export interface HardwareFrame {
   readonly previewTier?: HardwareTier;
   readonly recommendedTier?: HardwareTier;
   readonly sliderPosition?: number;
+  readonly sliderPreview?: number;
   readonly a11ySummary: string;
   readonly focus?: HardwareFocus;
 }
@@ -381,6 +392,45 @@ export const definitions: Readonly<Record<string, Schema>> = {
       }
     }
   },
+  "HardwareTapeScrollPhase": {
+    "type": "string",
+    "enum": [
+      "began",
+      "changed",
+      "ended",
+      "momentum",
+      "wheel"
+    ]
+  },
+  "HardwareTapeScroll": {
+    "type": "object",
+    "required": [
+      "kind",
+      "phase",
+      "x",
+      "y",
+      "delta"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "kind": {
+        "const": "tapeScroll"
+      },
+      "phase": {
+        "$ref": "#/$defs/HardwareTapeScrollPhase"
+      },
+      "x": {
+        "type": "integer"
+      },
+      "y": {
+        "type": "integer"
+      },
+      "delta": {
+        "type": "integer",
+        "description": "Horizontal scroll in thousandths of an LCD point; positive moves towards the future."
+      }
+    }
+  },
   "HardwareKnobHold": {
     "type": "object",
     "required": [
@@ -532,6 +582,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
       },
       {
         "$ref": "#/$defs/HardwareKnobScroll"
+      },
+      {
+        "$ref": "#/$defs/HardwareTapeScroll"
       },
       {
         "$ref": "#/$defs/HardwareKnobHold"
@@ -752,6 +805,12 @@ export const definitions: Readonly<Record<string, Schema>> = {
         "minimum": 0,
         "maximum": 2,
         "description": "Zero-based range detent: today, seven days, thirty days."
+      },
+      "sliderPreview": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 3000,
+        "description": "Preview mark along the lever, in thousandths of one detent width from the start of the track. Omitted at Now."
       },
       "a11ySummary": {
         "type": "string"

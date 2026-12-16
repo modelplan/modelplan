@@ -20,6 +20,9 @@ interface TapeEnd {
 
 export interface TapeDrag {
   width: number;
+  /** Unsnapped time under the pointer. */
+  rawOffset: number;
+  snapped?: number;
   /** How far (<= 0) the hand is left of now, so that the line waits for it to come back. */
   before: number;
   end: TapeEnd | null;
@@ -50,7 +53,7 @@ const arrive = (now: number): TapeEnd => ({ since: now, rested: false, push: 0, 
 /** The press: the line goes to the pointer. `position` is 0..1 along a tape `width` points long. */
 export function grab(s: TapeState, position: number, width: number, now: number) {
   s.tapeOffset = within(position, 1) * tapeSpan(s.range);
-  s.tapeDrag = { width, before: 0, end: position >= 1 ? arrive(now) : null };
+  s.tapeDrag = { width, rawOffset: s.tapeOffset, before: 0, end: position >= 1 ? arrive(now) : null };
 }
 
 /** True once the hand has rested at the end for the settle time. */
@@ -67,17 +70,20 @@ export function drag(s: TapeState, dx: number, now: number): boolean {
   if (!held) return false;
   const span = tapeSpan(s.range), point = span / held.width;
   if (!held.end) {
-    const place = s.tapeOffset + (held.before + dx) * point;
+    const place = held.rawOffset + (held.before + dx) * point;
     held.before = Math.min(0, place / point);
-    s.tapeOffset = within(place, span);
-    if (place >= span) held.end = arrive(now);
+    // Rounding at a scaled LCD can leave a subpixel between the pointer and the edge.
+    if (dx > 0 && span - place <= point / 2) {
+      s.tapeOffset = held.rawOffset = span;
+      held.end = arrive(now);
+    } else s.tapeOffset = held.rawOffset = within(place, span);
     return false;
   }
   const end = held.end;
   rest(s, now);
   if (dx < 0) {
     end.back -= dx;
-    if (end.back >= TAPE_PUSH.reverse) { held.end = null; s.tapeOffset = within(span - end.back * point, span); }
+    if (end.back >= TAPE_PUSH.reverse) { held.end = null; s.tapeOffset = held.rawOffset = within(span - end.back * point, span); }
     return false;
   }
   if (dx === 0) return false;
@@ -115,13 +121,19 @@ export function backToNow(s: TapeState) {
 export function choose(s: TapeState, range: CockpitRange) {
   s.range = range;
   s.tapeHome = null;
-  if (s.tapeDrag) s.tapeDrag.end = null;
+  s.tapeDrag = null;
   if (s.tapeOffset > tapeSpan(range)) s.tapeOffset = 0;
 }
 
 /** The clock moved on: the previewed moment is a time of day and stays. */
 export function follow(s: TapeState, elapsed: number) {
-  if (s.tapeOffset && !s.tapeDrag?.end) s.tapeOffset = within(s.tapeOffset - elapsed, tapeSpan(s.range));
+  if (s.tapeDrag?.end) return;
+  const span = tapeSpan(s.range);
+  if (s.tapeOffset) s.tapeOffset = within(s.tapeOffset - elapsed, span);
+  if (s.tapeDrag) {
+    s.tapeDrag.rawOffset = within(s.tapeDrag.rawOffset - elapsed, span);
+    if (s.tapeDrag.snapped !== undefined) s.tapeDrag.snapped -= elapsed;
+  }
 }
 
 /** "›": the hand rests at the end and a wider range follows. */

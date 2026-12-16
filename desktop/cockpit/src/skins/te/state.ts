@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import type { HardwareTapeScroll } from '../../../generated/hardware.js';
 import type { Appearance } from '../../bridge.js';
 import type { CockpitActions, DeckModel } from '../../deck-model.js';
 import type { DetectedTool } from '../../first-run-detection.js';
@@ -55,9 +56,10 @@ export interface TE extends TapeState {
   holdingDial: boolean;
   /** Set by the knob wiring: ends a held knob gesture. */
   endKnobDrag?: () => void;
+  nativeTapeScroll?: (input: HardwareTapeScroll) => void;
   tapeHover: number | null;
   tapeTimer: Animation | undefined;
-  tapeRest: Animation | undefined;
+  tapeRest: number | undefined;
   /** The ruler on its way from `span`; `before` is the range it leaves. */
   tapeZoom: { span: number; before: CockpitRange | undefined; timer: Animation } | undefined;
   /** The line on its way back to now, from x (0..1). */
@@ -65,6 +67,9 @@ export interface TE extends TapeState {
   tapeFrame: number;
   /** The model clock at the last repaint. */
   tapeNow: number;
+  tapeReadingAt: number | null;
+  tapeReadingTimer?: Animation;
+  tapeLastRead: number;
   widgetTapeMinute: number | null;
   gap: { row: string; window: string } | null;
   note: string;
@@ -107,7 +112,7 @@ export function createTE(root: HTMLElement, actions: CockpitActions, form: TEFor
     range: INITIAL_RANGE, model: null, detected: [], managedSubscriptions: false, formMotion: undefined, screenMotion: undefined, screenPage: 0,
     active: false, page: 0, scope: 'all', alerts: false, more: false, hostScope: 'all', hostScopeRevision: 0, engineBusy: false, gap: null,
     modelID: '', preview: null, holdingDial: false, tapeOffset: 0, tapeHome: null, tapeDrag: null, tapeHover: null, tapeTimer: undefined,
-    tapeRest: undefined, tapeZoom: undefined, tapeGlide: undefined, tapeFrame: 0, tapeNow: 0, widgetTapeMinute: null, note: '', noteTimer: undefined,
+    tapeRest: undefined, tapeZoom: undefined, tapeGlide: undefined, tapeFrame: 0, tapeNow: 0, tapeReadingAt: null, tapeLastRead: -Infinity, widgetTapeMinute: null, note: '', noteTimer: undefined,
     rows: [], models: [],
     screen: undefined as unknown as HTMLElement, top: undefined as unknown as HTMLElement, lower: undefined as unknown as HTMLElement,
     tour: undefined as unknown as ReturnType<typeof mountTETour>, subKeys: [], modelButtons: [], pages: undefined as unknown as TEPages,

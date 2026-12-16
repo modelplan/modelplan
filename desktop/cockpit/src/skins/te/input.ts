@@ -7,7 +7,7 @@ import { gapStart } from './pages/quota.js';
 import { moveForm, wipePage } from './screen.js';
 import { after, focusElement } from './state.js';
 import type { TE } from './state.js';
-import { keepTape, pickRange, resetTape, stepTape } from './tape-input.js';
+import { keepTape, moveToEvent, pickRange, resetTape, stepTape } from './tape-input.js';
 import { tapeStep } from './tape.js';
 
 const navigationKeys = new Set(['Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', ' ', 'Enter']);
@@ -136,6 +136,7 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
   }
   else if (action === 'permission') c.actions.action('openReaderPermissions');
   else if (action === 'tape-now') resetTape(c, true);
+  else if (action === 'tape-previous' || action === 'tape-next') { moveToEvent(c, action === 'tape-next'); return; }
   else if (action === 'quota-gap' && button) {
     const row = c.rows.find(item => item.id === button.dataset.gapRow);
     const window = row?.windows.find(item => item.wire.id === button.dataset.gapWindow);
@@ -238,8 +239,10 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
   } else if (key === 'arrowleft' || key === 'arrowright') {
     if (c.glance) return;
     const direction = key === 'arrowright' ? 1 : -1;
-    if (target.closest('[data-role=quota-tape]')) stepTape(c, direction * tapeStep(c.range) * (event.shiftKey ? 4 : 1), event.shiftKey && !event.repeat);
-    else stepDial(c, direction);
+    if (target.closest('[data-role=quota-tape], .te-tape-event-controls')) {
+      if (event.shiftKey) stepTape(c, direction * tapeStep(c.range), !event.repeat);
+      else moveToEvent(c, direction > 0);
+    } else stepDial(c, direction);
   }
   else if (event.altKey && key === 'arrowdown') c.act('next');
   else if (key === 'arrowdown' || key === 'arrowup') {
