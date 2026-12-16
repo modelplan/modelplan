@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: MIT
+// Reference: Pulse FloatingUsagePanelContent.select / pointerMoved / deselect and PanelPointerWatcher (0.15 s sampler);
+// the existing DockCardInteraction port. Deviations: our numbers win (open 300 ms, switch 120 ms, leave 250 ms, close
+// fade 120 ms, D26 section 14); the safe triangle is the prototype's (apex = oldest of the last three samples, base =
+// the card's near edge widened 4 pt above and below, at most 220 ms); the card is display only and never takes focus.
+import Foundation
+import CoreGraphics
+
+public struct DockWidgetHoverCell: Equatable, Sendable {
+    public var id: String, frame: CGRect
+    public init(id: String, frame: CGRect) { self.id = id; self.frame = frame }
+}
+
+public enum DockHoverTriangle {
+    /// Is `p` inside the triangle from `apex` to the card's near vertical edge, widened by `tolerance` at both ends?
+    public static func contains(_ p: CGPoint, apex: CGPoint, card: CGRect, tolerance: CGFloat) -> Bool {
+        let cx = card.minX > p.x ? card.minX : card.maxX
+        let b = CGPoint(x: cx, y: card.maxY + tolerance), c = CGPoint(x: cx, y: card.minY - tolerance)
+        func side(_ p: CGPoint, _ q: CGPoint, _ r: CGPoint) -> CGFloat { (p.x - r.x) * (q.y - r.y) - (q.x - r.x) * (p.y - r.y) }
+        let d1 = side(p, apex, b), d2 = side(p, b, c), d3 = side(p, c, apex)
+        return !((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0))
+    }
+}
+
+public enum DockWidgetCardPlacement {
+    /// The side the card opens on: towards the inside of the screen (right edge -> left of the widget, left edge ->
+    /// right of it); floating -> the side with more room. Returned as the DockEdge DockCardPlacement expects.
+    public static func edge(for side: DockWidgetSide, widget: CGRect, usable: CGRect) -> DockEdge {
+        switch side {
+        case .left: return .left
+        case .right: return .right
+        case .floating: return usable.maxX - widget.maxX >= widget.minX - usable.minX ? .left : .right
+        }
+    }
+    /// 2 pt from the widget, card top level with the hovered cell's top, kept inside the usable area.
+    public static func frame(cell: CGRect, widget: CGRect, size: CGSize, side: DockWidgetSide, usable: CGRect) throws -> CGRect? {
+        let anchor = CGRect(x: widget.minX, y: cell.minY, width: widget.width, height: cell.height)
+        return try DockCardPlacement.frame(anchor: anchor, size: size, edge: edge(for: side, widget: widget, usable: usable),
+                                           usable: usable, gap: DockWidgetSpec.cardGapPt, alignTop: true)
+    }
+    /// The card shows facts only: no controls, no key window, no focus (the keyboard path never moves focus into it).
+    public static let takesFocus = false
+    public static let hasControls = false
+}
+
+public enum DockWidgetHoverPhase: Equatable, Sendable { case hidden, opening, open, closing }
+
+/// Hover card timing with an injected clock.
+/// hidden --pointer on a cell--> opening --300 ms on the same cell--> open
+/// open: pointer on the card or its cell holds; on another cell it switches after 120 ms (220 ms while the pointer is
+/// inside the safe triangle towards the card); on nothing for 250 ms -> closing (120 ms fade) -> hidden.
+/// closing: the pointer back on the card or its cell reverses at once; on another cell it starts opening that one.
+/// Every deadline is derived from state set by the input that started it; a transition clears the ones before it.
+public struct DockWidgetHover: Sendable {
+    public private(set) var phase: DockWidgetHoverPhase = .hidden
+    public private(set) var card: String?
+    public private(set) var generation: UInt = 0
+    private var candidate: String?, candidateSince: TimeInterval?
+    private var leaveSince: TimeInterval?, closeEndsAt: TimeInterval?
+    private var muted: String?
+    private var keyboardHeld = false
+    private var trail: [CGPoint] = []
+    private var lastTime: TimeInterval?
+    public init() {}
+
+    public var visibleCard: String? { phase == .open || phase == .closing ? card : nil }
+    public var nextDeadline: TimeInterval? {
+        switch phase {
+        case .hidden: return nil
+        case .opening: return candidateSince.map { $0 + DockWidgetSpec.hoverOpen }
+        case .open: return [leaveSince.map { $0 + DockWidgetSpec.hoverLeave }, candidateSince.map { $0 + DockWidgetSpec.hoverSwitch }].compactMap { $0 }.min()
+        case .closing: return closeEndsAt
+        }
+    }
+
+    private mutating func time(_ now: TimeInterval) throws {
+        guard now.isFinite, lastTime.map({ now >= $0 }) ?? true else { throw DockLogicError.invalidTime }
+        lastTime = now
+    }
+    private mutating func become(_ p: DockWidgetHoverPhase) { phase = p; generation &+= 1 }
+    private mutating func clearTimers() { candidate = nil; candidateSince = nil; leaveSince = nil; closeEndsAt = nil }
+    private mutating func beginClose(at now: TimeInterval) { clearTimers(); closeEndsAt = now + DockWidgetSpec.cardClose; become(.closing) }
+
+    /// Sleep, display change, a drag or an open menu: back to hidden, no timer survives. The next sample starts fresh.
+    public mutating func suspend() {
+        clearTimers(); card = nil; muted = nil; keyboardHeld = false; trail.removeAll(); lastTime = nil; become(.hidden)
+    }
+
+    public mutating func step(pointer: CGPoint?, cells: [DockWidgetHoverCell], card cardFrame: CGRect?, blocked: Bool = false, at now: TimeInterval) throws {
+        try time(now)
+        if blocked { suspend(); lastTime = now; return }
+        let p: CGPoint? = pointer.flatMap { $0.x.isFinite && $0.y.isFinite ? $0 : nil }
+        if let p { trail.append(p); if trail.count > 3 { trail.removeFirst() } } else { trail.removeAll() }
+        if keyboardHeld { return }
+        if phase == .closing, let end = closeEndsAt, now >= end { clearTimers(); card = nil; become(.hidden) }
+        var over: String? = p.flatMap { q in cells.first { $0.frame.contains(q) }?.id }
+        var onCard = p.map { q in cardFrame?.contains(q) ?? false } ?? false
+        if let m = muted { if over == m || onCard { over = nil; onCard = false } else { muted = nil } }
+        switch phase {
+        case .hidden:
+            if let c = over { candidate = c; candidateSince = now; become(.opening) }
+        case .opening:
+            if let c = over {
+                if c != candidate { candidate = c; candidateSince = now; generation &+= 1 }
+                if now >= (candidateSince ?? now) + DockWidgetSpec.hoverOpen { clearTimers(); card = c; become(.open) }
+            } else { clearTimers(); become(.hidden) }
+        case .open:
+            if onCard || over == card { candidate = nil; candidateSince = nil; leaveSince = nil }
+            else if let c = over {
+                leaveSince = nil
+                if c != candidate { candidate = c; candidateSince = now; generation &+= 1 }
+                var inside = false
+                if let p, let cf = cardFrame, trail.count >= 2, let apex = trail.first {
+                    inside = DockHoverTriangle.contains(p, apex: apex, card: cf, tolerance: DockWidgetSpec.triangleTolerancePt)
+                }
+                let wait = inside ? DockWidgetSpec.triangleMax : DockWidgetSpec.hoverSwitch
+                if now >= (candidateSince ?? now) + wait { card = c; candidate = nil; candidateSince = nil; generation &+= 1 }
+            } else {
+                candidate = nil; candidateSince = nil
+                if leaveSince == nil { leaveSince = now; generation &+= 1 }
+                if now >= (leaveSince ?? now) + DockWidgetSpec.hoverLeave { beginClose(at: now) }
+            }
+        case .closing:
+            if onCard || over == card { closeEndsAt = nil; become(.open) }
+            else if let c = over { clearTimers(); card = nil; candidate = c; candidateSince = now; become(.opening) }
+        }
+    }
+
+    /// Keyboard path: focus on a cell opens its card at once (no dwell) and holds it; focus moving to another cell
+    /// switches at once; nil (focus left) closes. The pointer is ignored meanwhile. Focus never enters the card.
+    public mutating func keyboardFocus(_ id: String?, at now: TimeInterval) throws {
+        try time(now)
+        muted = nil
+        if let id { clearTimers(); keyboardHeld = true; card = id; become(.open) }
+        else if keyboardHeld { keyboardHeld = false; beginClose(at: now) }
+    }
+    /// Escape closes the card and keeps it closed until the pointer has left what it is over.
+    public mutating func escape(at now: TimeInterval) throws {
+        try time(now)
+        guard phase == .open || phase == .opening || phase == .closing else { return }
+        muted = phase == .opening ? candidate : card
+        keyboardHeld = false
+        if phase == .closing { return }
+        if phase == .opening { clearTimers(); card = nil; become(.hidden) } else { beginClose(at: now) }
+    }
+}

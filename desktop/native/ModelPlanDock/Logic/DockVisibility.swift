@@ -12,10 +12,13 @@ public struct DockVisibilityPolicy: Equatable, Sendable {
     public var idleSampleInterval: TimeInterval = 1
     public var insideSlack: CGFloat = 12
     public var wakeDepth: CGFloat = 20
+    /// A pointer back in the strip or widget within this time of a collapse reverses it with no new dwell (D26 section 14).
+    public var reverseWindow: TimeInterval = 0.120
+    public static let widget = DockVisibilityPolicy()
     public init() {}
     fileprivate var valid: Bool {
         [revealDwell, leaveGrace, staleLockRecovery, arrivalGuard, sampleInterval, idleSampleInterval].allSatisfy { $0.isFinite && $0 >= 0 }
-            && staleLockRecovery >= leaveGrace && insideSlack.isFinite && insideSlack >= 0 && wakeDepth.isFinite && wakeDepth >= 0
+            && reverseWindow.isFinite && reverseWindow >= 0 && staleLockRecovery >= leaveGrace && insideSlack.isFinite && insideSlack >= 0 && wakeDepth.isFinite && wakeDepth >= 0
     }
 }
 public struct DockRecordedLocks: OptionSet, Sendable {
@@ -29,8 +32,10 @@ public struct DockPresence: Sendable {
     public var pointer: DockPointerRegion = .unknown
     public var recordedLocks: DockRecordedLocks = []
     public var mouseButtonDown = false, menuActuallyOpen = false, ignitionHeld = false, cardFocused = false, locating = false
+    /// The Glance or the Deck is open: the widget does not collapse meanwhile (D26 section 14).
+    public var otherSurfaceOpen = false
     public init() {}
-    fileprivate var protected: Bool { mouseButtonDown || menuActuallyOpen || ignitionHeld || cardFocused || locating }
+    fileprivate var protected: Bool { mouseButtonDown || menuActuallyOpen || ignitionHeld || cardFocused || locating || otherSurfaceOpen }
 }
 public enum DockSurfaceState: Equatable, Sendable {
     public enum Suppression: Equatable, Sendable { case userHidden, fullscreen, sharedEdge, lifecycle }
@@ -50,6 +55,7 @@ public struct DockVisibilityState: Sendable {
     public private(set) var surface: DockSurfaceState = .sliver
     public private(set) var generation: UInt = 0
     private var outsideSince: TimeInterval?, dwellSince: TimeInterval?, revealedAt: TimeInterval?, lastTime: TimeInterval?
+    private var collapsedAt: TimeInterval?
     public let policy: DockVisibilityPolicy
     public init(policy: DockVisibilityPolicy = .init()) { self.policy = policy }
     public func acceptsPress(at now: TimeInterval, keyboardOrAccessibility: Bool = false) -> Bool {
@@ -71,18 +77,22 @@ public struct DockVisibilityState: Sendable {
             generation &+= 1
             if let reason = suppression() { surface = .suppressed(reason) }
             else { surface = input.autoHide ? .sliver : .expanded }
-            outsideSince = nil; dwellSince = nil; revealedAt = surface == .expanded ? now:nil; clear = input.recordedLocks
+            outsideSince = nil; dwellSince = nil; collapsedAt = nil; revealedAt = surface == .expanded ? now:nil; clear = input.recordedLocks
         } else if let reason = suppression() {
-            surface = .suppressed(reason); outsideSince = nil; dwellSince = nil; revealedAt = nil
+            surface = .suppressed(reason); outsideSince = nil; dwellSince = nil; revealedAt = nil; collapsedAt = nil
             if previous != surface { generation &+= 1 }; clear = input.recordedLocks
         } else if !input.autoHide || intent == .reveal {
-            surface = .expanded; outsideSince = nil; dwellSince = nil
+            surface = .expanded; outsideSince = nil; dwellSince = nil; collapsedAt = nil
             if previous != .expanded { revealedAt = now }
         } else {
             if case .suppressed = surface { surface = .sliver }
             if surface == .sliver {
                 outsideSince = nil
-                if input.pointer == .wake {
+                let reversing = collapsedAt.map { now < $0 + policy.reverseWindow } ?? false
+                if !reversing { collapsedAt = nil }
+                if reversing && (input.pointer == .wake || input.pointer == .inside) {
+                    surface = .expanded; revealedAt = now; dwellSince = nil; collapsedAt = nil
+                } else if input.pointer == .wake {
                     if dwellSince == nil { dwellSince = now }
                     if now >= dwellSince! + policy.revealDwell { surface = .expanded; revealedAt = now; dwellSince = nil }
                     else { deadline = dwellSince! + policy.revealDwell }
@@ -94,10 +104,11 @@ public struct DockVisibilityState: Sendable {
                 if outsideSince == nil { outsideSince = now }
                 if !input.protected {
                     let duration = input.recordedLocks.isEmpty ? policy.leaveGrace : policy.staleLockRecovery
-                    let due = outsideSince! + duration
+                    // D26 section 14: no collapse within the arrival guard of the reveal, whatever else is due.
+                    let due = max(outsideSince! + duration, (revealedAt ?? -TimeInterval.infinity) + policy.arrivalGuard)
                     if now >= due {
                         forced = !input.recordedLocks.isEmpty; clear = input.recordedLocks
-                        surface = .sliver; outsideSince = nil; dwellSince = nil
+                        surface = .sliver; outsideSince = nil; dwellSince = nil; collapsedAt = now
                     } else { deadline = due }
                 }
             }
