@@ -6,7 +6,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import * as L from "../pr-review/codex-loop.mjs";
-import { act, fileFollowup, loopOne, memoryLock, reviewerAppClient } from "../pr-review/codex-loop-run.mjs";
+import { act, fileFollowup, loopOne, memoryLock, readSnapshot, reviewerAppClient } from "../pr-review/codex-loop-run.mjs";
 import { clearedBody, codexReview, codexState } from "../merge-gates/codex.mjs";
 import { TRUSTED } from "../merge-gates/rules.mjs";
 
@@ -295,6 +295,23 @@ test("canary 7: unreadable evidence stays pending and acts on nothing", (t) => {
   const d3 = w3.step();
   canary(t, "unreadable evidence", "threads unreadable; finding without severity; one thread missing from the read", "pending/0 pending/0 pending/none",
     d1.state + "/" + d1.actions.length + " " + d2.state + "/" + d2.actions.length + " " + d3.state + "/" + (d3.approve ? d3.approve.sha.slice(0, 8) : "none"));
+});
+
+test("an unreadable advisory thread state cannot supply a pass for an unresolved summary", async () => {
+  const w = world({ findings: [["P2", "scripts/tool.mjs"]] });
+  w.reply(w.ids[0], "Tracked as follow-up #22.");
+  let isResolved;
+  const gh = {
+    get: async (path) => path === "/pulls/7" ? w.pr : { workflow_runs: [{ status: "completed", conclusion: "success" }] },
+    all: async (path) => ({ "/pulls/7/reviews": w.reviews, "/pulls/7/comments": w.reviewComments, "/issues/7/comments": w.comments })[path],
+    graphql: async () => ({ repository: { pullRequest: { reviewThreads: { totalCount: 1, nodes: [{
+      id: w.threads[0].id, isResolved, comments: { nodes: w.threads[0].comments },
+    }] } } } }),
+  };
+  const read = async () => L.nextStep({ ...await readSnapshot({ gh, repo: "modelplan/modelplan", n: 7 }), route: ROUTINE });
+  assert.equal((await read()).state, "pending");
+  isResolved = false;
+  assert.equal((await read()).state, "ready", "the verified open advisory already has a follow-up");
 });
 
 test("look-alike accounts: a Codex impostor finding and an impostor fix link count for nothing", () => {

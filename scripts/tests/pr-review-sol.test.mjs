@@ -1851,7 +1851,7 @@ test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never 
     if (u === `/repos/${repo}/actions/runs/42`) return send(syncEvidence);
     if (u === `/repos/${repo}/commits/${H}`) return send({ sha: H, author: syncBot, parents: [{ sha: OLD }] });
     if (u === `/repos/${repo}/actions/workflows/ci.yml/runs`) return send({ workflow_runs: [{
-      created_at: "2026-12-04T00:00:00Z", status: "completed", conclusion: state.ci, head_repository: repoRecord,
+      created_at: "2026-12-04T00:00:00Z", status: "completed", conclusion: state.ci, head_sha: H, head_repository: repoRecord,
       head_branch: req.url.includes("event=workflow_dispatch") ? syncBranch : "feature/x", pull_requests: [],
     }] });
     let b = ""; req.on("data", (d) => (b += d));

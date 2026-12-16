@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { COCKPIT_RANGES } from '../../range.js';
 import { teCommonWords, tePageNames, teRangeNames, teShellKeyWords } from '../../strings/te/common.js';
+import { teHardwareWords } from '../../strings/te/hardware.js';
 import { teModelWords } from '../../strings/te/models.js';
 import { brand, brandLegend } from './brand.js';
 import { dotMatrix, effortMark } from './dot.js';
@@ -173,8 +174,13 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
     button.setAttribute('aria-pressed', String(index === 3 ? c.more : !!entry && entry.model.id === c.modelID));
     const parts = entry?.model.name.match(/^(.*?)(?:[- ]([A-Za-z][A-Za-z-]*))$/);
     if (index === 3) {
-      const { text, detail } = print<TELegend>(c, button, { text: c.text('more'), ...(c.models.length > 3 ? { detail: '+' + (c.models.length - 3) } : {}) });
-      writeKey(button, `<span class="te-model-window">${text}${detail ? ' ' + detail : ''}</span>`);
+      if (button.disabled) {
+        c.legends.delete(button);
+        writeKey(button, '');
+      } else {
+        const { text, detail } = print<TELegend>(c, button, { text: c.text('more'), detail: '+' + (c.models.length - 3) });
+        writeKey(button, `<span class="te-model-window">${text} ${detail}</span>`);
+      }
     } else if (entry) {
       const { text, detail, recommended } = print<TELegend>(c, button, { text: parts ? parts[1] + '\n' + parts[2] : entry.model.name, detail: effortMark(entry.current),
         ...(entry.current === entry.model.recommended ? { recommended: true } : {}) });
@@ -185,7 +191,17 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
       c.legends.delete(button);
       writeKey(button, '');
     }
-    button.title = index === 3 ? c.text('moreModels') : entry?.model.name ?? '';
+    // A blank key prints nothing, so its name and its disabled reason live in the accessibility metadata only:
+    // aria-label names it and the title (also the tooltip, as More has always had) gives the reason.
+    if (button.disabled) {
+      const waiting = !c.models.length && c.rows.some(row => row.consent);
+      const words = teHardwareWords[c.appearance.locale];
+      button.setAttribute('aria-label', index === 3 ? c.text('moreModels') : `${tePageNames[c.appearance.locale][3]} ${index + 1}`);
+      button.title = waiting ? words.locked : words.noMoreModels;
+    } else {
+      button.removeAttribute('aria-label');
+      button.title = index === 3 ? c.text('moreModels') : entry?.model.name ?? '';
+    }
   });
 }
 

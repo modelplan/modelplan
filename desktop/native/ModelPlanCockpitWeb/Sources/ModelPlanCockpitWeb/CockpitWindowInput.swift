@@ -106,6 +106,11 @@ import AppKit
   }
   /// F05: Command-W while the page cannot take it; returns whether the window closed for it.
   var onCloseKey: (() -> Bool)?
+  var routeHardwareKey: ((NSEvent) -> Bool)?
+  override func sendEvent(_ event: NSEvent) {
+    if event.type == .keyDown || event.type == .keyUp, routeHardwareKey?(event) == true { return }
+    super.sendEvent(event)
+  }
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
     if event.type == .keyDown, event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
        event.charactersIgnoringModifiers?.lowercased() == "m", onHideRequest != nil {
