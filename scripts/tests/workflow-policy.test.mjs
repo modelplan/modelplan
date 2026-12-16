@@ -435,8 +435,12 @@ test("D169: desktop.yml starts GUI legs only on dispatch, in the merge queue and
   const queue = job("queue-scope");
   assert.ok(queue.indexOf('echo "gui=true"') > 0 && queue.indexOf('echo "gui=true"') < queue.indexOf("rev-list --parents"));
   assert.match(queue, /gui: \$\{\{ steps\.scope\.outputs\.gui \}\}/);
-  // The nightly runs only the GUI legs: every other job skips the schedule.
-  for (const name of ["native-partition", "cockpit-pins", "cockpit-spi-tests", "app-smoke", "native-headless"])
+  // The nightly also runs the WP-17 budget check in the hosted Linux partition job.
+  const partition = job("native-partition");
+  assert.doesNotMatch(partition, /github\.event_name != 'schedule'/);
+  assert.match(partition, /runs-on: ubuntu-latest/);
+  assert.match(partition, /Check the Linux reader and engine budgets\n        if: github\.event_name == 'schedule'/);
+  for (const name of ["cockpit-pins", "cockpit-spi-tests", "app-smoke", "native-headless"])
     assert.match(job(name), /github\.event_name != 'schedule'/, name);
 
   // Execute the selection step against stubs.
