@@ -91,7 +91,7 @@ test('a declared plan stays visible without consent actions and leaves other sub
   await page.getByRole('button', { name: /Team \/ EU/ }).press('Enter');
   await expect(page.locator('.te-sub-disclosure').getByRole('button')).toHaveCount(0);
   await page.getByRole('button', { name: /Codex/ }).press('Enter');
-  await page.getByRole('button', { name: 'Dismiss' }).press('Enter');
+  await page.getByRole('button', { name: 'Hide', exact: true }).press('Enter');
   expect(await page.evaluate(() => window.sent)).toEqual([{ action: 'manage', key: 'codex', value: 'dismiss' }]);
   await page.getByRole('button', { name: 'Add…' }).press('Enter');
   await expect(page.getByRole('button', { name: /Team \/ EU/ })).toHaveCount(0);
