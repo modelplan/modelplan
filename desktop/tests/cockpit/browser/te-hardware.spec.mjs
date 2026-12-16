@@ -127,6 +127,8 @@ async function trace(page) {
         const button = element(place);
         if (button.disabled) off.push(id);
         if (id === 'knob' || id === 'key-close' || id.startsWith('key-range-')) continue;
+        // The frame sends no lamp for an empty place, so there is none to compare.
+        if (button.disabled && /^key-(sub|model)-/.test(id)) continue;
         const own = button.querySelector('.te-running-lamp, .te-reminder-lamp');
         const style = own ? getComputedStyle(own) : getComputedStyle(button, '::after');
         const colour = style.backgroundColor;
@@ -437,12 +439,72 @@ test('frames name parts of the layout and give a reason for every locked one', a
       expect(await receive('appearance', { ...appearance, locale })).toBe(true);
       const frame = await lastFrame(page);
       expect(frame.lamps.map(lamp => lamp.partId).filter(id => !partIds.has(id))).toEqual([]);
-      expect(frame.lamps).toHaveLength(15);
+      const empty = frame.disabled.filter(part => /^key-(sub|model)-/.test(part.partId)).length;
+      expect(frame.lamps).toHaveLength(15 - empty);
       expect(frame.disabled.map(part => part.partId).filter(id => !partIds.has(id) && !/^knob-tier-/.test(id))).toEqual([]);
       expect(frame.disabled.every(part => part.reason.length > 0)).toBe(true);
       expect(frame.a11ySummary.length).toBeGreaterThan(0);
     }
   }
+});
+
+/** Publish distinct synthetic models so an empty or small original ranking cannot collapse the requested count. */
+const withModelCount = (data, count) => {
+  const { publication } = data.details;
+  const template = publication.models[0];
+  const models = Array.from({ length: count }, (_, index) => ({
+    ...template, id: 'test-model-' + (index + 1), name: 'Test Model ' + (index + 1),
+  }));
+  data.details.publishedModels = [...(data.details.publishedModels ?? []), ...models];
+  for (const scope of ['today', 'recent7d', 'recent30d']) for (const entry of data.details.effortComparisons[scope]) {
+    entry.models = models.map((model, index) => ({ model: model.id, tokens: count - index, current: null }));
+  }
+  return data;
+};
+
+test('a model key without a model, and More without further models, is blank: disabled, no print, no lamp', async ({ page }) => {
+  for (const [count, blank] of [[0, ['key-model-1', 'key-model-2', 'key-model-3', 'key-model-more']], [2, ['key-model-3', 'key-model-more']],
+    [3, ['key-model-more']], [5, []]]) {
+    const { data } = fixture('normal');
+    await open(page, { native: true, data: withModelCount(structuredClone(data), count) });
+    const frame = await lastFrame(page);
+    for (const id of ['key-model-1', 'key-model-2', 'key-model-3', 'key-model-more']) {
+      const isBlank = blank.includes(id);
+      expect(frame.disabled.some(part => part.partId === id), count + ' ' + id + ' disabled').toBe(isBlank);
+      expect(frame.legends.some(legend => legend.partId === id), count + ' ' + id + ' print').toBe(!isBlank);
+      expect(frame.lamps.some(lamp => lamp.partId === id + '-lamp'), count + ' ' + id + ' lamp').toBe(!isBlank);
+    }
+    if (count === 5) expect(frame.legends.find(legend => legend.partId === 'key-model-more')).toMatchObject({ detail: '+2' });
+  }
+});
+
+test('a subscription key without a subscription has no lamp', async ({ page }) => {
+  await open(page, { native: true, data: scenes.empty().data });
+  const frame = await lastFrame(page);
+  const empty = frame.disabled.map(part => part.partId).filter(id => id.startsWith('key-sub-'));
+  expect(empty.length).toBeGreaterThan(0);
+  for (const id of empty) expect(frame.lamps.some(lamp => lamp.partId === id + '-lamp'), id).toBe(false);
+  expect(frame.lamps.some(lamp => lamp.partId === 'key-all-lamp')).toBe(true);
+});
+
+test('the keyboard help opens from a native key and Escape closes it and does nothing else', async ({ page }) => {
+  const { input } = await open(page, { native: true });
+  await page.evaluate(async () => {
+    const { bindTEKeyboardHelp } = await import('/src/te-keyboard-help.js');
+    bindTEKeyboardHelp(document.getElementById('cockpit'), new AbortController().signal);
+  });
+  const key = (name, modifiers = []) => input({ kind: 'key', key: name, code: name === '?' ? 'Slash' : name, modifiers, isRepeat: false });
+  const helpIsOpen = () => page.evaluate(() => document.querySelector('dialog[open]') !== null);
+  expect(await helpIsOpen()).toBe(false);
+  expect(await key('?', ['shift'])).toBe(true);
+  expect(await helpIsOpen()).toBe(true);
+  const before = await page.evaluate(() => window.sent.length);
+  expect(await key('Escape')).toBe(true);
+  expect(await helpIsOpen()).toBe(false);
+  // The key that closed the dialog was not also a page Escape (which would have acted on the screen under it).
+  expect(await page.evaluate(() => window.sent.length)).toBe(before);
+  expect(await key('Escape')).toBe(true);
+  expect(await helpIsOpen()).toBe(false);
 });
 
 test('a tier the model does not publish is named and refused', async ({ page }) => {

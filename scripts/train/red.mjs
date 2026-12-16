@@ -20,13 +20,16 @@
 //   5. A rerun can replace the pending train of a newer commit (one concurrency group): when no train is queued or
 //      running and main's head has none, one train is dispatched on main.
 //   Switches (CR-1796709538): TRAIN_RED_INCIDENT=on runs this pass at all (unset: nothing, today's behaviour);
-//   TRAIN_REVERT=on additionally emits revert plans. Both stay off until macrevb-1544-1 and -7 (follow-ups) land.
+//   TRAIN_REVERT=on additionally emits revert plans. The three pre-activation follow-ups have landed: macrevb-1544-1 (named
+//   checkout and runner preparation steps are infrastructure), -7 (a failed-jobs-only retry that succeeds carries the earlier
+//   attempts' passing legs: the SHA passes, no incident) and -8 (the rerun is requested only for the newest run at the SHA).
+//   The switches themselves stay off until the owner turns them on: TRAIN_RED_INCIDENT first, TRAIN_REVERT after its token.
 //   node scripts/train/red.mjs [--dry-run]   GITHUB_TOKEN (actions: write, issues: write), GITHUB_REPOSITORY,
 //                                            TRAIN_RED_INCIDENT, TRAIN_REVERT, GITHUB_OUTPUT (revert=<plan json>)
 import { appendFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { client } from "../merge-gates/github.mjs";
-import { POLICY, evaluateSha, latestPerSha, readGreen, gitTools, judgeTrain } from "./train.mjs";
+import { POLICY, evaluateSha, latestPerSha, readGreen, gitTools, judgeTrain, earlierAttemptJobs } from "./train.mjs";
 
 export const LABEL = "train-red";
 export const INERT = Object.freeze([/^docs\//, /^[^/]+\.md$/]);
@@ -45,8 +48,12 @@ export const isTrainRevert = (c) => String(c.branch ?? "").startsWith("train-rev
 // GitHub's own steps, every action step ("Run owner/action@ref"), the owner-Mac admission and Xcode selection steps and
 // any step named "Infrastructure..." (trusted-mac.yml) count as setup. A job without a recorded failed step has no
 // product evidence either.
+// macrevb-1544-1: also the named steps of the pinned trusted-mac.yml that prepare the runner before any product test: the
+// named checkout of main's build-seed script (an action step with a name of its own is not "Run owner/action@ref"), the
+// fetch of main, the scratch path, the GUI-Mac refusal, the hosted Xcode requirement and the seed warm-up.
 export const SETUP_STEPS = Object.freeze([/^Set up job$/, /^Complete job$/, /^Post /, /^Run [\w.-]+\/[\w./-]+@/, /^Run actions\//,
-  /^Infrastructure\b/i, /owner Macs only/i, /^Select Xcode\b/, /^Record OS\b/]);
+  /^Infrastructure\b/i, /owner Macs only/i, /^Select Xcode\b/, /^Record OS\b/,
+  /^Check out\b/i, /^Checkout\b/i, /^Fetch main\b/, /^One scratch path\b/, /^Refuse the GUI Mac\b/, /^Require Xcode\b/, /^Warm the builds\b/]);
 export function failingStep(job) {
   const steps = Array.isArray(job?.steps) ? [...job.steps].sort((a, b) => (a.number ?? 0) - (b.number ?? 0)) : [];
   return steps.find((s) => s.conclusion === "failure")?.name ?? null;
@@ -224,7 +231,7 @@ export async function verifyRange(gh, range) {
 export async function judgeAttempt(gh, run, sha, n) {
   const jobs = await gh.all("/actions/runs/" + run.id + "/attempts/" + n + "/jobs", "jobs", 1000);
   const attempt = { ...run, run_attempt: n };
-  const verdict = await judgeTrain(gh, { run: attempt, jobs, sha, policy: RED_POLICY });
+  const verdict = await judgeTrain(gh, { run: attempt, jobs, sha, policy: RED_POLICY, carried: await earlierAttemptJobs(gh, attempt) });
   return { verdict, jobs };
 }
 // Everything an attribution of the train run at red rests on, read fresh from GitHub and git.
@@ -270,9 +277,10 @@ export async function runRed({ gh, tools, incidentOn = false, revertOn, dryRun =
     // first read keeps it, and the rerun follows on a later pass. The run itself must still be the judged attempt.
     const fresh = await gh.all(WORKFLOW_API + "/runs?branch=main", "workflow_runs", 100);
     const waiting = fresh.filter((r) => WAITING.has(r.status));
-    const self = fresh.find((r) => r.id === p.rerun) ?? null;
+    // macrevb-1544-8: the newest run at that commit, not the old run by id: a newer run (or a rerun) there supersedes it.
+    const newest = waiting.length ? null : await latestRunAt(gh, p.rerunSha);
     if (waiting.length) say({ deferred: p.rerun, why: "train " + waiting.map((r) => r.id).join(", ") + " is waiting in the concurrency group" });
-    else if (self && (self.status !== "completed" || self.run_attempt !== p.rerunAttempt)) say({ deferred: p.rerun, why: "run " + p.rerun + " changed since it was judged" });
+    else if (!newest || newest.id !== p.rerun || newest.status !== "completed" || newest.run_attempt !== p.rerunAttempt) say({ deferred: p.rerun, why: "run " + p.rerun + " is no longer the newest completed run at " + p.rerunSha.slice(0, 12) });
     else { await gh.post("/actions/runs/" + p.rerun + "/rerun-failed-jobs", {}); reran = true; say({ reran: p.rerun }); }
   }
   let out = null;

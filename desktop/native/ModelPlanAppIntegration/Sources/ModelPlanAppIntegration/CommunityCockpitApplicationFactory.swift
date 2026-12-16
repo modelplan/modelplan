@@ -186,6 +186,12 @@ import ModelPlanResources
         }
         owner.checkTEUpdates = { [weak application] in application?.updateService?.checkNow() }
         owner.canCheckTEUpdates = { [weak application] in application?.updateService != nil }
+        owner.hasSubscriptions = { [weak application] in
+            guard let application else { return false }
+            if application.hasReadings { return true }
+            let consent = application.scopeConsentEntry.controller
+            return consent.settingsTools.contains { consent.isToolReading($0.tool) }
+        }
         application.settingsHost.checkTEUpdates = owner.checkTEUpdates
         owner.settings = { [weak application] in application?.settingsHost.action() }
         owner.settingsSubscriptions = { [weak application] in
@@ -342,6 +348,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     var refreshMember: ((String) -> Void)?
     var checkTEUpdates: (() -> Void)?
     var canCheckTEUpdates: (() -> Bool)?
+    var hasSubscriptions: () -> Bool = { false }
     var finishTETour: (() -> Void)?
     var deckConsent: ((String, Set<String>) -> Void)?
     var feedback: (() -> Void)?
@@ -475,6 +482,9 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         Task { @MainActor [weak self] in
             await self?.awaitPreparedBundle()
             self?.coordinator?.prewarmEnabled = true
+            // A click waits for the same bundle check and may have made its page first. That page is kept after a close
+            // like every later one (D397); without this its first close threw the Deck away.
+            self?.currentPage?.keepClearedPageAfterClose = true
             self?.coordinator?.prewarmGlance()
         }
     }
@@ -520,7 +530,12 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
             statusScreen:{ [weak self] in self?.statusScreen?() },openPoint:{ [weak self] in self?.openPoint?() },
             systemSignals:systemSignals?())
         if UserDefaults.standard.bool(forKey: "teNativeShell") {
-            page.makeNativeDeck = { NativeDeckMount.make(appearance: $0, bundle: verified) }
+            page.hasSubscriptions = hasSubscriptions
+            page.makeNativeDeck = { [weak self] appearance in
+                guard let deck = NativeDeckMount.make(appearance: appearance, bundle: verified) else { return nil }
+                deck.input.hapticsEnabled = { [weak self] in self?.teFeel.haptics == true }
+                return deck
+            }
         }
         page.keepClearedPageAfterClose = coordinator?.prewarmEnabled == true
         page.ignitionFrame = { [weak self] in self?.ignitionFrame?() }
@@ -805,8 +820,9 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         case .refreshMember(let key):owner.refreshMember?(key)
         case .deckConsent(let tool, let sources):
             owner.deckConsent?(tool, sources)
+        // A native drag already performed its feedback locally, including any late web settle.
         case .deckDetent:
-            if !owner.appearance.reduceMotion && owner.teFeel.haptics {
+            if owner.currentPage?.hasNativeDeck != true && !owner.appearance.reduceMotion && owner.teFeel.haptics {
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
             }
         case .deckTape(let date):
@@ -879,6 +895,15 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         wantsVisible=true
         recovery.beginOpen()
         DiagnosticsLog.shared.info("cockpit", "open requested source=\(fromStatusItem ? "status-item" : "other") pending=\(showTask != nil)")
+        // D695: the click that asks for the Deck may have started its close as an outside press. Take that close back in
+        // this same turn: after the hops below it could have finished, and its end also cancels the open.
+        if owner.coordinator?.closeCanBeUndone == true {
+            CockpitTimingLog.markClick()
+            composition.dock.prepareForCockpit()
+            activate()
+            owner.coordinator?.open()
+            return
+        }
         guard showTask == nil else { return }
         // G3-42: open stages in the timing log are measured from here, before the settings hop.
         CockpitTimingLog.markClick()
