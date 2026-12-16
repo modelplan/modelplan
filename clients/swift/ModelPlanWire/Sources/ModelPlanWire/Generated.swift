@@ -13,6 +13,8 @@ public enum WireProtocol {
 public enum WireErrorCode {
     public static let protocolMismatch: Int = -32010
     public static let busy: Int = -32013
+    /// No tool may be read at this consent generation (or a grant was refused).
+    public static let consentRejected: Int = -32021
 }
 
 // Generated from Go supervision; key names only, never environment values.
@@ -2651,17 +2653,20 @@ public struct WireCockpitCycleShare: Codable, Sendable {
 }
 
 public struct WireCockpitData: Codable, Sendable {
+    public let `calculatedOn`: String?
     public let `details`: WireCockpitDetails?
     public let `history`: WireCockpitHistory?
     public let `projection`: WireRowsProjection
     public let `subscriptions`: [WireCockpitSubscription]
     private enum CodingKeys: String, CodingKey {
+        case `calculatedOn`
         case `details`
         case `history`
         case `projection`
         case `subscriptions`
     }
-    public init(`details`: WireCockpitDetails? = nil, `history`: WireCockpitHistory? = nil, `projection`: WireRowsProjection, `subscriptions`: [WireCockpitSubscription]) throws {
+    public init(`calculatedOn`: String? = nil, `details`: WireCockpitDetails? = nil, `history`: WireCockpitHistory? = nil, `projection`: WireRowsProjection, `subscriptions`: [WireCockpitSubscription]) throws {
+        self.`calculatedOn` = `calculatedOn`
         self.`details` = `details`
         self.`history` = `history`
         self.`projection` = `projection`
@@ -2670,6 +2675,8 @@ public struct WireCockpitData: Codable, Sendable {
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        if c.contains(.`calculatedOn`), try c.decodeNil(forKey: .`calculatedOn`) { throw WireDecodeError.invalidIdentity }
+        self.`calculatedOn` = try c.decodeIfPresent(String.self, forKey: .`calculatedOn`)
         self.`details` = try c.decodeIfPresent(WireCockpitDetails.self, forKey: .`details`)
         self.`history` = try c.decodeIfPresent(WireCockpitHistory.self, forKey: .`history`)
         self.`projection` = try c.decode(WireRowsProjection.self, forKey: .`projection`)
@@ -2679,6 +2686,7 @@ public struct WireCockpitData: Codable, Sendable {
     public func encode(to encoder: Encoder) throws {
         try validate()
         var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(`calculatedOn`, forKey: .`calculatedOn`)
         try c.encodeIfPresent(`details`, forKey: .`details`)
         try c.encodeIfPresent(`history`, forKey: .`history`)
         try c.encode(`projection`, forKey: .`projection`)

@@ -65,10 +65,12 @@ type zaiConfigState struct {
 	// AttemptGeneration: the route generation the latest attempt was admitted under (before a sign-in
 	// read files its result under the account it opened). A different current generation makes a
 	// read due at once (b8-owner-61, zcodeGenerationRetryDue).
-	AttemptGeneration string                `json:"attemptGeneration,omitempty"`
-	GoodGeneration    string                `json:"goodGeneration,omitempty"`
-	Good              *codexbarEntry        `json:"lastGood,omitempty"`
-	Refresh           *ZaiRefreshDiagnostic `json:"refresh,omitempty"`
+	AttemptGeneration string `json:"attemptGeneration,omitempty"`
+	// AttemptRoute: the configured route AttemptAt was made for (zaiSelectedSource); "" for an earlier version.
+	AttemptRoute   string                `json:"attemptRoute,omitempty"`
+	GoodGeneration string                `json:"goodGeneration,omitempty"`
+	Good           *codexbarEntry        `json:"lastGood,omitempty"`
+	Refresh        *ZaiRefreshDiagnostic `json:"refresh,omitempty"`
 }
 
 func zaiConfigStatePath(cache string) string {
@@ -361,6 +363,7 @@ func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now tim
 	s.AttemptAt = now.UTC()
 	s.NextAt = now.Add(5 * time.Minute).UTC()
 	s.AttemptGeneration = access.LoginGeneration
+	s.AttemptRoute = source
 	if !publishReaderCache(access.Publish, func() bool { return saveZaiConfigState(cache, s) }) {
 		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: "ZaiConfig attempt gate unavailable"}
 	}

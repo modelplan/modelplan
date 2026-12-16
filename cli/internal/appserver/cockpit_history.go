@@ -8,6 +8,11 @@ const CapabilityCockpitHistoryV1 = "cockpitHistoryV1"
 
 type cockpitHistoryContextKey struct{}
 
+// WithCockpitHistoryForTest is a context of a client that negotiated cockpitHistoryV1.
+func WithCockpitHistoryForTest(ctx context.Context) context.Context {
+	return context.WithValue(ctx, cockpitHistoryContextKey{}, true)
+}
+
 func CockpitHistoryEnabled(ctx context.Context) bool {
 	enabled, _ := ctx.Value(cockpitHistoryContextKey{}).(bool)
 	return enabled
