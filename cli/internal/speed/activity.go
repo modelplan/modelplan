@@ -645,11 +645,28 @@ func zcodeVerdicts(read, known []zcodeTurn, unread bool, now time.Time) (verdict
 	}
 	sort.SliceStable(turns, func(i, j int) bool { return turns[i].newest().After(turns[j].newest()) })
 	sessions := map[string]int{}
-	for _, t := range turns {
-		if len(remember) >= maxSessions {
+	// The memory holds at most maxSessions turns, and a turn that is still live always has a place:
+	// settled turns fill what the live ones leave, newest first. A sessionless completion kept apart
+	// costs a second entry, not a second turn, so it cannot crowd a live turn out.
+	keep := map[int]bool{}
+	live := 0
+	for i, t := range turns {
+		if (t.read || unread) && t.activity(now).Phase != "finished" && live < maxSessions {
+			keep[i] = true
+			live++
+		}
+	}
+	for i, t := range turns {
+		if live >= maxSessions {
 			break
 		}
-		if !t.read && !unread {
+		if (t.read || unread) && !keep[i] {
+			keep[i] = true
+			live++
+		}
+	}
+	for i, t := range turns {
+		if !keep[i] {
 			continue
 		}
 		if t.session != "" && !t.anonEnded.IsZero() {
