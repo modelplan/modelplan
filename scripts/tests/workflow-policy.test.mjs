@@ -6,7 +6,7 @@ import path from "node:path";
 import os from "node:os";
 import { reviewerCredentialProblems, TRAIN_MAC_CLAUSE, TRAIN_CONCURRENCY, TRAIN_ON, MERGE_GATES_PATH, MERGE_GATES_ROUTE, mergeGatesProblems, ALLOWED_ROUTES, GUI_LEND_GUARD, MAC_COMPILE_HOSTED_IF, MAC_COMPILE_IF, MAC_COMPILE_PATH, MAC_COMPILE_ROUTE, MAC_COMPILE_TRIGGER_PATH, NONGUI_JOBS, RUNNER_SMOKE_IF, RUNNER_SMOKE_PATH, RUNNER_SMOKE_ROUTE, runnerSmokeProblems, TRUSTED_MAC_ROUTE, draftGuardProblems, guiGuardProblems, isWorkflowFile, macCompileProblems, macCompileTriggerProblems, macConcurrencyProblems, macPathGateProblems, nonPrFilterProblems, parseWorkflowYaml, prCancelProblems, runnerSmokeNameLeakProblems, workflowProblems, macCompileAppProblems } from "../workflow-policy.mjs";
 import { stepRunHash, stepTimeoutProblems, stepsNeedingTimeout } from "../workflow-policy.mjs";
-import { GATES_APP_SECRETS } from "../workflow-policy.mjs";
+import { GATES_APP_SECRETS, jobIfText } from "../workflow-policy.mjs";
 import { MACOS_RELEASE_PATH, RELEASE_ENVIRONMENTS, macosReleaseProblems, DESKTOP_PATH, desktopOwnerTestProblems } from "../workflow-policy.mjs";
 import { trainOkProblems } from "../workflow-policy.mjs";
 import { TRAIN_FALLBACK_IF, TRAIN_FALLBACK_ROUTE, TRUSTED_MAC_PATH, trainFallbackProblems, trustedMacCaptureProblems, trustedMacPinProblems } from "../workflow-policy.mjs";
@@ -641,6 +641,15 @@ test("#1525: the gates App input exemption belongs to the parsed step with mappi
   assert.deepEqual(macCompileAppProblems({ jobs: { report } }), []);
   const displayName = { ...report, name: GATES_APP_SECRETS["app-id"] };
   assert.ok(macCompileAppProblems({ jobs: { report: displayName } }).includes("mac-compile.yml may not use secrets"));
+});
+
+test("#1519: the job if text fallback ignores plain scalar comments and keeps block content", () => {
+  const followingKey = "    steps:";
+  assert.equal(jobIfText(["    if: inputs.ready && # note", "      inputs.enabled # another note", followingKey]),
+    "    if: inputs.ready &&\n      inputs.enabled");
+  const block = ["    if: >- # folded", "      inputs.ready &&", "      # block content", "", "      inputs.enabled # also content"];
+  assert.equal(jobIfText([...block, followingKey]), block.join("\n"));
+  assert.equal(jobIfText(["    if: inputs.ref == 'topic#1' # note", followingKey]), "    if: inputs.ref == 'topic#1'");
 });
 
 // D578: a cold seed build outruns the 70 minute PR cap, so only seed runs of the owner job get 180.

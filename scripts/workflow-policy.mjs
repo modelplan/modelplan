@@ -103,16 +103,22 @@ export function mergeGatesProblems(text) {
 // GitHub-hosted runner, with top-level permissions: {}, a credential-less checkout of main, and the author token named
 // once, only in the step that runs scripts/auto-merge/arm.mjs.
 // Text-only reader of a job's own `if:` (no YAML parser): the key line at 4-space indent plus every deeper-indented
-// continuation line, so a folded or literal block (`if: >-`) or a plain multi-line scalar is read whole. Comments, steps
-// and other keys end the value; a blank line stays inside a block scalar.
+// continuation line. Strip YAML comments from plain scalars and preserve folded or literal block content.
 export function jobIfText(lines) {
   const out = [];
-  let on = false;
+  const withoutComment = (line) => line.replace(/[ \t]+#.*$/, "");
+  let active = false, block = false, quoted = false;
   for (const l of lines) {
-    if (/^ {4}if:/.test(l)) { on = true; out.push(l); continue; }
-    if (!on) continue;
-    if (l.trim() === "" || /^ {5,}\S/.test(l)) { if (!/^\s*#/.test(l)) out.push(l); continue; }
-    on = false;
+    if (/^ {4}if:/.test(l)) {
+      const value = withoutComment(l.slice(7)).trim();
+      block = /^[>|](?:[1-9][+-]?|[+-][1-9]?)?$/.test(value);
+      quoted = /^["']/.test(value);
+      out.push(block || quoted ? l : withoutComment(l));
+      active = true;
+    } else if (active && (l.trim() === "" || /^ {5,}\S/.test(l))) {
+      if (block) out.push(l);
+      else if (!/^\s*#/.test(l)) out.push(quoted ? l : withoutComment(l));
+    } else active = false;
   }
   return out.join("\n");
 }
