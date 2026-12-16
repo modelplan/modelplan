@@ -183,6 +183,8 @@ func (m *model) seed(t reflect.Type, name string) (reflect.Value, error) {
 				s = "claude"
 			case "Kind":
 				s = "tokens"
+			case "CalculatedOn":
+				s = "2026-12-15" // a local calendar day
 			case "Currency":
 				s = "USD" // ISO 4217 pattern ^[A-Z]{3}$
 			}

@@ -970,6 +970,14 @@
       "type": "WireCockpitData",
       "optional": [
         {
+          "field": "calculatedOn",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "details",
           "omission": true,
           "null": true,
