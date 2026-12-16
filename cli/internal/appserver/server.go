@@ -45,6 +45,10 @@ type Config struct {
 	Handlers         map[string]Handler
 	SessionStarted   func()
 	RefreshDecisions func() []wire.RefreshDecision
+	// DesktopNoticeMarksPath enables desktop notices for a writable app engine.
+	DesktopNoticeMarksPath string
+	DesktopPaceRule        DesktopPaceRule
+	Now                    func() time.Time // desktop notice clock
 	// Shorter durations are for synthetic transport tests; zero uses wire limits.
 	WriteTimeout   time.Duration
 	RequestTimeout time.Duration
@@ -71,6 +75,9 @@ type Server struct {
 	view                                            View
 	unread                                          unreadLedger
 	unreadTimer                                     *time.Timer
+	noticeSettings                                  *wire.DesktopNoticeSettings
+	notices                                         noticeState
+	noticeTimer                                     *time.Timer
 	viewToken                                       any // what view was built from, for a ViewReuse backend (WP-17)
 	sequence                                        uint64
 	active                                          map[string]activeRequest
@@ -130,6 +137,9 @@ func (s *Server) Serve(ctx context.Context, in io.ReadCloser, out io.WriteCloser
 		defer s.mu.Unlock()
 		if s.unreadTimer != nil {
 			s.unreadTimer.Stop()
+		}
+		if s.noticeTimer != nil {
+			s.noticeTimer.Stop()
 		}
 	}()
 	s.out = newOutbound(s.ctx, s.stop, out, s.config.WriteTimeout, s.mayEmit)
@@ -413,6 +423,9 @@ func (s *Server) dispatch(r wire.Request) {
 		return
 	}
 	switch r.Method {
+	case "desktopNotices/configure":
+		s.dispatchDesktopNoticeSettings(r)
+		return
 	case "unread/acknowledge":
 		s.dispatchUnreadAcknowledgement(r)
 		return
@@ -614,6 +627,9 @@ func (s *Server) startPolicy(r wire.Request, query, control, data, private bool,
 				}
 				if reply.subscribe {
 					s.subscribed = true
+					if s.notices.at.IsZero() {
+						s.updateDesktopNoticesLocked(s.view)
+					}
 					s.armAccountTodayDeadline(s.view)
 					s.armUnreadDeadlineLocked(time.Now())
 					reply.Scopes = s.view.Scopes
@@ -724,6 +740,9 @@ func (s *Server) capabilities() []string {
 	supported := []string{"rows", "consent", "credentials", "diagnostics"}
 	if c, ok := s.backend.(Capabilities); ok {
 		supported = c.Capabilities()
+	}
+	if s.clientCapabilities[CapabilityDesktopNoticesV1] && s.config.DesktopNoticeMarksPath != "" {
+		supported = append(supported, CapabilityDesktopNoticesV1)
 	}
 	if s.clientCapabilities[CapabilityUnreadRecordsV1] {
 		supported = append(supported, CapabilityUnreadRecordsV1)
@@ -892,7 +911,8 @@ func (s *Server) readView(ctx context.Context, reuse bool) error {
 	old.accountTodayDeadline = v.accountTodayDeadline
 	now := time.Now()
 	unreadChanged := s.updateUnreadLocked(v, now)
-	changed := unreadChanged || !reflect.DeepEqual(old, v)
+	noticesChanged := s.updateDesktopNoticesLocked(v)
+	changed := unreadChanged || noticesChanged || !reflect.DeepEqual(old, v)
 	if !changed && !s.rowsPending {
 		s.view.accountTodayDeadline = v.accountTodayDeadline
 		if s.subscribed {
@@ -943,12 +963,14 @@ func (s *Server) readView(ctx context.Context, reuse bool) error {
 			// same sequence at publication time and use that clock for the next wake.
 			publishAt := time.Now()
 			unread := s.unreadSnapshotLocked(publishAt)
+			notices := s.desktopNoticesLocked()
 			s.rowsPending = false
 			s.armAccountTodayDeadline(v)
 			s.armUnreadDeadlineLocked(publishAt)
 			s.mu.Unlock()
 			projection := wire.ProjectWithEvents(v.Projection, v.ResetEvents, eventsEnabled, sourcesEnabled, membersEnabled, linksEnabled, todayEnabled, forecastEnabled, fallbackEnabled, apiEnabled, deadlinesEnabled, displayEnabled)
 			projection.Unread = unread
+			projection.DesktopNotices = notices
 			s.out.rowsMessage(notification(session, "rows/changed", v.Stamp, v.Scopes, wire.RowsSnapshot{Sequence: seq, Projection: projection}), v.Stamp, func(error) {
 				s.mu.Lock()
 				if s.sequence == seq {
@@ -956,7 +978,7 @@ func (s *Server) readView(ctx context.Context, reuse bool) error {
 				}
 				s.mu.Unlock()
 				s.scheduleRefresh()
-			})
+			}, s.desktopNoticeFrameCheck(seq, notices))
 			return nil
 		}); err != nil {
 			s.retryRefresh()

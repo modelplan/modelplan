@@ -35,6 +35,11 @@ func TrustedRunOut(row Row, a Account, w Window, now time.Time) bool {
 }
 
 // attachQuotaDisplays gives every account its timeline, and a row without an account its own.
+// QuotaDisplayAt gives an engine consumer the shared display verdict at its clock.
+func QuotaDisplayAt(row Row, account Account, now time.Time) QuotaDisplay {
+	return decideQuota(row, account, now)
+}
+
 func attachQuotaDisplays(all []Row, now time.Time) {
 	for i := range all {
 		row := &all[i]

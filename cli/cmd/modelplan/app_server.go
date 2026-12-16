@@ -238,7 +238,12 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 			fetcher.Start()
 		}
 	}
-	server = appserver.New(appserver.Config{Version: version, Backend: backend, Handlers: handlers, SessionStarted: sessionStarted, RefreshDecisions: decisions})
+	config := appserver.Config{Version: version, Backend: backend, Handlers: handlers,
+		SessionStarted: sessionStarted, RefreshDecisions: decisions, Now: clock}
+	if !options.ReadOnly {
+		config.DesktopNoticeMarksPath = filepath.Join(st.Dir, "desktop-notice-marks.json")
+	}
+	server = appserver.New(config)
 	broker.Request = server.ReadCredential
 	if sources.Built != nil {
 		sources.Built(shared, scheduler)

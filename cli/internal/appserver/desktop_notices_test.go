@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: MIT
+package appserver
+
+import (
+	"encoding/json"
+	"testing"
+	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
+	"github.com/modelplan/modelplan/cli/internal/quota"
+	"github.com/modelplan/modelplan/cli/internal/rows"
+)
+
+func TestP241NoticeReplays(t *testing.T) {
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	ref := "0123456789abcdef"
+	scope := "codex.runtime_usage"
+	settings := wire.DesktopNoticeSettings{Enabled: true, Forecast: true, Expiring: true, Stale: true}
+	expiry := now.Add(2 * time.Hour)
+	account := rows.Account{SubscriptionRef: &ref, Route: rows.RouteRuntimeRPC, ValueState: rows.ValueStateCurrent,
+		ObservedAt: &now, ResetCards: &rows.ResetCards{State: rows.ResetCardComplete,
+			Items: []rows.ResetCardItem{{ID: "card", ExpiresAt: &expiry}}},
+		Windows: []rows.Window{{ID: "weekly"}, {ID: "five_hour"}}}
+	view := View{Stamp: Stamp{Epoch: "test"}, Scopes: []string{scope}, Consent: wire.ConsentFacts{
+		Scopes: []wire.ConsentScope{{Scope: scope, Tool: "codex", Route: rows.RouteRuntimeRPC, State: wire.ConsentAllowed}}},
+		Projection: rows.Projection{Rows: []rows.Row{{ID: "codex", Kind: rows.KindTool, Accounts: []rows.Account{account}}}}}
+	candidates := func(at time.Time) []noticeCandidate {
+		return desktopNoticeCandidates(view, settings, at, nil)
+	}
+	marks := noticeMarks{}
+	state := stepNotices(noticeState{}, marks, now, candidates(now))
+	if len(state.active) != 0 || !state.next.Equal(now.Add(time.Hour)) {
+		t.Fatalf("initial state = %+v", state)
+	}
+	// Sleep across both moments. Both reasons still apply on wake.
+	wake := now.Add(90 * time.Minute)
+	state = stepNotices(state, marks, wake, candidates(wake))
+	if len(state.active) != 2 || state.active[0].Kind != wire.DesktopNoticeExpiring || state.active[1].Kind != wire.DesktopNoticeStale {
+		t.Fatalf("wake = %+v", state.active)
+	}
+	path := t.TempDir() + "/marks.json"
+	if err := saveNoticeMarks(path, state.marks); err != nil {
+		t.Fatal(err)
+	}
+	if got := stepNotices(noticeState{}, nil, wake, candidates(wake)); len(got.active) != 0 {
+		t.Fatalf("first launch emitted already due notices: %+v", got.active)
+	}
+	restarted, err := loadNoticeMarks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := stepNotices(noticeState{}, restarted, wake, candidates(wake)); len(got.active) != 0 {
+		t.Fatalf("restart replayed notices: %+v", got.active)
+	}
+	if got := stepNotices(state, state.marks, expiry, candidates(expiry)); len(got.active) != 1 || got.active[0].Kind != wire.DesktopNoticeStale {
+		t.Fatalf("expiry did not cancel card: %+v", got.active)
+	}
+	if got := stepNotices(stepNotices(noticeState{}, nil, now, candidates(now)), nil, expiry, candidates(expiry)); len(got.active) != 1 {
+		t.Fatalf("sleep past expiry = %+v", got.active)
+	}
+	if got := stepNotices(state, state.marks, now, candidates(now)); len(got.active) != 0 ||
+		len(stepNotices(got, got.marks, wake, candidates(wake)).active) != 0 {
+		t.Fatal("clock rollback replayed a notice")
+	}
+	settings.HiddenSubscriptions = []string{ref}
+	if got := stepNotices(state, state.marks, wake, candidates(wake)); len(got.active) != 0 {
+		t.Fatal("hidden account still has a notice")
+	}
+	settings.HiddenSubscriptions = nil
+	view.Scopes = nil
+	if got := stepNotices(state, state.marks, wake, candidates(wake)); len(got.active) != 0 {
+		t.Fatal("withdrawn consent still has a notice")
+	}
+	view.Scopes = []string{scope}
+	view.Projection.Rows[0].Accounts[0].ObservedAt = &wake
+	if got := stepNotices(state, state.marks, wake, candidates(wake)); len(got.active) != 1 || got.active[0].Kind != wire.DesktopNoticeExpiring {
+		t.Fatal("fresh reading did not cancel stale notice")
+	}
+	savedAccounts := view.Projection.Rows[0].Accounts
+	view.Projection.Rows[0].Accounts = nil
+	if got := stepNotices(state, state.marks, wake, candidates(wake)); len(got.active) != 0 {
+		t.Fatal("removed subscription still has a notice")
+	}
+	view.Projection.Rows[0].Accounts = savedAccounts
+	settings.Enabled = false
+	if got := stepNotices(state, state.marks, wake, candidates(wake)); len(got.active) != 0 {
+		t.Fatal("switching off notifications did not cancel them")
+	}
+}
+
+func TestP241_D889_SharedForecastReplay(t *testing.T) {
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	reset, runout := now.Add(4*time.Hour), now.Add(2*time.Hour)
+	ref, scope := "0123456789abcdef", "codex.runtime_usage"
+	settings := wire.DesktopNoticeSettings{Enabled: true, Forecast: true}
+	remaining := 30.0
+	window := rows.Window{ID: "weekly", ResetsAt: &reset, Current: true, ValidUntil: &runout, RemainingPercent: &remaining}
+	short := window
+	short.ID = "five_hour"
+	view := View{Stamp: Stamp{Epoch: "test"}, Scopes: []string{scope}, Consent: wire.ConsentFacts{
+		Scopes: []wire.ConsentScope{{Scope: scope, Tool: "codex", Route: rows.RouteRuntimeRPC, State: wire.ConsentAllowed}}},
+		Projection: rows.Projection{Rows: []rows.Row{{ID: "codex", Kind: rows.KindTool, State: rows.StateFresh, Accounts: []rows.Account{{
+			Route: rows.RouteRuntimeRPC, SubscriptionRef: &ref, ValueState: rows.ValueStateCurrent, Windows: []rows.Window{window, short},
+		}}}}}}
+	rule := func(_ quota.Report, _ rows.Row, _ rows.Account, w rows.Window, clock time.Time) []DesktopPaceFact {
+		if !clock.After(now) || w.ID == "five_hour" && clock.After(now.Add(time.Second)) {
+			return nil
+		}
+		return []DesktopPaceFact{{Key: wire.DesktopPaceTooFast, UsedPercent: 70, DaysBegun: 2, RunsOutAt: &runout, ValidUntil: runout}}
+	}
+	state := stepNotices(noticeState{}, nil, now, desktopNoticeCandidates(view, settings, now, rule))
+	tick := now.Add(time.Second)
+	state = stepNotices(state, state.marks, tick, desktopNoticeCandidates(view, settings, tick, rule))
+	if len(state.active) != 1 || state.active[0].WindowID == "" || state.active[0].UsedPercent == nil ||
+		state.active[0].Text.EN == "" || state.active[0].Text.ZH == "" {
+		t.Fatalf("shared forecast = %+v", state.active)
+	}
+	shifted := reset.Add(time.Minute)
+	view.Projection.Rows[0].Accounts[0].Windows[0].ResetsAt = &shifted
+	view.Projection.Rows[0].Accounts[0].Windows[1].ResetsAt = &shifted
+	later := tick.Add(time.Second)
+	if got := stepNotices(state, state.marks, tick, desktopNoticeCandidates(view, settings, tick, rule)); len(got.active) != 1 ||
+		got.active[0].ID != state.active[0].ID {
+		t.Fatalf("reset estimate changed the episode: %+v", got.active)
+	}
+	if got := stepNotices(state, state.marks, later, desktopNoticeCandidates(view, settings, later, nil)); len(got.active) != 0 {
+		t.Fatal("forecast survived withdrawal of shared rule")
+	}
+	if got := stepNotices(state, state.marks, shifted, desktopNoticeCandidates(view, settings, shifted, rule)); len(got.active) != 0 {
+		t.Fatal("forecast survived its reset")
+	}
+}
+
+func TestP241RowsCarryAndCancelNotices(t *testing.T) {
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	clock := &syntheticRefreshClock{}
+	clock.set(now)
+	ref := "0123456789abcdef"
+	backend := newMemoryBackend()
+	backend.view.Projection.Rows = []rows.Row{{ID: "claude", Kind: rows.KindTool, Accounts: []rows.Account{{
+		Route: rows.RouteSavedLoginAPI, SubscriptionRef: &ref, ObservedAt: &now, Windows: []rows.Window{},
+	}}}}
+	client := startClient(t, Config{Backend: backend, Now: clock.read, DesktopNoticeMarksPath: t.TempDir() + "/marks.json"})
+	client.readMessages()
+	client.send(t, 1, "initialize", wire.InitializeParams{SessionID: "p241", ProtocolVersion: wire.ProtocolVersion,
+		AppVersion: "test", Capabilities: []string{CapabilityDesktopNoticesV1}})
+	client.response(t, 1)
+	client.send(t, 2, "desktopNotices/configure", wire.DesktopNoticeSettings{Enabled: true, Stale: true, HiddenSubscriptions: []string{}})
+	client.response(t, 2)
+	client.send(t, 3, "rows/subscribe", wire.Empty{})
+	client.response(t, 3)
+
+	read := func() []wire.DesktopNotice {
+		t.Helper()
+		update := client.next(t, func(message map[string]json.RawMessage) bool {
+			return string(message["method"]) == `"rows/changed"`
+		})
+		var envelope wire.Envelope[wire.RowsSnapshot]
+		if err := json.Unmarshal(update["params"], &envelope); err != nil || envelope.Data.Projection.DesktopNotices == nil {
+			t.Fatalf("notice projection: %s (%v)", update["params"], err)
+		}
+		return *envelope.Data.Projection.DesktopNotices
+	}
+
+	clock.set(now.Add(time.Hour))
+	backend.changed <- struct{}{}
+	if notices := read(); len(notices) != 1 || notices[0].Kind != wire.DesktopNoticeStale || notices[0].Form != wire.DesktopFormDiagnostics {
+		t.Fatalf("notices = %+v", notices)
+	}
+	client.send(t, 4, "desktopNotices/configure", wire.DesktopNoticeSettings{Enabled: true, Stale: true, HiddenSubscriptions: []string{ref}})
+	client.response(t, 4)
+	if notices := read(); len(notices) != 0 {
+		t.Fatalf("hidden subscription kept notices: %+v", notices)
+	}
+}

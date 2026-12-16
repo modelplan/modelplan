@@ -366,3 +366,24 @@ short and long cell, always two; `limitingWindowId` is the plan-wide window
 that stops the user first. `windows` lists only the windows whose value is
 shown. Without the capability the field is removed.
 Capture: `rows-quota-display.json`.
+
+### Desktop notices (P2-41)
+
+Clients opt in with `desktopNoticesV1` and send the complete policy with
+`desktopNotices/configure`. Send the policy again after reconnecting and whenever
+notification preferences or hidden subscriptions change. Without a policy, the
+engine starts with all three delivery paths disabled. The app's defaults enable
+forecast and extra-reset expiry and leave stale-data delivery off.
+
+The consent-fenced `rows/changed` projection carries `desktopNotices` as the
+complete active set. Reconcile by ID, drop a notice at its `expiresAt`, and
+remove IDs absent from the set. Absent `desktopNotices` means the capability
+has no policy yet. Each notice has a subscription reference, a window or
+reset-card ID where relevant, a bilingual text template, and a target form.
+Format the accompanying numeric and timestamp values in the user's locale.
+
+The engine stores opaque episode marks before publishing notices. A new engine
+skips conditions already due at startup. Waking into a still-valid interval may
+deliver a notice once. Reaching the end of the interval cancels it. Forecast
+notices use the D889 quota rule through the constructor's `DesktopPaceRule`
+hook. An engine with no hook issues no forecast notice.
