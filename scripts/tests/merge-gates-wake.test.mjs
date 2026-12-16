@@ -209,3 +209,19 @@ test("evaluate.mjs: rate-limited ordinary desktop completion retries queue looku
   assert.equal(wake.status, 0, wake.out);
   assert.deepEqual(seen, ["/rate_limit", "/repos/modelplan/modelplan/git/matching-refs/heads/gh-readonly-queue/main/"]);
 });
+
+// 2026-12-16 (#1903): " #" starts a YAML comment in an unquoted one-line value, so GitHub read a cut expression and refused the whole file.
+test("no workflow value is cut inside an expression by a YAML comment", async () => {
+  const { readdirSync } = await import("node:fs");
+  const dir = new URL(".github/workflows/", root);
+  const cut = (line) => {
+    const value = /^\s*(?:- )?[\w-]+:\s+([^'"|>\s].*)$/.exec(line)?.[1].split(/\s#/)[0] ?? "";
+    return value.split("${{").length !== value.split("}}").length;
+  };
+  assert.ok(cut("  group: g-${{ startsWith(x, 'GUI #') }}"));
+  assert.ok(!cut("  group: g-${{ x }} # note"));
+  const bad = [];
+  for (const f of readdirSync(dir).filter((n) => /\.ya?ml$/.test(n)))
+    readFileSync(new URL(f, dir), "utf8").split("\n").forEach((line, i) => { if (cut(line)) bad.push(`${f}:${i + 1}`); });
+  assert.deepEqual(bad, []);
+});
