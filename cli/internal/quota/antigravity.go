@@ -450,6 +450,11 @@ func fetchAntigravityServer(ctx context.Context, c *http.Client, s AntigravitySe
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Connect-Protocol-Version", "1")
 		req.Header.Set("X-Codeium-Csrf-Token", s.CSRF)
+		if _, blocked := antigravityAdmission(ctx); blocked != "" {
+			fail.ErrorCode = "consent_required"
+			return nil, &fail
+		}
+		markReadingDispatched(ctx)
 		resp, err := client.Do(req)
 		if err != nil {
 			fail.Error = antigravityNext("network_error")

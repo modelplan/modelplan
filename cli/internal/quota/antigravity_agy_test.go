@@ -303,23 +303,59 @@ func TestCollectDoesNotRunAgyAfterRevokeDuringServerRead(t *testing.T) {
 	}
 }
 
-// ghglm-1502-1, second case: a revoke committed during the 3 s version probe stops the usage command.
+// Revocation during the version probe gives back the quota floor. A usage
+// process that already started keeps the floor even if it returned no reply.
 func TestCollectDoesNotRunAgyUsageAfterRevokeDuringVersionProbe(t *testing.T) {
 	isolateHome(t)
 	oldCmd := antigravityCommand
 	t.Cleanup(func() { antigravityCommand = oldCmd })
 	antigravityCommand = func(context.Context, string, ...string) ([]byte, error) { return nil, nil }
-	_, log := fakeAgy(t, "1.5.22", catUsage(agyUsageOK))
-	// Valid until the first agy process has run (the version probe logs itself): the revoke lands during it.
-	ctx := WithAntigravityAccess(context.Background(), AntigravityAccess{Allowed: true, StillValid: func() bool { return len(agyCalls(t, log)) == 0 }})
-	cache := t.TempDir()
-	got := collectAntigravity(ctx, nil, cache, now)
-	calls := agyCalls(t, log)
-	if got.Status == "ok" || len(calls) != 1 || !strings.HasPrefix(calls[0], "ARGS --version |") {
-		t.Fatalf("%+v calls=%q", got, calls)
-	}
-	if s := loadAntigravityState(cache); s.Good != nil {
-		t.Fatalf("reading published after revoke: %+v", s.Good)
+	for _, tc := range []struct {
+		name        string
+		usage       string
+		revokeAfter int
+	}{
+		{"version probe", catUsage(agyUsageOK), 1},
+		{"usage subprocess", "exit 1", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, log := fakeAgy(t, "1.5.22", tc.usage)
+			ctx := WithAntigravityAccess(context.Background(), AntigravityAccess{
+				Allowed: true, StillValid: func() bool { return len(agyCalls(t, log)) < tc.revokeAfter },
+			})
+			cache := t.TempDir()
+			got := collectAntigravity(ctx, nil, cache, now)
+			calls := agyCalls(t, log)
+			if got.Status == "ok" || len(calls) != tc.revokeAfter || !strings.HasPrefix(calls[0], "ARGS --version |") {
+				t.Fatalf("%+v calls=%q", got, calls)
+			}
+			state := loadAntigravityState(cache)
+			if state.Good != nil {
+				t.Fatalf("reading published after revoke: %+v", state.Good)
+			}
+			last, reserved := antigravityAttempts.Load(cache)
+			retryCtx := WithAntigravityAccess(context.Background(), AntigravityAccess{Allowed: true})
+			if tc.revokeAfter == 1 {
+				assertNoRuntimeCheckpoint(t, antigravityStatePath(cache))
+				if reserved {
+					t.Errorf("version probe left an in-memory reservation at %v", last)
+				}
+				got = collectAntigravity(retryCtx, nil, cache, now)
+				calls = agyCalls(t, log)
+				if got.Status != "ok" || len(calls) != 2 || !strings.HasPrefix(calls[1], "ARGS usage --json |") {
+					t.Fatalf("re-admitted read was delayed: %+v calls=%q", got, calls)
+				}
+				return
+			}
+			if !reserved || last != now || !state.AttemptAt.Equal(now) || !state.NextAt.Equal(now.Add(5*time.Minute)) ||
+				!strings.HasPrefix(calls[1], "ARGS usage --json |") {
+				t.Fatalf("usage did not keep its floor: state=%+v attempt=%v calls=%q", state, last, calls)
+			}
+			collectAntigravity(retryCtx, nil, cache, now.Add(5*time.Minute-time.Second))
+			if calls := agyCalls(t, log); len(calls) != 2 {
+				t.Fatalf("usage retried within the floor: %q", calls)
+			}
+		})
 	}
 }
 
