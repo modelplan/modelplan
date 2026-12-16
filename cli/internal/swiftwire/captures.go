@@ -385,7 +385,44 @@ func Captures(root string) (map[string][]byte, error) {
 	if files["rows-api-account-legacy.json"], err = apiAccountCapture(false); err != nil {
 		return nil, err
 	}
+	// Q1: one subscription with a short window ending at its reset, a weekly window and a wallet ending at
+	// their own retention ceilings, as a windowDeadlinesV1 client and an older app read it.
+	if files["rows-window-deadlines.json"], err = windowDeadlinesCapture(true); err != nil {
+		return nil, err
+	}
+	if files["rows-window-deadlines-legacy.json"], err = windowDeadlinesCapture(false); err != nil {
+		return nil, err
+	}
 	return files, nil
+}
+
+// windowDeadlinesCapture is built and validated by the real projector (Q1): every value carries its own
+// display deadline, and the account names the next instant a client should ask for a new snapshot.
+func windowDeadlinesCapture(negotiated bool) ([]byte, error) {
+	now := time.Date(2026, 12, 14, 8, 0, 0, 0, time.UTC)
+	shortObserved, weeklyObserved, walletObserved := now.Add(-time.Hour), now.Add(-20*time.Hour), now.Add(-23*time.Hour)
+	fresh, shortReset, weeklyReset := shortObserved.Add(time.Hour), now.Add(2*time.Hour), now.Add(5*24*time.Hour)
+	shortKeep, weeklyKeep, walletKeep := shortObserved.Add(24*time.Hour), weeklyObserved.Add(24*time.Hour), walletObserved.Add(24*time.Hour)
+	fiveHours, week := int64(5*3600), int64(7*86400)
+	balance, shortLeft, weeklyLeft := 12.0, 40.0, 70.0
+	input := rows.Input{Now: now, ConsentGeneration: 7,
+		Catalogue: []rows.CatalogueEntry{{ToolID: "kimi", Detected: true, ReaderExists: true}},
+		Consents:  []rows.ConsentRecord{{ToolID: "kimi", State: rows.ConsentAllowed, Generation: 7}},
+		Profiles:  []rows.ProfileState{{ToolID: "kimi", ProfileKey: "kimi", LatestAttempt: rows.AttemptResultSucceeded, ObservedAt: &shortObserved, FreshUntil: &fresh}},
+		Accounts: []rows.AccountInput{{ToolID: "kimi", ProfileKey: "kimi", Source: "native:kimi", Route: rows.RouteSavedLoginAPI, PlanID: "pro",
+			Credits: &rows.CreditsInput{Balance: &balance, Unit: "credits", ObservedAt: &walletObserved, KeepUntil: &walletKeep},
+			Windows: []rows.WindowInput{
+				{Kind: "five_hour", DurationSeconds: &fiveHours, RemainingPercent: &shortLeft, ObservedAt: &shortObserved, ResetsAt: &shortReset, KeepUntil: &shortKeep},
+				{Kind: "weekly", DurationSeconds: &week, RemainingPercent: &weeklyLeft, ObservedAt: &weeklyObserved, ResetsAt: &weeklyReset, KeepUntil: &weeklyKeep},
+			}}},
+	}
+	projection := rows.Build(input)
+	if err := rows.Validate(input, projection); err != nil {
+		return nil, err
+	}
+	message := wire.Success[wire.RowsSnapshot]{JSONRPC: wire.JSONRPC, ID: json.RawMessage(`45`), Result: wire.Envelope[wire.RowsSnapshot]{SessionID: "s-deadlines", StoreEpoch: "e-deadlines", ConsentGeneration: 7, Scopes: []string{"kimi.account_usage.saved_login"}, Data: wire.RowsSnapshot{Sequence: 1, Projection: wire.ProjectWithEvents(projection, nil, false, false, false, false, false, false, false, false, negotiated)}}}
+	b, err := json.MarshalIndent(message, "", "  ")
+	return append(b, '\n'), err
 }
 
 // apiAccountCapture is a DeepSeek API account built and validated by the real projector (D544): a
