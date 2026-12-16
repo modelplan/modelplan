@@ -1129,6 +1129,98 @@ test('ruling-1216-A2-A3: the bar scale is fixed over the ladder (the frame never
   expect(await barCells(page)).toEqual([{ lit: 3, frame: 8 }, { lit: 1, frame: 4 }, { lit: 12, frame: 6 }]);
 });
 
+test('macrevd-1896-4: each metric keys its reference to the current tier', async ({ page }) => {
+  const initial = ownerModels();
+  const receive = await openOwnerModels(page, withEffortComparisons(initial.data));
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  const dial = page.getByRole('button', { name: 'Effort preview' });
+  const columns = page.locator('.te-comparison > div');
+  const metrics = [['abilityPercent', 'ability'], ['costRatio', 'cost'], ['speedRatio', 'time']];
+  for (const [index, [metric, metricField]] of metrics.entries()) {
+    for (const missing of ['none', 'current', 'preview']) {
+      const { data, models } = ownerModels();
+      const tier = missing === 'current' ? 'high' : 'medium';
+      if (missing !== 'none') models[0].efforts.find(effort => effort.effort === tier)[metricField] = null;
+      withEffortComparisons(data);
+      // A null ability or cost on either side also yields a null ratio in the engine.
+      if (missing !== 'none') {
+        const ladder = data.details.effortComparisons.ladders.find(ladder => ladder.model === models[0].id);
+        for (const target of ladder.targets) {
+          if (missing === 'current' || target.effort === tier) target[metric] = null;
+        }
+      }
+      expect(await receive('display', { data })).toBe(true);
+      const expectedFrames = [8, 4, 6]; // A2 scale for the fixture's published ladder.
+      if (missing === 'current') expectedFrames[index] = -1;
+      const check = async state => {
+        const context = metric + ', missing ' + missing + ', ' + state;
+        expect.soft((await barCells(page)).map(bar => bar.frame), context).toEqual(expectedFrames);
+        const labels = await columns.evaluateAll(nodes => nodes.map(node =>
+          node.querySelector('[data-role=comparison-now]')?.textContent ?? null));
+        expect.soft(labels, context).toEqual(expectedFrames.map(frame => frame < 0 ? null : 'Now H'));
+        if (missing === 'current' || (missing === 'preview' && state === 'preview')) {
+          await expect(columns.nth(index).locator('[data-role=comparison-value]')).toHaveText('—');
+        }
+      };
+      await expect(page.locator('.te-compare-head .te-badge')).toHaveText('Now H');
+      await check('rest');
+      await dial.press('ArrowLeft');
+      await expect(page.locator('.te-compare-head .te-badge')).toHaveText('Preview M');
+      await check('preview');
+      await dial.press('Enter');
+    }
+  }
+});
+
+test('macrevd-1896-5: the selected flat name fits in both languages and finishes', async ({ page }) => {
+  test.setTimeout(60000);
+  const initial = ownerModels();
+  const receive = await openOwnerModels(page, withEffortComparisons(initial.data));
+  const chart = page.locator('svg[data-role=te-effort-map]');
+  const label = chart.locator('g.focus > .model-name');
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  await page.evaluate(() => document.fonts.ready);
+  for (const [locale, alphabet] of [['en', 'WideModelW'], ['zh-CN', '深度推理模型超长名称']]) {
+    for (const theme of ['day', 'night']) {
+      expect(await receive('appearance', { ...appearance, locale, theme, reduceMotion: true })).toBe(true);
+      for (const length of [10, 30, 60]) {
+        const { data, models } = ownerModels();
+        const name = alphabet.repeat(length / 10);
+        models[0].name = name;
+        expect(await receive('display', { data: withEffortComparisons(data) })).toBe(true);
+        await expect(chart).toHaveAttribute('data-view', 'ladder');
+        await expect(page.getByRole('img', { name: new RegExp(name) })).toBeVisible();
+        await expect(label).toHaveCount(1);
+        const context = locale + ', ' + theme + ', ' + length;
+        const geometry = await label.evaluate(node => {
+          const svg = node.ownerSVGElement;
+          const bounds = svg.viewBox.baseVal;
+          const box = node.getBBox();
+          const intersects = other => {
+            const b = other.getBBox();
+            return box.x < b.x + b.width && box.x + box.width > b.x &&
+              box.y < b.y + b.height && box.y + box.height > b.y;
+          };
+          return {
+            inside: box.x >= bounds.x && box.y >= bounds.y &&
+              box.x + box.width <= bounds.width && box.y + box.height <= bounds.height,
+            overlaps: [...svg.querySelectorAll('text')].filter(other => other !== node && intersects(other))
+              .map(other => other.textContent),
+            visible: node.textContent,
+          };
+        });
+        expect.soft(geometry.inside, context).toBe(true);
+        expect.soft(geometry.overlaps, context).toEqual([]);
+        if (length === 10) expect.soft(geometry.visible, context).toBe(name);
+        if (length === 60 && locale === 'zh-CN') {
+          expect.soft(geometry.visible, context).toMatch(/^.+…$/u);
+          expect.soft(name.startsWith(geometry.visible.slice(0, -1)), context).toBe(true);
+        }
+      }
+    }
+  }
+});
+
 test('ruling-1216-A4: the selected model is named on the line chart, also on the All page', async ({ page }) => {
   const { data, models } = ownerModels();
   await openOwnerModels(page, withEffortComparisons(data));
