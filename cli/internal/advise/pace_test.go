@@ -89,7 +89,7 @@ func TestWeeklyRunoutModelNoticeDoesNotRequirePaceLead(t *testing.T) {
 		t.Fatalf("user pace warning must require a ten-point lead: %+v", got)
 	}
 	notices := state.QuotaNotices("synthetic-thread", &a, at)
-	if len(notices) != 1 || notices[0].Kind != "low" || notices[0].Window != "weekly" || notices[0].RateOver != "day" || notices[0].RunsOutIn == nil {
+	if len(notices) != 1 || notices[0].Kind != "runout" || notices[0].Window != "weekly" || notices[0].RunsOutIn == nil {
 		t.Fatalf("model must receive the factual run-out notice: %+v", notices)
 	}
 }

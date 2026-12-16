@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 import type { WireAccount, WireCockpitData, WireCockpitEffortLadder, WireCockpitPublicationModel, WireCockpitUsageScopedModel,
   WireRow, WireWindow } from '../../../generated/wire.js';
-import { cockpitMembers, memberOrder, unavailableZCodeMember } from '../../members.js';
-import { currentWindow, runOutMinutes, scopedWindow, windowIsFull } from '../../prototype-data-adapter.js';
+import { cockpitMembers, hasHiddenMembers, memberOrder, unavailableZCodeMember } from '../../members.js';
+import { beforeDisplayDeadline, currentWindow, runOutMinutes, scopedWindow, windowIsFull, withoutExpiredCredits } from '../../prototype-data-adapter.js';
 import type { CockpitRange } from '../../range.js';
 import { accountWorkingUntil } from '../../session-activity.js';
 
@@ -26,6 +26,8 @@ export interface QuotaRow {
   failed: boolean;
   stale: boolean;
   observed: number;
+  /** The wallet's own display deadline (ms), kept after the wallet is dropped; NaN when none. */
+  walletUntil: number;
   workingUntil: number | null;
   windows: QuotaWindow[];
 }
@@ -66,7 +68,7 @@ function quotaRow(data: WireCockpitData, id: string, row: WireRow, account: Wire
     const retained = account.valueState === 'retained';
     const current = !failed && row.state === 'fresh' &&
       !(time(row.expiresAt) <= now) && !(time(account.freshUntil) <= now) && currentWindow(account, wire, now);
-    const remaining = retained || current ? wire.remainingPercent : null;
+    const remaining = (retained && beforeDisplayDeadline(wire, now)) || current ? wire.remainingPercent : null;
     const minutes = stale || !current ? null : runOutMinutes(data, row.id, account, wire, now, true);
     return { wire, remaining, reset, runOut: minutes === null ? null : now + minutes * 60_000,
       full: current && windowIsFull(data, row.id, account, wire, now) };
@@ -81,7 +83,7 @@ function quotaRow(data: WireCockpitData, id: string, row: WireRow, account: Wire
   const signalDeadline = Math.max(...(account?.activity ?? []).filter(activity => activity.bindingVerified &&
     activity.subscriptionRef === account?.subscriptionRef && time(activity.recordAt) <= now)
     .map(activity => time(activity.recordAt) + STALE_MS));
-  return { id, row, workingUntil: workingUntil === null ? null : Math.min(workingUntil, signalDeadline), account: consent ? undefined : account, consent, failed, stale, observed, windows };
+  return { id, row, workingUntil: workingUntil === null ? null : Math.min(workingUntil, signalDeadline), account: consent || !account ? undefined : withoutExpiredCredits(account, now), walletUntil: time(account?.credits?.displayUntil), consent, failed, stale, observed, windows };
 }
 
 export function slots(windows: QuotaWindow[]): (QuotaWindow | undefined)[] {
@@ -130,8 +132,9 @@ export function glanceReadingCurrent(row: QuotaRow, now: number): boolean {
 
 export function quotaDeadline(rows: QuotaRow[], now: number): number | null {
   const next = Math.min(...rows.flatMap(row => [row.workingUntil ?? NaN, row.observed + STALE_MS,
-    row.observed + RETAINED_AVAILABILITY_MS + 1, time(row.row.expiresAt), time(row.account?.freshUntil), ...row.windows.flatMap(window =>
-    [window.reset, time(window.wire.validUntil), window.runOut ?? NaN])]).filter(value => value > now));
+    row.observed + RETAINED_AVAILABILITY_MS + 1, time(row.row.expiresAt), time(row.account?.freshUntil), time(row.account?.nextChangeAt), row.walletUntil,
+    ...row.windows.flatMap(window => [window.reset, time(window.wire.validUntil), time(window.wire.displayUntil), window.runOut ?? NaN])])
+    .filter(value => value > now));
   return Number.isFinite(next) ? next : null;
 }
 
@@ -150,7 +153,9 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
   const byID = publishedModelLookup(data.details);
   const comparisons = data.details?.effortComparisons;
   const verified = new Set(data.subscriptions.map(subscription => subscription.subscriptionRef));
-  if (comparisons && currentDay) {
+  // Go's all scope counts every verified subscription, hidden ones included; the web never recomputes that ranking (D791),
+  // so while a member is hidden the All view reads the visible rows instead. Follow-up: Go needs a ranking scoped to the visible set.
+  if (comparisons && currentDay && !(all && hasHiddenMembers(data))) {
     const subscription = rows[0]?.account?.subscriptionRef;
     const scope = all ? 'all' : subscription && subscription === rows[0]?.id && verified.has(subscription) ? subscription : undefined;
     const scopes = comparisons[range === 'today' ? 'today' : range === '7d' ? 'recent7d' : 'recent30d'];
@@ -183,7 +188,8 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
   const today = new Date(now);
   const daysBack = range === 'today' ? 0 : range === '7d' ? 6 : 29;
   const since = new Date(today.getFullYear(), today.getMonth(), today.getDate() - daysBack).getTime();
-  const usage = data.history?.coverage === 'local-history' && data.history.usage?.measure === 'total-tokens' ?
+  // The aggregates were counted on the engine's day; they rank the models only while that day is the one shown.
+  const usage = currentDay && data.history?.coverage === 'local-history' && data.history.usage?.measure === 'total-tokens' ?
     data.history.usage[range === 'today' ? 'today' : range === '7d' ? 'recent7d' : 'recent30d'] : undefined;
   const usages = new Map<string, { tokens: number; position: number }>();
   const addUsage = (model: string, tokens: number, position: number) => {

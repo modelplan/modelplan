@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {linkCompiledStudy} from '../compiled-study-link.mjs';
 import {fileURLToPath} from 'node:url';
-import {capture} from '../fixture.mjs';
+import {capture,withoutDeadlines} from '../fixture.mjs';
 import {HOUR,addDays,startOfDay,dayOffset,stripWindow,dayWindow,hourMarks,midnights,dayPieces,packLanes,nextMinute,wallHours,hhmm} from '../../../cockpit/.tmp/compiled/src/calendar-time.js';
 import {parseCalendarData,calendarFromCockpit,abbreviation,shortName,CALENDAR_MAX_BYTES} from '../../../cockpit/.tmp/compiled/src/calendar-data.js';
 import {duration,dayEvents,calendarPlugin} from '../../../cockpit/.tmp/compiled/src/calendar-plugin.js';
@@ -144,7 +144,8 @@ test('the framework refuses a plugin whose derive or nextDeadline is not a funct
 });
 
 function display() {
- const data=capture();delete data.details;
+ // Clocks are moved by hand below: model a client without windowDeadlinesV1 (no engine display deadline).
+ const data=withoutDeadlines(capture());delete data.details;
  const seed=data.projection.rows[0],iso=t=>new Date(t).toISOString(),fresh=iso(NOW+HOUR);
  // Two tools the user has (Claude Code verified, Codex) and a declared GLM plan for the peak.
  data.projection.rows=[['claude','Claude Code','claude'],['codex','Codex','openai'],['declared:glm-coding','GLM Coding','glm']].map(([id,name,vendor],i)=>{const row=structuredClone(seed);row.id=id;row.name={en:name,zh:name};row.vendorKey=vendor;row.order=i;

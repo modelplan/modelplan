@@ -153,7 +153,7 @@ func TestParseKiroCurrentShapes(t *testing.T) {
 	for _, w := range e.Windows {
 		got = append(got, w.Limit)
 	}
-	if want := "Credit,Agentic request,Usage,Usage 2"; strings.Join(got, ",") != want {
+	if want := "Credits,Agentic requests,Usage,Usage 2"; strings.Join(got, ",") != want {
 		t.Fatalf("names = %v, want %s", got, want)
 	}
 }

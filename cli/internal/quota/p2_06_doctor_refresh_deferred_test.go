@@ -28,7 +28,7 @@ func TestP206DoctorRefreshDeferredNamesCause(t *testing.T) {
 		"shared native lock": func(t *testing.T, cache string, _ time.Time) { hold(t, cache, "native.lock") },
 		"provider lock":      func(t *testing.T, cache string, _ time.Time) { hold(t, cache, "zai.lock") },
 		"attempt reservation": func(t *testing.T, cache string, now time.Time) {
-			if _, err := startReaderAttempt(context.Background(), cache, "zai", now.Add(-10*time.Second), now.Add(5*time.Minute)); err != nil {
+			if _, err := startReaderAttempt(context.Background(), cache, "zai", zaiProviderFile, now.Add(-10*time.Second), now.Add(5*time.Minute)); err != nil {
 				t.Fatal(err)
 			}
 		},
