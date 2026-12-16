@@ -342,6 +342,8 @@
           "RingCardTimingTests",
           "StatusItemLaunchTests",
           "SubscriptionMarksAreWhiteTests",
+          "TEGlanceFaceTests",
+          "TEWidgetMediumFaceTests",
           "V01TrayTemplateTests",
           "WP15WidgetRingCardGUITests"
         ]
