@@ -507,7 +507,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		es = claimPaceWarnings(st.Dir, es, now)
 		style.Advice(stdout, es)
 		for _, e := range es {
-			if e.Type == advise.WindowPace {
+			if advise.IsPaceWarning(e.Type) {
 				state.MarkSeen([]advise.Event{e}, now)
 			}
 		}
@@ -889,7 +889,7 @@ func statuslineHint(style render.Style, st *store.Store, d *digest.Digest, repor
 			personalAllowed = false
 		}
 		if e.Source == "claude-code" && e.InStatusLine(now) {
-			if e.Type == advise.WindowPace && save && (e.At == nil || !history.ClaimPaceWarning(st.Dir, e.Key, *e.At, now)) {
+			if advise.IsPaceWarning(e.Type) && save && (e.At == nil || !history.ClaimPaceWarning(st.Dir, e.Key, *e.At, now)) {
 				continue
 			}
 			if hint = style.AdviceShort(e); hint != "" {
@@ -1231,7 +1231,7 @@ func refreshCodexBarLater(st *store.Store, now time.Time) {
 func claimPaceWarnings(cache string, events []advise.Event, now time.Time) []advise.Event {
 	out := make([]advise.Event, 0, len(events))
 	for _, event := range events {
-		if event.Type == advise.WindowPace && (event.At == nil || !history.ClaimPaceWarning(cache, event.Key, *event.At, now)) {
+		if advise.IsPaceWarning(event.Type) && (event.At == nil || !history.ClaimPaceWarning(cache, event.Key, *event.At, now)) {
 			continue
 		}
 		out = append(out, event)
