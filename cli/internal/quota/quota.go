@@ -442,6 +442,25 @@ func Read(p Paths, now time.Time) Report {
 // during which a reading is fresh. A window can expire earlier at its own reset.
 const QuotaWindowKeep = 24 * time.Hour
 
+// viaKeepsQuota: the producers whose cached windows live under QuotaWindowKeep.
+func viaKeepsQuota(via string) bool {
+	switch via {
+	case "native", "codex-account", "codexbar":
+		return true
+	}
+	return false
+}
+
+// retentionCeiling (Q1) is the instant a reading observed at at stops being shown; nil when unknown.
+// The rows projection takes the earlier of it and the window's reset as the display deadline.
+func retentionCeiling(at time.Time) *time.Time {
+	if at.IsZero() {
+		return nil
+	}
+	until := at.Add(QuotaWindowKeep).UTC()
+	return &until
+}
+
 func quotaWindowObservedAt(w Window, fallback time.Time) time.Time {
 	if w.ObservedAt.IsZero() {
 		return fallback // Older captures may stamp only the account envelope.
@@ -575,11 +594,8 @@ func Boundaries(a *Account) []time.Time {
 	}
 	for i := range a.Windows {
 		w := &a.Windows[i]
-		if hasQuotaFact(*w) && !w.ObservedAt.IsZero() {
-			switch a.Via {
-			case "native", "codex-account", "codexbar":
-				out = append(out, w.ObservedAt.Add(QuotaWindowKeep))
-			}
+		if hasQuotaFact(*w) && !w.ObservedAt.IsZero() && viaKeepsQuota(a.Via) {
+			out = append(out, w.ObservedAt.Add(QuotaWindowKeep))
 		}
 		if w.UsedPercent == nil {
 			if hasQuotaFact(*w) && w.ResetsAt != nil {

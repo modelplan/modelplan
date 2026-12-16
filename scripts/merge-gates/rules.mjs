@@ -1025,7 +1025,7 @@ export function latestRuns(runs, scope = () => true) {
     // proves nothing and must not displace a real run; with no executed run the workflow stays "waiting to start".
     if (r.status === "completed" && r.conclusion === "action_required") continue;
     const prev = by.get(r.workflow_id);
-    if (!prev || r.id > prev.id) by.set(r.workflow_id, r);
+    if (!prev || r.id > prev.id || (r.id === prev.id && (r.run_attempt ?? 1) > (prev.run_attempt ?? 1))) by.set(r.workflow_id, r);
   }
   return [...by.values()];
 }
@@ -1034,7 +1034,7 @@ export function latestRuns(runs, scope = () => true) {
 // same-repository run lists its PRs; one that lists none (a manual run on the branch) must be on the PR's branch.
 export function prRunScope(pr) {
   const repo = pr.base.repo.full_name;
-  return (r) => r.head_repository?.full_name === repo
+  return (r) => r.head_sha === pr.head.sha && r.head_repository?.full_name === repo
     && (r.pull_requests?.length ? r.pull_requests.some((p) => p.number === pr.number) : r.head_branch === pr.head.ref);
 }
 
@@ -1057,6 +1057,7 @@ export const rerunPending = (r, now = Date.now()) => r.run_attempt === 1 && r.st
 export function ciState(runs, statuses = [], { required = [ANCHOR_WORKFLOW], scope, hosted = false, train = false, now = Date.now() } = {}) {
   const latest = latestRuns(runs, scope);
   const failed = [], waiting = [], aside = [];
+  let retryGrace = false;
   for (const r of latest) {
     if (train && required.includes(r.path) && r.status === "completed" && ["skipped", "neutral"].includes(r.conclusion)) {
       failed.push(`${r.name} ${r.conclusion} (a required queue run that ran no job)`);
@@ -1064,7 +1065,8 @@ export function ciState(runs, statuses = [], { required = [ANCHOR_WORKFLOW], sco
     }
     const v = train ? runWithoutTrainLegs(r) : hosted ? runWithoutHostedLegs(r) : null;
     // Train mode keeps the WP7 retry window for a run whose own Linux jobs failed on attempt 1 (rerun-once.yml retries them).
-    if (train && v?.failed.length && rerunPending(r, now)) {
+    if ((!v || (train && v.failed.length)) && rerunPending(r, now)) {
+      retryGrace = true;
       waiting.push(`${r.name} (failed on attempt 1; one automatic retry pending)`);
       continue;
     }
@@ -1076,7 +1078,6 @@ export function ciState(runs, statuses = [], { required = [ANCHOR_WORKFLOW], sco
     }
     if (r.status !== "completed") waiting.push(r.name);
     else if (r.conclusion === "cancelled") failed.push(`${r.name} cancelled upstream (timed out or stopped; re-run it)`);
-    else if (rerunPending(r, now)) waiting.push(`${r.name} (failed on attempt 1; one automatic retry pending)`);
     else if (!OK_CONCLUSIONS.has(r.conclusion)) failed.push(`${r.name} ${r.conclusion}`);
   }
   for (const s of statuses) {
@@ -1088,7 +1089,7 @@ export function ciState(runs, statuses = [], { required = [ANCHOR_WORKFLOW], sco
   if (failed.length) return { state: FAILURE, why: `failed: ${failed.join(", ")}`, info };
   const missing = required.filter((p) => !latest.some((r) => r.path === p));
   if (missing.length) return { state: PENDING, why: `waiting for ${missing.join(", ")} to start`, info };
-  if (waiting.length) return { state: PENDING, why: `running: ${waiting.join(", ")}`, info };
+  if (waiting.length) return { state: PENDING, why: `running: ${waiting.join(", ")}`, info, checksInProgress: !retryGrace };
   return { state: SUCCESS, why: "checks green", info };
 }
 
@@ -1305,14 +1306,13 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   if (gui?.state === FAILURE) notes.unshift(gui.why);
   if (guiMapError) notes.unshift(guiMapError);
   if (missing.length) return res(PENDING, say(`tier ${tier}: needs ${missing.join(", ")}`), extra);
-  if (ci.state === PENDING) return res(PENDING, say(ci.why), extra);
-  // Owner D374: the review no longer waits for the Mac compile, so the merge gate does. A native head (or one whose file
-  // list was cut off) needs the mac-compile status at THIS head (statuses are per commit); a pending or failed one is
-  // already held back by ciState above. A data-sync PR never touches desktop/native.
-  if (!dataSync && (needsCompile(paths) || files.length >= FILE_LIST_LIMIT) && !(statuses ?? []).some((s) => s.context === COMPILE_CONTEXT && s.state === "success"))
+  // D374: a native head (or one whose file list was cut off) needs mac-compile at this head. ciState already
+  // judges a recorded status. A missing status must still block group admission when other checks are running.
+  if (!dataSync && (needsCompile(paths) || files.length >= FILE_LIST_LIMIT) && !(statuses ?? []).some((s) => s.context === COMPILE_CONTEXT))
     return res(PENDING, say("waiting for mac-compile at this head"), extra);
   // D489 R11: a report for another base than the current merge ref's waits for a U11 re-run.
   if (vis?.state === PENDING) return res(PENDING, say(vis.why), extra);
+  if (ci.state === PENDING) return res(PENDING, say(ci.why), { ...extra, checksInProgress: ci.checksInProgress });
   return res(SUCCESS, say(`tier ${tier}: gates pass${chain.length ? ` (carried ${chain.length})` : ""}`), extra);
 }
 
@@ -1386,9 +1386,13 @@ export function groupTimeout(queueRuns, queueCheckRuns, repo = REPO, now = Date.
 const OK_CHECK = new Set(["success", "skipped", "neutral"]);
 // D314: with hosted = true, the check runs of hosted macOS legs (hosted.mjs; check-run id = job id) are skipped.
 // D587 WP1: with train = true, the check runs of the train legs (queue-mac.mjs) are skipped instead.
-export function queueCheckState(queueRuns, queueCheckRuns, repo = REPO, { hosted = false, train = false } = {}) {
+export function queueCheckState(queueRuns, queueCheckRuns, repo = REPO, { hosted = false, train = false, completedOnly = false, now = Date.now() } = {}) {
   const counted = latestRuns(queueRuns, queueRunScope(repo));
-  const suites = new Set(counted.map((r) => r.check_suite_id).filter((x) => x != null));
+  // While CI is pending, a finished run can still expose a failed job. Leave suites with an active attempt or
+  // an automatic retry window to the workflow judge so their old job records cannot pre-empt the retry. So does a run
+  // whose job list is not read: without it, a set-aside macOS leg cannot be told from a required job.
+  const suites = new Set(counted.filter((r) => !completedOnly || (r.status === "completed" && !rerunPending(r, now) && (!(train || hosted) || Array.isArray(r.jobs))))
+    .map((r) => r.check_suite_id).filter((x) => x != null));
   const skip = train ? trainJobIds(counted) : hosted ? hostedJobIds(counted) : new Set();
   const failed = [], waiting = [];
   for (const c of queueCheckRuns) {
@@ -1681,7 +1685,10 @@ export function queueCommitState({ queueRuns, queueStatuses = [], queueCheckRuns
   const trainMode = queueMac === TRAIN;
   const train = trainMode && macExempt === true;
   let ci = ciState(queueRuns, queueStatuses, { required: QUEUE_WORKFLOWS, scope: queueRunScope(repo), hosted, train, now });
-  if (ci.state === SUCCESS) ci = queueCheckState(queueRuns, queueCheckRuns, repo, { hosted, train });
+  if (ci.state !== FAILURE) {
+    const checks = queueCheckState(queueRuns, queueCheckRuns, repo, { hosted, train, completedOnly: ci.state === PENDING, now });
+    if (ci.state === SUCCESS || checks.state === FAILURE) ci = checks;
+  }
   if (!trainMode) {
     // Any producer of this commit that ran in train mode (desktop's marker step, or a mac-tail skipped by the train guard) means its
     // macOS legs never ran here: after a rollback the commit needs fresh legacy evidence (macrevb-1541-2).
@@ -1715,10 +1722,14 @@ export function queueCommitState({ queueRuns, queueStatuses = [], queueCheckRuns
 export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheckRuns = [], desktopJobs = null, guiCover = null, groupSha = null, desktopRunId = null, repo = REPO, now = Date.now(), visual = null, visualRequired = false, members = [], queueMac = "legacy" }) {
   if (!steps.length) return { state: FAILURE, why: "no PR found in the merge group" };
   const macExempt = steps.every((s) => s.prResult?.hostedExempt === true);
+  let pendingPr;
   for (const s of steps) {
     const n = `#${s.pr}`;
     if (!s.mergeProof.ok) return { state: FAILURE, why: `${n}: ${s.mergeProof.why}` };
-    if (s.prResult.state !== SUCCESS) return { state: s.prResult.state === PENDING ? FAILURE : s.prResult.state, why: `${n}: ${s.prResult.why}` };
+    if (s.prResult.state === SUCCESS) continue;
+    const why = `${n}: ${s.prResult.why}`;
+    if (s.prResult.state !== PENDING || !s.prResult.checksInProgress) return { state: FAILURE, why };
+    pendingPr ??= { state: PENDING, why };
   }
   const decls = (upto) => steps.slice(0, upto + 1).map((s) => ({ decl: s.prResult.visual }));
   const memberState = (m, i) => {
@@ -1735,7 +1746,8 @@ export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheck
     ...members.map((m, i) => ({ name: `group member #${m.pr}`, ...memberState(m, i) })),
   ];
   const ci = legs.find((l) => l.state === FAILURE) ?? legs.find((l) => l.state !== SUCCESS);
-  if (ci) return { state: ci.state, why: `${ci.name} ${ci.why}` };
+  if (ci?.state === FAILURE) return { state: FAILURE, why: `${ci.name} ${ci.why}` };
+  if (ci) return pendingPr ?? { state: PENDING, why: `${ci.name} ${ci.why}` };
   // D489: the group commit's visual diff against the queue base may change only the areas its PRs declare (union), unless
   // one of them carries a trusted VISUAL-ACCEPT at its head.
   // The report must name this group commit and the run's merge_group.base_sha (visual.mjs bindGroup).
@@ -1744,7 +1756,7 @@ export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheck
   const judged = visualState(visual, bindGroup(groupSha, steps.map((s) => ({ decl: s.prResult.visual }))), { required: visualRequired });
   const vis = steps.some((s) => s.prResult.visual?.strict) ? judged : reportOnlyVisual(judged);
   if (vis?.state === FAILURE) return { state: FAILURE, why: `group ${vis.why}` };
-  return { state: SUCCESS, why: `group of ${steps.length}: gates pass` };
+  return pendingPr ?? { state: SUCCESS, why: `group of ${steps.length}: gates pass` };
 }
 
 // macrevb-1445-2: evaluations of one queue commit can overlap. Each workflow_run event has its own concurrency key (the

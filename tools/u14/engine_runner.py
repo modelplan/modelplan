@@ -4,7 +4,7 @@ from pathlib import Path
 
 from contracts import digest
 from candidate import regular_bytes
-from engine_process import EngineFailure, EngineProcess, EngineTimeout
+from engine_process import DIAGNOSTICS, EngineFailure, EngineProcess, EngineTimeout, rows_state
 from shape_home import safe_relative
 
 
@@ -12,9 +12,9 @@ class RowsUnsettled(EngineFailure):
     """Consent kept changing for the whole wait; no frame was rejected."""
 
 
-def require(condition, code):
+def require(condition, code, expected=True, received=False):
     if not condition:
-        raise EngineFailure(code)
+        raise EngineFailure(code, expected, received)
 
 
 def verify_baseline(home, baseline, mutable=()):
@@ -66,9 +66,17 @@ def plain_smoke(binary, home):
     engine.environment['MODELPLAN_CODEX_ACCOUNT'] = 'off'
     with engine:
         hello = engine.initialize()
+        data = hello['data']
+        capabilities = data.get('capabilities') if isinstance(data, dict) else None
+        require(isinstance(capabilities, list) and all(isinstance(cap, str) for cap in capabilities),
+                'malformed-initialize-capabilities', 'initialize capabilities array', 'missing or invalid capabilities')
         require({'consent', 'rows', 'diagnostics', 'history', 'refresh', 'publication', 'plugin_install'} <=
-                set(hello['data']['capabilities']), 'production-handlers-not-linked')
-        require(hello['storeEpoch'] not in ('unavailable', ''), 'production-epoch-missing')
+                set(capabilities), 'production-handlers-not-linked')
+        version = data.get('serverVersion')
+        require(isinstance(version, str) and 0 < len(version) <= 500, 'malformed-initialize-version',
+                'nonempty server version', 'missing or invalid server version')
+        require(isinstance(hello.get('storeEpoch'), str) and hello['storeEpoch'] not in ('unavailable', ''),
+                'production-epoch-missing')
         projection = row_projection(engine.request('rows/subscribe'))
         report = cli(binary, home, ['detect', '--json'])
         expected = {tool['providerId'] for tool in report['tools'] if tool['detected']} | set(state(home)['tools'])
@@ -84,7 +92,7 @@ def plain_smoke(binary, home):
         require('U14-SYNTHETIC-CANARY' not in str(engine.messages), 'token-reflected')
         engine.shutdown()
         return {'outcome': 'pass', 'emptyState': summary['state'], 'rowIds': sorted(expected),
-                'capabilities': hello['data']['capabilities'], 'serverVersion': hello['data']['serverVersion'], 'wireMessages': engine.messages,
+                'capabilities': capabilities, 'serverVersion': version, 'wireMessages': engine.messages,
                 'proofScope': 'ordinary production constructor', 'stderrBytes': engine.stderr_bytes, 'cleanup': 'exited'}
 
 # These are fixture-owned files, never a consent/budget/credential store.
@@ -135,7 +143,8 @@ def fresh_rows(engine, seconds=3):
         if result.get('error', {}).get('code') not in (-32013, -32023):
             return row_projection(result)
         if time.monotonic() >= deadline:
-            raise RowsUnsettled('rows-publication-did-not-stabilize')
+            raise RowsUnsettled('rows-publication-did-not-stabilize', 'stable rows reply',
+                                result['error']['code'])
         time.sleep(.01)
 
 
@@ -211,6 +220,10 @@ def empty_states(binary, home, fault_binary):
     from contracts import ROOT, load_json
     observations, messages, bindings = [], [], []
     for empty in ('readers_off', 'pending', 'no_consent', 'empty'):
+        trace = DIAGNOSTICS.get()
+        if trace is not None:
+            trace.case, trace.operation = empty, None
+            trace.messages.clear()
         case = Path(home) / empty
         build_home(load_json(ROOT / 'examples/synthetic-shape.json'), case)
         if empty == 'pending':
@@ -240,12 +253,20 @@ def empty_states(binary, home, fault_binary):
             # A true empty / no_dock_rows is covered by the rows unit tests (an allowed tool with
             # no reader).
             expected = 'pending' if empty == 'empty' else empty
-            require(projection['rowsSummary']['state'] == expected, 'wrong-empty-summary-' + empty)
+            summary = projection['rowsSummary']
+            require(summary['state'] == expected, 'wrong-empty-summary-' + empty,
+                    expected, rows_state(summary['state']))
             if empty == 'empty':
-                require(projection['rowsSummary']['text']['en'].startswith('Reading ') and not projection['rowsSummary'].get('nextStep'), 'wrong-reading-summary')
-            require(bool(projection['rowsSummary']['text']['en']) and bool(projection['rowsSummary']['text']['zh']), 'empty-summary-without-text')
+                reading = summary['text']['en'].startswith('Reading ')
+                next_step = bool(summary.get('nextStep'))
+                require(reading and not next_step, 'wrong-reading-summary',
+                        {'readingText': True, 'hasNextStep': False},
+                        {'readingText': reading, 'hasNextStep': next_step})
+            languages = [language for language in ('en', 'zh') if summary['text'][language]]
+            require(languages == ['en', 'zh'], 'empty-summary-without-text', ['en', 'zh'], languages)
             if empty in ('readers_off', 'pending'):
-                require(all(not row['accounts'] for row in projection['rows']), 'private-values-in-off-or-pending-state')
+                has_values = any(row['accounts'] for row in projection['rows'])
+                require(not has_values, 'private-values-in-off-or-pending-state', False, has_values)
             observations.append(empty)
             bindings.append({'state': empty, 'binaryRole': 'fixture' if empty == 'pending' else 'plain'})
             engine.shutdown()
@@ -494,14 +515,12 @@ def _wait_scheduler_capture(engine, home, scope, path, capture_ready, error_code
     path = Path(home) / path
     deadline = time.monotonic() + 45
     transitions = []
-    all_fixed = []
     while time.monotonic() < deadline:
         reply = engine.request('diagnostics/get')
         if 'error' not in reply:
             decisions = reply['result']['data'].get('refreshDecisions')
             require(isinstance(decisions, list), 'scheduler-decisions-unavailable')
             relevant = [item for item in decisions if item.get('scope') == scope]
-            all_fixed = [item['scope'] + '/' + item['outcome'] + '/' + item['reason'] for item in decisions]
             transitions = [{'outcome': item['outcome'], 'reason': item['reason']} for item in relevant]
             terminal = [item for item in relevant if item['outcome'] in ('succeeded', 'failed')]
             if terminal and path.exists():
@@ -512,8 +531,9 @@ def _wait_scheduler_capture(engine, home, scope, path, capture_ready, error_code
                 # Keep observing until the required terminal outcome and capture
                 # agree, or the bounded operation deadline expires.
         time.sleep(.5)
-    fixed = ','.join(item['outcome'] + '/' + item['reason'] for item in transitions[-10:])
-    require(False, error_code + (':' + fixed if fixed else ':no_scheduler_outcome:' + ','.join(all_fixed[-20:])))
+    outcomes = [item['outcome'] for item in transitions[-5:]
+                if item['outcome'] in ('started', 'deferred', 'succeeded', 'failed')]
+    require(False, error_code, 'terminal scheduler outcome with committed capture', outcomes)
 
 
 def _wait_native_capture(engine, home, status):
