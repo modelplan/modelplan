@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { nameHTML } from './label.js';
 import type { WireCockpitData, WireCockpitUsageProject, WireCockpitUsageSession } from '../../../generated/wire.js';
 import type { Appearance } from '../../bridge.js';
 import type { CockpitRange } from '../../range.js';
@@ -92,9 +93,10 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
     const name = (published && published.name) || session.model || '';
     const mark = effortMark(session.effort);
     const recommended = published && session.effort && session.effort === published.recommended;
-    const model = html(name) + (mark === '—' ? '' : ' ' + (recommended ? '<i class="star">★</i>' : '') + mark);
-    return `<div class="te-where-session" role="row"><span role="rowheader"><b title="${html(title)}">${html(title)}</b>
-      <small class="te-where-tool">${selected ? '' : brand(row)}${html(tool)}</small></span>
+    const model = nameHTML(name) + (mark === '—' ? '' :
+      ` <span>${recommended ? '<i class="star">★</i>' : ''}${mark}</span>`);
+    return `<div class="te-where-session" role="row"><span role="rowheader">${nameHTML(title, 'b')}
+      <small class="te-where-tool">${selected ? '' : brand(row)}${nameHTML(tool)}</small></span>
       <small class="te-where-status" role="cell">${running ? '<i aria-hidden="true"></i>' + words.running +
         (elapsed ? `<span>${html(elapsed)}</span>` : '') : elapsed ? html(words.last.replace('{at}', elapsed)) : '—'}</small>
       <small class="te-where-model" role="cell">${model}</small><strong class="te-reading-clip" role="cell"
@@ -104,7 +106,7 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
     name: projectName(project.kind, project.label, false), tokens: project.tokens, sessions: project.sessions, span: '',
   })) : [...projectRows.values(), ...scoped.values()];
   const projects = projectReadings.sort(largest).map(project =>
-    `<li><b title="${html(project.name)}">${html(project.name)}</b><small>${html(count(project.sessions))}${project.span ? ` · ${html(project.span)}` : ''}</small>
+    `<li>${nameHTML(project.name, 'b')}<small>${html(count(project.sessions))}${project.span ? ` · ${html(project.span)}` : ''}</small>
       <strong>${tokenHTML(project.tokens)}</strong></li>`);
   const sessionCount = scopedRanking ? selection?.sessionCount ?? 0 : sessionList.length;
   const otherSessions = scopedRanking ? sessionCount > sessionList.length : !!usage?.otherSessions.count;

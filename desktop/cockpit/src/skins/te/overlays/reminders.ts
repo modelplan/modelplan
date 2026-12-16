@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { cautionEpisode } from '../../../caution-ack.js';
 import { cautionItems, readWindows, type CautionItem } from '../../../caution.js';
 import { teCommonWords, teDuration } from '../../../strings/te/common.js';
 import { teQuotaWords } from '../../../strings/te/quota.js';
@@ -21,9 +22,23 @@ export function paintReminderKey(c: TE, now: number) {
     reminderKey.dataset.locale = c.appearance.locale;
   }
   reminderKey.setAttribute('aria-label', unreadCount ? `${alertsLabel} · ${unreadLabel}` : alertsLabel);
+  if (reminderKey.dataset.unread === '0' && unreadCount > 0 && c.active && !c.alerts &&
+      c.root.dataset.tourStep === undefined && c.root.dataset.reduceMotion !== 'true' &&
+      performance.now() - (c.lastReminderGlow ?? -Infinity) >= 2000 &&
+      performance.now() - (c.wokeAt ?? -Infinity) >= 10_000) {
+    c.lastReminderGlow = performance.now();
+    reminderKey.querySelector('.te-reminder-lamp')?.animate(
+      [{ boxShadow: '0 0 0 0 rgb(246 246 242 / .65)' }, { boxShadow: '0 0 0 7px rgb(246 246 242 / 0)' }],
+      { duration: 500 });
+  }
   reminderKey.dataset.unread = String(unreadCount);
   reminderKey.setAttribute('aria-pressed', String(c.alerts));
   reminderKey.title = c.alerts ? reminderWords.close : unreadLabel;
+  if (!c.alerts || !c.active) c.shownReminders = undefined;
+  else {
+    const unread = reminders.filter(item => c.reminderMemory.isUnread(item.stable)).map(cautionEpisode);
+    c.shownReminders = new Set(c.shownReminders ? unread.filter(id => c.shownReminders!.has(id)) : unread);
+  }
   return { reminders, unreadCount, unreadLabel };
 }
 

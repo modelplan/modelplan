@@ -555,7 +555,7 @@ test('Signed Deck redesign: use a tighter specialty in its own quota column and 
   await expect(windows).toHaveCSS('outline-style', 'solid');
 });
 
-test('Signed Deck redesign: a name and plan line use the empty 5-hour cell beside them and truncate only beside a reading', async ({ page }) => {
+test('Deck Quota bounds a name and plan even when the 5-hour cell is empty', async ({ page }) => {
   const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', reduceMotion: true } });
   const data = quotaHomeDesignFixture();
   const [empty, full] = data.projection.rows;
@@ -567,10 +567,9 @@ test('Signed Deck redesign: a name and plan line use the empty 5-hour cell besid
   expect(await receive('display', { data })).toBe(true);
   const fits = row => row.locator('.te-reading-name, strong small').evaluateAll(nodes => nodes.map(node => node.scrollWidth <= node.clientWidth));
   const rows = page.locator('.te-quota-home-row');
-  expect(await fits(rows.nth(0))).toEqual([true, true]);
+  expect(await fits(rows.nth(0))).toEqual([false, false]);
   expect(await fits(rows.nth(1))).toEqual([false, false]);
-  await expect(rows.nth(0)).toHaveClass(/te-home-first-empty/);
-  await expect(rows.nth(1)).not.toHaveClass(/te-home-first-empty/);
+  await expect(rows.nth(0).locator('.te-reading-name')).toHaveAttribute('title', 'Antigravity Extended');
 });
 
 test('Signed Deck redesign: the Chinese page-two title leaves 8 pt before the first column header', async ({ page }) => {

@@ -45,6 +45,14 @@ export interface TE {
   page: number;
   scope: string;
   alerts: boolean;
+  shownReminders?: ReadonlySet<string>;
+  lastReminderGlow?: number;
+  wokeAt?: number;
+  tapeLearned?: boolean;
+  lastDialKey?: number;
+  tapePointer?: { x: number; y: number };
+  readingIndicator?: boolean;
+  userRead?: boolean;
   more: boolean;
   hostScope: string;
   hostScopeRevision: number;

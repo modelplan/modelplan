@@ -4,6 +4,7 @@ import Metal
 import ModelPlanCockpitWeb
 import ModelPlanShellInterface
 import ModelPlanTEShell
+import QuartzCore
 import WebKit
 
 @MainActor final class NativeDeckMount: NSView, CockpitDeckMount {
@@ -55,6 +56,10 @@ import WebKit
         controls.bundle = bundle
         controls.surface = deck
         controls.presentation = appearance
+        controls.tierAtPoint = { [weak self] point in
+            guard let self, self.input.parts["knob"]?.enabled == true else { return nil }
+            return self.input.tier(at: point)
+        }
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { nil }
@@ -95,6 +100,7 @@ import WebKit
         lastFrame = nil
         controls.legends = []
         controls.range = nil
+        controls.clearAlertPulse()
         controls.currentTier = nil
         controls.recommendedTier = nil
         controls.disabled = []
@@ -113,6 +119,13 @@ import WebKit
         controls.recommendedTier = frame.currentTier == nil ? nil : frame.recommendedTier
         controls.disabled = Set(frame.disabled.map(\.partId))
         input.update(frame, previous: previous)
+        if let previous, previous.context == frame.context, previous.viewRevision == frame.viewRevision,
+           previous.lamps.first(where: { $0.partId == "key-alert-lamp" })?.state == .off,
+           frame.lamps.first(where: { $0.partId == "key-alert-lamp" })?.state == .white,
+           !controls.disabled.contains("key-alert"), window?.isVisible == true,
+           !presentation.reduceMotion, !presentation.teMotionOff {
+            controls.pulseAlert()
+        }
     }
 
     func paint(_ frame: HardwareFrame) {
@@ -153,6 +166,67 @@ import WebKit
         return hit === self ? nil : hit
     }
 
+    var tierAtPoint: ((CGPoint) -> TEEffortLevel?)?
+    private var tierTracking: NSTrackingArea?
+    private var hoveredTier: TEEffortLevel? { didSet { if hoveredTier != oldValue { needsDisplay = true } } }
+    private var lastAlertPulse: CFTimeInterval = -.infinity
+    private var alertWakeTime: CFTimeInterval = -.infinity
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tierTracking { removeTrackingArea(tierTracking) }
+        let tracking = NSTrackingArea(rect: .zero,
+            options: [.inVisibleRect, .activeInKeyWindow, .mouseEnteredAndExited, .mouseMoved],
+            owner: self, userInfo: nil)
+        addTrackingArea(tracking)
+        tierTracking = tracking
+    }
+
+    override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
+    override func mouseMoved(with event: NSEvent) {
+        hoveredTier = tierAtPoint?(convert(event.locationInWindow, from: nil))
+    }
+    override func mouseExited(with event: NSEvent) { hoveredTier = nil }
+
+    func suppressAlertAfterWake() { alertWakeTime = CACurrentMediaTime() }
+
+    func clearAlertPulse() {
+        layer?.sublayers?.first { $0.name == "alert-pulse" }?.removeFromSuperlayer()
+    }
+
+    func pulseAlert() {
+        let now = CACurrentMediaTime()
+        guard now - lastAlertPulse >= 2, now - alertWakeTime >= 10, let layer,
+              let lamp = surface?.parts.first(where: { $0.id == "key-alert-lamp" }) else { return }
+        lastAlertPulse = now
+        let rect = lamp.rect
+        let center = CGPoint(x: rect.x + rect.w / 2, y: rect.y + rect.h / 2)
+        let halo = CAShapeLayer()
+        halo.name = "alert-pulse"
+        halo.frame = CGRect(x: center.x - 8, y: center.y - 8, width: 16, height: 16)
+        halo.fillColor = NSColor.clear.cgColor
+        halo.strokeColor = NSColor(white: 0.96, alpha: 0.65).cgColor
+        halo.lineWidth = 1
+        halo.opacity = 0
+        let lens = CGRect(x: 8 - rect.w / 2, y: 8 - rect.h / 2, width: rect.w, height: rect.h)
+        let spread = CABasicAnimation(keyPath: "path")
+        spread.duration = 0.5
+        spread.fromValue = CGPath(ellipseIn: lens, transform: nil)
+        spread.toValue = CGPath(ellipseIn: lens.insetBy(dx: -7, dy: -7), transform: nil)
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.duration = 0.5
+        fade.fromValue = 1
+        fade.toValue = 0
+        let pulse = CAAnimationGroup()
+        pulse.animations = [spread, fade]
+        pulse.duration = 0.5
+        layer.addSublayer(halo)
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { halo.removeFromSuperlayer() }
+        halo.add(pulse, forKey: "alert-pulse")
+        CATransaction.commit()
+    }
+
     var currentTier: HardwareTier? { didSet { if currentTier != oldValue { needsDisplay = true } } }
     private var marks = [String: DeckMark]()
 
@@ -184,7 +258,10 @@ import WebKit
                 let code = part.id.dropFirst("tier-lamp-".count).uppercased()
                 guard let i = TEEffortLevel(code: code)?.rawValue else { continue }
                 let current = currentTier?.rawValue == code
-                let color = dark ? (current ? B.current : B.tier) : (current ? S.current : S.tier)
+                let hovering = hoveredTier?.code == code && !disabled.contains("knob") &&
+                    !disabled.contains("knob-tier-" + code.lowercased())
+                let hoverInk: [Double] = [28, 29, 31]
+                let color = hovering ? hoverInk : (dark ? (current ? B.current : B.tier) : (current ? S.current : S.tier))
                 DeckLine(code, P.tierSize, P.semibold, color, P.tierTracking)
                     .draw(ctx, P.tierX[i], P.tierBaseline[i], align: P.tierAlign[i])
                 if recommendedTier?.rawValue == code {

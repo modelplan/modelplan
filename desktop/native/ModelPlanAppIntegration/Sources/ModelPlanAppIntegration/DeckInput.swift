@@ -210,6 +210,7 @@ struct DeckTierTarget {
     private var timer: Timer?
     private var observers: [NSObjectProtocol] = []
     private var sleepObserver: NSObjectProtocol?
+    private var wakeObserver: NSObjectProtocol?
     private var disabled = Set<String>()
 
     private var page: WKWebView? { deck.lcd.subviews.first as? WKWebView }
@@ -237,6 +238,7 @@ struct DeckTierTarget {
     deinit {
         timer?.invalidate()
         if let sleepObserver { NSWorkspace.shared.notificationCenter.removeObserver(sleepObserver) }
+        if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
         for token in observers { NotificationCenter.default.removeObserver(token) }
     }
 
@@ -325,13 +327,18 @@ struct DeckTierTarget {
                 view.setAccessibilityValue(TEControlStrings.leverValue(lever.selected, lang))
             default:
                 let brand = id.hasPrefix("key-sub-") ? legend?.icon : nil
-                var name = [legend?.text, brand, legend?.detail].compactMap { $0 }.joined(separator: " ")
+                let joinedLegend = legend?.text?.replacingOccurrences(of: "-\n", with: "-")
+                let modelName = id.hasPrefix("key-model-") ? joinedLegend?.replacingOccurrences(of: "\n", with: " ") : nil
+                var name = [modelName ?? legend?.text, brand, legend?.detail].compactMap { $0 }.joined(separator: " ")
                 if name.isEmpty, id.hasPrefix("key-model-"), let index = Int(id.dropFirst("key-model-".count)) {
                     let section = deck.controls.legends.first { $0.partId == "key-page-models" }?.text
                     name = [section, String(index)].compactMap { $0 }.joined(separator: " ")
                 }
                 if name.isEmpty, id == "key-model-more" { name = TEControlStrings.moreModelsLabel(lang) }
                 view.setAccessibilityLabel(name)
+                if id.hasPrefix("key-model-") {
+                    view.toolTip = modelName
+                }
                 view.setAccessibilityValue(frame.lamps.contains { $0.partId == id + "-lamp" && $0.state == .orange } ? 1 : 0)
             }
         }
@@ -614,6 +621,11 @@ struct DeckTierTarget {
             refresh()
             return true
         }
+        if down, key == "Escape", deck.lastFrame?.disabled.contains(where: { $0.partId == "key-alert" }) == true {
+            if held != nil { cancel(.escape) }
+            send(.key(.init(key: "Escape", code: "Escape", modifiers: [], isRepeat: event.isARepeat)))
+            return true
+        }
         if down, key == "Escape", held != nil { cancel(.escape); return true }
         if !command && inLCD && key != "Escape" && !(key == "Tab" && focused != "lcd-main") { return false }
         if flags.contains(.control) || flags.contains(.function) && key.count == 1 { return false }
@@ -676,6 +688,10 @@ struct DeckTierTarget {
         sleepObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification,
             object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.cancel(.systemSleep) }
+            }
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification,
+            object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.deck.controls.suppressAlertAfterWake() }
             }
     }
 }

@@ -69,7 +69,7 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
   let touring = false, beforeTour: string | undefined;
 
   const locked = () => c.root.dataset.tourStep !== undefined;
-  const available = (button: HTMLButtonElement) => c.active && !locked() && !button.disabled;
+  const available = (button: HTMLButtonElement) => c.active && c.tour.allows(button) && !button.disabled;
 
   function lamps(): HardwareLamp[] {
     const list: HardwareLamp[] = [];
@@ -87,14 +87,16 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
 
   function disabled(): HardwareDisabledPart[] {
     const words = teHardwareWords[c.appearance.locale];
-    if (locked()) return [...parts.keys(), 'range-lever'].map(partId => ({ partId, reason: words.tour }));
+
     const waiting = !c.models.length && c.rows.some(row => row.consent);
     const list: HardwareDisabledPart[] = [];
     for (const [partId, button] of parts) {
+      if (!c.tour.allows(button)) { list.push({ partId, reason: words.tour }); continue; }
       if (!button.disabled) continue;
       list.push({ partId, reason: lockedKeyReason(c, button) ||
         (waiting ? words.locked : partId === KNOB ? words.noTiers : words.noMoreModels) });
     }
+    if (locked() && !c.tour.allows(c.buttons('te-range-key')[0])) list.push({ partId: 'range-lever', reason: words.tour });
     if (!dial.disabled) tierKeys.forEach((button, index) => {
       if (button.disabled) list.push({ partId: 'knob-tier-' + tiers[index][0].toLowerCase(), reason: words.noTier });
     });
@@ -217,7 +219,7 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
         return true;
       case 'slider': {
         const range = COCKPIT_RANGES[event.position];
-        if (event.phase === 'committed' && range && (range !== c.range || c.tapeBaseRange !== null) && c.active && !locked()) c.act(range);
+        if (event.phase === 'committed' && range && (range !== c.range || c.tapeBaseRange !== null) && available(c.buttons('te-range-key')[event.position])) c.act(range);
         return true;
       }
       case 'key': if (c.active) press(event); return true;

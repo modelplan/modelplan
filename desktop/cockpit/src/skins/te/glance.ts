@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { nameHTML } from './label.js';
 import { effectiveAt } from '../../calendar-data.js';
 import { estCostText } from '../../prototype-cost.js';
 import { withoutConfirmedAnnouncements } from '../../reset-events.js';
@@ -105,7 +106,7 @@ function nextEventLine(c: TE, rows: readonly QuotaRow[], selected: QuotaRow | un
   const ordered = events.sort((a, b) => a.at - b.at);
   if (allBlocked) {
     const restore = ordered.find(event => event.kind === 'restore');
-    return html(restore ? words.earliest(c.local(restore.row.row.name), stamp(restore)) : words.unavailable);
+    return restore ? nameHTML(words.earliest(c.local(restore.row.row.name), stamp(restore))) : html(words.unavailable);
   }
   if (!ordered.length) {
     return html(words.none(teTapeWords[locale].sevenDays, false));
@@ -120,9 +121,9 @@ function nextEventLine(c: TE, rows: readonly QuotaRow[], selected: QuotaRow | un
   const windowEvent = kind === 'forecast' || kind === 'reset';
   const detail = (windowEvent ? words[kind](window, time) : words[kind](time)) + pageNote;
   const short = windowEvent ? ` data-compact="${html(words[kind]('', time) + pageNote)}" title="${html(detail)}"` : '';
-  const name = selected ? '' : c.local(event.row.row.name) + ' ';
+  const name = selected ? '' : c.local(event.row.row.name);
   const mark = event.kind === 'forecast' ? '····' : event.kind === 'announced' ? '◇' : event.kind === 'confirmed' ? '◆' : '│';
-  return `<i aria-hidden="true">${mark}</i><b>${html(name)}</b><span data-estimate="${priority(event) > 0}"${short}>${html(detail)}</span>`;
+  return `<i aria-hidden="true">${mark}</i>${name ? nameHTML(name, 'b') + ' ' : ''}<span data-estimate="${priority(event) > 0}"${short}>${html(detail)}</span>`;
 }
 
 /** D757: the compact screen has one next event and a read-only strip for the open bank. */

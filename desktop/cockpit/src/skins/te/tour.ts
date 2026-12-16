@@ -7,8 +7,18 @@ type Locale = keyof typeof teTourWords;
 const highlights = [[14, 46, 88, 370], [14, 414, 340, 52],
   [430, 404, 150, 124], [104, 344, 460, 70], [478, 14, 88, 36]] as const;
 
-export function mountTETour(root: HTMLElement, screen: HTMLElement, complete: () => void, signal: AbortSignal) {
-  const masked = [...root.children].filter(node => node !== screen).concat([...screen.children]);
+const interactive = [
+  '[data-role=te-all],[data-role=te-subscription],[data-role=te-next]',
+  '[data-role=te-page-key]',
+  '[data-role=te-dial],[data-role=te-detent-key]',
+  '[data-role=quota-tape]',
+  '[data-role=te-close]',
+] as const;
+
+export function mountTETour(root: HTMLElement, screen: HTMLElement, save: () => () => void,
+  repaint: () => void, complete: () => void, signal: AbortSignal) {
+  let restore: (() => void) | undefined;
+  const controls = [...root.querySelectorAll<HTMLButtonElement>('button[data-act]')];
   const shade = document.createElement('i');
   const border = document.createElement('i');
   shade.className = 'te-tour-shade';
@@ -18,16 +28,19 @@ export function mountTETour(root: HTMLElement, screen: HTMLElement, complete: ()
   const guide = document.createElement('section');
   guide.className = 'te-tour';
   guide.setAttribute('role', 'dialog');
-  guide.setAttribute('aria-modal', 'true');
+
   let previous: HTMLElement | null = null;
   let locale: Locale = 'en', step = 0, handled = false;
 
+  const allows = (element: Element) => !guide.isConnected || !!element.closest(interactive[step]);
   function paint() {
     const words = teTourWords[locale];
     const [title, line, detail] = words.steps[step];
     const spot = highlights[step];
     // The step attribute counts from 1 (the stylesheet's per-step layout is keyed to it).
     guide.dataset.step = root.dataset.tourStep = String(step + 1);
+    controls.forEach(button => { button.inert = !allows(button); });
+    screen.querySelector<HTMLElement>('.te-top')!.inert = true;
     guide.setAttribute('aria-label', words.label);
     const forward = step === highlights.length - 1 ? words.finish : words.next;
     const progress = words.progress.replace('{n}', String(step + 1)).replace('{total}', String(highlights.length));
@@ -42,6 +55,7 @@ export function mountTETour(root: HTMLElement, screen: HTMLElement, complete: ()
     for (const node of [shade, border]) {
       [node.style.left, node.style.top, node.style.width, node.style.height] = spot.map(value => `${value}px`);
     }
+    repaint();
     guide.querySelector('h2')?.focus({ preventScroll: true });
   }
 
@@ -51,7 +65,11 @@ export function mountTETour(root: HTMLElement, screen: HTMLElement, complete: ()
     shade.remove();
     border.remove();
     delete root.dataset.tourStep;
-    masked.forEach(element => element.removeAttribute('inert'));
+    controls.forEach(button => { button.inert = false; });
+    screen.querySelector<HTMLElement>('.te-top')!.inert = false;
+    const saved = restore;
+    restore = undefined;
+    saved?.();
     previous?.focus({ preventScroll: true });
     previous = null;
   }
@@ -74,14 +92,16 @@ export function mountTETour(root: HTMLElement, screen: HTMLElement, complete: ()
   function key(event: TEKey): boolean {
     if (!guide.isConnected || event.metaKey && event.key.toLowerCase() === 'w') return false;
     if (event.key === 'Tab') {
-      const buttons = [...guide.querySelectorAll('button')];
+      const buttons = [...root.querySelectorAll<HTMLElement>('button:not(:disabled), [data-role=quota-tape]')]
+        .filter(node => (guide.contains(node) || allows(node)) && node.getClientRects().length && getComputedStyle(node).visibility === 'visible');
       const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
       const next = event.shiftKey ? (index <= 0 ? buttons.length - 1 : index - 1) : (index + 1) % buttons.length;
       event.preventDefault(); buttons[next].focus();
       return true;
     }
-    if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return true;
-    if (event.key === 'Escape') finish();
+    if (event.key === 'Escape' && !event.repeat) finish();
+    else if (event.target instanceof Element && allows(event.target)) return false;
+    else if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return true;
     else if (event.key === 'ArrowLeft') back();
     else if (event.key === 'ArrowRight' || event.key === 'Enter' && !(event.target instanceof HTMLButtonElement)) next();
     else return true;
@@ -94,7 +114,7 @@ export function mountTETour(root: HTMLElement, screen: HTMLElement, complete: ()
   }, { capture: true, signal });
 
   return {
-    key,
+    key, allows,
     show(ready: boolean, requested: boolean, language: Locale) {
       if (!requested) handled = false;
       if (!ready || !requested) { close(); return; }
@@ -105,7 +125,7 @@ export function mountTETour(root: HTMLElement, screen: HTMLElement, complete: ()
       }
       locale = language; step = 0;
       previous = document.activeElement instanceof HTMLElement && root.contains(document.activeElement) ? document.activeElement : null;
-      masked.forEach(element => element.setAttribute('inert', ''));
+      restore = save();
       root.append(shade, border);
       screen.append(guide);
       paint();
