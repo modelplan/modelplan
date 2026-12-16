@@ -1218,7 +1218,7 @@ test('b15-design-followups #1771: a subscription with only a 5-hour window keeps
   await page.keyboard.press('1');
   const lanes = page.locator('[data-role=quota-tape] [data-role=tape-lane]');
   await expect(lanes).toHaveCount(1);
-  await expect(lanes.first().locator('.te-tape-track > span')).not.toHaveCount(0);
+  await expect(lanes.first().locator('.te-tape-track rect')).not.toHaveCount(0);
 });
 
 test('TE an exhausted window opens its gap without switching the subscription', async ({ page }) => {
