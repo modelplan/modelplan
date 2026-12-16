@@ -2,7 +2,7 @@
 import { cardFacts } from '../../../calendar-data.js';
 import { moneyText } from '../../../prototype-data-adapter.js';
 import { teCommonWords, tePageNames, teRangeNames } from '../../../strings/te/common.js';
-import { teEarlyRunOut, teEdgeWords, teGlanceConclusion, teHomeQuotaWords, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teTapeWords, teWindowPeriod } from '../../../strings/te/quota.js';
+import { teEarlyRunOut, teEdgeWords, teGlanceConclusion, teTapeWeekdayWidth, teHomeQuotaWords, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teTapeWords, teWindowPeriod } from '../../../strings/te/quota.js';
 import { glanceConclusion, glanceRowHTML } from '../glance.js';
 import { compare } from '../overlays/comparison.js';
 import { consentLocationsHTML, consentPanel } from '../overlays/consent.js';
@@ -42,12 +42,13 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
   const label = showLabel ? c.local(window.wire.label) : '';
   const unit = /^\d+$/.test(number) ? '%' : '';
   const gap = !c.glance && !c.tapeOffset && gapStart(window, row, now) !== null;
+  const recoveredOverage = !c.glance && !row.stale && window.full && window.remaining === 0 && remaining === 100;
   const reading = `<b${unit ? '' : ' class="te-used-up"'}><span data-role="reading-number">${html(number)}<sup>${unit}</sup></span></b>`;
   const readingButton = gap ? `<button type="button" class="te-gap-reading" data-act="quota-gap"
     data-gap-row="${html(row.id)}" data-gap-window="${html(window.wire.id)}"
     aria-label="${html(teEdgeWords[c.appearance.locale].inspect + ' · ' + c.local(row.row.name) + ' · ' + c.local(window.wire.label) + ' · ' + number + unit)}"
     aria-pressed="${c.gap?.row === row.id && c.gap.window === window.wire.id}">${reading}</button>` : reading;
-  return `<span class="te-value${emphasized ? '' : ' te-secondary'}" data-role="quota-value" data-reading="${html(row.id + ':' + window.wire.id)}"
+  return `<span class="te-value${emphasized || recoveredOverage ? '' : ' te-secondary'}" data-role="quota-value" data-reading="${html(row.id + ':' + window.wire.id)}"
       data-remaining="${remaining}" data-reset="${window.reset}">
       <span class="te-reading-clip">${readingButton}${compactWindow ? `<small class="te-window-name" title="${html(compactWindow)}">${html(compactWindow)}</small>` : ''}
       ${window.runOut && !c.tapeOffset ? '<i class="te-badge te-warning">!</i>' : ''}</span>
@@ -171,21 +172,23 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
     const bank = Math.floor(c.rows.indexOf(event.row) / PAGE_SIZE);
     return name(event.row) + ' ' + detail + (!selected && bank !== c.page ? events.page(bank + 1) : '');
   })();
-  const heading = c.tapeOffset ? words.previewAt(c.shortTime(now + plateOffset(c))) + (eventText ? ' · ' + eventText : '') :
-    eventText || fallback;
+  const previewAt = c.tapeOffset ? new Date(now + plateOffset(c)) : null;
+  const stamp = previewAt ? previewAt.toLocaleDateString(locale, { weekday: teTapeWeekdayWidth[locale] }) + ' ' +
+    c.shortTime(previewAt.getTime()) : '';
+  const preview = teCommonWords[locale].previewBadge.trimEnd();
+  const heading = previewAt ? [preview + ' ' + stamp, eventText].filter(Boolean).join(' · ') : eventText || fallback;
+  const headingHTML = previewAt ? `<span class="te-tape-preview">${preview} <span class="te-tape-plate">${html(stamp)}</span></span>${eventText ? ' · ' + html(eventText) : ''}` :
+    html(heading);
   const navigation = `<span class="te-tape-event-controls">
-      <button type="button" data-act="tape-previous" aria-label="${words.previousEvent}"${c.tapeOffset ? '' : ' disabled'}>◀</button>
-      <button type="button" data-act="tape-next" aria-label="${words.nextEvent}"${next ? '' : ' disabled'}>▶</button></span>`;
-  const previewPlate = c.tapeOffset ? `<div class="te-tape-preview"><span class="te-badge">${teCommonWords[c.appearance.locale].previewBadge}${html(new Date(now + plateOffset(c)).toLocaleString(c.appearance.locale,
-    { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false }))}${canPush(c) ? '<i class="te-tape-more" aria-hidden="true">›</i>' : ''}</span>
-      <button type="button" class="te-outline" data-act="tape-now">${teQuotaWords[c.appearance.locale].backToNow}</button></div>` : '';
-  const detail = c.note || (c.tapeOffset ? teQuotaWords[c.appearance.locale].tapeEstimate :
-    urgent ? warning(c, urgent.row, urgent.window, now) : selected ? observe(c, selected, now) : '');
+      ${previewAt ? `<button type="button" class="te-tape-back" data-act="tape-now">${words.backToNow}</button>` : ''}
+      <button type="button" data-act="tape-previous" aria-label="${words.previousEvent}"${previewAt ? '' : ' disabled'}><i aria-hidden="true"></i></button>
+      <button type="button" data-act="tape-next" aria-label="${words.nextEvent}"${next ? '' : ' disabled'}><i aria-hidden="true"></i></button></span>`;
+  const detail = c.note || (!previewAt ? urgent ? warning(c, urgent.row, urgent.window, now) : selected ? observe(c, selected, now) : '' : '');
   const badge = urgent && !c.note && !c.tapeOffset ? '<span class="te-badge te-warning" aria-hidden="true">!</span>' : '';
   const names = !eventText && !c.tapeOffset && !selected && available.length ? available.map(row => availableName(c, row, now)) : null;
   const metered = available.at(-1) && payAsYouGo(c, available.at(-1)!, now);
-  return `<h2 class="te-quota-conclusion" title="${html(heading)}"${names ? ` data-available-names="${html(JSON.stringify(names))}"${metered ? ' data-metered-tail' : ''}` : ''}>${html(heading)}</h2>${navigation}${previewPlate}<p class="te-tape-note">${badge}${html(detail)}</p>` +
-    (c.model ? tapeHTML(c.model.data, visible, selected, now, c.range, c.appearance.locale, c.local, undefined, undefined, tapeView(c)) : '');
+  return `<h2 class="te-quota-conclusion" title="${html(heading)}"${names ? ` data-available-names="${html(JSON.stringify(names))}"${metered ? ' data-metered-tail' : ''}` : ''}>${headingHTML}</h2>${navigation}${detail ? `<p class="te-tape-note">${badge}${html(detail)}</p>` : ''}` +
+    (c.model ? tapeHTML(c.model.data, visible, selected, now, c.range, c.appearance.locale, c.local, undefined, undefined, { ...tapeView(c), strip: true, plate: stamp, more: canPush(c) }) : '');
 }
 
 type Reserve = ReturnType<typeof cardFacts>;

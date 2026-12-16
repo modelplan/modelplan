@@ -127,7 +127,10 @@ export function refresh(c: TE, deliveredAt: number) {
     }
     c.lower.dataset.html = lowerHTML;
     fitQuotaConclusion(c);
-    if (document.fonts.status === 'loading') void document.fonts.ready.then(() => fitQuotaConclusion(c));
+    if (document.fonts.status === 'loading') void document.fonts.ready.then(() => {
+      fitQuotaConclusion(c);
+      paintTapeCursor(c);
+    });
     if (tapeAction) {
       const control = c.lower.querySelector<HTMLButtonElement>(`[data-act="${tapeAction}"]:not(:disabled)`);
       (control ?? c.lower.querySelector<HTMLElement>('[data-role=quota-tape]'))?.focus({ preventScroll: true });
@@ -145,9 +148,8 @@ export function fitQuotaConclusion(c: TE) {
   if (c.glance) { fitGlanceConclusion(c.lower); return; }
   const heading = c.lower.querySelector<HTMLElement>('.te-quota-conclusion');
   if (!heading) return;
-  const preview = c.lower.querySelector<HTMLElement>('.te-tape-preview');
   const navigation = c.lower.querySelector<HTMLElement>('.te-tape-event-controls');
-  heading.style.marginInlineEnd = `${(preview?.offsetWidth ?? 0) + (navigation?.offsetWidth ?? 0) + 8}px`;
+  heading.style.marginInlineEnd = `${(navigation?.offsetWidth ?? 0) + 8}px`;
   if (!heading.dataset.availableNames) return;
   const names = JSON.parse(heading.dataset.availableNames) as string[];
   const paid = heading.hasAttribute('data-metered-tail') ? names.pop() : undefined;

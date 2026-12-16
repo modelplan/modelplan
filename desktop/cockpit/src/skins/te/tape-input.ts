@@ -112,17 +112,18 @@ export function resetTape(c: TE, glide = false) {
 }
 
 function fadePlate(c: TE) {
-  const plate = c.lower.querySelector<HTMLElement>('.te-tape-preview');
-  if (!plate || still(c)) return;
-  const copy = plate.cloneNode(true) as HTMLElement;
-  copy.inert = true;
-  copy.setAttribute('aria-hidden', 'true');
-  copy.style.top = `${c.lower.offsetTop + plate.offsetTop}px`;
-  copy.style.left = `${c.lower.offsetLeft + plate.offsetLeft}px`;
-  copy.style.right = 'auto';
-  c.screen.append(copy);
-  const animation = copy.animate([{ opacity: 1 }, { opacity: 0 }], 90);
-  void animation.finished.then(() => copy.remove(), () => copy.remove());
+  if (still(c)) return;
+  const screen = c.screen.getBoundingClientRect(), scale = screen.width / c.screen.offsetWidth;
+  if (!scale) return;
+  for (const plate of c.lower.querySelectorAll<HTMLElement>('.te-tape-preview .te-tape-plate, .te-tape-ruler-plate')) {
+    const box = plate.getBoundingClientRect(), copy = plate.cloneNode(true) as HTMLElement;
+    copy.setAttribute('aria-hidden', 'true');
+    Object.assign(copy.style, { position: 'absolute', pointerEvents: 'none',
+      top: `${(box.top - screen.top) / scale}px`, left: `${(box.left - screen.left) / scale}px`, bottom: 'auto' });
+    c.screen.append(copy);
+    const animation = copy.animate([{ opacity: 1 }, { opacity: 0 }], 90);
+    void animation.finished.then(() => copy.remove(), () => copy.remove());
+  }
 }
 
 function glideFrom(c: TE, x: number, duration: number, easing = 'cubic-bezier(.2,.8,.2,1)') {
@@ -224,6 +225,18 @@ export function paintTapeCursor(c: TE) {
   handle.hidden = position === null;
   handle.style.opacity = opacity;
   if (position !== null) handle.style.left = position * 100 + '%';
+  const plate = tape.querySelector<HTMLElement>('.te-tape-ruler-plate');
+  const ticks = tape.querySelectorAll<HTMLElement>('[data-role=tape-day]');
+  if (plate && position !== null) {
+    const width = plate.offsetWidth;
+    // Keep the stamp inside the ruler at an endpoint, where centering it would clip the arrow.
+    plate.style.left = `clamp(0px, calc(${position * 100}% - ${width / 2}px), calc(100% - ${width}px))`;
+    const { left, right } = plate.getBoundingClientRect();
+    for (const tick of ticks) {
+      const box = tick.getBoundingClientRect();
+      tick.style.visibility = box.right > left && box.left < right ? 'hidden' : '';
+    }
+  }
   const tip = tape.querySelector<HTMLOutputElement>('.te-tape-tip')!;
   tip.style.opacity = opacity;
   if (c.tapeHover !== null && !preview) {
@@ -343,7 +356,8 @@ export function wireTape(c: TE) {
     const tape = insideTape(c, event);
     if (!c.active || !event.isTrusted || event.button !== 0 || c.tapeDrag || !tape || (event.target as Element).closest('button')) return;
     const band = tapeBand(c);
-    if (!band || !canPreview(c)) return;
+    if (!band || !canPreview(c) || (tape.hasAttribute('data-strip') &&
+      (event.clientX < band.left || event.clientY < tape.getBoundingClientRect().top + 4 * band.scale))) return;
     wheelSettle?.cancel();
     if (c.tapeOffset && (event.target as Element).closest('.te-tape-now')) { resetTape(c, true); c.refresh(); return; }
     focusElement(c, tape);

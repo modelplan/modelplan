@@ -34,7 +34,7 @@ async function open(page, look = {}, customize = () => {}, fixture = 'normal') {
     }
   });
   const band = await page.locator('.te-tape-overlay').boundingBox();
-  const plate = page.locator('.te-tape-preview .te-badge');
+  const plate = page.locator('.te-tape-preview .te-tape-plate');
   return {
     receive, send, data, today, band, plate, y: band.y + 12,
     tape: page.locator('[data-role=quota-tape]'), line: page.locator('[data-role=tape-handle]'), ghost: page.locator('.te-range-ghost'),
@@ -50,11 +50,15 @@ async function open(page, look = {}, customize = () => {}, fixture = 'normal') {
     },
   };
 }
-const x = locator => locator.evaluate(element => element.getBoundingClientRect().x);
+const x = locator => locator.evaluate(element => {
+  const box = element.getBoundingClientRect();
+  return box.x + (element.matches('[data-role=tape-handle]') ? box.width / 2 : 0);
+});
 // Resolve the cursor and read its geometry in one browser task. The ruler renders new nodes during motion.
 const cursorX = page => page.evaluate(() => {
   const cursor = document.querySelector('[data-role=tape-handle]');
-  return cursor && !cursor.hidden ? cursor.getBoundingClientRect().x : null;
+  const box = cursor?.getBoundingClientRect();
+  return box && !cursor.hidden ? box.x + box.width / 2 : null;
 });
 
 test('a push at the end widens the range once, the moment and the faint line stay, Esc restores it', async ({ page }) => {
@@ -198,7 +202,7 @@ test('TS-02 the ruler uses local midnights and Mondays', async ({ browser }) => 
   const page = await browser.newPage({ timezoneId: 'UTC' });
   await open(page);
   const labels = page.locator('.te-tape-days [data-role=tape-day]');
-  await expect(labels).toHaveText(['12:00', '18:00', '四', '06:00']);
+  await expect(labels).toHaveText(['今天', '12:00', '18:00', '四', '06:00']);
   await page.locator('[data-act="7d"]').click();
   await expect(labels).toHaveText(['7天', '四', '五', '六', '日', '一', '二', '三']);
   await page.locator('[data-act="30d"]').click();
@@ -339,10 +343,31 @@ test('TS-01 four lanes align at 16 points and share the ruler origin', async ({ 
   const tracks = page.locator('.te-tape-track');
   const first = await tracks.nth(0).boundingBox(), second = await tracks.nth(1).boundingBox();
   expect(second.y - first.y).toBeCloseTo(16, 0);
-  expect(deck.band.height).toBeCloseTo(64, 0);
+  expect(deck.band.height).toBe(67);
+  expect(deck.band.width).toBe(338);
   expect(first.x).toBeCloseTo(deck.band.x, 0);
+  const glass = await page.locator('.te-screen').boundingBox();
+  expect(deck.band.x - glass.x - 4).toBe(104);
+  expect(deck.band.y - glass.y - 240).toBe(45);
+  const clock = deck.tape.getByText('12:00', { exact: true });
+  const tick = await clock.evaluate(label => {
+    const baseline = document.createElement('i');
+    baseline.style.display = 'inline-block';
+    label.append(baseline);
+    const y = baseline.getBoundingClientRect().top;
+    baseline.remove();
+    const { x, width } = label.getBoundingClientRect();
+    return { x: x + width / 2, y };
+  });
+  expect(tick.x - glass.x - 4).toBeCloseTo(104, 0);
+  expect(tick.y - glass.y - 240).toBe(42);
+  for (let index = 0; index < 4; index++) {
+    const track = await tracks.nth(index).boundingBox();
+    expect(track.y + track.height / 2 - glass.y - 240).toBe(56.5 + index * 16);
+  }
   const reset = await tracks.nth(0).locator('.te-tape-reset').first().boundingBox();
-  const centre = reset.x + 2;
+  const centre = reset.x + reset.width / 2;
+  expect(reset.height).toBe(13);
   expect(centre - first.x).toBeCloseTo(deck.band.width / 24, 0);
 });
 
@@ -398,28 +423,53 @@ test('TS-07 TS-09 a second push keeps its time and the final edge springs back',
   expect(await deck.moment()).toBe(monthMoment);
 });
 
-test('designer captures day and night in English and Chinese at Now and after the handoff', async ({ browser }) => {
+test('designer captures day and night in English and Chinese at Now, the right end and after the handoff', async ({ browser }) => {
   test.skip(!pictures, 'Set TE_TAPE_PICTURES to save designer captures');
-  test.setTimeout(60_000);
+  test.setTimeout(90_000);
   for (const theme of ['day', 'night']) {
     for (const locale of ['en', 'zh-CN']) {
       const page = await browser.newPage({ timezoneId: 'UTC', deviceScaleFactor: 2 });
-      const deck = await open(page, { theme, locale }, data => {
+      const deck = await open(page, { theme, locale, reduceMotion: false }, data => {
         data.projection.rows.find(row => row.id === 'zcode').name = { en: 'Z.ai Coding Max', zh: 'Z.ai Coding Max' };
       });
-      const shot = stage => page.screenshot({ path: `${pictures}/${theme}-${locale}-${stage}.png` });
+      const shot = async (stage, filenameLocale = locale) => {
+        // The headless WebKit clock can leave CSS transitions pending after the tape lands.
+        for (const selector of ['.te-range-thumb', '.te-range-ghost']) {
+          await page.locator(selector).evaluate(element => element.getAnimations().forEach(animation => animation.finish()));
+        }
+        if (stage !== 'now') await expect(deck.ghost).toHaveCSS('opacity', '0.55');
+        if (stage === 'seven-days') {
+          await expect(page.locator('.te-range-thumb')).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 80, 0)');
+        }
+        await page.screenshot({ path: `${pictures}/${theme}-${filenameLocale}-${stage}.png` });
+      };
       await expect(deck.plate).toHaveCount(0);
       await expect(deck.line).toBeHidden();
       await shot('now');
       await deck.reachEnd();
-      const moment = await deck.moment();
+      const moment = locale === 'en' ? 'Thu 12:00' : '四 12:00';
+      await expect(deck.plate).toHaveText(moment);
+      if ((theme === 'day' && locale === 'zh-CN') || (theme === 'night' && locale === 'en')) {
+        // The designer asked for English in the black capture, with the filename supplied by the brief.
+        await page.mouse.move(deck.band.x + deck.band.width + 24.9, deck.y);
+        await expect(deck.tape).toHaveAttribute('data-range', 'today');
+        await expect(page.locator('.te-tape-more')).toBeVisible();
+        await expect.poll(() => cursorX(page)).toBeCloseTo(deck.band.x + deck.band.width - 6, 0);
+        await shot('right-end', 'zh-CN');
+      }
       await page.mouse.move(deck.band.x + deck.band.width + 27, deck.y);
       await page.mouse.up();
       await expect(deck.tape).toHaveAttribute('data-range', '7d');
-      expect(await deck.moment()).toBe(moment);
+      await expect(deck.plate).toHaveText(moment);
+      await expect(deck.tape.locator('.te-tape-ruler-plate')).toHaveText(moment);
+      await expect(deck.tape.locator('.te-tape-ruler-plate')).toHaveCSS('height', '13px');
       await expect.poll(() => cursorX(page)).toBeCloseTo(deck.band.x + deck.band.width / 7, 0);
       await expect(deck.tape).toHaveCSS('opacity', '1');
-    await shot('seven-days');
+      await expect(page.locator('.te-tape-note')).toHaveCount(0);
+      const claude = page.getByRole('row').filter({ hasText: 'Claude Code' }).locator('[data-remaining="100"] b');
+      await expect(claude).toHaveCSS('color', 'rgb(240, 240, 236)');
+      await expect(claude).toHaveCSS('font-size', '19px');
+      await shot('seven-days');
       await page.close();
     }
   }

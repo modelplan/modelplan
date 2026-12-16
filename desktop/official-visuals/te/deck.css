@@ -229,6 +229,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 }
 /* D17 rsw17 track and thumb, as layered by D21 in D24. */
 .te-deck .te-range { position:absolute; left:var(--te-range-left); top:var(--te-range-top);
+  --te-range-shift:calc(var(--te-range-index,0) * var(--te-range-thumb-width));
   width:var(--te-range-width); height:var(--te-range-height); border-radius:var(--te-range-radius);
   background:var(--te-track); box-shadow:var(--te-range-track-shadow); display:flex }
 .te-deck .te-range .te-key { position:relative; flex:1; height:var(--te-range-height); padding:0;
@@ -238,13 +239,20 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-range-thumb { position:absolute; left:var(--te-range-inset); top:var(--te-range-inset);
   width:var(--te-range-thumb-width); height:var(--te-range-thumb-height); border-radius:var(--te-key-radius);
   background:var(--te-lever); box-shadow:var(--te-range-thumb-shadow); pointer-events:none;
-  transform:translateX(calc(var(--te-range-index,0) * var(--te-range-thumb-width)));
+  transform:translateX(var(--te-range-shift));
   transition:transform var(--te-range-motion) }
 .te-deck[data-reduce-motion=true] .te-range-thumb { transition:none }
 /* D875: the previewed moment on one fixed 0-3 stop scale, 1 x 4 at the lower edge of the slot. It shows; it is not a handle. */
-.te-deck .te-range-ghost { position:absolute; left:clamp(2.5px,calc(var(--te-range-inset) + var(--te-ghost,0) * var(--te-range-thumb-width) - .5px),240.5px);
+.te-deck .te-range-ghost {
+  --te-ghost-left:clamp(2.5px,calc(var(--te-range-inset) + var(--te-ghost,0) * var(--te-range-thumb-width) - .5px),240.5px);
+  position:absolute; left:var(--te-ghost-left);
   bottom:var(--te-range-inset); width:1px; height:4px; background:var(--te-range-label); opacity:0; pointer-events:none; transition:opacity 90ms }
-.te-deck .te-range-ghost[data-lever=true] { background:#fff }
+.te-deck[data-finish=silver] .te-range-ghost {
+  --te-thumb-start:calc(var(--te-range-inset) + var(--te-range-shift) - var(--te-ghost-left));
+  --te-thumb-end:calc(var(--te-thumb-start) + var(--te-range-thumb-width));
+  background:linear-gradient(90deg,#515254 var(--te-thumb-start),#fff var(--te-thumb-start) var(--te-thumb-end),#515254 var(--te-thumb-end));
+}
+.te-deck[data-finish=black] .te-range-ghost[data-lever=true] { background:#fff }
 .te-deck .te-range-ghost[data-on=true] { opacity:.55 }
 .te-deck[data-reduce-motion=true] .te-range-ghost { transition:none }
 .te-deck .te-screen { position:absolute; left:104px; top:52px; width:456px; height:360px; padding:4px;
@@ -430,12 +438,64 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-tape-tip, .te-deck .te-tape-help { position:absolute; bottom:100%; color:var(--te-muted);
   white-space:nowrap; background:var(--te-glass) }
 .te-deck .te-tape-help { right:0 }
-.te-deck .te-tape-event-controls { position:absolute; right:5px; top:3px; display:flex; gap:3px }
-.te-deck .te-tape-event-controls button { margin:0; width:17px; height:16px; padding:0; color:var(--te-ink);
-  border-color:var(--te-rule); background:transparent; font-size:9px }
-.te-deck .te-tape-event-controls button:disabled { color:var(--te-rule); cursor:default }
-.te-deck .te-tape-preview { position:absolute; right:45px; top:3px; background:var(--te-glass); padding-left:4px }
-.te-deck .te-tape-preview button { margin:0 0 0 4px }
+/* D759 strip coordinates start 4 pt into the lower glass. */
+.te-deck:not([data-tour-step]) .te-lower .te-time[data-strip] {
+  position:absolute; top:32px; left:30px; right:0; margin:0; padding:3px 6px 3.5px 0;
+  border-top:0;
+}
+.te-deck:not([data-tour-step]) .te-time[data-strip]::before {
+  content:''; position:absolute; inset:0 6px auto 0; height:1px; background:#222221;
+}
+.te-deck:not([data-tour-step]) .te-time[data-strip] .te-tape-days {
+  top:1px; margin-left:74px; height:17.5px; line-height:13px;
+}
+.te-deck:not([data-tour-step]) .te-time[data-strip] [data-tick-start] { left:-74px!important }
+.te-deck:not([data-tour-step]) .te-time[data-strip] .te-tape-lane { grid-template-columns:74px minmax(0,1fr) }
+.te-deck:not([data-tour-step]) .te-time[data-strip] .te-tape-lane > span { top:0; margin-inline-end:4px }
+.te-deck:not([data-tour-step]) .te-time[data-strip] .te-tape-track { top:0 }
+.te-deck:not([data-tour-step]) .te-time[data-strip] .te-tape-overlay { inset:17px 6px auto 74px; height:67px }
+.te-deck:not([data-tour-step]) .te-time[data-strip] .te-tape-overlay .te-tape-now {
+  top:3px; left:0; width:1px; height:64px;
+}
+.te-deck .te-time[data-strip] .te-tape-track > :is(.te-tape-available,.te-tape-metered) { background:#e9e9e5 }
+.te-deck .te-time[data-strip] .te-tape-track > :is(.te-tape-reset,.te-tape-retained-reset) {
+  top:-3px; width:3px; height:13px; margin-left:-1.5px; border:0; border-inline:1px solid var(--te-glass);
+  background-clip:padding-box; background-color:var(--te-ink);
+}
+.te-deck .te-time[data-strip] .te-tape-track > .te-tape-retained-reset { background-color:var(--te-muted) }
+.te-deck .te-time[data-strip] .te-tape-cursor[data-hover=false]::before {
+  content:''; position:absolute; inset:8px -1px 0;
+  background:repeating-linear-gradient(to bottom,var(--te-glass) 0 7px,transparent 7px 16px);
+  z-index:-1;
+}
+.te-deck .te-time[data-strip] .te-tape-cursor { isolation:isolate; transform:translateX(-50%) }
+.te-deck .te-time[data-strip] .te-tape-cursor[data-hover=false] { background:none }
+.te-deck .te-time[data-strip] .te-tape-cursor[data-hover=false]::after {
+  content:''; position:absolute; inset:0; background:var(--te-ink);
+}
+.te-deck .te-tape-event-controls { position:absolute; right:6px; top:8px; display:flex; gap:4px }
+.te-deck .te-tape-event-controls button {
+  position:relative; display:grid; place-items:center; margin:0; width:16px; height:16px; padding:0;
+  color:var(--te-ink); border-color:#3c3c3a; border-radius:2px; background:transparent;
+}
+.te-deck .te-tape-event-controls button::before { content:''; position:absolute; inset:-5px -3px }
+.te-deck .te-tape-event-controls button:not(:disabled):hover { border-color:var(--te-muted) }
+.te-deck .te-tape-event-controls button:not(:disabled):active { background:var(--te-empty) }
+.te-deck .te-tape-event-controls button:disabled { color:#3c3c3a; opacity:1; cursor:default }
+.te-deck .te-tape-event-controls button i {
+  width:5px; height:6px; background:currentColor; clip-path:polygon(0 0,100% 50%,0 100%);
+}
+.te-deck .te-tape-event-controls [data-act=tape-previous] i { transform:scaleX(-1) }
+.te-deck .te-tape-event-controls .te-tape-back { width:auto; min-width:56px; padding-inline:6px; font-weight:500; white-space:nowrap }
+.te-deck:lang(zh-CN) .te-tape-event-controls .te-tape-back { padding-inline:5px }
+.te-deck .te-lower:has(.te-time[data-strip]) .te-quota-conclusion { margin-top:4px }
+.te-deck .te-lower > .te-tape-note { position:absolute; top:21px; left:30px; right:6px; margin:0; height:11px; line-height:11px }
+.te-deck .te-tape-preview { display:inline-flex; align-items:center; gap:7px; vertical-align:baseline }
+.te-deck .te-tape-plate {
+  display:inline-block; height:13px; padding:0 6px; border-radius:2px;
+  color:#000; background:var(--te-ink); font:700 11px/13px var(--te-font); white-space:nowrap;
+}
+.te-deck .te-tape-ruler-plate { position:absolute; bottom:100%; z-index:1 }
 .te-deck .te-tape-more { font-style:normal; margin-left:4px }
 .te-deck .te-time[data-empty] { cursor:default }
 .te-deck .te-tape-voice { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap }
