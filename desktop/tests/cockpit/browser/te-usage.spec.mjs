@@ -98,6 +98,20 @@ test('D712 macrevd-1896-1: the outgoing Usage page is inert and has no live head
   // The old page keeps its drawn chart under the wipe.
   expect(await paint('.te-ghost [data-snapshot-role=te-usage-bar]')).toEqual(liveBars);
   expect(await paint('.te-ghost [data-snapshot-role=te-usage-trend]')).toEqual(liveTrends);
+  // The glass is clear during the wipe: above the wipe line only the new page shows, below it only the old one.
+  const shown = await page.evaluate(() => {
+    const visible = node => {
+      const box = node.getBoundingClientRect(), clip = getComputedStyle(node).clipPath.match(/^inset\(([^\s)]+)(?: [^\s)]+)?(?: ([^\s)]+))?/);
+      const cut = value => !value ? 0 : value.endsWith('%') ? parseFloat(value) / 100 * box.height : parseFloat(value);
+      const top = cut(clip?.[1]), bottom = cut(clip?.[2] ?? clip?.[1]);
+      return { top: box.top + top, bottom: box.bottom - bottom, height: box.height - top - bottom };
+    };
+    const pages = [...document.querySelectorAll('.te-screen > .te-top > *, .te-screen > .te-lower > *')];
+    return { next: pages.map(visible).filter(box => box.height > 0.5), old: [...document.querySelectorAll('.te-ghost')].map(visible).filter(box => box.height > 0.5) };
+  });
+  expect(shown.next.length).toBeGreaterThan(0);
+  expect(shown.old.length).toBeGreaterThan(0);
+  expect(Math.max(...shown.next.map(box => box.bottom))).toBeLessThanOrEqual(Math.min(...shown.old.map(box => box.top)) + 1);
   await expect(ghosts.first()).toHaveJSProperty('inert', true);
   await expect(glass).toHaveCSS('isolation', 'isolate');
   await expect(ghosts.first()).toContainText('Codex');

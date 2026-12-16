@@ -243,19 +243,32 @@ export function wipePage(c: TE, before: HTMLElement[] = []) {
   const fade = c.root.dataset.reduceMotion === 'true';
   const frame = c.screen.getBoundingClientRect();
   const height = frame.height || 1;
+  // When the wipe line crosses a box, as shares of the sweep over the screen, and how much of the box lies above the line then.
+  const crossing = (box: DOMRect) => {
+    const from = Math.min(1, Math.max(0, (box.top - frame.top) / height));
+    const to = Math.min(1, Math.max(from, (box.bottom - frame.top) / height));
+    const above = (at: number) => Math.min(100, Math.max(0, (frame.top + at * height - box.top) / (box.height || 1) * 100));
+    return { from, to, first: above(from), last: above(to) };
+  };
   const animations = [...c.top.children, ...c.lower.children].flatMap(element => {
-    if (element.classList.contains('te-ghost')) return [];
     const box = element.getBoundingClientRect();
     if (!box.height) return [];
     // Each piece uncovers while the wipe line crosses it, so together they read as one sweep over the screen.
-    const from = Math.min(1, Math.max(0, (box.top - frame.top) / height)), to = Math.min(1, Math.max(from, (box.bottom - frame.top) / height));
+    const { from, to, first, last } = crossing(box);
     return [element.animate(fade ? [{ opacity: 0 }, { opacity: 1 }] : [
       // The box is wider than the piece: the title's white bar stands 7 px outside it and must not be cut (designer, #1863).
-      { clipPath: 'inset(0 -30px 100% -30px)', offset: 0 }, { clipPath: 'inset(0 -30px 100% -30px)', offset: from },
-      { clipPath: 'inset(0 -30px 0 -30px)', offset: to }, { clipPath: 'inset(0 -30px 0 -30px)', offset: 1 }],
+      ...[[0, first], [from, first], [to, last], [1, last]].map(([offset, shown]) =>
+        ({ clipPath: `inset(0 -30px ${100 - shown!}% -30px)`, offset }))],
     // The prototype's own time and curve (D26 refresh()).
     fade ? { duration: 150, easing: 'ease-out' } : { duration: 170, easing: 'cubic-bezier(.2,.7,.2,1)' })];
   });
+  // The glass is clear during the wipe, so the old page must leave above the same line: the two pages never show at one place.
+  for (const { old } of ghosts) {
+    const { from, to, first, last } = crossing(old.getBoundingClientRect());
+    animations.push(old.animate([[0, first], [from, first], [to, last], [1, last]].map(([offset, gone]) =>
+      ({ clipPath: `inset(${gone}% -30px 0 -30px)`, offset })),
+    { duration: 170, easing: 'cubic-bezier(.2,.7,.2,1)', fill: 'forwards' }));
+  }
   c.screenMotion = { cancel: () => { animations.forEach(animation => animation.cancel()); clear(); } };
   Promise.all(animations.map(animation => animation.finished.catch(() => undefined))).then(clear);
 }
