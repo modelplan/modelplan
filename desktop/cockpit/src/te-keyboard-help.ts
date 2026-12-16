@@ -10,12 +10,7 @@ export function bindTEKeyboardHelp(root: HTMLElement, signal: AbortSignal) {
   });
   signal.addEventListener('abort', () => dialog.remove(), { once: true });
 
-  window.addEventListener('keydown', event => {
-    const nativeHelp = event.key === 'Alt' && !event.isTrusted;
-    const helpKey = event.key === '?' && event.isTrusted && !event.metaKey && !event.altKey && !event.ctrlKey;
-    if ((!nativeHelp && !helpKey) || event.repeat || root.inert || dialog.open) return;
-    event.preventDefault();
-
+  function open() {
     const locale = document.documentElement.lang.startsWith('zh') ? 'zh-CN' : 'en';
     const words = teKeyboardHelpWords[locale];
     const heading = document.createElement('h2');
@@ -36,5 +31,21 @@ export function bindTEKeyboardHelp(root: HTMLElement, signal: AbortSignal) {
     dialog.replaceChildren(heading, list, close);
     if (!dialog.isConnected) document.body.append(dialog);
     dialog.showModal();
+  }
+
+  window.addEventListener('keydown', event => {
+    const nativeHelp = event.key === 'Alt' && !event.isTrusted;
+    const helpKey = event.key === '?' && event.isTrusted && !event.metaKey && !event.altKey && !event.ctrlKey;
+    if ((!nativeHelp && !helpKey) || event.repeat || root.inert || dialog.open) return;
+    event.preventDefault();
+    open();
   }, { signal, capture: true });
+
+  // The native deck's keys arrive as te-hardware input, not as DOM keydowns: the same dialog opens and closes from them.
+  // 'escape' is cancelled when it closed the open dialog, so the page does nothing else with that key.
+  root.addEventListener('te-keyboard-help', event => {
+    const { detail } = event as CustomEvent<'open' | 'escape'>;
+    if (detail === 'open') { if (!root.inert && !dialog.open) open(); }
+    else if (dialog.open) { dialog.close(); event.preventDefault(); }
+  }, { signal });
 }

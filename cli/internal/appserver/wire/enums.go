@@ -188,6 +188,14 @@ const (
 	DecisionCompleted   RefreshDecisionReason = "completed"
 )
 
+type SystemSignalKind string
+
+const (
+	SignalWake            SystemSignalKind = "wake"
+	SignalNetworkLost     SystemSignalKind = "network_lost"
+	SignalNetworkReturned SystemSignalKind = "network_returned"
+)
+
 type MemberRefreshOutcome string
 
 const (

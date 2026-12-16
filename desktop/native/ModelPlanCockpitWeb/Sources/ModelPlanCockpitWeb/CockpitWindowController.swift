@@ -241,6 +241,11 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   public let bridge: CockpitBridgeState
   public var makeNativeDeck: ((CockpitAppearance) -> (any CockpitDeckMount)?)?
   private var deck: (any CockpitDeckMount)?
+  public var hasSubscriptions: () -> Bool = { false }
+  private var awaitingFirstReading: Bool {
+    deck != nil && !freshnessHasRendered && !detectedIdleWanted && hasSubscriptions()
+  }
+  public var hasNativeDeck: Bool { deck != nil }
   private var web: WKWebView?
   /// G3-55: set by the first main-frame navigation of this web view; later ones (Reload) are cancelled.
   private var pageLoadStarted = false
@@ -791,6 +796,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     if openedAt == nil { openedAt = ProcessInfo.processInfo.systemUptime }
     if web == nil, !bridge.disposed, !ending { build() }
     guard let panel = window else { return }
+    deck?.setInputSuspended(false)
     // G3-102: a page built or warmed while the shared session had another attachment opens at the session's level.
     panel.level = Self.level(detached: shellSession.detached)
     panel.collectionBehavior = Self.collectionBehavior(detached: shellSession.detached)
@@ -810,6 +816,8 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       }
       pullBackMostlyOffScreenOrigin()
       applyLayout()
+      // The catalogue may have arrived between a hidden load and the first open.
+      if deck != nil && !freshnessHasRendered { publishBusyShell() }
       publishPluginState()
       installOutsideMonitors()
       let target = panel.frame
@@ -1021,6 +1029,8 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     if usesTE, let mount = makeNativeDeck?(appearance) {
       deck = mount
       mount.install(view, in: root)
+      mount.nextPointer = { [weak self] in self?.delivery.hardware.nextPointerGen() ?? 0 }
+      panel.routeHardwareKey = { [weak mount] in mount?.routeKey($0) ?? false }
       delivery.hardware.connect(mount)
     } else {
       root.addSubview(view)
@@ -1305,7 +1315,9 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
         if let id = receiptWatchdog.currentID, !bridge.awaitsDeadlineReceipt(id) {
           receiptWatchdog.cancel()
         }
+        let wasWaiting = awaitingFirstReading
         freshnessHasRendered = true
+        if wasWaiting { publishBusyShell() }
         if shown, rendersSinceOpen < 2 {
           rendersSinceOpen += 1
           CockpitTimingLog.record("open rendered n=\(rendersSinceOpen) clickMs=\(CockpitTimingLog.sinceClick())")
@@ -1887,11 +1899,11 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   private var currentShell: CockpitShellState? {
     #if MODELPLAN_TEST_ONLY_SPI
     if let shell = verificationNoWindowShell {
-      return CockpitShellState(closed: shell.profile == .closed, attached: shell.attached, forcedClosed: shell.forcedClosed, tier: shell.tier, scope: shell.scope, range: shell.range, refreshing: memberRefreshActive, busy: engineBusy, updateAvailable: updateAvailable)
+      return CockpitShellState(closed: shell.profile == .closed, attached: shell.attached, forcedClosed: shell.forcedClosed, tier: shell.tier, scope: shell.scope, range: shell.range, refreshing: memberRefreshActive, busy: engineBusy || awaitingFirstReading, updateAvailable: updateAvailable)
     }
     #endif
     return layout?.shellState(attached: !shellSession.detached, scope: scope, range: range, refreshing: memberRefreshActive,
-                              busy: engineBusy, updateAvailable: updateAvailable, scopeRevision: scopeRevision)
+                              busy: engineBusy || awaitingFirstReading, updateAvailable: updateAvailable, scopeRevision: scopeRevision)
   }
   /// `behindPendingDisplay` (glm-959-1): send while a display receipt is still pending, as an uncorrelated change
   /// that derives no deadline, so the pending display's own deadline correlation is untouched.
@@ -2493,6 +2505,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   /// A press in another app (the global monitor). macrev2-1033-1: the switch intent is recorded synchronously, before
   /// the resign that click causes can reach the observer; the outside-press decision follows on the main actor as before.
   func globalPress(eventType: NSEvent.EventType) {
+    deck?.pointerPressed()
     userSwitchesAway()
     Task { @MainActor [weak self] in self?.outsidePress(NSEvent.mouseLocation, eventType: eventType, external: true) }
   }
@@ -2505,6 +2518,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   /// A press in one of this app's windows (the local monitor). D88: a press on a hint or help panel over the cockpit,
   /// or on the enlarged field it opened, does not close it.
   func localPress(in target: NSWindow?, at point: CGPoint, eventType: NSEvent.EventType, contextClick: Bool = false) {
+    deck?.pointerPressed()
     if let id = target?.identifier, id == Self.helpOverlayIdentifier || id == Self.fieldWindowIdentifier { return }
     outsidePress(point, eventType: eventType, contextClick: contextClick)
   }
@@ -2584,6 +2598,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   }
   public func closeAnimated() {
     guard !ending, !freezeInProgress, closeTask == nil else { return }
+    deck?.setInputSuspended(true)
     timing(transitionTiming.beginClose())
     fadeEntranceTiming = nil
     freshnessDriver.hide(); bridge.cancelDeadlineReports(); pendingFreshnessReason = nil
@@ -2887,6 +2902,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   }
   public func discard() {
     guard !ending else { return }
+    deck?.setInputSuspended(true)
     porthole?.discard(); porthole = nil
     // Spec item 1: a late monitor or observer event cannot start a close during teardown.
     dismissal.disarm(); menuTrackingHold = nil; menuTrackingDepth = 0; endWidgetPress()
