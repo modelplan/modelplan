@@ -40,12 +40,22 @@ type failureRecord struct {
 // Signal applies one report from the app. It may arrive with the handshake or later.
 func (s *RefreshScheduler) Signal(signal wire.SystemSignal) {
 	// The route or the system proxy may have changed with a wake or a network report. The hook only
-	// makes the next request read the settings again; it never touches the queue, so a read held
-	// back keeps its place and runs once. It runs first, before the hold is released and the worker
-	// woken, so that read cannot start with the old proxy.
-	if s.config.NetworkChanged != nil {
+	// makes the next request read the settings again, and it can wait (scutil takes up to 2 s). No
+	// read may start between the signal and the point where its hold is installed and the old
+	// proxy dropped (CR-1871-proxy-2), so the order depends on the signal. A return releases a hold:
+	// drop the proxy first, then release. A wake or a loss installs one: install it, then drop.
+	// Never under the lock.
+	releases := signal.Kind == wire.SignalNetworkReturned
+	if releases && s.config.NetworkChanged != nil {
 		s.config.NetworkChanged()
 	}
+	s.applySignal(signal)
+	if !releases && s.config.NetworkChanged != nil {
+		s.config.NetworkChanged()
+	}
+}
+
+func (s *RefreshScheduler) applySignal(signal wire.SystemSignal) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	at := s.now().Add(-time.Duration(min(max(signal.AgoMs, 0), maxSignalAge.Milliseconds())) * time.Millisecond)

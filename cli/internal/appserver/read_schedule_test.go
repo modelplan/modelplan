@@ -333,6 +333,51 @@ func TestTheProxyIsDroppedBeforeTheNetworkReturnReleasesTheHeldRead(t *testing.T
 	}
 }
 
+// A signal that installs a hold installs it before the proxy lookup: a read that falls due while
+// the lookup waits (scutil can take 2 s) stays held. CR-1871-proxy-2.
+func TestAHoldIsInstalledBeforeTheProxyLookupOfAWakeOrALoss(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		kind wire.SystemSignalKind
+	}{{"wake", wire.SignalWake}, {"loss", wire.SignalNetworkLost}} {
+		t.Run(c.name, func(t *testing.T) {
+			entered, release := make(chan struct{}), make(chan struct{})
+			var pause atomic.Bool
+			r := newScheduleRig(t)
+			r.networkChanged = func() {
+				if pause.Load() {
+					close(entered)
+					<-release // the system lookup waits
+				}
+			}
+			r.engine()
+			r.want(0)
+			r.clock.set(r.start.Add(5 * time.Minute)) // the next read is due
+			pause.Store(true)
+			done := make(chan struct{})
+			go func() { r.s.Signal(wire.SystemSignal{Kind: c.kind}); close(done) }()
+			<-entered
+			r.settle() // the worker runs while the lookup waits
+			r.want(0)
+			close(release)
+			<-done
+			pause.Store(false)
+			r.settle()
+			r.want(0)
+			if c.kind == wire.SignalNetworkLost {
+				r.signal(wire.SignalNetworkReturned)
+			} else {
+				r.at(5*time.Minute + 10*time.Second)
+			}
+			r.want(0, laterOfDuration(r))
+		})
+	}
+}
+
+func laterOfDuration(r *scheduleRig) time.Duration {
+	return r.clock.read().Sub(r.start)
+}
+
 func TestALateUnlockHasNoQuietTimeLeft(t *testing.T) {
 	r := newScheduleRig(t)
 	r.engine(wakeAgo(time.Minute))
