@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: MIT
 import CoreGraphics
+import Foundation
+import ModelPlanTEShellVisuals
 
 extension TEShellScene {
+  /// The checked 24 pt artwork generated from the common mp-ring mother mark.
+  public static func glanceRingMarkURL(theme: String) -> URL? {
+    TEShellVisuals.ringMarkURL(finish: theme, points: 24)
+  }
+
   /// Reuse the Deck material with the Glance plate and two physical keys.
   public func glance(size: CGSize, keys: [CGRect], lcd: CGRect) -> Self {
     let plate = [Double(size.width), Double(size.height)]

@@ -18,12 +18,24 @@ import ModelPlanWire
         "claude": CGSize(width: 11, height: 11),
         "kimi": CGSize(width: 12, height: 11.5),
     ]
+    private static let glanceMarkSizes: [String: CGSize] = [
+        "openai": CGSize(width: 12.7, height: 12.7),
+        "gemini": CGSize(width: 12, height: 12),
+        "antigravity": CGSize(width: 13.3, height: 12),
+        "z": CGSize(width: 11.3, height: 10),
+        "claude": CGSize(width: 12, height: 12),
+        "kimi": CGSize(width: 13, height: 12.5),
+        "minimax": CGSize(width: 13, height: 12),
+        "deepseek": CGSize(width: 13, height: 12),
+    ]
+
+    enum Surface { case widget, glance }
     private var images: [String: NSImage] = [:]
 
     /// Render at the reviewed visible-ink dimensions, scaled proportionally for the Glance and its time lanes.
     @discardableResult
     func vendor(_ row: WireSurfaceRow, lookup: (String) -> NSImage?, center: CGPoint,
-                scale: CGFloat = 1) -> Bool {
+                scale: CGFloat = 1, surface: Surface = .widget) -> Bool {
         let key = row.vendorKey ?? row.rowId
         guard !key.isEmpty else { return false }
         let family: String
@@ -35,13 +47,15 @@ import ModelPlanWire
         guard let image = prepare(key: key, original: { lookup(key) ?? lookup(row.rowId) }, color: Self.light, tile: family == "z") else {
             return false
         }
-        let size = Self.markSizes[family] ?? {
+        let sizes = surface == .glance ? Self.glanceMarkSizes : Self.markSizes
+        let size = sizes[family] ?? {
             let k = 13 / max(image.size.width, image.size.height)
             return CGSize(width: image.size.width * k, height: image.size.height * k)
         }()
         let width = size.width * scale, height = size.height * scale
+        let dimmed = row.kind == .reading || (surface == .widget && (row.markDimmed || row.mark == .question))
         image.draw(in: CGRect(x: center.x - width / 2, y: center.y - height / 2, width: width, height: height),
-                   from: .zero, operation: .sourceOver, fraction: row.markDimmed || row.mark == .question || row.kind == .reading ? 0.45 : 1,
+                   from: .zero, operation: .sourceOver, fraction: dimmed ? 0.45 : 1,
                    respectFlipped: true, hints: nil)
         return true
     }
@@ -82,9 +96,9 @@ import ModelPlanWire
         return image
     }
 
-    private static let orange = NSColor(srgbRed: 223/255, green: 96/255, blue: 76/255, alpha: 1)
+    static let accent = NSColor(srgbRed: 223/255, green: 96/255, blue: 76/255, alpha: 1)
     private static let whiteHalo = halo(light)
-    private static let orangeHalo = halo(orange)
+    private static let orangeHalo = halo(accent)
 
     /// Draw the two shadow passes in a separate bitmap and crop away the source.
     /// The resulting halo is composited over either key finish at point scale.
@@ -109,28 +123,38 @@ import ModelPlanWire
         return NSImage(cgImage: image, size: CGSize(width: diameter, height: diameter))
     }
 
-    static func lamp(_ rect: CGRect, unread: Bool, open: Bool, dark: Bool) {
+    static func lamp(_ rect: CGRect, unread: Bool, open: Bool, dark: Bool, surface: Surface = .widget) {
         if unread || open {
             if let halo = open ? orangeHalo : whiteHalo {
                 halo.draw(in: CGRect(x: rect.midX - halo.size.width / 2, y: rect.midY - halo.size.height / 2,
                                      width: halo.size.width, height: halo.size.height),
                           from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
             }
-            (open ? orange : light).setFill()
+            (open ? accent : light).setFill()
             NSBezierPath(ovalIn: rect).fill()
             return
         }
-        NSColor(white: dark ? 0.22 : 0.65, alpha: 1).setFill()
-        NSBezierPath(ovalIn: rect).fill()
-        if !dark {
-            NSColor(srgbRed: 77/255, green: 78/255, blue: 79/255, alpha: 1).setStroke()
-            let ring = NSBezierPath(ovalIn: rect.insetBy(dx: 0.225, dy: 0.225))
+        let ring = NSBezierPath(ovalIn: rect.insetBy(dx: 0.225, dy: 0.225))
+        if surface == .glance {
+            let start = dark ? NSColor(srgbRed: 92/255, green: 94/255, blue: 98/255, alpha: 1)
+                             : NSColor(srgbRed: 163/255, green: 164/255, blue: 166/255, alpha: 1)
+            let end = dark ? NSColor(srgbRed: 36/255, green: 37/255, blue: 41/255, alpha: 1)
+                           : NSColor(srgbRed: 151/255, green: 152/255, blue: 154/255, alpha: 1)
+            NSGradient(starting: start, ending: end)?.draw(in: NSBezierPath(ovalIn: rect), angle: 45)
+        } else {
+            NSColor(white: dark ? 0.22 : 0.65, alpha: 1).setFill()
+            NSBezierPath(ovalIn: rect).fill()
+        }
+        if !dark || surface == .glance {
+            let edge = dark ? NSColor(srgbRed: 20/255, green: 21/255, blue: 24/255, alpha: 1)
+                            : NSColor(srgbRed: 77/255, green: 78/255, blue: 79/255, alpha: 1)
+            edge.setStroke()
             ring.lineWidth = 0.45
             ring.stroke()
         }
     }
 
-    static func bar(_ bar: WireSurfaceBar?, at rect: CGRect, lit: NSColor, unavailable: Bool = false) {
+    static func bar(_ bar: WireSurfaceBar?, at rect: CGRect, lit: NSColor, unavailable: Bool = false, surface: Surface = .widget) {
         guard bar != nil || unavailable else { return }
         let gap: CGFloat = 1
         let cell = (rect.width - 11 * gap) / 12
@@ -140,7 +164,9 @@ import ModelPlanWire
         }
         if !unavailable, let needle = bar?.needle {
             lit.setFill()
-            CGRect(x: rect.minX + CGFloat(needle) * rect.width - 0.75, y: rect.maxY + 1, width: 1.5, height: 4).fill()
+            let y = surface == .glance ? rect.minY - 2 : rect.maxY + 1
+            let height = surface == .glance ? rect.height + 4 : 4
+            CGRect(x: rect.minX + CGFloat(needle) * rect.width - 0.75, y: y, width: 1.5, height: height).fill()
         }
     }
 }
