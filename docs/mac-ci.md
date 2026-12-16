@@ -294,9 +294,11 @@ task (its GUI leg compiles without the test SPI) and so a new pin and runner-gro
 ### Linux reader and engine budgets (WP-17, Stability step S2)
 
 On the nightly schedule, the hosted Linux `native-partition` job in `desktop.yml` builds the actual
-`modelplan` binary and measures app-server startup to the first Codex row from ten fresh homes containing the
-repository's Codex accounting fixture. It measures process CPU time and peak sampled RSS over 60 seconds after
-subscribing to rows in offline mode. The scheduler fixture independently advances its injected clock over 24 hours
+`modelplan` binary and measures app-server startup across ten fresh homes containing the Codex accounting
+fixture and a synthetic local quota snapshot. The initial subscription must show a current Codex Plus account
+from local logs with the fixture's five-hour window, 77% remaining and exact reset time. The harness also
+measures process CPU time and peak sampled RSS over 60 seconds after subscribing to rows in offline mode.
+The scheduler fixture independently advances its injected clock over 24 hours
 with six account scopes due as soon as the scheduler permits. One invocation of the synthetic reader counts as one
 request. It also counts automatic backend views and times ten manual Codex dispatches through the scheduler to the
 synthetic response. These results describe scheduler load and the offline engine. The packaged Mac app is required
@@ -315,7 +317,10 @@ python3 -B desktop/native/tools/perf/reader_perf.py --dir "$out" \
 
 For a before-and-after comparison, build the other revision separately and run the same test fixture against it.
 Pass its executable and fixture output via `--baseline-engine` and `--baseline-scheduler`. Both Markdown and
-JSON are written under `--dir`. The budget check uses the exact count in each of the 24 hours for each tool and
+JSON are written under `--dir`. Schema 2 records startup as `firstCodexReadingMs`. Remeasure schema 1 engine
+results with this harness for a like-for-like comparison because the earlier startup endpoint accepted
+accountless rows and the idle sample used a home without quota data. Scheduler results use the same fixture
+and remain comparable. The budget check uses the exact count in each of the 24 hours for each tool and
 the exact backend view count for the day. Latency uses generous p90 ceilings to absorb runner contention.
 `--report-only` prints over-budget results without a failing exit status.
 

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -23,16 +24,62 @@ AUTOMATIC_VIEWS_PER_DAY = 288
 # is process time, and RSS is the maximum sampled while the subscribed engine idles.
 LIMITS = {
     "manualRefreshMs": ("Manual Codex refresh to fixture response, p90 (ms)", 500),
-    "firstRowsMs": ("Engine start to first rows, p90 (ms)", 2000),
+    "firstCodexReadingMs": ("Engine start to fixture-backed Codex quota, p90 (ms)", 2000),
     "idleCpuMs": ("Idle engine CPU (ms per 60 s)", 1500),
     "idleRssMiB": ("Idle engine peak sampled RSS (MiB)", 96),
 }
-FIXTURE = Path(__file__).resolve().parents[4] / (
+ACCOUNTING_FIXTURE = Path(__file__).resolve().parents[4] / (
     "cli/internal/speed/testdata/accounting/sessions/2026/11/16/rollout-redacted.jsonl"
 )
+CODEX_PLAN = "plus"
+WINDOW_MINUTES = 300
+USED_PERCENT = 23
 
 
-def first_rows(proc: subprocess.Popen) -> None:
+def seed_quota(codex: Path) -> tuple[str, str]:
+    observed = datetime.now(timezone.utc).replace(microsecond=0)
+    reset = observed + timedelta(hours=3)
+    observed_at = observed.strftime("%Y-%m-%dT%H:%M:%SZ")
+    reset_at = reset.strftime("%Y-%m-%dT%H:%M:%SZ")
+    day = codex / "sessions" / observed.strftime("%Y/%m/%d")
+    day.mkdir(parents=True, exist_ok=True)
+    event = {
+        "timestamp": observed_at,
+        "type": "event_msg",
+        "payload": {
+            "type": "token_count",
+            "rate_limits": {
+                "limit_id": "codex",
+                "plan_type": CODEX_PLAN,
+                "primary": {
+                    "window_minutes": WINDOW_MINUTES,
+                    "used_percent": USED_PERCENT,
+                    "resets_at": int(reset.timestamp()),
+                },
+            },
+        },
+    }
+    (day / "rollout-wp17-quota.jsonl").write_text(json.dumps(event) + "\n", encoding="utf-8")
+    return observed_at, reset_at
+
+
+def has_fixture_reading(rows: list[dict], observed_at: str, reset_at: str) -> bool:
+    for row in rows:
+        if row["id"] != "codex" or row["state"] != "fresh":
+            continue
+        for account in row["accounts"]:
+            if (account["route"] != "local_log" or account["plan"]["id"] != CODEX_PLAN
+                    or account["valueState"] != "current" or account["observedAt"] != observed_at):
+                continue
+            if any(window["role"] == "session" and window["current"] is True
+                   and window["durationSeconds"] == WINDOW_MINUTES * 60
+                   and window["remainingPercent"] == 100 - USED_PERCENT
+                   and window["resetsAt"] == reset_at for window in account["windows"]):
+                return True
+    return False
+
+
+def first_rows(proc: subprocess.Popen, observed_at: str, reset_at: str) -> None:
     pending = b""
     for request_id, method, params in (
         (1, "initialize", {"sessionId": "wp17-perf", "protocolVersion": "1.0",
@@ -61,8 +108,8 @@ def first_rows(proc: subprocess.Popen) -> None:
             data = reply["result"]["data"]
             if method == "rows/subscribe":
                 rows = data["projection"]["rows"]
-                if not any(row["id"] == "codex" for row in rows):
-                    raise RuntimeError("initial projection has no synthetic Codex row")
+                if not has_fixture_reading(rows, observed_at, reset_at):
+                    raise RuntimeError("initial projection has no matching synthetic Codex quota reading")
             break
 
 
@@ -75,14 +122,15 @@ def process_usage(pid: int) -> tuple[float, float]:
 
 
 def measure_engine(engine: Path) -> dict:
-    first_rows_ms = []
+    first_codex_reading_ms = []
     for attempt in range(REQUIRED):
         with tempfile.TemporaryDirectory(prefix="wp17-engine-") as directory:
             home = Path(directory)
             codex = home / ".codex"
-            rollout = codex / "sessions/2026/11/16" / FIXTURE.name
+            rollout = codex / "sessions/2026/11/16" / ACCOUNTING_FIXTURE.name
             rollout.parent.mkdir(parents=True)
-            shutil.copyfile(FIXTURE, rollout)
+            shutil.copyfile(ACCOUNTING_FIXTURE, rollout)
+            observed_at, reset_at = seed_quota(codex)
             env = {"HOME": directory, "PATH": str(home / "bin"), "CODEX_HOME": str(codex),
                    "MODELPLAN_CACHE": str(home / "cache"),
                    "MODELPLAN_BASE": "http://127.0.0.1:1", "MODELPLAN_AIHOT_BASE": "http://127.0.0.1:1"}
@@ -90,8 +138,8 @@ def measure_engine(engine: Path) -> dict:
             with subprocess.Popen([engine, "app-server", "--offline"], env=env,
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
                 try:
-                    first_rows(proc)
-                    first_rows_ms.append((time.monotonic() - started) * 1000)
+                    first_rows(proc, observed_at, reset_at)
+                    first_codex_reading_ms.append((time.monotonic() - started) * 1000)
                     if attempt == REQUIRED - 1:
                         idle = measure_idle(proc.pid)
                 finally:
@@ -104,7 +152,8 @@ def measure_engine(engine: Path) -> dict:
                         raise
                 if proc.returncode:
                     raise RuntimeError(f"engine exit code {proc.returncode}")
-    return {"firstRowsMs": stats(first_rows_ms), "firstRowsSamplesMs": first_rows_ms, **idle}
+    return {"firstCodexReadingMs": stats(first_codex_reading_ms),
+            "firstCodexReadingSamplesMs": first_codex_reading_ms, **idle}
 
 
 def measure_idle(pid: int) -> dict:
@@ -150,7 +199,7 @@ def summarize(current: dict, baseline: dict | None) -> tuple[list[dict], str]:
     check("Automatic scheduler backend views per day", views, baseline["automaticViews"] if baseline else None,
           AUTOMATIC_VIEWS_PER_DAY, views == AUTOMATIC_VIEWS_PER_DAY, exact=True)
     for key, (label, limit) in LIMITS.items():
-        value = current[key]["p90"] if key in ("manualRefreshMs", "firstRowsMs") else current[key]
+        value = current[key]["p90"] if key in ("manualRefreshMs", "firstCodexReadingMs") else current[key]
         old = (baseline[key]["p90"] if isinstance(baseline[key], dict) else baseline[key]) if baseline else None
         check(label, value, old, limit, value <= limit)
 
@@ -185,7 +234,7 @@ def main() -> int:
         baseline = {**measure_engine(args.baseline_engine.resolve()), **read_scheduler(args.baseline_scheduler)}
     current = {**measure_engine(args.engine.resolve()), **read_scheduler(args.scheduler)}
     checks, table = summarize(current, baseline)
-    result = {"schema": 1, "meta": dict(item.split("=", 1) for item in args.meta),
+    result = {"schema": 2, "meta": dict(item.split("=", 1) for item in args.meta),
               "baseline": baseline, "current": current, "budgetCheck": checks}
     args.dir.mkdir(parents=True, exist_ok=True)
     write_summary(args.dir, "reader-perf-summary", result, table)
