@@ -259,6 +259,10 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
   background:linear-gradient(rgba(255,255,255,.035), rgba(255,255,255,0) 28%) }
 .te-deck .te-dot::after { content:''; position:absolute; inset:4px; pointer-events:none;
   background:linear-gradient(rgba(255,255,255,.035), rgba(255,255,255,0) 28%) }
+.te-deck .te-model-window { position:relative }
+/* D26 prototype: the empty-sessions line stands at y 64, 24 below the title line (it sat right under it). */
+.te-deck .te-where-empty { margin:14px 0 0 }
+.te-deck .te-ghost { position:absolute!important; z-index:-1; pointer-events:none; overflow:hidden; box-sizing:border-box }
 /* The Glance header keeps its own title size. */
 .te-deck[data-form=glance] .te-screen-title > b { font:700 14px/1.2 var(--te-font) }
 .te-deck .te-screen-title::before { content:''; position:absolute; width:3px; height:20px; left:-7px; top:10px; background:var(--te-ink) }
@@ -373,7 +377,12 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
   font:700 11px/1 var(--te-font); padding:3px 6px; margin:4px 6px 0 0; cursor:pointer }
 .te-deck .te-lower button.te-outline { color:var(--te-ink); background:transparent }
 .te-deck .te-tape-note { height:13px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
-.te-deck .te-tape-note .te-warning { margin-right:4px }
+.te-deck .te-lower h2.te-run-out-conclusion { gap:0; white-space:nowrap; overflow:hidden }
+.te-deck .te-run-out-conclusion i { display:inline-block; vertical-align:middle; width:12px; height:8px; margin-right:4px; color:var(--te-muted);
+  background:radial-gradient(circle, currentColor .6px, transparent .9px) 0 center/3px 3px repeat-x }
+.te-deck .te-run-out-conclusion b { min-width:0; margin-right:4px; overflow:hidden; text-overflow:ellipsis }
+.te-deck .te-run-out-conclusion [data-role=deck-run-out] { flex:none; color:var(--te-muted) }
+.te-deck .te-lower h2.te-run-out-conclusion small { flex:none; margin-left:0; white-space:pre }
 .te-deck .te-time { top:4px; position:relative; height:auto; min-height:31px; margin-left:-22px; padding:3px 0 3px 22px;
   border-top:1px solid var(--te-empty); touch-action:none; cursor:ew-resize }
 .te-deck .te-tape-days { position:relative; top:-.5px; height:14px; margin-left:74px; margin-right:6px; color:var(--te-muted) }
@@ -423,11 +432,25 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
   padding:2px 5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; z-index:2 }
 .te-deck .te-tape-preview { position:absolute; right:5px; top:3px; background:var(--te-glass); padding-left:4px }
 .te-deck .te-tape-preview button { margin:0 0 0 4px }
-.te-deck .te-comparison { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-top:8px }
-.te-deck .te-comparison + p { white-space:nowrap }
-.te-deck .te-comparison > div { display:grid; grid-template-columns:auto 1fr; gap:4px }
-.te-deck .te-comparison .te-bar { grid-column:1 / -1; width:100%; height:6px }
-.te-deck .te-comparison .needle::after { width:100%; height:100%; inset:0; background:none; outline:1px solid var(--te-accent) }
+/* D26 compare19: a plate and the model, three 140 px columns (value, 12 cells with the accent frame on the current tier, its name, its basis). */
+/* Ruling 1216 A1/A6 (screen coordinates, origin at the glass corner, lower glass at y 232): a 1 px #222221 rule across the glass at y 233-234 under the chart;
+   baselines plate and name 253 (plate 240-255), caption 276, value 304, bar y 314-319 with the accent frame at 312.5-320.5, now 333, basis 348.
+   The head selector carries h2 so it beats .te-lower h2 (its gap, margin and line-height used to win). */
+.te-deck .te-top[data-models=true] + .te-lower::before { content:''; position:absolute; left:0; right:0; top:1px; height:1px; background:#222221; pointer-events:none }
+.te-deck .te-lower h2.te-compare-head { align-items:baseline; gap:10px; margin:3px 0 0; height:15px; line-height:15px }
+.te-deck .te-compare-head .te-badge { box-sizing:border-box; align-self:flex-start; height:15px; padding:2.5px 5px 0; line-height:10.8px; font-size:11px }
+.te-deck .te-compare-head .te-compare-name { position:relative; top:1px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.te-deck .te-compare-head small { position:relative; top:1px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:10px }
+.te-deck .te-comparison { display:grid; grid-template-columns:repeat(3,140px); margin-top:11px }
+.te-deck .te-comparison > div { position:relative; display:block; width:131px; height:84px }
+.te-deck .te-comparison > div > span:not(.te-bar) { position:absolute; left:0; top:0.01px; display:block; height:12px; color:var(--te-muted); font:500 11px/12px var(--te-font) }
+.te-deck .te-comparison [data-role=comparison-value] { position:absolute; left:0; top:21px; display:block; height:22px; font:700 19px/22px var(--te-font) }
+.te-deck .te-comparison .te-bar { position:absolute; left:0; top:48px; display:grid; width:131px; height:5px; grid-template-columns:repeat(12,10px); gap:1px }
+/* The unlit cells and the white lit cells come from .te-bar (#1879 F); a rule here would beat .lit and leave the compare bars empty. */
+.te-deck .te-comparison .needle::after { left:-1.5px; top:-1.5px; width:13px; height:8px; background:none; outline:none; border:1.2px solid var(--te-accent); box-sizing:border-box }
+.te-deck .te-comparison em { position:absolute; top:57.01px; transform:translateX(-50%); color:var(--te-accent); font:500 11px/12px var(--te-font); font-style:normal; white-space:nowrap }
+.te-deck .te-comparison em .star { color:var(--te-accent) }
+.te-deck .te-comparison > div > small { position:absolute; left:0; top:72.01px; color:var(--te-muted); font:500 11px/12px var(--te-font); white-space:nowrap }
 .te-deck .te-reminders { list-style:none; padding:0; margin:9px 0 }
 .te-deck .te-reminders li { display:grid; grid-template-columns:14px minmax(0,1fr) auto; align-items:baseline; gap:5px;
   min-height:22px; color:var(--te-muted); font:500 12px/1.35 var(--te-font) }
@@ -572,9 +595,17 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-top[data-models=true] .te-screen-title { height:41px }
 .te-deck .te-top[data-models=true] .te-screen-title b { color:var(--te-ink); min-width:0; overflow:hidden; text-overflow:ellipsis;
   white-space:nowrap; font:700 11px/1.2 var(--te-font) }
-.te-deck .te-effort-map { display:block; width:100%; max-height:192px; color:var(--te-muted) }
+.te-deck .te-effort-map { display:block; width:100%; height:192px; color:var(--te-muted) }
 .te-deck .te-effort-map polyline { stroke:currentColor; stroke-width:1; fill:none }
-.te-deck .te-effort-map .guide { stroke:var(--te-rule) }
+/* Ruling 1216 A5 (prototype map19 / map3d19): quiet grid so the data lines lead; the vertical axis of the 3D view is the brightest of them. */
+.te-deck .te-effort-map .guide { stroke:#1e1e20 }
+.te-deck .te-effort-map .axis { stroke:#3d3d3b }
+.te-deck .te-effort-map[data-view=wireframe] .guide { stroke:#2a2a2c }
+.te-deck .te-effort-map[data-view=wireframe] .axis { stroke:#5a5a57 }
+.te-deck .te-effort-map ellipse { fill:none; stroke:currentColor; stroke-width:1 }
+.te-deck .te-effort-map .te-pole { stroke-width:1 }
+.te-deck .te-effort-map .secondary .te-pole { stroke-dasharray:2 3 }
+.te-deck .te-effort-map[data-view=wireframe] .secondary > polyline:not(.te-pole) { stroke-dasharray:1.5 3 }
 .te-deck .te-effort-map .focus { color:var(--te-ink) }
 .te-deck .te-effort-map .focus > polyline { stroke-width:1.6 }
 .te-deck .te-effort-map .secondary { color:var(--te-muted); opacity:.75 }
@@ -585,6 +616,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-effort-map circle.preview { stroke:var(--te-ink); stroke-width:2 }
 .te-deck .te-effort-map text { fill:var(--te-muted); font:500 11px var(--te-font) }
 .te-deck .te-effort-map text.model-name { fill:var(--te-ink); font-weight:700 }
+.te-deck .te-effort-map .focus text.model-name { fill:#f0f0ec }
 .te-deck .te-effort-map tspan.star { fill:var(--te-accent); font-weight:700 }
 
 .te-deck .te-effort-map .frontier { stroke-dasharray:3 3 }
@@ -594,9 +626,6 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
   gap:8px; padding-left:8px; text-align:right }
 .te-deck .te-map-header small { color:var(--te-muted); font:500 11px/1.2 var(--te-font); white-space:nowrap }
 .te-deck .te-badge .star { color:var(--te-accent); font-style:normal }
-.te-deck .te-top[data-models=true] + .te-lower .te-comparison > div { grid-template-columns:1fr; gap:3px }
-.te-deck .te-top[data-models=true] + .te-lower .te-comparison > div > span:first-child { color:var(--te-muted) }
-.te-deck .te-top[data-models=true] + .te-lower [data-role=comparison-value] { font:700 19px/20px var(--te-font) }
 #cockpit.te-panel { width:456px; height:416px; padding:16px 20px }
 #cockpit.te-panel[data-panel=about] { width:360px; height:332px }
 .te-panel > header { display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; height:24px }
@@ -695,6 +724,11 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-tour { position:absolute; top:242px; left:34px; right:9px; color:var(--te-ink) }
 .te-tour h2 { margin:0 0 5px; font:700 14px/18px var(--te-font); outline:none }
 .te-tour p { margin:0 0 4px; font:500 11px/14px var(--te-font); white-space:nowrap }
+.te-tour-progress { position:absolute; top:8px; right:17px; display:flex; gap:2px }
+.te-deck[data-tour-step="4"] .te-tour-progress { top:10px }
+/* D895 B3: five solid 8 x 4 cells, walked and current #f0f0ec, the rest #3c3c3a; orange stays for the frame round the part. */
+.te-tour-progress i { width:8px; height:4px; border:0; background:#3c3c3a }
+.te-tour-progress i.on, .te-tour-progress i.seen { background:#f0f0ec }
 .te-tour-controls { margin-top:28px; color:var(--te-muted); white-space:nowrap }
 .te-deck[data-tour-step="4"] .te-tour { top:240px }
 .te-deck[data-tour-step="4"] .te-tour h2 { line-height:16px; margin-bottom:0 }
@@ -872,7 +906,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
   display:block; position:absolute; left:0; right:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
 }
 .te-deck .te-home-line-one { top:var(--te-home-use-inset); line-height:20px }
-.te-deck .te-home-line-two { top:var(--te-home-detail-inset); line-height:12px }
+.te-deck .te-home-line-two { top:var(--te-home-detail-inset); line-height:12px; padding-bottom:3px }
 .te-deck .te-home-usage-value b { font-size:14px; font-weight:700 }
 /* C (D667): "用完" is 14/700 grey, and the recovery time under it is white, in every cell. */
 .te-deck .te-value b.te-used-up, .te-deck .te-value b.te-used-up sup { font-size:14px; font-weight:700; color:#959592 }

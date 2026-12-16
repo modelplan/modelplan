@@ -2,7 +2,7 @@
 import type { WireAccount, WireCockpitData, WireCockpitEffortLadder, WireCockpitPublicationModel, WireCockpitUsageScopedModel,
   WireRow, WireWindow } from '../../../generated/wire.js';
 import { cockpitMembers, hasHiddenMembers, memberOrder, unavailableZCodeMember } from '../../members.js';
-import { beforeDisplayDeadline, currentWindow, runOutMinutes, scopedWindow, windowIsFull, withoutExpiredCredits } from '../../prototype-data-adapter.js';
+import { beforeDisplayDeadline, currentWindow, forecastPace, runOutMinutes, scopedWindow, windowIsFull, withoutExpiredCredits } from '../../prototype-data-adapter.js';
 import type { CockpitRange } from '../../range.js';
 import { accountWorkingUntil } from '../../session-activity.js';
 
@@ -15,7 +15,11 @@ export interface QuotaWindow {
   remaining: number | null;
   reset: number;
   runOut: number | null;
+  /** The engine's run-out time also when the reset is unknown: the Full Panel writes no warning then, but the gap list still needs it. */
+  forecastAt?: number | null;
   full: boolean;
+  /** The engine's pace for this window (null when it has no current forecast). Only the engine decides it lasts to its reset. */
+  pace: 'tight' | 'on_track' | 'surplus' | 'exhausted' | 'full' | null;
 }
 
 export interface QuotaRow {
@@ -35,8 +39,8 @@ export interface QuotaRow {
 const time = (value?: string | null) => value ? Date.parse(value) : NaN;
 const needsConsent = (row: WireRow) => row.state === 'needs_consent' || row.consent === 'denied' || row.consent === 'unset' || row.reason.code === 'consent_changed';
 
-export function quotaRows(data: WireCockpitData, now: number, managedSubscriptions = false): QuotaRow[] {
-  const rows = cockpitMembers(data).map(({ key, row, account }) => quotaRow(data, key, row, account, now));
+export function quotaRows(data: WireCockpitData, now: number, managedSubscriptions = false, unknownReset = false): QuotaRow[] {
+  const rows = cockpitMembers(data).map(({ key, row, account }) => quotaRow(data, key, row, account, now, unknownReset));
   // The host's widget catalogue is the membership boundary. Pending tools belong in Subscriptions.
   if (managedSubscriptions) return rows.filter(({ row, account, consent, failed }) => {
     if (consent || row.state === 'unsupported') return false;
@@ -51,11 +55,11 @@ export function quotaRows(data: WireCockpitData, now: number, managedSubscriptio
     const index = order.indexOf(row.id);
     return index < 0 ? order.length + (positions.get(row.row.id) ?? 0) : index;
   };
-  return [...rows, ...consentRows.map(row => quotaRow(data, 'consent:' + row.id, row, undefined, now))]
+  return [...rows, ...consentRows.map(row => quotaRow(data, 'consent:' + row.id, row, undefined, now, unknownReset))]
     .sort((a, b) => rank(a) - rank(b));
 }
 
-function quotaRow(data: WireCockpitData, id: string, row: WireRow, account: WireAccount | undefined, now: number): QuotaRow {
+function quotaRow(data: WireCockpitData, id: string, row: WireRow, account: WireAccount | undefined, now: number, unknownReset: boolean): QuotaRow {
   const observed = time(account?.observedAt);
   const consent = needsConsent(row);
   const failure = account?.lastFailure?.code;
@@ -69,9 +73,12 @@ function quotaRow(data: WireCockpitData, id: string, row: WireRow, account: Wire
     const current = !failed && row.state === 'fresh' &&
       !(time(row.expiresAt) <= now) && !(time(account.freshUntil) <= now) && currentWindow(account, wire, now);
     const remaining = (retained && beforeDisplayDeadline(wire, now)) || current ? wire.remainingPercent : null;
-    const minutes = stale || !current ? null : runOutMinutes(data, row.id, account, wire, now, true);
-    return { wire, remaining, reset, runOut: minutes === null ? null : now + minutes * 60_000,
-      full: current && windowIsFull(data, row.id, account, wire, now) };
+    const runsOut = (withoutReset: boolean) => {
+      const minutes = stale || !current ? null : runOutMinutes(data, row.id, account, wire, now, withoutReset);
+      return minutes === null ? null : now + minutes * 60_000;
+    };
+    return { wire, remaining, reset, runOut: runsOut(unknownReset), forecastAt: runsOut(true),
+      full: current && windowIsFull(data, row.id, account, wire, now), pace: stale ? null : forecastPace(data, row.id, account, wire, now) };
   });
   const workingUntil = !account || consent ? null : accountWorkingUntil({
     ...account,

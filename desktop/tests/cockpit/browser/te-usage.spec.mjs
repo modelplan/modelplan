@@ -72,7 +72,7 @@ test('D712: Usage changes granularity and keeps model shares within the selected
 
   const chart = page.locator('[data-role=te-usage-chart]');
   const ticks = chart.locator('[data-role=te-usage-bar]');
-  await expect(page.locator('.te-screen-title b')).toHaveText('Usage · All');
+  await expect(page.locator('.te-screen > .te-top > .te-screen-title b')).toHaveText('Usage · All');
   await expect(ticks).toHaveCount(24);
   await expect(ticks.nth(12)).toHaveAttribute('data-current', 'true');
   await expect(ticks.nth(13)).toHaveAttribute('data-future', 'true');
@@ -209,7 +209,7 @@ test('D712: Usage page one labels and counts all six subscriptions', async ({ pa
   const data = sixSubscriptionUsageSample();
   const receive = await openUsage(page, data);
   await page.getByRole('button', { name: 'Usage', exact: true }).click();
-  const title = page.locator('.te-screen-title b');
+  const title = page.locator('.te-screen > .te-top > .te-screen-title b');
   const index = page.locator('[data-role=page-index]');
   const rows = page.locator('[data-role=te-usage-rows] .te-usage-row');
   const chart = page.locator('[data-role=te-usage-chart]');
@@ -273,7 +273,8 @@ test('AUD-02: Today counts the dated buckets only on the day the engine counted'
   for (const calculatedOn of ['2026-11-05', '2026-11-03', undefined]) {
     expect(await receive('display', { data: { ...data, calculatedOn } })).toBe(true);
     expect(await heights()).toBe(0);
-    await expect(chart.getByText('No recorded usage')).toBeVisible();
+    // D895 Q20/B1: Usage shows the full new-day sentence.
+    await expect(chart.getByText('Nothing recorded today yet', { exact: true })).toBeVisible();
     await expect(chart.locator('h2')).not.toContainText('600K');
   }
   expect(await receive('display', { data })).toBe(true);
@@ -321,8 +322,8 @@ test.describe('Local time outside UTC', () => {
       await expect.poll(deadline, { timeout: 2000 }).toBe(nowUnixMs);
       expect(await receive('tick', { nowUnixMs, reason: 'deadline' })).toBe(true);
       if (hour === 0) {
-        // AUD-02: the reply still names the 4th, so the new day shows none of its buckets until the engine counts again.
-        await expect(chart.getByText('No recorded usage')).toBeVisible();
+        // AUD-02 and D895 Q20/B1: before a fresh count, Today shows the full new-day sentence.
+        await expect(chart.getByText('Nothing recorded today yet', { exact: true })).toBeVisible();
         // The tick reports the next hour by itself; checked before any display, which would report it too.
         await expect.poll(deadline).toBe(String(Date.parse(next)));
         data.calculatedOn = '2026-11-05';
@@ -342,7 +343,7 @@ test.describe('Local time outside UTC', () => {
     await expect(chart.locator('h2')).toContainText('7K');
   });
 
-  test('MP1705-5 / TE-04: scoped 7- and 30-day model breakdown stays available across local midnight', async ({ page }) => {
+  test('MP1705-5 / TE-04 / Q20: scoped 7- and 30-day model breakdown stays available across local midnight; Today says nothing is recorded yet', async ({ page }) => {
     const data = usageSample();
     const beforeMidnight = new Date('2026-11-05T07:59:00Z');
     const midnight = new Date('2026-11-05T08:00:00Z');
@@ -377,7 +378,7 @@ test.describe('Local time outside UTC', () => {
     await page.getByRole('button', { name: 'Today', exact: true }).press('Enter');
     await expect(rows.getByRole('row')).toHaveCount(0);
     await expect(rows.getByText(/Share \d+%/)).toHaveCount(0);
-    await expect(chart.getByText('No recorded usage')).toBeVisible();
+    await expect(chart.getByText('Nothing recorded today yet')).toBeVisible();
 
     // AUD-02: the kept reply drawn again on the new day keeps yesterday's date; one that does not say its day has no
     // model ranking to date.
@@ -479,13 +480,16 @@ test('D712 design 1–8: Usage shows observed row trends, tier, range, missing r
   const receive = await openUsage(page, withEffortComparisons(data));
   expect(await receive('appearance', { ...appearance, locale: 'zh-CN' })).toBe(true);
   await page.getByRole('button', { name: '用量', exact: true }).click();
-  const row = name => page.locator('.te-usage-row').filter({ hasText: name });
+  // The outgoing page copy has no data-role attributes.
+  const row = name => page.locator('[data-role=te-usage-rows] .te-usage-row').filter({ hasText: name });
   const trend = name => row(name).locator('[data-role=te-usage-trend] rect');
+  const table = page.getByRole('table');
+  const labels = table.locator('.te-usage-labels');
   await expect(trend('Codex')).toHaveCount(24, { timeout: 2000 });
   await expect(trend('Codex').nth(2)).toHaveAttribute('data-tokens', '1000000');
   await expect(trend('Codex').nth(12)).toHaveAttribute('data-current', 'true');
   await expect(row('Cursor')).toContainText('没有记录');
-  await expect(page.locator('.te-usage-labels')).toContainText('每小时');
+  await expect(labels).toContainText('每小时');
   await page.getByRole('button', { name: '1 · Codex' }).click();
   await expect(row('Alpha').locator('[data-role=te-usage-effort]')).toHaveText('★M');
   await expect(trend('Alpha').first()).toHaveAttribute('data-tokens', '600000');
@@ -500,7 +504,8 @@ test('D712 design 1–8: Usage shows observed row trends, tier, range, missing r
   await expect(title).toHaveCSS('font-weight', '700');
   await page.getByRole('button', { name: '30天', exact: true }).click();
   await expect(trend('Alpha')).toHaveCount(30);
-  await expect(page.getByText('本周', { exact: true })).toBeVisible();
+  // Q11: five columns counted back from today, each labelled with its own dates (the first has only 2 days).
+  await expect(page.locator('[data-role=te-usage-chart] .te-usage-slot > span')).toHaveText(['10/6–7', '10/8–14', '10/15–21', '10/22–28', '10/29–11/4']);
   const clearLegend = await page.locator('[data-role=te-usage-chart]').evaluate(chart => {
     const labels = chart.querySelector('.te-usage-bars').getBoundingClientRect();
     const legend = chart.querySelector('.te-usage-peak').getBoundingClientRect();
@@ -513,10 +518,10 @@ test('D712 design 1–8: Usage shows observed row trends, tier, range, missing r
   data.history = null;
   delete data.details.effortComparisons;
   expect(await receive('display', { data })).toBe(true);
-  await expect(page.locator('.te-usage-labels')).toContainText('token');
-  await expect(page.locator('.te-usage-labels')).not.toContainText('输出');
+  await expect(labels).toContainText('token');
+  await expect(labels).not.toContainText('输出');
   await page.getByRole('button', { name: '2 · Claude Code' }).click();
-  await expect(page.getByRole('table')).toHaveAccessibleName('用量 · Claude Code');
+  await expect(table).toHaveAccessibleName('用量 · Claude Code');
   await expect(page.getByRole('button', { name: '用量', exact: true })).toHaveAttribute('aria-pressed', 'true');
 });
 
