@@ -19,9 +19,18 @@ const PARTS = { 'key-close': ['te-close'], 'key-all': ['te-all'], 'key-sub-1': [
   'key-range-today': ['te-range-key', 0], 'key-range-7d': ['te-range-key', 1], 'key-range-30d': ['te-range-key', 2], knob: ['te-dial'] };
 
 const fixture = name => {
-  const { scene, mut } = FIXTURES[name].skin;
+  const { scene, mut } = FIXTURES[name === 'knob' ? 'normal' : name].skin;
   const made = scenes[scene]();
   const data = mut ? mut(made.data) : made.data;
+  if (name === 'knob') {
+    // Use the five-effort model at H in All and in both subscriptions used by the drag tests.
+    const [model] = data.details.publication.models;
+    data.details.recentSessions = ['codex', 'claude'].map((source, index) => ({
+      subscriptionRef: data.projection.rows.find(row => row.id === source).accounts[0].subscriptionRef,
+      sessionRef: '00000000000000a' + index, source, model: model.id, effort: 'high', projectLabel: null,
+      lastObservedAt: '2026-11-04T11:55:00Z', totalTokens: 1000,
+    }));
+  }
   return { data: data.details?.publication ? withEffortComparisons(data) : data, load: made.load ?? {} };
 };
 
@@ -159,11 +168,11 @@ const SCRIPTS = {
     await t.press('key-sub-2'); await t.key('2', ['meta']); await at('usage page while held'); await t.release(); await at('released on the new page');
     await t.press('key-sub-4'); await t.key('l'); await at('reminders while held'); await t.release(); await at('fourth subscription');
   }],
-  'drag two detents, hold to compare, release': ['normal', async (t, at) => {
+  'drag two detents, hold to compare, release': ['knob', async (t, at) => {
     await t.drag(1); await at('one detent'); await t.holdStart(); await at('held'); await t.holdEnd(); await at('back to the preview'); await t.exit(); await at('current');
     await t.drag(2); await at('two detents'); await t.tier(0); await at('label L'); await t.tier(2); await at('label of the current tier');
   }],
-  'page change while holding to compare': ['normal', async (t, at) => {
+  'page change while holding to compare': ['knob', async (t, at) => {
     await t.drag(1); await t.holdStart(); await t.key('2', ['meta']); await at('usage page while held'); await t.holdEnd(); await at('released');
   }],
   'every key, the range and the reminder list': ['warning', async (t, at) => {
@@ -172,7 +181,7 @@ const SCRIPTS = {
     }
     for (const index of [2, 0, 1]) { await t.range(index); await at('range ' + index); }
   }],
-  'keyboard': ['normal', async (t, at) => {
+  'keyboard': ['knob', async (t, at) => {
     for (const key of ['ArrowRight', 'Enter', 'ArrowLeft', 'Escape', 'l', 'Escape', '2', 'ArrowDown', 'ArrowUp', '0', 'q', 't']) { await t.key(key); await at(key); }
     await t.key('4', ['meta']); await at('command 4');
   }],
@@ -281,15 +290,20 @@ test('web body: halfway through a page turn the bar left of the title is not cli
 
 // The drag compared only the model, so another subscription that shows the same model let it carry on with the old ladder.
 test('web body: a knob drag ends when the subscription changes, though the model is the same', async ({ page }) => {
-  await open(page, { native: false });
+  await open(page, { native: false, name: 'knob' });
   const shown = () => page.evaluate(() => document.querySelector('[data-role=te-detent].current')?.textContent);
   const observed = () => page.evaluate(() => document.querySelector('[data-role=te-detent].observed')?.textContent);
   const box = await page.locator('[data-role=te-dial]').boundingBox();
   const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
   await page.mouse.move(x, y); await page.mouse.down();
   await page.mouse.move(x, y - 26, { steps: 3 });
-  expect(await shown()).not.toBe(await observed());
+  expect(await shown()).toBe('XH');
+  expect(await observed()).toBe('H');
+  const selectedModel = () => page.locator('[data-role=te-model-key][aria-pressed=true]').innerText();
+  const model = await selectedModel();
   await page.keyboard.press('2');
+  expect(await selectedModel()).toBe(model);
+  expect(await observed()).toBe('H');
   expect(await shown()).toBe(await observed());
   await page.mouse.move(x, y - 52, { steps: 3 });
   expect(await shown()).toBe(await observed());
@@ -314,7 +328,7 @@ test('a replayed sequence neither presses twice nor changes the state', async ({
 });
 
 test('a cancelled knob drag returns to the preview it started from and its leftovers do not count', async ({ page }) => {
-  const { input } = await open(page, { native: true });
+  const { input } = await open(page, { native: true, name: 'knob' });
   const drag = (pointerGen, phase, tier) => input({ kind: 'knobDrag', partId: 'knob', pointerGen, mode: 'rim', phase, ...(tier ? { tier } : {}) });
   await input({ kind: 'knobStep', partId: 'knob', tier: 'XH' });
   for (const [gen, cancel] of [[1, () => drag(1, 'cancelled')], [2, () => input({ kind: 'cancel', partId: 'knob', pointerGen: 2, reason: 'windowResignedKey' })]]) {
@@ -339,7 +353,7 @@ test('a cancelled knob drag returns to the preview it started from and its lefto
 });
 
 test('a knob drag is over once its subject changed, also when the page is back on it before the next drag event', async ({ page }) => {
-  const { receive, input, keyEvent } = await open(page, { native: true });
+  const { receive, input, keyEvent } = await open(page, { native: true, name: 'knob' });
   const drag = (pointerGen, phase, tier) => input({ kind: 'knobDrag', partId: 'knob', pointerGen, mode: 'rim', phase, ...(tier ? { tier } : {}) });
   await input(keyEvent('2')); await input(keyEvent('0'));
   const other = await page.evaluate(() => window.sent.find(message => message.action === 'scopeSelect' && message.key !== 'all').key);
@@ -365,7 +379,7 @@ test('a knob drag is over once its subject changed, also when the page is back o
 });
 
 test('a tier reported while A/B is held is not a choice', async ({ page }) => {
-  const { input } = await open(page, { native: true });
+  const { input } = await open(page, { native: true, name: 'knob' });
   for (const event of [{ kind: 'knobStep', tier: 'XH' }, { kind: 'knobHold', phase: 'started' }, { kind: 'knobStep', tier: 'H' }, { kind: 'knobHold', phase: 'ended' }]) {
     expect(await input({ partId: 'knob', ...event })).toBe(true);
   }
@@ -489,7 +503,7 @@ test('the keyboard help opens from a native key and Escape closes it and does no
 });
 
 test('a tier the model does not publish is named and refused', async ({ page }) => {
-  const { data } = fixture('normal');
+  const { data } = fixture('knob');
   const model = data.details.publication.models[0];
   model.efforts = model.efforts.filter(level => !['xhigh', 'max'].includes(level.effort));
   const { input } = await open(page, { native: true, data: withEffortComparisons(data) });
