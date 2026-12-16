@@ -61,6 +61,10 @@
             }
           ]
         },
+        "nextChangeAt": {
+          "format": "date-time",
+          "type": "string"
+        },
         "observedAt": {
           "anyOf": [
             {
@@ -3396,6 +3400,14 @@
           "pattern": "^[A-Z]{3}$",
           "type": "string"
         },
+        "displayUntil": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "observedAt": {
+          "format": "date-time",
+          "type": "string"
+        },
         "unit": {
           "type": "string"
         }
@@ -6688,6 +6700,17 @@
         "current": {
           "type": "boolean"
         },
+        "displayEnds": {
+          "enum": [
+            "reset",
+            "retention"
+          ],
+          "type": "string"
+        },
+        "displayUntil": {
+          "format": "date-time",
+          "type": "string"
+        },
         "durationSeconds": {
           "anyOf": [
             {
@@ -6712,6 +6735,10 @@
         },
         "modelScope": {
           "$ref": "#/$defs/ModelScope"
+        },
+        "nextChangeAt": {
+          "format": "date-time",
+          "type": "string"
         },
         "observedAt": {
           "anyOf": [

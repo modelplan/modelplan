@@ -193,6 +193,17 @@ const CapabilityAPIAccountsV1 = "apiAccountsV1"
 
 type apiAccountsContextKey struct{}
 
+// CapabilityWindowDeadlinesV1 (Q1) opts in to the display deadlines: rows.Window.DisplayUntil/DisplayEnds/
+// NextChangeAt, rows.Credits.ObservedAt/DisplayUntil and rows.Account.NextChangeAt.
+const CapabilityWindowDeadlinesV1 = "windowDeadlinesV1"
+
+type windowDeadlinesContextKey struct{}
+
+func WindowDeadlinesEnabled(ctx context.Context) bool {
+	enabled, _ := ctx.Value(windowDeadlinesContextKey{}).(bool)
+	return enabled
+}
+
 func APIAccountsEnabled(ctx context.Context) bool {
 	enabled, _ := ctx.Value(apiAccountsContextKey{}).(bool)
 	return enabled
