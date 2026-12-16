@@ -455,6 +455,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 	// Every read of this round that took a reservation. settleReadings ends them all in one place, whichever
 	// way the refresh returns, while native.lock is still held; readingEnd.keeps decides for each.
 	var readings []*roundReading
+	var generations map[string]uint64
 	settled := false
 	settleReadings := func(publishErr error) {
 		if settled {
@@ -462,8 +463,20 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		}
 		settled = true
 		changed := errors.Is(publishErr, consent.ErrChanged) || !consent.CurrentFence(state.Fence())
+		var current map[string]uint64
+		if changed && len(readings) > 0 {
+			// A refused publication never reaches its key check. Read the completed
+			// replacements under the same lock before settling the discarded reads.
+			if unlockKeys, err := lockManualKeys(p.Cache); err == nil {
+				current = manualKeyGenerations(p.Cache)
+				unlockKeys()
+			}
+		}
 		for _, r := range readings {
 			r.end.consentChanged = changed
+			if current != nil && ManualKeyProvider(r.provider) && current[r.provider] != generations[r.provider] {
+				r.end.keyChanged = true
+			}
 			r.lease.settle(r.end)
 		}
 	}
@@ -499,7 +512,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 	if lockErr != nil {
 		return lockErr
 	}
-	generations := manualKeyGenerations(p.Cache)
+	generations = manualKeyGenerations(p.Cache)
 	previous := map[string]codexbarEntry{}
 	old, keptErr := loadNativeKept(p.Cache)
 	if keptErr != nil {
@@ -600,7 +613,9 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		attemptCtx := roundCtx
 		lease := leaseReading(p.Cache, x.Provider, now)
 		var reserveErr error
-		if x.Provider == "zai" || runtimeBudget {
+		openCodeGo := x.Provider == "opencodego"
+		trackAttempt := x.Provider == "zai" || openCodeGo || runtimeBudget
+		if trackAttempt {
 			route := ""
 			if x.Provider == "zai" {
 				route = zaiSelectedSource(p)
@@ -713,8 +728,12 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			// Its reservation goes with it (settleReadings), unless the provider asked for a wait.
 			if mk2, has2, err2 := loadManualKeyChecked(p.Cache, x.Provider); (err2 != nil) != (manualErr != nil) || has2 != hasManual || mk2 != mk {
 				reading.end.keyChanged = true
-				if x.Provider == "zai" {
-					if err := finishReaderAttempt(attemptCtx, p.Cache, x.Provider, e.ErrorCode, now.Add(nativeRetryAfter)); err != nil {
+				if x.Provider == "zai" || openCodeGo && reading.end.serverWait {
+					next := now.Add(nativeRetryAfter)
+					if openCodeGo {
+						next = laterRefreshTime(now.Add(reserve), currentReaderAttempt(attemptCtx).serverUntil)
+					}
+					if err := finishReaderAttempt(attemptCtx, p.Cache, x.Provider, e.ErrorCode, next); err != nil {
 						return err
 					}
 					lease.hold()
@@ -841,7 +860,12 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			return err
 		}
 		var finishErr error
-		if x.Provider == "zai" || runtimeBudget {
+		if openCodeGo {
+			// Legacy scheduling gates on NextAttemptAt. Include the server hold
+			// even if the reading itself is dropped before publication.
+			next = laterRefreshTime(next, currentReaderAttempt(attemptCtx).serverUntil)
+		}
+		if trackAttempt {
 			finishErr = finishReaderAttempt(attemptCtx, p.Cache, x.Provider, e.ErrorCode, next)
 		} else {
 			finishErr = reserveReaderAttempt(p.Cache, x.Provider, next)
