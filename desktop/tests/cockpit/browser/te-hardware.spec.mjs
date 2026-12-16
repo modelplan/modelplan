@@ -429,11 +429,16 @@ test('frames name parts of the layout and give a reason for every locked one', a
   }
 });
 
-/** The ranked model list of every range cut or repeated to `count` entries. */
+/** Publish distinct synthetic models so an empty or small original ranking cannot collapse the requested count. */
 const withModelCount = (data, count) => {
+  const { publication } = data.details;
+  const template = publication.models[0];
+  const models = Array.from({ length: count }, (_, index) => ({
+    ...template, id: 'test-model-' + (index + 1), name: 'Test Model ' + (index + 1),
+  }));
+  data.details.publishedModels = [...(data.details.publishedModels ?? []), ...models];
   for (const scope of ['today', 'recent7d', 'recent30d']) for (const entry of data.details.effortComparisons[scope]) {
-    const base = entry.models;
-    entry.models = base.length ? Array.from({ length: count }, (_, index) => base[index % base.length]) : base;
+    entry.models = models.map((model, index) => ({ model: model.id, tokens: count - index, current: null }));
   }
   return data;
 };
@@ -465,6 +470,10 @@ test('a subscription key without a subscription has no lamp', async ({ page }) =
 
 test('the keyboard help opens from a native key and Escape closes it and does nothing else', async ({ page }) => {
   const { input } = await open(page, { native: true });
+  await page.evaluate(async () => {
+    const { bindTEKeyboardHelp } = await import('/src/te-keyboard-help.js');
+    bindTEKeyboardHelp(document.getElementById('cockpit'), new AbortController().signal);
+  });
   const key = (name, modifiers = []) => input({ kind: 'key', key: name, code: name === '?' ? 'Slash' : name, modifiers, isRepeat: false });
   const helpIsOpen = () => page.evaluate(() => document.querySelector('dialog[open]') !== null);
   expect(await helpIsOpen()).toBe(false);
