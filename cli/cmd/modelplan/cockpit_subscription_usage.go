@@ -16,8 +16,9 @@ const (
 // source counts for a subscription only when no other listed subscription binds it. coverage holds each source's own
 // first fully recorded local day (speed.SourceCoverageFrom); a range is measured, as a total or a zero, only when every
 // source the subscription counts covers it from its start, and is not reported otherwise (F03: one source's long
-// history never stands in for another's late grant or clear).
-func cockpitSubscriptionUsage(out *wire.CockpitHistory, coverage map[string]string, now time.Time) {
+// history never stands in for another's late grant or clear). costFrom holds the first day each source's cost rows are
+// whole when some were lost (speed.CostCoverageFrom): it bounds only a total summed from those rows (AUD-03).
+func cockpitSubscriptionUsage(out *wire.CockpitHistory, coverage, costFrom map[string]string, now time.Time) {
 	now = now.Local()
 	owners := map[string]int{}
 	for _, sub := range out.Subscriptions {
@@ -40,13 +41,13 @@ func cockpitSubscriptionUsage(out *wire.CockpitHistory, coverage map[string]stri
 			today bool
 			into  *wire.CockpitRangeUsage
 		}{{0, true, &usage.Today}, {6, false, &usage.Recent7d}, {29, false, &usage.Recent30d}} {
-			*r.into = cockpitRangeUsage(out, sources, coverage, day(r.back), day(0), midnight, now, r.today)
+			*r.into = cockpitRangeUsage(out, sources, coverage, costFrom, day(r.back), day(0), midnight, now, r.today)
 		}
 		out.Subscriptions[i].Usage = usage
 	}
 }
 
-func cockpitRangeUsage(out *wire.CockpitHistory, sources map[string]bool, coverage map[string]string, from, today string, midnight, now time.Time, hourly bool) wire.CockpitRangeUsage {
+func cockpitRangeUsage(out *wire.CockpitHistory, sources map[string]bool, coverage, costFrom map[string]string, from, today string, midnight, now time.Time, hourly bool) wire.CockpitRangeUsage {
 	// Nothing is measured until every counted source's own history reaches the range start (a source whose history
 	// begins inside the range has only seen part of it, whatever its or another source's buckets say).
 	if len(sources) == 0 {
@@ -93,6 +94,11 @@ func cockpitRangeUsage(out *wire.CockpitHistory, sources map[string]bool, covera
 		}
 	}
 	if costed {
+		for source := range sources {
+			if costFrom[source] > from {
+				return wire.CockpitRangeUsage{State: cockpitUsageNotReported, Unit: "total"}
+			}
+		}
 		r := wire.CockpitRangeUsage{State: cockpitUsageMeasured, Tokens: tokens, Unit: "total"}
 		if priced {
 			r.EstimatedUsd = &usd

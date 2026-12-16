@@ -277,6 +277,7 @@ func invalidateManualKeyReadings(dir, provider string) error {
 			s.ZaiMembership = zaiMembership(dir, s, state)
 			for i, e := range s.Providers {
 				if e.Provider == "zai" {
+					e.ReadingErasedAt = nil
 					s.Providers[i] = glmReferenceOnly(e)
 				}
 			}
@@ -311,7 +312,12 @@ func glmReferenceOnly(e codexbarEntry) codexbarEntry {
 		deadline := e.ObservedAt.Add(wait)
 		next = &deadline
 	}
-	return codexbarEntry{Provider: "zai", DetectedKeyRef: e.DetectedKeyRef, NativeNextAttemptAt: next}
+	erased := e.ReadingErasedAt
+	if erased == nil {
+		now := time.Now().UTC()
+		erased = &now
+	}
+	return codexbarEntry{Provider: "zai", DetectedKeyRef: e.DetectedKeyRef, NativeNextAttemptAt: next, ReadingErasedAt: erased}
 }
 
 // writeGLMNativeCache allows the cache-write error path to be exercised without changing other writes.
@@ -379,6 +385,9 @@ func fetchManualKey(ctx context.Context, c *http.Client, provider string, k Manu
 // Z_AI_API_KEY), read on this Mac only to compare with the entered key. "" when there is none.
 func detectedZaiKey(p Paths, x Selection) string {
 	if g, ok := p.ReaderAccessGrant("zai"); ok && g.ConfigSource != nil {
+		if g.StillValid != nil && !g.StillValid() {
+			return ""
+		}
 		_, key, state, _ := zaiConfiguredKeyCode(*g.ConfigSource)
 		if state != "" {
 			return ""

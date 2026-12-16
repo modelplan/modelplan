@@ -336,7 +336,10 @@ func (l *PerfLedger) backfillSessionEndpoints(epoch *GrantEpoch, dayKey, model s
 
 // A backfill can extend a partially priced day, provided the reconstructed
 // day also contains the endpoint evidence already recorded for it.
+// The local hour is not compared: a slot saved before it was kept has none, and one saved in another time zone
+// names another.
 func zcodeSlotsCover(recovered, current []CostSlot) bool {
+	recovered, current = hourlessSlots(recovered), hourlessSlots(current)
 	for _, old := range current {
 		if !slices.ContainsFunc(recovered, func(s CostSlot) bool {
 			return s.At == old.At && s.Provider == old.Provider && s.Input >= old.Input &&

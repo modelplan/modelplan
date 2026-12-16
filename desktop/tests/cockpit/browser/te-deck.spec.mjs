@@ -168,6 +168,130 @@ test.describe('Quota ranges in local time', () => {
   });
 });
 
+test('AUD-05: a hidden subscription never supplies the Deck model keys through the engine all-scope ranking', async ({ page }) => {
+  const hidden = readings().subscriptions[0].subscriptionRef;
+  const keys = page.locator('[data-role=te-model-key]:enabled');
+  const { receive } = await open(page);
+  expect(await receive('display', { data: withEffortComparisons(readings()) })).toBe(true);
+  await expect(keys).toHaveCount(1);
+  expect(await receive('appearance', { ...appearance, theme: 'day', hiddenMembers: [hidden] })).toBe(true);
+  expect(await receive('display', { data: withEffortComparisons(readings()) })).toBe(true);
+  await expect(keys).toHaveCount(0);
+});
+
+test('AUD-08 macrevb-1872-3: with the host subscription list, a drag in All goes on across refreshes, and ends only when the selected subscription goes', async ({ page }) => {
+  const { receive } = await open(page);
+  const build = () => {
+    const data = quotaHomeDesignFixture();
+    const [first, second] = data.subscriptions.map(subscription => subscription.subscriptionRef);
+    data.details.recentSessions = [first, second].map((subscriptionRef, index) => ({ ...data.details.recentSessions[0], sessionRef: '00000000000000b' + index, subscriptionRef }));
+    return data;
+  };
+  let data = build();
+  const ids = data.subscriptions.map(subscription => subscription.subscriptionRef);
+  expect(await receive('seen', { ids })).toBe(true);
+  expect(await receive('display', { data: withEffortComparisons(data) })).toBe(true);
+  await expect(page.getByRole('table')).toHaveAccessibleName('Quota · All');
+  const dial = page.locator('[data-role=te-dial]');
+  await expect(dial).toBeEnabled();
+  const box = await dial.boundingBox();
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  const heading = page.getByRole('heading', { name: /^Preview / });
+  // several detents in one gesture: the first preview must not drop the pointer
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 30, y, { steps: 3 });
+  await expect(heading).toBeVisible();
+  await page.mouse.move(x, y, { steps: 3 });
+  await expect(heading).toHaveCount(0);
+  await page.mouse.move(x - 30, y, { steps: 3 });
+  await expect(heading).toBeVisible();
+  await page.mouse.up();
+  await page.keyboard.press('Escape');
+  await expect(heading).toHaveCount(0);
+
+  // a compare hold survives the refreshes that follow it
+  await dial.press('ArrowLeft');
+  await expect(heading).toBeVisible();
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await expect(heading).toHaveCount(0);
+  expect(await receive('tick', { nowUnixMs: String(now.getTime() + 1000), reason: 'deadline' })).toBe(true);
+  expect(await receive('display', { data: withEffortComparisons(build()) })).toBe(true);
+  await page.waitForTimeout(400);
+  await expect(heading).toHaveCount(0);
+  await page.mouse.up();
+  await page.keyboard.press('Escape');
+
+  // when the selected subscription disappears the gesture ends
+  await page.keyboard.press('1');
+  await expect(page.getByRole('table')).toHaveAccessibleName('Quota · Codex');
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  data = build();
+  data.projection.rows.shift();
+  data.subscriptions.shift();
+  expect(await receive('display', { data: withEffortComparisons(data) })).toBe(true);
+  await expect(page.getByRole('table')).toHaveAccessibleName('Quota · All');
+  await page.mouse.move(x - 60, y, { steps: 4 });
+  await page.mouse.up();
+  await expect(heading).toHaveCount(0);
+});
+
+test('AUD-08: ArrowDown to another subscription with the same model ends a held knob drag', async ({ page }) => {
+  const { receive } = await open(page);
+  const data = quotaHomeDesignFixture();
+  const [first, second] = data.subscriptions.map(subscription => subscription.subscriptionRef);
+  data.details.recentSessions = [first, second].map((subscriptionRef, index) => ({ ...data.details.recentSessions[0], sessionRef: '00000000000000b' + index, subscriptionRef }));
+  expect(await receive('display', { data: withEffortComparisons(data) })).toBe(true);
+  await page.keyboard.press('1');
+  await expect(page.getByRole('table')).toHaveAccessibleName('Quota · Codex');
+  const dial = page.locator('[data-role=te-dial]');
+  await expect(dial).toBeEnabled();
+  const box = await dial.boundingBox();
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByRole('table')).toHaveAccessibleName('Quota · Claude Code');
+  await page.mouse.move(x - 60, y, { steps: 4 });
+  await page.mouse.up();
+  await expect(page.getByRole('heading', { name: /^Preview / })).toHaveCount(0);
+  await expect(page.getByRole('table')).toHaveAccessibleName('Quota · Claude Code');
+});
+
+test('AUD-08: a knob drag ends when the range changes by keyboard, and one without a range change still previews', async ({ page }) => {
+  const { receive } = await open(page);
+  expect(await receive('display', { data: withEffortComparisons(readings()) })).toBe(true);
+  const dial = page.locator('[data-role=te-dial]');
+  await expect(dial).toBeEnabled();
+  const box = await dial.boundingBox();
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  const preview = page.getByRole('heading', { name: /^Preview / });
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 60, y, { steps: 4 });
+  await expect(preview).toBeVisible();
+  await page.mouse.up();
+  await page.keyboard.press('Escape');
+  await expect(preview).toHaveCount(0);
+
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.keyboard.press('t');
+  await page.mouse.move(x - 60, y, { steps: 4 });
+  await page.mouse.up();
+  await expect(preview).toHaveCount(0);
+
+  // cycling all three ranges back to the starting one while the knob is held still ends the gesture too
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  for (let turn = 0; turn < 3; turn++) await page.keyboard.press('t');
+  await page.mouse.move(x - 60, y, { steps: 4 });
+  await page.mouse.up();
+  await expect(preview).toHaveCount(0);
+});
+
 test('te-small-web-fixes-1215: an output figure reads "12.3 M output" with the whole text in the title', async ({ page }) => {
   const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: true } });
   const data = quotaHomeDesignFixture();
