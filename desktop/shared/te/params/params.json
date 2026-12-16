@@ -3522,5 +3522,363 @@
     62
    ]
   }
+ },
+ "deckPrint": {
+  "orange": [
+   223,
+   96,
+   76
+  ],
+  "brandSize": 13,
+  "keySize": 11,
+  "numberSize": 20,
+  "modelSize": 10,
+  "tierSize": 10,
+  "tierDX": [
+   -9,
+   -9.5,
+   0.5,
+   12,
+   18
+  ],
+  "tierDY": [
+   0.1,
+   0.1,
+   -10,
+   0.1,
+   0.1
+  ],
+  "exhaustedBrandOpacity": 0.52,
+  "emptyNumberOpacity": 0.35,
+  "note": "D26 frozen d26-final-v2.html, P2-23 review 1, items 1-9. Icon paths from the prototype (PI21 and close/next/alert), transcribed as absolute coordinates per section A.2. Top-left origin, point units. Model SVG text inherits 0.22 pt letter spacing from .k7 in WebKit, with no additional tracking. The star path uses the reviewed radius and a quarter-point rounded edge to match the antialiased tips at 2x.",
+  "brandBaseline": 43.24,
+  "brandTracking": 0.065,
+  "medium": 500,
+  "semibold": 600,
+  "bold": 700,
+  "mediumFallback": "PingFangSC-Medium",
+  "semiboldFallback": "PingFangSC-Semibold",
+  "rangeSize": 12,
+  "rangeFirst": 230,
+  "rangePitch": 80,
+  "rangeBaseline": 35.6,
+  "white": [
+   255,
+   255,
+   255
+  ],
+  "keyTracking": 0.22,
+  "pageTrackingEN": -0.11,
+  "keyBaseline": 3.25,
+  "numberLeft": 9,
+  "numberBaseline": 25.9,
+  "markLeft": 49,
+  "markTop": 13,
+  "markSize": 16,
+  "markFallback": 14,
+  "initialCenter": 57,
+  "initialBaseline": 24.75,
+  "modelLeft": 10,
+  "modelBaseline": 18,
+  "modelRight": 58,
+  "modelLower": 30,
+  "modelGap": 2,
+  "modelInk": [
+   240,
+   240,
+   236
+  ],
+  "modelDisabled": [
+   149,
+   149,
+   146
+  ],
+  "modelStarRadius": 4.75,
+  "modelStarGap": 5,
+  "modelStarY": 26.8,
+  "starRatio": 0.382,
+  "tierTracking": 0.4,
+  "tierX": [
+   458.5,
+   458.5,
+   500.5,
+   542,
+   542
+  ],
+  "tierBaseline": [
+   496.1,
+   455.1,
+   424.5,
+   455.1,
+   496.1
+  ],
+  "tierAlign": [
+   1,
+   1,
+   0.5,
+   0,
+   0
+  ],
+  "tierStarX": [
+   446,
+   443,
+   510,
+   562,
+   553.5
+  ],
+  "tierStarY": [
+   493.8,
+   452.8,
+   421.8,
+   452.8,
+   483.5
+  ],
+  "tierStarRadius": 5.26,
+  "silver": {
+   "brand": [
+    65,
+    66,
+    68
+   ],
+   "range": [
+    81,
+    82,
+    84
+   ],
+   "grey": [
+    244,
+    244,
+    240
+   ],
+   "nextDisabled": [
+    140,
+    141,
+    143
+   ],
+   "page": [
+    26,
+    26,
+    26
+   ],
+   "number": [
+    236,
+    236,
+    232
+   ],
+   "tier": [
+    95,
+    96,
+    97
+   ],
+   "current": [
+    43,
+    44,
+    45
+   ]
+  },
+  "black": {
+   "brand": [
+    185,
+    187,
+    190
+   ],
+   "range": [
+    193,
+    195,
+    198
+   ],
+   "grey": [
+    236,
+    236,
+    232
+   ],
+   "nextDisabled": [
+    131,
+    133,
+    138
+   ],
+   "page": [
+    17,
+    17,
+    17
+   ],
+   "number": [
+    242,
+    242,
+    238
+   ],
+   "tier": [
+    185,
+    187,
+    190
+   ],
+   "current": [
+    185,
+    187,
+    190
+   ]
+  },
+  "marks": {
+   "openai": [
+    0.5,
+    0.5,
+    15,
+    15
+   ],
+   "zai": [
+    1.5,
+    2.4,
+    13,
+    11.1
+   ],
+   "antigravity": [
+    0.4,
+    1.1,
+    15.1,
+    13.9
+   ],
+   "claude": [
+    1.1,
+    1.1,
+    13.9,
+    13.9
+   ],
+   "gemini": [
+    0.3,
+    0.4,
+    15.5,
+    15.2
+   ],
+   "kimi": [
+    0.6,
+    0.9,
+    14.7,
+    14.2
+   ],
+   "deepseek": [
+    0.8,
+    2.7,
+    14.4,
+    10.6
+   ]
+  },
+  "icons": {
+   "pageSize": 14,
+   "pageGap": 11,
+   "pageGapEN": 9,
+   "closeGap": 11,
+   "smallGap": 6,
+   "smallBox": 16,
+   "nextSize": 11,
+   "alertSize": 13,
+   "closeBar": [
+    1,
+    1.6,
+    13,
+    1.6
+   ],
+   "closeArrow": [
+    3.5,
+    11,
+    7,
+    6.5,
+    10.5,
+    11
+   ],
+   "nextArrow": [
+    4,
+    6,
+    8,
+    10,
+    12,
+    6
+   ],
+   "alertBox": [
+    4,
+    2,
+    8,
+    12
+   ],
+   "alertRadius": 1,
+   "alertBar": [
+    8,
+    4.6,
+    8,
+    9.2
+   ],
+   "alertDot": [
+    8,
+    11,
+    8,
+    11.6
+   ],
+   "alertInk": [
+    108,
+    108,
+    110
+   ],
+   "quotaBars": [
+    1,
+    5.5,
+    3.6,
+    3,
+    5.2,
+    5.5,
+    3.6,
+    3
+   ],
+   "quotaOutline": [
+    9.9,
+    6,
+    3.1,
+    2
+   ],
+   "usageBars": [
+    1.5,
+    7.5,
+    2.6,
+    5.5,
+    5.7,
+    2.5,
+    2.6,
+    10.5,
+    9.9,
+    5.5,
+    2.6,
+    7.5
+   ],
+   "branchUp": [
+    1,
+    7,
+    5.5,
+    7,
+    12.5,
+    2.5
+   ],
+   "branchDown": [
+    5.5,
+    7,
+    12.5,
+    11.5
+   ],
+   "modelPath": [
+    1.5,
+    11.5,
+    5,
+    7.5,
+    8.5,
+    8.5,
+    12.5,
+    3
+   ],
+   "dotRadius": 1.3,
+   "thin": 1.2,
+   "normal": 1.4,
+   "heavy": 1.6,
+   "outline": 1,
+   "smallCenterOffset": 0.5
+  },
+  "modelInheritedTracking": 0.22,
+  "starEdge": 0.25
  }
 }

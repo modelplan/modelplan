@@ -5,7 +5,8 @@ import PackageDescription
 let package = Package(
     name: "ModelPlanTEWindowLayout",
     products: [.library(name: "ModelPlanTEWindowLayout", targets: ["ModelPlanTEWindowLayout"])],
-    targets: [.target(name: "ModelPlanTEWindowLayout", path: ".",
-        exclude: ["README.md", "deck.layout.json", "glance.layout.json", "layout.schema.json", "widget.layout.json"],
-        sources: ["TEWindowLayoutResource.swift"], resources: [.copy("windows.layout.json")])]
+    dependencies: [.package(path: "../../swift-resources")],
+    targets: [.target(name: "ModelPlanTEWindowLayout", dependencies: [.product(name: "ModelPlanResourceLookup", package: "swift-resources")], path: ".",
+        exclude: ["README.md", "glance.layout.json", "layout.schema.json", "widget.layout.json"],
+        sources: ["TEWindowLayoutResource.swift"], resources: [.copy("windows.layout.json"), .copy("deck.layout.json")])]
 )

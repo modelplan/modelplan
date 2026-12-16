@@ -39,6 +39,7 @@ let package = Package(
         .target(name: "ModelPlanAppIntegration", dependencies: [
             .product(name: "ModelPlanMenuVerification", package: "StatusMenu"),
             .product(name: "ModelPlanTEShell", package: "ModelPlanTEShell"),
+            .product(name: "ModelPlanShellInterface", package: "ModelPlanTEShell"),
             .product(name: "ModelPlanTEWindowLayout", package: "layout"),
             .product(name: "ModelPlanCockpitWeb", package: "ModelPlanCockpitWeb"),
             .product(name: "ModelPlanEngineStore", package: "ModelPlanEngineStore"),

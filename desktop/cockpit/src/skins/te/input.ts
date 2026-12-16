@@ -17,6 +17,8 @@ function glanceRows(c: TE) {
 }
 
 export function select(c: TE, index: number) {
+  // Every scope change ends a held knob gesture first, whichever key or action asked for it.
+  c.endKnobDrag?.();
   if (c.glance) {
     const button = glanceRows(c)[index];
     if (button?.dataset.act) c.act(button.dataset.act, button);
@@ -63,6 +65,8 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     previewEffort(c, dialModel(c), action.slice('effort:'.length));
     return;
   }
+  // Every other action may change the range, scope or model the knob gesture started in: end it where the change is made.
+  c.endKnobDrag?.();
   const selected = c.rows.find(row => row.id === c.scope);
   const dismissed = action === 'all' ? consentTool(c) : undefined;
   if (/^[0-3]$/.test(action)) {
@@ -324,12 +328,22 @@ export function wireInput(c: TE) {
     }
   }, { passive: false, signal: c.abort.signal });
   let drag: { pointer: number; x: number; y: number; centerX: number; centerY: number; scale: number;
-    initial: number; model: string; moved: boolean; hold?: Animation } | null = null;
+    initial: number; model: string; subject: string; moved: boolean; hold?: Animation } | null = null;
+  /** What the knob turns: the page has moved on when this differs from where the drag began. */
+  const subject = () => JSON.stringify([c.scope, c.modelID, dialModel(c)?.current ?? null]);
+  const refreshed = c.refresh;
+  c.refresh = () => { refreshed(); if (drag && drag.subject !== subject()) release(); };
   const release = () => {
     drag?.hold?.cancel();
     drag = null;
     if (c.holdingDial) { c.holdingDial = false; c.refresh(); }
   };
+  const cancelDrag = () => {
+    const pointer = drag?.pointer;
+    release();
+    if (pointer !== undefined && dial.hasPointerCapture(pointer)) dial.releasePointerCapture(pointer);
+  };
+  c.endKnobDrag = cancelDrag;
   dial.addEventListener('pointerdown', event => {
     const key = dialModel(c);
     if (!canTurn() || !event.isTrusted || event.button !== 0 || !key?.ladder || drag) return;
@@ -339,7 +353,7 @@ export function wireInput(c: TE) {
     event.stopPropagation();
     event.preventDefault();
     drag = { pointer: event.pointerId, x: event.clientX, y: event.clientY, centerX: rect.x + rect.width / 2,
-      centerY: rect.y + rect.height / 2, scale: rect.width / dial.offsetWidth || 1, initial, model: c.modelID, moved: false };
+      centerY: rect.y + rect.height / 2, scale: rect.width / dial.offsetWidth || 1, initial, model: c.modelID, subject: subject(), moved: false };
     dial.setPointerCapture(event.pointerId);
     if (c.preview) drag.hold = after(c, dial, 260, () => {
       if (!drag || drag.moved || !canTurn() || drag.model !== c.modelID) return;
@@ -349,7 +363,7 @@ export function wireInput(c: TE) {
   }, { signal: c.abort.signal });
   dial.addEventListener('pointermove', event => {
     if (!drag || !event.isTrusted || event.pointerId !== drag.pointer || c.holdingDial ||
-        !canTurn() || drag.model !== c.modelID) return;
+        !canTurn() || drag.model !== c.modelID || drag.subject !== subject()) return;
     const dx = (event.clientX - drag.x) / drag.scale, dy = (event.clientY - drag.y) / drag.scale;
     if (!drag.moved && Math.hypot(dx, dy) <= 4) return;
     drag.moved = true;
@@ -361,10 +375,10 @@ export function wireInput(c: TE) {
   }, { signal: c.abort.signal });
   dial.addEventListener('pointerup', event => {
     if (!drag || !event.isTrusted || event.pointerId !== drag.pointer) return;
-    const { centerX, centerY, scale, model, moved } = drag;
+    const { centerX, centerY, scale, model, moved } = drag, stale = drag.subject !== subject();
     const held = c.holdingDial;
     release();
-    if (held || moved || !canTurn() || model !== c.modelID) return;
+    if (held || moved || !canTurn() || model !== c.modelID || stale) return;
     const x = (event.clientX - centerX) / scale, y = (event.clientY - centerY) / scale;
     if (Math.hypot(x, y) < 11) c.act('dial');
     else stepDial(c, x - y > 0 ? 1 : -1);
