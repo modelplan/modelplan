@@ -333,7 +333,7 @@ final class CoordinatorGlanceTests: XCTestCase {
     guard case .action(let select) = try page.act("scopeSelect", key: member) else { return XCTFail("scopeSelect") }
     page.onIntent?(select)
     XCTAssertEqual(coordinator.selectedScope, member)
-    XCTAssertEqual(page.scopes.last, member, "the scope is echoed to Glance")
+    XCTAssertEqual(page.scopes.last, "all", "D879: the Deck's selection is never sent to Glance, which shows every subscription")
     XCTAssertEqual(asked.count, 5, "the scope stays in the coordinator")
     await client.complete()
     await coordinator.shutdown(); await client.stop()

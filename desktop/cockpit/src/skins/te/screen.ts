@@ -115,6 +115,7 @@ export function refresh(c: TE, deliveredAt: number) {
       marker.style.left = marker.dataset.tapeLeft!;
       if (marker.dataset.tapeRight) marker.style.right = marker.dataset.tapeRight;
     }
+    for (const mark of c.lower.querySelectorAll<HTMLElement>('[data-now-left]')) mark.style.left = mark.dataset.nowLeft + 'px';
     for (const column of c.lower.querySelectorAll<HTMLElement>('[data-role=te-usage-bar]')) {
       column.style.setProperty('--te-bar-height', column.dataset.height! + 'px');
     }
@@ -194,12 +195,46 @@ export function animateReadings(c: TE) {
 }
 
 /** The page turn: the new content wipes down the glass. The glass and its frame stay; only what is drawn on them moves, so the plate behind never shows. */
-export function wipePage(c: TE) {
+/** What is drawn now, kept so the old page stays under the wipe (the prototype's refresh()). */
+export function snapshotGlass(c: TE): HTMLElement[] {
+  return [c.top, c.lower].map(part => part.cloneNode(true) as HTMLElement);
+}
+
+export function wipePage(c: TE, before: HTMLElement[] = []) {
   c.screenMotion?.cancel();
+  const fade0 = c.root.dataset.reduceMotion === 'true';
+  const ghosts = fade0 ? [] : [c.top, c.lower].flatMap((part, index) => {
+    const old = before[index];
+    if (!old) return [];
+    // The old page sits under the new content (z-index -1 above the glass colour) and is removed when the wipe is done.
+    old.removeAttribute('data-role');
+    old.querySelectorAll('[id],[data-role],[data-act]').forEach(node => ['id', 'data-role', 'data-act'].forEach(name => node.removeAttribute(name)));
+    old.querySelectorAll('button, a, [tabindex]').forEach(node => node.setAttribute('tabindex', '-1'));
+    // The ghost stands beside the part, on the screen, not inside it: the live part's text, its accessible tree and its measured subtree
+    // never contain the old page. It sits in a wrapper, so `.te-screen > .te-top` still names the live part only. The part's own glass is
+    // clear while the wipe runs, so the old page shows through where the new one is not drawn yet.
+    const wrapper = document.createElement('div');
+    wrapper.className = 'te-ghost';
+    wrapper.setAttribute('aria-hidden', 'true');
+    wrapper.style.left = part.offsetLeft + 'px'; wrapper.style.top = part.offsetTop + 'px';
+    wrapper.style.width = part.offsetWidth + 'px'; wrapper.style.height = part.offsetHeight + 'px';
+    Object.assign(old.style, { width: '100%', height: '100%', margin: '0', boxSizing: 'border-box' });
+    wrapper.append(old);
+    part.style.background = 'transparent';
+    c.screen.style.isolation = 'isolate';
+    // After the live parts, so a lookup of `.te-top` or `.te-lower` finds the live one first.
+    c.screen.append(wrapper);
+    return [{ part, old: wrapper }];
+  });
+  const clear = () => {
+    ghosts.forEach(({ part, old }) => { old.remove(); part.style.removeProperty('background'); });
+    if (ghosts.length) c.screen.style.removeProperty('isolation');
+  };
   const fade = c.root.dataset.reduceMotion === 'true';
   const frame = c.screen.getBoundingClientRect();
   const height = frame.height || 1;
   const animations = [...c.top.children, ...c.lower.children].flatMap(element => {
+    if (element.classList.contains('te-ghost')) return [];
     const box = element.getBoundingClientRect();
     if (!box.height) return [];
     // Each piece uncovers while the wipe line crosses it, so together they read as one sweep over the screen.
@@ -211,7 +246,8 @@ export function wipePage(c: TE) {
     // The prototype's own time and curve (D26 refresh()).
     fade ? { duration: 150, easing: 'ease-out' } : { duration: 170, easing: 'cubic-bezier(.2,.7,.2,1)' })];
   });
-  c.screenMotion = { cancel: () => animations.forEach(animation => animation.cancel()) };
+  c.screenMotion = { cancel: () => { animations.forEach(animation => animation.cancel()); clear(); } };
+  Promise.all(animations.map(animation => animation.finished.catch(() => undefined))).then(clear);
 }
 
 export function moveForm(c: TE, open: boolean) {

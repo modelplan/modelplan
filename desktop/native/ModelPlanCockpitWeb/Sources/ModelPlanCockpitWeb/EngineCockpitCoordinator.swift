@@ -239,7 +239,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     indexedGlanceScope = indexed ? handoff : nil
     selectedScope = key
     if !indexed || deckReplyID == handoff?.replyID { page?.selectScopeFromApp(key) }
-    glancePage?.updateScope(key)
+    glancePage?.updateScope("all") // D879: the Glance always shows every subscription; the Deck's selection never reaches it
     scopeMemory?.save(Self.persistable(key) ? key : nil)
   }
   /// One reading for a running plugin, to the current page only.
@@ -499,7 +499,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     let generation = UUID()
     glanceGeneration = generation
     if let lastAppearance { page.updateAppearance(lastAppearance) }
-    page.updateScope(selectedScope)
+    page.updateScope("all")
     page.updateRange(selectedRange)
     page.setNews(newsItems)
     page.setSeen(seenIDs ?? [])
@@ -590,7 +590,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     }
     glanceReplyID = reply.id
     page.display(reply.data, ticket: ticket)
-    page.updateScope(selectedScope)
+    page.updateScope("all")
     return true
   }
   private func receiveGlanceIntent(_ intent: CockpitIntent) {
@@ -950,7 +950,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     if case .scopeSelect(let key)=intent {
       guard delivery != nil,scopeMembers.contains(key), !hiddenMembers.contains(key) else { return }
       indexedGlanceScope = nil
-      selectedScope=key; page?.updateScope(key); glancePage?.updateScope(key)
+      selectedScope=key; page?.updateScope(key); glancePage?.updateScope("all")
       scopeMemory?.save(Self.persistable(key) ? key : nil); return
     }
     if case .rangeSelect(let value)=intent {
@@ -1070,7 +1070,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     do {
       let context = try Self.bridgeContext(next)
       if let page { await clearKeepingWarmCount(page, adopting: context); page.updateScope(selectedScope) }
-      if let glance = glancePage { glanceReplyID = nil; await glance.clearPrivateViews(adopting: context); glance.updateScope(selectedScope) }
+      if let glance = glancePage { glanceReplyID = nil; await glance.clearPrivateViews(adopting: context); glance.updateScope("all") }
       refresh()
       if pendingOpen { pendingOpen = false; open() }
       schedulePrewarm()
