@@ -67,6 +67,13 @@ test('Q23: a run-out after the gap ends also covers; one before it does not', ()
   assert.match(gapText(gapPage('en', [exhausted(), covers, falls])), /^Available through the gap: Alpha \(at current pace\)$/);
 });
 
+test('Q23: a run-out time before the gap ends wins over a pace of on_track', () => {
+  const early = other('a', 'Alpha', { pace: 'on_track', runOut: now + 2 * HOUR });
+  const late = other('b', 'Beta', { pace: 'on_track', runOut: now + 4 * HOUR });
+  assert.equal(gapText(gapPage('en', [exhausted(), early, late])), 'Available through the gap: Beta (at current pace)');
+  assert.equal(gapText(gapPage('en', [exhausted(), early])), 'No subscription lasts through the gap (at current pace)');
+});
+
 test('Q23: nobody lasts, but every forecast is known: say so with the pace basis', () => {
   const rows = [exhausted(), other('a', 'Alpha', { pace: 'tight', runOut: now + HOUR })];
   assert.equal(gapText(gapPage('en', rows)), 'No subscription lasts through the gap (at current pace)');
