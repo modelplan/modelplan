@@ -935,7 +935,7 @@ test('ruling-1216-A1-A6: a 1 px rule above the comparison block and its rows on 
     expect([m.rule.left, m.rule.right, m.rule.top, m.rule.height], state + ' rule').toEqual([0, 448, 233, 1]);
     near(m.plate.top, 240, state + ' plate top'); near(m.plate.bottom, 255, state + ' plate bottom');
     near(m.gap, 10, state + ' plate to name');
-    const want = { plate: 253, name: 253, label: 276, value: 304, now: 333, basis: 348 };
+    const want = { plate: 251.5, name: 253, label: 276, value: 304, now: 333, basis: 348 };
     for (const [part, y] of Object.entries(want)) near(m.baselines[part], y, state + ' baseline ' + part);
     near(m.bar.top, 314, state + ' bar top'); near(m.bar.bottom, 319, state + ' bar bottom');
     near(m.frame.top, 312.5, state + ' frame top'); near(m.frame.bottom, 320.5, state + ' frame bottom');
@@ -950,4 +950,90 @@ test('ruling-1216-A1-A6: a 1 px rule above the comparison block and its rows on 
   await page.getByRole('button', { name: 'Models', exact: true }).click();
   await expect(page.locator('[data-role=te-effort-map]')).toHaveAttribute('data-view', 'wireframe');
   await check('3d');
+});
+
+test('ruling-1216c-1-2: compare block text 11 px (title, Now, basis 11/500, plate 11/700), baselines unchanged, plate text at 251.5 in a box that does not move', async ({ page }) => {
+  const { data } = ownerModels();
+  await openOwnerModels(page, withEffortComparisons(data));
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  const measure = () => page.evaluate(() => {
+    const outer = document.querySelector('[data-role=te-screen]').getBoundingClientRect();
+    const oy = outer.top + 4;
+    const base = node => { const probe = document.createElement('span'); probe.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline';
+      node.appendChild(probe); const y = probe.getBoundingClientRect().bottom - oy; probe.remove(); return +y.toFixed(2); };
+    const font = node => { const s = getComputedStyle(node); return [s.fontSize, s.fontWeight]; };
+    const q = selector => document.querySelector(selector), all = selector => [...document.querySelectorAll(selector)];
+    const badge = q('.te-compare-head .te-badge'), box = badge.getBoundingClientRect();
+    return {
+      plate: { font: font(badge), baseline: base(badge), top: +(box.top - oy).toFixed(2), bottom: +(box.bottom - oy).toFixed(2) },
+      name: base(q('.te-compare-name')),
+      titles: all('.te-comparison > div > span:not(.te-bar)').map(font), titleBase: base(q('.te-comparison > div > span:not(.te-bar)')),
+      nows: all('[data-role=comparison-now]').map(font), nowBase: base(q('[data-role=comparison-now]')),
+      notes: all('.te-comparison > div > small').map(font), noteBase: base(q('.te-comparison > div > small')),
+    };
+  });
+  const dial = page.getByRole('button', { name: 'Effort preview' });
+  const near = (actual, target, what) => expect.soft(Math.abs(actual - target), what + ' ' + actual + ' vs ' + target).toBeLessThanOrEqual(0.3);
+  const check = async state => {
+    const m = await measure();
+    expect(m.plate.font, state + ' plate 11/700').toEqual(['11px', '700']);
+    near(m.plate.baseline, 251.5, state + ' plate baseline');
+    near(m.plate.top, 240, state + ' plate top'); near(m.plate.bottom, 255, state + ' plate bottom');
+    near(m.name, 253, state + ' name baseline');
+    for (const list of [m.titles, m.notes]) { expect(list.length, state).toBe(3); for (const f of list) expect(f, state).toEqual(['11px', '500']); }
+    for (const f of m.nows) expect(f, state + ' now').toEqual(['11px', '500']);
+    expect(m.nows.length, state).toBeGreaterThan(0);
+    near(m.titleBase, 276, state + ' title baseline'); near(m.nowBase, 333, state + ' now baseline'); near(m.noteBase, 348, state + ' note baseline');
+  };
+  await check('rest');
+  await dial.focus();
+  await dial.press('ArrowLeft');
+  await check('preview');
+});
+
+test('ruling-1216c-3: a forced model name may cross a line but never text; current tier and star keep their places, the name comes before the other tiers', async ({ page }) => {
+  const { data, models } = ownerModels();
+  for (let i = 0; i < 8; i++) models.push({ ...structuredClone(models[2]), id: 'owner-extra-' + i, name: 'GPT-6.2 Astra Extended Reasoning ' + i });
+  for (const [index, model] of models.entries()) {
+    for (const [rank, effort] of model.efforts.entries()) {
+      effort.ability = 50 + rank * 0.05;
+      effort.cost = rank < 2 ? 1 + rank * 0.2 : 90 + rank * 0.1;
+    }
+    data.details.recentSessions.push({ ...data.details.recentSessions[0], model: model.id,
+      sessionRef: '00000000000000c' + index.toString(16), effort: 'low' });
+  }
+  await openOwnerModels(page, withEffortComparisons(data), 'night');
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  const chart = page.locator('[data-role=te-effort-map]');
+  await expect(chart).toHaveAttribute('data-view', 'ladder');
+  await page.evaluate(() => document.fonts.ready);
+  const result = await chart.evaluate(svg => {
+    const box = node => { const b = node.getBBox(); return { left: b.x, right: b.x + b.width, top: b.y, bottom: b.y + b.height }; };
+    const touch = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+    const name = svg.querySelector('g.focus > .model-name');
+    const current = svg.querySelector('g:has(> circle.current) [data-role=te-tier-label]');
+    const star = svg.querySelector('[data-role=te-recommended-point] [data-role=te-tier-label]');
+    const others = [...svg.querySelectorAll('text')].filter(node => node !== name);
+    const nameBox = name && box(name);
+    return {
+      named: !!name, current: !!current, star: !!star, forced: !!name?.hasAttribute('data-forced'),
+      inside: !!nameBox && nameBox.left >= 0 && nameBox.right <= 413 && nameBox.top >= 0 && nameBox.bottom <= 192,
+      touching: nameBox ? others.filter(node => touch(nameBox, box(node))).map(node => node.textContent) : ['no name'],
+    };
+  });
+  expect(result.named && result.current && result.star, JSON.stringify(result)).toBe(true);
+  expect(result.inside, JSON.stringify(result)).toBe(true);
+  expect(result.touching, 'the name touches no text: ' + JSON.stringify(result)).toEqual([]);
+});
+
+test('ruling-1216c-4: the hint reads "Turn to compare · Models again = 3D" on the flat chart and "= flat" in 3D', async ({ page }) => {
+  const { data } = ownerModels();
+  await openOwnerModels(page, withEffortComparisons(data));
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  const hint = page.locator('.te-compare-head small');
+  await expect(page.locator('[data-role=te-effort-map]')).toHaveAttribute('data-view', 'ladder');
+  await expect(hint).toHaveText('Turn to compare · Models again = 3D');
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  await expect(page.locator('[data-role=te-effort-map]')).toHaveAttribute('data-view', 'wireframe');
+  await expect(hint).toHaveText('Turn to compare · Models again = flat');
 });

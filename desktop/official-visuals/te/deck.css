@@ -433,19 +433,19 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
    The head selector carries h2 so it beats .te-lower h2 (its gap, margin and line-height used to win). */
 .te-deck .te-top[data-models=true] + .te-lower::before { content:''; position:absolute; left:0; right:0; top:1px; height:1px; background:#222221; pointer-events:none }
 .te-deck .te-lower h2.te-compare-head { align-items:baseline; gap:10px; margin:3px 0 0; height:15px; line-height:15px }
-.te-deck .te-compare-head .te-badge { box-sizing:border-box; height:15px; padding:5px 5px 0; line-height:10.8px; font-size:10px }
-.te-deck .te-compare-head .te-compare-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
-.te-deck .te-compare-head small { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:10px }
+.te-deck .te-compare-head .te-badge { box-sizing:border-box; align-self:flex-start; height:15px; padding:2.5px 5px 0; line-height:10.8px; font-size:11px }
+.te-deck .te-compare-head .te-compare-name { position:relative; top:1px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.te-deck .te-compare-head small { position:relative; top:1px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:10px }
 .te-deck .te-comparison { display:grid; grid-template-columns:repeat(3,140px); margin-top:11px }
 .te-deck .te-comparison > div { position:relative; display:block; width:131px; height:84px }
-.te-deck .te-comparison > div > span:not(.te-bar) { position:absolute; left:0; top:1.01px; display:block; height:12px; color:var(--te-muted); font:500 10px/12px var(--te-font) }
+.te-deck .te-comparison > div > span:not(.te-bar) { position:absolute; left:0; top:0.01px; display:block; height:12px; color:var(--te-muted); font:500 11px/12px var(--te-font) }
 .te-deck .te-comparison [data-role=comparison-value] { position:absolute; left:0; top:21px; display:block; height:22px; font:700 19px/22px var(--te-font) }
 .te-deck .te-comparison .te-bar { position:absolute; left:0; top:48px; display:grid; width:131px; height:5px; grid-template-columns:repeat(12,10px); gap:1px }
 /* The unlit cells and the white lit cells come from .te-bar (#1879 F); a rule here would beat .lit and leave the compare bars empty. */
 .te-deck .te-comparison .needle::after { left:-1.5px; top:-1.5px; width:13px; height:8px; background:none; outline:none; border:1.2px solid var(--te-accent); box-sizing:border-box }
-.te-deck .te-comparison em { position:absolute; top:58.01px; transform:translateX(-50%); color:var(--te-accent); font:500 10px/12px var(--te-font); font-style:normal; white-space:nowrap }
+.te-deck .te-comparison em { position:absolute; top:57.01px; transform:translateX(-50%); color:var(--te-accent); font:500 11px/12px var(--te-font); font-style:normal; white-space:nowrap }
 .te-deck .te-comparison em .star { color:var(--te-accent) }
-.te-deck .te-comparison > div > small { position:absolute; left:0; top:73.01px; color:var(--te-muted); font:500 10px/12px var(--te-font); white-space:nowrap }
+.te-deck .te-comparison > div > small { position:absolute; left:0; top:72.01px; color:var(--te-muted); font:500 11px/12px var(--te-font); white-space:nowrap }
 .te-deck .te-reminders { list-style:none; padding:0; margin:9px 0 }
 .te-deck .te-reminders li { display:grid; grid-template-columns:14px minmax(0,1fr) auto; align-items:baseline; gap:5px;
   min-height:22px; color:var(--te-muted); font:500 12px/1.35 var(--te-font) }

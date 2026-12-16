@@ -175,6 +175,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   ] : [
     { left: 35, right: 98, top: 3, bottom: 18 },
   ];
+  const axisWords = [...occupied];
   for (const point of points) {
     const [x, y] = at(point);
     const radius = focused?.points.includes(point) && (point.effort === chosen?.current || point.effort === preview) ? 7 : 5;
@@ -191,6 +192,8 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     occupied.push({ left: floorX - 6, right: floorX + 6, top: floorY - 3, bottom: floorY + 3 });
   }
   const joins: Segment[] = [];
+  // Ruling 1216c 3: a forced name may cross a line but never text. The boxes of text (axis words, ticks, placed labels) are kept apart from point circles and rockets.
+  const textBoxes = new Set<Bounds>(axisWords);
   function place(text: string, point: Point, key: ModelKey, name: boolean, tight = false): Annotation | undefined {
     const origin = at(point);
     const [x, y] = origin;
@@ -243,6 +246,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
             !(bounds.left === x - radius && bounds.top === y - radius)))) continue;
       if (leader) joins.push(leader);
       occupied.push(reservation);
+      textBoxes.add(reservation);
       return { x: labelX, y: labelY, anchor, leader };
     }
     // The point's tooltip remains available when its nearby positions are occupied.
@@ -259,9 +263,13 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
       !occupied.some(other => box.left < other.right && box.right > other.left && box.top < other.bottom && box.bottom > other.top) &&
       !segments.some(segment => crossesLabel(box, segment)) && !joins.some(segment => crossesLabel(box, segment));
     const freePlace = rects.find(free);
-    const chosenPlace = freePlace ?? (force ? rects[0] : undefined);
+    // Forced: the first place inside the chart that touches no text (current tier, star, axis words); a line may be crossed. Failing that, the first place.
+    const clear = ({ box }: typeof rects[number]) => box.left >= (wireframe ? 4 : 32) && box.right <= 409 && box.top >= 3 && box.bottom <= (wireframe ? 189 : 158) &&
+      ![...textBoxes].some(other => box.left < other.right && box.right > other.left && box.top < other.bottom && box.bottom > other.top);
+    const chosenPlace = freePlace ?? (force ? rects.find(clear) ?? rects[0] : undefined);
     if (!chosenPlace) return;
     occupied.push(chosenPlace.box);
+    textBoxes.add(chosenPlace.box);
     return { x: chosenPlace.x, y: chosenPlace.y, anchor: chosenPlace.anchor, ...(freePlace ? {} : { forced: true as const }) };
   }
   const tipOf = (key: ModelKey, shown: Point[]) => shown.find(point => point.effort === key.current);
@@ -280,8 +288,10 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   const ranking = (point: Point) => point.effort === chosen?.current ? 0 : point.effort === chosen?.model.recommended ? 1 :
     point.effort === preview ? 2 : 3;
   const selectedSeries = seriesData.find(({ key }) => key === chosen);
-  if (selectedSeries && chosen) {
-    for (const point of [...selectedSeries.shown].sort((a, b) => ranking(a) - ranking(b))) {
+  // Ruling 1216c 3, the order of text: the current tier and the star first, then the selected model's name, then the other tiers (one that would touch the name is not drawn).
+  const placeTiers = (list: Point[]) => {
+    if (!chosen) return;
+    for (const point of list) {
       if (wireframe && point.effort === chosen.current) continue;
       const caption = (point.effort === chosen.model.recommended ? '★' : '') + effortMark(point.effort);
       // Reserve the full text line normally. A priority mark can use its measured ink in tighter trace gaps.
@@ -289,18 +299,24 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
         (ranking(point) < 2 ? place(caption, point, chosen, false, true) : undefined);
       if (layout) tiersByPoint.set(point, layout);
     }
-  }
-  // Ruling 1216 A4: the selected model's name is always on the flat chart (after the tier marks, which keep their places). The line's tail first, then every other point from the back,
-  // and when nothing is free the first place is taken anyway (a grey line's name then gives way, because the place is reserved).
+  };
+  const orderedTiers = selectedSeries ? [...selectedSeries.shown].sort((a, b) => ranking(a) - ranking(b)) : [];
+  placeTiers(orderedTiers.filter(point => point.effort === chosen?.current || point.effort === chosen?.model.recommended));
+  // Ruling 1216 A4: the selected model's name is always on the flat chart. The line's tail first, then every other point from the back,
+  // and when nothing is free a place that crosses a line but touches no text is taken (a grey line's name then gives way, because the place is reserved).
   let selectedName: Annotation | undefined;
-  const selectedShown = seriesData.find(({ key }) => key === chosen)?.shown;
+  const selectedShown = selectedSeries?.shown;
   if (!wireframe && chosen && selectedShown?.length) {
     for (let index = selectedShown.length - 1; index >= 0 && !selectedName; index--) selectedName = place(chosen.model.name, selectedShown[index], chosen, true);
     if (!selectedName) {
-      const [x, y] = at(selectedShown[selectedShown.length - 1]);
-      selectedName = placeBox(chosen.model.name, [[x + 9, y - 8, 'start'], [x - 9, y - 8, 'end'], [x, y - 14, 'middle']], true, true);
+      const forcedPlaces = [...selectedShown].reverse().flatMap((point): Candidate[] => {
+        const [x, y] = at(point);
+        return [[x + 9, y - 8, 'start'], [x - 9, y - 8, 'end'], [x, y - 14, 'middle'], [x + 9, y + 14, 'start'], [x - 9, y + 14, 'end'], [x, y + 20, 'middle']];
+      });
+      selectedName = placeBox(chosen.model.name, forcedPlaces, true, true);
     }
   }
+  placeTiers(orderedTiers.filter(point => point.effort !== chosen?.current && point.effort !== chosen?.model.recommended));
   const leaderHTML = (layout: Annotation) => layout.leader ? path(layout.leader, 'class="te-label-leader" aria-hidden="true"') : '';
   const anchorHTML = ({ anchor }: Annotation) => 'text-anchor="' + anchor + '"';
   const series = seriesData.map(({ key, shown }) => {

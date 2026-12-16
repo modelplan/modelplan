@@ -10,7 +10,7 @@ export const teModelWords = {
     chartName: (kind: string, model: string, shown: string, recommended: string) => kind + ' · ' + model + (shown ? ' · showing ' + shown : '') + (recommended ? ' · recommended ' + recommended : ''),
     current: "Now ", view3D: "3D", ladderLegend: "Ability × relative cost",
     wireframeLegend: "Floor: cost × speed · height: ability", frontier: "Best value",
-    compareHint: "Turn to compare", see3D: "Turn to compare · Models → 3D", seeFlat: "Turn to compare · Models → Flat",
+    compareHint: "Turn to compare", see3D: "Turn to compare · Models again = 3D", seeFlat: "Turn to compare · Models again = flat",
     comparisonBasis: ' · same benchmark task · API price', previewDisplay: 'Try', emptyModelDisplay: 'Model', currentDisplay: 'now',
   },
   'zh-CN': {
