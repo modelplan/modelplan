@@ -115,12 +115,109 @@ class VerifyTests(unittest.TestCase):
 
 
 class CheckTests(unittest.TestCase):
-    def run_check(self, source):
+    def run_check(self, source, *, pkg=PKG, allowed=None, helper=None):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "Tests").mkdir()
             (Path(tmp) / "Tests" / "Fast.swift").write_text(source)
-            manifest = {**MANIFEST, "packages": {"p": {**PKG, "allowedSkips": {}}}}
+            if helper:
+                (Path(tmp) / "Tests" / "Helpers.swift").write_text(helper)
+            manifest = {**MANIFEST, "packages": {"p": {**pkg, "allowedSkips": allowed or {}}}}
             return partition.check(Path(tmp), manifest)
+
+    def test_missing_deck_mount_skip_fails_until_the_gui_entry_is_added(self):
+        source = """
+        final class NativeDeckMountTests: XCTestCase {
+            func testMountedOfficialPage() async throws {
+                guard proofDirectory != nil else { throw XCTSkip("Opt-in native window proof") }
+            }
+        }
+        """
+        pkg = {**PKG, "headless": [], "testModule": "ModelPlanAppIntegrationTests"}
+        entry = "NativeDeckMountTests/testMountedOfficialPage"
+        errors = self.run_check(source, pkg=pkg)
+        self.assertEqual(len(errors), 1)
+        for detail in ("Tests/Fast.swift", "gui", "allowedSkips", entry):
+            self.assertIn(detail, errors[0])
+        self.assertEqual(self.run_check(source, pkg=pkg, allowed={
+            entry: {"leg": "gui", "reason": "opt-in proof directory required"},
+        }), [])
+
+    def test_skip_reached_through_helpers_in_the_same_target(self):
+        source = """
+        final class Fast: XCTestCase {
+            func testNeedsFixture() throws { try self.loadFixture() }
+            func testLocalFixture() { XCTAssertTrue(true) }
+        }
+        """
+        helper = """
+        extension Fast {
+            private func loadFixture() throws { try requireFixture() }
+        }
+        private func requireFixture() throws { try XCTSkipUnless(fixtureAvailable) }
+        """
+        errors = self.run_check(source, helper=helper)
+        self.assertEqual(len(errors), 1)
+        for detail in ("Fast/testNeedsFixture", "headless", "Tests/Helpers.swift"):
+            self.assertIn(detail, errors[0])
+
+    def test_non_skipping_test_ignores_comments_strings_and_other_types(self):
+        source = """
+        final class Fast: XCTestCase {
+            func testLocalFixture() {
+                // throw XCTSkip("example")
+                /* outer /* inner */ throw XCTSkip("also a comment") */
+                XCTAssertEqual("https://example.test/XCTSkipIf(true)", "fixture")
+                validate()
+            }
+            private func validate() {}
+        }
+        final class Window: XCTestCase {
+            func testRemoteFixture() throws { try validate() }
+            private func validate() throws { try XCTSkipIf(fixtureMissing) }
+        }
+        """
+        self.assertEqual(self.run_check(source, allowed={
+            "Window/testRemoteFixture": {"leg": "gui", "reason": "remote fixture required"},
+        }), [])
+
+    def test_only_selected_tests_need_entries(self):
+        source = """
+        final class Window: XCTestCase {
+            func testFrozen() throws { throw XCTSkip("Rocket only") }
+            #if MODELPLAN_TEST_ONLY_SPI
+            func testSPI() throws { throw XCTSkip("SPI build only") }
+            #else
+            func testOrdinary() throws { throw XCTSkip("ordinary GUI leg") }
+            #endif
+        }
+        final class GeneratedPortTests: XCTestCase {
+            func testGenerated() throws { throw XCTSkip("separate target") }
+        }
+        """
+        errors = self.run_check(source, pkg={**PKG, "headless": [], "rocketReport": ["Window/testFrozen"]})
+        self.assertEqual(len(errors), 1)
+        self.assertIn('allowedSkips["Window/testOrdinary"]', errors[0])
+
+    def test_unplaced_skip_names_the_source_without_guessing_an_entry(self):
+        errors = self.run_check("final class Fast: XCTestCase { func testA() {} }", helper="""
+        func unrelatedHelper() throws { throw XCTSkip("no statically visible caller") }
+        """)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("Tests/Helpers.swift:2: cannot place", errors[0])
+        self.assertIn('allowedSkips["Class/testMethod"]', errors[0])
+
+    def test_overloaded_skip_helper_diagnoses_ambiguity(self):
+        errors = self.run_check("""
+        final class Fast: XCTestCase {
+            func testFixture() throws { try load(fixture) }
+            private func load(_ fixture: LocalFixture) throws {}
+            private func load(_ fixture: RemoteFixture) throws { throw XCTSkip("remote fixture") }
+        }
+        """)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("cannot resolve the skip helper for Mod.Fast/testFixture", errors[0])
+        self.assertIn("Tests/Fast.swift:5", errors[0])
+        self.assertIn('allowedSkips["Fast/testFixture"] with leg "headless"', errors[0])
 
     def test_window_server_api_in_a_headless_class_fails(self):
         self.assertEqual(self.run_check("final class Fast: XCTestCase { func testA() {} }"), [])
@@ -141,7 +238,10 @@ class CheckTests(unittest.TestCase):
         self.assertTrue(any("conditionally" in e for e in self.run_check("#if DRIVE\nfinal class Fast: XCTestCase {}\n#endif")))
 
     def test_repository_manifest_passes(self):
-        self.assertEqual(partition.check(ROOT, MANIFEST), [])
+        manifest = partition.load_manifest()
+        frozen = json.loads((ROOT / partition.FROZEN_PATH).read_text())
+        partition.load_rocket_report(manifest, frozen, require_reasons=True)
+        self.assertEqual(partition.check(ROOT, manifest), [])
 
 
 if __name__ == "__main__":
