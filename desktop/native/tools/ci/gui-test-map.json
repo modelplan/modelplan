@@ -484,11 +484,12 @@
     {
       "area": "te-glance",
       "paths": [
-        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{TEGlanceWindow,TEGlanceGeometry}.swift",
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{TEGlanceWindow,TEGlanceGeometry,TEGlanceInteraction}.swift",
         "desktop/native/ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/TEGlancePage.swift"
       ],
       "classes": {
         "app-integration": [
+          "TEGlanceInteractionTests",
           "TEGlanceMountTests",
           "TEGlanceWindowTests"
         ]
