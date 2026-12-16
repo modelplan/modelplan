@@ -7,27 +7,12 @@ import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { RateLimitError, parseWakeNote, wakeNote, wakeTargets } from "../merge-gates/budget.mjs";
+import { RateLimitError, parseWakeNote, wakeNote } from "../merge-gates/budget.mjs";
 import { WAKE_DEFAULT_MS, WAKE_MAX_MS, WAKE_SLACK_MS, admitSource, main, wakeDelay } from "../merge-gates-wake.mjs";
 import { isWorkflowFile, workflowProblems } from "../workflow-policy.mjs";
 
 const SHA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const root = new URL("../../", import.meta.url);
-
-test("wakeTargets: the group or PR each event evaluates; probes and unrelated events none", () => {
-  const run = (o) => ({ workflow_run: { event: "merge_group", head_branch: "gh-readonly-queue/main/pr-1-x", head_sha: SHA, ...o } });
-  assert.deepEqual(wakeTargets("workflow_run", run({})), [{ group_sha: SHA }]);
-  assert.deepEqual(wakeTargets("workflow_run", run({ head_branch: "main" })), []);
-  assert.deepEqual(wakeTargets("workflow_run", run({ event: "pull_request", pull_requests: [{ number: 7 }, { number: 7 }, { number: 9 }] })), [{ pr: "7" }, { pr: "9" }]);
-  assert.deepEqual(wakeTargets("workflow_run", run({ event: "workflow_dispatch", display_title: "desktop PR GUI #12 @ " + SHA })), [{ pr: "12" }]);
-  assert.deepEqual(wakeTargets("issue_comment", { issue: { number: 5, pull_request: {} } }), [{ pr: "5" }]);
-  assert.deepEqual(wakeTargets("issue_comment", { issue: { number: 5 } }), []);
-  assert.deepEqual(wakeTargets("workflow_dispatch", { inputs: { group_sha: SHA } }), [{ group_sha: SHA }]);
-  assert.deepEqual(wakeTargets("workflow_dispatch", { inputs: { queue_head: SHA } }), [{ queue_head: SHA }]);
-  assert.deepEqual(wakeTargets("workflow_dispatch", { inputs: { pr: "8" } }), [{ pr: "8" }]);
-  assert.deepEqual(wakeTargets("workflow_dispatch", { inputs: { runner_probe: "true", group_sha: SHA } }), []);
-  assert.deepEqual(wakeTargets("schedule", {}), []);
-});
 
 test("wake note round trip; malformed notes are ignored", () => {
   const at = "2026-12-05T01:54:22.000Z";
@@ -103,7 +88,7 @@ test("main: a source that is not admitted, or whose event is another run, reads 
   }
 });
 
-test("evaluate.mjs: a group evaluation that hits the rate limit names the group and the reset in its annotation (fails before: no note)", async () => {
+test("evaluate.mjs: a rate-limited merge group names its own SHA and reset", async () => {
   const reset = Math.floor(Date.now() / 1000) + 3000;
   const server = createServer((req, res) => {
     res.writeHead(403, { "content-type": "application/json", "x-ratelimit-remaining": "0", "x-ratelimit-limit": "5000", "x-ratelimit-reset": String(reset) });
@@ -113,7 +98,8 @@ test("evaluate.mjs: a group evaluation that hits the rate limit names the group 
   const dir = mkdtempSync(join(tmpdir(), "wake-"));
   try {
     const ev = join(dir, "event.json");
-    writeFileSync(ev, JSON.stringify({ workflow_run: { event: "merge_group", head_branch: "gh-readonly-queue/main/pr-1-x", head_sha: SHA, id: 1 } }));
+    writeFileSync(ev, JSON.stringify({ workflow_run: { event: "merge_group", head_branch: "gh-readonly-queue/main/pr-1-x",
+      head_repository: { full_name: env.GITHUB_REPOSITORY }, head_sha: SHA, id: 1 } }));
     const r = await new Promise((ok) => {
       const p = spawn(process.execPath, [new URL("../merge-gates/evaluate.mjs", import.meta.url).pathname], { env: { PATH: process.env.PATH, GITHUB_EVENT_NAME: "workflow_run", GITHUB_EVENT_PATH: ev, GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_TOKEN: "x", GITHUB_API_URL: "http://127.0.0.1:" + server.address().port }, timeout: 60_000 });
       let out = ""; p.stdout.on("data", (d) => { out += d; }); p.stderr.on("data", (d) => { out += d; });
@@ -126,6 +112,21 @@ test("evaluate.mjs: a group evaluation that hits the rate limit names the group 
     assert.deepEqual(note.targets, [{ group_sha: SHA }]);
     assert.equal(note.after, reset * 1000);
   } finally { server.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a cancelled group wake is recovered by SHA even when a newer PR batch is pending", async () => {
+  const event = { ...WR, run_number: 10, conclusion: "cancelled", display_title: `merge-gates group ${SHA} (wake 1)` };
+  const posts = [];
+  let next = { run_number: 11, display_title: "merge-gates batch", status: "pending" };
+  const gh = {
+    get: async (path) => path.includes("?branch=main") ? { workflow_runs: [next] } : { jobs: [] },
+    post: async (path, body) => posts.push([path, body]),
+  };
+  assert.deepEqual(await main(env, { gh, event }), [{ group_sha: SHA }]);
+  assert.deepEqual(posts, [["/actions/workflows/merge-gates.yml/dispatches", { ref: "main", inputs: { group_sha: SHA, wake: "2" } }]]);
+  next = { ...next, display_title: `merge-gates group ${SHA}` };
+  assert.deepEqual(await main(env, { gh, event }), []);
+  assert.equal(posts.length, 1);
 });
 
 async function replay(name, event, handler) {
@@ -144,42 +145,23 @@ async function replay(name, event, handler) {
 }
 const reset = () => Math.floor(Date.now() / 1000) + 3000;
 
-test("evaluate.mjs: an empty PR list is resolved from the commit and a limit after the lookup retries that PR (macrevc-1509-2)", async () => {
+test("evaluate.mjs: an empty PR list still wakes the full batch", async () => {
   const at = reset();
   const r = await replay("workflow_run", { workflow_run: { event: "pull_request", conclusion: "success", head_sha: SHA, id: 1, pull_requests: [] } }, (req, res) => {
-    if (req.url.includes("/commits/") && req.url.endsWith("/pulls")) { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify([{ number: 7, state: "open" }])); }
     res.writeHead(403, { "content-type": "application/json", "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(at) });
     res.end(JSON.stringify({ message: "API rate limit exceeded" }));
   });
-  const note = parseWakeNote(r.out);
-  assert.ok(note, r.out);
-  assert.deepEqual(note.targets, [{ pr: "7" }]);
+  assert.deepEqual(parseWakeNote(r.out)?.targets, [{ batch: true }], r.out);
 });
 
-test("evaluate.mjs: a limit during the commit lookup retries by commit, and a wake dispatch of it resolves the same PRs", async () => {
-  const at = reset();
-  const limited = (req, res) => { res.writeHead(403, { "content-type": "application/json", "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(at) }); res.end(JSON.stringify({ message: "API rate limit exceeded" })); };
-  const r = await replay("workflow_run", { workflow_run: { event: "pull_request", conclusion: "success", head_sha: SHA, id: 1, pull_requests: [] } }, limited);
-  assert.deepEqual(parseWakeNote(r.out)?.targets, [{ sha: SHA }], r.out);
-  const urls = [];
-  const d = await replay("workflow_dispatch", { inputs: { sha: SHA, wake: "1" } }, (req, res) => {
-    urls.push(req.url);
-    if (req.url.includes("/commits/") && req.url.endsWith("/pulls")) { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify([{ number: 7, state: "open" }, { number: 8, state: "closed" }])); }
-    limited(req, res);
-  });
-  assert.ok(urls.some((u) => u.endsWith("/pulls")), "the dispatch resolves the commit's PRs");
-  const n = parseWakeNote(d.out);
-  assert.deepEqual([n?.targets, n?.hop], [[{ pr: "7" }], 1], d.out);
-});
-
-test("workflow: main only, failed merge-gates runs only, hosted runner, minimal permissions, no PR code", () => {
+test("workflow: main only, interrupted merge-gates runs only, hosted runner, minimal permissions, no PR code", () => {
   const p = ".github/workflows/merge-gates-wake.yml";
   const text = readFileSync(new URL(p, root), "utf8");
   assert.ok(isWorkflowFile(p));
   assert.deepEqual(workflowProblems(text, p), []);
   assert.match(text, /head_branch == 'main'/);
   assert.match(text, /workflows: \[merge-gates\]/);
-  assert.match(text, /conclusion == 'failure'/);
+  assert.match(text, /"failure","cancelled","timed_out"/);
   assert.match(text, /github\.ref == 'refs\/heads\/main'/);
   assert.match(text, /runs-on: ubuntu-24\.04/);
   assert.match(text, /ref: main/);
@@ -188,9 +170,9 @@ test("workflow: main only, failed merge-gates runs only, hosted runner, minimal 
   assert.doesNotMatch(text, /pull_request/);
 });
 
-test("evaluate.mjs: rate-limited ordinary desktop completion retries queue lookup by PR-head SHA", async () => {
+test("evaluate.mjs: rate-limited manual CI completion retries its targeted group refresh and PR batch", async () => {
   const event = { action: "completed", workflow_run: {
-    event: "workflow_dispatch", path: ".github/workflows/desktop.yml", head_branch: "feature/x",
+    event: "workflow_dispatch", path: ".github/workflows/repo-checks.yml", head_branch: "feature/x",
     head_repository: { full_name: "modelplan/modelplan" }, head_sha: SHA, status: "completed", conclusion: "success",
   } };
   const limit = (req, res) => {
@@ -198,7 +180,7 @@ test("evaluate.mjs: rate-limited ordinary desktop completion retries queue looku
     res.end(JSON.stringify({ message: "API rate limit exceeded" }));
   };
   const result = await replay("workflow_run", event, limit);
-  assert.deepEqual(parseWakeNote(result.out)?.targets, [{ queue_head: SHA }], result.out);
+  assert.deepEqual(parseWakeNote(result.out)?.targets, [{ batch: true }, { queue_head: SHA }], result.out);
 
   const seen = [];
   const wake = await replay("workflow_dispatch", { inputs: { queue_head: SHA, wake: "1" } }, (req, res) => {
@@ -207,7 +189,7 @@ test("evaluate.mjs: rate-limited ordinary desktop completion retries queue looku
     res.end(JSON.stringify(req.url === "/rate_limit" ? { resources: { core: { remaining: 5000 } } } : []));
   });
   assert.equal(wake.status, 0, wake.out);
-  assert.deepEqual(seen, ["/rate_limit", "/repos/modelplan/modelplan/git/matching-refs/heads/gh-readonly-queue/main/"]);
+  assert.deepEqual(seen.sort(), ["/rate_limit", "/repos/modelplan/modelplan/git/matching-refs/heads/gh-readonly-queue/main/"]);
 });
 
 // 2026-12-16 (#1903): " #" starts a YAML comment in an unquoted one-line value, so GitHub read a cut expression and refused the whole file.

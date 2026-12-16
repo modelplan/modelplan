@@ -6,11 +6,12 @@
 import { appendFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
+import { compileResult } from "../mac-compile/result.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { readDataSyncEvidence } from "../merge-gates/codex.mjs";
 import { dataSyncProblem, dataSyncRunId, prRunScope, feed, parseGlmTiers, parseLocalScope } from "../merge-gates/rules.mjs";
 import { coordinatorRulings } from "./rulings.mjs";
-import { OVERSIZE_EVENT, buildSolPrompt, compileRunProblem, compileStatus, decideSol, diffOmitReason, omitGeneratedDiffs, prDelta } from "./sol.mjs";
+import { OVERSIZE_EVENT, buildSolPrompt, decideSol, diffOmitReason, omitGeneratedDiffs, prDelta } from "./sol.mjs";
 
 const env = process.env;
 const output = (k, v) => appendFileSync(env.GITHUB_OUTPUT, `${k}=${v}\n`);
@@ -50,12 +51,7 @@ if (/^[0-9a-f]{40}$/.test(head)) {
   const runs = (await gh.get(`/actions/workflows/ci.yml/runs?head_sha=${head}&event=${admittedDataSync ? "workflow_dispatch" : "pull_request"}&per_page=20`)).workflow_runs ?? [];
   const last = (admittedDataSync ? runs.filter(prRunScope(pr)) : runs).sort((a, b) => (a.created_at < b.created_at ? 1 : -1))[0];
   checks.ci = !!last && last.status === "completed" && last.conclusion === "success";
-  const st = compileStatus(await gh.get(`/commits/${head}/statuses?per_page=100`), repo);
-  if (st.ok) {
-    const problem = compileRunProblem(await gh.get(`/actions/runs/${st.runId}`), repo, head, n);
-    checks.compile = !problem;
-    if (problem) console.log(`pr-review-sol: mac-compile status not trusted: ${problem}`);
-  }
+  checks.compile = (await compileResult(gh, repo, head, n, { review: true }))?.state === "success";
 }
 let d = decideSol({ pr, files, items, lane: env.LANE, triggerSha: env.TRIGGER_SHA ?? "", checks, force: env.FORCE === "true", glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), codex, localScope, dispatched, comments, fallbackHead, admittedDataSync });
 if (!d.review) stop(n, d.why);

@@ -16,15 +16,11 @@
 #   (environment merge-gates, main only), falling back to github.token if minting fails.
 # Build seed: written only by a seed run (workflow_dispatch of main by the owner, owner pool), read-only for PR jobs.
 #
-# Two pools (owner D486, 11-28). `compile` runs on the owner's compile Macs (pool=owner, the default and every
-# workflow_run). `compile-hosted` runs the same steps on a GitHub-hosted macos-15 VM (pool=hosted: a cold build, no
-# seed, no cache), dispatched by mac-compile-overflow.yml when an owner-pool compile job of a PR run has waited over
-# 5 minutes for a runner, once per head. Both pools post the same "mac-compile" status from `report`, and the run title
-# is the same, so the gate and pr-review-sol.yml bind either run to the head alike. Success wins per head: a failure
-# never replaces or races a success from the other pool (see `report`), and a cancelled run posts nothing.
+# The PR trigger chooses a pool before queueing. Owner dispatches default to the owner pool.
+# An owner dispatch can override the pool. Hosted builds are cold and never use or publish a seed.
 name: mac-compile
 # The title names what was compiled; pr-review-sol.yml binds a mac-compile success to a head through it.
-run-name: "${{ inputs.pr && (inputs.sha && format('mac-compile PR #{0} @ {1}', inputs.pr, inputs.sha) || format('mac-compile PR #{0}', inputs.pr)) || github.event.workflow_run.head_sha && format('mac-compile {0}', github.event.workflow_run.head_sha) || '' }}"
+run-name: "${{ !inputs.seed && inputs.pr && inputs.sha && format('mac-compile PR #{0} @ {1}', inputs.pr, inputs.sha) || github.event.workflow_run.head_sha && format('mac-compile {0}', github.event.workflow_run.head_sha) || '' }}"
 on:
   workflow_run:
     workflows: [mac-compile trigger]
@@ -32,29 +28,32 @@ on:
   workflow_dispatch:
     inputs:
       pr:
-        description: "PR number: compile the PR at its current head (drafts allowed). Empty with seed=true."
+        description: "PR number: compile the supplied PR head (drafts allowed). Empty with seed=true."
         type: string
         required: false
       sha:
-        description: "Optional: the PR head sha expected; the run refuses another head and its title then proves this head to pr-review-sol.yml"
+        description: "Full current PR head SHA, required for PR compiles. Empty with seed=true."
         type: string
         required: false
       seed:
         description: "Build main and publish this runner's read-only build seed (trusted; no PR code)"
         type: boolean
         default: false
+      overflow:
+        description: "Hosted replacement for a cancelled owner compile of a ready PR"
+        type: boolean
+        default: false
       pool:
-        description: "Where the compile runs: owner (the owner's compile Macs, default) or hosted (GitHub-hosted macos-15, cold build; D486 overflow)"
+        description: "Where the compile runs: owner (compile Macs, default) or hosted (GitHub-hosted macos-15)"
         type: choice
         options: [owner, hosted]
         default: owner
 permissions:
   contents: read
-# One run per PR and pool (an owner dispatch joins the PR's group); a newer head cancels the older run. A hosted
-# overflow run has its own group, so it never cancels the owner run it overflows (D486).
+# Both pools share a group by head. A confirmed overflow cancellation frees its slot. Seeds use their own group.
 concurrency:
-  group: mac-compile-${{ github.event_name == 'workflow_dispatch' && (inputs.seed && 'seed' || (inputs.pool == 'hosted' && format('{0}-hosted', inputs.pr) || inputs.pr)) || github.event.workflow_run.pull_requests[0].number || github.run_id }}
-  cancel-in-progress: true
+  group: mac-compile-${{ github.event_name == 'workflow_dispatch' && (inputs.seed && 'seed' || (inputs.pr && inputs.sha && format('head-{0}', inputs.sha))) || (github.event.workflow_run.head_sha && format('head-{0}', github.event.workflow_run.head_sha)) || github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   plan:
@@ -69,6 +68,7 @@ jobs:
       pr: ${{ steps.pr.outputs.pr }}
       sha: ${{ steps.pr.outputs.sha }}
       seed: ${{ steps.pr.outputs.seed }}
+      already_done: ${{ steps.result.outputs.already_done }}
       pool: ${{ steps.pick.outputs.pool || steps.pr.outputs.pool }}
       run: ${{ steps.plan.outputs.run }}
       plan: ${{ steps.plan.outputs.plan }}
@@ -83,12 +83,12 @@ jobs:
           SEED: ${{ github.event_name == 'workflow_dispatch' && inputs.seed }}
           SHA_INPUT: ${{ github.event_name == 'workflow_dispatch' && inputs.sha || '' }}
           POOL: ${{ github.event_name == 'workflow_dispatch' && inputs.pool || 'owner' }}
+          OVERFLOW: ${{ github.event_name == 'workflow_dispatch' && inputs.overflow }}
         run: |
-          set -eu
-          # D486: owner (default) or hosted; a seed is the owner runner's own build state, so it is never built hosted.
-          case ${POOL:-owner} in owner|hosted) ;; *) echo "::error::pool must be owner or hosted, got '$POOL'"; exit 1;; esac
-          [ "$SEED" != true ] || [ "${POOL:-owner}" = owner ] || { echo "::error::a seed run builds on the owner pool only"; exit 1; }
-          echo "pool=${POOL:-owner}" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          case "$POOL" in owner|hosted) ;; *) echo "::error::invalid pool '$POOL'"; exit 1;; esac
+          [ "$SEED" != true ] || [ "$POOL" = owner ] || { echo "::error::a seed run builds on the owner pool only"; exit 1; }
+          echo "pool=$POOL" >> "$GITHUB_OUTPUT"
           # Seed run (owner dispatch of main): no PR; main's own head is built and published to the runner's read-only seed.
           if [ "$SEED" = true ]; then
             [ -z "$PR" ] || { echo "::error::seed runs take no PR"; exit 1; }
@@ -105,24 +105,35 @@ jobs:
           [ "$(jq -r .user.id <<<"$j")" = 11829005 ] || { echo "::error::PR #$PR is not by the owner account"; exit 1; }
           sha=$(jq -r .head.sha <<<"$j")
           [[ $sha =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no head sha for PR #$PR"; exit 1; }
-          [ -z "$SHA_INPUT" ] || [ "$SHA_INPUT" = "$sha" ] || { echo "::error::PR #$PR is at $sha, not the requested $SHA_INPUT"; exit 1; }
-          if [ "$EVENT" = workflow_run ]; then
+          if [ "$EVENT" = workflow_dispatch ] && [ "$SHA_INPUT" != "$sha" ]; then
+            echo "::error::PR #$PR requires its current head SHA ($sha)"; exit 1
+          fi
+          if [ "$OVERFLOW" = true ]; then
+            [ "$POOL" = hosted ] && [ "$SHA_INPUT" = "$sha" ] || { echo "::error::overflow needs the hosted pool and an exact head"; exit 1; }
+          fi
+          if [ "$EVENT" = workflow_run ] || [ "$OVERFLOW" = true ]; then
             [ "$(jq -r .draft <<<"$j")" = false ] || { echo "::error::PR #$PR is a draft"; exit 1; }
+          fi
+          if [ "$EVENT" = workflow_run ]; then
             [ "$sha" = "$RUN_HEAD" ] || { echo "::error::PR #$PR moved from $RUN_HEAD to $sha; the newer head's trigger compiles it"; exit 1; }
           fi
           echo "pr=$PR" >> "$GITHUB_OUTPUT"; echo "sha=$sha" >> "$GITHUB_OUTPUT"
-      # main's plan script; the PR head is fetched as data and read with git show, never checked out here.
+      # Read the PR head as data using git show on this hosted job.
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           ref: main
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
-      # Owner 2026-12-02: a PR-triggered run uses the compile Macs when one is online and idle, else a hosted macos-15 VM at
-      # once, instead of queueing for a busy pool (scripts/ci-pool/select.mjs). A dispatch keeps its explicit pool; the
-      # 5-minute overflow (mac-compile-overflow.yml) still covers a pick that lost the race for the runner.
+      - id: result
+        if: steps.pr.outputs.seed != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.pr.outputs.sha }}
+          PR: ${{ steps.pr.outputs.pr }}
+        run: node scripts/mac-compile/result.mjs
       - id: pick
-        if: ${{ github.event_name == 'workflow_run' }}
+        if: steps.result.outputs.already_done != 'true' && github.event_name == 'workflow_run'
         env:
           GITHUB_TOKEN: ${{ github.token }}
           LABEL: modelplan-compile
@@ -132,6 +143,7 @@ jobs:
           OWN_RUN_ID: ${{ github.run_id }}
         run: node scripts/ci-pool/select.mjs
       - id: plan
+        if: steps.result.outputs.already_done != 'true'
         env:
           SHA: ${{ steps.pr.outputs.sha }}
           SEED: ${{ steps.pr.outputs.seed }}
@@ -199,9 +211,7 @@ jobs:
           swift --version
           bash "$GITHUB_WORKSPACE/.mac-compile-main/scripts/mac-compile/run.sh" "$RUNNER_TEMP/mac-compile-plan.tsv" "$root" "$SHA"
 
-  # D486: the same steps on a GitHub-hosted macos-15 VM, for an owner-pool run that waited over 5 minutes for a runner
-  # (mac-compile-overflow.yml). Cold build: no seed and nothing written back. Keep the steps in step with `compile`
-  # (workflow-policy.test.mjs compares them).
+  # Same steps as the owner pool, with a cold build on GitHub-hosted macOS.
   compile-hosted:
     needs: plan
     if: ${{ needs.plan.outputs.run == 'true' && needs.plan.outputs.pool == 'hosted' && github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.pull_requests[0].number) || (github.event_name == 'workflow_dispatch' && github.actor_id == '11829005')) }}
@@ -249,7 +259,7 @@ jobs:
   # The result as the commit status "mac-compile" on the PR head. Runs no repository code; the only job with a write scope.
   report:
     needs: [plan, compile, compile-hosted]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.seed != 'true' }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.seed != 'true' && needs.plan.outputs.already_done != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
     # Dedicated GitHub App (modelplan-gates, owner 2026-12-04; same pattern as merge-gates.yml, #1501): the shared github.token's
@@ -279,7 +289,6 @@ jobs:
           REPO: ${{ github.repository }}
           SHA: ${{ needs.plan.outputs.sha }}
           PR: ${{ needs.plan.outputs.pr }}
-          RUN_ID: ${{ github.run_id }}
           POOL: ${{ needs.plan.outputs.pool }}
           RESULT: ${{ needs.plan.outputs.pool == 'hosted' && needs.compile-hosted.result || needs.compile.result }}
           URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -290,16 +299,16 @@ jobs:
             skipped) state=success; desc="no Swift change under desktop/native";;
             *) state=failure; desc="COMPILE fail @ ${SHA:0:8} ($RESULT, $POOL)";;
           esac
-          # D486 success wins per head, across the two pools (both may compile the same head at once). A success always
-          # posts. A failure posts only when, right before posting, the head has no mac-compile success and no OTHER
-          # mac-compile run for this head is unfinished or succeeded: an unfinished one decides (its report runs this same
-          # check), a succeeded one already posted. So a failure never lands after, or races, the other pool's success.
-          # A failed read posts the failure (logged): a real failure is never silently dropped.
+          # An owner/hosted pair queued before the rollout can still be finishing.
           if [ "$state" = failure ]; then
-            cur=$(gh api "repos/$REPO/commits/$SHA/status" -q '[.statuses[] | select(.context == "mac-compile")][0].state // ""' 2>/dev/null) || cur=unread
-            if [ "$cur" = success ]; then echo "mac-compile: already success at ${SHA:0:8}; this $POOL failure posts nothing"; exit 0; fi
-            others=$(gh api "repos/$REPO/actions/workflows/mac-compile.yml/runs?per_page=100" -q ".workflow_runs[] | select(.id != $RUN_ID and (.display_title == \"mac-compile $SHA\" or .display_title == \"mac-compile PR #$PR @ $SHA\")) | select(.status != \"completed\" or .conclusion == \"success\") | .id" 2>/dev/null) || { others=; echo "::warning::could not list the other mac-compile runs; posting the failure"; }
-            if [ -n "$others" ]; then echo "mac-compile: another run for ${SHA:0:8} is unfinished or passed ($(echo $others)); this $POOL failure posts nothing"; exit 0; fi
+            url=$(gh api "repos/$REPO/commits/$SHA/status" -q '[.statuses[] | select(.context == "mac-compile")][0] | select(.state == "success") | .target_url // ""')
+            id=${url#"https://github.com/$REPO/actions/runs/"}
+            if [[ $id =~ ^[0-9]+$ && $url != "$id" ]]; then
+              title=$(gh api "repos/$REPO/actions/runs/$id" -q '
+                select(.path == ".github/workflows/mac-compile.yml" and .head_branch == "main" and .conclusion == "success")
+                | .display_title')
+              if [ "$title" = "mac-compile $SHA" ] || [ "$title" = "mac-compile PR #$PR @ $SHA" ]; then exit 0; fi
+            fi
           fi
           gh api "repos/$REPO/statuses/$SHA" -f state="$state" -f context=mac-compile -f description="$desc" -f target_url="$URL" >/dev/null
           echo "mac-compile: $state ($desc)"
