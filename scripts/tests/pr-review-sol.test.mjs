@@ -766,6 +766,7 @@ test("resolve: a stale delivery never reaches the PR's queue; a mac-compile run 
   const server = createServer((req, res) => {
     res.setHeader("content-type", "application/json");
     const u = req.url;
+    if (u.includes("/actions/workflows/mac-compile.yml/runs?")) return res.end('{"workflow_runs":[]}');
     if (u.startsWith(`/repos/${repo}/pulls/7`)) return res.end(JSON.stringify(pr({ head: { sha: state.head, repo: { full_name: repo } } })));
     if (/\/actions\/runs\/(55|57)$/.test(u)) {
       const legacy = u.endsWith("/57");
@@ -803,7 +804,7 @@ test("resolve: a stale delivery never reaches the PR's queue; a mac-compile run 
     assert.deepEqual((await mc()).out, { pr: "7", sha: H }, "a newer legacy report cannot hide the exact success");
     state.legacy = false;
     state.statusRun = 56;
-    assert.deepEqual((await mc()).out, { pr: "", sha: "" }, "the head's status must be this run's report");
+    assert.deepEqual((await mc()).out, { pr: "", sha: "" }, "a status whose run is missing proves no success");
     state.statusRun = 55; state.title = "mac-compile";
     assert.deepEqual((await mc()).out, { pr: "", sha: "" }, "a run without a head or PR in its title resolves to nothing");
     state.title = "mac-compile PR #7";
@@ -878,6 +879,7 @@ test("SOL-4: resolve emits nothing when the PR moves while the mac-compile statu
   const server = createServer((req, res) => {
     res.setHeader("content-type", "application/json");
     const u = req.url;
+    if (u.includes("/actions/workflows/mac-compile.yml/runs?")) return res.end('{"workflow_runs":[]}');
     if (u.startsWith(`/repos/${repo}/pulls/7`)) return res.end(JSON.stringify(pr({ head: { sha: state.head, repo: { full_name: repo } } })));
     if (u.startsWith(`/repos/${repo}/actions/runs/55`)) return res.end(JSON.stringify({ id: 55,
       display_title: `mac-compile ${H}`, repository: { full_name: repo }, path: ".github/workflows/mac-compile.yml",

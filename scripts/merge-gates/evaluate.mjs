@@ -9,10 +9,12 @@
 // Needs GITHUB_TOKEN (statuses: write to post) and GITHUB_REPOSITORY; the working directory is a clone
 // of the repository (blobless is enough; objects are fetched on demand).
 import { readFileSync, appendFileSync, writeFileSync, renameSync } from "node:fs";
+import { activeCompileRuns, effectiveCompileStatuses } from "../mac-compile/result.mjs";
 import { client } from "./github.mjs";
-import { RateLimitError, SWEEP_MIN_REMAINING, SWEEP_TICK_MS, EVENT_RESERVE, sweepTargets, wakeHop, wakeNote } from "./budget.mjs";
+import { RateLimitError, SWEEP_MIN_REMAINING, SWEEP_TICK_MS, EVENT_RESERVE, orderPrBatch, sweepTargets, wakeHop, wakeNote } from "./budget.mjs";
 import { greenOnCurrentAttempts, passReads, prKey, pullsKey, queueKey, settleStack } from "./group-pass.mjs";
 import * as G from "./git.mjs";
+import { isTestFile } from "./decision-tests.mjs";
 import { canHaveCapacityMiss, readCapacityOnly, firstRealAttempt, HOSTED_RETRY_WORKFLOWS } from "./hosted-retry.mjs";
 import { HOSTED_WORKFLOWS } from "./hosted.mjs";
 import { TRAIN, queueMacMode, readQueueJobs } from "./queue-mac.mjs";
@@ -271,6 +273,29 @@ const readCodexHere = (number, comments, head) => readCodexForLoop({ gh, repo, n
 const ready = (pr) => pr.state === "open" && !pr.draft && !pr.labels?.some((label) => label.name === "hold");
 const gateStatus = (statuses) => statuses?.find((s) => s.context === CONTEXT) ?? null;
 
+async function filesAtPrHead(pr) {
+  const base = pr.base.sha, head = pr.head.sha;
+  if (!SHA.test(base ?? "") || !SHA.test(head ?? "")) throw new Error("PR comparison requires full base and head SHAs");
+  const { files } = await gh.get(`/compare/${base}...${head}?per_page=1`);
+  if (!Array.isArray(files)) throw new Error("PR comparison returned no file list");
+  if (files.length < 300) return files;
+  // GitHub caps compare's file list at 300. Read the complete comparison from the same commits.
+  if (!G.ensure(cwd, base) || !G.ensure(cwd, head)) throw new Error("PR comparison commits unavailable");
+  const range = `${base}...${head}`;
+  const fields = G.git(cwd, ["diff", "--name-status", "-z", "--find-renames", range]).split("\0");
+  const complete = [];
+  for (let i = 0; i < fields.length - 1;) {
+    const renamed = fields[i++].startsWith("R");
+    const previous_filename = renamed ? fields[i++] : undefined;
+    const filename = fields[i++];
+    const paths = renamed ? [previous_filename, filename] : [filename];
+    const patch = isTestFile(filename) || conf.pinonly.some(({ re }) => re.test(filename)) ?
+      G.git(cwd, ["--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", range, "--", ...paths]) : undefined;
+    complete.push({ filename, previous_filename, patch });
+  }
+  return complete;
+}
+
 async function prResult(number, { strictGui = false, expectedHead } = {}) {
   const pr = await gh.get(`/pulls/${number}`);
   const head = pr.head.sha;
@@ -278,11 +303,12 @@ async function prResult(number, { strictGui = false, expectedHead } = {}) {
   const [comments, reviews, files, runs, combined, members] = await Promise.all([
     gh.all(`/issues/${number}/comments`),
     gh.all(`/pulls/${number}/reviews`),
-    gh.all(`/pulls/${number}/files`),
+    filesAtPrHead(pr),
     gh.all(`/actions/runs?head_sha=${head}`, "workflow_runs", 500),
     gh.get(`/commits/${head}/status`),
     readTrainMembers(pr),
   ]);
+  combined.statuses = await effectiveCompileStatuses(gh, repo, head, number, combined.statuses ?? [], () => activeCompileRuns(gh));
   const current = latestRuns(runs.filter((r) => !isPrGuiRun(r)), prRunScope(pr));
   await readJobs(current.filter((r) => !(r.status === "completed" && ["success", "skipped", "neutral"].includes(r.conclusion))));
   await readHostedRetry(current);
@@ -552,8 +578,8 @@ async function fromEvent() {
   try {
     if (name === "schedule") await sweepQueue();
     else if (queueHead) await refreshGroupsForPrHead(queueHead);
+    wake = [{ batch: true }];
   } catch (e) { record(e); }
-  wake = [{ batch: true }];
   await evaluatePrBatch(record);
   if (error) throw error;
 }
@@ -568,7 +594,7 @@ async function evaluatePrBatch(record) {
   }
   // Retain only current heads. A missing timestamp sorts before every completed evaluation.
   const last = Object.fromEntries(pulls.map(({ head: { sha } }) => [sha, Number.isFinite(saved?.[sha]) ? saved[sha] : 0]));
-  const ordered = pulls.filter(ready).sort((a, b) => last[a.head.sha] - last[b.head.sha] || a.number - b.number);
+  const ordered = orderPrBatch(pulls.filter(ready), last);
   for (const pr of ordered) {
     try {
       await admit();

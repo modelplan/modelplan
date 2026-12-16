@@ -53,6 +53,15 @@ export const SWEEP_TICK_MS = 600_000;
 // Ordinary evaluations stop below this many remaining requests, so a sweep (needs SWEEP_MIN_REMAINING) always has room.
 export const EVENT_RESERVE = 200;
 
+// Completed evaluations keep their saved order. Rotate equal times once per API budget window
+// so that runs missing the cache can make progress past the same few PRs after each reset.
+export function orderPrBatch(pulls, last, now = Date.now()) {
+  const byNumber = [...pulls].sort((a, b) => a.number - b.number);
+  const offset = byNumber.length ? Math.floor(now / 3_600_000) % byNumber.length : 0;
+  const time = (pr) => last[pr.head.sha] ?? 0;
+  return [...byNumber.slice(offset), ...byNumber.slice(0, offset)].sort((a, b) => time(a) - time(b));
+}
+
 // A sweep with less than this many requests left would only add to the starvation; it skips and the next one retries.
 export const SWEEP_MIN_REMAINING = 150;
 
