@@ -906,7 +906,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
   display:block; position:absolute; left:0; right:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
 }
 .te-deck .te-home-line-one { top:var(--te-home-use-inset); line-height:20px }
-.te-deck .te-home-line-two { top:var(--te-home-detail-inset); line-height:12px }
+.te-deck .te-home-line-two { top:var(--te-home-detail-inset); line-height:12px; padding-bottom:3px }
 .te-deck .te-home-usage-value b { font-size:14px; font-weight:700 }
 /* C (D667): "用完" is 14/700 grey, and the recovery time under it is white, in every cell. */
 .te-deck .te-value b.te-used-up, .te-deck .te-value b.te-used-up sup { font-size:14px; font-weight:700; color:#959592 }
