@@ -188,15 +188,17 @@ export async function closeOutdatedCodexThreads({ gh, repo, pr, comments, admitt
 // A failed read leaves the ordinary gate result publishable and never supplies a connector pass.
 export async function readCodex({ gh, repo, number, comments, head, rule = "qualified", strictSummary = false, log = () => {} }) {
   let reviewComments;
-  try { reviewComments = await gh.all(`/pulls/${number}/comments`); }
-  catch (e) {
+  try {
+    reviewComments = await gh.all(`/pulls/${number}/comments`);
+    if (!Array.isArray(reviewComments)) throw new Error("invalid review comments list");
+  } catch (e) {
     log({ pr: number, codexComments: `unreadable: ${String(e?.message || e).slice(0, 120)}` });
     return { state: "pending", why: "Codex findings unreadable" };
   }
   let threads = null;
   try { threads = await readThreads(gh, repo, number); }
   catch (e) { log({ pr: number, codexThreads: `unreadable: ${String(e?.message || e).slice(0, 120)}` }); }
-  try { return codexReview({ comments, reviewComments: Array.isArray(reviewComments) ? reviewComments : [], threads, head, rule, strictSummary }); }
+  try { return codexReview({ comments, reviewComments, threads, head, rule, strictSummary }); }
   catch { return { state: "pending", why: "Codex records unreadable" }; }
 }
 

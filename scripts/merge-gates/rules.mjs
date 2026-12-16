@@ -1401,8 +1401,10 @@ export function groupTimeout(queueRuns, queueCheckRuns, repo = REPO, now = Date.
   for (const c of queueCheckRuns) {
     const run = suites.get(c.check_suite?.id);
     if (!run) continue;
-    covered.add(run);
     const j = freshJob.get(c.id);
+    // A completed rerun shares its suite with previous attempts. Only its Jobs response can identify its checks.
+    if (!j && run.run_attempt > 1 && run.status === "completed") continue;
+    covered.add(run);
     if (j) { seenJobs.add(j.id); if (j.status !== "completed") judge(j.name ?? c.name, j.status, jobSince(j), j.id); continue; }
     if (c.status !== "completed") judge(c.name, c.status, t(c.started_at), c.id);
   }
@@ -1428,17 +1430,23 @@ const OK_CHECK = new Set(["success", "skipped", "neutral"]);
 // D587 WP1: with train = true, the check runs of the train legs (queue-mac.mjs) are skipped instead.
 export function queueCheckState(queueRuns, queueCheckRuns, repo = REPO, { hosted = false, train = false, completedOnly = false, now = Date.now() } = {}) {
   const counted = latestRuns(queueRuns, queueRunScope(repo));
-  // While CI is pending, a finished run can still expose a failed job. Leave suites with an active attempt or
-  // an automatic retry window to the workflow judge so their old job records cannot pre-empt the retry. So does a run
-  // whose job list is not read: without it, a set-aside macOS leg cannot be told from a required job.
+  // A finished run can still expose a failed job while CI is pending. Leave active attempts and retry windows
+  // to the workflow judge so their old checks cannot pre-empt a retry.
   const suites = new Map();
+  const failed = [], waiting = [], unreadable = [];
   for (const r of counted) {
-    if (r.check_suite_id == null || completedOnly && (r.status !== "completed" || rerunPending(r, now) || (train || hosted) && !Array.isArray(r.jobs))) continue;
-    // A suite id survives reruns. On a retry only the current attempt's job ids can supply checks.
-    suites.set(r.check_suite_id, r.run_attempt > 1 ? new Set((r.jobs ?? []).map((job) => job.id)) : null);
+    const jobsRead = Array.isArray(r.jobs);
+    const rerun = r.run_attempt > 1;
+    // Without current IDs, the shared suite cannot identify checks belonging to this attempt.
+    if (!jobsRead && (r.jobsUnreadable || rerun && r.status === "completed")) {
+      unreadable.push(r.name ?? r.path);
+      continue;
+    }
+    if (r.check_suite_id == null || rerun && !jobsRead ||
+        completedOnly && (r.status !== "completed" || rerunPending(r, now) || (train || hosted) && !jobsRead)) continue;
+    suites.set(r.check_suite_id, rerun ? new Set(r.jobs.map((job) => job.id)) : null);
   }
   const skip = train ? trainJobIds(counted) : hosted ? hostedJobIds(counted) : new Set();
-  const failed = [], waiting = [];
   for (const c of queueCheckRuns) {
     const jobs = suites.get(c.check_suite?.id);
     if (jobs === undefined || jobs !== null && !jobs.has(c.id) || skip.has(c.id)) continue;
@@ -1446,6 +1454,7 @@ export function queueCheckState(queueRuns, queueCheckRuns, repo = REPO, { hosted
     else if (!OK_CHECK.has(c.conclusion)) failed.push(`${c.name} ${c.conclusion}`);
   }
   if (failed.length) return { state: FAILURE, why: `failed: ${failed.join(", ")}` };
+  if (unreadable.length) return { state: PENDING, why: `jobs not read: ${unreadable.join(", ")}` };
   if (waiting.length) return { state: PENDING, why: `jobs not finished: ${waiting.join(", ")}` };
   return { state: SUCCESS, why: "jobs green" };
 }
@@ -1710,7 +1719,7 @@ export function macCoversState(queueRuns, { groupSha = null, repo = REPO } = {})
   for (const r of latestRuns(queueRuns, queueRunScope(repo))) {
     const workflow = String(r.path ?? "").split("@")[0];
     if (!MAC_TAIL_WORKFLOWS.includes(workflow)) continue;
-    if (r.jobsUnreadable) return { state: PENDING, why: `${r.name}: jobs not read` };
+    if (r.jobsUnreadable && !Array.isArray(r.jobs)) return { state: PENDING, why: `${r.name}: jobs not read` };
     if (!macCovered(r.jobs)) continue;
     const s = macCoverState(r.macCover, { workflow, groupSha, runId: r.id, repo });
     if (s.state !== SUCCESS) return s;

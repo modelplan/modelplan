@@ -318,18 +318,15 @@ async function readQueueCommit(sha) {
 const QUEUE_BRANCH = "gh-readonly-queue/main/";
 const queueRefs = () => gh.all(`/git/matching-refs/heads/${QUEUE_BRANCH}`);
 
-// Queue commits whose history contains sha (the groups stacked on it). An unreadable list
-// only skips re-evaluation of those heads, which a later event of their own still performs.
+// Queue commits whose history contains sha (the groups stacked on it).
 async function laterQueueCommits(sha) {
-  try {
-    const refs = await queueRefs();
-    const out = [];
-    for (const r of refs) {
-      const s = r.object?.sha;
-      if (s && s !== sha && G.ensure(cwd, s) && G.isAncestor(cwd, sha, s)) out.push(s);
-    }
-    return out;
-  } catch (e) { if (e instanceof RateLimitError) throw e; log({ group: sha, laterGroups: `unreadable: ${String(e).slice(0, 120)}` }); return []; }
+  const refs = await queueRefs();
+  const out = [];
+  for (const r of refs) {
+    const s = r.object?.sha;
+    if (s && s !== sha && G.ensure(cwd, s) && G.isAncestor(cwd, sha, s)) out.push(s);
+  }
+  return out;
 }
 
 // D489: one queue commit's visual report and whether it needs one: its diff against its own merge_group.base_sha (from
@@ -359,7 +356,17 @@ const evaluateGroupAndPost = (groupSha) => evaluateStack([groupSha]);
 // finishes (or its retry window expires), the queue commits built on top of it are re-evaluated too; otherwise a head that
 // finished first would stay pending.
 async function refreshGroupAndLater(groupSha) {
-  await evaluateStack([groupSha, ...(await laterQueueCommits(groupSha))]);
+  let later;
+  try {
+    later = await laterQueueCommits(groupSha);
+  } catch (e) {
+    if (e instanceof RateLimitError) throw e;
+    log({ group: groupSha, laterGroups: `unreadable: ${String(e).slice(0, 120)}` });
+    // Refresh the known commit, but report the failed stack read so the workflow can be retried.
+    await evaluateGroupAndPost(groupSha);
+    throw e;
+  }
+  await evaluateStack([groupSha, ...later]);
 }
 
 // Match the exact PR head as the second parent of a queue step. Walk the first-parent

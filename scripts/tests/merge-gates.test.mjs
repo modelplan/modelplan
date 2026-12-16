@@ -1038,6 +1038,23 @@ test("AUD-03: the rerun expiry wake on main refreshes the named group and the la
   });
 });
 
+test("a failed queue ref read reports an incomplete stacked refresh", async () => {
+  await gateReplay(async ({ replay, posts, intercept, setRefs, refs, group, descendant }) => {
+    setRefs([refs[1]]);
+    intercept((path) => path === "/git/matching-refs/heads/gh-readonly-queue/main/" ? null : undefined);
+
+    const failed = await replay(undefined, "workflow_dispatch", { group_sha: group });
+    assert.notEqual(failed.code, 0, failed.out);
+    assert.match(failed.out, /laterGroups.*unreadable/);
+    assert.deepEqual([...posts], [[group, "success"]]);
+
+    intercept(undefined);
+    const restored = await replay(undefined, "workflow_dispatch", { group_sha: group });
+    assert.equal(restored.code, 0, restored.out);
+    assert.deepEqual([...posts], [[group, "success"], [descendant, "success"]]);
+  });
+});
+
 test("gate batch skips drafts and held PRs until ready or unheld", async () => {
   await gateReplay(async ({ replay, posts, requests, pulls, headRun, setRefs, first, second, other }) => {
     setRefs([]);
@@ -1128,6 +1145,42 @@ test("AUD-1942: an earlier attempt's check cannot fail a pending group", async (
   const judge = (queueCheckRuns) => R.queueCommitState({ queueRuns: runs, queueCheckRuns });
   assert.equal(judge([check(701, "failure"), check(702, "success")]).state, R.PENDING);
   assert.equal(judge([check(702, "failure")]).state, R.FAILURE, "a check from the current attempt still fails early");
+});
+
+test("macrev2-1963-1: a green rerun needs readable current-attempt jobs", async () => {
+  const retried = qrun(".github/workflows/repo-checks.yml", "success", 31, "completed", { check_suite_id: 70, run_attempt: 2 });
+  const queueRuns = [...greenQueue, retried];
+  const check = (id, conclusion) => ({ id, name: "required job", status: "completed", conclusion, check_suite: { id: 70 } });
+  const judge = (queueCheckRuns) => R.queueCommitState({ queueRuns, queueCheckRuns });
+  const read = (runJobs) => readQueueJobs([retried], { queueMac: "legacy", runJobs });
+  const jobs = [{ ...check(702, "success"), run_attempt: 2 }];
+
+  await read(async () => { throw new Error("HTTP 502"); });
+  assert.equal(judge([check(702, "failure")]).state, R.PENDING);
+  await read(async () => jobs);
+  assert.equal(judge([check(702, "failure")]).state, R.FAILURE);
+  assert.equal(judge([check(701, "failure"), check(702, "success")]).state, R.SUCCESS);
+});
+
+test("an old check cannot time out a completed rerun with unreadable jobs", () => {
+  const now = Date.parse("2026-12-16T20:00:00Z");
+  const run = qrun(".github/workflows/repo-checks.yml", "success", 31, "completed", { check_suite_id: 70, run_attempt: 2 });
+  const check = { id: 701, name: "old job", status: "in_progress", started_at: "2026-12-16T12:00:00Z", check_suite: { id: 70 } };
+
+  assert.equal(R.groupTimeout([run], [check], undefined, now), null);
+  assert.equal(R.groupTimeout([{ ...run, jobs: [{ id: 702, status: "completed" }] }], [check], undefined, now), null);
+});
+
+test("train mode with workflow changes still waits for an unreadable job list", async () => {
+  const run = qrun(".github/workflows/transport-fuzz.yml", "success", 31, "completed", { check_suite_id: 70, run_attempt: 1 });
+  const queueRuns = [...greenQueue, run];
+  const read = (runJobs) => readQueueJobs([run], { queueMac: "train", runJobs });
+  const judge = () => R.queueCommitState({ queueRuns, queueMac: "train", macExempt: false });
+
+  await read(async () => { throw new Error("HTTP 502"); });
+  assert.equal(judge().state, R.PENDING);
+  await read(async () => [{ id: 702, status: "completed", conclusion: "success" }]);
+  assert.equal(judge().state, R.SUCCESS);
 });
 
 test("merge-group evaluation: the group's own CI replaces any stale-base rule", () => {
@@ -3936,6 +3989,15 @@ test("macrev2-1483-4: a failed optional Codex read stays pending and never stops
   const src = readFileSync(join(root, "scripts/merge-gates/evaluate.mjs"), "utf8");
   assert.match(src, /readCodexForLoop\(\{ gh, repo, number, comments, head, loopMode: env\.CODEX_LOOP_MODE, log \}\)/);
   assert.doesNotMatch(src, /gh\.all\(`\/pulls\/\$\{number\}\/comments`\)/);
+});
+
+test("a malformed Codex findings list cannot be read as a clean review", async () => {
+  const read = (reviewComments) => C.readCodex({
+    gh: { all: async () => reviewComments, graphql: async () => { throw new Error("graphql down"); } },
+    repo: "modelplan/modelplan", number: 7, comments: [cxState()], head: H,
+  });
+  assert.deepEqual(await read(null), { state: "pending", why: "Codex findings unreadable" });
+  assert.equal((await read([])).state, "pass");
 });
 
 // D547: the runner probe. A workflow_dispatch with runner_probe=true takes the gates runner whatever MERGE_GATES_RUNNER says and only walks the
