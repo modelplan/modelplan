@@ -13,13 +13,14 @@ import { client } from "./github.mjs";
 import { RateLimitError, SWEEP_MIN_REMAINING, SWEEP_TICK_MS, EVENT_RESERVE, sweepTargets, wakeHop, wakeNote } from "./budget.mjs";
 import { greenOnCurrentAttempts, passReads, prKey, pullsKey, queueKey, settleStack } from "./group-pass.mjs";
 import * as G from "./git.mjs";
+import { canHaveCapacityMiss, readCapacityOnly, firstRealAttempt, HOSTED_RETRY_WORKFLOWS } from "./hosted-retry.mjs";
 import { HOSTED_WORKFLOWS } from "./hosted.mjs";
 import { TRAIN, queueMacMode, readQueueJobs } from "./queue-mac.mjs";
 import { VISUAL_JOB, queueBase, visualRequiredFromDiff, visualRun } from "./visual.mjs";
 import { resolveCitations } from "./port-refs.mjs";
 import { readCodexForLoop, readDataSyncEvidence } from "./codex.mjs";
 import { ABSENT_TITLE, MAP_PATH, RECORD_TITLE, advisoryMaps, parseMap } from "./gui-map.mjs";
-import { MAC_TAIL_WORKFLOWS, macCovered, macCoverCandidate, macCoverRunState, SUCCESS, latestRuns, CONTEXT, GUI_COVER_TITLE, GUI_DEFER_JOB, parseCoverRecord, prGuiRunScope, QUEUE_WORKFLOWS, DESKTOP_WORKFLOW, PR_GUI_TITLE, PENDING, FAILURE, ownerGuiList, parseFallbackUntil, portCitations, portTouch, prPaths, parseGlmTiers, parseLocalScope, description, prRunScope, evaluateGroup, evaluatePr, queueRunScope, feed, isTrain, parseDesignConf, supersededPrs, TIER_TABLE, tiersFrom, trainMembers } from "./rules.mjs";
+import { MAC_TAIL_WORKFLOWS, macCovered, macCoverCandidate, macCoverRunState, SUCCESS, latestRuns, CONTEXT, GUI_COVER_TITLE, GUI_DEFER_JOB, parseCoverRecord, prGuiRunScope, isPrGuiRun, QUEUE_WORKFLOWS, DESKTOP_WORKFLOW, PR_GUI_TITLE, PENDING, FAILURE, ownerGuiList, parseFallbackUntil, portCitations, portTouch, prPaths, parseGlmTiers, parseLocalScope, description, prRunScope, evaluateGroup, evaluatePr, queueRunScope, feed, isTrain, parseDesignConf, supersededPrs, TIER_TABLE, tiersFrom, trainMembers } from "./rules.mjs";
 
 const env = process.env;
 const argv = process.argv.slice(2);
@@ -104,9 +105,24 @@ async function readTrainMembers(pr) {
 // those legs aside. Only runs that are not already green are read. An unreadable list leaves run.jobs unset, and the
 // rules then judge the whole run as before (fail closed).
 async function readJobs(runs) {
-  await Promise.all(runs.filter((r) => HOSTED_WORKFLOWS.includes(String(r.path).split("@")[0])).map(async (r) => {
+  await Promise.all(runs.filter((r) => HOSTED_WORKFLOWS.includes(String(r.path).split("@")[0]) || canHaveCapacityMiss(r) && supportsHostedRetry(r)).map(async (r) => {
     try { r.jobs = await gh.runJobs(r); }
     catch (e) { if (e instanceof RateLimitError) throw e; log({ run: r.id, jobs: `unreadable: ${String(e).slice(0, 120)}` }); }
+  }));
+}
+
+const supportsHostedRetry = (r) => QUEUE_WORKFLOWS.includes(r.path) || HOSTED_RETRY_WORKFLOWS.includes(r.path);
+
+async function readHostedRetry(runs) {
+  await Promise.all(runs.filter((r) => canHaveCapacityMiss(r) && supportsHostedRetry(r) && Array.isArray(r.jobs)).map(async (r) => {
+    try {
+      r.hostedCapacityOnly = await readCapacityOnly(gh, r.jobs);
+      if (!r.hostedCapacityOnly && r.conclusion === "failure" && r.run_attempt > 1 && QUEUE_WORKFLOWS.includes(r.path))
+        r.firstRealAttempt = await firstRealAttempt(gh, r);
+    } catch (e) {
+      if (e instanceof RateLimitError) throw e;
+      log({ run: r.id, hostedRetry: String(e).slice(0, 120) });
+    }
   }));
 }
 
@@ -267,7 +283,9 @@ async function prResult(number, { strictGui = false, expectedHead } = {}) {
     gh.get(`/commits/${head}/status`),
     readTrainMembers(pr),
   ]);
-  await readJobs(runs.filter((r) => !(r.status === "completed" && ["success", "skipped", "neutral"].includes(r.conclusion))));
+  const current = latestRuns(runs.filter((r) => !isPrGuiRun(r)), prRunScope(pr));
+  await readJobs(current.filter((r) => !(r.status === "completed" && ["success", "skipped", "neutral"].includes(r.conclusion))));
+  await readHostedRetry(current);
   await readPrGuiJobs(pr, runs);
   const { maps, error: guiMapError } = strictGui ? { maps: await guiMaps(pr, files), error: null } : await advisoryMaps(() => guiMaps(pr, files));
   const ownerGui = ownerGuiClasses();
@@ -310,6 +328,7 @@ async function readQueueCommit(sha) {
   // No GUI or macOS cover is read in train mode (the gate does not judge one).
   await readQueueJobs(others, { queueMac, runJobs: (r) => gh.runJobs(r), rethrow: (err) => err instanceof RateLimitError,
     log: (r, err) => log({ run: r.id, jobs: `unreadable: ${String(err).slice(0, 120)}` }) });
+  await readHostedRetry(latestRuns(queueRuns, queueRunScope(repo)));
   const guiCover = desktopJobs && queueMac !== TRAIN ? await readGuiCover(sha, desktopJobs) : null;
   if (queueMac !== TRAIN) await readMacCovers(sha, queueRuns);
   return { queueRuns, queueStatuses: combined.statuses ?? [], queueCheckRuns, desktopJobs, guiCover, desktopRunId: desktop?.id ?? null };

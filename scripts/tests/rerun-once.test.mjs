@@ -9,6 +9,7 @@ import { INFRA, classifyJob, countLine, expireWake, main, planRerun } from "../r
 import { RERUN_GRACE_MS, ciState, rerunPending } from "../merge-gates/rules.mjs";
 import { createServer } from "node:http";
 import { client } from "../merge-gates/github.mjs";
+import { HOSTED_RETRY_WORKFLOWS } from "../merge-gates/hosted-retry.mjs";
 import { QUEUE_WORKFLOWS } from "../merge-gates/rules.mjs";
 import { isWorkflowFile, workflowProblems } from "../workflow-policy.mjs";
 
@@ -69,17 +70,18 @@ test("countLine: one greppable line per run with the class counts", () => {
   assert.equal(countLine(run(), { test: 1, "infra:runner-lost": 2 }), "rerun-once: .github/workflows/ci.yml run 9 @ aaaaaaaa: test=1 infra:runner-lost=2");
 });
 
-test("workflow: required names match the queue set; main only, one attempt, minimal permissions, no PR code", () => {
+test("workflow: workflow names match retry producers and the worker uses main only", () => {
   const p = ".github/workflows/rerun-once.yml";
   const text = readFileSync(new URL("../../" + p, import.meta.url), "utf8");
   assert.ok(isWorkflowFile(p));
   assert.deepEqual(workflowProblems(p, text), []);
   const listed = /workflows: \[(.*)\]/.exec(text)[1].split(", ").map((s) => s.replace(/^"|"$/g, ""));
-  const names = QUEUE_WORKFLOWS.map((q) => /^name:\s*(.+)$/m.exec(readFileSync(new URL("../../" + q, import.meta.url), "utf8"))[1].trim());
+  const names = [...QUEUE_WORKFLOWS, ...HOSTED_RETRY_WORKFLOWS].map((q) => /^name:\s*(.+)$/m.exec(readFileSync(new URL("../../" + q, import.meta.url), "utf8"))[1].trim());
   assert.deepEqual(listed, names);
   assert.match(text, /types: \[completed\]/);
   assert.match(text, /github\.ref == 'refs\/heads\/main'/);
-  assert.match(text, /run_attempt == 1/);
+  assert.match(text, /conclusion == 'cancelled'/);
+  assert.match(text, /issues: write/);
   assert.match(text, /ref: main/);
   assert.match(text, /persist-credentials: false/);
   assert.match(text, /actions: write/);
@@ -88,7 +90,7 @@ test("workflow: required names match the queue set; main only, one attempt, mini
 });
 
 // macrevc-1480-2: the worker re-reads the run right before the write.
-const fakeGh = (runs, jobs) => { const posts = []; let reads = 0; return { posts, get reads() { return reads; }, async get(p) {
+const fakeGh = (runs, jobs) => { const posts = []; let reads = 0; return { posts, async runJobs(r) { return (await this.get(`/actions/runs/${r.id}/attempts/${r.run_attempt}/jobs`)).jobs; }, get reads() { return reads; }, async get(p) {
   if (/\/actions\/runs\/9$/.test(p)) return runs[Math.min(reads++, runs.length - 1)];
   if (p.includes("/jobs")) return { jobs };
   return []; }, async post(p) { posts.push(p); return null; } }; };

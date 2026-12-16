@@ -1045,6 +1045,7 @@ export function trainScenarioGap(pr, members) {
 // ---- CI at one commit (merge-when.sh) ----
 // (An import may sit anywhere at module top level; it is here, next to its only users, to keep the file's head stable.)
 import { HOSTED_MAC_LEGS, hostedInfo, hostedJobIds, runWithoutHostedLegs, touchesWorkflows } from "./hosted.mjs";
+import { HOSTED_WAIT } from "./hosted-retry.mjs";
 import { TRAIN, builtInTrainMode, runWithoutTrainLegs, trainBuiltRuns, trainJobIds, TRAIN_MARKER_STEP } from "./queue-mac.mjs";
 // runs: Actions workflow runs whose head_sha is the commit. A head sha is not unique to us: a fork can open a PR
 // with the same head and produce its own runs, which the head_sha listing returns too. So only runs that
@@ -1087,26 +1088,31 @@ export function queueRunScope(repo) {
 // macOS legs; they are only reported (`info`). A run without jobs is judged whole, as before.
 // WP7 (macrevc-1480-1): a required workflow that failed on its FIRST attempt is retried once by rerun-once.yml. For RERUN_GRACE_MS after the run
 // finished the gate stays pending instead of publishing the terminal failure that would remove the PR from the queue before the retry starts; the
-// retry's own completion re-evaluates. Past the grace (no retry came) the failure is published as before. Cancelled runs are never retried.
+// retry's own completion re-evaluates. Confirmed capacity misses have their own backoff and do not spend the real-failure retry.
 export const RERUN_GRACE_MS = 10 * 60 * 1000;
-export const rerunPending = (r, now = Date.now()) => r.run_attempt === 1 && r.status === "completed" && r.conclusion === "failure"
+export const rerunPending = (r, now = Date.now()) => (r.run_attempt === 1 || r.firstRealAttempt === true) && !r.hostedCapacityOnly && r.status === "completed" && r.conclusion === "failure"
   && QUEUE_WORKFLOWS.includes(r.path) && now - Date.parse(r.updated_at ?? "") < RERUN_GRACE_MS && now >= Date.parse(r.updated_at ?? "");
 // D587 WP1 (queue-mac.mjs): with train = true, every run is judged by its jobs with the train legs (macOS, GUI and their defer
 // waiters) set aside, a non-green run whose jobs were not read is pending, and a required run that ran no job at all fails.
 export function ciState(runs, statuses = [], { required = [ANCHOR_WORKFLOW], scope, hosted = false, train = false, now = Date.now() } = {}) {
   const latest = latestRuns(runs, scope);
   const failed = [], waiting = [], aside = [];
-  let retryGrace = false;
+  let retryGrace = false, hostedWait = false;
   for (const r of latest) {
     if (train && required.includes(r.path) && r.status === "completed" && ["skipped", "neutral"].includes(r.conclusion)) {
       failed.push(`${r.name} ${r.conclusion} (a required queue run that ran no job)`);
       continue;
     }
     const v = train ? runWithoutTrainLegs(r) : hosted ? runWithoutHostedLegs(r) : null;
+    if (r.hostedCapacityOnly && (!v || v.failed.length)) {
+      hostedWait = true;
+      waiting.push(r.name);
+      continue;
+    }
     // Train mode keeps the WP7 retry window for a run whose own Linux jobs failed on attempt 1 (rerun-once.yml retries them).
     if ((!v || (train && v.failed.length)) && rerunPending(r, now)) {
       retryGrace = true;
-      waiting.push(`${r.name} (failed on attempt 1; one automatic retry pending)`);
+      waiting.push(`${r.name} (failed on attempt ${r.run_attempt}; one automatic retry pending)`);
       continue;
     }
     if (v) {
@@ -1128,6 +1134,7 @@ export function ciState(runs, statuses = [], { required = [ANCHOR_WORKFLOW], sco
   if (failed.length) return { state: FAILURE, why: `failed: ${failed.join(", ")}`, info };
   const missing = required.filter((p) => !latest.some((r) => r.path === p));
   if (missing.length) return { state: PENDING, why: `waiting for ${missing.join(", ")} to start`, info };
+  if (hostedWait) return { state: PENDING, why: `${HOSTED_WAIT}: ${waiting.join(", ")}`, info, checksInProgress: true };
   if (waiting.length) return { state: PENDING, why: `running: ${waiting.join(", ")}`, info, checksInProgress: !retryGrace };
   return { state: SUCCESS, why: "checks green", info };
 }
@@ -1443,7 +1450,7 @@ export function queueCheckState(queueRuns, queueCheckRuns, repo = REPO, { hosted
       continue;
     }
     if (r.check_suite_id == null || rerun && !jobsRead ||
-        completedOnly && (r.status !== "completed" || rerunPending(r, now) || (train || hosted) && !jobsRead)) continue;
+        completedOnly && (r.status !== "completed" || rerunPending(r, now) || r.hostedCapacityOnly || (train || hosted) && !jobsRead)) continue;
     suites.set(r.check_suite_id, rerun ? new Set(r.jobs.map((job) => job.id)) : null);
   }
   const skip = train ? trainJobIds(counted) : hosted ? hostedJobIds(counted) : new Set();
@@ -1758,7 +1765,7 @@ export function queueCommitState({ queueRuns, queueStatuses = [], queueCheckRuns
     if (fired) return { state: FAILURE, why: `timed out (${fired}); ${ci.why}` };
     // a required workflow that never started at all: bounded by the queued cap from the group's first run
     const starts = queueRuns.filter(queueRunScope(repo)).map((r) => Date.parse(r.created_at)).filter(Number.isFinite);
-    if (/^waiting for /.test(ci.why) && starts.length && now - Math.min(...starts) > QUEUED_WAIT_MS) return { state: FAILURE, why: `timed out (queued cap: ${ci.why} for ${mins(now - Math.min(...starts))} min, cap ${mins(QUEUED_WAIT_MS)} min)` };
+    if (/^waiting for .* to start$/.test(ci.why) && starts.length && now - Math.min(...starts) > QUEUED_WAIT_MS) return { state: FAILURE, why: `timed out (queued cap: ${ci.why} for ${mins(now - Math.min(...starts))} min, cap ${mins(QUEUED_WAIT_MS)} min)` };
   }
   return ci;
 }

@@ -38,6 +38,8 @@ on:
       - U7 credential agent
       - U7 prebuilt universal helper
       - Verification pointer helper
+      - mac-compile runner smoke
+      - macOS updater compile
     # requested: only a PR GUI run's start re-evaluates (the job's if: below), so a newer
     # same-head PR GUI run turns the gate pending as soon as it is queued; every other run re-evaluates on completion.
     types: [completed, requested]
