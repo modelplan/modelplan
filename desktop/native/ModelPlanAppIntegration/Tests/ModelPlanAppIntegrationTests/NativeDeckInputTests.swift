@@ -367,5 +367,135 @@ extension NativeDeckInputTests {
         deck.update(appearance(false))
         input.end(close, at: .zero)
         XCTAssertEqual(sound.cues.last, .press(0))
+        deck.update(appearance(true))
+        input.begin(close, at: .zero)
+        let beforeClose = sound.cues
+        clock.advance(100)
+        deck.setInputSuspended(true)
+        input.end(close, at: .zero)
+        XCTAssertFalse(input.activate(all))
+        XCTAssertEqual(sound.cues, beforeClose)
+    }
+}
+
+extension NativeDeckInputTests {
+    private func dialFrame(_ preview: HardwareTier? = nil, missing: [String] = []) -> HardwareFrame {
+        .init(context: "dial", viewRevision: 1, lamps: [],
+              disabled: missing.map { .init(partId: "knob-tier-" + $0, reason: "Unavailable") },
+              currentTier: .h, previewTier: preview, sliderPosition: 0, a11ySummary: "")
+    }
+
+    func testOnlyOfferedTiersCanStepPulseOrSettle() throws {
+        _ = NSApplication.shared
+        let deck = try NativeDeckMount(appearance: .init(theme: .day, locale: .en, profile: .full, skin: .teSilver))
+        let clock = TEManualClock(), pulses = Counter()
+        let input = DeckInput(deck: deck, clock: clock, haptics: pulses)
+        deck.input = input
+        input.hapticsEnabled = { true }
+        let knob = try XCTUnwrap(input.parts["knob"])
+        var events = [HardwareInputEvent]()
+        deck.onInput = { events.append($0.event) }
+        deck.apply(dialFrame(missing: ["l", "m", "xh"]))
+        let center = CGPoint(x: knob.bounds.midX, y: knob.bounds.midY)
+        input.begin(knob, at: center, forceTouch: true)
+        input.move(knob, to: CGPoint(x: center.x, y: center.y - 26))
+        XCTAssertTrue(pulses.events.isEmpty)
+        XCTAssertEqual(input.knob.shown, .high)
+        clock.advance(90)
+        input.move(knob, to: CGPoint(x: center.x, y: center.y - 52))
+        input.end(knob, at: center)
+        clock.advance(120)
+        XCTAssertEqual(pulses.events, [.detent])
+        XCTAssertEqual(input.knob.needleAngle, 120, accuracy: 0.001)
+        XCTAssertTrue(knob.accessibilityPerformDecrement())
+        XCTAssertEqual(events.last, .knobStep(.init(partId: "knob", tier: .h)))
+        input.knob.scrollNotches(1)
+        XCTAssertEqual(input.knob.shown, .max)
+        _ = input.knob.keyDown(.home, isRepeat: false)
+        XCTAssertEqual(input.knob.shown, .high)
+        XCTAssertFalse(input.knob.labelDown(.xhigh, button: .primary, pointerId: 2).isEmpty)
+        input.knob.scrollContinuous(dx: 0, dy: TEDesignParams.KnobAddendum.Values.wheelFirstPt, phase: .began)
+        XCTAssertEqual(input.knob.shown, .max)
+        deck.apply(dialFrame(.max, missing: ["l", "m", "xh"]))
+        input.begin(knob, at: center)
+        deck.apply(dialFrame(missing: ["l", "m", "xh", "max"]))
+        input.end(knob, at: center)
+        XCTAssertEqual(input.knob.shown, .high)
+        XCTAssertEqual(input.knob.needleAngle, 0)
+        let lever = try XCTUnwrap(input.parts["range-lever"])
+        clock.advance(100)
+        input.begin(lever, at: .init(x: lever.bounds.maxX - 1, y: lever.bounds.midY), forceTouch: true)
+        deck.setInputSuspended(true)
+        input.end(lever, at: .zero)
+        XCTAssertEqual(pulses.events, [.detent])
+    }
+}
+
+extension NativeDeckInputTests {
+    private func withDial(_ run: (NativeDeckMount, DeckPartView, NSWindow) throws -> Void) throws {
+        _ = NSApplication.shared
+        let deck = try NativeDeckMount(appearance: .init(theme: .day, locale: .en, profile: .full, skin: .teSilver))
+        let window = NSWindow(contentRect: deck.surfaceBounds, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        deck.install(WKWebView(), in: try XCTUnwrap(window.contentView))
+        deck.apply(dialFrame())
+        let knob = try XCTUnwrap(deck.input.parts["knob"])
+        XCTAssertTrue(window.makeFirstResponder(knob))
+        try run(deck, knob, window)
+    }
+
+    private func key(_ deck: NativeDeckMount, _ code: UInt16, _ text: String, up: Bool = false) throws {
+        let e = try XCTUnwrap(NSEvent.keyEvent(with: up ? .keyUp : .keyDown, location: .zero, modifierFlags: [],
+            timestamp: 0, windowNumber: try XCTUnwrap(deck.window).windowNumber, context: nil, characters: text,
+            charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
+        if !deck.routeKey(e), !up { XCTFail("Unhandled key " + text) }
+    }
+
+    func testReturnDropsPreviewForVoiceOverAndNextStep() throws {
+        try withDial { deck, knob, _ in
+            let initial = try XCTUnwrap(knob.accessibilityValue() as? String)
+            XCTAssertTrue(knob.accessibilityPerformIncrement())
+            deck.apply(dialFrame(.xh))
+            XCTAssertNotEqual(knob.accessibilityValue() as? String, initial)
+            try key(deck, 36, "\r")
+            deck.apply(dialFrame())
+            XCTAssertEqual(knob.accessibilityValue() as? String, initial)
+            XCTAssertFalse(deck.input.knob.previewActive)
+            XCTAssertTrue(knob.accessibilityPerformIncrement())
+            XCTAssertEqual(deck.input.knob.shown, .xhigh)
+            deck.apply(dialFrame(.max))
+            XCTAssertEqual(deck.input.knob.shown, .max)
+        }
+    }
+}
+
+extension NativeDeckInputTests {
+    func testTabDuringSpaceCancelsPendingAndActiveComparison() throws {
+        try withDial { deck, knob, window in
+            for active in [false, true] {
+                XCTAssertTrue(window.makeFirstResponder(knob))
+                deck.apply(dialFrame(.xh))
+                try key(deck, 49, " ")
+                XCTAssertTrue(deck.input.knob.capPressed)
+                if active {
+                    RunLoop.current.run(until: Date().addingTimeInterval(0.32))
+                    XCTAssertTrue(deck.input.knob.comparing)
+                }
+                try key(deck, 48, "\t")
+                XCTAssertTrue(window.firstResponder === deck.input.parts["range-lever"])
+                try key(deck, 49, " ", up: true)
+                RunLoop.current.run(until: Date().addingTimeInterval(0.32))
+                XCTAssertFalse(deck.input.knob.comparing)
+                XCTAssertFalse(deck.input.knob.capPressed)
+            }
+            for notice in [NSWindow.didResignKeyNotification, NSApplication.willResignActiveNotification] {
+                XCTAssertTrue(window.makeFirstResponder(knob))
+                deck.apply(dialFrame(.xh))
+                try key(deck, 49, " ")
+                NotificationCenter.default.post(name: notice, object: window)
+                XCTAssertFalse(deck.input.knob.holdingSpace)
+            }
+        }
     }
 }

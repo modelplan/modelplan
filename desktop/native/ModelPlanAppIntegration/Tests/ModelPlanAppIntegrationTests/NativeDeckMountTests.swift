@@ -37,6 +37,50 @@ import ScreenCaptureKit
 
 extension NativeDeckMountTests {
     #if MODELPLAN_TEST_ONLY_SPI
+    func testReleaseDuringCloseCannotCommitAndReversalStartsClean() throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let html = Data("<!doctype html><title>deck</title>".utf8)
+        try html.write(to: root.appendingPathComponent("index.html"))
+        let manifest = try JSONSerialization.data(withJSONObject: [
+            "schemaVersion": 1, "edition": "official", "interfaceOnly": true,
+            "files": ["index.html": VerifiedCockpitBundle.digest(html)]])
+        try manifest.write(to: root.appendingPathComponent("bundle-manifest.json"))
+        let bundle = try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
+        let appearance = CockpitAppearance(theme: .day, locale: .en, profile: .full, reduceMotion: false, skin: .teSilver)
+        let page = CockpitWindowController(bundle: bundle,
+            context: try .init(sessionID: UUID(), storeEpoch: "test", generation: 1),
+            appearance: appearance, anchor: { CGRect(x: 300, y: 700, width: 20, height: 20) })
+        defer { page.discard() }
+        let deck = try NativeDeckMount(appearance: appearance)
+        page.makeNativeDeck = { _ in deck }
+        page.verificationIgnoreDesktopOcclusion = true
+        page.open()
+        XCTAssertTrue(page.hasNativeDeck)
+        var events = [HardwareInputEvent]()
+        deck.onInput = { events.append($0.event) }
+        let frame = HardwareFrame(context: "close", viewRevision: 1, lamps: [], disabled: [],
+                                  currentTier: .h, sliderPosition: 0, a11ySummary: "")
+        deck.apply(frame)
+        let lever = try XCTUnwrap(deck.input.parts["range-lever"])
+        let right = CGPoint(x: lever.bounds.maxX - 1, y: lever.bounds.midY)
+        deck.input.begin(lever, at: right, forceTouch: true)
+        page.closeAnimated()
+        events.removeAll()
+        deck.apply(frame)
+        deck.input.end(lever, at: right)
+        XCTAssertFalse(lever.accessibilityPerformIncrement())
+        XCTAssertTrue(events.isEmpty)
+        page.open()
+        events.removeAll()
+        deck.input.end(lever, at: right)
+        XCTAssertTrue(events.isEmpty)
+        XCTAssertTrue(lever.accessibilityPerformIncrement())
+        XCTAssertEqual(events.last, .slider(.init(partId: lever.id, phase: .committed, position: 1)))
+    }
+
     func testNativePageWaitsForKnownSubscriptionsBeforeFirstReading() async throws {
         let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../../").standardizedFileURL

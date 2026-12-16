@@ -17,10 +17,12 @@ import WebKit
     var nextPointer: () -> Int = { 0 }
     lazy var input = DeckInput(deck: self)
     func routeKey(_ event: NSEvent) -> Bool { input.route(event) }
+    func setInputSuspended(_ suspended: Bool) { input.setSuspended(suspended) }
     func pointerPressed() { input.pointerPressed() }
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if let window { input.attach(to: window) }
+        else if lastFrame != nil { input.cancel(.controlRemoved) }
     }
     private(set) var lastFrame: HardwareFrame?
     private var presentation: CockpitAppearance
@@ -128,11 +130,11 @@ import WebKit
         for level in TEEffortLevel.allCases {
             let code = level.code
             let current = frame.currentTier?.rawValue == code
-            let preview = frame.currentTier != nil && frame.previewTier?.rawValue == code
+            let preview = frame.currentTier != nil && frame.previewTier?.rawValue == code && input.knob.offered.contains(level)
             lamps.append(.init(partId: "tier-lamp-" + code.lowercased(),
                                state: current ? .orange : (preview ? .white : .off)))
         }
-        let level = frame.currentTier.flatMap { TEEffortLevel(code: (frame.previewTier ?? $0).rawValue) }
+        let level = frame.currentTier.map { _ in input.knob.shown }
         let local = input.knob.dragMode != nil || input.knob.nextDeadlineMs != nil
         let angle = level.map { local ? input.knob.needleAngle : TEControlParameters.d26.knob.angle(of: $0) }
         let hardware = HardwareFrame(context: frame.context, viewRevision: frame.viewRevision, lamps: lamps,
