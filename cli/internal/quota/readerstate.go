@@ -1146,6 +1146,11 @@ func ForgetReader(cache, provider string) error {
 		return errors.New("another provider read is running")
 	}
 	defer unlock()
+	return forgetReaderLocked(cache, provider)
+}
+
+// Caller holds the provider lock.
+func forgetReaderLocked(cache, provider string) error {
 	s, err := loadReaderState(cache, provider)
 	if err != nil {
 		return err

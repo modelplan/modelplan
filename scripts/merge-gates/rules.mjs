@@ -326,6 +326,7 @@ const REQUIRED_CHECK_PATHS = new Set([
   "desktop/native/tools/app-smoke/check-app-smoke.py", "desktop/native/tools/distribution/fetch_credential_artifact.py",
   "desktop/native/tools/distribution/release.py", "desktop/native/tools/distribution/check_release_names.py",
   "desktop/native/tools/perf/perf_report.py", // its exit status decides a required train leg
+  "desktop/native/tools/perf/reader_perf.py", // enforces the nightly reader and engine budgets
 ]);
 export function auditGatePath(path) {
   return !TEST_RE.test(path) && (GATE_PATH.test(path) || AUDIT_ONLY_GATE_PATHS.some((pattern) => pattern.test(path)) || REQUIRED_CHECK_PATHS.has(path));
@@ -1128,12 +1129,6 @@ export function ciState(runs, statuses = [], { required = [ANCHOR_WORKFLOW], sco
   if (missing.length) return { state: PENDING, why: `waiting for ${missing.join(", ")} to start`, info };
   if (waiting.length) return { state: PENDING, why: `running: ${waiting.join(", ")}`, info, checksInProgress: !retryGrace };
   return { state: SUCCESS, why: "checks green", info };
-}
-
-// A finished cancelled run re-evaluates its PR only while its head is still the PR head; a run cancelled because
-// a newer push replaced it is skipped, since the newer head's own runs re-evaluate (#767).
-export function cancelledRunSuperseded(run, prHead) {
-  return run.conclusion === "cancelled" && run.head_sha !== prHead;
 }
 
 // ---- Data-sync admission ----

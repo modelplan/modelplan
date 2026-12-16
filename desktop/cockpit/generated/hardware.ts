@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/te-hardware/v1/hardware.schema.json. Do not edit.
-// Schema SHA-256: a7361d11babe01393da2fc269eaf3489e4f655377865d77dbb04d3155ff7adeb
+// Schema SHA-256: 305d7643d12df4cdc116f2b468a55653d5d6fe7386e24fdc455e237f055bbf5f
 import type { Schema } from "../src/schema.js";
 
 export type HardwareTier = "L" | "M" | "H" | "XH" | "MAX";
@@ -138,6 +138,19 @@ export interface HardwareInput {
   readonly event: HardwareInputEvent;
 }
 
+export interface HardwareTourRect {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface HardwareTour {
+  readonly step: number;
+  readonly rect?: HardwareTourRect;
+  readonly lockReason: string;
+}
+
 export interface HardwareFrame {
   readonly context: string;
   readonly viewRevision: number;
@@ -150,6 +163,7 @@ export interface HardwareFrame {
   readonly sliderPosition?: number;
   readonly a11ySummary: string;
   readonly focus?: HardwareFocus;
+  readonly tour?: HardwareTour;
 }
 
 export const definitions: Readonly<Record<string, Schema>> = {
@@ -699,6 +713,60 @@ export const definitions: Readonly<Record<string, Schema>> = {
       }
     }
   },
+  "HardwareTourRect": {
+    "type": "object",
+    "required": [
+      "x",
+      "y",
+      "width",
+      "height"
+    ],
+    "additionalProperties": false,
+    "description": "Highlight in deck points, measured from the upper-left of the hull.",
+    "properties": {
+      "x": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "y": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "width": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "height": {
+        "type": "integer",
+        "minimum": 1
+      }
+    }
+  },
+  "HardwareTour": {
+    "type": "object",
+    "required": [
+      "step",
+      "lockReason"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "step": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 5,
+        "description": "Zero is the opening page."
+      },
+      "rect": {
+        "$ref": "#/$defs/HardwareTourRect",
+        "description": "Omitted on the opening page."
+      },
+      "lockReason": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Localized explanation of why the hull's controls cannot be pressed."
+      }
+    }
+  },
   "HardwareFrame": {
     "type": "object",
     "required": [
@@ -758,6 +826,10 @@ export const definitions: Readonly<Record<string, Schema>> = {
       },
       "focus": {
         "$ref": "#/$defs/HardwareFocus"
+      },
+      "tour": {
+        "$ref": "#/$defs/HardwareTour",
+        "description": "Present while the tour is open. Disabled parts still describe the underlying controls."
       }
     }
   }

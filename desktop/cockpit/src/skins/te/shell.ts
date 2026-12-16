@@ -27,7 +27,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
   buildControls(c);
   c.screen = c.get('te-screen');
   c.screen.innerHTML = '<div class="te-top" role="table"></div><div class="te-lower"></div>';
-  c.tour = mountTETour(c.root, c.screen, () => { c.actions.action('teTourDone'); c.hardware?.changed(); }, c.abort.signal);
+  c.tour = mountTETour(c.root, c.screen, () => c.actions.action('teTourDone'), c.abort.signal, () => c.hardware?.changed());
   c.top = c.screen.firstElementChild as HTMLElement;
   c.lower = c.screen.lastElementChild as HTMLElement;
   c.subKeys = c.buttons('te-subscription');
@@ -48,8 +48,6 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
       setSeenSubscriptions(ids);
       c.refresh();
     },
-    restoreAcked(ids) { c.reminderMemory.restore(ids); },
-    forgetAcked() { c.reminderMemory.forget(); },
     updateAppearance(value, now, threshold, used, all, order, hidden, caution) {
       if (c.model) c.model = deckModel(c.model.received, now);
       configure(value, threshold, used, all, order, hidden, caution);
@@ -118,6 +116,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
       forgetSeenSubscriptions();
       resetDial();
       resetTape(c); c.numbers.clear(); c.noteTimer?.cancel(); c.screenMotion?.cancel(); c.note = '';
+      c.openedAlertIDs = null;
       c.model = null; c.detected = []; c.page = 0; c.screenPage = 0; c.pages.models.clear(); c.scope = 'all'; c.gap = null; c.preview = null; c.alerts = false; c.more = false; c.modelID = '';
       c.refresh();
     },

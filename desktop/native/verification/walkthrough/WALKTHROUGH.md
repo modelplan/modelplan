@@ -21,6 +21,20 @@ The workflow looks for the artifact `native-app-test-<sha>` from a `desktop.yml`
 The result is the artifact `walkthrough-<sha>`, kept seven days. The job fails when any step or check did
 not pass; the artifact uploads either way.
 
+## Walking the official TE Deck
+
+The official app mounts the native TE Deck on a Mac that can draw it. Open it
+through the usual Deck entry and target its physical controls by accessibility
+part ID. For page changes, verify the LCD shows the requested page as well as
+checking the control itself. A result from the full web shell does not establish
+native input or accessibility coverage. When the app falls back, its log records
+`native-deck unavailable reason=… shell=web`.
+
+The existing `steps.json` targets the older web controls. The packaged TE
+walkthrough and its native control steps are tracked in the linked changes.
+[Packaged TE walkthrough](https://github.com/modelplan/modelplan/pull/1841)
+[Native control steps](https://github.com/modelplan/modelplan/pull/1877)
+
 ## Why a separate hosted workflow
 
 `trusted-mac.yml` is pinned and its runner group change needs the owner. A `macos-15` hosted runner is free

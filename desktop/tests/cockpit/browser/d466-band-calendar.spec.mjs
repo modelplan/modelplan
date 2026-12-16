@@ -22,6 +22,7 @@ const GB=1024**3,reading=t=>({t,cpuUser:19,cpuSystem:3,load:2.4,memTotal:32*GB,m
 // 22:00–02:00 peak), as in the 11-27 screenshots.
 function band(){
  const data=visualFixture().data,rows=data.projection.rows;
+ data.calculatedOn='2026-11-27';
  const z=rows[1];z.id='zai';z.name={en:'ZCode / GLM',zh:'ZCode / GLM'};z.vendorKey='glm';
  data.projection.rows=[rows[0],z];data.subscriptions=data.subscriptions.slice(0,2);data.details.subscriptions=data.details.subscriptions.slice(0,2);
  for(const row of data.projection.rows)for(const w of row.accounts[0].windows)w.resetsAt=null;
