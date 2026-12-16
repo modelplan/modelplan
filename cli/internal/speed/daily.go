@@ -49,23 +49,23 @@ func LongPath(cache string) string { return filepath.Join(cache, "observed", "da
 func LoadLong(cache string) (l LongLedger, ok bool) {
 	b, err := idlework.ReadFile(LongPath(cache))
 	if errors.Is(err, os.ErrNotExist) {
-		return LongLedger{SchemaVersion: ledgerWriteSchema, ZCodeSplit: 2}, true
+		return LongLedger{SchemaVersion: LedgerSchema, ZCodeSplit: 2}, true
 	}
 	if err != nil || len(b) > maxLongFile {
 		return LongLedger{}, false
 	}
 	idlework.Decode()
-	if json.Unmarshal(b, &l) != nil || (l.SchemaVersion != 1 && l.SchemaVersion != LedgerSchema) || l.Since.IsZero() {
+	if json.Unmarshal(b, &l) != nil || l.SchemaVersion < 1 || l.SchemaVersion > LedgerSchema || l.Since.IsZero() {
 		return LongLedger{}, false // another schema (a newer build's) is not ours to read or overwrite
 	}
-	if l.SchemaVersion == 1 && l.ZCodeSplit < 2 { // split once, here; schema 2 is never split again (see LedgerSchema)
+	if l.SchemaVersion == 1 && l.ZCodeSplit < 2 { // split once, here; a later schema is never split again (see LedgerSchema)
 		l.splitZCodeDaily()
 		l.zsplit = true
 	}
-	if l.SchemaVersion != ledgerWriteSchema || l.ZCodeSplit != 2 {
-		l.zsplit = true // restamped: the next write keeps it (see ledgerWriteSchema)
+	if l.SchemaVersion != LedgerSchema || l.ZCodeSplit != 2 {
+		l.zsplit = true // restamped: the next write keeps it (see LedgerSchema)
 	}
-	l.SchemaVersion, l.ZCodeSplit = ledgerWriteSchema, 2
+	l.SchemaVersion, l.ZCodeSplit = LedgerSchema, 2
 	return l, true
 }
 
