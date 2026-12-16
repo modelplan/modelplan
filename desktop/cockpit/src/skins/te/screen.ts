@@ -12,13 +12,16 @@ import type { PageContext } from './page.js';
 import { PAGE_SIZE, modelKeys, quotaRows } from './quota.js';
 import { after } from './state.js';
 import type { TE } from './state.js';
-import { paintTapeCursor } from './tape-input.js';
+import { paintTapeCursor, resetTape } from './tape-input.js';
+import { follow } from './tape-push.js';
 import { escapeHTML as html } from './tape.js';
 import { sameLocalDay } from './usage.js';
 
 export function refresh(c: TE, deliveredAt: number) {
   if (!c.appearance) return;
   const now = c.model?.now ?? Date.now();
+  if (c.tapeOffset && now !== c.tapeNow) { follow(c, now - c.tapeNow); if (!c.tapeOffset) resetTape(c); }
+  c.tapeNow = now;
   c.rows = c.model ? quotaRows(c.model.data, now, c.managedSubscriptions) : [];
   const selected = c.rows.find(row => row.id === c.scope);
   if (c.managedSubscriptions && c.model && !selected) { c.scope = 'all'; c.gap = null; }

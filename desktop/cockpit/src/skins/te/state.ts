@@ -11,11 +11,12 @@ import type { TEHardware } from './hardware.js';
 import type { TEForm } from './index.js';
 import { createTEKeyClick } from './key-click.js';
 import type { TEPages } from './pages/registry.js';
+import type { TapeState } from './tape-push.js';
 import type { ModelKey, QuotaRow } from './quota.js';
 import { mountTETour } from './tour.js';
 
 /** Everything one mounted TE skin shares between its modules; one object per mount, so decks never see each other. */
-export interface TE {
+export interface TE extends TapeState {
   readonly root: HTMLElement;
   readonly actions: CockpitActions;
   readonly form: TEForm;
@@ -32,7 +33,6 @@ export interface TE {
   showUsed: boolean;
   redBelow: RedBelow;
   yellowBelow: number | undefined;
-  range: CockpitRange;
   model: DeckModel | null;
   detected: readonly DetectedTool[];
   managedSubscriptions: boolean;
@@ -51,10 +51,16 @@ export interface TE {
   modelID: string;
   preview: string | null;
   holdingDial: boolean;
-  tapeOffset: number;
   tapeHover: number | null;
   tapeTimer: Animation | undefined;
-  tapeDrag: number | null;
+  tapeRest: Animation | undefined;
+  /** The ruler on its way from `span`; `before` is the range it leaves. */
+  tapeZoom: { span: number; before: CockpitRange | undefined; timer: Animation } | undefined;
+  /** The line on its way back to now, from x (0..1). */
+  tapeGlide: { x: number; timer: Animation } | undefined;
+  tapeFrame: number;
+  /** The model clock at the last repaint. */
+  tapeNow: number;
   widgetTapeMinute: number | null;
   gap: { row: string; window: string } | null;
   note: string;
@@ -95,8 +101,8 @@ export function createTE(root: HTMLElement, actions: CockpitActions, form: TEFor
     offersDeck: false, selfTestDone: false, appearance: undefined as unknown as Appearance, showUsed: false, redBelow: 15, yellowBelow: undefined,
     range: INITIAL_RANGE, model: null, detected: [], managedSubscriptions: false, formMotion: undefined, screenMotion: undefined, screenPage: 0,
     active: false, page: 0, scope: 'all', alerts: false, more: false, hostScope: 'all', hostScopeRevision: 0, engineBusy: false, gap: null,
-    modelID: '', preview: null, holdingDial: false, tapeOffset: 0, tapeHover: null, tapeTimer: undefined,
-    tapeDrag: null, widgetTapeMinute: null, note: '', noteTimer: undefined,
+    modelID: '', preview: null, holdingDial: false, tapeOffset: 0, tapeHome: null, tapeDrag: null, tapeHover: null, tapeTimer: undefined,
+    tapeRest: undefined, tapeZoom: undefined, tapeGlide: undefined, tapeFrame: 0, tapeNow: 0, widgetTapeMinute: null, note: '', noteTimer: undefined,
     rows: [], models: [],
     screen: undefined as unknown as HTMLElement, top: undefined as unknown as HTMLElement, lower: undefined as unknown as HTMLElement,
     tour: undefined as unknown as ReturnType<typeof mountTETour>, subKeys: [], modelButtons: [], pages: undefined as unknown as TEPages,

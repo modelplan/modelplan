@@ -14,6 +14,8 @@ import { renderHomeUsage } from '../quota-home-usage.js';
 import type { QuotaRow, QuotaWindow } from '../quota.js';
 import type { TE } from '../state.js';
 import { escapeHTML as html, projectedRemaining, tapeHTML } from '../tape.js';
+import { tapeView } from '../tape-input.js';
+import { canPush } from '../tape-push.js';
 import { sameLocalDay, subscriptionUsageTotals } from '../usage.js';
 
 /** A labelled window's line (#1849): the time is always written whole and only the label is cut; the title carries the full sentence. */
@@ -159,7 +161,7 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
     available.length ? c.text('available') + available.map(row => availableName(c, row, now)).join(c.text('listSeparator')) :
     c.rows.some(row => row.stale && !row.failed && canUseQuotaReading(row, now)) ? teEdgeWords[c.appearance.locale].freshness : c.text('noneAvailable');
   const previewPlate = c.tapeOffset ? `<div class="te-tape-preview"><span class="te-badge">${teCommonWords[c.appearance.locale].previewBadge}${html(new Date(now + c.tapeOffset).toLocaleString(c.appearance.locale,
-    { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false }))}</span>
+    { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false }))}${canPush(c) ? '<i class="te-tape-more" aria-hidden="true">›</i>' : ''}</span>
       <button type="button" class="te-outline" data-act="tape-now">${teQuotaWords[c.appearance.locale].backToNow}</button></div>` : '';
   const detail = c.note || (c.tapeOffset ? teQuotaWords[c.appearance.locale].tapeEstimate :
     urgent ? warning(c, urgent.row, urgent.window, now) : selected ? observe(c, selected, now) : '');
@@ -167,7 +169,7 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   const names = !selected && available.length ? available.map(row => availableName(c, row, now)) : null;
   const metered = available.at(-1) && payAsYouGo(c, available.at(-1)!, now);
   return `<h2 class="te-quota-conclusion" title="${html(heading)}"${names ? ` data-available-names="${html(JSON.stringify(names))}"${metered ? ' data-metered-tail' : ''}` : ''}>${html(heading)}</h2>${previewPlate}<p class="te-tape-note">${badge}${html(detail)}</p>` +
-    (c.model ? tapeHTML(c.model.data, visible, selected, now, c.range, c.appearance.locale, c.local) : '');
+    (c.model ? tapeHTML(c.model.data, visible, selected, now, c.range, c.appearance.locale, c.local, undefined, undefined, tapeView(c)) : '');
 }
 
 type Reserve = ReturnType<typeof cardFacts>;

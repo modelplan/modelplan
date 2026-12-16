@@ -241,6 +241,12 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
   transform:translateX(calc(var(--te-range-index,0) * var(--te-range-thumb-width)));
   transition:transform var(--te-range-motion) }
 .te-deck[data-reduce-motion=true] .te-range-thumb { transition:none }
+/* D875: the previewed moment on one fixed 0-3 stop scale, 1 x 4 at the lower edge of the slot. It shows; it is not a handle. */
+.te-deck .te-range-ghost { position:absolute; left:clamp(2.5px,calc(var(--te-range-inset) + var(--te-ghost,0) * var(--te-range-thumb-width) - .5px),240.5px);
+  bottom:var(--te-range-inset); width:1px; height:4px; background:var(--te-range-label); opacity:0; pointer-events:none; transition:opacity 90ms }
+.te-deck .te-range-ghost[data-lever=true] { background:#fff }
+.te-deck .te-range-ghost[data-on=true] { opacity:.55 }
+.te-deck[data-reduce-motion=true] .te-range-ghost { transition:none }
 .te-deck .te-screen { position:absolute; left:104px; top:52px; width:456px; height:360px; padding:4px;
   border-radius:7px; background:var(--te-frame); color:var(--te-ink); overflow:hidden;
   font:500 11px/1.2 var(--te-font) }
@@ -423,6 +429,9 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
   padding:2px 5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; z-index:2 }
 .te-deck .te-tape-preview { position:absolute; right:5px; top:3px; background:var(--te-glass); padding-left:4px }
 .te-deck .te-tape-preview button { margin:0 0 0 4px }
+.te-deck .te-tape-more { font-style:normal; margin-left:4px }
+.te-deck .te-time[data-empty] { cursor:default }
+.te-deck .te-tape-voice { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap }
 .te-deck .te-comparison { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-top:8px }
 .te-deck .te-comparison + p { white-space:nowrap }
 .te-deck .te-comparison > div { display:grid; grid-template-columns:auto 1fr; gap:4px }

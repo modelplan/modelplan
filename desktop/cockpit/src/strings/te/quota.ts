@@ -98,6 +98,10 @@ export const teGlanceConclusion = {
   },
 } as const;
 
+/** What a screen reader hears when the previewed moment or the range changes (D875). */
+export const teTapeSpoken = (locale: 'en' | 'zh-CN', range: string, time: string) =>
+  locale === 'en' ? `Range ${range}, preview ${time}` : `范围 ${range}，预演 ${time}`;
+
 export const teTapeWords = {
   en: {
     today: 'Today',

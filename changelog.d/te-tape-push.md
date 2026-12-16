@@ -1,0 +1,1 @@
+On the TE Deck, rest at the end of the time tape and push once more to look further: the scale widens from Today to 7 days to 30 days while the previewed moment stays. A faint line on the range lever shows where that moment is, and the preview now returns to now after 60 seconds instead of 4.

@@ -10,6 +10,8 @@ export const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 export const tapeSpan = (range: CockpitRange) => range === 'today' ? DAY : range === '7d' ? 7 * DAY : 30 * DAY;
 export const tapeStep = (range: CockpitRange) => range === 'today' ? HOUR : range === '7d' ? 3 * HOUR : DAY;
+/** The time the band shows, and the range whose labels are leaving while the scale changes. */
+export interface TapeView { span: number; before?: CockpitRange }
 export const escapeHTML = (value: unknown) => String(value ?? '').replace(/[&<>"']/g, char =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char] ?? char);
 
@@ -98,32 +100,36 @@ function monthTrack(windows: QuotaWindow[], markerWindow: QuotaWindow | undefine
 
 export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: QuotaRow | undefined, now: number,
     range: CockpitRange, locale: 'en' | 'zh-CN', local: (name: WireText) => string,
-    gap?: { row: QuotaRow; window: QuotaWindow }, compactMark?: (row: QuotaRow) => string) {
+    gap?: { row: QuotaRow; window: QuotaWindow }, compactMark?: (row: QuotaRow) => string, view: TapeView = { span: tapeSpan(range) }) {
   const review = (key: keyof typeof teTapeWords.en) => teTapeWords[locale][key];
-  const span = tapeSpan(range), end = now + span, month = range === '30d' && !compactMark;
+  const span = view.span, end = now + span, month = range === '30d' && !compactMark;
   const x = (at: number) => (Math.max(0, Math.min(1, (at - now) / span)) * 100).toFixed(3) + '%';
   const stamp = (at: number) => new Date(at).toLocaleString(locale, { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
-  const tick = (at: number) => `<span data-role="tape-day" data-tape-left="${x(at)}">${escapeHTML(new Date(at)
-    .toLocaleDateString(locale, compactMark && range === '30d' ? { month: 'numeric', day: 'numeric' } :
-      { weekday: compactMark ? 'short' : teTapeWeekdayWidth[locale] }))}</span>`;
-  const firstTick = new Date(now);
-  // D24 bandHeader19 labels the middle of each following local day.
-  firstTick.setHours(range === '7d' ? 36 : 24, 0, 0, 0);
-  const ticks = [`<span data-role="tape-day" data-tape-left="0%">${compactMark ? review("now") : range === 'today' ? review("today") :
-    range === '7d' ? review("sevenDays") : locale === 'en' ? '30d' : review("thirtyDays")}</span>`];
-  if (range === 'today') {
-    for (let i = 1; i < 4; i++) ticks.push(`<span data-role="tape-day" data-tape-left="${25 * i}%">${escapeHTML(new Date(now + i * 6 * HOUR)
-      .toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hour12: false }))}</span>`);
-  } else if (month) {
-    // D24 bandHeader19 uses four seven-day ticks at 168, 336, 504 and 672 hours.
-    for (let week = 1; week <= 4; week++) {
-      const date = new Date(now);
-      date.setDate(date.getDate() + week * 7);
-      ticks.push(`<span data-role="tape-day" data-tape-left="${x(now + week * 7 * DAY)}">${date.getMonth() + 1}/${date.getDate()}</span>`);
+  const ticks = (range: CockpitRange, kind = '') => {
+    const at = (time: number, text: string, left = x(time)) => time < end || left === '0%' ?
+      `<span data-role="tape-day"${kind} data-tape-left="${left}">${escapeHTML(text)}</span>` : '';
+    const labels = [at(now, compactMark ? review("now") : range === 'today' ? review("today") :
+      range === '7d' ? review("sevenDays") : locale === 'en' ? '30d' : review("thirtyDays"), '0%')];
+    if (range === 'today') {
+      for (let i = 1; i < 4; i++) labels.push(at(now + i * 6 * HOUR, new Date(now + i * 6 * HOUR)
+        .toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hour12: false })));
+    } else if (range === '30d' && !compactMark) {
+      // D24 bandHeader19 uses four seven-day ticks at 168, 336, 504 and 672 hours.
+      for (let week = 1; week <= 4; week++) {
+        const date = new Date(now);
+        date.setDate(date.getDate() + week * 7);
+        labels.push(at(now + week * 7 * DAY, (date.getMonth() + 1) + '/' + date.getDate()));
+      }
+    } else {
+      // D24 bandHeader19 labels the middle of each following local day.
+      const date = new Date(now), last = now + tapeSpan(range);
+      date.setHours(range === '7d' ? 36 : 24, 0, 0, 0);
+      for (; date.getTime() < last; date.setDate(date.getDate() + 1)) labels.push(at(date.getTime(),
+        date.toLocaleDateString(locale, compactMark && range === '30d' ? { month: 'numeric', day: 'numeric' } :
+          { weekday: compactMark ? 'short' : teTapeWeekdayWidth[locale] })));
     }
-  } else {
-    for (const date = firstTick; date.getTime() < end; date.setDate(date.getDate() + 1)) ticks.push(tick(date.getTime()));
-  }
+    return labels.join('');
+  };
   const item = (kind: string, title: string, from: number, to?: number) =>
     `<span class="te-tape-${kind}" data-tip="${escapeHTML(title)}" data-tape-left="${x(from)}"${to === undefined ? '' : ` data-tape-right="${100 - parseFloat(x(to))}%"`}></span>`;
   const announcements = withoutConfirmedAnnouncements(data.details?.resetEvents ?? []);
@@ -194,7 +200,7 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
   }).join('');
   if (!html) return '';
   return `<div class="te-time" data-role="quota-tape" ${compactMark ? 'data-read-only' : `data-range="${range}" tabindex="0"`} role="group" aria-label="${review("tapeLabel")}">
-    <div class="te-tape-days">${ticks.join('')}</div>${html}
+    <div class="te-tape-days">${view.before ? ticks(view.before, ' data-tick="old"') + ticks(range, ' data-tick="new"') : ticks(range)}</div>${html}
     <div class="te-tape-overlay"><i class="te-tape-now" data-tip="${review("now")}"></i>
     ${compactMark ? '' : '<i class="te-tape-cursor" data-role="tape-handle" hidden></i><output class="te-tape-tip" role="tooltip" hidden></output>'}</div></div>`;
 }

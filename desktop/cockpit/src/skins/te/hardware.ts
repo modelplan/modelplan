@@ -203,7 +203,7 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
         return true;
       case 'slider': {
         const range = COCKPIT_RANGES[event.position];
-        if (event.phase === 'committed' && range && range !== c.range && c.active && !locked()) c.act(range);
+        if (event.phase === 'committed' && range && (range !== c.range || c.tapeHome) && c.active && !locked()) c.act(range);
         return true;
       }
       case 'key': if (c.active) press(event); return true;

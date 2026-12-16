@@ -7,7 +7,7 @@ import { gapStart } from './pages/quota.js';
 import { moveForm, wipePage } from './screen.js';
 import { after, focusElement } from './state.js';
 import type { TE } from './state.js';
-import { resetTape, scrub } from './tape-input.js';
+import { keepTape, pickRange, resetTape, stepTape } from './tape-input.js';
 import { tapeStep } from './tape.js';
 
 const navigationKeys = new Set(['Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', ' ', 'Enter']);
@@ -41,6 +41,9 @@ export const dialModel = (c: TE) => c.models.find(entry => entry.model.id === c.
 
 function previewEffort(c: TE, key: ModelKey | undefined, effort: string) {
   if (!key?.current || !key.ladder?.efforts.includes(effort) || effort === (c.preview ?? key.current)) return;
+  // D875: the hand on the tape wins, and only one preview runs at a time.
+  if (c.tapeDrag) return;
+  if (c.tapeOffset) resetTape(c, true);
   // The native knob gives its own haptic.
   if (!c.hardware && !c.appearance.reduceMotion && (c.appearance.teMotionOff || !c.reduced.matches)) c.actions.action('deckDetent');
   c.preview = effort === key.current ? null : effort;
@@ -91,7 +94,7 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
       c.page = (c.page + 1) % Math.max(1, Math.ceil(count / PAGE_SIZE));
     }
   } else if (COCKPIT_RANGES.includes(action as CockpitRange)) {
-    resetTape(c); c.range = action as CockpitRange; c.actions.action('rangeSelect', c.range); c.preview = null;
+    pickRange(c, action as CockpitRange); c.actions.action('rangeSelect', c.range); c.preview = null;
   } else if (/^page[0-3]$/.test(action)) {
     if (c.screenPage === 3 && action === 'page3') c.pages.models.onReselect();
       else c.pages.models.onLeave();
@@ -128,7 +131,7 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     }
   }
   else if (action === 'permission') c.actions.action('openReaderPermissions');
-  else if (action === 'tape-now') resetTape(c);
+  else if (action === 'tape-now') resetTape(c, true);
   else if (action === 'quota-gap' && button) {
     const row = c.rows.find(item => item.id === button.dataset.gapRow);
     const window = row?.windows.find(item => item.wire.id === button.dataset.gapWindow);
@@ -147,6 +150,7 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     const entry = c.models[action.startsWith('extra:') ? 3 + Number(action.slice(6)) : Number(action.slice(5))];
     if (entry) { c.modelID = entry.model.id; c.more = false; c.preview = null; }
   }
+  keepTape(c);
   c.refresh();
   if ((previousPage === 1 || c.screenPage === 1) && (c.screenPage !== previousPage || c.range !== previousRange)) {
     c.root.dispatchEvent(new Event('cockpit-deadline'));
@@ -214,7 +218,7 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
     if (c.preview) c.preview = null;
     else if (c.gap) c.gap = null;
     else if (c.alerts) c.alerts = false;
-    else if (c.tapeOffset || c.tapeHover !== null) resetTape(c);
+    else if (c.tapeOffset || c.tapeHover !== null) resetTape(c, true);
     else if (c.scope.startsWith('consent:')) { c.act('all'); event.preventDefault(); return; }
     else if (c.more) c.more = false;
     else { if (c.glance) { c.actions.action('glanceEscape'); event.preventDefault(); } return; }
@@ -230,7 +234,7 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
   } else if (key === 'arrowleft' || key === 'arrowright') {
     if (c.glance) return;
     const direction = key === 'arrowright' ? 1 : -1;
-    if (target.closest('[data-role=quota-tape]')) scrub(c, c.tapeOffset + direction * tapeStep(c.range) * (event.shiftKey ? 4 : 1));
+    if (target.closest('[data-role=quota-tape]')) stepTape(c, direction * tapeStep(c.range) * (event.shiftKey ? 4 : 1), event.shiftKey && !event.repeat);
     else stepDial(c, direction);
   }
   else if (event.altKey && key === 'arrowdown') c.act('next');

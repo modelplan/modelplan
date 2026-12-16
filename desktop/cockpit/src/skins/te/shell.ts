@@ -14,7 +14,7 @@ import { createPages } from './pages/registry.js';
 import { quotaDeadline } from './quota.js';
 import { moveForm, refresh } from './screen.js';
 import { after, createTE } from './state.js';
-import { resetTape, wireTape } from './tape-input.js';
+import { pickRange, resetTape, wireTape } from './tape-input.js';
 import { mountTETour } from './tour.js';
 import { pendingTools } from './overlays/consent.js';
 import { nextUsageDeadline } from './usage.js';
@@ -27,7 +27,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
   c.act = (action, button) => act(c, action, button);
   buildControls(c);
   c.screen = c.get('te-screen');
-  c.screen.innerHTML = '<div class="te-top" role="table"></div><div class="te-lower"></div>';
+  c.screen.innerHTML = '<div class="te-top" role="table"></div><output class="te-tape-voice" data-role="te-tape-voice"></output><div class="te-lower"></div>';
   c.tour = mountTETour(c.root, c.screen, () => { c.actions.action('teTourDone'); c.hardware?.changed(); }, c.abort.signal);
   c.top = c.screen.firstElementChild as HTMLElement;
   c.lower = c.screen.lastElementChild as HTMLElement;
@@ -62,11 +62,13 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
       const nextScope = c.glance ? (reviewsConsent ? c.scope : 'all') :
         (!reviewsConsent || value.scope !== c.hostScope || revision !== c.hostScopeRevision) ? value.scope : c.scope;
       if (nextScope !== c.scope) c.gap = null;
-      if (nextScope !== c.scope || nextRange !== c.range) {
+      // A range the tape widened for its preview is not the host's: only a new choice there replaces it (D875).
+      const chosen = nextRange !== (c.tapeHome ?? c.range);
+      if (nextScope !== c.scope || chosen) {
         resetDial();
         c.preview = null;
       }
-      c.range = nextRange;
+      if (chosen) pickRange(c, nextRange);
       c.scope = nextScope;
       c.hostScope = value.scope; c.hostScopeRevision = revision;
       c.engineBusy = value.busy === true;

@@ -931,15 +931,15 @@ test('D703: the quota tape uses vendor lanes, follows paging and can be scrubbed
   await expect.poll(widgetTimes).toEqual([preview, 'now']);
   await tape.press('ArrowRight');
   await expect.poll(widgetTimes).toEqual([preview, 'now', preview]);
-  // Verify the four-second timer and let its real finish handler run without waiting on the headless compositor.
+  // D759: 60 seconds. Verify the timer and let its real finish handler run without waiting on the headless compositor.
   const timerDuration = await page.locator('[data-role=te-screen]').evaluate(screen => {
-    const timer = screen.getAnimations().find(animation => animation.effect?.getTiming().duration === 4000);
+    const timer = screen.getAnimations().find(animation => animation.effect?.getTiming().duration === 60_000);
     if (!timer) return null;
     const duration = timer.effect.getTiming().duration;
     timer.finish();
     return duration;
   });
-  expect(timerDuration).toBe(4000);
+  expect(timerDuration).toBe(60_000);
   await expect.poll(widgetTimes).toEqual([preview, 'now', preview, 'now']);
   await expect(page.getByRole('button', { name: 'Back to now' })).toHaveCount(0);
   await tape.press('ArrowRight');
