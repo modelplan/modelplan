@@ -158,13 +158,83 @@ test.describe('Quota ranges in local time', () => {
       await expect(reading).not.toContainText('est.');
     }
 
+    // AUD-02: yesterday's kept reply drawn again after midnight is still yesterday's, and a reply that does not say
+    // its day (an older engine) is not known to be today's.
+    for (const calculatedOn of ['2026-11-04', undefined]) {
+      expect(await receive('display', { data: { ...data, calculatedOn } })).toBe(true);
+      await expect(reading).toContainText('Not reported');
+      await expect(reading).not.toContainText('est.');
+    }
+
     scope.usage.today = measured({ tokens: 0, usd: 0 });
+    data.calculatedOn = '2026-11-05';
     expect(await receive('display', { data })).toBe(true);
     await expect(reading).toContainText('851 K tokens');
     await expect(reading).toContainText('≈$1.7 est.');
     await page.locator('[data-role=te-range-key][data-act=today]').press('Enter');
     await expect(reading).toContainText('0 tokens');
     await expect(reading).toContainText('≈$0 est.');
+  });
+});
+
+test.describe('AUD-02 after a change of time zone', () => {
+  test.use({ timezoneId: 'Asia/Tokyo' });
+
+  test('D794: a reply counted on the old zone’s day is not today’s', async ({ page }) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: true }, shell: { ...shell, range: 'today' } });
+    const data = quotaHomeDesignFixture();
+    const reading = page.locator('[data-role=quota-home-usage]').first();
+    // 09:00 on the 5th in Tokyo is still the 4th where the engine counted.
+    await page.clock.setFixedTime(new Date('2026-11-05T00:00:00Z'));
+    expect(await receive('display', { data })).toBe(true);
+    await expect(reading).toContainText('Not reported');
+    data.calculatedOn = '2026-11-05';
+    expect(await receive('display', { data })).toBe(true);
+    await expect(reading).toContainText('300 M tokens');
+  });
+
+  test('AUD-02: the Glance fallback totals from dated buckets only on the day the engine counted', async ({ page }) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: true }, shell: { ...shell, range: 'today' } }, 'glance');
+    const data = quotaHomeDesignFixture();
+    for (const scope of data.history.subscriptions) delete scope.usage;
+    data.history.daily = [{ at: '2026-11-04', source: 'codex', origin: 'live', observedOutputTokens: 600_000 }];
+    const reading = page.locator('[data-role=glance-usage]').first();
+    // 21:00 on the 4th in Tokyo. A reply counted on the 5th (a zone ahead), the 3rd (a zone behind) or that names no day
+    // carries buckets dated in another zone, so none of them is today's.
+    for (const calculatedOn of ['2026-11-05', '2026-11-03', undefined]) {
+      expect(await receive('display', { data: { ...data, calculatedOn } })).toBe(true);
+      await expect(reading).not.toContainText('600');
+    }
+    data.calculatedOn = '2026-11-04';
+    expect(await receive('display', { data })).toBe(true);
+    await expect(reading).toContainText('600');
+  });
+
+  test('D794: a drawn reply keeps its day when the clock moves to the day before', async ({ page }) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: true }, shell: { ...shell, range: 'today' } });
+    const data = quotaHomeDesignFixture();
+    data.calculatedOn = '2026-11-05';
+    const reading = page.locator('[data-role=quota-home-usage]').first();
+    const now = Date.parse('2026-11-04T15:30:00Z'); // 00:30 on the 5th in Tokyo
+    await page.clock.setFixedTime(new Date(now));
+    expect(await receive('display', { data })).toBe(true);
+    await expect(reading).toContainText('300 M tokens');
+    // Los Angeles is 17 hours behind: 07:30 on the 4th. WebKit cannot change a page's zone, so its local dates are moved.
+    expect(await page.evaluate(() => {
+      const Local = Date, behind = 17 * 3_600_000;
+      globalThis.Date = class extends Local {
+        constructor(...parts) { super(...parts.length > 1 ? [new Local(...parts).getTime() + behind] : parts); Object.setPrototypeOf(this, new.target.prototype); }
+        getFullYear() { return new Local(this.getTime() - behind).getFullYear(); }
+        getMonth() { return new Local(this.getTime() - behind).getMonth(); }
+        getDate() { return new Local(this.getTime() - behind).getDate(); }
+        getDay() { return new Local(this.getTime() - behind).getDay(); }
+        getHours() { return new Local(this.getTime() - behind).getHours(); }
+      };
+      const day = new Date();
+      return [day.getMonth() + 1, day.getDate(), day.getHours(), new Date(2026, 10, 5).toISOString()];
+    })).toEqual([11, 4, 7, '2026-11-05T08:00:00.000Z']);
+    expect(await receive('tick', { nowUnixMs: String(now), reason: 'deadline' })).toBe(true);
+    await expect(reading).toContainText('Not reported');
   });
 });
 
@@ -668,7 +738,7 @@ for (const theme of ['day', 'night']) {
     const deck = page.locator('[data-role=te-deck]');
     await expect(deck).toHaveAttribute('data-finish', theme === 'day' ? 'silver' : 'black');
     const title = deck.locator('.te-screen-title > b');
-    await expect(title).toHaveCSS('font-size', '14px');
+    await expect(title).toHaveCSS('font-size', '11px');
     await expect(title).toHaveCSS('font-weight', '700');
     const geometry = await deck.evaluate(root => {
       const { left, top, width, height } = root.getBoundingClientRect();

@@ -13,6 +13,9 @@ Parameters are an empty object. The typed `CockpitData` result contains:
   Each has `subscriptionRef` and `accounts`; each member has the stable row `tool`
   ID and its existing `Account` display DTO. Equal known refs alone form a group.
   Unbound/unknown accounts stay on their rows; no shared plan is inferred.
+- `calculatedOn` (with details or history): the device's local calendar day that
+  "today" and every range were counted on. A kept reply shown on another day, or
+  one without the field, is not today's.
 
 The page renders these display values and does no account-to-subscription
 interpretation. This endpoint does not export the broad personal snapshot,

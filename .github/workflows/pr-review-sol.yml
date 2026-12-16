@@ -159,6 +159,7 @@ jobs:
         env:
           # WP4b: "on" leaves routine heads to the official Codex review unless the Codex fallback dispatched this run.
           CODEX_REVIEW_MODE: ${{ vars.CODEX_REVIEW_MODE }}
+          LOCAL_REVIEW_SCOPE: ${{ vars.LOCAL_REVIEW_SCOPE }}
           EVENT: ${{ github.event_name }}
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/pr-review/sol-prepare.mjs
@@ -188,6 +189,7 @@ jobs:
           CLS: ${{ steps.prep.outputs.cls }}
           GPT_REQUESTED: ${{ steps.prep.outputs.gpt }}
           CODEX_REVIEW_MODE: ${{ vars.CODEX_REVIEW_MODE }}
+          LOCAL_REVIEW_SCOPE: ${{ vars.LOCAL_REVIEW_SCOPE }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           REVIEWER_APP_PRS: ${{ vars.REVIEWER_APP_PRS }}
         run: node scripts/pr-review/sol-post.mjs

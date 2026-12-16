@@ -191,7 +191,8 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
   const today = new Date(now);
   const daysBack = range === 'today' ? 0 : range === '7d' ? 6 : 29;
   const since = new Date(today.getFullYear(), today.getMonth(), today.getDate() - daysBack).getTime();
-  const usage = data.history?.coverage === 'local-history' && data.history.usage?.measure === 'total-tokens' ?
+  // The aggregates were counted on the engine's day; they rank the models only while that day is the one shown.
+  const usage = currentDay && data.history?.coverage === 'local-history' && data.history.usage?.measure === 'total-tokens' ?
     data.history.usage[range === 'today' ? 'today' : range === '7d' ? 'recent7d' : 'recent30d'] : undefined;
   const usages = new Map<string, { tokens: number; position: number }>();
   const addUsage = (model: string, tokens: number, position: number) => {
