@@ -56,9 +56,12 @@ export const SCENARIOS = {
   } },
   'zcode-peak': { label: 'ZCode inside a confirmed peak window', scene: 'default', mut: d => {
     const data = running(d);
-    // The audit-only peak uses the ZCode row from the shared set.
-    const [zcode] = acceptanceFixture('nine').data.projection.rows.filter(row => row.id === 'zcode');
-    data.projection.rows.push(zcode);
+    // Keep the audit-only peak in slot two, on the first subscription page.
+    const fixture = acceptanceFixture('nine').data;
+    const zcode = fixture.projection.rows.find(row => row.id === 'zcode');
+    const subscription = fixture.subscriptions.find(entry => entry.subscriptionRef === zcode.accounts[0].subscriptionRef);
+    data.projection.rows.splice(1, 0, zcode);
+    data.subscriptions.push(subscription);
     data.details.peaks = [{ rowId: 'zcode', startsAt: '2026-11-04T11:00:00Z', endsAt: '2026-11-04T15:00:00Z', status: 'confirmed' }];
     return data;
   } },
