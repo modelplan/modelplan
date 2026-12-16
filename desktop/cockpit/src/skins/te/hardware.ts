@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT
-import type { HardwareDisabledPart, HardwareFocus, HardwareFrame, HardwareInput, HardwareInputEvent, HardwareLamp, HardwareTier } from '../../../generated/hardware.js';
+import type { HardwareDisabledPart, HardwareFocus, HardwareFrame, HardwareInput, HardwareInputEvent, HardwareLamp, HardwareLegend, HardwareTier } from '../../../generated/hardware.js';
 import { COCKPIT_RANGES } from '../../range.js';
 import { teHardwareWords } from '../../strings/te/hardware.js';
 import { effortMark } from './dot.js';
 import { dialModel, keyInput } from './input.js';
 import type { TE } from './state.js';
+
+export type TELegend = Omit<HardwareLegend, 'partId'>;
 
 /** Where the page's frames go. `input` is the input this frame answers; absent when the page changed by itself. */
 export interface HardwarePort {
@@ -96,6 +98,11 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
     return list;
   }
 
+  const legends = (): HardwareLegend[] => [...parts].flatMap(([partId, button]) => {
+    const legend = c.legends.get(button);
+    return legend ? [{ partId, ...legend }] : [];
+  });
+
   const tierOf = (effort: string | null | undefined) => tiers.find(([, name]) => name === effort)?.[0];
 
   function emit(input?: HardwareInput) {
@@ -107,9 +114,10 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
     }
     const currentTier = dial.disabled ? undefined : tierOf(dialModel(c)?.current);
     const previewTier = dial.disabled || c.holdingDial ? undefined : tierOf(c.preview);
+    const recommendedTier = tierOf(dialModel(c)?.model.recommended);
     const frame: HardwareFrame = {
-      ...current, lamps: lamps(), disabled: disabled(),
-      ...(currentTier ? { currentTier } : {}), ...(previewTier ? { previewTier } : {}),
+      ...current, lamps: lamps(), disabled: disabled(), legends: legends(),
+      ...(currentTier ? { currentTier } : {}), ...(previewTier ? { previewTier } : {}), ...(recommendedTier ? { recommendedTier } : {}),
       sliderPosition: COCKPIT_RANGES.indexOf(c.range),
       a11ySummary: [c.top, c.get('te-dot')].map(element => element.getAttribute('aria-label')).filter(Boolean).join(' · '),
     };

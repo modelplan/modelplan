@@ -18,6 +18,7 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/netproxy"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
@@ -48,6 +49,8 @@ type scheduleRig struct {
 	planned func()
 	// result decides the read at this time since start; nil succeeds.
 	result func(time.Duration) error
+	// networkChanged is the scheduler's hook for a wake or a network report.
+	networkChanged func()
 }
 
 func newScheduleRig(t *testing.T) *scheduleRig {
@@ -73,7 +76,7 @@ func (r *scheduleRig) engine(signals ...wire.SystemSignal) {
 }
 func (r *scheduleRig) boot(signals ...wire.SystemSignal) {
 	r.t.Helper()
-	r.s = NewRefreshScheduler(context.Background(), RefreshConfig{Backend: r.backend, Paths: r.paths, Now: r.clock.read,
+	r.s = NewRefreshScheduler(context.Background(), RefreshConfig{Backend: r.backend, Paths: r.paths, Now: r.clock.read, NetworkChanged: r.networkChanged,
 		Plan: func(_ quota.Paths, _ string, now time.Time) (quota.ScopeRefreshPlan, error) {
 			r.s.mu.Lock()
 			_, pending := r.s.pending["kimi"]
@@ -236,6 +239,45 @@ func TestWakeAndNetworkReturnTogetherReadOnceAfterTheQuietTime(t *testing.T) {
 		t.Fatalf("decisions: %+v", r.s.Decisions())
 	}
 	r.signal(wire.SignalNetworkReturned)
+	r.at(20 * time.Second)
+	r.want(8 * time.Second)
+}
+
+// A system proxy that changes while an automatic read is held back (the VPN that comes up with the
+// network) must be the proxy of the read when it starts: neither the cached one nor a second read.
+func TestAProxyChangeInAHoldIsUsedByTheHeldReadOnce(t *testing.T) {
+	const off = "<dictionary> {\n  HTTPSEnable : 0\n}\n"
+	const on = "<dictionary> {\n  HTTPSEnable : 1\n  HTTPSPort : 7891\n  HTTPSProxy : proxy.example.com\n}\n"
+	text, systemReads := off, 0
+	resolver := &netproxy.Resolver{Getenv: func(string) string { return "" }, Now: func() time.Time { return time.Unix(1000, 0) },
+		ReadSystem: func() string { systemReads++; return text }}
+	proxyNow := func() string {
+		req, _ := http.NewRequest(http.MethodGet, "https://api.example.com/", nil)
+		u, err := resolver.Proxy(req)
+		if err != nil || u == nil {
+			return ""
+		}
+		return u.Host
+	}
+	if proxyNow() != "" {
+		t.Fatal("fixture should start without a proxy")
+	}
+	r := newScheduleRig(t)
+	r.networkChanged = resolver.Refresh
+	var used []string
+	r.during = func() { used = append(used, proxyNow()) }
+	r.engine(wakeAgo(2 * time.Second))
+	r.want()
+	text = on // the system proxy changes inside the hold; the resolver still holds the old settings
+	r.at(5 * time.Second)
+	r.want()
+	r.signal(wire.SignalNetworkReturned)
+	r.want() // still held: the signal neither cancels nor releases the read
+	r.at(8 * time.Second)
+	r.want(8 * time.Second) // one read, at the end of the quiet time
+	if len(used) != 1 || used[0] != "proxy.example.com:7891" {
+		t.Fatalf("proxy used by the held read: %v", used)
+	}
 	r.at(20 * time.Second)
 	r.want(8 * time.Second)
 }

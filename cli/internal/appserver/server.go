@@ -52,7 +52,8 @@ type Config struct {
 	SystemSignal func(wire.SystemSignal)
 	// HoldUpdates: ordinary row updates wait, after a wake. The backend signals a change when the
 	// wait ends, and the subscriber then gets one update. Nil never holds.
-	HoldUpdates func() bool
+	HoldUpdates    func() bool
+	LastErrorClass func() string // a fixed class from store, for diagnostics/get
 	// Shorter durations are for synthetic transport tests; zero uses wire limits.
 	WriteTimeout   time.Duration
 	RequestTimeout time.Duration
@@ -463,6 +464,9 @@ func (s *Server) dispatch(r wire.Request) {
 			v := s.view
 			s.mu.Unlock()
 			diag := wire.Diagnostics{ProtocolVersion: wire.ProtocolVersion, ServerVersion: s.config.Version, UptimeSeconds: int64(time.Since(s.started).Seconds()), Scopes: v.Diagnostics}
+			if s.config.LastErrorClass != nil {
+				diag.LastErrorClass = s.config.LastErrorClass()
+			}
 			if s.clientCapabilities["refreshDecisionsV1"] && s.config.RefreshDecisions != nil {
 				items := s.config.RefreshDecisions()
 				diag.RefreshDecisions = &items

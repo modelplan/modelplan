@@ -48,8 +48,12 @@ type RefreshConfig struct {
 	// walk of the log directories does not run with the first views and reads (WP-17). The app
 	// sets ObserveFirstDelay; zero observes at once.
 	ObserveAfter time.Duration
-	Now          func() time.Time
-	Plan         func(quota.Paths, string, time.Time) (quota.ScopeRefreshPlan, error)
+	// NetworkChanged runs on every system signal, outside the scheduler's lock. The app sets it to
+	// drop the cached system proxy, so a read held back by the quiet time uses the proxy of the
+	// moment it starts.
+	NetworkChanged func()
+	Now            func() time.Time
+	Plan           func(quota.Paths, string, time.Time) (quota.ScopeRefreshPlan, error)
 	// Outcome overrides how a finished read is classified (tests); nil reads the provider's cache.
 	Outcome func(quota.Paths, string, time.Time) string
 	parked  func(idle bool)
