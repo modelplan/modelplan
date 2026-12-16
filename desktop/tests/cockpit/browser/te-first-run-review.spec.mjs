@@ -46,7 +46,9 @@ async function quota(page, form, detected = true, locale = 'zh-CN') {
 test('P2-44 B empty 1 places a 48 pt first row and 18 pt action under the title in both forms', async ({ page }) => {
   for (const [form, y] of [['glance', 81], ['deck', 96]]) {
     await quota(page, form);
-    const row = await page.locator('.te-empty-intro').boundingBox();
+    const intro = page.locator('.te-empty-intro');
+    await expect(intro).toBeVisible();
+    const row = await intro.boundingBox();
     const button = await page.getByRole('button', { name: '接入 Codex ⏎' }).boundingBox();
     expect(row.y).toBeCloseTo(y, -1);
     expect(row.height).toBe(48);
@@ -58,7 +60,9 @@ test('P2-44 B empty 1 places a 48 pt first row and 18 pt action under the title 
 test('P2-44 B empty 2 keeps only the left title in both headers', async ({ page }) => {
   for (const form of ['glance', 'deck']) {
     await quota(page, form);
-    await expect(page.locator('.te-screen-title')).toHaveText('额度');
+    const title = page.locator('.te-screen-title');
+    await expect(title).toHaveText('额度');
+    expect(await title.evaluate(node => getComputedStyle(node, '::before').content)).toBe('none');
     await expect(page.locator('.te-quota-home-labels')).toHaveCount(0);
   }
 });
