@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"regexp"
 	"slices"
 	"sort"
 
@@ -15,8 +16,10 @@ import (
 
 type CockpitAdmission struct {
 	RedBelow int
-	Stamp    appserver.Stamp
-	Scopes   []string
+	// HiddenSubscriptions are the requested references, checked for form only; the read applies the verified ones.
+	HiddenSubscriptions []string
+	Stamp               appserver.Stamp
+	Scopes              []string
 	// View, when set, is the engine view the admission was decided on; the handler and the
 	// read use it instead of building the same view again (WP-17). Never sent anywhere.
 	View *appserver.View
@@ -48,7 +51,7 @@ func CockpitHandler(config CockpitConfig) (appserver.Handler, error) {
 		return appserver.Handler{}, protocol(wire.CodeInternal)
 	}
 	return appserver.Handler{Capability: "cockpit", Query: true, Private: true, Handle: func(ctx context.Context, raw json.RawMessage, stamp appserver.Stamp) (appserver.Reply, error) {
-		threshold, err := cockpitParams(raw, appserver.CockpitDetailsEnabled(ctx))
+		params, err := cockpitParams(raw, appserver.CockpitDetailsEnabled(ctx), appserver.CockpitVisibleScopeEnabled(ctx))
 		if err != nil {
 			return appserver.Reply{}, err
 		}
@@ -85,7 +88,7 @@ func CockpitHandler(config CockpitConfig) (appserver.Handler, error) {
 			return appserver.Reply{}, err
 		}
 		admission.Scopes = append([]string{}, scopes...)
-		admission.RedBelow = threshold
+		admission.RedBelow, admission.HiddenSubscriptions = params.RedBelow, params.HiddenSubscriptions
 		data, err := config.Source.ReadCockpit(ctx, admission)
 		if err != nil {
 			return appserver.Reply{}, err
@@ -121,36 +124,51 @@ func CockpitHandler(config CockpitConfig) (appserver.Handler, error) {
 	}}, nil
 }
 
+var cockpitSubscriptionRef = regexp.MustCompile(`^[a-f0-9]{16}$`)
+
 // cockpitParams keeps legacy empty queries valid while requiring an explicit
-// negotiated capability for the App-owned critical threshold.
-func cockpitParams(raw json.RawMessage, enabled bool) (int, error) {
+// negotiated capability for each App-owned parameter: the critical threshold and the hidden subscriptions.
+func cockpitParams(raw json.RawMessage, details, visibleScope bool) (wire.CockpitQueryParams, error) {
+	p, invalid := wire.CockpitQueryParams{}, protocol(wire.CodeInvalidParams)
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 {
-		return 25, nil
+		p.RedBelow = 25
+		return p, nil
 	}
 	if raw[0] != '{' {
-		return 0, protocol(wire.CodeInvalidParams)
+		return p, invalid
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
-	var p wire.CockpitQueryParams
 	if decoder.Decode(&p) != nil || decoder.Decode(new(any)) != io.EOF {
-		return 0, protocol(wire.CodeInvalidParams)
+		return p, invalid
 	}
 	var presence map[string]json.RawMessage
 	if json.Unmarshal(raw, &presence) != nil {
-		return 0, protocol(wire.CodeInvalidParams)
+		return p, invalid
+	}
+	null := func(value json.RawMessage) bool { return bytes.Equal(bytes.TrimSpace(value), []byte("null")) }
+	if value, present := presence["hiddenSubscriptions"]; present {
+		if !visibleScope || null(value) || len(p.HiddenSubscriptions) > 128 {
+			return p, invalid
+		}
+		for i, ref := range p.HiddenSubscriptions {
+			if !cockpitSubscriptionRef.MatchString(ref) || slices.Contains(p.HiddenSubscriptions[:i], ref) {
+				return p, invalid
+			}
+		}
 	}
 	value, present := presence["redBelow"]
 	if !present {
-		return 25, nil
+		p.RedBelow = 25
+		return p, nil
 	}
-	if !enabled || bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
-		return 0, protocol(wire.CodeInvalidParams)
+	if !details || null(value) {
+		return p, invalid
 	}
 	switch p.RedBelow {
 	case 10, 15, 20, 25, 30, 40:
-		return p.RedBelow, nil
+		return p, nil
 	}
-	return 0, protocol(wire.CodeInvalidParams)
+	return p, invalid
 }

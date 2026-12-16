@@ -397,6 +397,23 @@ struct StatusNoticePresentation {
         appUpdateAvailable = value
         currentCockpitPage?()?.setUpdateAvailable(value)
     }
+    private var teOfferID: UUID?
+    private var acknowledgedTEOffer: UUID?
+    private var automaticTEUpdateChecks = false
+    var onTEReminderChange: (() -> Void)?
+
+    var teUpdateReminder: UUID? {
+        guard automaticTEUpdateChecks, teOfferID != acknowledgedTEOffer else { return nil }
+        return teOfferID
+    }
+
+    func acknowledgeTEUpdate(_ id: UUID) {
+        guard teUpdateReminder == id else { return }
+        acknowledgedTEOffer = id
+        onTEReminderChange?()
+        refreshStatusTooltip()
+    }
+
     public init(configuration: EngineClientConfiguration, settingsStore: SettingsStore,
                 createsNativePanels: Bool = true, bundleURL: URL = Bundle.main.bundleURL,
                 cockpitEntryEnabled: Bool? = nil,
@@ -585,9 +602,17 @@ struct StatusNoticePresentation {
         let ids = key == "all" ? composition.accountMembers.members.filter(\.isStable).map(\.id) : [key]
         for id in ids { activateMember(id) }
     }
+    private func isVisibleForRefresh(_ id: String) -> Bool {
+        // The admitted engine snapshot retains hidden members. Visibility belongs to Settings.
+        let snapshot = composition.presentedContent.snapshot
+        guard let preferences = settings.editor.snapshot?.preferences else { return false }
+        let visible = try? preferences.withoutUnstableMemberChoices(snapshot.subscriptions)
+            .presentedSubscriptionIDs(snapshot.inputs.map(\.id))
+        return visible?.contains(id) == true
+    }
     private func activateMember(_ id: String) {
         guard !terminating, !lifecyclePaused,
-              composition.presentedContent.snapshot.inputs.contains(where: { $0.id == id }) else { return }
+              isVisibleForRefresh(id) else { return }
         guard !memberRefreshInFlight.contains(id) else { return }
         _ = composition.dock.sweepRefresh(id)
         var handedOff = false
@@ -615,7 +640,7 @@ struct StatusNoticePresentation {
             }
             guard let adapter, !self.terminating, !self.lifecyclePaused,
                   self.composition.client.isCurrent(delivery),
-                  self.composition.presentedContent.snapshot.inputs.contains(where: { $0.id == id }),
+                  self.isVisibleForRefresh(id),
                   self.composition.accountMembers.members.contains(where: {
                       $0.id == id && $0.isStable && $0.rowID == member.rowID && $0.source == member.source &&
                       $0.account.subscriptionRef == member.account.subscriptionRef && $0.account.accountLocator == member.account.accountLocator
@@ -625,7 +650,7 @@ struct StatusNoticePresentation {
             catch {
                 landed = false
                 guard !self.terminating, self.composition.client.isCurrent(delivery),
-                      self.composition.presentedContent.snapshot.inputs.contains(where: { $0.id == id }) else { return }
+                      self.isVisibleForRefresh(id) else { return }
                 self.unavailableMemberRefreshes.insert(id); self.renderMenu()
             }
         }
@@ -1046,6 +1071,7 @@ struct StatusNoticePresentation {
         if let updateService {
             updateService.onStateChange = { [weak self] state, version in self?.observeUpdate(state, version: version) }
             if let preferences = settings.editor.snapshot?.preferences {
+                automaticTEUpdateChecks = preferences.automaticUpdates
                 updateService.start(automaticChecks: preferences.automaticUpdates, channel: preferences.updateChannel)
             } else {
                 updateService.start(automaticChecks: false, channel: UpdateChannel.installed)
@@ -1261,13 +1287,31 @@ struct StatusNoticePresentation {
         let lit = AppUpdateLamp.lit(after: state, wasLit: appUpdateAvailable)
         if lit != appUpdateAvailable { setAppUpdateAvailable(lit) }
         var context = settings.editor.context
-        guard context.updateState != state || context.availableUpdateVersion != version else { return }
-        context.updateState = state; context.availableUpdateVersion = version
+        var offeredVersion = version
+        if usesTEMenuBar {
+            switch state {
+            case .available:
+                if context.availableUpdateVersion != version { teOfferID = UUID() }
+            case .checking, .current, .failed:
+                offeredVersion = context.availableUpdateVersion
+            case .unavailable, .notChecked:
+                teOfferID = nil
+                acknowledgedTEOffer = nil
+            }
+        }
+        guard context.updateState != state || context.availableUpdateVersion != offeredVersion else { return }
+        context.updateState = state
+        context.availableUpdateVersion = offeredVersion
         settings.update(context: context)
+        onTEReminderChange?()
         if usesTEMenuBar { renderMenu() }
     }
     /// A committed Settings change reaches the updater: the automatic-check toggle and the channel.
     func applyUpdatePreferences(_ preferences: SettingsPreferences) {
+        if automaticTEUpdateChecks != preferences.automaticUpdates {
+            automaticTEUpdateChecks = preferences.automaticUpdates
+            onTEReminderChange?()
+        }
         updateService?.apply(automaticChecks: preferences.automaticUpdates, channel: preferences.updateChannel)
     }
     private func revealFirstWidget(find: Bool) {
@@ -2463,7 +2507,7 @@ struct StatusNoticePresentation {
         case .dismiss: break
         }
     }
-    @objc private func showAbout() { Task { await settingsHost.present(paneID:"about",origin:.userInitiated,teAbout:true) } }
+    @objc private func showAbout() { Task { await settingsHost.present(paneID: "about", origin: .userInitiated) } }
     @objc func refreshRows() {
         if lifecyclePaused || lifecycleController?.engineStopped == true { lifecycleController?.retryPending(); return }
         Task {

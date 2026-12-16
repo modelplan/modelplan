@@ -109,6 +109,11 @@ extension RealBinaryTests {
         XCTAssertTrue(reply.envelope.scopes?.contains("codex.local_history") == true)
         XCTAssertEqual(reply.envelope.data.projection.rowsVersion, 1)
         XCTAssertFalse(reply.envelope.data.projection.rows.isEmpty)
+        // AUD-05: the negotiated engine takes the hidden subscriptions; one that is not verified is ignored.
+        _ = try await client.cockpit(hiddenSubscriptions: ["0123456789abcdef"], timeout: nil)
+        let hiddenReplies = await probe.cockpits()
+        XCTAssertEqual(hiddenReplies.count, 2)
+        XCTAssertNil(hiddenReplies.last?.envelope.data.details?.effortComparisons?.hiddenSubscriptions)
         let observed7 = await probe.orderedClears()
         XCTAssertTrue(observed7)
     }

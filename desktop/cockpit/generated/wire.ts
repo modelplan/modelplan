@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/app-cli/app-server.json (Go wire DTOs). DO NOT EDIT.
-// Schema SHA-256: a4042b9e785792b048d64975dde860801a13ca39b4f1701848eab40253714d39
+// Schema SHA-256: 0d5b2a59b283b1961d3794b7b0e58fee453e7668a20c62750a82f941629c722b
 import type { Schema } from '../src/schema.js';
 
 export type WireAccount = {
@@ -150,6 +150,7 @@ export type WireCockpitDetails = {
   readonly "alerts": ReadonlyArray<WireCockpitAlert>;
   readonly "effortComparisons"?: WireCockpitEffortComparisons;
   readonly "forecasts"?: ReadonlyArray<WireCockpitForecast>;
+  readonly "modelGroup"?: WireCockpitModelGroup;
   readonly "peaks"?: ReadonlyArray<WireCockpitPeak>;
   readonly "planModels"?: ReadonlyArray<WireCockpitPlanModels>;
   readonly "publication"?: WireCockpitPublication;
@@ -179,6 +180,7 @@ export type WireCockpitEffortComparison = {
 };
 
 export type WireCockpitEffortComparisons = {
+  readonly "hiddenSubscriptions"?: ReadonlyArray<string>;
   readonly "ladders": ReadonlyArray<WireCockpitEffortLadder>;
   readonly "publicationId": string;
   readonly "recent30d": ReadonlyArray<WireCockpitComparisonScope>;
@@ -257,6 +259,16 @@ export type WireCockpitModelCost = {
   readonly "unpricedTokens": number;
 };
 
+export type WireCockpitModelGroup = {
+  readonly "providers": ReadonlyArray<WireCockpitModelGroupProvider>;
+  readonly "state": "ready" | "no_consent" | "no_models";
+};
+
+export type WireCockpitModelGroupProvider = {
+  readonly "models": ReadonlyArray<string>;
+  readonly "rowId": string;
+};
+
 export type WireCockpitPeak = {
   readonly "endsAt": string | null;
   readonly "rowId": string;
@@ -307,6 +319,7 @@ export type WireCockpitPublicationModel = {
 };
 
 export type WireCockpitQueryParams = {
+  readonly "hiddenSubscriptions"?: ReadonlyArray<string>;
   readonly "redBelow"?: 10 | 15 | 20 | 25 | 30 | 40;
 };
 
@@ -632,12 +645,20 @@ export type WireProposedResetSource = {
   readonly "url"?: string;
 };
 
+export type WireQuotaAvailabilityNotice = {
+  readonly "detail"?: WireText;
+  readonly "heading": WireText;
+  readonly "priority": number;
+  readonly "showWithAvailable"?: boolean;
+};
+
 export type WireQuotaCell = {
   readonly "scoped"?: boolean;
   readonly "windowId"?: string;
 };
 
 export type WireQuotaDisplay = {
+  readonly "availabilityNotice"?: WireQuotaAvailabilityNotice;
   readonly "available": boolean;
   readonly "cells": ReadonlyArray<WireQuotaCell>;
   readonly "from"?: string;
@@ -1518,6 +1539,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
         "maxItems": 128,
         "type": "array"
       },
+      "modelGroup": {
+        "$ref": "#/$defs/CockpitModelGroup"
+      },
       "peaks": {
         "items": {
           "$ref": "#/$defs/CockpitPeak"
@@ -1736,6 +1760,16 @@ export const definitions: Readonly<Record<string, Schema>> = {
   "CockpitEffortComparisons": {
     "additionalProperties": false,
     "properties": {
+      "hiddenSubscriptions": {
+        "items": {
+          "maxLength": 16,
+          "pattern": "^[a-f0-9]{16}$",
+          "type": "string"
+        },
+        "maxItems": 128,
+        "type": "array",
+        "uniqueItems": true
+      },
       "ladders": {
         "items": {
           "$ref": "#/$defs/CockpitEffortLadder"
@@ -2157,6 +2191,53 @@ export const definitions: Readonly<Record<string, Schema>> = {
     ],
     "type": "object"
   },
+  "CockpitModelGroup": {
+    "additionalProperties": false,
+    "properties": {
+      "providers": {
+        "items": {
+          "$ref": "#/$defs/CockpitModelGroupProvider"
+        },
+        "maxItems": 32,
+        "type": "array"
+      },
+      "state": {
+        "enum": [
+          "ready",
+          "no_consent",
+          "no_models"
+        ],
+        "type": "string"
+      }
+    },
+    "required": [
+      "state",
+      "providers"
+    ],
+    "type": "object"
+  },
+  "CockpitModelGroupProvider": {
+    "additionalProperties": false,
+    "properties": {
+      "models": {
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 256,
+        "type": "array"
+      },
+      "rowId": {
+        "maxLength": 64,
+        "minLength": 1,
+        "type": "string"
+      }
+    },
+    "required": [
+      "rowId",
+      "models"
+    ],
+    "type": "object"
+  },
   "CockpitPeak": {
     "additionalProperties": false,
     "properties": {
@@ -2405,6 +2486,16 @@ export const definitions: Readonly<Record<string, Schema>> = {
   "CockpitQueryParams": {
     "additionalProperties": false,
     "properties": {
+      "hiddenSubscriptions": {
+        "items": {
+          "maxLength": 16,
+          "pattern": "^[a-f0-9]{16}$",
+          "type": "string"
+        },
+        "maxItems": 128,
+        "type": "array",
+        "uniqueItems": true
+      },
       "redBelow": {
         "enum": [
           10,
@@ -4139,6 +4230,28 @@ export const definitions: Readonly<Record<string, Schema>> = {
     ],
     "type": "object"
   },
+  "QuotaAvailabilityNotice": {
+    "additionalProperties": false,
+    "properties": {
+      "detail": {
+        "$ref": "#/$defs/Text"
+      },
+      "heading": {
+        "$ref": "#/$defs/Text"
+      },
+      "priority": {
+        "type": "integer"
+      },
+      "showWithAvailable": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "priority",
+      "heading"
+    ],
+    "type": "object"
+  },
   "QuotaCell": {
     "additionalProperties": false,
     "properties": {
@@ -4155,6 +4268,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
   "QuotaDisplay": {
     "additionalProperties": false,
     "properties": {
+      "availabilityNotice": {
+        "$ref": "#/$defs/QuotaAvailabilityNotice"
+      },
       "available": {
         "type": "boolean"
       },

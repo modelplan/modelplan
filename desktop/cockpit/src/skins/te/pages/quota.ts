@@ -143,7 +143,7 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   // macrevb-1785-1: nothing to show while the host says the engine is busy (a restart after a crash, a slow first read):
   // a quiet waiting line, not the empty "no subscriptions" state. The host decides busy; this only displays it.
   if (!c.rows.length && c.engineBusy) return `<h2 data-role="te-engine-busy">${teEdgeWords[c.appearance.locale].busy}</h2><p class="te-muted">${teEdgeWords[c.appearance.locale].busyNote}</p>`;
-  if (!c.rows.length) return `<h2>${teEdgeWords[c.appearance.locale].noSubscriptions}</h2><p class="te-muted">${teEdgeWords[c.appearance.locale].empty}</p><button type="button" data-primary data-act="subscriptions">${teCommonWords[c.appearance.locale].subscriptions}</button>`;
+  if (!c.rows.length) return '';
   if (c.glance) return glanceConclusion(c, selected, visible, now);
   const gap = c.gap && !c.tapeOffset ? gapDetails(c, now, visible, selected) : '';
   if (gap) return gap;
@@ -152,17 +152,27 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   const affected = (selected ? [selected] : c.rows).flatMap(row => row.windows.filter(window => planWide(window) && window.runOut)
     .map(window => ({ row, window }))).sort((a, b) => a.window.runOut! - b.window.runOut!);
   const urgent = affected[0];
+  // Pick the strongest engine notice for the visible accounts. A live available list outranks
+  // unknown or used-up accounts, while an expired reading is called out even in a mixed list.
+  const notice = c.rows.filter(row => !row.consent).reduce<QuotaRow['display']['availabilityNotice']>((best, row) => {
+    const candidate = row.display.availabilityNotice;
+    if (!candidate) return best;
+    return !best || candidate.priority > best.priority ? candidate : best;
+  }, undefined);
+  const shownNotice = !selected && (notice?.showWithAvailable || !available.length) ? notice : undefined;
   const heading = selected ? name(selected) + (selected.account?.plan.name ? ' · ' + c.local(selected.account.plan.name) : '') :
     c.rows.length && c.rows.every(row => row.failed) ? teQuotaWords[c.appearance.locale].failedAll :
+    shownNotice ? c.local(shownNotice.heading) :
     available.length ? c.text('available') + available.map(row => availableName(c, row, now)).join(c.text('listSeparator')) :
-    c.rows.some(row => row.stale && row.display.readingUsable) ? teEdgeWords[c.appearance.locale].freshness : c.text('noneAvailable');
+    '';
   const previewPlate = c.tapeOffset ? `<div class="te-tape-preview"><span class="te-badge">${teCommonWords[c.appearance.locale].previewBadge}${html(new Date(now + c.tapeOffset).toLocaleString(c.appearance.locale,
     { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false }))}</span>
       <button type="button" class="te-outline" data-act="tape-now">${teQuotaWords[c.appearance.locale].backToNow}</button></div>` : '';
   const detail = c.note || (c.tapeOffset ? teQuotaWords[c.appearance.locale].tapeEstimate :
+    shownNotice?.detail ? c.local(shownNotice.detail) :
     urgent ? warning(c, urgent.row, urgent.window, now) : selected ? observe(c, selected, now) : '');
-  const badge = urgent && !c.note && !c.tapeOffset ? '<span class="te-badge te-warning" aria-hidden="true">!</span>' : '';
-  const names = !selected && available.length ? available.map(row => availableName(c, row, now)) : null;
+  const badge = urgent && !shownNotice?.detail && !c.note && !c.tapeOffset ? '<span class="te-badge te-warning" aria-hidden="true">!</span>' : '';
+  const names = !selected && !shownNotice && available.length ? available.map(row => availableName(c, row, now)) : null;
   const metered = available.at(-1) && payAsYouGo(c, available.at(-1)!, now);
   return `<h2 class="te-quota-conclusion" title="${html(heading)}"${names ? ` data-available-names="${html(JSON.stringify(names))}"${metered ? ' data-metered-tail' : ''}` : ''}>${html(heading)}</h2>${previewPlate}<p class="te-tape-note">${badge}${html(detail)}</p>` +
     (c.model ? tapeHTML(c.model.data, visible, selected, now, c.range, c.appearance.locale, c.local) : '');
@@ -245,7 +255,7 @@ export function createQuotaPage(): TEPage {
       const selected = !c.glance ? v.selected : undefined;
       const plan = selected ? observe(c, selected, v.now) || (selected.account?.plan.name ? c.local(selected.account.plan.name) : '') : '';
       return {
-        labels: !c.glance && !v.selected && !v.firstRun && !v.focusedTool ?
+        labels: c.rows.length > 0 && !c.glance && !v.selected && !v.firstRun && !v.focusedTool ?
           `<div class="te-column-labels te-quota-home-labels"><span></span><small>${c.text('fiveHours')}</small><small>${c.text('week')}</small>
             <small data-role="quota-home-usage-header">${tePageNames[v.appearance.locale][1]} · ${teRangeNames[v.appearance.locale][v.range]}</small></div>` : '',
         header: plan ? () => `<small class="te-home-plan" title="${html(plan)}">${html(plan)}</small>` : undefined,

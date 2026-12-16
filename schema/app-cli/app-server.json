@@ -791,6 +791,9 @@
           "maxItems": 128,
           "type": "array"
         },
+        "modelGroup": {
+          "$ref": "#/$defs/CockpitModelGroup"
+        },
         "peaks": {
           "items": {
             "$ref": "#/$defs/CockpitPeak"
@@ -1009,6 +1012,16 @@
     "CockpitEffortComparisons": {
       "additionalProperties": false,
       "properties": {
+        "hiddenSubscriptions": {
+          "items": {
+            "maxLength": 16,
+            "pattern": "^[a-f0-9]{16}$",
+            "type": "string"
+          },
+          "maxItems": 128,
+          "type": "array",
+          "uniqueItems": true
+        },
         "ladders": {
           "items": {
             "$ref": "#/$defs/CockpitEffortLadder"
@@ -1430,6 +1443,53 @@
       ],
       "type": "object"
     },
+    "CockpitModelGroup": {
+      "additionalProperties": false,
+      "properties": {
+        "providers": {
+          "items": {
+            "$ref": "#/$defs/CockpitModelGroupProvider"
+          },
+          "maxItems": 32,
+          "type": "array"
+        },
+        "state": {
+          "enum": [
+            "ready",
+            "no_consent",
+            "no_models"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "state",
+        "providers"
+      ],
+      "type": "object"
+    },
+    "CockpitModelGroupProvider": {
+      "additionalProperties": false,
+      "properties": {
+        "models": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 256,
+          "type": "array"
+        },
+        "rowId": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "rowId",
+        "models"
+      ],
+      "type": "object"
+    },
     "CockpitPeak": {
       "additionalProperties": false,
       "properties": {
@@ -1678,6 +1738,16 @@
     "CockpitQueryParams": {
       "additionalProperties": false,
       "properties": {
+        "hiddenSubscriptions": {
+          "items": {
+            "maxLength": 16,
+            "pattern": "^[a-f0-9]{16}$",
+            "type": "string"
+          },
+          "maxItems": 128,
+          "type": "array",
+          "uniqueItems": true
+        },
         "redBelow": {
           "enum": [
             10,
@@ -4937,6 +5007,28 @@
       ],
       "type": "object"
     },
+    "QuotaAvailabilityNotice": {
+      "additionalProperties": false,
+      "properties": {
+        "detail": {
+          "$ref": "#/$defs/Text"
+        },
+        "heading": {
+          "$ref": "#/$defs/Text"
+        },
+        "priority": {
+          "type": "integer"
+        },
+        "showWithAvailable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "priority",
+        "heading"
+      ],
+      "type": "object"
+    },
     "QuotaCell": {
       "additionalProperties": false,
       "properties": {
@@ -4953,6 +5045,9 @@
     "QuotaDisplay": {
       "additionalProperties": false,
       "properties": {
+        "availabilityNotice": {
+          "$ref": "#/$defs/QuotaAvailabilityNotice"
+        },
         "available": {
           "type": "boolean"
         },

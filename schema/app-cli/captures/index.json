@@ -375,6 +375,32 @@
       ]
     },
     {
+      "file": "RowsQuotaAvailabilityNotice.json",
+      "type": "RowsQuotaAvailabilityNotice",
+      "optional": [
+        {
+          "field": "showWithAvailable",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "detail",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "priority",
+        "heading"
+      ]
+    },
+    {
       "file": "RowsQuotaCell.json",
       "type": "RowsQuotaCell",
       "optional": [
@@ -419,6 +445,14 @@
         },
         {
           "field": "tightestWindowId",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "availabilityNotice",
           "omission": true,
           "null": false,
           "wrongType": true,
@@ -1154,6 +1188,14 @@
           "wrongType": false,
           "strict": true,
           "nullPolicy": "forbidden"
+        },
+        {
+          "field": "modelGroup",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
         }
       ],
       "required": [
@@ -1266,7 +1308,16 @@
     {
       "file": "WireCockpitEffortComparisons.json",
       "type": "WireCockpitEffortComparisons",
-      "optional": [],
+      "optional": [
+        {
+          "field": "hiddenSubscriptions",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
       "required": [
         "publicationId",
         "today",
@@ -1484,6 +1535,24 @@
       ]
     },
     {
+      "file": "WireCockpitModelGroup.json",
+      "type": "WireCockpitModelGroup",
+      "optional": [],
+      "required": [
+        "state",
+        "providers"
+      ]
+    },
+    {
+      "file": "WireCockpitModelGroupProvider.json",
+      "type": "WireCockpitModelGroupProvider",
+      "optional": [],
+      "required": [
+        "rowId",
+        "models"
+      ]
+    },
+    {
       "file": "WireCockpitPeak.json",
       "type": "WireCockpitPeak",
       "optional": [
@@ -1629,6 +1698,14 @@
       "optional": [
         {
           "field": "redBelow",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "hiddenSubscriptions",
           "omission": true,
           "null": false,
           "wrongType": false,

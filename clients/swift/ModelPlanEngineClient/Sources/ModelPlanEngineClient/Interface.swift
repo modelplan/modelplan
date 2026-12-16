@@ -131,6 +131,8 @@ public protocol EngineClient: Actor {
     func cockpit(timeout: Duration?) async throws -> EngineRequestCompletion
     /// The finished rows of the native Glance and widget (`surfacesV1`); the reply is a `.surfaces` response.
     func surfaces(_ query: WireSurfacesQueryParams, timeout: Duration?) async throws -> EngineRequestCompletion
+    /// The same query, with the verified subscriptions the app hides: the comparison's "all" scope leaves them out (AUD-05).
+    func cockpit(hiddenSubscriptions: [String], timeout: Duration?) async throws -> EngineRequestCompletion
     func pluginInstall(_ request: WirePluginInstallParams,
                        timeout: Duration?) async throws -> EngineRequestCompletion
     func publication(timeout: Duration?) async throws -> EngineRequestCompletion
@@ -150,6 +152,9 @@ extension EngineClient {
     /// A client without the native-forms query reports it unsupported.
     public func surfaces(_ query: WireSurfacesQueryParams, timeout: Duration?) async throws -> EngineRequestCompletion {
         throw EngineClientError.unsupportedCapability
+    }
+    public func cockpit(hiddenSubscriptions: [String], timeout: Duration?) async throws -> EngineRequestCompletion {
+        try await cockpit(timeout: timeout)
     }
     /// A client without the manual-key methods reports them unsupported.
     public func readerKey(_ method: EngineReaderKeyMethod, _ params: WireReaderKeyParams,

@@ -37,6 +37,16 @@ function decide(row,account,forecasts,at){
   api&&balance!==null&&!room?'used_up':limiting?.state??'normal';
  const age=at-ms(account.observedAt);
  const readingUsable=!['consent','failed','none'].includes(state)&&(fresh||age>=0&&age<=HOUR);
+ const hasPlanValue=api?balance!==null:plan.length>0;
+ const available=readingUsable&&room;
+ const expiredPlan=api?ms(account.credits?.displayUntil)<=at:windows.some(({plan,wire})=>
+  plan&&ms(wire.displayUntil)<=at&&wire.remainingPercent!=null);
+ const expired=!failed&&(!hasPlanValue&&expiredPlan||state==='stale'&&!readingUsable&&age>HOUR);
+ const availabilityNotice=available||consent?undefined:state==='used_up'?
+  {priority:1,heading:{en:'Nothing available right now',zh:'现在没有能用的订阅'}}:expired?
+  {priority:3,showWithAvailable:true,heading:{en:'Readings are out of date',zh:'读数已过期'},
+   detail:{en:'Updates after the next successful read.',zh:'下次成功读取后更新'}}:
+  {priority:2,heading:{en:'Quota availability is unknown',zh:'暂不清楚哪些订阅可用'}};
  const short=w=>['session','daily'].includes(w.wire.role)||w.wire.role==='other'&&w.wire.durationSeconds!=null&&w.wire.durationSeconds<=86_400;
  const chosen=[true,false].map(group=>{
   const options=windows.filter(w=>short(w)===group),primary=options.filter(w=>w.plan).sort(rank)[0];
@@ -45,11 +55,12 @@ function decide(row,account,forecasts,at){
  const tightest=chosen.filter(w=>w&&usable(w)).sort(tighter)[0];
  const horizon=Math.min(Infinity,...hard.filter(w=>w.state==='runs_out').map(w=>w.horizon)),strength=Math.min(100,...hard.map(w=>w.left));
  const late=horizon===Infinity?0:Math.max(0,9_999_999_999_999-horizon);
- return {state,available:readingUsable&&room,payAsYouGo,readingUsable,
+ return {state,available,payAsYouGo,readingUsable,
   order:`${Number(payAsYouGo)}${Number(api)}${String(late).padStart(13,'0')}${(100-strength).toFixed(2).padStart(6,'0')}`,
   ...(limiting?{limitingWindowId:limiting.wire.id}:{}),...(tightest?{tightestWindowId:tightest.wire.id}:{}),
   cells:chosen.map(w=>w&&state!=='none'?{windowId:w.wire.id,...(w.plan?{}:{scoped:true})}:{}),
-  windows:shown.map(w=>({id:w.wire.id,state:w.state,...(w.state==='runs_out'?{runsOutAt:new Date(w.horizon).toISOString()}:{})}))};
+  windows:shown.map(w=>({id:w.wire.id,state:w.state,...(w.state==='runs_out'?{runsOutAt:new Date(w.horizon).toISOString()}:{})})),
+  ...(availabilityNotice?{availabilityNotice}:{})};
 }
 
 /** Without `now` the timeline starts before every clock in the reading, so a scenario may set the page clock anywhere. */

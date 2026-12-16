@@ -97,6 +97,7 @@ func buildAccounts(in Input, c *candidate) []Account {
 							}
 						}
 						if a.Credits.DisplayUntil != nil && !in.Now.Before(*a.Credits.DisplayUntil) {
+							a.expiredQuotaReading = a.Kind == AccountKindAPI
 							a.Credits = nil // Q1: past its own ceiling the balance is gone, not shown stale.
 						}
 					}
@@ -110,6 +111,7 @@ func buildAccounts(in Input, c *candidate) []Account {
 				has := a.Credits != nil || a.ResetCards != nil && a.ResetCards.State != ResetCardUnknown
 				for _, w := range a.Windows {
 					has = has || w.RemainingPercent != nil
+					a.expiredQuotaReading = a.expiredQuotaReading || w.expiredValue && PlanWide(w)
 				}
 				if has {
 					a.ValueState = ValueStateRetained
@@ -268,6 +270,7 @@ func buildWindows(raw []WindowInput, account Account, now time.Time) []Window {
 		w.DisplayUntil, w.DisplayEnds = windowDisplayEnd(w.ResetsAt, v.KeepUntil)
 		if w.DisplayUntil != nil && !now.Before(*w.DisplayUntil) {
 			// Q1: past its display deadline a value is withdrawn, never shown as the new cycle's.
+			w.expiredValue = w.RemainingPercent != nil
 			w.RemainingPercent = nil
 		}
 		result = append(result, w)

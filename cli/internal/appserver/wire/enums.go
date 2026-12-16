@@ -305,6 +305,15 @@ const (
 	ProjectKindNone        CockpitProjectKind = "none"
 )
 
+// CockpitModelGroupState is whether the consented model group has models to show (P2-44, spec section 15).
+type CockpitModelGroupState string
+
+const (
+	ModelGroupReady     CockpitModelGroupState = "ready"
+	ModelGroupNoConsent CockpitModelGroupState = "no_consent"
+	ModelGroupNoModels  CockpitModelGroupState = "no_models"
+)
+
 // CockpitCostState says whether a row's ≈cost covers all, some or none of its tokens (never $0 for none).
 type CockpitCostState string
 

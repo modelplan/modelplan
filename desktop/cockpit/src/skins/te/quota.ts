@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import type { WireAccount, WireCockpitData, WireCockpitEffortLadder, WireCockpitPublicationModel, WireCockpitUsageScopedModel,
   WireQuotaDisplay, WireRow, WireWindow } from '../../../generated/wire.js';
-import { cockpitMembers, hasHiddenMembers, memberOrder, unavailableZCodeMember } from '../../members.js';
+import { cockpitMembers, hidesExactly, memberOrder, unavailableZCodeMember } from '../../members.js';
 import { scopedWindow, withoutExpiredCredits } from '../../prototype-data-adapter.js';
 import type { CockpitRange } from '../../range.js';
 import { accountWorkingUntil } from '../../session-activity.js';
@@ -123,13 +123,41 @@ export function publishedModelLookup(details: WireCockpitData['details']) {
   return new Map(publication.map(model => [model.id, model]));
 }
 
+export type ModelGroupState = 'ready' | 'no_consent' | 'no_models';
+/** Go's cockpit details modelGroup (P2-44, spec section 15). Typed here until the generated wire type reaches this branch. */
+interface ModelGroupWire { state: ModelGroupState; providers: { rowId: string; models: string[] }[] }
+
+/** The one answer for keys, small screen, tier lamps, stars and knob. No details at all reads as no consent. */
+export function modelGroup(data: WireCockpitData | undefined): ModelGroupWire | undefined {
+  const details = data?.details as (WireCockpitData['details'] & { modelGroup?: ModelGroupWire }) | undefined;
+  if (!details) return { state: 'no_consent', providers: [] };
+  return details.modelGroup;
+}
+
+export const modelGroupState = (data: WireCockpitData | undefined): ModelGroupState => modelGroup(data)?.state ?? 'ready';
+
+/**
+ * Spec section 15: the model keys are gated by the consented group here and nowhere else, so keys, the knob (no key, no
+ * ladder), the stars and the tier lamps cannot disagree. Not ready: no keys. Ready: only models of consented providers
+ * (all: the union; one subscription: its own provider). A model the publication does not list (unlisted:) comes from a
+ * consent-fenced local history and stays.
+ */
 export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: CockpitRange, now: number, all: boolean, currentDay = true): ModelKey[] {
+  const group = modelGroup(data);
+  if (group && group.state !== 'ready') return [];
+  const keys = ungatedModelKeys(data, rows, range, now, all, currentDay);
+  if (!group) return keys;
+  const allowed = new Set(group.providers.filter(provider => all || provider.rowId === rows[0]?.row.id).flatMap(provider => provider.models));
+  return keys.filter(key => key.model.id.startsWith('unlisted:') || allowed.has(key.model.id));
+}
+
+function ungatedModelKeys(data: WireCockpitData, rows: QuotaRow[], range: CockpitRange, now: number, all: boolean, currentDay = true): ModelKey[] {
   const byID = publishedModelLookup(data.details);
   const comparisons = data.details?.effortComparisons;
   const verified = new Set(data.subscriptions.map(subscription => subscription.subscriptionRef));
-  // Go's all scope counts every verified subscription, hidden ones included; the web never recomputes that ranking (D791),
-  // so while a member is hidden the All view reads the visible rows instead. Follow-up: Go needs a ranking scoped to the visible set.
-  if (comparisons && currentDay && !(all && hasHiddenMembers(data))) {
+  // Go ranks the All view (D791) without the hidden subscriptions it names. Until it names exactly the ones hidden here (an
+  // older engine, a reply from before the change, a hidden member without a reference), All reads the visible rows instead.
+  if (comparisons && currentDay && (!all || hidesExactly(data, comparisons.hiddenSubscriptions ?? []))) {
     const subscription = rows[0]?.account?.subscriptionRef;
     const scope = all ? 'all' : subscription && subscription === rows[0]?.id && verified.has(subscription) ? subscription : undefined;
     const scopes = comparisons[range === 'today' ? 'today' : range === '7d' ? 'recent7d' : 'recent30d'];

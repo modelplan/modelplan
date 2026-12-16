@@ -79,11 +79,14 @@ func publishedCockpitModel(m digest.Model) (wire.CockpitPublicationModel, bool) 
 }
 
 // eligibleCockpitVendors uses consent-fenced readings or an established subscription.
+// cockpitToolVendors maps a tool row to the developer of its published models. Multi-vendor aggregators are absent.
+var cockpitToolVendors = map[string]string{"codex": "openai", "claude": "anthropic", "gemini": "google", "grok": "xai", "kimi": "kimi", "zai": "zhipuai", "minimax": "minimax", "qwen": "alibaba"}
+
 // A verified binding still admits its published models while the reading is retained. Multi-
 // vendor aggregators are intentionally absent: their own account is not proof
 // of a particular model vendor's entitlement or current reading.
 func eligibleCockpitVendors(projection rows.Projection) map[string]bool {
-	vendors := map[string]string{"codex": "openai", "claude": "anthropic", "gemini": "google", "grok": "xai", "kimi": "kimi", "zai": "zhipuai", "minimax": "minimax", "qwen": "alibaba"}
+	vendors := cockpitToolVendors
 	out := map[string]bool{}
 	for _, row := range projection.Rows {
 		vendor := vendors[row.ID]

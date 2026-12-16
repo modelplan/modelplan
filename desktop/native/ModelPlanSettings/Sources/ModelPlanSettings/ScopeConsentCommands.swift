@@ -7,7 +7,7 @@ import ModelPlanWire
 public enum ScopeConsentMutation: Sendable, Equatable {
     case allow(scopes: [String], keychain: [String])
     case revoke(scope: String)
-    case forget(scope: String)
+    case forget(scopes: [String])
     /// G3-45: the first-run choices, sent once on Done through the same grant request:
     /// checked tools are allowed, unchecked ones refused.
     case choose(allow: [String], deny: [String], keychain: [String])
@@ -24,7 +24,7 @@ public struct ScopeConsentIntent: Sendable, Equatable {
     public var denyIDs: [String] {
         switch mutation { case .revoke(let id): return [id]; case .choose(_, let ids, _): return ids.sorted(); default: return [] }
     }
-    public var forgetIDs: [String] { if case .forget(let id) = mutation { return [id] }; return [] }
+    public var forgetIDs: [String] { if case .forget(let ids) = mutation { return ids.sorted() }; return [] }
     public var keychainIDs: [String] {
         switch mutation { case .allow(_, let ids), .choose(_, _, let ids): return ids.sorted(); default: return [] }
     }

@@ -42,6 +42,7 @@ func (s sharedCockpit) cockpitDetails(ctx context.Context, view appserver.View, 
 	if appserver.CockpitModelsEnabled(ctx) {
 		result.PublishedModels = allCockpitModels(published)
 		result.PlanModels = cockpitPlanModels(published, result.PublishedModels)
+		result.ModelGroup = cockpitModelGroup(view.Projection, result.PublishedModels, admission.HiddenSubscriptions)
 	}
 	now := time.Now()
 	redBelow := admission.RedBelow
@@ -291,7 +292,7 @@ func (s sharedCockpit) cockpitDetails(ctx context.Context, view appserver.View, 
 		for ref := range byRef {
 			verified[ref] = true
 		}
-		result.EffortComparisons = cockpitComparisons(perf, published, sources, verified)
+		result.EffortComparisons = cockpitComparisons(perf, published, sources, verified, admission.HiddenSubscriptions)
 	}
 	if appserver.CockpitSessionsEnabled(ctx) {
 		result.RecentSessions = cockpitRecentSessions(perf.Ledger.Sessions, allowed, sourceScope, byRef, labels, view.PublicModels, now)

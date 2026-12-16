@@ -1397,11 +1397,102 @@ test('TE empty quota offers the real Subscriptions action', async ({ page }) => 
   expect(await receive('display', { data })).toBe(true);
   await expect(page.locator('.te-top')).not.toContainText('No readings');
   await expect(page.getByRole('heading', { name: 'No subscriptions yet' })).toBeVisible();
-  const add = page.getByRole('button', { name: 'Subscriptions', exact: true });
+  const add = page.getByRole('button', { name: 'Connect… ⏎', exact: true });
   await expect(add).toBeVisible({ timeout: 1500 });
+  await expect(page.locator('.te-empty-state code')).toHaveText('modelplan doctor');
   await add.click();
   expect(await page.evaluate(() => window.sent.at(-1).action)).toBe('openSettingsSubscriptions');
   await expect(page.locator('[data-role=te-next]')).toBeDisabled();
+});
+
+test('P2-44 the empty state names the tool this Mac has and one key goes to that tool', async ({ page }) => {
+  const { receive } = await open(page);
+  const data = readings();
+  data.projection.rows = [];
+  expect(await receive('display', { data })).toBe(true);
+  expect(await receive('seen', { ids: [] })).toBe(true);
+  expect(await receive('detected', { tools: [{ id: 'codex', name: 'Codex', detected: true, quotaSources: ['runtime'] }] })).toBe(true);
+  const connect = page.getByRole('button', { name: 'Connect Codex ⏎' });
+  await expect(connect).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Subscriptions › Connect…' })).toBeVisible();
+  await connect.click();
+  expect(await page.evaluate(() => window.sent.at(-1))).toMatchObject({ action: 'openSettingsRow', key: 'codex' });
+});
+
+test.describe('D791 beta.5 expired-reading conclusion', () => {
+  test.use({ deviceScaleFactor: 2 });
+  for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) {
+    test(`expired, mixed and current readings (${theme}, ${locale})`, async ({ page }) => {
+      const { receive } = await open(page, theme, { appearance: { ...appearance, theme, locale, reduceMotion: true } });
+      const data = readings();
+      data.projection.rows = data.projection.rows.slice(0, 2);
+      const zh = locale === 'zh-CN';
+      const heading = page.locator('.te-quota-conclusion');
+      const expired = zh ? '读数已过期' : 'Readings are out of date';
+      const sendReadings = async (expiredCount, left) => {
+        for (const [index, row] of data.projection.rows.entries()) {
+          const account = row.accounts[0];
+          for (const window of account.windows) {
+            window.displayUntil = index < expiredCount ? now.toISOString() : account.freshUntil;
+            window.remainingPercent = left;
+          }
+        }
+        expect(await receive('display', { data })).toBe(true);
+      };
+
+      await sendReadings(2, 0);
+      await expect(heading).toHaveText(expired);
+      const nextRead = page.getByText(zh ? '下次成功读取后更新' : 'Updates after the next successful read.', { exact: true });
+      await expect(nextRead).toBeVisible();
+      expect(await heading.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      if (process.env.FIRST_RUN_SHOTS) {
+        const finish = theme === 'day' ? 'silver' : 'black';
+        await page.screenshot({ animations: 'disabled', path: `${process.env.FIRST_RUN_SHOTS}/expired-deck-${finish}-${zh ? 'zh' : 'en'}.png` });
+      }
+
+      await sendReadings(1, 60);
+      await expect(heading).toHaveText(expired);
+      await sendReadings(0, 0);
+      await expect(heading).toHaveText(zh ? '现在没有能用的订阅' : 'Nothing available right now');
+      await sendReadings(0, 60);
+      await expect(heading).toHaveText(zh ? /^能用：/ : /^Available:/);
+    });
+  }
+});
+
+test.describe('P2-44 shared empty state pictures', () => {
+  test.use({ deviceScaleFactor: 2 });
+  for (const form of ['deck', 'glance']) for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) {
+    test(`P2-44 pictures of the shared empty state (${form}, ${theme}, ${locale})`, async ({ page }) => {
+      test.skip(!process.env.FIRST_RUN_SHOTS, 'set FIRST_RUN_SHOTS to a directory to write the pictures');
+      test.setTimeout(90000);
+      const { receive } = await open(page, theme, { appearance: { ...appearance, theme, locale, reduceMotion: true } }, form);
+      const data = readings();
+      data.projection.rows = [];
+      data.subscriptions = [];
+      data.details = null;
+      expect(await receive('display', { data })).toBe(true);
+      expect(await receive('seen', { ids: [] })).toBe(true);
+      const tools = [
+        { id: 'codex', name: 'Codex', detected: true, quotaSources: ['runtime'] },
+        { id: 'claude', name: 'Claude Code', detected: true, quotaSources: ['runtime'] },
+      ];
+      for (const [state, detected] of [['detected', tools], ['none', []]]) {
+        expect(await receive('detected', { tools: detected })).toBe(true);
+        const action = state === 'detected' ? /Subscriptions › Connect…|订阅管理 › 接入…/ : /^(Connect|接入)… ⏎$/;
+        await expect(page.getByRole('button', { name: action })).toBeVisible();
+        const brand = page.locator('.te-brand');
+        await expect(brand).toBeVisible();
+        await brand.evaluate(async el => {
+          const image = new Image();
+          image.src = getComputedStyle(el).backgroundImage.slice(5, -2);
+          await image.decode();
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        });
+        await page.screenshot({ animations: 'disabled', path: `${process.env.FIRST_RUN_SHOTS}/empty-${state}-${form}-${theme === 'day' ? 'silver' : 'black'}-${locale === 'en' ? 'en' : 'zh'}.png` });
+      }
+    });
+  }
 });
 
 test('TE D712 a retained reading remains available through one hour and never after a failure', async ({ page }) => {

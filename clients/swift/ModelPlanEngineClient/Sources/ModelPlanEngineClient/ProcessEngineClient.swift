@@ -221,7 +221,7 @@ public actor ProcessEngineClient: EngineClient {
     /// feature the app renders must be listed here. scripts/tests/capability-handshake.test.mjs checks this list
     /// against the server's advertised capabilities.
     static func declaredCapabilities(withCredentials: Bool) -> [String] {
-        ["rows", "consent", "diagnostics", "refresh", "history", "cockpit", "cockpitDetailsV1", "cockpitForecastV1", "cockpitHistoryV1", "cockpitModelsV1", "cockpitSessionsV1", "cockpitPeaksV1", "cockpitPeakCalendarV1", "publication", "plugin_install", "history_import_v1", "reader_key", "resetEvents", "memberRefreshV1", "windowSourcesV1", "resetEventLinksV1", "accountTodayV1", "apiAccountsV1", "windowDeadlinesV1", "quotaDisplayV1", "surfacesV1", "unreadRecordsV1"] + (withCredentials ? ["credentials"] : [])
+        ["rows", "consent", "diagnostics", "refresh", "history", "cockpit", "cockpitDetailsV1", "cockpitForecastV1", "cockpitHistoryV1", "cockpitModelsV1", "cockpitSessionsV1", "cockpitPeaksV1", "cockpitPeakCalendarV1", "cockpitVisibleScopeV1", "publication", "plugin_install", "history_import_v1", "reader_key", "resetEvents", "memberRefreshV1", "windowSourcesV1", "resetEventLinksV1", "accountTodayV1", "apiAccountsV1", "windowDeadlinesV1", "quotaDisplayV1", "surfacesV1", "unreadRecordsV1"] + (withCredentials ? ["credentials"] : [])
     }
 
     func launch() {
@@ -575,6 +575,11 @@ public actor ProcessEngineClient: EngineClient {
     public func diagnostics(timeout: Duration? = nil) async throws -> EngineRequestCompletion { try await request("diagnostics/get", WireEmpty(), timeout: timeout) }
     public func cockpit(timeout: Duration? = nil) async throws -> EngineRequestCompletion { try await request("cockpit/query", WireEmpty(), timeout: timeout) }
     public func surfaces(_ value: WireSurfacesQueryParams, timeout: Duration? = nil) async throws -> EngineRequestCompletion { try await request("surfaces/query", value, timeout: timeout) }
+    public func cockpit(hiddenSubscriptions: [String], timeout: Duration?) async throws -> EngineRequestCompletion {
+        // An engine without the capability rejects the parameter. Its reply names no hidden subscription, and the page reads that.
+        guard !hiddenSubscriptions.isEmpty, capabilities.contains("cockpitVisibleScopeV1") else { return try await cockpit(timeout: timeout) }
+        return try await request("cockpit/query", WireCockpitQueryParams(hiddenSubscriptions: hiddenSubscriptions), timeout: timeout)
+    }
     public func pluginInstall(_ value: WirePluginInstallParams, timeout: Duration? = nil) async throws -> EngineRequestCompletion {
         try await request("plugin/install", value, timeout: timeout, pluginTool: value.tool)
     }
