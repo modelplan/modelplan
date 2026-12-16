@@ -10,6 +10,8 @@ import { AUTO_MERGE_PATH, GATES_APP_SECRETS, jobIfText } from "../workflow-polic
 import { MACOS_RELEASE_PATH, RELEASE_ENVIRONMENTS, macosReleaseProblems, DESKTOP_PATH, desktopOwnerTestProblems } from "../workflow-policy.mjs";
 import { trainOkProblems } from "../workflow-policy.mjs";
 import { TRAIN_FALLBACK_IF, TRAIN_FALLBACK_ROUTE, TRUSTED_MAC_PATH, trainFallbackProblems, trustedMacCaptureProblems, trustedMacPinProblems } from "../workflow-policy.mjs";
+import { compileResult } from "../mac-compile/result.mjs";
+import { compileRunProblem, GATES_APP_BOT } from "../pr-review/sol.mjs";
 import { spawnSync } from "node:child_process";
 import { FALLBACK_LEGS } from "../train/fallback.mjs";
 import { SHARED_MAC_LEGS } from "../train/shared-mac.mjs";
@@ -629,10 +631,10 @@ test("compile-report-403: the report job mints the gates App token in the merge-
   const tok = "GH_TOKEN: ${{ steps.gates_app.outputs.token || github.token }}";
   const byOwnership = [
     text.replace("  compile:\n    needs: plan\n", "  compile:\n    needs: plan\n    env: { T: ${{steps.gates_app.outputs.token}} }\n"),
-    text.replace("          PR: ${{ needs.plan.outputs.pr }}\n", "          PR: ${{ needs.plan.outputs.pr }}\n          K: ${{secrets.GATES_APP_PRIVATE_KEY}}\n"),
+    text.replace("          SHA: ${{ needs.plan.outputs.sha }}\n", "          SHA: ${{ needs.plan.outputs.sha }}\n          K: ${{secrets.GATES_APP_PRIVATE_KEY}}\n"),
     text.replace("          private-key: ${{ secrets.GATES_APP_PRIVATE_KEY }}\n", "          private-key: ${{ secrets.GATES_APP_PRIVATE_KEY }}\n          owner: x\n"),
     text.replace("      - id: gates_app\n", "      - id: other\n"),
-    text.replace("          PR: ${{ needs.plan.outputs.pr }}\n", "          PR: ${{ needs.plan.outputs.pr }}\n          K: ${{ secrets['GATES_APP_PRIVATE_KEY'] }}\n"),
+    text.replace("          SHA: ${{ needs.plan.outputs.sha }}\n", "          SHA: ${{ needs.plan.outputs.sha }}\n          K: ${{ secrets['GATES_APP_PRIVATE_KEY'] }}\n"),
   ];
   for (const v of byOwnership) assert.ok(macCompileProblems(v).length > 0 && workflowProblems(v, MAC_COMPILE_PATH).length > 0, v.slice(0, 60));
   if (HAVE_YAML) assert.deepEqual(macCompileAppProblems(parseWorkflowYaml(text).doc), []);
@@ -696,7 +698,7 @@ test("D578: the owner compile job caps seed runs at 180 minutes and PR compiles 
   assert.ok(limits.includes("75"));
 });
 
-// D486 (owner 2026-11-28): the hosted overflow pool of mac-compile.yml.
+// D486 (owner 2026-11-28): the hosted compile pool of mac-compile.yml.
 test("D486: compile-hosted runs the owner job's steps on macos-15 with no seed, gated like the owner job, one status job for both", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/mac-compile.yml", import.meta.url), "utf8");
   const job = (name) => new RegExp(`^  ${name}:\\n((?:(?:    .*)?\\n)+)`, "m").exec(text)?.[1] ?? "";
@@ -713,11 +715,14 @@ test("D486: compile-hosted runs the owner job's steps on macos-15 with no seed, 
   assert.deepEqual(diff(o, h).map((l) => l.trim()), ["SEED_WRITE: ${{ needs.plan.outputs.seed == 'true' && '1' || '0' }}", "export SEED_ROOT=$HOME/mac-compile-seed/${RUNNER_NAME:-runner}"]);
   assert.deepEqual(diff(h, o).map((l) => l.trim()), ['SEED_WRITE: "0"', "export SEED_ROOT="]);
   assert.doesNotMatch(hosted, /mac-compile-seed|secrets\.|write/);
-  // The pool input, validated in the plan job; a seed is owner-only; workflow_run is always owner.
+  // The pool input, validated in the plan job; a seed is owner-only; dispatch chooses owner or hosted.
   assert.match(text, /\n      pool:\n        description: .*\n        type: choice\n        options: \[owner, hosted\]\n        default: owner\n/);
   assert.match(text, /\n          POOL: \$\{\{ github\.event_name == 'workflow_dispatch' && inputs\.pool \|\| 'owner' \}\}\n/);
-  // A hosted run has its own concurrency group, so it never cancels the owner run it overflows.
-  assert.match(text, /group: mac-compile-.*inputs\.pool == 'hosted' && format\('\{0\}-hosted', inputs\.pr\) \|\| inputs\.pr/);
+  const group = /^  group: mac-compile-.*$/m.exec(text)[0];
+  assert.match(group, /inputs\.seed && 'seed' \|\| .*format\('head-\{0\}', inputs\.sha\)/);
+  assert.match(group, /workflow_run\.head_sha/);
+  assert.doesNotMatch(group, /inputs\.pool/);
+  assert.match(text, /^  cancel-in-progress: false$/m);
   // The run title does not depend on the pool (the gate and pr-review-sol.yml bind either run alike).
   assert.doesNotMatch(/^run-name: .*$/m.exec(text)[0], /pool/);
   const report = job("report");
@@ -736,126 +741,130 @@ test("D486: compile-hosted runs the owner job's steps on macos-15 with no seed, 
   }
 });
 
-// The report step with a stub gh (D486, macrev2-1234-1). The stub serves the head's combined status from $STATUS
-// (shared by every report process, as GitHub's is), the mac-compile run list from $RUNS, applies the -q filter with jq,
-// and logs each post. A status read takes its snapshot at once and, when $HOLD is set, answers only once $HOLD exists:
-// that is the window in which the other pool posts.
-const REPORT_GH = `#!/bin/bash
-shift; url=$1; shift; q=.; st=; tu=
-while [ $# -gt 0 ]; do case $1 in -q) q=$2; shift 2;; -f) case $2 in state=*) st=\${2#state=};; target_url=*) tu=\${2#target_url=};; esac; shift 2;; *) shift;; esac; done
-case $url in
-  */commits/*/status) [ -z "\${READ_FAIL:-}" ] || exit 1; snap=$(cat "$STATUS" 2>/dev/null || echo '{"statuses":[]}'); : > "$STATUS.read.$POOL"
-    if [ -n "\${HOLD:-}" ]; then while [ ! -e "$HOLD" ]; do sleep 0.02; done; fi; jq -r "$q" <<<"$snap";;
-  */actions/workflows/*/runs*) [ -z "\${RUNS_FAIL:-}" ] || exit 1; jq -r "$q" "$RUNS";;
-  */statuses/*) printf '{"statuses":[{"context":"mac-compile","state":"%s","target_url":"%s"}]}' "$st" "$tu" > "$STATUS"; echo "$POOL $st" >> "$STATUS.log";;
-  *) exit 1;;
-esac
-`;
-function reportHarness() {
+test("D486: report posts every success; a failure only with no success and no other unfinished or passed run for the head", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/mac-compile.yml", import.meta.url), "utf8");
   const sh = /^  report:\n(?:    .*\n)*?        run: \|\n((?:          .*\n|\n)+)/m.exec(text)[1].replace(/^          /gm, "");
-  assert.doesNotMatch(sh, /\$\{\{/, "no expression is interpolated into the script");
-  const dir = fs.mkdtempSync("/tmp/d486-report-");
-  fs.writeFileSync(`${dir}/gh`, REPORT_GH, { mode: 0o755 });
-  const sha = "d".repeat(40);
-  // run ids: owner 101, hosted 202, both for PR #9 at sha
-  const runs = (owner, hosted) => fs.writeFileSync(`${dir}/runs.json`, JSON.stringify({ workflow_runs: [
-    { id: 101, display_title: `mac-compile ${sha}`, ...owner }, { id: 202, display_title: `mac-compile PR #9 @ ${sha}`, ...hosted },
-    { id: 303, display_title: `mac-compile ${"e".repeat(40)}`, status: "in_progress", conclusion: null }] }));
-  const env = (pool, result, extra = {}) => ({ PATH: `${dir}:${process.env.PATH}`, REPO: "o/r", SHA: sha, PR: "9", RUN_ID: pool === "owner" ? "101" : "202",
-    URL: `run-${pool}`, POOL: pool, RESULT: result, STATUS: `${dir}/status.json`, RUNS: `${dir}/runs.json`, ...extra });
-  const reset = () => { for (const f of fs.readdirSync(dir)) if (f.startsWith("status")) fs.rmSync(`${dir}/${f}`); };
-  const final = () => fs.existsSync(`${dir}/status.json`) ? JSON.parse(fs.readFileSync(`${dir}/status.json`, "utf8")).statuses[0] : null;
-  const posts = () => fs.existsSync(`${dir}/status.json.log`) ? fs.readFileSync(`${dir}/status.json.log`, "utf8").trim().split("\n") : [];
-  return { sh, dir, runs, env, reset, final, posts };
-}
-
-test("D486: report posts every success; a failure only with no success and no other unfinished or passed run for the head", () => {
-  const h = reportHarness();
-  const go = (pool, result, { cur, owner = { status: "completed", conclusion: "failure" }, hosted = { status: "completed", conclusion: "failure" }, ...extra } = {}) => {
-    h.reset(); h.runs(owner, hosted);
-    if (cur) fs.writeFileSync(`${h.dir}/status.json`, JSON.stringify({ statuses: [{ context: "mac-compile", state: cur, target_url: "earlier" }] }));
-    const r = spawnSync("bash", ["-c", h.sh], { env: h.env(pool, result, extra) });
-    assert.equal(r.status, 0, r.stderr.toString());
-    return h.posts()[0]?.split(" ")[1] ?? "none";
-  };
+  assert.doesNotMatch(sh, /\$\{\{/);
+  const dir = fs.mkdtempSync("/tmp/mac-compile-report-");
+  fs.writeFileSync(`${dir}/gh`, `#!/bin/bash
+case "$2" in
+  */commits/*/status) [ "$CURRENT" != unread ] || exit 1
+    [ -z "$CURRENT" ] || echo "https://github.com/o/r/actions/runs/10";;
+  */actions/runs/10) echo "$CURRENT";;
+  */statuses/*) printf '%s\\n' "$@" > "$POST";;
+  *) exit 1;;
+esac
+`, { mode: 0o755 });
   try {
-    assert.equal(go("hosted", "success"), "success");
-    assert.equal(go("hosted", "failure"), "failure", "the other run finished with a failure: post");
-    assert.equal(go("owner", "cancelled"), "failure", "a job past its time cap (70/75 minutes) is a failure");
-    assert.equal(go("hosted", "skipped"), "success");
-    assert.equal(go("hosted", "success", { cur: "success" }), "success", "success always posts");
-    assert.equal(go("hosted", "success", { cur: "failure" }), "success", "a success replaces the other pool's failure");
-    assert.equal(go("hosted", "failure", { cur: "success" }), "none", "the other pool's success stays");
-    assert.equal(go("hosted", "failure", { cur: "failure" }), "failure");
-    assert.equal(go("hosted", "failure", { owner: { status: "queued", conclusion: null } }), "none", "the owner run still decides");
-    assert.equal(go("hosted", "failure", { owner: { status: "in_progress", conclusion: null } }), "none");
-    assert.equal(go("owner", "failure", { hosted: { status: "completed", conclusion: "success" } }), "none", "the other run passed");
-    assert.equal(go("owner", "failure", { hosted: { status: "completed", conclusion: "cancelled" } }), "failure");
-    assert.equal(go("owner", "failure", { owner: { status: "in_progress", conclusion: null } }), "failure", "its own run (still running) does not count");
-    assert.equal(go("hosted", "failure", { READ_FAIL: "1" }), "failure", "a failed status read posts the failure");
-    assert.equal(go("hosted", "failure", { RUNS_FAIL: "1" }), "failure", "a failed run list posts the failure");
-  } finally { fs.rmSync(h.dir, { recursive: true, force: true }); }
-});
-
-// macrev2-1234-1 acceptance: both report steps read the empty status before either writes, in both write orders; once the
-// success has posted, the status stays success and points to the successful run.
-test("D486: concurrent reports of the two pools never leave a failure over the other pool's success", async () => {
-  const h = reportHarness();
-  const { spawn } = await import("node:child_process");
-  const run = (pool, result, extra = {}) => new Promise((ok) => {
-    const c = spawn("bash", ["-c", h.sh], { env: h.env(pool, result, extra) });
-    let err = ""; c.stderr.on("data", (d) => (err += d)); c.on("close", (code) => ok({ code, err }));
-  });
-  const until = async (f) => { for (let i = 0; i < 500 && !fs.existsSync(f); i++) await new Promise((ok) => setTimeout(ok, 10)); assert.ok(fs.existsSync(f), f); };
-  const unfinished = { status: "in_progress", conclusion: null };
-  try {
-    for (const [ok, bad] of [["hosted", "owner"], ["owner", "hosted"]]) {
-      // order 1: the failing pool reads the empty status, the passing pool posts, then the failing pool goes on
-      h.reset(); h.runs(unfinished, unfinished);
-      const hold = `${h.dir}/status.hold`;
-      const failing = run(bad, "failure", { HOLD: hold });
-      await until(`${h.dir}/status.json.read.${bad}`);
-      const passing = await run(ok, "success");
-      assert.equal(passing.code, 0, passing.err);
-      fs.writeFileSync(hold, "");
-      assert.equal((await failing).code, 0);
-      assert.deepEqual(h.final(), { context: "mac-compile", state: "success", target_url: `run-${ok}` }, `order 1, ${ok} passes: ${h.posts()}`);
-      // order 2: the failing pool runs its whole report first, then the passing pool posts
-      h.reset(); h.runs(unfinished, unfinished);
-      assert.equal((await run(bad, "failure")).code, 0);
-      assert.equal((await run(ok, "success")).code, 0);
-      assert.deepEqual(h.final(), { context: "mac-compile", state: "success", target_url: `run-${ok}` }, `order 2, ${ok} passes: ${h.posts()}`);
-      assert.deepEqual(h.posts(), [`${ok} success`], "the failure posted nothing");
+    for (const [result, current, state] of [
+      ["success", "", "success"], ["skipped", "", "success"], ["failure", "", "failure"],
+      ["cancelled", "", "failure"], ["failure", "mac-compile PR #9", "failure"],
+      ["failure", `mac-compile PR #9 @ ${"d".repeat(40)}`, ""], ["failure", "unread", null],
+    ]) {
+      const post = `${dir}/post`; fs.rmSync(post, { force: true });
+      const r = spawnSync("bash", ["-c", sh], { encoding: "utf8",
+        env: { PATH: `${dir}:${process.env.PATH}`, REPO: "o/r", SHA: "d".repeat(40),
+          URL: "run-hosted", PR: "9", POOL: "hosted", RESULT: result, CURRENT: current, POST: post } });
+      assert.equal(r.status, state === null ? 1 : 0, r.stderr);
+      const args = fs.existsSync(post) ? fs.readFileSync(post, "utf8") : "";
+      assert.equal(/^state=(.*)$/m.exec(args)?.[1] ?? "", state ?? "");
     }
-    // both pools fail: the later report sees the earlier run finished and posts the failure
-    h.reset(); h.runs({ status: "completed", conclusion: "failure" }, unfinished);
-    assert.equal((await run("hosted", "failure")).code, 0);
-    assert.equal(h.final().state, "failure");
-  } finally { fs.rmSync(h.dir, { recursive: true, force: true }); }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-// The plan step's pool handling, run with stub gh/jq inputs.
+test("D486: concurrent reports of the two pools never leave a failure over the other pool's success", () => {
+  const text = fs.readFileSync(new URL("../../.github/workflows/mac-compile.yml", import.meta.url), "utf8");
+  // For runs identified by SHA, the same workflow lock now covers plan, compile and report in both pools.
+  const group = /^  group: mac-compile-.*$/m.exec(text)[0];
+  assert.match(group, /format\('head-\{0\}', inputs\.sha\)/);
+  assert.match(group, /format\('head-\{0\}', github\.event\.workflow_run\.head_sha\)/);
+  assert.doesNotMatch(group, /inputs\.pool/);
+  assert.match(text, /^  cancel-in-progress: false$/m);
+  assert.match(text, /needs\.plan\.outputs\.already_done != 'true'/);
+});
+
+test("1947: only a dispatch naming the head can compile and give Sol proof", async () => {
+  const text = fs.readFileSync(new URL("../../.github/workflows/mac-compile.yml", import.meta.url), "utf8");
+  const sh = /      - id: pr\n(?:        .*\n)*?        run: \|\n((?:          .*\n|\n)+)/.exec(text)[1].replace(/^          /gm, "");
+  const dir = fs.mkdtempSync("/tmp/mac-compile-proof-");
+  const sha = "c".repeat(40);
+  fs.writeFileSync(`${dir}/gh`, `#!/bin/bash
+case "$*" in
+  *pulls/9) echo '{"state":"open","base":{"ref":"main"},"head":{"sha":"${sha}","repo":{"full_name":"o/r"}},"user":{"id":11829005},"draft":false}';;
+  *statuses*) echo '[]';;
+  *) exit 1;;
+esac
+`, { mode: 0o755 });
+  try {
+    for (const routes of [["workflow_dispatch", "workflow_run"], ["workflow_run", "workflow_dispatch"]]) {
+      const admitted = [];
+      for (const event of routes) {
+        const out = `${dir}/out`; fs.writeFileSync(out, "");
+        const result = spawnSync("bash", ["-c", sh], { env: { PATH: `${dir}:${process.env.PATH}`,
+          GITHUB_OUTPUT: out, REPO: "o/r", EVENT: event, PR: "9", SEED: "false", POOL: "owner",
+          SHA_INPUT: "", RUN_HEAD: sha, ATTEMPT: "1", OVERFLOW: "false" } });
+        if (result.status === 0 && /^sha=/m.test(fs.readFileSync(out, "utf8"))) admitted.push(event);
+      }
+      assert.deepEqual(admitted, ["workflow_run"], routes.join(" then "));
+    }
+    const base = { repository: { full_name: "o/r" }, path: ".github/workflows/mac-compile.yml",
+      head_branch: "main", status: "completed", conclusion: "success" };
+    const runs = {
+      10: { ...base, event: "workflow_dispatch", display_title: "mac-compile PR #9" },
+      11: { ...base, event: "workflow_run", display_title: `mac-compile ${sha}` },
+    };
+    const status = (id, state = "success") => ({ context: "mac-compile", state, creator: GATES_APP_BOT,
+      target_url: `https://github.com/o/r/actions/runs/${id}` });
+    const result = (history, options) => compileResult({
+      all: async (path) => {
+        assert.equal(path, `/commits/${sha}/statuses`);
+        return history;
+      },
+      get: async (path) => runs[path.split("/").at(-1)],
+    }, "o/r", sha, 9, options);
+    assert.equal(await result([status(10)]), null, "old SHA-less success cannot suppress the exact run");
+    assert.deepEqual(await result([status(10), status(11)]), status(11), "older exact success still counts");
+    assert.equal(compileRunProblem(runs[11], "o/r", sha, 9), null, "Sol accepts the exact run");
+    assert.notEqual(compileRunProblem(runs[10], "o/r", sha, 9), null);
+    assert.deepEqual(await result([status(11, "failure")]), status(11, "failure"));
+    assert.equal(await result([status(11, "failure")], { retryFailure: true }), null);
+    runs[11] = { ...runs[11], status: "in_progress", conclusion: null, run_attempt: 2 };
+    assert.deepEqual(await result([status(11)], { retryFailure: true }), status(11),
+      "a fresh attempt of the same run cannot erase its previous success");
+    assert.equal(await result([status(11)], { review: true }), null, "Sol still requires a completed successful run");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("D486: the plan job accepts pool owner or hosted only, and builds a seed on the owner pool only", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/mac-compile.yml", import.meta.url), "utf8");
-  const sh = /      - id: pr\n(?:        .*\n)*?        run: \|\n((?:          .*\n|\n)+?)      # main's plan script/.exec(text)[1].replace(/^          /gm, "");
-  const dir = fs.mkdtempSync("/tmp/d486-plan-");
+  const sh = /      - id: pr\n(?:        .*\n)*?        run: \|\n((?:          .*\n|\n)+)/.exec(text)[1].replace(/^          /gm, "");
+  const dir = fs.mkdtempSync("/tmp/mac-compile-plan-");
   const sha = "c".repeat(40);
-  fs.writeFileSync(`${dir}/gh`, `#!/bin/bash\ncase "$*" in *commits/main*) echo ${sha};; *pulls/*) printf '%s' '{"state":"open","base":{"ref":"main"},"head":{"sha":"${sha}","repo":{"full_name":"o/r"}},"user":{"id":11829005},"draft":false}';; esac\n`, { mode: 0o755 });
+  fs.writeFileSync(`${dir}/gh`, `#!/bin/bash
+case "$*" in
+  *commits/main*) echo ${sha};;
+  *pulls/9) printf '{"state":"open","base":{"ref":"main"},"head":{"sha":"${sha}","repo":{"full_name":"o/r"}},"user":{"id":11829005},"draft":%s}\\n' "\${DRAFT:-false}";;
+  *) exit 1;;
+esac
+`, { mode: 0o755 });
   const go = (env) => {
     const out = `${dir}/out`; fs.writeFileSync(out, "");
-    const r = spawnSync("bash", ["-c", sh], { env: { PATH: `${dir}:${process.env.PATH}`, GITHUB_OUTPUT: out, REPO: "o/r", EVENT: "workflow_dispatch", PR: "9", SEED: "false", SHA_INPUT: "", POOL: "owner", ...env } });
+    const r = spawnSync("bash", ["-c", sh], { env: { PATH: `${dir}:${process.env.PATH}`, GITHUB_OUTPUT: out,
+      REPO: "o/r", EVENT: "workflow_dispatch", PR: "9", SEED: "false", SHA_INPUT: sha, POOL: "owner",
+      OVERFLOW: "false", ...env } });
     return { status: r.status, out: fs.readFileSync(out, "utf8") };
   };
   try {
-    assert.match(go({}).out, /^pool=owner$/m);
+    assert.match(go({ POOL: "owner" }).out, /^pool=owner$/m);
     assert.match(go({ POOL: "hosted" }).out, /^pool=hosted$/m);
-    assert.match(go({ POOL: "" }).out, /^pool=owner$/m, "workflow_run passes owner; empty is owner");
+    const overflow = { OVERFLOW: "true", POOL: "hosted", SHA_INPUT: sha };
+    assert.equal(go(overflow).status, 0);
+    assert.notEqual(go({ ...overflow, DRAFT: "true" }).status, 0);
+    assert.notEqual(go({ ...overflow, SHA_INPUT: "" }).status, 0);
+    assert.equal(go({ POOL: "hosted", DRAFT: "true" }).status, 0, "explicit owner dispatch can still compile a draft");
     assert.notEqual(go({ POOL: "elsewhere" }).status, 0);
-    assert.match(go({ SEED: "true", PR: "" }).out, /^seed=true$/m);
-    const hostedSeed = go({ SEED: "true", PR: "", POOL: "hosted" });
-    assert.notEqual(hostedSeed.status, 0, "no hosted seed");
-    assert.doesNotMatch(hostedSeed.out, /seed=true/);
+    assert.notEqual(go({ SEED: "true", PR: "", POOL: "hosted" }).status, 0);
+    assert.match(go({ SEED: "true", PR: "" }).out, /^pool=owner\npr=0\nsha=.*\nseed=true$/m);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
