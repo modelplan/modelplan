@@ -12,6 +12,7 @@ import { trainOkProblems } from "../workflow-policy.mjs";
 import { TRAIN_FALLBACK_IF, TRAIN_FALLBACK_ROUTE, TRUSTED_MAC_PATH, trainFallbackProblems, trustedMacCaptureProblems, trustedMacPinProblems } from "../workflow-policy.mjs";
 import { spawnSync } from "node:child_process";
 import { FALLBACK_LEGS } from "../train/fallback.mjs";
+import { SHARED_MAC_LEGS } from "../train/shared-mac.mjs";
 
 // PyYAML is optional locally and on hosted images; repo-checks installs it and sets MODELPLAN_REQUIRE_YAML=1, where an
 // unavailable parser is itself a failure. The structural (parsed) assertions run only when it is present.
@@ -1950,7 +1951,7 @@ test("D857: the pinned fallback preserves each hosted workload and admits its so
   assert.deepEqual(caller.needs, "select-fallback");
   for (const [key, task] of Object.entries(FALLBACK_LEGS)) {
     const [workflow, job] = key.split(":");
-    assert.ok(plan["select-fallback"].needs.includes("hosted-" + workflow));
+    assert.ok(plan["select-fallback"].needs.includes(SHARED_MAC_LEGS[key]?.job ?? "hosted-" + workflow));
     const hosted = read(workflow + ".yml").jobs[job];
     if (task === "u11-native") {
       assert.equal(hosted.with.os, "macos-15");
