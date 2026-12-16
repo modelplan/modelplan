@@ -146,7 +146,8 @@ export interface ModelKey {
 
 export function publishedModelLookup(details: WireCockpitData['details']) {
   const publication = [...details?.publishedModels ?? [], ...details?.publication?.models ?? []];
-  return new Map(publication.map(model => [model.id, model]));
+  // A model with only ranking metadata has no published effort levels.
+  return new Map(publication.map(model => [model.id, model.efforts == null ? { ...model, efforts: [] } : model]));
 }
 
 export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: CockpitRange, now: number, all: boolean, currentDay = true): ModelKey[] {
