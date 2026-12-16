@@ -6,7 +6,7 @@ import path from "node:path";
 import os from "node:os";
 import { reviewerCredentialProblems, TRAIN_MAC_CLAUSE, TRAIN_CONCURRENCY, TRAIN_ON, MERGE_GATES_PATH, MERGE_GATES_ROUTE, mergeGatesProblems, ALLOWED_ROUTES, GUI_LEND_GUARD, MAC_COMPILE_HOSTED_IF, MAC_COMPILE_IF, MAC_COMPILE_PATH, MAC_COMPILE_ROUTE, MAC_COMPILE_TRIGGER_PATH, NONGUI_JOBS, RUNNER_SMOKE_IF, RUNNER_SMOKE_PATH, RUNNER_SMOKE_ROUTE, runnerSmokeProblems, TRUSTED_MAC_ROUTE, draftGuardProblems, guiGuardProblems, isWorkflowFile, macCompileProblems, macCompileTriggerProblems, macConcurrencyProblems, macPathGateProblems, nonPrFilterProblems, parseWorkflowYaml, prCancelProblems, runnerSmokeNameLeakProblems, workflowProblems, macCompileAppProblems } from "../workflow-policy.mjs";
 import { stepRunHash, stepTimeoutProblems, stepsNeedingTimeout } from "../workflow-policy.mjs";
-import { GATES_APP_SECRETS, jobIfText } from "../workflow-policy.mjs";
+import { AUTO_MERGE_PATH, GATES_APP_SECRETS, jobIfText } from "../workflow-policy.mjs";
 import { MACOS_RELEASE_PATH, RELEASE_ENVIRONMENTS, macosReleaseProblems, DESKTOP_PATH, desktopOwnerTestProblems } from "../workflow-policy.mjs";
 import { trainOkProblems } from "../workflow-policy.mjs";
 import { TRAIN_FALLBACK_IF, TRAIN_FALLBACK_ROUTE, TRUSTED_MAC_PATH, trainFallbackProblems, trustedMacCaptureProblems, trustedMacPinProblems } from "../workflow-policy.mjs";
@@ -643,12 +643,43 @@ test("#1525: the gates App input exemption belongs to the parsed step with mappi
   assert.ok(macCompileAppProblems({ jobs: { report: displayName } }).includes("mac-compile.yml may not use secrets"));
 });
 
+test("macrevb-1904-1: source policy checks multiline secret expressions outside the pinned step", () => {
+  const canonical = fs.readFileSync(new URL("../../" + MAC_COMPILE_PATH, import.meta.url), "utf8");
+  assert.deepEqual(workflowProblems(canonical, MAC_COMPILE_PATH), []);
+  const fixture = canonical.replace(
+    /actions\/create-github-app-token@[0-9a-f]{40}/,
+    "actions/create-github-app-token@" + "a".repeat(40),
+  );
+  const slot = "  compile:\n";
+  for (const value of [
+    "${{\n        secrets.SYNTHETIC_TEST }}",
+    ">-\n      ${{\n      secrets [ 'SYNTHETIC_TEST' ]\n      }}",
+    "|-\n      ${{\n      SECRETS.SYNTHETIC_TEST\n      }}",
+    '"${{\n      secrets.SYNTHETIC_TEST }}"',
+  ]) {
+    const candidate = fixture.replace(slot, "  compile:\n    name: " + value + "\n");
+    if (HAVE_YAML) assert.ok(parseWorkflowYaml(candidate).doc);
+    assert.ok(workflowProblems(candidate, MAC_COMPILE_PATH).includes("mac-compile.yml may not use secrets"), value);
+  }
+});
+
+test("macrevb-1904-2: source policy excludes a block-scalar header comment from the job guard", () => {
+  const canonical = fs.readFileSync(new URL("../../" + AUTO_MERGE_PATH, import.meta.url), "utf8");
+  const harmless = canonical.replace("    if: >-\n", "    if: >- # synthetic note\n");
+  assert.notEqual(harmless, canonical);
+  assert.deepEqual(workflowProblems(harmless, AUTO_MERGE_PATH), []);
+  const required = canonical.match(/github\.event\.workflow_run\.event != '[^']+'/)[0];
+  const candidate = canonical.replace(required, "true").replace("    if: >-\n", "    if: >- # " + required + "\n");
+  if (HAVE_YAML) assert.ok(parseWorkflowYaml(candidate).doc);
+  assert.ok(workflowProblems(candidate, AUTO_MERGE_PATH).some((p) => p.includes("job condition must keep " + required)));
+});
+
 test("#1519: the job if text fallback ignores plain scalar comments and keeps block content", () => {
   const followingKey = "    steps:";
   assert.equal(jobIfText(["    if: inputs.ready && # note", "      inputs.enabled # another note", followingKey]),
     "    if: inputs.ready &&\n      inputs.enabled");
   const block = ["    if: >- # folded", "      inputs.ready &&", "      # block content", "", "      inputs.enabled # also content"];
-  assert.equal(jobIfText([...block, followingKey]), block.join("\n"));
+  assert.equal(jobIfText([...block, followingKey]), ["    if: >-", ...block.slice(1)].join("\n"));
   assert.equal(jobIfText(["    if: inputs.ref == 'topic#1' # note", followingKey]), "    if: inputs.ref == 'topic#1'");
 });
 
