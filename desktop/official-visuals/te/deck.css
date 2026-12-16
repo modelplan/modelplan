@@ -417,6 +417,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck:not([data-form=glance]) .te-tape-days { margin-left:72px }
 .te-deck:not([data-form=glance]) .te-tape-days span:first-child { left:-72px!important }
 .te-deck:not([data-form=glance]) .te-tape-lane { grid-template-columns:72px minmax(0,1fr) }
+.te-deck:not([data-form=glance]) .te-time[data-range=today] .te-tape-track { top:-2px }
 .te-deck:not([data-form=glance]) .te-tape-overlay { left:98px }
 .te-deck .te-tape-overlay .te-tape-now { left:0; width:1px; height:100%; background:var(--te-accent); pointer-events:auto }
 .te-deck .te-tape-overlay .te-tape-cursor { width:1px; height:100%; background:var(--te-ink) }

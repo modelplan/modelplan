@@ -14,6 +14,7 @@ async function open(page, { name = 'normal', locale = 'en', theme = 'day', form 
   await page.setViewportSize(form === 'glance' ? { width: 352, height: 396 } : { width: 580, height: 528 });
   await page.clock.setFixedTime(now);
   await page.goto('/?skin=te' + (form === 'glance' ? '&form=glance' : '') + '&pageId=' + pageId);
+  await page.waitForFunction(() => typeof window.modelPlanCockpit?.receive === 'function');
   const send = commands();
   const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
   expect(await receive('load', { appearance: { ...appearance, locale, theme, reduceMotion: true }, shell, ...(made.load ?? {}) })).toBe(true);
