@@ -4,6 +4,8 @@
 package appserver
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/quota"
+	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
 // macrevb-1218-5: a live retry snapshotted an owed Forget, waited for the reader lock outside
@@ -216,4 +219,63 @@ func TestReview1905StartupBudgetWithOwedScopes(t *testing.T) {
 		}
 	}
 	t.Fatalf("erasure still owed after releasing the marker: %v", owedScopes(t))
+}
+
+func TestLegacyCleanupRemainsVisibleWithDisabledConnection(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("MODELPLAN_READERS", "automatic")
+	consent.SetReadOnlyProcess(false)
+	file := consent.Path()
+	if _, err := consent.EnsureStore(file); err != nil {
+		t.Fatal(err)
+	}
+	if err := consent.Change(file, func(s *consent.State) error {
+		if err := consent.Set(s, "copilot", false, "", "", time.Now()); err != nil {
+			return err
+		}
+		s.Requests[consent.ReceiptKey(s.StoreEpoch, "legacy-revoke")] = consent.Receipt{
+			RequestHash:   strings.Repeat("a", 64),
+			Result:        json.RawMessage(`{"ok":false,"error":"cleanup_pending"}`),
+			PendingForget: []string{"copilot"},
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	paths := quota.Paths{Cache: filepath.Join(home, "cache"), ConnectionsFile: filepath.Join(home, "connections.json")}
+	if err := quota.SetConnection(paths.ConnectionsFile, quota.QuotaSource{Provider: "copilot", Backend: quota.BackendNative}); err != nil {
+		t.Fatal(err)
+	}
+	config := reviewConfig(home, false, nil)
+	config.Paths = func(a consent.Admission) quota.Paths {
+		p := paths
+		p.Admission = &a
+		return p
+	}
+	backend, err := NewSharedBackend(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertRow := func(want rows.Code) {
+		t.Helper()
+		view, err := backend.Get(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range view.Projection.Rows {
+			if row.ID == "copilot" {
+				if row.Reason.Code != want || len(row.Accounts) != 0 {
+					t.Fatalf("Copilot reason %q, accounts %d; want %q and no accounts", row.Reason.Code, len(row.Accounts), want)
+				}
+				return
+			}
+		}
+		t.Fatal("missing Copilot row")
+	}
+	assertRow(rows.CodeCleanupPending)
+	if err := consent.RetryCleanup(file, func(string, bool, consent.EraseGuard) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	assertRow(rows.CodeNotAdmitted)
 }

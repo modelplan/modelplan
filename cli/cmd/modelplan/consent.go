@@ -378,10 +378,18 @@ func forgetConsentTool(st *store.Store, id string, cookies bool) error {
 
 func forgetConsentToolGuarded(st *store.Store, id string, cookies bool, guard consent.EraseGuard) error {
 	p := quotaPaths(st)
+	provider := quota.ProviderName(id) != ""
+	// Legacy grant finalization holds the consent lock. Record the disabled connection
+	// before waiting on erasure so status still lists it when cleanup remains owed.
+	if provider && guard == nil {
+		if err := disconnectProvider(p, id, guard); err != nil {
+			return err
+		}
+	}
 	if err := quota.ForgetToolGuarded(p, id, guard); err != nil {
 		return err
 	}
-	if quota.ProviderName(id) != "" {
+	if provider && guard != nil {
 		if err := disconnectProvider(p, id, guard); err != nil {
 			return err
 		}

@@ -338,6 +338,11 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 	if !changed {
 		if selections, err := quota.SelectionsWithAdmission(p, admission); err == nil {
 			for _, selected := range selections {
+				// A disabled connection can coexist with an outstanding legacy
+				// erasure. Let the row report that obligation ahead of the route veto.
+				if admission.CleanupPending(selected.Provider) {
+					continue
+				}
 				// Codex has a dedicated runtime reader outside the generic native
 				// reader registry. Its absence from that registry is not a veto of
 				// the separately admitted runtime or local-history routes.
