@@ -5,9 +5,9 @@
 // Also the pr-format step (D664): the PR-body checks (check-pr-body rules, the Visual-change line) on a draft body when one exists, and
 // third-party notices (python3 scripts/third-party-notices.py) whenever its inputs change. The notices step runs with GOPROXY=off so it
 // never downloads modules; if go cannot resolve them from the local cache the step is a recorded SKIP (CI runs it), not a failure.
-// Selected by the diff alone: skill copies (package-skill --check), related WebKit specs (at most 8, one file at a time;
-// the rest are printed as "CI will run"), the GUI-map script tests, and go test -short for the changed Go packages plus their importers (all packages when cli/go.mod or go.sum change; CI runs the long tests). Without Playwright WebKit the specs print SKIP and
-// the stamp records it; --strict refuses the stamp instead.
+// Selected by the diff alone: skill copies, GUI-map script tests, and up to 3 WebKit specs that changed or import a changed
+// module (one file at a time; "CI will run" names the other related specs). Missing WebKit skips selected specs; --strict refuses the stamp.
+// Go runs -short tests for changed packages and vets those packages plus importers (all packages for a module change).
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:net";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -21,7 +21,7 @@ export const STAMP_HEADER = "preflight v1";
 const COCKPIT_UNIT = "desktop/tests/cockpit/unit/";
 const LANGUAGE_AUDIT = `${COCKPIT_UNIT}host-strings.test.mjs`;
 const BROWSER = "desktop/tests/cockpit/browser/";
-export const WEBKIT_CAP = 8;
+export const WEBKIT_CAP = 3;
 const SKILL_PATHS = ["skills/model-plan/", "claude-code/skills/", "codex/skills/", "scripts/package-skill.mjs"];
 const GUI_MAP_PATHS = [/^desktop\/native\/.*\.swift$/, /^desktop\/native\/tools\/ci\/gui-test-map\.json$/, /^scripts\/merge-gates\//];
 const GENERIC_NAMES = new Set(["index.html", "main.ts", "package.json"]);
@@ -154,19 +154,19 @@ export function selectChecks({ changed, cockpitTests = {}, scriptTests = {}, goA
   if (changed.some((f) => /^desktop\/cockpit\/(src|web|study)\//.test(f) || f.startsWith(BROWSER))) {
     const related = relatedWebkitSpecs(changed, browserSpecs)
       .filter(({ spec }) => !rocketSpecs.includes(basename(spec)));
-    const run = related.slice(0, WEBKIT_CAP).map((r) => r.spec);
-    const rest = related.slice(WEBKIT_CAP).map((r) => r.spec);
+    const run = related.filter(({ score }) => score >= 2).slice(0, WEBKIT_CAP).map((r) => r.spec);
+    const rest = related.slice(run.length).map((r) => basename(r.spec));
     if (!related.length) checks.push({ name: "webkit", kind: "note", note: "no WebKit spec relates to the changed cockpit files (CI runs the full WebKit suite)" });
-    else if (!webkitAvailable) checks.push({ name: "webkit", kind: "note", skipped: true, note: `Playwright WebKit is not installed; ${related.length} related spec(s) were not run locally (${related.map((r) => basename(r.spec)).join(", ")}). Install with: npx playwright install webkit (in desktop/cockpit)` });
-    else {
+    if (run.length && !webkitAvailable) checks.push({ name: "webkit", kind: "note", skipped: true, note: `Playwright WebKit is not installed; CI will run ${run.length} selected spec(s): ${run.map((spec) => basename(spec)).join(", ")}. Install with: npx playwright install webkit (in desktop/cockpit)` });
+    else if (run.length) {
       const cockpit = "desktop/cockpit";
       if (!cockpitDepsInstalled && !checks.some((c) => c.name === "cockpit dependencies")) checks.push({ name: "cockpit dependencies", kind: "run", cmd: "npm", args: ["ci", "--ignore-scripts"], cwd: cockpit });
       checks.push({ name: "cockpit official build", kind: "run", cmd: "node", args: ["build.mjs", "--official"], cwd: cockpit });
       for (const spec of run) {
         checks.push({ name: "webkit spec", kind: "run", cmd: "node", args: ["node_modules/@playwright/test/cli.js", "test", "--config", "../tests/cockpit/playwright.config.mjs", `browser/${basename(spec).replace(/\./g, "\\.")}$`], cwd: cockpit });
       }
-      if (rest.length) checks.push({ name: "webkit", kind: "note", note: `CI will run ${rest.length} more related spec(s) not run here (cap ${WEBKIT_CAP}): ${rest.map((r) => basename(r)).join(", ")}` });
     }
+    if (rest.length) checks.push({ name: "webkit", kind: "note", note: `CI will run ${rest.length} more related spec(s): ${rest.join(", ")}` });
   }
   if (findRouteContracts(changed).length) {
     if (goAvailable) checks.push({ name: "reader route contracts", kind: "run", cmd: "node",
@@ -175,25 +175,18 @@ export function selectChecks({ changed, cockpitTests = {}, scriptTests = {}, goA
   }
   const goFiles = changed.filter((f) => f.startsWith("cli/") && f.endsWith(".go"));
   const goModChanged = changed.some((f) => f === "cli/go.mod" || f === "cli/go.sum");
-  if (goModChanged) {
-    // A dependency change can break any package: test them all (still -short; CI runs the long tests).
-    if (goAvailable) {
-      checks.push({ name: "go vet (all packages)", kind: "run", cmd: "go", args: ["vet", "./..."], cwd: "cli" });
-      checks.push({ name: "go test (all packages)", kind: "run", cmd: "go", args: ["test", ...GO_TEST_FLAGS, "./..."], cwd: "cli", timeoutMs: GO_STEP_TIMEOUT_MS, perPackage: true });
-    } else checks.push({ name: "go", kind: "note", note: "cli/go.mod or go.sum changed; Go tests run in CI (go is not on PATH)" });
-  } else if (goFiles.length) {
+  if (goModChanged || goFiles.length) {
     if (goAvailable) {
       const dirOf = (f) => posix.relative("cli", posix.dirname(f)) || ".";
       const changedDirs = new Set(goFiles.map(dirOf));
-      const exists = (d) => (goExistingDirs ? goExistingDirs.has(d) : true);
-      const gone = [...changedDirs].filter((d) => !exists(d));
+      const packages = (dirs) => dirs.filter((d) => !goExistingDirs || goExistingDirs.has(d)).sort().map((d) => (d === "." ? "." : `./${d}`));
       // Surviving packages that import a deleted package must still build.
-      const pkgs = goAffectedDirs([...changedDirs], goImporters).filter(exists).sort().map((d) => (d === "." ? "." : `./${d}`));
-      if (pkgs.length) {
-        checks.push({ name: "go vet (changed packages and importers)", kind: "run", cmd: "go", args: ["vet", ...pkgs], cwd: "cli" });
-        checks.push({ name: "go test (changed packages and importers)", kind: "run", cmd: "go", args: ["test", ...GO_TEST_FLAGS, ...pkgs], cwd: "cli", timeoutMs: GO_STEP_TIMEOUT_MS, perPackage: true });
-      } else checks.push({ name: "go", kind: "note", note: "only deleted Go packages changed and nothing imports them" });
-    } else checks.push({ name: "go", kind: "note", note: "cli/** Go files changed; Go tests run in CI (go is not on PATH)" });
+      const vet = goModChanged ? ["./..."] : packages(goAffectedDirs(changedDirs, goImporters));
+      const tests = packages([...changedDirs]);
+      if (vet.length) checks.push({ name: goModChanged ? "go vet (all packages)" : "go vet (changed packages and importers)", kind: "run", cmd: "go", args: ["vet", ...vet], cwd: "cli" });
+      else checks.push({ name: "go", kind: "note", note: "only deleted Go packages changed and nothing imports them" });
+      if (tests.length) checks.push({ name: "go test (changed packages)", kind: "run", cmd: "go", args: ["test", ...GO_TEST_FLAGS, ...tests], cwd: "cli", timeoutMs: GO_STEP_TIMEOUT_MS, perPackage: true });
+    } else checks.push({ name: "go", kind: "note", note: "Go files or module metadata changed; Go checks run in CI (go is not on PATH)" });
   }
   if (teProtoDiff) {
     // Opt-in (--te-proto-diff[=strict] or TE_PROTO_DIFF=1|strict): renders the D24 prototype and the built TE cockpit side by side and writes
