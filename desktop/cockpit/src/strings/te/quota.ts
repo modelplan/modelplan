@@ -51,6 +51,7 @@ export function teRunsOutAt(locale: keyof typeof teCopy, time: string): string {
 
 export const teQuotaWords = {
   en: {
+    unknownReset: 'Time unknown',
     slowerPace: 'Below even pace',
     fasterPace: 'Above even pace',
     waitForReset: 'Wait for the reset',
@@ -71,6 +72,7 @@ export const teQuotaWords = {
     openSystemSettings: 'Open System Settings',
   },
   'zh-CN': {
+    unknownReset: '时间未知',
     slowerPace: '用得比时间慢',
     fasterPace: '用得比时间快',
     waitForReset: '等它恢复',
@@ -194,10 +196,12 @@ export function teReserveText(locale: keyof typeof teCopy, count: number) {
   return locale === 'zh-CN' ? `储备 ${count} 次` : `Reserve ${count}`;
 }
 
-/** D756: a fact only. TE never recommends which subscription to use (models, ability and price differ). */
-export function teEarlyRunOut(locale: keyof typeof teCopy, name: string, window: string, duration: string) {
-  return locale === 'zh-CN' ? `${name} ${window}额约 ${duration}后用完（按当前速度）` :
-    `${name} ${window} out in ${duration} (at current pace)`;
+/** D759: the estimate and its smaller pace qualifier share one conclusion line. */
+export function teEarlyRunOut(locale: keyof typeof teCopy, window: string, time: string) {
+  if (locale === 'zh-CN') {
+    return { detail: `${window ? window + '额' : ''}约 ${time} 用完`, basis: '（按当前速度）' };
+  }
+  return { detail: `${window ? window + ' ' : ''}runs out ~${time}`, basis: ' (at current pace)' };
 }
 
 export const teHomeQuotaWords = {

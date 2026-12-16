@@ -1228,12 +1228,11 @@ test('D710 N2 and N3: All emphasizes the limiting window and the run-out conclus
   await expect(values.nth(0)).toHaveCSS('color', 'rgb(149, 149, 146)');
   await expect(values.nth(1)).toHaveCSS('color', 'rgb(240, 240, 236)');
   await expect(values).toHaveCount(2);
-  const conclusion = page.locator('.te-tape-note');
-  await expect(conclusion).toContainText(/Codex.*Week/);
+  const conclusion = page.locator('.te-lower h2');
+  await expect(conclusion).toContainText(/Codex weekly runs out ~\d\d:\d\d \(at current pace\)/);
   // D756: the warning states the fact only; it never recommends another subscription.
-  await expect(conclusion).toContainText(/Codex Week out in \S+( \S+)? \(at current pace\)/);
   await expect(conclusion).not.toContainText(/ first|then |PAYG/);
-  const badge = conclusion.locator('.te-badge');
+  const badge = values.nth(1).locator('.te-warning');
   await expect(badge).toHaveText('!');
   await expect(badge).toHaveCSS('background-color', 'rgb(240, 240, 236)');
   await expect(badge).toHaveCSS('color', 'rgb(10, 10, 11)');
@@ -1911,7 +1910,7 @@ test('#1849: an overage line with an empty right cell keeps the whole sentence, 
   await expect(page.locator('.te-overage-reset').last()).toHaveText('Overage · resets in 1h');
 });
 
-test('D791 P2-58: Deck stays open and shows the engine’s readers-off message', async ({ page, browser }, testInfo) => {
+test('D791 P2-58: Deck stays open and shows the engine’s readers-off message', async ({ page }) => {
   const texts = { en: 'Tool readers are disabled', zh: '工具读取器已停用' };
   const data = readings();
   data.projection.rows = [];
@@ -1938,20 +1937,97 @@ test('D791 P2-58: Deck stays open and shows the engine’s readers-off message',
   expect(await receive('display', { data: readings() })).toBe(true);
   await expect(page.locator('[data-role=reading-number]').first()).toBeVisible();
   await expect(heading).toHaveCount(0);
+});
 
-  const captureDir = process.env.DECK_FACTS_CAPTURE_DIR;
-  if (!captureDir) return;
-  for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
-    for (const [locale, language] of [['zh-CN', 'zh'], ['en', 'en']]) {
-      const capture = await browser.newPage({ baseURL: testInfo.project.use.baseURL, deviceScaleFactor: 2 });
-      try {
-        await open(capture, theme, { appearance: { ...appearance, theme, locale, reduceMotion: true },
-          shell: { ...shell, readersOffText: texts } });
-        await expect(capture.getByRole('heading', { name: texts[language], exact: true })).toBeVisible();
-        await capture.screenshot({ path: captureDir + '/' + finish + '-' + language + '@2x.png' });
-      } finally {
-        await capture.close();
+function runOutReadings() {
+  const data = quotaHomeDesignFixture();
+  const [codex, claude] = data.projection.rows;
+  const account = codex.accounts[0];
+  account.windows[0].remainingPercent = 12;
+  account.windows[2].remainingPercent = 100;
+  claude.accounts[0].windows[0].resetsAt = null;
+  data.details.forecasts = [{ source: codex.id, subscriptionRef: account.subscriptionRef, windowId: 'five',
+    runsOutAt: '2026-11-04T12:37:00Z', pace: 'tight', basis: 'recent-rate', observedAt: account.observedAt }];
+  return data;
+}
+
+test.describe('P2-58 Deck forecasts', () => {
+  test.use({ timezoneId: 'UTC' });
+
+  test('D759 Q-04: the Deck conclusion is one clock-time sentence', async ({ page, browser }, testInfo) => {
+    const captureDir = process.env.DECK_FACTS_CAPTURE_DIR;
+    if (captureDir) test.setTimeout(120_000);
+    const data = runOutReadings();
+    const { expected } = JSON.parse(readFileSync(new URL('../../../../testdata/cost-fixture/independent-cost.json', import.meta.url), 'utf8')).window;
+    data.history.subscriptions[0].usage.today = { state: 'measured', unit: 'total', tokens: expected.today.tokens, estimatedUsd: expected.today.usd };
+    const { receive } = await open(page, 'day', { shell: { ...shell, range: 'today' } });
+    expect(await receive('display', { data })).toBe(true);
+    const conclusion = page.locator('.te-lower h2');
+    await expect(conclusion).toHaveText('Codex 5-hour runs out ~12:30 (at current pace)');
+    await expect(page.locator('.te-lower .te-tape-note')).toHaveCount(0);
+    await expect(conclusion.locator('.te-badge')).toHaveCount(0);
+    await expect(conclusion.locator('small')).toHaveCSS('font-size', '11px');
+    await expect(conclusion.locator('[data-role=deck-run-out]')).toHaveCSS('font-size', '14px');
+    const parts = await conclusion.locator('b, [data-role=deck-run-out], small').evaluateAll(nodes =>
+      nodes.map((node, index) => ({ id: ['name', 'event', 'basis'][index], pos: node.getBoundingClientRect().left })));
+    assertChartOrder(parts, ['name', 'event', 'basis'], 'D759 run-out line');
+    const usage = page.getByRole('row').filter({ hasText: 'Codex' }).locator('[data-role=quota-home-usage]');
+    await expect(usage).toContainText('561 K tokens');
+    await expect(usage).toContainText('≈$1.1 est.');
+
+    const longName = structuredClone(data);
+    longName.projection.rows[0].name.en = 'Codex ' + 'Workspace '.repeat(12).trim();
+    expect(await receive('display', { data: longName })).toBe(true);
+    await expect(conclusion.locator('[data-role=deck-run-out]')).toHaveText('runs out ~12:30');
+    await expect(conclusion.locator('small')).toHaveText('(at current pace)');
+
+    expect(await receive('display', { data })).toBe(true);
+    expect(await receive('appearance', { ...appearance, locale: 'zh-CN' })).toBe(true);
+    await expect(conclusion).toHaveText('Codex 5时额约 12:30 用完（按当前速度）');
+
+    if (!captureDir) return;
+    for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
+      for (const [locale, language] of [['zh-CN', 'zh'], ['en', 'en']]) {
+        const capture = await browser.newPage({ baseURL: testInfo.project.use.baseURL, deviceScaleFactor: 2, timezoneId: 'UTC' });
+        try {
+          const host = await open(capture, theme, { appearance: { ...appearance, theme, locale, reduceMotion: true },
+            shell: { ...shell, range: 'today' } });
+          expect(await host.receive('display', { data })).toBe(true);
+          await expect(capture.locator('.te-lower h2')).toContainText('12:30');
+          await expect(capture.getByText(language === 'zh' ? '时间未知' : 'Time unknown', { exact: true })).toBeVisible();
+          await capture.bringToFront();
+          await capture.evaluate(async () => {
+            await document.fonts.ready;
+            for (const animation of document.getAnimations()) {
+              if (Number.isFinite(animation.effect?.getComputedTiming().endTime)) animation.finish();
+            }
+          });
+          await expect(capture.locator('[data-role=te-deck]')).toHaveCSS('opacity', '1');
+          await capture.screenshot({ animations: 'disabled', path: captureDir + '/' + finish + '-' + language + '@2x.png' });
+        } finally {
+          await capture.close();
+        }
       }
     }
-  }
+  });
+
+  test('D759 Q-05: a Deck forecast needs a known future reset', async ({ page }) => {
+    const data = runOutReadings();
+    const [codex] = data.projection.rows;
+    codex.accounts[0].windows[0].resetsAt = null;
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: true } });
+    expect(await receive('display', { data })).toBe(true);
+    const value = page.getByRole('row').filter({ hasText: 'Codex' }).locator('[data-role=quota-value]').first();
+    await expect(value.locator('.te-warning')).toHaveCount(0);
+    await expect(value.getByText('Time unknown', { exact: true })).toBeVisible();
+    await expect(value.locator('.te-gap-reading, .needle')).toHaveCount(0);
+    await expect(page.locator('.te-lower')).not.toContainText(/runs out|out in|12:30/);
+
+    expect(await receive('appearance', { ...appearance, locale: 'zh-CN', reduceMotion: true })).toBe(true);
+    await expect(value.getByText('时间未知', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: /Codex/ }).click();
+    const single = page.getByRole('row').filter({ hasText: '5时' }).first();
+    await expect(single.getByText('时间未知', { exact: true })).toBeVisible();
+    await expect(single).not.toContainText(/0分后|恢复|用完/);
+  });
 });
