@@ -181,11 +181,16 @@ private actor CardDismissalClient: EngineClient {
 
         try hover()
         var routed: [String] = []
-        dock.subscriptionCockpitRequested = { routed.append($0) }
+        let originalEntry = dock.teWidgetEntryRequested
+        dock.teWidgetEntryRequested = { id, _ in
+            guard let id else { return false }
+            routed.append(id)
+            return true
+        }
         XCTAssertTrue(focused.accessibilityPerformPress())
         XCTAssertEqual(routed, [memberID], "VoiceOver activation routes the TE tile's subscription")
         XCTAssertTrue(dock.card.isHidden, "Handing over to the Deck closes the card")
-        dock.subscriptionCockpitRequested = nil
+        dock.teWidgetEntryRequested = originalEntry
 
         var navigations = 0
         dock.showSettings = { navigations += 1 }

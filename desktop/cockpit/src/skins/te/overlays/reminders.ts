@@ -3,7 +3,7 @@ import { cautionItems, readWindows, type CautionItem } from '../../../caution.js
 import { teCommonWords, teDuration } from '../../../strings/te/common.js';
 import { teQuotaWords } from '../../../strings/te/quota.js';
 import { teReminderWords } from '../../../strings/te/reminders.js';
-import { icon } from '../controls.js';
+import { icon, print } from '../controls.js';
 import type { TE } from '../state.js';
 import { escapeHTML as html } from '../tape.js';
 
@@ -13,10 +13,10 @@ export function paintReminderKey(c: TE, now: number) {
     c.rows.find(row => row.id === member)?.windows.find(entry => entry.wire.id === window)?.runOut ?? null)
     .filter(item => item.topic !== 'advice' && (!visibleMembers || visibleMembers.has(item.member))) : [];
   c.reminderMemory.update(reminders, c.model ? readWindows(c.model.data, now) : new Map(), false);
-  const unreadCount = c.reminderMemory.unread(), reminderKey = c.get('te-alert');
+  const unreadCount = c.reminderMemory.unread(), reminderKey = c.get<HTMLButtonElement>('te-alert');
   const reminderWords = teReminderWords[c.appearance.locale];
   const unreadLabel = unreadCount ? reminderWords.unread.replace('{n}', String(unreadCount)) : reminderWords.none;
-  const alertsLabel = c.text('alerts');
+  const alertsLabel = print(c, reminderKey, { text: c.text('alerts'), icon: 'alert' }).text;
   if (reminderKey.dataset.locale !== c.appearance.locale) {
     reminderKey.innerHTML = (c.glance ? '' : icon(6)) + alertsLabel + '<i class="te-reminder-lamp" aria-hidden="true"></i>';
     reminderKey.dataset.locale = c.appearance.locale;

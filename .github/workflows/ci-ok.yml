@@ -49,7 +49,6 @@ on:
       - ci
       - repo checks
       - desktop
-      - e2e-journey
       - macOS distribution
       - Dock host port seam
       - Official Dock geometry

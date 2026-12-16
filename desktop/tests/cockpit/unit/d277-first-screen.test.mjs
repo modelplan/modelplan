@@ -82,7 +82,7 @@ test('CKP-ENG-27 the updated line is quiet relative time in both languages',()=>
 test('CKP-ENG-27 refresh crosses the bridge only as a displayed member key or all',()=>{
  const events=[];let id=500;
  const sink={clear(){},render(){},nextDeadline(){return null;},tick(){},configure(){},updateAppearance(){},updateShell(){},active(){},dispose(){},scope(){},order(){},acked(){},pins(){}};
- const bridge=new CockpitBridge(pageId,source.origin,v=>events.push(JSON.parse(v)),new Proxy(sink,{get:(t,k)=>t[k]??(()=>{})}),()=>`00000000-0000-4000-8000-${String(++id).padStart(12,'0')}`);
+ const bridge=new CockpitBridge(pageId,source.origin,v=>events.push(JSON.parse(v)),new Proxy(sink,{get:(t,k)=>k==='hardware'?undefined:t[k]??(()=>{})}),()=>`00000000-0000-4000-8000-${String(++id).padStart(12,'0')}`);
  const send=commands();bridge.documentHidden(false);bridge.ready();
  assert.equal(bridge.receive(send('load',{appearance,shell}),source),true);
  assert.equal(bridge.receive(send('visibility',{visible:true,occluded:false,key:true}),source),true);

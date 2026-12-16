@@ -143,6 +143,32 @@ final class CoordinatorGlanceTests: XCTestCase {
     await client.stop()
   }
 
+  /// Readers off at one generation while only Glance shows: the refusal empties it and announces nothing.
+  @MainActor func testARefusedQueryWithNoToolAllowedEmptiesAShownGlance() async throws {
+    var glance: GlancePageProbe?, unavailable: [CockpitUnavailableReason] = []
+    let coordinator = EngineCockpitCoordinator { PageProbe($0) }
+    coordinator.makeGlancePage = { let page = GlancePageProbe($0); glance = page; return page }
+    coordinator.onUnavailable = { unavailable.append($0) }
+    let client = HeldClient(), context = delivery()
+    coordinator.bind(client: client)
+    coordinator.glanceEnabled = true
+    await coordinator.consume(.context(context))
+    let page = try XCTUnwrap(glance)
+    coordinator.showGlance(offersDeck: true) {}
+    await requests(client, 1)
+    await coordinator.consume(try reply(try fixture(), context))
+    await client.complete(); await coordinator.joinCurrentQueryForVerification()
+    XCTAssertTrue(page.privateVisible)
+    coordinator.refresh()
+    await requests(client, 2)
+    try await client.fail(code: WireErrorCode.consentRejected, context)
+    await coordinator.joinCurrentQueryForVerification()
+    XCTAssertFalse(page.privateVisible, "no number outlives the refusal")
+    XCTAssertFalse(page.discarded); XCTAssertEqual(unavailable, [])
+    await coordinator.shutdown()
+    await client.stop()
+  }
+
   @MainActor func testEarlyGlanceClosedBeforeConnectingStaysHidden() async throws {
     var glance: GlancePageProbe?
     let coordinator = EngineCockpitCoordinator { PageProbe($0) }

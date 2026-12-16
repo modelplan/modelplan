@@ -27,6 +27,14 @@ export function sameLocalDay(first: Date, second: Date) {
   return localDay(first, 0).getTime() === localDay(second, 0).getTime();
 }
 
+/** The start of the local day the engine counted a reply's ranges on. A reply is kept and drawn again later, so its
+ * arrival says nothing about that day. Taken again for every drawing: after a change of time zone the same day starts at
+ * another instant. NaN without one (an older engine): the numbers are not known to be today's. */
+export function countedDay(calculatedOn: string | null | undefined) {
+  const [, year, month, day] = /^(\d{4})-(\d{2})-(\d{2})$/.exec(calculatedOn ?? '') ?? [];
+  return day ? new Date(Number(year), Number(month) - 1, Number(day)).getTime() : NaN;
+}
+
 function dayKey(day: Date) {
   return [day.getFullYear(), String(day.getMonth() + 1).padStart(2, '0'), String(day.getDate()).padStart(2, '0')].join('-');
 }
@@ -67,7 +75,7 @@ export function nextUsageDeadline(instant: number, range: CockpitRange) {
 }
 
 function collectUsage({ history, cost, owner }: ReturnType<typeof usageSourceBindings>, range: CockpitRange,
-    instant: number, rangeDay: Date, slots: readonly Slot[]) {
+    instant: number, rangeDay: Date, slots: readonly Slot[], counted: boolean) {
   const bars = slots.map(() => zero());
   const totals = new Map<string, UsageCount>();
   const trendSize = range === 'today' ? 24 : range === '7d' ? 7 : 30;
@@ -78,8 +86,11 @@ function collectUsage({ history, cost, owner }: ReturnType<typeof usageSourceBin
     trend[index] += tokens;
     trends.set(key, trend);
   }
-  const daily = cost?.daily ?? history?.daily ?? [];
-  const hourly = cost?.hourly ?? history?.hourly ?? [];
+  // Today's buckets are dated in the zone the engine counted in and cannot be re-dated here: they are today's only on
+  // the day the page is showing.
+  const dated = range !== 'today' || counted;
+  const daily = dated ? cost?.daily ?? history?.daily ?? [] : [];
+  const hourly = dated ? cost?.hourly ?? history?.hourly ?? [] : [];
   function record(total: Map<string, UsageCount>, source: string, value: UsageCount) {
     const ref = owner(source);
     if (!ref) return;
@@ -125,12 +136,14 @@ export function subscriptionUsageTotals(data: WireCockpitData | undefined, rows:
   const { values } = quotaUsageView(data, rows, currentDay, range);
   const bindings = usageSourceBindings(data, rows);
   const { history, cost } = bindings;
+  // Without a counted day the fallback buckets are not known to belong to the day shown.
+  if (!currentDay) return values;
   // Older packaged engines send source buckets without per-subscription totals. Keep the verified fallback for
   // those replies. A newer engine's explicit missing state is authoritative, even if it also sends buckets.
   const reported = new Set(history?.subscriptions.filter(binding => binding.usage).map(binding => binding.subscriptionRef));
   if (!history?.subscriptions.some(binding => !reported.has(binding.subscriptionRef))) return values;
   const now = new Date(instant);
-  const { totals } = collectUsage(bindings, range, instant, now, usageSlots(now, range, locale, false));
+  const { totals } = collectUsage(bindings, range, instant, now, usageSlots(now, range, locale, false), currentDay);
   for (const [id, count] of totals) {
     if (reported.has(id)) continue;
     values.set(id, { tokens: count.tokens, unit: cost ? 'total' : 'output', usd: count.priced > 0 ? count.usd : null });
@@ -151,10 +164,10 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   const { cost } = bindings;
   const currentDay = sameLocalDay(now, delivery);
   // Model totals have no per-day breakdown. Retain their original chart and share denominator until a fresh delivery.
-  const retained = !!selected && !!cost && range !== 'today' && !currentDay;
+  const retained = !!selected && !!cost && range !== 'today' && !currentDay && Number.isFinite(deliveredAt);
   const rangeDay = retained ? delivery : now;
   const slots = usageSlots(rangeDay, range, locale, retained);
-  const { bars, totals, trends, trendSize, recordTrend, owner } = collectUsage(bindings, range, instant, rangeDay, slots);
+  const { bars, totals, trends, trendSize, recordTrend, owner } = collectUsage(bindings, range, instant, rangeDay, slots, currentDay);
 
   const total = zero();
   for (const value of totals.values()) add(total, value);

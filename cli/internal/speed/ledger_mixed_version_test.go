@@ -5,13 +5,14 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 )
 
-// Mixed versions on one profile (audit A02): the app bundles the v0.5.82 engine
-// (desktop/native/consent-cli-pin.json) and shares perf.json and daily-long.json with a newer standalone CLI.
-// Until every pin names an engine that reads schema 2, this build must leave both files readable by v0.5.82.
+// Mixed versions on one profile (audit A02, then #1641 ZC-1b). This build writes schema 3: perf.json holds the
+// permanent unbind mark of a ZCode session, which an older engine would drop on its next write. The older loaders
+// below must refuse both ledgers, so those engines neither read nor write them.
 
 // v0582LoadPerf and v0582LoadLong are the loaders of v0.5.82, copied from cli/internal/speed/perf.go
 // (loadPerfUpTo) and daily.go (LoadLong) at tag v0.5.82 (splitZCodeV1 and splitZCodeDaily are unchanged since).
@@ -35,12 +36,30 @@ func v0582LoadLong(b []byte) (l LongLedger, ok bool) {
 	return l, true
 }
 
-// writeSchema sets the schema this build writes for one test (ledgerWriteSchema).
-func writeSchema(t *testing.T, v int) {
+// v0589Accepts is the schema check both loaders share at tags v0.5.83 to v0.5.89: they read 1 and 2 and write 1
+// back, so schema 2 does not stop them.
+func v0589Accepts(b []byte) bool {
+	var l struct {
+		SchemaVersion int       `json:"schemaVersion"`
+		Since         time.Time `json:"since"`
+	}
+	return json.Unmarshal(b, &l) == nil && (l.SchemaVersion == 1 || l.SchemaVersion == 2) && !l.Since.IsZero()
+}
+
+// assertOlderEnginesRefuse: neither generation of older engine reads, and so overwrites, either ledger.
+func assertOlderEnginesRefuse(t *testing.T, cache string) {
 	t.Helper()
-	old := ledgerWriteSchema
-	ledgerWriteSchema = v
-	t.Cleanup(func() { ledgerWriteSchema = old })
+	for _, p := range []string{PerfPath(cache), LongPath(cache)} {
+		if v := schemaOf(t, p); v != LedgerSchema || v0589Accepts(mustRead(t, p)) {
+			t.Fatalf("%s is schema %d: an engine up to v0.5.89 reads it and writes it back without the unbind mark", filepath.Base(p), v)
+		}
+	}
+	if _, ok := v0582LoadPerf(mustRead(t, PerfPath(cache))); ok {
+		t.Fatal("v0.5.82 reads perf.json")
+	}
+	if _, ok := v0582LoadLong(mustRead(t, LongPath(cache))); ok {
+		t.Fatal("v0.5.82 reads daily-long.json")
+	}
 }
 
 // zcodeInput sums the stored ZCode input of the live rows and of the long ledger's days.
@@ -102,82 +121,89 @@ func seedV0582(t *testing.T, cache string) {
 	}
 }
 
-// The audit scenario: the profile holds what the app's v0.5.82 engine wrote; this build (the newer standalone CLI)
-// observes more ZCode usage into it; the v0.5.82 engine must still read the result, without splitting anything again.
-func TestV0582EngineReadsLedgersAfterThisWriter(t *testing.T) {
-	utc(t)
-	cache, home := t.TempDir(), t.TempDir()
-	seedV0582(t, cache)
-	assertV0582Reads(t, cache, 10) // the fixture as written
-	db := sqliteDB(t, ZCodeDB(home), zcodeUsageSchema)
-	exec(t, db, `INSERT INTO model_usage VALUES ('b','s','glm-5.4',?,?,?,?,?,?)`, ms(t0.Add(time.Minute)), ms(t0.Add(time.Minute+time.Second)), 50, 1000, 990, 0)
-	if err := ObserveZCode(cache, home, Ingest{}, t0.Add(2*time.Minute)); err != nil {
-		t.Fatal(err)
-	}
-	if v := schemaOf(t, PerfPath(cache)); v != 1 {
-		t.Fatalf("perf.json written as schema %d while the pinned engine reads only 1", v)
-	}
-	assertV0582Reads(t, cache, 20) // 10 saved + 10 new, nothing split twice
-	// And this build still reads what it wrote, without a second split.
-	perf, ok := LoadPerf(cache)
-	long, lok := LoadLong(cache)
-	if !ok || !lok {
-		t.Fatal("this build refuses its own ledgers")
-	}
-	if live, daily := zcodeInput(perf, long); live != 20 || daily != 20 {
-		t.Fatalf("this build reads live %d, daily %d, want 20", live, daily)
+// What v0.5.82 wrote (schema 1), and the same ledgers stamped schema 2, move to this build's schema on the next
+// observation: the saved ZCode usage is kept and never split again, and the older engines refuse the result.
+func TestOlderLedgersMoveToThisSchemaAndOlderEnginesRefuseThem(t *testing.T) {
+	for _, from := range []int{1, 2} {
+		t.Run(strconv.Itoa(from), func(t *testing.T) {
+			utc(t)
+			cache, home := t.TempDir(), t.TempDir()
+			seedV0582(t, cache)
+			assertV0582Reads(t, cache, 10) // the fixture as written
+			for _, p := range []string{PerfPath(cache), LongPath(cache)} {
+				var m map[string]any
+				if json.Unmarshal(mustRead(t, p), &m) != nil {
+					t.Fatal("fixture unreadable")
+				}
+				m["schemaVersion"] = from
+				b, _ := json.Marshal(m)
+				os.WriteFile(p, b, 0o600)
+			}
+			db := sqliteDB(t, ZCodeDB(home), zcodeUsageSchema)
+			exec(t, db, `INSERT INTO model_usage VALUES ('b','s','glm-5.4',?,?,?,?,?,?)`, ms(t0.Add(time.Minute)), ms(t0.Add(time.Minute+time.Second)), 50, 1000, 990, 0)
+			if err := ObserveZCode(cache, home, Ingest{}, t0.Add(2*time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+			assertOlderEnginesRefuse(t, cache)
+			perf, ok := LoadPerf(cache)
+			long, lok := LoadLong(cache)
+			if live, daily := zcodeInput(perf, long); !ok || !lok || live != 20 || daily != 20 { // 10 saved + 10 new
+				t.Fatalf("this build reads live %d, daily %d (ok %v, %v), want 20", live, daily, ok, lok)
+			}
+		})
 	}
 }
 
-// A profile a main build between #1577 and this change already stamped schema 2 is written back as 1 on the next
-// observation, so the app's v0.5.82 engine reads it again; its ZCode usage is not split a second time.
-func TestSchema2LedgersAreRestampedForTheV0582Engine(t *testing.T) {
-	utc(t)
-	cache, home := t.TempDir(), t.TempDir()
-	seedV0582(t, cache)
-	for _, p := range []string{PerfPath(cache), LongPath(cache)} {
-		b, _ := os.ReadFile(p)
-		var m map[string]any
-		if json.Unmarshal(b, &m) != nil {
-			t.Fatal("fixture unreadable")
-		}
-		m["schemaVersion"] = 2
-		b, _ = json.Marshal(m)
-		os.WriteFile(p, b, 0o600)
-	}
-	if _, ok := v0582LoadPerf(mustRead(t, PerfPath(cache))); ok {
-		t.Fatal("setup: v0.5.82 should refuse a schema 2 perf.json")
-	}
-	db := sqliteDB(t, ZCodeDB(home), zcodeUsageSchema)
-	exec(t, db, `INSERT INTO model_usage VALUES ('b','s','glm-5.4',?,?,?,?,?,?)`, ms(t0.Add(time.Minute)), ms(t0.Add(time.Minute+time.Second)), 50, 1000, 990, 0)
-	if err := ObserveZCode(cache, home, Ingest{}, t0.Add(2*time.Minute)); err != nil {
-		t.Fatal(err)
-	}
-	assertV0582Reads(t, cache, 20)
-}
-
-// After the flip (ledgerWriteSchema 2, a later release) the same profile is written as schema 2, which v0.5.82
-// refuses by design: that release must wait until no supported pin names an engine older than v0.5.83.
-func TestAfterTheFlipV0582RefusesTheLedgers(t *testing.T) {
-	utc(t)
-	writeSchema(t, 2)
-	cache, home := t.TempDir(), t.TempDir()
-	seedV0582(t, cache)
-	db := sqliteDB(t, ZCodeDB(home), zcodeUsageSchema)
-	exec(t, db, `INSERT INTO model_usage VALUES ('b','s','glm-5.4',?,?,?,?,?,?)`, ms(t0.Add(time.Minute)), ms(t0.Add(time.Minute+time.Second)), 50, 1000, 990, 0)
-	if err := ObserveZCode(cache, home, Ingest{}, t0.Add(2*time.Minute)); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := v0582LoadPerf(mustRead(t, PerfPath(cache))); ok {
-		t.Fatal("v0.5.82 reads a schema 2 perf.json")
-	}
-	if _, ok := v0582LoadLong(mustRead(t, LongPath(cache))); ok {
-		t.Fatal("v0.5.82 reads a schema 2 daily-long.json")
-	}
-	perf, _ := LoadPerf(cache)
-	long, _ := LoadLong(cache)
-	if live, daily := zcodeInput(perf, long); live != 20 || daily != 20 {
-		t.Fatalf("migration to schema 2 split again: live %d, daily %d, want 20", live, daily)
+// #1641 ZC-1b: usage read while no account was verified stays under no account for good. The mark that says so is in
+// a ledger no older engine can rewrite, and a session an older engine recorded, which has no mark, is treated as marked.
+func TestZC1bUnboundSessionSurvivesOlderEngines(t *testing.T) {
+	const ref = "aaaaaaaaaaaaaaaa"
+	for _, olderWrote := range []bool{false, true} {
+		t.Run(map[bool]string{false: "this engine read it", true: "an older engine read it"}[olderWrote], func(t *testing.T) {
+			utc(t)
+			cache, home := t.TempDir(), t.TempDir()
+			seedPerf(t, cache, t0.Add(-time.Minute))
+			db := sqliteDB(t, ZCodeDB(home), zcodeUsageSchema)
+			add := func(id, session string, at time.Time, output int) {
+				exec(t, db, `INSERT INTO model_usage VALUES (?,?,'glm-5.4',?,?,?,?,?,?)`, id, session, ms(at), ms(at.Add(time.Second)), output, 1000, 990, 0)
+			}
+			add("a", "old", t0, 50)
+			if err := ObserveZCode(cache, home, Ingest{}, t0.Add(10*time.Second)); err != nil { // no verified account
+				t.Fatal(err)
+			}
+			if olderWrote {
+				// The file as v0.5.89 writes it: schema 1 and no mark.
+				l := readPerfFile(t, cache)
+				l.SchemaVersion = 1
+				for i := range l.Sessions {
+					l.Sessions[i].Unbound = false
+				}
+				writePerfFile(t, cache, l)
+			} else {
+				assertOlderEnginesRefuse(t, cache)
+			}
+			// The account is verified with no route file touched: the cutoff is before the first request.
+			add("b", "old", t0.Add(time.Hour), 500)
+			add("c", "fresh", t0.Add(time.Hour), 7)
+			if err := ObserveZCode(cache, home, Ingest{Subscription: ref, SubscriptionSince: t0.Add(-time.Hour)}, t0.Add(2*time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+			l, _ := LoadPerf(cache)
+			got := map[int64]string{}
+			for _, s := range l.Sessions {
+				var n int64
+				for _, d := range s.Days {
+					n += d.ObservedOutputTokens
+				}
+				got[n] = s.SubscriptionRef
+			}
+			if r, ok := got[550]; !ok || r != "" {
+				t.Fatalf("usage read with no verified account is filed under %q (present %v): %v", r, ok, got)
+			}
+			if got[7] != ref {
+				t.Fatalf("a fresh session does not bind: %v", got)
+			}
+		})
 	}
 }
 

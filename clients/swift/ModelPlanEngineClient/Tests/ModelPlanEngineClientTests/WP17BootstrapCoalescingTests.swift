@@ -20,6 +20,15 @@ private actor BootstrapRetryGate {
     func release() { released = true }
 }
 
+/// Names the step an error leaves from and whether the test's own task was cancelled, then rethrows it unchanged. XCTest
+/// prints only the error, with a source line that can belong to another task.
+private func step(_ name: String, file: StaticString = #filePath, line: UInt = #line, _ body: () async throws -> Void) async throws {
+    do { try await body() } catch {
+        XCTFail("step '\(name)' ended with \(error); test task cancelled: \(Task.isCancelled)", file: file, line: line)
+        throw error
+    }
+}
+
 /// WP-17 (cold start): `EngineDockMenuComposition.start()` asks for the rows and the consent facts right after
 /// `start()`, while the session's own bootstrap has already asked for both. Each duplicate was a second request and a
 /// second ordered delivery to wait for. Now a caller with no deadline of its own is answered by the bootstrap request.
@@ -81,6 +90,54 @@ extension RealBinaryTests {
         _ = try await rows.value
         try await eventually { await probe.rowCount() > 0 }
         XCTAssertTrue(client.isCurrent(context), "the retry succeeds on the original session")
+    }
+
+    func testBootstrapTimeoutThenBusyRetryRecoversTheFirstRows() async throws {
+        let home = try home()
+        let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../tests/fixtures/rows-startup-timeout.py").standardizedFileURL
+        let probe = EventProbe()
+        var runtime = ClientRuntime()
+        runtime.requestTimeout = .seconds(2)
+        let client = ProcessEngineClient(configuration: configuration(script, home: home), consumer: probe, runtime: runtime)
+        let release = home.appendingPathComponent("rows-release")
+        addTeardownBlock {
+            try? Data().write(to: release)
+            await client.stop()
+        }
+
+        let context = try await client.start()
+        let first = Task { try await client.subscribeRows(timeout: nil) }
+        try await step("bootstrap timeout") {
+            try await eventually { await client.coalescedRequests == 1 }
+            do {
+                _ = try await first.value
+                XCTFail("the coalesced bootstrap request must time out")
+            } catch EngineClientError.deadlineExceeded(.cancelled) {}
+        }
+
+        try await step("busy retry") {
+            do {
+                _ = try await client.subscribeRows(timeout: nil)
+                XCTFail("the first retry must receive busy")
+            } catch EngineClientError.rpc(let code, let errorContext) {
+                XCTAssertEqual(code, WireErrorCode.busy)
+                XCTAssertEqual(errorContext.sessionId, context.sessionID)
+            }
+        }
+
+        try await step("background retry") {
+            let success = home.appendingPathComponent("rows-success-request")
+            try await eventually({ FileManager.default.fileExists(atPath: success.path) }, timeout: 4)
+            XCTAssertEqual(try String(contentsOf: success, encoding: .utf8), context.sessionID)
+            let rowsBeforeRelease = await probe.rowCount()
+            XCTAssertEqual(rowsBeforeRelease, 0)
+        }
+        try await step("first rows") {
+            try Data().write(to: release)
+            try await eventually { await probe.rowCount() == 1 }
+        }
+        XCTAssertTrue(client.isCurrent(context), "the successful subscription belongs to the original session")
     }
 
     func testBootstrapRecoversAfterTheCoalescedFallbackAlsoReturnsBusy() async throws {
