@@ -59,6 +59,8 @@ type PerfLedger struct {
 	subscriptionSince time.Time                                              // while observing: work started earlier does not take subscription (ZC-1)
 	cleared           Cleared                                                // while observing: the clear boundaries (cleared.go)
 	zsplit            bool                                                   // saved ZCode /1 usage was normalised on load: the next write keeps it
+
+	recordedDeferredLink bool // this scan must commit its omission proofs together with its cursor
 }
 
 // ShedDay: the newest local day of which a size limit removed a row of source. The day's counts cannot tell: the rows
@@ -330,6 +332,9 @@ func observePerf(cache string, now time.Time, in Ingest, f func(*PerfLedger) boo
 	roll := rollup(l.Rows, "") // before pruning, so days perf.json lets go are kept in daily-long.json
 	b := l.prune(now)
 	if b == nil {
+		if l.recordedDeferredLink {
+			return errors.New("performance ledger is full; OpenCode deferred requests will be retried")
+		}
 		// nothing fits under the load limit: keep the old file rather than write one the loader would refuse.
 		// Normalised ZCode usage still reaches the long ledger, which is not bound by that limit.
 		if l.zsplit {
