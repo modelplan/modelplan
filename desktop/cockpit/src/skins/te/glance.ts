@@ -63,8 +63,10 @@ export function glanceResetDeadline(c: TE) {
   return Math.min(...times, Infinity);
 }
 
+const GLANCE_TAPE_RANGE = '7d';
+
 function nextEventLine(c: TE, rows: readonly QuotaRow[], selected: QuotaRow | undefined, now: number) {
-  const locale = c.appearance.locale, words = teGlanceConclusion[locale], end = now + tapeSpan('30d');
+  const locale = c.appearance.locale, words = teGlanceConclusion[locale], end = now + tapeSpan(GLANCE_TAPE_RANGE);
   const scope = selected ? [selected] : rows;
   if (scope.every(row => row.failed)) return html(teQuotaWords[locale].failedAll);
   const events: QuotaEvent[] = [];
@@ -106,7 +108,7 @@ function nextEventLine(c: TE, rows: readonly QuotaRow[], selected: QuotaRow | un
     return html(restore ? words.earliest(c.local(restore.row.row.name), stamp(restore)) : words.unavailable);
   }
   if (!ordered.length) {
-    return html(words.none(teTapeWords[locale][c.range === 'today' ? 'today' : c.range === '7d' ? 'sevenDays' : 'thirtyDays'], c.range === 'today'));
+    return html(words.none(teTapeWords[locale].sevenDays, false));
   }
   const priority = (event: QuotaEvent) => event.kind === 'announced' ? 2 : event.kind === 'forecast' ? 1 : 0;
   const event = ordered.filter(candidate => candidate.at - ordered[0].at <= HOUR / 4)
@@ -126,7 +128,7 @@ function nextEventLine(c: TE, rows: readonly QuotaRow[], selected: QuotaRow | un
 /** D757: the compact screen has one next event and a read-only strip for the open bank. */
 export function glanceConclusion(c: TE, selected: QuotaRow | undefined, visible: QuotaRow[], now: number) {
   const heading = `<h2 data-role="glance-conclusion" class="te-glance-conclusion">${nextEventLine(c, c.rows, selected, now)}</h2>`;
-  return heading + (c.model ? tapeHTML(c.model.data, visible, selected, now, c.range, c.appearance.locale,
+  return heading + (c.model ? tapeHTML(c.model.data, visible, selected, now, GLANCE_TAPE_RANGE, c.appearance.locale,
     c.local, undefined, row => rowBrand(c, row)) : '');
 }
 

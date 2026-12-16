@@ -57,6 +57,7 @@ export interface TE {
   /** Set by the knob wiring: ends a held knob gesture. */
   endKnobDrag?: () => void;
   tapeOffset: number;
+  tapeBaseRange: CockpitRange | null;
   tapeHover: number | null;
   tapeTimer: Animation | undefined;
   tapeDrag: number | null;
@@ -102,7 +103,7 @@ export function createTE(root: HTMLElement, actions: CockpitActions, form: TEFor
     range: INITIAL_RANGE, model: null, detected: [], managedSubscriptions: false, formMotion: undefined, screenMotion: undefined, screenPage: 0,
     active: false, page: 0, scope: 'all', alerts: false, more: false, hostScope: 'all', hostScopeRevision: 0, engineBusy: false, gap: null,
     modelID: '', preview: null, holdingDial: false, tapeOffset: 0, tapeHover: null, tapeTimer: undefined,
-    tapeDrag: null, widgetTapeMinute: null, note: '', noteTimer: undefined,
+    tapeDrag: null, tapeBaseRange: null, widgetTapeMinute: null, note: '', noteTimer: undefined,
     rows: [], models: [],
     screen: undefined as unknown as HTMLElement, top: undefined as unknown as HTMLElement, lower: undefined as unknown as HTMLElement,
     tour: undefined as unknown as ReturnType<typeof mountTETour>, subKeys: [], modelButtons: [], pages: undefined as unknown as TEPages,

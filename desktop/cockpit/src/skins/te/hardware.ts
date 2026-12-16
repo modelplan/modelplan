@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import type { HardwareDisabledPart, HardwareFocus, HardwareFrame, HardwareInput, HardwareInputEvent, HardwareLamp, HardwareLegend, HardwareTier } from '../../../generated/hardware.js';
 import { COCKPIT_RANGES } from '../../range.js';
+import { armTapeReturn } from './tape-input.js';
 import { teHardwareWords } from '../../strings/te/hardware.js';
 import { effortMark } from './dot.js';
 import { dialModel, keyInput } from './input.js';
@@ -216,7 +217,7 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
         return true;
       case 'slider': {
         const range = COCKPIT_RANGES[event.position];
-        if (event.phase === 'committed' && range && range !== c.range && c.active && !locked()) c.act(range);
+        if (event.phase === 'committed' && range && (range !== c.range || c.tapeBaseRange !== null) && c.active && !locked()) c.act(range);
         return true;
       }
       case 'key': if (c.active) press(event); return true;
@@ -255,7 +256,10 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
       applying = true;
       let applied = false;
       try { applied = apply(input.event); } finally { applying = false; }
-      if (applied) emit(input);
+      if (applied) {
+        if (input.event.kind !== 'focusChanged') armTapeReturn(c);
+        emit(input);
+      }
       return applied;
     },
     changed() {

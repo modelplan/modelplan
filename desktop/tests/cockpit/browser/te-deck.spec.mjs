@@ -726,7 +726,7 @@ test('D772: the 30-day strip ports D24 weekly fills and recovery markers', async
     runsOutAt: at(2), pace: 'tight', basis: 'recent-rate', observedAt: now.toISOString() }];
   expect(await receive('display', { data })).toBe(true);
   const tape = page.locator('[data-role=quota-tape]');
-  await expect(tape.locator('[data-role=tape-day]')).toHaveText(['30d', '11/11', '11/18', '11/25', '12/2']);
+  await expect(tape.locator('[data-role=tape-day]')).toHaveText(['30d', '11/09', '11/16', '11/23', '11/30']);
   const codexLane = tape.locator('[data-role=tape-lane]').filter({ hasText: 'Codex' });
   const claudeLane = tape.locator('[data-role=tape-lane]').filter({ hasText: 'Claude Code' });
   const cursorLane = tape.locator('[data-role=tape-lane]').filter({ hasText: 'Cursor' });
@@ -1190,16 +1190,16 @@ test('TE Quota names the full six subscriptions while its rows and tape are page
 test.describe('signed D24 shared controls', () => {
   test.use({ timezoneId: 'UTC' });
 
-  test('uses centred Chinese tape days and parks the empty dial upright', async ({ page }) => {
+  test('uses midnight Chinese tape days and parks the empty dial upright', async ({ page }) => {
     const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', locale: 'zh-CN', reduceMotion: true } });
     const data = readings();
     data.details.recentSessions = [];
     expect(await receive('display', { data })).toBe(true);
     await page.locator('[data-role=te-range-key][data-act="7d"]').press('Enter');
     const days = page.locator('[data-role=tape-day]:not(:first-child)');
-    await expect(days).toHaveText(['四', '五', '六', '日', '一', '二']);
+    await expect(days).toHaveText(['四', '五', '六', '日', '一', '二', '三']);
     expect(await days.evaluateAll(nodes => nodes.map(node => Number.parseFloat(node.dataset.tapeLeft))))
-      .toEqual([14.286, 28.571, 42.857, 57.143, 71.429, 85.714]);
+      .toEqual([7.143, 21.429, 35.714, 50, 64.286, 78.571, 92.857]);
     const dial = page.locator('[data-role=te-dial]');
     await expect(dial).toBeDisabled();
     await expect(page.locator('[data-role=te-detent].current')).toHaveCount(0);
@@ -1231,15 +1231,15 @@ test('D703: the quota tape uses vendor lanes, follows paging and can be scrubbed
   await expect.poll(widgetTimes).toEqual([preview, 'now']);
   await tape.press('ArrowRight');
   await expect.poll(widgetTimes).toEqual([preview, 'now', preview]);
-  // Verify the four-second timer and let its real finish handler run without waiting on the headless compositor.
+  // Verify the idle timer and let its real finish handler run without waiting on the headless compositor.
   const timerDuration = await page.locator('[data-role=te-screen]').evaluate(screen => {
-    const timer = screen.getAnimations().find(animation => animation.effect?.getTiming().duration === 4000);
+    const timer = screen.getAnimations().find(animation => animation.effect?.getTiming().duration === 60_000);
     if (!timer) return null;
     const duration = timer.effect.getTiming().duration;
     timer.finish();
     return duration;
   });
-  expect(timerDuration).toBe(4000);
+  expect(timerDuration).toBe(60_000);
   await expect.poll(widgetTimes).toEqual([preview, 'now', preview, 'now']);
   await expect(page.getByRole('button', { name: 'Back to now' })).toHaveCount(0);
   await tape.press('ArrowRight');

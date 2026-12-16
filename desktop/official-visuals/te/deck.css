@@ -387,7 +387,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
   border-top:1px solid var(--te-empty); touch-action:none; cursor:ew-resize }
 .te-deck .te-tape-days { position:relative; top:-.5px; height:14px; margin-left:74px; margin-right:6px; color:var(--te-muted) }
 .te-deck .te-tape-days span { position:absolute; transform:translateX(-50%); white-space:nowrap }
-.te-deck .te-tape-days span:first-child { left:-74px!important; transform:none }
+.te-deck .te-time:not([data-range=today]) .te-tape-days span:first-child { left:-74px!important; transform:none }
 .te-deck .te-tape-lane { display:grid; grid-template-columns:74px minmax(0,1fr); height:12px; align-items:center }
 .te-deck .te-tape-lane > span { color:var(--te-muted); white-space:nowrap; position:relative; top:-3px }
 .te-deck .te-tape-track { height:7px; position:relative; top:-2.5px }
@@ -420,7 +420,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 /* Time tape (designer, #1879): the line and the white bar run x 114-550; the content keeps its place. */
 .te-deck:not([data-form=glance]) .te-time { margin-left:-24px; margin-right:1px; padding-left:24px }
 .te-deck:not([data-form=glance]) .te-tape-days { margin-left:72px }
-.te-deck:not([data-form=glance]) .te-tape-days span:first-child { left:-72px!important }
+.te-deck:not([data-form=glance]) .te-time:not([data-range=today]) .te-tape-days span:first-child { left:-72px!important }
 .te-deck:not([data-form=glance]) .te-tape-lane { grid-template-columns:72px minmax(0,1fr) }
 .te-deck:not([data-form=glance]) .te-tape-overlay { left:98px }
 .te-deck .te-tape-overlay .te-tape-now { left:0; width:1px; height:100%; background:var(--te-accent); pointer-events:auto }
@@ -787,7 +787,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck[data-form=glance] .te-glance-conclusion span[data-estimate=true] { color:var(--te-muted) }
 .te-deck[data-form=glance] .te-time[data-read-only] { position:absolute; top:28px; left:0; right:14px; margin:0; padding:0; border:0; touch-action:auto; cursor:default }
 .te-deck[data-form=glance] .te-tape-days { margin-left:44px; height:20px }
-.te-deck[data-form=glance] .te-tape-days span:first-child { left:-30px!important }
+.te-deck[data-form=glance] .te-time:not([data-range=today]) .te-tape-days span:first-child { left:-30px!important }
 .te-deck[data-form=glance] .te-tape-lane { grid-template-columns:44px minmax(0,1fr) }
 .te-deck[data-form=glance] .te-tape-lane > span { overflow:hidden; text-overflow:ellipsis }
 .te-deck[data-form=glance] .te-tape-lane .te-vendor { width:10px; height:10px; margin-left:18px; vertical-align:middle }

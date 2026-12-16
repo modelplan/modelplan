@@ -7,8 +7,8 @@ import { gapStart } from './pages/quota.js';
 import { moveForm, snapshotGlass, wipePage } from './screen.js';
 import { after, focusElement } from './state.js';
 import type { TE } from './state.js';
-import { resetTape, scrub } from './tape-input.js';
-import { tapeStep } from './tape.js';
+import { armTapeReturn, resetTape, scrub, widenTape } from './tape-input.js';
+import { tapeSpan, tapeStep } from './tape.js';
 
 const navigationKeys = new Set(['Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', ' ', 'Enter']);
 
@@ -96,7 +96,13 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
       c.page = (c.page + 1) % Math.max(1, Math.ceil(count / PAGE_SIZE));
     }
   } else if (COCKPIT_RANGES.includes(action as CockpitRange)) {
-    resetTape(c); c.range = action as CockpitRange; c.actions.action('rangeSelect', c.range); c.preview = null;
+    const range = action as CockpitRange;
+    c.tapeBaseRange = null;
+    c.range = range;
+    if (c.tapeOffset > tapeSpan(range)) resetTape(c);
+    else armTapeReturn(c);
+    c.actions.action('rangeSelect', range);
+    c.preview = null;
   } else if (/^page[0-3]$/.test(action)) {
     if (c.screenPage === 3 && action === 'page3') c.pages.models.onReselect();
       else c.pages.models.onLeave();
@@ -236,8 +242,11 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
   } else if (key === 'arrowleft' || key === 'arrowright') {
     if (c.glance) return;
     const direction = key === 'arrowright' ? 1 : -1;
-    if (target.closest('[data-role=quota-tape]')) scrub(c, c.tapeOffset + direction * tapeStep(c.range) * (event.shiftKey ? 4 : 1));
-    else stepDial(c, direction);
+    if (target.closest('[data-role=quota-tape]')) {
+      if (direction > 0 && event.shiftKey && c.tapeOffset === tapeSpan(c.range)) {
+        if (!event.repeat && widenTape(c)) scrub(c, c.tapeOffset);
+      } else scrub(c, c.tapeOffset + direction * tapeStep(c.range) * (event.shiftKey ? 4 : 1));
+    } else stepDial(c, direction);
   }
   else if (event.altKey && key === 'arrowdown') c.act('next');
   else if (key === 'arrowdown' || key === 'arrowup') {
@@ -294,7 +303,7 @@ export function wireInput(c: TE) {
     const button = event.target.closest<HTMLButtonElement>('[data-act]') ?? lcdRowKey(c, event.target);
     if (button?.disabled || !button?.dataset.act) return;
     // D24 handles pointer selection on down. Keep the button's keyboard and AT click path.
-    if (button.dataset.role === 'te-range-key' && event.detail !== 0) return;
+    if (activatesOnPress(button) && event.detail !== 0) return;
     if (!c.keyPress.has(button)) { pressKey(c, button); releaseKey(c, button); }
     if (button.dataset.act === 'tape-note') {
       c.noteTimer?.cancel(); c.note = button.dataset.tip ?? '';
@@ -330,7 +339,8 @@ export function wireInput(c: TE) {
     }
   }, { passive: false, signal: c.abort.signal });
   let drag: { pointer: number; x: number; y: number; centerX: number; centerY: number; scale: number;
-    initial: number; model: string; subject: string; moved: boolean; hold?: Animation } | null = null;
+    initial: number; model: string; subject: string; moved: boolean; hold?: Animation;
+    rim: boolean; lastX: number; lastY: number; frozen: boolean; detent: number; travel: number } | null = null;
   /** What the knob turns: the page has moved on when this differs from where the drag began. */
   const subject = () => JSON.stringify([c.scope, c.modelID, dialModel(c)?.current ?? null]);
   const refreshed = c.refresh;
@@ -354,8 +364,12 @@ export function wireInput(c: TE) {
     if (initial < 0) return;
     event.stopPropagation();
     event.preventDefault();
-    drag = { pointer: event.pointerId, x: event.clientX, y: event.clientY, centerX: rect.x + rect.width / 2,
-      centerY: rect.y + rect.height / 2, scale: rect.width / dial.offsetWidth || 1, initial, model: c.modelID, subject: subject(), moved: false };
+    const centerX = rect.x + rect.width / 2, centerY = rect.y + rect.height / 2;
+    const scale = rect.width / dial.offsetWidth || 1;
+    const x = event.clientX - centerX, y = event.clientY - centerY;
+    drag = { pointer: event.pointerId, x: event.clientX, y: event.clientY, centerX, centerY, scale,
+      initial, model: c.modelID, subject: subject(), moved: false, rim: Math.hypot(x, y) >= 12 * scale,
+      lastX: x, lastY: y, frozen: false, detent: initial, travel: initial };
     dial.setPointerCapture(event.pointerId);
     if (c.preview) drag.hold = after(c, dial, 260, () => {
       if (!drag || drag.moved || !canTurn() || drag.model !== c.modelID) return;
@@ -372,7 +386,27 @@ export function wireInput(c: TE) {
     drag.hold?.cancel();
     const key = dialModel(c);
     const levels = key?.ladder?.efforts ?? [];
-    const next = levels[Math.min(levels.length - 1, Math.max(0, drag.initial + Math.round((dx - dy) / 26)))];
+    if (drag.rim) {
+      const x = event.clientX - drag.centerX, y = event.clientY - drag.centerY;
+      const { lastX, lastY } = drag;
+      drag.lastX = x; drag.lastY = y;
+      const moveX = x - lastX, moveY = y - lastY;
+      const lengthSquared = moveX * moveX + moveY * moveY;
+      if (!lengthSquared) return;
+      // As in the prototype, a chord through the centre re-bases the grip instead of adding half a turn.
+      const closest = Math.max(0, Math.min(1, -(lastX * moveX + lastY * moveY) / lengthSquared));
+      if (drag.frozen || Math.hypot(lastX + closest * moveX, lastY + closest * moveY) <= 6 * drag.scale) {
+        drag.frozen = Math.hypot(x, y) < 10 * drag.scale;
+        return;
+      }
+      const delta = (Math.atan2(x, -y) - Math.atan2(lastX, -lastY) + 3 * Math.PI) % (2 * Math.PI) - Math.PI;
+      drag.travel = Math.min(levels.length - 1, Math.max(0, drag.travel + delta / (Math.PI / 3)));
+      while (drag.travel - drag.detent >= 0.56) drag.detent++;
+      while (drag.detent - drag.travel >= 0.56) drag.detent--;
+    } else {
+      drag.detent = Math.min(levels.length - 1, Math.max(0, drag.initial + Math.round((dx - dy) / 26)));
+    }
+    const next = levels[drag.detent];
     if (next) previewEffort(c, key, next);
   }, { signal: c.abort.signal });
   dial.addEventListener('pointerup', event => {
@@ -410,13 +444,16 @@ export function wireInput(c: TE) {
   };
 }
 
+const activatesOnPress = (button: HTMLButtonElement) =>
+  button.dataset.role === 'te-range-key' || button.dataset.role === 'te-page-key';
+
 export function wireKeyPress(c: TE) {
   c.root.addEventListener('pointerdown', event => {
     if (!event.isTrusted || event.button !== 0 || !(event.target instanceof Element)) return;
     const button = event.target.closest<HTMLButtonElement>('button.te-key') ?? lcdRowKey(c, event.target);
     if (!button || button.disabled) return;
     pressKey(c, button);
-    if (button.dataset.role === 'te-range-key') c.act(button.dataset.act!, button);
+    if (activatesOnPress(button)) c.act(button.dataset.act!, button);
   }, { signal: c.abort.signal });
   for (const type of ['pointerup', 'pointercancel']) {
     window.addEventListener(type, () => c.root.querySelectorAll<HTMLButtonElement>('button[data-down=true]').forEach(button => releaseKey(c, button)), { signal: c.abort.signal });

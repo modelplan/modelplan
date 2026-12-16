@@ -88,7 +88,7 @@ function monthTrack(windows: QuotaWindow[], markerWindow: QuotaWindow | undefine
       stroke-dasharray="2 2" pointer-events="all" data-tip="${escapeHTML(unavailableTip)}"/>`;
   };
   const mark = (at: number, measured: boolean) => `<line class="te-tape-reset" x1="${x(at)}" x2="${x(at)}" y1="8" y2="10.5"
-      data-tip="${escapeHTML(resetTip(at, measured))}"/>`;
+      data-tip="${escapeHTML(resetTip(at, measured))}"${measured ? ` data-tape-event="${at}"` : ''}/>`;
   let bits = band(now, end, metered);
   if (markerWindow && !metered) {
     let availableFrom = now;
@@ -117,29 +117,37 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
   const span = tapeSpan(range), end = now + span, month = range === '30d' && !compactMark;
   const x = (at: number) => (Math.max(0, Math.min(1, (at - now) / span)) * 100).toFixed(3) + '%';
   const eventStamp = (at: number) => tapeEventTime(locale, at, now).text;
-  const tick = (at: number) => `<span data-role="tape-day" data-tape-left="${x(at)}">${escapeHTML(new Date(at)
-    .toLocaleDateString(locale, compactMark && range === '30d' ? { month: 'numeric', day: 'numeric' } :
-      { weekday: compactMark ? 'short' : teTapeWeekdayWidth[locale] }))}</span>`;
-  const firstTick = new Date(now);
-  // D24 bandHeader19 labels the middle of each following local day.
-  firstTick.setHours(range === '7d' ? 36 : 24, 0, 0, 0);
-  const ticks = [`<span data-role="tape-day" data-tape-left="0%">${compactMark ? review("now") : range === 'today' ? review("today") :
-    range === '7d' ? review("sevenDays") : locale === 'en' ? '30d' : review("thirtyDays")}</span>`];
+  const tick = (at: number, label: string) =>
+    `<span data-role="tape-day" data-tape-left="${x(at)}">${escapeHTML(label)}</span>`;
+  const weekday = (date: Date) => date.toLocaleDateString(locale, { weekday: compactMark ? 'short' : teTapeWeekdayWidth[locale] });
+  const date = new Date(now);
+  date.setHours(0, 0, 0, 0);
+  const lastTick = compactMark ? end : end - span * 14 / 338;
+  const ticks: string[] = [];
   if (range === 'today') {
-    for (let i = 1; i < 4; i++) ticks.push(`<span data-role="tape-day" data-tape-left="${25 * i}%">${escapeHTML(new Date(now + i * 6 * HOUR)
-      .toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hour12: false }))}</span>`);
+    while (date.getTime() < now) date.setHours(date.getHours() + 6);
+    for (; date.getTime() <= lastTick; date.setHours(date.getHours() + 6)) {
+      const label = date.getHours() === 0 ? weekday(date) :
+        date.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+      ticks.push(tick(date.getTime(), label));
+    }
   } else if (month) {
-    // D24 bandHeader19 uses four seven-day ticks at 168, 336, 504 and 672 hours.
-    for (let week = 1; week <= 4; week++) {
-      const date = new Date(now);
-      date.setDate(date.getDate() + week * 7);
-      ticks.push(`<span data-role="tape-day" data-tape-left="${x(now + week * 7 * DAY)}">${date.getMonth() + 1}/${date.getDate()}</span>`);
+    ticks.push(tick(now, locale === 'en' ? '30d' : review('thirtyDays')));
+    date.setDate(date.getDate() + (8 - date.getDay()) % 7);
+    if (date.getTime() <= now) date.setDate(date.getDate() + 7);
+    for (; date.getTime() <= lastTick; date.setDate(date.getDate() + 7)) {
+      const day = String(date.getDate()).padStart(2, '0');
+      ticks.push(tick(date.getTime(), `${date.getMonth() + 1}/${day}`));
     }
   } else {
-    for (const date = firstTick; date.getTime() < end; date.setDate(date.getDate() + 1)) ticks.push(tick(date.getTime()));
+    ticks.push(tick(now, compactMark ? review('now') : review('sevenDays')));
+    date.setHours(compactMark ? 36 : 24);
+    for (; date.getTime() < lastTick; date.setDate(date.getDate() + 1)) ticks.push(tick(date.getTime(), weekday(date)));
   }
   const item = (kind: string, title: string, from: number, to?: number) =>
-    `<span class="te-tape-${kind}" data-tip="${escapeHTML(title)}" data-tape-left="${x(from)}"${to === undefined ? '' : ` data-tape-right="${100 - parseFloat(x(to))}%"`}></span>`;
+    `<span class="te-tape-${kind}" data-tip="${escapeHTML(title)}" data-tape-left="${x(from)}"${
+      to === undefined ? (kind === 'reset' && !compactMark ? ` data-tape-event="${from}"` : '') :
+        ` data-tape-right="${100 - parseFloat(x(to))}%"`}></span>`;
   const announcements = withoutConfirmedAnnouncements(data.details?.resetEvents ?? []);
   const selectedWindows = compactMark ? selected?.windows.slice(0, 3) :
     selected?.windows.filter(window => !month || (window.wire.durationSeconds ?? Infinity) >= DAY / 1000);
@@ -199,7 +207,7 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
       if (compactMark) return item(event.status === 'confirmed' ? 'glance-confirmed' : 'glance-announced', detail, at);
       const diamond = month ? '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1l5 5-5 5-5-5z"/></svg>' : '';
       return `<button type="button" class="te-tape-announced" data-act="tape-note" data-tip="${escapeHTML(detail)}"
-        aria-label="${escapeHTML(detail)}" data-tape-left="${x(at)}">${diamond}</button>`;
+        aria-label="${escapeHTML(detail)}" data-tape-left="${x(at)}" data-tape-event="${at}">${diamond}</button>`;
     }).join('') : '';
     const gapBand = gap?.row === row && (!selected || windows.includes(gap.window)) ?
       item('gap', label + ' · ' + teEdgeWords[locale].gap, now, gap.window.reset) : '';

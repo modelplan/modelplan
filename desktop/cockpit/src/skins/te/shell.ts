@@ -38,6 +38,15 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
   wireKeyPress(c);
   if (port) c.hardware = mountHardware(c, port);
 
+  const replaceModel = (value: DeckModel) => {
+    if (c.model && c.tapeOffset && c.tapeDrag === null) {
+      // Keep the Deck on the instant the Widget already received when a live refresh advances the clock.
+      const offset = c.model.now + c.tapeOffset - value.now;
+      if (offset <= 0) resetTape(c);
+      else c.tapeOffset = offset;
+    }
+    c.model = value;
+  };
   const configure: CockpitView['configure'] = (value, threshold, used, _models, order = [], hidden = [], caution) => {
     c.appearance = value; c.redBelow = threshold; c.yellowBelow = caution; c.showUsed = used === true; setMemberOrder(order); setHiddenMembers(hidden); c.refresh();
   };
@@ -51,7 +60,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
     restoreAcked(ids) { c.reminderMemory.restore(ids); },
     forgetAcked() { c.reminderMemory.forget(); },
     updateAppearance(value, now, threshold, used, all, order, hidden, caution) {
-      if (c.model) c.model = deckModel(c.model.received, now);
+      if (c.model) replaceModel(deckModel(c.model.received, now));
       configure(value, threshold, used, all, order, hidden, caution);
     },
     shell(value: ShellState) {
@@ -65,7 +74,10 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
         resetDial();
         c.preview = null;
       }
-      c.range = nextRange;
+      if (nextRange !== (c.tapeBaseRange ?? c.range)) {
+        resetTape(c);
+        c.range = nextRange;
+      }
       c.scope = nextScope;
       c.hostScope = value.scope; c.hostScopeRevision = revision;
       c.engineBusy = value.busy === true;
@@ -108,7 +120,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
       resetTape(c); c.preview = null; c.more = false; c.alerts = false; c.modelID = ''; c.gap = null;
       c.refresh();
     },
-    tick(now) { if (c.model) { c.model = deckModel(c.model.received, now); c.refresh(); } },
+    tick(now) { if (c.model) { replaceModel(deckModel(c.model.received, now)); c.refresh(); } },
     news(items) { newsClock.host(items); if (c.model) c.refresh(); },
     detected(tools) {
       const selected = c.scope.startsWith('consent:') ? c.scope.slice(8) : '';
@@ -128,7 +140,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
     view,
     hardware: c.hardware,
     render(value: DeckModel) {
-      c.model = value;
+      replaceModel(value);
       c.refresh();
     },
     dispose() { c.abort.abort(); },
