@@ -13,7 +13,9 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/logindex"
+	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/rows"
+	"github.com/modelplan/modelplan/cli/internal/store"
 )
 
 // macrevb-1641-1. Invariant: no ZCode file is opened without a consent check at that moment. The production
@@ -103,6 +105,56 @@ func TestB11ZC7WithdrawnHistoryOpensNoZCodeFile(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestZCodeObserversOpenNoCredentials(t *testing.T) {
+	base := time.Now().UTC().Add(time.Minute)
+	home, cache, put := b11RouteHome(t, "zcode.signin", "global", base)
+	at := base.Add(time.Second)
+	log := filepath.Join(home, ".zcode", "cli", "log", "offline.jsonl")
+	put(log, fmt.Sprintf(
+		`{"timestamp":%q,"event":"turn.started","sessionId":"offline","turnId":"turn"}`+"\n", base.Format(time.RFC3339Nano)))
+	if err := os.Chtimes(log, base, base); err != nil {
+		t.Fatal(err)
+	}
+	ingest := observeForApp(&store.Store{Dir: cache})
+	sample := func(wantLit bool) {
+		t.Helper()
+		admission := consent.Capture()
+		dir := quota.ZCodeLoginDir(home)
+		paths := []string{filepath.Join(dir, "setting.json"), filepath.Join(dir, "config.json"), filepath.Join(dir, "credentials.json")}
+		if _, err := os.Lstat(quota.ManualKeyPath(cache)); err == nil {
+			paths = append(paths, quota.ManualKeyPath(cache))
+		}
+		opened := openWitness(t, paths...)
+		ingest(at)
+		activity := appActivity(cache)(context.Background(), admission, logindex.Ticket{}, at)
+		if paths := opened(); len(paths) != 0 {
+			t.Errorf("ZCode observers opened credentials: %v", paths)
+		}
+		lit := len(activity) == 1 && activity[0].ToolID == "zai" && activity[0].SubscriptionRef == b11Ref
+		if lit != wantLit || !wantLit && len(activity) != 0 {
+			t.Errorf("activity = %+v, want verified ZCode activity = %v", activity, wantLit)
+		}
+	}
+	sample(true)
+
+	// An unrelated key in the shared file must not block a verified sign-in once quota selection
+	// classifies that revision. Before then the observers have no evidence about the pasted Z.ai key.
+	put(quota.ManualKeyPath(cache), `{"schemaVersion":1,"providers":{"opencodego":{"key":"synthetic-go-key"}}}`)
+	sample(false)
+	quota.ProductionPathsWithAdmission(cache, version, consent.Capture())
+	sample(true)
+
+	put(quota.ManualKeyPath(cache), `{"schemaVersion":1,"providers":{"zai":{"key":"synthetic-zai-key","region":"global"}}}`)
+	sample(false)
+	quota.ProductionPathsWithAdmission(cache, version, consent.Capture())
+	sample(false)
+
+	if err := os.Remove(quota.ManualKeyPath(cache)); err != nil {
+		t.Fatal(err)
+	}
+	sample(true)
 }
 
 // openWitness returns the watched files opened since the call.

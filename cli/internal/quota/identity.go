@@ -392,10 +392,11 @@ func zcodeSignInBinding(cache, home string, admission consent.Admission, now tim
 		return zcodeAccountBinding{}
 	}
 	keyAllowed := state.AllowsScope(consent.ScopeZaiAccountUsageAPIKey, mode)
-	if r, decided := state.Tools["zai"]; decided && (!r.Allowed || (zaiRecordChoseSource(r) && !zaiStaleDefaultKeyEnv(r, cache))) {
+	if r, decided := state.Tools["zai"]; decided && (!r.Allowed || (zaiRecordChoseSource(r) &&
+		(!zaiStaleDefaultKeyEnv(r) || zaiManualKeyMayBePresent(cache)))) {
 		return zcodeAccountBinding{}
 	}
-	if keyAllowed && (os.Getenv(nativeReaders["zai"].KeyEnv) != "" || ManualKeyPresent(cache, "zai")) {
+	if keyAllowed && (os.Getenv(nativeReaders["zai"].KeyEnv) != "" || zaiManualKeyMayBePresent(cache)) {
 		return zcodeAccountBinding{}
 	}
 	stamp := zcodeMemoStamp(cache, ZCodeLoginDir(home))
