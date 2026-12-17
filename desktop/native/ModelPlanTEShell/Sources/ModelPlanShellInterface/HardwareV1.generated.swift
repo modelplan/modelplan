@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/te-hardware/v1/hardware.schema.json. Do not edit.
-// Schema SHA-256: e83f07e260e8287ea904c2d8f7e03f722b779b27e14c2b8f11e5080c8bae418c
+// Schema SHA-256: 7783d204a8e55fcda45e8508f293ec9eccbe44246418b28aac4944b6a94e388f
 
 import Foundation
 
@@ -268,6 +268,16 @@ public struct HardwareFocusChanged: Codable, Equatable, Sendable {
   }
 }
 
+public struct HardwareLockedKeyHint: Codable, Equatable, Sendable {
+  public let partId: String
+
+  public init(
+    partId: String
+  ) {
+    self.partId = partId
+  }
+}
+
 public enum HardwareInputEvent: Codable, Equatable, Sendable {
   case commit(HardwareCommit)
   case cancel(HardwareCancel)
@@ -281,9 +291,10 @@ public enum HardwareInputEvent: Codable, Equatable, Sendable {
   case slider(HardwareSlider)
   case key(HardwareKey)
   case focusChanged(HardwareFocusChanged)
+  case lockedKeyHint(HardwareLockedKeyHint)
 
   private enum CodingKeys: String, CodingKey { case kind }
-  private enum Kind: String, Codable { case commit, cancel, knobStep, knobDrag, knobScroll, tapeScroll, knobHold, knobPreviewExit, knobEndStop, slider, key, focusChanged }
+  private enum Kind: String, Codable { case commit, cancel, knobStep, knobDrag, knobScroll, tapeScroll, knobHold, knobPreviewExit, knobEndStop, slider, key, focusChanged, lockedKeyHint }
 
   public init(from decoder: Decoder) throws {
     let fields = try decoder.container(keyedBy: CodingKeys.self)
@@ -300,6 +311,7 @@ public enum HardwareInputEvent: Codable, Equatable, Sendable {
     case .slider: self = .slider(try HardwareSlider(from: decoder))
     case .key: self = .key(try HardwareKey(from: decoder))
     case .focusChanged: self = .focusChanged(try HardwareFocusChanged(from: decoder))
+    case .lockedKeyHint: self = .lockedKeyHint(try HardwareLockedKeyHint(from: decoder))
     }
   }
 
@@ -341,6 +353,9 @@ public enum HardwareInputEvent: Codable, Equatable, Sendable {
       try payload.encode(to: encoder)
     case let .focusChanged(payload):
       try fields.encode(Kind.focusChanged, forKey: .kind)
+      try payload.encode(to: encoder)
+    case let .lockedKeyHint(payload):
+      try fields.encode(Kind.lockedKeyHint, forKey: .kind)
       try payload.encode(to: encoder)
     }
   }
@@ -467,6 +482,57 @@ public struct HardwareInput: Codable, Equatable, Sendable {
   }
 }
 
+public struct HardwareTourRect: Codable, Equatable, Sendable {
+  public let x: Int
+  public let y: Int
+  public let width: Int
+  public let height: Int
+
+  public init(
+    x: Int,
+    y: Int,
+    width: Int,
+    height: Int
+  ) {
+    self.x = x
+    self.y = y
+    self.width = width
+    self.height = height
+  }
+}
+
+public struct HardwareTour: Codable, Equatable, Sendable {
+  public let step: Int
+  public let rect: HardwareTourRect
+  public let lockReason: String
+  public let lockedParts: [String]
+
+  public init(
+    step: Int,
+    rect: HardwareTourRect,
+    lockReason: String,
+    lockedParts: [String]
+  ) {
+    self.step = step
+    self.rect = rect
+    self.lockReason = lockReason
+    self.lockedParts = lockedParts
+  }
+}
+
+public struct HardwareInputLock: Codable, Equatable, Sendable {
+  public let reason: String
+  public let allowedParts: [String]?
+
+  public init(
+    reason: String,
+    allowedParts: [String]? = nil
+  ) {
+    self.reason = reason
+    self.allowedParts = allowedParts
+  }
+}
+
 public struct HardwareFrame: Codable, Equatable, Sendable {
   public let context: String
   public let viewRevision: Int
@@ -480,6 +546,8 @@ public struct HardwareFrame: Codable, Equatable, Sendable {
   public let sliderPreview: Int?
   public let a11ySummary: String
   public let focus: HardwareFocus?
+  public let inputLock: HardwareInputLock?
+  public let tour: HardwareTour?
 
   public init(
     context: String,
@@ -493,7 +561,9 @@ public struct HardwareFrame: Codable, Equatable, Sendable {
     sliderPosition: Int? = nil,
     sliderPreview: Int? = nil,
     a11ySummary: String,
-    focus: HardwareFocus? = nil
+    focus: HardwareFocus? = nil,
+    inputLock: HardwareInputLock? = nil,
+    tour: HardwareTour? = nil
   ) {
     self.context = context
     self.viewRevision = viewRevision
@@ -507,5 +577,7 @@ public struct HardwareFrame: Codable, Equatable, Sendable {
     self.sliderPreview = sliderPreview
     self.a11ySummary = a11ySummary
     self.focus = focus
+    self.inputLock = inputLock
+    self.tour = tour
   }
 }

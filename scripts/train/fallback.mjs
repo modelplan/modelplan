@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT
 import { appendFileSync } from "node:fs";
 import { client } from "../merge-gates/github.mjs";
-import { HOSTED_MAC_LEGS, onHostedMac } from "../merge-gates/hosted.mjs";
+import { HOSTED_MAC_LEGS, onHostedMac, TRAIN_OWN_LEGS } from "../merge-gates/hosted.mjs";
+import { MAX_ATTEMPTS, sharedMacJobs, stem } from "./shared-mac.mjs";
+export { stem };
 
-export const NOT_ACQUIRED = "The job was not acquired by Runner of type hosted even after multiple attempts";
-export const unstarted = (job) => job?.status === "completed" && job.conclusion === "cancelled"
-  && !job.runner_name && Array.isArray(job.steps) && !job.steps.length;
+import { capacityNotes, isCapacityMiss, unstarted } from "../merge-gates/hosted-retry.mjs";
+export { NOT_ACQUIRED, unstarted } from "../merge-gates/hosted-retry.mjs";
 
 // GUI and distribution/artifact producer jobs stay hosted. U11 already has an isolated non-GUI task.
 export const FALLBACK_LEGS = Object.freeze({
@@ -20,31 +21,29 @@ export const FALLBACK_LEGS = Object.freeze({
   "verification-pointer-helper:pointer-helper": "pointer-helper",
 });
 
-export const stem = (path) => path.split("/").pop().replace(/\.ya?ml$/, "");
 export const hostedMatch = (job, caller, name) => String(job.name ?? "").startsWith(caller + " / ")
   && name.test(job.name.slice(caller.length + 3));
 export const fallbackName = (leg) => "train-fallback (" + leg + ") / "
   + (leg === "u11-native" ? "u11-native (macos-latest)" : leg);
 
-const hosted = HOSTED_MAC_LEGS.map(({ workflow, key, name }) => ({
-  caller: "hosted-" + stem(workflow), name, task: FALLBACK_LEGS[stem(workflow) + ":" + key],
-}));
+const hosted = [
+  ...HOSTED_MAC_LEGS.map(({ workflow, key, name }) => ({
+    match: (job) => hostedMatch(job, "hosted-" + stem(workflow), name),
+    task: FALLBACK_LEGS[stem(workflow) + ":" + key],
+  })),
+  ...TRAIN_OWN_LEGS.filter(({ key }) => key === "transport" || key === "sequences")
+    .map(({ job }) => ({ match: (j) => j.shared && j.name === job })),
+];
 
-export async function capacityNotes(gh, jobs) {
-  const confirmed = new Set();
-  for (const job of jobs.filter(unstarted)) {
-    const notes = await gh.get("/check-runs/" + job.id + "/annotations");
-    if ((notes ?? []).some((a) => a.message === NOT_ACQUIRED)) confirmed.add(job.id);
-  }
-  return confirmed;
-}
-
-const matching = (jobs, leg) => jobs.filter((job) => hostedMatch(job, leg.caller, leg.name));
-export const isCapacityMiss = (job, notes) => unstarted(job) && onHostedMac(job) && notes.has(job.id);
+const matching = (jobs, leg) => jobs.filter(leg.match);
+export { capacityNotes, isCapacityMiss };
 
 export function fallbackPlan({ run, jobs, history, notes }) {
-  const prior = history.filter((job) => job.head_sha === run.head_sha);
-  const current = jobs.filter((job) => job.head_sha === run.head_sha && job.run_attempt === run.run_attempt);
+  const prior = sharedMacJobs(history).filter((job) => job.head_sha === run.head_sha);
+  const current = sharedMacJobs(jobs).filter((job) => job.head_sha === run.head_sha && job.run_attempt === run.run_attempt);
+  // The requeue planner stops once a fallback runs. Keep the third hosted
+  // attempt available when a shared job with hosted-only steps missed.
+  if (run.run_attempt < MAX_ATTEMPTS && current.some((job) => job.shared && isCapacityMiss(job, notes))) return [];
   return hosted.filter((leg) => {
     if (!leg.task) return false;
     const mine = matching(current, leg);
@@ -74,15 +73,16 @@ async function historyAt(gh, run) {
 }
 
 export async function readCapacity(gh, run, jobs, { selecting = false } = {}) {
-  const current = jobs.filter((job) => job.head_sha === run.head_sha && job.run_attempt === run.run_attempt && onHostedMac(job));
+  const current = sharedMacJobs(jobs).filter((job) => job.head_sha === run.head_sha && job.run_attempt === run.run_attempt && onHostedMac(job));
   const candidates = hosted.filter((leg) => matching(current, leg).some(unstarted));
-  const notes = await capacityNotes(gh, candidates.flatMap((leg) => matching(current, leg)));
+  const notes = await capacityNotes(gh, current);
+  if (run.run_attempt < MAX_ATTEMPTS && current.some((job) => job.shared && isCapacityMiss(job, notes))) return { notes, tasks: new Set() };
   const relevant = candidates.filter((leg) => leg.task && matching(current, leg).some((job) => notes.has(job.id))
     && (selecting || jobs.some((job) => job.name === fallbackName(leg.task) && job.conclusion !== "skipped")));
   if (!relevant.length) return { notes, tasks: new Set() };
   const history = await historyAt(gh, run);
-  const priorNotes = await capacityNotes(gh, history.filter((job) => job.head_sha === run.head_sha && onHostedMac(job)
-    && relevant.some((leg) => hostedMatch(job, leg.caller, leg.name))));
+  const priorNotes = await capacityNotes(gh, sharedMacJobs(history).filter((job) => job.head_sha === run.head_sha && onHostedMac(job)
+    && relevant.some((leg) => leg.match(job))));
   return { notes, tasks: new Set(fallbackPlan({ run, jobs, history, notes: new Set([...notes, ...priorNotes]) })) };
 }
 

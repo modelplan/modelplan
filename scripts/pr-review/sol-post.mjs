@@ -6,7 +6,7 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs
 import { join } from "node:path";
 import { client } from "../merge-gates/github.mjs";
 import { fallbackMarked, readDataSyncEvidence, recordDispatchedFallback } from "../merge-gates/codex.mjs";
-import { dataSyncProblem, dataSyncRunId, feed, isShadowLane, parseGlmTiers, parseLocalScope, TRUSTED } from "../merge-gates/rules.mjs";
+import { connectorReviewScope, dataSyncProblem, dataSyncRunId, feed, isShadowLane, parseGlmTiers, parseLocalScope, TRUSTED } from "../merge-gates/rules.mjs";
 import { secretHits } from "./brief.mjs";
 import { appReviewSelected } from "./app.mjs";
 import { postWhy, agreement, parseAnswer, postLane, postProblem, noVerdictNoted, oversizeNoted, glmAdvisory, prClass, prRoute, waitNoted, renderNoVerdictNote, renderOversizeNote, renderScopeNote, renderSolComment, renderWaitNote, scopeNoted, SCOPE_CHANGED } from "./sol.mjs";
@@ -38,19 +38,19 @@ const n = Number(env.PR);
 // (a second delivery of the same event) makes it a duplicate.
 // The PR is read on both sides of the comment lookup, so a head that moves while comments page in is caught (Sol SOL-3);
 // the window left is the single POST below.
-const localScope = parseLocalScope(env.LOCAL_REVIEW_SCOPE);   // D870
-const codexOn = localScope === "off" || env.CODEX_REVIEW_MODE === "on";   // D566: a non-sensitive IMPORTANT head is routed like a NORMAL one
+const codexOn = ["off", "minimal"].includes(env.LOCAL_REVIEW_SCOPE) || env.CODEX_REVIEW_MODE === "on";
+const localScope = parseLocalScope(env.LOCAL_REVIEW_SCOPE, codexOn);
 const pr = await gh.get(`/pulls/${n}`);
 let comments = await gh.all(`/issues/${n}/comments`);
 const reviews = await gh.all(`/pulls/${n}/reviews`);
 const files = await gh.all(`/pulls/${n}/files`);
 let prAfter = await gh.get(`/pulls/${n}`);
-const dispatchedFallback = localScope === "off" && env.FALLBACK_HEAD === head;
-const admittedDataSync = localScope === "off" && (dispatchedFallback || fallbackMarked(comments, head)) && !!dataSyncRunId(pr) &&
+const dispatchedFallback = env.FALLBACK_HEAD === head;
+const admittedDataSync = connectorReviewScope(localScope, files) && (dispatchedFallback || fallbackMarked(comments, head)) && !!dataSyncRunId(pr) &&
   !dataSyncProblem({ pr, files, sync: await readDataSyncEvidence(gh, pr), requireVerdict: false });
 if (dispatchedFallback && !fallbackMarked(comments, head)) {
   comments = await recordDispatchedFallback({ gh, repo: env.GITHUB_REPOSITORY, pr: prAfter, comments,
-    head, reason: env.FALLBACK_REASON, runUrl: env.RUN_URL, admittedDataSync });
+    head, reason: env.FALLBACK_REASON, runUrl: env.RUN_URL, runId: env.GITHUB_RUN_ID, admittedDataSync });
   prAfter = await gh.get(`/pulls/${n}`);
 }
 const items = feed(comments, reviews);

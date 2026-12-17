@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/te-hardware/v1/hardware.schema.json. Do not edit.
-// Schema SHA-256: e83f07e260e8287ea904c2d8f7e03f722b779b27e14c2b8f11e5080c8bae418c
+// Schema SHA-256: 7783d204a8e55fcda45e8508f293ec9eccbe44246418b28aac4944b6a94e388f
 import type { Schema } from "../src/schema.js";
 
 export type HardwareTier = "L" | "M" | "H" | "XH" | "MAX";
@@ -107,7 +107,12 @@ export interface HardwareFocusChanged {
   readonly partId?: string;
 }
 
-export type HardwareInputEvent = HardwareCommit | HardwareCancel | HardwareKnobStep | HardwareKnobDrag | HardwareKnobScroll | HardwareTapeScroll | HardwareKnobHold | HardwareKnobPreviewExit | HardwareKnobEndStop | HardwareSlider | HardwareKey | HardwareFocusChanged;
+export interface HardwareLockedKeyHint {
+  readonly kind: "lockedKeyHint";
+  readonly partId: string;
+}
+
+export type HardwareInputEvent = HardwareCommit | HardwareCancel | HardwareKnobStep | HardwareKnobDrag | HardwareKnobScroll | HardwareTapeScroll | HardwareKnobHold | HardwareKnobPreviewExit | HardwareKnobEndStop | HardwareSlider | HardwareKey | HardwareFocusChanged | HardwareLockedKeyHint;
 
 export interface HardwareFocusExit {
   readonly kind: "focusExit";
@@ -148,6 +153,25 @@ export interface HardwareInput {
   readonly event: HardwareInputEvent;
 }
 
+export interface HardwareTourRect {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface HardwareTour {
+  readonly step: number;
+  readonly rect: HardwareTourRect;
+  readonly lockReason: string;
+  readonly lockedParts: ReadonlyArray<string>;
+}
+
+export interface HardwareInputLock {
+  readonly reason: string;
+  readonly allowedParts?: ReadonlyArray<string>;
+}
+
 export interface HardwareFrame {
   readonly context: string;
   readonly viewRevision: number;
@@ -161,6 +185,8 @@ export interface HardwareFrame {
   readonly sliderPreview?: number;
   readonly a11ySummary: string;
   readonly focus?: HardwareFocus;
+  readonly inputLock?: HardwareInputLock;
+  readonly tour?: HardwareTour;
 }
 
 export const definitions: Readonly<Record<string, Schema>> = {
@@ -566,6 +592,23 @@ export const definitions: Readonly<Record<string, Schema>> = {
       }
     }
   },
+  "HardwareLockedKeyHint": {
+    "type": "object",
+    "required": [
+      "kind",
+      "partId"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "kind": {
+        "const": "lockedKeyHint"
+      },
+      "partId": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  },
   "HardwareInputEvent": {
     "oneOf": [
       {
@@ -603,6 +646,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
       },
       {
         "$ref": "#/$defs/HardwareFocusChanged"
+      },
+      {
+        "$ref": "#/$defs/HardwareLockedKeyHint"
       }
     ]
   },
@@ -752,6 +798,89 @@ export const definitions: Readonly<Record<string, Schema>> = {
       }
     }
   },
+  "HardwareTourRect": {
+    "type": "object",
+    "required": [
+      "x",
+      "y",
+      "width",
+      "height"
+    ],
+    "additionalProperties": false,
+    "description": "Highlight in deck points, measured from the upper-left of the hull.",
+    "properties": {
+      "x": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "y": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "width": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "height": {
+        "type": "integer",
+        "minimum": 1
+      }
+    }
+  },
+  "HardwareTour": {
+    "type": "object",
+    "required": [
+      "step",
+      "rect",
+      "lockReason",
+      "lockedParts"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "step": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 5,
+        "description": "One-based tour step."
+      },
+      "rect": {
+        "$ref": "#/$defs/HardwareTourRect"
+      },
+      "lockReason": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Localized explanation for controls locked during this step."
+      },
+      "lockedParts": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": "Part IDs locked during this step."
+      }
+    }
+  },
+  "HardwareInputLock": {
+    "type": "object",
+    "required": [
+      "reason"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "reason": {
+        "type": "string",
+        "minLength": 1
+      },
+      "allowedParts": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  },
   "HardwareFrame": {
     "type": "object",
     "required": [
@@ -817,6 +946,14 @@ export const definitions: Readonly<Record<string, Schema>> = {
       },
       "focus": {
         "$ref": "#/$defs/HardwareFocus"
+      },
+      "inputLock": {
+        "$ref": "#/$defs/HardwareInputLock",
+        "description": "The page overlay owns input; only allowedParts can still handle hull actions."
+      },
+      "tour": {
+        "$ref": "#/$defs/HardwareTour",
+        "description": "Present while the tour is open. Disabled parts still describe the underlying controls."
       }
     }
   }

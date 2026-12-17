@@ -456,6 +456,30 @@ test('Glance announces an admitted run-out forecast with an unknown reset', asyn
   await expect(conclusion.locator('[data-estimate=false]')).toContainText('resets');
 });
 
+test('D895 x51: Glance names the local day of a forecast and reset', async ({ browser }, testInfo) => {
+  const page = await browser.newPage({ baseURL: testInfo.project.use.baseURL, timezoneId: 'UTC' });
+  try {
+    const { receive } = await open(page, 'day', 'zh-CN');
+    const data = readings();
+    const [row] = data.projection.rows;
+    data.projection.rows = [row];
+    const [account] = row.accounts;
+    account.windows = [account.windows[1]];
+    const [week] = account.windows;
+    week.resetsAt = '2026-11-06T04:08:00Z';
+    data.details.forecasts = [{ source: row.id, subscriptionRef: account.subscriptionRef, windowId: week.id,
+      runsOutAt: '2026-11-05T04:07:00Z', pace: 'tight', basis: 'recent-rate', observedAt: account.observedAt }];
+    expect(await receive('display', { data })).toBe(true);
+    const conclusion = page.locator('[data-role=glance-conclusion]');
+    await expect(conclusion.locator('[data-estimate=true]')).toContainText('约 周四 04:00 用完');
+    data.details.forecasts = [];
+    expect(await receive('display', { data })).toBe(true);
+    await expect(conclusion.locator('[data-estimate=false]')).toContainText('周五 04:08 重置');
+  } finally {
+    await page.close();
+  }
+});
+
 test('Codex review #1716: Glance reads the plan-wide window, never a model-scoped one in its place', async ({ page }) => {
   const { receive } = await open(page);
   const data = readings();
@@ -593,4 +617,17 @@ test('TS-21 the Glance strip stays read-only and seven days long after a Deck ra
   await page.mouse.move(box.x + box.width, box.y + box.height / 2);
   await page.mouse.up();
   expect(await actions(page)).not.toContain('deckTape');
+});
+
+test('D887: TE Glance strip keeps seven days when the Deck changes range', async ({ page }) => {
+  const { receive } = await open(page);
+  const tape = page.locator('[data-role=quota-tape]');
+  const scale = tape.locator('[data-role=tape-day]');
+  const days = await scale.allTextContents();
+  expect(days.length).toBeGreaterThan(5);
+  for (const range of ['today', '30d']) {
+    expect(await receive('shell', { ...shell, range })).toBe(true);
+    await expect(scale).toHaveText(days);
+  }
+  await expect(tape).toHaveAttribute('data-read-only', '');
 });

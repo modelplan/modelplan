@@ -1,6 +1,16 @@
 package quota
 
-import "time"
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"reflect"
+	"sync"
+	"sync/atomic"
+	"time"
+)
 
 // readingLease is one read's claim on a provider's reader-attempt reservation. A read reserves the
 // provider's next attempt before it asks, and moves the reservation again when it ends. When the
@@ -14,7 +24,8 @@ import "time"
 //   - only this attempt's own reservation is undone, never a newer one (held vs the file);
 //   - a wait the provider asked for (ServerUntil, 429) and the wait after a real failure stay;
 //   - one early retry per floor: a second discard inside releaseFloor keeps its reservation, so
-//     switching consent back and forth cannot cause a burst of requests;
+//     switching consent back and forth cannot cause a burst of requests. A read stopped before
+//     its first dispatch does not spend the early retry;
 //   - nothing here decides whether the retry may read: the next read goes through the normal
 //     consent check, so a revoke for the tool still stops it.
 //
@@ -25,12 +36,15 @@ type readingLease struct {
 	at              time.Time
 	prior           readerAttempt
 	priorOK         bool
-	held            time.Time
+	held            readerAttempt
+	priorMissing    bool
+	budget          *budgetReservation
 }
 
 // readingEnd is how a read that took a reservation ended. The zero value is a read that has not
 // published anything.
 type readingEnd struct {
+	unsent         bool // the last admission check stopped the read before its first dispatch
 	published      bool // the reading is in the cache, under the consent and key it was made with
 	consentChanged bool // the consent it was admitted under is no longer current
 	keyChanged     bool // the saved key it was made with was replaced or removed
@@ -44,7 +58,7 @@ func (e readingEnd) keeps() bool {
 	switch {
 	case e.published, e.serverWait:
 		return true
-	case e.keyChanged:
+	case e.unsent, e.keyChanged:
 		return false
 	case e.consentChanged:
 		return e.failed
@@ -53,7 +67,24 @@ func (e readingEnd) keeps() bool {
 }
 
 // settle ends the lease and reports whether the reservation was given back.
-func (l *readingLease) settle(e readingEnd) bool { return l.release(e.keeps()) }
+func (l *readingLease) settle(e readingEnd) bool {
+	if l == nil || e.keeps() {
+		return false
+	}
+	if e.unsent {
+		l.budget.release()
+	}
+	return l.release(e.unsent)
+}
+
+func (l *readingLease) reserveBudget(path func(string) string) error {
+	if path == nil {
+		return nil
+	}
+	budget, err := reserveReadBudget(path(l.cache), l.at.Add(releaseFloor))
+	l.budget = budget
+	return err
+}
 
 // readingReleased reports whether the reading attempted at `at` gave its reservation back, so a
 // deadline another file recorded for that attempt is void. A newer reservation still holds in the
@@ -70,7 +101,8 @@ func readingReleased(cache, provider string, at time.Time) bool {
 const releaseFloor = 5 * time.Minute
 
 func leaseReading(cache, provider string, now time.Time) *readingLease {
-	l := &readingLease{cache: cache, provider: provider, at: now.UTC()}
+	_, err := os.Lstat(readerAttemptPath(cache, provider))
+	l := &readingLease{cache: cache, provider: provider, at: now.UTC(), priorMissing: errors.Is(err, os.ErrNotExist)}
 	if prior, err := readReaderAttempt(cache, provider); err == nil {
 		l.prior, l.priorOK = prior, true
 	}
@@ -88,31 +120,79 @@ func (l *readingLease) overrode() {
 // hold records what the reservation file holds after this attempt wrote it.
 func (l *readingLease) hold() {
 	if cur, err := readReaderAttempt(l.cache, l.provider); err == nil {
-		l.held = cur.NextAttemptAt
+		l.held = cur
 	}
 }
 
-// release gives the reservation back and reports whether it did. keep is true when the discarded
-// reading ended in a failure or a provider-requested wait that must stay.
-func (l *readingLease) release(keep bool) bool {
-	if l == nil || keep || !l.priorOK || l.held.IsZero() {
+// release returns the provider reservation if it still belongs to this attempt.
+func (l *readingLease) release(unsent bool) bool {
+	if !l.priorOK || l.held.NextAttemptAt.IsZero() {
 		return false
 	}
 	cur, err := readReaderAttempt(l.cache, l.provider)
-	if err != nil || !cur.NextAttemptAt.Equal(l.held) {
+	if err != nil || !cur.NextAttemptAt.Equal(l.held.NextAttemptAt) ||
+		cur.Route != l.held.Route || !reflect.DeepEqual(cur.AttemptAt, l.held.AttemptAt) {
 		return false // a newer reservation, or an unreadable file: leave it
 	}
 	if cur.ServerUntil != nil && cur.ServerUntil.After(l.at) {
 		return false
 	}
-	if cur.ReleasedAt != nil && l.at.Sub(*cur.ReleasedAt) < releaseFloor {
+	if !unsent && cur.ReleasedAt != nil && l.at.Sub(*cur.ReleasedAt) < releaseFloor {
 		return false
 	}
+	if unsent && l.priorMissing {
+		return os.Remove(readerAttemptPath(l.cache, l.provider)) == nil
+	}
 	back := l.prior
-	released := l.at
-	back.ReleasedAt = &released
+	if !unsent {
+		released := l.at
+		back.ReleasedAt = &released
+	}
 	if writeReaderAttempt(l.cache, l.provider, back) != nil {
 		return false
 	}
 	return true
+}
+
+// A typed reader can use the same dispatch record as its enclosing native round.
+type readingDispatchKey struct{}
+
+func trackReadingDispatch(ctx context.Context) (context.Context, *atomic.Bool) {
+	if sent, ok := ctx.Value(readingDispatchKey{}).(*atomic.Bool); ok {
+		return ctx, sent
+	}
+	sent := new(atomic.Bool)
+	return context.WithValue(ctx, readingDispatchKey{}, sent), sent
+}
+
+func markReadingDispatched(ctx context.Context) {
+	if sent, ok := ctx.Value(readingDispatchKey{}).(*atomic.Bool); ok {
+		sent.Store(true)
+	}
+}
+
+// The typed readers checkpoint their floor in both the reading file and a
+// process-local clock. The collector holds its lock until it restores both.
+func restoreUnsentCheckpoint(path string, limit int64, attempts *sync.Map, cache string, at time.Time, checkpoint any) func() {
+	prior, status := readBounded(path, limit)
+	last, hadLast := attempts.Load(cache)
+	held, err := json.Marshal(checkpoint)
+	held = append(held, '\n')
+	return func() {
+		current, currentStatus := readBounded(path, limit)
+		if err != nil || currentStatus != "" || !bytes.Equal(held, current) {
+			return
+		}
+		switch status {
+		case "missing":
+			_ = os.Remove(path)
+		case "":
+			_ = writeAtomic(path, prior)
+		}
+		if hadLast {
+			attempts.CompareAndSwap(cache, at, last)
+		} else {
+			attempts.CompareAndDelete(cache, at)
+		}
+	}
 }

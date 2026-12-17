@@ -144,7 +144,7 @@ final class CoordinatorGlanceTests: XCTestCase {
   }
 
   /// Readers off at one generation while only Glance shows: the refusal empties it and announces nothing.
-  @MainActor func testARefusedQueryWithNoToolAllowedEmptiesAShownGlance() async throws {
+  @MainActor func testD879RefusedQueryWithNoToolAllowedClearsGlanceAndKeepsAll() async throws {
     var glance: GlancePageProbe?, unavailable: [CockpitUnavailableReason] = []
     let coordinator = EngineCockpitCoordinator { PageProbe($0) }
     coordinator.makeGlancePage = { let page = GlancePageProbe($0); glance = page; return page }
@@ -156,14 +156,22 @@ final class CoordinatorGlanceTests: XCTestCase {
     let page = try XCTUnwrap(glance)
     coordinator.showGlance(offersDeck: true) {}
     await requests(client, 1)
-    await coordinator.consume(try reply(try fixture(), context))
+    let data = try fixture()
+    await coordinator.consume(try reply(data, context))
     await client.complete(); await coordinator.joinCurrentQueryForVerification()
     XCTAssertTrue(page.privateVisible)
+    let member = try XCTUnwrap(CockpitMemberScopes.keys(data).first { $0 != "all" })
+    coordinator.selectScope(member)
+    XCTAssertEqual(coordinator.selectedScope, member)
+    XCTAssertEqual(page.scopes.last, "all")
+    let scopeUpdatesBeforeClear = page.scopes.count
     coordinator.refresh()
     await requests(client, 2)
     try await client.fail(code: WireErrorCode.consentRejected, context)
     await coordinator.joinCurrentQueryForVerification()
     XCTAssertFalse(page.privateVisible, "no number outlives the refusal")
+    XCTAssertEqual(coordinator.selectedScope, member)
+    XCTAssertEqual(Array(page.scopes.dropFirst(scopeUpdatesBeforeClear)), ["all"])
     XCTAssertFalse(page.discarded); XCTAssertEqual(unavailable, [])
     await coordinator.shutdown()
     await client.stop()
@@ -333,7 +341,7 @@ final class CoordinatorGlanceTests: XCTestCase {
     guard case .action(let select) = try page.act("scopeSelect", key: member) else { return XCTFail("scopeSelect") }
     page.onIntent?(select)
     XCTAssertEqual(coordinator.selectedScope, member)
-    XCTAssertEqual(page.scopes.last, member, "the scope is echoed to Glance")
+    XCTAssertEqual(page.scopes.last, "all", "D879: the Deck's selection is never sent to Glance, which shows every subscription")
     XCTAssertEqual(asked.count, 5, "the scope stays in the coordinator")
     await client.complete()
     await coordinator.shutdown(); await client.stop()

@@ -13,5 +13,29 @@
       "cleanupPending": false,
       "disabledReason": "policy_pending"
     }
-  ]
+  ],
+  "firstRunUsage": {
+    "title": {
+      "en": "synthetic",
+      "zh": "synthetic"
+    },
+    "quota": {
+      "en": "synthetic",
+      "zh": "synthetic"
+    },
+    "usage": {
+      "en": "synthetic",
+      "zh": "synthetic"
+    },
+    "toolHistory": {
+      "codex.runtime_usage": {
+        "en": "synthetic",
+        "zh": "synthetic"
+      }
+    },
+    "afterDone": {
+      "en": "synthetic",
+      "zh": "synthetic"
+    }
+  }
 }

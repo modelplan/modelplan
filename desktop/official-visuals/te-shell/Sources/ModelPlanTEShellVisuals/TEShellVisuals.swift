@@ -8,8 +8,8 @@ import ModelPlanResourceLookup
 import ModelPlanTEMarks
 
 public enum TEShellVisuals {
-  public static func ringMarkURL(finish: String, points: Int) -> URL? {
-    TEBrandMarks.ringURL(finish: finish, points: points)
+  public static func ringMarkURL(finish: String, points: Int, main: Bundle = .main) -> URL? {
+    TEBrandMarks.ringURL(finish: finish, points: points, main: main)
   }
 
   public static let vertexFunction = "teShellVertex"
@@ -17,9 +17,9 @@ public enum TEShellVisuals {
   public static let themes = ["silver", "black"]
 
   /// URL of a bundled scene file (uniforms + params) for a theme.
-  public static func sceneURL(_ theme: String) -> URL? {
+  public static func sceneURL(_ theme: String, main: Bundle = .main) -> URL? {
     guard themes.contains(theme) else { return nil }
-    return ResourceLookup.file("ModelPlanTEShellVisuals", path: "Scenes/\(theme).scene.json", module: .module)
+    return ResourceLookup.file("ModelPlanTEShellVisuals", path: "Scenes/\(theme).scene.json", appURL: main.bundleURL, module: .module)
   }
 
   /// Names of the shader's material parameters, in buffer order (P[0], P[1], ...). Values live in the scene files.

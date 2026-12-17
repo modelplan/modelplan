@@ -143,7 +143,16 @@
         "partId": {"type": "string", "minLength": 1}
       }
     },
-    "HardwareInputEvent": {"oneOf": [{"$ref": "#/$defs/HardwareCommit"}, {"$ref": "#/$defs/HardwareCancel"}, {"$ref": "#/$defs/HardwareKnobStep"}, {"$ref": "#/$defs/HardwareKnobDrag"}, {"$ref": "#/$defs/HardwareKnobScroll"}, {"$ref": "#/$defs/HardwareTapeScroll"}, {"$ref": "#/$defs/HardwareKnobHold"}, {"$ref": "#/$defs/HardwareKnobPreviewExit"}, {"$ref": "#/$defs/HardwareKnobEndStop"}, {"$ref": "#/$defs/HardwareSlider"}, {"$ref": "#/$defs/HardwareKey"}, {"$ref": "#/$defs/HardwareFocusChanged"}]},
+    "HardwareLockedKeyHint": {
+      "type": "object",
+      "required": ["kind", "partId"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {"const": "lockedKeyHint"},
+        "partId": {"type": "string", "minLength": 1}
+      }
+    },
+    "HardwareInputEvent": {"oneOf": [{"$ref": "#/$defs/HardwareCommit"}, {"$ref": "#/$defs/HardwareCancel"}, {"$ref": "#/$defs/HardwareKnobStep"}, {"$ref": "#/$defs/HardwareKnobDrag"}, {"$ref": "#/$defs/HardwareKnobScroll"}, {"$ref": "#/$defs/HardwareTapeScroll"}, {"$ref": "#/$defs/HardwareKnobHold"}, {"$ref": "#/$defs/HardwareKnobPreviewExit"}, {"$ref": "#/$defs/HardwareKnobEndStop"}, {"$ref": "#/$defs/HardwareSlider"}, {"$ref": "#/$defs/HardwareKey"}, {"$ref": "#/$defs/HardwareFocusChanged"}, {"$ref": "#/$defs/HardwareLockedKeyHint"}]},
     "HardwareFocusExit": {
       "type": "object",
       "required": ["kind", "partId", "direction"],
@@ -207,6 +216,38 @@
         "event": {"$ref": "#/$defs/HardwareInputEvent"}
       }
     },
+    "HardwareTourRect": {
+      "type": "object",
+      "required": ["x", "y", "width", "height"],
+      "additionalProperties": false,
+      "description": "Highlight in deck points, measured from the upper-left of the hull.",
+      "properties": {
+        "x": {"type": "integer", "minimum": 0},
+        "y": {"type": "integer", "minimum": 0},
+        "width": {"type": "integer", "minimum": 1},
+        "height": {"type": "integer", "minimum": 1}
+      }
+    },
+    "HardwareTour": {
+      "type": "object",
+      "required": ["step", "rect", "lockReason", "lockedParts"],
+      "additionalProperties": false,
+      "properties": {
+        "step": {"type": "integer", "minimum": 1, "maximum": 5, "description": "One-based tour step."},
+        "rect": {"$ref": "#/$defs/HardwareTourRect"},
+        "lockReason": {"type": "string", "minLength": 1, "description": "Localized explanation for controls locked during this step."},
+        "lockedParts": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "Part IDs locked during this step."}
+      }
+    },
+    "HardwareInputLock": {
+      "type": "object",
+      "required": ["reason"],
+      "additionalProperties": false,
+      "properties": {
+        "reason": {"type": "string", "minLength": 1},
+        "allowedParts": {"type": "array", "items": {"type": "string", "minLength": 1}}
+      }
+    },
     "HardwareFrame": {
       "type": "object",
       "required": ["context", "viewRevision", "lamps", "disabled", "a11ySummary"],
@@ -223,7 +264,9 @@
         "sliderPosition": {"type": "integer", "minimum": 0, "maximum": 2, "description": "Zero-based range detent: today, seven days, thirty days."},
         "sliderPreview": {"type": "integer", "minimum": 0, "maximum": 3000, "description": "Preview mark along the lever, in thousandths of one detent width from the start of the track. Omitted at Now."},
         "a11ySummary": {"type": "string"},
-        "focus": {"$ref": "#/$defs/HardwareFocus"}
+        "focus": {"$ref": "#/$defs/HardwareFocus"},
+        "inputLock": {"$ref": "#/$defs/HardwareInputLock", "description": "The page overlay owns input; only allowedParts can still handle hull actions."},
+        "tour": {"$ref": "#/$defs/HardwareTour", "description": "Present while the tour is open. Disabled parts still describe the underlying controls."}
       }
     }
   }

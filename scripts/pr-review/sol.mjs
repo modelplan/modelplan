@@ -46,7 +46,7 @@ export const REVIEW_TIERS = Object.freeze([0, 1, 2]);
 // prRoute: { tier, cls } exactly as the gate computes them (rules.mjs prReview: an IMPORTANT PR is at least tier 1).
 // codexDecides (D566): vars.CODEX_REVIEW_MODE is "on", so a non-sensitive IMPORTANT head is routed like a NORMAL one.
 // Before the Codex fallback marker (fallbackMarked, a CODEX-FALLBACK note for this head) a codexDecided head is still IMPORTANT for lane purposes.
-export const prRoute = (pr, files, items = [], codexDecides = false, localScope = null, fallback = false) => prReview({ localScope, paths: prPaths(files), labels: pr?.labels, override: tierOverride(items), ledger: ledgerPr(pr), fileCount: files.length, renamed: hasRename(files), files, codexDecides, fallback: codexDecides && (fallback || fallbackMarked(items, String(pr?.head?.sha ?? "").toLowerCase())) });
+export const prRoute = (pr, files, items = [], codexDecides = false, localScope = null, fallback = false) => prReview({ localScope, paths: prPaths(files), labels: pr?.labels, override: tierOverride(items), ledger: ledgerPr(pr), fileCount: files.length, renamed: hasRename(files), files, codexDecides, fallback: (codexDecides || !!localScope) && (fallback || fallbackMarked(items, String(pr?.head?.sha ?? "").toLowerCase())) });
 export const prClass = (pr, files, items = [], codexDecides = false, localScope = null) => prRoute(pr, files, items, codexDecides, localScope).cls;
 // A fork or a stranger's PR (D395-4): reviewed only on the owner's dispatch, by GLM, as advice.
 export const outsidePr = (pr) => !isTrusted(pr?.user) || !pr?.head?.repo?.full_name || pr.head.repo.full_name !== pr.base?.repo?.full_name;
@@ -105,7 +105,7 @@ export function decideSol({ pr, files, items, lane, triggerSha = "", checks = { 
   if (!SHA.test(head)) return skip("head is not a full sha");
   if (triggerSha && triggerSha.toLowerCase() !== head) return skip("the trigger was for an older head");
   const paths = prPaths(files);
-  const dispatchedFallback = codex && localScope === "off" && dispatched && fallbackHead === head;
+  const dispatchedFallback = codex && dispatched && fallbackHead === head;
   const { tier, cls, codexDecided, localOnly, connectorOnly, connectorFallback } = prRoute(pr, files, items, codex, localScope, dispatchedFallback);
   if (connectorOnly && !outside) return skip("the connector decides this head before fallback");
   if (connectorFallback) items = withoutPreFallbackVerdicts(items, head);
@@ -596,6 +596,10 @@ export function compileStatus(statuses, repo) {
   const s = (statuses ?? []).find((x) => x.context === "mac-compile");
   if (!s) return { ok: false, why: "no mac-compile status" };
   if (s.state !== "success") return { ok: false, why: `mac-compile is ${s.state}` };
+  return compileStatusRun(s, repo);
+}
+
+export function compileStatusRun(s, repo) {
   const by = (b) => s.creator?.login === b.login && s.creator?.id === b.id;
   if (!by(ACTIONS_BOT) && !by(GATES_APP_BOT)) return { ok: false, why: "mac-compile status not posted by GitHub Actions or the modelplan-gates App" };
   const m = new RegExp(`^https://github\\.com/${repo.replace(/[.]/g, "\\.")}/actions/runs/(\\d+)$`).exec(s.target_url ?? "");
@@ -606,16 +610,20 @@ export function compileStatus(statuses, repo) {
 // title, set by main's run-name, names the head: "mac-compile <sha>" for a workflow_run run (from the trigger run) and
 // "mac-compile PR #<n> @ <sha>" for the owner's dispatch with the sha input (the plan job refuses a sha that is not the
 // PR head). A dispatch without the sha input proves no head.
-export function compileRunProblem(run, repo, sha, pr) {
+export function compileRunIdentityProblem(run, repo, sha, pr) {
   if (!run) return "mac-compile run not found";
   if (run.repository?.full_name !== repo) return "mac-compile run is from another repository";
   if (run.path !== ".github/workflows/mac-compile.yml") return "the status run is not mac-compile.yml";
   if (run.head_branch !== "main" || !["workflow_run", "workflow_dispatch"].includes(run.event)) return "the mac-compile run is not main's definition";
-  if (run.status !== "completed" || run.conclusion !== "success") return `the mac-compile run is ${run.conclusion ?? run.status}`;
   const title = run.event === "workflow_run" ? `mac-compile ${sha}` : `mac-compile PR #${pr} @ ${sha}`;
   if (run.display_title !== title) return "the mac-compile run was for another head";
   return null;
 }
+export function compileRunProblem(run, repo, sha, pr) {
+  return compileRunIdentityProblem(run, repo, sha, pr) ??
+    (run.status === "completed" && run.conclusion === "success" ? null : `the mac-compile run is ${run.conclusion ?? run.status}`);
+}
+
 // The head a mac-compile run compiled, and the PR a dispatch named, from its title (null when the title names none).
 export const compileRunHead = (run) => /^mac-compile (?:PR #[1-9][0-9]* @ )?([0-9a-f]{40})$/.exec(run?.display_title ?? "")?.[1] ?? null;
 export const compileRunPr = (run) => Number(/^mac-compile PR #([1-9][0-9]*) @ [0-9a-f]{40}$/.exec(run?.display_title ?? "")?.[1]) || null;

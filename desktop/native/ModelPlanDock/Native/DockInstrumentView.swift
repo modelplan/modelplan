@@ -481,10 +481,12 @@ enum DockGripInk {
                               deckOpen: Bool, showsPercentages: Bool = true, reduceMotion: Bool = false,
                               tapeTime: Date? = nil, hoveredID: String? = nil,
                               font: (@MainActor (CGFloat, NSFont.Weight) -> NSFont)? = nil,
-                              notices: [String: DockNotice] = [:]) throws {
+                              notices: [String: DockNotice] = [:],
+                              retainedFailureReadAt: [String: Date] = [:]) throws {
         let visibleCount = layout.tiles.count - (layout.hidden > 0 ? 1 : 0)
         let face = TEWidgetFace(layout: layout, dark: dark, chinese: locale.hasPrefix("zh"),
                                 marks: marks, topMark: topMark, peakIDs: peakIDs, failedIDs: failedIDs,
+                                retainedFailureReadAt: retainedFailureReadAt,
                                 consentIDs: consentIDs, waitingIDs: waitingIDs,
                                 overflowIDs: Set(rows.dropFirst(visibleCount).map(\.subscriptionID)), now: now,
                                 showsPercentages: showsPercentages, reduceMotion: reduceMotion, tapeTime: tapeTime,
@@ -1027,9 +1029,11 @@ enum DockGripInk {
             // B4f: a plugin ring draws its number alone; VoiceOver still reads what it measures ("内存 77%").
             let spoken=reading.pluginRing?.accessibilityReadout ?? teFace?.accessibilityReadout(reading) ?? reading.readout
             // The neutral edition has no separate spoken channel: with percentages hidden no number is exposed at all.
-            let shownSpoken:String?=community && !communityShowsPercentages ? nil : spoken
+            let unreadable = teFace?.isUnreadable(reading) == true
+            let shownSpoken: String? = unreadable || (community && !communityShowsPercentages) ? nil : spoken
             let status = teFace?.stateDescription(reading) ?? stale
-            append("subscription."+id,reading.alias ?? reading.name,shownSpoken,[reading.selectedWindowLabel,shownSpoken,status].compactMap{$0}.joined(separator:" · "),rect,.subscription(id))
+            let windowLabel = unreadable ? nil : reading.selectedWindowLabel
+            append("subscription."+id,reading.alias ?? reading.name,shownSpoken,[windowLabel,shownSpoken,status].compactMap{$0}.joined(separator:" · "),rect,.subscription(id))
             if !community,let notice=notices[id],let station=skin?.stations.first(where:{$0.subscriptionID==id}) {
                 let origin = layoutOrigin
                 let zh=locale.hasPrefix("zh"),label:String

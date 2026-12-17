@@ -657,7 +657,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     }
     func verificationReceive(_ raw: String, source: CockpitMessageSource) { receiveRaw(raw, source: source) }
     func verificationHideWithoutWindow() throws {
-      suspendForHiddenPage(); visibilityFence.invalidate()
+      suspendDeckInput(); suspendForHiddenPage(); visibilityFence.invalidate()
       _ = try bridge.setVisibility(.init(visible: false, occluded: true, key: false))
     }
     public var verificationWebView: WKWebView? { web }
@@ -796,7 +796,6 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     if openedAt == nil { openedAt = ProcessInfo.processInfo.systemUptime }
     if web == nil, !bridge.disposed, !ending { build() }
     guard let panel = window else { return }
-    deck?.setInputSuspended(false)
     // G3-102: a page built or warmed while the shared session had another attachment opens at the session's level.
     panel.level = Self.level(detached: shellSession.detached)
     panel.collectionBehavior = Self.collectionBehavior(detached: shellSession.detached)
@@ -817,7 +816,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       pullBackMostlyOffScreenOrigin()
       applyLayout()
       // The catalogue may have arrived between a hidden load and the first open.
-      if deck != nil && !freshnessHasRendered { publishBusyShell() }
+      if deck != nil && !freshnessHasRendered { publishShellStatus() }
       publishPluginState()
       installOutsideMonitors()
       let target = panel.frame
@@ -939,8 +938,10 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   /// macrevb-1742-1: a close is running (or the window is being torn down): it is not "still opening" for the entry router.
   /// With Reduce Motion, or once the animation has run, the same close goes on while the kept page is cleared; until an
   /// open asks for the page again that is still a close.
-  public var isClosing: Bool { closeCanBeUndone || ending }
-  public var closeCanBeUndone: Bool { !ending && (closeTask != nil || (freezeInProgress && !reopenAfterFreeze)) }
+  public var isClosing: Bool { ending || (closeCanBeUndone && !reopenAfterFreeze) }
+  public var isClearingAfterClose: Bool { freezeInProgress && !ending }
+  /// Repeated opens must still reach the kept page synchronously while its clear is outstanding.
+  public var closeCanBeUndone: Bool { !ending && (closeTask != nil || freezeInProgress) }
   /// D204: off the Dock if minimised, and onto the current Space without switching the user to the window's own Space.
   private func bringToFront(_ panel: NSWindow) {
     activateForFront()
@@ -1017,11 +1018,14 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     panel.isReleasedWhenClosed = false
     panel.delegate = self
     // D510: Minimize / Command-M is the close control's gesture, never a miniaturize.
-    panel.onHideRequest = { [weak self] in self?.requestClose() }
+    panel.onHideRequest = { [weak self] in
+      guard let self, !self.deckInputOwned else { return }
+      self.requestClose()
+    }
     // F05: Command-W is the page's close gesture; a page that cannot take keys (loading, or blocked by a clear while the
     // engine restarts) never sees it, so the window closes it then.
     panel.onCloseKey = { [weak self] in
-      guard let self, self.shown, !self.ending, self.bridge.blocked else { return false }
+      guard let self, self.shown || self.reopenAfterFreeze, !self.ending, self.bridge.blocked else { return false }
       self.requestClose(); return true
     }
     panel.reachApplies = { [weak self] in self?.shellSession.detached == true } // D635: the attached cockpit keeps its constraint
@@ -1032,11 +1036,14 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       mount.nextPointer = { [weak self] in self?.delivery.hardware.nextPointerGen() ?? 0 }
       panel.routeHardwareScroll = { [weak mount] in mount?.routeScroll($0) }
       panel.routeHardwareKey = { [weak mount] in mount?.routeKey($0) ?? false }
+      panel.deckInputOwned = { [weak self] in self?.deckInputOwned == true }
+      panel.onOwnedClose = { [weak self] in self?.closeThroughInputOwner() }
       delivery.hardware.connect(mount)
     } else {
       root.addSubview(view)
     }
     let drag = CockpitTitleDrag(frame: .zero)
+    drag.inputOwned = { [weak self] in self?.deckInputOwned == true }
     drag.event = { [weak self] phase, point in self?.titleDrag(phase, point: point) }
     drag.contextMenu = { [weak view] event in view?.rightMouseDown(with: event) }
     root.addSubview(drag); dragRegion = drag
@@ -1053,6 +1060,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       observers.append(
         center.addObserver(forName: name, object: panel, queue: .main) { [weak self] _ in
           Task { @MainActor in
+            if name == NSWindow.didResignKeyNotification { self?.cancelDrag() }
             self?.visibilityChanged()
             if name == NSWindow.didMiniaturizeNotification || name == NSWindow.didDeminiaturizeNotification { self?.onPresenceChanged?(false) }
           }
@@ -1283,7 +1291,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
           // had taken so the next shown visibility receipt (or the open) sends the state again before any screen request.
           pluginsAccepted = nil; pluginsConfirmedOnPage = false
           // b15: cleared to an unknown floor while the engine restarts: the busy line, then the waiting state on screen.
-          if shown, restartWaitShown { publishBusyShell(); visibilityChanged() }
+          if shown, restartWaitShown { publishShellStatus(); visibilityChanged() }
         }
         waiter?.resume()
       case .action(let intent):
@@ -1294,8 +1302,8 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
         case .putBack: setAttached(true)
         case .shutterToggle:
           toggleShutter()
-        // F05: a close taken from a blocked page (a clear pending, or the restart waiting state) closes only a shown window.
-        case .close: if shown || !bridge.blocked { closeAnimated() }
+        // F05: a dismissal from the blocked page can close a shown window or cancel its queued reopen.
+        case .close: if shown || reopenAfterFreeze || !bridge.blocked { closeAnimated() }
         case .pluginsEdit(let state):
           // The page already shows this state; the host's echo of it is not sent back. A save that fails sends the
           // committed state again (CockpitPluginBridge), which differs from this one and so reaches the page.
@@ -1318,7 +1326,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
         }
         let wasWaiting = awaitingFirstReading
         freshnessHasRendered = true
-        if wasWaiting { publishBusyShell() }
+        if wasWaiting { publishShellStatus() }
         if shown, rendersSinceOpen < 2 {
           rendersSinceOpen += 1
           CockpitTimingLog.record("open rendered n=\(rendersSinceOpen) clickMs=\(CockpitTimingLog.sinceClick())")
@@ -1400,6 +1408,14 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     catch CockpitBridgeError.unsupportedPageContract { recordRejectedBridgeMessage(); fail(.unsupportedPageContract); return nil }
     catch { recordRejectedBridgeMessage(); return nil }
   }
+  private func suspendDeckInput() {
+    if let deck {
+      delivery.hardware.pauseInput()
+      deck.setInputSuspended(true)
+    }
+    cancelDrag()
+  }
+
   private func suspendForHiddenPage() {
     refreshAfterHiddenDisplay = refreshAfterHiddenDisplay || bridge.hasPendingDisplay || delivery.backlog.display
     delivery.backlog = .init()
@@ -1513,9 +1529,16 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     // b15: a page cleared to an unknown floor while the engine restarts shows its waiting state (no private view is left
     // after the clear receipt) instead of a blank window; any other page without a query ticket stays withdrawn.
     if shown { web?.isHidden = !visible || (bridge.queryTicket == nil && !restartWaitShown) }
-    if !visible { if !health.paused { pauseHealth() }; stopPluginSampling() }
+    if !visible {
+      if shown { suspendDeckInput() }
+      if !health.paused { pauseHealth() }
+      stopPluginSampling()
+    }
     else {
       health.resume()
+      if shown, let deck {
+        delivery.hardware.resumeAfterTerminations { [weak deck] in deck?.setInputSuspended(false) }
+      }
       if shown, !bridge.ready, bootstrapCheck == nil, !health.isWaiting { armBootstrapCheck() }
     }
     guard bridge.queryTicket != nil else { publishWaitingVisibility(value); return }
@@ -1860,13 +1883,20 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       delivery.send(try bridge.setShell(shell), coalesce: "shell", dropped: { [weak self] in self?.delivery.backlog.appearance = true })
     } catch { degrade("shell", error: error) }
   }
+  private var readersOffText: [String: String]?
+  public func setReadersOffText(_ text: [String: String]?) {
+    guard text != readersOffText else { return }
+    readersOffText = text
+    if usesTE { publishShellStatus() }
+  }
+
   /// b8-owner-63: the engine has not answered this page's read for a while (a busy Mac); the waiting line says so.
   public private(set) var engineBusy = false
   public func setEngineBusy(_ value: Bool) {
     guard value != engineBusy else { return }
     engineBusy = value
     CockpitFailureLog.record("engine-busy=\(value)")
-    publishBusyShell()
+    publishShellStatus()
     // b15: on a page cleared to an unknown floor, busy decides whether its waiting state is shown or withdrawn.
     if shown, bridge.clearedAwaitingFloor { visibilityChanged() }
   }
@@ -1882,7 +1912,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   }
   /// b15: the engine restarts and this shown page was cleared to an unknown floor: it shows its waiting state.
   private var restartWaitShown: Bool { engineBusy && bridge.ready && !bridge.disposed && bridge.clearedAwaitingFloor }
-  private func publishBusyShell() {
+  private func publishShellStatus() {
     guard bridge.ready, !bridge.blocked || bridge.clearedAwaitingFloor, !ending, let shell = currentShell else { return }
     do {
       delivery.send(try bridge.setShell(shell), coalesce: "shell", dropped: { [weak self] in self?.delivery.backlog.appearance = true })
@@ -1898,13 +1928,14 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     } catch { degrade("shell", error: error) }
   }
   private var currentShell: CockpitShellState? {
+    let readersOffText = usesTE ? self.readersOffText : nil
     #if MODELPLAN_TEST_ONLY_SPI
     if let shell = verificationNoWindowShell {
-      return CockpitShellState(closed: shell.profile == .closed, attached: shell.attached, forcedClosed: shell.forcedClosed, tier: shell.tier, scope: shell.scope, range: shell.range, refreshing: memberRefreshActive, busy: engineBusy || awaitingFirstReading, updateAvailable: updateAvailable)
+      return CockpitShellState(closed: shell.profile == .closed, attached: shell.attached, forcedClosed: shell.forcedClosed, tier: shell.tier, scope: shell.scope, range: shell.range, refreshing: memberRefreshActive, busy: engineBusy || awaitingFirstReading, updateAvailable: updateAvailable, readersOffText: readersOffText)
     }
     #endif
     return layout?.shellState(attached: !shellSession.detached, scope: scope, range: range, refreshing: memberRefreshActive,
-                              busy: engineBusy || awaitingFirstReading, updateAvailable: updateAvailable, scopeRevision: scopeRevision)
+                              busy: engineBusy || awaitingFirstReading, updateAvailable: updateAvailable, scopeRevision: scopeRevision, readersOffText: readersOffText)
   }
   /// `behindPendingDisplay` (glm-959-1): send while a display receipt is still pending, as an uncorrelated change
   /// that derives no deadline, so the pending display's own deadline correlation is untouched.
@@ -2058,14 +2089,22 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     syncPassThrough()
   }
   /// Context menu "Reset position": a dragged-out cockpit goes back under the menu bar icon.
-  public func resetPosition() { setAttached(true) }
+  public func resetPosition() {
+    guard !deckInputOwned else { return }
+    setAttached(true)
+  }
+  public var deckInputOwned: Bool { window?.hasDeckInputSheet == true || deck?.ownsDeckInput == true }
+  public func closeThroughInputOwner() {
+    guard window?.hasDeckInputSheet != true, closeTask == nil, !freezeInProgress, deck != nil else { return }
+    delivery.hardware.menuClose()
+  }
   /// D635 (Window menu and the menu bar icon menu): true for the cockpit's own panel, so a Window-menu command knows
   /// whether the key window is the cockpit.
   public static func owns(_ window: NSWindow?) -> Bool { window is CockpitPanel }
   /// D635: centres the cockpit on `displayFrame`'s display (the display it is on when nil, else the first). Detached it
   /// moves in place; attached it is detached to that spot. The frame never changes size and keeps its strip reachable.
   public func centerCockpit(onDisplay displayFrame: CGRect? = nil) {
-    guard let window, shown || shellSession.detached, closeTask == nil else { return }
+    guard !deckInputOwned, let window, shown || shellSession.detached, closeTask == nil else { return }
     finishEntrance()
     let displays = screens()
     guard let display = displayFrame.flatMap({ frame in displays.first { $0.frame == frame } })
@@ -2083,7 +2122,8 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   /// D635 (找回驾驶舱 / Bring Cockpit Back): the cockpit comes to the front; a detached one that is mostly off-screen is
   /// centred on the display that holds most of it, and one on no display at all on the first display.
   public func bringCockpitBack() {
-    guard let window, shown || shellSession.detached, closeTask == nil else { return }
+    if isClearingAfterClose { open(); return }
+    guard !deckInputOwned, let window, shown || shellSession.detached, closeTask == nil else { return }
     if shellSession.detached {
       let displays = screens()
       let seen = CockpitScreenSelection.visibleFraction(window.frame, in: displays.map(\.visibleFrame))
@@ -2098,7 +2138,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   /// it only while it is the key window, so a cockpit that is not key is made key first and the page is
   /// given a moment to learn it.
   public func showHelpMap() {
-    guard bridge.ready, web != nil, let window else { return }
+    guard !deckInputOwned, bridge.ready, web != nil, let window else { return }
     if window.isKeyWindow { dispatchHelpMap(); return }
     window.makeKeyAndOrderFront(nil)
     Task { @MainActor [weak self] in
@@ -2108,7 +2148,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     }
   }
   private func dispatchHelpMap() {
-    guard !ending, bridge.ready, let web else { return }
+    guard !ending, !deckInputOwned, bridge.ready, let web else { return }
     web.callAsyncJavaScript("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Alt'}))", arguments: [:], in: nil, in: .page, completionHandler: nil)
   }
   /// G3-108: a close or discard while a detached close still waits for the page's porthole finishes it at once: the
@@ -2137,6 +2177,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   /// rack extends from the press while the cockpit flies home (G3-130), catches it, and the nozzles go out once it is
   /// latched.
   public func setAttached(_ attached: Bool) {
+    guard !deckInputOwned else { return }
     guard let window, shellSession.detached == attached else { return }
     finishEntrance()
     if !attached { keyDetach(window) } else { keyPutBack(window) }
@@ -2272,7 +2313,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     verificationLayoutAnimationCompleted?()
     #endif
   }
-  private func toggleAttachment() { setAttached(shellSession.detached) }
+  private func toggleAttachment() { if !deckInputOwned { setAttached(shellSession.detached) } }
   /// macrev2-1104-3: a secondary click on a plugin key belongs to the page (its Remove menu, plugin-host.ts); anywhere
   /// else the app's own menu shows. Asked only once the host sent plugin state; any doubt shows the app's menu.
   private func pluginKeyAt(_ point: CGPoint, _ answer: @escaping @MainActor (Bool) -> Void) {
@@ -2288,7 +2329,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   }
   /// D88: the app's own right-click menu: one item that detaches or puts back. No Reload.
   func contextMenu() -> NSMenu? {
-    guard window != nil, !ending, closeTask == nil else { return nil }
+    guard window != nil, !ending, closeTask == nil, !deckInputOwned else { return nil }
     let zh = appearance.locale == .zhCN, detached = shellSession.detached
     // The host's menu (Settings, Reset Position, size, Help) with the detach / put-back item on top.
     let menu = contextMenuProvider?() ?? NSMenu(); menu.autoenablesItems = false
@@ -2351,6 +2392,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   }
   func titleDrag(_ phase: CockpitTitleDrag.Phase, point: CGPoint) {
     guard let window else { return }
+    if deckInputOwned { cancelDrag(); return }
     switch phase {
     case .began:
       // A drag during the entrance or a landing starts from the settled frame.
@@ -2598,8 +2640,10 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     closeAnimated()
   }
   public func closeAnimated() {
-    guard !ending, !freezeInProgress, closeTask == nil else { return }
-    deck?.setInputSuspended(true)
+    guard !ending else { return }
+    if freezeInProgress { reopenAfterFreeze = false; return }
+    guard closeTask == nil else { return }
+    suspendDeckInput()
     timing(transitionTiming.beginClose())
     fadeEntranceTiming = nil
     freshnessDriver.hide(); bridge.cancelDeadlineReports(); pendingFreshnessReason = nil
@@ -2903,7 +2947,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   }
   public func discard() {
     guard !ending else { return }
-    deck?.setInputSuspended(true)
+    suspendDeckInput()
     porthole?.discard(); porthole = nil
     // Spec item 1: a late monitor or observer event cannot start a close during teardown.
     dismissal.disarm(); menuTrackingHold = nil; menuTrackingDepth = 0; endWidgetPress()

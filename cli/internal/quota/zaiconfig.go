@@ -257,7 +257,9 @@ func fetchZaiConfigKey(ctx context.Context, c *http.Client, now time.Time) (code
 		authorization = key
 	}
 	e := fetchZaiAuthorization(ctx, &client, region, key, authorization, now)
-	if e.Status != "ok" {
+	if e.Status == "ok" {
+		e.Region = region
+	} else {
 		// Existing parser messages can contain provider text; never propagate it.
 		state = "upstream_changed"
 		if strings.Contains(e.Error, "rejected") {

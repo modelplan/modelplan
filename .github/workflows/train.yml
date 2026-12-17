@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: MIT
 # D587 WP2 (merge-pipeline-v3.md "Main train and build proof"): the Mac and GUI suites run here, after merge, on one main
-# commit at a time, instead of in the merge queue. Each leg is an existing trusted-mac.yml task with its existing
-# commands; the pinned trusted-mac.yml admits exactly this workflow on main (TRAIN_MAC_CLAUSE in
+# commit at a time, after the merge queue. The pinned trusted-mac.yml admits exactly this workflow on main (TRAIN_MAC_CLAUSE in
 # scripts/workflow-policy.mjs) to the owner Macs: the non-GUI legs on modelplan-mac-nongui (native-headless restores the
-# mac-compile seed there), the full GUI share and the cockpit measurement on the GUI Mac. transport and sequences stay on
-# hosted macos-15 (D512), and every hosted macOS leg of hosted.mjs runs through its own workflow, called below. No pull
+# mac-compile seed there), the full GUI share and the cockpit measurement on the GUI Mac. Two hosted jobs share their
+# runners across the short checks and the U10/U14 evidence checks. The five larger hosted jobs run separately. No pull
 # request or merge-group code reaches this workflow: it runs on pushes to main and on a main dispatch only.
 #
 # Coalescing: one train at a time (concurrency main-train for main's protected ref only, never cancelled). GitHub keeps one pending run and replaces it
@@ -66,25 +65,7 @@ jobs:
       task: perf
       os: macos-latest
 
-  transport:
-    name: train-transport
-    needs: plan
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@cbf9ebc0a2888bc1f9a414ae3ce14ad2668253f7
-    with:
-      task: transport
-      os: macos-15
-
-  sequences:
-    name: train-sequences
-    needs: plan
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@cbf9ebc0a2888bc1f9a414ae3ce14ad2668253f7
-    with:
-      task: sequences
-      os: macos-15
-
-  # Every GitHub-hosted macOS leg of scripts/merge-gates/hosted.mjs, at this commit, by calling its own workflow (no
-  # reliance on push-path runs; macrevb-1543-2). The called workflow sees this run's push or dispatch event, so its
-  # pull_request and merge_group guards keep the legs on; its Linux jobs run too. Permissions: what each one declares.
+  # Separate hosted jobs and reusable workflows with Linux jobs the train still runs.
   hosted-ci:
     name: hosted-ci
     needs: plan
@@ -104,16 +85,6 @@ jobs:
       pull-requests: read
       issues: write
     uses: ./.github/workflows/desktop.yml
-
-  hosted-dock-host-port:
-    name: hosted-dock-host-port
-    needs: plan
-    permissions:
-      contents: read
-      actions: read
-      pull-requests: read
-      issues: read
-    uses: ./.github/workflows/dock-host-port.yml
 
   hosted-macos-distribution:
     name: hosted-macos-distribution
@@ -175,16 +146,6 @@ jobs:
       issues: read
     uses: ./.github/workflows/u14-engine-drive.yml
 
-  hosted-u14-macos:
-    name: hosted-u14-macos
-    needs: plan
-    permissions:
-      contents: read
-      actions: read
-      pull-requests: read
-      issues: read
-    uses: ./.github/workflows/u14-macos.yml
-
   hosted-u4-swift-wire:
     name: hosted-u4-swift-wire
     needs: plan
@@ -195,38 +156,95 @@ jobs:
       issues: read
     uses: ./.github/workflows/u4-swift-wire.yml
 
-  hosted-u7-credential-agent:
-    name: hosted-u7-credential-agent
+  # Explicit status conditions let the remaining named checks run after a
+  # failure. A failed composite still makes its job fail.
+  hosted-mac-checks:
     needs: plan
-    permissions:
-      contents: read
-      actions: read
-      pull-requests: read
-      issues: read
-    uses: ./.github/workflows/u7-credential-agent.yml
+    runs-on: macos-15
+    timeout-minutes: 190
+    steps:
+      - name: Check out train actions at this commit
+        id: checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: sequences
+        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' }}
+        timeout-minutes: 30
+        uses: ./.github/actions/train-mac/sequences
+      - name: transport
+        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' }}
+        timeout-minutes: 30
+        uses: ./.github/actions/train-mac/transport
+      - name: pointer-helper
+        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' }}
+        timeout-minutes: 10
+        uses: ./.github/actions/train-mac/pointer-helper
+      - name: engine-drive
+        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' }}
+        timeout-minutes: 20
+        uses: ./.github/actions/train-mac/engine-drive
+      - name: fake-contract
+        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' }}
+        timeout-minutes: 10
+        uses: ./.github/actions/train-mac/fake-contract
+      - name: swift-decoder
+        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' }}
+        timeout-minutes: 15
+        uses: ./.github/actions/train-mac/swift-decoder
+      - name: universal-helper
+        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' }}
+        timeout-minutes: 15
+        uses: ./.github/actions/train-mac/universal-helper
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+      - name: dock-contracts
+        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' }}
+        timeout-minutes: 20
+        uses: ./.github/actions/train-mac/dock-contracts
+      - name: claude-code-macos
+        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' }}
+        timeout-minutes: 15
+        uses: ./.github/actions/train-mac/claude-code-macos
+      - name: notices-macos
+        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' }}
+        timeout-minutes: 10
+        uses: ./.github/actions/train-mac/notices-macos
 
-  hosted-u7-helper-producer:
-    name: hosted-u7-helper-producer
-    needs: plan
+  hosted-mac-evidence:
+    needs: [plan, hosted-u10-candidate]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    runs-on: macos-latest
+    timeout-minutes: 90
     permissions:
       contents: read
       actions: read
-      pull-requests: read
-      issues: read
-    uses: ./.github/workflows/u7-helper-producer.yml
-
-  hosted-verification-pointer-helper:
-    name: hosted-verification-pointer-helper
-    needs: plan
-    permissions:
-      contents: read
-      actions: read
-      pull-requests: read
-      issues: read
-    uses: ./.github/workflows/verification-pointer-helper.yml
+    steps:
+      - name: Check out train actions at this commit
+        id: checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: u10-candidate
+        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' && needs.hosted-u10-candidate.result == 'success' }}
+        timeout-minutes: 35
+        uses: ./.github/actions/train-mac/u10-candidate
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '14.0'
+          PYTHONDONTWRITEBYTECODE: '1'
+      - name: u14-macos-skeleton
+        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' }}
+        timeout-minutes: 45
+        uses: ./.github/actions/train-mac/u14-macos-skeleton
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+          U14_CASE: coexistence
+          U14_SCENARIOS: all
 
   select-fallback:
-    needs: [plan, hosted-ci, hosted-dock-host-port, hosted-official-dock, hosted-repo-checks, hosted-u11-native, hosted-u14-engine-drive, hosted-u4-swift-wire, hosted-u7-credential-agent, hosted-verification-pointer-helper]
+    needs: [plan, hosted-mac-checks, hosted-mac-evidence, hosted-official-dock, hosted-u11-native]
     # A failed/cancelled hosted job can still leave a capacity record. The selector verifies the exact job and annotation.
     if: ${{ always() && github.ref_protected && needs.plan.result == 'success' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
     runs-on: ubuntu-latest

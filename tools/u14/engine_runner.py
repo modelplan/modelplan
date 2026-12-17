@@ -149,9 +149,8 @@ def fresh_rows(engine, seconds=3):
 
 
 def await_pending(engine, projection, seconds):
-    # The pending fault churns consent on two of three view builds, so one request can land
-    # on the stable build. Only "no answer yet" is retried: a frame the validator rejected
-    # is a protocol or privacy failure and must end the scenario.
+    # A changing view can delay a pending snapshot. A frame rejected by the
+    # validator is a protocol or privacy failure and must end the scenario.
     import time
     deadline = time.monotonic() + seconds
     while projection['rowsSummary']['state'] != 'pending' and time.monotonic() < deadline:
@@ -216,8 +215,9 @@ def zero_rows(binary, home, mode):
 
 
 def empty_states(binary, home, fault_binary):
+    import os
     from shape_home import build_home
-    from contracts import ROOT, load_json
+    from contracts import ROOT, load_json, write_private
     observations, messages, bindings = [], [], []
     for empty in ('readers_off', 'pending', 'no_consent', 'empty'):
         trace = DIAGNOSTICS.get()
@@ -231,7 +231,12 @@ def empty_states(binary, home, fault_binary):
         if empty == 'no_consent':
             cli(binary, case, ['consent', 'init', '--json'])
             tighten(binary, case, deny=['codex.local_history', 'codex.runtime_usage', 'claude.local_history'])
-        engine = EngineProcess(fault_binary if empty == 'pending' else binary, case, 'u14-empty-' + empty)
+        # Automatic refresh also calls Get to plan due providers. Keep the
+        # two fault attempts in the session's view rebuild while retaining
+        # the consent watcher and publication checks.
+        pending = empty == 'pending'
+        engine = EngineProcess(fault_binary if pending else binary, case, 'u14-empty-' + empty,
+                               arguments=('--offline',) if pending else ())
         if empty == 'readers_off':
             engine.environment['MODELPLAN_READERS'] = 'off'
         if empty in ('pending', 'empty'):
@@ -242,8 +247,14 @@ def empty_states(binary, home, fault_binary):
             engine.environment['MODELPLAN_NATIVE'] = 'off'
             engine.environment['MODELPLAN_CODEX_ACCOUNT'] = 'off'
         with engine:
-            fixture_hello(engine)
-            # Consent churn can outlast a short wait on a loaded machine.
+            hello = fixture_hello(engine)
+            if empty == 'pending':
+                write_private(case / '.u14-pending-armed', b'')
+                # Invalidate any cached view with a metadata-only change. The next
+                # real build then exercises both fenced attempts and the fallback.
+                store = case / '.config/modelplan/consent.json'
+                info = store.stat()
+                os.utime(store, ns=(info.st_atime_ns, info.st_mtime_ns - 1_000_000_000))
             patience = 20 if empty == 'pending' else 3
             projection = fresh_rows(engine, patience)
             if empty == 'pending':
@@ -269,10 +280,32 @@ def empty_states(binary, home, fault_binary):
                 require(not has_values, 'private-values-in-off-or-pending-state', False, has_values)
             observations.append(empty)
             bindings.append({'state': empty, 'binaryRole': 'fixture' if empty == 'pending' else 'plain'})
+            if pending:
+                generation = hello['consentGeneration'] + 2
+                # Keep the session open past the fallback. Refresh the consent view,
+                # then verify that another subscribe can publish at the same fence.
+                for method in ('consent/get', 'rows/subscribe'):
+                    reply = engine.request(method)
+                    require('result' in reply, 'pending-followup-request-refused',
+                            'success', reply.get('error', {}).get('code'))
+                    observed = reply['result']['consentGeneration']
+                    require(observed == generation, 'wrong-pending-followup-generation',
+                            generation, observed)
             engine.shutdown()
+            if pending:
+                current = state(case)
+                require(current['generation'] == generation, 'wrong-pending-generation',
+                        generation, current['generation'])
+                changes = [m['params']['consentGeneration'] for m in engine.messages
+                           if m.get('method') == 'consent/changed']
+                require(changes == [generation], 'wrong-pending-consent-notifications', [generation], changes)
+                fallback = any(m.get('method') == 'engine/health' and
+                               m['params']['consentGeneration'] == generation and
+                               m['params']['data']['code'] == 'consent_changed' for m in engine.messages)
+                require(fallback, 'pending-fault-did-not-exercise-fallback')
             messages.extend(engine.messages)
     return {'outcome': 'pass', 'states': observations, 'cases': bindings, 'wireMessages': messages,
-            'proofScope': 'production U2; repeated-revoke fault only for pending', 'cleanup': 'exited'}
+            'proofScope': 'production U2; two scoped denies exercise the pending fallback', 'cleanup': 'exited'}
 
 
 def _await_completed(home):

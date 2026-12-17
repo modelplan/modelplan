@@ -18,6 +18,10 @@ public enum TEControlStrings {
     "knob.label": Entry(en: "Tier knob", zh: "档位旋钮"),
     "knob.current": Entry(en: "Current %@", zh: "当前 %@"),
     "knob.preview": Entry(en: "Preview %@, current %@", zh: "预演 %@，当前 %@"),
+    "knob.recommended": Entry(en: "Recommended ★%@", zh: "推荐档 ★%@"),
+    "knob.previewRecommended": Entry(en: "Preview %@, recommended ★%@", zh: "预演 %@，推荐 ★%@"),
+    "knob.previewUnknown": Entry(en: "Preview %@", zh: "预演 %@"),
+    "knob.unknown": Entry(en: "Current tier unknown", zh: "当前档未知"),
     "knob.locked": Entry(en: "Shown after you allow reading", zh: "同意读取后才显示"),
     "level.L": Entry(en: "Low", zh: "低"),
     "level.M": Entry(en: "Medium", zh: "中"),
@@ -38,8 +42,16 @@ public enum TEControlStrings {
   public static func knobLabel(_ lang: Language) -> String { text("knob.label", lang) }
 
   /// The knob's accessibility value: the current level, or the preview and the current one.
-  public static func knobValue(shown: TEEffortLevel, real: TEEffortLevel, enabled: Bool, _ lang: Language) -> String {
+  public static func knobValue(shown: TEEffortLevel, real: TEEffortLevel, enabled: Bool, _ lang: Language,
+                               currentKnown: Bool = true, recommended: TEEffortLevel? = nil) -> String {
     guard enabled else { return text("knob.locked", lang) }
+    if !currentKnown {
+      if let recommended {
+        return shown == recommended ? String(format: text("knob.recommended", lang), recommended.code)
+          : String(format: text("knob.previewRecommended", lang), shown.code, recommended.code)
+      }
+      return shown == real ? text("knob.unknown", lang) : String(format: text("knob.previewUnknown", lang), shown.code)
+    }
     if shown == real { return String(format: text("knob.current", lang), real.code) }
     return String(format: text("knob.preview", lang), shown.code, real.code)
   }

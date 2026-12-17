@@ -80,7 +80,7 @@ jobs:
   resolve:
     if: >-
       (vars.PR_REVIEW_SOL_MODE == 'shadow' || vars.PR_REVIEW_SOL_MODE == 'count' ||
-       (github.event_name == 'workflow_dispatch' && vars.LOCAL_REVIEW_SCOPE == 'off' && inputs.fallback_head != '')) &&
+       (github.event_name == 'workflow_dispatch' && (vars.LOCAL_REVIEW_SCOPE == 'off' || vars.LOCAL_REVIEW_SCOPE == 'minimal') && inputs.fallback_head != '')) &&
       github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' &&
       ((github.event_name == 'workflow_run' && github.event.workflow_run.name == 'ci' &&
         github.event.workflow_run.event == 'pull_request' &&
@@ -104,6 +104,7 @@ jobs:
       contents: read
       pull-requests: read
       actions: read
+      checks: read
       statuses: read
     outputs:
       pr: ${{ steps.resolve.outputs.pr }}
@@ -142,6 +143,7 @@ jobs:
       pull-requests: read
       issues: read
       actions: read
+      checks: read
       statuses: read
     env:
       PR: ${{ needs.resolve.outputs.pr }}
@@ -149,7 +151,7 @@ jobs:
       FALLBACK_HEAD: ${{ inputs.fallback_head }}
       FALLBACK_REASON: ${{ inputs.fallback_reason }}
       FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force || false }}
-      LANE: ${{ (vars.PR_REVIEW_SOL_MODE == 'count' || (github.event_name == 'workflow_dispatch' && vars.LOCAL_REVIEW_SCOPE == 'off' && inputs.fallback_head != '')) && 'ghsol' || 'ghsolshadow' }}
+      LANE: ${{ (vars.PR_REVIEW_SOL_MODE == 'count' || (github.event_name == 'workflow_dispatch' && (vars.LOCAL_REVIEW_SCOPE == 'off' || vars.LOCAL_REVIEW_SCOPE == 'minimal') && inputs.fallback_head != '')) && 'ghsol' || 'ghsolshadow' }}
       MODEL: ${{ vars.PR_REVIEW_SOL_MODEL || 'gpt-6.2-sol' }}
       EFFORT: medium
       REVIEW_GLM_TIERS: ${{ vars.REVIEW_GLM_TIERS }}

@@ -527,8 +527,8 @@ function reviewerAppProblems(text, steps) {
 }
 
 // The Mac compile check (owner 2026-11-15). Only mac-compile.yml may name the compile runners, with exactly this line,
-// in one job whose condition is exactly MAC_COMPILE_IF. It may start only from workflow_run (after the trigger
-// workflow) or workflow_dispatch, which both run main's definition: a pull_request run would execute the PR's own
+// in one job whose condition is exactly MAC_COMPILE_IF. The PR trigger follow-up, owner dispatch on main and the
+// main nightly use the trusted workflow: a pull_request run would execute the PR's own
 // copy, so a fork could drop the condition. Read-only token except one statuses: write job that checks nothing
 // out, no secrets, no persisted checkout credentials. The trigger workflow runs on pull_request with no permissions,
 // no checkout and no actions. The enforced boundary is the modelplan-compile runner group, restricted to
@@ -537,8 +537,11 @@ export const MAC_COMPILE_PATH = ".github/workflows/mac-compile.yml";
 export const REVIEW_LABEL_PATH = ".github/workflows/review-label.yml";
 export const MAC_COMPILE_TRIGGER_PATH = ".github/workflows/mac-compile-trigger.yml";
 export const MAC_COMPILE_ROUTE = "runs-on: [self-hosted, macOS, ARM64, modelplan-compile]";
-export const MAC_COMPILE_GATE = "github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.pull_requests[0].number) || (github.event_name == 'workflow_dispatch' && github.actor_id == '11829005'))";
-export const MAC_COMPILE_IF = `if: \${{ needs.plan.outputs.run == 'true' && needs.plan.outputs.pool == 'owner' && ${MAC_COMPILE_GATE} }}`;
+const MAC_COMPILE_MAIN = "github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main'";
+const MAC_COMPILE_PR_EVENTS = "(github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.pull_requests[0].number) || (github.event_name == 'workflow_dispatch' && github.actor_id == '11829005')";
+export const MAC_COMPILE_GATE = `${MAC_COMPILE_MAIN} && (${MAC_COMPILE_PR_EVENTS})`;
+const MAC_COMPILE_NIGHTLY = "(github.event_name == 'schedule' && github.workflow_ref == 'modelplan/modelplan/.github/workflows/mac-compile.yml@refs/heads/main' && github.event.schedule == '17 8 * * *')";
+export const MAC_COMPILE_IF = `if: \${{ needs.plan.outputs.run == 'true' && needs.plan.outputs.pool == 'owner' && ${MAC_COMPILE_MAIN} && (${MAC_COMPILE_PR_EVENTS} || ${MAC_COMPILE_NIGHTLY}) }}`;
 // D486 (owner 2026-11-28): the hosted overflow pool. One job, compile-hosted, on exactly this GitHub-hosted route, under
 // the same gate with pool hosted, read-only like the owner job. The plan job sets pool (owner for every workflow_run).
 export const MAC_COMPILE_HOSTED_ROUTE = "runs-on: macos-15";
@@ -632,7 +635,8 @@ export function macCompileAppProblems(doc) {
 export function macCompileProblems(text) {
   const problems = [];
   const keys = onKeys(text);
-  if (keys.join(",") !== "workflow_run,workflow_dispatch") problems.push("mac-compile.yml may start only from workflow_run and workflow_dispatch");
+  if (keys.join(",") !== "workflow_run,schedule,workflow_dispatch") problems.push("mac-compile.yml may start only from workflow_run, the nightly schedule and workflow_dispatch");
+  if (!/^  schedule:\n    - cron: "17 8 \* \* \*"\n  workflow_dispatch:$/m.test(topLevelBlock(text, "on") ?? "")) problems.push("mac-compile.yml must use its canonical nightly cron");
   if (!/^ {4}workflows: \[mac-compile trigger\]$/m.test(topLevelBlock(text, "on") ?? "")) problems.push("mac-compile.yml's workflow_run must follow only the mac-compile trigger workflow");
   if (significant(topLevelBlock(text, "permissions")) !== "permissions:\n  contents: read") problems.push("mac-compile.yml needs top-level permissions: contents: read");
   // The only secrets: the report job's pinned App-token action inputs (environment merge-gates, main only). With a parsed
