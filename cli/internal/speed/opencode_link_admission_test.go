@@ -155,10 +155,12 @@ func TestOpenCodeRecoversLinkedUsageFromLegacyCursor(t *testing.T) {
 		name                string
 		revokeBeforeUpgrade bool
 		deletedRequest      bool
+		prunedRequest       bool
 	}{
 		{name: "revoke before upgrade", revokeBeforeUpgrade: true},
 		{name: "revoke after upgrade"},
 		{name: "database lost a counted request", revokeBeforeUpgrade: true, deletedRequest: true},
+		{name: "counted linked request aged out of Seen", revokeBeforeUpgrade: true, prunedRequest: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			claudeHistory(t, true, t0.Add(-time.Minute))
@@ -180,13 +182,23 @@ func TestOpenCodeRecoversLinkedUsageFromLegacyCursor(t *testing.T) {
 			if err := MarkCleared(f.cache, "opencodego", t0.Add(-time.Second)); err != nil {
 				t.Fatal(err)
 			}
-			f.msg("linked", "claude-agent", `[{"native":{"sessionID":"claude-a"}}]`, t0, 10)
+			linkedAt, plainAt := t0, t0.Add(time.Second)
 			wantBefore, outBefore, watermark := 1, int64(80), int64(3)
+			beforeUpgrade := time.Minute
+			if tc.prunedRequest {
+				setConsent(consent.ScopeClaudeLocalHistory, true, t0.Add(time.Second))
+				f.msg("counted", "claude-agent", `[{"native":{"sessionID":"claude-a"}}]`, t0, 20)
+				linkedAt = t0.Add(2 * time.Second)
+				plainAt = t0.Add(7 * time.Hour)
+				wantBefore, outBefore, watermark = 2, 100, 4
+				beforeUpgrade += 7 * time.Hour
+			}
+			f.msg("linked", "claude-agent", `[{"native":{"sessionID":"claude-a"}}]`, linkedAt, 10)
 			if tc.deletedRequest {
 				f.msg("deleted", "openai", `[]`, t0, 10)
 				wantBefore, outBefore, watermark = 2, 90, 4
 			}
-			f.msg("plain", "openai", `[]`, t0.Add(time.Second), 80)
+			f.msg("plain", "openai", `[]`, plainAt, 80)
 			check := func(after time.Duration, reqs int, out int64) {
 				t.Helper()
 				f.observe(t, after)
@@ -212,7 +224,7 @@ func TestOpenCodeRecoversLinkedUsageFromLegacyCursor(t *testing.T) {
 						after, daily, dailyOut, hourly, hourlyOut, sessions, sessionOut, reqs, out)
 				}
 			}
-			check(time.Minute, wantBefore, outBefore)
+			check(beforeUpgrade, wantBefore, outBefore)
 
 			// Retain the cursor fields written by the reader before it tracked omissions.
 			l, ok := loadPerf(f.cache)
@@ -223,6 +235,9 @@ func TestOpenCodeRecoversLinkedUsageFromLegacyCursor(t *testing.T) {
 			c := l.Stores[key]
 			if c.RowID != watermark || c.More || len(c.Pending) != 0 {
 				t.Fatalf("setup: expected a settled cursor at row %d, got %+v", watermark, c)
+			}
+			if _, seen := c.Seen[hashID("opencode:counted")]; tc.prunedRequest && seen {
+				t.Fatal("setup: the counted request should have aged out of Seen")
 			}
 			l.Stores[key] = DBCursor{
 				Sig: c.Sig, RowID: c.RowID, Mark: c.Mark, Seen: c.Seen,
@@ -239,18 +254,19 @@ func TestOpenCodeRecoversLinkedUsageFromLegacyCursor(t *testing.T) {
 			if !tc.revokeBeforeUpgrade {
 				check(2*time.Minute, 1, 80)
 			}
-			setConsent(consent.ScopeClaudeLocalHistory, false, t0.Add(3*time.Minute))
+			revokeAt := beforeUpgrade + 2*time.Minute
+			setConsent(consent.ScopeClaudeLocalHistory, false, t0.Add(revokeAt))
 			if tc.deletedRequest {
 				exec(t, f.db, `DELETE FROM session_message WHERE id = 'deleted'`)
-				check(3*time.Minute, wantBefore, outBefore)
+				check(revokeAt, wantBefore, outBefore)
 				l, _ := loadPerf(f.cache)
 				if l.Stores[key].RowID != watermark || l.Stores[key].Seen[hashID("opencode:deleted")] != ms(t0) {
 					t.Fatal("the replay replaced the existing request with the recovered one")
 				}
 				return
 			}
-			check(3*time.Minute, 2, 90)
-			check(4*time.Minute, 2, 90)
+			check(revokeAt, wantBefore+1, outBefore+10)
+			check(revokeAt+time.Minute, wantBefore+1, outBefore+10)
 		})
 	}
 }

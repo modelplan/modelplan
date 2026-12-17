@@ -235,9 +235,12 @@ func (l *PerfLedger) reconcileOpenCodeLinks(path string, now time.Time) (reconci
 			if at.Before(floor) || r.end <= 0 || model == "" || r.linked && l.claudeCounts(r) {
 				continue
 			}
-			// Newly finished or recovered requests cannot stand in for
-			// previously counted requests missing from the database.
-			if r.rowid > old.RowID || slices.Contains(old.Pending, r.rowid) || r.linked && old.Seen[hashID(r.key)] != r.start {
+			// Seen can omit previously counted IDs after pruning. For the
+			// same database generation, let the replayed cohort establish
+			// coverage. After a change, require positive evidence before a
+			// linked row can stand in for previously counted usage.
+			unverifiedLink := sig != old.Sig && r.linked && old.Seen[hashID(r.key)] != r.start
+			if r.rowid > old.RowID || slices.Contains(old.Pending, r.rowid) || unverifiedLink {
 				if newRequests[r.key] {
 					continue
 				}
