@@ -56,7 +56,7 @@ import ModelPlanTEShell
         for (kind, control) in kinds {
             control.selectDetent(preferences.notifications.kinds.contains(kind) ? 1 : 0)
             let reason = SettingKey(rawValue: kind.rawValue).flatMap { context.unavailableControls[$0] }
-            let delivered = NotificationKind.delivered.contains(kind)
+            let delivered = context.canDeliverNotification(kind)
             page.update(row: kind.rawValue, enabled: delivered && reason == nil,
                         note: reason?.value(preferences.language) ?? (delivered ? "" : t("此版本尚不发送此类通知", "This version does not deliver this notification yet")))
         }

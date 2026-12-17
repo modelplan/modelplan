@@ -104,6 +104,24 @@ import ModelPlanTEWindowLayout
         XCTAssertTrue(try XCTUnwrap(editor.snapshot).preferences.notifications.kinds.contains(.forecast))
     }
 
+    func testNotificationKindRowsFollowTheDesktopNoticeCapability() async throws {
+        let editor = try await editor()
+        let section = TENotificationsSection(editor: editor, finish: .silver)
+        func observe(_ available: Bool) {
+            var context = editor.context
+            context.observeDesktopNoticeProducer(available)
+            editor.update(context: context)
+        }
+        observe(true)
+        let added = Array(rockers(section).suffix(3)) // forecast, expiring, stale
+        XCTAssertTrue(added.allSatisfy { $0.isEnabled })
+        XCTAssertEqual(added.map(\.selectedSegment), [1, 1, 0], "stale starts off")
+        fire(added[2], 1)
+        try await waitUntil { editor.snapshot?.preferences.notifications.kinds.contains(.stale) == true }
+        observe(false) // reconnected to an older engine
+        XCTAssertTrue(rockers(section).suffix(3).allSatisfy { !$0.isEnabled })
+    }
+
     func testQuotaBarOffersLeftAndRightOnlyUntilTheWidgetHostCanFloat() async throws {
         let editor = try await editor()
         XCTAssertFalse(editor.context.capabilities.dockFloatingAvailable, "false until P2-35")

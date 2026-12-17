@@ -29,6 +29,9 @@ final class LifecycleTests: XCTestCase {
     func testEveryKindOptOutSemanticDedupAndRestartLedger() throws {
         var p = SettingsPreferences(); p.notifications.optedIn = true
         var policy = NotificationPolicy(authorization: .authorized)
+        // Data stopped updating is off until the user turns it on (P2-41).
+        XCTAssertNil(policy.delivery(for: notice(.stale), preferences: p, now: now))
+        p.notifications.kinds.insert(.stale)
         for kind in NotificationKind.allCases {
             let event = notice(kind)
             XCTAssertNotNil(policy.delivery(for: event, preferences: p, now: now))
