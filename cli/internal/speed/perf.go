@@ -130,7 +130,7 @@ type PerfSession struct {
 	FirstAt time.Time    `json:"firstAt"` // its first counted turn's start, to the minute
 	LastAt  time.Time    `json:"lastAt"`  // its newest sample's completion, to the minute
 	Days    []SessionDay `json:"days"`
-	// LastRequests: the newest request of each model (session_request.go). Absent in an older ledger: nothing known.
+	// LastRequests: the newest request of each model (perf_session_request.go). Absent in an older ledger: nothing known.
 	LastRequests []SessionRequest `json:"lastRequests,omitempty"`
 }
 
