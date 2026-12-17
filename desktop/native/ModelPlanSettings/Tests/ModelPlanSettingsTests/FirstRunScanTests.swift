@@ -153,6 +153,21 @@ import ModelPlanWire
 
     // MARK: copy
 
+    func testEmptyFirstRunUsesTheCatalogueTotalInBothLines() {
+        let controller = makeEntry(clock: Clock()).controller
+        controller.setFirstRunPresence([])
+        let count = FirstRunPresenceCatalogue.tools.count
+        XCTAssertEqual(controller.firstRunNotFound.count, count)
+
+        let english = texts(SettingsScopeConsentView(controller: controller, language: .english, firstRun: true))
+        XCTAssertTrue(english.contains { $0.hasPrefix("ModelPlan supports \(count) tools,") })
+        XCTAssertTrue(english.contains { $0.hasPrefix("Not on this Mac:") && $0.hasSuffix("(\(count) tools) ›") })
+
+        let chinese = texts(SettingsScopeConsentView(controller: controller, language: .chinese, firstRun: true))
+        XCTAssertTrue(chinese.contains { $0.hasPrefix("ModelPlan 支持") && $0.contains("等 \(count) 个工具") })
+        XCTAssertTrue(chinese.contains { $0.hasPrefix("本机没找到：") && $0.hasSuffix("等 \(count) 个 ›") })
+    }
+
     func testHistoryImportLineDoesNotPromiseProjectFolderNames() {
         // Older engines supply no first-run import disclosure.
         XCTAssertFalse(FirstRunCopy.smallPrint.english.contains("project folder"))
