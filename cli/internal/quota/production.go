@@ -19,8 +19,8 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/profile"
 )
 
-// ProductionPaths is the single CLI/App/hooks constructor. It reads ModelPlan
-// consent and presence metadata only, never a login file or a provider endpoint.
+// ProductionPaths is the single CLI/App/hooks constructor for quota route selection.
+// App activity consumes recorded route evidence through ZCodeActivityAttribution.
 func ProductionPaths(cache, version string) Paths {
 	p := ProductionPathsWithAdmission(cache, version, consent.Capture())
 	// Existing refresh/worker callers reselect after taking reader locks. Only
@@ -228,11 +228,12 @@ func applyZCodeLogin(p *Paths, home string, state consent.State, mode string, co
 		p.ZCodeLoginRoute = "configured_key_route"
 		return
 	}
-	if r, decided := state.Tools["zai"]; decided && (!r.Allowed || (zaiRecordChoseSource(r) && !zaiStaleDefaultKeyEnv(r, p.Cache))) {
+	if r, decided := state.Tools["zai"]; decided && (!r.Allowed || (zaiRecordChoseSource(r) &&
+		(!zaiStaleDefaultKeyEnv(r) || projectZaiManualKeyPresent(p.Cache)))) {
 		p.ZCodeLoginRoute = "glm_decision"
 		return
 	}
-	if keyAllowed && (os.Getenv(nativeReaders["zai"].KeyEnv) != "" || ManualKeyPresent(p.Cache, "zai")) {
+	if keyAllowed && (os.Getenv(nativeReaders["zai"].KeyEnv) != "" || projectZaiManualKeyPresent(p.Cache)) {
 		p.ZCodeLoginRoute = "env_or_pasted_key"
 		return
 	}
@@ -420,12 +421,12 @@ func zaiRecordChoseSource(r consent.Record) bool {
 
 // zaiStaleDefaultKeyEnv (macrevb-1390-1): a GLM grant from before b8-owner-38 recorded the default environment-key
 // name although that variable was unset (the app has none). That descriptor names no key that can be read, so it does
-// not take the route from ZCode's QR-code sign-in, which still reads only after its own permission and Keychain choice.
-// A key that is set (or a pasted key), another variable name, a profile or another backend stays a chosen source.
-func zaiStaleDefaultKeyEnv(r consent.Record, cache string) bool {
+// not take the route from ZCode's QR-code sign-in unless a pasted key is also present.
+// Another variable name, a profile or another backend stays a chosen source.
+func zaiStaleDefaultKeyEnv(r consent.Record) bool {
 	name := nativeReaders["zai"].KeyEnv
 	return r.KeyEnv == name && len(r.Profiles) == 0 && (r.Backend == "" || r.Backend == BackendNative) &&
-		os.Getenv(name) == "" && !ManualKeyPresent(cache, "zai")
+		os.Getenv(name) == ""
 }
 
 // glmSourceConfigured: a GLM (Z.ai) source the user already chose in connections.json or
