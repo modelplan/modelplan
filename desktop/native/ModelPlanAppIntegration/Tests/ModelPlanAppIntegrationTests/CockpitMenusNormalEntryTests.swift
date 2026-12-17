@@ -201,17 +201,17 @@ extension CommunityCockpitEntryTests {
             let button = try XCTUnwrap(entry.statusButtonForTesting)
             let statusWindow = try XCTUnwrap(button.window)
             page.keepClearedPageAfterClose = true
-            func startClear() {
+            @MainActor func startClear() {
                 page.updateAppearance(.init(theme: .night, locale: .en, profile: .full, reduceMotion: true, skin: .teSilver))
                 page.requestClose()
                 XCTAssertTrue(page.isClearingAfterClose)
             }
-            func pressStatusIcon() throws {
+            @MainActor func pressStatusIcon() throws {
                 let point = CGPoint(x: button.frame.midX, y: button.frame.midY)
                 XCTAssertTrue(entry.handleStatusClick(try event(.leftMouseDown, statusWindow, at: point)))
                 XCTAssertTrue(entry.handleStatusClick(try event(.leftMouseUp, statusWindow, at: point)))
             }
-            func openFromMenu(_ menu: NSMenu) throws {
+            @MainActor func openFromMenu(_ menu: NSMenu) throws {
                 let item = try XCTUnwrap(menu.items.first { $0.title == "Open Full Panel" || $0.title == "打开完整面板" })
                 XCTAssertTrue(item.isEnabled)
                 menu.performActionForItem(at: menu.index(of: item))

@@ -121,12 +121,12 @@ extension NativeDeckInputTests {
         let knob = try XCTUnwrap(deck.input.parts["knob"])
         let lever = try XCTUnwrap(deck.input.parts["range-lever"])
         let close = try XCTUnwrap(deck.input.parts["key-close"])
-        func apply(focus: String, lock: HardwareInputLock? = nil) {
+        @MainActor func apply(focus: String, lock: HardwareInputLock? = nil) {
             deck.apply(.init(context: "deck", viewRevision: 1, lamps: [], disabled: [], currentTier: .h,
                              previewTier: .xh, sliderPosition: 1, a11ySummary: "Summary",
                              focus: .focusRequest(.init(partId: focus)), inputLock: lock))
         }
-        func key(_ code: UInt16, _ characters: String) throws -> Bool {
+        @MainActor func key(_ code: UInt16, _ characters: String) throws -> Bool {
             let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
                 timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: characters,
                 charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
