@@ -7,6 +7,7 @@ import { teUsageWords } from '../../strings/te/usage.js';
 import { paintDial, paintDot, paintFinish, paintKeys, paintNav, synchronizeActivityLamps } from './controls.js';
 import { fitGlanceConclusion, paintExpand } from './glance.js';
 import { emptyState } from './overlays/empty.js';
+import { deckReadersOff } from './pages/quota.js';
 import { moreModelsHTML } from './overlays/comparison.js';
 import { firstRunHTML, focusedConsentHTML, pendingTools } from './overlays/consent.js';
 import { paintReminderKey, remindersHTML } from './overlays/reminders.js';
@@ -62,7 +63,7 @@ export function refresh(c: TE, deliveredAt: number) {
   const pageView = c.screenPage !== 0 && open ? openPage.render(c, pageContext) : undefined;
   const pageId = pageView ? openPage.id : undefined;
   const quotaView = c.pages.list[0].render(c, pageContext)!;
-  const emptyQuota = !c.rows.length && !c.engineBusy && !pageView && !firstRun && !focusedTool && !c.scope.startsWith('consent:');
+  const emptyQuota = !c.rows.length && !deckReadersOff(c) && !c.engineBusy && !pageView && !firstRun && !focusedTool && !c.scope.startsWith('consent:');
   const heading = emptyQuota ? tePageNames[c.appearance.locale][0] : firstRun && c.appearance.teTour ? teTourWords[c.appearance.locale].firstRun : pageView ? pageView.heading! :
     focusedTool ? tePageNames[c.appearance.locale][c.screenPage] + ' · ' + focusedTool.name :
     selected ? c.text('quotaPrefix') + c.local(selected.row.name) : allQuotaTitle;
