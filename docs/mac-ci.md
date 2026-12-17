@@ -95,6 +95,7 @@ the full GUI leg hit its limit on hosted after large merges, so the GUI classes 
 | `desktop.yml` | `native-owner-gui` | self-hosted | ownerGui classes cannot finish on a hosted Mac (activation/Keychain prompts) |
 | `desktop.yml` | `runner-probe` | self-hosted | probes the owner runners themselves |
 | `mac-compile.yml` | `compile` | self-hosted | owner compile pool (D486); hosted overflow is the separate compile-hosted job |
+| `mac-compile.yml` | `seed` | self-hosted | the build seed lives on the runner that wrote it; one leg per runner slot label |
 | `desktop.yml` | `native-headless` | hosted | D198: hosted on PR, push and merge queue; 29 of 31 recent runs passed in 6 min median; D524: once per queue group window, on the head; D655: not in the main train, which runs train-native-headless itself |
 | `desktop.yml` | `native-hosted` | hosted | D62 hosted GUI pool (macos-15 has a window server) |
 | `u11-native.yml` | `native` | hosted | 13 of 14 recent hosted runs passed in 18 min median (the one failure was a compile error) |
@@ -611,6 +612,24 @@ PR code, with read-only permissions and no persisted credentials.
   the last job read and cancellation, the watcher withholds the hosted replacement.
 - A dispatch with a SHA uses the title `mac-compile PR #N @ <sha>`. A PR trigger uses `mac-compile <sha>`.
   The sweep and review gate use these titles to identify the PR head.
+
+### Build seeds per runner
+
+Each compile runner keeps its own build seed. By default one nightly or dispatched job renews whichever
+runner GitHub assigns, and one recent success counts for the whole pool.
+
+To track each runner separately:
+
+1. Add the label `modelplan-compile-slot-1` to one compile runner and `modelplan-compile-slot-2` to the
+   other. One label per runner, and both runners need one.
+2. Set the repository variable `MAC_CI_SEED_SLOTS` to `on`.
+
+The `seed` job then has one leg per slot. The nightly planner judges each slot by its own last renewal in
+any attempt of a run, so a pending or failed leg leaves only that slot due. A leg for a current slot runs no
+step. The pool selector does not count seed legs, queued or running: a PR compile still goes to the owner
+pool, and the legs stop for it, as they do for the main train. An offline runner's leg waits without holding
+the other slot. Unset the variable to return to the single job. With one eligible runner, leave it unset:
+the other slot's leg would wait for a runner that does not exist.
 
 ## Migration
 

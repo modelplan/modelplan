@@ -1246,6 +1246,74 @@ test("manual repo checks refresh the groups containing the exact PR head before 
   });
 });
 
+test("#1909: a cancelled PR repo checks run without linked PRs refreshes the groups containing its head", async () => {
+  await gateReplay(async ({ replay, headRun, posts, setRefs, refs, group, descendant, unrelated, first }) => {
+    setRefs(refs);
+    const cancelled = { ...headRun, name: "repo checks", conclusion: "cancelled", pull_requests: [] };
+    const gates = readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8");
+    const condition = /^    if: >-\n((?:      .*\n)+)/m.exec(gates)[1].trim().slice(3, -2);
+    const admitted = new Function("github", "contains", "fromJSON", "startsWith", `return (${condition});`);
+    const event = { action: "completed", workflow_run: cancelled, repository: { default_branch: "main" } };
+    assert.ok(admitted({ event_name: "workflow_run", event, repository: R.REPO },
+      (values, value) => values.includes(value), JSON.parse, (str, prefix) => (str ?? "").startsWith(prefix)));
+    const result = await replay(cancelled);
+    assert.equal(result.code, 0, result.out);
+    assert.equal(posts.get(group), "failure", result.out);
+    assert.equal(posts.get(descendant), "failure", result.out);
+    assert.equal(posts.has(unrelated), false);
+
+    // A run of a superseded head matches no group and does not count against the current head.
+    const superseded = await replay({ ...cancelled, head_sha: OLD });
+    assert.equal(superseded.code, 0, superseded.out);
+    assert.equal(posts.get(first), "success", superseded.out);
+    for (const sha of [group, descendant, unrelated]) assert.equal(posts.has(sha), false, superseded.out);
+  });
+});
+
+test("#1916: a completed manual PR check wakes the merge group it left pending", async () => {
+  await gateReplay(async ({ replay, headRun, posts, setRefs, refs, intercept, group, descendant, unrelated, first }) => {
+    setRefs(refs);
+    const manual = { ...headRun, name: "repo checks", event: "workflow_dispatch", pull_requests: [] };
+    const gates = readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8");
+    const condition = /^    if: >-\n((?:      .*\n)+)/m.exec(gates)[1].trim().slice(3, -2);
+    const admitted = new Function("github", "contains", "fromJSON", "startsWith", `return (${condition});`);
+
+    let current = { ...manual, status: "in_progress", conclusion: null };
+    intercept((path, query) => path === "/actions/runs" && query.get("head_sha") === first
+      ? { workflow_runs: [run(R.ANCHOR_WORKFLOW, "success", 7, "completed", { head_sha: first, pull_requests: [{ number: 7 }] }), current] }
+      : undefined);
+    const waiting = await replay(current, "workflow_dispatch", { group_sha: group });
+    assert.equal(waiting.code, 0, waiting.out);
+    assert.equal(posts.get(group), "pending", waiting.out);
+    assert.equal(posts.get(descendant), "pending", waiting.out);
+
+    current = manual;
+    const event = { action: "completed", workflow_run: current, repository: { default_branch: "main" } };
+    assert.ok(admitted({ event_name: "workflow_run", event, repository: R.REPO },
+      (values, value) => values.includes(value), JSON.parse, (str, prefix) => (str ?? "").startsWith(prefix)));
+    const result = await replay(current);
+    assert.equal(result.code, 0, result.out);
+    assert.equal(posts.get(group), "success", result.out);
+    assert.equal(posts.get(descendant), "success", result.out);
+    assert.equal(posts.has(unrelated), false);
+  });
+});
+
+test("#1916: every PR check that can be run by hand is able to wake a merge group", () => {
+  const gates = readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8");
+  const listed = new Set(/workflows:\n((?:\s+- .+\n)+)/.exec(gates)[1].split("\n").map((l) => l.replace(/^\s+- /, "").trim()));
+  const ignored = JSON.parse(readFileSync(join(root, "scripts/ci-ok/checks.json"), "utf8")).ignore;
+  const manual = readdirSync(join(root, ".github/workflows")).map((name) => `.github/workflows/${name}`).filter((path) => {
+    const text = readFileSync(join(root, path), "utf8");
+    return /^  pull_request:/m.test(text) && /^  workflow_dispatch:/m.test(text) && !Object.hasOwn(ignored, path);
+  });
+  assert.ok(manual.includes(".github/workflows/repo-checks.yml"));
+  for (const path of manual) {
+    assert.ok(listed.has(/^name:\s*(.+)$/m.exec(readFileSync(join(root, path), "utf8"))[1].trim()), `${path}: its completion starts no evaluation`);
+    assert.ok(R.RETRY_WORKFLOWS.includes(path), `${path}: its completion refreshes no merge group`);
+  }
+});
+
 test("group admission keeps failures and missing evidence ahead of running checks", () => {
   const ci = R.ANCHOR_WORKFLOW, repoChecks = ".github/workflows/repo-checks.yml";
   const running = run(repoChecks, null, 3, "in_progress");
@@ -3475,6 +3543,60 @@ test("D493 rule 1: removing or retitling a test that names a decision fails unle
   assert.equal(dt([removed], "Supersedes: D12 by D444").state, R.FAILURE, "must name the same decision");
   // not applied before the rollout point
   assert.notEqual(evalPr({ files: [removed], p: withBody("x") }).state, R.FAILURE);
+});
+
+test("D493 rule 1: a title moved unchanged to another test file is not removed, and not new", () => {
+  const out = (f, n = 1) => patchFile(f, "@@ -1 +0,0 @@\n" + Array(n).fill('-test("D12 same", () => {').join("\n"));
+  const into = (f, title = "D12 same") => patchFile(f, `@@ -0,0 +1 @@\n+test("${title}", async () => {`);
+  assert.notEqual(dt([out("big.spec.mjs"), into("small.spec.mjs")]).state, R.FAILURE, "split");
+  assert.notEqual(dt([into("a-small.spec.mjs"), out("big.spec.mjs")]).state, R.FAILURE, "in either order");
+  assert.equal(dt([out("big.spec.mjs"), into("small.spec.mjs", "D12 other")]).state, R.FAILURE, "retitled on the way");
+  assert.equal(dt([out("big.spec.mjs"), into("docs/notes.md")]).state, R.FAILURE, "not a test file");
+  assert.equal(dt([out("big.spec.mjs", 2), into("small.spec.mjs")]).state, R.FAILURE, "one of two copies is gone");
+  assert.equal(dt([out("big.spec.mjs"), into("small.spec.mjs")], "Decisions: D12").state, R.FAILURE, "a moved title proves no new decision");
+});
+
+test("D493: editing two of three identical titles still leaves one removal", () => {
+  const old = '-test("D12 same", () => {});\n';
+  const edited = '+test("D12 same", async () => {});\n';
+  const files = [patchFile("a.spec.ts", old.repeat(3) + edited.repeat(2))];
+  assert.match(dt(files).why, /D12 test removed/);
+});
+
+test("D493: moving one copy while editing another is neither a removal nor new evidence", () => {
+  const out = '-test("D12 same", () => {});\n';
+  const into = '+test("D12 same", () => {});\n';
+  const edit = out + '+test("D12 same", async () => {});\n';
+  for (const [a, b] of [[out, edit + into], [out + edit, into]]) {
+    const files = [patchFile("a.spec.ts", a), patchFile("b.spec.ts", b)];
+    assert.notEqual(dt(files).state, R.FAILURE);
+    assert.match(dt(files, "Decisions: D12").why, /no added test title/);
+  }
+});
+
+test("D493: a title moved into a block comment is a removal", () => {
+  const out = patchFile("a.spec.ts", '@@ -1 +0,0 @@\n-test("D12 same", () => {});');
+  const into = (...lines) => patchFile("b.spec.ts", "@@ -1,2 +1,4 @@\n" + lines.join("\n"));
+  const title = 'test("D12 same", () => {});';
+  for (const lines of [["+/* " + title + " */"], ["+/*", "+" + title, "+*/"], [" /* kept", "+" + title, " */"]])
+    assert.equal(dt([out, into(...lines)]).state, R.FAILURE, lines.join(" | "));
+  for (const lines of [["+/* moved */ " + title], ["+/*", "+ note", "+*/", "+" + title], ['+const all = "tests/**/*.ts";', "+" + title]])
+    assert.notEqual(dt([out, into(...lines)]).state, R.FAILURE, lines.join(" | "));
+});
+
+test("D493: only a real declaration in another test file offsets a removal", () => {
+  for (const [suffix, line] of [
+    [".spec.ts", 'test("D12 same", () => {});'],
+    ["_test.go", 't.Run("D12 same", func(t *testing.T) {})'],
+    ["Tests.swift", "func testD12Same() {}"],
+  ]) {
+    const out = patchFile("a" + suffix, "-" + line);
+    const move = (prefix) => dt([out, patchFile("b" + suffix, "+" + prefix + line)]);
+    assert.notEqual(move("").state, R.FAILURE);
+    if (suffix === ".spec.ts") assert.notEqual(move('setup("https://example.org"); ').state, R.FAILURE);
+    assert.match(move("  // ").why, /D12 test removed/);
+    assert.match(move("setup(); // ").why, /D12 test removed/);
+  }
 });
 
 test("D493 rule 1: Go, Swift and comment titles; ordinary lines and non-test files are ignored", () => {
