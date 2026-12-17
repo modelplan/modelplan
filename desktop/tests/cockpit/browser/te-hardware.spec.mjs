@@ -933,8 +933,13 @@ for (const finish of ['silver', 'black']) for (const locale of ['en', 'zh-CN']) 
     test.slow();
     const theme = finish === 'silver' ? 'day' : 'night';
     const load = { appearance: { ...appearance, theme, locale } };
+    const { data } = fixture('normal');
+    // Keep the tested offsets clear of reset markers so the settle timer cannot snap a notch.
+    for (const row of data.projection.rows) {
+      for (const window of row.accounts[0].windows) window.resetsAt = '2026-11-06T12:00:00Z';
+    }
     for (const native of [false, true]) {
-      const { input } = await open(page, { native, load });
+      const { input } = await open(page, { native, load, data });
       const tape = page.locator('[data-role=quota-tape]');
       const { x, y, width, height } = await tape.locator('.te-tape-overlay').boundingBox();
       const position = x + width / 2;

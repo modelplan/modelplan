@@ -4,6 +4,7 @@ import { expect, test } from '../../../cockpit/node_modules/@playwright/test/ind
 import { scenes } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
 import { FIXTURES } from '../fidelity/fixtures.mjs';
 import { appearance, commands, pageId, shell } from '../fixture.mjs';
+import { withEffortComparisons } from '../te-comparison-fixture.mjs';
 
 test.use({ timezoneId: 'UTC' });
 
@@ -131,7 +132,7 @@ test('P2-47 a click on the lever during the preview is the user choice and keeps
 });
 
 test('turning the knob goes back to now first', async ({ page }) => {
-  const deck = await open(page);
+  const deck = await open(page, {}, data => { withEffortComparisons(data); });
   await deck.tape.press('Shift+ArrowRight');
   await page.locator('[data-role=te-detent-key]:not(:disabled)[aria-pressed=false]').first().press('Enter');
   expect((await deck.said('deckTape')).at(-1)).toBe('now');
@@ -229,7 +230,8 @@ test('TS-11 hovering displays the time without starting a preview', async ({ pag
   const deck = await open(page, { reduceMotion: false });
   const tip = page.locator('.te-tape-tip');
   await page.mouse.move(deck.band.x + deck.band.width / 4, deck.y);
-  await expect(tip).toHaveText(/18:00/);
+  // WebKit quantizes pointer coordinates to whole pixels on the scaled Deck.
+  await expect(tip).toHaveText(/^(17:5[5-9]|18:0[0-5])$/);
   await expect(tip).toBeVisible();
   await expect(deck.line).toHaveAttribute('data-hover', 'true');
   const help = page.locator('.te-tape-help');
@@ -478,12 +480,15 @@ test('designer captures day and night in English and Chinese at Now, the right e
 test('TS-20 the tour opens on numbered keys and teaches the push on step four', async ({ page }) => {
   await open(page, { teTour: true });
   const tour = page.getByRole('dialog');
-  await expect(tour.getByRole('heading')).toHaveText(/1 \/ 5.*编号键/);
+  await expect(tour.getByRole('img')).toHaveAccessibleName('第 1 步，共 5 步');
+  await expect(tour.getByRole('heading')).toHaveText(/编号键/);
   for (let i = 0; i < 3; i++) await tour.locator('[data-tour=next]').click();
-  await expect(tour.getByRole('heading')).toHaveText(/4 \/ 5.*时间带/);
+  await expect(tour.getByRole('img')).toHaveAccessibleName('第 4 步，共 5 步');
+  await expect(tour.getByRole('heading')).toHaveText(/时间带/);
   await expect(tour).toContainText('到头再推一把，看得更远');
   await tour.locator('[data-tour=next]').click();
-  await expect(tour.getByRole('heading')).toHaveText(/5 \/ 5.*速览/);
+  await expect(tour.getByRole('img')).toHaveAccessibleName('第 5 步，共 5 步');
+  await expect(tour.getByRole('heading')).toHaveText(/速览/);
 });
 
 test('P2-49 across both banks a fact wins only within fifteen minutes, and its name selects it', async ({ page }) => {
@@ -544,8 +549,6 @@ test('P2-49 hovering a strip mark shows its legend without starting a preview', 
 
 test('P2-51 the confirmed ZCode peak is hatched visibly in every range', async ({ page }) => {
   const deck = await open(page, { locale: 'en' }, data => {
-    const [row] = data.projection.rows;
-    Object.assign(row, { id: 'zcode', vendorKey: 'zcode', name: { en: 'ZCode', zh: 'ZCode' } });
     data.details.peaks = [
       { rowId: 'zcode', status: 'confirmed', startsAt: '2026-11-04T14:00:00Z', endsAt: '2026-11-04T18:00:00Z' },
       { rowId: 'zcode', status: 'tentative', startsAt: '2026-11-04T19:00:00Z', endsAt: '2026-11-04T22:00:00Z' },

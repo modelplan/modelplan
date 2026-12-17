@@ -204,7 +204,9 @@ test('T-07 restores the starting view on Escape and Finish after a live update',
     await expect(tape).toBeVisible();
     await click(page, page.locator('[data-act="30d"]'));
     await expect(tape).toHaveAttribute('data-range', '7d');
-    for (let step = 0; step < 15; step++) await tape.press('Shift+ArrowRight');
+    for (let step = 0; step < 7 * 24 / 3; step++) await tape.press('Shift+ArrowRight');
+    await expect(tape).toHaveAttribute('data-range', '7d');
+    await tape.press('Shift+ArrowRight');
     await expect(tape).toHaveAttribute('data-range', '30d');
     const remaining = finish ? 63 : 61;
     data.projection.rows[0].accounts[0].windows[0].remainingPercent = remaining;
