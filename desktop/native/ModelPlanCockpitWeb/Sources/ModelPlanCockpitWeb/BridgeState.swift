@@ -863,13 +863,15 @@ public final class CockpitBridgeState {
     guard let again = try JSONSerialization.jsonObject(with: JSONEncoder().encode(frame)) as? NSDictionary,
       again.isEqual(to: body), frame.sliderPosition.map((0...2).contains) ?? true
     else { throw CockpitBridgeError.invalidMessage }
+    if let lock = frame.inputLock {
+      guard !lock.reason.isEmpty, lock.allowedParts?.contains(where: \.isEmpty) != true else { throw CockpitBridgeError.invalidMessage }
+    }
     if let tour = frame.tour {
-      guard (0...5).contains(tour.step), !tour.lockReason.isEmpty, (tour.step == 0) == (tour.rect == nil)
+      let rect = tour.rect
+      guard (1...5).contains(tour.step), !tour.lockReason.isEmpty,
+        rect.x >= 0, rect.y >= 0, rect.width > 0, rect.height > 0,
+        tour.lockedParts.allSatisfy({ !$0.isEmpty })
       else { throw CockpitBridgeError.invalidMessage }
-      if let rect = tour.rect {
-        guard rect.x >= 0, rect.y >= 0, rect.width > 0, rect.height > 0
-        else { throw CockpitBridgeError.invalidMessage }
-      }
     }
     guard view == .init(context: frame.context, viewRevision: frame.viewRevision) else { throw CockpitBridgeError.staleContext }
     return .init(frame: frame, sequence: head.sequence, through: through)
@@ -980,7 +982,7 @@ public final class CockpitBridgeState {
       // A page can stop its plugins or restore the widget's live readings when it loses focus.
       let resetsTape = action == "deckTape" && m["key"] as? String == "now"
       // F05: a blocked page's dismissal is taken without the visibility it was last sent (none is sent during a clear);
-      // the host closes only a shown window. Every other action still waits for an unblocked page.
+      // the host may close a shown window or cancel its queued reopen. Other actions wait for an unblocked page.
       let blockedDismissal = blocked && dismissal
       guard Set(m.keys) == base.union(extra), ready, !blocked || blockedDismissal,
         running ? pluginsSent : visibility.active || resetsTape || blockedDismissal, !pluginEdit || pluginsSent, !pluginClose || pluginsSent, !newsLook || newsSent

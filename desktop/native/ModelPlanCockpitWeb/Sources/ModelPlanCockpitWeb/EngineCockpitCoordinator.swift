@@ -996,6 +996,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   /// User close retains the page until its normal transition completes.
   /// Privacy/shutdown continue to use close() for immediate disposal.
   public func requestClose() {
+    pendingOpen = false
     guard presented else { return }
     cancelQuery(); page?.requestClose()
   }

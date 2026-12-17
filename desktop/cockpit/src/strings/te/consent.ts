@@ -3,7 +3,9 @@ export const teConsentWords = {
   en: {
     allowRead: 'Allow and read ⏎',
     allowInDeck: 'Allow in the Full Panel ⏎',
-    chooseOne: 'Choose a tool to review what ModelPlan reads and where it reads from.',
+    reviewFirst: (name: string) => `See what ${name} reads ⏎`,
+    chooseDeck: 'Press 1 to see what ModelPlan reads',
+    chooseGlance: 'Select a row to see what ModelPlan reads',
     reads: 'Reads',
     quotaWindows: 'Quota windows',
     remainingAmounts: 'Remaining amounts',
@@ -25,7 +27,9 @@ export const teConsentWords = {
   'zh-CN': {
     allowRead: '允许读取 ⏎',
     allowInDeck: '到完整面板同意 ⏎',
-    chooseOne: '选择一个工具，查看 ModelPlan 读取什么、从哪里读取',
+    reviewFirst: (name: string) => `先看 ${name} 要读什么 ⏎`,
+    chooseDeck: '按「1」看要读什么',
+    chooseGlance: '点它那一行看要读什么',
     reads: '要读',
     quotaWindows: '额度窗口',
     remainingAmounts: '余量',

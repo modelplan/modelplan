@@ -107,11 +107,22 @@ import AppKit
   /// F05: Command-W while the page cannot take it; returns whether the window closed for it.
   var onCloseKey: (() -> Bool)?
   var routeHardwareKey: ((NSEvent) -> Bool)?
+  var deckInputOwned: (() -> Bool)?
+  var onOwnedClose: (() -> Void)?
+  override func performClose(_ sender: Any?) {
+    if deckInputOwned?() == true { onOwnedClose?() }
+    else { super.performClose(sender) }
+  }
   override func sendEvent(_ event: NSEvent) {
     if event.type == .keyDown || event.type == .keyUp, routeHardwareKey?(event) == true { return }
     super.sendEvent(event)
   }
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    if deckInputOwned?() == true, event.modifierFlags.contains(.command),
+       let key = event.charactersIgnoringModifiers?.lowercased(), ["m", "w", "1", "2", "3", "4", "\r", ","].contains(key) {
+      _ = routeHardwareKey?(event)
+      return true
+    }
     if event.type == .keyDown, event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
        event.charactersIgnoringModifiers?.lowercased() == "m", onHideRequest != nil {
       onHideRequest?(); return true
@@ -145,6 +156,7 @@ import AppKit
 @MainActor final class CockpitTitleDrag: NSView {
   enum Phase { case began, moved, ended, cancelled }
   var event: ((Phase, CGPoint) -> Void)?
+  var inputOwned: (() -> Bool)?
   /// Right-click on the strip reaches the web view's own context menu.
   var contextMenu: ((NSEvent) -> Void)?
   private(set) var isHovered = false
@@ -165,6 +177,7 @@ import AppKit
   override func mouseExited(with event: NSEvent) { isHovered = false }
   private func point(_ event: NSEvent) -> CGPoint { window?.convertPoint(toScreen: event.locationInWindow) ?? .zero }
   override func mouseDown(with event: NSEvent) {
+    guard inputOwned?() != true else { return }
     window?.makeFirstResponder(self); isDragging = true; currentCursor.set(); self.event?(.began, point(event))
   }
   override func mouseDragged(with event: NSEvent) { self.event?(.moved, point(event)) }

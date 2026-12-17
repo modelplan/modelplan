@@ -55,16 +55,16 @@ const framePrint = frame => {
 
 for (const name of Object.keys(FIXTURES)) for (const locale of ['en', 'zh-CN']) {
   test(`the shell prints what the web body prints: ${name}, ${locale}`, async ({ page }) => {
+    const { frame } = await open(page, { name, locale, native: true });
+    const last = await frame();
     await open(page, { name, locale });
+    await expect.poll(() => webPrint(page)).toEqual(framePrint(last));
     const web = await webPrint(page);
     // One print path (teShellKeyWords): the web body and the shell print the same words, including Page and Where.
     if (locale === 'en') {
       expect(web.print['key-next'].words).toBe('Page');
       expect(web.print['key-page-where'].words).toBe('Where');
     }
-    const { frame } = await open(page, { name, locale, native: true });
-    const last = await frame();
-    expect(framePrint(last)).toEqual(web);
     for (const { partId } of last.legends) if (!partId.startsWith('key-range-')) expect(partIds.has(partId), partId).toBe(true);
   });
 }
@@ -127,14 +127,20 @@ test('native tour sends every page highlight and keeps populated model faces', a
   await show();
   const border = page.locator('.te-tour-border');
   const rectangles = [[14, 46, 88, 370], [14, 414, 340, 52], [430, 404, 150, 124], [104, 344, 460, 70], [478, 14, 88, 36]];
-  for (const [index, coordinates] of rectangles.entries()) {
-    const step = index + 1;
-    if (step === 2) await page.locator('[data-tour=next]').click();
-    else if (step > 2) await page.keyboard.press('ArrowRight');
+  const unlocked = [
+    ['key-all', 'key-sub-1', 'key-next'],
+    ['key-page-quota', 'key-page-usage', 'key-page-where', 'key-page-models'],
+    ['knob'], [], ['key-close'],
+  ];
+  const hull = [...new Set(unlocked.flat()), 'key-alert', 'range-lever', 'key-model-1'];
+  for (const [step, coordinates] of rectangles.entries()) {
+    if (step === 1) await page.locator('[data-tour=next]').click();
+    else if (step) await page.keyboard.press('ArrowRight');
     const current = await frame();
-    const rect = Object.fromEntries(['x', 'y', 'width', 'height'].map((key, at) => [key, coordinates[at]]));
-    // The native shell refuses a step without its spot, so every step it gets has one.
-    expect(current.tour).toEqual({ step, lockReason: 'Locked during the tour', rect });
+    const rect = Object.fromEntries(['x', 'y', 'width', 'height'].map((key, index) => [key, coordinates[index]]));
+    expect(current.tour).toMatchObject({ step: step + 1, lockReason: 'Locked during the tour', rect });
+    await expect(page.locator('[data-tour-step]')).toHaveAttribute('data-tour-step', String(step + 1));
+    expect(hull.filter(partId => !current.tour.lockedParts.includes(partId))).toEqual(unlocked[step]);
     expect(await border.evaluate(node => ['left', 'top', 'width', 'height'].map(key => parseFloat(node.style[key])))).toEqual(coordinates);
     expect(modelLegends(current)).toEqual(modelLegends(original));
     expect(modelLamps(current)).toEqual(modelLamps(original));

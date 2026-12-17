@@ -54,7 +54,7 @@ test('#1932: the All view keeps the run-out headline and the expired reading det
   const current = row('claude', 'Claude Code', [win(five, { runOut: now + HOUR, pace: 'tight' })]);
   const rows = [expired, current];
   const markup = conclusions(stub('en', rows), undefined, rows, now, false);
-  assert.match(markup, /^<h2[^>]*>.*<b>Claude Code <\/b>.*5-hour runs out ~13:00.*<small> \(at current pace\)<\/small><\/h2>/);
+  assert.match(markup, /^<h2[^>]*title="Claude Code 5-hour runs out ~13:00 \(at current pace\)"[^>]*>.*<small> \(at current pace\)<\/small><\/h2>/);
   assert.match(markup, /<\/h2><p class="te-tape-note">Readings are out of date · Updates after the next successful read\.<\/p>/);
 });
 
@@ -252,10 +252,13 @@ test('Q2: a row that failed to read says "Can\'t read · time"; never read says 
 test('Q18: the page key keeps a time being previewed and returns to All', () => {
   const rows = Array.from({ length: 6 }, (_, index) => row('r' + index, 'R' + index, []));
   const actions = [];
+  const glass = { querySelector: () => null, children: [] };
   const c = stub('en', rows, {
     tapeOffset: 3 * HOUR, tapeHover: 0.3, page: 0, scope: 'r2', screenPage: 0, hardware: undefined, alerts: false, more: false, detected: [],
-    actions: { action: (...args) => actions.push(args) }, refresh() {}, widgetTapeMinute: 777,
-    root: { dispatchEvent() {}, dataset: { reduceMotion: 'true' } }, screen: { dataset: {} }, top: { cloneNode: () => ({}) }, lower: { cloneNode: () => ({}) },
+    actions: { action: (...args) => actions.push(args) }, get: () => ({ disabled: false }), refresh() {}, widgetTapeMinute: 777,
+    root: { dispatchEvent() {}, hasAttribute: () => false, dataset: { reduceMotion: 'true' } },
+    screen: { dataset: {}, getBoundingClientRect: () => ({ height: 528 }) },
+    top: { ...glass, cloneNode: () => ({ ...glass }) }, lower: { ...glass, cloneNode: () => ({ ...glass }) },
     pages: { models: { wireframe: false, onLeave() {}, onReselect() {} } },
     reminderMemory: { acknowledge() {} },
   });

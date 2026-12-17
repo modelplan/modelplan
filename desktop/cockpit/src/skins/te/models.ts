@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { fitName } from './label.js';
 import { teModelWords } from '../../strings/te/models.js';
 import { effortMark } from './dot.js';
 import type { ModelKey } from './quota.js';
@@ -275,12 +276,18 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     return { x: chosenPlace.x, y: chosenPlace.y, anchor: chosenPlace.anchor, ...(freePlace ? {} : { forced: true as const }) };
   }
   // 3D: each model names itself beside the top of its pole with its current tier (D26 map3d19, focus first).
-  const nameText = (key: ModelKey) => key.model.name + ' ' + (key.current === key.model.recommended ? '★' : '') + effortMark(key.current);
+  const tierSuffix = (key: ModelKey) => wireframe ?
+    ' ' + (key.current === key.model.recommended ? '★' : '') + effortMark(key.current) : '';
+  // Leave room on either side of a marker for the label gap.
+  const labelWidth = (409 - 32) / 2 - 12;
+  const labels = new Map(seriesData.map(({ key }) => [
+    key, fitName(key.model.name, tierSuffix(key), text => labelMetrics(text, true).width <= labelWidth),
+  ]));
   const names = new Map<ModelKey, Annotation>();
   for (const { key, tip } of seriesData) {
     if (!tip) continue;
     const [x, y] = at(tip);
-    const layout = placeBox(nameText(key), [[x + 10, y - 8, 'start'], [x - 10, y - 8, 'end'], [x, y - 21, 'middle'], [x + 10, y + 6, 'start'],
+    const layout = placeBox(labels.get(key)!, [[x + 10, y - 8, 'start'], [x - 10, y - 8, 'end'], [x, y - 21, 'middle'], [x + 10, y + 6, 'start'],
       [x - 10, y + 6, 'end'], [x + 10, y - 20, 'start'], [x - 10, y - 20, 'end']], key === chosen, key === chosen ? 'first' : 'omit');
     if (layout) names.set(key, layout);
   }
@@ -308,7 +315,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   let selectedLabel = chosen?.model.name ?? '';
   const selectedShown = selectedSeries?.shown;
   if (!wireframe && chosen && selectedShown?.length) {
-    for (let index = selectedShown.length - 1; index >= 0 && !selectedName; index--) selectedName = place(chosen.model.name, selectedShown[index], chosen, true);
+    for (let index = selectedShown.length - 1; index >= 0 && !selectedName; index--) selectedName = place(selectedLabel, selectedShown[index], chosen, true);
     if (!selectedName) {
       const forcedPlaces = [...selectedShown].reverse().flatMap((point): Candidate[] => {
         const [x, y] = at(point);
@@ -351,9 +358,13 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
           class="${current && !wireframe ? 'current' : previewed ? 'preview' : ''}"${previewed ? ' data-role="te-preview-point"' : ''}/>
         ${recommended ? '<g data-role="te-recommended-point">' : ''}${annotation}${recommended ? '</g>' : ''}</g>`;
     }).join('');
-    const position = wireframe ? names.get(key) : focus ? selectedName : place(key.model.name, shown[shown.length - 1], key, true);
-    const name = position ? leaderHTML(position) + label(position.x, position.y, html(wireframe ? nameText(key) : focus ? selectedLabel : key.model.name),
-      'class="model-name"' + (position.forced ? ' data-forced="true"' : '') + ' ' + anchorHTML(position)) : '';
+    const printed = !wireframe && focus ? selectedLabel : labels.get(key)!;
+    const full = key.model.name + tierSuffix(key);
+    const position = wireframe ? names.get(key) : focus ? selectedName : place(printed, shown[shown.length - 1], key, true);
+    const name = position ? leaderHTML(position) + label(position.x, position.y, html(printed) +
+      (printed === full ? '' : `<title>${html(full)}</title>`),
+      'class="model-name"' + (printed === full ? '' : ` aria-label="${html(full)}"`) +
+      (position.forced ? ' data-forced="true"' : '') + ' ' + anchorHTML(position)) : '';
     const [tipX, tipY] = tip ? at(tip) : [0, 0];
     const [floorX, floorY] = tip ? at(tip, 0) : [0, 0];
     const pole = tip ? `<polyline class="te-pole" points="${number(floorX)},${number(floorY)} ${number(tipX)},${number(tipY)}"/>

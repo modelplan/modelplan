@@ -370,10 +370,10 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     /// The cockpit's own right-click menu: Settings…, Reset Position, Quota Gauges Size, Help.
     func makeContextMenu(page: CockpitWindowController?) -> NSMenu {
         let menu = CockpitContextMenu(language: appearance.locale == .en ? .english : .chinese, size: currentSize?(),
-            actions: .init(settings: { [weak self] in self?.settings?() },
+            actions: .init(settings: { [weak self, weak page] in if page?.deckInputOwned != true { self?.settings?() } },
                            resetPosition: { [weak page] in page?.resetPosition() },
                            help: { [weak page] in page?.showHelpMap() },
-                           setSize: { [weak self] in self?.setSize?($0) }))
+                           setSize: { [weak self, weak page] in if page?.deckInputOwned != true { self?.setSize?($0) } }))
         contextMenu = menu
         return menu.menu
     }
@@ -917,6 +917,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         // D695: the click that asks for the Deck may have started its close as an outside press. Take that close back in
         // this same turn: after the hops below it could have finished, and its end also cancels the open.
         if owner.coordinator?.closeCanBeUndone == true {
+            showTask?.cancel(); showTask = nil
             CockpitTimingLog.markClick()
             composition.dock.prepareForCockpit()
             activate()
@@ -953,6 +954,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     func requestClose() {
         DiagnosticsLog.shared.info("cockpit", "close requested pageOpened=\(pageOpened)")
         recovery.cancelPresentation()
+        showTask?.cancel(); showTask = nil
         if pageOpened { owner.coordinator?.requestClose() } else { hide() }
     }
     func render() { fallback?.render() } // typed event delivery itself owns WK display.
