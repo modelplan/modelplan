@@ -66,6 +66,7 @@ jobs:
       contents: read
       pull-requests: read
       actions: read
+      checks: read
     outputs:
       pr: ${{ steps.pr.outputs.pr }}
       sha: ${{ steps.pr.outputs.sha }}
@@ -169,7 +170,7 @@ jobs:
           { echo "plan<<MAC_COMPILE_PLAN_EOF"; printf '%s\n' "$plan"; echo "MAC_COMPILE_PLAN_EOF"; } >> "$GITHUB_OUTPUT"
           if [ -n "$plan" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; else echo "run=false" >> "$GITHUB_OUTPUT"; fi
           { if [ -n "$plan" ]; then echo "Packages to compile at ${SHA:0:8}:"; echo '```'; printf '%s\n' "$plan" | cut -f1,3; echo '```'
-            else echo "No Swift change under desktop/native at ${SHA:0:8}: nothing to compile."; fi; } >> "$GITHUB_STEP_SUMMARY"
+            else echo "Nothing was compiled at ${SHA:0:8}. The Mac compile plan is empty."; fi; } >> "$GITHUB_STEP_SUMMARY"
 
   compile:
     needs: plan
@@ -317,14 +318,27 @@ jobs:
           esac
           # An owner/hosted pair queued before the rollout can still be finishing.
           if [ "$state" = failure ]; then
-            url=$(gh api "repos/$REPO/commits/$SHA/status" -q '[.statuses[] | select(.context == "mac-compile")][0] | select(.state == "success") | .target_url // ""')
-            id=${url#"https://github.com/$REPO/actions/runs/"}
-            if [[ $id =~ ^[0-9]+$ && $url != "$id" ]]; then
-              title=$(gh api "repos/$REPO/actions/runs/$id" -q '
-                select(.path == ".github/workflows/mac-compile.yml" and .head_branch == "main" and .conclusion == "success")
-                | .display_title')
-              if [ "$title" = "mac-compile $SHA" ] || [ "$title" = "mac-compile PR #$PR @ $SHA" ]; then exit 0; fi
-            fi
+            urls=$(gh api --paginate "repos/$REPO/commits/$SHA/statuses?per_page=100" -q '
+              .[] | select(.context == "mac-compile" and .state == "success")
+              | select((.creator.login == "github-actions[bot]" and .creator.id == 41898282)
+                    or (.creator.login == "modelplan-gates[bot]" and .creator.id == 364911924))
+              | .target_url // empty')
+            while IFS= read -r url; do
+              id=${url#"https://github.com/$REPO/actions/runs/"}
+              [[ $id =~ ^[0-9]+$ && $url != "$id" ]] || continue
+              if run=$(gh api "repos/$REPO/actions/runs/$id" 2>&1); then
+                proven=$(jq --arg repo "$REPO" --arg sha "$SHA" --arg pr "$PR" '
+                  .repository.full_name == $repo and .path == ".github/workflows/mac-compile.yml"
+                  and .head_branch == "main" and .status == "completed" and .conclusion == "success"
+                  and ((.event == "workflow_run" and .display_title == ("mac-compile " + $sha))
+                    or (.event == "workflow_dispatch" and .display_title == ("mac-compile PR #" + $pr + " @ " + $sha)))
+                ' <<< "$run")
+                if [ "$proven" = true ]; then exit 0; fi
+              elif [[ $run != *"(HTTP 404)" ]]; then
+                printf '%s\n' "$run" >&2
+                exit 1
+              fi
+            done <<< "$urls"
           fi
           gh api "repos/$REPO/statuses/$SHA" -f state="$state" -f context=mac-compile -f description="$desc" -f target_url="$URL" >/dev/null
           echo "mac-compile: $state ($desc)"

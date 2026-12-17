@@ -781,11 +781,20 @@ test("D486: report posts every success; a failure only with no success and no ot
   assert.doesNotMatch(sh, /\$\{\{/);
   const dir = fs.mkdtempSync("/tmp/mac-compile-report-");
   fs.writeFileSync(`${dir}/gh`, `#!/bin/bash
-case "$2" in
-  */commits/*/status) [ "$CURRENT" != unread ] || exit 1
-    [ -z "$CURRENT" ] || echo "https://github.com/o/r/actions/runs/10";;
-  */actions/runs/10) echo "$CURRENT";;
-  */statuses/*) printf '%s\\n' "$@" > "$POST";;
+case "$*" in
+  *"/commits/"*"/statuses?"*)
+    [ "$CURRENT" != unread ] || exit 1
+    [ -z "$CURRENT" ] || echo "https://github.com/o/r/actions/runs/10"
+    exit 0;;
+  *"/actions/runs/10")
+    case "$CURRENT" in
+      404) echo 'gh: Not Found (HTTP 404)' >&2; exit 1;;
+      403) echo 'gh: Forbidden (HTTP 403)' >&2; exit 1;;
+      malformed) echo '<invalid>'; exit 0;;
+    esac
+    jq -n --arg title "$CURRENT" '{repository:{full_name:"o/r"},path:".github/workflows/mac-compile.yml",head_branch:"main",
+      status:"completed",conclusion:"success",event:"workflow_dispatch",display_title:$title}';;
+  *"/statuses/"*) printf '%s\\n' "$@" > "$POST";;
   *) exit 1;;
 esac
 `, { mode: 0o755 });
@@ -794,14 +803,16 @@ esac
       ["success", "", "success"], ["skipped", "", "success"], ["failure", "", "failure"],
       ["cancelled", "", "failure"], ["failure", "mac-compile PR #9", "failure"],
       ["failure", `mac-compile PR #9 @ ${"d".repeat(40)}`, ""], ["failure", "unread", null],
+      // macrev2-1947-6: a deleted earlier run cannot prevent reporting a new failure.
+      ["failure", "404", "failure"], ["failure", "403", null], ["failure", "malformed", null],
     ]) {
       const post = `${dir}/post`; fs.rmSync(post, { force: true });
       const r = spawnSync("bash", ["-c", sh], { encoding: "utf8",
         env: { PATH: `${dir}:${process.env.PATH}`, REPO: "o/r", SHA: "d".repeat(40),
           URL: "run-hosted", PR: "9", POOL: "hosted", RESULT: result, CURRENT: current, POST: post } });
-      assert.equal(r.status, state === null ? 1 : 0, r.stderr);
+      assert.equal(r.status === 0, state !== null, r.stderr);
       const args = fs.existsSync(post) ? fs.readFileSync(post, "utf8") : "";
-      assert.equal(/^state=(.*)$/m.exec(args)?.[1] ?? "", state ?? "");
+      assert.equal(/^state=(.*)$/m.exec(args)?.[1] ?? "", state ?? "", `result ${result}, previous run ${current}`);
     }
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
@@ -842,7 +853,7 @@ esac
       assert.deepEqual(admitted, ["workflow_run"], routes.join(" then "));
     }
     const base = { repository: { full_name: "o/r" }, path: ".github/workflows/mac-compile.yml",
-      head_branch: "main", status: "completed", conclusion: "success" };
+      head_branch: "main", status: "completed", conclusion: "success", run_attempt: 1 };
     const runs = {
       10: { ...base, event: "workflow_dispatch", display_title: "mac-compile PR #9" },
       11: { ...base, event: "workflow_run", display_title: `mac-compile ${sha}` },
@@ -851,10 +862,15 @@ esac
       target_url: `https://github.com/o/r/actions/runs/${id}` });
     const result = (history, options) => compileResult({
       all: async (path) => {
+        if (path === "/actions/runs/11/attempts/1/jobs") return [{
+          id: 21, name: "compile", status: "completed", conclusion: "failure", runner_id: 1,
+        }];
+        if (path === "/check-runs/21/annotations") return [];
         assert.equal(path, `/commits/${sha}/statuses`);
         return history;
       },
-      get: async (path) => runs[path.split("/").at(-1)],
+      get: async (path) => path.endsWith("/attempts/1") ? { ...base, event: "workflow_run",
+        display_title: `mac-compile ${sha}` } : runs[path.split("/").at(-1)],
     }, "o/r", sha, 9, options);
     assert.equal(await result([status(10)]), null, "old SHA-less success cannot suppress the exact run");
     assert.deepEqual(await result([status(10), status(11)]), status(11), "older exact success still counts");
@@ -863,9 +879,11 @@ esac
     assert.deepEqual(await result([status(11, "failure")]), status(11, "failure"));
     assert.equal(await result([status(11, "failure")], { retryFailure: true }), null);
     runs[11] = { ...runs[11], status: "in_progress", conclusion: null, run_attempt: 2 };
-    assert.deepEqual(await result([status(11)], { retryFailure: true }), status(11),
+    assert.deepEqual(await result([status(11)], { retryFailure: true, ignoreActive: true }), status(11),
       "a fresh attempt of the same run cannot erase its previous success");
-    assert.equal(await result([status(11)], { review: true }), null, "Sol still requires a completed successful run");
+    assert.equal((await result([status(11)])).state, "pending", "Sol waits for a genuinely active attempt");
+    runs[11] = { ...runs[11], status: "completed", conclusion: "failure" };
+    assert.deepEqual(await result([status(11, "failure"), status(11)]), status(11), "the completed older attempt still proves success");
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
