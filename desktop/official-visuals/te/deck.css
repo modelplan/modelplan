@@ -806,6 +806,9 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck[data-form=glance] [data-role=te-alert] { left:180px; top:12px; height:24px }
 .te-deck[data-form=glance] [data-role=te-expand] { left:264px; top:12px; height:24px; display:inline-flex; justify-content:center; align-items:center; gap:5px;
   padding:0; white-space:nowrap }
+/* 到完整面板 (five wide characters) filled the 76 pt key to within 1.5 pt of its edge: a smaller gap and type leave 4 pt or more a side. */
+.te-deck[data-form=glance] [data-role=te-expand][data-to-deck=true] { gap:3px; font-size:10px }
+.te-deck[data-form=glance] [data-role=te-expand][data-to-deck=true] > svg { flex:none }
 .te-deck[data-form=glance] .te-screen { left:12px; top:44px; width:328px; height:340px }
 .te-deck[data-form=glance] :is(.te-top,.te-snapshot-top) { height:232px; border-radius:4px 4px 0 0 }
 .te-deck[data-form=glance] :is(.te-top,.te-snapshot-top):has(.te-glance-row) { padding-inline:0 }

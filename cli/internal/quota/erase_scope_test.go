@@ -225,6 +225,7 @@ func TestHistoryClearRemovesRequestHashesAndCumulativeTotals(t *testing.T) {
 	for _, tool := range []string{"codex", "claude"} {
 		t.Run(tool, func(t *testing.T) {
 			t.Setenv("HOME", t.TempDir())
+			t.Setenv("CODEX_HOME", t.TempDir())
 			cache := t.TempDir()
 			dir := filepath.Join(cache, "observed")
 			if err := os.MkdirAll(dir, 0700); err != nil {
