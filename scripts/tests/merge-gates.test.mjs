@@ -1413,6 +1413,18 @@ test("macrev2-1974-1 and macrev2-1974-2: the merge gate distinguishes reader pol
       "cli/internal/localusage/production.go",
       "cli/internal/localusage/history_incremental.go",
       "cli/internal/localusage/projection.go",
+      "cli/internal/quota/antigravity.go",
+      "cli/internal/quota/antigravity_hub.go",
+      "cli/internal/quota/sources.go",
+      "cli/internal/quota/zai_membership.go",
+      "cli/internal/appserver/live_refresh_policy.go",
+      "cli/internal/appserver/refresh.go",
+      "cli/internal/appserver/shared_backend.go",
+      "cli/internal/localusage/antigravity_usage.go",
+      "cli/internal/speed/activity.go",
+      "cli/internal/speed/admission.go",
+      "cli/internal/speed/perf_read_memo.go",
+      "cli/internal/speed/zcode.go",
     ]) {
       const result = judge(filename, connector, [], "minimal", p);
       assert.equal(result.state, R.PENDING, `${filename}: ${result.why}`);
