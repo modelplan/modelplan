@@ -193,6 +193,25 @@ for (const theme of ['day', 'night']) {
     expect(header.mask).toBe('none');
   });
 
+  test(`the Glance page takes the finish of a later appearance message, not only of its load (${theme})`, async ({ page }) => {
+    const other = theme === 'day' ? 'night' : 'day';
+    const { receive } = await open(page, other);
+    const glance = page.locator('[data-role=te-deck][data-form=glance]');
+    const paint = () => glance.evaluate(root => ({
+      finish: root.dataset.finish,
+      logo: getComputedStyle(root.querySelector('.te-brand')).backgroundImage,
+      wordmark: getComputedStyle(root.querySelector('[data-role=wordmark]')).fill,
+    }));
+    const before = await paint();
+    expect(before.finish).toBe(other === 'day' ? 'silver' : 'black');
+    expect(await receive('appearance', { ...appearance, theme })).toBe(true);
+    await expect(glance).toHaveAttribute('data-finish', theme === 'day' ? 'silver' : 'black');
+    const after = await paint();
+    expect(after.logo).toContain(`/assets/te/logo/ring-${theme === 'day' ? 'silver' : 'black'}-ink-24.svg`);
+    expect(after.logo).not.toBe(before.logo);
+    expect(after.wordmark).not.toBe(before.wordmark);
+  });
+
   test(`D695 spec 1.3: the Glance form sits on the 4 pt grid at 352 × 396 (${theme})`, async ({ page }, testInfo) => {
     await open(page, theme);
     const glance = page.locator('[data-role=te-deck]');
