@@ -15,13 +15,14 @@ import { RateLimitError, SWEEP_MIN_REMAINING, SWEEP_TICK_MS, EVENT_RESERVE, orde
 import { greenOnCurrentAttempts, passReads, prKey, pullsKey, queueKey, settleStack } from "./group-pass.mjs";
 import * as G from "./git.mjs";
 import { isTestFile } from "./decision-tests.mjs";
+import { canHaveCapacityMiss, readHostedRetry } from "./hosted-retry.mjs";
 import { HOSTED_WORKFLOWS } from "./hosted.mjs";
 import { TRAIN, queueMacMode, readQueueJobs } from "./queue-mac.mjs";
-import { VISUAL_JOB, queueBase, visualRequiredFromDiff, visualRun } from "./visual.mjs";
+import { VISUAL_JOB, VISUAL_WORKFLOW, queueBase, visualRequiredFromDiff } from "./visual.mjs";
 import { resolveCitations } from "./port-refs.mjs";
 import { readCodexForLoop, readDataSyncEvidence } from "./codex.mjs";
 import { ABSENT_TITLE, MAP_PATH, RECORD_TITLE, advisoryMaps, parseMap } from "./gui-map.mjs";
-import { MAC_TAIL_WORKFLOWS, macCovered, macCoverCandidate, macCoverRunState, SUCCESS, latestRuns, CONTEXT, GUI_COVER_TITLE, GUI_DEFER_JOB, parseCoverRecord, prGuiRunScope, QUEUE_WORKFLOWS, DESKTOP_WORKFLOW, PR_GUI_TITLE, PENDING, FAILURE, ownerGuiList, parseFallbackUntil, portCitations, portTouch, prPaths, parseGlmTiers, parseLocalScope, description, prRunScope, evaluateGroup, evaluatePr, queueRunScope, feed, isTrain, parseDesignConf, supersededPrs, TIER_TABLE, tiersFrom, trainMembers } from "./rules.mjs";
+import { MAC_TAIL_WORKFLOWS, macCovered, macCoverCandidate, macCoverRunState, SUCCESS, latestRuns, CONTEXT, GUI_COVER_TITLE, GUI_DEFER_JOB, parseCoverRecord, prGuiRunScope, isPrGuiRun, RETRY_WORKFLOWS, DESKTOP_WORKFLOW, PR_GUI_TITLE, PENDING, FAILURE, ownerGuiList, parseFallbackUntil, portCitations, portTouch, prPaths, parseGlmTiers, parseLocalScope, description, prRunScope, evaluateGroup, evaluatePr, queueRunScope, feed, isTrain, parseDesignConf, supersededPrs, TIER_TABLE, tiersFrom, trainMembers } from "./rules.mjs";
 
 const env = process.env;
 const argv = process.argv.slice(2);
@@ -30,6 +31,7 @@ const dryRun = argv.includes("--dry-run");
 const repo = env.GITHUB_REPOSITORY || "modelplan/modelplan";
 const cwd = flag("--repo-dir") ?? process.cwd();
 const gh = client({ token: env.GITHUB_TOKEN, repo, api: env.GITHUB_API_URL || undefined });
+const issuesGh = env.GATE_ISSUES_TOKEN ? client({ token: env.GATE_ISSUES_TOKEN, repo, api: env.GITHUB_API_URL || undefined }) : gh;
 const conf = parseDesignConf(readFileSync(new URL("./design-paths.conf", import.meta.url), "utf8"));
 const tiers = tiersFrom(() => readFileSync(new URL(`../../${TIER_TABLE}`, import.meta.url), "utf8"));
 const MAIN = "refs/remotes/origin/main";
@@ -106,9 +108,22 @@ async function readTrainMembers(pr) {
 // those legs aside. Only runs that are not already green are read. An unreadable list leaves run.jobs unset, and the
 // rules then judge the whole run as before (fail closed).
 async function readJobs(runs) {
-  await Promise.all(runs.filter((r) => HOSTED_WORKFLOWS.includes(String(r.path).split("@")[0])).map(async (r) => {
+  await Promise.all(runs.filter((r) => HOSTED_WORKFLOWS.includes(String(r.path).split("@")[0]) || canHaveCapacityMiss(r) && supportsHostedRetry(r)).map(async (r) => {
     try { r.jobs = await gh.runJobs(r); }
     catch (e) { if (e instanceof RateLimitError) throw e; log({ run: r.id, jobs: `unreadable: ${String(e).slice(0, 120)}` }); }
+  }));
+}
+
+const supportsHostedRetry = (r) => RETRY_WORKFLOWS.includes(r.path);
+
+async function readHostedRetries(runs) {
+  await Promise.all(runs.filter((r) => canHaveCapacityMiss(r) && supportsHostedRetry(r) && Array.isArray(r.jobs)).map(async (r) => {
+    try {
+      await readHostedRetry(gh, r, Date.now(), issuesGh);
+    } catch (e) {
+      if (e instanceof RateLimitError) throw e;
+      log({ run: r.id, hostedRetry: String(e).slice(0, 120) });
+    }
   }));
 }
 
@@ -206,7 +221,7 @@ async function readMacCover(sha, run, workflow) {
 // the annotations unset, which fails the visual check. For a PR it also reads the base the report must name: the first
 // parent of the PR's current merge ref (R11 ruling); unreadable leaves it unset, which keeps the PR pending.
 async function readVisual(runs, scope, pr = null) {
-  const run = visualRun(runs, scope);
+  const run = latestRuns(runs, scope).find((r) => String(r.path).split("@")[0] === VISUAL_WORKFLOW) ?? null;
   if (!run || run.status !== "completed" || run.conclusion !== "success") return { run };
   try {
     const jobs = await gh.runJobs(run);
@@ -293,7 +308,9 @@ async function prResult(number, { strictGui = false, expectedHead } = {}) {
     readTrainMembers(pr),
   ]);
   combined.statuses = await effectiveCompileStatuses(gh, repo, head, number, combined.statuses ?? [], () => activeCompileRuns(gh));
-  await readJobs(runs.filter((r) => !(r.status === "completed" && ["success", "skipped", "neutral"].includes(r.conclusion))));
+  const current = latestRuns(runs.filter((r) => !isPrGuiRun(r)), prRunScope(pr));
+  await readJobs(current.filter((r) => !(r.status === "completed" && ["success", "skipped", "neutral"].includes(r.conclusion))));
+  await readHostedRetries(current);
   await readPrGuiJobs(pr, runs);
   const { maps, error: guiMapError } = strictGui ? { maps: await guiMaps(pr, files), error: null } : await advisoryMaps(() => guiMaps(pr, files));
   const ownerGui = ownerGuiClasses();
@@ -328,14 +345,16 @@ async function readQueueCommit(sha) {
     gh.get(`/commits/${sha}/status`),
     gh.all(`/commits/${sha}/check-runs`, "check_runs", 1000),
   ]);
-  const desktop = queueRuns.filter(queueRunScope(repo)).filter((r) => r.path === ".github/workflows/desktop.yml").sort((x, y) => y.id - x.id)[0];
+  const selected = latestRuns(queueRuns, queueRunScope(repo));
+  const desktop = selected.find((r) => String(r.path).split("@")[0] === DESKTOP_WORKFLOW);
   const desktopJobs = desktop ? await gh.runJobs(desktop) : null;
   if (desktop) desktop.jobs = desktopJobs;
-  const others = queueRuns.filter(queueRunScope(repo)).filter((r) => r !== desktop);
-  // D314 hosted workflows and completed reruns in legacy mode; in train mode every run, green ones too (queue-mac.mjs readQueueJobs, macrevb-1541-1).
+  const others = selected.filter((r) => r !== desktop);
+  // D314 hosted workflows and completed reruns in legacy mode; in train mode every selected run, green ones too (queue-mac.mjs readQueueJobs, macrevb-1541-1).
   // No GUI or macOS cover is read in train mode (the gate does not judge one).
   await readQueueJobs(others, { queueMac, runJobs: (r) => gh.runJobs(r), rethrow: (err) => err instanceof RateLimitError,
     log: (r, err) => log({ run: r.id, jobs: `unreadable: ${String(err).slice(0, 120)}` }) });
+  await readHostedRetries(selected);
   const guiCover = desktopJobs && queueMac !== TRAIN ? await readGuiCover(sha, desktopJobs) : null;
   if (queueMac !== TRAIN) await readMacCovers(sha, queueRuns);
   return { queueRuns, queueStatuses: combined.statuses ?? [], queueCheckRuns, desktopJobs, guiCover, desktopRunId: desktop?.id ?? null };
@@ -516,7 +535,7 @@ let wake = [], wakeHops = 0;
 function queueHeadOfRun(wr) {
   if (wr?.status !== "completed" || wr.head_repository?.full_name !== repo || !SHA.test(wr.head_sha ?? "")) return null;
   const path = String(wr.path ?? "").split("@")[0];
-  if (!QUEUE_WORKFLOWS.includes(path)) return null;
+  if (!RETRY_WORKFLOWS.includes(path)) return null;
   if (wr.event === "pull_request" || wr.event === "pull_request_review") return wr.head_sha;
   if (wr.event === "workflow_dispatch" && !(path === DESKTOP_WORKFLOW && PR_GUI_TITLE.test(wr.display_title ?? "")) &&
     wr.head_branch && wr.head_branch !== "main" && !wr.head_branch.startsWith(QUEUE_BRANCH)) return wr.head_sha;

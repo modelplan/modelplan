@@ -19,7 +19,7 @@
 import { appendFileSync, readFileSync } from "node:fs";
 import * as G from "../merge-gates/git.mjs";
 import { HOSTED_WORKFLOWS } from "../merge-gates/hosted.mjs";
-import { GUI_COVER_TITLE, GUI_DEFER_JOB, parseCoverRecord, prRunScope, queueRunScope } from "../merge-gates/rules.mjs";
+import { DESKTOP_WORKFLOW, GUI_COVER_TITLE, GUI_DEFER_JOB, latestRuns, parseCoverRecord, prRunScope, queueRunScope } from "../merge-gates/rules.mjs";
 import { CHECKS, FAILURE, PENDING, SELF_WORKFLOW, SUCCESS, VERDICT_TITLE, claimsReuse, judgeCommit, judgeGroup, judgePr, producerRuns, producerSpec, verdictLine } from "./judge.mjs";
 
 const env = process.env;
@@ -129,9 +129,9 @@ async function reuseRead(sha, run) {
   const v = { headSha: head, treeEqual: G.tree(cwd, sha) === G.tree(cwd, head), baseContained: G.isAncestor(cwd, base, head), prRun: null, prJobs: null };
   if (!v.treeEqual || !v.baseContained) return v;
   const path = String(run.path).split("@")[0];
-  const prRuns = (await all("/actions/runs?event=pull_request&head_sha=" + head, "workflow_runs", 500)).filter((r) => String(r.path).split("@")[0] === path
-    && r.head_repository?.full_name === repo && r.head_sha === head && (r.pull_requests ?? []).some((p) => p.base?.ref === "main"));
-  v.prRun = prRuns.sort((a, b) => b.id - a.id)[0] ?? null;
+  const prRuns = await all("/actions/runs?event=pull_request&head_sha=" + head, "workflow_runs", 500);
+  v.prRun = latestRuns(prRuns, (r) => String(r.path).split("@")[0] === path && r.event === "pull_request"
+    && r.head_repository?.full_name === repo && r.head_sha === head && (r.pull_requests ?? []).some((p) => p.base?.ref === "main"))[0] ?? null;
   if (v.prRun) v.prJobs = await all("/actions/runs/" + v.prRun.id + "/jobs?filter=latest", "jobs", 500);
   return v;
 }
@@ -152,7 +152,7 @@ async function commitResult(sha) {
   }
   // macrevb-1500-2: the Jobs read is newer than the Checks read, and the timeout rule prefers it (AUD-05). The mac check therefore reads the
   // desktop run's jobs BEFORE the first judgement, so a stale queued Checks record never fails the group on its own.
-  const desktop = cls === "mac" ? queueRuns.filter(queueRunScope(repo)).filter((x) => String(x.path).split("@")[0] === ".github/workflows/desktop.yml").sort((x, y) => y.id - x.id)[0] : null;
+  const desktop = latestRuns(queueRuns, queueRunScope(repo)).find((r) => String(r.path).split("@")[0] === DESKTOP_WORKFLOW);
   if (!desktop) return judgeCommit(input);
   const desktopJobs = await all("/actions/runs/" + desktop.id + "/jobs", "jobs", 500);
   const guiCover = await readGuiCover(sha, desktopJobs);
