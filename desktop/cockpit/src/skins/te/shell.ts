@@ -22,17 +22,24 @@ import { countedDay, nextUsageDeadline } from './usage.js';
 export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm, port?: HardwarePort) {
   const c = createTE(root, actions, form);
   c.pages = createPages();
-  c.refresh = () => {
+  const wherePage = c.pages.list[2];
+  let whereDeadline = Infinity;
+  function repaint(reportDeadline = true) {
     c.root.toggleAttribute('data-alerts-open', c.alerts);
     inputOwnerChanged();
     refresh(c, countedDay(c.model?.data.calculatedOn));
+    const nextWhereDeadline = wherePage.nextDeadline?.(c) ?? Infinity;
+    const deadlineChanged = nextWhereDeadline !== whereDeadline;
+    whereDeadline = nextWhereDeadline;
+    if (reportDeadline && deadlineChanged) c.root.dispatchEvent(new Event('cockpit-deadline'));
     if (!c.alerts && c.alertsOpener) {
       const opener = c.alertsOpener;
       c.alertsOpener = undefined;
       if (c.active) focusElement(c, opener);
     }
     c.hardware?.changed();
-  };
+  }
+  c.refresh = repaint;
   c.act = (action, button) => act(c, action, button);
   buildControls(c);
   c.screen = c.get('te-screen');
@@ -193,7 +200,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
     },
     tick(now, reason) {
       if (reason === 'wake') c.wokeAt = performance.now();
-      if (c.model) { replaceModel(deckModel(c.model.received, now)); c.refresh(); }
+      if (c.model) { replaceModel(deckModel(c.model.received, now)); repaint(false); }
     },
     news(items) { newsClock.host(items); if (c.model) c.refresh(); },
     detected(tools) {
@@ -218,7 +225,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
     hardware: c.hardware,
     render(value: DeckModel) {
       replaceModel(value);
-      c.refresh();
+      repaint(false);
     },
     dispose() { c.abort.abort(); },
   };

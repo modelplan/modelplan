@@ -71,6 +71,7 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
   const recent = new Map((data?.details?.sessions ?? []).map(session => [session.sessionRef, session]));
   const listedBySubscription = new Map<string, number>();
   let active = 0;
+  let historyDeadline = Infinity;
   const count = (n: number) => (n === 1 ? words.oneSession : words.count).replace('{n}', String(n));
   const duration = (at: string, running: boolean) => {
     const minutes = Math.floor((now - Date.parse(at)) / 60_000);
@@ -80,8 +81,11 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
   const sessions = sessionList.map(session => {
     const row = members.get(session.subscriptionRef!)!;
     const local = recent.get(session.sessionRef);
-    const running = local?.subscriptionRef === session.subscriptionRef ? local.state === 'running' :
-      session.running && now - STALE_MS <= Date.parse(session.lastObservedAt) && Date.parse(session.lastObservedAt) <= now;
+    const observedAt = Date.parse(session.lastObservedAt);
+    const expiresAt = observedAt + STALE_MS;
+    const hasLiveMatch = local?.subscriptionRef === session.subscriptionRef;
+    const running = hasLiveMatch ? local.state === 'running' : session.running && observedAt <= now && now < expiresAt;
+    if (running && !hasLiveMatch) historyDeadline = Math.min(historyDeadline, expiresAt);
     if (running) active++;
     if (!selected && !visibleRefs.has(row.id)) return '';
     listedBySubscription.set(row.id, (listedBySubscription.get(row.id) ?? 0) + 1);
@@ -133,6 +137,7 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
     (active ? ' · ' + words.activeCount.replace('{n}', String(active)) : '');
   const subtotalLabel = listedSubtotal ? `<span aria-hidden="true">${html(words.countSeparator + words.listed)}</span>` : '';
   return {
+    historyDeadline,
     scopeLabel: pagedAll ? words.allCount.replace('{count}', String(rows.length)) : undefined,
     top: `<div class="te-where-sessions" data-role="te-where-sessions" role="rowgroup">${sessions}
       ${sessionNotice || !sessions ? `<p class="te-muted${sessions ? '' : ' te-where-empty'}">${html(sessionNotice || noRecords)}</p>` : ''}</div>`,
