@@ -112,6 +112,26 @@ final class TESettingsDestinationTests: XCTestCase {
         XCTAssertEqual(savedSystem.theme, .night)
     }
 
+    func testAThemeSavedByThisBuildIsNotCarriedAgainAfterARestart() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("modelplan-theme-carry-" + UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("preferences.json")
+        let first = try SettingsStore(url: url)
+        try await first.update { $0.theme = .night }
+        let restarted = try SettingsStore(url: url)
+        var saved = await restarted.snapshot().preferences
+        XCTAssertEqual(saved.theme, .night)
+        XCTAssertEqual(saved.te.appearance, .system, "the TE appearance saved before the restart")
+        // Without a day or night theme there is nothing to carry, so a default `te` stays out of the file.
+        try await restarted.update { $0.theme = .system }
+        let other = try SettingsStore(url: dir.appendingPathComponent("untouched.json"))
+        try await other.update { $0.showDock = false }
+        let text = try String(contentsOf: dir.appendingPathComponent("untouched.json"), encoding: .utf8)
+        XCTAssertFalse(text.contains("\"te\""))
+        saved = try await SettingsStore(url: url).snapshot().preferences
+        XCTAssertEqual(saved.te.appearance, .system)
+    }
+
     func testFreeFloatIsOffUntilTheWidgetHostReportsIt() {
         XCTAssertFalse(SettingsPageContext().capabilities.dockFloatingAvailable)
     }
