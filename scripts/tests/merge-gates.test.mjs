@@ -1317,7 +1317,7 @@ test("minimal local review keeps only credential and privacy policy source", () 
     ["credentials (#1866)", [file("cli/internal/quota/manualkey.go")]],
     ["privacy filter", [file("cli/internal/appserver/wire/redact.go")]],
     ["reader allow-list", [file("cli/internal/consent/verify_readers.go")]],
-    ["reader allow-list pattern", [file("cli/internal/readers/allowlist.go")]],
+    ["compiled request allow-list", [file("cli/internal/readers/request_set.go")]],
     ["mixed change", [gate, consent]],
     ["policy moved out of area", [file("cli/internal/appserver/policy.go", { previous_filename: consent.filename })]],
   ]) {
@@ -1365,6 +1365,8 @@ test("macrev2-1974-1 and macrev2-1974-2: the merge gate distinguishes reader pol
   await t.test("macrev2-1974-1: reader admission and privacy invalidation require exact-head local review", () => {
     for (const filename of [
       "cli/internal/readers/admission.go",
+      "cli/internal/readers/request_set.go",
+      "cli/internal/readers/post_body.go",
       "cli/internal/quota/admission_policy.go",
       "cli/internal/quota/connect.go",
       "cli/internal/quota/production.go",
@@ -1388,6 +1390,7 @@ test("macrev2-1974-1 and macrev2-1974-2: the merge gate distinguishes reader pol
       assert.equal(judge(filename, waiting, [fallback, local]).state, R.SUCCESS, filename);
     }
     for (const filename of [
+      "cli/internal/readers/transport.go",
       "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/SettingsScopeConsentView.swift",
       "cli/internal/appserver/wire/unread.go",
     ]) assert.equal(judge(filename, connector).state, R.SUCCESS, filename);

@@ -445,6 +445,9 @@ const MINIMAL_AREAS = [
 const MINIMAL_POLICY_PATHS = new Set([
   // The admission veto and grant rules used by cached and live quota readers.
   "cli/internal/readers/admission.go",
+  // ReadTransport checks this request allow-list and body policy before sending.
+  "cli/internal/readers/request_set.go",
+  "cli/internal/readers/post_body.go",
   "cli/internal/quota/admission_policy.go",
   "cli/internal/quota/connect.go",
   "cli/internal/quota/production.go",
