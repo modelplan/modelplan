@@ -350,11 +350,11 @@ test('AUD-08 macrevb-1872-3: with the host subscription list, a drag in All goes
   // several detents in one gesture: the first preview must not drop the pointer
   await page.mouse.move(x, y);
   await page.mouse.down();
-  await page.mouse.move(x - 30, y, { steps: 3 });
+  await page.mouse.move(x, y + 30, { steps: 3 });
   await expect(heading).toBeVisible();
   await page.mouse.move(x, y, { steps: 3 });
   await expect(heading).toHaveCount(0);
-  await page.mouse.move(x - 30, y, { steps: 3 });
+  await page.mouse.move(x, y + 30, { steps: 3 });
   await expect(heading).toBeVisible();
   await page.mouse.up();
   await page.keyboard.press('Escape');
@@ -383,12 +383,12 @@ test('AUD-08 macrevb-1872-3: with the host subscription list, a drag in All goes
   data.subscriptions.shift();
   expect(await receive('display', { data: withEffortComparisons(data) })).toBe(true);
   await expect(page.getByRole('table')).toHaveAccessibleName('Quota · All');
-  await page.mouse.move(x - 60, y, { steps: 4 });
+  await page.mouse.move(x, y + 60, { steps: 4 });
   await page.mouse.up();
   await expect(heading).toHaveCount(0);
 });
 
-test('AUD-08: ArrowDown to another subscription with the same model ends a held knob drag', async ({ page }) => {
+test('AUD-08: a number key switching subscriptions with the same model ends a held knob drag', async ({ page }) => {
   const { receive } = await open(page);
   const data = quotaHomeDesignFixture();
   const [first, second] = data.subscriptions.map(subscription => subscription.subscriptionRef);
@@ -402,9 +402,9 @@ test('AUD-08: ArrowDown to another subscription with the same model ends a held 
   const x = box.x + box.width / 2, y = box.y + box.height / 2;
   await page.mouse.move(x, y);
   await page.mouse.down();
-  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('2');
   await expect(page.getByRole('table')).toHaveAccessibleName('Quota · Claude Code');
-  await page.mouse.move(x - 60, y, { steps: 4 });
+  await page.mouse.move(x, y + 60, { steps: 4 });
   await page.mouse.up();
   await expect(page.getByRole('heading', { name: /^Preview / })).toHaveCount(0);
   await expect(page.getByRole('table')).toHaveAccessibleName('Quota · Claude Code');
@@ -420,7 +420,7 @@ test('AUD-08: a knob drag ends when the range changes by keyboard, and one witho
   const preview = page.getByRole('heading', { name: /^Preview / });
   await page.mouse.move(x, y);
   await page.mouse.down();
-  await page.mouse.move(x - 60, y, { steps: 4 });
+  await page.mouse.move(x, y + 60, { steps: 4 });
   await expect(preview).toBeVisible();
   await page.mouse.up();
   await page.keyboard.press('Escape');
@@ -429,7 +429,7 @@ test('AUD-08: a knob drag ends when the range changes by keyboard, and one witho
   await page.mouse.move(x, y);
   await page.mouse.down();
   await page.keyboard.press('t');
-  await page.mouse.move(x - 60, y, { steps: 4 });
+  await page.mouse.move(x, y + 60, { steps: 4 });
   await page.mouse.up();
   await expect(preview).toHaveCount(0);
 
@@ -437,7 +437,7 @@ test('AUD-08: a knob drag ends when the range changes by keyboard, and one witho
   await page.mouse.move(x, y);
   await page.mouse.down();
   for (let turn = 0; turn < 3; turn++) await page.keyboard.press('t');
-  await page.mouse.move(x - 60, y, { steps: 4 });
+  await page.mouse.move(x, y + 60, { steps: 4 });
   await page.mouse.up();
   await expect(preview).toHaveCount(0);
 });
@@ -1106,7 +1106,7 @@ test('D696 and D697: knob preview requests detent feedback only with motion enab
   const dial = page.locator('[data-role=te-dial]');
   await expect(dial).toBeEnabled();
   const duration = () => page.locator('.te-dial-index').evaluate(node => getComputedStyle(node).transitionDuration);
-  await expect.poll(duration).toBe('0.14s');
+  await expect.poll(duration).toBe('0.116s');
   const before = await page.evaluate(() => window.sent.length);
   await dial.press('ArrowLeft');
   await expect(page.getByText(/Compare only, nothing changes/)).toBeVisible();

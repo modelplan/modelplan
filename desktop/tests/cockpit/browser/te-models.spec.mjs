@@ -562,7 +562,7 @@ test('D698: Models includes unbound and unscored session models without attribut
   await modelsPage.click();
   const map = page.locator('[data-role=te-effort-map]');
   await expect(map.locator('title').first()).toBeAttached();
-  await expect(page.getByTitle(models[1].name, { exact: true })).toBeVisible();
+  await expect(page.getByRole('button').and(page.getByTitle(models[1].name, { exact: true }))).toBeVisible();
   await expect(map.locator('title').filter({ hasText: models[1].name }).first()).toBeAttached();
 
   const tokens = total => ({ total, input: total, output: 0, cacheRead: 0, cacheWrite: 0, complete: true });
