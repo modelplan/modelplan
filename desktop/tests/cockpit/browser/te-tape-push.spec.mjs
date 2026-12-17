@@ -346,8 +346,8 @@ test('TS-01 the divider sits at y 336 and four lanes share the ruler origin', as
   expect([divider.x, divider.y, divider.width]).toEqual([114, 336, 436]);
   const tracks = page.locator('.te-tape-track');
   const first = await tracks.nth(0).boundingBox(), second = await tracks.nth(1).boundingBox();
-  expect(second.y - first.y).toBeCloseTo(16, 0);
-  expect(deck.band.height).toBe(67);
+  expect(second.y - first.y).toBeCloseTo(12, 0);
+  expect(deck.band.height).toBe(51);
   expect(deck.band.width).toBe(338);
   expect(first.x).toBeCloseTo(deck.band.x, 0);
   const glass = await page.locator('.te-screen').boundingBox();
@@ -365,9 +365,18 @@ test('TS-01 the divider sits at y 336 and four lanes share the ruler origin', as
   });
   expect(tick.x - glass.x - 4).toBeCloseTo(104, 0);
   expect(Math.abs(tick.y - 350)).toBeLessThanOrEqual(.5);
+  const lower = await page.locator('.te-lower').boundingBox();
+  const labels = deck.tape.locator('.te-tape-lane > span');
   for (let index = 0; index < 4; index++) {
     const track = await tracks.nth(index).boundingBox();
-    expect(track.y + track.height / 2 - divider.y).toBe(22 + index * 16);
+    const label = await labels.nth(index).boundingBox();
+    expect(track.y + track.height / 2 - divider.y).toBe(22 + index * 12);
+    expect(track.y + track.height).toBeLessThanOrEqual(lower.y + lower.height);
+    expect(label.y + label.height).toBeLessThanOrEqual(lower.y + lower.height);
+    for (const marker of await tracks.nth(index).locator('.te-tape-reset').all()) {
+      const bounds = await marker.boundingBox();
+      expect(bounds.y + bounds.height).toBeLessThanOrEqual(lower.y + lower.height);
+    }
   }
   const reset = await tracks.nth(0).locator('.te-tape-reset').first().boundingBox();
   const centre = reset.x + reset.width / 2;
