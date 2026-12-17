@@ -15,15 +15,16 @@ type Tool = NonNullable<TESubscriptionSnapshot['subscriptionTools']>[number];
 
 const found = (tool: Tool) => tool.attached || tool.actions.includes('allow') || tool.status !== 'not-found';
 export const firstRunFound = (tools: readonly Tool[]) => tools.filter(tool => !tool.id.startsWith('declared:') && !tool.dismissed && found(tool));
-const weekdays: Record<string, string> = { Mon: '一', Tue: '二', Wed: '三', Thu: '四', Fri: '五', Sat: '六', Sun: '日' };
 
 function readout(words: Words, locale: Locale, tool: Tool) {
   const text = tool.readout || words.readingYet;
   if (locale === 'en') return text;
   return text.replace(/^Weekly (\d+%) · resets (Mon|Tue|Wed|Thu|Fri|Sat|Sun) (\d{1,2}:\d{2})$/,
-    (_, remaining, day, time) => `周余 ${remaining} · 周${weekdays[day]} ${time} 重置`)
+    (_, remaining, day: keyof Words['weekdays'], time) => words.weeklyReadout.replace('{remaining}', () => remaining)
+      .replace('{day}', () => words.weekdays[day]).replace('{time}', () => time))
     .replace(/^(\d+)h (\d+%) · resets (\d{1,2}:\d{2})$/,
-      (_, hours, remaining, time) => `${hours}时余 ${remaining} · ${time} 重置`);
+      (_, hours, remaining, time) => words.hoursReadout.replace('{hours}', () => hours).replace('{remaining}', () => remaining)
+        .replace('{time}', () => time));
 }
 
 const allowed = (tool: Tool) => tool.attached && tool.status === 'reading';
@@ -70,7 +71,7 @@ export function firstRunPanel(post: (message: string) => void) {
       const selected = tool.id === opened;
       const location = tool.localLocation || tool.location;
       const keychain = (tool.tool ?? tool.id) === 'claude' && tool.routes.includes('local') &&
-        (!location || /keychain|钥匙串/i.test(location));
+        (!location || Object.values(teFirstRunWords).some(table => location.toLowerCase().includes(table.keychain.toLowerCase())));
       const detail = selected ? `<div class="te-first-detail">
         <p><i>${words.detailReads}</i>${html(keychain ? words.quotaToken : subscription.quotaEndpoint)}</p>
         <p><i>${keychain ? words.keychain : words.detailWhere}</i>${html(keychain ? words.keychainNote : location || subscription.signIn)}</p>
