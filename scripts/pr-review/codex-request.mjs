@@ -5,6 +5,8 @@
 // only when it is opened, so for every later head this asks once with "@codex review" after ci.yml passed there; if no Codex
 // review of the head arrives within 30 minutes of the request, or Codex answers that its quota/usage limit is out, it posts
 // one "CODEX-FALLBACK: timeout|quota @ <head>" marker and dispatches pr-review-sol.yml, whose GLM routing then reviews the head.
+// x182: a completed summary that still flags unresolved findings while all Codex threads were read and are resolved gets ONE more
+// "@codex review" at the same head (unarmed resolver rule only; the 10-minute sweep picks it up), and the fallback clock then runs from it.
 // Routine (NORMAL tier-1/2) heads only: sensitive IMPORTANT heads (D566: credentials, privacy/consent, CI trust) keep the Sol review and tier 0 needs none.
 //
 // Runs main's code only (checkout of main, no PR code); the PR is read through the API. The owner's comment token (GH_TOKEN,
@@ -14,7 +16,7 @@
 import { appendFileSync } from "node:fs";
 import { client, firstCompletedAttempt } from "../merge-gates/github.mjs";
 import { connectorReviewScope, dataSyncProblem, dataSyncRunId, feed, highRiskLabel, isTrusted, parseGlmTiers, parseLocalScope, prRunScope, TRUSTED, verdicts, withoutPreFallbackVerdicts, withoutStaleGlm } from "../merge-gates/rules.mjs";
-import { closeOutdatedCodexThreads, codexNext, codexState, fallbackBody, readCodexForLoop, readDataSyncEvidence, requestBody, reviewSettled } from "../merge-gates/codex.mjs";
+import { closeOutdatedCodexThreads, codexNext, codexState, codexThreadsResolved, fallbackBody, readCodexForLoop, readDataSyncEvidence, requestBody, resolverRule, reviewSettled } from "../merge-gates/codex.mjs";
 import { prRoute } from "./sol.mjs";
 import { fallbackNote, requestNote, verdictWatch } from "../merge-gates/review-watch.mjs";
 
@@ -96,7 +98,9 @@ async function one(n, triggerSha = "") {
   const st = codexState(comments);
   const completedHere = !!st && !st.unreadable && st.sha === head && st.status === "completed";
   const codexUsable = !completedHere ? true : ["pass", "block"].includes((await readCodexForLoop({ gh, repo, number: n, comments, head, loopMode: env.CODEX_LOOP_MODE, log: (x) => console.log(JSON.stringify(x)) })).state);
-  const next = codexNext({ pr, comments, routine: highRisk || (cls === "normal" || !!codexDecided) && (tier === 1 || tier === 2), ciGreen, admittedDataSync, reviewed: settled(items), codexUsable, localOnly, now });
+  // x182: unarmed only (the armed gate keeps its qualified-resolver rule); read the threads only for a head that could take a second request.
+  const threadsResolved = completedHere && !codexUsable && st.unresolved === true && resolverRule(env.CODEX_LOOP_MODE) === "any" && await codexThreadsResolved({ gh, repo, number: n });
+  const next = codexNext({ pr, comments, routine: highRisk || (cls === "normal" || !!codexDecided) && (tier === 1 || tier === 2), ciGreen, admittedDataSync, reviewed: settled(items), codexUsable, localOnly, threadsResolved, now });
   if (next.action === "none") return say(`#${n} @ ${head.slice(0, 8)}: ${next.reason}`);
   let fallbackRun;
   if (next.action === "check-fallback") {

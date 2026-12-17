@@ -2326,6 +2326,39 @@ test("AUD-04: a completed but unusable Codex review keeps the request/fallback p
   assert.match(readFileSync(join(root, "scripts/pr-review/codex-request.mjs"), "utf8"), /readCodexForLoop\(\{ gh, repo, number: n, comments, head/);
 });
 
+// x182: a completed summary that still flags unresolved findings while every Codex thread is resolved gets ONE more request at the same head.
+test("x182 codexNext: one second request per head once the Codex threads are all resolved; the fallback clock then runs from it", () => {
+  const T0 = Date.parse("2026-12-04T01:00:00Z");
+  const summary = (sha = H, status = "completed") => ({ ...cxDone(sha), created_at: "2026-12-04T00:40:00Z", updated_at: "2026-12-04T00:40:00Z",
+    body: cxDone(sha).body.replace('"has_unresolved_findings":false', '"has_unresolved_findings":true').replace('"status":"completed"', `"status":"${status}"`) });
+  const req = (iso) => ({ user: ME, created_at: iso, body: C.requestBody(H) });
+  const first = req("2026-12-04T00:20:00Z"), second = req("2026-12-04T00:50:00Z");
+  const next = (comments, o = {}) => C.codexNext({ pr: pr(), comments, routine: true, ciGreen: true, now: T0, codexUsable: false, threadsResolved: true, ...o });
+  assert.deepEqual(next([summary(), first]).action, "request", "the #1975 case: asked before the summary, all threads resolved");
+  assert.equal(next([summary(), first], { threadsResolved: false }).action, "fallback", "a thread is open or unreadable: the old timing");
+  assert.equal(next([summary(), first], { threadsResolved: undefined }).action, "fallback", "callers without the thread read: unchanged");
+  assert.equal(next([summary(), first, second]).action, "none", "not twice: the second request waits for Codex");
+  assert.equal(next([summary(), first, second], { now: T0 + 15 * 60000 }).action, "none", "measured from the second request, not the first");
+  assert.deepEqual(next([summary(), first, second], { now: T0 + 31 * 60000 }), { action: "fallback", reason: "timeout" });
+  assert.equal(next([summary(), first, second, comment(`CODEX-FALLBACK: timeout @ ${H}`)], { now: T0 + 3600000 }).action, "none", "the fallback still ends it");
+  assert.equal(next([summary(), req("2026-12-04T00:45:00Z")]).action, "none", "a request already follows the newest summary");
+  assert.equal(next([summary(OLD), first]).action, "fallback", "the summary is of an older head: no second request");
+  assert.equal(next([summary(H, "in_progress"), first]).action, "fallback", "a running review is not asked again");
+  assert.equal(next([cxDone(H), first], { codexUsable: true }).action, "none", "a usable review suppresses everything");
+  assert.equal(next([summary(), { ...first, user: { login: "x", id: 3 } }]).action, "request", "only the trusted account's request counts: this is the ordinary first ask");
+});
+
+test("x182 allCodexThreadsResolved: every Codex finding has a resolved thread, read completely, at least one finding", () => {
+  const f = (id, user = CXBOT) => ({ id, user, body: "![P1 Badge](https://img.shields.io/badge/P1-orange) x" });
+  const t = (id, resolved) => ({ firstCommentId: id, resolved });
+  assert.equal(C.allCodexThreadsResolved({ reviewComments: [f(1), f(2)], threads: [t(1, true), t(2, true)] }), true);
+  assert.equal(C.allCodexThreadsResolved({ reviewComments: [f(1), f(2)], threads: [t(1, true), t(2, false)] }), false, "an open thread");
+  assert.equal(C.allCodexThreadsResolved({ reviewComments: [f(1), f(2)], threads: [t(1, true)] }), false, "a missing thread");
+  assert.equal(C.allCodexThreadsResolved({ reviewComments: [f(1)], threads: null }), false, "unreadable threads");
+  assert.equal(C.allCodexThreadsResolved({ reviewComments: [], threads: [] }), false, "no finding");
+  assert.equal(C.allCodexThreadsResolved({ reviewComments: [f(1, { ...CXBOT, id: 2 })], threads: [t(1, true)] }), false, "a look-alike is no Codex finding");
+});
+
 // macrev2-1922-1: the requester and the merge gate read a Codex review through one function, so one resolver policy (the review loop's
 // switch) decides both. A summary that still says unresolved plus a P1 thread resolved by someone who is not a qualified resolver:
 // unarmed (unset, off, shadow) it is pending for both and the timed-out head goes to the fallback; armed (on) both see the P1 and hold it back.
@@ -2365,14 +2398,20 @@ test("macrev2-1922-1: requester and gate agree on the resolver policy in every l
     c.on("close", (code) => ok({ code, log }));
   });
   try {
-    for (const [mode, gate, fallback] of [[undefined, "pending", true], ["off", "pending", true], ["shadow", "pending", true], ["on", "block", false]]) {
+    // x182: unarmed, all threads resolved and the summary still flagged: the requester asks once more (not twice) instead of dispatching at once; armed: unchanged.
+    for (const [mode, gate, asks] of [[undefined, "pending", true], ["off", "pending", true], ["shadow", "pending", true], ["on", "block", false]]) {
       state.comments = [summary, { user: ME, created_at: "2026-12-04T00:20:00Z", body: C.requestBody(H) }];
       state.dispatched = [];
       const seen = await C.readCodexForLoop({ gh, repo, number: 7, comments: state.comments, head: H, loopMode: mode });
       assert.equal(seen.state, gate, `gate, loop mode ${mode}: ${seen.why}`);
       const r = await request(mode);
       assert.equal(r.code, 0, r.log);
-      assert.deepEqual(state.dispatched, fallback ? [{ ref: "main", inputs: { pr: "7", fallback_head: H, fallback_reason: "timeout" }, return_run_details: true }] : [], `requester, loop mode ${mode}: ${r.log}`);
+      assert.deepEqual(state.dispatched, [], `requester, loop mode ${mode}: ${r.log}`);
+      const requests = () => state.comments.filter((c) => String(c.body).includes(C.requestMark(H))).length;
+      assert.equal(requests(), asks ? 2 : 1, `one second request, loop mode ${mode}`);
+      await request(mode);
+      assert.equal(requests(), asks ? 2 : 1, `never a third, loop mode ${mode}`);
+      assert.deepEqual(state.dispatched, [], `still waiting on the second request, loop mode ${mode}`);
     }
   } finally { server.close(); }
 });
