@@ -27,6 +27,36 @@ func predictsEarlyRunOut(w Window, at time.Time) bool {
 		validTime(w.ResetsAt) && w.ResetsAt.After(at) && f.RunsOutAt.After(at) && f.RunsOutAt.Before(*w.ResetsAt)
 }
 
+// TrustedRunOutUntil is the lifetime of a forecast-only reminder. The timeline
+// can withdraw the trusted run-out before its projected time, for example when
+// the reading becomes stale.
+func (a Account) TrustedRunOutUntil(windowID string, now time.Time) *time.Time {
+	var until *time.Time
+	for _, display := range a.QuotaDisplay {
+		var runOut *time.Time
+		for _, window := range display.Windows {
+			if window.ID == windowID && window.State == QuotaStateRunsOut {
+				runOut = window.RunsOutAt
+				break
+			}
+		}
+		if display.From != nil && display.From.After(now) {
+			if until == nil || !display.From.Before(*until) {
+				break
+			}
+			if runOut == nil || !runOut.Equal(*until) {
+				return display.From
+			}
+			continue
+		}
+		until = runOut
+	}
+	if until != nil && until.After(now) {
+		return until
+	}
+	return nil
+}
+
 // attachQuotaDisplays gives every account its timeline, and a row without an account its own.
 func attachQuotaDisplays(all []Row, now time.Time) {
 	for i := range all {
@@ -137,6 +167,19 @@ func tighter(a, b judged) int {
 	return cmp.Or(cmp.Compare(a.horizon, b.horizon), cmp.Compare(left(a), left(b)))
 }
 
+// limits: a stops the user before b does. Of two used-up windows it is the one that comes back last, because the
+// subscription is usable again only then (D26 8 names that return); an unknown reset is later than any known one.
+func limits(a, b judged) bool {
+	if order := tighter(a, b); order != 0 {
+		return order < 0
+	}
+	if *a.RemainingPercent <= 0 && b.ResetsAt != nil && (a.ResetsAt == nil || !a.ResetsAt.Equal(*b.ResetsAt)) {
+		return a.ResetsAt == nil || a.ResetsAt.After(*b.ResetsAt)
+	}
+	return a.state == QuotaStateUsedUp && b.state != a.state
+}
+
+// planWideQuotaWindow: the window limits the whole plan, not one model or pool.
 func planWideQuotaWindow(w Window) bool {
 	return (w.ModelScope == nil || len(w.ModelScope.Models) == 0) && w.PoolKey == "main"
 }
@@ -214,7 +257,7 @@ func decideQuotaHeld(row Row, a Account, at time.Time, held *windowHold) QuotaDi
 		if w.state == QuotaStateRunsOut {
 			horizon = min(horizon, w.horizon)
 		}
-		if limiting == nil || tighter(*w, *limiting) < 0 || tighter(*w, *limiting) == 0 && w.state == QuotaStateUsedUp && limiting.state != w.state {
+		if limiting == nil || limits(*w, *limiting) {
 			limiting = w
 		}
 	}

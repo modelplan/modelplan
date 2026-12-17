@@ -354,7 +354,8 @@ Captures: `rows-window-deadlines.json` / `rows-window-deadlines-legacy.json`.
 
 `quotaDisplayV1` (Q2) adds `quotaDisplay` to each account and to a row with no
 account. The first timeline entry holds at the snapshot, and later entries take
-effect at their `from` timestamp. The timeline carries the quota state, reading
+effect at their `from` timestamp. The timeline carries the quota state (in priority order `consent`, `failed`,
+`stale`, `used_up`, `runs_out`, `normal`; `none` means no reading yet), reading
 usability, availability and order, the two overview cells, and the shown
 windows. The optional `availabilityNotice` carries localized copy and a priority
 for the Deck conclusion. An expired reading can supply a notice alongside
