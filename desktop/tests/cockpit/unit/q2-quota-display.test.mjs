@@ -10,6 +10,7 @@ linkCompiledStudy();
 const {conforms}=await import('../../../cockpit/.tmp/compiled/src/schema.js');
 const {definitions}=await import('../../../cockpit/.tmp/compiled/generated/wire.js');
 const {displayedWindow,quotaCells,quotaDeadline,quotaRows}=await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+const {glanceConclusion}=await import('../../../cockpit/.tmp/compiled/src/skins/te/glance.js');
 const {availableRows}=await import('../../../cockpit/.tmp/compiled/src/skins/te/pages/quota.js');
 
 const read=path=>JSON.parse(readFileSync(new URL('../../../../'+path,import.meta.url),'utf8'));
@@ -64,6 +65,18 @@ test('Q2: the display verdict gates the running lamp',()=>{
 test('Q2: the page wakes at the next verdict',()=>{
  const c=table.cases.find(x=>x.name==='runs_out over runs_out'),next=c.display.find(entry=>entry.from);
  assert.ok(quotaDeadline([rowOf(c)],now)<=Date.parse(next.from));
+});
+
+test('D661: Glance keeps the held reading and announces the current run-out',()=>{
+ const base=table.cases.find(c=>c.name==='normal over normal');
+ const [held,risky]=base.account.windows;
+ const runsOutAt=new Date(now+30*60_000).toISOString();
+ const entry={...base.display[0],state:'runs_out',limitingWindowId:held.id,
+  windows:[{id:held.id,state:'normal'},{id:risky.id,state:'runs_out',runsOutAt}]};
+ const row=rowOf({...base,display:[entry]});
+ assert.equal(displayedWindow(row).wire.id,held.id);
+ const c={rows:[row],appearance:{locale:'en'},local:text=>text.en,page:0};
+ assert.match(glanceConclusion(c,undefined,[row],now),/runs out/);
 });
 
 test('Q2: the overview keeps two cells, the short one first',()=>{

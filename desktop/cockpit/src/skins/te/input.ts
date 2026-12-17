@@ -328,7 +328,8 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
   } else if (key === 'enter' && !(target instanceof HTMLButtonElement)) {
     if (c.preview) c.act('dial');
     else {
-      const primary = c.lower.querySelector<HTMLButtonElement>('[data-primary]');
+      // The first-run empty state sits in the upper glass and shows the same Enter hint on its primary key.
+      const primary = c.lower.querySelector<HTMLButtonElement>('[data-primary]') ?? c.top.querySelector<HTMLButtonElement>('.te-empty-state [data-primary]');
       if (!primary?.dataset.act) return;
       if (!c.alerts && c.screen.dataset.consent === 'true' &&
         primary.dataset.act !== 'subscriptions' && !primary.dataset.act.startsWith('consent-settings:')) return;

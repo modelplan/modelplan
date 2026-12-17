@@ -34,7 +34,10 @@ func (h *windowHold) selectWindow(now time.Time, windows []judged, best *judged)
 		canSwitch := !now.Before(h.since.Add(quotaHoldDuration)) &&
 			(bindingTier(w) != bindingTier(best) || *best.RemainingPercent <= *w.RemainingPercent-10)
 		if !refilled && (best.ID == h.id || !canSwitch) {
-			h.resetsAt = reset
+			// Keep the old boundary when an early reading already carries the next reset.
+			if h.resetsAt.IsZero() || reset.Before(h.resetsAt) {
+				h.resetsAt = reset
+			}
 			return h.id
 		}
 		break

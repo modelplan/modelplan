@@ -68,6 +68,7 @@ private actor DockStripEngine: EngineClient {
             row["state"] = "fresh"; row["consent"] = "allowed"; row["surfaces"] = ["dock","menu","settings"]; row["expiresAt"] = "2099-01-01T00:00:00Z"
             row["accounts"] = (rowIndex == 0 ? [0,1] : [2]).map { index -> [String: Any] in
                 var a = account; a["subscriptionRef"] = Self.ids[index]; a["route"] = "runtime_rpc"; a["valueState"] = "current"
+                a.removeValue(forKey: "quotaDisplay") // The capture's verdict names windows this fixture replaces.
                 a["observedAt"] = Self.stamp(clock.wall.addingTimeInterval(-60)); a["freshUntil"] = "2099-01-01T00:00:00Z"
                 a["plan"] = ["id":"pro", "name":["en":"Synthetic Pro","zh":"合成专业"]]
                 a["credits"] = ["balance":1500,"unit":"credits"]
@@ -199,6 +200,30 @@ private actor DockStripEngine: EngineClient {
         // 12 points lower, so the readout follows the refreshed 5-hour value. #1646 replaced the old least-remaining pick.
         XCTAssertEqual(updated.readout, "82%", "D661a: the held 5-hour window keeps the readout inside the 10-minute hold")
         XCTAssertEqual(fixture.host.dockView.presentedNoticesForChecks[member]?.key.kind, .resetAnnounced)
+    }
+
+    func testD661DialFollowsTheEngineWindowThroughTheHoldDeadline() async throws {
+        let fixture = try DockStripFixture(shortRemaining: [82, 26, 0])
+        addTeardownBlock { @MainActor in await fixture.close() }
+        let deadline = DockStripFixture.stamp(fixture.clock.wall.addingTimeInterval(600))
+        fixture.mutateFirstRowAccount(at: 0) { account in
+            let held: [String: Any] = ["state": "normal", "available": true, "payAsYouGo": false,
+                "readingUsable": true, "order": "", "limitingWindowId": "short",
+                "cells": [["windowId": "short"], ["windowId": "week"]],
+                "windows": [["id": "short", "state": "normal"], ["id": "week", "state": "normal"]]]
+            var released = held
+            released["from"] = deadline
+            released["limitingWindowId"] = "week"
+            account["quotaDisplay"] = [held, released]
+            account["nextChangeAt"] = deadline
+        }
+        try await fixture.open()
+        let member = DockStripFixture.ids[0]
+        XCTAssertEqual(fixture.host.dockView.presentedReadingsForChecks[member]?.readout, "82%")
+        fixture.tick(599)
+        XCTAssertEqual(fixture.host.dockView.presentedReadingsForChecks[member]?.readout, "82%")
+        fixture.tick(0.5)
+        XCTAssertEqual(fixture.host.dockView.presentedReadingsForChecks[member]?.readout, "70%")
     }
 
     func testRevealAcknowledgesOneShotDotsWithoutClearingQuotaSegmentsOrFaceNotice() throws {
