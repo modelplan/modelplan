@@ -122,11 +122,12 @@ export function gapStart(window: QuotaWindow, row: QuotaRow, now: number) {
     'reset' means its own reset falls too early to say: it lasts until then but no longer (#2005), or the cycle is over before
     the gap starts and cannot rule anything out (#2017). Nothing is forecast past a reset. */
 function lastsThrough(candidate: QuotaWindow, from: number, until: number): boolean | 'reset' | null {
-  const toUntil = candidate.reset < until ? 'reset' : true;
+  // Without a reset (NaN) a full window or a pace has no horizon, so it is no evidence either way.
+  const toUntil = candidate.reset >= until ? true : candidate.reset < until ? 'reset' : null;
   if (candidate.remaining === null) return null;
   if (candidate.reset <= from) return 'reset';
-  if (candidate.full) return toUntil;
   const at = candidate.forecastAt ?? candidate.runOut;
+  if (candidate.full) return toUntil ?? (at !== null && at >= until ? true : null);
   if (at !== null) return at >= until;
   if (candidate.remaining === 0 || candidate.pace === 'exhausted') return false;
   if (candidate.pace === 'on_track' || candidate.pace === 'surplus' || candidate.pace === 'full') return toUntil;

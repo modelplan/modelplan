@@ -109,6 +109,25 @@ test('Q23: gap coverage uses the engine forecast when the reset is unknown', () 
   assert.equal(gapText20(null), 'Not enough readings to estimate yet');
 });
 
+test('#2005: a full window with no reset and no forecast is not evidence for the gap', () => {
+  const capture = JSON.parse(readFileSync(new URL('../../../../schema/app-cli/captures/rows-window-deadlines.json', import.meta.url), 'utf8')).result.data.projection;
+  const kimi = structuredClone(capture.rows.find(item => item.id === 'kimi')), account = kimi.accounts[0];
+  const weekly = { ...account.windows.find(item => item.role === 'weekly'), remainingPercent: 0, full: true,
+    current: true, validUntil: '2099-01-01T00:00:00Z' };
+  for (const key of ['resetsAt', 'displayUntil', 'displayEnds', 'nextChangeAt']) delete weekly[key];
+  Object.assign(kimi, { state: 'fresh', expiresAt: '2099-01-01T00:00:00Z' });
+  Object.assign(account, { valueState: 'current', freshUntil: '2099-01-01T00:00:00Z', observedAt: new Date(now).toISOString(), windows: [weekly] });
+  delete account.lastFailure;
+  const [read] = quotaRows({ projection: { ...capture, rows: [kimi] }, subscriptions: [], details: { forecasts: [] } }, now);
+  assert.equal(read.windows[0].full, true);
+  assert.ok(Number.isNaN(read.windows[0].reset));
+  assert.equal(read.windows[0].forecastAt, null);
+  assert.equal(gapText(gapPage('en', [exhausted(), read])), 'Not enough readings to estimate yet');
+  // An explicit engine time past the gap's end is evidence, reset or not.
+  read.windows[0].forecastAt = now + 4 * HOUR;
+  assert.match(gapText(gapPage('en', [exhausted(), read])), /^Available through the gap: Kimi/);
+});
+
 test('Q23: nobody lasts, but every forecast is known: say so with the pace basis', () => {
   const rows = [exhausted(), other('a', 'Alpha', { pace: 'tight', runOut: now + HOUR })];
   assert.equal(gapText(gapPage('en', rows)), 'No subscription lasts through the gap (at current pace)');
