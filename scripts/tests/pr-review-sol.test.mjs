@@ -344,9 +344,19 @@ test("mac-compile trust: latest status, posted by Actions, linking to main's mac
   assert.equal(S.compileRunHead(run({ display_title: "mac-compile" })), null);
   assert.equal(S.compileRunPr(run({ display_title: `mac-compile PR #12 @ ${H}` })), 12);
   assert.equal(S.compileRunPr(run({ display_title: "mac-compile PR #12" })), null, "SOL-2: a dispatch without the head proves nothing");
-  // mac-compile.yml's run-name produces exactly these titles.
+  for (const event of ["schedule", "workflow_dispatch"]) {
+    const seedRun = run({ event, display_title: "mac-compile seed" });
+    assert.equal(S.compileRunHead(seedRun), null);
+    assert.ok(S.compileRunProblem(seedRun, repo, H, 7), `${event} seed cannot vouch for a PR head`);
+  }
+  // The seed title takes precedence, and each PR title still includes the exact head.
   const mc = readFileSync(join(root, ".github/workflows/mac-compile.yml"), "utf8");
-  assert.match(mc, /^run-name: "\$\{\{ !inputs\.seed && inputs\.pr && inputs\.sha && format\('mac-compile PR #\{0\} @ \{1\}', inputs\.pr, inputs\.sha\) \|\| github\.event\.workflow_run\.head_sha && format\('mac-compile \{0\}', github\.event\.workflow_run\.head_sha\) \|\| '' \}\}"$/m);
+  assert.equal(/^run-name: "\$\{\{ (.+) \}\}"$/m.exec(mc)?.[1], [
+    "(github.event_name == 'schedule' || inputs.seed) && 'mac-compile seed'",
+    "inputs.pr && inputs.sha && format('mac-compile PR #{0} @ {1}', inputs.pr, inputs.sha)",
+    "github.event.workflow_run.head_sha && format('mac-compile {0}', github.event.workflow_run.head_sha)",
+    "''",
+  ].join(" || "));
 });
 
 test("resolve: a status names a commit; exactly one open trusted PR into main must have it as head", () => {
