@@ -143,7 +143,7 @@ final class CockpitDeckPlacementTests: XCTestCase {
     let lost = try XCTUnwrap(resolve(.glanceExpand(CGRect(x: -9000, y: 0, width: 352, height: 396)), on: a, displays: [a, b]))
     XCTAssertEqual(lost.source, .underMark)
     XCTAssertEqual(CockpitDeckPlacement.grownFrame(from: edge, size: size, displays: [a, b]), tucked.frame)
-    XCTAssertNil(CockpitDeckPlacement.grownFrame(from: CGRect(x: .nan, y: 0, width: 352, height: 396), size: size, displays: [a, b]))
+    XCTAssertNil(CockpitDeckPlacement.grownFrame(from: CGRect(x: CGFloat.nan, y: 0, width: 352, height: 396), size: size, displays: [a, b]))
   }
 
   /// The session store behind it: per display, put back clears one display, and the eight-place limit still holds.
