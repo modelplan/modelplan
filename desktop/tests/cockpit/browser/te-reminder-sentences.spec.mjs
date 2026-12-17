@@ -127,6 +127,16 @@ test('#2068: each sentence only says what is known', async ({ page }) => {
     'Codex · some resets expire within 48 hours',
     'Cursor not signed in, quota unreadable',
   ]));
+
+  // The design's dated sentence is for a direct reset on a published day: not banked resets, not a deadline.
+  const day = { from: '2026-11-06T12:00:00Z', through: '2026-11-06T12:00:00Z' };
+  for (const [kind, precision, start] of [['reset_credit', 'window', 'Antigravity official banked reset'],
+    ['direct_reset', 'deadline', 'Antigravity official reset']]) {
+    Object.assign(data.details.resetEvents[0], { kind, schedule: { ...day, precision } });
+    expect(await receive('display', { data })).toBe(true);
+    await expect(list.locator('li > span').filter({ hasText: start })).toHaveCount(1);
+    await expect(list).not.toContainText('announced a reset on');
+  }
 });
 
 test('#2068: a list of nothing but old readings is empty', async ({ page }) => {
