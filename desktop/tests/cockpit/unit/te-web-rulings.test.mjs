@@ -132,6 +132,23 @@ test('Q23: one unreadable plan window leaves the subscription unknown, whatever 
   assert.equal(gapText(gapPage('en', [exhausted(), half({ pace: 'on_track' }), other('gemini', 'Gemini CLI', { pace: 'surplus' })])), 'Available through the gap: Gemini CLI (at current pace)');
 });
 
+test('#2005: a window that resets before the gap ends cannot promise the whole gap on its own', () => {
+  const gapRow = () => row('zcode', 'ZCode', [win(week, { remaining: 40, runOut: now + 12 * HOUR, reset: now + 84 * HOUR, pace: 'tight' })]);
+  const short = (fields, ...more) => row('claude', 'Claude Code', [win(five, { reset: now + 3 * HOUR, ...fields }), ...more]);
+  const text = candidate => gapText(gapPage('en', [gapRow(), candidate]));
+  const unknown = 'Not enough readings to estimate yet';
+  for (const pace of ['on_track', 'surplus', 'full']) assert.equal(text(short({ pace, full: pace === 'full' })), unknown, pace);
+  // Resetting inside the gap is no better than resetting before it; resetting as the gap ends covers it.
+  assert.equal(text(short({ pace: 'on_track', reset: now + 48 * HOUR })), unknown);
+  assert.equal(text(short({ pace: 'on_track', reset: now + 84 * HOUR })), 'Available through the gap: Claude Code (at current pace)');
+  // Another plan window of the same subscription that reaches the gap's end is the evidence for it.
+  assert.equal(text(short({ pace: 'on_track' }, win(week, { reset: now + 5 * 24 * HOUR, pace: 'on_track' }))), 'Available through the gap: Claude Code (at current pace)');
+  // That longer window still has to be read, and its run-out still wins.
+  assert.equal(text(short({ pace: 'on_track' }, win(week, { reset: now + 5 * 24 * HOUR }))), unknown);
+  assert.equal(text(short({ pace: 'on_track' }, win(week, { reset: now + 5 * 24 * HOUR, pace: 'tight', runOut: now + 24 * HOUR }))),
+    'No subscription lasts through the gap (at current pace)');
+});
+
 test('Q23: the used-up first line keeps the fact and the gap length; no recommendation words', () => {
   const html = gapPage('zh-CN', [exhausted(), other('claude', 'Claude Code', { pace: 'on_track' })]);
   assert.match(html, /Codex 5时额度已用完 · 15:00 恢复/);

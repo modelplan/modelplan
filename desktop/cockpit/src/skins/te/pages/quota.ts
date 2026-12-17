@@ -118,14 +118,16 @@ export function gapStart(window: QuotaWindow, row: QuotaRow, now: number) {
   return start !== null && start < window.reset ? start : null;
 }
 
-/** Q23: null means the engine has not established whether the window lasts through the gap. */
-function lastsThrough(candidate: QuotaWindow, until: number): boolean | null {
+/** Q23: null means the engine has not established whether the window lasts through the gap.
+    'reset' means it lasts to its own reset, before the gap ends; nothing is forecast past that (#2005). */
+function lastsThrough(candidate: QuotaWindow, until: number): boolean | 'reset' | null {
+  const toUntil = candidate.reset < until ? 'reset' : true;
   if (candidate.remaining === null) return null;
-  if (candidate.full) return true;
+  if (candidate.full) return toUntil;
   const at = candidate.forecastAt ?? candidate.runOut;
   if (at !== null) return at >= until;
   if (candidate.remaining === 0 || candidate.pace === 'exhausted') return false;
-  if (candidate.pace === 'on_track' || candidate.pace === 'surplus' || candidate.pace === 'full') return true;
+  if (candidate.pace === 'on_track' || candidate.pace === 'surplus' || candidate.pace === 'full') return toUntil;
   return null;
 }
 
@@ -140,7 +142,8 @@ function gapCover(c: TE, row: QuotaRow, window: QuotaWindow, now: number) {
     if (!canUseQuotaReading(other, now) || windows.length === 0) { unknown = true; continue; }
     const coverage = windows.map(candidate => lastsThrough(candidate, window.reset));
     if (coverage.includes(false)) continue;
-    if (coverage.includes(null)) unknown = true;
+    // A shorter window may reset on the way when another plan window of the subscription reaches the gap's end.
+    if (coverage.includes(null) || !coverage.includes(true)) unknown = true;
     else covering.push(other);
   }
   // Subscription order (the number keys); pay-as-you-go ones last.
