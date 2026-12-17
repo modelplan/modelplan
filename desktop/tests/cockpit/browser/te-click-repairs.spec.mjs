@@ -48,7 +48,7 @@ function models() {
   return withEffortComparisons(data);
 }
 
-async function open(page, data, options = {}) {
+async function open(page, data, { waitForOpening = false, ...options } = {}) {
   await page.setViewportSize({ width: 580, height: 528 });
   await page.clock.setFixedTime(now);
   await page.addInitScript(() => {
@@ -65,7 +65,11 @@ async function open(page, data, options = {}) {
   await receive('load', { appearance: settings, shell, redBelow: 15 });
   await receive('display', { data });
   await receive('visibility', { visible: true, occluded: false, key: true });
-  await role(page, 'te-deck').evaluate(root => root.getAnimations().forEach(animation => animation.cancel()));
+  await role(page, 'te-deck').evaluate((root, wait) => {
+    const animations = root.getAnimations();
+    if (wait) return Promise.all(animations.map(animation => animation.finished));
+    animations.forEach(animation => animation.cancel());
+  }, waitForOpening);
   return { receive, settings };
 }
 
@@ -132,13 +136,11 @@ test('K-15 turns the bank on pointer down and leaves the title drawn', async ({ 
 });
 
 test('MO-04 releases a held comparison back to the preview', async ({ page }) => {
-  await open(page, models(), { reduceMotion: true });
+  await open(page, models(), { reduceMotion: true, waitForOpening: true });
   const dial = role(page, 'te-dial');
   await dial.press('ArrowRight');
-  await page.clock.install({ time: now });
   await moveTo(page, dial);
   await page.mouse.down();
-  await page.clock.runFor(260);
   await expect(effort(page, 'high')).toHaveAttribute('aria-pressed', 'true');
   await page.mouse.up();
   await expect(effort(page, 'xhigh')).toHaveAttribute('aria-pressed', 'true', { timeout: 1200 });
@@ -277,17 +279,16 @@ test('MO-09 darkens the hovered tier glyph without a coloured target fill', asyn
 });
 
 test('C-08 shows three cells during a sustained user read and clears them on completion', async ({ page }) => {
-  const { receive } = await open(page, models());
-  await page.clock.install({ time: now });
-  await page.clock.pauseAt(new Date(+now + 1000));
-  await receive('shell', { ...shell, busy: true, refreshing: true });
+  const { receive } = await open(page, models(), { waitForOpening: true });
   const cells = page.locator('.te-reading-progress i');
-  await page.clock.runFor(399);
-  expect(await cells.count()).toBe(0);
-  await page.clock.runFor(21);
-  expect(await cells.count()).toBe(3);
+  const deck = role(page, 'te-deck');
+  await expect(cells).toHaveCount(0);
+  await receive('shell', { ...shell, busy: true, refreshing: true });
+  expect(await deck.evaluate(node => node.getAnimations().map(animation => animation.effect.getTiming().duration)))
+    .toContain(400);
+  await expect(cells).toHaveCount(3);
   await receive('shell', { ...shell, busy: true, refreshing: false });
-  expect(await cells.count()).toBe(0);
+  await expect(cells).toHaveCount(0);
 });
 
 test('C-10 reduces motion to the content fade', async ({ page }) => {

@@ -75,7 +75,7 @@ export interface TE {
   widgetTapeMinute: number | null;
   gap: { row: string; window: string } | null;
   lockHint: string;
-  lockHintTimer: number | undefined;
+  lockHintTimer: Animation | undefined;
   note: string;
   noteTimer: Animation | undefined;
   rows: QuotaRow[];
@@ -141,6 +141,9 @@ export function focusElement(c: TE, element: HTMLElement | null | undefined) {
 
 export function after(c: TE, owner: Element, duration: number, callback: () => void) {
   const animation = owner.animate([], { duration });
-  animation.addEventListener('finish', callback, { once: true, signal: c.abort.signal });
+  animation.addEventListener('finish', () => {
+    // Cancellation can happen after the finish event was queued.
+    if (animation.playState === 'finished') callback();
+  }, { once: true, signal: c.abort.signal });
   return animation;
 }

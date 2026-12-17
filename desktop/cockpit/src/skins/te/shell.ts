@@ -94,9 +94,9 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
     c.model = value;
   };
   let readDelay: number | undefined;
-  let readTimer: ReturnType<typeof setTimeout> | undefined;
+  let readTimer: Animation | undefined;
   function stopReadingIndicator() {
-    clearTimeout(readTimer);
+    readTimer?.cancel();
     readDelay = undefined;
     c.readingIndicator = false;
   }
@@ -105,10 +105,10 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
     if (delay === readDelay) return;
     stopReadingIndicator();
     readDelay = delay;
-    if (delay !== undefined) readTimer = setTimeout(() => {
+    if (delay !== undefined) readTimer = after(c, c.root, delay, () => {
       c.readingIndicator = true;
       c.refresh();
-    }, delay);
+    });
   }
   const configure: CockpitView['configure'] = (value, threshold, used, _models, order = [], hidden = [], caution) => {
     c.appearance = value; c.redBelow = threshold; c.yellowBelow = caution; c.showUsed = used === true; setMemberOrder(order); setHiddenMembers(hidden); c.refresh();
@@ -166,7 +166,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
         }
       }
       else {
-        c.formMotion?.cancel(); c.screenMotion?.cancel(); window.clearTimeout(c.lockHintTimer); c.lockHint = '';
+        c.formMotion?.cancel(); c.screenMotion?.cancel(); c.lockHintTimer?.cancel(); c.lockHint = '';
         resetHeldInput(); c.refresh();
       }
     },

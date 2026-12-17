@@ -394,9 +394,9 @@ export function lockedKeyReason(c: TE, button: HTMLButtonElement): string {
 export function showLockedKeyHint(c: TE, button: HTMLButtonElement) {
   const reason = lockedKeyReason(c, button);
   if (!reason || !c.active || c.glance || c.root.dataset.tourStep !== undefined) return;
-  window.clearTimeout(c.lockHintTimer);
+  c.lockHintTimer?.cancel();
   c.lockHint = reason;
-  c.lockHintTimer = window.setTimeout(() => { c.lockHint = ''; c.refresh(); }, 3000);
+  c.lockHintTimer = after(c, c.root, 3000, () => { c.lockHint = ''; c.refresh(); });
   c.refresh();
 }
 
@@ -413,8 +413,8 @@ export function wireInput(c: TE) {
   document.addEventListener('visibilitychange', clearKeyboardNavigation, { signal });
   signal.addEventListener('abort', clearKeyboardNavigation, { once: true });
   let pointedKey: HTMLButtonElement | undefined;
-  let hoverTimer: number | undefined;
-  const stopHover = () => { window.clearTimeout(hoverTimer); pointedKey = undefined; };
+  let hoverTimer: Animation | undefined;
+  const stopHover = () => { hoverTimer?.cancel(); pointedKey = undefined; };
   // Disabled buttons may swallow pointer events in WebKit. The Deck receives them through the chassis.
   const keyAt = (event: PointerEvent) => {
     if (c.glance || c.root.dataset.hardware === 'native' || !(event.target instanceof Node) || !c.root.contains(event.target)) return;
@@ -430,7 +430,7 @@ export function wireInput(c: TE) {
     stopHover();
     if (event.pointerType === 'touch' || !key || !c.root.contains(key) || !lockedKeyReason(c, key)) return;
     pointedKey = key;
-    hoverTimer = window.setTimeout(() => showLockedKeyHint(c, key), 350);
+    hoverTimer = after(c, c.root, 350, () => showLockedKeyHint(c, key));
   }, { capture: true, signal });
   document.addEventListener('pointerdown', event => {
     const key = keyAt(event);
@@ -443,7 +443,7 @@ export function wireInput(c: TE) {
   window.addEventListener('blur', stopHover, { signal });
   signal.addEventListener('abort', () => {
     stopHover();
-    window.clearTimeout(c.lockHintTimer);
+    c.lockHintTimer?.cancel();
   }, { once: true });
   for (const type of ['contextmenu', 'dragstart']) {
     c.root.addEventListener(type, event => event.preventDefault(), { signal });
@@ -465,10 +465,10 @@ export function wireInput(c: TE) {
   const needle = c.root.querySelector<HTMLElement>('.te-dial-index')!;
   const canTurn = () => !dial.disabled && allowsAction(c, 'dial', dial);
   if (!c.glance) wireKnobHint(c, dial, canTurn);
-  let spaceHold: number | undefined;
+  let spaceHold: Animation | undefined;
   let spaceSubject: string | undefined;
   const endSpaceHold = () => {
-    window.clearTimeout(spaceHold);
+    spaceHold?.cancel();
     spaceSubject = undefined;
     if (c.holdingDial) { c.holdingDial = false; c.refresh(); }
   };
@@ -505,12 +505,12 @@ export function wireInput(c: TE) {
         event.preventDefault();
         if (event.repeat || drag) return;
         spaceSubject = subject();
-        spaceHold = window.setTimeout(() => {
+        spaceHold = after(c, dial, knob.abHoldMs, () => {
           if (spaceSubject === subject() && canTurn() && c.preview) {
             c.holdingDial = true;
             c.refresh();
           }
-        }, knob.abHoldMs);
+        });
         return;
       }
       if (event.key === 'Home' || event.key === 'End') {
@@ -536,7 +536,7 @@ export function wireInput(c: TE) {
     if (shortPress) c.act('dial');
   }, { signal });
   dial.addEventListener('blur', () => { if (spaceSubject !== undefined) endSpaceHold(); }, { signal });
-  signal.addEventListener('abort', () => window.clearTimeout(spaceHold), { once: true });
+  signal.addEventListener('abort', () => spaceHold?.cancel(), { once: true });
   // D24 bindKnob dampens the trackpad inertia tail before it advances the next detent.
   let accumulated = 0, lastWheel = -Infinity, lastStep = -Infinity, gestureSteps = 0;
   dial.addEventListener('wheel', event => {
@@ -558,7 +558,7 @@ export function wireInput(c: TE) {
   let drag: {
     pointer: number; centerX: number; centerY: number; scale: number; subject: string;
     origin: KnobPoint; last: KnobPoint; rim: boolean; moved: boolean; frozen: boolean;
-    angle: number; selected: number; angles: number[]; before: string | null; hold?: number;
+    angle: number; selected: number; angles: number[]; before: string | null; hold?: Animation;
     push: number; latched: boolean;
   } | null = null;
   let settle: Animation | undefined;
@@ -607,7 +607,7 @@ export function wireInput(c: TE) {
   const release = () => {
     const held = drag;
     drag = null;
-    window.clearTimeout(held?.hold);
+    held?.hold?.cancel();
     dial.style.removeProperty('cursor');
     if (held && dial.hasPointerCapture(held.pointer)) dial.releasePointerCapture(held.pointer);
     return held;
@@ -656,12 +656,12 @@ export function wireInput(c: TE) {
       rim: radius(origin) >= knob.grabInnerPt, moved: false, frozen: false, angle, selected,
       angles: key.ladder.efforts.map(dialAngle), before: c.preview, push: 0, latched: false };
     dial.setPointerCapture(event.pointerId);
-    if (c.preview) drag.hold = window.setTimeout(() => {
+    if (c.preview) drag.hold = after(c, dial, knob.abHoldMs, () => {
       if (!drag || drag.moved || drag.subject !== subject()) return;
       needle.style.removeProperty('transform');
       c.holdingDial = true;
       c.refresh();
-    }, knob.abHoldMs);
+    });
   }, { signal });
   dial.addEventListener('pointermove', event => {
     if (!event.isTrusted) return;
@@ -674,7 +674,7 @@ export function wireInput(c: TE) {
     const pos = position(event, d), last = d.last;
     if (!d.moved && Math.hypot(pos.x - d.origin.x, pos.y - d.origin.y) < knob.dragStartPt) return;
     d.moved = true;
-    window.clearTimeout(d.hold);
+    d.hold?.cancel();
     dial.style.cursor = d.rim ? 'grabbing' : 'ns-resize';
     d.last = pos;
     if (d.rim && (d.frozen || crossesKnobCentre(last, pos))) {
@@ -771,13 +771,13 @@ function wireKnobHint(c: TE, dial: HTMLButtonElement, canTurn: () => boolean) {
   const { signal } = c.abort;
   const tiers = c.buttons('te-detent-key');
   const targets = [dial, ...tiers];
-  let timer: number | undefined;
+  let timer: Animation | undefined;
   let fade: Animation | undefined;
   let learned = false;
   let showing = false;
   let context = '';
   const dismiss = () => {
-    window.clearTimeout(timer);
+    timer?.cancel();
     fade?.cancel();
     showing = false;
     hint.remove();
@@ -826,7 +826,7 @@ function wireKnobHint(c: TE, dial: HTMLButtonElement, canTurn: () => boolean) {
     target.addEventListener('pointerenter', event => {
       if (event.pointerType !== 'mouse' || event.buttons || target.disabled || !line()) return;
       dismiss();
-      timer = window.setTimeout(() => {
+      timer = after(c, c.root, 350, () => {
         const heading = line();
         if (!heading || target.disabled || !target.matches(':hover')) return;
         showing = true;
@@ -838,8 +838,8 @@ function wireKnobHint(c: TE, dial: HTMLButtonElement, canTurn: () => boolean) {
             { opacity: 1, offset: 0.97 }, { opacity: 0 },
           ], { duration: 3000, fill: 'forwards' });
         }
-        timer = window.setTimeout(dismiss, 3000);
-      }, 350);
+        timer = after(c, c.root, 3000, dismiss);
+      });
     }, { signal });
     target.addEventListener('pointerleave', dismiss, { signal });
   }
