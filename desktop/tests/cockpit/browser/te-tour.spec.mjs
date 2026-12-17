@@ -112,12 +112,14 @@ test('D712: tour copy belongs to the lower display and the dial demonstration re
   await expect(copy).toHaveCount(2);
   await expect(copy.first()).toContainText('点 ◇ 看重置来源');
   expect(await copy.first().evaluate(node => getComputedStyle(node).lineHeight)).toBe('15.4px');
-  const [title, lastRow, keys, tapeBox] = await Promise.all([
+  const [title, lastRow, keys, tapeBox, lastLine] = await Promise.all([
     page.locator('.te-tour h2').boundingBox(), page.locator('.te-top > [role=row]').last().boundingBox(),
-    page.locator('.te-tour-controls').boundingBox(), tape.boundingBox(),
+    page.locator('.te-tour-controls').boundingBox(), tape.boundingBox(), copy.last().boundingBox(),
   ]);
   expect(title.y).toBeGreaterThanOrEqual(lastRow.y + lastRow.height);
   expect(keys.y + keys.height).toBeLessThanOrEqual(tapeBox.y);
+  expect(lastLine.x + lastLine.width).toBeLessThanOrEqual(keys.x);
+  expect(await copy.last().evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
   await page.keyboard.press('ArrowRight');
   await expect(page.getByText(/^点菜单栏标志开速览/)).toBeVisible();
 });

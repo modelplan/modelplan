@@ -765,10 +765,11 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-tour-progress i { width:8px; height:4px; border:0; background:#3c3c3a }
 .te-tour-progress i.on, .te-tour-progress i.seen { background:#f0f0ec }
 .te-tour-controls { margin-top:28px; color:var(--te-muted); white-space:nowrap }
-.te-deck[data-tour-step="4"] .te-tour { top:240px }
+.te-deck[data-tour-step="4"] .te-tour { top:240px; display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:start; column-gap:8px }
+.te-deck[data-tour-step="4"] .te-tour :is(h2,p:first-of-type) { grid-column:1/-1 }
 .te-deck[data-tour-step="4"] .te-tour h2 { line-height:16px; margin-bottom:0 }
 .te-deck[data-tour-step="4"] .te-tour p { line-height:1.4; margin:0 }
-.te-deck[data-tour-step="4"] .te-tour-controls { margin-top:3px }
+.te-deck[data-tour-step="4"] .te-tour-controls { margin-top:0; justify-self:end }
 .te-deck[data-tour-step] .te-reading strong > span { white-space:nowrap; overflow-wrap:normal }
 .te-deck[data-tour-step] .te-first-row { min-height:48px; border-bottom:1px solid var(--te-empty) }
 .te-deck .te-tour-add { margin:8px 0 0; padding:6px 8px; border:1px dashed var(--te-rule); color:var(--te-muted) }
