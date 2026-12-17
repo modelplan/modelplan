@@ -238,10 +238,33 @@ func (s *RefreshScheduler) WithholdFirstFailures(in *rows.Input, cache string) {
 		kept.LatestAttempt, kept.LastFailure = rows.AttemptResultSucceeded, nil
 		kept.WithinFreshness = p.FreshUntil != nil && in.Now.Before(*p.FreshUntil)
 		// A timestamp alone is no reading, and then the cause is the only thing left to say (D202).
-		if rows.ShowsValue(*in, kept) {
+		if showsValue(in, kept) {
 			*p = kept
 		}
 	}
+}
+
+// showsValue asks the row builder whether p's row would show a percentage, a balance or a reset
+// card count, so the builder's own deadlines apply. The probe holds only p and its accounts;
+// permission is checked by the real build.
+func showsValue(in *rows.Input, p rows.ProfileState) bool {
+	probe := rows.Input{Now: in.Now, ConsentGeneration: 1,
+		Catalogue: []rows.CatalogueEntry{{ToolID: p.ToolID, Detected: true, ReaderExists: true}},
+		Consents:  []rows.ConsentRecord{{ToolID: p.ToolID, State: rows.ConsentAllowed, Generation: 1}},
+		Profiles:  []rows.ProfileState{p}}
+	for _, a := range in.Accounts {
+		if a.ToolID == p.ToolID && a.DeclaredPlanID == p.DeclaredPlanID && a.ProfileKey == p.ProfileKey {
+			probe.Accounts = append(probe.Accounts, a)
+		}
+	}
+	for _, row := range rows.Build(probe).Rows {
+		for _, a := range row.Accounts {
+			if a.ValueState != rows.ValueStateNone {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // withholdable: the cause may clear by itself. Codes that need the user map to another state;

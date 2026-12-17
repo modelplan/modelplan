@@ -4,7 +4,6 @@ package rows
 import (
 	"fmt"
 	"math"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -32,19 +31,6 @@ func knownTime(value *time.Time) *time.Time {
 	v := value.UTC()
 	return &v
 }
-
-// ShowsValue reports whether the row would show anything read for this profile's account: a
-// percentage, a balance or a reset card count. It applies the projection's own deadlines.
-func ShowsValue(in Input, p ProfileState) bool {
-	c := &candidate{id: CanonicalTool(p.ToolID), declared: p.DeclaredPlanID, profiles: []ProfileState{p}}
-	for _, a := range in.Accounts {
-		if a.ToolID == p.ToolID && a.DeclaredPlanID == p.DeclaredPlanID && a.ProfileKey == p.ProfileKey {
-			c.accounts = append(c.accounts, a)
-		}
-	}
-	return slices.ContainsFunc(buildAccounts(in, c), func(a Account) bool { return a.ValueState != ValueStateNone })
-}
-
 func buildAccounts(in Input, c *candidate) []Account {
 	profiles := append([]ProfileState(nil), c.profiles...)
 	values := map[string][]AccountInput{}
