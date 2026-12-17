@@ -73,6 +73,11 @@ func attachQuotaDisplays(all []Row, now time.Time) {
 
 // quotaTimeline evaluates the verdict at the snapshot and at every later instant that can change it by the clock alone.
 func quotaTimeline(row Row, a Account, now time.Time) []QuotaDisplay {
+	timeline, _ := quotaTimelineHeld(row, a, now, nil)
+	return timeline
+}
+
+func quotaTimelineHeld(row Row, a Account, now time.Time, held *windowHold) ([]QuotaDisplay, []windowHoldChange) {
 	instants := []time.Time{}
 	add := func(at *time.Time, after time.Duration) {
 		if at != nil && at.Add(after).After(now) {
@@ -95,9 +100,26 @@ func quotaTimeline(row Row, a Account, now time.Time) []QuotaDisplay {
 		}
 	}
 	slices.SortFunc(instants, time.Time.Compare)
-	timeline := []QuotaDisplay{decideQuota(row, a, now)}
-	for _, at := range instants {
-		next, last := decideQuota(row, a, at), timeline[len(timeline)-1]
+	var changes []windowHoldChange
+	evaluate := func(at time.Time) QuotaDisplay {
+		out := decideQuotaHeld(row, a, at, held)
+		if held != nil {
+			if len(changes) == 0 || changes[len(changes)-1].hold != *held {
+				changes = append(changes, windowHoldChange{at: at, hold: *held})
+			}
+			if until := held.since.Add(quotaHoldDuration).UTC(); held.id != "" && until.After(at) {
+				if i, exists := slices.BinarySearchFunc(instants, until, time.Time.Compare); !exists {
+					instants = slices.Insert(instants, i, until)
+				}
+			}
+		}
+		return out
+	}
+	timeline := []QuotaDisplay{evaluate(now)}
+	for len(instants) > 0 {
+		at := instants[0]
+		instants = instants[1:]
+		next, last := evaluate(at), timeline[len(timeline)-1]
 		last.From = nil
 		if reflect.DeepEqual(next, last) {
 			continue
@@ -111,7 +133,7 @@ func quotaTimeline(row Row, a Account, now time.Time) []QuotaDisplay {
 			break
 		}
 	}
-	return timeline
+	return timeline, changes
 }
 
 func waitsForConsent(row Row) bool {
@@ -163,6 +185,10 @@ func planWideQuotaWindow(w Window) bool {
 }
 
 func decideQuota(row Row, a Account, at time.Time) QuotaDisplay {
+	return decideQuotaHeld(row, a, at, nil)
+}
+
+func decideQuotaHeld(row Row, a Account, at time.Time, held *windowHold) QuotaDisplay {
 	consent, failed := waitsForConsent(row), readFailed(row, a)
 	old := func(observed *time.Time) bool { return observed != nil && !at.Before(observed.Add(StaleHintAfter)) }
 	// Freshness is the account's own: a row reads stale as soon as any one of its accounts does. A row in any other state
@@ -237,6 +263,11 @@ func decideQuota(row Row, a Account, at time.Time) QuotaDisplay {
 	}
 	if limiting != nil {
 		out.LimitingWindowID = limiting.ID
+	}
+	if held != nil {
+		// The hold controls the displayed window. Availability, risk and
+		// cell placement still use the underlying readings.
+		out.LimitingWindowID = held.selectWindow(at, windows, limiting)
 	}
 	fillQuotaCells(&out, windows)
 
