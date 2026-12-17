@@ -326,6 +326,14 @@ test('D695: Chinese Glance fits 展开 and 5时 without cutting (silver and blac
       const range = document.createRange(); range.selectNodeContents(node);
       return new Set([...range.getClientRects()].filter(rect => rect.width > 0).map(rect => Math.round(rect.top))).size === 1 && node.scrollWidth <= node.clientWidth;
     })).toBe(true);
+    // The label and icon keep at least 4 px of the key's width on each side.
+    const room = await expand.evaluate(node => {
+      const range = document.createRange(); range.selectNodeContents(node);
+      const rects = [...range.getClientRects()].filter(rect => rect.width > 0), key = node.getBoundingClientRect();
+      return { left: Math.min(...rects.map(rect => rect.left)) - key.left, right: key.right - Math.max(...rects.map(rect => rect.right)) };
+    });
+    expect(room.left).toBeGreaterThanOrEqual(4);
+    expect(room.right).toBeGreaterThanOrEqual(4);
     expect(await page.locator('.te-glance-row .te-window-name').allInnerTexts()).toEqual(['5时', '5时', '5时', '5时']);
     const line = page.locator('[data-role=glance-conclusion]');
     expect(await line.evaluate(node => node.scrollWidth <= node.clientWidth && node.getBoundingClientRect().height <= 24)).toBe(true);
