@@ -23,6 +23,15 @@ export function paintReminderKey(c: TE, now: number) {
     reminderKey.dataset.locale = c.appearance.locale;
   }
   reminderKey.setAttribute('aria-label', unreadCount ? `${alertsLabel} · ${unreadLabel}` : alertsLabel);
+  if (reminderKey.dataset.unread === '0' && unreadCount > 0 && c.active && !c.alerts &&
+      c.root.dataset.tourStep === undefined && c.root.dataset.reduceMotion !== 'true' &&
+      performance.now() - (c.lastReminderGlow ?? -Infinity) >= 2000 &&
+      performance.now() - (c.wokeAt ?? -Infinity) >= 10_000) {
+    c.lastReminderGlow = performance.now();
+    reminderKey.querySelector('.te-reminder-lamp')?.animate(
+      [{ boxShadow: '0 0 0 0 rgb(246 246 242 / .65)' }, { boxShadow: '0 0 0 7px rgb(246 246 242 / 0)' }],
+      { duration: 500 });
+  }
   reminderKey.dataset.unread = String(unreadCount);
   reminderKey.setAttribute('aria-pressed', String(c.alerts));
   reminderKey.title = c.alerts ? reminderWords.close : unreadLabel;

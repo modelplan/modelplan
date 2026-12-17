@@ -9,12 +9,13 @@ import {quotaTimeline,withQuotaDisplay} from '../quota-display-fixture.mjs';
 linkCompiledStudy();
 const {conforms}=await import('../../../cockpit/.tmp/compiled/src/schema.js');
 const {definitions}=await import('../../../cockpit/.tmp/compiled/generated/wire.js');
-const {limitingWindow,quotaCells,quotaDeadline,quotaRows}=await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+const {displayedWindow,quotaCells,quotaDeadline,quotaRows}=await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
 const {availableRows}=await import('../../../cockpit/.tmp/compiled/src/skins/te/pages/quota.js');
 
 const read=path=>JSON.parse(readFileSync(new URL('../../../../'+path,import.meta.url),'utf8'));
 const table=read('cli/internal/rows/testdata/quota-display.json'),now=Date.parse(table.now);
-const instants=timeline=>timeline.map(({from,windows,...rest})=>({...rest,from:from?Date.parse(from):null,
+// The helper does not write Go's availability sentences (the table holds them); every other fact of the object it must match.
+const instants=timeline=>timeline.map(({from,windows,availabilityNotice:_,...rest})=>({...rest,from:from?Date.parse(from):null,
  windows:windows.map(({runsOutAt,...w})=>({...w,runsOutAt:runsOutAt?Date.parse(runsOutAt):null}))}));
 
 test('Q2: the test helper gives every reading of the Go table the object Go gave it',()=>{
@@ -35,7 +36,7 @@ test('Q2: the page draws the verdict of the moment and nothing else',()=>{
    assert.equal(row.consent,entry.state==='consent',c.name);
    assert.equal(row.failed,entry.state==='failed',c.name);
    assert.equal(row.stale,['failed','stale'].includes(entry.state),c.name);
-   assert.equal(limitingWindow(row)?.wire.id,entry.state==='consent'?undefined:entry.limitingWindowId,c.name);
+   assert.equal(displayedWindow(row)?.wire.id,entry.state==='consent'?undefined:entry.limitingWindowId,c.name);
    for(const w of row.windows){
     const shown=entry.windows.find(x=>x.id===w.wire.id);
     assert.equal(w.remaining!==null,!!shown,c.name);
@@ -82,7 +83,7 @@ test('Q2: without the object (an older engine) values stay and no conclusion is 
  const c=table.cases.find(x=>x.name==='runs_out over runs_out'),row=rowOf({...c,display:undefined});
  assert.deepEqual(row.windows.map(w=>[w.remaining,w.runOut]),[[60,null],[70,null]]);
  assert.equal(row.display.available,false);
- assert.equal(limitingWindow(row),undefined);
+ assert.equal(displayedWindow(row),undefined);
 });
 
 // Local costs are not a verdict: adding the object changes no other fact of the delivery.

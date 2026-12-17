@@ -133,21 +133,34 @@ import XCTest
 
   func testTourSurvivesFrameDeliveryAndIsClearedByNextFrame() throws {
     let rig = try Rig()
-    var message = rig.frameMessage(.h, focus: "lcd-main")
-    var frame = try XCTUnwrap(message["frame"] as? [String: Any])
-    let rect: [String: Int] = ["x": 80, "y": 90, "width": 100, "height": 50]
-    frame["tour"] = ["step": 4, "rect": rect, "lockReason": "Locked during the tour"] as [String: Any]
-    message["frame"] = frame
-    XCTAssertTrue(rig.post(message))
-    XCTAssertEqual(rig.shell.frames.last?.tour, HardwareTour(step: 4,
-        rect: .init(x: 80, y: 90, width: 100, height: 50), lockReason: "Locked during the tour"))
-    XCTAssertEqual(rig.shell.frames.last?.focus, .focusRequest(.init(partId: "lcd-main")))
+    let rectangles = [
+      HardwareTourRect(x: 14, y: 46, width: 88, height: 370),
+      HardwareTourRect(x: 14, y: 414, width: 340, height: 52),
+      HardwareTourRect(x: 430, y: 404, width: 150, height: 124),
+      HardwareTourRect(x: 104, y: 344, width: 460, height: 70),
+      HardwareTourRect(x: 478, y: 14, width: 88, height: 36),
+    ]
+    for (index, rect) in rectangles.enumerated() {
+      let step = index + 1
+      var message = rig.frameMessage(.h, focus: "lcd-main")
+      var frame = try XCTUnwrap(message["frame"] as? [String: Any])
+      let spot = ["x": rect.x, "y": rect.y, "width": rect.width, "height": rect.height]
+      frame["tour"] = ["step": step, "rect": spot, "lockReason": "Locked during the tour", "lockedParts": ["key-alert"]] as [String: Any]
+      message["frame"] = frame
+      XCTAssertTrue(rig.post(message))
+      XCTAssertEqual(rig.shell.frames.last?.tour, HardwareTour(step: step, rect: rect,
+          lockReason: "Locked during the tour", lockedParts: ["key-alert"]))
+      XCTAssertEqual(rig.shell.frames.last?.focus, .focusRequest(.init(partId: "lcd-main")))
+    }
 
+    var message = rig.frameMessage(.h)
+    var frame = try XCTUnwrap(message["frame"] as? [String: Any])
+    let rect = ["x": 14, "y": 46, "width": 88, "height": 370]
     let invalidTours: [[String: Any]] = [
-      ["step": 0, "rect": rect, "lockReason": "Locked"],
-      ["step": 1, "lockReason": "Locked"],
-      ["step": 6, "rect": rect, "lockReason": "Locked"],
-      ["step": 1, "rect": ["x": 80, "y": 90, "width": 0, "height": 50], "lockReason": "Locked"],
+      ["step": 0, "rect": rect, "lockReason": "Locked", "lockedParts": ["key-alert"]],
+      ["step": 1, "lockReason": "Locked", "lockedParts": ["key-alert"]],
+      ["step": 6, "rect": rect, "lockReason": "Locked", "lockedParts": ["key-alert"]],
+      ["step": 1, "rect": ["x": 80, "y": 90, "width": 0, "height": 50], "lockReason": "Locked", "lockedParts": ["key-alert"]],
     ]
     for bad in invalidTours {
       frame["tour"] = bad
@@ -343,6 +356,7 @@ import XCTest
     }
     for message in [
       changeFrame("extra", true), changeFrame("previewTier", NSNull()), changeFrame("previewTier", "XL"), changeFrame("sliderPosition", 3),
+      changeFrame("inputLock", ["reason": "Reminders", "allowedParts": [""]]),
       changeFrame("context", "another"), changeFrame("viewRevision", 9), change { $0["through"] = "9999" }, change { $0["through"] = nil },
       change { $0["extra"] = "x" }, change { $0["pageId"] = UUID().uuidString }, change { $0["generation"] = "6" },
     ] {
@@ -362,6 +376,7 @@ import XCTest
     var message = rig.frameMessage(.m, focus: "knob")
     var frame = try XCTUnwrap(message["frame"] as? [String: Any])
     frame["previewTier"] = "XH"; frame["recommendedTier"] = "H"; frame["sliderPosition"] = 1
+    frame["inputLock"] = ["reason": "Reminders", "allowedParts": ["key-alert", "key-page-usage"]] as [String: Any]
     // More than any Deck has parts: the limits of a reply leave room for them.
     frame["legends"] = (1...24).map { ["partId": "key-\($0)", "text": "GPT\nSol", "detail": "XH", "icon": "openai", "recommended": true, "dimmed": false] as [String: Any] }
     message["frame"] = frame

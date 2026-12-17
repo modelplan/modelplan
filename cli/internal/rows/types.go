@@ -128,6 +128,8 @@ type Account struct {
 	// QuotaDisplay (Q2, quotaDisplayV1) is the one verdict every surface draws, as a timeline: the first entry holds at
 	// the snapshot, each later one from its From on (quota_display.go).
 	QuotaDisplay []QuotaDisplay `json:"quotaDisplay,omitempty" null:"forbidden" schema:"maxItems=24"`
+
+	expiredQuotaReading bool `json:"-"` // The builder discarded a quota value at its display deadline.
 }
 
 // AccountToday contains only observed values; omission means unknown.
@@ -210,6 +212,8 @@ type Window struct {
 	NextChangeAt *time.Time `json:"nextChangeAt,omitempty" null:"forbidden"`
 	// Forecast stays out of the rows contract; the cockpit details project it when negotiated.
 	Forecast *WindowForecast `json:"-"`
+
+	expiredValue bool `json:"-"` // A known percentage was dropped at DisplayUntil.
 }
 
 // WindowForecast is the quota engine's outlook for one window. RunsOutAt is set only
@@ -254,6 +258,16 @@ type QuotaDisplay struct {
 	Cells []QuotaCell `json:"cells" schema:"minItems=2,maxItems=2"`
 	// Windows holds the windows whose value is shown; any other window has no reading to draw.
 	Windows []QuotaWindowDisplay `json:"windows"`
+	// AvailabilityNotice is the contribution to the All conclusion when this account has no usable quota.
+	AvailabilityNotice *QuotaAvailabilityNotice `json:"availabilityNotice,omitempty" null:"forbidden"`
+}
+
+// QuotaAvailabilityNotice carries ready-to-render copy and its precedence across visible accounts.
+type QuotaAvailabilityNotice struct {
+	Priority          int   `json:"priority"`
+	ShowWithAvailable bool  `json:"showWithAvailable,omitempty" null:"forbidden"`
+	Heading           Text  `json:"heading"`
+	Detail            *Text `json:"detail,omitempty" null:"forbidden"`
 }
 
 // QuotaCell names the window one overview cell shows; absent when the group has no plan-wide window. Scoped marks a

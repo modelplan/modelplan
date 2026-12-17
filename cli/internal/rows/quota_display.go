@@ -103,7 +103,7 @@ func quotaTimeline(row Row, a Account, now time.Time) []QuotaDisplay {
 			continue
 		}
 		if len(timeline) == maxQuotaDisplays-1 {
-			next = QuotaDisplay{State: QuotaStateStale, Order: next.Order, Cells: make([]QuotaCell, 2), Windows: []QuotaWindowDisplay{}}
+			next = QuotaDisplay{State: QuotaStateStale, Order: next.Order, AvailabilityNotice: quotaUnknownNotice(), Cells: make([]QuotaCell, 2), Windows: []QuotaWindowDisplay{}}
 		}
 		next.From = &at
 		timeline = append(timeline, next)
@@ -116,11 +116,6 @@ func quotaTimeline(row Row, a Account, now time.Time) []QuotaDisplay {
 
 func waitsForConsent(row Row) bool {
 	return row.State == StateNeedsConsent || row.Consent == ConsentDenied || row.Consent == ConsentUnset || row.Reason.Code == CodeConsentChanged
-}
-
-// PlanWide: the window limits the whole plan, not one model or pool.
-func PlanWide(w Window) bool {
-	return (w.ModelScope == nil || len(w.ModelScope.Models) == 0) && w.PoolKey == "main"
 }
 
 func readFailed(row Row, a Account) bool {
@@ -162,6 +157,11 @@ func limits(a, b judged) bool {
 	return a.state == QuotaStateUsedUp && b.state != a.state
 }
 
+// planWideQuotaWindow: the window limits the whole plan, not one model or pool.
+func planWideQuotaWindow(w Window) bool {
+	return (w.ModelScope == nil || len(w.ModelScope.Models) == 0) && w.PoolKey == "main"
+}
+
 func decideQuota(row Row, a Account, at time.Time) QuotaDisplay {
 	consent, failed := waitsForConsent(row), readFailed(row, a)
 	old := func(observed *time.Time) bool { return observed != nil && !at.Before(observed.Add(StaleHintAfter)) }
@@ -170,11 +170,14 @@ func decideQuota(row Row, a Account, at time.Time) QuotaDisplay {
 	admitted := a.ValueState == ValueStateRetained || !failed && (row.State == StateFresh || row.State == StateStale)
 	fresh := row.Reason.Code != CodeEstimated && a.ValueState == ValueStateCurrent &&
 		(a.FreshUntil == nil || at.Before(*a.FreshUntil)) && !old(a.ObservedAt)
+	// A retained value is never a forecast source. It only gets the old-value presentation at the age boundary.
+	recentRetained := row.Reason.Code != CodeEstimated && a.ValueState == ValueStateRetained &&
+		a.ObservedAt != nil && !at.Before(*a.ObservedAt) && !old(a.ObservedAt)
 	out := QuotaDisplay{Cells: make([]QuotaCell, 2), Windows: []QuotaWindowDisplay{}}
 
 	windows := make([]judged, 0, len(a.Windows))
 	for _, w := range a.Windows {
-		j := judged{Window: w, horizon: math.Inf(1), planWide: PlanWide(w)}
+		j := judged{Window: w, horizon: math.Inf(1), planWide: planWideQuotaWindow(w)}
 		j.shown = !consent && admitted && w.RemainingPercent != nil && (w.DisplayUntil == nil || at.Before(*w.DisplayUntil))
 		if j.shown {
 			if *w.RemainingPercent <= 0 {
@@ -183,6 +186,8 @@ func decideQuota(row Row, a Account, at time.Time) QuotaDisplay {
 			switch {
 			case failed:
 				j.state = QuotaStateFailed
+			case recentRetained && !old(w.ObservedAt):
+				j.state = QuotaStateNormal
 			case !fresh || !w.Current || w.ValidUntil == nil || !at.Before(*w.ValidUntil) || old(w.ObservedAt):
 				j.state = QuotaStateStale
 			case *w.RemainingPercent <= 0 && !w.Full:
@@ -203,11 +208,17 @@ func decideQuota(row Row, a Account, at time.Time) QuotaDisplay {
 
 	// The limiting window, and what is left of the plan. A hard limit at 0 % wins over any overage.
 	var limiting *judged
+	expiredPlan := a.expiredQuotaReading
 	plan, room, strength := 0, true, 100.0
 	horizon := math.Inf(1)
 	for i := range windows {
 		w := &windows[i]
-		if !w.planWide || !w.shown {
+		if !w.planWide {
+			continue
+		}
+		if !w.shown {
+			expiredPlan = expiredPlan || w.DisplayUntil != nil && !at.Before(*w.DisplayUntil) &&
+				w.RemainingPercent != nil
 			continue
 		}
 		plan++
@@ -245,7 +256,7 @@ func decideQuota(row Row, a Account, at time.Time) QuotaDisplay {
 		out.State = QuotaStateFailed
 	case a.ValueState == ValueStateNone || len(out.Windows) == 0 && !credits:
 		out.State = QuotaStateNone
-	case !fresh:
+	case !fresh && !recentRetained:
 		out.State = QuotaStateStale
 	case api && credits && !room:
 		out.State = QuotaStateUsedUp
@@ -261,8 +272,32 @@ func decideQuota(row Row, a Account, at time.Time) QuotaDisplay {
 	out.ReadingUsable = !consent && !failed && out.State != QuotaStateNone && (fresh ||
 		a.ObservedAt != nil && !at.Before(*a.ObservedAt) && at.Sub(*a.ObservedAt) <= RetainedAvailability)
 	out.Available = out.ReadingUsable && plan > 0 && room
+	if api {
+		expiredPlan = a.expiredQuotaReading || a.Credits != nil && a.Credits.DisplayUntil != nil && !at.Before(*a.Credits.DisplayUntil)
+	}
+	expired := plan == 0 && expiredPlan ||
+		out.State == QuotaStateStale && !out.ReadingUsable && a.ObservedAt != nil && at.Sub(*a.ObservedAt) > RetainedAvailability
+	out.AvailabilityNotice = quotaAvailabilityNotice(out, expired)
 	out.Order = quotaOrder(out.PayAsYouGo, api, horizon, strength)
 	return out
+}
+
+func quotaUnknownNotice() *QuotaAvailabilityNotice {
+	return &QuotaAvailabilityNotice{Priority: 2, Heading: Text{EN: "Quota availability is unknown", ZH: "暂不清楚哪些订阅可用"}}
+}
+
+func quotaAvailabilityNotice(d QuotaDisplay, expired bool) *QuotaAvailabilityNotice {
+	switch {
+	case d.Available || d.State == QuotaStateConsent:
+		return nil
+	case d.State == QuotaStateUsedUp:
+		return &QuotaAvailabilityNotice{Priority: 1, Heading: Text{EN: "Nothing available right now", ZH: "现在没有能用的订阅"}}
+	case expired && d.State != QuotaStateFailed:
+		return &QuotaAvailabilityNotice{Priority: 3, ShowWithAvailable: true, Heading: Text{EN: "Readings are out of date", ZH: "读数已过期"},
+			Detail: &Text{EN: "Updates after the next successful read.", ZH: "下次成功读取后更新"}}
+	default:
+		return quotaUnknownNotice()
+	}
 }
 
 // quotaOrder: paid per use last, API accounts last among those, then the latest run-out first and the most left first.
@@ -277,7 +312,8 @@ func quotaOrder(metered, api bool, horizon, strength float64) string {
 }
 
 // fillQuotaCells (D794): the short cell takes session, daily and any other window of at most a day; the long cell the
-// rest. Each shows its tightest plan-wide window; a scoped window replaces it only when strictly tighter.
+// rest. A scoped window with quota left may replace a strictly looser plan-wide window. An exhausted
+// specialty remains in the window details so it cannot hide the plan reading or its warning.
 func fillQuotaCells(out *QuotaDisplay, windows []judged) {
 	compare := func(a, b judged) int {
 		if a.usable() != b.usable() {
@@ -303,7 +339,7 @@ func fillQuotaCells(out *QuotaDisplay, windows []judged) {
 			if w.planWide && (primary == nil || compare(*w, *primary) < 0) {
 				primary = w
 			}
-			if !w.planWide && w.usable() && (scoped == nil || compare(*w, *scoped) < 0) {
+			if !w.planWide && w.usable() && *w.RemainingPercent > 0 && (scoped == nil || compare(*w, *scoped) < 0) {
 				scoped = w
 			}
 		}

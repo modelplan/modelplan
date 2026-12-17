@@ -481,10 +481,12 @@ enum DockGripInk {
                               deckOpen: Bool, showsPercentages: Bool = true, reduceMotion: Bool = false,
                               tapeTime: Date? = nil, hoveredID: String? = nil,
                               font: (@MainActor (CGFloat, NSFont.Weight) -> NSFont)? = nil,
-                              notices: [String: DockNotice] = [:]) throws {
+                              notices: [String: DockNotice] = [:],
+                              retainedFailureReadAt: [String: Date] = [:]) throws {
         let visibleCount = layout.tiles.count - (layout.hidden > 0 ? 1 : 0)
         let face = TEWidgetFace(layout: layout, dark: dark, chinese: locale.hasPrefix("zh"),
                                 marks: marks, topMark: topMark, peakIDs: peakIDs, failedIDs: failedIDs,
+                                retainedFailureReadAt: retainedFailureReadAt,
                                 consentIDs: consentIDs, waitingIDs: waitingIDs,
                                 overflowIDs: Set(rows.dropFirst(visibleCount).map(\.subscriptionID)), now: now,
                                 showsPercentages: showsPercentages, reduceMotion: reduceMotion, tapeTime: tapeTime,

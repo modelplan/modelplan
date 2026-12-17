@@ -130,7 +130,16 @@
         "partId": {"type": "string", "minLength": 1}
       }
     },
-    "HardwareInputEvent": {"oneOf": [{"$ref": "#/$defs/HardwareCommit"}, {"$ref": "#/$defs/HardwareCancel"}, {"$ref": "#/$defs/HardwareKnobStep"}, {"$ref": "#/$defs/HardwareKnobDrag"}, {"$ref": "#/$defs/HardwareKnobScroll"}, {"$ref": "#/$defs/HardwareKnobHold"}, {"$ref": "#/$defs/HardwareKnobPreviewExit"}, {"$ref": "#/$defs/HardwareKnobEndStop"}, {"$ref": "#/$defs/HardwareSlider"}, {"$ref": "#/$defs/HardwareKey"}, {"$ref": "#/$defs/HardwareFocusChanged"}]},
+    "HardwareLockedKeyHint": {
+      "type": "object",
+      "required": ["kind", "partId"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {"const": "lockedKeyHint"},
+        "partId": {"type": "string", "minLength": 1}
+      }
+    },
+    "HardwareInputEvent": {"oneOf": [{"$ref": "#/$defs/HardwareCommit"}, {"$ref": "#/$defs/HardwareCancel"}, {"$ref": "#/$defs/HardwareKnobStep"}, {"$ref": "#/$defs/HardwareKnobDrag"}, {"$ref": "#/$defs/HardwareKnobScroll"}, {"$ref": "#/$defs/HardwareKnobHold"}, {"$ref": "#/$defs/HardwareKnobPreviewExit"}, {"$ref": "#/$defs/HardwareKnobEndStop"}, {"$ref": "#/$defs/HardwareSlider"}, {"$ref": "#/$defs/HardwareKey"}, {"$ref": "#/$defs/HardwareFocusChanged"}, {"$ref": "#/$defs/HardwareLockedKeyHint"}]},
     "HardwareFocusExit": {
       "type": "object",
       "required": ["kind", "partId", "direction"],
@@ -208,12 +217,22 @@
     },
     "HardwareTour": {
       "type": "object",
-      "required": ["step", "lockReason"],
+      "required": ["step", "rect", "lockReason", "lockedParts"],
       "additionalProperties": false,
       "properties": {
-        "step": {"type": "integer", "minimum": 0, "maximum": 5, "description": "Zero is the opening page."},
-        "rect": {"$ref": "#/$defs/HardwareTourRect", "description": "Omitted on the opening page."},
-        "lockReason": {"type": "string", "minLength": 1, "description": "Localized explanation of why the hull's controls cannot be pressed."}
+        "step": {"type": "integer", "minimum": 1, "maximum": 5, "description": "One-based tour step."},
+        "rect": {"$ref": "#/$defs/HardwareTourRect"},
+        "lockReason": {"type": "string", "minLength": 1, "description": "Localized explanation for controls locked during this step."},
+        "lockedParts": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "Part IDs locked during this step."}
+      }
+    },
+    "HardwareInputLock": {
+      "type": "object",
+      "required": ["reason"],
+      "additionalProperties": false,
+      "properties": {
+        "reason": {"type": "string", "minLength": 1},
+        "allowedParts": {"type": "array", "items": {"type": "string", "minLength": 1}}
       }
     },
     "HardwareFrame": {
@@ -232,6 +251,7 @@
         "sliderPosition": {"type": "integer", "minimum": 0, "maximum": 2, "description": "Zero-based range detent: today, seven days, thirty days."},
         "a11ySummary": {"type": "string"},
         "focus": {"$ref": "#/$defs/HardwareFocus"},
+        "inputLock": {"$ref": "#/$defs/HardwareInputLock", "description": "The page overlay owns input; only allowedParts can still handle hull actions."},
         "tour": {"$ref": "#/$defs/HardwareTour", "description": "Present while the tour is open. Disabled parts still describe the underlying controls."}
       }
     }

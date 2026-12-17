@@ -2,6 +2,7 @@ package speed
 
 import (
 	"database/sql"
+	"net/url"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -99,8 +100,15 @@ func readZCodeRows(db *sql.DB, predicate string, fields zcodeFields, args ...any
 	if hasColumns(db, "model_usage", "provider_id") {
 		provider = "mu.provider_id"
 	}
+	// Newer databases also record when the turn began, which can precede the first model call.
+	// Older schemas provide only the request's own start.
+	turnStart := "0"
+	if fields >= zcodeFolders && hasColumns(db, "model_usage", "turn_id") && hasColumns(db, "turn_usage", "session_id", "turn_id", "started_at") {
+		turnStart = `COALESCE((SELECT MIN(tu.started_at) FROM turn_usage tu
+			WHERE tu.session_id = mu.session_id AND tu.turn_id = mu.turn_id AND tu.started_at > 0), 0)`
+	}
 	q := `SELECT mu.rowid, CAST(mu.id AS TEXT), ` + session + `, COALESCE(mu.model_id, ''),
-		COALESCE(mu.started_at, 0), ` + end + `, COALESCE(mu.output_tokens, 0), ` + dir + `, ` + pid + `, ` + title + `, ` + strings.Join(timing, ",") + `, ` + strings.Join(kinds, ",") + `, ` + provider + `
+		COALESCE(mu.started_at, 0), ` + end + `, COALESCE(mu.output_tokens, 0), ` + dir + `, ` + pid + `, ` + title + `, ` + strings.Join(timing, ",") + `, ` + strings.Join(kinds, ",") + `, ` + provider + ", " + turnStart + `
 		FROM model_usage mu` + join + ` WHERE ` + predicate + ` ORDER BY mu.rowid LIMIT ` + itoa64(dbBatch)
 	rows, err := db.Query(q, args...)
 	if err != nil {
@@ -113,7 +121,7 @@ func readZCodeRows(db *sql.DB, predicate string, fields zcodeFields, args ...any
 		var id string
 		var recordedProvider sql.NullString
 		var input, read, write, reported sql.NullInt64
-		if rows.Scan(&r.rowid, &id, &r.session, &r.model, &r.start, &r.end, &r.out, &r.cwd, &r.np.ID, &r.np.Title, &r.firstAt, &r.ttftMs, &r.durMs, &input, &read, &write, &reported, &recordedProvider) != nil {
+		if rows.Scan(&r.rowid, &id, &r.session, &r.model, &r.start, &r.end, &r.out, &r.cwd, &r.np.ID, &r.np.Title, &r.firstAt, &r.ttftMs, &r.durMs, &input, &read, &write, &reported, &recordedProvider, &r.turnStart) != nil {
 			continue
 		}
 		r.timed = true
@@ -148,6 +156,37 @@ func zcodePriceProvider(id string) string {
 	default:
 		return ""
 	}
+}
+
+// ZCodeStorefrontForURL maps ZCode's configured or recorded request endpoint to a storefront.
+func ZCodeStorefrontForURL(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return ""
+	}
+	host := strings.ToLower(u.Hostname())
+	switch {
+	case host == "open.bigmodel.cn" || strings.HasSuffix(host, ".bigmodel.cn"):
+		return "bigmodel-cn"
+	case host == "api.z.ai" || strings.HasSuffix(host, ".z.ai"):
+		return "global"
+	}
+	return ""
+}
+
+func zcodeRequestStorefront(priceProvider, modelID string) string {
+	if priceProvider == "" {
+		if providerID, _, qualified := strings.Cut(modelID, "/"); qualified {
+			priceProvider = zcodePriceProvider(providerID)
+		}
+	}
+	switch priceProvider {
+	case "zai":
+		return "global"
+	case "zhipuai":
+		return "bigmodel-cn"
+	}
+	return ""
 }
 
 // zcodeKinds: ZCode's input_tokens includes the cache counters, so the cache is taken out of

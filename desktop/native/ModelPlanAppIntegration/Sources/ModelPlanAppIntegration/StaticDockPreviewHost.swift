@@ -1771,6 +1771,13 @@ struct DockHelpInteraction: Equatable {
             let failed = Set(next.presentationRows.values.filter {
                 $0.cardReadingState == .error || $0.cardReadingState == .errorLastGood
             }.map { $0.input.id })
+            let retainedFailureReadAt = Dictionary(uniqueKeysWithValues: samples.compactMap { row -> (String, Date)? in
+                guard row.remainingPercent != nil, let presentation = next.presentationRows[row.subscriptionID],
+                      presentation.cardReadingState == .errorLastGood,
+                      let observed = presentation.cardObservedAt(selectedWindowID: row.selectedWindowID)
+                else { return nil }
+                return (row.subscriptionID, observed)
+            })
             let waiting = Set(next.presentationRows.values.filter { $0.cardReadingState == .loading }.map { $0.input.id })
             let consent = Set(next.subscriptions.filter { $0.source == .denied }.map(\.id))
             let layout = TEWidgetLayout(side: side, count: samples.count, horizontal: horizontal)
@@ -1791,7 +1798,8 @@ struct DockHelpInteraction: Equatable {
                                    failedIDs: failed, consentIDs: consent, waitingIDs: waiting, now: displayTime,
                                    deckOpen: teWindowOpen, showsPercentages: oriented.showPercentages,
                                    reduceMotion: (application?.effective.reduceMotion ?? false) || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
-                                   tapeTime: tape, hoveredID: cardID, font: Self.teWidgetFont, notices: presentationNotices)
+                                   tapeTime: tape, hoveredID: cardID, font: Self.teWidgetFont, notices: presentationNotices,
+                                   retainedFailureReadAt: retainedFailureReadAt)
             var result = StaticDockGeometry(hoverRects: layout.tiles, consoleButton: layout.topKey)
             let scales = sliverParameters.sizeScales
             let scale = oriented.size == .small ? scales.small : oriented.size == .large ? scales.large : scales.medium
@@ -2867,8 +2875,10 @@ struct DockHelpInteraction: Equatable {
             conclusion = WidgetCardText.reading.value(preferences.language)
             reason = ""
         } else if failed {
-            conclusion = row.reason.isEmpty ? (english ? "Could not read" : "读不到") : row.reason
-            reason = row.nextStep
+            let observed = row.cardReadingState == .errorLastGood && live.remainingPercent != nil
+                ? row.cardObservedAt(selectedWindowID: live.selectedWindowID) : nil
+            conclusion = TEWidgetTime.cannotRead(lastReadAt: observed, now: now, chinese: !english)
+            reason = [row.reason, row.nextStep].filter { !$0.isEmpty }.joined(separator: " · ")
         } else if stale {
             conclusion = english ? "Last reading" : "上次读数"
             reason = row.cardUpdatedText(at: now, language: preferences.language, selectedWindowID: live.selectedWindowID)

@@ -199,6 +199,26 @@ public enum DockRestoreText {
 }
 
 public enum TEWidgetTime {
+    public static func lastRead(_ observed: Date, now: Date, chinese: Bool) -> String {
+        let calendar = Calendar.current
+        if calendar.isDate(observed, inSameDayAs: now) {
+            let parts = calendar.dateComponents([.hour, .minute], from: observed)
+            return String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
+        }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
+           calendar.isDate(observed, inSameDayAs: yesterday) {
+            return chinese ? "昨天" : "yesterday"
+        }
+        let parts = calendar.dateComponents([.month, .day], from: observed)
+        return "\(parts.month ?? 0)/\(parts.day ?? 0)"
+    }
+
+    public static func cannotRead(lastReadAt: Date?, now: Date, chinese: Bool) -> String {
+        let message = chinese ? "读不到" : "Can't read"
+        guard let lastReadAt else { return message }
+        return message + " · " + lastRead(lastReadAt, now: now, chinese: chinese)
+    }
+
     public static func duration(until reset: Date?, now: Date, chinese: Bool, compact: Bool = false) -> String? {
         guard let seconds = reset?.timeIntervalSince(now), seconds.isFinite, seconds > 0,
               seconds < Double(Int.max / 60) else { return nil }

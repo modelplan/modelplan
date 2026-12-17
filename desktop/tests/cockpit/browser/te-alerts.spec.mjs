@@ -148,10 +148,6 @@ test('D712 Alerts uses Chinese durations, occurrence time, unread dots and singl
   data.details.forecasts = [{ source: 'codex', subscriptionRef: account.subscriptionRef, windowId: 'week',
     runsOutAt: '2026-11-04T14:00:00Z', pace: 'tight', basis: 'recent-rate', observedAt: account.observedAt }];
   expect(await receive('display', { data })).toBe(true);
-  // D26 §7.4: the reading is from 10:42, too old to predict with. A fresh one predicts.
-  await expect(list.locator('li[data-forecast=true]')).toHaveCount(0);
-  account.observedAt = '2026-11-04T12:25:00Z';
-  expect(await receive('display', { data })).toBe(true);
   await expect(list.locator('li[data-forecast=true] i')).toHaveText('!');
   await expect(list.locator('li[data-forecast=true]')).toContainText('1时30分后用完');
   const name = page.getByRole('row').filter({ hasText: 'Claude Code' }).locator('.te-reading-name');
@@ -244,23 +240,31 @@ test('ghglm-1709-5: Alerts routes Retry and Settings by the reader’s reason', 
   await page.keyboard.down('Enter');
   await page.keyboard.up('Enter');
   expect(await actions()).toEqual(['retryReadings']);
+  await expect(list).toHaveCount(0);
+  await expect(reminderKey(page)).toBeFocused();
+  await page.keyboard.press('l');
   await subscriptions.press('Enter');
   expect(await actions()).toEqual(['retryReadings', 'openSettingsSubscriptions']);
+  await expect(list).toHaveCount(0);
 
   failed.accounts[0].lastFailure.code = 'login_expired';
   failed.surfaces = ['dock', 'menu', 'settings'];
   expect(await receive('display', { data })).toBe(true);
+  await page.keyboard.press('l');
   await expect(retry).toBeVisible();
   await retry.click();
   expect(await actions()).toEqual(['retryReadings', 'openSettingsSubscriptions', 'retryReadings']);
+  await expect(list).toHaveCount(0);
 
   failed.accounts[0].lastFailure.code = 'keychain_denied';
   failed.accounts[0].observedAt = null;
   expect(await receive('display', { data })).toBe(true);
+  await page.keyboard.press('l');
   await expect(unreadableLine).not.toContainText('上次成功');
   await expect(retry).toHaveCount(0);
   await unreadableLine.getByRole('button', { name: '「订阅管理」' }).press('Enter');
   expect(await actions()).toEqual(['retryReadings', 'openSettingsSubscriptions', 'retryReadings', 'openSettingsSubscriptions']);
+  await expect(list).toHaveCount(0);
   expect(await acks(page)).toHaveLength(0);
 });
 

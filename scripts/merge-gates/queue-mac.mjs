@@ -24,6 +24,7 @@
 //  3. No job outside the table may depend on a job in it (scripts/tests/queue-mac.test.mjs reads main's workflows), so a
 //     skipped or unfinished macOS prerequisite never hides a Linux job that has not been created yet.
 //  4. A run whose job list cannot be read is pending, never green; a required workflow whose whole run was skipped fails.
+import { canHaveCapacityMiss } from "./hosted-retry.mjs";
 import { HOSTED_MAC_LEGS, HOSTED_RUNNER_GROUP, HOSTED_WORKFLOWS, unassignedGroup } from "./hosted.mjs";
 
 export const QUEUE_MAC_VARIABLE = "QUEUE_MAC_MODE";
@@ -192,7 +193,7 @@ export function runWithoutTrainLegs(run) {
 // the evaluation (rate limit); any other read error is recorded as missing evidence for the queue judge.
 export async function readQueueJobs(runs, { queueMac, runJobs, rethrow = () => false, log = () => {} }) {
   const want = runs.filter((r) => !Array.isArray(r.jobs)
-    && (queueMac === TRAIN || (r.run_attempt > 1 && r.status === "completed") || HOSTED_WORKFLOWS.includes(String(r.path ?? "").split("@")[0])));
+    && (queueMac === TRAIN || canHaveCapacityMiss(r) || (r.run_attempt > 1 && r.status === "completed") || HOSTED_WORKFLOWS.includes(String(r.path ?? "").split("@")[0])));
   await Promise.all(want.map(async (r) => {
     try {
       const jobs = await runJobs(r);
