@@ -230,7 +230,7 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
         hold(false);
         if (c.preview && available(dial)) c.act('dial');
         return true;
-      case 'tapeScroll': if (c.active && !locked()) c.nativeTapeScroll?.(event); return true;
+      case 'tapeScroll': c.nativeTapeScroll?.(event); return true;
       case 'slider': {
         const range = COCKPIT_RANGES[event.position];
         if (event.phase === 'committed' && range && (range !== c.range || c.tapeHome !== null) && available(c.buttons('te-range-key')[event.position])) c.act(range);

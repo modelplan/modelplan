@@ -127,7 +127,6 @@ export function choose(s: TapeState, range: CockpitRange) {
 
 /** The clock moved on: the previewed moment is a time of day and stays. */
 export function follow(s: TapeState, elapsed: number) {
-  if (s.tapeDrag?.end) return;
   const span = tapeSpan(s.range);
   if (s.tapeOffset) s.tapeOffset = within(s.tapeOffset - elapsed, span);
   if (s.tapeDrag) {

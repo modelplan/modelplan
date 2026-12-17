@@ -874,7 +874,7 @@ test('TS-08 native range replay receives the same faint line through a scale han
   expect((await frame()).sliderPreview).toBeUndefined();
 });
 
-test('TS-10 only live horizontal contact can push past the edge', async ({ page }) => {
+test('P2-47 TS-10 only live horizontal contact can push past the edge', async ({ page }) => {
   const { input } = await open(page, { native: true, load: { shell: { ...shell, range: 'today' } } });
   const band = await page.locator('.te-tape-overlay').boundingBox();
   const scroll = (phase, dx = 0) => input({ kind: 'tapeScroll', phase,
@@ -919,12 +919,12 @@ for (const finish of ['silver', 'black']) for (const locale of ['en', 'zh-CN']) 
       const tapeTime = () => page.evaluate(() => Number(window.sent.filter(message => message.action === 'deckTape').at(-1)?.key));
       const dragged = await tapeTime();
       expect(dragged).toBeGreaterThan(NOW.getTime());
-      await page.keyboard.press('ArrowRight');
+      await page.keyboard.press('Shift+ArrowRight');
       await expect.poll(tapeTime).toBe(dragged + 3 * 3600_000);
       await expect(tape).toBeFocused();
       if (native) await input(keyEvent('ArrowLeft', ['shift']));
       else await page.keyboard.press('Shift+ArrowLeft');
-      await expect.poll(tapeTime).toBe(dragged - 9 * 3600_000);
+      await expect.poll(tapeTime).toBe(dragged);
       expect(await view(page)).toBe('H');
     }
   });
@@ -934,7 +934,7 @@ for (const finish of ['silver', 'black']) for (const locale of ['en', 'zh-CN']) 
     const theme = finish === 'silver' ? 'day' : 'night';
     const load = { appearance: { ...appearance, theme, locale } };
     for (const native of [false, true]) {
-      await open(page, { native, load });
+      const { input } = await open(page, { native, load });
       const tape = page.locator('[data-role=quota-tape]');
       const { x, y, width, height } = await tape.locator('.te-tape-overlay').boundingBox();
       const position = x + width / 2;
@@ -944,7 +944,10 @@ for (const finish of ['silver', 'black']) for (const locale of ['en', 'zh-CN']) 
       const twoSteps = String(NOW.getTime() + 6 * 3600_000);
       const expected = [];
       for (const [dx, dy, key] of [[0, -100, step], [100, 10, twoSteps], [-100, -10, step], [10, 100, 'now']]) {
-        await page.mouse.wheel(dx, dy);
+        if (native && Math.abs(dx) > Math.abs(dy)) {
+          await input({ kind: 'tapeScroll', phase: 'wheel', x: Math.round(position),
+            y: Math.round(y + height / 2), delta: dx * 1000 });
+        } else await page.mouse.wheel(dx, dy);
         expected.push(key);
         await expect.poll(keys).toEqual(expected);
       }
@@ -961,9 +964,10 @@ for (const finish of ['silver', 'black']) for (const locale of ['en', 'zh-CN']) 
       await tape.press('ArrowRight');
       const plate = page.locator('.te-tape-preview');
       const conclusion = page.locator('.te-quota-conclusion');
-      await expect(plate.getByRole('button', { name: locale === 'en' ? 'Back to now' : '回到现在' })).toBeVisible();
+      const back = page.getByRole('button', { name: locale === 'en' ? 'Back to now' : '回到现在' });
+      await expect(back).toBeVisible();
       await expect(conclusion).toBeVisible();
-      const [heading, preview] = await Promise.all([conclusion.boundingBox(), plate.boundingBox()]);
+      const [heading, preview] = await Promise.all([conclusion.boundingBox(), back.boundingBox()]);
       expect(heading.x + heading.width).toBeLessThan(preview.x);
       await tape.press('Escape');
       await expect(plate).toHaveCount(0);

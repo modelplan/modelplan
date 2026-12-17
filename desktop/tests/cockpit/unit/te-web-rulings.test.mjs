@@ -25,7 +25,7 @@ const utc = at => new Date(at).toISOString().slice(11, 16);
 function stub(locale, rows, extra = {}) {
   const c = {
     appearance: { locale }, rows, gap: null, tapeOffset: 0, glance: false, models: [], modelID: '', preview: null, holdingDial: false,
-    scope: 'all', note: '', range: 'today', model: { data: { projection: { rows: [] } } }, engineBusy: false, showUsed: false, active: true,
+    scope: 'all', note: '', range: 'today', root: { dataset: {} }, model: { now, data: { projection: { rows: [] } } }, engineBusy: false, showUsed: false, active: true,
     local: text => text[locale === 'zh-CN' ? 'zh' : 'en'],
     text: key => teCopy[locale][key],
     since: minutes => teCountdown(locale, minutes),
@@ -45,7 +45,7 @@ const display = ({ windows, failed, consent, stale, observed }) => {
     payAsYouGo: plan.some(window => window.full && window.remaining <= 0), order: '', cells: [{}, {}], windows: [] };
 };
 const row = (id, name, windows, fields = {}) => {
-  const stub = { id, row: { id, name: { en: name, zh: name } }, windows, failed: false, consent: false, stale: false, observed: now, account: { kind: 'subscription' }, ...fields };
+  const stub = { id, row: { id, name: { en: name, zh: name } }, windows, failed: false, consent: false, stale: false, observed: now, account: { kind: 'subscription', valueState: 'current' }, ...fields };
   return { display: display(stub), ...stub };
 };
 const five = wire('5h', 'session', 18_000, { en: '5 hours', zh: '5时' });
@@ -65,7 +65,7 @@ test('#1932: the All view keeps the run-out headline and the expired reading det
   const rows = [expired, current];
   const markup = conclusions(stub('en', rows), undefined, rows, now, false);
   assert.match(markup, /^<h2[^>]*title="Claude Code 5-hour runs out ~13:00 \(at current pace\)"[^>]*>.*<small> \(at current pace\)<\/small><\/h2>/);
-  assert.match(markup, /<\/h2><p class="te-tape-note">Readings are out of date · Updates after the next successful read\.<\/p>/);
+  assert.match(markup, /<p class="te-tape-note">Readings are out of date · Updates after the next successful read\.<\/p>/);
 });
 
 test('section 5: a subscription the engine says lasts to its reset (on_track, surplus, full) covers the gap', () => {

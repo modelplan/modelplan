@@ -197,6 +197,13 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
   }
   else if (action === 'permission') c.actions.action('openReaderPermissions');
   else if (action === 'tape-now') resetTape(c, true);
+  else if (action === 'tape-member') {
+    const index = c.rows.findIndex(row => row.id === button?.dataset.member);
+    if (index < 0) return;
+    c.page = Math.floor(index / PAGE_SIZE);
+    select(c, index % PAGE_SIZE);
+    return;
+  }
   else if (action === 'tape-previous' || action === 'tape-next') { moveToEvent(c, action === 'tape-next'); return; }
   else if (action === 'quota-gap' && button) {
     const row = c.rows.find(item => item.id === button.dataset.gapRow);
@@ -457,6 +464,7 @@ export function wireInput(c: TE) {
     if (activatesOnPress(button) && event.detail !== 0) return;
     if (!c.keyPress.has(button)) { pressKey(c, button); releaseKey(c, button); }
     if (button.dataset.act === 'tape-note') {
+      moveToEvent(c, true, Number(button.dataset.tapeEvent));
       c.noteTimer?.cancel(); c.note = button.dataset.tip ?? '';
       c.noteTimer = after(c, c.screen, 6000, () => { c.note = ''; c.refresh(); });
       c.refresh();

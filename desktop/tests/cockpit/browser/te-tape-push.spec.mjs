@@ -61,7 +61,7 @@ const cursorX = page => page.evaluate(() => {
   return box && !cursor.hidden ? box.x + box.width / 2 : null;
 });
 
-test('a push at the end widens the range once, the moment and the faint line stay, Esc restores it', async ({ page }) => {
+test('P2-47 a push at the end widens the range once, the moment and the faint line stay, Esc restores it', async ({ page }) => {
   const deck = await open(page);
   await deck.reachEnd();
   const moment = await deck.moment(), ghost = await x(deck.ghost), reading = await page.locator('.te-top').textContent();
@@ -97,12 +97,12 @@ test('a flick and the wheel stop at the end', async ({ page }) => {
   await page.mouse.move(deck.band.x + deck.band.width + 25, deck.y, { steps: 12 });
   await page.mouse.up();
   expect(await deck.range()).toBe('today');
-  for (let i = 0; i < 4; i++) await page.mouse.wheel(0, 200);
+  for (let i = 0; i < 4; i++) await page.mouse.wheel(0, -200);
   expect(await deck.range()).toBe('today');
   await expect(deck.plate).toBeVisible();
 });
 
-test('Shift and the right arrow reach the end first; a new press widens; 60 s without input goes back', async ({ page }) => {
+test('P2-47 Shift and the right arrow reach the end first; a new press widens; 60 s without input goes back', async ({ page }) => {
   const deck = await open(page);
   for (let i = 0; i < 24; i++) await deck.tape.press('Shift+ArrowRight');
   const moment = await deck.moment();
@@ -119,7 +119,7 @@ test('Shift and the right arrow reach the end first; a new press widens; 60 s wi
   expect(await deck.range()).toBe('today');
 });
 
-test('a click on the lever during the preview is the user choice and keeps the moment', async ({ page }) => {
+test('P2-47 a click on the lever during the preview is the user choice and keeps the moment', async ({ page }) => {
   const deck = await open(page);
   await deck.tape.press('Shift+ArrowRight');
   const moment = await deck.moment();
@@ -221,7 +221,7 @@ test('TS-13 a wheel notch and Shift Right both advance three hours on the seven-
   await expect.poll(async () => await x(deck.line) - deck.band.x).toBeCloseTo(deck.band.width * 3 / 168, 0);
   await page.keyboard.press('Escape');
   await page.mouse.move(deck.band.x + 30, deck.y);
-  await page.mouse.wheel(0, 100);
+  await page.mouse.wheel(0, -100);
   await expect.poll(async () => await x(deck.line) - deck.band.x).toBeCloseTo(deck.band.width * 3 / 168, 0);
 });
 
@@ -288,7 +288,7 @@ test('TS-03 TS-04 TS-05 next and previous preview the same event as the conclusi
   await expect(next).toBeEnabled();
   const event = await conclusion.textContent();
   await next.click();
-  await expect(conclusion).toContainText(event);
+  await expect(conclusion).toContainText(event.trim());
   await expect(conclusion).toContainText('预演');
   await expect(page.locator('.te-tape-preview')).toBeVisible();
   await previous.click();
@@ -484,4 +484,79 @@ test('TS-20 the tour opens on numbered keys and teaches the push on step four', 
   await expect(tour).toContainText('到头再推一把，看得更远');
   await tour.locator('[data-tour=next]').click();
   await expect(tour.getByRole('heading')).toHaveText(/5 \/ 5.*速览/);
+});
+
+test('P2-49 across both banks a fact wins only within fifteen minutes, and its name selects it', async ({ page }) => {
+  const configure = data => {
+    const instant = minutes => new Date(+now + minutes * 60_000).toISOString();
+    for (const [index, row] of data.projection.rows.entries()) {
+      const [account] = row.accounts;
+      for (const window of account.windows) window.resetsAt = instant(48 * 60);
+      if (index === 4) account.windows.find(window => window.id === 'week').resetsAt = instant(44);
+    }
+    const [codex] = data.projection.rows;
+    const [account] = codex.accounts;
+    data.details.forecasts = [{ source: codex.id, subscriptionRef: account.subscriptionRef,
+      windowId: 'week', runsOutAt: instant(30), pace: 'tight', basis: 'recent-rate', observedAt: account.observedAt }];
+  };
+  const deck = await open(page, { locale: 'en' }, configure, 'multi-page');
+  const heading = page.locator('.te-quota-conclusion');
+  const row = deck.data.projection.rows[4];
+  await expect(heading.getByRole('button')).toHaveText(row.name.en);
+  await expect(heading).toContainText('(page 2)');
+  await expect(heading).not.toContainText('Codex');
+  const reset = row.accounts[0].windows.find(window => window.id === 'week');
+  reset.resetsAt = new Date(+now + 46 * 60_000).toISOString();
+  expect(await deck.receive('display', { data: deck.data })).toBe(true);
+  await expect(heading.getByRole('button')).toHaveText('Codex');
+  await expect(heading.locator('[data-estimate=true]')).toContainText('runs out ~12:30');
+  await heading.getByRole('button', { name: 'Codex', exact: true }).click();
+  await expect(page.locator('[data-role=te-subscription]').first()).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('P2-49 unused session reset is drawn and skipped by the event key and scrub snapping', async ({ page }) => {
+  const deck = await open(page, { locale: 'en' }, data => {
+    data.projection.rows = data.projection.rows.slice(0, 1);
+    const [account] = data.projection.rows[0].accounts;
+    for (const window of account.windows) {
+      window.resetsAt = window.id === 'five' ? '2026-11-04T13:00:00Z' : '2026-11-04T17:00:00Z';
+    }
+  });
+  await expect(deck.tape.locator('.te-tape-reset')).toHaveCount(2);
+  await page.mouse.click(deck.band.x + deck.band.width * 1.25 / 24, deck.y);
+  await expect.poll(deck.moment).toContain('13:15');
+  await deck.tape.press('Escape');
+  await page.getByRole('button', { name: 'Next event' }).click();
+  await expect.poll(deck.moment).toContain('17:00');
+});
+
+test('P2-49 hovering a strip mark shows its legend without starting a preview', async ({ page }) => {
+  const deck = await open(page, { locale: 'en' });
+  const available = deck.tape.locator('.te-tape-available').first();
+  await available.hover();
+  const legend = page.locator('[data-role=te-tape-legend]');
+  await expect(legend).toContainText('Available');
+  await expect(legend).toBeVisible();
+  await expect(deck.plate).toHaveCount(0);
+  await page.locator('[data-role=te-range-key]').first().hover();
+  await expect(legend).toBeHidden();
+});
+
+test('P2-51 the confirmed ZCode peak is hatched visibly in every range', async ({ page }) => {
+  const deck = await open(page, { locale: 'en' }, data => {
+    const [row] = data.projection.rows;
+    Object.assign(row, { id: 'zcode', vendorKey: 'zcode', name: { en: 'ZCode', zh: 'ZCode' } });
+    data.details.peaks = [
+      { rowId: 'zcode', status: 'confirmed', startsAt: '2026-11-04T14:00:00Z', endsAt: '2026-11-04T18:00:00Z' },
+      { rowId: 'zcode', status: 'tentative', startsAt: '2026-11-04T19:00:00Z', endsAt: '2026-11-04T22:00:00Z' },
+    ];
+  });
+  const peak = deck.tape.getByRole('group', { name: 'ZCode', exact: true }).locator('.te-tape-peak');
+  for (const range of ['today', '7d', '30d']) {
+    await page.locator(`[data-role=te-range-key][data-act="${range}"]`).click();
+    await expect(peak).toHaveCount(1);
+    await expect(peak).toBeVisible();
+    await expect(peak).toHaveCSS('background-image', /^repeating-linear-gradient/);
+    expect((await peak.boundingBox()).width).toBeGreaterThan(1);
+  }
 });

@@ -36,7 +36,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
   c.act = (action, button) => act(c, action, button);
   buildControls(c);
   c.screen = c.get('te-screen');
-  c.screen.innerHTML = '<div class="te-top" role="table"></div><div class="te-lower"></div>';
+  c.screen.innerHTML = '<div class="te-top" role="table"></div><div class="te-lower"></div><output class="te-tape-legend" data-role="te-tape-legend" hidden></output>';
   c.screen.insertAdjacentHTML('afterend', '<output class="te-tape-voice" data-role="te-tape-voice"></output>');
   c.tour = mountTETour(c.root, c.screen, () => {
     const { page, screenPage, scope, range, modelID, preview, tapeHome, tapeHover,
@@ -58,7 +58,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
     };
   }, () => c.refresh(), () => { c.actions.action('teTourDone'); c.hardware?.changed(); }, c.abort.signal);
   c.top = c.screen.firstElementChild as HTMLElement;
-  c.lower = c.screen.lastElementChild as HTMLElement;
+  c.lower = c.screen.querySelector<HTMLElement>('.te-lower')!;
   c.subKeys = c.buttons('te-subscription');
   c.modelButtons = c.buttons('te-model-key');
   const releaseDial = wireInput(c);

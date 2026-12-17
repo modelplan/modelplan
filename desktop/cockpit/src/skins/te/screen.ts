@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { nameHTML } from './label.js';
 import { tePageNames, teRangeNames } from '../../strings/te/common.js';
-import { teEdgeWords, tePayAsYouGo } from '../../strings/te/quota.js';
+import { tePayAsYouGo } from '../../strings/te/quota.js';
 import { teTourWords } from '../../strings/te/tour.js';
 import { teUsageWords } from '../../strings/te/usage.js';
 import { paintDial, paintDot, paintFinish, paintKeys, paintNav, synchronizeActivityLamps } from './controls.js';
@@ -127,7 +127,7 @@ export function refresh(c: TE, deliveredAt: number) {
       c.top.querySelector<HTMLButtonElement>(selector)?.focus({ preventScroll: true });
     }
   }
-  if (repaintTop || readingContextChanged) animateReadings(c);
+  if (!c.tapeOffset && (repaintTop || readingContextChanged)) animateReadings(c);
   const touringTape = c.root.dataset.tourStep === '4' && !c.glance ? c.model?.data : undefined;
   const shownLower = touringTape ? tapeHTML(touringTape, visible, selected, now, c.range, c.appearance.locale, c.local) : lowerHTML;
   if (c.lower.dataset.html !== shownLower) {
@@ -165,45 +165,19 @@ export function refresh(c: TE, deliveredAt: number) {
   c.syncKnobHint?.();
 }
 
-/** Design review #1716 (1): "能用：…" stays on one line; names that do not fit become "等 N 家" / "+N". */
 export function fitQuotaConclusion(c: TE) {
   if (c.glance) { fitGlanceConclusion(c.lower); return; }
   const heading = c.lower.querySelector<HTMLElement>('.te-quota-conclusion');
   if (!heading) return;
-  const runOut = heading.querySelector<HTMLElement>('[data-role=deck-run-out]');
-  if (runOut) {
-    runOut.textContent = runOut.title;
-    const name = heading.querySelector('b');
-    if (heading.scrollWidth > heading.clientWidth || (name && name.scrollWidth > name.clientWidth)) {
-      runOut.textContent = runOut.dataset.compact!;
-    }
-    return;
-  }
   const navigation = c.lower.querySelector<HTMLElement>('.te-tape-event-controls');
   heading.style.marginInlineEnd = `${(navigation?.offsetWidth ?? 0) + 8}px`;
-  if (!heading.dataset.availableNames) return;
-  heading.setAttribute('aria-label', heading.title);
-  const names = JSON.parse(heading.dataset.availableNames) as string[];
-  const paid = heading.hasAttribute('data-metered-tail') ? names.pop() : undefined;
-  const words = teEdgeWords[c.appearance.locale], separator = c.text('listSeparator'), prefix = c.text('available');
-  const overflows = () => heading.scrollWidth > heading.clientWidth;
-  const show = (summary: string) => { heading.textContent = prefix + [summary, paid].filter(Boolean).join(separator); };
-  heading.textContent = heading.title;
-  for (let shown = names.length - 1; shown > 0 && overflows(); shown--) {
-    const suffix = words.availableMore.replace('{total}', String(names.length)).replace('{remaining}', String(names.length - shown));
-    show(names.slice(0, shown).join(separator) + suffix);
-  }
-  if (overflows()) show(words.availableCount.replace('{total}', String(names.length)));
-  if (paid && overflows()) {
-    const suffix = words.meteredSuffix;
-    const vendor = paid.endsWith(suffix) ? paid.slice(0, -suffix.length).trim() : paid;
-    const parts = vendor.split(/\s+/).filter(Boolean);
-    const count = words.availableCount.replace('{total}', String(names.length));
-    for (let shown = parts.length; shown > 0; shown--) {
-      heading.textContent = prefix + count + separator + tePayAsYouGo(c.appearance.locale, parts.slice(0, shown).join(' '));
-      if (!overflows()) return;
+  const detail = heading.querySelector<HTMLElement>('[data-compact]');
+  if (detail) {
+    detail.textContent = detail.title;
+    const name = heading.querySelector('button');
+    if (heading.scrollWidth > heading.clientWidth || name && name.scrollWidth > name.clientWidth) {
+      detail.textContent = detail.dataset.compact!;
     }
-    heading.textContent = prefix + count + separator + suffix.trim();
   }
 }
 

@@ -51,7 +51,7 @@ for (const locale of ['en', 'zh-CN']) {
         await page.screenshot({ animations: 'disabled', path: `${process.env.QUOTA_EXPIRY_SHOTS}/${state}-deck-black-${zh ? 'zh' : 'en'}.png` });
       }
     };
-    await expect(headline).toHaveText(zh ? /^能用：/ : /^Available:/);
+    await expect(headline).toHaveText(zh ? /重置/ : /resets/);
 
     const expired = zh ? '读数已过期' : 'Readings are out of date';
     const nextRead = page.getByText(zh ? '下次成功读取后更新' : 'Updates after the next successful read.', { exact: true });
@@ -103,7 +103,7 @@ test('D791 D887 TE Deck explains rebuilt quota expiry alone and beside a current
   const headline = page.locator('.te-quota-conclusion');
   data.projection.rows = [current];
   expect(await receive('display', { data })).toBe(true);
-  await expect(headline).toHaveText(/^Available:/);
+  await expect(headline).toHaveText(/resets/);
 
   for (const [name, rows] of [['sole expired subscription', [expired]], ['expired beside current', [expired, current]]]) {
     await test.step(name, async () => {

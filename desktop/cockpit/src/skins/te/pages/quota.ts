@@ -4,7 +4,7 @@ import { cardFacts } from '../../../calendar-data.js';
 import { moneyText } from '../../../prototype-data-adapter.js';
 import { teCommonWords, tePageNames, teRangeNames } from '../../../strings/te/common.js';
 import { teEarlyRunOut, teEdgeWords, teGapSpan, teGlanceConclusion, teTapeWeekdayWidth, teHomeQuotaWords, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teRunsOutAt, teTapeWords, teWindowPeriod, teWindowWord } from '../../../strings/te/quota.js';
-import { glanceConclusion, glanceRowHTML } from '../glance.js';
+import { glanceConclusion, glanceRowHTML, isTapeEstimate, tapeEventMark } from '../glance.js';
 import { compare } from '../overlays/comparison.js';
 import { consentLocationsHTML, consentPanel } from '../overlays/consent.js';
 import { unread } from '../overlays/empty.js';
@@ -178,16 +178,6 @@ function gapDetails(c: TE, now: number, visible: QuotaRow[], selected: QuotaRow 
       <i class="te-gap-reset" data-role="te-gap-reset" title="${teTapeWords[c.appearance.locale].tapeRecovery} · ${html(tapeEventTime(locale, window.reset, now).text)}"></i></div></section>`;
 }
 
-function forecastConclusion(c: TE, row: QuotaRow, window: QuotaWindow, now: number, selected: boolean) {
-  const locale = c.appearance.locale;
-  const { text: time } = tapeEventTime(locale, window.runOut!, now, true);
-  const { detail, basis } = teEarlyRunOut(locale, teWindowWord(locale, window.wire), time);
-  const compact = teEarlyRunOut(locale, '', time).detail;
-  const name = selected ? '' : c.local(row.row.name) + ' ';
-  return `<h2 class="te-quota-conclusion te-run-out-conclusion" title="${html(name + detail + basis)}"><i aria-hidden="true"></i>${
-    name ? nameHTML(name.trimEnd(), 'b') + ' ' : ''}<span data-role="deck-run-out" title="${html(detail)}" data-compact="${html(compact)}">${html(detail)}</span><small>${html(basis)}</small></h2>`;
-}
-
 export function conclusions(c: TE, selected: QuotaRow | undefined, visible: QuotaRow[], now: number, waiting: boolean) {
   const key = c.models.find(entry => entry.model.id === c.modelID);
   if (c.preview && key && !c.holdingDial) return compare(c, key);
@@ -203,46 +193,48 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   if (c.glance) return glanceConclusion(c, selected, visible, now);
   const gap = c.gap && !c.tapeOffset ? gapDetails(c, now, visible, selected) : '';
   if (gap) return gap;
-  const available = availableRows(c, now);
-  const name = (row: QuotaRow) => c.local(row.row.name);
-  // Go owns the notice and its priority. A clock tick can select a later entry from the same snapshot.
-  const notice = c.rows.filter(row => !row.consent).reduce<NonNullable<QuotaRow['display']>['availabilityNotice']>((best, row) => {
-    const candidate = row.display.availabilityNotice;
-    if (!candidate) return best;
-    return !best || candidate.priority > best.priority ? candidate : best;
-  }, undefined);
-  const shownNotice = !selected && (notice?.showWithAvailable || !available.length) ? notice : undefined;
-  const fallback = selected ? name(selected) + (selected.account?.plan.name ? ' · ' + c.local(selected.account.plan.name) : '') :
-    c.rows.length && c.rows.every(row => row.failed) ? (hasRetainedQuota(c.rows) ? teQuotaWords[c.appearance.locale].failedAll : c.text('cannotRead')) :
-    shownNotice ? c.local(shownNotice.heading) :
-    available.length ? c.text('available') + available.map(row => availableName(c, row, now)).join(c.text('listSeparator')) :
-    c.rows.some(row => row.stale && row.display.readingUsable) ? teEdgeWords[c.appearance.locale].freshness : c.text('noneAvailable');
   const { current, next } = eventNeighbours(c);
   const event = c.tapeOffset ? current : next;
   const locale = c.appearance.locale, words = teQuotaWords[locale], events = teGlanceConclusion[locale];
+  const notice = !selected ? c.rows.reduce<QuotaRow['display']['availabilityNotice']>((best, row) => {
+    const candidate = row.display.availabilityNotice;
+    return candidate && (candidate.showWithAvailable || !c.rows.some(item => item.display.available)) &&
+      (!best || candidate.priority > best.priority) ? candidate : best;
+  }, undefined) : undefined;
+  const fallback = notice ? c.local(notice.heading) : c.rows.every(row => row.failed) ?
+    (hasRetainedQuota(c.rows) ? words.failedAll : c.text('cannotRead')) :
+    c.rows.every(row => row.display.readingUsable && !row.display.available) ? events.unavailable :
+      events.none(teRangeNames[locale][c.range], c.range === 'today');
+  const eventName = event && c.local(event.row.row.name);
   const eventText = event && (() => {
-    const time = new Date(event.at).toDateString() === new Date(now).toDateString() ? c.shortTime(event.at) :
-      new Date(event.at).toLocaleString(locale, { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
-    const window = event.window ? c.local(event.window.wire.label) : '';
+    const time = tapeEventTime(locale, event.at, now, event.kind === 'forecast').text;
+    const window = event.window ? teWindowWord(locale, event.window.wire) : '';
     const detail = event.kind === 'forecast' || event.kind === 'reset' ? events[event.kind](window, time) : events[event.kind](time);
     const bank = Math.floor(c.rows.indexOf(event.row) / PAGE_SIZE);
-    return name(event.row) + ' ' + detail + (!selected && bank !== c.page ? events.page(bank + 1) : '');
+    return detail + (!selected && bank !== c.page ? events.page(bank + 1) : '');
   })();
+  const basisAt = event?.kind === 'forecast' ? eventText?.search(/ ?[（(]/) ?? -1 : -1;
+  const eventCopy = basisAt < 0 ? eventText : eventText?.slice(0, basisAt);
+  const compact = event?.kind === 'forecast' ? events.forecast('', tapeEventTime(locale, event.at, now, true).text).split(/ ?[（(]/)[0] : '';
+  const eventHTML = event && eventText ? `<i class="te-tape-event-mark" data-mark="${tapeEventMark(event.kind)}" aria-hidden="true"></i>${
+    selected ? '' : `<button type="button" class="te-tape-event-name" data-act="tape-member" data-member="${html(event.row.id)}" title="${html(eventName)}">${html(eventName)}</button> `
+  }<span${compact ? ` data-role="deck-run-out" data-compact="${html(compact)}" title="${html(eventCopy)}"` : ''} data-estimate="${isTapeEstimate(event)}">${html(eventCopy)}</span>${
+    basisAt < 0 ? '' : `<small>${html(eventText.slice(basisAt))}</small>`}` : '';
   const previewAt = c.tapeOffset ? new Date(now + plateOffset(c)) : null;
   const stamp = previewAt ? previewAt.toLocaleDateString(locale, { weekday: teTapeWeekdayWidth[locale] }) + ' ' +
     c.shortTime(previewAt.getTime()) : '';
   const preview = teCommonWords[locale].previewBadge.trimEnd();
-  const heading = previewAt ? [preview + ' ' + stamp, eventText].filter(Boolean).join(' · ') : eventText || fallback;
-  const headingHTML = previewAt ? `<span class="te-tape-preview">${preview} <span class="te-tape-plate">${html(stamp)}</span></span>${eventText ? ' · ' + html(eventText) : ''}` :
-    html(heading);
+  const fullEvent = eventText ? [selected ? '' : eventName, eventText].filter(Boolean).join(' ') : '';
+  const heading = previewAt ? [preview + ' ' + stamp, fullEvent].filter(Boolean).join(' · ') : fullEvent || fallback;
+  const headingHTML = previewAt ? `<span class="te-tape-preview">${preview} <span class="te-tape-plate">${html(stamp)}</span></span>${eventHTML ? ' · ' + eventHTML : ''}` :
+    eventHTML || html(heading);
   const navigation = `<span class="te-tape-event-controls">
       ${previewAt ? `<button type="button" class="te-tape-back" data-act="tape-now">${words.backToNow}</button>` : ''}
       <button type="button" data-act="tape-previous" aria-label="${words.previousEvent}"${previewAt ? '' : ' disabled'}><i aria-hidden="true"></i></button>
       <button type="button" data-act="tape-next" aria-label="${words.nextEvent}"${next ? '' : ' disabled'}><i aria-hidden="true"></i></button></span>`;
-  const detail = c.note || (!previewAt ? shownNotice?.detail ? c.local(shownNotice.detail) : selected ? observe(c, selected, now) : '' : '');
-  const names = !eventText && !c.tapeOffset && !selected && !shownNotice && available.length ? available.map(row => availableName(c, row, now)) : null;
-  const metered = available.at(-1) && payAsYouGo(c, available.at(-1)!, now);
-  return `<h2 class="te-quota-conclusion" title="${html(heading)}"${names ? ` data-available-names="${html(JSON.stringify(names))}"${metered ? ' data-metered-tail' : ''}` : ''}>${headingHTML}</h2>${navigation}${detail ? `<p class="te-tape-note">${html(detail)}</p>` : ''}` +
+  const noticeDetail = notice?.detail ? c.local(notice.detail) : '';
+  const detail = c.note || (!previewAt && notice ? (event ? [c.local(notice.heading), noticeDetail].filter(Boolean).join(' · ') : noticeDetail) : '');
+  return `<h2 class="te-quota-conclusion${!previewAt && event?.kind === 'forecast' ? ' te-run-out-conclusion' : ''}" title="${html(heading)}">${headingHTML}</h2>${navigation}${detail ? `<p class="te-tape-note">${html(detail)}</p>` : ''}` +
     (c.model ? tapeHTML(c.model.data, visible, selected, now, c.range, c.appearance.locale, c.local, undefined, undefined, { ...tapeView(c), strip: true, plate: stamp, more: canPush(c) }) : '');
 }
 

@@ -225,3 +225,21 @@ export const teHomeQuotaWords = {
     reserve: '储备', reserveExpires: '{when}后到期', windows: '额度窗口',
   },
 } as const;
+
+
+export const teTapeLegend = {
+  en: {
+    available: 'Available',
+    metered: 'Available, pay-as-you-go',
+    'empty-rail': 'Unavailable now',
+    forecast: 'Runs out at current pace (estimate)',
+    peak: 'Official peak, counts faster',
+  },
+  'zh-CN': {
+    available: '额度内可用',
+    metered: '按量付费可用',
+    'empty-rail': '现在用不了',
+    forecast: '按当前速度会用完（估算）',
+    peak: '官方高峰，扣得快',
+  },
+} as const;

@@ -3,7 +3,7 @@ import { teRangeNames } from '../../strings/te/common.js';
 import { teQuotaWords, teTapeSpoken } from '../../strings/te/quota.js';
 import { COCKPIT_RANGES, type CockpitRange } from '../../range.js';
 import { inputOwner } from './input.js';
-import { quotaEvents } from './glance.js';
+import { firstQuotaEvent, quotaEvents } from './glance.js';
 import { after, focusElement } from './state.js';
 import type { TE } from './state.js';
 import { HOUR, tapeSpan, tapeStep, type TapeView } from './tape.js';
@@ -255,17 +255,19 @@ export function tapeEventList(c: TE) {
 export function eventNeighbours(c: TE, events = tapeEventList(c)) {
   const now = c.model?.now ?? Date.now();
   const at = now + c.tapeOffset;
-  return { current: events.find(event => event.at === at), next: events.find(event => event.at > at),
+  return { current: events.find(event => event.at === at), next: c.tapeOffset ? events.find(event => event.at > at) : firstQuotaEvent(events),
     previous: events.filter(event => event.at < at).at(-1) };
 }
 
-export function moveToEvent(c: TE, forward: boolean) {
+export function moveToEvent(c: TE, forward: boolean, requestedAt?: number) {
   if (c.tapeDrag) return;
-  const event = eventNeighbours(c)[forward ? 'next' : 'previous'];
+  const event = requestedAt === undefined ? eventNeighbours(c)[forward ? 'next' : 'previous'] :
+    tapeEventList(c).find(candidate => candidate.at === requestedAt);
   if (!event) {
     if (!forward && c.tapeOffset) { resetTape(c, true); c.refresh(); }
     return;
   }
+  c.preview = null;
   const x = previewPosition(c), moment = event.at - (c.model?.now ?? Date.now());
   change(c, () => {
     const widen = tapeSpan(c.range) < moment;
@@ -336,7 +338,33 @@ export function wireTape(c: TE) {
     c.root.addEventListener(type, event => { if (event.isTrusted && c.active) keepTape(c); }, { ...options, capture: true });
   }
   let shownHelp = false;
+  let legendTimer: Animation | undefined;
+  let legendText = '';
+  const clearLegend = () => {
+    legendTimer?.cancel();
+    legendText = '';
+    c.get('te-tape-legend').hidden = true;
+    delete c.lower.dataset.tapeLegend;
+  };
+  const hoverLegend = (event: PointerEvent) => {
+    const marker = (event.target as Element).closest<HTMLElement>('[data-tip]');
+    const text = marker?.dataset.tip ?? '';
+    if (text === legendText) return;
+    clearLegend();
+    if (!text) return;
+    legendText = text;
+    legendTimer = tapeAfter(c, 300, () => {
+      const heading = c.lower.querySelector<HTMLElement>('.te-quota-conclusion');
+      if (!heading || !marker?.isConnected || c.tapeOffset || c.tapeDrag) return;
+      const legend = c.get('te-tape-legend');
+      legend.textContent = text;
+      legend.style.width = heading.clientWidth + 'px';
+      legend.hidden = false;
+      c.lower.dataset.tapeLegend = '';
+    });
+  };
   const leave = () => {
+    clearLegend();
     if (c.tapeHover === null || c.tapeHoverFadeUntil !== undefined) return;
     if (still(c)) { clearHover(c); paintTapeCursor(c); return; }
     const fadeUntil = performance.now() + FADE;
@@ -356,6 +384,7 @@ export function wireTape(c: TE) {
       (event.clientX < band.left || event.clientY < tape.getBoundingClientRect().top + 4 * band.scale))) return;
     wheelSettle?.cancel();
     if (c.tapeOffset && (event.target as Element).closest('.te-tape-now')) { resetTape(c, true); c.refresh(); return; }
+    clearLegend();
     focusElement(c, tape);
     c.preview = null;
     hand = { pointer: event.pointerId, x: event.clientX, scale: band.scale };
@@ -380,6 +409,7 @@ export function wireTape(c: TE) {
     if (!tape || !interactive(tape) || c.tapeOffset || c.tapeGlide || !canPreview(c) || !band || event.clientX < band.left ||
       event.clientX > band.left + band.scale * band.width) { leave(); return; }
     clearHover(c);
+    hoverLegend(event);
     c.tapeHover = tapePosition(c, event);
     if (!shownHelp) {
       shownHelp = true;
@@ -440,6 +470,7 @@ export function wireTape(c: TE) {
       if (!target?.closest('[data-role=quota-tape]') || c.tapeDrag) return;
       wheelSettle?.cancel();
       c.preview = null;
+      focusElement(c, tape);
       change(c, () => {
         grab(c, c.tapeOffset / tapeSpan(c.range), band.width, performance.now());
         trackpad = c.tapeDrag;
@@ -460,11 +491,12 @@ export function wireTape(c: TE) {
   };
   c.screen.addEventListener('wheel', event => {
     const tape = insideTape(c, event), band = tapeBand(c);
-    if (!tape || !interactive(tape) || !event.isTrusted || !band || c.tapeDrag || !canPreview(c)) return;
+    if (!tape || !interactive(tape) || !event.isTrusted || !band || !canPreview(c)) return;
+    if (c.tapeDrag) { event.preventDefault(); return; }
     const horizontal = Math.abs(event.deltaX) > Math.abs(event.deltaY);
-    // Native horizontal scroll comes through the bridge with its contact phase.
+    // AppKit supplies the contact and momentum phases for horizontal scrolling in the native shell.
     if (horizontal && c.hardware) { event.preventDefault(); return; }
-    const delta = horizontal ? event.deltaX : event.deltaY;
+    const delta = horizontal ? event.deltaX : -event.deltaY;
     if (!delta) return;
     c.preview = null;
     stepTape(c, Math.sign(delta) * tapeStep(c.range));
