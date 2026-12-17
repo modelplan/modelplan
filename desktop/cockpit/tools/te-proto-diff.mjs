@@ -36,7 +36,10 @@ const DSF = Number(arg('dsf', '1'));   // device scale of the renders; 2 for cri
 const STATES = {
   'quota-4plans': { proto: { steps: [] }, impl: { scene: 'default', steps: [] } },
   'quota-single': { proto: { steps: [{ keys: [5] }] }, impl: { scene: 'default', steps: [{ click: '[data-role=te-subscription]' }, { wait: 500 }] } },
-  'usage-7d': { proto: { steps: [{ keys: [12, 1] }] }, impl: { scene: 'default', steps: [{ key: 'Meta+2' }, { wait: 500 }] } },
+  'usage-7d': {
+    proto: { steps: [{ keys: [12, 1] }] },
+    impl: { scene: 'default', steps: [{ key: 'Meta+2' }, { target: '[data-role=te-range-key][data-act="7d"]', key: 'Enter', wait: 500 }] },
+  },
   'where-all': { proto: { steps: [{ keys: [13] }] }, impl: { scene: 'where', steps: [{ key: 'Meta+3' }, { wait: 500 }] } },
   'models-ladder': { proto: { steps: [{ keys: [14] }] }, impl: { scene: 'default', steps: [{ key: 'Meta+4' }, { wait: 600 }] } },
   'knob-preview': { proto: { steps: [{ eval: 'D14.knob(-1)' }] }, impl: { scene: 'default', steps: [{ hover: '[data-role=te-dial]' }, { key: 'ArrowLeft' }, { wait: 500 }] } },
@@ -134,6 +137,11 @@ async function implSide(browser, base, state, theme) {
   await page.waitForTimeout(600);
   for (const s of j.steps) {
     if (s.click) await page.locator(s.click).first().click({ timeout: 3000 });
+    else if (s.target) {
+      const target = page.locator(s.target);
+      await target.press(s.key, { timeout: 3000 });
+      await target.blur({ timeout: 3000 });
+    }
     else if (s.key) await page.keyboard.press(s.key);
     else if (s.hover) await page.locator(s.hover).first().hover({ timeout: 3000 });
     await page.waitForTimeout(s.wait ?? 200);
@@ -199,6 +207,10 @@ async function main() {
       try {
         P = await protoSide(browser, state, theme); trace(tag + ' proto ready');
         I = await implSide(browser, base, state, theme); trace(tag + ' impl ready');
+        if (state === 'usage-7d') {
+          const bars = await I.page.locator('[data-role=te-usage-chart] [data-role=te-usage-bar]').count();
+          if (bars !== 7) throw new Error(`Expected seven daily usage bars before comparison, found ${bars}`);
+        }
         // (a) + selected: boxes and computed styles of every mapped part
         for (const part of parts.parts.filter((x) => applies(x.states, state))) {
           const interaction = (part.selected || []).includes(state) ? 'selected' : 'base';
