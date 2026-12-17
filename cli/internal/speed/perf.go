@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -43,19 +44,46 @@ type PerfLedger struct {
 	Hourly        []Hourly                     `json:"hourly,omitempty"`
 	Live          []LiveRecord                 `json:"live,omitempty"`
 	Rows          []PerfRow                    `json:"rows"`
+	Shed          []ShedDay                    `json:"shed,omitempty"`
 	Sessions      []PerfSession                `json:"sessions,omitempty"`
 	Files         map[string]Cursor            `json:"files,omitempty"`
 	Counted       []CountedRequest             `json:"counted,omitempty"` // Claude requests already counted (speed.go)
 	// Stores: how far each agent database was read (sqlite.go).
 	Stores map[string]DBCursor `json:"stores,omitempty"`
 
-	admission    consent.Admission
-	project      func(source, cwd string, np nativeProject) projectInfo // while observing: names a session's project
-	codexNames   map[string]codexThreadLabels                           // while observing: Codex names and titles read this run
-	titles       bool                                                   // while observing: project labels are on, so session titles are kept
-	subscription string                                                 // while observing: the harness account's reference
-	cleared      Cleared                                                // while observing: the clear boundaries (cleared.go)
-	zsplit       bool                                                   // saved ZCode /1 usage was normalised on load: the next write keeps it
+	admission         consent.Admission
+	project           func(source, cwd string, np nativeProject) projectInfo // while observing: names a session's project
+	codexNames        map[string]codexThreadLabels                           // while observing: Codex names and titles read this run
+	titles            bool                                                   // while observing: project labels are on, so session titles are kept
+	subscription      string                                                 // while observing: the harness account's reference
+	subscriptionSince time.Time                                              // while observing: work started earlier does not take subscription (ZC-1)
+	cleared           Cleared                                                // while observing: the clear boundaries (cleared.go)
+	zsplit            bool                                                   // saved ZCode /1 usage was normalised on load: the next write keeps it
+
+	recordedDeferredLink bool // this scan must commit its omission proofs together with its cursor
+}
+
+// ShedDay: the newest local day of which a size limit removed a row of source. The day's counts cannot tell: the rows
+// that stay can grow past what went.
+type ShedDay struct {
+	Day    string `json:"day"`
+	Source string `json:"source"`
+}
+
+// shed drops the n oldest rows for a size limit and notes their days.
+func (l *PerfLedger) shed(n int) {
+	for _, r := range l.Rows[:n] {
+		if r.ObservedRequests == 0 {
+			continue
+		}
+		i := slices.IndexFunc(l.Shed, func(s ShedDay) bool { return s.Source == r.Source })
+		if i < 0 {
+			l.Shed = append(l.Shed, ShedDay{Day: r.Day, Source: r.Source})
+		} else if r.Day > l.Shed[i].Day {
+			l.Shed[i].Day = r.Day
+		}
+	}
+	l.Rows = l.Rows[n:]
 }
 
 // Ingest: what the caller knows while the ledger reads new turns. Labels: project labels are on
@@ -64,6 +92,9 @@ type PerfLedger struct {
 type Ingest struct {
 	Labels       bool
 	Subscription string
+	// SubscriptionSince (ZCode, b11-owner-7 ZC-1): only a request that started at or after it takes
+	// Subscription; earlier work may be another account's and stays unbound. Zero binds all.
+	SubscriptionSince time.Time
 }
 
 // PerfSession is one harness session (a Claude Code transcript, a Codex thread), known only by a
@@ -89,10 +120,54 @@ type PerfSession struct {
 	Title string `json:"title,omitempty"`
 	// SubscriptionRef: the account the harness was signed in to when the session's first turn
 	// with a known one was read; "" when unknown.
-	SubscriptionRef string       `json:"subscriptionRef,omitempty"`
-	FirstAt         time.Time    `json:"firstAt"` // its first counted turn's start, to the minute
-	LastAt          time.Time    `json:"lastAt"`  // its newest sample's completion, to the minute
-	Days            []SessionDay `json:"days"`
+	SubscriptionRef string `json:"subscriptionRef,omitempty"`
+	// Unbound (ZCode, ZC-1b; ruling 1641c): the session's totals may mix accounts, so it is filed under
+	// no account for good; no later request binds it again.
+	Unbound bool         `json:"unbound,omitempty"`
+	FirstAt time.Time    `json:"firstAt"` // its first counted turn's start, to the minute
+	LastAt  time.Time    `json:"lastAt"`  // its newest sample's completion, to the minute
+	Days    []SessionDay `json:"days"`
+}
+
+// bindZCodeSession (b11-owner-7, ZC-1b): ZCode's database has no account, so a session takes the
+// subscription current while it is read, and only when every request of it is on that account's
+// side of the cutoff (subscriptionSince). A session with requests on both sides of a cutoff, or
+// under two references, stays unbound and is shown under no account: its totals cannot be split.
+// A request read while no account is verified (no subscription) may be any account's, so it unbinds
+// its session (ruling 1641c). An unbound session, and its live record, never binds again.
+func (l *PerfLedger) bindZCodeSession(s *PerfSession, at time.Time, first bool) {
+	if s.Unbound {
+		return
+	}
+	if l.subscription == "" {
+		l.unbindZCodeSession(s)
+		return
+	}
+	earliest := s.FirstAt // to the minute: an earlier request in the cutoff's own minute counts as before it
+	if first {
+		earliest = at
+	}
+	switch {
+	case at.Before(l.subscriptionSince):
+		l.unbindZCodeSession(s) // before the cutoff the account is unknown: a bound session now spans it
+	case s.SubscriptionRef == "":
+		if !earliest.Before(l.subscriptionSince) {
+			s.SubscriptionRef = l.subscription
+		}
+	case s.SubscriptionRef != l.subscription:
+		l.unbindZCodeSession(s) // a second account's request: neither account owns the session
+	}
+}
+
+// unbindZCodeSession files a session under no account for good, and its live record with it, so
+// neither its totals nor its activity reach an account.
+func (l *PerfLedger) unbindZCodeSession(s *PerfSession) {
+	s.SubscriptionRef, s.Unbound = "", true
+	for i := range l.Live {
+		if r := &l.Live[i]; r.Key == s.Key && r.Source == s.Source && sameEpoch(r.GrantEpoch, s.GrantEpoch) {
+			r.SubscriptionRef = ""
+		}
+	}
 }
 
 // SessionDay: what one configuration of a session produced on one local day.
@@ -181,7 +256,7 @@ func loadPerf(cache string) (l PerfLedger, ok bool) { return loadPerfUpTo(cache,
 func loadPerfUpTo(cache string, limit int) (l PerfLedger, ok bool) {
 	b, err := os.ReadFile(PerfPath(cache))
 	if errors.Is(err, os.ErrNotExist) {
-		return PerfLedger{SchemaVersion: ledgerWriteSchema}, true
+		return PerfLedger{SchemaVersion: LedgerSchema}, true
 	}
 	if err == nil {
 		idlework.Open()
@@ -191,15 +266,22 @@ func loadPerfUpTo(cache string, limit int) (l PerfLedger, ok bool) {
 		return PerfLedger{}, false
 	}
 	idlework.Decode()
-	if json.Unmarshal(b, &l) != nil || (l.SchemaVersion != 1 && l.SchemaVersion != LedgerSchema) || l.Since.IsZero() {
+	if json.Unmarshal(b, &l) != nil || l.SchemaVersion < 1 || l.SchemaVersion > LedgerSchema || l.Since.IsZero() {
 		return PerfLedger{}, false // another schema (a newer build's) is not ours to read or overwrite
 	}
-	// The ZCode split of saved /1 usage runs only for a schema 1 file (a schema 2 file is never split again). The
-	// next write keeps it and stamps ledgerWriteSchema: a schema 2 file goes back to 1 while the pinned engine reads
-	// only 1, and a schema 1 file moves to 2 once ledgerWriteSchema does.
+	// The ZCode split of saved /1 usage runs only for a schema 1 file (a later one is never split again). The next
+	// write keeps it and stamps LedgerSchema.
 	split := l.SchemaVersion == 1 && l.splitZCodeV1()
-	l.zsplit = split || l.SchemaVersion != ledgerWriteSchema // readers see it at once; the next write keeps it
-	l.SchemaVersion = ledgerWriteSchema
+	if l.SchemaVersion < 3 {
+		// ZC-1b: before schema 3 ZCode usage was recorded with no verified account and no mark saying so.
+		for i := range l.Sessions {
+			if s := &l.Sessions[i]; s.Source == "zcode" && s.SubscriptionRef == "" {
+				s.Unbound = true
+			}
+		}
+	}
+	l.zsplit = split || l.SchemaVersion != LedgerSchema // readers see it at once; the next write keeps it
+	l.SchemaVersion = LedgerSchema
 	return l, true
 }
 
@@ -230,7 +312,7 @@ func observePerf(cache string, now time.Time, in Ingest, f func(*PerfLedger) boo
 	if l.Files == nil {
 		l.Files = map[string]Cursor{}
 	}
-	l.project, l.subscription, l.titles = projectorInfo(cache, labels), in.Subscription, labels
+	l.project, l.subscription, l.subscriptionSince, l.titles = projectorInfo(cache, labels), in.Subscription, in.SubscriptionSince, labels
 	l.admission = consent.Capture()
 	l.cleared = LoadCleared(cache)
 	changed := false
@@ -250,6 +332,9 @@ func observePerf(cache string, now time.Time, in Ingest, f func(*PerfLedger) boo
 	roll := rollup(l.Rows, "") // before pruning, so days perf.json lets go are kept in daily-long.json
 	b := l.prune(now)
 	if b == nil {
+		if l.recordedDeferredLink {
+			return errors.New("performance ledger is full; OpenCode deferred requests will be retried")
+		}
 		// nothing fits under the load limit: keep the old file rather than write one the loader would refuse.
 		// Normalised ZCode usage still reaches the long ledger, which is not bound by that limit.
 		if l.zsplit {
@@ -415,6 +500,7 @@ func (l *PerfLedger) addSession(key, source string, t turn) {
 		}
 	}
 	start := t.at.UTC().Truncate(time.Minute)
+	first := s == nil // this request is the session's first: its own start is exact, FirstAt is to the minute
 	if s == nil {
 		ref := newRef()
 		for _, r := range l.Live {
@@ -429,7 +515,9 @@ func (l *PerfLedger) addSession(key, source string, t turn) {
 	if start.Before(s.FirstAt) {
 		s.FirstAt = start
 	}
-	if s.SubscriptionRef == "" {
+	if source == "zcode" {
+		l.bindZCodeSession(s, t.at, first)
+	} else if s.SubscriptionRef == "" {
 		s.SubscriptionRef = l.subscription
 	}
 	// The project label guard uses the tool's actual thread name regardless of display settings.
@@ -611,10 +699,9 @@ func (l *PerfLedger) prune(now time.Time) []byte {
 		}
 	}
 	sort.SliceStable(kept, func(i, j int) bool { return kept[i].Day < kept[j].Day })
-	if len(kept) > maxRows {
-		kept = kept[len(kept)-maxRows:]
-	}
 	l.Rows = kept
+	l.Shed = slices.DeleteFunc(l.Shed, func(s ShedDay) bool { return s.Day < from })
+	l.shed(max(len(kept)-maxRows, 0))
 	sessions := l.Sessions[:0]
 	for _, x := range l.Sessions {
 		days := x.Days[:0]
@@ -670,9 +757,10 @@ func (l *PerfLedger) prune(now time.Time) []byte {
 			continue
 		}
 		if len(l.Rows) > 0 || len(l.Sessions) > 0 {
-			l.Rows = l.Rows[len(l.Rows)/10:]
+			l.shed(len(l.Rows) / 10)
 			l.Sessions = l.Sessions[len(l.Sessions)/10:]
 			if len(l.Rows) < 10 && len(l.Sessions) < 10 {
+				l.shed(len(l.Rows))
 				l.Rows, l.Sessions = nil, nil
 			}
 			continue
@@ -699,17 +787,16 @@ func (l *PerfLedger) prune(now time.Time) []byte {
 	}
 }
 
-// LedgerSchema is the newest schema of perf.json and daily-long.json this build reads (1 and 2). 1 was written before
-// the ZCode cache split and the source-row reconciliation, which are not idempotent: a build that only knows 1
-// refuses to read or write 2, so it cannot mix unsplit rows into a ledger that already was migrated.
-const LedgerSchema = 2
-
-// ledgerWriteSchema is the schema this build writes into perf.json and daily-long.json. It stays 1 while a supported
-// engine reads only 1: the app's bundled engine (desktop/native/consent-cli-pin.json, v0.5.82) shares the profile
-// with the standalone CLI, and a schema 2 file would stop it reading or updating that history (audit A02). It moves
-// to 2 in a later CLI release, once the app pin and the plugin pins (codex/cli-pin.json) all name an engine that
-// reads 2 (v0.5.83 or later) and that app has shipped. A var only so tests cover both settings.
-var ledgerWriteSchema = 1
+// LedgerSchema is the schema of perf.json and daily-long.json this build writes; it also reads 1 and 2. An engine
+// that does not know a ledger's schema neither reads nor writes it.
+//
+//	1: before the ZCode cache split and the source-row reconciliation, which are not idempotent.
+//	2: after them. v0.5.83 to v0.5.89 read it and write 1 back, so it does not keep an older engine out.
+//	3: perf.json holds PerfSession.Unbound (#1641 ZC-1b). Every older engine refuses it, so none can erase the mark.
+//
+// The app's bundled engine and the plugins (consent-cli-pin.json, cli-pin.json) must name an engine that reads 3 in
+// the release that ships it; an older one stops updating the history until it is upgraded.
+const LedgerSchema = 3
 
 // projectRule is the current project attribution rule (see PerfSession.ProjectRule).
 const projectRule = 2

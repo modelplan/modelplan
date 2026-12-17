@@ -12,6 +12,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { QUEUE_WORKFLOWS, ciState, FAILURE } from "../merge-gates/rules.mjs";
+import { HOSTED_MAC_LEGS, TRAIN_OWN_LEGS, TRAIN_OWN_SKIP } from "../merge-gates/hosted.mjs";
+
+import { SHARED_MAC_LEGS, stem } from "../train/shared-mac.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -24,27 +27,22 @@ export const ALLOW = Object.freeze({
   "train.yml:native": TRAIN_WHY,
   "train.yml:native-headless": TRAIN_WHY,
   "train.yml:perf": TRAIN_WHY,
-  "train.yml:transport": TRAIN_WHY,
-  "train.yml:sequences": TRAIN_WHY,
+  "train.yml:hosted-mac-checks": TRAIN_WHY,
+  "train.yml:hosted-mac-evidence": TRAIN_WHY,
   "train.yml:hosted-ci": TRAIN_WHY,
   "train.yml:hosted-desktop": TRAIN_WHY,
-  "train.yml:hosted-dock-host-port": TRAIN_WHY,
   "train.yml:hosted-macos-distribution": TRAIN_WHY,
   "train.yml:hosted-official-dock": TRAIN_WHY,
   "train.yml:hosted-repo-checks": TRAIN_WHY,
   "train.yml:hosted-u10-candidate": TRAIN_WHY,
   "train.yml:hosted-u11-native": TRAIN_WHY,
   "train.yml:hosted-u14-engine-drive": TRAIN_WHY,
-  "train.yml:hosted-u14-macos": TRAIN_WHY,
   "train.yml:hosted-u4-swift-wire": TRAIN_WHY,
-  "train.yml:hosted-u7-credential-agent": TRAIN_WHY,
-  "train.yml:hosted-u7-helper-producer": TRAIN_WHY,
-  "train.yml:hosted-verification-pointer-helper": TRAIN_WHY,
   "dependency-wake.yml:wake": "posts an unblock comment on dependent PRs after a merge; it is not a check and cannot turn main red",
 });
 
 // D523 (owner 2026-11-30, narrows D508): in a merge group the hosted claude-code-macos job runs only when the group touches its
-// mac-scope paths (the list that gates it on pull requests); a push to main still always runs it. Hosted macOS runners often never
+// mac-scope paths (the list that gates it on pull requests); after the merge the main train always runs it (#1477; the push run with the train off). Hosted macOS runners often never
 // start inside the queue window (D314), and a cancelled job turns the group red. Every other queue check keeps the push filters.
 export const D523 = Object.freeze({ "ci.yml:claude-code-macos": "group scoped to the mac-scope paths by queue-reuse's macscope step" });
 
@@ -339,14 +337,80 @@ test("gate replay: a failed scope job fails the run, so the queue gate cannot pa
   assert.notEqual(ciState([run("success")], [], { required: [path] }).state, FAILURE);
 });
 
-// ---- D523: claude-code-macos in a group follows the mac-scope paths; push still always runs it ----
-test("D523: a group without mac-scope paths does not schedule claude-code-macos, a push does", () => {
+// ---- #1477: a push to main leaves the macOS legs to the train ----
+// Evaluates the real `if:` with the two values GitHub would supply. In a workflow the train calls, event_name and workflow_ref
+// are the train's: event push, caller train.yml.
+const TRAIN_REF = "modelplan/modelplan/.github/workflows/train.yml@refs/heads/main";
+function legRuns(leg, event, { train = "on", ref = `modelplan/modelplan/${leg.workflow}@refs/heads/main` } = {}) {
+  const all = jobs(readFileSync(join(root, leg.workflow), "utf8"));
+  const expr = all.get(leg.key).ifExpr.replaceAll("vars.MAIN_TRAIN", `'${train}'`).replaceAll("github.workflow_ref", `'${ref}'`);
+  return evalIf(expr, event) !== false;
+}
+const table = HOSTED_MAC_LEGS.filter((l) => !l.keepsPush);
+test("#1477: the legs that keep their push are named, and only the helper producer does", () => {
+  assert.deepEqual(HOSTED_MAC_LEGS.filter((l) => l.keepsPush).map((l) => l.key), ["universal-helper"]);
+  const leg = HOSTED_MAC_LEGS.find((l) => l.key === "universal-helper");
+  assert.ok(legRuns(leg, "push"));
+  assert.ok(legRuns(leg, "push", { ref: TRAIN_REF }));
+  // The reason holds while the pin requires the producing run as a whole to have succeeded on main.
+  assert.match(readFileSync(join(root, "desktop/native/tools/distribution/fetch_credential_artifact.py"), "utf8"), /run\.get\('head_branch'\) != 'main'[^\n]*\n\s+or run\.get\('status'\) != 'completed' or run\.get\('conclusion'\) != 'success'/);
+});
+test("#1477: every macOS leg a push skips runs in the train, and comes back to the push when the train is off", () => {
+  const train = readFileSync(join(dir, "train.yml"), "utf8");
+  for (const leg of table) {
+    const id = `${leg.workflow}:${leg.key}`;
+    assert.equal(legRuns(leg, "push"), false, `${id}: the workflow's own push run skips it`);
+    const shared = SHARED_MAC_LEGS[stem(leg.workflow) + ":" + leg.key];
+    if (shared) {
+      assert.ok(jobs(train).get(shared.job).text.includes(`- name: ${shared.step}\n`), id);
+      if (leg.trainLinux) {
+        for (const event of ["push", "workflow_dispatch"]) assert.equal(legRuns(leg, event, { ref: TRAIN_REF }), false, id);
+        assert.ok(train.includes(`    uses: ./${leg.workflow}\n`), `${id}: the train calls its Linux jobs`);
+      } else assert.ok(!train.includes(`    uses: ./${leg.workflow}\n`), `${id}: the shared job runs its only check`);
+      continue;
+    }
+    assert.ok(legRuns(leg, "push", { ref: TRAIN_REF }), `${id}: the train (event push) runs it`);
+    assert.ok(legRuns(leg, "workflow_dispatch", { ref: TRAIN_REF }), `${id}: a dispatched train runs it`);
+    assert.ok(train.includes(`    uses: ./${leg.workflow}\n`), `${id}: the train calls its workflow`);
+  }
+  for (const leg of TRAIN_OWN_LEGS) {
+    const id = `${leg.workflow}:${leg.key}`;
+    assert.equal(legRuns(leg, "push"), false, `${id}: the workflow's own push run skips it`);
+    assert.ok(jobs(readFileSync(join(root, leg.workflow), "utf8")).get(leg.key).ifExpr.endsWith(` && ${TRAIN_OWN_SKIP} }}`), `${id}: guard`);
+    const shared = SHARED_MAC_LEGS[leg.key];
+    if (shared) assert.ok(jobs(train).get(shared.job).text.includes(`- name: ${shared.step}\n`), id);
+    else assert.match(train, new RegExp(`\\n  ${leg.key}:\\n    name: ${leg.job.split(" / ")[0]}\\n(?:    .*\\n)*?      task: ${leg.key}\\n`), `${id}: the train runs the same task`);
+  }
+  // D890: transport and sequences skip a pull_request, and run in a merge group and on dispatch as before.
+  for (const leg of TRAIN_OWN_LEGS.filter((l) => SHARED_MAC_LEGS[l.key])) {
+    assert.equal(legRuns(leg, "pull_request"), false, `${leg.key}: a pull request never starts the macOS leg`);
+    for (const ev of ["merge_group", "workflow_dispatch"]) assert.ok(legRuns(leg, ev), `${leg.key}: ${ev} still runs it`);
+  }
+  for (const leg of [...table, ...TRAIN_OWN_LEGS]) {
+    for (const off of ["", "off"]) assert.ok(legRuns(leg, "push", { train: off }), `${leg.key}: MAIN_TRAIN '${off}' gives the leg back to the push`);
+    assert.ok(legRuns(leg, "workflow_dispatch"), `${leg.key}: dispatch unchanged`);
+    assert.ok(legRuns(leg, "merge_group"), `${leg.key}: merge group unchanged`);
+  }
+});
+test("#1477: no other hosted or owner macOS job is left on a push to main", () => {
+  const known = new Set([...HOSTED_MAC_LEGS, ...TRAIN_OWN_LEGS].map((l) => `${l.workflow.split("/").pop()}:${l.key}`));
+  const left = readdirSync(dir).filter((f) => f.endsWith(".yml") && f !== "train.yml").flatMap((f) => {
+    const text = readFileSync(join(dir, f), "utf8");
+    if (!triggers(text).pushMain) return [];
+    const all = jobs(text);
+    return [...all].filter(([k, j]) => /^    runs-on:.*(macos|self-hosted)|^ +os:.*(macos|matrix)/m.test(j.text) && !known.has(`${f}:${k}`) && canRun(all, k, "push") !== false).map(([k]) => `${f}:${k}`);
+  });
+  assert.deepEqual(left.filter((x) => !/^desktop\.yml:native(-hosted|-owner-gui)?$/.test(x)), [], "a new macOS job on a push belongs in the train");
+});
+
+// ---- D523: claude-code-macos in a group follows the mac-scope paths; after the merge it always runs ----
+test("D523: a group without mac-scope paths does not schedule claude-code-macos, a push does (while the train is off)", () => {
   const ci = readFileSync(join(dir, "ci.yml"), "utf8"), all = jobs(ci);
   assert.ok(all.has("claude-code-macos") && D523["ci.yml:claude-code-macos"]);
   const cond = all.get("claude-code-macos").ifExpr;
   assert.ok(all.get("claude-code-macos").needs.includes("queue-reuse"));
   const withMac = (v, ev) => evalIf(cond.replaceAll("needs.mac-tail.outputs.mac == 'true'", v ? "true" : "false").replaceAll("needs.checks.outputs.mac == 'true'", "true"), ev);
-  assert.notEqual(withMac(false, "push"), false, "push still runs it");
+  assert.notEqual(withMac(false, "push"), false, "with the train off the push runs it");
   assert.notEqual(withMac(true, "push"), false);
   assert.equal(withMac(false, "merge_group"), false, "a group without mac-scope paths skips it");
   assert.notEqual(withMac(true, "merge_group"), false, "a group with mac-scope paths runs it");

@@ -373,6 +373,8 @@
           "DockRingCarryOrderTests",
           "EngineLifecycleNormalEntryTests",
           "G1SettingsJourneys",
+          "NativeDeckDefaultTests",
+          "NativeDeckMountTests",
           "NativeShellBatchTests",
           "NightOnlyCockpitTests",
           "NormalEntryActivityTests",

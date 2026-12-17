@@ -239,6 +239,13 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   private var rackHidesInHome = false
   private let menuTarget = CockpitMenuTarget()
   public let bridge: CockpitBridgeState
+  public var makeNativeDeck: ((CockpitAppearance) -> (any CockpitDeckMount)?)?
+  private var deck: (any CockpitDeckMount)?
+  public var hasSubscriptions: () -> Bool = { false }
+  private var awaitingFirstReading: Bool {
+    deck != nil && !freshnessHasRendered && !detectedIdleWanted && hasSubscriptions()
+  }
+  public var hasNativeDeck: Bool { deck != nil }
   private var web: WKWebView?
   /// G3-55: set by the first main-frame navigation of this web view; later ones (Reload) are cancelled.
   private var pageLoadStarted = false
@@ -744,7 +751,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     }
   }
   var pageURL: URL {
-    let skin = usesTE ? "&skin=te" : ""
+    let skin = usesTE ? "&skin=te" + (deck == nil ? "" : "&hardware=native") : ""
     return URL(string: "modelplan-cockpit://bundle/index.html?pageId=\(bridge.pageID.uuidString)\(skin)")!
   }
 
@@ -789,6 +796,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     if openedAt == nil { openedAt = ProcessInfo.processInfo.systemUptime }
     if web == nil, !bridge.disposed, !ending { build() }
     guard let panel = window else { return }
+    deck?.setInputSuspended(false)
     // G3-102: a page built or warmed while the shared session had another attachment opens at the session's level.
     panel.level = Self.level(detached: shellSession.detached)
     panel.collectionBehavior = Self.collectionBehavior(detached: shellSession.detached)
@@ -799,10 +807,17 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       let entrance = shellSession.nextEntrance; shellSession.nextEntrance = .fade
       endWarmPaint(painted: false)
       if let web, web.superview == nil, let root = panel.contentView, let dragRegion {
-        root.addSubview(web, positioned: .below, relativeTo: dragRegion)
+        if let deck {
+          deck.install(web, in: root)
+          // The page does not repeat a frame that did not change, so a deck blanked while hidden gets its last one here.
+          delivery.hardware.connect(deck)
+        }
+        else { root.addSubview(web, positioned: .below, relativeTo: dragRegion) }
       }
       pullBackMostlyOffScreenOrigin()
       applyLayout()
+      // The catalogue may have arrived between a hidden load and the first open.
+      if deck != nil && !freshnessHasRendered { publishBusyShell() }
       publishPluginState()
       installOutsideMonitors()
       let target = panel.frame
@@ -921,6 +936,11 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     return CockpitUserVisibility(onScreen: window.isVisible, miniaturized: window.isMiniaturized, onActiveSpace: window.isOnActiveSpace,
       occluded: occlusionReported && !window.occlusionState.contains(.visible), appHidden: NSApp.isHidden).visible
   }
+  /// macrevb-1742-1: a close is running (or the window is being torn down): it is not "still opening" for the entry router.
+  /// With Reduce Motion, or once the animation has run, the same close goes on while the kept page is cleared; until an
+  /// open asks for the page again that is still a close.
+  public var isClosing: Bool { closeCanBeUndone || ending }
+  public var closeCanBeUndone: Bool { !ending && (closeTask != nil || (freezeInProgress && !reopenAfterFreeze)) }
   /// D204: off the Dock if minimised, and onto the current Space without switching the user to the window's own Space.
   private func bringToFront(_ panel: NSWindow) {
     activateForFront()
@@ -1006,7 +1026,15 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     }
     panel.reachApplies = { [weak self] in self?.shellSession.detached == true } // D635: the attached cockpit keeps its constraint
     let root = NSView(frame: .zero)
-    root.addSubview(view)
+    if usesTE, let mount = makeNativeDeck?(appearance) {
+      deck = mount
+      mount.install(view, in: root)
+      mount.nextPointer = { [weak self] in self?.delivery.hardware.nextPointerGen() ?? 0 }
+      panel.routeHardwareKey = { [weak mount] in mount?.routeKey($0) ?? false }
+      delivery.hardware.connect(mount)
+    } else {
+      root.addSubview(view)
+    }
     let drag = CockpitTitleDrag(frame: .zero)
     drag.event = { [weak self] phase, point in self?.titleDrag(phase, point: point) }
     drag.contextMenu = { [weak view] event in view?.rightMouseDown(with: event) }
@@ -1177,6 +1205,8 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   public func clearPrivateViews(adopting context: CockpitEngineContext? = nil) async {
     freshnessDriver.hide(); freshnessDriver.invalidate(); bridge.cancelDeadlineReports(); visibilityFence.invalidate()
     delivery.invalidate(); refreshAfterHiddenDisplay = false; appearanceGate.invalidate(); cancelAppearanceWait()
+    // After the queue is dropped: an input lost with it puts the last frame back on the deck.
+    deck?.clear()
     // A clear empties the page's placement: nothing it ran before is restored by a later visible update (S3).
     forgetPluginDelivery(); stopPluginSampling(); pageRunning = []
     receiptWatchdog.cancel(); renderWatchdog.cancel(); delivery.backlog = .init()
@@ -1227,6 +1257,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   private func receiveRaw(_ raw: String, source: CockpitMessageSource) {
     // Recovery contract: any message from this page, even one the bridge refuses, proves it alive.
     pageAnswered()
+    if deck != nil, delivery.hardware.receive(raw, source: source) { return }
     guard let receipt = acceptBridgeReply(raw, source: source) else { return }
       switch receipt {
       case .ready:
@@ -1284,7 +1315,9 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
         if let id = receiptWatchdog.currentID, !bridge.awaitsDeadlineReceipt(id) {
           receiptWatchdog.cancel()
         }
+        let wasWaiting = awaitingFirstReading
         freshnessHasRendered = true
+        if wasWaiting { publishBusyShell() }
         if shown, rendersSinceOpen < 2 {
           rendersSinceOpen += 1
           CockpitTimingLog.record("open rendered n=\(rendersSinceOpen) clickMs=\(CockpitTimingLog.sinceClick())")
@@ -1354,6 +1387,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   }
   private func detachHiddenPage() {
     web?.isHidden = true
+    deck?.clear()
     web?.removeFromSuperview()
   }
   private func recordRejectedBridgeMessage() {
@@ -1805,6 +1839,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     if value.hiddenMembers.contains(scope) { scope = "all" }
     appearance = CockpitAppearance(theme: displayTheme(value), locale: value.locale, profile: appearance.profile,
       reduceMotion: value.reduceMotion, reduceTransparency: value.reduceTransparency, shutterClosed: appearance.shutterClosed, detached: shellSession.detached, redBelow: value.redBelow, yellowBelow: value.yellowBelow, showProjectNames: value.showProjectNames, showUsedPercent: value.showUsedPercent, showAllModels: value.showAllModels, size: value.size, memberOrder: value.memberOrder, hiddenMembers: value.hiddenMembers, skin: value.skin, teContrast: value.teContrast, teKeySounds: value.teKeySounds, teSelfTest: value.teSelfTest, teMotionOff: value.teMotionOff, teTour: value.teTour, teCanUpdate: value.teCanUpdate)
+    deck?.update(appearance)
     applyPresentationTraits()
     if value.reduceMotion {
       if closeTask != nil { discard(); return }
@@ -1864,11 +1899,11 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   private var currentShell: CockpitShellState? {
     #if MODELPLAN_TEST_ONLY_SPI
     if let shell = verificationNoWindowShell {
-      return CockpitShellState(closed: shell.profile == .closed, attached: shell.attached, forcedClosed: shell.forcedClosed, tier: shell.tier, scope: shell.scope, range: shell.range, refreshing: memberRefreshActive, busy: engineBusy, updateAvailable: updateAvailable)
+      return CockpitShellState(closed: shell.profile == .closed, attached: shell.attached, forcedClosed: shell.forcedClosed, tier: shell.tier, scope: shell.scope, range: shell.range, refreshing: memberRefreshActive, busy: engineBusy || awaitingFirstReading, updateAvailable: updateAvailable)
     }
     #endif
     return layout?.shellState(attached: !shellSession.detached, scope: scope, range: range, refreshing: memberRefreshActive,
-                              busy: engineBusy, updateAvailable: updateAvailable, scopeRevision: scopeRevision)
+                              busy: engineBusy || awaitingFirstReading, updateAvailable: updateAvailable, scopeRevision: scopeRevision)
   }
   /// `behindPendingDisplay` (glm-959-1): send while a display receipt is still pending, as an uncorrelated change
   /// that derives no deadline, so the pending display's own deadline correlation is untouched.
@@ -2009,7 +2044,9 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     // scaled bitmap, so text is drawn at its final size and the page hit-tests its own controls.
     CockpitWindowLayout.applyLayout(
       fit, to: window, contentSize: shutterMoving || transition == .deferredTopDrop ? window.frame.size : frame.size,
-      mount: .web { [self] frame, scale in
+      mount: deck.map { deck in
+        .shell(deck) { fit, _ in deck.place(in: fit.webFrame, scale: fit.scale) }
+      } ?? .web { [self] frame, scale in
         web?.frame = frame
         web?.pageZoom = scale
       },
@@ -2468,6 +2505,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   /// A press in another app (the global monitor). macrev2-1033-1: the switch intent is recorded synchronously, before
   /// the resign that click causes can reach the observer; the outside-press decision follows on the main actor as before.
   func globalPress(eventType: NSEvent.EventType) {
+    deck?.pointerPressed()
     userSwitchesAway()
     Task { @MainActor [weak self] in self?.outsidePress(NSEvent.mouseLocation, eventType: eventType, external: true) }
   }
@@ -2480,6 +2518,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   /// A press in one of this app's windows (the local monitor). D88: a press on a hint or help panel over the cockpit,
   /// or on the enlarged field it opened, does not close it.
   func localPress(in target: NSWindow?, at point: CGPoint, eventType: NSEvent.EventType, contextClick: Bool = false) {
+    deck?.pointerPressed()
     if let id = target?.identifier, id == Self.helpOverlayIdentifier || id == Self.fieldWindowIdentifier { return }
     outsidePress(point, eventType: eventType, contextClick: contextClick)
   }
@@ -2559,6 +2598,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   }
   public func closeAnimated() {
     guard !ending, !freezeInProgress, closeTask == nil else { return }
+    deck?.setInputSuspended(true)
     timing(transitionTiming.beginClose())
     fadeEntranceTiming = nil
     freshnessDriver.hide(); bridge.cancelDeadlineReports(); pendingFreshnessReason = nil
@@ -2609,6 +2649,8 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     closeTask = Task { @MainActor [weak self] in
       // The rack's last frame lands on the driver's next tick; a reversed close waits one more beat for it.
       do { try await Task.sleep(for: .milliseconds(Int(duration * 1_000) + (reverse ? 40 : 0))) } catch { return }
+      // The wait can end just before an open cancels this task: that open owns the window now.
+      guard !Task.isCancelled else { return }
       self?.finishUserClose()
     }
   }
@@ -2860,6 +2902,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   }
   public func discard() {
     guard !ending else { return }
+    deck?.setInputSuspended(true)
     porthole?.discard(); porthole = nil
     // Spec item 1: a late monitor or observer event cannot start a close during teardown.
     dismissal.disarm(); menuTrackingHold = nil; menuTrackingDepth = 0; endWidgetPress()
@@ -2901,6 +2944,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     timing(transitionTiming.gone())
     fadeEntranceTiming = nil
     window = nil
+    deck = nil
     web = nil
     proxy.owner = nil
     waiter?.resume()

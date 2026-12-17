@@ -407,7 +407,6 @@
       "additionalProperties": false
     },
     "shapeBaseline": {
-      "type": "object",
       "properties": {
         "schemaVersion": {
           "const": 1
@@ -564,6 +563,7 @@
       "additionalProperties": false,
       "anyOf": [
         {
+          "type": "object",
           "properties": {
             "fidelity": {
               "const": "hand-built"
@@ -574,6 +574,7 @@
           }
         },
         {
+          "type": "object",
           "properties": {
             "fidelity": {
               "const": "approved-shape-export"
@@ -583,6 +584,9 @@
               "minLength": 1
             }
           }
+        },
+        {
+          "type": "null"
         }
       ]
     },

@@ -9,13 +9,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/modelplan/modelplan/cli/internal/digest"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 )
 
 func TestQuotaNoticeStateMergeAndExpiry(t *testing.T) {
 	cache := t.TempDir()
-	account := claude("medium", 88, time.Hour, 300)
+	account := claude("medium", 60, 3*time.Hour, 300)
+	account.Windows[0].RunsOutInMinutes = n(50) // the recent rate uses the window up first
 	a, b := Load(cache), Load(cache)
 	a.BriefDue("thread", "opus", now)
 	if got := a.QuotaNotices("thread", &account, now); len(got) != 1 {
@@ -35,7 +35,8 @@ func TestQuotaNoticeStateMergeAndExpiry(t *testing.T) {
 	}
 	// Independent hooks adding different windows merge within the same thread too.
 	a, b = Load(cache), Load(cache)
-	account.Windows[0].Kind = "weekly"
+	account.Windows[0].Kind, account.Windows[0].UsedPercent = "weekly", f(100) // used up
+	quota.Evaluate(&account, now)
 	a.QuotaNotices("thread", &account, now)
 	if err := a.Save(cache, now); err != nil {
 		t.Fatal(err)
@@ -68,35 +69,6 @@ func TestQuotaNoticeStateMergeAndExpiry(t *testing.T) {
 	}
 }
 
-func TestQuotaNoticesIndependentWindowsAndPool(t *testing.T) {
-	s := Load(t.TempDir())
-	a := claude("medium", 75, time.Hour, 300)
-	w := a.Windows[0]
-	w.Kind, w.UsedPercent, w.WindowMinutes = "weekly", f(85.1), 10080
-	a.Windows = append(a.Windows, w)
-	quota.Evaluate(&a, now)
-	got := s.QuotaNotices("thread", &a, now)
-	if len(got) != 1 || got[0].Window != "weekly" || got[0].Remaining != 14.9 {
-		t.Fatalf("weekly only: %+v", got)
-	}
-	a.Windows[0].UsedPercent = f(88)
-	quota.Evaluate(&a, now)
-	got = s.QuotaNotices("thread", &a, now)
-	if len(got) != 1 || got[0].Window != "five_hour" {
-		t.Fatalf("five hour only: %+v", got)
-	}
-	// A low window in a different Codex pool is not the prompting model's quota.
-	a.Source, a.Pool = "codex", "reserve"
-	a.Windows[0].UsedPercent = f(88)
-	a.Windows = append(a.Windows, quota.Window{Kind: "weekly", Limit: "reserve", UsedPercent: f(10), ResetsAt: at(72 * time.Hour), ObservedAt: now})
-	quota.Evaluate(&a, now)
-	for _, n := range s.QuotaNotices("pool-thread", &a, now) {
-		if n.Kind == "low" || n.Window == "five_hour" {
-			t.Fatalf("other pool: %+v", n)
-		}
-	}
-}
-
 func kinds(ns []QuotaNotice) string {
 	var out []string
 	for _, n := range ns {
@@ -109,150 +81,7 @@ func kinds(ns []QuotaNotice) string {
 	return strings.Join(out, ",")
 }
 
-func TestQuotaNoticeThresholdsOncePerCycle(t *testing.T) {
-	s := Load(t.TempDir())
-	notice := func(used float64, reset time.Duration) string {
-		a := claude("medium", used, reset, 300)
-		return kinds(s.QuotaNotices("thread", &a, now))
-	}
-	for _, c := range []struct {
-		used float64
-		want string
-	}{{75, "pace:five_hour"}, {80, "low:five_hour"}, {85, ""}, {89.5, ""}, {90, "low:five_hour"}, {95, "low:five_hour"}, {99, ""}, {70, ""}, {96, ""}} {
-		if got := notice(c.used, 2*time.Hour); got != c.want {
-			t.Fatalf("%g%% used: %q, want %q", c.used, got, c.want)
-		}
-	}
-	// The next cycle starts over; a reading that first shows 4% left gets one line, not three.
-	if got := notice(96, 7*time.Hour); got != "low:five_hour" {
-		t.Fatalf("new cycle: %q", got)
-	}
-	if got := notice(97, 7*time.Hour); got != "" {
-		t.Fatalf("repeat in new cycle: %q", got)
-	}
-	// Reset jitter is the same cycle.
-	if got := notice(97, 7*time.Hour+time.Minute); got != "" {
-		t.Fatalf("jitter started a cycle: %q", got)
-	}
-	if got := kinds(s.QuotaNotices("other", ptr(claude("medium", 96, 7*time.Hour, 300)), now)); got != "low:five_hour" {
-		t.Fatalf("other thread: %q", got)
-	}
-}
-
 func ptr(a quota.Account) *quota.Account { return &a }
-
-func TestQuotaNoticeRunoutWhateverIsLeft(t *testing.T) {
-	s := Load(t.TempDir())
-	a := claude("medium", 40, 3*time.Hour, 300)
-	a.Windows[0].RunsOutInMinutes = n(50)
-	got := s.QuotaNotices("thread", &a, now)
-	if kinds(got) != "low:five_hour+runout" || got[0].RateOver != "recent" || *got[0].RunsOutIn != 50 {
-		t.Fatalf("run-out at 60%% left: %+v", got)
-	}
-	if got := s.QuotaNotices("thread", &a, now); len(got) != 0 {
-		t.Fatalf("repeat run-out: %+v", got)
-	}
-	// Reaching a threshold later still sends its line, with the current run-out.
-	a = claude("medium", 81, 3*time.Hour, 300)
-	a.Windows[0].RunsOutInMinutes = n(20)
-	if got := kinds(s.QuotaNotices("thread", &a, now)); got != "low:five_hour+runout" {
-		t.Fatalf("threshold after run-out: %q", got)
-	}
-	// A weekly window ignores the hour's burst: only a full day of readings counts.
-	w := claude("medium", 40, 3*24*time.Hour, 10080)
-	w.Windows[0].Kind, w.Windows[0].RunsOutInMinutes = "weekly", n(50)
-	if got := s.QuotaNotices("weekly-thread", &w, now); len(got) != 0 {
-		t.Fatalf("weekly burst run-out: %+v", got)
-	}
-}
-
-func TestQuotaNoticeSurplusOncePerCycle(t *testing.T) {
-	s := Load(t.TempDir())
-	a := claude("medium", 40, 30*time.Minute, 300)
-	if a.Headroom != "spend" {
-		t.Fatalf("fixture headroom %q", a.Headroom)
-	}
-	if got := kinds(s.QuotaNotices("thread", &a, now)); got != "pace:five_hour" {
-		t.Fatalf("surplus: %q", got)
-	}
-	if got := s.QuotaNotices("thread", &a, now); len(got) != 0 {
-		t.Fatalf("repeat surplus: %+v", got)
-	}
-	// Not while another window is tight: then the account has nothing to spare.
-	b := claude("medium", 40, 30*time.Minute, 300)
-	b.Windows = append(b.Windows, quota.Window{Kind: "weekly", UsedPercent: f(95), ResetsAt: at(48 * time.Hour), WindowMinutes: 10080, ResetMode: "fixed", ObservedAt: now.Add(-time.Minute)})
-	quota.Evaluate(&b, now)
-	if got := kinds(s.QuotaNotices("tight-thread", &b, now)); got != "low:weekly" {
-		t.Fatalf("surplus beside a tight window: %q", got)
-	}
-}
-
-func TestQuotaResendOnlyWhatStillHolds(t *testing.T) {
-	s := Load(t.TempDir())
-	low := claude("medium", 92, 2*time.Hour, 300)
-	if s.QuotaResend("thread", &low, now) != nil {
-		t.Fatal("resend before any notice")
-	}
-	s.QuotaNotices("thread", &low, now)
-	if r := s.QuotaResend("thread", &low, now); r == nil || r.Kind != "low" || r.Remaining != 8 {
-		t.Fatalf("resend: %+v", r)
-	}
-	if r := s.QuotaResend("thread", ptr(claude("medium", 95, 2*time.Hour, 300)), now); r == nil || r.Remaining != 5 {
-		t.Fatalf("resend shows current figures: %+v", r)
-	}
-	if r := s.QuotaResend("thread", ptr(claude("medium", 60, 2*time.Hour, 300)), now); r != nil {
-		t.Fatalf("corrected reading resent: %+v", r)
-	}
-	if r := s.QuotaResend("thread", ptr(claude("medium", 92, 7*time.Hour, 300)), now); r != nil {
-		t.Fatalf("next cycle resent: %+v", r)
-	}
-	if r := s.QuotaResend("other", &low, now); r != nil {
-		t.Fatalf("another thread: %+v", r)
-	}
-	// A run-out notice holds while the rate still runs the window out.
-	pace := claude("medium", 40, 3*time.Hour, 300)
-	pace.Windows[0].RunsOutInMinutes = n(50)
-	s.QuotaNotices("pace", &pace, now)
-	if r := s.QuotaResend("pace", &pace, now); r == nil || r.RunsOutIn == nil {
-		t.Fatalf("run-out resend: %+v", r)
-	}
-	pace.Windows[0].RunsOutInMinutes = nil
-	if r := s.QuotaResend("pace", &pace, now); r != nil {
-		t.Fatalf("run-out resent after the rate eased: %+v", r)
-	}
-}
-
-func TestNoticeStepsOnlyAboveStar(t *testing.T) {
-	d := fixtureDigest()
-	steps := func(effort, attribution string, d *digest.Digest) (*Step, *Step) {
-		a := claude(effort, 92, 2*time.Hour, 300)
-		a.Harness.Attribution = attribution
-		return NoticeSteps(&a, quota.Report{}, d, now)
-	}
-	down, cheaper := steps("high", "current-thread", d)
-	if down == nil || cheaper != nil || down.Effort != "medium" || !down.Recommended || *down.CostRatio >= 1 {
-		t.Fatalf("above ★: %+v %+v", down, cheaper)
-	}
-	if down, _ := steps("max", "current-thread", d); down == nil || down.Effort != "medium" {
-		t.Fatalf("max goes to ★, not one step: %+v", down)
-	}
-	for _, effort := range []string{"medium", "low"} {
-		if down, cheaper := steps(effort, "current-thread", d); down != nil || cheaper != nil {
-			t.Fatalf("%s: %+v %+v", effort, down, cheaper)
-		}
-	}
-	if down, _ := steps("high", "recent-thread", d); down != nil {
-		t.Fatalf("another thread's effort: %+v", down)
-	}
-	if down, _ := steps("", "current-thread", d); down != nil {
-		t.Fatalf("unknown effort: %+v", down)
-	}
-	// At ★, a model that scores as well for less is named.
-	d.Models[1].Efforts[1].Ability = f(70)
-	if down, cheaper := steps("medium", "current-thread", d); down != nil || cheaper == nil || cheaper.Model != "claude-sonnet-5-5" {
-		t.Fatalf("cheaper at ★: %+v %+v", down, cheaper)
-	}
-}
 
 func TestQuotaMarksMergeAcrossWritersAndSchemas(t *testing.T) {
 	r := now.Add(2 * time.Hour).UTC()
@@ -283,19 +112,6 @@ func TestQuotaMarksMergeAcrossWritersAndSchemas(t *testing.T) {
 		if got := Load(cache).Quotas["thread"].Windows["k"]; got != c.want {
 			t.Errorf("%s: got %+v, want %+v", c.name, got, c.want)
 		}
-	}
-}
-
-func TestQuotaNoticeOldMarkIsNotRepeated(t *testing.T) {
-	s := Load(t.TempDir())
-	a := claude("medium", 88, 2*time.Hour, 300)
-	s.Quotas = map[string]QuotaSession{"thread": {At: now, Windows: map[string]QuotaMark{"claude-code|five_hour|": {LowResetAt: a.Windows[0].ResetsAt.UTC()}}}}
-	if got := s.QuotaNotices("thread", &a, now); len(got) != 0 {
-		t.Fatalf("the old 15%% line repeated as 20%%: %+v", got)
-	}
-	a = claude("medium", 91, 2*time.Hour, 300)
-	if got := kinds(s.QuotaNotices("thread", &a, now)); got != "low:five_hour" {
-		t.Fatalf("10%% after an old mark: %q", got)
 	}
 }
 
@@ -349,109 +165,195 @@ func TestQuotaMarksSurviveConcurrentWriters(t *testing.T) {
 
 // The account's level goes out when it changes, once per window cycle and level, and never as a
 // second style beside a low notice; a tight short window under a relaxed week is a wait.
-func TestQuotaNoticePaceLevelOncePerLevel(t *testing.T) {
-	s := Load(t.TempDir())
-	week := func(used float64, resetIn time.Duration) quota.Account {
-		a := claude("medium", used, resetIn, 10080)
-		a.Windows[0].Kind = "weekly"
-		quota.Evaluate(&a, now)
-		return a
+func weekly(used float64) quota.Account {
+	a := claude("medium", used, 3*24*time.Hour, 10080)
+	a.Windows[0].Kind = "weekly"
+	quota.Evaluate(&a, now)
+	return a
+}
+
+// A window that lasts to its reset says nothing, however little is left (owner decision D876).
+func TestQuotaNoticeIsSilentWhileTheWindowLastsToItsReset(t *testing.T) {
+	for _, used := range []float64{10, 60, 85, 98, 99.5} {
+		s := Load(t.TempDir())
+		a := claude("medium", used, 3*time.Hour, 300) // no run-out: at the current pace it lasts
+		if a.Windows[0].RunsOutInMinutes != nil {
+			t.Fatalf("fixture runs out: %+v", a.Windows[0])
+		}
+		if got := s.QuotaNotices("thread", &a, now); len(got) != 0 {
+			t.Fatalf("%g%% used, lasts: %+v", used, got)
+		}
+		if got := s.SpendNotices("thread", &a, now); len(got) != 0 {
+			t.Fatalf("%g%% used, lasts, spawn: %+v", used, got)
+		}
+		if used > 60 {
+			continue // a week this far used with 3 days left is "nearly out" (TestWeeklyNearlyOut)
+		}
+		w := weekly(used)
+		if got := s.QuotaNotices("weekly-thread", &w, now); len(got) != 0 {
+			t.Fatalf("%g%% used weekly, lasts: %+v", used, got)
+		}
 	}
-	// 20% left with 12% of the week to go: slower than time.
-	a := week(80, 1210*time.Minute)
+}
+
+func TestQuotaNoticeWhenThePaceRunsOutBeforeTheReset(t *testing.T) {
+	s := Load(t.TempDir())
+	a := claude("medium", 60, 3*time.Hour, 300)
+	a.Windows[0].RunsOutInMinutes = n(50)
 	got := s.QuotaNotices("thread", &a, now)
-	if len(got) != 1 || got[0].Kind != "pace" || got[0].Verdict != "surplus" || got[0].WindowMinutes != 10080 {
-		t.Fatalf("first prompt: %+v", got)
+	if len(got) != 1 || got[0].Kind != "runout" || got[0].Window != "five_hour" || got[0].RunsOutIn == nil || *got[0].RunsOutIn != 50 || got[0].ResetsIn != 180 {
+		t.Fatalf("run-out at 60%% left: %+v", got)
 	}
 	if got := s.QuotaNotices("thread", &a, now); len(got) != 0 {
-		t.Fatalf("nothing changed: %+v", got)
+		t.Fatalf("repeat in the same cycle: %+v", got)
 	}
-	// On pace, then surplus again: each change is told once.
-	b := week(55, 5040*time.Minute)
-	if got := kinds(s.QuotaNotices("thread", &b, now)); got != "pace:weekly" {
-		t.Fatalf("on pace: %q", got)
+	// The next cycle tells again.
+	b := claude("medium", 60, 7*time.Hour, 300)
+	b.Windows[0].RunsOutInMinutes = n(90)
+	if got := kinds(s.QuotaNotices("thread", &b, now)); got != "runout:five_hour+runout" {
+		t.Fatalf("new cycle: %q", got)
 	}
-	if got := s.QuotaNotices("thread", &b, now); len(got) != 0 {
-		t.Fatalf("repeat on pace: %+v", got)
+	// A weekly window ignores the hour's burst: only a full day of readings counts.
+	w := weekly(40)
+	w.Windows[0].RunsOutInMinutes = n(50)
+	if got := s.QuotaNotices("weekly-thread", &w, now); len(got) != 0 {
+		t.Fatalf("weekly burst run-out: %+v", got)
 	}
 }
 
-func TestQuotaNoticeShortTightWindowUnderRelaxedWeekIsAWait(t *testing.T) {
+func TestQuotaNoticeWhenTheWindowIsUsedUp(t *testing.T) {
 	s := Load(t.TempDir())
-	a := claude("medium", 92, 42*time.Minute, 300) // 8% left, 14% of the window to go: tight
-	w := a.Windows[0]
-	w.Kind, w.UsedPercent, w.WindowMinutes, w.ResetsAt = "weekly", f(30), 10080, at(5040*time.Minute)
-	a.Windows = append(a.Windows, w)
-	quota.Evaluate(&a, now)
-	if a.Headroom == "conserve" {
-		t.Fatalf("a tight five-hour window under a relaxed week must not conserve: %q", a.Headroom)
-	}
+	a := claude("medium", 100, 2*time.Hour, 300)
 	got := s.QuotaNotices("thread", &a, now)
-	var wait *QuotaNotice
-	for i := range got {
-		if got[i].Window == "five_hour" {
-			wait = &got[i]
-		}
-		if got[i].Kind == "low" {
-			t.Fatalf("a low notice would tell the model to save: %+v", got[i])
-		}
+	if len(got) != 1 || got[0].Kind != "out" || got[0].RunsOutIn != nil || got[0].ResetsIn != 120 {
+		t.Fatalf("used up: %+v", got)
 	}
-	if wait == nil || wait.Kind != "wait" || wait.Longer != "weekly" {
-		t.Fatalf("wait: %+v", got)
+	if got := s.QuotaNotices("thread", &a, now); len(got) != 0 {
+		t.Fatalf("repeat: %+v", got)
 	}
-	for _, n := range s.QuotaNotices("thread", &a, now) {
-		if n.Window == "five_hour" {
-			t.Fatalf("wait repeated: %+v", n)
-		}
+	// A compacted thread gets it back while it still holds, and not after the window refilled.
+	if r := s.QuotaResend("thread", &a, now); len(r) != 1 || r[0].Kind != "out" {
+		t.Fatalf("resend: %+v", r)
 	}
-	// The pre-tool spend warning never carries it: it is not a reason to spawn fewer agents.
-	if got := s.SpendNotices("other", &a, now); len(got) != 0 {
-		t.Fatalf("spend notices: %+v", got)
+	if r := s.QuotaResend("thread", ptr(claude("medium", 30, 2*time.Hour, 300)), now); len(r) != 0 {
+		t.Fatalf("resend after it lasts again: %+v", r)
 	}
 }
 
-func TestLevelNoticeForAStartingThread(t *testing.T) {
-	a := claude("medium", 80, 100*time.Minute, 300)
-	a.Windows[0].Kind = "weekly"
-	a.Windows[0].WindowMinutes = 10080
-	a.Windows[0].ResetsAt = at(1210 * time.Minute)
-	quota.Evaluate(&a, now)
-	n := LevelNotice(&a, now)
-	if n == nil || n.Verdict != "surplus" || n.Window != "weekly" || n.Remaining != 20 {
-		t.Fatalf("level: %+v", n)
-	}
-	if LevelNotice(&quota.Account{Source: "claude-code", Headroom: "unknown"}, now) != nil {
-		t.Fatal("a line without a reading")
-	}
-}
-
-// A compacted or resumed thread gets the notice rebuilt from the pace now: a wait stays a wait,
-// and a window that recovered is not told to step down (P1 on the first push).
-func TestQuotaResendFollowsThePaceNowNotTheMark(t *testing.T) {
+// 99.96% used rounds to 0.0 left for display but is not used up: no notice, and nothing marked.
+func TestQuotaNoticeFractionalUseIsNotUsedUp(t *testing.T) {
 	s := Load(t.TempDir())
-	a := claude("medium", 92, 42*time.Minute, 300) // 8% left, 14% of the window to go: tight
+	for _, used := range []float64{99.96, 99.99} {
+		a := claude("medium", used, 2*time.Hour, 300)
+		if a.Windows[0].RemainingPercent == nil || *a.Windows[0].RemainingPercent != 0 || a.Windows[0].Pace == "exhausted" {
+			t.Fatalf("fixture: %+v", a.Windows[0])
+		}
+		if got := s.QuotaNotices("thread", &a, now); len(got) != 0 {
+			t.Fatalf("%g%% used: %+v", used, got)
+		}
+	}
+	// The real exhaustion afterwards still tells, once.
+	a := claude("medium", 100, 2*time.Hour, 300)
+	if got := s.QuotaNotices("thread", &a, now); len(got) != 1 || got[0].Kind != "out" {
+		t.Fatalf("used up after the fraction: %+v", got)
+	}
+}
+
+func TestQuotaNoticeUnknownPaceIsSilent(t *testing.T) {
+	s := Load(t.TempDir())
+	// No history or rate: a window at 4% left with no run-out forecast says nothing.
+	a := claude("medium", 96, 2*time.Hour, 300)
+	a.Windows[0].RecentPercentPerHour, a.Windows[0].RunsOutInMinutes = nil, nil
+	if got := s.QuotaNotices("thread", &a, now); len(got) != 0 {
+		t.Fatalf("no rate: %+v", got)
+	}
+	// A stale account, an old window reading and no account at all.
+	stale := claude("medium", 60, 3*time.Hour, 300)
+	stale.Windows[0].RunsOutInMinutes = n(50)
+	stale.Stale = true
+	if got := s.QuotaNotices("stale", &stale, now); len(got) != 0 {
+		t.Fatalf("stale account: %+v", got)
+	}
+	old := claude("medium", 60, 3*time.Hour, 300)
+	old.Windows[0].RunsOutInMinutes = n(50)
+	old.Windows[0].ObservedAt = now.Add(-2 * time.Hour)
+	if got := s.QuotaNotices("old", &old, now); len(got) != 0 {
+		t.Fatalf("old reading: %+v", got)
+	}
+	if got := s.QuotaNotices("none", nil, now); len(got) != 0 {
+		t.Fatalf("no account: %+v", got)
+	}
+}
+
+func TestQuotaNoticeNamesOnlyTheWindowThatRunsOut(t *testing.T) {
+	s := Load(t.TempDir())
+	a := claude("medium", 60, 2*time.Hour, 300)
+	a.Windows[0].RunsOutInMinutes = n(20)
 	w := a.Windows[0]
-	w.Kind, w.UsedPercent, w.WindowMinutes, w.ResetsAt = "weekly", f(30), 10080, at(5040*time.Minute)
+	w.Kind, w.UsedPercent, w.WindowMinutes, w.RunsOutInMinutes, w.ResetsAt = "weekly", f(97), 10080, nil, at(3*24*time.Hour)
 	a.Windows = append(a.Windows, w)
 	quota.Evaluate(&a, now)
-	var told bool
-	for _, n := range s.QuotaNotices("thread", &a, now) {
-		told = told || n.Kind == "wait"
+	a.Windows[0].RunsOutInMinutes = n(20)
+	got := s.QuotaNotices("thread", &a, now)
+	if k := kinds(got); k != "runout:five_hour+runout,near:weekly+runout" {
+		t.Fatalf("the 5-hour window runs out and the week at 3%% left with 3 days to go is nearly out: %q", k)
 	}
-	if !told {
-		t.Fatal("fixture: no wait notice")
+	// The other way round: a recent burst in the 5-hour window does not make the week run out.
+	if r := s.QuotaResend("thread", &a, now); len(r) != 2 {
+		t.Fatalf("resend: %+v", r)
 	}
-	r := s.QuotaResend("thread", &a, now)
-	if r == nil || r.Kind != "wait" || r.Longer != "weekly" || r.Window != "five_hour" {
-		t.Fatalf("compaction right after a wait: %+v", r)
+	// A window in a different Codex pool is not the prompting model's quota.
+	b := claude("medium", 60, time.Hour, 300)
+	b.Source, b.Pool = "codex", "reserve"
+	b.Windows[0].RunsOutInMinutes = n(20)
+	b.Windows = append(b.Windows, quota.Window{Kind: "weekly", Limit: "reserve", UsedPercent: f(100), ResetsAt: at(72 * time.Hour), ObservedAt: now})
+	quota.Evaluate(&b, now)
+	for _, n := range s.QuotaNotices("pool-thread", &b, now) {
+		if n.Window == "five_hour" {
+			t.Fatalf("other pool: %+v", n)
+		}
 	}
-	// 25 idle minutes later the five-hour window is on pace itself: nothing to step down to.
-	later := now.Add(25 * time.Minute)
-	quota.Evaluate(&a, later)
-	if a.Windows[0].Pace == "tight" {
-		t.Fatalf("fixture: still tight (%s)", a.Windows[0].Pace)
+}
+
+func TestQuotaResendOnlyWhatStillHolds(t *testing.T) {
+	s := Load(t.TempDir())
+	a := claude("medium", 60, 3*time.Hour, 300)
+	a.Windows[0].RunsOutInMinutes = n(50)
+	if r := s.QuotaResend("thread", &a, now); len(r) != 0 {
+		t.Fatalf("nothing sent yet: %+v", r)
 	}
-	if r := s.QuotaResend("thread", &a, later); r != nil {
-		t.Fatalf("recovered window replayed: %+v", r)
+	s.QuotaNotices("thread", &a, now)
+	b := claude("medium", 60, 3*time.Hour, 300)
+	b.Windows[0].RunsOutInMinutes = n(30)
+	if r := s.QuotaResend("thread", &b, now); len(r) != 1 || r[0].Kind != "runout" || *r[0].RunsOutIn != 30 {
+		t.Fatalf("resend with current figures: %+v", r)
+	}
+	if r := s.QuotaResend("thread", ptr(claude("medium", 60, 3*time.Hour, 300)), now); len(r) != 0 {
+		t.Fatalf("no longer runs out: %+v", r)
+	}
+	if r := s.QuotaResend("other", &a, now); len(r) != 0 {
+		t.Fatalf("another thread: %+v", r)
+	}
+	// A later cycle is not what the thread was told.
+	c := claude("medium", 60, 8*time.Hour, 300)
+	c.Windows[0].RunsOutInMinutes = n(30)
+	if r := s.QuotaResend("thread", &c, now); len(r) != 0 {
+		t.Fatalf("later cycle: %+v", r)
+	}
+}
+
+func TestSpendNoticesShareTheMarksAndTheCap(t *testing.T) {
+	s := Load(t.TempDir())
+	a := claude("medium", 60, 3*time.Hour, 300)
+	a.Windows[0].RunsOutInMinutes = n(50)
+	s.QuotaNotices("thread", &a, now)
+	if got := s.SpendNotices("thread", &a, now); len(got) != 0 {
+		t.Fatalf("already told on the prompt: %+v", got)
+	}
+	if got := s.SpendNotices("other", &a, now); len(got) != 1 {
+		t.Fatalf("spawn in a thread not yet told: %+v", got)
+	}
+	if got := s.SpendNotices("other", &a, now); len(got) != 0 {
+		t.Fatalf("repeat: %+v", got)
 	}
 }

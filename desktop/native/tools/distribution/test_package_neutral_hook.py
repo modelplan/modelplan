@@ -81,7 +81,14 @@ elif name == 'swift':
     triple = args[args.index('--triple') + 1]
     arch = triple.split('-')[0]
     configuration = args[args.index('--configuration') + 1]
-    build = scratch / (arch + '-apple-macosx') / configuration
+    # SwiftPM's own answer to --show-bin-path: the classic layout, or the one newer toolchains use.
+    if os.environ.get('PACKAGING_BIN_LAYOUT') == 'new':
+        build = scratch / 'out/Products' / configuration.capitalize()
+    else:
+        build = scratch / (arch + '-apple-macosx') / configuration
+    if '--show-bin-path' in args:
+        print(build.parent / 'missing' if os.environ.get('PACKAGING_BIN_PATH_MISSING') == '1' else build)
+        raise SystemExit(0)
     build.mkdir(parents=True)
     (build / 'ModelPlanCommunityApp').write_bytes(b'synthetic App executable ' + arch.encode())
     resources = build / 'ModelPlanAppIntegration_ModelPlanAppIntegration.bundle'
@@ -93,10 +100,19 @@ elif name == 'swift':
     official = build / 'ModelPlanOfficialDock_ModelPlanOfficialDock.bundle'
     official.mkdir()
     (official / 'fixture.txt').write_text('synthetic official resource')
-    # The opt-in Settings frame resources ship only in the official edition (P2-39).
-    for extra in ('ModelPlanTEShellVisuals_ModelPlanTEShellVisuals.bundle', 'ModelPlanTEWindowLayout_ModelPlanTEWindowLayout.bundle'):
-        (build / extra).mkdir()
-        (build / extra / 'fixture.txt').write_text('synthetic ' + extra)
+    # The native TE deck and the Settings frame draw with these; they ship only in the official edition (P2-39, P2-26).
+    nested = 'Contents/Resources/' if os.environ.get('PACKAGING_NESTED_TE') == '1' else ''
+    for extra, files in {'ModelPlanTEMarks': ['logo/ring-silver-ink-32.svg', 'logo/ring-black-ink-32.svg'],
+                         'ModelPlanTEShellVisuals': ['Scenes/silver.scene.json', 'Scenes/black.scene.json'],
+                         'ModelPlanTEWindowLayout': ['deck.layout.json', 'windows.layout.json']}.items():
+        if os.environ.get('PACKAGING_WITHOUT_BUNDLE') == extra:
+            continue
+        for relative in files:
+            if os.environ.get('PACKAGING_WITHOUT_FILE') == relative:
+                continue
+            part = build / (extra + '_' + extra + '.bundle') / (nested + relative)
+            part.parent.mkdir(parents=True, exist_ok=True)
+            part.write_text('synthetic ' + extra)
     dock = build / 'ModelPlanDockResources_ModelPlanDockResources.bundle'
     relative_mark = ('Resources/Marks/zai-white.svg' if os.environ.get('PACKAGING_FLAT_BUNDLE') == '1'
                      else 'Contents/Resources/Resources/Marks/zai-white.svg')
@@ -250,11 +266,35 @@ class PackageNeutralHookTests(unittest.TestCase):
         self.assertTrue((resources / 'ModelPlanAppIntegration_ModelPlanAppIntegration.bundle/Resources/tray@2x.png').is_file())
         self.assertFalse(list((resources / 'ModelPlanDockResources_ModelPlanDockResources.bundle').rglob('zai-white.svg')))
 
+    TE_BUNDLES = ('ModelPlanTEMarks', 'ModelPlanTEShellVisuals', 'ModelPlanTEWindowLayout')
+
+    def test_p2_26_only_the_official_package_carries_the_four_artwork_bundles(self):
+        for edition, nested in (('official', '0'), ('official', '1'), ('neutral', '0')):
+            with self.subTest(edition=edition, nested=nested), tempfile.TemporaryDirectory() as folder:
+                fixture = PackageNeutralFixture(Path(folder))
+                result = fixture.run(environment={'MODELPLAN_EDITION': edition, 'PACKAGING_NESTED_TE': nested})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                resources = fixture.output / 'ModelPlan.app/Contents/Resources'
+                for name in ('ModelPlanOfficialDock', *self.TE_BUNDLES):
+                    self.assertEqual((resources / f'{name}_{name}.bundle').is_dir(), edition == 'official', name)
+
+    def test_p2_26_an_official_package_that_cannot_draw_the_deck_is_refused(self):
+        cases = [{'PACKAGING_WITHOUT_BUNDLE': name} for name in self.TE_BUNDLES]
+        cases += [{'PACKAGING_WITHOUT_FILE': name} for name in (
+            'logo/ring-silver-ink-32.svg', 'logo/ring-black-ink-32.svg', 'Scenes/silver.scene.json', 'Scenes/black.scene.json', 'deck.layout.json')]
+        for case in cases:
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as folder:
+                fixture = PackageNeutralFixture(Path(folder))
+                result = fixture.run(environment={'MODELPLAN_EDITION': 'official', **case})
+                self.assertNotEqual(result.returncode, 0)
+                name = next(iter(case.values()))
+                self.assertIn(name, result.stderr)
+
     def test_packaging_refuses_a_neutral_bundle_that_still_carries_reserved_art(self):
         # The packager runs the edition check before sealing: a reserved Dock bundle in a neutral app stops it.
         script = self.fixture.script.read_text()
-        self.fixture.script.write_text(script.replace('if [ "$edition" = official ]; then\n    cp -R "$output_dir',
-                                                      'if true; then\n    cp -R "$output_dir', 1))
+        self.fixture.script.write_text(script.replace('if [ "$edition" = official ]; then\n    cp -R "$bin_path',
+                                                      'if true; then\n    cp -R "$bin_path', 1))
         result = self.fixture.run()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('neutral edition carries reserved artwork', result.stderr)
@@ -326,6 +366,53 @@ class PackageNeutralHookTests(unittest.TestCase):
         self.assertEqual(self.fixture.commands()[-1]['command'], 'python3')
 
 
+class BinPathTests(unittest.TestCase):
+    """The package copies from the directory SwiftPM reports (--show-bin-path), whatever layout the toolchain uses."""
+
+    def package(self, layout, *, official=False, sparkle=False):
+        with tempfile.TemporaryDirectory() as root:
+            fixture = PackageNeutralFixture(Path(root))
+            environment = {'PACKAGING_BIN_LAYOUT': layout}
+            if official:
+                environment['MODELPLAN_EDITION'] = 'official'
+            if sparkle:
+                environment.update({'MODELPLAN_SPARKLE': '1', 'MODELPLAN_UPDATE_CHANNEL': 'beta',
+                                    'MODELPLAN_UPDATE_FEED_URL': 'https://updates.modelplan.ai/macos/appcast.xml'})
+            result = fixture.run(environment=environment)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            app = fixture.output / 'ModelPlan.app/Contents'
+            self.assertEqual((app / 'MacOS/ModelPlan').read_bytes(), b'synthetic App executable arm64')
+            resources = app / 'Resources'
+            self.assertTrue((resources / 'ModelPlanAppIntegration_ModelPlanAppIntegration.bundle/fixture.txt').is_file())
+            self.assertTrue((resources / 'ModelPlanDockResources_ModelPlanDockResources.bundle').is_dir())
+            if official:
+                self.assertTrue((resources / 'ModelPlanOfficialDock_ModelPlanOfficialDock.bundle/fixture.txt').is_file())
+            if sparkle:
+                self.assertTrue((app / 'Frameworks/Sparkle.framework/Versions/B/Autoupdate').is_file())
+            queries = [c for c in fixture.commands() if c['command'] == 'swift' and '--show-bin-path' in c['args']]
+            self.assertEqual(len(queries), 1)
+            for flag in ('--package-path', '--scratch-path', '--configuration', '--triple'):
+                self.assertIn(flag, queries[0]['args'])
+
+    def test_classic_layout_holds_every_bundle(self):
+        self.package('old', official=True, sparkle=True)
+
+    def test_new_toolchain_layout_holds_every_bundle(self):
+        self.package('new', official=True, sparkle=True)
+
+    def test_new_layout_neutral_package(self):
+        self.package('new')
+
+    def test_missing_bin_path_stops_with_a_clear_message(self):
+        with tempfile.TemporaryDirectory() as root:
+            fixture = PackageNeutralFixture(Path(root))
+            result = fixture.run(environment={'PACKAGING_BIN_PATH_MISSING': '1'})
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('SwiftPM bin path', result.stderr)
+            self.assertIn('is not a directory holding ModelPlanCommunityApp', result.stderr)
+            self.assertFalse(any(c['command'] == 'codesign' for c in fixture.commands()))
+
+
 class AppleSiliconPackageTests(unittest.TestCase):
     def test_neutral_package_builds_and_embeds_only_arm64(self):
         with tempfile.TemporaryDirectory() as root:
@@ -333,7 +420,7 @@ class AppleSiliconPackageTests(unittest.TestCase):
             result = fixture.run()
             self.assertEqual(result.returncode, 0, result.stderr)
             commands = fixture.commands()
-            builds = [c for c in commands if c['command'] == 'swift' and 'build' in c['args']]
+            builds = [c for c in commands if c['command'] == 'swift' and 'build' in c['args'] and '--show-bin-path' not in c['args']]
             self.assertEqual(len(builds), 1)
             self.assertIn('arm64-apple-macosx14.0', builds[0]['args'])
             embed = next(c for c in commands if c['command'] == 'python3' and c['args'][0].endswith('/embed_fixed_helper.py'))

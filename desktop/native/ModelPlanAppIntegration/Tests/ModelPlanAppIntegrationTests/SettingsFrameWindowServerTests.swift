@@ -72,6 +72,32 @@ import ModelPlanWire
         XCTAssertTrue(classic.contentView === classicContent)
     }
 
+    /// A change submitted before the first snapshot is refused (never half-applied), and the window cannot offer one:
+    /// `present` loads first, so the controls only exist once a snapshot does.
+    func testP239ChangeBeforeTheFirstSnapshotIsRefusedAndPresentLoadsFirst() async throws {
+        let name = "P239Unloaded-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set(true, forKey: "ModelPlanInternalTEWindowFrame")
+        let app = try application()
+        XCTAssertNil(app.editor.snapshot)
+        let storedBefore = await app.editor.store.snapshot()
+        do {
+            try await app.editor.commit(SettingsB21Edit.language(.chinese))
+            XCTFail("an edit before the first snapshot must not be accepted")
+        } catch let error as SettingsEditorError { XCTAssertEqual(error, .notLoaded) }
+        let stored = await app.editor.store.snapshot()
+        XCTAssertEqual(stored.revision, storedBefore.revision, "nothing was written")
+        XCTAssertEqual(stored.preferences.language, storedBefore.preferences.language)
+
+        let host = SettingsWindowHost(application: app, canPresent: { true }, environment: { .init() }, internalDefaults: defaults)
+        defer { host.suspend() }
+        await host.present(origin: .userInitiated)
+        XCTAssertNotNil(app.editor.snapshot, "the window is only shown after the snapshot is loaded")
+        try await app.editor.commit(SettingsB21Edit.language(.chinese))
+        XCTAssertEqual(app.editor.snapshot?.preferences.language, .chinese)
+    }
+
     /// Review finding on #1860: the cached frame kept the language and finish it was built with.
     func testP239ReopeningRebuildsTheFrameAfterLanguageOrAppearanceChanges() async throws {
         let name = "P239Reopen-" + UUID().uuidString
@@ -81,6 +107,8 @@ import ModelPlanWire
         let app = try application()
         let host = SettingsWindowHost(application: app, canPresent: { true }, environment: { .init() }, internalDefaults: defaults)
         defer { host.suspend() }
+        // The app loads the editor at launch and `host.present` reloads before it shows anything; a user never
+        // edits an unloaded editor. Load it the same way before the first edit.
         await app.reload()
         try await app.editor.commit(SettingsB21Edit.language(.chinese))
 

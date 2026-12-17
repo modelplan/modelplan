@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/te-hardware/v1/hardware.schema.json. Do not edit.
-// Schema SHA-256: 40041483de049c0b20b6a57ee5f4c19a4da8fee3dfd4677702ec9a46f020fb2d
+// Schema SHA-256: 305d7643d12df4cdc116f2b468a55653d5d6fe7386e24fdc455e237f055bbf5f
 
 import Foundation
 
@@ -394,6 +394,31 @@ public struct HardwareDisabledPart: Codable, Equatable, Sendable {
   }
 }
 
+public struct HardwareLegend: Codable, Equatable, Sendable {
+  public let partId: String
+  public let text: String?
+  public let detail: String?
+  public let icon: String?
+  public let recommended: Bool?
+  public let dimmed: Bool?
+
+  public init(
+    partId: String,
+    text: String? = nil,
+    detail: String? = nil,
+    icon: String? = nil,
+    recommended: Bool? = nil,
+    dimmed: Bool? = nil
+  ) {
+    self.partId = partId
+    self.text = text
+    self.detail = detail
+    self.icon = icon
+    self.recommended = recommended
+    self.dimmed = dimmed
+  }
+}
+
 public struct HardwareInput: Codable, Equatable, Sendable {
   public let context: String
   public let viewRevision: Int
@@ -410,36 +435,80 @@ public struct HardwareInput: Codable, Equatable, Sendable {
   }
 }
 
+public struct HardwareTourRect: Codable, Equatable, Sendable {
+  public let x: Int
+  public let y: Int
+  public let width: Int
+  public let height: Int
+
+  public init(
+    x: Int,
+    y: Int,
+    width: Int,
+    height: Int
+  ) {
+    self.x = x
+    self.y = y
+    self.width = width
+    self.height = height
+  }
+}
+
+public struct HardwareTour: Codable, Equatable, Sendable {
+  public let step: Int
+  public let rect: HardwareTourRect?
+  public let lockReason: String
+
+  public init(
+    step: Int,
+    rect: HardwareTourRect? = nil,
+    lockReason: String
+  ) {
+    self.step = step
+    self.rect = rect
+    self.lockReason = lockReason
+  }
+}
+
 public struct HardwareFrame: Codable, Equatable, Sendable {
   public let context: String
   public let viewRevision: Int
   public let lamps: [HardwareLamp]
   public let disabled: [HardwareDisabledPart]
+  public let legends: [HardwareLegend]?
   public let currentTier: HardwareTier?
   public let previewTier: HardwareTier?
+  public let recommendedTier: HardwareTier?
   public let sliderPosition: Int?
   public let a11ySummary: String
   public let focus: HardwareFocus?
+  public let tour: HardwareTour?
 
   public init(
     context: String,
     viewRevision: Int,
     lamps: [HardwareLamp],
     disabled: [HardwareDisabledPart],
+    legends: [HardwareLegend]? = nil,
     currentTier: HardwareTier? = nil,
     previewTier: HardwareTier? = nil,
+    recommendedTier: HardwareTier? = nil,
     sliderPosition: Int? = nil,
     a11ySummary: String,
-    focus: HardwareFocus? = nil
+    focus: HardwareFocus? = nil,
+    tour: HardwareTour? = nil
   ) {
     self.context = context
     self.viewRevision = viewRevision
     self.lamps = lamps
     self.disabled = disabled
+    self.legends = legends
     self.currentTier = currentTier
     self.previewTier = previewTier
+    self.recommendedTier = recommendedTier
     self.sliderPosition = sliderPosition
     self.a11ySummary = a11ySummary
     self.focus = focus
+    self.tour = tour
   }
 }

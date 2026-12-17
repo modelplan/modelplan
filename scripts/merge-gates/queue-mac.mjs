@@ -4,8 +4,8 @@
 //   unset, unknown, "legacy" -> today's contract (D508: every macOS and GUI leg runs in the queue and gates the group).
 //   "train"                  -> merge groups run no macOS or GUI leg and start no defer waiter; the gate judges a group by
 //                               its Linux jobs (plus review, merge proof and the D489 visual report, unchanged). The macOS
-//                               legs keep running on every main push (post-merge-hosted.yml files post-merge-red) and the
-//                               GUI share in the nightly main run, until the v3 main train (WP2) replaces both.
+//                               legs and the GUI share run after the merge in the main train (train.yml); with MAIN_TRAIN
+//                               off, the macOS legs run on every main push. post-merge-hosted.yml files post-merge-red.
 // Rollback: QUEUE_MAC_MODE=legacy. A group built in train mode is then failed by the legacy gate (TRAIN_MARKER_STEP), so it
 // is rebuilt with fresh legacy evidence instead of merging without its macOS legs.
 //
@@ -187,15 +187,23 @@ export function runWithoutTrainLegs(run) {
 }
 
 // The production reader of one queue commit's job lists (evaluate.mjs readQueueCommit, for the head and every member; desktop's
-// run is read there separately). legacy: the runs of the D314 hosted workflows, as before. train: every queue run, green ones
+// run is read there separately). Legacy reads the D314 hosted workflows and completed reruns (a suite id spans attempts). Train reads every queue run, green ones
 // too, so every scope decision record is read (macrevb-1541-1). runJobs(run) -> jobs (gh.runJobs); rethrow(e): errors that stop
-// the evaluation (rate limit); any other read error leaves run.jobs unset, which train mode judges pending.
+// the evaluation (rate limit); any other read error is recorded as missing evidence for the queue judge.
 export async function readQueueJobs(runs, { queueMac, runJobs, rethrow = () => false, log = () => {} }) {
   const want = runs.filter((r) => !Array.isArray(r.jobs)
-    && (queueMac === TRAIN || HOSTED_WORKFLOWS.includes(String(r.path ?? "").split("@")[0])));
+    && (queueMac === TRAIN || (r.run_attempt > 1 && r.status === "completed") || HOSTED_WORKFLOWS.includes(String(r.path ?? "").split("@")[0])));
   await Promise.all(want.map(async (r) => {
-    try { r.jobs = await runJobs(r); }
-    catch (e) { if (rethrow(e)) throw e; log(r, e); }
+    try {
+      const jobs = await runJobs(r);
+      if (!Array.isArray(jobs)) throw new Error("missing jobs list");
+      r.jobs = jobs;
+      delete r.jobsUnreadable;
+    } catch (e) {
+      if (rethrow(e)) throw e;
+      r.jobsUnreadable = true;
+      log(r, e);
+    }
   }));
   return want.length;
 }

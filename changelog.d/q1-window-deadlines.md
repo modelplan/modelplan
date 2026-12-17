@@ -1,0 +1,1 @@
+The engine now states, per quota window and per balance, until when a last reading may be shown and when the next change is due (windowDeadlinesV1), so the app no longer has to judge retention itself.

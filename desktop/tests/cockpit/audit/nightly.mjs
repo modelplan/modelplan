@@ -5,7 +5,7 @@
 // Skips when main has no UI-path change since the last audited commit. Otherwise it audits a detached checkout of main with the full matrix under
 // heavy (no GitHub-hosted minutes), writes <sweep dir>/<date>.md, and appends the D815 fidelity summary against the final prototype (D791 scenarios excluded) when that file exists.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync, copyFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, copyFileSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const repo = process.env.AUDIT_REPO || '/mnt/dev-data/work/modelplan-public';
@@ -23,11 +23,19 @@ const head = git('rev-parse', 'origin/main').stdout.trim();
 const last = existsSync(state) ? readFileSync(state, 'utf8').trim() : '';
 if (last && git('diff', '--quiet', last, head, '--', ...UI).status === 0) { console.log('nightly audit: no UI-path change since ' + last.slice(0, 8) + ', skipped'); process.exit(0); }
 
-if (!existsSync(work)) git('worktree', 'add', '--detach', work, head); else run('git', ['-C', work, 'checkout', '-q', '--detach', head]);
+// The audit must run the tree it names: a checkout that failed, or left another commit in place, ends the run before any report or marker.
+const checkout = existsSync(work) ? run('git', ['-C', work, 'checkout', '-q', '--detach', head]) : git('worktree', 'add', '--detach', work, head);
+const at = run('git', ['-C', work, 'rev-parse', 'HEAD']).stdout.trim();
+if (checkout.status !== 0 || at !== head) {
+  console.error('nightly audit: the audit worktree is at ' + (at || 'unknown') + ', not ' + head + '; nothing published, marker unchanged');
+  process.exit(1);
+}
 const cockpit = resolve(work, 'desktop/cockpit');
 if (!existsSync(resolve(cockpit, 'node_modules'))) run('npm', ['ci', '--ignore-scripts'], { cwd: cockpit, stdio: 'inherit' });
-const out = resolve(work, '.tmp/te-audit-nightly');
-const heavy = '/home/dev/.local/bin/heavy';
+// A fresh output directory per run: a report left by an earlier commit can never be read as this commit's result.
+const out = resolve(work, '.tmp/te-audit-nightly-' + head.slice(0, 12));
+rmSync(out, { recursive: true, force: true });
+const heavy = process.env.AUDIT_HEAVY || '/home/dev/.local/bin/heavy';
 const audit = run(heavy, ['--exclusive', 'node', resolve(work, 'desktop/tests/cockpit/audit/run.mjs'), '--full', '--out', out], { cwd: work });
 let body = existsSync(resolve(out, 'report.md')) ? readFileSync(resolve(out, 'report.md'), 'utf8') : '# TE product audit\n\nThe run produced no report.\n\n' + (audit.stdout + audit.stderr).slice(-3000);
 let fidelity = '\n## Prototype fidelity (baseline d26-final-v2)\n\n';
@@ -43,5 +51,7 @@ mkdirSync(sweep, { recursive: true });
 const date = new Date().toISOString().slice(0, 10);
 writeFileSync(resolve(sweep, date + '.md'), body + fidelity + '\nMain commit: ' + head + '\nNative leg (owner-Mac nightly, D555) is unchanged; it joins after P2-23 mounts the TE skin natively.\n');
 if (existsSync(resolve(out, 'report.json'))) copyFileSync(resolve(out, 'report.json'), resolve(sweep, date + '-te-audit.json'));
-writeFileSync(state, head + '\n');
-console.log('nightly audit: wrote ' + resolve(sweep, date + '.md') + ' (audit exit ' + audit.status + ')');
+// Only a run that wrote both its report and its data for this commit counts as audited; otherwise the next night retries it.
+const complete = existsSync(resolve(out, 'report.md')) && existsSync(resolve(out, 'report.json'));
+if (complete) writeFileSync(state, head + '\n');
+console.log('nightly audit: wrote ' + resolve(sweep, date + '.md') + ' (audit exit ' + audit.status + (complete ? '' : ', incomplete: will retry') + ')');

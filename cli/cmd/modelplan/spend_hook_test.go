@@ -53,19 +53,22 @@ func TestSpendWarningOnSubagentSpawn(t *testing.T) {
 		t.Run(harness, func(t *testing.T) {
 			h := newQuotaHookTest(t, harness, "en")
 			now := time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC)
-			resetW := now.Add(72 * time.Hour) // 43% of the week to go: 8% left is ahead of time
-			h.reading(harness, now, hookWindow("weekly", 40, resetW))
-			if u, m := h.spawn("thread", "", "", now); u != "" || m != "" {
-				t.Fatalf("roomy quota warned: %q %q", u, m)
+			resetW := now.Add(72 * time.Hour)
+			// A window that lasts to its reset says nothing, at 40% left or at 2%.
+			for _, left := range []float64{40, 2} {
+				h.reading(harness, now, hookWindow("weekly", left, now.Add(20*time.Hour))) // under a day to go: not "nearly out"
+				if u, m := h.spawn("thread", "", "", now); u != "" || m != "" {
+					t.Fatalf("%g%% left, lasts: %q %q", left, u, m)
+				}
 			}
-			h.reading(harness, now, hookWindow("weekly", 8, resetW))
+			h.reading(harness, now, hookWindow("weekly", 0, resetW))
 			// Inside a subagent nothing is said, and nothing is marked.
 			if u, m := h.spawn("thread", "agent-1", "", now); u != "" || m != "" {
 				t.Fatalf("subagent warned: %q %q", u, m)
 			}
-			want := "Quota is tight; keep an eye on usage when spawning subagents. Weekly quota: 8% left, 43% of the window to go · faster than time · stay at ★ or step down; resets in 3d."
+			want := "Weekly quota is used up; it resets in 3 days."
 			u, m := h.spawn("thread", "", "", now)
-			if u != want || !strings.HasPrefix(m, want) {
+			if u != want || m != want {
 				t.Fatalf("warning:\nuser  %q\nmodel %q", u, m)
 			}
 			// Ten more spawns in the same cycle: no repeat.
@@ -78,20 +81,15 @@ func TestSpendWarningOnSubagentSpawn(t *testing.T) {
 			if got := h.prompt("thread", now); got != "" {
 				t.Fatalf("prompt repeated the spend warning: %s", got)
 			}
-			// A lower level is a new warning.
-			h.reading(harness, now, hookWindow("weekly", 4, resetW))
-			if u, _ := h.spawn("thread", "", "", now); !strings.Contains(u, "4% left") {
-				t.Fatalf("5%% warning: %q", u)
-			}
 			// A stale reading says nothing.
 			later := now.Add(61 * time.Minute)
-			h.reading(harness, now, hookWindow("weekly", 2, later.Add(time.Hour)))
+			h.reading(harness, now, hookWindow("weekly", 0, later.Add(time.Hour)))
 			if u, m := h.spawn("thread-2", "", "", later); u != "" || m != "" {
 				t.Fatalf("stale reading warned: %q %q", u, m)
 			}
 			// Off with the automatic hints.
 			t.Setenv("MODELPLAN_TASK_BRIEF", "off")
-			h.reading(harness, now, hookWindow("weekly", 8, resetW))
+			h.reading(harness, now, hookWindow("weekly", 0, resetW))
 			if u, m := h.spawn("thread-3", "", "", now); u != "" || m != "" {
 				t.Fatalf("hints off: %q %q", u, m)
 			}
@@ -106,9 +104,9 @@ func TestSpendWarningCapPerThread(t *testing.T) {
 	// Each new cycle may warn again, up to three times per thread.
 	for i := 0; i < 5; i++ {
 		reset := now.Add(time.Duration(i+1) * 24 * time.Hour)
-		h.reading("codex", now, hookWindow("weekly", 15, reset))
+		h.reading("codex", now, hookWindow("weekly", 0, reset))
 		if u, _ := h.spawn("thread", "", "", now); u != "" {
-			if !strings.HasPrefix(u, "额度偏紧，派子代理时可以留意一下用量。每周额度：剩 15%") {
+			if !strings.HasPrefix(u, "每周额度已用完，") {
 				t.Fatalf("zh warning: %q", u)
 			}
 			sent++
@@ -123,7 +121,7 @@ func TestSpendWarningCapPerThread(t *testing.T) {
 func TestSpendWarningParallelSpawnsWarnOnce(t *testing.T) {
 	h := newQuotaHookTest(t, "claude-code", "en")
 	now := time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC)
-	h.reading("claude-code", now, hookWindow("weekly", 8, now.Add(72*time.Hour)))
+	h.reading("claude-code", now, hookWindow("weekly", 0, now.Add(72*time.Hour)))
 	var wg sync.WaitGroup
 	var warned atomic.Int32
 	for i := 0; i < 10; i++ {
@@ -147,7 +145,7 @@ func TestSpendWarningSilentInCodexSubagentThread(t *testing.T) {
 	codexHome := t.TempDir()
 	t.Setenv("CODEX_HOME", codexHome)
 	now := time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC)
-	h.reading("codex", now, hookWindow("weekly", 8, now.Add(72*time.Hour)))
+	h.reading("codex", now, hookWindow("weekly", 0, now.Add(72*time.Hour)))
 	day := filepath.Join(codexHome, "sessions", "2026", "10", "24")
 	if err := os.MkdirAll(day, 0o700); err != nil {
 		t.Fatal(err)
