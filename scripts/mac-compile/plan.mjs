@@ -131,14 +131,18 @@ export function seedPlan(files, read) {
 export const SPI_FLAG = "-DMODELPLAN_TEST_ONLY_SPI";
 export const SPI_PACKAGES = Object.freeze([`${ROOT}/${LIMITED_PACKAGE}`, ...NOT_STANDALONE]);
 
+export function localPackageDependencies(dir, manifest) {
+  return [...manifest.matchAll(/\.package\([^)]*?path:\s*"([^"]+)"/g)]
+    .map((match) => path.posix.normalize(path.posix.join(dir, match[1])));
+}
+
 // dependents: package dir -> Set of package dirs that directly depend on it.
 export function dependencyGraph(files, read) {
   const packages = new Set(files.filter((f) => /(^|\/)Package\.swift$/.test(f)).map((f) => path.posix.dirname(f)));
   const dependents = new Map([...packages].map((d) => [d, new Set()]));
   for (const dir of packages) {
     const text = read(`${dir}/Package.swift`) ?? "";
-    for (const m of text.matchAll(/\.package\([^)]*?path:\s*"([^"]+)"/g)) {
-      const dep = path.posix.normalize(path.posix.join(dir, m[1]));
+    for (const dep of localPackageDependencies(dir, text)) {
       if (dep !== dir && dependents.has(dep)) dependents.get(dep).add(dir);
     }
     if (dir === ROOT) {

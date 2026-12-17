@@ -262,16 +262,20 @@ test("seed renewal follows manifest changes on main, including a change that was
   const git = (...args) => execFileSync("git", ["-c", "user.name=Seed test", "-c", "user.email=seed@example.com", ...args],
     { cwd, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" }).trim();
   git("init", "-b", "main");
-  git("commit", "--allow-empty", "-m", "first");
-  const base = git("rev-parse", "HEAD");
-  mkdirSync(join(cwd, "desktop/native/sub"), { recursive: true });
-  mkdirSync(join(cwd, "desktop/web"), { recursive: true });
-  const commit = (file) => {
-    writeFileSync(join(cwd, file), "changed");
+  const engine = "clients/swift/ModelPlanEngineClient";
+  const layout = "desktop/shared/te/layout";
+  const unrelated = "clients/swift/Unrelated";
+  const commit = (file, contents = "changed") => {
+    mkdirSync(dirname(join(cwd, file)), { recursive: true });
+    writeFileSync(join(cwd, file), contents);
     git("add", file);
     git("commit", "-m", file);
     return git("rev-parse", "HEAD");
   };
+  commit(`${AI}/Package.swift`, `dependencies: [.package(path: "../../../${engine}"), .package(path: "../../shared/te/layout")]`);
+  commit(`${engine}/Package.swift`, "// Engine client");
+  commit(`${layout}/Package.swift`, "// Layout");
+  const base = commit(`${unrelated}/Package.swift`, "// Unrelated");
   const code = commit("desktop/native/sub/Code.swift");
   const webManifest = commit("desktop/web/Package.swift");
   assert.equal(manifestsChanged(base, webManifest, cwd), false);
@@ -281,6 +285,18 @@ test("seed renewal follows manifest changes on main, including a change that was
   assert.equal(manifestsChanged(code, git("rev-parse", "HEAD"), cwd), true);
   const rootManifest = commit("desktop/native/Package.swift");
   assert.equal(manifestsChanged(`${rootManifest}^`, rootManifest, cwd), true);
+
+  const now = Date.UTC(2026, 11, 16, 8, 17);
+  for (const [file, expected] of [
+    [`${unrelated}/Package.swift`, false],
+    [`${engine}/Package.swift`, true],
+    [`${layout}/Package.swift`, true],
+    [`${layout}/Package.resolved`, true],
+  ]) {
+    const head = commit(file);
+    const last = { sha: `${head}^`, finished: now - 86_400_000 };
+    assert.equal(renewalDue({ now, last, changed: (sha) => manifestsChanged(sha, head, cwd) }), expected, file);
+  }
 });
 
 test("seed renewal waits when current and renews by seven days without changes", () => {

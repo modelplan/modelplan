@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 import { execFileSync, spawn } from "node:child_process";
 import { appendFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { localPackageDependencies, ROOT } from "./plan.mjs";
 
 const DAY = 24 * 60 * 60 * 1000;
 const WEEK = 7 * DAY;
@@ -21,8 +22,25 @@ export function renewalDue({ now, last, changed }) {
 export function manifestsChanged(base, head, cwd = process.cwd()) {
   const git = (...args) => execFileSync("git", args, { cwd, encoding: "utf8" });
   // Use first-parent history so a manifest changed and then reverted on main still triggers renewal.
-  return Boolean(git("log", "-1", "--full-history", "--first-parent", "--format=%H", `${base}..${head}`, "--",
-    ":(glob)desktop/native/**/Package.swift", ":(glob)desktop/native/**/Package.resolved").trim());
+  const changed = (...paths) => Boolean(git("log", "-1", "--full-history", "--first-parent", "--format=%H",
+    `${base}..${head}`, "--", ...paths).trim());
+  if (changed(`:(glob)${ROOT}/**/Package.swift`, `:(glob)${ROOT}/**/Package.resolved`)) return true;
+
+  const native = (dir) => dir === ROOT || dir.startsWith(ROOT + "/");
+  const packages = git("ls-tree", "-r", "-z", "--name-only", head).split("\0")
+    .filter((file) => posix.basename(file) === "Package.swift").map((file) => posix.dirname(file));
+  const tracked = new Set(packages);
+  const inputs = new Set(packages.filter(native));
+  // A Set visits newly added dependencies without walking the same package twice in a cycle.
+  for (const dir of inputs) {
+    if (!tracked.has(dir)) continue;
+    for (const dependency of localPackageDependencies(dir, git("show", `${head}:${posix.join(dir, "Package.swift")}`))) {
+      inputs.add(dependency);
+    }
+  }
+  const externalPaths = [...inputs].filter((dir) => !native(dir)).flatMap((dir) =>
+    ["Package.swift", "Package.resolved"].map((file) => `:(literal)${posix.join(dir, file)}`));
+  return externalPaths.length > 0 && changed(...externalPaths);
 }
 
 function nightlyWindow(now) {
