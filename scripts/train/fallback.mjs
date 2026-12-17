@@ -5,9 +5,8 @@ import { HOSTED_MAC_LEGS, onHostedMac, TRAIN_OWN_LEGS } from "../merge-gates/hos
 import { MAX_ATTEMPTS, sharedMacJobs, stem } from "./shared-mac.mjs";
 export { stem };
 
-export const NOT_ACQUIRED = "The job was not acquired by Runner of type hosted even after multiple attempts";
-export const unstarted = (job) => job?.status === "completed" && job.conclusion === "cancelled"
-  && !job.runner_name && Array.isArray(job.steps) && !job.steps.length;
+import { capacityNotes, isCapacityMiss, unstarted } from "../merge-gates/hosted-retry.mjs";
+export { NOT_ACQUIRED, unstarted } from "../merge-gates/hosted-retry.mjs";
 
 // GUI and distribution/artifact producer jobs stay hosted. U11 already has an isolated non-GUI task.
 export const FALLBACK_LEGS = Object.freeze({
@@ -36,17 +35,8 @@ const hosted = [
     .map(({ job }) => ({ match: (j) => j.shared && j.name === job })),
 ];
 
-export async function capacityNotes(gh, jobs) {
-  const confirmed = new Set();
-  for (const job of new Map(jobs.filter(unstarted).map((j) => [j.id, j])).values()) {
-    const notes = await gh.get("/check-runs/" + job.id + "/annotations");
-    if ((notes ?? []).some((a) => a.message === NOT_ACQUIRED)) confirmed.add(job.id);
-  }
-  return confirmed;
-}
-
 const matching = (jobs, leg) => jobs.filter(leg.match);
-export const isCapacityMiss = (job, notes) => !job?.invalid && unstarted(job) && onHostedMac(job) && notes.has(job.id);
+export { capacityNotes, isCapacityMiss };
 
 export function fallbackPlan({ run, jobs, history, notes }) {
   const prior = sharedMacJobs(history).filter((job) => job.head_sha === run.head_sha);
@@ -85,7 +75,7 @@ async function historyAt(gh, run) {
 export async function readCapacity(gh, run, jobs, { selecting = false } = {}) {
   const current = sharedMacJobs(jobs).filter((job) => job.head_sha === run.head_sha && job.run_attempt === run.run_attempt && onHostedMac(job));
   const candidates = hosted.filter((leg) => matching(current, leg).some(unstarted));
-  const notes = await capacityNotes(gh, candidates.flatMap((leg) => matching(current, leg)));
+  const notes = await capacityNotes(gh, current);
   if (run.run_attempt < MAX_ATTEMPTS && current.some((job) => job.shared && isCapacityMiss(job, notes))) return { notes, tasks: new Set() };
   const relevant = candidates.filter((leg) => leg.task && matching(current, leg).some((job) => notes.has(job.id))
     && (selecting || jobs.some((job) => job.name === fallbackName(leg.task) && job.conclusion !== "skipped")));
