@@ -1,1 +1,0 @@
-The CLI and the Codex plugin read a client publication sent in the smaller record-packed form (schemaVersion 2) as well as the current form, so they keep working when the published data switches to it.

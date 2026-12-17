@@ -19,51 +19,23 @@ const (
 	cockpitComparisonModels = 32
 )
 
-// comparisonEvidence is one live record of a model's configuration, dated exactly. Effort is the published effort
-// key, or "" when the record reported none or one the model's published ladder lacks: such a record is no baseline.
-type comparisonEvidence struct {
-	effort, source string
-	at             time.Time
-}
-
-// newestEffort is the baseline the live records establish, or nil: the newest record, when it reported a published
-// effort and no other record at the same instant reported another (or none). No older effort is carried forward.
-func newestEffort(evidence []comparisonEvidence) *comparisonEvidence {
-	var w *comparisonEvidence
-	for i := range evidence {
-		if w == nil || evidence[i].at.After(w.at) {
-			w = &evidence[i]
-		}
-	}
-	if w == nil || w.effort == "" {
-		return nil
-	}
-	for _, e := range evidence {
-		if e.at.Equal(w.at) && e.effort != w.effort {
-			return nil
-		}
-	}
-	return w
-}
-
 type comparisonEntry struct {
-	key      string // published ID, or "unlisted:" + display name
-	display  *string
-	model    *digest.Model // nil for a model the publication does not list
-	tokens   int64
-	lastAt   time.Time // the aggregates' latest observation, for the ranking's tie-break only
-	evidence []comparisonEvidence
-	latest   *comparisonEvidence
+	key     string // published ID, or "unlisted:" + display name
+	display *string
+	model   *digest.Model // nil for a model the publication does not list
+	tokens  int64
+	lastAt  time.Time // the aggregates' latest observation, for the ranking's tie-break only
+	latest  *comparisonEvidence
 }
 
 // cockpitComparisons computes the knob's comparison (arch K2) from one verified client publication (the same one
 // the public fields are converted from) and the admitted local history. Per range and scope ("all", or one verified
 // subscription) it ranks the models by their total tokens, taken from the full scoped aggregates (every thread once,
-// before any list is capped), and picks each model's current effort from live records only: the newest live record of a model
-// already listed there, when it reported an effort the model's published ladder has. Recorded history only ranks;
-// without a live record there is no baseline. The ★ recommendation never stands in, and dated fallback (≈) models are never observed. Then each
-// model and current effort gets one K1 comparison per published effort. Nil without a verified client publication or
-// local history.
+// before any list is capped), and picks each model's current effort: that of its newest exactly dated request
+// (cockpit_current_effort.go). Day totals only rank, and dated fallback (≈) models are never observed. Then each model
+// and current effort gets one K1 comparison per published effort. A scope without a current effort can use
+// FallbackLadders, which carry the public recommendation or just detents when there is no recommendation.
+// Nil without a verified client publication or local history.
 func cockpitComparisons(perf speed.PerfView, published *digest.Digest, sources map[string]bool, verified map[string]bool) *wire.CockpitEffortComparisons {
 	if published == nil || published.Source != digest.ComponentClient || published.PublicationID == "" || len(published.PublicationID) > 128 || !perf.OK {
 		return nil
@@ -101,7 +73,6 @@ func cockpitComparisons(perf speed.PerfView, published *digest.Digest, sources m
 	}
 	// Unpriced and listing one row: only the scoped model aggregates are read, and they are built before the cap.
 	u := view.UsageCappedWithProjectScopes(nil, 1, func(ref string) bool { return verified[ref] })
-	live := view.LiveSessions()
 	models := published.Models
 	resolve := func(raw, source string) (string, *string, *digest.Model) {
 		id := cockpitModelID(raw, source, models)
@@ -122,6 +93,8 @@ func cockpitComparisons(perf speed.PerfView, published *digest.Digest, sources m
 		}
 		return ""
 	}
+	live := view.LiveEvidence()
+	evidence := collectEffortEvidence(view, live, verified, resolve, trusted)
 	now := perf.Now
 	local := now.Local()
 	midnight := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, time.Local)
@@ -131,7 +104,7 @@ func cockpitComparisons(perf speed.PerfView, published *digest.Digest, sources m
 	}{{u.Today, 1}, {u.Recent7d, 7}, {u.Recent30d, 30}}
 	lists := make([][]comparisonScope, len(ranges))
 	for i, r := range ranges {
-		lists[i] = comparisonScopes(r.window, midnight.AddDate(0, 0, -(r.days-1)), now, live, verified, resolve, trusted)
+		lists[i] = comparisonScopes(r.window, midnight.AddDate(0, 0, -(r.days-1)), now, live, verified, resolve, evidence)
 	}
 	subscriptions := 0
 	for _, scopes := range lists {
@@ -151,22 +124,31 @@ func cockpitComparisons(perf speed.PerfView, published *digest.Digest, sources m
 					out.Truncated = true
 					continue
 				}
-				count := min(len(scope.entries), limit)
-				entry := wire.CockpitComparisonScope{Scope: scope.name, Models: make([]wire.CockpitComparisonModel, 0, count), OtherModels: len(scope.entries) - count}
-				for _, e := range scope.entries[:count] {
-					m := wire.CockpitComparisonModel{Model: e.key, Tokens: e.tokens}
-					if e.display != nil {
-						m.Model, m.ModelDisplay = "unknown", e.display
-					}
-					if e.model != nil && e.latest != nil && e.latest.effort != "" {
-						m.Current = &wire.CockpitCurrentEffort{Effort: e.latest.effort, Basis: "live", Source: e.latest.source, ObservedAt: e.latest.at.UTC()}
-						if key := [2]string{e.key, e.latest.effort}; !ladders[key] {
-							ladders[key] = true
-							out.Ladders = append(out.Ladders, cockpitEffortLadder(e.model, e.latest.effort))
+				list := func(entries []*comparisonEntry) []wire.CockpitComparisonModel {
+					entries = entries[:min(len(entries), limit)]
+					models := make([]wire.CockpitComparisonModel, 0, len(entries))
+					for _, e := range entries {
+						m := wire.CockpitComparisonModel{Model: e.key, Tokens: e.tokens}
+						if e.display != nil {
+							m.Model, m.ModelDisplay = "unknown", e.display
 						}
+						if e.latest != nil {
+							m.Current = &wire.CockpitCurrentEffort{Effort: e.latest.effort, Basis: e.latest.basis, Source: e.latest.source, ObservedAt: e.latest.at.UTC()}
+							if key := [2]string{e.key, e.latest.effort}; !ladders[key] {
+								ladders[key] = true
+								out.Ladders = append(out.Ladders, cockpitEffortLadder(e.model, e.latest.effort))
+							}
+						}
+						if key := [2]string{e.key, ""}; e.model != nil && len(e.model.Efforts) != 0 && !ladders[key] {
+							ladders[key] = true
+							out.FallbackLadders = append(out.FallbackLadders, cockpitFallbackLadder(e.model))
+						}
+						models = append(models, m)
 					}
-					entry.Models = append(entry.Models, m)
+					return models
 				}
+				entry := wire.CockpitComparisonScope{Scope: scope.name, Models: list(scope.entries), LiveModels: list(scope.live)}
+				entry.OtherModels = len(scope.entries) - len(entry.Models)
 				result = append(result, entry)
 			}
 			return result
@@ -179,6 +161,7 @@ func cockpitComparisons(perf speed.PerfView, published *digest.Digest, sources m
 			}
 			return a.Current < b.Current
 		})
+		sort.Slice(out.FallbackLadders, func(i, j int) bool { return out.FallbackLadders[i].Model < out.FallbackLadders[j].Model })
 		if b, err := json.Marshal(out); err == nil && len(b) <= cockpitComparisonBudget {
 			return out
 		}
@@ -196,13 +179,14 @@ func cockpitComparisons(perf speed.PerfView, published *digest.Digest, sources m
 type comparisonScope struct {
 	name    string
 	entries []*comparisonEntry
+	live    []*comparisonEntry // a live record in the range, no recorded usage there
 }
 
 // comparisonScopes builds one range's scopes, "all" first and then the verified subscriptions in reference order.
 // "all" holds the sessions bound to no subscription and every verified one; a session bound to an unverified
 // subscription is in no scope (its aggregates are never built). Tokens come only from the aggregates.
 func comparisonScopes(w speed.UsageWindow, from, now time.Time, live []speed.LiveSession, verified map[string]bool,
-	resolve func(raw, source string) (string, *string, *digest.Model), trusted func(m *digest.Model, effort, status string) string) []comparisonScope {
+	resolve func(raw, source string) (string, *string, *digest.Model), evidence effortEvidence) []comparisonScope {
 	scopes := map[string]map[string]*comparisonEntry{}
 	add := func(scope string, key speed.UsageModelKey, o speed.UsageModelObservation) {
 		id, display, m := resolve(key.Model, key.Source)
@@ -234,37 +218,41 @@ func comparisonScopes(w speed.UsageWindow, from, now time.Time, live []speed.Liv
 			add("all", key, o)
 		}
 	}
-	// The aggregates only rank: a day rollup dates no configuration (it gives every model of a thread's final day the
-	// thread's last turn), so recorded history never supplies a baseline (follow-up k2-history-baseline).
-	targetsOf := func(ref *string) []string {
-		if ref == nil || *ref == "" {
-			return []string{"all"}
-		}
-		if !verified[*ref] {
-			return nil
-		}
-		return []string{"all", *ref}
-	}
-	// The baseline comes only from live records, which date their thread's current configuration exactly, for models
-	// their scope already lists. A live record never adds a model or tokens: its thread's completed turns are in the
-	// aggregates, and an open turn is not yet measured.
+	// The aggregates only rank: a day rollup dates no configuration. A live record never adds tokens or enters the
+	// ranking (its thread's completed turns are in the aggregates, and an open turn is not yet measured); a model that
+	// has nothing else is kept apart, for the knob.
+	liveOnly := map[string]map[string]*comparisonEntry{}
 	for _, s := range live {
-		if s.LastAt.Before(from) || s.LastAt.After(now) {
+		id, display, m := resolve(s.Model, s.Source)
+		if id == "" || s.LastAt.Before(from) || s.LastAt.After(now) {
 			continue
 		}
-		id, _, m := resolve(s.Model, s.Source)
-		if m == nil {
-			continue
-		}
-		for _, scope := range targetsOf(s.SubscriptionRef) {
-			if entry := scopes[scope][id]; entry != nil {
-				entry.evidence = append(entry.evidence, comparisonEvidence{effort: trusted(m, s.Effort, s.EffortStatus), source: s.Source, at: s.LastAt})
+		for _, scope := range evidenceScopes(subscriptionOf(s), verified) {
+			if scopes[scope][id] != nil {
+				continue
+			}
+			if liveOnly[scope] == nil {
+				liveOnly[scope] = map[string]*comparisonEntry{}
+			}
+			if entry := liveOnly[scope][id]; entry == nil {
+				liveOnly[scope][id] = &comparisonEntry{key: id, display: display, model: m, lastAt: s.LastAt}
+			} else if s.LastAt.After(entry.lastAt) {
+				entry.lastAt = s.LastAt
 			}
 		}
 	}
-	for _, entries := range scopes {
-		for _, entry := range entries {
-			entry.latest = newestEffort(entry.evidence)
+	for scope := range liveOnly {
+		if scopes[scope] == nil {
+			scopes[scope] = map[string]*comparisonEntry{}
+		}
+	}
+	for _, lists := range []map[string]map[string]*comparisonEntry{scopes, liveOnly} {
+		for scope, entries := range lists {
+			for _, entry := range entries {
+				if entry.model != nil {
+					entry.latest = evidence.current(scope, entry.key, entry.lastAt)
+				}
+			}
 		}
 	}
 	names := make([]string, 0, len(scopes))
@@ -279,23 +267,28 @@ func comparisonScopes(w speed.UsageWindow, from, now time.Time, live []speed.Liv
 	}
 	out := make([]comparisonScope, 0, len(names))
 	for _, name := range names {
-		entries := make([]*comparisonEntry, 0, len(scopes[name]))
-		for _, entry := range scopes[name] {
-			entries = append(entries, entry)
-		}
-		sort.Slice(entries, func(i, j int) bool {
-			a, b := entries[i], entries[j]
-			if a.tokens != b.tokens {
-				return a.tokens > b.tokens
-			}
-			if !a.lastAt.Equal(b.lastAt) {
-				return a.lastAt.After(b.lastAt)
-			}
-			return a.key < b.key
-		})
-		out = append(out, comparisonScope{name: name, entries: entries})
+		out = append(out, comparisonScope{name: name, entries: ranked(scopes[name]), live: ranked(liveOnly[name])})
 	}
 	return out
+}
+
+// ranked: the entries by tokens, then the newest first.
+func ranked(models map[string]*comparisonEntry) []*comparisonEntry {
+	entries := make([]*comparisonEntry, 0, len(models))
+	for _, entry := range models {
+		entries = append(entries, entry)
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		a, b := entries[i], entries[j]
+		if a.tokens != b.tokens {
+			return a.tokens > b.tokens
+		}
+		if !a.lastAt.Equal(b.lastAt) {
+			return a.lastAt.After(b.lastAt)
+		}
+		return a.key < b.key
+	})
+	return entries
 }
 
 // cockpitEffortLadder: the model's published effort order and one K1 comparison per effort against current.
@@ -305,10 +298,13 @@ func cockpitEffortLadder(m *digest.Model, current string) wire.CockpitEffortLadd
 		if len(out.Efforts) == 32 {
 			break
 		}
-		c := digest.CompareEfforts(m, current, e.Effort)
 		out.Efforts = append(out.Efforts, e.Effort)
+		if current == "" {
+			continue
+		}
+		c := digest.CompareEfforts(m, current, e.Effort)
 		out.Targets = append(out.Targets, wire.CockpitEffortComparison{Effort: e.Effort, AbilityBaseline: c.AbilityBaseline, AbilityTarget: c.AbilityTarget,
-			AbilityDelta: c.AbilityDelta, AbilityRelative: c.AbilityRelative, AbilityPercent: c.AbilityPercent, CostCurrent: c.CostCurrent,
+			AbilityDelta: c.AbilityDelta, AbilityRelative: c.AbilityRelative, AbilityRatio: c.AbilityRatio, AbilityPercent: c.AbilityPercent, CostCurrent: c.CostCurrent,
 			CostTarget: c.CostTarget, CostRatio: c.CostRatio, TimeCurrent: c.TimeCurrent, TimeTarget: c.TimeTarget, SpeedRatio: c.SpeedRatio})
 	}
 	return out

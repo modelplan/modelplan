@@ -19,6 +19,10 @@ import ModelPlanResources
     init(store: EngineStore, cockpit: EngineCockpitCoordinator) { self.store=store; self.cockpit=cockpit }
     func consume(_ event: EngineClientEvent) async {
         await store.consume(event)
+        // A readers-off query may be refused before it supplies a display. Use the accepted rows summary.
+        let summary = store.snapshot.rows?.projection.rowsSummary
+        let text = summary?.state == .readersOff ? summary?.text : nil
+        cockpit.readersOffText = text.map { ["en": $0.en, "zh": $0.zh] }
         await cockpit.consume(event)
     }
 }
@@ -125,7 +129,6 @@ import ModelPlanResources
         }
         // D466: the cockpit page follows the app's shared news clock (and its first looks go back into it).
         if let coordinator = owner.coordinator {
-            coordinator.onTEReminderUnread = { [weak application] unread in application?.setTEStatusUnread(unread) }
             application.teHelpPageReady = { [weak coordinator] in coordinator?.presentedPageRendered == true }
             let onRenderVerified = coordinator.onRenderVerified
             coordinator.onRenderVerified = { [weak application] in
@@ -367,10 +370,10 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     /// The cockpit's own right-click menu: Settings…, Reset Position, Quota Gauges Size, Help.
     func makeContextMenu(page: CockpitWindowController?) -> NSMenu {
         let menu = CockpitContextMenu(language: appearance.locale == .en ? .english : .chinese, size: currentSize?(),
-            actions: .init(settings: { [weak self] in self?.settings?() },
+            actions: .init(settings: { [weak self, weak page] in if page?.deckInputOwned != true { self?.settings?() } },
                            resetPosition: { [weak page] in page?.resetPosition() },
                            help: { [weak page] in page?.showHelpMap() },
-                           setSize: { [weak self] in self?.setSize?($0) }))
+                           setSize: { [weak self, weak page] in if page?.deckInputOwned != true { self?.setSize?($0) } }))
         contextMenu = menu
         return menu.menu
     }
@@ -524,19 +527,35 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         #endif
         return page
     }
+    /// The shell of a TE page (P2-26): no preference or launch argument chooses it. Where the deck cannot be drawn the
+    /// window keeps the web shell, and the log says why, once per reason.
+    private func nativeDeck(_ appearance: CockpitAppearance, bundle: VerifiedCockpitBundle) -> NativeDeckMount? {
+        do {
+            let deck = try makeDeck(appearance, bundle)
+            deck.input.hapticsEnabled = { [weak self] in self?.teFeel.haptics == true }
+            return deck
+        } catch {
+            let reason = CockpitFailureLog.errorName(error)
+            if nativeDeckRefusals.insert(reason).inserted {
+                recordDeckRefusal("native-deck unavailable reason=\(reason) shell=web")
+            }
+            return nil
+        }
+    }
+    private(set) var nativeDeckRefusals = Set<String>()
+    /// Tests replace these to take a part away and to read the log.
+    var recordDeckRefusal: @MainActor (String) -> Void = { CockpitFailureLog.record($0) }
+    var makeDeck: @MainActor (CockpitAppearance, VerifiedCockpitBundle) throws -> NativeDeckMount = {
+        guard StaticDockPreviewHost.hasTEFont else { throw NativeDeckResources.Failure.font }
+        return try NativeDeckMount(appearance: $0, bundle: $1)
+    }
     func makePage(context: CockpitEngineContext, verified: VerifiedCockpitBundle) -> CockpitWindowController {
         let page=CockpitWindowController(bundle:verified,context:context,appearance:appearance,
             shellSession:shell,anchor:{ [weak self] in self?.anchor?() },
             statusScreen:{ [weak self] in self?.statusScreen?() },openPoint:{ [weak self] in self?.openPoint?() },
             systemSignals:systemSignals?())
-        if UserDefaults.standard.bool(forKey: "teNativeShell") {
-            page.hasSubscriptions = hasSubscriptions
-            page.makeNativeDeck = { [weak self] appearance in
-                guard let deck = NativeDeckMount.make(appearance: appearance, bundle: verified) else { return nil }
-                deck.input.hapticsEnabled = { [weak self] in self?.teFeel.haptics == true }
-                return deck
-            }
-        }
+        page.hasSubscriptions = hasSubscriptions
+        page.makeNativeDeck = { [weak self] in self?.nativeDeck($0, bundle: verified) }
         page.keepClearedPageAfterClose = coordinator?.prewarmEnabled == true
         page.ignitionFrame = { [weak self] in self?.ignitionFrame?() }
         page.widgetFrame = { [weak self] in self?.widgetFrame?() }
@@ -837,7 +856,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
             }
         case .openSettingsRow(let key):owner.settingsRow?(key)
         case .close:owner.coordinator?.requestClose()
-        case .detach,.putBack,.shutterToggle,.scopeSelect,.rangeSelect,.cautionAck,.teReminderUnread,.pinnedModels,.pluginsRunning,.pluginsEdit,.pluginClose,.newsLook,
+        case .detach,.putBack,.shutterToggle,.scopeSelect,.rangeSelect,.cautionAck,.unreadAck,.pinnedModels,.pluginsRunning,.pluginsEdit,.pluginClose,.newsLook,
              .glanceToDeck,.glanceOpenMember,.glanceEscape,.glanceDismiss,.glanceConsent:
             // The page owns shell controls; the coordinator validates and
             // consumes scope selection. An unexpected escape fails closed.
@@ -898,6 +917,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         // D695: the click that asks for the Deck may have started its close as an outside press. Take that close back in
         // this same turn: after the hops below it could have finished, and its end also cancels the open.
         if owner.coordinator?.closeCanBeUndone == true {
+            showTask?.cancel(); showTask = nil
             CockpitTimingLog.markClick()
             composition.dock.prepareForCockpit()
             activate()
@@ -934,6 +954,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     func requestClose() {
         DiagnosticsLog.shared.info("cockpit", "close requested pageOpened=\(pageOpened)")
         recovery.cancelPresentation()
+        showTask?.cancel(); showTask = nil
         if pageOpened { owner.coordinator?.requestClose() } else { hide() }
     }
     func render() { fallback?.render() } // typed event delivery itself owns WK display.

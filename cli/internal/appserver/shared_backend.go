@@ -133,7 +133,8 @@ func NewSharedBackend(config SharedConfig) (*SharedBackend, error) {
 	b := &SharedBackend{config: config, resetMemo: resetevents.NewMemo(), fallbackMemo: resetevents.NewMemo(),
 		changes: make(chan struct{}, 1), watchWake: make(chan struct{}, 1)}
 	if !config.ReadOnly {
-		_ = consent.RetryCleanup(consent.Path(), config.Cleanup)
+		// The watch loop retries owed erasures as soon as Serve starts. Waiting for
+		// them here would add a separate lock deadline for each scope to initialize.
 		// Engine-start migration: apply D240 (and close what v0.5.60's grant left open) before
 		// any view or automatic refresh can admit a later-installed tool's runtime reader.
 		b.allowLaterLocalLogs(context.Background())
@@ -141,7 +142,7 @@ func NewSharedBackend(config SharedConfig) (*SharedBackend, error) {
 	return b, nil
 }
 func (b *SharedBackend) Capabilities() []string {
-	caps := []string{"rows", "consent", "credentials", "diagnostics", "refreshDecisionsV1", CapabilityWindowSources, CapabilityCockpitDetailsV1, CapabilityAccountTodayV1, CapabilityCockpitForecastV1, CapabilityForecastProducerV1, CapabilityCockpitHistoryV1, CapabilityCockpitModelsV1, CapabilityCockpitSessionsV1, CapabilityCockpitPeaksV1, CapabilityCockpitPeakCalendarV1, CapabilityAPIAccountsV1, CapabilityWindowDeadlinesV1}
+	caps := []string{"rows", "consent", "credentials", "diagnostics", "refreshDecisionsV1", CapabilityWindowSources, CapabilityCockpitDetailsV1, CapabilityAccountTodayV1, CapabilityCockpitForecastV1, CapabilityForecastProducerV1, CapabilityCockpitHistoryV1, CapabilityCockpitModelsV1, CapabilityCockpitSessionsV1, CapabilityCockpitPeaksV1, CapabilityCockpitPeakCalendarV1, CapabilityAPIAccountsV1, CapabilityWindowDeadlinesV1, CapabilityQuotaDisplayV1}
 	if b.config.ResetPublication != nil {
 		caps = append(caps, CapabilityResetEvents, CapabilityResetEventLinksV1)
 	}
@@ -260,8 +261,10 @@ func (b *SharedBackend) allowLaterLocalLogs(ctx context.Context) {
 	if len(scopes) == 0 {
 		request = "d240-close-later-%d"
 	}
-	_, _ = b.Grant(ctx, wire.ConsentGrantParams{RequestID: fmt.Sprintf(request, state.Generation), ExpectStoreEpoch: state.StoreEpoch,
-		ExpectGeneration: state.Generation, TextVersion: consent.TextVersion, Allow: scopes, Deny: deny})
+	// Persist the scope changes before exposing the view. Any erasure they owe is
+	// picked up by the watch loop, alongside cleanup owed from earlier launches.
+	_, _ = b.grant(ctx, wire.ConsentGrantParams{RequestID: fmt.Sprintf(request, state.Generation), ExpectStoreEpoch: state.StoreEpoch,
+		ExpectGeneration: state.Generation, TextVersion: consent.TextVersion, Allow: scopes, Deny: deny}, nil)
 }
 
 func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.Ticket, changed bool) View {
@@ -335,6 +338,11 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 	if !changed {
 		if selections, err := quota.SelectionsWithAdmission(p, admission); err == nil {
 			for _, selected := range selections {
+				// A disabled connection can coexist with an outstanding legacy
+				// erasure. Let the row report that obligation ahead of the route veto.
+				if admission.CleanupPending(selected.Provider) {
+					continue
+				}
 				// Codex has a dedicated runtime reader outside the generic native
 				// reader registry. Its absence from that registry is not a veto of
 				// the separately admitted runtime or local-history routes.
@@ -495,6 +503,7 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 	// Evaluation time is not a displayed fact; keeping it would make every
 	// otherwise identical backend view look changed to rows subscribers.
 	report.EvaluatedAt = time.Time{}
+	facts.FirstRunUsage = firstRunUsage(facts.Scopes)
 	return View{QuotaReport: report, PublicModels: publicModels, PublicCheckedAt: publicCheckedAt, PublicSpeedTiers: publicSpeedTiers, PublicMultipliers: publicMultipliers, Stamp: stampOf(admission.Fence()), Projection: projection, ActivityObserved: b.config.Activity != nil, ResetEvents: resetEvents, DroppedResetConfirmations: droppedResetConfirmations, Consent: facts, Scopes: scopes, Diagnostics: diagnostics, Health: health, accountTodayDeadline: todayDeadline}
 }
 
@@ -516,6 +525,12 @@ func (b *SharedBackend) paths(admission consent.Admission) quota.Paths {
 }
 
 func (b *SharedBackend) Grant(ctx context.Context, p wire.ConsentGrantParams) (GrantResult, error) {
+	return b.grant(ctx, p, func(scope string, forget bool) error {
+		return b.config.Cleanup(scope, forget, nil)
+	})
+}
+
+func (b *SharedBackend) grant(ctx context.Context, p wire.ConsentGrantParams, cleanup func(string, bool) error) (GrantResult, error) {
 	if err := ctx.Err(); err != nil {
 		return GrantResult{}, err
 	}
@@ -565,7 +580,7 @@ func (b *SharedBackend) Grant(ctx context.Context, p wire.ConsentGrantParams) (G
 			}
 		}
 		return record, nil
-	}, Cleanup: func(scope string, forget bool) error { return b.config.Cleanup(scope, forget, nil) }})
+	}, Cleanup: cleanup})
 	if err != nil && !receipt.Committed {
 		return GrantResult{}, grantError(err)
 	}

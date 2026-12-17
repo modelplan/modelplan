@@ -84,7 +84,6 @@ test("visualState: only a green run with a visual job is judged", () => {
   const bind = V.bindPr(H, { declared: [], present: false, accepted: false }, BASE);
   assert.equal(V.visualState({ run: run({ head_sha: H }), job, annotations: undefined }, bind).state, "failure");
   assert.equal(V.visualState({ run: run({ head_sha: H }), job, annotations: record() }, bind).state, "success");
-  assert.equal(V.visualRun([run({ id: 1 }), run({ id: 5 }), { ...run({ id: 9 }), path: ".github/workflows/ci.yml" }]).id, 5);
 });
 
 // ---- rules.mjs wiring ----

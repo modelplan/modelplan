@@ -126,12 +126,6 @@ export function judgeVisual(record, { declared = [], present = false, accepted =
   return { state: "failure", why: `visual change outside declared areas (${decl}): ${outside.join("; ")}${unk}; declare Visual-change: <area> or VISUAL-ACCEPT @ head`, outside };
 }
 
-// The latest run of the visual workflow among runs (already scoped to the PR or the group), or null.
-export function visualRun(runs, scope = () => true) {
-  return (runs ?? []).filter((r) => String(r.path ?? "").split("@")[0] === VISUAL_WORKFLOW && scope(r)
-    && !(r.status === "completed" && r.conclusion === "action_required")).sort((a, b) => b.id - a.id)[0] ?? null;
-}
-
 // The gate's visual state. visual: { run, job, annotations, expectedBase } as evaluate.mjs read it (job = the run's `visual`
 // job). bind(meta, run) ties the report to the comparison the gate computes now (bindPr / bindGroup) and returns
 // { state, problem } on a mismatch or the declaration to judge against: { declared, present, accepted }.

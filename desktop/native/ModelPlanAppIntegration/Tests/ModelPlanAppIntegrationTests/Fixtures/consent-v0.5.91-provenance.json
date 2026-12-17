@@ -1,0 +1,26 @@
+{
+  "command": [
+    "consent",
+    "--json"
+  ],
+  "syntheticHomeOnly": true,
+  "ownerHomeDenied": true,
+  "networkDenied": true,
+  "allReadersOff": true,
+  "capturePlatform": "linux_arm64",
+  "sourceRelease": "https://github.com/modelplan/modelplan/releases/tag/v0.5.91",
+  "sourceCommit": "edf364a4b0701fcb0d63883cada811b1bd5b31d2",
+  "sourceArchiveSHA256": "dc46cdeb465587a1882259df0ec89be10d0903bf1e4eb1dd81be57e240e3062d",
+  "rawSourceHelperSHA256": "69ca44896735f7b5891b5ebac81d43434de4048568f05c10ea1b3c2a31ae0776",
+  "outputSHA256": "4189d3aab1b0ee2d71b5363e7c521890b7d746f1cb1775b7bc0a3de8dbcd490f",
+  "bytes": 3602,
+  "exit": 0,
+  "isolation": {
+    "filesystem": "Landlock limited filesystem access to an isolated synthetic home and the verified executable. The environment was cleared with PATH empty and readers, history and CodexBar off.",
+    "network": "seccomp denied socket, socketpair and connect. An IPv4 socket probe returned EPERM before each capture.",
+    "outsideDirectoryReadDenied": true,
+    "networkSocketDenied": true
+  },
+  "purpose": "Complete released CLI contract fixture from synthetic metadata.",
+  "cliVersion": "0.5.91"
+}

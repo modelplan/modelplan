@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import {withinIdBound} from './caution-ack.js';
-import { definitions, type WireCockpitData } from '../generated/wire.js';
+import { definitions, type WireCockpitData, type WireText } from '../generated/wire.js';
 import { definitions as hardwareDefinitions, type HardwareFrame, type HardwareInput } from '../generated/hardware.js';
 import {websiteFields} from './website-link.js';
 import { conforms, exact, parseMessage, record } from './schema.js';
@@ -20,7 +20,7 @@ export type LiveAppearance = Appearance;
 export type Skin = 'graphite'|'grey';
 const validSkin=(value:unknown):boolean=>value===undefined||value==='graphite'||value==='grey';
 /** CKP-SHELL-50: `range` is the app's time range, sent with every shell (absent only from an older host: 7d). */
-export interface ShellState { readonly profile:'open'|'closed'; readonly attached:boolean; readonly forcedClosed:boolean; readonly tier:'tall'; readonly scope:string; readonly scopeRevision?:number; readonly range?:CockpitRange; readonly refreshing?:boolean; readonly busy?:boolean; readonly updateAvailable?:boolean }
+export interface ShellState { readonly profile:'open'|'closed'; readonly attached:boolean; readonly forcedClosed:boolean; readonly tier:'tall'; readonly scope:string; readonly scopeRevision?:number; readonly range?:CockpitRange; readonly refreshing?:boolean; readonly busy?:boolean; readonly updateAvailable?:boolean; readonly readersOffText?:WireText }
 export type PageAction = 'chooseSetup'|'openSettings'|'openSettingsSubscriptions'|'openSettingsRow'|'openSettingsUpdate'|'openHistory'|'close'|'detach'|'putBack'|'shutterToggle'|'scopeSelect'|'rangeSelect'|'openField'|'openWebsite'|'retryReadings'|'refreshMember'|'deckConsent'|'deckDetent'|'deckTape'|'teTourDone'|'teCheckUpdates'|'openReaderPermissions'|'glanceToDeck'|'glanceOpenMember'|'glanceEscape'|'glanceDismiss'|'glanceConsent';
 export interface Header extends Context { readonly version:2; readonly pageId:string; readonly requestId:string; readonly sequence:string }
 export type HostMessage = Header & (
@@ -82,7 +82,7 @@ export interface CockpitView {
   render(data:WireCockpitData,now:number):void;
   clear():void;
   nextDeadline():number|null;
-  tick(now:number):void;
+  tick(now:number, reason?: Extract<HostMessage, {type:'tick'}>['reason']):void;
   /** Review 11-24 #11: ends an expired history hold at once; every accepted host message calls it first, so no redraw or reveal shows held history past its end. */
   expire?(now:number):void;
   active(active:boolean,now?:number):void;
@@ -148,11 +148,13 @@ function message(raw:string,quarantined?:(data:unknown)=>boolean,refused?:(data:
   // D244: the saved member order is member keys only, at most 256, no repeats.
   const validOrder=(v:unknown):boolean=>Array.isArray(v)&&v.length>0&&v.length<=256&&v.every(k=>k!=='all'&&validScope(k))&&new Set(v).size===v.length;
   const shellFields = ['profile','attached','forcedClosed','tier','scope'];
-  const optionalShellFields = ['range','refreshing','busy','updateAvailable','scopeRevision'];
+  const optionalShellFields = ['range','refreshing','busy','updateAvailable','scopeRevision','readersOffText'];
   const validShell = (v:unknown):boolean => record(v) && exact(v, [...shellFields, ...optionalShellFields.filter(key => Object.hasOwn(v,key))]) &&
     (v.range===undefined || isCockpitRange(v.range)) &&
     (v.refreshing===undefined || typeof v.refreshing==='boolean') &&
     (v.busy===undefined || typeof v.busy==='boolean') &&
+    (v.readersOffText===undefined || (record(v.readersOffText) && exact(v.readersOffText,['en','zh']) &&
+      [v.readersOffText.en,v.readersOffText.zh].every(text=>typeof text==='string' && text.length>0 && text.length<=256))) &&
     (v.updateAvailable===undefined || typeof v.updateAvailable==='boolean') &&
     (v.scopeRevision===undefined || (typeof v.scopeRevision==='number' && Number.isSafeInteger(v.scopeRevision) && v.scopeRevision>0)) &&
     (v.profile==='open' || v.profile==='closed') && typeof v.attached==='boolean' &&
@@ -305,7 +307,7 @@ export class CockpitBridge {
         this.hiddenMembers=new Set(m.hiddenMembers??[]);this.scopeMembers=new Set([...this.allScopeMembers].filter(id=>!this.hiddenMembers.has(id)));
         this.sequence=BigInt(m.sequence);this.reportDeadline(m.requestId);return true;
       case 'shell': {
-        const shell:ShellState={profile:m.profile,attached:m.attached,forcedClosed:m.forcedClosed,tier:m.tier,scope:m.scope,...(m.range!==undefined?{range:m.range}:{}),...(m.refreshing!==undefined?{refreshing:m.refreshing}:{}),...(m.busy!==undefined?{busy:m.busy}:{}),...(m.updateAvailable!==undefined?{updateAvailable:m.updateAvailable}:{}),...(m.scopeRevision!==undefined?{scopeRevision:m.scopeRevision}:{})};
+        const shell:ShellState={profile:m.profile,attached:m.attached,forcedClosed:m.forcedClosed,tier:m.tier,scope:m.scope,...(m.range!==undefined?{range:m.range}:{}),...(m.refreshing!==undefined?{refreshing:m.refreshing}:{}),...(m.busy!==undefined?{busy:m.busy}:{}),...(m.updateAvailable!==undefined?{updateAvailable:m.updateAvailable}:{}),...(m.scopeRevision!==undefined?{scopeRevision:m.scopeRevision}:{}),...(m.readersOffText!==undefined?{readersOffText:m.readersOffText}:{})};
         try {this.view.shell(shell);} catch {return this.no('shell.view');}
         this.shellState=shell;this.sequence=BigInt(m.sequence);return true;
       }
@@ -341,7 +343,7 @@ export class CockpitBridge {
       case 'tick':
         if(!this.isVisible())return this.no(this.hidden?'tick.documentHidden':'tick.notVisible');
         if(!this.hasDisplay||this.cleared)return this.no('tick.noDisplay');
-        try {this.view.tick(Number(m.nowUnixMs));} catch {return this.no('tick.view');}
+        try {this.view.tick(Number(m.nowUnixMs), m.reason);} catch {return this.no('tick.view');}
         this.sequence=BigInt(m.sequence);this.reportDeadline(m.requestId);return true;
       case 'hardware':
         if(!this.view.hardware)return this.no('hardware.off');
@@ -414,9 +416,10 @@ export class CockpitBridge {
     if(!this.isActive()) {this.pendingAck=ids;return false;}
     this.pendingAck=null;this.emit('action',this.requestId(),{action:'cautionAck',ids});return true;
   }
-  reportReminderUnread(unread: boolean): boolean {
-    if (!this.isVisible() || this.cleared) return false;
-    this.emit('action', this.requestId(), { action: 'teReminderUnread', key: unread ? 'yes' : 'no' });
+  acknowledgeUnread(ids: string[]): boolean {
+    if (!this.isActive() || !this.hasDisplay || this.cleared || !ids.length || ids.length > 128 ||
+        new Set(ids).size !== ids.length || ids.some(id => id.length !== 32 || !/^[a-f0-9]{32}$/.test(id))) return false;
+    this.emit('action', this.requestId(), { action: 'unreadAck', ids });
     return true;
   }
   /** b8-owner-55: the tools the host last named as detected (`detected`); `openSettingsRow` may name only these. */

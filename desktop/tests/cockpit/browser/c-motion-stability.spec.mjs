@@ -57,8 +57,7 @@ test('MOT-2.3-13 cockpit leg: no spring, bounce or liquid timing',async({page})=
  expect(timing.length).toBeGreaterThan(20);
  expect(timing.filter(t=>t.includes('cubic-bezier')).length).toBeGreaterThan(0);
  const overshoot=timing.filter(t=>[...t.matchAll(/cubic-bezier\(([^)]*)\)/g)].some(m=>{const [,y1,,y2]=m[1].split(',').map(Number);return y1<0||y1>1||y2<0||y2>1;}));
- // D696 specifies this single overshooting settle for the TE dial pointer.
- const detentTiming='cubic-bezier(0.3, 1.35, 0.5, 1)';
- expect(overshoot).toEqual([`#cockpit.te-deck --te-knob-motion 140ms ${detentTiming}`]);
+ // The signed knob addendum (section 2, step 5) replaced the overshooting settle of D696: 116 ms, monotone ease-out, no swing back (D696/D697 test the value).
+ expect(overshoot).toEqual([]);
  expect(timing.filter(t=>/\bspring\b|\bbounce\b|\blinear\(/.test(t))).toEqual([]);
 });

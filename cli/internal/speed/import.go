@@ -83,6 +83,16 @@ type RetryFile struct {
 // (zcode.go); the others are log files.
 var importSources = []string{"claude-code", "codex", "zcode"}
 
+// ImportsHistoryScope reports whether the importer has a reader for this scope.
+func ImportsHistoryScope(scope string) bool {
+	for _, source := range importSources {
+		if sourceScope(source) == scope {
+			return true
+		}
+	}
+	return false
+}
+
 // RetryKey is the ledger's identity of an unreadable log.
 func RetryKey(path string) string {
 	h := sha256.Sum256([]byte(path))

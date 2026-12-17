@@ -289,14 +289,28 @@ func collectCopilot(ctx context.Context, _ *http.Client, cache string, now time.
 	s.AttemptAt = now.UTC()
 	s.NextAt = now.Add(5 * time.Minute).UTC()
 	s.LoginGeneration = access.LoginGeneration
+	undo := restoreUnsentCheckpoint(copilotStatePath(cache), 128<<10, &copilotAttempts, cache, now, s)
 	if !publishReaderCache(access.Publish, func() bool { return saveCopilotState(cache, s) }) {
 		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: "Copilot attempt gate unavailable"}
 	}
 	copilotAttempts.Store(cache, now)
+	ctx, sent := trackReadingDispatch(ctx)
+	if _, blocked := copilotAdmission(ctx); blocked != "" || ctx.Err() != nil {
+		undo()
+		reason := runtimeReadStopReason(ctx, blocked)
+		return codexbarEntry{Status: "error", ErrorCode: reason, ObservedAt: now.UTC(), Error: copilotNext(reason)}
+	}
 	e := fetchCopilot(ctx, nil, "local", "", now)
 	// CLIJIT cancels in-flight reads on revocation. Never republish their result.
 	if _, blocked := copilotAdmission(ctx); ctx.Err() != nil || blocked != "" {
-		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: copilotNext("consent_required")}
+		reason := runtimeReadStopReason(ctx, blocked)
+		code := reason
+		if !sent.Load() {
+			undo()
+		} else if blocked != "" {
+			code = ""
+		}
+		return codexbarEntry{Status: "error", ErrorCode: code, ObservedAt: now.UTC(), Error: copilotNext(reason)}
 	}
 	if e.Status == "ok" {
 		// The runtime does not verify account continuity across successful replies.
@@ -321,6 +335,9 @@ func collectCopilot(ctx context.Context, _ *http.Client, cache string, now time.
 		s.Availability = copilotAvailability(e.Status, s.ErrorCode)
 	}
 	if !publishReaderCache(access.Publish, func() bool { return saveCopilotState(cache, s) }) {
+		if _, blocked := copilotAdmission(ctx); !sent.Load() && (blocked != "" || ctx.Err() != nil) {
+			undo()
+		}
 		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: "Copilot result cache unavailable"}
 	}
 	return copilotCachedEntry(s, now, access.LoginGeneration)

@@ -3,6 +3,7 @@ package quota
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -69,7 +70,11 @@ func AppendReportRows(in *rows.Input, report Report, declaredOnly bool) {
 			in.Sources = append(in.Sources, rows.SourceState{ToolID: tool, Source: source.Source, Status: source.Status, ErrorCode: source.ErrorCode})
 		}
 	}
-	for index, account := range report.Accounts {
+	accounts := report.Accounts
+	if len(report.expiredAccounts) != 0 {
+		accounts = slices.Concat(accounts, report.expiredAccounts)
+	}
+	for index, account := range accounts {
 		tool := rows.CanonicalTool(account.Source)
 		declared := ""
 		route := RouteForSource(account.Source)
@@ -91,6 +96,7 @@ func AppendReportRows(in *rows.Input, report Report, declaredOnly bool) {
 		}
 		profileKey := fmt.Sprintf("report:%s:%d", account.Source, index)
 		value := rows.AccountInput{ToolID: tool, DeclaredPlanID: declared, ProfileKey: profileKey, Source: account.Source, Route: route, PlanID: account.Plan, Beta: account.Beta}
+		value.ExpiredQuotaReading = account.expiredQuotaReading || expiredQuotaWindows(account.Windows, account.ObservedAt, in.Now, account.Pool, false)
 		if account.sourceDetail == string(rows.SourceDetailCLI) {
 			value.SourceDetail = rows.SourceDetailCLI
 		}

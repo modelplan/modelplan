@@ -597,6 +597,9 @@ func fetchZCodeLogin(ctx context.Context, c *http.Client, source ZaiConfigSource
 	}
 	login.store, login.material = nil, ""
 	e = fetchZCodeLoginAs(ctx, c, source, login, now)
+	if e.Status == "ok" {
+		e.Region = login.region
+	}
 	e.zcodeGeneration, e.zcodeAccount = generation, account
 	return e
 }

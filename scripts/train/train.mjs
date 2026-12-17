@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: MIT
 // D587 WP2 (merge-pipeline-v3.md "Main train and build proof"). train.yml runs every Mac leg of policy.json on one main
 // commit at a time (pushes coalesce: the running train finishes, the newest pending push replaces older pending ones):
-// the owner-Mac legs through the pinned trusted-mac.yml and every GitHub-hosted macOS leg of hosted.mjs by calling its
-// own workflow (job "hosted-<workflow file stem>"), all at the train commit in one run.
+// owner legs use the pinned trusted-mac.yml. Hosted legs run in called workflows or as named steps on shared Macs.
 // train-ok.yml runs this file from main after every train, and:
 //   - judges each recent train run from GitHub's own job records (never from a status anyone could post);
 //   - publishes the check run "train-ok" on the train commit (success / failure / in progress / neutral) with the
@@ -28,6 +27,7 @@ import { spawnSync } from "node:child_process";
 import { client } from "../merge-gates/github.mjs";
 import { HOSTED_MAC_LEGS, HOSTED_RUNNER_GROUP, unassignedGroup } from "../merge-gates/hosted.mjs";
 import { FALLBACK_LEGS, fallbackName, hostedMatch, isCapacityMiss, readCapacity, stem } from "./fallback.mjs";
+import { SHARED_MAC_LEGS, sharedMacJobs } from "./shared-mac.mjs";
 export { stem };
 
 const POLICY_TEXT = readFileSync(new URL("./policy.json", import.meta.url), "utf8");
@@ -60,10 +60,10 @@ export const TRAIN_NOT_APPLICABLE = Object.freeze([]);
 export function hostedLegs() {
   return HOSTED_MAC_LEGS.filter((l) => !TRAIN_NOT_APPLICABLE.includes(stem(l.workflow))).map((l) => ({ key: stem(l.workflow) + ":" + l.key, caller: "hosted-" + stem(l.workflow), name: l.name, runner: "any" }));
 }
-export function allLegs(policy = POLICY) {
+export function allLegs(policy = POLICY, shared = false) {
   const owner = policy.legs.map((l) => ({ ...l, match: (j) => j.name === l.job }));
-  const hosted = policy.hostedMain ? hostedLegs().map((l) => ({ ...l, job: l.caller + " / " + l.name.source,
-    fallback: FALLBACK_LEGS[l.key], match: (j) => hostedMatch(j, l.caller, l.name) })) : [];
+  const hosted = hostedLegs().filter((l) => policy.hostedMain || (shared && policy.sharedMain && SHARED_MAC_LEGS[l.key])).map((l) => ({ ...l, job: l.caller + " / " + l.name.source,
+    fallback: FALLBACK_LEGS[l.key], match: (j) => hostedMatch(j, l.caller, l.name) }));
   return [...owner, ...hosted];
 }
 
@@ -81,12 +81,14 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
     return v;
   }
   if (run.status !== "completed") { v.state = "pending"; v.reasons.push("train run " + run.id + " is " + run.status); return v; }
-  const legs = allLegs(policy);
+  jobs = sharedMacJobs(jobs ?? []);
+  carried = sharedMacJobs(carried);
+  const legs = allLegs(policy, [...jobs, ...carried].some((j) => j.shared));
   const attempt = (j) => j.run_attempt === undefined || j.run_attempt === run.run_attempt;
-  const current = (jobs ?? []).filter(attempt);
+  const current = jobs.filter(attempt);
   const legJobs = current.filter((j) => legs.some((l) => l.match(j)));
   // A leg started only if GitHub assigned it a runner: skipped and never-assigned jobs carry timestamps too.
-  const started = legJobs.some((j) => !!j.runner_name);
+  const started = legJobs.some((j) => !!j.runner_name || isCapacityMiss(j, capacity.notes));
   if (run.conclusion === "cancelled" && !started) {
     v.reasons.push("coalesced or cancelled before any leg started");
     return v;
@@ -94,7 +96,7 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
   // The plan job is the switch (MAIN_TRAIN): without a green plan no leg could start, so the run is no train at all.
   const carry = (match) => {
     const earlier = (carried ?? []).filter((j) => match(j) && Number.isSafeInteger(j.run_attempt) && j.run_attempt < run.run_attempt).sort((a, b) => b.run_attempt - a.run_attempt)[0];
-    return earlier && earlier.head_sha === sha && earlier.status === "completed" && earlier.conclusion === "success" ? earlier : null;
+    return earlier && earlier.head_sha === sha && earlier.status === "completed" && earlier.conclusion === "success" && !earlier.outsideChecks ? earlier : null;
   };
   const plan = current.find((j) => j.name === policy.planJob) ?? carry((j) => j.name === policy.planJob);
   if (!plan || plan.conclusion !== "success") {
@@ -102,8 +104,12 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
     v.reasons.push("plan job " + (plan ? plan.conclusion : "missing"));
   }
   v.state = "fail";
+  const failedJobs = new Set(current.filter((j) => j.outsideChecks).map((j) => j.shared));
+  for (const job of failedJobs) {
+    v.failed.push({ key: job, cls: "infrastructure", why: "shared job failed outside its named checks" });
+  }
   for (const leg of legs) {
-    const found = (jobs ?? []).filter(leg.match);
+    const found = jobs.filter(leg.match);
     let mine = found.filter(attempt);
     const row = { key: leg.key, job: leg.job, runner: null, conclusion: null, attempt: run.run_attempt, id: null };
     v.legs.push(row);
@@ -114,7 +120,8 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
     }
     let j = mine[0];
     let runner = leg.runner;
-    if (leg.caller && j.head_sha === sha && isCapacityMiss(j, capacity.notes)) {
+    if (j.shared) row.job = j.shared + " / " + SHARED_MAC_LEGS[leg.key].step;
+    if (j.head_sha === sha && isCapacityMiss(j, capacity.notes)) {
       const substitutes = leg.fallback && capacity.tasks.has(leg.fallback)
         ? current.filter((job) => job.run_attempt === run.run_attempt && job.name === fallbackName(leg.fallback) && job.conclusion !== "skipped")
         : [];
@@ -134,6 +141,7 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
       }
     }
     Object.assign(row, { runner: where(j), conclusion: j.conclusion, id: j.id, url: j.html_url ?? null });
+    if (j.invalid) { v.failed.push({ key: leg.key, cls: "infrastructure", why: "invalid shared hosted Mac evidence" }); continue; }
     if (j.head_sha && j.head_sha !== sha) { v.failed.push({ key: leg.key, cls: "infrastructure", why: "ran at " + j.head_sha }); continue; }
     if (j.status !== "completed") { v.failed.push({ key: leg.key, cls: "infrastructure", why: "job " + j.status + " in a completed run" }); continue; }
     if (j.conclusion === "skipped") { v.failed.push({ key: leg.key, cls: "missing", why: "skipped" }); continue; }
@@ -143,7 +151,7 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
       continue;
     }
     // A failure on a runner the policy does not accept (a hosted fallback refusing the leg) is not a product result.
-    v.failed.push({ key: leg.key, cls: j.conclusion === "failure" && admitted ? "product" : "infrastructure", why: j.conclusion + " on " + where(j) });
+    v.failed.push({ key: leg.key, cls: j.conclusion === "failure" && admitted ? "product" : "infrastructure", why: j.conclusion + " on " + where(j), ...(j.shared ? { shared: true, step: j.step } : {}) });
   }
   if (!v.reasons.length) {
     if (!v.failed.length) v.state = "pass";

@@ -9,10 +9,23 @@ import WebKit
   func place(in bounds: CGRect, scale: CGFloat)
   func update(_ appearance: CockpitAppearance)
   var nextPointer: () -> Int { get set }
+  var ownsDeckInput: Bool { get }
   func routeKey(_ event: NSEvent) -> Bool
   func setInputSuspended(_ suspended: Bool)
   func pointerPressed()
   func clear()
+}
+
+public extension CockpitDeckMount {
+  var ownsDeckInput: Bool { false }
+}
+
+/// An AppKit sheet takes input before the page or the hull can handle it.
+@MainActor extension NSWindow {
+  public var hasDeckInputSheet: Bool {
+    attachedSheet != nil || NSApp?.keyWindow?.sheetParent != nil ||
+      (NSApp?.modalWindow).map { $0 !== self } == true
+  }
 }
 
 /// Coordinates in the shared layout have a top-left origin.
