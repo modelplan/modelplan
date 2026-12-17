@@ -4,9 +4,10 @@ import Foundation
 @_spi(DockResourceChecks) public enum TEWidgetActivityLamp {
     /// Match the Deck and Glance keyframe segments at the same Unix time.
     public static func opacity(at time: TimeInterval) -> Double {
-        let duration = 2.8
+        let duration = 4.0
+        let rise = 1.6
         let phase = time.truncatingRemainder(dividingBy: duration)
-        let distance = min(phase, duration - phase) / (duration / 2)
+        let distance = phase < rise ? phase / rise : (duration - phase) / (duration - rise)
         // Invert x(t) for cubic-bezier(.45, 0, .55, 1), then read y(t).
         var low = 0.0, high = 1.0
         for _ in 0..<16 {
@@ -16,6 +17,6 @@ import Foundation
             if x < distance { low = t } else { high = t }
         }
         let t = (low + high) / 2
-        return 1 - 0.65 * t * t * (3 - 2 * t)
+        return 0.35 + 0.65 * t * t * (3 - 2 * t)
     }
 }

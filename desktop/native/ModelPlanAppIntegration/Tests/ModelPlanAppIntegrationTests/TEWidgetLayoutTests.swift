@@ -99,11 +99,13 @@ final class TEWidgetLayoutTests: XCTestCase {
     }
 
     func testD24ActivityLampFollowsTheWebKeyframes() {
-        XCTAssertEqual(TEWidgetActivityLamp.opacity(at: 0), 1, accuracy: 0.0001)
-        XCTAssertEqual(TEWidgetActivityLamp.opacity(at: 1.4), 0.35, accuracy: 0.0001)
-        XCTAssertEqual(TEWidgetActivityLamp.opacity(at: 2.8), 1, accuracy: 0.0001)
-        XCTAssertEqual(TEWidgetActivityLamp.opacity(at: 0.35), 0.921900, accuracy: 0.0001)
-        XCTAssertEqual(TEWidgetActivityLamp.opacity(at: 0.35), TEWidgetActivityLamp.opacity(at: 3.15), accuracy: 0.0001)
+        XCTAssertEqual(TEWidgetActivityLamp.opacity(at: 0), 0.35, accuracy: 0.0001)
+        XCTAssertEqual(TEWidgetActivityLamp.opacity(at: 1.6), 1, accuracy: 0.0001)
+        XCTAssertEqual(TEWidgetActivityLamp.opacity(at: 4), 0.35, accuracy: 0.0001)
+        XCTAssertEqual(TEWidgetActivityLamp.opacity(at: 0.4), 0.4281, accuracy: 0.0001)
+        XCTAssertEqual(TEWidgetActivityLamp.opacity(at: 0.8), 0.675, accuracy: 0.0001)
+        XCTAssertEqual(TEWidgetActivityLamp.opacity(at: 2.8), 0.675, accuracy: 0.0001)
+        XCTAssertEqual(TEWidgetActivityLamp.opacity(at: 4.4), TEWidgetActivityLamp.opacity(at: 0.4), accuracy: 0.0001)
     }
 
     func testD678TileSizesGroupingAndOverflow() {

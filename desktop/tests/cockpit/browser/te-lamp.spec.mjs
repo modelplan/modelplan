@@ -32,7 +32,7 @@ for (const [form, theme] of [['deck', 'day'], ['deck', 'night'], ['glance', 'day
       const lamp = document.querySelector(selector);
       const animation = lamp?.getAnimations()[0];
       const elapsed = document.timeline.currentTime - animation?.startTime;
-      return { ok, error: Math.abs(elapsed - Date.now() % 2800) };
+      return { ok, error: Math.abs(elapsed - Date.now() % 4000) };
     }, { message: send('display', { data }), selector });
     expect(sample.ok).toBe(true);
     expect(sample.error).toBeLessThan(5);
@@ -40,11 +40,13 @@ for (const [form, theme] of [['deck', 'day'], ['deck', 'night'], ['glance', 'day
     const lamp = page.locator(selector);
     await expect(lamp).toHaveCount(1);
     await expect(lamp).toHaveCSS('animation-name', 'te-breathe');
-    await expect(lamp).toHaveCSS('animation-duration', '2.8s');
+    await expect(lamp).toHaveCSS('animation-duration', '4s');
     await expect(lamp).toHaveCSS('animation-timing-function', 'cubic-bezier(0.45, 0, 0.55, 1)');
     await expect(lamp).toHaveCSS('animation-play-state', 'running');
     expect(await lamp.evaluate(node => node.getAnimations()[0].effect.getKeyframes().map(frame => Number(frame.opacity))))
-      .toEqual([1, 0.35, 1]);
+      .toEqual([0.35, 1, 0.35]);
+    expect(await lamp.evaluate(node => node.getAnimations()[0].effect.getKeyframes().map(frame => frame.computedOffset)))
+      .toEqual([0, 0.4, 1]);
 
     if (form === 'deck') {
       const key = page.getByRole('button', { name: /1 · Codex/ });

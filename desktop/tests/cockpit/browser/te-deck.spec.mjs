@@ -2338,3 +2338,111 @@ for (const finish of ['silver', 'black']) for (const locale of ['en', 'zh-CN']) 
     await expect(reason).toContainText('Codex');
   });
 }
+
+test('#2013: an unavailable effort explains itself on hover and press', async ({ page }) => {
+  const { receive } = await open(page);
+  expect(await receive('display', { data: withEffortComparisons(readings()) })).toBe(true);
+  const tier = page.locator('[data-act="effort:max"]');
+  await expect(tier).toBeDisabled();
+  const box = await tier.boundingBox();
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  const hint = page.locator('.te-lower').getByText('This model has no such tier');
+  await page.mouse.move(x, y);
+  await expect(hint).toBeVisible({ timeout: 1500 });
+  await page.mouse.move(1, 1);
+  await expect(hint).toHaveCount(0);
+  await page.mouse.click(x, y);
+  await expect(hint).toBeVisible({ timeout: 500 });
+  await expect(page.getByRole('heading', { name: /^Preview / })).toHaveCount(0);
+});
+
+test('#2013: a real effort change cancels a held comparison', async ({ page }) => {
+  const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: true } });
+  const data = readings();
+  data.details.publication.models[0].efforts.push(data.details.publication.models[1].efforts[0]);
+  expect(await receive('display', { data: withEffortComparisons(data) })).toBe(true);
+  const dial = page.locator('[data-role=te-dial]');
+  const heading = page.getByRole('heading', { name: /^Preview / });
+  await dial.press('ArrowLeft');
+  await expect(heading).toBeVisible();
+  await page.keyboard.down('Space');
+  await expect(heading).toHaveCount(0);
+  data.details.recentSessions[0].effort = 'high';
+  expect(await receive('display', { data: withEffortComparisons(data) })).toBe(true);
+  await page.keyboard.up('Space');
+  await expect(page.locator('[data-effort=high].observed')).toHaveCount(1);
+  await expect(heading).toHaveCount(0);
+});
+
+test('#2013: the quota conclusion picks the next run-out or return within quota', async ({ page }) => {
+  const { receive } = await open(page);
+  const data = runOutReadings();
+  const codex = data.projection.rows[0].accounts[0];
+  const claude = data.projection.rows[1].accounts[0];
+  const gemini = data.projection.rows[3].accounts[0];
+  for (const [account, minutes] of [[claude, 25], [gemini, 15]]) {
+    account.windows[0].full = true;
+    account.windows[0].remainingPercent = 0;
+    account.windows[0].resetsAt = new Date(+now + minutes * 60_000).toISOString();
+  }
+  const conclusion = page.locator('.te-lower .te-quota-conclusion');
+  expect(await receive('display', { data })).toBe(true);
+  await expect(conclusion).toContainText(/Gemini CLI back within quota .*pay-as-you-go now/);
+  gemini.windows[0].resetsAt = codex.freshUntil;
+  expect(await receive('display', { data })).toBe(true);
+  await expect(conclusion).toContainText(/Claude Code back within quota/);
+  claude.windows[0].resetsAt = codex.freshUntil;
+  expect(await receive('display', { data })).toBe(true);
+  await expect(conclusion).toContainText(/Codex.*runs out/);
+});
+
+test('#2013: keyboard focus uses the approved Deck ring', async ({ page }) => {
+  const { receive } = await open(page);
+  expect(await receive('display', { data: readings() })).toBe(true);
+  await page.keyboard.press('Tab');
+  const key = page.locator('[data-role=te-subscription]').first();
+  await key.focus();
+  await expect(key).toHaveCSS('outline-width', '1px');
+  await expect(key).toHaveCSS('outline-color', 'rgb(255, 241, 222)');
+  await expect(key).toHaveCSS('outline-offset', '-2px');
+  await key.click();
+  await expect(key).toHaveCSS('outline-style', 'none');
+});
+
+test('#2013: web keys use the native press and release durations', async ({ page }) => {
+  const { receive } = await open(page);
+  expect(await receive('display', { data: withEffortComparisons(readings()) })).toBe(true);
+  const pairs = [];
+  for (const [role, press, release] of [
+    ['te-subscription', 58, 126], ['te-model-key', 64, 134], ['te-page-key', 60, 120], ['te-alert', 52, 108],
+  ]) {
+    const key = page.locator(`[data-role=${role}]`).first();
+    const durations = () => key.evaluate(node => parseFloat(getComputedStyle(node).transitionDuration) * 1000);
+    const up = await durations();
+    await key.hover();
+    await page.mouse.down();
+    const down = await durations();
+    await page.mouse.up();
+    await expect(key).not.toHaveAttribute('data-down', 'true');
+    pairs.push({ role, down: Math.round(down), up: Math.round(up), press, release });
+  }
+  expect(pairs.map(({ role, down, up }) => [role, down, up])).toEqual(
+    pairs.map(({ role, press, release }) => [role, press, release]));
+});
+
+test('#2013: the local page wipe uncovers and removes both layers in 150 ms', async ({ page }) => {
+  const { receive } = await open(page);
+  expect(await receive('display', { data: readings() })).toBe(true);
+  await page.evaluate(() => {
+    window.wipeDurations = [];
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (keyframes, options) {
+      if (keyframes.some(frame => frame.clipPath)) window.wipeDurations.push(options.duration);
+      return animate.call(this, keyframes, options);
+    };
+  });
+  await page.locator('[data-act=page1]').click();
+  const durations = await page.evaluate(() => window.wipeDurations);
+  expect(durations.length).toBeGreaterThan(1);
+  expect([...new Set(durations)]).toEqual([150]);
+});
