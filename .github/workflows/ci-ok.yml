@@ -67,6 +67,8 @@ on:
       - U7 credential agent
       - U7 prebuilt universal helper
       - Verification pointer helper
+      - mac-compile runner smoke
+      - macOS updater compile
       - mac-compile
     types: [completed]
 permissions:
