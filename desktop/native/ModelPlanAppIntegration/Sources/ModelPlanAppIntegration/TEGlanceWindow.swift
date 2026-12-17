@@ -45,6 +45,8 @@ import QuartzCore
     var onViewChanged: (() -> Void)? { get set }
     /// The page takes Esc first: it closes its own layers (Alerts, a preview) and then asks for `glanceEscape`.
     var takesEscape: Bool { get }
+    /// The plate's finish was read again while Glance is on screen (a setting, or macOS switching light or dark): the page takes the same finish.
+    func finishDidChange()
     /// Glance is about to grow: show and feed the page; `ready` runs once its data is on screen (or at once without any).
     func willShow(offersDeck: Bool, ready: @escaping @MainActor () -> Void)
     /// Glance went away (closed or handed to the Deck): the page forgets what it showed.
@@ -53,6 +55,10 @@ import QuartzCore
     var route: ((TEEntry) -> Void)? { get set }
     /// The app has a Glance (the TE skin): keep a loaded page for it.
     var enabled: Bool { get set }
+}
+
+extension TEGlanceContent {
+    func finishDidChange() {}
 }
 
 /// Glance (速览): only draws and moves. Whether it shows is decided by `TEEntryCoordinator`; every press that should
@@ -171,6 +177,7 @@ import QuartzCore
     func refreshFinish() {
         guard phase != .hidden else { return }
         body.finish = environment.finish()
+        content?.finishDidChange()
     }
 
     func close() {
