@@ -65,6 +65,7 @@ test("rules: a queue commit with a deferred run needs the verified cover; unread
   assert.equal(R.macCoversState([qrun({ macCover: null })], { groupSha: SHA1, repo: REPO }).state, R.FAILURE, "claim without a cover");
   assert.equal(R.macCoversState([qrun({ jobs: ranJobs })], { groupSha: SHA1, repo: REPO }).state, R.SUCCESS, "ran its own legs: nothing to verify");
   assert.equal(R.macCoversState([qrun({ jobs: undefined, jobsUnreadable: true })], { groupSha: SHA1, repo: REPO }).state, R.PENDING);
+  assert.equal(R.macCoversState([qrun({ jobsUnreadable: true, macCover: cover })], { groupSha: SHA1, repo: REPO }).state, R.SUCCESS, "the later cover read restored the job list");
   assert.equal(R.macCoversState([qrun({ path: ".github/workflows/ci-other.yml", macCover: null })], { groupSha: SHA1, repo: REPO }).state, R.SUCCESS, "other workflows are not judged here");
   const q = R.queueCommitState({ queueRuns: [qrun({ macCover: null })], queueCheckRuns: [], groupSha: SHA1, repo: REPO });
   assert.notEqual(q.state, R.SUCCESS);

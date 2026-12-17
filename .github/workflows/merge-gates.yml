@@ -7,8 +7,19 @@
 # issue_comment and workflow_run use the default branch's workflow; workflow_dispatch uses its selected ref.
 # The evaluator checks out the default branch's rules.
 name: merge-gates
-# The wake workflow uses the run name to recover interrupted batches and group evaluations.
-run-name: "${{ inputs.runner_probe && format('merge-gates runner probe {0}', inputs.probe_id) || format('{0}{1}', (inputs.group_sha || github.event.workflow_run.event == 'merge_group') && format('merge-gates group {0}', inputs.group_sha || github.event.workflow_run.head_sha) || inputs.queue_head && 'merge-gates queue head' || 'merge-gates batch', inputs.wake && format(' (wake {0})', inputs.wake) || '') }}"
+# The wake workflow uses the run name to recover interrupted work, including a manual check's queue head.
+run-name: >-
+  ${{ inputs.runner_probe && format('merge-gates runner probe {0}', inputs.probe_id)
+  || format('{0}{1}', (inputs.group_sha || github.event.workflow_run.event == 'merge_group') && format('merge-gates group {0}', inputs.group_sha || github.event.workflow_run.head_sha)
+  || inputs.queue_head && format('merge-gates queue head {0}', inputs.queue_head)
+  || (github.event_name == 'workflow_run' && github.event.action == 'completed'
+    && github.event.workflow_run.event == 'workflow_dispatch'
+    && (github.event.workflow_run.path == '.github/workflows/repo-checks.yml' || startsWith(github.event.workflow_run.path, '.github/workflows/repo-checks.yml@'))
+    && github.event.workflow_run.head_repository.full_name == github.repository
+    && github.event.workflow_run.head_branch != '' && github.event.workflow_run.head_branch != github.event.repository.default_branch
+    && !startsWith(github.event.workflow_run.head_branch, 'gh-readonly-queue/')
+    && format('merge-gates batch queue head {0}', github.event.workflow_run.head_sha))
+  || 'merge-gates batch', inputs.wake && format(' (wake {0})', inputs.wake) || '') }}
 on:
   issue_comment:
     types: [created, edited, deleted]
@@ -38,6 +49,8 @@ on:
       - U7 credential agent
       - U7 prebuilt universal helper
       - Verification pointer helper
+      - mac-compile runner smoke
+      - macOS updater compile
     # requested: only a PR GUI run's start re-evaluates (the job's if: below), so a newer
     # same-head PR GUI run turns the gate pending as soon as it is queued; every other run re-evaluates on completion.
     types: [completed, requested]
@@ -83,6 +96,7 @@ permissions:
   pull-requests: read
   actions: read
   checks: read
+  issues: read
 jobs:
   gates:
     # Decided before a runner is taken; an event that cannot change a gate starts no job.
@@ -156,6 +170,8 @@ jobs:
           filter: blob:none
           sparse-checkout: |
             scripts/merge-gates
+            scripts/mac-compile
+            scripts/pr-review
             scripts/ci-ok
             desktop/native/verification
             desktop/native/tools/ci
@@ -193,6 +209,7 @@ jobs:
         timeout-minutes: ${{ (inputs.group_sha || inputs.queue_head || github.event.workflow_run.event == 'merge_group') && 5 || 12 }}
         env:
           GITHUB_TOKEN: ${{ steps.gates_app.outputs.token || github.token }}
+          GATE_ISSUES_TOKEN: ${{ github.token }}
           GATE_PR_EVALUATIONS_FILE: ${{ github.ref == 'refs/heads/main' && '.merge-gates-pr-evaluations.json' || '' }}
           # GLM-out fallback window (rules.mjs): unset = closed, so (sonnet) DESIGN/GLMREV markers never pass.
           GLM_FALLBACK_UNTIL: ${{ vars.GLM_FALLBACK_UNTIL }}

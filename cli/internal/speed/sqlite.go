@@ -97,6 +97,7 @@ type dbRow struct {
 	session       string
 	model         string
 	priceProvider string // reviewed publication endpoint, when the request records it
+	turnStart     int64  // ZCode turn start, when recorded separately from the request
 	start, end    int64  // unix ms; end 0 while running
 	out           int64
 	TokenKinds
@@ -547,6 +548,13 @@ func (l *PerfLedger) addDBRow(source, parser string, r dbRow) {
 	t := turn{cfg: cfg, at: at, dur: max(end.Sub(at), 0), out: q.out, all: []request{q}, cwd: r.cwd, np: r.np}
 	l.add(source, parser, t)
 	if r.session != "" {
+		if source == "zcode" && l.zcodeAllows != nil {
+			start := at
+			if r.turnStart > 0 && r.turnStart < r.start {
+				start = time.UnixMilli(r.turnStart)
+			}
+			t.zcodeUnattributed = !l.zcodeAllows(start, zcodeRequestStorefront(r.priceProvider, r.model))
+		}
 		l.addSession(fileKey(source+":"+r.session), source, t)
 	}
 }

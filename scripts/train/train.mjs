@@ -88,7 +88,7 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
   const current = jobs.filter(attempt);
   const legJobs = current.filter((j) => legs.some((l) => l.match(j)));
   // A leg started only if GitHub assigned it a runner: skipped and never-assigned jobs carry timestamps too.
-  const started = legJobs.some((j) => !!j.runner_name);
+  const started = legJobs.some((j) => !!j.runner_name || isCapacityMiss(j, capacity.notes));
   if (run.conclusion === "cancelled" && !started) {
     v.reasons.push("coalesced or cancelled before any leg started");
     return v;
@@ -121,7 +121,7 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
     let j = mine[0];
     let runner = leg.runner;
     if (j.shared) row.job = j.shared + " / " + SHARED_MAC_LEGS[leg.key].step;
-    if ((leg.caller || j.shared) && j.head_sha === sha && isCapacityMiss(j, capacity.notes)) {
+    if (j.head_sha === sha && isCapacityMiss(j, capacity.notes)) {
       const substitutes = leg.fallback && capacity.tasks.has(leg.fallback)
         ? current.filter((job) => job.run_attempt === run.run_attempt && job.name === fallbackName(leg.fallback) && job.conclusion !== "skipped")
         : [];

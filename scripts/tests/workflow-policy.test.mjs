@@ -525,7 +525,8 @@ test("D169: desktop.yml starts GUI legs only on dispatch, in the merge queue and
     assert.equal(night(runs(self, ok5), { JOBS_5: jobs(["native (macos-latest) / native-headless (macos-latest)", "success"]) }), "run=true classes=full", "a non-GUI task is not a GUI pass");
     // An older GUI pass still counts when a newer skipped success sits next to it.
     assert.equal(night(runs(self, ok5, { id: 6, status: "completed", conclusion: "success" }), { JOBS_5: guiSkipped, JOBS_6: guiPassed }), "run=false classes=full");
-    assert.equal(night(runs(self, { id: 5, status: "completed", conclusion: "failure" })), "run=true classes=full", "a failed nightly is retried");
+    assert.equal(night(runs(self, a), { JOBS_4: guiPassed }), "run=false classes=full", "a Linux budget failure does not invalidate a passed GUI leg");
+    assert.equal(night(runs(self, a), { JOBS_4: guiSkipped }), "run=true classes=full", "an unsuccessful GUI leg is retried");
     // glm-866-2: an earlier nightly still queued or running at the same head already holds the GUI Mac for it.
     for (const status of ["queued", "in_progress", "waiting"])
       assert.equal(night(runs(self, { id: 5, status, conclusion: null })), "run=false classes=full", status);
@@ -607,7 +608,7 @@ test("D481: a pr+sha dispatch is the PR GUI leg: exact head on its own branch, m
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("the compile runner is confined to mac-compile.yml, started only through workflow_run/dispatch (main's definition)", () => {
+test("the compile runner is confined to main's mac-compile.yml trigger, dispatch and nightly", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/mac-compile.yml", import.meta.url), "utf8");
   assert.deepEqual(workflowProblems(text, MAC_COMPILE_PATH), []);
   // the gate names the checks that keep fork, stale and non-owner runs off the Macs
@@ -620,11 +621,13 @@ test("the compile runner is confined to mac-compile.yml, started only through wo
     [MAC_COMPILE_IF, MAC_COMPILE_IF.replace(" && github.event.workflow_run.head_repository.full_name == github.repository", "")], // forks admitted
     [MAC_COMPILE_IF, MAC_COMPILE_IF.replace(" && github.ref == 'refs/heads/main'", "")],                                         // a branch's copy
     ["on:\n  workflow_run:\n", "on:\n  pull_request:\n  workflow_run:\n"],                                                       // the PR's own copy
+    ['    - cron: "17 8 * * *"', '    - cron: "17 18 * * *"'], // a different schedule
+    [MAC_COMPILE_IF, MAC_COMPILE_IF.replace(" && github.event.schedule == '17 8 * * *'", "")], // any schedule
     ["    workflows: [mac-compile trigger]\n", "    workflows: [ci]\n"],                                                         // another workflow
     ["permissions:\n  contents: read\n#", "permissions:\n  contents: write\n#"],                                                 // write token
     ["      statuses: write\n", "      statuses: write\n      pull-requests: write\n"],                                         // more write scopes
     ["      statuses: write\n    steps:\n", "      statuses: write\n    steps:\n      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683\n        with:\n          persist-credentials: false\n"], // writer runs code
-    ["    permissions:\n      contents: read\n    steps:\n      - name: Check out main's", "    permissions:\n      contents: read\n      statuses: write\n    steps:\n      - name: Check out main's"], // Mac job writes
+    ["      actions: read\n    steps:\n      - uses: actions/setup-node@", "      actions: read\n      statuses: write\n    steps:\n      - uses: actions/setup-node@"], // Mac job writes
     ["          path: pr\n          persist-credentials: false\n", "          path: pr\n"],                                         // persisted credentials
     ["          PR: ${{ needs.plan.outputs.pr }}\n", "          PR: ${{ needs.plan.outputs.pr }}\n          T: ${{ secrets.X }}\n"], // a secret
     ["  compile:\n", "  compile2:\n    needs: plan\n    " + MAC_COMPILE_IF + "\n    " + MAC_COMPILE_ROUTE + "\n    steps: []\n  compile:\n"], // a second Mac job
@@ -732,16 +735,20 @@ test("D486: compile-hosted runs the owner job's steps on macos-15 with no seed, 
   const job = (name) => new RegExp(`^  ${name}:\\n((?:(?:    .*)?\\n)+)`, "m").exec(text)?.[1] ?? "";
   const owner = job("compile"), hosted = job("compile-hosted");
   assert.ok(owner.includes("    " + MAC_COMPILE_IF + "\n") && hosted.includes("    " + MAC_COMPILE_HOSTED_IF + "\n"));
-  assert.equal(MAC_COMPILE_HOSTED_IF, MAC_COMPILE_IF.replace("pool == 'owner'", "pool == 'hosted'"), "same gate, other pool");
+  assert.equal(MAC_COMPILE_HOSTED_IF, MAC_COMPILE_IF.replace("pool == 'owner'", "pool == 'hosted'")
+    .replace(/ \|\| \(github\.event_name == 'schedule'[^)]*\)/, ""), "same PR gate, other pool, with the nightly excluded");
   assert.match(owner, /\n    runs-on: \[self-hosted, macOS, ARM64, modelplan-compile\]\n(?:    #.*\n)*    timeout-minutes: \$\{\{ needs\.plan\.outputs\.seed == 'true' && 180 \|\| 70 \}\}\n/, "owner cap 70 for PR compiles (above the 49.5-minute #1289 compile), 180 for a cold seed build (D578)");
   assert.match(hosted, /\n    runs-on: macos-15\n(?:    #.*\n)*    timeout-minutes: 75\n/, "hosted cold build cap 75");
-  // The steps are the owner job's, except that the hosted one reads no seed and writes none.
-  const steps = (j) => j.slice(j.indexOf("    steps:\n")).split("\n").filter((l) => !/^\s*#/.test(l));
-  const diff = (a, b) => a.filter((l, i) => l !== b[i]);
-  const o = steps(owner), h = steps(hosted);
-  assert.equal(o.length, h.length);
-  assert.deepEqual(diff(o, h).map((l) => l.trim()), ["SEED_WRITE: ${{ needs.plan.outputs.seed == 'true' && '1' || '0' }}", "export SEED_ROOT=$HOME/mac-compile-seed/${RUNNER_NAME:-runner}"]);
-  assert.deepEqual(diff(h, o).map((l) => l.trim()), ['SEED_WRITE: "0"', "export SEED_ROOT="]);
+  // The two jobs compile the same plan and exact SHA. Only the owner job has a seed guard and on-disk seed.
+  for (const block of [owner, hosted]) {
+    assert.match(block, /swift --version/);
+    assert.match(block, /run\.sh" "\$RUNNER_TEMP\/mac-compile-plan\.tsv" "\$root" "\$SHA"/);
+    assert.match(block, /git rev-parse HEAD\)" = "\$SHA"/);
+  }
+  assert.match(owner, /seed-renew\.mjs" build bash/);
+  assert.match(owner, /export SEED_ROOT=\$HOME\/mac-compile-seed/);
+  assert.match(hosted, /SEED_WRITE: "0"/);
+  assert.match(hosted, /export SEED_ROOT=\n/);
   assert.doesNotMatch(hosted, /mac-compile-seed|secrets\.|write/);
   // The pool input, validated in the plan job; a seed is owner-only; dispatch chooses owner or hosted.
   assert.match(text, /\n      pool:\n        description: .*\n        type: choice\n        options: \[owner, hosted\]\n        default: owner\n/);
@@ -775,27 +782,51 @@ test("D486: report posts every success; a failure only with no success and no ot
   assert.doesNotMatch(sh, /\$\{\{/);
   const dir = fs.mkdtempSync("/tmp/mac-compile-report-");
   fs.writeFileSync(`${dir}/gh`, `#!/bin/bash
-case "$2" in
-  */commits/*/status) [ "$CURRENT" != unread ] || exit 1
-    [ -z "$CURRENT" ] || echo "https://github.com/o/r/actions/runs/10";;
-  */actions/runs/10) echo "$CURRENT";;
-  */statuses/*) printf '%s\\n' "$@" > "$POST";;
+case "$*" in
+  *"/commits/"*"/statuses?"*)
+    case "$CURRENT" in
+      "") ;;
+      unread) echo 'status API unavailable' >&2; exit 1;;
+      partial) echo "https://github.com/o/r/actions/runs/11"; echo 'status API unavailable' >&2; exit 1;;
+      403-then-success) printf '%s\\n' "https://github.com/o/r/actions/runs/"{10,11};;
+      *) echo "https://github.com/o/r/actions/runs/10";;
+    esac
+    ;;
+  *"/actions/runs/10"|*"/actions/runs/11")
+    event=workflow_dispatch
+    title=$CURRENT
+    case "$CURRENT:$*" in
+      *"/11") event=workflow_run; title="mac-compile $SHA";;
+      404:*) echo 'gh: Not Found (HTTP 404)' >&2; exit 1;;
+      403:*|403-then-success:*) echo 'gh: Forbidden (HTTP 403)' >&2; exit 1;;
+      malformed:*) echo '<invalid>'; exit 0;;
+    esac
+    jq -n --arg event "$event" --arg title "$title" '{repository:{full_name:"o/r"},path:".github/workflows/mac-compile.yml",head_branch:"main",
+      status:"completed",conclusion:"success",event:$event,display_title:$title}';;
+  *"/statuses/"*) printf '%s\\n' "$@" > "$POST";;
   *) exit 1;;
 esac
 `, { mode: 0o755 });
   try {
-    for (const [result, current, state] of [
+    const statusWarning = /::warning::Could not list prior mac-compile statuses/;
+    const runWarning = /::warning::Could not verify prior mac-compile run 10/;
+    for (const [result, current, state, warning] of [
       ["success", "", "success"], ["skipped", "", "success"], ["failure", "", "failure"],
       ["cancelled", "", "failure"], ["failure", "mac-compile PR #9", "failure"],
-      ["failure", `mac-compile PR #9 @ ${"d".repeat(40)}`, ""], ["failure", "unread", null],
+      ["failure", `mac-compile PR #9 @ ${"d".repeat(40)}`, ""],
+      ["failure", "unread", "failure", statusWarning], ["failure", "partial", "", statusWarning],
+      // macrev2-1947-6: a deleted earlier run cannot prevent reporting a new failure.
+      ["failure", "404", "failure", runWarning], ["failure", "403", "failure", runWarning],
+      ["failure", "malformed", "failure", runWarning], ["failure", "403-then-success", "", runWarning],
     ]) {
       const post = `${dir}/post`; fs.rmSync(post, { force: true });
       const r = spawnSync("bash", ["-c", sh], { encoding: "utf8",
         env: { PATH: `${dir}:${process.env.PATH}`, REPO: "o/r", SHA: "d".repeat(40),
           URL: "run-hosted", PR: "9", POOL: "hosted", RESULT: result, CURRENT: current, POST: post } });
-      assert.equal(r.status, state === null ? 1 : 0, r.stderr);
+      assert.equal(r.status, 0, `result ${result}, previous run ${current}: ${r.stderr}`);
       const args = fs.existsSync(post) ? fs.readFileSync(post, "utf8") : "";
-      assert.equal(/^state=(.*)$/m.exec(args)?.[1] ?? "", state ?? "");
+      assert.equal(/^state=(.*)$/m.exec(args)?.[1] ?? "", state, `result ${result}, previous run ${current}`);
+      if (warning) assert.match(r.stderr, warning);
     }
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
@@ -836,7 +867,7 @@ esac
       assert.deepEqual(admitted, ["workflow_run"], routes.join(" then "));
     }
     const base = { repository: { full_name: "o/r" }, path: ".github/workflows/mac-compile.yml",
-      head_branch: "main", status: "completed", conclusion: "success" };
+      head_branch: "main", status: "completed", conclusion: "success", run_attempt: 1 };
     const runs = {
       10: { ...base, event: "workflow_dispatch", display_title: "mac-compile PR #9" },
       11: { ...base, event: "workflow_run", display_title: `mac-compile ${sha}` },
@@ -845,10 +876,15 @@ esac
       target_url: `https://github.com/o/r/actions/runs/${id}` });
     const result = (history, options) => compileResult({
       all: async (path) => {
+        if (path === "/actions/runs/11/attempts/1/jobs") return [{
+          id: 21, name: "compile", status: "completed", conclusion: "failure", runner_id: 1,
+        }];
+        if (path === "/check-runs/21/annotations") return [];
         assert.equal(path, `/commits/${sha}/statuses`);
         return history;
       },
-      get: async (path) => runs[path.split("/").at(-1)],
+      get: async (path) => path.endsWith("/attempts/1") ? { ...base, event: "workflow_run",
+        display_title: `mac-compile ${sha}` } : runs[path.split("/").at(-1)],
     }, "o/r", sha, 9, options);
     assert.equal(await result([status(10)]), null, "old SHA-less success cannot suppress the exact run");
     assert.deepEqual(await result([status(10), status(11)]), status(11), "older exact success still counts");
@@ -857,9 +893,11 @@ esac
     assert.deepEqual(await result([status(11, "failure")]), status(11, "failure"));
     assert.equal(await result([status(11, "failure")], { retryFailure: true }), null);
     runs[11] = { ...runs[11], status: "in_progress", conclusion: null, run_attempt: 2 };
-    assert.deepEqual(await result([status(11)], { retryFailure: true }), status(11),
+    assert.deepEqual(await result([status(11)], { retryFailure: true, ignoreActive: true }), status(11),
       "a fresh attempt of the same run cannot erase its previous success");
-    assert.equal(await result([status(11)], { review: true }), null, "Sol still requires a completed successful run");
+    assert.equal((await result([status(11)])).state, "pending", "Sol waits for a genuinely active attempt");
+    runs[11] = { ...runs[11], status: "completed", conclusion: "failure" };
+    assert.deepEqual(await result([status(11, "failure"), status(11)]), status(11), "the completed older attempt still proves success");
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -870,7 +908,6 @@ test("D486: the plan job accepts pool owner or hosted only, and builds a seed on
   const sha = "c".repeat(40);
   fs.writeFileSync(`${dir}/gh`, `#!/bin/bash
 case "$*" in
-  *commits/main*) echo ${sha};;
   *pulls/9) printf '{"state":"open","base":{"ref":"main"},"head":{"sha":"${sha}","repo":{"full_name":"o/r"}},"user":{"id":11829005},"draft":%s}\\n' "\${DRAFT:-false}";;
   *) exit 1;;
 esac
@@ -878,7 +915,7 @@ esac
   const go = (env) => {
     const out = `${dir}/out`; fs.writeFileSync(out, "");
     const r = spawnSync("bash", ["-c", sh], { env: { PATH: `${dir}:${process.env.PATH}`, GITHUB_OUTPUT: out,
-      REPO: "o/r", EVENT: "workflow_dispatch", PR: "9", SEED: "false", SHA_INPUT: sha, POOL: "owner",
+      REPO: "o/r", EVENT: "workflow_dispatch", PR: "9", SEED: "false", GITHUB_SHA: sha, SHA_INPUT: sha, POOL: "owner",
       OVERFLOW: "false", ...env } });
     return { status: r.status, out: fs.readFileSync(out, "utf8") };
   };

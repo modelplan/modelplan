@@ -344,9 +344,19 @@ test("mac-compile trust: latest status, posted by Actions, linking to main's mac
   assert.equal(S.compileRunHead(run({ display_title: "mac-compile" })), null);
   assert.equal(S.compileRunPr(run({ display_title: `mac-compile PR #12 @ ${H}` })), 12);
   assert.equal(S.compileRunPr(run({ display_title: "mac-compile PR #12" })), null, "SOL-2: a dispatch without the head proves nothing");
-  // mac-compile.yml's run-name produces exactly these titles.
+  for (const event of ["schedule", "workflow_dispatch"]) {
+    const seedRun = run({ event, display_title: "mac-compile seed" });
+    assert.equal(S.compileRunHead(seedRun), null);
+    assert.ok(S.compileRunProblem(seedRun, repo, H, 7), `${event} seed cannot vouch for a PR head`);
+  }
+  // The seed title takes precedence, and each PR title still includes the exact head.
   const mc = readFileSync(join(root, ".github/workflows/mac-compile.yml"), "utf8");
-  assert.match(mc, /^run-name: "\$\{\{ !inputs\.seed && inputs\.pr && inputs\.sha && format\('mac-compile PR #\{0\} @ \{1\}', inputs\.pr, inputs\.sha\) \|\| github\.event\.workflow_run\.head_sha && format\('mac-compile \{0\}', github\.event\.workflow_run\.head_sha\) \|\| '' \}\}"$/m);
+  assert.equal(/^run-name: "\$\{\{ (.+) \}\}"$/m.exec(mc)?.[1], [
+    "(github.event_name == 'schedule' || inputs.seed) && 'mac-compile seed'",
+    "inputs.pr && inputs.sha && format('mac-compile PR #{0} @ {1}', inputs.pr, inputs.sha)",
+    "github.event.workflow_run.head_sha && format('mac-compile {0}', github.event.workflow_run.head_sha)",
+    "''",
+  ].join(" || "));
 });
 
 test("resolve: a status names a commit; exactly one open trusted PR into main must have it as head", () => {
@@ -385,7 +395,7 @@ test("workflow: trusted triggers, off until the mode variable, PR concurrency, s
   assert.deepEqual(workflowProblems(text, PR_REVIEW_SOL_PATH), []);
   assert.deepEqual(prReviewSolProblems(text), []);
   assert.match(text, /\(vars\.PR_REVIEW_SOL_MODE == 'shadow' \|\| vars\.PR_REVIEW_SOL_MODE == 'count' \|\|/);
-  assert.match(text, /LANE: \$\{\{ \(vars\.PR_REVIEW_SOL_MODE == 'count' \|\| \(github\.event_name == 'workflow_dispatch' && vars\.LOCAL_REVIEW_SCOPE == 'off' && inputs\.fallback_head != ''\)\) && 'ghsol' \|\| 'ghsolshadow' \}\}/);
+  assert.match(text, /LANE: \$\{\{ \(vars\.PR_REVIEW_SOL_MODE == 'count' \|\| \(github\.event_name == 'workflow_dispatch' && \(vars\.LOCAL_REVIEW_SCOPE == 'off' \|\| vars\.LOCAL_REVIEW_SCOPE == 'minimal'\) && inputs\.fallback_head != ''\)\) && 'ghsol' \|\| 'ghsolshadow' \}\}/);
   assert.match(text, /concurrency:\n {6}group: .+\n {6}cancel-in-progress: false/);
   assert.match(text, /^ {4}workflows: \[ci, mac-compile, review-label\]$/m, "SOL-1: the mac-compile run's completion is a trigger (its job-token status is not)");
   assert.match(text, /github\.event\.workflow_run\.name == 'mac-compile' &&\n\s+github\.event\.workflow_run\.path == '\.github\/workflows\/mac-compile\.yml' &&\n\s+github\.event\.workflow_run\.head_branch == 'main' &&\n\s+github\.event\.workflow_run\.conclusion == 'success'/);
@@ -766,6 +776,7 @@ test("resolve: a stale delivery never reaches the PR's queue; a mac-compile run 
   const server = createServer((req, res) => {
     res.setHeader("content-type", "application/json");
     const u = req.url;
+    if (u.includes("/actions/workflows/mac-compile.yml/runs?")) return res.end('{"workflow_runs":[]}');
     if (u.startsWith(`/repos/${repo}/pulls/7`)) return res.end(JSON.stringify(pr({ head: { sha: state.head, repo: { full_name: repo } } })));
     if (/\/actions\/runs\/(55|57)$/.test(u)) {
       const legacy = u.endsWith("/57");
@@ -803,7 +814,7 @@ test("resolve: a stale delivery never reaches the PR's queue; a mac-compile run 
     assert.deepEqual((await mc()).out, { pr: "7", sha: H }, "a newer legacy report cannot hide the exact success");
     state.legacy = false;
     state.statusRun = 56;
-    assert.deepEqual((await mc()).out, { pr: "", sha: "" }, "the head's status must be this run's report");
+    assert.deepEqual((await mc()).out, { pr: "", sha: "" }, "a status whose run is missing proves no success");
     state.statusRun = 55; state.title = "mac-compile";
     assert.deepEqual((await mc()).out, { pr: "", sha: "" }, "a run without a head or PR in its title resolves to nothing");
     state.title = "mac-compile PR #7";
@@ -878,6 +889,7 @@ test("SOL-4: resolve emits nothing when the PR moves while the mac-compile statu
   const server = createServer((req, res) => {
     res.setHeader("content-type", "application/json");
     const u = req.url;
+    if (u.includes("/actions/workflows/mac-compile.yml/runs?")) return res.end('{"workflow_runs":[]}');
     if (u.startsWith(`/repos/${repo}/pulls/7`)) return res.end(JSON.stringify(pr({ head: { sha: state.head, repo: { full_name: repo } } })));
     if (u.startsWith(`/repos/${repo}/actions/runs/55`)) return res.end(JSON.stringify({ id: 55,
       display_title: `mac-compile ${H}`, repository: { full_name: repo }, path: ".github/workflows/mac-compile.yml",
@@ -1894,7 +1906,13 @@ test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never 
     let b = ""; req.on("data", (d) => (b += d));
     req.on("end", () => {
       if (req.method === "POST" && u === `/repos/${repo}/issues/7/comments`) { state.comments.push({ user: ME, created_at: "2026-12-04T00:50:00Z", body: JSON.parse(b).body }); return send({}); }
-      if (req.method === "POST" && u === `/repos/${repo}/actions/workflows/pr-review-sol.yml/dispatches`) { state.dispatched.push(JSON.parse(b)); res.statusCode = 204; return res.end(); }
+      if (req.method === "POST" && u === `/repos/${repo}/actions/workflows/pr-review-sol.yml/dispatches`) {
+        const dispatch = JSON.parse(b);
+        state.dispatched.push(dispatch);
+        if (dispatch.return_run_details) return send({ workflow_run_id: 43 });
+        res.statusCode = 204;
+        return res.end();
+      }
       res.statusCode = 404; res.end("{}");
     });
   });
@@ -1923,7 +1941,7 @@ test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never 
     assert.ok(!r.log.includes(TOKEN));
     // D870: a risk-path (sensitive) PR is asked of the connector under every switch value: off (connector alone), sensitive and
     // the default product (the connector and the local Sol), whoever already holds a local verdict.
-    for (const scope of ["off", "sensitive", "product", undefined]) {
+    for (const scope of ["off", "minimal", "sensitive", "product", undefined]) {
       state.comments = []; state.files = t1;
       await run({ PR_INPUT: "7", TRIGGER_SHA: H, ...(scope ? { LOCAL_REVIEW_SCOPE: scope } : {}) });
       assert.equal(state.comments.length, 1, `the connector is asked for a sensitive head (scope ${scope})`);
@@ -1931,16 +1949,20 @@ test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never 
       await run({ PR_INPUT: "7", TRIGGER_SHA: H, ...(scope ? { LOCAL_REVIEW_SCOPE: scope } : {}) });
       assert.equal(state.comments.length, 2, `a local verdict does not suppress the connector request (scope ${scope})`);
     }
-    for (const filename of ["cli/internal/consent/scopes.go", "scripts/merge-gates/rules.mjs"]) {
-      await t.test(filename, async () => {
+    for (const [scope, filename] of [
+      ["off", "cli/internal/consent/scopes.go"],
+      ["off", "scripts/merge-gates/rules.mjs"],
+      ["minimal", "scripts/merge-gates/rules.mjs"],
+    ]) {
+      await t.test(`${scope}: ${filename}`, async () => {
         state.files = [{ filename, patch: "@@ -1 +1 @@\n-old\n+new" }];
         state.comments = [comment(v("merge", H, "macrevb"))];
         state.dispatched = [];
-        const mode = { LOCAL_REVIEW_SCOPE: "off", CODEX_REVIEW_MODE: "" };
+        const mode = { LOCAL_REVIEW_SCOPE: scope, CODEX_REVIEW_MODE: "" };
         await run({ ...mode, PR_INPUT: "7", TRIGGER_SHA: H });
         assert.equal(state.comments[1]?.body, C.requestBody(H), `${filename}: connector request despite local verdict`);
         await run({ ...mode, PR_INPUT: "7", CODEX_NOW: "2026-12-04T01:30:00Z" });
-        assert.deepEqual(state.dispatched, [{ ref: "main", inputs: { pr: "7", fallback_head: H, fallback_reason: "timeout" } }], filename);
+        assert.deepEqual(state.dispatched, [{ ref: "main", inputs: { pr: "7", fallback_head: H, fallback_reason: "timeout" }, return_run_details: true }], filename);
         assert.match(state.comments[2]?.body, new RegExp(`^CODEX-FALLBACK: timeout @ ${H}$`, "m"));
         state.comments = [
           { user: ME, body: C.requestBody(H), created_at: "2026-12-04T00:50:00Z" },
@@ -1948,9 +1970,9 @@ test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never 
         ];
         state.dispatched = [];
         await run({ ...mode, PR_INPUT: "7" });
-        assert.deepEqual(state.dispatched, [{ ref: "main", inputs: { pr: "7", fallback_head: H, fallback_reason: "quota" } }], filename);
+        assert.deepEqual(state.dispatched, [{ ref: "main", inputs: { pr: "7", fallback_head: H, fallback_reason: "quota" }, return_run_details: true }], filename);
         assert.match(state.comments[2]?.body, new RegExp(`^CODEX-FALLBACK: quota @ ${H}$`, "m"));
-        const prepare = { pr: state.pr, files: state.files, lane: S.SOL_LANE, checks: {ci: true}, codex: true, localScope: "off" };
+        const prepare = { pr: state.pr, files: state.files, lane: S.SOL_LANE, checks: {ci: true}, codex: true, localScope: scope };
         assert.equal(S.decideSol({ ...prepare, items: [] }).review, false, "automatic hosted review waits for the connector");
         assert.equal(S.decideSol({ ...prepare, items: [], dispatched: true, fallbackHead: H }).review, true, "the exact-head fallback can prepare before its marker is posted");
       });
@@ -1970,14 +1992,19 @@ test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never 
     assert.equal(state.comments.length, 2, "no GLM fallback is issued for a high-risk data-sync PR");
     state.comments = [];
     state.dispatched = [];
-    const offEnv = { LOCAL_REVIEW_SCOPE: "off", CODEX_REVIEW_MODE: "" };
-    await run(offEnv);
-    assert.equal(state.comments[0]?.body, C.requestBody(H), "proven bot PR under off needs no local verdict");
-    await run({ ...offEnv, CODEX_NOW: "2026-12-04T02:30:00Z" });
-    assert.deepEqual(state.dispatched, [{ ref: "main", inputs: { pr: "7", fallback_head: H, fallback_reason: "timeout" } }]);
-    state.comments = []; state.files = [{ filename: "scripts/tool.mjs" }];
-    await run(offEnv);
-    assert.deepEqual(state.comments, [], "provenance still rejects bot changes outside data/");
+    for (const scope of ["off", "minimal"]) {
+      const mode = { LOCAL_REVIEW_SCOPE: scope, CODEX_REVIEW_MODE: "" };
+      state.comments = [];
+      state.dispatched = [];
+      state.files = [{ filename: "data/manifest.json" }];
+      await run(mode);
+      assert.equal(state.comments[0]?.body, C.requestBody(H), `proven bot PR under ${scope} needs no local verdict`);
+      await run({ ...mode, CODEX_NOW: "2026-12-04T02:30:00Z" });
+      assert.deepEqual(state.dispatched, [{ ref: "main", inputs: { pr: "7", fallback_head: H, fallback_reason: "timeout" }, return_run_details: true }], scope);
+      state.comments = []; state.files = [{ filename: "scripts/tool.mjs" }];
+      await run(mode);
+      assert.deepEqual(state.comments, [], `provenance still rejects bot changes outside data/ under ${scope}`);
+    }
   } finally {
     server.close();
     rmSync(dir, { recursive: true, force: true });
@@ -2214,7 +2241,7 @@ for (const mode of ["codex", "watch"]) {
   test(`AUD-07: ${mode} fallback: a refused dispatch leaves no marker, and the next sweep dispatches and then marks it`, async () => {
     const repo = "modelplan/modelplan";
     const state = { comments: mode === "codex" ? [{ user: ME, created_at: "2026-12-04T00:50:00Z", body: C.requestBody(H) }] : [hold(H, "2026-12-04T00:00:00Z"), { user: ME, created_at: "2026-12-04T00:02:00Z", body: RW.requestNote("(macrev2)", H) }],
-      dispatched: [], refuse: true, order: [] };
+      dispatched: [], reruns: 0, fallbackRun: { id: 42, path: ".github/workflows/pr-review-sol.yml", event: "workflow_dispatch", status: "in_progress", run_attempt: 1 }, refuse: true, order: [] };
     const server = createServer((req, res) => {
       const u = req.url.split("?")[0];
       res.setHeader("content-type", "application/json");
@@ -2225,20 +2252,29 @@ for (const mode of ["codex", "watch"]) {
       if (u === `/repos/${repo}/pulls/7/reviews`) return send([]);
       if (req.method === "GET" && u === `/repos/${repo}/issues/7/comments`) return send(state.comments);
       if (u === `/repos/${repo}/actions/workflows/ci.yml/runs`) return send({ workflow_runs: [{ created_at: "2026-12-04T00:00:00Z", status: "completed", conclusion: "success" }] });
+      if (req.method === "GET" && u === `/repos/${repo}/actions/runs/42`) return send(state.fallbackRun);
       let b = ""; req.on("data", (d) => (b += d));
       req.on("end", () => {
         if (req.method === "POST" && u === `/repos/${repo}/issues/7/comments`) { state.order.push("comment"); state.comments.push({ user: ME, created_at: "2026-12-04T01:30:00Z", body: JSON.parse(b).body }); return send({}); }
         if (req.method === "POST" && u === `/repos/${repo}/actions/workflows/pr-review-sol.yml/dispatches`) {
           state.order.push("dispatch");
           if (state.refuse) { res.statusCode = 403; return res.end("{}"); }
-          state.dispatched.push(JSON.parse(b)); res.statusCode = 204; return res.end();
+          const dispatch = JSON.parse(b);
+          state.dispatched.push(dispatch);
+          if (dispatch.return_run_details) return send({ workflow_run_id: 42 });
+          res.statusCode = 204; return res.end();
+        }
+        if (req.method === "POST" && u === `/repos/${repo}/actions/runs/42/rerun`) {
+          state.reruns++;
+          state.fallbackRun.run_attempt++;
+          return send({});
         }
         res.statusCode = 404; res.end("{}");
       });
     });
     await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
     const run = () => new Promise((ok) => {
-      const c = spawn(process.execPath, [join(root, "scripts/pr-review/codex-request.mjs")], { env: { PATH: process.env.PATH, GITHUB_REPOSITORY: repo, GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`, GH_TOKEN: "t", CODEX_NOW: "2026-12-04T01:30:00Z", PR_INPUT: "7", ...(mode === "codex" ? { CODEX_REVIEW_MODE: "on" } : { VERDICT_WATCH_MODE: "on" }) } });
+      const c = spawn(process.execPath, [join(root, "scripts/pr-review/codex-request.mjs")], { env: { PATH: process.env.PATH, GITHUB_REPOSITORY: repo, GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`, GH_TOKEN: "t", CODEX_NOW: "2026-12-04T01:30:00Z", PR_INPUT: "7", ...(mode === "codex" ? { CODEX_REVIEW_MODE: "on", LOCAL_REVIEW_SCOPE: "off" } : { VERDICT_WATCH_MODE: "on" }) } });
       let log = ""; c.stdout.on("data", (d) => (log += d)); c.stderr.on("data", (d) => (log += d));
       c.on("close", (code) => ok({ code, log }));
     });
@@ -2250,11 +2286,26 @@ for (const mode of ["codex", "watch"]) {
       state.refuse = false;
       const r = await run();
       assert.equal(r.code, 0, r.log);
-      assert.deepEqual(state.dispatched, [{ ref: "main", inputs: { pr: "7" } }], "the retry dispatches");
+      const dispatch = mode === "codex"
+        ? { ref: "main", inputs: { pr: "7", fallback_head: H, fallback_reason: "timeout" }, return_run_details: true }
+        : { ref: "main", inputs: { pr: "7" } };
+      assert.deepEqual(state.dispatched, [dispatch], "the next sweep dispatches");
       assert.equal(state.comments.length, before + 1, "and now records the fallback");
       assert.deepEqual(state.order, ["dispatch", "dispatch", "comment"]);
       await run();
       assert.equal(state.dispatched.length, 1, "one accepted fallback per head");
+      assert.equal(state.reruns, 0, "leave a live attempt alone");
+      if (mode === "codex") {
+        Object.assign(state.fallbackRun, { status: "completed", conclusion: "cancelled" });
+        await run();
+        assert.equal(state.reruns, 1, "retry the cancelled fallback that posted no verdict");
+        await run();
+        assert.equal(state.reruns, 1, "attempt two is final");
+        state.fallbackRun.run_attempt = 1;
+        state.comments.push({ user: ME, created_at: "2026-12-04T01:31:00Z", body: v("merge", H, "ghglm") });
+        await run();
+        assert.equal(state.reruns, 1, "a counting verdict ends the retry path");
+      }
     } finally { server.close(); }
   });
 }
@@ -2267,12 +2318,45 @@ test("AUD-04: a completed but unusable Codex review keeps the request/fallback p
   // the shared evaluator cannot read a pass or block from it (findings reported, none readable)
   assert.equal(C.codexReview({ comments: [unresolved], reviewComments: [], threads: [], head: H }).state, "pending");
   const next = (comments, o = {}) => C.codexNext({ pr: pr(), comments, routine: true, ciGreen: true, now: T0, ...o });
-  assert.equal(next([unresolved, req], { codexUsable: false }).action, "fallback", "40 minutes after the request, GLM takes it");
-  assert.equal(next([unresolved], { codexUsable: false }).action, "request", "no request yet: ask once");
-  assert.equal(next([unresolved, { ...req, created_at: "2026-12-04T00:50:00Z" }], { codexUsable: false }).action, "none", "inside the wait");
-  assert.equal(next([cxDone(H), req], { codexUsable: true }).action, "none", "a usable review suppresses the fallback");
+  assert.equal(next([unresolved, req], { codex: { state: "pending" } }).action, "fallback", "40 minutes after the request, GLM takes it");
+  assert.equal(next([unresolved], { codex: { state: "pending" } }).action, "request", "no request yet: ask once");
+  assert.equal(next([unresolved, { ...req, created_at: "2026-12-04T00:50:00Z" }], { codex: { state: "pending" } }).action, "none", "inside the wait");
+  assert.equal(next([cxDone(H), req], { codex: { state: "pass" } }).action, "none", "a usable review suppresses the fallback");
   assert.equal(next([cxDone(H), req]).action, "none", "default: unchanged for callers without the evaluator result");
   assert.match(readFileSync(join(root, "scripts/pr-review/codex-request.mjs"), "utf8"), /readCodexForLoop\(\{ gh, repo, number: n, comments, head/);
+});
+
+// x182: a completed summary that still flags unresolved findings while every Codex thread is resolved gets ONE more request at the same head.
+test("x182 codexNext: one second request per head once the Codex threads are all resolved; the fallback clock then runs from it", () => {
+  const T0 = Date.parse("2026-12-04T01:00:00Z");
+  const summary = (sha = H, status = "completed") => ({ ...cxDone(sha), created_at: "2026-12-04T00:40:00Z", updated_at: "2026-12-04T00:40:00Z",
+    body: cxDone(sha).body.replace('"has_unresolved_findings":false', '"has_unresolved_findings":true').replace('"status":"completed"', `"status":"${status}"`) });
+  const req = (iso) => ({ user: ME, created_at: iso, body: C.requestBody(H) });
+  const first = req("2026-12-04T00:20:00Z"), second = req("2026-12-04T00:50:00Z");
+  const next = (comments, o = {}) => C.codexNext({ pr: pr(), comments, routine: true, ciGreen: true, now: T0, codex: { state: "pending", threadsResolved: true }, ...o });
+  assert.deepEqual(next([summary(), first]).action, "request", "the #1975 case: asked before the summary, all threads resolved");
+  assert.equal(next([summary(), first], { codex: { state: "pending", threadsResolved: false } }).action, "fallback", "a thread is open or unreadable: the old timing");
+  assert.equal(next([summary(), first], { codex: { state: "pending" } }).action, "fallback", "callers without the thread read: unchanged");
+  assert.equal(next([summary(), first, second]).action, "none", "not twice: the second request waits for Codex");
+  assert.equal(next([summary(), first, second], { now: T0 + 15 * 60000 }).action, "none", "measured from the second request, not the first");
+  assert.deepEqual(next([summary(), first, second], { now: T0 + 31 * 60000 }), { action: "fallback", reason: "timeout" });
+  assert.equal(next([summary(), first, second, comment(`CODEX-FALLBACK: timeout @ ${H}`)], { now: T0 + 3600000 }).action, "none", "the fallback still ends it");
+  assert.equal(next([summary(), req("2026-12-04T00:45:00Z")]).action, "none", "a request already follows the newest summary");
+  assert.equal(next([summary(OLD), first]).action, "fallback", "the summary is of an older head: no second request");
+  assert.equal(next([summary(H, "in_progress"), first]).action, "fallback", "a running review is not asked again");
+  assert.equal(next([cxDone(H), first], { codex: { state: "pass" } }).action, "none", "a usable review suppresses everything");
+  assert.equal(next([summary(), { ...first, user: { login: "x", id: 3 } }]).action, "request", "only the trusted account's request counts: this is the ordinary first ask");
+});
+
+test("x182 allCodexThreadsResolved: every Codex finding has a resolved thread, read completely, at least one finding", () => {
+  const f = (id, user = CXBOT) => ({ id, user, body: "![P1 Badge](https://img.shields.io/badge/P1-orange) x" });
+  const t = (id, resolved) => ({ firstCommentId: id, resolved });
+  assert.equal(C.allCodexThreadsResolved({ reviewComments: [f(1), f(2)], threads: [t(1, true), t(2, true)] }), true);
+  assert.equal(C.allCodexThreadsResolved({ reviewComments: [f(1), f(2)], threads: [t(1, true), t(2, false)] }), false, "an open thread");
+  assert.equal(C.allCodexThreadsResolved({ reviewComments: [f(1), f(2)], threads: [t(1, true)] }), false, "a missing thread");
+  assert.equal(C.allCodexThreadsResolved({ reviewComments: [f(1)], threads: null }), false, "unreadable threads");
+  assert.equal(C.allCodexThreadsResolved({ reviewComments: [], threads: [] }), false, "no finding");
+  assert.equal(C.allCodexThreadsResolved({ reviewComments: [f(1, { ...CXBOT, id: 2 })], threads: [t(1, true)] }), false, "a look-alike is no Codex finding");
 });
 
 // macrev2-1922-1: the requester and the merge gate read a Codex review through one function, so one resolver policy (the review loop's
@@ -2283,7 +2367,7 @@ test("macrev2-1922-1: requester and gate agree on the resolver policy in every l
   const finding = { id: 501, user: CXBOT, body: "![P1 Badge](https://img.shields.io/badge/P1-orange) A real defect", created_at: "2026-12-04T00:40:00Z" };
   const summary = { ...cxDone(H), created_at: "2026-12-04T00:40:00Z", updated_at: "2026-12-04T00:40:00Z",
     body: cxDone(H).body.replace('"has_unresolved_findings":false', '"has_unresolved_findings":true') };
-  const state = { comments: [], dispatched: [] };
+  const state = { comments: [], dispatched: [], reviewPages: null };
   const thread = { id: "T1", isOutdated: false, isResolved: true, resolvedBy: { login: "someone-else", databaseId: 7 }, comments: { nodes: [{ databaseId: 501 }] } };
   const repoRecord = { full_name: repo };
   const server = createServer((req, res) => {
@@ -2294,19 +2378,24 @@ test("macrev2-1922-1: requester and gate agree on the resolver policy in every l
     if (u === `/repos/${repo}/pulls/7`) return send(pr({ labels: [] }));
     if (u === `/repos/${repo}/pulls/7/files`) return send(t1n);
     if (u === `/repos/${repo}/pulls/7/reviews`) return send([]);
-    if (u === `/repos/${repo}/pulls/7/comments`) return send([finding]);
+    if (u === `/repos/${repo}/pulls/7/comments`) {
+      if (!state.reviewPages) return send([finding]);
+      const page = Number(new URL(req.url, "http://x").searchParams.get("page") ?? 1);
+      if (page < state.reviewPages.length) res.setHeader("link", `<http://127.0.0.1:${server.address().port}${u}?per_page=100&page=${page + 1}>; rel="next"`);
+      return send(state.reviewPages[page - 1]);
+    }
     if (req.method === "GET" && u === `/repos/${repo}/issues/7/comments`) return send(state.comments);
     if (u === `/repos/${repo}/actions/workflows/ci.yml/runs`) return send({ workflow_runs: [{ created_at: "2026-12-04T00:00:00Z", status: "completed", conclusion: "success", head_sha: H, head_repository: repoRecord, head_branch: "feature/x", pull_requests: [] }] });
     let b = ""; req.on("data", (d) => (b += d));
     req.on("end", () => {
       if (u === "/graphql") return send({ data: { repository: { pullRequest: { reviewThreads: { totalCount: 1, pageInfo: { hasNextPage: false }, nodes: [thread] } } } } });
       if (req.method === "POST" && u === `/repos/${repo}/issues/7/comments`) { state.comments.push({ user: ME, created_at: "2026-12-04T01:00:00Z", body: JSON.parse(b).body }); return send({}); }
-      if (req.method === "POST" && u === `/repos/${repo}/actions/workflows/pr-review-sol.yml/dispatches`) { state.dispatched.push(JSON.parse(b)); res.statusCode = 204; return res.end(); }
+      if (req.method === "POST" && u === `/repos/${repo}/actions/workflows/pr-review-sol.yml/dispatches`) { state.dispatched.push(JSON.parse(b)); return send({ workflow_run_id: 42 }); }
       res.statusCode = 404; res.end("{}");
     });
   });
   await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
-  const gh = { all: async () => [finding], graphql: async () => ({ repository: { pullRequest: { reviewThreads: { totalCount: 1, pageInfo: { hasNextPage: false }, nodes: [thread] } } } }) };
+  const gh = { pages: async () => ({ items: [finding], complete: true }), graphql: async () => ({ repository: { pullRequest: { reviewThreads: { totalCount: 1, pageInfo: { hasNextPage: false }, nodes: [thread] } } } }) };
   const request = (loopMode) => new Promise((ok) => {
     const c = spawn(process.execPath, [join(root, "scripts/pr-review/codex-request.mjs")], { env: { PATH: process.env.PATH, GITHUB_REPOSITORY: repo, GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`, GH_TOKEN: "t",
       CODEX_NOW: "2026-12-04T01:30:00Z", PR_INPUT: "7", TRIGGER_SHA: H, LOCAL_REVIEW_SCOPE: "off", ...(loopMode === undefined ? {} : { CODEX_LOOP_MODE: loopMode }) } });
@@ -2314,14 +2403,40 @@ test("macrev2-1922-1: requester and gate agree on the resolver policy in every l
     c.on("close", (code) => ok({ code, log }));
   });
   try {
-    for (const [mode, gate, fallback] of [[undefined, "pending", true], ["off", "pending", true], ["shadow", "pending", true], ["on", "block", false]]) {
+    // x182: unarmed, all threads resolved and the summary still flagged: the requester asks once more (not twice) instead of dispatching at once; armed: unchanged.
+    for (const [mode, gate, asks] of [[undefined, "pending", true], ["off", "pending", true], ["shadow", "pending", true], ["on", "block", false]]) {
       state.comments = [summary, { user: ME, created_at: "2026-12-04T00:20:00Z", body: C.requestBody(H) }];
       state.dispatched = [];
       const seen = await C.readCodexForLoop({ gh, repo, number: 7, comments: state.comments, head: H, loopMode: mode });
       assert.equal(seen.state, gate, `gate, loop mode ${mode}: ${seen.why}`);
       const r = await request(mode);
       assert.equal(r.code, 0, r.log);
-      assert.deepEqual(state.dispatched, fallback ? [{ ref: "main", inputs: { pr: "7", fallback_head: H, fallback_reason: "timeout" } }] : [], `requester, loop mode ${mode}: ${r.log}`);
+      assert.deepEqual(state.dispatched, [], `requester, loop mode ${mode}: ${r.log}`);
+      const requests = () => state.comments.filter((c) => String(c.body).includes(C.requestMark(H))).length;
+      assert.equal(requests(), asks ? 2 : 1, `one second request, loop mode ${mode}`);
+      await request(mode);
+      assert.equal(requests(), asks ? 2 : 1, `never a third, loop mode ${mode}`);
+      assert.deepEqual(state.dispatched, [], `still waiting on the second request, loop mode ${mode}`);
+    }
+    // More review comments than the client reads: an open finding can sit on the unread page, so no second request is made
+    // and no timeout fallback is dispatched. The same 3,000 comments read to the end still ask again.
+    const full = Array.from({ length: 30 }, (_, p) => Array.from({ length: 100 }, (_, i) =>
+      p === 0 && i === 0 ? finding : { id: 1000 + p * 100 + i, in_reply_to_id: 501, user: CXBOT, body: "reply" }));
+    for (const [label, reviewPages, initialComments, requests] of [
+      ["complete at the limit", full, [summary], 2],
+      ["an unread page holds a finding", [...full, [{ ...finding, id: 9999 }]], [summary], 1],
+      ["incomplete without a summary", [...full, [{ ...finding, id: 9999 }]], [], 1],
+      ["incomplete with a tracked fallback run", [...full, [{ ...finding, id: 9999 }]],
+        [summary, comment(C.fallbackBody("timeout", H, "", 42))], 1],
+    ]) {
+      state.reviewPages = reviewPages;
+      state.comments = [...initialComments, { user: ME, created_at: "2026-12-04T00:20:00Z", body: C.requestBody(H) }];
+      state.dispatched = [];
+      const r = await request();
+      assert.equal(r.code, 0, r.log);
+      assert.equal(state.comments.filter((c) => String(c.body).includes(C.requestMark(H))).length, requests, `${label}: ${r.log}`);
+      assert.deepEqual(state.dispatched, [], `${label}: ${r.log}`);
+      if (requests === 1) assert.match(r.log, /Codex comment read incomplete.*Maintainer/);
     }
   } finally { server.close(); }
 });
@@ -2346,5 +2461,50 @@ test("AUD-06: an advisory Terra merge on tier 2 does not suppress the request; c
   assert.equal(C.reviewSettled(lanes(["(macrev2shadow)", "merge"]), 2, NORMAL, []), false, "shadow lanes count nowhere");
   assert.equal(C.reviewSettled(lanes(["(codex)", "merge"]), 2, NORMAL, []), false);
   assert.equal(C.reviewSettled(lanes(), 2, NORMAL, []), false);
-  assert.match(readFileSync(join(root, "scripts/pr-review/codex-request.mjs"), "utf8"), /reviewSettled\(verdicts\(items, head, \[\]\), tier, cls, /);
+});
+
+test("AUD-06: the requester dispatches a fallback only if the head has no counting verdict", async () => {
+  const repo = "modelplan/modelplan";
+  const important = [{ filename: ".github/workflows/macos-distribution.yml", status: "modified", changes: 2, patch: "@@ -1 +1 @@\n-a\n+b" }];
+  const requested = { user: ME, created_at: "2026-12-04T00:20:00Z", body: C.requestBody(H) };
+  const state = { files: t1n, comments: [], dispatches: 0 };
+  const server = createServer((req, res) => {
+    const path = req.url.split("?")[0];
+    const send = (body) => res.end(JSON.stringify(body));
+    if (path === "/user") return send(ME);
+    if (path === `/repos/${repo}/pulls/7`) return send(pr());
+    if (path === `/repos/${repo}/pulls/7/files`) return send(state.files);
+    if (path === `/repos/${repo}/pulls/7/reviews`) return send([]);
+    if (path === `/repos/${repo}/issues/7/comments`) return send(req.method === "GET" ? state.comments : {});
+    if (req.method === "POST" && path === `/repos/${repo}/actions/workflows/pr-review-sol.yml/dispatches`) {
+      state.dispatches++;
+      return send({ workflow_run_id: 42 });
+    }
+    res.statusCode = 404;
+    return send({});
+  });
+  await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+  const request = () => new Promise((ok) => {
+    const c = spawn(process.execPath, [join(root, "scripts/pr-review/codex-request.mjs")], { env: {
+      PATH: process.env.PATH, GITHUB_REPOSITORY: repo, GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`, GH_TOKEN: "t",
+      CODEX_NOW: "2026-12-04T01:30:00Z", PR_INPUT: "7", TRIGGER_SHA: H, CODEX_REVIEW_MODE: "on", LOCAL_REVIEW_SCOPE: "sensitive",
+    } });
+    let log = "";
+    c.stdout.on("data", (d) => (log += d));
+    c.stderr.on("data", (d) => (log += d));
+    c.on("close", (code) => ok({ code, log }));
+  });
+  try {
+    for (const [label, files, lane, sha, dispatches] of [
+      ["GLM counts on a normal head", t1n, "ghglm", H, 0],
+      ["an older GLM verdict does not count", t1n, "ghglm", OLD, 1],
+      ["GLM is advisory on an important head", important, "ghglm", H, 1],
+      ["Sol counts on an important head", important, "macrev2", H, 0],
+    ]) {
+      Object.assign(state, { files, comments: [requested, comment(v("merge", sha, lane))], dispatches: 0 });
+      const result = await request();
+      assert.equal(result.code, 0, result.log);
+      assert.equal(state.dispatches, dispatches, `${label}: ${result.log}`);
+    }
+  } finally { server.close(); }
 });

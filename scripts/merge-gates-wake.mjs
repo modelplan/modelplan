@@ -17,7 +17,8 @@ export function wakeDelay(after, now) {
 
 export const GATES_PATH = ".github/workflows/merge-gates.yml";
 const READ_TRIES = 3;
-const BATCH = /^merge-gates batch(?: \(wake ([0-9]+)\))?$/;
+const BATCH = /^merge-gates batch(?: queue head ([0-9a-f]{40}))?(?: \(wake ([0-9]+)\))?$/;
+const QUEUE_HEAD = /^merge-gates queue head ([0-9a-f]{40})(?: \(wake ([0-9]+)\))?$/;
 const GROUP = /^merge-gates group ([0-9a-f]{40})(?: \(wake ([0-9]+)\))?$/;
 const INTERRUPTED = new Set(["failure", "cancelled", "timed_out"]);
 
@@ -25,7 +26,7 @@ const INTERRUPTED = new Set(["failure", "cancelled", "timed_out"]);
 // main whatever ref the source ran on, so the source's own ref is checked here (and in the workflow's if:).
 export function admitSource(wr, repo) {
   return Boolean(wr) && String(wr.path ?? "").split("@")[0] === GATES_PATH && wr.head_branch === "main"
-    && (wr.conclusion === "failure" || ((BATCH.test(wr.display_title) || GROUP.test(wr.display_title)) && INTERRUPTED.has(wr.conclusion)))
+    && (wr.conclusion === "failure" || ((BATCH.test(wr.display_title) || QUEUE_HEAD.test(wr.display_title) || GROUP.test(wr.display_title)) && INTERRUPTED.has(wr.conclusion)))
     && wr.head_repository?.full_name === repo && Number.isInteger(wr.run_attempt) && wr.run_attempt >= 1;
 }
 
@@ -50,14 +51,25 @@ export async function main(env, io = {}) {
   const gh = io.gh ?? client({ token: env.GH_TOKEN, repo, ...(env.GITHUB_API_URL ? { api: env.GITHUB_API_URL } : {}) });
   const batch = BATCH.exec(wr.display_title);
   const group = GROUP.exec(wr.display_title);
-  const hop = Number(batch?.[1] ?? group?.[2] ?? 0);
-  if ((batch || group) && hop >= WAKE_MAX_HOPS) { console.log(`::warning::merge-gates run ${runId} has exhausted its immediate retries`); return []; }
-  if ((batch || group) && wr.conclusion === "cancelled") {
-    // A newer pending or successful run for the same target covers a cancelled wake.
+  const queue = QUEUE_HEAD.exec(wr.display_title);
+  const head = batch?.[1] ?? queue?.[1];
+  const named = batch || group || queue;
+  const hop = Number(batch?.[2] ?? group?.[2] ?? queue?.[2] ?? 0);
+  if (named && hop >= WAKE_MAX_HOPS) { console.log(`::warning::merge-gates run ${runId} has exhausted its immediate retries`); return []; }
+  let fallback = [];
+  if (head) fallback.push({ queue_head: head });
+  if (batch) fallback.push({ batch: true });
+  if (group) fallback.push({ group_sha: group[1] });
+  if (named && wr.conclusion === "cancelled") {
     const path = "/actions/workflows/merge-gates.yml/runs?branch=main&per_page=100";
     const runs = (await patient(() => gh.get(path), io)).workflow_runs ?? [];
-    if (runs.some((r) => r.run_number > wr.run_number && (batch ? BATCH.test(r.display_title) : GROUP.exec(r.display_title)?.[1] === group[1])
-      && (r.status === "pending" || r.conclusion === "success"))) return [];
+    const newer = runs.filter((r) => r.run_number > wr.run_number && (r.status === "pending" || r.conclusion === "success"));
+    fallback = fallback.filter((target) => !newer.some(({ display_title: title }) => {
+      if (target.batch) return BATCH.test(title);
+      if (target.group_sha) return GROUP.exec(title)?.[1] === target.group_sha;
+      return (BATCH.exec(title)?.[1] ?? QUEUE_HEAD.exec(title)?.[1]) === target.queue_head;
+    }));
+    if (!fallback.length) return [];
   }
   const jobs = (await patient(() => gh.get(`/actions/runs/${runId}/attempts/${wr.run_attempt}/jobs?per_page=100`), io)).jobs ?? [];
   let note = null;
@@ -66,9 +78,9 @@ export async function main(env, io = {}) {
     note = annotations.map((a) => parseWakeNote(a?.message)).find(Boolean) ?? null;
     if (note) break;
   }
-  const targets = note?.targets ?? (batch ? [{ batch: true }] : group && wr.conclusion !== "failure" ? [{ group_sha: group[1] }] : []);
+  const targets = note?.targets ?? fallback;
   if (!targets.length) { console.log(`merge-gates-wake: run ${runId} has no retry target`); return []; }
-  const previousHop = batch || group ? hop : note.hop;
+  const previousHop = named ? hop : note.hop;
   if (previousHop >= WAKE_MAX_HOPS) { console.log(`::warning title=merge-gates-wake::run ${runId}: ${previousHop} wakes already; not waking again`); return []; }
   if (note) {
     const wait = wakeDelay(note.after, (io.now ?? Date.now)());
