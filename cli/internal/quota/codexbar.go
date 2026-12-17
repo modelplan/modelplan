@@ -376,6 +376,8 @@ func untar(archive []byte, dir string) error {
 // ---- The cached reading.
 
 type codexbarEntry struct {
+	expiredQuotaReading bool // typed cache projection only
+
 	// In memory only (ZCode sign-in route): the generation of the account the read opened, and
 	// whether that was another account than the read was admitted for (macrev2-1284-5).
 	zcodeGeneration string
@@ -845,6 +847,8 @@ func applyCodexBar(r *Report, p Paths, now time.Time) {
 		if ok && len(e.Windows) != 0 && !captureAllowed(p, prov, e.Admission, true) {
 			ok = false
 		}
+		expired := ok && e.Status == "ok" && !e.ObservedAt.After(now) &&
+			expiredQuotaWindows(e.Windows, e.ObservedAt, now, "", true)
 		if ok {
 			e.Windows = visibleQuotaWindows(e.Windows, e.ObservedAt, now)
 		}
@@ -866,9 +870,13 @@ func applyCodexBar(r *Report, p Paths, now time.Time) {
 		default:
 			st.Status = "ok"
 		}
+		account := Account{Source: st.Source, Plan: e.Plan, ObservedAt: e.ObservedAt,
+			Windows: e.Windows, Via: "codexbar", Subscription: e.binding("codexbar"), retained: e.Status != "ok",
+			expiredQuotaReading: expired}
 		if ok && len(e.Windows) != 0 && !e.ObservedAt.After(now.Add(5*time.Minute)) {
-			r.Accounts = append(r.Accounts, Account{Source: st.Source, Plan: e.Plan, ObservedAt: e.ObservedAt,
-				Windows: e.Windows, Via: "codexbar", Subscription: e.binding("codexbar"), retained: e.Status != "ok"})
+			r.Accounts = append(r.Accounts, account)
+		} else if expired && s.Status == "ok" {
+			r.expiredAccounts = append(r.expiredAccounts, account)
 		}
 		r.Sources = append(r.Sources, st)
 	}

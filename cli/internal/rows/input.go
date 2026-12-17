@@ -136,6 +136,8 @@ type AccountInput struct {
 	Estimated       bool
 	Credits         *CreditsInput
 	Windows         []WindowInput
+	// ExpiredQuotaReading records a displayable quota reading withdrawn by the adapter at its deadline.
+	ExpiredQuotaReading bool
 }
 
 type CreditsInput struct {

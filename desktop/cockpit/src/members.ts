@@ -34,8 +34,8 @@ export function setHiddenMembers(ids:readonly string[]):boolean {
 }
 // D474 decision 3 (C13, C45): a subscription gets a column only after its first good reading on this Mac. The host keeps
 // that memory (seen-subscriptions.json, #1289) and sends `seen {ids}`; until a host has sent it (older app, tests) every
-// member shows as before. With it, a member shows when its key is in the set or it has a good reading now (current or
-// retained: ok, stale, 失败·2h). A member that was never read lives in Settings and the grey line only.
+// member shows as before. With it, a member shows when its key is in the set or the engine proves a reading. A member
+// that was never read lives in Settings and the grey line only.
 let seenSubscriptions:ReadonlySet<string>|null=null;
 /** Replaces the host's seen set (null: no host memory, today's rule); returns whether it changed. */
 export function setSeenSubscriptions(ids:readonly string[]|null):boolean{
@@ -52,7 +52,12 @@ const goodReading=(account:WireAccount)=>account.valueState==='current'||account
  *  engine's established placeholder was read on this Mac by proof (its membership), so it keeps its column even when its
  *  key was never in the host's set (ZCode's sign-in keeps no verified ref, so its key is a session fallback). The native
  *  widget applies the same rule (EngineDockContentProvider). */
-export const seenMember=(member:{key:string;row:WireRow;account:WireAccount}):boolean=>seenSubscriptions===null||seenSubscriptions.has(member.key)||goodReading(member.account)||unavailableZCodeMember(member.row,member.account);
+export function seenMember({key,row,account}:{key:string;row:WireRow;account:WireAccount}):boolean {
+  // The first Go verdict describes the snapshot, including a reading already withdrawn at rebuild.
+  const expiredReading = account.quotaDisplay?.[0]?.availabilityNotice?.showWithAvailable === true;
+  return seenSubscriptions === null || seenSubscriptions.has(key) || goodReading(account) ||
+    expiredReading || unavailableZCodeMember(row, account);
+}
 /** Members kept out by decision 3 (never read on this Mac): the alert list still gives them their grey line. */
 export function unseenMembers(data:WireCockpitData):{key:string;row:WireRow;account:WireAccount;unstable:boolean}[]{
  return seenSubscriptions===null?[]:emittedMembers(data).filter(m=>!hiddenMembers.has(m.key)&&!seenMember(m));
