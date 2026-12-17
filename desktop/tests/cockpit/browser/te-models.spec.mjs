@@ -630,15 +630,16 @@ test('AUD-02: the legacy ranking uses the engine\'s aggregates only on the day i
     ] }] };
   const receive = await openOwnerModels(page, data, 'day', 'today');
   const zulu = page.getByTitle('Unscored Zulu', { exact: true });
+  const zuluKey = zulu.and(page.locator('[data-role=te-model-key]'));
   await page.getByRole('button', { name: 'Models', exact: true }).click();
   await page.locator('[data-role=te-subscription]').first().click();
-  await expect(zulu).toBeVisible();
+  await expect(zuluKey).toBeVisible();
   for (const calculatedOn of ['2026-11-05', '2026-11-03', undefined]) {
     expect(await receive('display', { data: { ...data, calculatedOn } })).toBe(true);
     await expect(zulu).toHaveCount(0);
   }
   expect(await receive('display', { data })).toBe(true);
-  await expect(zulu).toBeVisible();
+  await expect(zuluKey).toBeVisible();
   void models;
 });
 
