@@ -34,7 +34,9 @@ func allowKeyScope(t *testing.T, scope string) {
 		t.Fatal(err)
 	}
 	grant := consent.Grant{RequestID: "allow", ExpectStoreEpoch: state.StoreEpoch, ExpectGeneration: state.Generation, ConsentTextVersion: consent.TextVersion, Allow: []string{scope}, Deny: []string{}}
-	if _, err := consent.ApplyGrant(consent.Path(), grant, consent.GrantHooks{}); err != nil {
+	if _, err := consent.ApplyGrant(consent.Path(), grant, consent.GrantHooks{Admit: func(consent.ScopeDefinition) (consent.Record, error) {
+		return consent.Record{Backend: "native"}, nil
+	}}); err != nil {
 		t.Fatal(err)
 	}
 }

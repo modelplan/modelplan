@@ -120,6 +120,7 @@ func TestOnlyTheKeyThatWasHandedOutIsDropped(t *testing.T) {
 func TestFileKeyIsHandedOutOnlyWhileTheFileHoldsItAndConsentIsDecided(t *testing.T) {
 	isolateHome(t)
 	p := nativePaths(t)
+	t.Setenv("MODELPLAN_READERS", "") // the consent choices alone decide
 	if _, ok, err := FileManualKey(p.Cache, "zai"); ok || err != nil {
 		t.Fatal("no key")
 	}

@@ -77,15 +77,15 @@ func manualKeyChanged(dir, provider string, before, after ManualKey, generation 
 }
 
 // FileManualKey returns the key the file still holds, for the app to move into the Keychain. ok is
-// false when there is none, or when no consent choice covers it yet: the app could not serve a read
-// of it then, so it stays where it is.
+// false when there is none, or when no consent choice names its scope yet. A read may then still be
+// allowed by default, but the app channel serves only a scope the user decided, so the key stays.
 func FileManualKey(dir, provider string) (ManualKey, bool, error) {
 	k, ok, err := loadManualKeyChecked(dir, provider)
 	if err != nil {
 		return ManualKey{}, false, ErrManualKeyFileUnsafe
 	}
-	state, mode := consent.Current()
-	if !ok || k.Keychain || !state.Allows(provider, consent.ExplicitKey, mode) && !state.ScopeDecided(provider, consent.ExplicitKey) {
+	state, _ := consent.Current()
+	if !ok || k.Keychain || !state.ScopeDecided(provider, consent.ExplicitKey) {
 		return ManualKey{}, false, nil
 	}
 	return k, true, nil
