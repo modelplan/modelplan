@@ -362,11 +362,20 @@ test('P2-28: a reminder predicts a run-out only from a trusted forecast', async 
   const receive = await openReminders(page, data);
   const key = reminderKey(page);
   await expect(key).toHaveAttribute('data-unread', '1');
+  await key.press('Enter');
+  const predicted = page.locator('[data-role=te-reminder-list] li[data-forecast=true]');
+  await expect(predicted).toHaveCount(1);
   week.resetsAt = null; // no reset to run out before
   expect(await receive('display', { data })).toBe(true);
-  await expect(key).toHaveAttribute('data-unread', '0');
+  await expect(predicted).toHaveCount(0);
   week.resetsAt = '2026-11-08T12:30:00Z';
+  expect(await receive('display', { data })).toBe(true);
+  await expect(predicted).toHaveCount(1);
   account.observedAt = '2026-11-04T12:20:00Z'; // ten minutes old
+  expect(await receive('display', { data })).toBe(true);
+  await expect(predicted).toHaveCount(0);
+  // The engine withdraws the unread record of such a reminder; the page then has nothing left to count.
+  data.projection.unread.records = [];
   expect(await receive('display', { data })).toBe(true);
   await expect(key).toHaveAttribute('data-unread', '0');
 });
