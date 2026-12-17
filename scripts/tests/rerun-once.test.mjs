@@ -93,7 +93,7 @@ test("workflow: workflow names match retry producers and the worker uses main on
 const fakeGh = (runs, jobs) => { const posts = []; let reads = 0; return { posts, async runJobs(r) { return (await this.get(`/actions/runs/${r.id}/attempts/${r.run_attempt}/jobs`)).jobs; }, get reads() { return reads; }, async get(p) {
   if (/\/actions\/runs\/9$/.test(p)) return runs[Math.min(reads++, runs.length - 1)];
   if (p.includes("/jobs")) return { jobs };
-  return []; }, async post(p) { posts.push(p); return null; } }; };
+  return []; }, async all() { return []; }, async post(p) { posts.push(p); return null; } }; };
 const wrun = (o = {}) => ({ id: 9, path: ".github/workflows/ci.yml", status: "completed", conclusion: "failure", run_attempt: 1, head_sha: "a".repeat(40), ...o });
 const fj = [{ id: 5, conclusion: "failure", runner_id: 3, runner_name: "r", steps: [{ status: "completed", conclusion: "failure" }] }];
 const env = { GITHUB_REPOSITORY: "modelplan/modelplan", RUN_ID: "9", GH_TOKEN: "x" };
@@ -140,7 +140,10 @@ test("github client: an empty success body (201 with no content) is accepted, a 
 });
 
 // macrev2-1480-5: no indefinite pending when no retry starts.
-const failRun = (o = {}) => wrun({ event: "merge_group", head_sha: "b".repeat(40), updated_at: "2026-12-03T12:00:00Z", ...o });
+const failRun = (o = {}) => wrun({
+  event: "merge_group", head_sha: "b".repeat(40), head_branch: "gh-readonly-queue/main/pr-1-x",
+  head_repository: { full_name: "modelplan/modelplan" }, workflow_id: 1, updated_at: "2026-12-03T12:00:00Z", ...o,
+});
 const nowAt = (iso) => () => Date.parse(iso);
 test("main: the planner declines (no failed job records): waits out the window, then dispatches one merge-gates re-evaluation of the group", async () => {
   const gh = fakeGh([failRun()], []);

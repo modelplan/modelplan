@@ -1051,13 +1051,14 @@ import { TRAIN, builtInTrainMode, runWithoutTrainLegs, trainBuiltRuns, trainJobI
 // runs: Actions workflow runs whose head_sha is the commit. A head sha is not unique to us: a fork can open a PR
 // with the same head and produce its own runs, which the head_sha listing returns too. So only runs that
 // `scope` accepts count (prRunScope / queueRunScope below), and of those only the newest run per workflow, so a
-// superseded or re-triggered run never blocks. A run GitHub rejected at parse time (startup_failure) has no
-// jobs and is caught here too, and so is a cancelled run (a job past its timeout cancels the whole run): when
-// it is the newest run for the head, the head fails rather than waiting. statuses: commit statuses at the
-// commit other than our own context.
+// superseded or re-triggered run never blocks. A cancelled duplicate yields to a run of the same workflow,
+// head and event that finished or is still running. A lone cancellation or startup_failure still reaches CI.
+// statuses: commit statuses at the commit other than our own context.
 const OK_CONCLUSIONS = new Set(["success", "skipped", "neutral"]);
 export function latestRuns(runs, scope = () => true) {
-  const by = new Map();
+  const workflows = new Map();
+  const newer = (run, prev) => !prev || run.id > prev.id
+    || (run.id === prev.id && (run.run_attempt ?? 1) > (prev.run_attempt ?? 1));
   for (const r of runs) {
     const path = String(r.path ?? "").split("@")[0];
     // Both gates run their main-branch rules and share the report-only workflow list.
@@ -1065,10 +1066,23 @@ export function latestRuns(runs, scope = () => true) {
     // action_required: GitHub holds the run for approval (a bot-opened or fork PR) and never executes it, so it
     // proves nothing and must not displace a real run; with no executed run the workflow stays "waiting to start".
     if (r.status === "completed" && r.conclusion === "action_required") continue;
-    const prev = by.get(r.workflow_id);
-    if (!prev || r.id > prev.id || (r.id === prev.id && (r.run_attempt ?? 1) > (prev.run_attempt ?? 1))) by.set(r.workflow_id, r);
+    const workflow = r.workflow_id ?? path;
+    if (!workflows.has(workflow)) workflows.set(workflow, new Map());
+    const byId = workflows.get(workflow);
+    if (newer(r, byId.get(r.id))) byId.set(r.id, r);
   }
-  return [...by.values()];
+  return [...workflows.values()].map((byId) => {
+    const latest = [...byId.values()].reduce((prev, r) => newer(r, prev) ? r : prev);
+    if (latest.status !== "completed" || latest.conclusion !== "cancelled") return latest;
+    // Keep the newest run's event authoritative when recovering from a duplicate cancellation.
+    let replacement;
+    for (const r of byId.values()) {
+      if (r.head_sha !== latest.head_sha || r.event !== latest.event) continue;
+      if (r.status !== "in_progress" && (r.status !== "completed" || r.conclusion === "cancelled")) continue;
+      if (newer(r, replacement)) replacement = r;
+    }
+    return replacement ?? latest;
+  });
 }
 
 // A PR head's runs: made in this repository (never a fork's run for the same sha) and owned by this PR. A

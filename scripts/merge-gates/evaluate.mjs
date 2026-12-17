@@ -18,7 +18,7 @@ import { isTestFile } from "./decision-tests.mjs";
 import { canHaveCapacityMiss, readHostedRetry } from "./hosted-retry.mjs";
 import { HOSTED_WORKFLOWS } from "./hosted.mjs";
 import { TRAIN, queueMacMode, readQueueJobs } from "./queue-mac.mjs";
-import { VISUAL_JOB, queueBase, visualRequiredFromDiff, visualRun } from "./visual.mjs";
+import { VISUAL_JOB, VISUAL_WORKFLOW, queueBase, visualRequiredFromDiff } from "./visual.mjs";
 import { resolveCitations } from "./port-refs.mjs";
 import { readCodexForLoop, readDataSyncEvidence } from "./codex.mjs";
 import { ABSENT_TITLE, MAP_PATH, RECORD_TITLE, advisoryMaps, parseMap } from "./gui-map.mjs";
@@ -221,7 +221,7 @@ async function readMacCover(sha, run, workflow) {
 // the annotations unset, which fails the visual check. For a PR it also reads the base the report must name: the first
 // parent of the PR's current merge ref (R11 ruling); unreadable leaves it unset, which keeps the PR pending.
 async function readVisual(runs, scope, pr = null) {
-  const run = visualRun(runs, scope);
+  const run = latestRuns(runs, scope).find((r) => String(r.path).split("@")[0] === VISUAL_WORKFLOW) ?? null;
   if (!run || run.status !== "completed" || run.conclusion !== "success") return { run };
   try {
     const jobs = await gh.runJobs(run);
@@ -345,15 +345,16 @@ async function readQueueCommit(sha) {
     gh.get(`/commits/${sha}/status`),
     gh.all(`/commits/${sha}/check-runs`, "check_runs", 1000),
   ]);
-  const desktop = queueRuns.filter(queueRunScope(repo)).filter((r) => r.path === ".github/workflows/desktop.yml").sort((x, y) => y.id - x.id)[0];
+  const selected = latestRuns(queueRuns, queueRunScope(repo));
+  const desktop = selected.find((r) => String(r.path).split("@")[0] === DESKTOP_WORKFLOW);
   const desktopJobs = desktop ? await gh.runJobs(desktop) : null;
   if (desktop) desktop.jobs = desktopJobs;
-  const others = queueRuns.filter(queueRunScope(repo)).filter((r) => r !== desktop);
-  // D314 hosted workflows and completed reruns in legacy mode; in train mode every run, green ones too (queue-mac.mjs readQueueJobs, macrevb-1541-1).
+  const others = selected.filter((r) => r !== desktop);
+  // D314 hosted workflows and completed reruns in legacy mode; in train mode every selected run, green ones too (queue-mac.mjs readQueueJobs, macrevb-1541-1).
   // No GUI or macOS cover is read in train mode (the gate does not judge one).
   await readQueueJobs(others, { queueMac, runJobs: (r) => gh.runJobs(r), rethrow: (err) => err instanceof RateLimitError,
     log: (r, err) => log({ run: r.id, jobs: `unreadable: ${String(err).slice(0, 120)}` }) });
-  await readHostedRetries(latestRuns(queueRuns, queueRunScope(repo)));
+  await readHostedRetries(selected);
   const guiCover = desktopJobs && queueMac !== TRAIN ? await readGuiCover(sha, desktopJobs) : null;
   if (queueMac !== TRAIN) await readMacCovers(sha, queueRuns);
   return { queueRuns, queueStatuses: combined.statuses ?? [], queueCheckRuns, desktopJobs, guiCover, desktopRunId: desktop?.id ?? null };

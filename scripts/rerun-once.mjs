@@ -2,7 +2,7 @@
 // The existing retry worker gives a required workflow one real-failure retry.
 // Confirmed hosted Mac acquisition misses use a bounded backoff before that retry is needed.
 import { client } from "./merge-gates/github.mjs";
-import { RETRY_WORKFLOWS, RERUN_GRACE_MS } from "./merge-gates/rules.mjs";
+import { latestRuns, RETRY_WORKFLOWS, RERUN_GRACE_MS } from "./merge-gates/rules.mjs";
 import { canHaveCapacityMiss, readCapacityOnly, firstRealAttempt, hostedRetryDelay, hostedRetryStop, hostedIncident, hostedIncidentTitle } from "./merge-gates/hosted-retry.mjs";
 import { appendFileSync, readFileSync } from "node:fs";
 
@@ -89,20 +89,31 @@ const branchDispatch = (run) => run.event === "workflow_dispatch" &&
 
 async function mayRerun(gh, run) {
   let prs = [];
+  const mergeGroup = run.event === "merge_group";
   if (run.event === "pull_request") {
     const branch = encodeURIComponent(run.head_repository.owner.login + ":" + run.head_branch);
     prs = (await gh.all(`/pulls?state=open&head=${branch}`))
       .filter((pr) => !pr.draft && pr.head.sha === run.head_sha && inPr(run, pr.number));
     if (!prs.length) return false;
-  } else if (!branchDispatch(run)) {
+  } else if (!mergeGroup && !branchDispatch(run)) {
     return true; // The other producers use their own run ID as the concurrency scope.
   }
-  const query = new URLSearchParams({ branch: run.head_branch, event: run.event, created: `>=${run.created_at}` });
-  const runs = await gh.all(`/actions/workflows/${run.workflow_id}/runs?${query}`, "workflow_runs");
-  return !runs.some((r) => r.id > run.id && r.workflow_id === run.workflow_id &&
+  const path = `/actions/workflows/${run.workflow_id}/runs`;
+  const query = { branch: run.head_branch, event: run.event };
+  const inScope = (r) => r.workflow_id === run.workflow_id &&
     r.event === run.event && r.head_branch === run.head_branch &&
     r.head_repository?.full_name === run.head_repository.full_name &&
-    r.conclusion !== "action_required" && (!prs.length || prs.some((pr) => inPr(r, pr.number))));
+    r.conclusion !== "action_required" && (!prs.length || prs.some((pr) => inPr(r, pr.number)));
+  if (!mergeGroup) {
+    const newerQuery = new URLSearchParams({ ...query, created: `>=${run.created_at}` });
+    const newer = await gh.all(`${path}?${newerQuery}`, "workflow_runs");
+    if (newer.some((r) => r.id > run.id && r.head_sha !== run.head_sha && inScope(r))) return false;
+  }
+  // Include older runs on this head: a completed cancellation may yield to one of them.
+  const sameHeadQuery = new URLSearchParams({ ...query, head_sha: run.head_sha });
+  const siblings = await gh.all(`${path}?${sameHeadQuery}`, "workflow_runs");
+  const [selected] = latestRuns([run, ...siblings], (r) => r.head_sha === run.head_sha && inScope(r));
+  return selected?.id === run.id;
 }
 
 async function retryHostedMac(gh, run, io) {

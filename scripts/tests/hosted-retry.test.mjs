@@ -174,6 +174,22 @@ test("a newer eligible run on the same PR head prevents an older rerun after bac
   const control = worker(run, { 1: [fixtures.desktop.job] }, live, outOfScope);
   await main(env, control.io);
   assert.deepEqual(control.posts, [`/actions/runs/${run.id}/rerun-failed-jobs`]);
+
+  const cancelled = worker(run, { 1: [fixtures.desktop.job] }, live, [{ ...replacement, status: "completed", conclusion: "cancelled" }]);
+  await main(env, cancelled.io);
+  assert.deepEqual(cancelled.posts, [`/actions/runs/${run.id}/rerun-failed-jobs`]);
+
+  const superseded = worker({ ...run, conclusion: "cancelled" }, { 1: [fixtures.desktop.job] }, live, [
+    { ...run, id: run.id - 1, conclusion: "success" },
+  ]);
+  await main(env, superseded.io);
+  assert.deepEqual(superseded.posts, []);
+
+  const group = desktopRun({ event: "merge_group", head_branch: "gh-readonly-queue/main/pr-12-fixture" });
+  const groupDuplicate = { ...group, id: group.id + 1, conclusion: "cancelled" };
+  const groupWorker = worker(group, { 1: [fixtures.desktop.job] }, [], [groupDuplicate]);
+  await main(env, groupWorker.io);
+  assert.deepEqual(groupWorker.posts, [`/actions/runs/${group.id}/rerun-failed-jobs`]);
 });
 
 test("a newer desktop dispatch supersedes only the same branch dispatch scope", async () => {
