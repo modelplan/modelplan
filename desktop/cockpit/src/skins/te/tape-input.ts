@@ -385,6 +385,8 @@ export function wireTape(c: TE) {
       (event.clientX < band.left || event.clientY < tape.getBoundingClientRect().top + 4 * band.scale))) return;
     wheelSettle?.cancel();
     if (c.tapeOffset && (event.target as Element).closest('.te-tape-now')) { resetTape(c, true); c.refresh(); return; }
+    // Redrawing the ruler can replace the pointer target before WebKit handles default focus.
+    event.preventDefault();
     clearLegend();
     focusElement(c, tape);
     c.preview = null;
