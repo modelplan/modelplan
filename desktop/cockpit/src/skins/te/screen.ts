@@ -5,6 +5,7 @@ import { teTourWords } from '../../strings/te/tour.js';
 import { teUsageWords } from '../../strings/te/usage.js';
 import { paintDial, paintDot, paintFinish, paintKeys, paintNav, synchronizeActivityLamps } from './controls.js';
 import { fitGlanceConclusion, paintExpand } from './glance.js';
+import { emptyState } from './overlays/empty.js';
 import { moreModelsHTML } from './overlays/comparison.js';
 import { firstRunHTML, focusedConsentHTML, pendingTools } from './overlays/consent.js';
 import { paintReminderKey, remindersHTML } from './overlays/reminders.js';
@@ -60,7 +61,8 @@ export function refresh(c: TE, deliveredAt: number) {
   const pageView = c.screenPage !== 0 && open ? openPage.render(c, pageContext) : undefined;
   const pageId = pageView ? openPage.id : undefined;
   const quotaView = c.pages.list[0].render(c, pageContext)!;
-  const heading = firstRun && c.appearance.teTour ? teTourWords[c.appearance.locale].firstRun : pageView ? pageView.heading! :
+  const emptyQuota = !c.rows.length && !c.engineBusy && !pageView && !firstRun && !focusedTool && !c.scope.startsWith('consent:');
+  const heading = emptyQuota ? tePageNames[c.appearance.locale][0] : firstRun && c.appearance.teTour ? teTourWords[c.appearance.locale].firstRun : pageView ? pageView.heading! :
     focusedTool ? tePageNames[c.appearance.locale][c.screenPage] + ' · ' + focusedTool.name :
     selected ? c.text('quotaPrefix') + c.local(selected.row.name) : allQuotaTitle;
   const rowsHTML = focusedTool ? focusedConsentHTML(c) : pageView?.top ?? quotaView.top;
@@ -77,13 +79,13 @@ export function refresh(c: TE, deliveredAt: number) {
   const bank = maxPage && !selected ? `${c.page + 1}/${maxPage + 1}` : '';
   const locale = c.appearance.locale;
   const range = teRangeNames[locale][c.range];
-  const pageMarker = c.glance ? (bank ?
+  const pageMarker = emptyQuota ? '' : c.glance ? (bank ?
     `<button type="button" data-role="page-index" data-act="next" aria-label="${html(c.text('next'))} · ${html(range)} · ${bank}">${html(range)} · ${bank} <span aria-hidden="true">›</span></button>` :
     `<small data-role="glance-range">${html(teUsageWords[locale].glanceRange(range))}</small>`) :
     bank ? `<small data-role="page-index">${bank}</small>` : '';
   const topHTML = `<header class="te-screen-title"><b>${html(heading)}</b>${(pageView ? pageView.header : quotaView.header)?.(pageMarker) ?? pageMarker}</header>
       ${pageView?.labels ?? quotaView.labels}
-      ${detectedHTML || rowsHTML || (c.rows.length ? `<p>${c.text('noReadings')}</p>` : '')}`;
+      ${emptyQuota ? emptyState(c) : detectedHTML || rowsHTML || (c.rows.length ? `<p>${c.text('noReadings')}</p>` : '')}`;
   const focusedTop = document.activeElement instanceof HTMLButtonElement && c.top.contains(document.activeElement)
     ? document.activeElement.dataset : undefined;
   if (c.top.dataset.html !== topHTML) {

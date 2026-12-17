@@ -145,7 +145,7 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   // macrevb-1785-1: nothing to show while the host says the engine is busy (a restart after a crash, a slow first read):
   // a quiet waiting line, not the empty "no subscriptions" state. The host decides busy; this only displays it.
   if (!c.rows.length && c.engineBusy) return `<h2 data-role="te-engine-busy">${teEdgeWords[c.appearance.locale].busy}</h2><p class="te-muted">${teEdgeWords[c.appearance.locale].busyNote}</p>`;
-  if (!c.rows.length) return `<h2>${teEdgeWords[c.appearance.locale].noSubscriptions}</h2><p class="te-muted">${teEdgeWords[c.appearance.locale].empty}</p><button type="button" data-primary data-act="subscriptions">${teCommonWords[c.appearance.locale].subscriptions}</button>`;
+  if (!c.rows.length) return '';
   if (c.glance) return glanceConclusion(c, selected, visible, now);
   const gap = c.gap && !c.tapeOffset ? gapDetails(c, now, visible, selected) : '';
   if (gap) return gap;
@@ -256,7 +256,7 @@ export function createQuotaPage(): TEPage {
       const selected = !c.glance ? v.selected : undefined;
       const plan = selected ? observe(c, selected, v.now) || (selected.account?.plan.name ? c.local(selected.account.plan.name) : '') : '';
       return {
-        labels: !c.glance && !v.selected && !v.firstRun && !v.focusedTool ?
+        labels: c.rows.length > 0 && !c.glance && !v.selected && !v.firstRun && !v.focusedTool ?
           `<div class="te-column-labels te-quota-home-labels"><span></span><small>${c.text('fiveHours')}</small><small>${c.text('week')}</small>
             <small data-role="quota-home-usage-header">${tePageNames[v.appearance.locale][1]} · ${teRangeNames[v.appearance.locale][v.range]}</small></div>` : '',
         header: plan ? () => `<small class="te-home-plan" title="${html(plan)}">${html(plan)}</small>` : undefined,
