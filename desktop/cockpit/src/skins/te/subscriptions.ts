@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { nameHTML } from './label.js';
 import { teSubscriptionWords } from '../../strings/te/subscriptions.js';
 import { brand } from './brand.js';
 import { escapeHTML as html } from './tape.js';
@@ -101,7 +102,7 @@ export function subscriptionPanel(post: (message: string) => void) {
         route === 'local' && tool.actions.includes('allow') ? button(words.allowRead + ' ⏎', 'submit', tool.id) : ''}</div></div>` : '';
     const add = heading(words.addTitle, words.pickOne) + `<div class="te-sub-grid">${available.map(tool =>
       `<button type="button" data-sub-action="pick" data-sub-id="${html(tool.id)}" ${tool.attached || !tool.routes.length ? 'disabled' : ''}>
-        ${brand(tool.tool ?? tool.id, tool.name)}<b>${html(tool.name)}</b>
+        ${brand(tool.tool ?? tool.id, tool.name)}${nameHTML(tool.name, 'b')}
         <small>${tool.attached ? words.added : tool.routes.map(routeName).join(' / ') || words[tool.status]}</small></button>`).join('')}</div>`;
     const shortActions = { allow: words.shortAllow, permissions: words.shortPermissions, update: words.shortUpdate,
       retry: words.shortRetry, key: words.key };
@@ -132,8 +133,8 @@ export function subscriptionPanel(post: (message: string) => void) {
         return `<div class="te-sub-manage-row" data-expanded="${selected}">
           <button type="button" class="te-sub-summary" data-sub-action="expand" data-sub-id="${html(tool.id)}"
             aria-expanded="${selected}"${selected ? ` aria-controls="te-sub-${html(tool.id)}"` : ''}>
-            <span class="te-sub-mark">${brand(tool.tool ?? tool.id, tool.name)}</span><span class="te-sub-name"><b>${html(tool.name)}</b>
-            <small>${html([tool.plan, routeLabel].filter(Boolean).join(' · '))}</small></span>
+            <span class="te-sub-mark">${brand(tool.tool ?? tool.id, tool.name)}</span><span class="te-sub-name">${nameHTML(tool.name, 'b')}
+            ${nameHTML([tool.plan, routeLabel].filter(Boolean).join(' · '), 'small')}</span>
           </button>
           <span class="te-sub-status" data-state="${tool.status}">${plate}<span>${html(status)}
             ${signIn ? `<small>${words.relogin}</small>` : ''}</span></span>
@@ -143,7 +144,7 @@ export function subscriptionPanel(post: (message: string) => void) {
       }).join('') : empty(words.empty, words.emptyHint)) +
       (dismissed.length ? `<details class="te-sub-disclosure"><summary>${words.dismissed}</summary>
         ${dismissed.map(tool => `<div class="te-sub-manage-row"><span class="te-sub-summary">
-          <span class="te-sub-mark">${brand(tool.tool ?? tool.id, tool.name)}</span><span class="te-sub-name"><b>${html(tool.name)}</b></span></span>
+          <span class="te-sub-mark">${brand(tool.tool ?? tool.id, tool.name)}</span><span class="te-sub-name">${nameHTML(tool.name, 'b')}</span></span>
           <span class="te-sub-status">${html(words[tool.status])}</span>
           <div class="te-sub-row-action">${button(words.restore, 'restore', tool.id, 'te-sub-outline')}</div></div>`).join('')}</details>` : '');
     return {

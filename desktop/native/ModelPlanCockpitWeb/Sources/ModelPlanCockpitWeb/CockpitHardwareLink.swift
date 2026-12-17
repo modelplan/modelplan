@@ -24,7 +24,7 @@ import ModelPlanShellInterface
   private var view: CockpitBridgeState.HardwareView?
   /// `confirms`: the `focusChanged` that answers a directive of the page, not a move by the user.
   private struct Input { let event: HardwareInputEvent; var confirms = false }
-  /// Inputs whose call to the page has not completed, by host sequence.
+  /// Calls still in flight and accepted terminations whose frame has not arrived, by host sequence.
   private var calling: [UInt64: Input] = [:]
   /// Inputs that no frame has answered and that the page has not refused.
   private var unanswered: Set<UInt64> = []
@@ -38,6 +38,27 @@ import ModelPlanShellInterface
   /// Page sequences of the newest frame and the newest focus directive; host sequence of the user's last focus move sent.
   private var frameSequence: UInt64 = 0, focusSequence: UInt64 = 0, focusMoved: UInt64 = 0
   private var pointerGen = 0, sentPointerGen = 0
+  private var resumeInput: (() -> Void)?
+
+  func pauseInput() { resumeInput = nil }
+
+  /// A kept page can still be comparing after a close invalidated delivery. Send the owed terminations even
+  /// when the user has made no new input, and leave the shell suspended until the page has taken them.
+  func resumeAfterTerminations(_ resume: @escaping () -> Void) {
+    resumeInput = resume
+    deliveryAdvanced()
+  }
+
+  func deliveryAdvanced() {
+    guard resumeInput != nil else { return }
+    sync()
+    flush()
+    guard !owed.contains(where: { $0.event.terminatesGesture }),
+          !calling.values.contains(where: { $0.event.terminatesGesture }) else { return }
+    let resume = resumeInput
+    resumeInput = nil
+    resume?()
+  }
 
   init(bridge: CockpitBridgeState, delivery: CockpitPageDelivery) {
     self.bridge = bridge
@@ -82,6 +103,12 @@ import ModelPlanShellInterface
     settle()
   }
 
+  func menuClose() {
+    guard let frame = shown else { return }
+    send(.init(context: frame.context, viewRevision: frame.viewRevision,
+               event: .key(.init(key: "w", code: "KeyW", modifiers: [.meta], isRepeat: false))))
+  }
+
   /// Whether this is the shell's answer to the directive it was given. After `focusExit` the shell chooses the part.
   private func confirms(_ event: HardwareInputEvent) -> Bool {
     guard case .focusChanged(let move) = event, let directive = unconfirmed else { return false }
@@ -113,6 +140,7 @@ import ModelPlanShellInterface
     }
     show()
     flush()
+    deliveryAdvanced()
     return true
   }
 
@@ -173,6 +201,8 @@ import ModelPlanShellInterface
   /// The page's call returned. An accepted input is answered by its frame; a refused one has none. `unknown`: the call
   /// threw, so nobody knows how far it got.
   private func called(_ sequence: UInt64, refused: Bool = false, unknown: Bool = false) {
+    // An accepted termination must also be reflected in the page's frame before input resumes.
+    if !refused, calling[sequence]?.event.terminatesGesture == true { return }
     let input = calling.removeValue(forKey: sequence)
     if unknown, let input { lost(input) }
     if refused, unanswered.remove(sequence) != nil { settle() }
@@ -225,6 +255,14 @@ import ModelPlanShellInterface
 }
 
 private extension HardwareInputEvent {
+  var terminatesGesture: Bool {
+    switch self {
+    case .cancel: return true
+    case .knobDrag(let drag): return drag.phase == .ended || drag.phase == .cancelled
+    case .knobHold(let hold): return hold.phase == .ended
+    default: return false
+    }
+  }
   var isFocusChange: Bool { if case .focusChanged = self { return true } else { return false } }
   var pointerGen: Int? {
     switch self {
@@ -239,6 +277,6 @@ private extension HardwareFrame {
   func with(focus: HardwareFocus?) -> HardwareFrame {
     .init(context: context, viewRevision: viewRevision, lamps: lamps, disabled: disabled, legends: legends,
           currentTier: currentTier, previewTier: previewTier, recommendedTier: recommendedTier,
-          sliderPosition: sliderPosition, a11ySummary: a11ySummary, focus: focus, tour: tour)
+          sliderPosition: sliderPosition, a11ySummary: a11ySummary, focus: focus, inputLock: inputLock, tour: tour)
   }
 }

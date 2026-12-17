@@ -121,6 +121,12 @@ def process_usage(pid: int) -> tuple[float, float]:
     return cpu_ms, rss_mib
 
 
+def require_running(proc: subprocess.Popen) -> None:
+    exit_code = proc.poll()
+    if exit_code is not None:
+        raise RuntimeError(f"engine exited before stdin closed (exit code {exit_code})")
+
+
 def measure_engine(engine: Path) -> dict:
     first_codex_reading_ms = []
     for attempt in range(REQUIRED):
@@ -141,7 +147,8 @@ def measure_engine(engine: Path) -> dict:
                     first_rows(proc, observed_at, reset_at)
                     first_codex_reading_ms.append((time.monotonic() - started) * 1000)
                     if attempt == REQUIRED - 1:
-                        idle = measure_idle(proc.pid)
+                        idle = measure_idle(proc)
+                    require_running(proc)
                 finally:
                     proc.stdin.close()
                     try:
@@ -156,13 +163,15 @@ def measure_engine(engine: Path) -> dict:
             "firstCodexReadingSamplesMs": first_codex_reading_ms, **idle}
 
 
-def measure_idle(pid: int) -> dict:
+def measure_idle(proc: subprocess.Popen) -> dict:
     time.sleep(2)  # Let startup activity settle before taking the first idle sample.
     started = time.monotonic()
-    initial_cpu, rss = process_usage(pid)
+    require_running(proc)
+    initial_cpu, rss = process_usage(proc.pid)
     for second in range(1, IDLE_SECONDS + 1):
         time.sleep(max(0, started + second - time.monotonic()))
-        cpu, current_rss = process_usage(pid)
+        require_running(proc)
+        cpu, current_rss = process_usage(proc.pid)
         rss = max(rss, current_rss)
     elapsed = time.monotonic() - started
     return {"idleSeconds": elapsed, "idleCpuMs": cpu - initial_cpu, "idleRssMiB": rss}

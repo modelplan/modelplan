@@ -9,6 +9,7 @@ import AppKit
     let topMark: NSImage?
     let peakIDs: Set<String>
     let failedIDs: Set<String>
+    let retainedFailureReadAt: [String: Date]
     let consentIDs: Set<String>
     let waitingIDs: Set<String>
     let overflowIDs: Set<String>
@@ -84,13 +85,15 @@ import AppKit
         }
     }
 
-    private enum ReadState: Equatable { case ready, consent, waiting, failed, stale }
+    private enum ReadState: Equatable { case ready, consent, waiting, failed, retainedFailure, stale }
 
     private func state(_ row: DockInstrumentReading) -> ReadState {
         let id = row.subscriptionID
         if consentIDs.contains(id) { return .consent }
         if waitingIDs.contains(id) || row.dataState == .loading { return .waiting }
-        if failedIDs.contains(id) || row.dataState == .unavailable { return .failed }
+        if failedIDs.contains(id) || row.dataState == .unavailable {
+            return retainedFailureReadAt[id] != nil && row.remainingPercent != nil ? .retainedFailure : .failed
+        }
         if row.readoutDimmed || row.dataState == .stale { return .stale }
         return .ready
     }
@@ -113,7 +116,9 @@ import AppKit
             return row.atOverageLimit ? TEWidgetOverage.detail(until: row.selectedResetAt, now: now, chinese: chinese) : nil
         case .consent: return chinese ? "待同意" : "Waiting for consent"
         case .waiting: return chinese ? "正在读取" : "Reading"
-        case .failed: return chinese ? "读不到" : "Could not read"
+        case .failed: return TEWidgetTime.cannotRead(lastReadAt: nil, now: now, chinese: chinese)
+        case .retainedFailure:
+            return TEWidgetTime.cannotRead(lastReadAt: retainedFailureReadAt[row.subscriptionID], now: now, chinese: chinese)
         case .stale: return chinese ? "旧读数" : "Stale reading"
         }
     }
@@ -149,7 +154,7 @@ import AppKit
         let state = state(row)
         let blocked = state == .ready && row.widgetHardLimit?.isExhausted == true
         let overage = state == .ready && row.atOverageLimit && !blocked && !runsOut
-        let used = blocked || DockRestoreText.isUsedUp(row)
+        let used = state == .ready && (blocked || DockRestoreText.isUsedUp(row))
         let recoveryAt = blocked ? row.widgetHardLimit?.restoresAt : row.selectedResetAt
         let ink = runsOut ? plate : state == .ready ? light : muted
         let secondaryInk = runsOut ? plate.withAlphaComponent(0.72) : muted
@@ -157,7 +162,7 @@ import AppKit
         if let mark = marks[row.subscriptionID] {
             // Maker marks are already white coverage. Difference against the light plate draws the dark mark.
             mark.draw(in: markBox, from: .zero, operation: runsOut ? .difference : .sourceOver,
-                      fraction: used || state == .failed ? 0.45 : 1, respectFlipped: true, hints: nil)
+                      fraction: used || state == .failed || state == .retainedFailure ? 0.45 : 1, respectFlipped: true, hints: nil)
         } else {
             label(String((row.alias ?? row.name).prefix(2)), at: markBox.insetBy(dx: -5, dy: 0), size: markSide - 1,
                   ink: ink, weight: .semibold)
@@ -211,7 +216,7 @@ import AppKit
                 let compactReadout = CGRect(x: readout.minX, y: markBox.maxY - 1, width: readout.width, height: numeralSize + 4)
                 drawValue("0%", at: compactReadout, size: numeralSize, unitSize: side > 56 ? 12 : 11, ink: ink)
             }
-        case .ready, .consent, .stale:
+        case .ready, .consent, .stale, .retainedFailure:
             if showsPercentages {
                 let unitSize: CGFloat = side > 56 ? 12 : side > 48 ? 11 : 9
                 if let restore, let unit = restore.firstIndex(where: { !$0.isNumber }) {
@@ -236,6 +241,8 @@ import AppKit
             case .consent: caption = chinese ? "待同意" : "Consent"
             case .waiting, .failed: caption = ""
             case .stale: caption = chinese ? "旧" : "Stale"
+            case .retainedFailure:
+                caption = retainedFailureReadAt[row.subscriptionID].map { TEWidgetTime.lastRead($0, now: now, chinese: chinese) } ?? ""
             case .ready: caption = windowCaption(row, used: used, large: side > 56)
             }
             let x = markBox.maxX + 2

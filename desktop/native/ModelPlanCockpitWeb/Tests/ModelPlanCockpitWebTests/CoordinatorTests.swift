@@ -156,6 +156,19 @@ final class CoordinatorTests: XCTestCase {
     await coordinator.shutdown(); await client.stop()
   }
 
+  @MainActor func testRequestCloseBeforeTheEngineIsReadyCancelsThePendingOpen() async {
+    var pages = 0
+    let coordinator = EngineCockpitCoordinator { pages += 1; return PageProbe($0) }
+    let client = HeldClient(); coordinator.bind(client: client)
+    coordinator.open(); coordinator.requestClose()
+    await coordinator.consume(.context(EngineDeliveryContext(
+      sessionID: "s-" + UUID().uuidString.lowercased(),
+      floor: .init(storeEpoch: "synthetic", generation: 1), revision: 1)))
+    XCTAssertFalse(coordinator.presented)
+    XCTAssertTrue(pages <= 1, "At most a prewarmed page, never a presented one")
+    await coordinator.shutdown(); await client.stop()
+  }
+
   @MainActor func testUnavailableNamesThePathThatFailed() async {
     var unavailable: [CockpitUnavailableReason] = []
     let coordinator = EngineCockpitCoordinator { _ in throw CockpitBridgeError.unavailable }

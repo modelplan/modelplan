@@ -41,6 +41,9 @@ func noteZaiRead(ctx context.Context, c *http.Client, code string) {
 	if observation, ok := ctx.Value(zaiReadObservationKey{}).(*zaiReadObservation); ok {
 		t, guarded := c.Transport.(*readers.ReadTransport)
 		observation.dispatched = guarded && t.Dispatched()
+		if observation.dispatched {
+			markReadingDispatched(ctx)
+		}
 		observation.code = code
 	}
 }

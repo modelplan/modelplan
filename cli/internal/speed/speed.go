@@ -128,11 +128,12 @@ type request struct {
 }
 
 type turn struct {
-	cfg  config
-	at   time.Time
-	dur  time.Duration
-	out  int64
-	reqs []request // the requests under cfg
+	zcodeUnattributed bool // this ZCode request cannot be filed under the current account
+	cfg               config
+	at                time.Time
+	dur               time.Duration
+	out               int64
+	reqs              []request // the requests under cfg
 	// all: every request of the turn under its own configuration; mixed: they were not all under
 	// cfg (Claude Code can change model within a turn).
 	all   []request
