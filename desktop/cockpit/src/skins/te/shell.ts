@@ -24,22 +24,22 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
   c.pages = createPages();
   const wherePage = c.pages.list[2];
   let whereDeadline = Infinity;
-  function repaint(reportDeadline = true) {
+  let deadlineReplyPending = false;
+  c.refresh = () => {
     c.root.toggleAttribute('data-alerts-open', c.alerts);
     inputOwnerChanged();
     refresh(c, countedDay(c.model?.data.calculatedOn));
     const nextWhereDeadline = wherePage.nextDeadline?.(c) ?? Infinity;
     const deadlineChanged = nextWhereDeadline !== whereDeadline;
     whereDeadline = nextWhereDeadline;
-    if (reportDeadline && deadlineChanged) c.root.dispatchEvent(new Event('cockpit-deadline'));
+    if (!deadlineReplyPending && deadlineChanged) c.root.dispatchEvent(new Event('cockpit-deadline'));
     if (!c.alerts && c.alertsOpener) {
       const opener = c.alertsOpener;
       c.alertsOpener = undefined;
       if (c.active) focusElement(c, opener);
     }
     c.hardware?.changed();
-  }
-  c.refresh = repaint;
+  };
   c.act = (action, button) => act(c, action, button);
   buildControls(c);
   c.screen = c.get('te-screen');
@@ -100,6 +100,15 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
     }
     c.model = value;
   };
+  // The bridge reports the deadline after display and tick. Keep the input wrapper around refresh.
+  function refreshForHostReply() {
+    deadlineReplyPending = true;
+    try {
+      c.refresh();
+    } finally {
+      deadlineReplyPending = false;
+    }
+  }
   let readDelay: number | undefined;
   let readTimer: Animation | undefined;
   function stopReadingIndicator() {
@@ -200,7 +209,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
     },
     tick(now, reason) {
       if (reason === 'wake') c.wokeAt = performance.now();
-      if (c.model) { replaceModel(deckModel(c.model.received, now)); repaint(false); }
+      if (c.model) { replaceModel(deckModel(c.model.received, now)); refreshForHostReply(); }
     },
     news(items) { newsClock.host(items); if (c.model) c.refresh(); },
     detected(tools) {
@@ -225,7 +234,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
     hardware: c.hardware,
     render(value: DeckModel) {
       replaceModel(value);
-      repaint(false);
+      refreshForHostReply();
     },
     dispose() { c.abort.abort(); },
   };
