@@ -177,7 +177,7 @@ test('D712 Where uses effort codes, duration, vendor marks, compact token units 
   await expect(model).toHaveText('Claude Sonnet 4.6 ★H');
   expect(await model.evaluate(cell => cell.scrollWidth <= cell.clientWidth)).toBe(true);
   const projects = page.locator('[data-role=te-where-projects]');
-  await expect(projects.locator('h2')).toContainText('Today · 2 sessions · 1 running');
+  await expect(projects.locator('h2')).toContainText('Today · 2 sessions · 1 running first');
   await page.getByRole('button', { name: '1 · Codex' }).click();
   await expect(projects.locator('h2')).toContainText('Today · 1 session');
   await expect(projects.locator('li small')).toHaveText('1 session');
@@ -509,6 +509,42 @@ test('MP1707-5 every Where subtotal identifies the listed-session fallback', asy
   }
 });
 
+test('#2050: Where lists running sessions first, then by recent activity, never by token count', async ({ page }) => {
+  const data = usageData();
+  const today = data.history.usage.today;
+  const [claude, codex] = today.sessions;
+  const session = (base, title, id, total, lastObservedAt, running = false) => ({ ...base, title, running, lastObservedAt,
+    sessionRef: `00000000000000c${id}`, tokens: tokens(total) });
+  today.sessions = [
+    session(claude, 'Ended long ago', 1, 15_000_000, '2026-10-19T12:00:00Z'),
+    session(claude, 'Ended yesterday', 2, 12_400_000, '2026-11-03T12:00:00Z'),
+    session(claude, 'Running in history', 3, 6_000, '2026-11-04T12:21:00Z', true),
+    // The live detail decides over the history flag, in both directions.
+    session(claude, 'Running live', 4, 2_000, '2026-11-04T12:22:00Z'),
+    session(claude, 'Idle live', 5, 40_000_000, '2026-11-04T12:24:00Z', true),
+    // A history flag this old no longer counts as running.
+    session(claude, 'Expired flag', 6, 50_000_000, '2026-11-04T11:00:00Z', true),
+    session(codex, 'Other subscription', 7, 90_000_000, '2026-11-04T12:25:00Z'),
+  ];
+  today.sessionCount = today.sessions.length;
+  data.details.sessions = [['4', 'running'], ['5', 'idle']].map(([id, state]) => ({ subscriptionRef: ref2,
+    sessionRef: `00000000000000c${id}`, source: 'claude', model: 'model-a', effort: 'medium', rate: null, state,
+    projectLabel: null, lastObservedAt: last }));
+  const { receive, sessions, projects } = await openWhere(page, data);
+  const names = sessions.locator('[role=rowheader] b');
+  const summary = projects.locator('h2 small');
+  const own = ['Running live', 'Running in history', 'Idle live', 'Expired flag', 'Ended yesterday', 'Ended long ago'];
+
+  await expect(names).toHaveText([...own.slice(0, 2), 'Other subscription', ...own.slice(2)]);
+  await expect(summary).toHaveText('Today · 7 sessions · 2 running first');
+
+  await page.getByRole('button', { name: '2 · Claude Code' }).click();
+  await expect(names).toHaveText(own);
+  await expect(summary).toContainText('Today · 6 sessions · 2 running first');
+  expect(await receive('appearance', { ...appearance, locale: 'zh-CN' })).toBe(true);
+  await expect(summary).toContainText('今天 6 个会话 · 运行中 2 个在前');
+});
+
 function pagedWhereData() {
   const data = usageData();
   const providers = [['cursor', 'Cursor'], ['gemini', 'Gemini CLI'], ['antigravity', 'Antigravity'], ['kimi', 'Kimi']];
@@ -527,7 +563,7 @@ function pagedWhereData() {
     if (index < 2) continue;
     const total = id === 'kimi' ? independent.totalTokens : 4_000;
     today.sessions.push({ ...today.sessions[1], title: `${name} work`, sessionRef: `00000000000000b${index}`,
-      source: id, subscriptionRef, tokens: id === 'kimi' ? { ...tokens(total), input: independent.input, output: independent.output } : tokens(total),
+      source: id, subscriptionRef, lastObservedAt: id === 'kimi' ? '2026-11-04T12:26:00Z' : last, tokens: id === 'kimi' ? { ...tokens(total), input: independent.input, output: independent.output } : tokens(total),
       costUsd: id === 'kimi' ? independent.expectedUsd : null, costState: id === 'kimi' ? 'priced' : 'unpriced' });
     project.subscriptionRefs.push(subscriptionRef);
     project.sources.push(id);
@@ -550,7 +586,7 @@ test('D732 Where pages the listed sessions while keeping the full six-subscripti
   await expect(bank).toHaveText('1/2');
   await expect.soft(names).toHaveText(['Claude work', 'Codex work'], { timeout: 1500 });
   await expect(projects.locator('li strong')).toHaveText('24K');
-  await expect(projects.locator('h2 small')).toHaveText('Today · 4 sessions · 1 running');
+  await expect(projects.locator('h2 small')).toHaveText('Today · 4 sessions · 1 running first');
 
   await next.click();
   await expect(bank).toHaveText('2/2');
@@ -560,7 +596,7 @@ test('D732 Where pages the listed sessions while keeping the full six-subscripti
     assertChartOrder(positions, ['Kimi work', 'Antigravity work'], 'Where second-bank session order');
   }
   await expect(projects.locator('li strong')).toHaveText('24K');
-  await expect(projects.locator('h2 small')).toHaveText('Today · 4 sessions · 1 running');
+  await expect(projects.locator('h2 small')).toHaveText('Today · 4 sessions · 1 running first');
   expect(await receive('appearance', { ...appearance, locale: 'zh-CN' })).toBe(true);
   await expect.soft(title).toHaveText('去向 · 全部 6 家', { timeout: 1500 });
 
@@ -608,7 +644,7 @@ test('F06 / D732: Where distinguishes capped and empty banks across six subscrip
   await expect(sessions).not.toContainText('No sessions recorded');
   await expect(names).toHaveCount(0);
   await expect(projects.locator('li strong')).toHaveText(projectTotal);
-  await expect(projects.locator('h2 small')).toHaveText('Today · 2 sessions listed · 1 running');
+  await expect(projects.locator('h2 small')).toHaveText('Today · 2 sessions listed · 1 running first');
   const capture = async name => {
     await page.evaluate(() => document.fonts.ready);
     await page.screenshot({ path: testInfo.outputPath(`f06-${name}.png`), scale: 'css' });
@@ -617,7 +653,7 @@ test('F06 / D732: Where distinguishes capped and empty banks across six subscrip
   await capture('silver-capped');
   expect(await receive('appearance', { ...appearance, theme: 'night', locale: 'zh-CN' })).toBe(true);
   await expect(sessions).toContainText('2 个会话未列出');
-  await expect(projects.locator('h2 small')).toHaveText('今天 已列出 2 个会话 · 运行中 1 个');
+  await expect(projects.locator('h2 small')).toHaveText('今天 已列出 2 个会话 · 运行中 1 个在前');
   await capture('black-capped');
   expect(await receive('appearance', appearance)).toBe(true);
 
