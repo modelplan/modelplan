@@ -19,7 +19,7 @@ func paceAccount(t *testing.T, at time.Time, used, before float64) quota.Account
 	for _, reading := range []struct {
 		at   time.Time
 		used float64
-	}{{at.Add(-24 * time.Hour), before}, {at, used}} {
+	}{{at.Add(-24 * time.Hour), before}, {at.Add(-20 * time.Minute), used}, {at, used}} {
 		var in quota.StatuslineInput
 		raw := fmt.Sprintf(`{"model":{"id":"synthetic-model"},"effort":{"level":"medium"},"rate_limits":{"seven_day":{"used_percentage":%g,"resets_at":%d}}}`, reading.used, reset)
 		if err := json.Unmarshal([]byte(raw), &in); err != nil {
@@ -154,5 +154,67 @@ func TestPaceWarningClaimLastsThroughMonthlyWindow(t *testing.T) {
 	}
 	if _, exists := advise.Load(cache).Seen[key]; !exists {
 		t.Fatal("pace notice expired before its window")
+	}
+}
+
+func TestWeeklyRecentPaceReachesUserAndModel(t *testing.T) {
+	testenv.IsolateHome(t)
+	t.Setenv("MODELPLAN_HISTORY", "")
+	at := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name                              string
+		alreadyNoticed, outsidePool, want bool
+	}{
+		{name: "fast and early", want: true},
+		{name: "already noticed in this cycle", alreadyNoticed: true},
+		{name: "outside the pool", outsidePool: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cache := t.TempDir()
+			reset := at.Add(5 * 24 * time.Hour)
+			var latest quota.StatuslineInput
+			for _, reading := range []struct {
+				ago  time.Duration
+				used float64
+			}{{3 * time.Hour, 4}, {30 * time.Minute, 10}, {0, 12}} {
+				raw := fmt.Sprintf(`{"rate_limits":{"seven_day":{"used_percentage":%g,"resets_at":%d}}}`, reading.used, reset.Unix())
+				if err := json.Unmarshal([]byte(raw), &latest); err != nil {
+					t.Fatal(err)
+				}
+				if err := quota.RecordClaudeCode(cache, latest, at.Add(-reading.ago)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			a := latest.Account(at)
+			quota.AttachRecent(cache, &a)
+			quota.Evaluate(&a, at)
+			if tc.outsidePool {
+				a.Pool = "other"
+				a.Windows = append(a.Windows, quota.Window{Kind: "five_hour", Limit: a.Pool})
+			}
+			state := advise.Load(cache)
+			derive := func() []advise.Event {
+				return paceOnly(advise.Derive(advise.Input{
+					Report: quota.Report{Accounts: []quota.Account{a}}, State: state, Now: at,
+				}))
+			}
+			if tc.alreadyNoticed {
+				state.MarkSeen(derive(), at)
+				state.QuotaNotices("thread", &a, at)
+			}
+			user := derive()
+			model := state.QuotaNotices("thread", &a, at)
+			if (len(user) == 1) != tc.want || (len(model) == 1) != tc.want {
+				t.Fatalf("user = %+v, model = %+v, want notice = %t", user, model, tc.want)
+			}
+			if tc.want {
+				out := a.Windows[0].RunsOutInMinutes
+				if out == nil || user[0].RunsOutInMinutes != out || model[0].RunsOutIn != out ||
+					user[0].UsedPercent == nil || *user[0].UsedPercent != 12 || model[0].Used != 12 ||
+					user[0].DaysBegun != 2 || model[0].DaysBegun != 2 {
+					t.Fatalf("user = %+v, model = %+v, want weekly facts and quota forecast", user, model)
+				}
+			}
+		})
 	}
 }

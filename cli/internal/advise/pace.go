@@ -14,8 +14,8 @@ import (
 func IsPaceWarning(t string) bool { return t == WindowPace || t == WindowNear }
 
 // paceEvents are the user-only warnings, by the same rule as the model's notices (D889): the
-// weekly window too fast against the even share of the days begun (WindowPace) or nearly out
-// (WindowNear), the 5-hour window only when half is used and it runs out at least an hour
+// weekly window going too fast (WindowPace) or nearly out (WindowNear), and the 5-hour
+// window only when half is used and it runs out at least an hour
 // before its reset (WindowPace). Each at most once per window cycle.
 func paceEvents(a *quota.Account, state *State, now time.Time) []Event {
 	var out []Event
@@ -30,7 +30,7 @@ func paceEvents(a *quota.Account, state *State, now time.Time) []Event {
 		reset := w.ResetsAt.UTC()
 		add := func(typ string, runout *int, f *quota.WeeklyFacts) {
 			key := windowKey(typ, a, w)
-			if state != nil && paceSeen(state, key, reset) {
+			if state != nil && paceSeen(state, key, reset, w.Kind == "weekly") {
 				return
 			}
 			e := Event{Type: typ, Key: key, Severity: "warn", Source: a.Source,
@@ -39,6 +39,7 @@ func paceEvents(a *quota.Account, state *State, now time.Time) []Event {
 			if f != nil {
 				used := f.Used
 				e.UsedPercent, e.DaysBegun, e.DaysTotal = &used, f.DaysBegun, f.DaysTotal
+				e.RecentRunout = f.RecentRunout
 			}
 			out = append(out, e)
 		}
@@ -51,8 +52,7 @@ func paceEvents(a *quota.Account, state *State, now time.Time) []Event {
 			if f, ok := w.WeeklyFacts(now); ok {
 				if f.TooFast() {
 					add(WindowPace, f.RunsOutIn, &f)
-				}
-				if f.NearlyOut() {
+				} else if f.NearlyOut() {
 					add(WindowNear, f.RunsOutIn, &f)
 				}
 			}
@@ -70,9 +70,19 @@ func PaceGroup(key string) string {
 	return key
 }
 
-func paceSeen(state *State, key string, reset time.Time) bool {
+func paceSeen(state *State, key string, reset time.Time, weekly bool) bool {
 	scope := key[:strings.LastIndex(key, "|")+1]
+	if weekly {
+		scope = PaceGroup(scope)
+	}
 	for seen := range state.Seen {
+		if weekly {
+			typ, rest, _ := strings.Cut(seen, "|")
+			if !IsPaceWarning(typ) {
+				continue
+			}
+			seen = rest
+		}
 		if !strings.HasPrefix(seen, scope) {
 			continue
 		}

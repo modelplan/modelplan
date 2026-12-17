@@ -21,8 +21,8 @@ func ClaimPaceWarning(cache, key string, reset, now time.Time) bool {
 }
 
 // ClaimPaceWarnings claims several keys in one step under the same lock, so
-// the callers racing for one window cycle see all of its notices claimed by the
-// first of them. The result says which keys were newly claimed by this call.
+// callers racing for a weekly cycle can claim only its first notice. The result
+// says which keys were newly claimed by this call.
 func ClaimPaceWarnings(cache string, keys []string, resets []time.Time, now time.Time) []bool {
 	claimed := make([]bool, len(keys))
 	if Off() || len(keys) == 0 || len(keys) != len(resets) {
@@ -69,13 +69,19 @@ func ClaimPaceWarnings(cache string, keys []string, resets []time.Time, now time
 				scope = key[:i]
 			}
 		}
-		sum := sha256.Sum256([]byte(scope))
-		id := hex.EncodeToString(sum[:])
-		if previous, shown := state.Windows[id]; shown {
-			if delta := reset.Sub(previous); delta > -2*time.Minute && delta < 2*time.Minute {
-				continue
+		scopes := paceClaimScopes(scope)
+		id := paceClaimID(scopes[0])
+		seen := false
+		for _, scope := range scopes {
+			if previous, shown := state.Windows[paceClaimID(scope)]; shown {
+				delta := reset.Sub(previous)
+				seen = seen || delta > -2*time.Minute && delta < 2*time.Minute
 			}
-		} else if len(state.Windows) >= 512 {
+		}
+		if seen {
+			continue
+		}
+		if _, exists := state.Windows[id]; !exists && len(state.Windows) >= 512 {
 			continue
 		}
 		state.Windows[id] = reset.UTC()
@@ -89,4 +95,20 @@ func ClaimPaceWarnings(cache string, keys []string, resets []time.Time, now time
 		return make([]bool, len(keys))
 	}
 	return claimed
+}
+
+func paceClaimID(scope string) string {
+	sum := sha256.Sum256([]byte(scope))
+	return hex.EncodeToString(sum[:])
+}
+
+// Weekly pace and near notices share the pace key. The older near key still
+// counts as a claim so an upgrade mid-cycle cannot repeat a delivered notice.
+func paceClaimScopes(scope string) []string {
+	const pace, near = "window_pace_warning", "window_near_warning"
+	kind, window, _ := strings.Cut(scope, "|")
+	if kind == pace || kind == near {
+		return []string{pace + "|" + window, near + "|" + window}
+	}
+	return []string{scope}
 }

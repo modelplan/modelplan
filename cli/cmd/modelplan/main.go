@@ -1262,16 +1262,17 @@ func refreshCodexBarLater(st *store.Store, now time.Time) {
 	}
 }
 
-// claimPaceWarnings keeps the user pace notices this caller newly claimed. All the pace notices
-// of one window cycle (too fast, nearly out) are claimed in one step, and only the first of them
-// is shown, so the hook and the status line, in any order or process, print one notice for the
-// cycle between them (a later notice of another kind in the same cycle is still its own claim).
+// claimPaceWarnings keeps the user pace notices this caller newly claimed. The hook and
+// status line share the same claim for each window cycle.
 func claimPaceWarnings(cache string, events []advise.Event, now time.Time) []advise.Event {
 	keep := paceClaims(cache, events, now)
 	out := make([]advise.Event, 0, len(events))
 	for _, event := range events {
-		if advise.IsPaceWarning(event.Type) && !keep[event.Key] {
-			continue
+		if advise.IsPaceWarning(event.Type) {
+			if !keep[event.Key] {
+				continue
+			}
+			delete(keep, event.Key)
 		}
 		out = append(out, event)
 	}
@@ -1283,11 +1284,9 @@ func claimPaceWarnings(cache string, events []advise.Event, now time.Time) []adv
 func paceClaims(cache string, events []advise.Event, now time.Time) map[string]bool {
 	var keys []string
 	var resets []time.Time
-	var group []string
 	for _, event := range events {
 		if advise.IsPaceWarning(event.Type) && event.At != nil {
 			keys, resets = append(keys, event.Key), append(resets, *event.At)
-			group = append(group, advise.PaceGroup(event.Key))
 		}
 	}
 	keep := map[string]bool{}
@@ -1295,10 +1294,9 @@ func paceClaims(cache string, events []advise.Event, now time.Time) map[string]b
 		return keep
 	}
 	claimed := history.ClaimPaceWarnings(cache, keys, resets, now)
-	shown := map[string]bool{}
 	for i, key := range keys {
-		if claimed[i] && !shown[group[i]] {
-			shown[group[i]], keep[key] = true, true
+		if claimed[i] {
+			keep[key] = true
 		}
 	}
 	return keep

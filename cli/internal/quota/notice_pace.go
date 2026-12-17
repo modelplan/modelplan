@@ -6,9 +6,8 @@ import (
 	"time"
 )
 
-// The notice rule for pushed quota notices (owner decision D889). A working-hours peak is not
-// a pace: the weekly window is judged against the even share of the days begun since its reset
-// (elapsed time rounded up to whole days), so only use far ahead of that is "too fast".
+// Weekly notices compare usage with the even share of the days begun and check for
+// sustained recent use that would run out well before reset.
 const (
 	// FastFactor: the used share must reach this many times the even share of the days begun.
 	FastFactor = 2.0
@@ -21,23 +20,26 @@ const (
 	FiveHourMinUsed = 50.0
 	FiveHourMinLead = 60
 	// noticeFresh is how old a reading may be and still start a notice.
-	noticeFresh = time.Hour
+	noticeFresh      = time.Hour
+	weeklyRecentLook = 3 * time.Hour
 )
 
 // WeeklyFacts are the numbers a weekly notice states: the share used, the days begun of the
-// window's days, the even share of those days, and when the window runs out at the average
-// pace so far (nil when nothing has been used).
+// window's days, the even share of those days, and a run-out forecast. RecentRunout
+// indicates that the forecast comes from the recent rate reported by quota.
 type WeeklyFacts struct {
 	Used, Left, EvenShare float64
 	DaysBegun, DaysTotal  int
 	ResetsIn              int
 	RunsOutIn             *int
+	RecentRunout          bool
 }
 
 // WeeklyFacts reads a fresh weekly window with a known reset. ok is false for any other window,
-// a stale or missing reading, a window that is used up, or an unreadable reset time.
+// a stale or missing reading, an unknown recent rate, a used-up window or an unreadable reset.
 func (w Window) WeeklyFacts(now time.Time) (f WeeklyFacts, ok bool) {
 	if w.Kind != "weekly" || w.UsedPercent == nil || w.ResetsAt == nil || w.ResetsInMinutes == nil ||
+		w.Stale || finite(w.RecentPercentPerHour, 0, math.MaxFloat64) == nil ||
 		w.UnknownReason != "" || w.ResetMode == "rolling" || w.DurationUnreported || w.WindowMinutes < 1440 ||
 		w.ObservedAt.IsZero() || w.ObservedAt.After(now) || now.Sub(w.ObservedAt) > noticeFresh ||
 		!w.ResetsAt.After(now) {
@@ -59,15 +61,51 @@ func (w Window) WeeklyFacts(now time.Time) (f WeeklyFacts, ok bool) {
 	begun = min(max(begun, 1), total)
 	f = WeeklyFacts{Used: used, Left: 100 - used, DaysBegun: begun, DaysTotal: total,
 		EvenShare: 100 * float64(begun) / float64(total), ResetsIn: *w.ResetsInMinutes}
-	if used > 0 && elapsed > 0 {
+	if w.weeklyRecentRunout(f) {
+		f.RunsOutIn, f.RecentRunout = w.RunsOutInMinutes, true
+	} else if used > 0 && elapsed > 0 {
 		out := int(math.Ceil((100 - used) / (used / float64(elapsed))))
 		f.RunsOutIn = &out
 	}
 	return f, true
 }
 
-// TooFast: used at least FastFactor times the even share of the days begun.
-func (f WeeklyFacts) TooFast() bool { return f.Used >= FastFactor*f.EvenShare }
+// weeklyRecentRunout requires the reported forecast to run out over a day early
+// and both the latest rate and the three-hour rate to exceed the sustainable rate.
+func (w Window) weeklyRecentRunout(f WeeklyFacts) bool {
+	if w.RunsOutInMinutes == nil || *w.RunsOutInMinutes >= f.ResetsIn-NearMinResetMinutes {
+		return false
+	}
+	sustainable := f.Left * 60 / float64(f.ResetsIn)
+	if *w.RecentPercentPerHour <= sustainable {
+		return false
+	}
+	cutoff := w.ObservedAt.Add(-weeklyRecentLook)
+	var before Sample
+	after := Sample{At: w.ObservedAt, Used: f.Used}
+	for _, s := range w.recent {
+		if !sameCycle(s.ResetsAt, w.ResetsAt) {
+			continue
+		}
+		if s.At.After(cutoff) {
+			if s.At.Before(after.At) {
+				after = s
+			}
+		} else if s.At.After(before.At) {
+			before = s
+		}
+	}
+	if before.At.IsZero() || before.Used > after.Used {
+		return false
+	}
+	// Readings need not fall exactly on the three-hour boundary.
+	fraction := float64(cutoff.Sub(before.At)) / float64(after.At.Sub(before.At))
+	start := before.Used + fraction*(after.Used-before.Used)
+	return (f.Used-start)/weeklyRecentLook.Hours() > sustainable
+}
+
+// TooFast reports a sustained early run-out or use at twice the even share of the days begun.
+func (f WeeklyFacts) TooFast() bool { return f.RecentRunout || f.Used >= FastFactor*f.EvenShare }
 
 // NearlyOut: little left with more than a day to the reset.
 func (f WeeklyFacts) NearlyOut() bool {

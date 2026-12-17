@@ -188,7 +188,7 @@ func (s Style) AdviceLine(e advise.Event) string {
 			if e.UsedPercent != nil {
 				line := fmt.Sprintf("%s %s quota: %.0f%% used, day %d of %d begun (even share %.0f%%)", tool, kind, *e.UsedPercent, e.DaysBegun, e.DaysTotal, 100*float64(e.DaysBegun)/float64(e.DaysTotal))
 				if e.RunsOutInMinutes != nil && e.InMinutes != nil && *e.RunsOutInMinutes < *e.InMinutes {
-					line += fmt.Sprintf("; at the average pace so far it runs out in ~%s", s.dur(e.RunsOutInMinutes))
+					line += fmt.Sprintf("; %s it runs out in ~%s", s.weeklyForecastBasis(e.RecentRunout), s.dur(e.RunsOutInMinutes))
 				}
 				return line + fmt.Sprintf("; resets in %s", s.dur(e.InMinutes))
 			}
@@ -200,7 +200,7 @@ func (s Style) AdviceLine(e advise.Event) string {
 		if e.UsedPercent != nil {
 			line := fmt.Sprintf("%s%s额度：已用 %.0f%%，已进入第 %d 天（共 %d 天，均匀份额 %.0f%%）", tool, kind, *e.UsedPercent, e.DaysBegun, e.DaysTotal, 100*float64(e.DaysBegun)/float64(e.DaysTotal))
 			if e.RunsOutInMinutes != nil && e.InMinutes != nil && *e.RunsOutInMinutes < *e.InMinutes {
-				line += fmt.Sprintf("；按目前的平均速度约 %s 后用完", s.dur(e.RunsOutInMinutes))
+				line += fmt.Sprintf("；%s约 %s 后用完", s.weeklyForecastBasis(e.RecentRunout), s.dur(e.RunsOutInMinutes))
 			}
 			return line + fmt.Sprintf("；%s 后重置", s.dur(e.InMinutes))
 		}

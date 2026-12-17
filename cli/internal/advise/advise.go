@@ -135,6 +135,7 @@ type Event struct {
 	RemainingPercent *float64   `json:"remainingPercent,omitempty"`
 	// RunsOutInMinutes: at the recent rate of use the window is used up this soon, before its reset.
 	RunsOutInMinutes *int `json:"runsOutInMinutes,omitempty"`
+	RecentRunout     bool `json:"-"` // weekly forecast is at the recent rate
 	// UsedPercent, DaysBegun, DaysTotal: the weekly pace warnings state the share used and the days
 	// begun of the window's days (the even share follows from them).
 	UsedPercent *float64 `json:"usedPercent,omitempty"`

@@ -1,0 +1,1 @@
+Weekly quota notices now also appear when recent use would exhaust the window more than a day before reset and the last three hours are still faster than the pace that would last until reset. The notice gives the usage and forecast shown by the quota reading, and the hook and status line share one notice per cycle.

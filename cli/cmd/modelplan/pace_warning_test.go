@@ -60,6 +60,8 @@ func paceWarningFixture(t *testing.T, at time.Time, source string, bothWindows b
 	}
 	if bothWindows {
 		readings = append(readings, reading{at.Add(-20 * time.Minute), 80, 30})
+	} else {
+		readings = append(readings, reading{at.Add(-20 * time.Minute), 86, 0})
 	}
 	readings = append(readings, reading{at, 86, 60})
 	for _, reading := range readings {

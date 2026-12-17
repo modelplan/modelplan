@@ -102,13 +102,17 @@ func hookWindow(kind string, remaining float64, reset time.Time) quota.Window {
 // the last "ago", so the recent rate is known and the window's run-out is computed from it.
 func (h quotaHookTest) readingRate(observed time.Time, w quota.Window, prevUsed float64, ago time.Duration, others ...quota.Window) {
 	h.t.Helper()
+	h.readingSamples(observed, w, []quota.Sample{{At: observed.Add(-ago), Used: prevUsed, ResetsAt: w.ResetsAt}}, others...)
+}
+
+func (h quotaHookTest) readingSamples(observed time.Time, w quota.Window, samples []quota.Sample, others ...quota.Window) {
+	h.t.Helper()
 	w.ObservedAt = observed
 	for i := range others {
 		others[i].ObservedAt = observed
 	}
-	prev := observed.Add(-ago)
 	data := map[string]any{"schemaVersion": 1, "observedAt": observed, "windows": append([]quota.Window{w}, others...),
-		"recent": map[string][]quota.Sample{w.Kind: {{At: prev, Used: prevUsed, ResetsAt: w.ResetsAt}}}}
+		"recent": map[string][]quota.Sample{w.Kind: samples}}
 	p := filepath.Join(h.st.Dir, "observed", "claude-code.json")
 	if err := os.MkdirAll(filepath.Dir(p), 0700); err != nil {
 		h.t.Fatal(err)
@@ -401,19 +405,18 @@ func (h quotaHookTest) publish(edits ...string) {
 	}
 }
 
-// The weekly rule (D889): too fast against the even share of the days begun, then nearly out, each
-// once per window cycle and thread; a peak that is not twice the even share says nothing.
-func TestHookWeeklyNoticeTooFastThenNearlyOut(t *testing.T) {
+// A weekly pace notice also covers the cycle when it later becomes nearly out.
+func TestHookWeeklyNoticeOnceAcrossConditions(t *testing.T) {
 	for _, lang := range []string{"en", "zh"} {
 		t.Run(lang, func(t *testing.T) {
 			h := newQuotaHookTest(t, "claude-code", lang)
 			now := time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC)
 			reset := now.Add(7*24*time.Hour - 6*time.Hour) // 6 hours into the week: day 1
-			h.reading("claude-code", now, hookWindow("weekly", 75, reset))
+			h.readingRate(now, hookWindow("weekly", 75, reset), 25, 20*time.Minute)
 			if got := h.prompt("thread", now); got != "" {
 				t.Fatalf("25%% on day 1 is under twice the even share: %q", got)
 			}
-			h.reading("claude-code", now, hookWindow("weekly", 65, reset))
+			h.readingRate(now, hookWindow("weekly", 65, reset), 35, 20*time.Minute)
 			want := quotaLine(lang,
 				"Weekly quota: 35% used, day 1 of 7 begun (even share 14%); at the average pace so far it runs out in about 11 hours 9 minutes (resets in 6 days 18 hours).",
 				"每周额度：已用 35%，已进入第 1 天（共 7 天，均匀份额 14%）；按目前的平均速度，约 11 小时 9 分后用完（6 天 18 小时后重置）。")
@@ -427,17 +430,57 @@ func TestHookWeeklyNoticeTooFastThenNearlyOut(t *testing.T) {
 				t.Fatalf("another session is told once too: %q", got)
 			}
 			later := now.Add(4*24*time.Hour + 20*time.Hour)
-			reset2 := reset
-			h.reading("claude-code", later, hookWindow("weekly", 10, reset2))
+			h.readingRate(later, hookWindow("weekly", 10, reset), 90, 20*time.Minute)
 			want2 := quotaLine(lang,
 				"Weekly quota: 90% used, day 6 of 7 begun (even share 86%); at the average pace so far it runs out in about 13 hours 34 minutes (resets in 46 hours).",
 				"每周额度：已用 90%，已进入第 6 天（共 7 天，均匀份额 86%）；按目前的平均速度，约 13 小时 34 分后用完（46 小时后重置）。")
-			if got := h.prompt("thread", later); got != want2 {
-				t.Fatalf("nearly out:\ngot  %q\nwant %q", got, want2)
+			if got := h.prompt("new-thread", later); got != want2 {
+				t.Fatalf("first notice is nearly out:\ngot  %q\nwant %q", got, want2)
 			}
 			if got := h.prompt("thread", later); got != "" {
-				t.Fatalf("nearly out repeat: %q", got)
+				t.Fatalf("second notice in the same cycle: %q", got)
 			}
 		})
+	}
+}
+
+func TestHookWeeklyRecentPaceMatchesQuotaJSON(t *testing.T) {
+	h := newQuotaHookTest(t, "claude-code", "en")
+	t.Setenv("MODELPLAN_CACHE", h.st.Dir)
+	t.Setenv("MODELPLAN_HISTORY", "")
+	now := time.Now().UTC()
+	observed, reset := now.Add(-10*time.Second), now.Add(5*24*time.Hour)
+	h.readingSamples(observed, hookWindow("weekly", 88, reset), []quota.Sample{
+		{At: observed.Add(-3 * time.Hour), Used: 4, ResetsAt: &reset},
+		{At: observed.Add(-30 * time.Minute), Used: 10, ResetsAt: &reset},
+	})
+	code, raw, stderr := commandRun("quota", "--json", "--quiet", "--offline")
+	var report quota.Report
+	if err := json.Unmarshal([]byte(raw), &report); code != 0 || err != nil {
+		t.Fatalf("quota exit %d, JSON error %v, stderr %s", code, err, stderr)
+	}
+	if len(report.Accounts) != 1 || len(report.Accounts[0].Windows) != 1 {
+		t.Fatalf("wanted one quota window, got %s", raw)
+	}
+	w := report.Accounts[0].Windows[0]
+	if w.RecentPercentPerHour == nil || *w.RecentPercentPerHour != 4 ||
+		w.RunsOutInMinutes == nil || *w.RunsOutInMinutes != 22*60 {
+		t.Fatalf("unexpected quota forecast: %s", raw)
+	}
+	var out bytes.Buffer
+	code = adviseHookAt(strings.NewReader(`{"session_id":"synthetic-thread"}`), &out, h.style, h.st, nil, common{offline: true}, "claude-code", "", "", now)
+	var result struct {
+		System string `json:"systemMessage"`
+		Hook   struct {
+			Context string `json:"additionalContext"`
+		} `json:"hookSpecificOutput"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &result); code != 0 || err != nil {
+		t.Fatalf("hook exit %d, JSON error %v, output %s", code, err, out.String())
+	}
+	const facts = "12% used, day 2 of 7 begun (even share 29%); at the recent rate it runs out in"
+	if !strings.Contains(result.System, facts+" ~22h; resets in 5d") ||
+		!strings.Contains(result.Hook.Context, facts+" about 22 hours (resets in 5 days)") {
+		t.Fatalf("hook forecast differs from quota JSON: %s", out.String())
 	}
 }

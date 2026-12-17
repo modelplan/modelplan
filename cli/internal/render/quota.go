@@ -40,21 +40,34 @@ func (s Style) QuotaNotice(n advise.QuotaNotice) string {
 }
 
 // weeklyNotice states a weekly window's used share against the even share of the days begun.
-// The run-out clause is left out when the average pace lasts to the reset or nothing is used.
+// A run-out clause states the rate that produced the forecast.
 func (s Style) weeklyNotice(n advise.QuotaNotice) string {
 	runs := n.RunsOutIn != nil && *n.RunsOutIn < n.ResetsIn
 	if s.T == EN {
 		head := fmt.Sprintf("Weekly quota: %.0f%% used, day %d of %d begun (even share %.0f%%)", n.Used, n.DaysBegun, n.DaysTotal, n.EvenShare)
 		if runs {
-			return fmt.Sprintf("%s; at the average pace so far it runs out in about %s (resets in %s).", head, s.noticeDur(*n.RunsOutIn), s.noticeDur(n.ResetsIn))
+			return fmt.Sprintf("%s; %s it runs out in about %s (resets in %s).", head, s.weeklyForecastBasis(n.RecentRunout), s.noticeDur(*n.RunsOutIn), s.noticeDur(n.ResetsIn))
 		}
 		return fmt.Sprintf("%s; resets in %s.", head, s.noticeDur(n.ResetsIn))
 	}
 	head := fmt.Sprintf("每周额度：已用 %.0f%%，已进入第 %d 天（共 %d 天，均匀份额 %.0f%%）", n.Used, n.DaysBegun, n.DaysTotal, n.EvenShare)
 	if runs {
-		return fmt.Sprintf("%s；按目前的平均速度，约 %s后用完（%s后重置）。", head, s.noticeDur(*n.RunsOutIn), s.noticeDur(n.ResetsIn))
+		return fmt.Sprintf("%s；%s，约 %s后用完（%s后重置）。", head, s.weeklyForecastBasis(n.RecentRunout), s.noticeDur(*n.RunsOutIn), s.noticeDur(n.ResetsIn))
 	}
 	return fmt.Sprintf("%s；%s后重置。", head, s.noticeDur(n.ResetsIn))
+}
+
+func (s Style) weeklyForecastBasis(recent bool) string {
+	if s.T == EN {
+		if recent {
+			return "at the recent rate"
+		}
+		return "at the average pace so far"
+	}
+	if recent {
+		return "按最近的速度"
+	}
+	return "按目前的平均速度"
 }
 
 // paceKey describes a cycle's average pace in the pulled view. A recent

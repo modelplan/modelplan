@@ -14,6 +14,7 @@ func weekAt(used float64, elapsed time.Duration) quota.Account {
 	a := claude("medium", used, 7*24*time.Hour-elapsed, 10080)
 	a.Windows[0].Kind = "weekly"
 	quota.Evaluate(&a, now)
+	a.Windows[0].RecentPercentPerHour = f(0)
 	return a
 }
 
@@ -30,6 +31,7 @@ func weekTold(t *testing.T, used func(h int) float64) []string {
 		a := quota.Account{Source: "claude-code", ObservedAt: at.Add(-time.Minute), Harness: &quota.Harness{Model: "claude-opus-5-5", Effort: "medium"},
 			Windows: []quota.Window{{Kind: "weekly", UsedPercent: f(used(h)), ResetsAt: &reset, WindowMinutes: 10080, ResetMode: "fixed", ObservedAt: at.Add(-time.Minute)}}}
 		quota.Evaluate(&a, at)
+		a.Windows[0].RecentPercentPerHour = f(0)
 		for _, n := range s.QuotaNotices("thread", &a, at) {
 			told = append(told, fmt.Sprintf("%s@%d", n.Kind, h))
 		}
@@ -63,7 +65,7 @@ func TestWeeklyRuleOnMadeUpWeeks(t *testing.T) {
 			return total
 		}), "near@102 user-near@102 out@108"},
 		// 1.5% an hour: 28.6% (twice the even share of day 1) is crossed in hour 20 of day 1.
-		{"flat 1.5 per hour", curve(func(h int) float64 { return 1.5 * float64(h) }), "fast@20 user-pace@20 near@57 user-near@57 out@67"},
+		{"flat 1.5 per hour", curve(func(h int) float64 { return 1.5 * float64(h) }), "fast@20 user-pace@20 out@67"},
 		// One day of 35% and then quiet: told once on that day.
 		{"one heavy day", curve(func(h int) float64 { return 35 * float64(min(h, 24)) / 24 }), "fast@20 user-pace@20"},
 	} {
@@ -124,8 +126,8 @@ func TestWeeklyNearlyOutNeedsMoreThanADayToTheReset(t *testing.T) {
 	}
 }
 
-// Each of the two weekly notices goes out once per window cycle and thread; a new cycle (an early
-// reset included) tells again; marks survive a reload.
+// The first weekly notice goes out once per window cycle and thread. A new cycle
+// can notify again, and marks survive a reload.
 func TestWeeklyNoticesOncePerCycleAndThread(t *testing.T) {
 	cache := t.TempDir()
 	s := Load(cache)
@@ -147,9 +149,9 @@ func TestWeeklyNoticesOncePerCycleAndThread(t *testing.T) {
 	if got := kinds(s.QuotaNotices("one", &b, now)); got != "" {
 		t.Fatalf("same cycle after reload: %q", got)
 	}
-	c := weekAt(90, 100*time.Hour) // nearly out is its own notice
-	if got := kinds(s.QuotaNotices("one", &c, now)); got != "near:weekly+runout" {
-		t.Fatalf("nearly out after too fast: %q", got)
+	c := weekAt(90, 100*time.Hour) // nearly out cannot repeat the cycle's pace notice
+	if got := kinds(s.QuotaNotices("one", &c, now)); got != "" {
+		t.Fatalf("repeated notice after too fast: %q", got)
 	}
 	// An early reset: the window starts again with a later reset time.
 	d := weekAt(35, time.Hour)
@@ -238,6 +240,7 @@ func TestWeeklyNoticeIgnoresUnknownAndStaleReadings(t *testing.T) {
 		mod  func(a *quota.Account)
 	}{
 		{"stale account", func(a *quota.Account) { a.Stale = true }},
+		{"no recent rate", func(a *quota.Account) { a.Windows[0].RecentPercentPerHour = nil }},
 		{"reading older than an hour", func(a *quota.Account) { a.Windows[0].ObservedAt = now.Add(-2 * time.Hour) }},
 		{"no reset time", func(a *quota.Account) { a.Windows[0].ResetsAt = nil }},
 		{"rolling window", func(a *quota.Account) { a.Windows[0].ResetMode = "rolling" }},
@@ -247,6 +250,7 @@ func TestWeeklyNoticeIgnoresUnknownAndStaleReadings(t *testing.T) {
 			a := weekAt(60, 10*time.Hour)
 			c.mod(&a)
 			quota.Evaluate(&a, now)
+			a.Windows[0].RecentPercentPerHour = f(0)
 			c.mod(&a) // Evaluate recomputes staleness
 			if got := Load(t.TempDir()).QuotaNotices("thread", &a, now); len(got) != 0 {
 				t.Fatalf("got %+v", got)

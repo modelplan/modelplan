@@ -294,6 +294,7 @@ func TestQuotaNoticeNamesOnlyTheWindowThatRunsOut(t *testing.T) {
 	a.Windows = append(a.Windows, w)
 	quota.Evaluate(&a, now)
 	a.Windows[0].RunsOutInMinutes = n(20)
+	a.Windows[1].RecentPercentPerHour = f(0)
 	got := s.QuotaNotices("thread", &a, now)
 	if k := kinds(got); k != "runout:five_hour+runout,near:weekly+runout" {
 		t.Fatalf("the 5-hour window runs out and the week at 3%% left with 3 days to go is nearly out: %q", k)
