@@ -757,6 +757,8 @@ for (const [locale, count, hint] of [['en', 5, '1 more session'], ['en', 8, '4 m
   test(`#2044: ${count} Where sessions in ${locale} keep the header, say how many are out of view and reach every row`, async ({ page }) => {
     const { receive, sessions } = await openWhere(page, manySessions(count));
     expect(await receive('appearance', { ...appearance, locale })).toBe(true);
+    // The Deck's opening scale must be over before anything is measured.
+    await page.locator('[data-role=te-deck]').evaluate(root => Promise.all(root.getAnimations().map(a => a.finished)));
     const rows = sessions.getByRole('row');
     const header = page.locator('.te-where-labels'), more = page.locator('[data-role=te-where-more]');
     for (const range of ['today', '7d', '30d']) {
