@@ -148,7 +148,7 @@ extension SettingsFrameWindowServerTests {
         let window = try XCTUnwrap(NSApp.windows.first { !before.contains($0.windowNumber) && $0.isVisible })
         let frame = try XCTUnwrap(window.contentView as? TEWindowFrame)
         let top = window.frame.maxY
-        for id in ["models", "privacy", "appearance", "widget", "general"] {
+        for id in ["models", "privacy", "appearance", "widget", "notify", "subs", "general"] {
             let key = try XCTUnwrap(frame.navigationKeys.first { $0.identifier?.rawValue == "section-" + id })
             key.performClick(nil)
             frame.layoutSubtreeIfNeeded()

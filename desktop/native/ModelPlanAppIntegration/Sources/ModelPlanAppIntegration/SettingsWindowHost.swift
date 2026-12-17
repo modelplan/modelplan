@@ -234,9 +234,10 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
                 framePreview = nil
             }
             if framePreview == nil {
-                framePreview = try? SettingsFramePreview(editor: application.editor, presence: presence)
-                framePreview?.onManageSubscriptions = { [weak self] in
-                    Task { await self?.present(paneID: "subscriptions", origin: .userInitiated) }
+                framePreview = try? SettingsFramePreview(editor: application.editor, presence: presence,
+                                                         scopeConsent: scopeConsentEntry?.controller)
+                framePreview?.onManageSubscriptions = { [weak self] focus in
+                    Task { await self?.present(paneID: "subscriptions", origin: .userInitiated, subscriptionFocus: focus) }
                 }
             }
             if let framePreview {

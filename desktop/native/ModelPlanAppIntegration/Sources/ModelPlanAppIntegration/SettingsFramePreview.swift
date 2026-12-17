@@ -15,12 +15,13 @@ import ModelPlanTEWindowLayout
     private let surface: TELayout.Surface
     private let editor: SettingsEditor
     private let titleHeight: CGFloat
+    private let scopeConsent: ScopeConsentController?
     private var section: TESettingsSection?
     private var closeObserver: NSObjectProtocol?
     private var editorObserver: UUID?
     private var english: Bool
     /// Opens subscription management; wired by the host (the Quota Bar order row leaves ordering there).
-    var onManageSubscriptions: (() -> Void)?
+    var onManageSubscriptions: ((String?) -> Void)?
 
     private static let sections = ["section-general": "general", "section-appearance": "appearance", "section-widget": "dock",
                                    "section-notify": "notifications", "section-subs": "subscriptions", "section-models": "models",
@@ -44,7 +45,7 @@ import ModelPlanTEWindowLayout
         TEWindowFrame.latinFont = StaticDockPreviewHost.teWidgetFont
     }
 
-    init(editor: SettingsEditor, presence: PulseDockPresence) throws {
+    init(editor: SettingsEditor, presence: PulseDockPresence, scopeConsent: ScopeConsentController? = nil) throws {
         guard let url = TEWindowLayoutResource.url,
               let surface = try TELayout.decode(Data(contentsOf: url)).surfaces.first(where: { $0.id == "settings" }) else {
             throw CocoaError(.fileReadCorruptFile)
@@ -59,6 +60,7 @@ import ModelPlanTEWindowLayout
         self.editor = editor
         self.english = english
         self.presence = presence
+        self.scopeConsent = scopeConsent
         frame.onSelectSection = { [weak self] id in self?.select(id) }
         select("section-general")
         window.center()
@@ -107,7 +109,12 @@ import ModelPlanTEWindowLayout
         case "section-appearance":
             page = TEAppearanceSection(editor: editor, finish: frame.finish)
         case "section-widget":
-            page = TEQuotaBarSection(editor: editor, finish: frame.finish, manageSubscriptions: { [weak self] in self?.onManageSubscriptions?() })
+            page = TEQuotaBarSection(editor: editor, finish: frame.finish, manageSubscriptions: { [weak self] in self?.onManageSubscriptions?(nil) })
+        case "section-notify":
+            page = TENotificationsSection(editor: editor, finish: frame.finish)
+        case "section-subs":
+            page = TESubscriptionsSection(editor: editor, finish: frame.finish, consent: scopeConsent,
+                                          manage: { [weak self] focus in self?.onManageSubscriptions?(focus) })
         case "section-models":
             page = TEModelsSection(editor: editor, finish: frame.finish)
         case "section-privacy":

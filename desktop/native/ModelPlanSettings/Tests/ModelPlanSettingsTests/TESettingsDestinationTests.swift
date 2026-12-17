@@ -104,6 +104,12 @@ final class TESettingsDestinationTests: XCTestCase {
         let explicit = try JSONDecoder().decode(SettingsPreferences.self,
             from: Data(#"{"theme":"night","te":{"appearance":"day","contrast":false,"keySounds":false,"haptics":true,"selfTest":true}}"#.utf8))
         XCTAssertEqual(explicit.te.appearance, .day)
+        var explicitThenSystem = explicit
+        TESurfaceEdit.appearance(.system).apply(to: &explicitThenSystem)
+        let systemBytes = try FoundationPreferenceFile.Document(settings: explicitThenSystem, core: .init()).encoded()
+        let savedSystem = try FoundationPreferenceFile.Document.decode(systemBytes).settings
+        XCTAssertEqual(savedSystem.te.appearance, .system)
+        XCTAssertEqual(savedSystem.theme, .night)
     }
 
     func testFreeFloatIsOffUntilTheWidgetHostReportsIt() {

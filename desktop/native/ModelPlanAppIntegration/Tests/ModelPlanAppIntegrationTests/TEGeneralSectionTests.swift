@@ -85,6 +85,25 @@ import ModelPlanTEWindowLayout
         _ = control.sendAction(control.action, to: control.target)
     }
 
+    func testNotificationsCommitOnlyTheAvailableControls() async throws {
+        let editor = try await editor()
+        let section = TENotificationsSection(editor: editor, finish: .silver)
+        let controls = rockers(section)
+        XCTAssertEqual(controls.count, 6)
+        let permission = try XCTUnwrap(controls.first)
+        let reset = try XCTUnwrap(controls.dropFirst().first)
+        XCTAssertTrue(permission.isEnabled)
+        XCTAssertTrue(reset.isEnabled)
+        XCTAssertTrue(controls.suffix(3).allSatisfy { !$0.isEnabled })
+        XCTAssertFalse(try XCTUnwrap(editor.snapshot).preferences.notifications.optedIn)
+
+        fire(permission, 1)
+        try await waitUntil { editor.snapshot?.preferences.notifications.optedIn == true }
+        fire(reset, 0)
+        try await waitUntil { editor.snapshot?.preferences.notifications.kinds.contains(.reset) == false }
+        XCTAssertTrue(try XCTUnwrap(editor.snapshot).preferences.notifications.kinds.contains(.forecast))
+    }
+
     func testQuotaBarOffersLeftAndRightOnlyUntilTheWidgetHostCanFloat() async throws {
         let editor = try await editor()
         XCTAssertFalse(editor.context.capabilities.dockFloatingAvailable, "false until P2-35")
