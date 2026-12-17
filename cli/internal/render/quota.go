@@ -15,7 +15,7 @@ import (
 
 // QuotaNotice is the one factual line a thread gets (D889). The 5-hour window says when it runs
 // out at the recent rate, or that it is used up; the weekly window states what is used, the days
-// begun against the even share, and when it runs out at the average pace so far. No advice, no
+// begun against the even share, and when it runs out at the recent or cycle-average pace. No advice, no
 // step, no bare percentage left.
 //
 //	5-hour quota: at the current pace it runs out in about 50 minutes, 2 hours 20 minutes before the reset (resets in 3 hours 10 minutes).
@@ -40,21 +40,34 @@ func (s Style) QuotaNotice(n advise.QuotaNotice) string {
 }
 
 // weeklyNotice states a weekly window's used share against the even share of the days begun.
-// The run-out clause is left out when the average pace lasts to the reset or nothing is used.
+// The run-out clause is included when the notice forecasts depletion before reset.
 func (s Style) weeklyNotice(n advise.QuotaNotice) string {
 	runs := n.RunsOutIn != nil && *n.RunsOutIn < n.ResetsIn
 	if s.T == EN {
 		head := fmt.Sprintf("Weekly quota: %.0f%% used, day %d of %d begun (even share %.0f%%)", n.Used, n.DaysBegun, n.DaysTotal, n.EvenShare)
 		if runs {
-			return fmt.Sprintf("%s; at the average pace so far it runs out in about %s (resets in %s).", head, s.noticeDur(*n.RunsOutIn), s.noticeDur(n.ResetsIn))
+			return fmt.Sprintf("%s; %s it runs out in about %s (resets in %s).", head, s.weeklyPaceLabel(n.RecentPace), s.noticeDur(*n.RunsOutIn), s.noticeDur(n.ResetsIn))
 		}
 		return fmt.Sprintf("%s; resets in %s.", head, s.noticeDur(n.ResetsIn))
 	}
 	head := fmt.Sprintf("每周额度：已用 %.0f%%，已进入第 %d 天（共 %d 天，均匀份额 %.0f%%）", n.Used, n.DaysBegun, n.DaysTotal, n.EvenShare)
 	if runs {
-		return fmt.Sprintf("%s；按目前的平均速度，约 %s后用完（%s后重置）。", head, s.noticeDur(*n.RunsOutIn), s.noticeDur(n.ResetsIn))
+		return fmt.Sprintf("%s；%s，约 %s后用完（%s后重置）。", head, s.weeklyPaceLabel(n.RecentPace), s.noticeDur(*n.RunsOutIn), s.noticeDur(n.ResetsIn))
 	}
 	return fmt.Sprintf("%s；%s后重置。", head, s.noticeDur(n.ResetsIn))
+}
+
+func (s Style) weeklyPaceLabel(recent bool) string {
+	if s.T == EN {
+		if recent {
+			return "at the recent pace"
+		}
+		return "at the average pace so far"
+	}
+	if recent {
+		return "按近期速度"
+	}
+	return "按目前的平均速度"
 }
 
 // paceKey describes a cycle's average pace in the pulled view. A recent
