@@ -16,7 +16,8 @@ import { pathToFileURL } from "node:url";
 function pick({ label, ownerValue = "owner", capacity = label === "modelplan-mac-gui" ? 1 : 2, force = "", fallbackMinutes = 15, now = Date.now(), jobs = [], runners = null, ownRunId = "" }) {
   if (force === "hosted" || force === ownerValue) return { pool: force, reason: "forced by MAC_CI_GUI_POOL / the dispatch input" };
   const mine = jobs.filter((j) => (j.labels ?? []).includes(label) && String(j.run_id) !== String(ownRunId));
-  const queued = mine.filter((j) => j.status === "queued");
+  // A queued per-runner seed renewal yields to PR work and may wait on one offline Mac: it says nothing about the pool.
+  const queued = mine.filter((j) => j.status === "queued" && !(j.labels ?? []).some((l) => l.startsWith("modelplan-compile-slot-")));
   const running = mine.filter((j) => j.status === "in_progress");
   const stale = queued.filter((j) => now - Date.parse(j.created_at) > fallbackMinutes * 60000);
   if (stale.length) return { pool: "hosted", down: true, reason: `${stale.length} job(s) waited over ${fallbackMinutes} min for ${label}: the pool is saturated or offline` };

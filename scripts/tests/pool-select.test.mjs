@@ -27,6 +27,13 @@ test("job counts: owner while a slot is free, hosted when full", () => {
   assert.equal(decide({ ...base, jobs: [job("completed")] }).pool, "owner-mac");
 });
 
+test("a queued per-runner seed renewal says nothing about the compile pool; a running one holds its runner", () => {
+  const compile = { ...base, label: "modelplan-compile" };
+  const seed = (status, minutesAgo) => ({ ...job(status, minutesAgo), labels: ["modelplan-compile", "modelplan-compile-slot-2"] });
+  assert.equal(decide({ ...compile, jobs: [seed("queued", 600)] }).pool, "owner-mac", "an offline slot's renewal does not push PRs to hosted");
+  assert.equal(decide({ ...compile, jobs: [seed("in_progress"), seed("in_progress")] }).pool, "hosted");
+});
+
 test("jobs of other labels and of this run do not count", () => {
   const other = { status: "in_progress", labels: ["self-hosted", "modelplan-mac-nongui"], created_at: new Date(now).toISOString(), run_id: 2 };
   assert.equal(decide({ ...base, jobs: [other, other, other] }).pool, "owner-mac");
