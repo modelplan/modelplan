@@ -1289,6 +1289,123 @@ test("nonrequired PR runs are ignored while the group's own running checks hold 
   assert.equal(group([...running, finished], [failedCheck]).state, R.FAILURE);
 });
 
+test("minimal local review keeps only credential and privacy policy source", () => {
+  assert.equal(R.parseLocalScope("minimal", false), "minimal");
+  for (const [scope, expected] of [
+    ["product", ["both", "both", "legacy", "legacy", "both"]],
+    ["sensitive", ["both", "both", "legacy", "legacy", "legacy"]],
+    ["minimal", ["both", "connector", "connector", "connector", "connector"]],
+    ["off", ["connector", "connector", "connector", "connector", "connector"]],
+    [null, ["legacy", "legacy", "legacy", "legacy", "legacy"]],
+  ]) {
+    const cases = [
+      { minimal: true, sensitive: true },
+      { minimal: false, sensitive: true },
+      { minimal: true, sensitive: true, exempt: true },
+      { minimal: true, sensitive: true, needsReview: false },
+      {},
+    ];
+    assert.deepEqual(cases.map((change) => R.reviewNeeds({ scope, ...change })), expected, scope);
+  }
+
+  const consent = file("cli/internal/appserver/unread.go"); // #1955 and #1864
+  const gate = file("scripts/ci-ok/run.mjs"); // #1970, carried by #1971
+  const route = (files, localScope, fallback = false) =>
+    R.prReview({ paths: R.prPaths(files ?? []), files, localScope, fallback });
+  for (const [kind, files] of [
+    ["consent (#1955 and #1864)", [consent]],
+    ["credentials (#1866)", [file("cli/internal/quota/manualkey.go")]],
+    ["privacy filter", [file("cli/internal/appserver/wire/redact.go")]],
+    ["reader allow-list", [file("cli/internal/consent/verify_readers.go")]],
+    ["existing reader allow-list pattern", [file("cli/internal/readers/allowlist.go")]],
+    ["existing token pattern", [file("cli/internal/speed/tokens.go")]],
+    ["mixed change", [gate, consent]],
+    ["policy moved out of area", [file("cli/internal/appserver/policy.go", { previous_filename: consent.filename })]],
+  ]) {
+    assert.equal(route(files, "minimal").localOnly, true, kind);
+    assert.equal(route(files, "minimal", true).connectorWaived, true, kind);
+    assert.equal(R.connectorReviewScope("minimal", files), false, kind);
+  }
+
+  for (const [kind, files, sensitive = true] of [
+    ["gate (#1970)", [gate]],
+    ["reviewer (#1922)", [file("scripts/pr-review/codex-request.mjs")]],
+    ["workflow (#1903)", [file(".github/workflows/merge-gates.yml")]],
+    ["runner workflow", [file(".github/workflows/trusted-mac.yml")]],
+    ["reader transport", [file("cli/internal/readers/transport.go")]],
+    ["wire seam (#1867)", [file("cli/internal/appserver/wire/cockpit.go")]],
+    ["consent wire envelope", [file("cli/internal/appserver/wire/unread.go")]],
+    ["pin", [file("desktop/native/credential-agent-artifact-pin.json")]],
+    ["docs (#1955)", [file("changelog.d/opencode-linked-consent.md")]],
+    ["copy", [file("desktop/cockpit/src/strings/te/consent.ts")]],
+    ["styles", [file("desktop/cockpit/web/cockpit.css")], false],
+    ["generated style tokens", [file("desktop/cockpit/src/ui-tokens.ts")]],
+    ["token tests", [file("cli/internal/speed/tokens_test.go")], false],
+    ["consent page layout", [file("desktop/cockpit/src/skins/te/overlays/consent.ts")]],
+    ["native consent layout", [file("desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/SettingsScopeConsentView.swift")]],
+    ["tests (#1864)", [file("cli/internal/appserver/unread_test.go")], false],
+    ["missing file list", null],
+    ["truncated list with a consent path", [consent, ...Array.from({ length: R.FILE_LIST_LIMIT - 1 }, (_, i) => file(`cli/a${i}.go`))]],
+  ]) {
+    assert.equal(R.sensitiveReview({ files: files ?? [] }).sensitive, sensitive, kind);
+    assert.equal(R.connectorReviewScope("minimal", files), true, kind);
+    for (const fallback of [false, true]) assert.deepEqual(route(files, "minimal", fallback), route(files, "off", fallback), kind);
+  }
+});
+
+test("minimal scope follows the existing area patterns at the merge gate", () => {
+  const connector = { state: "pass" };
+  const waiting = { state: "pending" };
+  const local = comment(v("merge", H, "macrevb"));
+  const staleHosted = comment(v("merge", H, "ghglm"));
+  const fallback = comment(C.fallbackBody("timeout", H));
+  const hosted = comment(v("merge", H, "ghglm"));
+  const p = pr({
+    body: "Reference: none (test fixture for review routing independent of port citations)",
+    labels: [{ name: R.PORT_NONE_LABEL }],
+  });
+  const judge = (filename, codex, comments = [], localScope = "minimal") => R.evaluatePr({
+    pr: p, files: [file(filename)], items: R.feed(comments),
+    runs: greenCi, statuses: [compileOk], verifiedEdge: () => false, conf, codex, localScope,
+  });
+  for (const filename of [
+    "cli/internal/consent/verify_readers.go",
+    "cli/internal/appserver/wire/redact.go",
+    "cli/internal/quota/manualkey.go",
+    "cli/internal/speed/tokens.go",
+  ]) {
+    assert.equal(R.sensitiveReview({ files: [file(filename)] }).sensitive, true, filename);
+    assert.equal(judge(filename, connector, [], "sensitive").state, R.PENDING, filename);
+    assert.equal(judge(filename, connector).state, R.PENDING, filename);
+    assert.equal(judge(filename, connector, [comment(v("merge", OLD, "macrevb"))]).state, R.PENDING, filename);
+    assert.equal(judge(filename, connector, [local]).state, R.SUCCESS, filename);
+    assert.equal(judge(filename, waiting, [fallback, hosted]).state, R.PENDING, filename);
+    assert.equal(judge(filename, waiting, [fallback, local]).state, R.SUCCESS, filename);
+  }
+  for (const filename of [
+    "scripts/merge-gates/rules.mjs",
+    "cli/internal/readers/transport.go",
+    "desktop/cockpit/src/ui-tokens.ts",
+    "cli/internal/quota/copilot_state.go",
+    "cli/internal/quota/antigravity_state.go",
+    "cli/internal/quota/codexaccount.go",
+    "cli/internal/quota/antigravity.go",
+    "cli/internal/quota/antigravity_hub.go",
+    "cli/internal/speed/admission.go",
+  ]) {
+    for (const [codex, comments, state] of [
+      [connector, [], R.SUCCESS],
+      [waiting, [fallback], R.PENDING],
+      [waiting, [staleHosted, fallback], R.PENDING],
+      [waiting, [fallback, hosted], R.SUCCESS],
+    ]) {
+      const result = judge(filename, codex, comments);
+      assert.equal(result.state, state, `${filename}: ${result.why}`);
+      assert.deepEqual(result, judge(filename, codex, comments, "off"), filename);
+    }
+  }
+});
+
 test("AUD-1942: an earlier attempt's check cannot fail a pending group", async () => {
   const ci = R.ANCHOR_WORKFLOW;
   const retried = qrun(".github/workflows/repo-checks.yml", "success", 31, "completed", { check_suite_id: 70, run_attempt: 2 });
@@ -3980,12 +4097,13 @@ test("D566 gate: Codex decides a non-sensitive IMPORTANT head; credentials, priv
   const NEED = {
     sensitive: Object.fromEntries(Object.keys(heads).map((h) => [h, sensitiveHeads.includes(h) || h === "labelGate" ? "both" : "legacy"])),
     product: Object.fromEntries(Object.keys(heads).map((h) => [h, h === "docs" ? "legacy" : "both"])),
+    minimal: Object.fromEntries(Object.keys(heads).map((h) => [h, h === "consent" ? "both" : "connector"])),
     off: Object.fromEntries(Object.keys(heads).map((h) => [h, "connector"])),
   };
   const local = (sha = H) => [comment(v("merge", sha, "macrevb"))];
   const outcome = (scope, head, codex, comments = []) => { const h = heads[head]; return ev(codex, h.files, [...comments, ...(h.items ?? [])], h.pr ?? pr({ body: PORTED_BODY }), scope).state; };
   const S_ = R.SUCCESS, P_ = R.PENDING;
-  for (const scope of ["sensitive", "product", R.parseLocalScope("bogus"), R.parseLocalScope("off")]) for (const head of Object.keys(heads)) {
+  for (const scope of ["sensitive", "product", R.parseLocalScope("bogus"), R.parseLocalScope("off"), R.parseLocalScope("minimal")]) for (const head of Object.keys(heads)) {
     const need = NEED[scope][head], at = `${scope}/${head}`;
     const probes = { alone: [pass, []], both: [pass, local()], localOnly: [wait, local()], hostedPlusPass: [pass, [comment(v("merge", H, "ghsol"))]], glmPlusPass: [pass, [comment(v("merge", H, "ghglm"))]] };
     for (const [name, [codex, comments]] of Object.entries(probes)) {

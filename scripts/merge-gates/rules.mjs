@@ -294,11 +294,13 @@ const ledgerUiOnly = (paths) => ledgerUiOnlyWith(reviewRouting, paths);
 // D870 (owner 12-15): vars.LOCAL_REVIEW_SCOPE decides which PRs also need a local Sol verdict at the exact head, besides the connector:
 // "product" (the default, also for unknown values) asks for Sol on every PR needing a review.
 // "sensitive" asks for Sol only for sensitive changes. "off" selects the connector for every head.
+// The 2026-12-17 scope ruling limits "minimal" to product source in the existing consent, privacy and credential areas.
 // A function default of null (no scope) is the pre-D870 behaviour; the workflows pass the parsed variable.
-// reviewNeeds: the one table behind LOCAL_REVIEW_SCOPE. scope x (needs a review, sensitive, docs/generated-only). "both": a clean
+// reviewNeeds: the one table behind LOCAL_REVIEW_SCOPE. scope x (needs a review, sensitivity, exemption). "both": a clean
 // connector result and a local Sol merge at the exact head. "connector": the connector alone. "legacy": the pre-D870 routes.
-export function reviewNeeds({ scope, sensitive = false, needsReview = true, exempt = false } = {}) {
+export function reviewNeeds({ scope, sensitive = false, minimal = false, needsReview = true, exempt = false } = {}) {
   if (scope === "off") return "connector";
+  if (scope === "minimal") return minimal && needsReview && !exempt ? "both" : "connector";
   if (!scope || exempt || !needsReview) return "legacy";
   if (scope === "product") return "both";
   return scope === "sensitive" && sensitive ? "both" : "legacy";
@@ -382,12 +384,16 @@ export function prReview({ paths = [], labels = [], override = null, ledger = fa
   // after it D663 applies). "legacy": the pre-D870 routes below. localScope null (a caller that passes none) is always legacy.
   if (localScope) {
     const s = sensitiveReview({ files: files ?? [] });
-    const need = reviewNeeds({ scope: localScope, sensitive: s.sensitive, needsReview: route.cls === IMPORTANT || base >= 1 || s.sensitive, exempt: !files?.length || paths.every((p) => LOCAL_EXEMPT.test(p)) });
+    const minimal = localScope === "minimal" && minimalReview(files);
+    const need = reviewNeeds({ scope: localScope, sensitive: s.sensitive, minimal, needsReview: minimal || route.cls === IMPORTANT || base >= 1 || s.sensitive, exempt: !files?.length || paths.every((p) => LOCAL_EXEMPT.test(p)) });
     const floor = Math.max(reviewRouting.importantMinTier, base);
     if (need === "connector") return fallback
       ? { ...d663(route.why), connectorFallback: true }
       : { tier: floor, cls: IMPORTANT, why: `D901: connector decides (${route.why})`, codexDecided: true, connectorOnly: true };
-    if (need === "both") return { tier: floor, cls: IMPORTANT, why: `D870: local Sol decides (${s.sensitive ? s.why : route.why})`, codexDecided: true, localOnly: true, connectorWaived: !!fallback };
+    if (need === "both") {
+      const why = minimal ? "credential or privacy policy source" : s.sensitive ? s.why : route.why;
+      return { tier: floor, cls: IMPORTANT, why: `D870: local Sol decides (${why})`, codexDecided: true, localOnly: true, connectorWaived: !!fallback };
+    }
   }
   if (codexDecides && fallback && route.cls === IMPORTANT) return d663(route.why);
   if (codexDecides && Array.isArray(files)) {
@@ -421,6 +427,27 @@ const SENSITIVE_PATH = [
   { area: "reader-seam", re: /^cli\/internal\/readers\/[^/]*transport[^/]*\.go$|^cli\/internal\/appserver\/wire\/[^/]*\.go$/i },
   { area: "ci-trust", re: /(^|\/)trusted-mac\.yml$|runner[-_ ]?groups?/i, not: /\.md$/i },
 ];
+// Select product source from the credential, consent and privacy patterns already used by sensitiveReview.
+const MINIMAL_SOURCE = /^(cli\/|clients\/swift\/|desktop\/(native|cockpit)\/|reader\/|codex\/|claude-code\/).+\.(go|swift|[mc]?[jt]sx?)$/i;
+const MINIMAL_EXCLUDES = [
+  /(^|\/)(docs?|scripts|tools|verification|testdata|fixtures?|strings|locales|l10n|i18n|prototype|study)([\/._-]|$)/i,
+  /[-_]pin[^/]*$|(^|\/)(Package\.swift|[^/]+\.(generated|bundle)\.[^/]+)$/i,
+  /(^|\/)(ui|design)-tokens\.[^/]+$/i,
+  /^desktop\/cockpit\/src\/skins\/[^/]+\/overlays\/|(?:View|Presentation|Preview|Text|Copy|Layout|BuildSigning|Marks)\.swift$/i,
+  /^cli\/internal\/readers\/[^/]*transport[^/]*\.go$|^cli\/internal\/appserver\/wire\/(?!redact\.go$)/i,
+];
+const MINIMAL_AREAS = [
+  ...ROUTING_AREAS.filter(({ area }) => SENSITIVE_AREAS.has(area)),
+  ...SENSITIVE_PATH.filter(({ area }) => SENSITIVE_AREAS.has(area) || area === "privacy/consent"),
+];
+function minimalReview(files) {
+  return !!files?.length && files.length < FILE_LIST_LIMIT && prPaths(files).some((path) =>
+    MINIMAL_SOURCE.test(path) && !TEST_RE.test(path) && !LOCAL_EXEMPT.test(path) && !MINIMAL_EXCLUDES.some((re) => re.test(path)) &&
+    MINIMAL_AREAS.some(({ re, not }) => re.test(path) && !not?.test(path)));
+}
+export const connectorReviewScope = (scope, files) =>
+  scope === "off" || scope === "minimal" && reviewNeeds({ scope, minimal: minimalReview(files) }) === "connector";
+
 const CI_FILE = /^\.github\/(workflows|actions)\/|^scripts\/(merge-gates|pr-review|mac-compile)\//;
 const CI_TRUST_LINE = /\bpermissions\s*:|^\s*[a-z][a-z-]*\s*:\s*['"]?(read|write|none)['"]?\s*(#.*)?$|\benvironments?\s*:|\bid-token\b|\bsecrets\b|\bGH_TOKEN\b|runner[-_ ]?groups?|self-hosted|runs-on\s*:[^\n]*\bgroup\b|^\s*group\s*:|trusted-mac/i;
 // D567: at the Codex fallback an earlier advisory (ghglm) verdict (posted while the head was IMPORTANT) never becomes binding: the
@@ -1234,7 +1261,7 @@ export const highRiskLabel = (labels = []) =>
 // Resolving a finding thread is not an Actions event: it takes effect at the next evaluation of the PR.
 export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, guiMapError = null, ownerGui = null, visual = null, decisionTests = false, portRefs = null, codex = null, codexAutoReview = false, localScope = null, codexDecides = !!codex }) {
   const head = pr.head.sha;
-  const connectorScope = localScope === "off";
+  const connectorScope = connectorReviewScope(localScope, files);
   const highRisk = !connectorScope && codexAutoReview && highRiskLabel(pr.labels);
   const gpt = gptLabelled(pr);
   if (gpt) glmTiers = [];
