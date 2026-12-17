@@ -1246,6 +1246,74 @@ test("manual repo checks refresh the groups containing the exact PR head before 
   });
 });
 
+test("#1909: a cancelled PR repo checks run without linked PRs refreshes the groups containing its head", async () => {
+  await gateReplay(async ({ replay, headRun, posts, setRefs, refs, group, descendant, unrelated, first }) => {
+    setRefs(refs);
+    const cancelled = { ...headRun, name: "repo checks", conclusion: "cancelled", pull_requests: [] };
+    const gates = readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8");
+    const condition = /^    if: >-\n((?:      .*\n)+)/m.exec(gates)[1].trim().slice(3, -2);
+    const admitted = new Function("github", "contains", "fromJSON", "startsWith", `return (${condition});`);
+    const event = { action: "completed", workflow_run: cancelled, repository: { default_branch: "main" } };
+    assert.ok(admitted({ event_name: "workflow_run", event, repository: R.REPO },
+      (values, value) => values.includes(value), JSON.parse, (str, prefix) => (str ?? "").startsWith(prefix)));
+    const result = await replay(cancelled);
+    assert.equal(result.code, 0, result.out);
+    assert.equal(posts.get(group), "failure", result.out);
+    assert.equal(posts.get(descendant), "failure", result.out);
+    assert.equal(posts.has(unrelated), false);
+
+    // A run of a superseded head matches no group and does not count against the current head.
+    const superseded = await replay({ ...cancelled, head_sha: OLD });
+    assert.equal(superseded.code, 0, superseded.out);
+    assert.equal(posts.get(first), "success", superseded.out);
+    for (const sha of [group, descendant, unrelated]) assert.equal(posts.has(sha), false, superseded.out);
+  });
+});
+
+test("#1916: a completed manual PR check wakes the merge group it left pending", async () => {
+  await gateReplay(async ({ replay, headRun, posts, setRefs, refs, intercept, group, descendant, unrelated, first }) => {
+    setRefs(refs);
+    const manual = { ...headRun, name: "repo checks", event: "workflow_dispatch", pull_requests: [] };
+    const gates = readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8");
+    const condition = /^    if: >-\n((?:      .*\n)+)/m.exec(gates)[1].trim().slice(3, -2);
+    const admitted = new Function("github", "contains", "fromJSON", "startsWith", `return (${condition});`);
+
+    let current = { ...manual, status: "in_progress", conclusion: null };
+    intercept((path, query) => path === "/actions/runs" && query.get("head_sha") === first
+      ? { workflow_runs: [run(R.ANCHOR_WORKFLOW, "success", 7, "completed", { head_sha: first, pull_requests: [{ number: 7 }] }), current] }
+      : undefined);
+    const waiting = await replay(current, "workflow_dispatch", { group_sha: group });
+    assert.equal(waiting.code, 0, waiting.out);
+    assert.equal(posts.get(group), "pending", waiting.out);
+    assert.equal(posts.get(descendant), "pending", waiting.out);
+
+    current = manual;
+    const event = { action: "completed", workflow_run: current, repository: { default_branch: "main" } };
+    assert.ok(admitted({ event_name: "workflow_run", event, repository: R.REPO },
+      (values, value) => values.includes(value), JSON.parse, (str, prefix) => (str ?? "").startsWith(prefix)));
+    const result = await replay(current);
+    assert.equal(result.code, 0, result.out);
+    assert.equal(posts.get(group), "success", result.out);
+    assert.equal(posts.get(descendant), "success", result.out);
+    assert.equal(posts.has(unrelated), false);
+  });
+});
+
+test("#1916: every PR check that can be run by hand is able to wake a merge group", () => {
+  const gates = readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8");
+  const listed = new Set(/workflows:\n((?:\s+- .+\n)+)/.exec(gates)[1].split("\n").map((l) => l.replace(/^\s+- /, "").trim()));
+  const ignored = JSON.parse(readFileSync(join(root, "scripts/ci-ok/checks.json"), "utf8")).ignore;
+  const manual = readdirSync(join(root, ".github/workflows")).map((name) => `.github/workflows/${name}`).filter((path) => {
+    const text = readFileSync(join(root, path), "utf8");
+    return /^  pull_request:/m.test(text) && /^  workflow_dispatch:/m.test(text) && !Object.hasOwn(ignored, path);
+  });
+  assert.ok(manual.includes(".github/workflows/repo-checks.yml"));
+  for (const path of manual) {
+    assert.ok(listed.has(/^name:\s*(.+)$/m.exec(readFileSync(join(root, path), "utf8"))[1].trim()), `${path}: its completion starts no evaluation`);
+    assert.ok(R.RETRY_WORKFLOWS.includes(path), `${path}: its completion refreshes no merge group`);
+  }
+});
+
 test("group admission keeps failures and missing evidence ahead of running checks", () => {
   const ci = R.ANCHOR_WORKFLOW, repoChecks = ".github/workflows/repo-checks.yml";
   const running = run(repoChecks, null, 3, "in_progress");
