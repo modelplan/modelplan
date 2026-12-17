@@ -487,6 +487,23 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   /// What the Glance page asks the app for (its three entry actions, Alerts' retry and Settings keys).
   public var onGlanceIntent: ((CockpitIntent) -> Void)?
   public private(set) var glancePage: (any CockpitGlancePage)?
+  /// The theme the Glance page shows. The app answers with its plate's finish (black is night, silver is day), so the
+  /// plate and the page cannot disagree; nil leaves the Deck's theme. Read at every send to the Glance page.
+  public var glanceTheme: (@MainActor () -> CockpitAppearance.Theme)?
+  /// The theme the Glance page was last handed (nil: none yet, or no `glanceTheme`).
+  private var glanceThemeSent: CockpitAppearance.Theme?
+  private func glanceAppearance(_ appearance: CockpitAppearance) -> CockpitAppearance {
+    guard let glanceTheme else { glanceThemeSent = nil; return appearance }
+    let theme = glanceTheme()
+    glanceThemeSent = theme
+    return appearance.withTheme(theme)
+  }
+  /// The plate's finish can change with no settings change (macOS switched light or dark, or Glance was hidden when it
+  /// did): the page is sent its appearance again, only when its theme is not the one it was last handed.
+  public func refreshGlanceTheme() {
+    guard let page = glancePage, let lastAppearance, let glanceTheme, glanceTheme() != glanceThemeSent else { return }
+    page.updateAppearance(glanceAppearance(lastAppearance))
+  }
   /// True from `showGlance` until `hideGlance`.
   public private(set) var glancePresented = false
   private var glanceGeneration: UUID?
@@ -509,7 +526,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
       let context = try? Self.bridgeContext(delivery), let page = try? makeGlancePage(context) else { return }
     let generation = UUID()
     glanceGeneration = generation
-    if let lastAppearance { page.updateAppearance(lastAppearance) }
+    if let lastAppearance { page.updateAppearance(glanceAppearance(lastAppearance)) } else { glanceThemeSent = nil }
     page.updateScope("all")
     page.updateRange(selectedRange)
     page.setNews(newsItems)
@@ -566,6 +583,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     glanceOffersDeck = offersDeck
     glanceDrawn = drawn
     if let page = glancePage {
+      refreshGlanceTheme()
       page.present(true, offersDeck: offersDeck)
       if page.queryTicket != nil { glanceReady() }
     } else {
@@ -983,7 +1001,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     if let old = lastAppearance, old.skin.usesTE != appearance.skin.usesTE { close() }
     lastAppearance = appearance
     page?.updateAppearance(appearance)
-    glancePage?.updateAppearance(appearance)
+    if let glance = glancePage { glance.updateAppearance(glanceAppearance(appearance)) }
   }
   /// WP-22 (macrevb-1062-3): the enlarged field's selection reaches the cockpit page (HUD, faders, porthole).
   public func selectModel(_ id: String?) { page?.selectModel(id) }
