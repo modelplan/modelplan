@@ -60,6 +60,9 @@ type PerfLedger struct {
 	zcodeAllows       func(time.Time, string) bool                           // current ZCode attribution gate
 	cleared           Cleared                                                // while observing: the clear boundaries (cleared.go)
 	zsplit            bool                                                   // saved ZCode /1 usage was normalised on load: the next write keeps it
+	usageCover        *usageCoverage                                         // with UsageRows: which rows accounting replaces (accounting.go)
+	// accountedUsage: UsageRows without the live records that overlap kept timing rows.
+	accountedUsage []PerfRow
 
 	recordedDeferredLink bool // this scan must commit its omission proofs together with its cursor
 }
