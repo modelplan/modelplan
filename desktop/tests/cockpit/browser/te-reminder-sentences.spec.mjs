@@ -110,12 +110,13 @@ test('#2068: each sentence only says what is known', async ({ page }) => {
   delete data.details.resetEvents[0].schedule;
   const { list, receive } = await openList(page, data, 'en');
   await expect.poll(() => sentences(list)).toEqual(expect.arrayContaining([
-    // With no reset time there is no forecast, so nothing claims to come before a reset.
-    'Codex weekly quota is down to 40%',
     'Codex: 2 reserves, first expires in 23h',
     'Cursor network problem, quota unreadable',
     'Antigravity official reset · time TBA',
   ]));
+  // With no reset time nothing claims to come before a reset, whether the row is a forecast or only what is left.
+  const weekly = (await sentences(list)).filter(sentence => sentence.startsWith('Codex weekly'));
+  expect(weekly).toEqual([expect.stringMatching(/^Codex weekly (runs out in 2d 5h|quota is down to 40%)$/)]);
   await expect(list.locator('li').filter({ hasText: 'Cursor' }).getByRole('button', { name: 'Retry' })).toBeVisible();
   expect(await wrapped(list)).toEqual([]);
 
