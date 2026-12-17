@@ -10,8 +10,8 @@ permissions:
   contents: read
   actions: write   # rerun-failed-jobs and the merge-gates workflow_dispatch
   checks: read
-  pull-requests: read   # confirm the head is still current before the capacity retry
-  issues: write    # one coordinator incident when the hosted capacity retry budget expires
+  pull-requests: read   # verify the current PR head and producer concurrency scope before retrying
+  issues: write    # one coordinator incident when automatic hosted capacity retries stop
 concurrency:
   group: rerun-once-${{ github.event.workflow_run.id }}
   cancel-in-progress: false

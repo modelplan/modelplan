@@ -37,7 +37,7 @@ export const canHaveCapacityMiss = (run) => run.status === "completed" && ["fail
 // Run attempts are immutable. The worker and the status reader use the same GitHub evidence.
 export async function firstRealAttempt(gh, run) {
   for (let attempt = run.run_attempt - 1; attempt >= 1; attempt--) {
-    const jobs = await gh.runJobs({ ...run, run_attempt: attempt });
+    const jobs = await gh.runJobs({ ...run, run_attempt: attempt }, 500, { historical: true });
     if (!(await readCapacityOnly(gh, jobs))) return false;
   }
   return true;
@@ -49,4 +49,35 @@ export function hostedRetryDeadline(run) {
 
 export function hostedRetryDelay(run) {
   return 60_000 * 2 ** run.run_attempt;
+}
+
+export function hostedRetryStop(run, now) {
+  if (run.hostedRetryStopped) return "automatic retry stopped (see coordinator issue)";
+  if (run.run_attempt >= HOSTED_ATTEMPTS) return "attempt limit reached";
+  if (now >= hostedRetryDeadline(run)) return "time limit reached";
+  if (!Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1 ||
+      !Number.isFinite(hostedRetryDeadline(run)) || !Number.isFinite(Date.parse(run.updated_at)))
+    return "automatic retry unavailable (missing run timing or attempt)";
+  if (Date.parse(run.updated_at) + hostedRetryDelay(run) >= hostedRetryDeadline(run))
+    return "next retry falls outside the time limit";
+  return null;
+}
+
+export const hostedIncidentTitle = (run) => `Hosted Mac retry exhausted for run ${run.id}`;
+
+export async function hostedIncident(gh, run) {
+  const since = Number.isFinite(Date.parse(run.created_at)) ? `&since=${encodeURIComponent(run.created_at)}` : "";
+  const issues = await gh.all(`/issues?state=all&creator=github-actions%5Bbot%5D${since}`);
+  return issues.some((issue) => issue.user?.id === 41898282 && !issue.pull_request && issue.title === hostedIncidentTitle(run));
+}
+
+// Attach the same retry evidence for PR and merge-group judgments.
+export async function readHostedRetry(gh, run, now = Date.now(), issuesGh = gh) {
+  run.hostedCapacityOnly = await readCapacityOnly(gh, run.jobs);
+  if (run.hostedCapacityOnly) {
+    run.hostedRetryStopped = false;
+    if (!hostedRetryStop(run, now)) run.hostedRetryStopped = await hostedIncident(issuesGh, run);
+  } else if (run.conclusion === "failure" && run.run_attempt > 1) {
+    run.firstRealAttempt = await firstRealAttempt(gh, run);
+  }
 }

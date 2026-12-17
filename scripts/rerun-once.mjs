@@ -2,8 +2,8 @@
 // The existing retry worker gives a required workflow one real-failure retry.
 // Confirmed hosted Mac acquisition misses use a bounded backoff before that retry is needed.
 import { client } from "./merge-gates/github.mjs";
-import { QUEUE_WORKFLOWS, RERUN_GRACE_MS } from "./merge-gates/rules.mjs";
-import { canHaveCapacityMiss, readCapacityOnly, firstRealAttempt, hostedRetryDeadline, hostedRetryDelay, HOSTED_ATTEMPTS, HOSTED_RETRY_WORKFLOWS } from "./merge-gates/hosted-retry.mjs";
+import { RETRY_WORKFLOWS, RERUN_GRACE_MS } from "./merge-gates/rules.mjs";
+import { canHaveCapacityMiss, readCapacityOnly, firstRealAttempt, hostedRetryDelay, hostedRetryStop, hostedIncident, hostedIncidentTitle } from "./merge-gates/hosted-retry.mjs";
 import { appendFileSync, readFileSync } from "node:fs";
 
 // Only the tail of a job log is read (the failure is at the end).
@@ -33,7 +33,7 @@ export function classifyJob({ job, annotations = [], log = "" }) {
 // run: REST workflow run; jobs: [{ job, annotations, log }] for its failed jobs. Returns { rerun, why, classes }.
 export function planRerun({ run, jobs }) {
   const no = (why, classes = {}) => ({ rerun: false, why, classes });
-  if (!QUEUE_WORKFLOWS.includes(run?.path)) return no("not a required workflow");
+  if (!RETRY_WORKFLOWS.includes(run?.path)) return no("not an automatic retry workflow");
   if (run.status !== "completed" || run.conclusion !== "failure") return no(`the run is ${run.status}/${run.conclusion}`);
   if (run.run_attempt !== 1 && run.firstRealAttempt !== true) return no(`attempt ${run.run_attempt}: a run is retried once`);
   const classes = {};
@@ -82,39 +82,58 @@ export async function expireWake(gh, run, io = {}) {
   return true;
 }
 
-async function isCurrentPrHead(gh, run) {
-  if (run.event !== "pull_request") return true;
-  const branch = encodeURIComponent(run.head_repository.owner.login + ":" + run.head_branch);
-  const prs = await gh.all(`/pulls?state=open&head=${branch}`);
-  return prs.some((pr) => !pr.draft && pr.head.sha === run.head_sha);
+const inPr = (run, number) => !run.pull_requests?.length || run.pull_requests.some((pr) => pr.number === number);
+const branchDispatch = (run) => run.event === "workflow_dispatch" &&
+  [".github/workflows/desktop.yml", ".github/workflows/u11-native.yml"].includes(run.path) &&
+  run.head_branch && run.head_branch !== "main" && !run.head_branch.startsWith("release");
+
+async function mayRerun(gh, run) {
+  let prs = [];
+  if (run.event === "pull_request") {
+    const branch = encodeURIComponent(run.head_repository.owner.login + ":" + run.head_branch);
+    prs = (await gh.all(`/pulls?state=open&head=${branch}`))
+      .filter((pr) => !pr.draft && pr.head.sha === run.head_sha && inPr(run, pr.number));
+    if (!prs.length) return false;
+  } else if (!branchDispatch(run)) {
+    return true; // The other producers use their own run ID as the concurrency scope.
+  }
+  const query = new URLSearchParams({ branch: run.head_branch, event: run.event, created: `>=${run.created_at}` });
+  const runs = await gh.all(`/actions/workflows/${run.workflow_id}/runs?${query}`, "workflow_runs");
+  return !runs.some((r) => r.id > run.id && r.workflow_id === run.workflow_id &&
+    r.event === run.event && r.head_branch === run.head_branch &&
+    r.head_repository?.full_name === run.head_repository.full_name &&
+    r.conclusion !== "action_required" && (!prs.length || prs.some((pr) => inPr(r, pr.number))));
 }
 
 async function retryHostedMac(gh, run, io) {
   const now = io.now ?? Date.now;
-  const deadline = hostedRetryDeadline(run);
-  if (run.run_attempt < HOSTED_ATTEMPTS) {
-    const wake = Math.min(deadline, Date.parse(run.updated_at) + hostedRetryDelay(run));
-    if (wake > now()) await (io.sleep ?? defaultSleep)(wake - now());
+  if (!hostedRetryStop(run, now())) {
+    const wait = Date.parse(run.updated_at) + hostedRetryDelay(run) - now();
+    if (wait > 0) await (io.sleep ?? defaultSleep)(wait);
   }
   const path = `/actions/runs/${run.id}`;
-  // A rerun of a superseded PR head can cancel the new head through the producer's concurrency group.
-  if (!(await isCurrentPrHead(gh, run))) return;
-  const fresh = await gh.get(path);
-  if (fresh.status !== "completed" || fresh.run_attempt !== run.run_attempt) return;
-  if (run.run_attempt < HOSTED_ATTEMPTS && now() < deadline) {
-    await gh.post(path + "/rerun-failed-jobs", {});
-    return;
+  // The workflow serializes by source run. A closed incident still records that automatic retries stopped.
+  if (await hostedIncident(gh, run)) return;
+  let stop = hostedRetryStop(run, now());
+  try {
+    if (!(await mayRerun(gh, run))) return;
+    const fresh = await gh.get(path);
+    if (!canHaveCapacityMiss(fresh) || fresh.run_attempt !== run.run_attempt) return;
+    stop ??= hostedRetryStop(run, now());
+    if (!stop) {
+      await gh.post(path + "/rerun-failed-jobs", {});
+      return;
+    }
+  } catch (error) {
+    const status = /HTTP (\d{3})\b/.exec(error.message)?.[1];
+    stop = `GitHub's retry request or safety checks failed${status ? ` (HTTP ${status})` : ""}`;
   }
 
-  // The workflow serializes by source run. Keep the incident even after it is closed
-  // so another workflow delivery or a manual rerun cannot wake the coordinator twice.
-  const title = `Hosted Mac retry exhausted for run ${run.id}`;
-  const issues = await gh.all(`/issues?state=all&since=${encodeURIComponent(run.created_at)}&creator=github-actions%5Bbot%5D`);
-  if (issues.some((issue) => issue.title === title && !issue.pull_request)) return;
   await gh.post("/issues", {
-    title,
-    body: `GitHub did not assign a hosted Mac for ${run.path} ([run ${run.id}](${run.html_url})). Automatic retry stopped at attempt ${run.run_attempt} after reaching the attempt or time limit. The gate is waiting for a hosted Mac.`,
+    title: hostedIncidentTitle(run),
+    body: `GitHub did not assign a hosted Mac for ${run.path} ([run ${run.id}](${run.html_url})). Automatic retry stopped at attempt ${run.run_attempt}: ${stop}.`,
   }, { retry: false });
+  console.log(`rerun-once: hosted Mac infrastructure for run ${run.id}: ${stop}; coordinator issue opened`);
 }
 
 export async function main(env, io = {}) {
@@ -129,18 +148,17 @@ export async function main(env, io = {}) {
   catch (e) {
     console.log(`::warning title=rerun-once::run lookup failed: ${e.message}; re-evaluating the gate after the retry window`);
     const wr = trigger;
-    if (wr && QUEUE_WORKFLOWS.includes(wr.path) && wr.run_attempt === 1 && wr.conclusion === "failure") await expireWake(gh, wr, io);
+    if (wr && RETRY_WORKFLOWS.includes(wr.path) && wr.run_attempt === 1 && wr.conclusion === "failure") await expireWake(gh, wr, io);
     throw e;
   }
-  const required = QUEUE_WORKFLOWS.includes(run.path);
-  if ((!required && !HOSTED_RETRY_WORKFLOWS.includes(run.path)) || !canHaveCapacityMiss(run)
+  if (!RETRY_WORKFLOWS.includes(run.path) || !canHaveCapacityMiss(run)
       || (trigger && trigger.run_attempt !== run.run_attempt)) {
     console.log(`rerun-once: run ${runId}: ${run.path} ${run.status}/${run.conclusion} attempt ${run.run_attempt}: nothing to do`);
     return;
   }
   // Keep the expiry wake for any ordinary retry that could not be started.
   // A completed hosted capacity miss stays pending for its separate budget.
-  let expire = false, realRetry = required && run.run_attempt === 1 && run.conclusion === "failure";
+  let expire = false, realRetry = run.run_attempt === 1 && run.conclusion === "failure";
   try {
     // Bind the jobs to the attempt that triggered this worker.
     const all = await gh.runJobs(run);
@@ -148,7 +166,7 @@ export async function main(env, io = {}) {
       realRetry = false;
       return await retryHostedMac(gh, run, io);
     }
-    if (!required || run.conclusion !== "failure") return;
+    if (run.conclusion !== "failure") return;
     if (run.run_attempt > 1) realRetry = await firstRealAttempt(gh, run);
     if (!realRetry) return;
     const failed = all.filter((j) => FAILED.has(j.conclusion));
@@ -167,6 +185,7 @@ export async function main(env, io = {}) {
     else {
       const infra = Object.entries(d.classes).filter(([k]) => k.startsWith("infra:")).map(([k, n]) => `${k}=${n}`);
       if (infra.length) console.log(`::notice title=rerun-once infra error::${run.path} run ${run.id}: ${infra.join(" ")} (infrastructure, not a test failure)`);
+      if (!(await mayRerun(gh, run))) return;
       // Bind the write to the same completed failure after the evidence reads.
       const again = await gh.get(`/actions/runs/${runId}`);
       if (again.status !== "completed" || again.run_attempt !== run.run_attempt || again.conclusion !== "failure") {

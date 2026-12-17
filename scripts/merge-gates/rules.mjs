@@ -12,6 +12,7 @@
 
 import { bindGroup, bindPr, parseVisualChange, reportOnlyVisual, skinSplit, visualAccepted, visualState } from "./visual.mjs";
 import ciChecks from "../ci-ok/checks.json" with { type: "json" };
+import { HOSTED_RETRY_WORKFLOWS, HOSTED_WAIT, hostedRetryStop } from "./hosted-retry.mjs";
 import referenceMap from "./reference-map.json" with { type: "json" };
 import reviewRouting from "./review-routing.json" with { type: "json" };
 import { PORT_CITATION_LIMIT, symbolsDeclared } from "./port-refs.mjs";
@@ -51,6 +52,7 @@ export const QUEUE_WORKFLOWS = Object.freeze([
   ".github/workflows/u7-credential-agent.yml", ".github/workflows/u7-helper-producer.yml",
   ".github/workflows/verification-pointer-helper.yml",
 ]);
+export const RETRY_WORKFLOWS = Object.freeze([...QUEUE_WORKFLOWS, ...HOSTED_RETRY_WORKFLOWS]);
 const SHA = /^[0-9a-f]{40}$/;
 
 export const PENDING = "pending";
@@ -1045,7 +1047,6 @@ export function trainScenarioGap(pr, members) {
 // ---- CI at one commit (merge-when.sh) ----
 // (An import may sit anywhere at module top level; it is here, next to its only users, to keep the file's head stable.)
 import { HOSTED_MAC_LEGS, hostedInfo, hostedJobIds, runWithoutHostedLegs, touchesWorkflows } from "./hosted.mjs";
-import { HOSTED_WAIT } from "./hosted-retry.mjs";
 import { TRAIN, builtInTrainMode, runWithoutTrainLegs, trainBuiltRuns, trainJobIds, TRAIN_MARKER_STEP } from "./queue-mac.mjs";
 // runs: Actions workflow runs whose head_sha is the commit. A head sha is not unique to us: a fork can open a PR
 // with the same head and produce its own runs, which the head_sha listing returns too. So only runs that
@@ -1091,7 +1092,7 @@ export function queueRunScope(repo) {
 // retry's own completion re-evaluates. Confirmed capacity misses have their own backoff and do not spend the real-failure retry.
 export const RERUN_GRACE_MS = 10 * 60 * 1000;
 export const rerunPending = (r, now = Date.now()) => (r.run_attempt === 1 || r.firstRealAttempt === true) && !r.hostedCapacityOnly && r.status === "completed" && r.conclusion === "failure"
-  && QUEUE_WORKFLOWS.includes(r.path) && now - Date.parse(r.updated_at ?? "") < RERUN_GRACE_MS && now >= Date.parse(r.updated_at ?? "");
+  && RETRY_WORKFLOWS.includes(r.path) && now - Date.parse(r.updated_at ?? "") < RERUN_GRACE_MS && now >= Date.parse(r.updated_at ?? "");
 // D587 WP1 (queue-mac.mjs): with train = true, every run is judged by its jobs with the train legs (macOS, GUI and their defer
 // waiters) set aside, a non-green run whose jobs were not read is pending, and a required run that ran no job at all fails.
 export function ciState(runs, statuses = [], { required = [ANCHOR_WORKFLOW], scope, hosted = false, train = false, now = Date.now() } = {}) {
@@ -1105,8 +1106,12 @@ export function ciState(runs, statuses = [], { required = [ANCHOR_WORKFLOW], sco
     }
     const v = train ? runWithoutTrainLegs(r) : hosted ? runWithoutHostedLegs(r) : null;
     if (r.hostedCapacityOnly && (!v || v.failed.length)) {
-      hostedWait = true;
-      waiting.push(r.name);
+      const stop = hostedRetryStop(r, now);
+      if (stop) failed.push(`hosted Mac infrastructure: ${r.name} had no runner (${stop})`);
+      else {
+        hostedWait = true;
+        waiting.push(r.name);
+      }
       continue;
     }
     // Train mode keeps the WP7 retry window for a run whose own Linux jobs failed on attempt 1 (rerun-once.yml retries them).

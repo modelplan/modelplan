@@ -102,9 +102,10 @@ test("a job never holds a runner while waiting for other checks: single pass, ca
   }
 });
 
-test("the workflow_run list is the merge-gates list without its probe, plus mac-compile (it publishes the status mac-ok needs)", () => {
+test("ci-ok watches the shared completion triggers plus mac-compile for mac-ok", () => {
   const list = (file) => [...(/workflows:\n((?:\s+- .+\n)+)/.exec(readFileSync(join(wfDir, file), "utf8"))?.[1] ?? "").matchAll(/- (.+)/g)].map((m) => m[1]);
-  assert.deepEqual(list("ci-ok.yml"), list("merge-gates.yml").filter((n) => n !== "merge-gates probe").concat("mac-compile"));
+  const requiredGateOnly = ["merge-gates probe", "mac-compile runner smoke", "macOS updater compile"];
+  assert.deepEqual(list("ci-ok.yml"), list("merge-gates.yml").filter((n) => !requiredGateOnly.includes(n)).concat("mac-compile"));
 });
 
 test("the old gate never waits for or reads a ci-ok run", () => {
