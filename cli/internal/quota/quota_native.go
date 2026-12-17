@@ -52,37 +52,17 @@ type nativeReader struct {
 	Fetch   func(ctx context.Context, c *http.Client, region, key string, now time.Time) codexbarEntry
 	// Balance: a prepaid-balance reader (DeepSeek, D543). It returns the sanitised balance beside the entry; the
 	// balance is kept in nativeSnap.Balances, never in the entry, and the reading has no windows.
-	Balance  func(ctx context.Context, c *http.Client, region, key string, now time.Time) (codexbarEntry, *Credits)
-	Managed  func(context.Context, *http.Client, readerContext) readerOutcome
-	Profiles func() []ReaderProfile
-	Budget   *nativeReadBudget
+	Balance    func(ctx context.Context, c *http.Client, region, key string, now time.Time) (codexbarEntry, *Credits)
+	Managed    func(context.Context, *http.Client, readerContext) readerOutcome
+	Profiles   func() []ReaderProfile
+	BudgetPath func(string) string
 	// LoginFiles: the profile's sign-in files besides its AccountFile, stamped (never opened) so
 	// a new sign-in can end a failure back-off (G3-103). They are not part of the profile key.
 	LoginFiles func(ReaderProfile) []string
 }
 
-// Shared by saved-login and existing explicitly configured key routes. Callers
-// hold native.lock while reserving/finishing; Due reads ModelPlan state only.
-type nativeReadBudget struct {
-	Due     func(string, time.Time) bool
-	Reserve func(string, time.Time) error
-	Finish  func(string, time.Time) error
-}
-
 func (n *nativeReader) budgetDue(cache string, now time.Time) bool {
-	return n.Budget == nil || n.Budget.Due(cache, now)
-}
-func (n *nativeReader) reserveBudget(cache string, now time.Time) error {
-	if n.Budget == nil {
-		return nil
-	}
-	return n.Budget.Reserve(cache, now)
-}
-func (n *nativeReader) finishBudget(cache string, next time.Time) error {
-	if n.Budget == nil {
-		return nil
-	}
-	return n.Budget.Finish(cache, next)
+	return n.BudgetPath == nil || readBudgetDue(n.BudgetPath(cache), now)
 }
 
 func nativePrivacyAllows() bool {
@@ -477,6 +457,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			if current != nil && ManualKeyProvider(r.provider) && current[r.provider] != generations[r.provider] {
 				r.end.keyChanged = true
 			}
+			r.end.unsent = r.end.unsent || (changed || r.end.keyChanged) && !r.sent.Load()
 			r.lease.settle(r.end)
 		}
 	}
@@ -614,7 +595,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		lease := leaseReading(p.Cache, x.Provider, now)
 		var reserveErr error
 		openCodeGo := x.Provider == "opencodego"
-		trackAttempt := x.Provider == "zai" || openCodeGo || runtimeBudget
+		trackAttempt := x.Provider == "zai" || openCodeGo || runtimeBudget || n.BudgetPath != nil
 		if trackAttempt {
 			route := ""
 			if x.Provider == "zai" {
@@ -638,10 +619,15 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			continue
 		}
 		lease.hold()
-		reading := &roundReading{provider: x.Provider, lease: lease}
+		attemptCtx, sent := trackReadingDispatch(attemptCtx)
+		reading := &roundReading{provider: x.Provider, lease: lease, sent: sent}
 		readings = append(readings, reading)
-		if err := n.reserveBudget(p.Cache, now); err != nil {
+		if err := lease.reserveBudget(n.BudgetPath); err != nil {
 			return err
+		}
+		if !consent.CurrentFence(state.Fence()) {
+			reading.end.unsent = true
+			return consent.ErrChanged
 		}
 		var observation *zaiReadObservation
 		if x.Provider == "zai" {
@@ -653,9 +639,10 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		// it immediately before each dispatch), so an API key is never sent after a consent change commits.
 		// Any such change also discards this refresh at publication, so stopping the dispatch loses nothing.
 		fence := state.Fence()
-		var stopped atomic.Bool // a dispatch was refused for the consent change: the outcome is no provider failure
+		var stopped atomic.Bool
 		keyCtx := readers.WithLiveAdmission(attemptCtx, func() bool {
 			if consent.CurrentFence(fence) {
+				sent.Store(true)
 				return true
 			}
 			stopped.Store(true)
@@ -723,6 +710,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 				e = n.Fetch(keyCtx, nativeClient, x.Region, key, now)
 			}
 			reading.received(attemptCtx, e, now, stopped.Load())
+			reading.end.unsent = stopped.Load() && !sent.Load()
 			// D90: the entered key can be replaced or removed while this read is in flight. The reading belongs to the key it
 			// was made with (possibly another account's), so when the saved key changed, drop it instead of caching it.
 			// Its reservation goes with it (settleReadings), unless the provider asked for a wait.
@@ -856,7 +844,10 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 				next = now.Add(antigravityRecheck) // not running is not a failure
 			}
 		}
-		if err := n.finishBudget(p.Cache, next); err != nil {
+		if attempt := currentReaderAttempt(attemptCtx); n.BudgetPath != nil && attempt != nil {
+			next = laterRefreshTime(next, attempt.serverUntil)
+		}
+		if err := lease.budget.finish(next); err != nil {
 			return err
 		}
 		var finishErr error
@@ -966,13 +957,13 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 type roundReading struct {
 	provider string
 	lease    *readingLease
+	sent     *atomic.Bool
 	end      readingEnd
 }
 
 // received records what the read brought back. stopped: the consent change refused a dispatch, so the
-// error is not the provider's. A collector with its own typed state (Copilot, Antigravity, ZCode) that stops
-// on a consent change reports no code and counts as failed: its own gate is never reset on a consent
-// change, so a retry would only answer from its cache.
+// error is not the provider's. Typed collectors return a failure without a code
+// when consent stops a read after dispatch. Their provider floors still apply.
 func (r *roundReading) received(ctx context.Context, e codexbarEntry, now time.Time, stopped bool) {
 	attempt := currentReaderAttempt(ctx)
 	r.end.serverWait = e.ErrorCode == "http_429" || attempt != nil && attempt.serverUntil.After(now)

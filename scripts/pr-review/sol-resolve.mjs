@@ -3,15 +3,15 @@
 // concurrency group, so a stale delivery never takes the queue slot of the current head (Sol SOL-4).
 // - ci (workflow_run of a pull_request run): the run's PR and head.
 // - mac-compile (workflow_run of main's mac-compile.yml): the head from the run title ("mac-compile <sha>", or
-//   "mac-compile PR #<n> @ <sha>" for the owner's dispatch); the head's mac-compile status must link to this very run.
+//   "mac-compile PR #<n> @ <sha>" for the owner's dispatch); the head must have a proven mac-compile success.
 // Every branch reads the PR's current head as its last lookup.
 //   (A status posted with the job token starts no workflow, so the run's completion is the trigger, Sol SOL-1.)
 // - workflow_dispatch: the PR input, at its current head or the SHA named by a connector fallback.
 // Outputs pr (empty = nothing to review) and sha (the head the trigger was for; empty for a regular dispatch).
 import { appendFileSync } from "node:fs";
 import { client } from "../merge-gates/github.mjs";
-import { compileResult } from "../mac-compile/result.mjs";
-import { compileRunHead, compileRunPr, prForSha } from "./sol.mjs";
+import { activeCompileRuns, compileResult } from "../mac-compile/result.mjs";
+import { compileRunHead, compileRunPr, compileRunProblem, prForSha } from "./sol.mjs";
 
 const env = process.env;
 const repo = env.GITHUB_REPOSITORY;
@@ -55,9 +55,10 @@ if (env.WORKFLOW === "mac-compile") {
   if (!n) out("", "", "no single open trusted PR has this head");
   const named = compileRunPr(run);
   if (named && named !== n) out("", "", `the dispatch named PR #${named}, not #${n}`);
-  const status = await compileResult(gh, repo, sha, n, { review: true });
-  if (status?.state !== "success" || status.target_url !== `https://github.com/${repo}/actions/runs/${run.id}`) {
-    out("", "", "the latest result for this head is not this run's success");
+  if (compileRunProblem(run, repo, sha, n)) out("", "", "the completion is not a trusted compile for this head");
+  const status = await compileResult(gh, repo, sha, n, { activeRuns: () => activeCompileRuns(gh) });
+  if (status?.state !== "success") {
+    out("", "", "the head has no effective compile success");
   }
   // Last lookup (SOL-4): the head must still be current after every other read, or a stale head could take the queue
   // slot of the current one.
