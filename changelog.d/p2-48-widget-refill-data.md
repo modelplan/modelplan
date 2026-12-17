@@ -1,0 +1,1 @@
+- Supply the quota widget with a confirmed refill timestamp for its displayed window.

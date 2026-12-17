@@ -116,6 +116,14 @@
           "wrongType": true,
           "strict": false,
           "nullPolicy": "forbidden"
+        },
+        {
+          "field": "widgetRefill",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
         }
       ],
       "required": [
@@ -758,6 +766,15 @@
       "required": [
         "en",
         "zh"
+      ]
+    },
+    {
+      "file": "RowsWidgetRefill.json",
+      "type": "RowsWidgetRefill",
+      "optional": [],
+      "required": [
+        "windowId",
+        "at"
       ]
     },
     {
