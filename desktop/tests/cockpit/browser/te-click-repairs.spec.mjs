@@ -85,6 +85,11 @@ async function moveTo(page, locator) {
 
 test('A-03 closes only the reminders visible when opened', async ({ page }) => {
   const data = readings(sampleWithDetails(), 8);
+  const claude = data.projection.rows[1];
+  const [account] = claude.accounts;
+  const subscriptionRef = '0000000000000022';
+  account.subscriptionRef = subscriptionRef;
+  data.subscriptions.push({ subscriptionRef, accounts: [{ tool: claude.id, account }] });
   unread(data, 0);
   const openedID = data.projection.unread.records[0].id;
   const { receive } = await open(page, data);
