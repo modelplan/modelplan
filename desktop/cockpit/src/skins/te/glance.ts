@@ -105,7 +105,7 @@ export function quotaEvents(c: TE, scope: readonly QuotaRow[], now: number) {
     for (const window of windows) {
       const overage = window.full && window.remaining === 0 && !blocked.length;
       const long = (window.wire.durationSeconds ?? 0) >= 24 * HOUR / 1000;
-      if (overage || long || window.runOut !== null) {
+      if (c.glance || overage || long || window.runOut !== null) {
         if (blocked.includes(window) && events.some(event => event.row === row && event.at === window.reset && event.kind === 'restore')) continue;
         add(row, window.reset, overage ? 'overage' : 'reset', window);
       }
