@@ -10,7 +10,7 @@
 //   JS/TS  test(...) it(...) describe(...) (also .skip/.only/.todo/.concurrent), e.g. test("D12 title", ...)
 //   Go     func Test...D<n>..., t.Run("...D<n>...", and a `// D<n>` comment line (the title comment of the next test)
 //   Swift  func test...D<n>...
-// Rule 1: a removed test line whose exact text is not added again in the same file (a deleted file counts) fails, unless the
+// Rule 1: a removed test line whose exact text is not added again in this PR (a deleted file counts) fails, unless the
 //   body says `Supersedes: D<n> by D<m>` for that D<n>. Rule 2: `Decisions: D<n>[, D<n> ...]` needs, for each D<n> not marked
 //   `(no-build)`, an added test line naming it in some test file; `Decisions: none` or no line = nothing claimed.
 // NOT detected: changed assertions or bodies under an unchanged title; a test file with no patch (binary, too large, or
@@ -52,9 +52,10 @@ export function testTitle(path, text) {
 }
 
 // { removed: [{id, path, line}], added: [{id, path, line}] }: test titles taken out of / put into test files by the patches.
-// A removed title that is added again unchanged in the same file is a move or a body edit, not a removal.
+// A removed title that is added again unchanged in the same file is a move or a body edit, not a removal. A title that moves to
+// another test file (a split spec) is paired one to one, so two removed copies need two added ones; a moved title is not new.
 export function testLineChanges(files) {
-  const removed = [], added = [];
+  let removed = [], added = [];
   for (const f of files ?? []) {
     const path = f.filename;
     if (!isTestFile(path) || typeof f.patch !== "string") continue;
@@ -69,6 +70,15 @@ export function testLineChanges(files) {
     const dropped = new Set(minus.filter(Boolean).map((x) => x.key));
     for (const x of plus) if (x && !dropped.has(x.key)) for (const id of x.ids) added.push({ id, path, line: x.key });
   }
+  const count = (list) => list.reduce((n, x) => n.set(x.id + " " + x.line, (n.get(x.id + " " + x.line) ?? 0) + 1), new Map());
+  const unpaired = (list, others) => list.filter((x) => {
+    const key = x.id + " " + x.line, left = others.get(key) ?? 0;
+    if (left) others.set(key, left - 1);
+    return !left;
+  });
+  const gone = count(removed), arrived = count(added);
+  removed = unpaired(removed, arrived);
+  added = unpaired(added, gone);
   return { removed, added };
 }
 

@@ -3477,6 +3477,17 @@ test("D493 rule 1: removing or retitling a test that names a decision fails unle
   assert.notEqual(evalPr({ files: [removed], p: withBody("x") }).state, R.FAILURE);
 });
 
+test("D493 rule 1: a title moved unchanged to another test file is not removed, and not new", () => {
+  const out = (f, n = 1) => patchFile(f, "@@ -1 +0,0 @@\n" + Array(n).fill('-test("D12 same", () => {').join("\n"));
+  const into = (f, title = "D12 same") => patchFile(f, `@@ -0,0 +1 @@\n+test("${title}", async () => {`);
+  assert.notEqual(dt([out("big.spec.mjs"), into("small.spec.mjs")]).state, R.FAILURE, "split");
+  assert.notEqual(dt([into("a-small.spec.mjs"), out("big.spec.mjs")]).state, R.FAILURE, "in either order");
+  assert.equal(dt([out("big.spec.mjs"), into("small.spec.mjs", "D12 other")]).state, R.FAILURE, "retitled on the way");
+  assert.equal(dt([out("big.spec.mjs"), into("docs/notes.md")]).state, R.FAILURE, "not a test file");
+  assert.equal(dt([out("big.spec.mjs", 2), into("small.spec.mjs")]).state, R.FAILURE, "one of two copies is gone");
+  assert.equal(dt([out("big.spec.mjs"), into("small.spec.mjs")], "Decisions: D12").state, R.FAILURE, "a moved title proves no new decision");
+});
+
 test("D493 rule 1: Go, Swift and comment titles; ordinary lines and non-test files are ignored", () => {
   const go = patchFile("cli/x_test.go", `@@ -1 +0,0 @@\n-func TestD177Overview(t *testing.T) {`);
   assert.match(dt([go]).why, /TestD177Overview/);
