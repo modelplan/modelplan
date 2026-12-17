@@ -3,6 +3,7 @@
   "provider": "zai",
   "region": "none",
   "present": false,
+  "inKeychain": false,
   "otherKeyFound": false,
   "outcome": "saved"
 }

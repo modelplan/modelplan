@@ -399,7 +399,7 @@ extension ProcessEngineClient {
         case "unread/acknowledge": feature = .unread
         case "publication/get": feature = .publication
         case "plugin/install": feature = .pluginInstall
-        case "readerkey/set", "readerkey/test", "readerkey/remove", "readerkey/status": feature = .readerKey
+        case "readerkey/set", "readerkey/test", "readerkey/remove", "readerkey/status", "readerkey/handoff", "readerkey/moved", "readerkey/kept": feature = .readerKey
         case "history/import_start", "history/import_status", "history/import_cancel", "history/import_remove": feature = .historyImport
         case "refresh/request": feature = .rows
         default: feature = .diagnostics
@@ -450,7 +450,11 @@ extension ProcessEngineClient {
                 guard decoded.data.tool == entry.pluginTool else { throw EngineClientError.protocolViolation }
                 pending[key]?.receiptKnown = true
                 result = .pluginInstall(EngineReply(envelope: decoded, delivery: context))
-            case "readerkey/set", "readerkey/test", "readerkey/remove", "readerkey/status":
+            case "readerkey/handoff":
+                let decoded = try decodeEnvelope(envelope, as: WireReaderKeyHandoff.self).value
+                pending[key]?.receiptKnown = true
+                result = .readerKeyHandoff(EngineReply(envelope: decoded, delivery: context))
+            case "readerkey/set", "readerkey/test", "readerkey/remove", "readerkey/status", "readerkey/moved", "readerkey/kept":
                 let decoded = try decodeEnvelope(envelope, as: WireReaderKeyResult.self).value
                 pending[key]?.receiptKnown = true
                 result = .readerKey(EngineReply(envelope: decoded, delivery: context))

@@ -685,8 +685,9 @@ public struct FirstRunReading: Sendable, Equatable {
         guard savedLoginIsTheRoute(tool), let optIn = firstRunOptIn(forTool: tool) else { return false }
         return optIn.state != .denied && optIn.keychain != .deny
     }
+    /// Not `keychain_not_found`: for this tool that is the pasted key's own item (P2-54).
     static let savedLoginWaitingCodes: Set<String> = ["consent_required", "consent_denied", "keychain_unset", "keychain_denied",
-                                                      "keychain_unavailable", "keychain_not_found"]
+                                                      "keychain_unavailable"]
     /// The saved-login allow with its own Keychain choice, as one consent (D380): the engine reads a ZCode store only
     /// after both, and its foreground read after this grant is what lets macOS ask (Always Allow).
     private func savedLoginAllow(_ scope: WireConsentScope, allow: inout [String], keychain: inout [String]) {

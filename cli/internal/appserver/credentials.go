@@ -15,6 +15,9 @@ import (
 // credentialQuiet keeps automatic reads off a provider just after an explicit read.
 const credentialQuiet = 15 * time.Second
 
+// manualKeyScopes: the consent scope of each pasted key the app can keep in its Keychain item.
+var manualKeyScopes = map[string]string{"zai": consent.ScopeZaiAccountUsageAPIKey, "opencodego": consent.ScopeOpenCodeGoAccountUsageAPIKey}
+
 type credentialReply struct {
 	result wire.CredentialResult
 	err    error
@@ -109,7 +112,10 @@ func (s *Server) ReadCredential(ctx context.Context, need CredentialNeed) (wire.
 	}
 }
 func (s *Server) openCredential(parent context.Context, need CredentialNeed, explicit bool, reply chan credentialReply) (string, error) {
-	if need.Provider != "claude" && need.Provider != "zai" || need.Interactive && !explicit {
+	// P2-54: a pasted key the app keeps itself. Its scope needs no Keychain choice, because the item is
+	// the app's own, and no read of it is ever interactive.
+	own := manualKeyScopes[need.Provider] != "" && manualKeyScopes[need.Provider] == need.Scope
+	if !own && need.Provider != "claude" && need.Provider != "zai" || need.Interactive && (!explicit || own) {
 		return "", ProtocolError{wire.CodeCredentialRejected}
 	}
 	if _, ok := s.backend.(CredentialReceiver); !ok {
@@ -128,13 +134,13 @@ func (s *Server) openCredential(parent context.Context, need CredentialNeed, exp
 		s.mu.Unlock()
 		return "", ProtocolError{wire.CodeNotInitialized}
 	}
-	if !s.clientCapabilities["credentials"] {
+	if capability := map[bool]string{true: CapabilityReaderKeyVault, false: "credentials"}[own]; !s.clientCapabilities[capability] {
 		s.mu.Unlock()
 		return "", ProtocolError{wire.CodeCredentialRejected}
 	}
 	allowed := false
 	for _, scope := range s.view.Consent.Scopes {
-		if scope.Scope == need.Scope && scope.Tool == need.Provider && scope.State == wire.ConsentAllowed && scope.Keychain != nil && *scope.Keychain == wire.KeychainAllow && !scope.CleanupPending && scope.Disabled == nil {
+		if scope.Scope == need.Scope && scope.Tool == need.Provider && scope.State == wire.ConsentAllowed && (own || scope.Keychain != nil && *scope.Keychain == wire.KeychainAllow) && !scope.CleanupPending && scope.Disabled == nil {
 			allowed = true
 			break
 		}

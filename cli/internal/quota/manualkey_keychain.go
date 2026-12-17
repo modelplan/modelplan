@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: MIT
+package quota
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+
+	"github.com/modelplan/modelplan/cli/internal/consent"
+)
+
+// P2-54: on a Mac the ModelPlan app keeps a pasted key in its own Keychain item. The key file then
+// holds an entry without the key (ManualKey.Keychain): the region and the fact that a key exists,
+// so every presence and route check works unchanged and an older build sees no key. The engine asks
+// the app for the key for each read (Paths.ManualKeychain) and keeps it for that read alone. The
+// app writes the item, reads it back and compares it before any function here drops the file's key.
+
+// manualKeychainCode is the one reader code for a pasted key the Keychain did not give: refused,
+// waiting for an answer, or gone. It is apart from the keychain_* codes of ZCode's own sign-in,
+// because its next step is to paste the key again, never to allow reading ZCode's item.
+const manualKeychainCode = "keychain_not_found"
+
+// ManualKeyInKeychain: the key pasted for provider is held by the app, not by the file.
+func ManualKeyInKeychain(dir, provider string) bool {
+	k, ok := loadManualKey(dir, provider)
+	return ok && k.Keychain
+}
+
+// ManualKeyNeedsApp: the pasted key can only be read while the app runs the engine. The command
+// line alone leaves that provider to the app: no request, no budget, no change to its reading. The
+// selected ZCode sign-in never reads the pasted key, so it goes on.
+func ManualKeyNeedsApp(p Paths, provider string) bool {
+	return p.ManualKeychain == nil && ManualKeyInKeychain(p.Cache, provider) && !zcodeLoginRoute(p, provider)
+}
+
+// ManualKeyNeedsAppText says so in one sentence, with the environment variable as the alternative.
+func ManualKeyNeedsAppText(provider, lang string) string {
+	name, env := ProviderName(provider), ""
+	if n := nativeReaders[provider]; n != nil {
+		env = n.KeyEnv
+	}
+	if lang == "zh" {
+		return name + " 的密钥由 ModelPlan App 保管；要只用命令行读取，请在 App 里移除它，再设置 " + env + "。"
+	}
+	return "The " + name + " key is kept by the ModelPlan app; to read with the command line alone, remove it in the app and set " + env + "."
+}
+
+// manualKeyForRead: the key for one read. code is a reader error code when there is none.
+func manualKeyForRead(ctx context.Context, p Paths, provider string, k ManualKey) (ManualKey, string) {
+	if !k.Keychain {
+		return k, ""
+	}
+	if p.ManualKeychain == nil {
+		return ManualKey{}, manualKeychainCode
+	}
+	key, status := p.ManualKeychain(ctx, provider)
+	switch status {
+	case "ok":
+		if held, ok := normalizeManualKey(provider, key, k.Region); ok {
+			return held, ""
+		}
+		return ManualKey{}, manualKeychainCode
+	case "denied", "canceled", "not_found", "interaction_required":
+		return ManualKey{}, manualKeychainCode
+	}
+	return ManualKey{}, "timeout" // the app did not answer this time; the next read asks again
+}
+
+// manualKeyChanged: the entry now is not the one a read was made with. A key in the Keychain cannot
+// be compared here, so its generation (bumped by every save and remove) decides. Moving the same key
+// from the file to the Keychain keeps the generation and the reading.
+func manualKeyChanged(dir, provider string, before, after ManualKey, generation uint64) bool {
+	if before.Keychain || after.Keychain {
+		return before.Region != after.Region || manualKeyGenerations(dir)[provider] != generation
+	}
+	return before != after
+}
+
+// FileManualKey returns the key the file still holds, for the app to move into the Keychain. ok is
+// false when there is none, or when no consent choice covers it yet: the app could not serve a read
+// of it then, so it stays where it is.
+func FileManualKey(dir, provider string) (ManualKey, bool, error) {
+	k, ok, err := loadManualKeyChecked(dir, provider)
+	if err != nil {
+		return ManualKey{}, false, ErrManualKeyFileUnsafe
+	}
+	state, mode := consent.Current()
+	if !ok || k.Keychain || !state.Allows(provider, consent.ExplicitKey, mode) && !state.ScopeDecided(provider, consent.ExplicitKey) {
+		return ManualKey{}, false, nil
+	}
+	return k, true, nil
+}
+
+// Digest identifies a file entry between handing it out and dropping it, without holding the key.
+func (k ManualKey) Digest() [sha256.Size]byte { return sha256.Sum256([]byte(k.Region + "\n" + k.Key)) }
+
+// DropMovedManualKey drops the file's key after the app verified its own copy. moved is the digest
+// of the entry the app was given; any other entry (replaced, removed, already moved) is left alone.
+func DropMovedManualKey(dir, provider string, moved [sha256.Size]byte) error {
+	unlock, err := lockManualKeys(dir)
+	if err != nil {
+		return errors.New("manual key file not written")
+	}
+	defer unlock()
+	keys, err := loadManualKeys(dir)
+	if err != nil {
+		return ErrManualKeyFileUnsafe
+	}
+	k, ok := keys[provider]
+	if !ok || k.Keychain || k.Digest() != moved {
+		return errors.New("manual key changed")
+	}
+	keys[provider] = ManualKey{Region: k.Region, Keychain: true}
+	return writeManualKeys(dir, keys)
+}
+
+// KeepManualKeyInKeychain records a newly pasted key that the app has already written and verified.
+// It replaces the file's entry and drops the readings of the key before it, as SetManualKey does.
+func KeepManualKeyInKeychain(dir, provider, region string) error {
+	k, ok := keychainEntry(provider, region)
+	if !ok {
+		return errors.New("manual key not accepted")
+	}
+	return storeManualKey(dir, provider, k)
+}
+
+// keychainEntry is the file's entry for a key the app holds, with the provider's region rule.
+func keychainEntry(provider, region string) (ManualKey, bool) {
+	k, ok := normalizeManualKey(provider, "keychain", region)
+	k.Key, k.Keychain = "", true
+	return k, ok
+}

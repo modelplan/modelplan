@@ -103,7 +103,7 @@ Existing test references are pinned to the reviewed implementation, not new exec
 - Supported ZCode versions and routes (owner, 2026-11-22). The route is chosen by the store's own format, never by trial:
   | ZCode | Store | Route |
   | --- | --- | --- |
-  | any | `provider_config.json` key, `Z_AI_API_KEY` or a pasted key (D90), while `zai.account_usage.api_key` is not denied | key route, first |
+  | any | `provider_config.json` key, `Z_AI_API_KEY` or a pasted key (D90; a signed app keeps it in its own Keychain item, P2-54), while `zai.account_usage.api_key` is not denied | key route, first |
   | 3.11–3.18 | `enc:v1` entries (machine-derived secret) | QR sign-in, `zai.account_usage.saved_login` plus its Keychain choice; no Keychain operation |
   | 3.19+ | `enc:v2:os` entries, with or without `credential-source` | QR sign-in plus the scope's own Keychain choice (D380) |
   | other | `enc:v2:env`, an unknown envelope, or v1 and v2 entries mixed | `unsupported_login`: the row offers "Paste key…" (D90 field) instead; never the plaintext mirror |

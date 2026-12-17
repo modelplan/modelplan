@@ -414,6 +414,11 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		if sessionRead {
 			return nil
 		}
+		for _, provider := range []string{"opencodego", "zai"} {
+			if (selected == nil || selected[provider]) && ManualKeyNeedsApp(p, provider) {
+				return errors.New(ManualKeyNeedsAppText(provider, "en"))
+			}
+		}
 		return errors.New("no native provider is on")
 	}
 	unlock, ok := lockFile(filepath.Join(p.Cache, "observed", "native.lock"), now, time.Duration(len(on)+len(managed)+1)*nativeTimeout)
@@ -526,17 +531,16 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			s.BalanceMarks[provider] = m
 		}
 	}
-	if selected != nil {
-		ids := []string{}
-		for provider := range previous {
-			if !selected[provider] {
-				ids = append(ids, provider)
-			}
+	carried := []string{}
+	for provider := range previous {
+		// Not part of this refresh, or (P2-54) left to the app that holds its key.
+		if selected != nil && !selected[provider] || ManualKeyNeedsApp(p, provider) {
+			carried = append(carried, provider)
 		}
-		sort.Strings(ids)
-		for _, provider := range ids {
-			s.Providers = append(s.Providers, previous[provider])
-		}
+	}
+	sort.Strings(carried)
+	for _, provider := range carried {
+		s.Providers = append(s.Providers, previous[provider])
 	}
 	for _, x := range on {
 		if !consent.CurrentFence(state.Fence()) {
@@ -652,7 +656,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 		var key string
 		var bal *Credits
 		retainedBalance := false
-		var hasManual bool
+		var hasManual, keychainHeld bool
 		var stampScope string // the scope the read was sent under, when the route decides it (D529)
 		if loginRoute {
 			e = collectZaiConfig(readerCtx, nativeClient, p.Cache, now)
@@ -664,7 +668,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 				key = os.Getenv(x.KeyEnv)
 			}
 			mk, pasted, manualErr := loadManualKeyChecked(p.Cache, x.Provider)
-			hasManual = pasted
+			hasManual, keychainHeld = pasted, pasted && mk.Keychain
 			if manualErr != nil {
 				// The saved key file is unsafe or unreadable: fail this provider closed. Neither the saved key
 				// nor a detected key is sent anywhere, so a different account's usage cannot be shown.
@@ -680,7 +684,12 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			} else if hasManual {
 				// D90, owner decision 2026-11-14: a key the user entered wins over any detected key and is
 				// the only one used; it goes only to the compiled official host of its region.
-				e, key = fetchManualKey(keyCtx, nativeClient, x.Provider, mk, now), mk.Key
+				// P2-54: a key the app holds in the Keychain is asked for here and dropped after this read.
+				if held, code := manualKeyForRead(attemptCtx, p, x.Provider, mk); code != "" {
+					key, e = "", codexbarEntry{Status: "error", ErrorCode: code, ObservedAt: now.UTC()}
+				} else {
+					e, key = fetchManualKey(keyCtx, nativeClient, x.Provider, held, now), held.Key
+				}
 			} else if g, ok := p.ReaderAccessGrant(x.Provider); ok && g.ConfigSource != nil {
 				e = collectZaiConfig(readerCtx, nativeClient, p.Cache, now)
 			} else if n.Collect != nil {
@@ -714,7 +723,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			// D90: the entered key can be replaced or removed while this read is in flight. The reading belongs to the key it
 			// was made with (possibly another account's), so when the saved key changed, drop it instead of caching it.
 			// Its reservation goes with it (settleReadings), unless the provider asked for a wait.
-			if mk2, has2, err2 := loadManualKeyChecked(p.Cache, x.Provider); (err2 != nil) != (manualErr != nil) || has2 != hasManual || mk2 != mk {
+			if mk2, has2, err2 := loadManualKeyChecked(p.Cache, x.Provider); (err2 != nil) != (manualErr != nil) || has2 != hasManual || manualKeyChanged(p.Cache, x.Provider, mk, mk2, generations[x.Provider]) {
 				reading.end.keyChanged = true
 				if x.Provider == "zai" || openCodeGo && reading.end.serverWait {
 					next := now.Add(nativeRetryAfter)
@@ -804,6 +813,11 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			old := previous[x.Provider]
 			sameAccount := old.ManualKeyGeneration == e.ManualKeyGeneration &&
 				(hasManual && e.ManualKeyGeneration != 0 || !hasManual && retainedReadingShown(p, x, old))
+			if keychainHeld && key != "" && !IdentityOff() && old.SubscriptionRef != lookupSubscription(p.Cache, zaiKeyBasis, key) {
+				// The app stopped between replacing the item and telling the engine: the generation is
+				// still the old one, so the key itself shows that the kept reading is another account's.
+				sameAccount = false
+			}
 			e = decideNativeWindows(old, e, now, displayBoundary{
 				accountChanged: !sameAccount || len(old.Windows) > 0 && !captureAllowed(p, x.Provider, old.Admission, false),
 				consentRevoked: e.ErrorCode == "consent_required",
