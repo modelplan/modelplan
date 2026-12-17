@@ -358,6 +358,7 @@ func parseAntigravityAgy(b []byte, now time.Time) (e codexbarEntry, turn bool) {
 					Name    string `json:"name"`
 					Buckets []struct {
 						ID       string          `json:"id"`
+						Note     string          `json:"description"`
 						Window   string          `json:"window"`
 						Fraction *float64        `json:"remaining_fraction"`
 						Reset    json.RawMessage `json:"reset_time"`
@@ -392,6 +393,7 @@ func parseAntigravityAgy(b []byte, now time.Time) (e codexbarEntry, turn bool) {
 		Fraction  *float64        `json:"remainingFraction"`
 		ResetTime json.RawMessage `json:"resetTime,omitempty"`
 		Disabled  bool            `json:"disabled"`
+		Note      string          `json:"description,omitempty"`
 	}
 	type group struct {
 		DisplayName string   `json:"displayName"`
@@ -403,7 +405,7 @@ func parseAntigravityAgy(b []byte, now time.Time) (e codexbarEntry, turn bool) {
 	for _, g := range r.Command.Data.Groups {
 		out := group{DisplayName: g.Name}
 		for _, bk := range g.Buckets {
-			out.Buckets = append(out.Buckets, bucket{BucketID: bk.ID, Window: bk.Window, Fraction: bk.Fraction, ResetTime: bk.Reset, Disabled: bk.Disabled})
+			out.Buckets = append(out.Buckets, bucket{BucketID: bk.ID, Window: bk.Window, Fraction: bk.Fraction, ResetTime: bk.Reset, Disabled: bk.Disabled, Note: bk.Note})
 		}
 		summary.Groups = append(summary.Groups, out)
 	}
