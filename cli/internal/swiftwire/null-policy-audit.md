@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Optional wire null audit
 
-This inventory covers the 90 optional/nullable fields reachable from the production
+This inventory covers the 96 optional/nullable fields reachable from the production
 wire roots, including shared rows. It audits the consumer, not just Go's pointer
 representation. `null` tags describe the field's state model; required-key and
 outcome/authorization constraints apply separately. In particular, a required
@@ -42,7 +42,7 @@ schema/Swift rule before the operation can be consumed; rejected input leaves th
 operation available for a valid result. AccessToken is therefore forbidden-null.
 No credential content is logged or included in assertion messages.
 
-## Outputs (72 fields)
+## Outputs (78 fields)
 
 Evidence references name the producer and the production decoder consuming each
 field. `coalesced` means no third state is exposed: absence/null both produce the
@@ -68,6 +68,12 @@ containers and failure ID retain their required-key checks.
 | CockpitDetails.Forecasts | forbidden | Omission means not negotiated or nothing to report; explicit null is rejected. |
 | RowsProjection.Forecasts | forbidden | Omission means not negotiated; explicit null is rejected. |
 | RowsProjection.Unread | forbidden | Omission means not negotiated. A negotiated empty set contains `records: []`. |
+| RowsProjection.DesktopNotices | forbidden | Omission means the client did not negotiate `desktopNoticesV1` or has not sent `desktopNotices/configure`. A configured empty set (`[]`) cancels every earlier notice; explicit null is rejected. |
+| DesktopNotice.WindowID | forbidden | `desktopNoticeCandidates`: the extra-reset card ID or the quota window ID; omitted for a stale-data notice, which concerns the whole subscription. |
+| DesktopNotice.ExpiresAt | forbidden | `desktopNoticeCandidates`, `add`: the end of the notice's eligibility; omitted when the notice has no end. |
+| DesktopNotice.UsedPercent | forbidden | `desktopNoticeCandidates`: present only for forecast notices, from the shared pace rule. |
+| DesktopNotice.DaysBegun | forbidden | `desktopNoticeCandidates`: present only for weekly forecast notices. |
+| DesktopNotice.RunsOutAt | forbidden | `desktopNoticeCandidates`: present only for forecast notices with a trusted run-out time. |
 | CockpitCycleShare.Model | coalesced | Null means no verified publication ID; the local string never crosses. |
 | CockpitCycleShare.Effort | coalesced | Null means an unknown or default effort. |
 | CockpitForecast.RunsOutAt | coalesced | Null means no run-out before the reset is forecast; it is never a past or invented moment. |
@@ -82,6 +88,8 @@ containers and failure ID retain their required-key checks.
 | Failure.ID | coalesced | `errorMessage` emits an ID or required null ID; generated `WireFailure` treats null as no correlated request. Required-key validation is separate from its nil state. |
 | ConsentScope.Keychain | coalesced | [shared_backend.go:162](../appserver/shared_backend.go#L162), `buildView`, builds facts. Generated `WireConsentScope` returns nil for absent/null; the credential intent path requires an explicit allow choice. |
 | ConsentScope.Disabled | coalesced | Same facts producer; generated `disabledReason` absent/null both yield no disabled reason. Unknown display reasons retain the existing tolerant behavior. |
+| ConsentFacts.FirstRunUsage | coalesced | [shared_backend.go:506](../appserver/shared_backend.go#L506) attaches the Go-owned disclosure. In the first-run Settings view, omission and null both mean no engine-provided usage copy, and neither grants consent. |
+| FirstRunUsage.AfterDone | coalesced | [first_run_usage.go](../appserver/first_run_usage.go) includes the background-import paragraph only when at least one offered scope can import history. The first-run view renders its ordinary small print for omission or null. |
 | ConsentReceipt.CommittedGeneration | coalesced | [shared_backend.go:248](../appserver/shared_backend.go#L248), `Grant`, emits the committed generation or null. `WireConsentReceipt`/Delivery require a generation for committed receipts; absent/null both fail that contextual check, and neither creates a fabricated generation. |
 | ConsentReceipt.CleanupPending | coalesced | Same grant producer; `WireConsentReceipt` returns nil for absent/null, with no pending cleanup entries. |
 | Diagnostics.RefreshDecisions | forbidden | Omission means capability not negotiated; null or malformed data is rejected. |

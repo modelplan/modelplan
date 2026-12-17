@@ -187,3 +187,48 @@ func TestD791_QuotaDisplayOfARowWithoutAnAccount(t *testing.T) {
 		t.Fatalf("consent row: %+v", p.Rows[0])
 	}
 }
+
+func TestQuotaPlanCellSurvivesExhaustedSpecialty(t *testing.T) {
+	for _, mode := range []string{"normal", "forecast", "unknown reset"} {
+		t.Run(mode, func(t *testing.T) {
+			row, account := expiryTestAccount()
+			plan := &account.Windows[0]
+			specialty := expiryTestWindow("specialty", RoleSession, 18_000, 0, 3*time.Hour)
+			specialty.PoolKey = "models"
+			switch mode {
+			case "forecast":
+				plan.Forecast = expiryTestForecast(30 * time.Minute)
+			case "unknown reset":
+				plan.Forecast = expiryTestForecast(30 * time.Minute)
+				plan.ResetsAt = nil
+			}
+			account.Windows = append(account.Windows, specialty)
+			display := decideQuota(row, account, expiryTestNow)
+			if display.Cells[0].WindowID != "s" || display.Cells[1].WindowID != "w" {
+				t.Fatalf("plan columns = %+v", display.Cells)
+			}
+			want := QuotaStateNormal
+			if mode == "forecast" {
+				want = QuotaStateRunsOut
+			}
+			if display.Windows[0].State != want || display.Windows[2].State != QuotaStateUsedUp {
+				t.Fatalf("window states = %+v, want plan %s and specialty used up", display.Windows, want)
+			}
+		})
+	}
+}
+
+func TestQuotaRetainedStaleHintStartsAtTenMinutes(t *testing.T) {
+	row, account := expiryTestAccount()
+	row.State = StateStale
+	account.ValueState = ValueStateRetained
+	account.ObservedAt = expiryTestAt(-599 * time.Second)
+	account.Windows[0].Forecast = expiryTestForecast(15 * time.Minute)
+	timeline := quotaTimeline(row, account, expiryTestNow)
+	if timeline[0].State != QuotaStateNormal || timeline[0].Windows[0].RunsOutAt != nil {
+		t.Fatalf("retained reading at 9:59 = %+v", timeline[0])
+	}
+	if len(timeline) < 2 || !timeline[1].From.Equal(expiryTestNow.Add(time.Second)) || timeline[1].State != QuotaStateStale {
+		t.Fatalf("retained reading at 10:00 = %+v", timeline)
+	}
+}

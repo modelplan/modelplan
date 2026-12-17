@@ -154,10 +154,10 @@ import ModelPlanWire
     // MARK: copy
 
     func testHistoryImportLineDoesNotPromiseProjectFolderNames() {
-        // HIST-IMP-10 moved to v1.1 (owner 11-12): v1 imports counts, models and times only.
+        // Older engines supply no first-run import disclosure.
         XCTAssertFalse(FirstRunCopy.smallPrint.english.contains("project folder"))
         XCTAssertFalse(FirstRunCopy.smallPrint.chinese.contains("项目文件夹"))
-        XCTAssertTrue(FirstRunCopy.smallPrint.english.contains("counts, models and times only"))
+        XCTAssertFalse(FirstRunCopy.smallPrint.english.contains("import"))
     }
 }
 

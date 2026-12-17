@@ -246,3 +246,64 @@ func TestP241RowsCarryAndCancelNotices(t *testing.T) {
 		t.Fatalf("hidden subscription kept notices: %+v", notices)
 	}
 }
+
+func TestP241_NearlyOutWeeklyEpisode(t *testing.T) {
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	validUntil := now.Add(40 * time.Minute)
+	reset := now.Add(3*24*time.Hour + time.Hour)
+	duration, left := int64(7*24*3600), 15.0
+	window := rows.Window{ID: "weekly", Role: rows.RoleWeekly, PoolKey: "main", ResetMode: rows.ResetModeFixed, Current: true,
+		DurationSeconds: &duration, RemainingPercent: &left, ResetsAt: &reset, ObservedAt: &now, ValidUntil: &validUntil}
+	ref, scope := "0123456789abcdef", "codex.runtime_usage"
+	settings := wire.DesktopNoticeSettings{Enabled: true, Forecast: true}
+	view := View{Stamp: Stamp{Epoch: "test"}, Scopes: []string{scope}, Consent: wire.ConsentFacts{
+		Scopes: []wire.ConsentScope{{Scope: scope, Tool: "codex", Route: rows.RouteRuntimeRPC, State: wire.ConsentAllowed}}},
+		Projection: rows.Projection{Rows: []rows.Row{{ID: "codex", Kind: rows.KindTool, State: rows.StateFresh, Accounts: []rows.Account{{
+			Route: rows.RouteRuntimeRPC, SubscriptionRef: &ref, ValueState: rows.ValueStateCurrent, Windows: []rows.Window{window},
+		}}}}}}
+	tick := func(state noticeState, at time.Time) noticeState {
+		t.Helper()
+		return stepNotices(state, state.marks, at, desktopNoticeCandidates(view, settings, at, DesktopQuotaPace))
+	}
+	at := now.Add(time.Minute)
+	view.Projection.Rows[0].Accounts[0].Windows[0].RemainingPercent = func() *float64 { v := 15.5; return &v }()
+	state := tick(noticeState{}, now)
+	if len(state.active) != 0 {
+		t.Fatalf("more than 15%% left gave a nearly-out notice: %+v", state.active)
+	}
+	view.Projection.Rows[0].Accounts[0].Windows[0].RemainingPercent = &left
+	state = tick(state, at)
+	if len(state.active) != 1 || state.active[0].TextKey != wire.DesktopPaceNearlyOut || state.active[0].Kind != wire.DesktopNoticeForecast ||
+		state.active[0].Form != wire.DesktopFormDeck || state.active[0].WindowID != "weekly" {
+		t.Fatalf("15%% left with more than a day to the reset = %+v", state.active)
+	}
+	if got := tick(state, reset.Add(-24*time.Hour)); len(got.active) != 0 {
+		t.Fatalf("a reset 24 hours away kept the nearly-out notice: %+v", got.active)
+	}
+}
+
+func TestP241_StaleAndOtherKindsAreOffUnlessTheClientTurnsThemOn(t *testing.T) {
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	ref, scope := "0123456789abcdef", "codex.runtime_usage"
+	expiry := now.Add(25 * time.Hour)
+	account := rows.Account{SubscriptionRef: &ref, Route: rows.RouteRuntimeRPC, ValueState: rows.ValueStateCurrent, ObservedAt: &now,
+		ResetCards: &rows.ResetCards{State: rows.ResetCardComplete, Items: []rows.ResetCardItem{{ID: "card", ExpiresAt: &expiry}}}}
+	view := View{Stamp: Stamp{Epoch: "test"}, Scopes: []string{scope}, Consent: wire.ConsentFacts{
+		Scopes: []wire.ConsentScope{{Scope: scope, Tool: "codex", Route: rows.RouteRuntimeRPC, State: wire.ConsentAllowed}}},
+		Projection: rows.Projection{Rows: []rows.Row{{ID: "codex", Kind: rows.KindTool, Accounts: []rows.Account{account}}}}}
+	later := now.Add(2 * time.Hour)
+	at := func(settings wire.DesktopNoticeSettings) []wire.DesktopNotice {
+		return stepNotices(stepNotices(noticeState{}, nil, now, desktopNoticeCandidates(view, settings, now, DesktopQuotaPace)), nil,
+			later, desktopNoticeCandidates(view, settings, later, DesktopQuotaPace)).active
+	}
+	if got := at(wire.DesktopNoticeSettings{Enabled: true}); len(got) != 0 {
+		t.Fatalf("a client that sent no kind got notices: %+v", got)
+	}
+	if got := at(wire.DesktopNoticeSettings{Expiring: true, Stale: true}); len(got) != 0 {
+		t.Fatalf("the master switch off still delivered: %+v", got)
+	}
+	got := at(wire.DesktopNoticeSettings{Enabled: true, Expiring: true})
+	if len(got) != 1 || got[0].Kind != wire.DesktopNoticeExpiring {
+		t.Fatalf("stale arrived without its own switch: %+v", got)
+	}
+}

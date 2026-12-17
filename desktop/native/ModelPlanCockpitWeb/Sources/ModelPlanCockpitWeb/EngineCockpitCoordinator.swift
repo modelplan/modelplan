@@ -88,11 +88,13 @@ import ModelPlanWire
   func discard()
   /// b8-owner-63: the engine is slow to answer this page's read (a busy Mac). The page says so in its waiting line; no alert.
   func setEngineBusy(_ busy: Bool)
+  func setReadersOffText(_ text: [String: String]?)
   /// #1756: open this tool's consent disclosure (Glance handed it to the Deck). False while the page cannot take it yet.
   func reviewConsent(_ tool: String) -> Bool
 }
 public extension CockpitPageSurface {
   func setEngineBusy(_ busy: Bool) {}
+  func setReadersOffText(_ text: [String: String]?) {}
   func reviewConsent(_ tool: String) -> Bool { false }
   var onFrozenClose: (() -> Void)? { get { nil } set {} }
   var onShown: (() -> Void)? { get { nil } set {} }
@@ -203,6 +205,10 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   public var seenIDs: [String]? {
     didSet { if seenIDs != oldValue, let seenIDs { page?.setSeen(seenIDs); glancePage?.setSeen(seenIDs) } }
   }
+  /// The engine’s accepted rows summary for the Deck when tool readers are off.
+  public var readersOffText: [String: String]? {
+    didSet { if readersOffText != oldValue { page?.setReadersOffText(readersOffText) } }
+  }
   /// b8-owner-55 (D549): the engine's detection list for the empty state; handed to every page and re-sent when it changes.
   /// Nil (no consent facts yet) sends nothing.
   public var detectedTools: [CockpitDetectedTool]? {
@@ -243,7 +249,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     indexedGlanceScope = indexed ? handoff : nil
     selectedScope = key
     if !indexed || deckReplyID == handoff?.replyID { page?.selectScopeFromApp(key) }
-    glancePage?.updateScope(key)
+    glancePage?.updateScope("all") // D879: the Glance always shows every subscription; the Deck's selection never reaches it
     scopeMemory?.save(Self.persistable(key) ? key : nil)
   }
   /// One reading for a running plugin, to the current page only.
@@ -504,7 +510,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     let generation = UUID()
     glanceGeneration = generation
     if let lastAppearance { page.updateAppearance(lastAppearance) }
-    page.updateScope(selectedScope)
+    page.updateScope("all")
     page.updateRange(selectedRange)
     page.setNews(newsItems)
     page.setSeen(seenIDs ?? [])
@@ -595,7 +601,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     }
     glanceReplyID = reply.id
     page.display(reply.data, ticket: ticket)
-    page.updateScope(selectedScope)
+    page.updateScope("all")
     return true
   }
   private func receiveGlanceIntent(_ intent: CockpitIntent) {
@@ -716,6 +722,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   private func makeWiredPage(_ context: CockpitEngineContext) throws -> any CockpitPageSurface {
     let newPage = try makePage(context)
     newPage.setNews(newsItems)
+    newPage.setReadersOffText(readersOffText)
     if let seenIDs { newPage.setSeen(seenIDs) }
     else if lastAppearance?.skin.usesTE == true { newPage.setSeen([]) }
     if let detectedTools { newPage.setDetected(detectedTools); newPage.setDetectedIdle(detectedIdle) }
@@ -894,7 +901,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
       }
       if let glance = self.glancePage, self.glanceReplyID != nil {
         self.glanceReplyID = nil
-        await glance.clearPrivateViews(adopting: context); glance.updateScope(self.selectedScope)
+        await glance.clearPrivateViews(adopting: context); glance.updateScope("all")
       }
     }
     emptying = clear
@@ -958,7 +965,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     if case .scopeSelect(let key)=intent {
       guard delivery != nil,scopeMembers.contains(key), !hiddenMembers.contains(key) else { return }
       indexedGlanceScope = nil
-      selectedScope=key; page?.updateScope(key); glancePage?.updateScope(key)
+      selectedScope=key; page?.updateScope(key); glancePage?.updateScope("all")
       scopeMemory?.save(Self.persistable(key) ? key : nil); return
     }
     if case .rangeSelect(let value)=intent {
@@ -989,6 +996,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   /// User close retains the page until its normal transition completes.
   /// Privacy/shutdown continue to use close() for immediate disposal.
   public func requestClose() {
+    pendingOpen = false
     guard presented else { return }
     cancelQuery(); page?.requestClose()
   }
@@ -1078,7 +1086,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     do {
       let context = try Self.bridgeContext(next)
       if let page { await clearKeepingWarmCount(page, adopting: context); page.updateScope(selectedScope) }
-      if let glance = glancePage { glanceReplyID = nil; await glance.clearPrivateViews(adopting: context); glance.updateScope(selectedScope) }
+      if let glance = glancePage { glanceReplyID = nil; await glance.clearPrivateViews(adopting: context); glance.updateScope("all") }
       refresh()
       if pendingOpen { pendingOpen = false; open() }
       schedulePrewarm()

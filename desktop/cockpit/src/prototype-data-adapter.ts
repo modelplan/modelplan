@@ -80,6 +80,11 @@ export function runOutMinutes(data:WireCockpitData|null|undefined,rowId:string,a
  const at=Date.parse(f.runsOutAt),reset=window.resetsAt?Date.parse(window.resetsAt):Infinity;
  return at>now&&at<reset?(at-now)/60000:null;
 }
+// The engine's own verdict on a current window (WireCockpitForecast.pace). on_track, surplus and full mean it lasts to its reset.
+export function forecastPace(data:WireCockpitData|null|undefined,rowId:string,account:WireAccount,window:WireWindow,now:number):'tight'|'on_track'|'surplus'|'exhausted'|'full'|null {
+ const ref=account.subscriptionRef,f=ref?data?.details?.forecasts?.find(x=>x.source===rowId&&x.subscriptionRef===ref&&x.windowId===window.id):undefined;
+ return f&&currentWindow(account,window,now)?f.pace:null;
+}
 // D507 step 3 / Pulse b22fcc3: the engine calls a current window "full" when its limit may run over; at 100% it is not used up.
 export function windowIsFull(data:WireCockpitData|null|undefined,rowId:string,account:WireAccount,window:WireWindow,now:number):boolean {
  // AUD-07: the window's own fact serves an unbound reading (Copilot), which has no subscription ref for a forecast to key on.

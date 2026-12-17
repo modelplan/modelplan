@@ -83,11 +83,11 @@ export function client({ token, repo, api = "https://api.github.com" }) {
     if (!complete) throw new Error(`GET ${path}: incomplete jobs list (limit ${max})`);
     return items;
   }
-  async function runJobs(run, max = 500) {
+  async function runJobs(run, max = 500, { historical = false } = {}) {
     const n = run?.run_attempt;
     if (run?.status !== "completed" || !Number.isSafeInteger(n) || n < 1) return readJobPages(`/actions/runs/${run.id}/jobs?filter=latest`, max);
     const k = `${repo}#${run.id}#${n}`;
-    jobUses.set(k, { id: run.id, n, sha: typeof run.head_sha === "string" ? run.head_sha : null });
+    if (!historical) jobUses.set(k, { id: run.id, n, sha: typeof run.head_sha === "string" ? run.head_sha : null });
     if (jobMemo.has(k)) { stats.cached++; stats.jobsCached++; return structuredClone(jobMemo.get(k)); }
     const f = `${k}#${max}`;
     let read = jobFlight.get(f);

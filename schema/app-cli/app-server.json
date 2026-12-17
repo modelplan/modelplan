@@ -400,6 +400,13 @@
     "CockpitComparisonScope": {
       "additionalProperties": false,
       "properties": {
+        "liveModels": {
+          "items": {
+            "$ref": "#/$defs/CockpitComparisonModel"
+          },
+          "maxItems": 32,
+          "type": "array"
+        },
         "models": {
           "items": {
             "$ref": "#/$defs/CockpitComparisonModel"
@@ -904,6 +911,9 @@
             }
           ]
         },
+        "abilityRatio": {
+          "type": "number"
+        },
         "abilityRelative": {
           "anyOf": [
             {
@@ -1009,6 +1019,13 @@
     "CockpitEffortComparisons": {
       "additionalProperties": false,
       "properties": {
+        "fallbackLadders": {
+          "items": {
+            "$ref": "#/$defs/CockpitEffortLadder"
+          },
+          "maxItems": 256,
+          "type": "array"
+        },
         "ladders": {
           "items": {
             "$ref": "#/$defs/CockpitEffortLadder"
@@ -1059,9 +1076,11 @@
     "CockpitEffortLadder": {
       "additionalProperties": false,
       "properties": {
+        "baseline": {
+          "$ref": "#/$defs/CockpitLadderBaseline"
+        },
         "current": {
           "maxLength": 64,
-          "minLength": 1,
           "type": "string"
         },
         "efforts": {
@@ -1377,6 +1396,24 @@
         "generationTps",
         "observedRequests",
         "eligibleRequests"
+      ],
+      "type": "object"
+    },
+    "CockpitLadderBaseline": {
+      "additionalProperties": false,
+      "properties": {
+        "basis": {
+          "type": "string"
+        },
+        "effort": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "effort",
+        "basis"
       ],
       "type": "object"
     },
@@ -3025,6 +3062,16 @@
         "consentTextVersion": {
           "type": "integer"
         },
+        "firstRunUsage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FirstRunUsage"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "scopes": {
           "items": {
             "$ref": "#/$defs/ConsentScope"
@@ -3783,6 +3830,43 @@
       "required": [
         "code",
         "at"
+      ],
+      "type": "object"
+    },
+    "FirstRunUsage": {
+      "additionalProperties": false,
+      "properties": {
+        "afterDone": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Text"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "quota": {
+          "$ref": "#/$defs/Text"
+        },
+        "title": {
+          "$ref": "#/$defs/Text"
+        },
+        "toolHistory": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Text"
+          },
+          "type": "object"
+        },
+        "usage": {
+          "$ref": "#/$defs/Text"
+        }
+      },
+      "required": [
+        "title",
+        "quota",
+        "usage",
+        "toolHistory"
       ],
       "type": "object"
     },
