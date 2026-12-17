@@ -10,7 +10,8 @@
 //   JS/TS  test(...) it(...) describe(...) (also .skip/.only/.todo/.concurrent), e.g. test("D12 title", ...)
 //   Go     func Test...D<n>..., t.Run("...D<n>...", and a `// D<n>` comment line (the title comment of the next test)
 //   Swift  func test...D<n>...
-// Pair equal titles one copy at a time, first within each file, then across files. Ignore declarations in line comments.
+// Pair equal titles one copy at a time, first within each file, then across files. Ignore declarations in line comments and
+//   added ones in block comments.
 // Rule 1: each unpaired removal (including in a deleted file) fails, unless the
 //   body says `Supersedes: D<n> by D<m>` for that D<n>. Rule 2: `Decisions: D<n>[, D<n> ...]` needs, for each D<n> not marked
 //   `(no-build)`, an unpaired added title naming it in some test file; `Decisions: none` or no line = nothing claimed.
@@ -54,6 +55,26 @@ export function testTitle(path, text) {
   return { key, ids: [...new Set(decisionIds(key, re))] };
 }
 
+// One line without its block comments: { text, inside }, where inside says that a block comment stays open at the end. Quoted
+// strings are kept whole, so a glob such as "tests/**/*.ts" opens no comment.
+export function withoutBlockComments(line, inside = false) {
+  let text = "", i = 0;
+  while (i < line.length) {
+    if (inside) {
+      const end = line.indexOf("*/", i);
+      if (end < 0) return { text, inside };
+      inside = false; i = end + 2; text += " ";
+      continue;
+    }
+    const quoted = /^(["'`])(?:(?!\1)[^\\]|\\.)*\1/.exec(line.slice(i));
+    if (quoted) { text += quoted[0]; i += quoted[0].length; continue; }
+    if (line.startsWith("//", i)) { text += line.slice(i); break; }
+    if (line.startsWith("/*", i)) { inside = true; i += 2; continue; }
+    text += line[i++];
+  }
+  return { text, inside };
+}
+
 // { removed: [{id, path, line}], added: [{id, path, line}] }: test titles taken out of / put into test files by the patches.
 // A removed title that is added again unchanged in the same file is a move or a body edit, not a removal. A title that moves to
 // another test file (a split spec) is paired one to one, so two removed copies need two added ones; a moved title is not new.
@@ -72,9 +93,13 @@ export function testLineChanges(files) {
     const path = f.filename;
     if (!isTestFile(path) || typeof f.patch !== "string") continue;
     const plus = [], minus = [];
+    let inside = false;   // a block comment is open in the new file; a hunk starts outside one
     for (const raw of f.patch.split("\n")) {
+      if (raw.startsWith("@@")) inside = false;
+      let line = raw.slice(1);
+      if (/^[ +]/.test(raw) && !raw.startsWith("+++")) ({ text: line, inside } = withoutBlockComments(line, inside));
       if (!/^[+-]/.test(raw) || raw.startsWith("+++") || raw.startsWith("---")) continue;
-      const title = testTitle(path, raw.slice(1));
+      const title = testTitle(path, line);
       if (!title) continue;
       const list = raw.startsWith("+") ? plus : minus;
       for (const id of title.ids) list.push({ id, path, line: title.key });

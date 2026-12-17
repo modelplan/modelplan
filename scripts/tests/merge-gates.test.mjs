@@ -3506,6 +3506,16 @@ test("D493: moving one copy while editing another is neither a removal nor new e
   }
 });
 
+test("D493: a title moved into a block comment is a removal", () => {
+  const out = patchFile("a.spec.ts", '@@ -1 +0,0 @@\n-test("D12 same", () => {});');
+  const into = (...lines) => patchFile("b.spec.ts", "@@ -1,2 +1,4 @@\n" + lines.join("\n"));
+  const title = 'test("D12 same", () => {});';
+  for (const lines of [["+/* " + title + " */"], ["+/*", "+" + title, "+*/"], [" /* kept", "+" + title, " */"]])
+    assert.equal(dt([out, into(...lines)]).state, R.FAILURE, lines.join(" | "));
+  for (const lines of [["+/* moved */ " + title], ["+/*", "+ note", "+*/", "+" + title], ['+const all = "tests/**/*.ts";', "+" + title]])
+    assert.notEqual(dt([out, into(...lines)]).state, R.FAILURE, lines.join(" | "));
+});
+
 test("D493: only a real declaration in another test file offsets a removal", () => {
   for (const [suffix, line] of [
     [".spec.ts", 'test("D12 same", () => {});'],
