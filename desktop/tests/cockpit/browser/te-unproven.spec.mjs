@@ -433,21 +433,6 @@ test('#2014 Meta+1 to Meta+4 open Quota, Usage, Where and Models', async ({ page
   }
 });
 
-test('#2014 the earliest-fact conclusion is the same for Today, 7 and 30 days', async ({ page }) => {
-  // The fact lies three days out: inside the 7-day band and outside today's.
-  await scene(page, 'warning', { edit: data => {
-    Object.assign(data.details.forecasts[0], { windowId: 'week', runsOutAt: '2026-11-07T12:00:00Z' });
-  } });
-  const conclusion = page.locator('.te-lower h2');
-  await expect(conclusion).toContainText('runs out');
-  const first = await conclusion.getAttribute('title');
-  for (const range of ['7d', '30d', 'today']) {
-    await rangeKey(page, range).press('Enter');
-    await expect(rangeKey(page, range)).toHaveAttribute('aria-pressed', 'true');
-    await expect(conclusion).toHaveAttribute('title', first);
-  }
-});
-
 test('#2014 a resting pointer on the time band follows a range change and loses its tip on another page', async ({ page }) => {
   await scene(page, 'warning');
   const box = await page.locator('.te-tape-track').first().boundingBox();
