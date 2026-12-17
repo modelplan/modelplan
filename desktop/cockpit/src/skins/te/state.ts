@@ -69,6 +69,7 @@ export interface TE extends TapeState {
   nativeTapeScroll?: (input: HardwareTapeScroll) => void;
   dismissKnobHint?: () => void;
   syncKnobHint?: () => void;
+  refreshTapeLegend?: () => void;
   tapeHover: number | null;
   tapeHoverFadeUntil?: number;
   tapeHoverHelp?: boolean;
