@@ -134,6 +134,8 @@ export function refresh(c: TE, deliveredAt: number) {
     const active = document.activeElement as HTMLElement | null;
     const focusedRole = active?.dataset.role;
     const tapeAction = active?.closest('.te-tape-event-controls') ? active.dataset.act : undefined;
+    c.get('te-tape-legend').hidden = true;
+    delete c.lower.dataset.tapeLegend;
     c.lower.innerHTML = shownLower;
     const tape = c.lower.querySelector<HTMLElement>('[data-role=quota-tape]');
     if (tape) tape.style.setProperty('--te-tape-lanes', tape.dataset.lanes!);

@@ -255,8 +255,9 @@ export function tapeEventList(c: TE) {
 export function eventNeighbours(c: TE, events = tapeEventList(c)) {
   const now = c.model?.now ?? Date.now();
   const at = now + c.tapeOffset;
-  return { current: events.find(event => event.at === at), next: c.tapeOffset ? events.find(event => event.at > at) : firstQuotaEvent(events),
-    previous: events.filter(event => event.at < at).at(-1) };
+  const first = firstQuotaEvent(events);
+  return { current: events.find(event => event.at === at), next: c.tapeOffset ? events.find(event => event.at > at) : first,
+    previous: at === first?.at ? undefined : events.filter(event => event.at < at).at(-1) };
 }
 
 export function moveToEvent(c: TE, forward: boolean, requestedAt?: number) {
