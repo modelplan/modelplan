@@ -109,6 +109,12 @@ export function limiting(windows: QuotaWindow[]): QuotaWindow | undefined {
   return windows.filter(window => planWide(window) && window.remaining !== null && !window.full).sort(compareTightness)[0];
 }
 
+/** Use Go's held window for the reading a surface highlights. */
+export function displayedWindow(row: QuotaRow): QuotaWindow | undefined {
+  if (!row.display) return limiting(row.windows);
+  return row.windows.find(window => window.wire.id === row.display?.limitingWindowId && window.remaining !== null);
+}
+
 export function quotaHomeSlots(windows: QuotaWindow[]) {
   const isShort = ({ wire }: QuotaWindow) => wire.role === 'session' || wire.role === 'daily' ||
     (wire.role === 'other' && wire.durationSeconds !== null && wire.durationSeconds <= 86_400);

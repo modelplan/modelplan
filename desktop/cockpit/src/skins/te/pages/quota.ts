@@ -9,7 +9,7 @@ import { consentLocationsHTML, consentPanel } from '../overlays/consent.js';
 import { unread } from '../overlays/empty.js';
 import { bar, observe, percent, rowBrand } from '../page.js';
 import type { TEPage } from '../page.js';
-import { canUseQuotaReading, limiting, planWide, quotaHomeSlots } from '../quota.js';
+import { canUseQuotaReading, displayedWindow, planWide, quotaHomeSlots } from '../quota.js';
 import { renderHomeUsage } from '../quota-home-usage.js';
 import type { QuotaRow, QuotaWindow } from '../quota.js';
 import type { TE } from '../state.js';
@@ -189,7 +189,7 @@ function singleWindows(c: TE, row: QuotaRow, now: number, reserve: Reserve) {
   const reserveText = [count, deadline].filter(Boolean).join(' · ');
   const weekly = row.windows.filter(window => planWide(window) && window.wire.role === 'weekly');
   const reserveWindow = reserveText && row.windows.length >= 3 && weekly.length === 1 ? weekly[0] : undefined;
-  const tightest = limiting(row.windows);
+  const tightest = displayedWindow(row);
   const rows = row.windows.map(window => {
     const period = teWindowPeriod(c.appearance.locale, window.wire.durationSeconds);
     const reserveNote = window === reserveWindow ? reserveText : '';

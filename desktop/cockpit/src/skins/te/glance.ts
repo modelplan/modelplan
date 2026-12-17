@@ -8,7 +8,7 @@ import { teUsageWords } from '../../strings/te/usage.js';
 import { icon } from './controls.js';
 import { rowBrand } from './page.js';
 import { value } from './pages/quota.js';
-import { glanceReadingCurrent, limiting, PAGE_SIZE, planWide } from './quota.js';
+import { glanceReadingCurrent, displayedWindow, limiting, PAGE_SIZE, planWide } from './quota.js';
 import type { QuotaRow, QuotaWindow } from './quota.js';
 import type { TE } from './state.js';
 import { escapeHTML as html, HOUR, nextUnblockedReset, tapeHTML, tapeSpan } from './tape.js';
@@ -31,7 +31,7 @@ export function glanceRowHTML(c: TE, row: QuotaRow, summary: string, now: number
   // so a model-scoped window never stands in for the plan. A full window is never the limiting one; then the first
   // plan-wide window with a reading is shown.
   const planWindows = row.windows.filter(planWide);
-  const shown = limiting(planWindows) ?? planWindows.find(window => window.remaining !== null) ?? planWindows[0];
+  const shown = displayedWindow(row) ?? planWindows.find(window => window.remaining !== null) ?? planWindows[0];
   const words = teUsageWords[c.appearance.locale];
   const [amount, unit] = usage ? usageNumber(usage.tokens) : ['', ''];
   const estimate = usage?.usd != null ? estCostText(usage.usd) : null;
