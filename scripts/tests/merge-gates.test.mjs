@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { testLineChanges } from "../merge-gates/decision-tests.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -3514,6 +3515,22 @@ test("D493: a title moved into a block comment is a removal", () => {
     assert.equal(dt([out, into(...lines)]).state, R.FAILURE, lines.join(" | "));
   for (const lines of [["+/* moved */ " + title], ["+/*", "+ note", "+*/", "+" + title], ['+const all = "tests/**/*.ts";', "+" + title]])
     assert.notEqual(dt([out, into(...lines)]).state, R.FAILURE, lines.join(" | "));
+});
+
+test("D493: block-comment examples on the removed side are not removals", () => {
+  const title = 'test("D12 same", () => {});';
+  const changes = (...lines) => testLineChanges([patchFile("a.spec.ts", lines.join("\n"))]);
+  const none = { removed: [], added: [] };
+  // #2000: reindenting an example inside an existing comment, and deleting a commented example.
+  assert.deepEqual(changes("@@ -1,3 +1,3 @@", " /*", "-" + title, "+  " + title, " */"), none);
+  assert.deepEqual(changes("@@ -1,3 +0,0 @@", "-/*", "-" + title, "-*/"), none);
+  assert.deepEqual(changes("@@ -1 +0,0 @@", "-/* " + title + " */"), none);
+  // Each side keeps its own state: an opener on one side only says nothing about the other.
+  const removed = [{ id: "D12", path: "a.spec.ts", line: "D12 same" }];
+  assert.deepEqual(changes("@@ -1,2 +1,3 @@", "+/*", "-" + title, "+" + title, "+*/").removed, removed);
+  assert.deepEqual(changes("@@ -1,3 +1 @@", "-/*", "-note", "-*/", "-" + title, "+other();").removed, removed);
+  // A comment left open in one hunk does not reach into the next.
+  assert.deepEqual(changes("@@ -1 +0,0 @@", "-/*", "@@ -9 +8,0 @@", "-" + title).removed, removed);
 });
 
 test("D493: only a real declaration in another test file offsets a removal", () => {

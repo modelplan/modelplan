@@ -11,7 +11,7 @@
 //   Go     func Test...D<n>..., t.Run("...D<n>...", and a `// D<n>` comment line (the title comment of the next test)
 //   Swift  func test...D<n>...
 // Pair equal titles one copy at a time, first within each file, then across files. Ignore declarations in line comments and
-//   added ones in block comments.
+//   in block comments, on both sides of the diff.
 // Rule 1: each unpaired removal (including in a deleted file) fails, unless the
 //   body says `Supersedes: D<n> by D<m>` for that D<n>. Rule 2: `Decisions: D<n>[, D<n> ...]` needs, for each D<n> not marked
 //   `(no-build)`, an unpaired added title naming it in some test file; `Decisions: none` or no line = nothing claimed.
@@ -93,12 +93,16 @@ export function testLineChanges(files) {
     const path = f.filename;
     if (!isTestFile(path) || typeof f.patch !== "string") continue;
     const plus = [], minus = [];
-    let inside = false;   // a block comment is open in the new file; a hunk starts outside one
+    // Whether a block comment is open in the old and in the new file; each hunk starts outside one.
+    let oldInside = false, newInside = false;
     for (const raw of f.patch.split("\n")) {
-      if (raw.startsWith("@@")) inside = false;
+      if (raw.startsWith("@@")) oldInside = newInside = false;
+      if (raw.startsWith("+++") || raw.startsWith("---")) continue;
       let line = raw.slice(1);
-      if (/^[ +]/.test(raw) && !raw.startsWith("+++")) ({ text: line, inside } = withoutBlockComments(line, inside));
-      if (!/^[+-]/.test(raw) || raw.startsWith("+++") || raw.startsWith("---")) continue;
+      // A context line belongs to both files, so it moves both states; only changed lines are read for titles.
+      if (/^[ -]/.test(raw)) ({ text: line, inside: oldInside } = withoutBlockComments(raw.slice(1), oldInside));
+      if (/^[ +]/.test(raw)) ({ text: line, inside: newInside } = withoutBlockComments(raw.slice(1), newInside));
+      if (!/^[+-]/.test(raw)) continue;
       const title = testTitle(path, line);
       if (!title) continue;
       const list = raw.startsWith("+") ? plus : minus;
