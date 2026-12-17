@@ -158,9 +158,10 @@ public struct DockWidgetHover: Sendable {
     public mutating func escape(at now: TimeInterval) throws {
         try time(now)
         guard phase == .open || phase == .opening || phase == .closing else { return }
-        muted = candidate ?? card
         keyboardHeld = false
-        if phase == .closing { return }
+        // A second Escape during the fade keeps the first mute: the pending neighbour is no longer in `candidate`.
+        if phase == .closing { muted = muted ?? card; return }
+        muted = candidate ?? card
         if phase == .opening { clearTimers(); card = nil; become(.hidden) } else { beginClose(at: now) }
     }
 }

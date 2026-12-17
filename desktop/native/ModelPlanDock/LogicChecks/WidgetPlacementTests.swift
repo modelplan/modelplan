@@ -384,6 +384,11 @@ private func testHover() throws {
         try expect(h.phase == .hidden && h.nextDeadline == nil, "hidden, no timer")
         try at(&h, 1000, 700, 3.1); try at(&h, 1400, 570, 3.2)
         try expect(h.phase == .opening, "after the pointer has left c1, hover works again")
+        var twice = try opened()
+        try at(&twice, 1400, 570, 1.0)
+        try twice.escape(at: 1.05); try twice.escape(at: 1.08)
+        try at(&twice, 1400, 570, 1.1); try at(&twice, 1400, 570, 1.5)
+        try expect(twice.visibleCard == nil && twice.phase == .hidden, "a second Escape during the fade keeps c1 muted")
         // Escape while the pointer is over the shown card's own cell mutes that cell as before.
         var own = try opened()
         try own.escape(at: 1.0)
