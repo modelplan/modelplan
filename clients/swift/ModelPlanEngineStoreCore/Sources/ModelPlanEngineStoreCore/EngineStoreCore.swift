@@ -114,7 +114,7 @@ public struct EngineStoreCore: Sendable {
         case .diagnostics(let reply):
             snapshot.diagnostics = reply.envelope.data
             succeeded(.diagnostics)
-        case .readerKey:
+        case .readerKey, .readerKeyHandoff:
             succeeded(.readerKey) // delivered to the request-specific observer, never retained as global state
         case .historyImport(let reply):
             snapshot.historyImport = reply.envelope.data

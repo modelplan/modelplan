@@ -994,6 +994,9 @@ func active(p Paths, backend string) []Selection {
 	}
 	var out []Selection
 	for _, s := range ss {
+		if backend == BackendNative && ManualKeyNeedsApp(p, s.Provider) {
+			continue // P2-54: the app holds this key; the command line alone does not read it
+		}
 		if s.Backend == backend && s.Blocked == "" {
 			out = append(out, s)
 		}

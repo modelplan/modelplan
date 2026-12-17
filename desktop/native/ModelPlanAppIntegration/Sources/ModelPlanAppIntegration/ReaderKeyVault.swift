@@ -1,0 +1,181 @@
+// SPDX-License-Identifier: MIT
+// Pattern, no code copied: CodexBar KeychainStringStore and its migrator rule (MIT) and OpenUsage
+// AccountCredentialVault (MIT).
+import Foundation
+import LocalAuthentication
+import ModelPlanEngineClient
+import ModelPlanWire
+import Security
+
+/// One read of a pasted key's item. Unreadable is not absent: nothing is deleted or migrated over it.
+enum ReaderKeyItem: Sendable, Equatable, CustomStringConvertible {
+    case key(String), absent, unreadable(WireCredentialOutcome)
+    /// The key never reaches a log or a test report through a printed value.
+    var description: String {
+        switch self {
+        case .key: return "key([redacted])"
+        case .absent: return "absent"
+        case .unreadable(let outcome): return "unreadable(\(outcome.rawValue))"
+        }
+    }
+}
+
+/// The Keychain seam. No call may show a Keychain prompt. Tests use an in-memory store.
+protocol ReaderKeyItems: Sendable {
+    func read(_ provider: String) -> ReaderKeyItem
+    func write(_ key: String, for provider: String) -> OSStatus
+    func delete(_ provider: String) -> OSStatus
+}
+
+/// P2-54: ModelPlan's own pasted keys in the login Keychain, one item per provider. The app alone holds
+/// them; the engine asks for one per read over `credentials/request` (ADR 0003) and keeps no copy.
+@MainActor public final class ReaderKeyVault: CredentialAgent {
+    /// Where the item is written: only under a signing identity that stays the same across updates. The
+    /// item's access list names that identity, so an ad-hoc build would lose the key with every new build.
+    /// Such a build keeps the engine's 0600 file; it still answers for an item that is already there.
+    nonisolated let keepsKeys: Bool
+    private nonisolated let items: any ReaderKeyItems
+    /// Every item operation runs here, so a read never sees an item between its write and its check.
+    private nonisolated let queue = DispatchQueue(label: "ai.modelplan.reader-keys")
+    private var last: Task<Void, Never>?
+
+    init(items: any ReaderKeyItems, keepsKeys: Bool) { self.items = items; self.keepsKeys = keepsKeys }
+    public static func installed() -> ReaderKeyVault { .init(items: SystemReaderKeyItems(), keepsKeys: ReaderKeySigning.isStable) }
+
+    private nonisolated func run<T: Sendable>(_ work: @escaping @Sendable (any ReaderKeyItems) -> T) async -> T {
+        await withCheckedContinuation { continuation in
+            queue.async { [items] in continuation.resume(returning: work(items)) }
+        }
+    }
+    /// One save, removal or migration at a time, including its engine calls: a removal cannot be followed by
+    /// a late write of the key it removed.
+    func serially<T: Sendable>(_ work: @escaping @MainActor () async -> T) async -> T {
+        let previous = last
+        let task: Task<T, Never> = Task { @MainActor in
+            if let previous { await previous.value }
+            return await work()
+        }
+        last = Task { _ = await task.value }
+        return await task.value
+    }
+
+    nonisolated func read(_ provider: String) async -> ReaderKeyItem { await run { $0.read(provider) } }
+
+    /// Writes the item, reads it back and compares. nil: the key is not kept and the item is as it was.
+    /// Otherwise the item's earlier value, for `restore`. `replacesUnreadable` is for a newly pasted key only.
+    nonisolated func keep(_ key: String, for provider: String, replacesUnreadable: Bool) async -> ReaderKeyItem? {
+        await run { items in
+            var before = items.read(provider)
+            if before == .key(key) { return before }
+            if case .unreadable = before {
+                guard replacesUnreadable, Self.gone(items.delete(provider)) else { return nil }
+                before = .absent
+            }
+            if items.write(key, for: provider) == errSecSuccess, items.read(provider) == .key(key) { return before }
+            Self.restore(before, for: provider, in: items)
+            return nil
+        }
+    }
+    nonisolated func restore(_ before: ReaderKeyItem, for provider: String) async {
+        await run { Self.restore(before, for: provider, in: $0) }
+    }
+    /// True when no item is left.
+    nonisolated func forget(_ provider: String) async -> Bool { await run { Self.gone($0.delete(provider)) } }
+
+    private nonisolated static func gone(_ status: OSStatus) -> Bool { status == errSecSuccess || status == errSecItemNotFound }
+    private nonisolated static func restore(_ before: ReaderKeyItem, for provider: String, in items: any ReaderKeyItems) {
+        switch before {
+        case .key(let key): _ = items.write(key, for: provider)
+        case .absent: _ = items.delete(provider)
+        case .unreadable: break
+        }
+    }
+
+    /// The engine's background read. It names a provider and that provider's own scope, nothing else.
+    private nonisolated static let scopes = ["zai": "zai.account_usage.api_key", "opencodego": "opencodego.account_usage.api_key"]
+    public nonisolated func handle(_ operation: EngineCredentialOperation) async -> WireCredentialResult {
+        let request = operation.request
+        var outcome = WireCredentialOutcome.error
+        if Self.scopes[request.provider] == request.scope, !request.interactive {
+            switch await read(request.provider) {
+            case .key(let key):
+                if let result = try? WireCredentialResult(operationId: request.operationId, outcome: .ok, accessToken: key) { return result }
+            case .absent: outcome = .notFound
+            case .unreadable(let reason): outcome = reason
+            }
+        }
+        return try! WireCredentialResult(operationId: request.operationId, outcome: outcome) // no token: nothing to reject
+    }
+}
+
+/// The real items: generic passwords, this device only, no access group.
+struct SystemReaderKeyItems: ReaderKeyItems {
+    static let service = "ai.modelplan.reader-keys"
+    private func item(_ provider: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: Self.service, kSecAttrAccount as String: provider]
+    }
+    /// The context alone does not stop the login Keychain's own Allow/Deny prompt; the older fail policy does.
+    private func quiet(_ provider: String) -> [String: Any] {
+        let context = LAContext()
+        context.interactionNotAllowed = true
+        return item(provider).merging([kSecUseAuthenticationContext as String: context,
+                                       kSecUseAuthenticationUI as String: kSecUseAuthenticationUIFail]) { $1 }
+    }
+    /// Adding to or deleting from a locked login Keychain asks for its password, and an add takes no fail policy.
+    private var isUnlocked: Bool {
+        var status: SecKeychainStatus = 0
+        return SecKeychainGetStatus(nil, &status) == errSecSuccess && status & 1 != 0 // kSecUnlockStateStatus
+    }
+
+    func read(_ provider: String) -> ReaderKeyItem {
+        var value: CFTypeRef?
+        let query = quiet(provider).merging([kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]) { $1 }
+        let status = SecItemCopyMatching(query as CFDictionary, &value)
+        guard status == errSecSuccess else { return status == errSecItemNotFound ? .absent : .unreadable(Self.outcome(status)) }
+        guard let data = value as? Data, let key = String(data: data, encoding: .utf8), !key.isEmpty else { return .unreadable(.error) }
+        return .key(key)
+    }
+    func write(_ key: String, for provider: String) -> OSStatus {
+        guard isUnlocked else { return errSecInteractionNotAllowed }
+        let data = Data(key.utf8)
+        let status = SecItemUpdate(quiet(provider) as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        guard status == errSecItemNotFound else { return status }
+        let new = item(provider).merging([kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]) { $1 }
+        return SecItemAdd(new as CFDictionary, nil)
+    }
+    func delete(_ provider: String) -> OSStatus {
+        guard isUnlocked else { return errSecInteractionNotAllowed }
+        return SecItemDelete(quiet(provider) as CFDictionary)
+    }
+    static func outcome(_ status: OSStatus) -> WireCredentialOutcome {
+        switch status {
+        case errSecUserCanceled: return .canceled
+        case errSecAuthFailed, errSecNoAccessForItem: return .denied
+        case errSecInteractionNotAllowed, errSecInteractionRequired: return .interactionRequired
+        default: return .error
+        }
+    }
+}
+
+/// Whether the running code has a signing identity that stays the same across updates.
+enum ReaderKeySigning {
+    static let isStable: Bool = {
+        var running: SecCode?
+        guard SecCodeCopySelf([], &running) == errSecSuccess, let code = running,
+              SecCodeCheckValidity(code, [], nil) == errSecSuccess else { return false }
+        var stored: SecStaticCode?
+        guard SecCodeCopyStaticCode(code, [], &stored) == errSecSuccess, let onDisk = stored else { return false }
+        var information: CFDictionary?
+        guard SecCodeCopySigningInformation(onDisk, SecCSFlags(rawValue: kSecCSSigningInformation), &information) == errSecSuccess,
+              let facts = information as? [String: Any] else { return false }
+        return isStable(facts)
+    }()
+    /// A team identifier and no ad-hoc signature; a missing fact counts against it.
+    static func isStable(_ facts: [String: Any]) -> Bool {
+        guard let flags = facts[kSecCodeInfoFlags as String] as? NSNumber,
+              !SecCodeSignatureFlags(rawValue: flags.uint32Value).contains(.adhoc),
+              let team = facts[kSecCodeInfoTeamIdentifier as String] as? String else { return false }
+        return !team.isEmpty
+    }
+}

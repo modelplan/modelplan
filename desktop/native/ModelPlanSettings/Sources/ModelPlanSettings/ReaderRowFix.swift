@@ -37,7 +37,7 @@ public struct RowFixEntry: Equatable, Sendable {
 extension ReaderCauseTable {
     private static func rowIsGLM(_ tool: String?) -> Bool { ["zai", "zcode", "glm"].contains((tool ?? "").lowercased()) }
     private static func rowIsKiro(_ tool: String?) -> Bool { (tool ?? "").lowercased() == "kiro" }
-    private static func rowIsKeyProvider(_ tool: String?) -> Bool { rowIsGLM(tool) || ["opencodego", "opencode"].contains((tool ?? "").lowercased()) }
+    static func rowIsKeyProvider(_ tool: String?) -> Bool { rowIsGLM(tool) || ["opencodego", "opencode"].contains((tool ?? "").lowercased()) }
 
     /// `keyEntryAvailable`: the app can show the manual key entry (D90). A missing key then offers "Add key"
     /// for the key-based providers, after auto-detect found nothing.
@@ -83,6 +83,11 @@ extension ReaderCauseTable {
         if rowIsGLM(tool), canon == "unsupported_login" || canon == "unknown_store_format" {
             // Owner 11-22: the action opens the D90 key field on this row directly; without key entry it opens Settings.
             return .init(reason: zcodeUnreadable.reason, action: .init("Paste key…", "粘贴 key…"), target: keyEntryAvailable ? .addKey : .openSettings)
+        }
+        if canon == "keychain_not_found", rowIsKeyProvider(tool) {
+            // P2-54: the pasted key's own item. Only a new paste helps; there is no macOS question to allow.
+            return .init(reason: .init("Keychain access needed", "需要允许读取钥匙串"),
+                         action: .init("Paste key…", "粘贴 key…"), target: keyEntryAvailable ? .addKey : .openSettings)
         }
         if rowIsGLM(tool), ["keychain_unset", "keychain_unavailable", "keychain_denied"].contains(canon) {
             // D380: one button, the same Keychain consent as Claude Code's; macOS then asks (Always Allow).

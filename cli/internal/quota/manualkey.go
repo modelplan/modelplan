@@ -16,7 +16,8 @@ import (
 )
 
 // Manual key (owner decision D90, 2026-11-09). A key the user pastes for a key-only provider is
-// kept in one 0600 JSON file in the app support directory, one entry per provider. It is the
+// kept in one 0600 JSON file in the app support directory, one entry per provider; a signed Mac app
+// keeps the key itself in the Keychain instead (manualkey_keychain.go). It is the
 // first source for that provider; auto-detected sources follow. The key is sent only to the
 // compiled official host of the chosen region (zaiHosts, opencodegoHosts), never to a host taken
 // from a tool's configuration. It never appears in a log, row, diagnostic or error: every
@@ -31,10 +32,12 @@ var manualKeyRegions = map[string]string{"global": "global", "china": "bigmodel-
 // manualKeyProviders: providers that take a pasted key, and whether they have a region choice.
 var manualKeyProviders = map[string]bool{"zai": true, "opencodego": false}
 
-// ManualKey is one stored entry. Region is "global" or "china" (zai only).
+// ManualKey is one stored entry. Region is "global" or "china" (zai only). Keychain: the ModelPlan
+// app holds the key (manualkey_keychain.go) and Key is empty.
 type ManualKey struct {
-	Key    string `json:"key"`
-	Region string `json:"region,omitempty"`
+	Key      string `json:"key,omitempty"`
+	Region   string `json:"region,omitempty"`
+	Keychain bool   `json:"keychain,omitempty"`
 }
 
 type manualKeyFile struct {
@@ -104,7 +107,11 @@ func loadManualKeys(dir string) (map[string]ManualKey, error) {
 	}
 	out := map[string]ManualKey{}
 	for provider, entry := range f.Providers {
-		if k, ok := normalizeManualKey(provider, entry.Key, entry.Region); ok {
+		k, ok := normalizeManualKey(provider, entry.Key, entry.Region)
+		if entry.Keychain && entry.Key == "" {
+			k, ok = keychainEntry(provider, entry.Region)
+		}
+		if ok {
 			out[provider] = k
 		}
 	}
@@ -242,6 +249,11 @@ func SetManualKey(dir, provider, key, region string) error {
 	if !ok {
 		return errors.New("manual key not accepted")
 	}
+	return storeManualKey(dir, provider, k)
+}
+
+// storeManualKey replaces provider's entry and drops the readings of the key before it.
+func storeManualKey(dir, provider string, k ManualKey) error {
 	unlock, lerr := lockManualKeys(dir)
 	if lerr != nil {
 		return errors.New("manual key file not written")
@@ -454,13 +466,20 @@ func ManualKeyOtherKeyFound(dir, provider string) bool {
 	if !ok {
 		return false
 	}
-	detected := ""
+	detected, entered := "", ""
 	if s := loadNative(dir); s != nil {
 		for _, e := range s.Providers {
 			if e.Provider == provider {
 				detected = e.DetectedKeyRef
+				if e.ManualKeyGeneration == manualKeyGenerations(dir)[provider] {
+					entered = e.SubscriptionRef
+				}
 			}
 		}
+	}
+	if mk.Keychain {
+		// The key is not here to look up: its reference is the one its own last reading carries.
+		return detected != "" && entered != "" && entered != detected
 	}
 	return detected != "" && lookupSubscription(dir, zaiKeyBasis, mk.Key) != detected
 }
@@ -510,6 +529,9 @@ func TestStoredManualKey(ctx context.Context, c *http.Client, dir, provider stri
 	k, ok := loadManualKey(dir, provider)
 	if !ok {
 		return ManualKeyNoKey
+	}
+	if k.Keychain {
+		return ManualKeyFailed // the app reads its own item and sends that key to test
 	}
 	return TestManualKey(ctx, c, provider, k.Key, k.Region, now)
 }

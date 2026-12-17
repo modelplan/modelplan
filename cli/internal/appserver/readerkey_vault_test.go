@@ -1,0 +1,208 @@
+// SPDX-License-Identifier: MIT
+package appserver
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
+	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/quota"
+	"github.com/modelplan/modelplan/cli/internal/testenv"
+)
+
+func handoff(t *testing.T, h map[string]Handler, provider string) wire.ReaderKeyHandoff {
+	t.Helper()
+	reply, err := h["readerkey/handoff"].Handle(context.Background(), json.RawMessage(`{"provider":"`+provider+`","region":"none","key":""}`), Stamp{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return reply.Data.(wire.ReaderKeyHandoff)
+}
+
+func allowKeyScope(t *testing.T, scope string) {
+	t.Helper()
+	testenv.IsolateHome(t)
+	t.Setenv("MODELPLAN_READERS", "")
+	state, err := consent.EnsureStore(consent.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant := consent.Grant{RequestID: "allow", ExpectStoreEpoch: state.StoreEpoch, ExpectGeneration: state.Generation, ConsentTextVersion: consent.TextVersion, Allow: []string{scope}, Deny: []string{}}
+	if _, err := consent.ApplyGrant(consent.Path(), grant, consent.GrantHooks{Admit: func(consent.ScopeDefinition) (consent.Record, error) {
+		return consent.Record{Backend: "native"}, nil
+	}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFileKeyIsHandedOverOnceAndDroppedOnlyWhenMoved(t *testing.T) {
+	allowKeyScope(t, consent.ScopeZaiAccountUsageAPIKey)
+	dir := t.TempDir()
+	if err := quota.SetManualKey(dir, "zai", readerKeyFake, "china"); err != nil {
+		t.Fatal(err)
+	}
+	fileHasKey := func() bool {
+		b, _ := os.ReadFile(quota.ManualKeyPath(dir))
+		return strings.Contains(string(b), readerKeyFake)
+	}
+	h := ReaderKeyHandlers(ReaderKeyConfig{Dir: dir})
+	body := `{"provider":"zai","region":"none","key":""}`
+	if r, _, _ := callReaderKey(t, h, "readerkey/moved", body); r.Outcome != wire.ReaderKeyFailed || !fileHasKey() {
+		t.Fatal("nothing was handed over yet")
+	}
+	if got := handoff(t, h, "zai"); got.Key != readerKeyFake || got.Region != wire.ReaderKeyRegionChina {
+		t.Fatal("the file key is handed over")
+	}
+	if !fileHasKey() || handoff(t, h, "zai").Key != "" {
+		t.Fatal("handing over keeps the file and happens once per session")
+	}
+	// The app stopped here, or could not verify its copy: the next session offers the same key again.
+	h = ReaderKeyHandlers(ReaderKeyConfig{Dir: dir})
+	if handoff(t, h, "zai").Key != readerKeyFake {
+		t.Fatal("a later launch retries")
+	}
+	r, out, err := callReaderKey(t, h, "readerkey/moved", body)
+	if err != nil || r.Outcome != wire.ReaderKeySaved || !r.Present || !r.InKeychain || r.Region != wire.ReaderKeyRegionChina || fileHasKey() || strings.Contains(out, readerKeyFake) {
+		t.Fatalf("moved = %+v %v", r, err)
+	}
+	if handoff(t, ReaderKeyHandlers(ReaderKeyConfig{Dir: dir}), "zai").Key != "" {
+		t.Fatal("nothing is left to move")
+	}
+	for _, c := range []ReaderKeyConfig{{Dir: dir, ReadOnly: true}, {Dir: dir, Offline: true}} {
+		if handoff(t, ReaderKeyHandlers(c), "zai").Key != "" {
+			t.Fatal("read-only engines hand nothing over")
+		}
+	}
+	// An app without a stable identity saves over the entry: the file holds the new key again.
+	if r, _, _ := callReaderKey(t, h, "readerkey/set", `{"provider":"zai","region":"global","key":"`+readerKeyFake+`"}`); r.InKeychain || !fileHasKey() {
+		t.Fatalf("set = %+v", r)
+	}
+}
+
+func TestKeptKeyIsRecordedWithoutTheKey(t *testing.T) {
+	dir := t.TempDir()
+	h := ReaderKeyHandlers(ReaderKeyConfig{Dir: dir})
+	r, _, _ := callReaderKey(t, h, "readerkey/kept", `{"provider":"opencodego","region":"none","key":""}`)
+	if r.Outcome != wire.ReaderKeySaved || !r.Present || !r.InKeychain {
+		t.Fatalf("kept = %+v", r)
+	}
+	if r, _, _ := callReaderKey(t, h, "readerkey/kept", `{"provider":"zai","region":"none","key":"`+readerKeyFake+`"}`); r.Outcome != wire.ReaderKeyFailed || r.Present {
+		t.Fatal("this method takes no key")
+	}
+	if r, _, _ := callReaderKey(t, h, "readerkey/remove", `{"provider":"opencodego","region":"none","key":""}`); r.Outcome != wire.ReaderKeyRemoved || r.Present || r.InKeychain {
+		t.Fatalf("remove = %+v", r)
+	}
+	if _, err := os.Stat(quota.ManualKeyPath(dir)); !os.IsNotExist(err) {
+		t.Fatal("an empty set leaves no file")
+	}
+}
+
+func TestHandoffFormatsWithoutTheKey(t *testing.T) {
+	h := wire.ReaderKeyHandoff{Key: readerKeyFake}
+	for _, text := range []string{fmt.Sprint(h), fmt.Sprintf("%+v %#v %s", h, h, h), h.LogValue().String()} {
+		if strings.Contains(text, readerKeyFake) {
+			t.Fatal("the key was formatted")
+		}
+	}
+}
+
+func ownKeyServer(t *testing.T, capabilities []string, state wire.ConsentState) *pipeClient {
+	t.Helper()
+	backend := newMemoryBackend()
+	backend.view.Consent.Scopes = append(backend.view.Consent.Scopes, wire.ConsentScope{Scope: consent.ScopeZaiAccountUsageAPIKey, Tool: "zai", State: state})
+	c := startClient(t, Config{Backend: backend, Handlers: ReaderKeyHandlers(ReaderKeyConfig{Dir: t.TempDir()})})
+	c.initializeWith(t, capabilities)
+	return c
+}
+
+// The pasted key's read is never interactive, needs its own allowed scope and the app's capability.
+func TestOwnKeyCredentialAdmission(t *testing.T) {
+	need := CredentialNeed{Provider: "zai", Scope: consent.ScopeZaiAccountUsageAPIKey}
+	c := ownKeyServer(t, []string{CapabilityReaderKeyVault}, wire.ConsentAllowed)
+	done := make(chan credentialReply, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		r, err := c.server.ReadCredential(ctx, need)
+		done <- credentialReply{result: r, err: err}
+	}()
+	request := credentialRequestOf(t, c)
+	if request.Data.Interactive || request.Data.Scope != need.Scope {
+		t.Fatal("background, under the key's own scope")
+	}
+	c.send(t, 2, "credentials/result", wire.CredentialResult{OperationID: request.Data.OperationID, Outcome: wire.OutcomeInteractionRequired})
+	if r := <-done; r.err != nil || r.result.Outcome != wire.OutcomeInteractionRequired || r.result.AccessToken != nil {
+		t.Fatalf("outcome = %v", r.result.Outcome)
+	}
+	for name, refused := range map[string]func() error{
+		"interactive": func() error {
+			n := need
+			n.Interactive = true
+			_, err := c.server.openCredential(context.Background(), n, true, nil)
+			return err
+		},
+		"another provider's scope": func() error {
+			_, err := c.server.ReadCredential(context.Background(), CredentialNeed{Provider: "opencodego", Scope: need.Scope})
+			return err
+		},
+		"a sign-in without its own capability": func() error {
+			_, err := c.server.ReadCredential(context.Background(), CredentialNeed{Provider: "claude", Scope: testScope})
+			return err
+		},
+		"denied scope": func() error {
+			_, err := ownKeyServer(t, []string{CapabilityReaderKeyVault}, wire.ConsentDenied).server.ReadCredential(context.Background(), need)
+			return err
+		},
+		"undeclared vault": func() error {
+			_, err := ownKeyServer(t, []string{"credentials"}, wire.ConsentAllowed).server.ReadCredential(context.Background(), need)
+			return err
+		},
+	} {
+		if refused() == nil {
+			t.Fatal("admitted: " + name)
+		}
+	}
+}
+
+func TestHandoffIsRefusedToAClientWithoutTheVault(t *testing.T) {
+	c := ownKeyServer(t, []string{"rows"}, wire.ConsentAllowed)
+	c.send(t, 2, "readerkey/handoff", wire.ReaderKeyParams{Provider: "zai", Region: "none"})
+	if errorOf(t, c.response(t, 2)).Code != wire.CodeMethodNotFound {
+		t.Fatal("only an app with a vault may receive the key")
+	}
+}
+
+func TestBrokerPassesTheAppsAnswerToTheReader(t *testing.T) {
+	token := readerKeyFake
+	var asked CredentialNeed
+	b := &CredentialBroker{PathsFor: func(consent.Admission) quota.Paths { return quota.Paths{} }}
+	read := func() (string, string) {
+		return b.Paths(consent.Capture()).ManualKeychain(context.Background(), "opencodego")
+	}
+	if key, status := read(); key != "" || status != "app_required" {
+		t.Fatalf("no app: %s", status)
+	}
+	b.Request = func(_ context.Context, need CredentialNeed) (wire.CredentialResult, error) {
+		asked = need
+		return wire.CredentialResult{OperationID: "op", Outcome: wire.OutcomeOK, AccessToken: &token}, nil
+	}
+	if key, status := read(); key != token || status != "ok" || asked.Scope != consent.ScopeOpenCodeGoAccountUsageAPIKey || asked.Interactive {
+		t.Fatalf("status = %s", status)
+	}
+	b.Request = func(context.Context, CredentialNeed) (wire.CredentialResult, error) {
+		return wire.CredentialResult{OperationID: "op", Outcome: wire.OutcomeDenied}, nil
+	}
+	if key, status := read(); key != "" || status != "denied" {
+		t.Fatalf("status = %s", status)
+	}
+	b.Offline = true
+	if _, status := read(); status != "app_required" {
+		t.Fatalf("offline: %s", status)
+	}
+}

@@ -68,9 +68,10 @@ private actor KeyEngine: EngineClient {
         case .set: saved = true; savedKey = params.key; savedRegion = params.region; outcome = .saved
         case .remove: saved = false; savedKey = ""; savedRegion = .none; outcome = .removed
         case .status: outcome = .ok
+        case .handoff, .moved, .kept: throw EngineClientError.unsupportedCapability // no vault in this journey
         }
         let id = WireRequestID.string("key-\(keyCalls.count)")
-        let result = try WireReaderKeyResult(schemaVersion: 1, provider: params.provider, region: saved ? savedRegion : .none, present: saved,
+        let result = try WireReaderKeyResult(schemaVersion: 1, provider: params.provider, region: saved ? savedRegion : .none, present: saved, inKeychain: false,
                                              otherKeyFound: saved && detectedKey != nil && detectedKey != savedKey, outcome: outcome)
         await store.consume(.response(requestID: id, .readerKey(.init(envelope: try .init(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch, consentGeneration: 1, data: result), delivery: context))))
         return .init(requestID: id)
