@@ -16,7 +16,6 @@ export function resetTape(c: TE) {
   if (pointer !== null && c.screen.hasPointerCapture(pointer)) c.screen.releasePointerCapture(pointer);
   c.tapeTimer?.cancel();
   c.tapeTimer = undefined;
-  c.tapePointer = undefined;
   if (c.tapeBaseRange !== null) c.range = c.tapeBaseRange;
   c.tapeBaseRange = null;
   c.tapeOffset = 0; c.tapeHover = null; c.gap = null;
