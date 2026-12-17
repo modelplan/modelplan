@@ -37,7 +37,7 @@ const offsets=page=>page.evaluate(()=>{
  const ink=e=>{const g=document.createRange();g.selectNodeContents(e);const rs=[...g.getClientRects()].filter(r=>r.height>0);
   if(!rs.length)return mid(e);const t=Math.min(...rs.map(r=>r.top)),b=Math.max(...rs.map(r=>r.bottom));return (t+b)/2;};
  const labels={};for(const l of document.querySelectorAll('.eng-labels .lb'))labels[[...l.classList].find(c=>/^lb-/.test(c)&&c!=='lb')]=mid(l);
- document.querySelectorAll('.eng-cols > .ec[data-col]').forEach((col,i)=>{
+ document.querySelectorAll('[data-role=subscription-column][data-col]').forEach((col,i)=>{
   const rows=[...col.querySelectorAll(':scope > .qcell')].map(c=>['lb-'+c.dataset.row,c]);
   for(const [k,sel] of [['lb-t','.qrow-t'],['lb-r','.qrow-r']]){const e=col.querySelector(':scope > '+sel);if(e)rows.push([k,e]);}
   for(const [k,e] of rows)out.push({col:i,row:k,d:+(mid(e)-labels[k]).toFixed(2),ink:+(ink(e)-labels[k]).toFixed(2),has:k in labels,empty:!!e.querySelector('.qq')||e.classList.contains('none')});
@@ -59,8 +59,8 @@ for(const locale of ['en','zh-CN'])test(`b7-owner-6 band rows line up with their
 });
 for(const locale of ['en','zh-CN'])test(`b7-owner-6 reserve numbers use value ink, labels stay quiet, the 48 h expiry takes the notice hint ink (${locale})`,async({page})=>{
  await open(page,locale);
- await expect(page.locator('.eng-cols > .ec[data-col] .qrv-c .qrv-n').first(),'the count is marked as a number').toBeVisible();
- const ink=await page.evaluate(()=>{const col=document.querySelector('.eng-cols > .ec[data-col]'),c=e=>getComputedStyle(e).color,
+ await expect(page.locator('[data-role=subscription-column][data-col] .qrv-c .qrv-n').first(),'the count is marked as a number').toBeVisible();
+ const ink=await page.evaluate(()=>{const col=document.querySelector('[data-role=subscription-column][data-col]'),c=e=>getComputedStyle(e).color,
   probe=v=>{const p=document.createElement('i');p.style.color=v;col.append(p);const r=c(p);p.remove();return r;};
   return {value:probe('var(--lcd-ink)'),muted:probe('var(--lcd-muted)'),notice:probe('var(--hint-notice)'),
    cards:c(col.querySelector('.qrv-c b.qrv-n')),points:c(col.querySelector('.qrv-p b.qrv-n')),cardsWord:c(col.querySelector('.qrv-c')),expiry:c(col.querySelector('.qrv-x'))};});

@@ -7,6 +7,7 @@ let package = Package(
   products: [.library(name: "ModelPlanCockpitWeb", targets: ["ModelPlanCockpitWeb"])],
   dependencies: [
     .package(name: "ModelPlanNative", path: ".."),
+    .package(path: "../ModelPlanTEShell"),
     .package(path: "../../../clients/swift/ModelPlanWire"),
     .package(path: "../../../clients/swift/ModelPlanEngineClient"),
   ],
@@ -15,11 +16,15 @@ let package = Package(
       name: "ModelPlanCockpitWeb",
       dependencies: [
         .product(name: "ModelPlanDock", package: "ModelPlanNative"),
+        .product(name: "ModelPlanShellInterface", package: "ModelPlanTEShell"),
         .product(name: "ModelPlanWire", package: "ModelPlanWire"),
         .product(name: "ModelPlanEngineClient", package: "ModelPlanEngineClient"),
       ]),
     .testTarget(
-      name: "ModelPlanCockpitWebTests", dependencies: ["ModelPlanCockpitWeb"],
+      name: "ModelPlanCockpitWebTests", dependencies: [
+        "ModelPlanCockpitWeb",
+        .product(name: "ModelPlanShellInterface", package: "ModelPlanTEShell"),
+      ],
       resources: [.copy("Fixtures")]),
   ]
 )

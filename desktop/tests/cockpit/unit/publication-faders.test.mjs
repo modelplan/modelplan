@@ -10,10 +10,12 @@ test('maps published model verdicts without inventing unknown readings',()=>{
  ]}]};
  assert.deepEqual(publicationFaders(input),{accounts:[],faders:[{id:'example',name:'Example',short:'Example',rec:'Med',
   e:[['Low',20,1,null],['Med',30,2,50],['High',null,3,60]],accounts:[],sessions:[]}]});
- assert.deepEqual(publicationFaders({contractVersion:1,models:[{...input.models[0],efforts:input.models[0].efforts.map(e=>({...e,star:false}))}]}),{accounts:[],faders:[]});
+ // D541/D637: no ★ no longer hides the model; it is listed with no recommended effort and no fake ★.
+ const unstarred=publicationFaders({contractVersion:1,models:[{...input.models[0],efforts:input.models[0].efforts.map(e=>({...e,star:false}))}]}).faders;
+ assert.equal(unstarred.length,1);assert.equal(unstarred[0].rec,'');assert.equal(unstarred[0].noRec,true);
  assert.deepEqual(publicationFaders(null),{accounts:[],faders:[]});
  assert.deepEqual(publicationFaders({...input,contractVersion:2}),{accounts:[],faders:[]});
- assert.deepEqual(publicationFaders({contractVersion:1,models:[{...input.models[0],recommended:'max'}]}),{accounts:[],faders:[]});
+ assert.equal(publicationFaders({contractVersion:1,models:[{...input.models[0],recommended:'max'}]}).faders[0].rec,'','a ★ naming an effort the model does not have is no ★');
 });
 
 test('glm-450-4 ignores a starred duplicate when the retained recommended row is unstarred',()=>{
@@ -21,7 +23,8 @@ test('glm-450-4 ignores a starred duplicate when the retained recommended row is
   {effort:'medium',star:false,ability:10,cost:1,time:null},
   {effort:'medium',star:true,ability:20,cost:2,time:null},
  ]}]};
- assert.deepEqual(publicationFaders(p),{accounts:[],faders:[]});
+ const f=publicationFaders(p).faders;
+ assert.equal(f.length,1);assert.equal(f[0].rec,'','the duplicate starred row is ignored, so no ★ is drawn');
 });
 
 test('CKP-FAD-02 (C8, owner 11-29) a session no longer lifts a model: equal tokens and ability keep the publication order',()=>{

@@ -154,8 +154,8 @@ public struct FirstRunReading: Sendable, Equatable {
         guard case .confirmation = pluginPhase else { return }
         pluginPhase = .idle; expectedPluginTool = nil; completedPluginRequestID = nil; pendingPluginResults = []; changed()
     }
-    public func cancelConfirmation() {
-        guard case .confirmation = phase else { return }
+    public func cancelConfirmation(id: UUID? = nil) {
+        guard case .confirmation(let value) = phase, id == nil || value.id == id else { return }
         phase = .idle; changed()
     }
     public var canCopyDiagnostics: Bool { diagnosticsSummary != nil && copyReport != nil }
@@ -405,6 +405,41 @@ public struct FirstRunReading: Sendable, Equatable {
         selectedIDs = Set(facts?.scopes.filter { $0.route != .browserSession && !Self.separateOptInScopes.contains($0.scope) && canChoose($0.scope) }.map(\.scope) ?? [])
         phase = .idle; changed()
     }
+    /// Only paths the Deck can describe precisely. Credential, Keychain, history and
+    /// separate opt-in choices keep their existing Settings confirmations.
+    private func deckQuotaScopes(forTool tool: String) -> [WireConsentScope] {
+        guard tool != "all", let facts else { return [] }
+        // D564: granting Codex runtime can also enable its default saved-login read.
+        // Settings discloses both paths and offers the saved-login choice.
+        if tool == "codex", !facts.scopes.contains(where: { $0.scope == CodexSavedLogin.scope && $0.state == .denied }) {
+            return []
+        }
+        return facts.scopes.filter { scope in
+            scope.tool == tool && canChoose(scope.scope) && scope.state == .unset &&
+            (scope.route == .runtimeRpc || scope.route == .statusLine) &&
+            scope.keychain == nil && !Self.separateOptInScopes.contains(scope.scope)
+        }
+    }
+
+    private func quotaSourceNames(_ scopes: [WireConsentScope]) -> Set<String> {
+        Set(scopes.map { $0.route == .runtimeRpc ? "runtime" : "status" })
+    }
+
+    public func deckQuotaSources(forTool tool: String) -> [String] {
+        quotaSourceNames(deckQuotaScopes(forTool: tool)).sorted()
+    }
+
+    /// Stages the exact paths for the native disclosure. Accepted fact changes retire this confirmation.
+    public func requestDeckQuota(forTool tool: String, disclosedSources: Set<String>) -> ScopeConsentConfirmation? {
+        guard case .idle = phase else { return nil }
+        let eligible = deckQuotaScopes(forTool: tool)
+        guard !eligible.isEmpty, quotaSourceNames(eligible) == disclosedSources else { return nil }
+        let scopes = eligible.map(\.scope).sorted()
+        let value = ScopeConsentConfirmation(id: UUID(), intent: .init(mutation: .allow(scopes: scopes, keychain: [])))
+        phase = .confirmation(value); changed()
+        return value
+    }
+
     @discardableResult public func requestAllow() -> ScopeConsentConfirmation? {
         let eligible = selectedIDs.filter { canChoose($0) }.sorted()
         guard canMutate, !eligible.isEmpty else { return nil }
@@ -473,11 +508,12 @@ public struct FirstRunReading: Sendable, Equatable {
     public var capabilityFacts: [String: [ReaderCapability: CapabilityFacts]] {
         var result: [String: [ReaderCapability: CapabilityFacts]] = [:]
         for scope in facts?.scopes ?? [] where scope.detected && !scope.retired {
-            guard let capability = SubscriptionCapabilities.capability(forScope: scope.scope) else { continue }
             let tool = scope.tool.lowercased()
-            switch scope.state {
-            case .denied: result[tool, default: [:]][capability] = .init(state: .needsConsent, code: "consent_denied")
-            default: break
+            for capability in SubscriptionCapabilities.capabilities(forScope: scope.scope) {
+                switch scope.state {
+                case .denied: result[tool, default: [:]][capability] = .init(state: .needsConsent, code: "consent_denied")
+                default: break
+                }
             }
         }
         return result

@@ -7,6 +7,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { jobLines, read, snapshot } from "../mac-ci-routing.mjs";
 
+import { SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE } from "../train/shared-mac.mjs";
+
 const routing = JSON.parse(read("scripts/mac-ci-routing.json"));
 const code = (lines) => lines.filter((l) => !/^\s*#/.test(l)).join("\n");
 
@@ -46,5 +48,13 @@ test("docs/mac-ci.md lists every routed job with its route", () => {
     assert.ok(row, e.workflow + " " + e.job + ": row in the docs/mac-ci.md routing table");
     assert.ok(row.includes(e.route), e.workflow + " " + e.job + ": docs row says " + e.route);
     assert.ok(row.includes(e.reason), e.workflow + " " + e.job + ": docs row carries the JSON reason");
+  }
+});
+
+test("#1952: both shared train jobs use the GitHub-hosted Mac pool", () => {
+  for (const [job, image] of [[SHARED_MAC_CHECKS, "macos-15"], [SHARED_MAC_EVIDENCE, "macos-latest"]]) {
+    const lines = jobLines("train.yml", job);
+    assert.equal(lines.find((line) => /^\s+runs-on:/.test(line))?.trim(), "runs-on: " + image);
+    assert.doesNotMatch(code(lines), /self-hosted|modelplan-mac/);
   }
 });

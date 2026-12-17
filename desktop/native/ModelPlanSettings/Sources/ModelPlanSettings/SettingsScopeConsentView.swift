@@ -341,7 +341,12 @@ import ModelPlanWire
             arrangedSubviews.last?.setAccessibilityIdentifier("scope.firstRun.pickOne")
         }
         // The three former small-print paragraphs in one (FR-9-11).
-        label(FirstRunCopy.smallPrint, secondary: true)
+        let smallPrint = FirstRunCopy.smallPrint
+        if let afterDone = controller.facts?.firstRunUsage?.afterDone {
+            label(SettingsText(afterDone.en + " " + smallPrint.english, afterDone.zh + " · " + smallPrint.chinese), secondary: true)
+        } else {
+            label(smallPrint, secondary: true)
+        }
         arrangedSubviews.last?.setAccessibilityIdentifier("scope.firstRun.import")
         updateScanTimer()
     }
@@ -426,6 +431,9 @@ import ModelPlanWire
         }
         // D90 / FR-9-05: first run keeps its single consent; a detected key-only tool says where a key can be added later.
         if ReaderKeyProvider(rawValue: id) != nil, tool.detected { line(Self.firstRunKeyLine, id: prefix + "keylater." + id) }
+        if let history = controller.facts?.firstRunUsage?.toolHistory[id] {
+            line(SettingsText(history.en, history.zh), id: prefix + "history." + id)
+        }
         // D87 slice 8: what the tool still needs, from the same table as the Subscriptions rows (the card replaced toolRow here).
         // The Keychain prompt is already said by the row's own keychain line above: say it once.
         let saidKeychain = tool.promptsKeychain && tool.detected && tool.block != .unsupportedLogin && !tool.scopes.isEmpty
@@ -596,7 +604,7 @@ import ModelPlanWire
         column.widthAnchor.constraint(equalTo: row.widthAnchor, constant: -(Self.boxWidth + Self.markSize + 2 * row.spacing)).isActive = true
     }
     /// The vendor's own mark, drawn in the label colour like the rest of the page; two letters
-    /// when no checked mark is available (as on the Quota Widget, G3-32).
+    /// when no checked mark is available (as on the Quota Gauges, G3-32).
     private func markView(_ tool: String) -> NSView {
         let view: NSView
         if let image = markImage?(tool) {

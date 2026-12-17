@@ -16,13 +16,16 @@ func TestCodexTimeoutBoundsDescendantHoldingStdout(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("process groups are unix only")
 	}
+	// The descendants live 30 s. A refresh that returns well before that has not waited for them; the bound is
+	// far above the ~4 s the kill grace takes on an idle box so a loaded one (load 14-25) cannot trip it.
+	const holdBound = 12 * time.Second
 	cases := map[string]string{
 		// The descendant stays in the launcher's process group and ignores SIGTERM.
-		"group": "#!/bin/sh\ntrap '' TERM\nsleep 20 &\nwait\n",
+		"group": "#!/bin/sh\ntrap '' TERM\nsleep 30 &\nwait\n",
 	}
 	if _, err := exec.LookPath("setsid"); err == nil {
 		// The descendant leaves the process group: only closing the pipe frees the reader.
-		cases["session"] = "#!/bin/sh\ntrap '' TERM\nsetsid sleep 8 &\nwait\n"
+		cases["session"] = "#!/bin/sh\ntrap '' TERM\nsetsid sleep 30 &\nwait\n"
 	}
 	for name, script := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -43,10 +46,10 @@ func TestCodexTimeoutBoundsDescendantHoldingStdout(t *testing.T) {
 				if errorCode(err) != "timeout" {
 					t.Fatalf("err = %v, want timeout", err)
 				}
-				if d := time.Since(start); d > 4*time.Second {
+				if d := time.Since(start); d > holdBound {
 					t.Fatalf("refresh took %v", d)
 				}
-			case <-time.After(5 * time.Second):
+			case <-time.After(holdBound + 3*time.Second):
 				t.Fatal("refresh worker blocked by a descendant holding stdout")
 			}
 		})

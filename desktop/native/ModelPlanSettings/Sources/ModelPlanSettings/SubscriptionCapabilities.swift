@@ -104,15 +104,20 @@ public enum SubscriptionCapabilities {
         switch capability {
         case .quota: return true
         case .history: return scopes.contains { $0.hasSuffix("local_history") }
-        case .session: return scopes.contains { $0.contains("session") && !$0.contains("browser") }
+        case .session: return scopes.contains { $0.contains("session") && !$0.contains("browser") || engineSessionScopes.contains($0) }
         }
     }
 
-    /// Which part of a tool's reading a consent scope id belongs to (the same rule as `provides`); nil for other scopes.
-    public static func capability(forScope scope: String) -> ReaderCapability? {
-        if scope.hasSuffix("local_history") { return .history }
-        if scope.contains("session") && !scope.contains("browser") { return .session }
-        return nil
+    /// AUD-08: the scopes the engine projects the cockpit session list from (cli/cmd/modelplan/cockpit_details.go, sourceScope).
+    /// These are the tools' usage-history scopes; no scope with "session" in its name exists in production.
+    static let engineSessionScopes: Set<String> = ["codex.local_history", "claude.local_history", "opencodego.local_history", "zai.local_history"]
+
+    /// Which part of a tool's reading a consent scope id belongs to (the same rule as `provides`); empty for other scopes.
+    public static func capabilities(forScope scope: String) -> [ReaderCapability] {
+        var result: [ReaderCapability] = []
+        if scope.hasSuffix("local_history") { result.append(.history) }
+        if (scope.contains("session") && !scope.contains("browser")) || engineSessionScopes.contains(scope) { result.append(.session) }
+        return result
     }
 
     /// The three cells and the problem line for one added row.
@@ -180,7 +185,9 @@ public enum SubscriptionCapabilities {
 
         // Usage history and sessions
         for capability in [ReaderCapability.history, .session] {
-            guard provides(capability, scopes: scopes) else { cells.append(cell(capability, .unprovided)); continue }
+            // macrevb-1568-2: an engine fact about this part (an explicit refusal, even while its cleanup is pending and the
+            // scope has dropped out of the tool's scope list) names the part as supported and wins over the support guard.
+            guard provides(capability, scopes: scopes) || extra[capability] != nil else { cells.append(cell(capability, .unprovided)); continue }
             // A reader that is off reads nothing: no part may claim "Synced" (b8-owner-56 blocker 1).
             if off { cells.append(cell(capability, .off)); continue }
             if let facts = extra[capability] {
@@ -202,8 +209,11 @@ public enum SubscriptionCapabilities {
                 continue
             }
             // No reader facts: the tool's own permission decides what can be said.
+            // macrevb-1568-1: a permitted quota row says nothing about sessions; Sessions reads "Synced" only from its own
+            // reading fact (the branch above). Without one it stays unknown, never a filled dot.
             switch consent {
-            case .allowed?, .implicit?, .notRequired?: cells.append(cell(capability, .ok(.init("Synced", "已同步"))))
+            case .allowed?, .implicit?, .notRequired?:
+                cells.append(capability == .session ? cell(capability, .unknown) : cell(capability, .ok(.init("Synced", "已同步"))))
             case .denied?:
                 cells.append(cell(capability, .permission))
                 note(capability, state: .init("needs permission", "需要授权"), cause: nil, code: "consent_denied",

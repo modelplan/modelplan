@@ -5,7 +5,7 @@ import ModelPlanEngineClient
 @testable import ModelPlanAppIntegration
 import ModelPlanSettings
 
-/// Settings side of the Quota Widget controls through the normal entry: the widget host reports
+/// Settings side of the Quota Gauges controls through the normal entry: the widget host reports
 /// the keys it consumes, each row is usable, and a committed change reaches the widget.
 @MainActor final class WidgetControlsSettingsJourneyTests: XCTestCase {
     func testWidgetControlsAreUsableAtNormalEntryAndReachTheWidget() async throws {

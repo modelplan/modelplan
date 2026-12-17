@@ -1,6 +1,6 @@
 # Standalone consent and first-run core
 
-This is the first main-based slice extracted from #256 under the coordinator's split instruction. It contains the v0.5.43 identity-gated consent port, canonical backend, normal Community entry/Settings factory, first-run consent choices and safe missing-data navigation. Dock companion/placement producers and consumers remain in #256; this slice preserves main's existing surface composition.
+This is the first main-based slice extracted from an earlier larger change. It contains the v0.5.43 identity-gated consent port, canonical backend, normal Community entry/Settings factory, first-run consent choices and safe missing-data navigation. Dock companion/placement producers and consumers remain in #256; this slice preserves main's existing surface composition.
 
 `CommunityApp` creates one bundle-gated port/backend and the same desktop transport gate consumed by the existing runtime. Its factory returns the integration retained by `CommunityDelegate`; that integration uses the same Settings application/editor. Canonical consent readback, not a grant receipt or UI switch, admits normal desktop reading. Component availability and permission/quota/subscription facts remain separate. The Claude Keychain choice is initially unchecked, separately confirmed, allow-only, and restricted to the supported selected native Claude row.
 

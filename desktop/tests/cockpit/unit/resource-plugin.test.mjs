@@ -190,23 +190,42 @@ test('D407 R1 arcs take the status colour by level (normal / amber / red), track
  assert.equal(stroke('cpu'),TOKENS.low);assert.equal(stroke('memory'),TOKENS.mid);assert.equal(stroke('disk'),TOKENS.ok);
 });
 
+// D667: the heads have no halo and the radar no tinted disc (asserted below).
 test('D548 each ring is a bright head with an afterglow fading linearly to 15 % at the start; the sweep line follows the higher of CPU and memory in its own colour',()=>{
  const state=resourcePlugin.accept({samples:[sample(T0,{cpuUser:30,cpuSystem:10,memApp:26*GB,memWired:0,memCompressed:0,memCached:0,diskFree:300*GB})]},undefined);
  const area=drawInto(resourcePlugin.column(state,context('en')).draw);
  for(const id of ['cpu','memory','disk']){
-  const arc=all(area,n=>n.attrs['data-arc']===id)[0],segs=all(arc,n=>n.attrs['data-seg']!==undefined).map(n=>Number(n.attrs['stroke-opacity']));
-  assert.ok(segs.length>=10,`${id} is drawn in segments`);
+  const arc=all(area,n=>n.attrs['data-arc']===id)[0],layers=all(arc,n=>n.attrs['data-seg']!==undefined).map(n=>Number(n.attrs['stroke-opacity']));
+  assert.ok(layers.length>=10,`${id} is drawn in steps`);
+  // Nested layers (no two pieces meet edge to edge, so no seams): the opacity at step k is the composite of layers 0..k.
+  let rest=1;const segs=layers.map(a=>{rest*=1-a;return Math.round((1-rest)*1e6)/1e6;});
   assert.equal(segs[segs.length-1],1,`${id} head is full`);
   assert.equal(segs[0],0.15,`${id} start is 15 %`);
   for(let i=1;i<segs.length;i++)assert.ok(segs[i]>segs[i-1],`${id} fades along the arc`);
   const step=segs[1]-segs[0];for(let i=2;i<segs.length;i++)assert.ok(Math.abs(segs[i]-segs[i-1]-step)<0.011,`${id} fade is linear`);
  }
+ // Owner b10-owner-167: each ring ends in one round bright head in its own colour, centred on the reading.
+ // D667 (restraint pass): the head has no halo around it.
+ for(const [id,tone] of [['cpu',TOKENS.ok],['memory',TOKENS.mid],['disk',TOKENS.ok]]){
+  const arc=all(area,n=>n.attrs['data-arc']===id)[0],head=all(arc,n=>n.attrs['data-head']!==undefined),halo=all(arc,n=>n.attrs['data-halo']!==undefined);
+  assert.equal(head.length,1,`${id} has one head`);assert.equal(halo.length,0,`D667: ${id} has no halo`);
+  assert.equal(head[0].tag,'circle');assert.equal(head[0].attrs.fill,tone,`${id} head wears the ring colour`);
+ }
+ // No glyph at the centre (D498: a plugin never wears the rocket): only a small light pivot dot where the sweep starts.
+ assert.equal(all(area,n=>n.tag==='path'&&n.attrs['stroke-linejoin']==='round').length,0,'no centre glyph');
+ const centre=all(area,n=>n.attrs['data-centre']!==undefined);assert.equal(centre.length,1);assert.equal(centre[0].tag,'circle');
+ // The sweep line is drawn over the rings so it stays visible, and is not hairline-thin.
+ const order=[...all(area,n=>n.attrs['data-arc']!==undefined||n.attrs['data-sweep']!==undefined)].map(n=>n.attrs['data-arc']??'sweep');
+ assert.equal(order[order.length-1],'sweep','the sweep is painted after every ring');
  const sweep=all(area,n=>n.attrs['data-sweep']!==undefined)[0];
+ assert.ok(Number(all(sweep,n=>n.tag==='line')[0].attrs['stroke-width'])>=1.2,'the sweep line is visible');
  assert.equal(sweep.attrs['data-sweep'],'memory','memory 81 % is higher than CPU 40 %');
  assert.equal(sweep.attrs['data-load'],'81');
  assert.equal(all(sweep,n=>n.tag==='line')[0].attrs.stroke,TOKENS.mid,'memory is amber, so is its sweep line');
  assert.equal(all(area,n=>n.attrs['data-arc']==='cpu')[0].attrs.stroke,TOKENS.ok,'the CPU ring keeps its own colour');
- assert.equal(all(area,n=>n.attrs['data-disc']!==undefined).length,1,'one tinted disc');
+ // D667: no tinted (glowing) disc behind the radar; the screen stays flat glass.
+ assert.equal(all(area,n=>n.attrs['data-disc']!==undefined).length,0,'D667: no tinted disc');
+ assert.equal(all(area,n=>n.tag==='radialGradient').length,0,'D667: no radial glow');
 });
 
 test('D465 the radar radius follows the column width, rows share the height, five rows incl. pressure, nothing dropped but side values',()=>{

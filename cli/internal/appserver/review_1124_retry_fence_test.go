@@ -4,6 +4,8 @@
 package appserver
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/quota"
+	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
 // macrevb-1218-5: a live retry snapshotted an owed Forget, waited for the reader lock outside
@@ -136,4 +139,143 @@ func TestReviewRetryCannotEraseARecoveredProfilesNewCapture(t *testing.T) {
 	if owed := owedScopes(t); len(owed) != 0 {
 		t.Fatal("authorized erasure still owed", owed)
 	}
+}
+
+// macrevd-1905-2: initialization must stay inside the native client's 30-second budget even
+// when each owed erase would independently spend two seconds waiting for a shared lock.
+func TestReview1905StartupBudgetWithOwedScopes(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("MODELPLAN_READERS", "automatic")
+	consent.SetReadOnlyProcess(false)
+	cache := filepath.Join(home, "cache")
+	observed := filepath.Join(cache, "observed")
+	if err := os.MkdirAll(observed, 0700); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(observed, "pace.lock")
+	if err := os.WriteFile(marker, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	state, err := consent.EnsureStore(consent.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var scopes []string
+	for _, d := range consent.Definitions() {
+		if d.Class != consent.Local && d.Requires == "" {
+			scopes = append(scopes, d.ID)
+		}
+	}
+	if len(scopes) < 16 {
+		t.Fatalf("need at least 16 scopes that take the observed locks, got %v", scopes)
+	}
+	scopes = scopes[:16]
+	receipt, err := consent.ApplyGrant(consent.Path(), consent.Grant{
+		RequestID: "startup-owed", ExpectStoreEpoch: state.StoreEpoch,
+		ExpectGeneration: state.Generation, ConsentTextVersion: consent.TextVersion, Deny: scopes,
+	}, consent.GrantHooks{Cleanup: func(string, bool) error { return consent.ErrBusy }})
+	if err != nil || len(receipt.CleanupPending) != len(scopes) {
+		t.Fatalf("expected %d owed scopes, got %+v, %v", len(scopes), receipt, err)
+	}
+
+	blocked := make(chan struct{}, 1)
+	config := reviewConfig(home, false, nil)
+	config.Cleanup = func(scope string, forget bool, guard consent.EraseGuard) error {
+		err := quota.EraseScopeGuarded(quota.Paths{Cache: cache}, scope, forget, guard)
+		if err != nil {
+			select {
+			case blocked <- struct{}{}:
+			default:
+			}
+		}
+		return err
+	}
+	start := time.Now()
+	backend, err := NewSharedBackend(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := startClient(t, Config{Backend: backend})
+	client.initialize(t)
+	if elapsed := time.Since(start); elapsed >= 30*time.Second {
+		t.Fatalf("initialize exceeded client budget with %d owed scopes: %s", len(scopes), elapsed)
+	}
+	select {
+	case <-blocked:
+	case <-time.After(10 * time.Second):
+		t.Fatal("cleanup never attempted the held lock")
+	}
+	if got := owedScopes(t); len(got) != len(scopes) {
+		t.Fatalf("blocked erasures must stay owed, got %v", got)
+	}
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for ; time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if len(owedScopes(t)) == 0 && !backend.cleanupBusy.Load() {
+			return
+		}
+	}
+	t.Fatalf("erasure still owed after releasing the marker: %v", owedScopes(t))
+}
+
+func TestLegacyCleanupRemainsVisibleWithDisabledConnection(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("MODELPLAN_READERS", "automatic")
+	consent.SetReadOnlyProcess(false)
+	file := consent.Path()
+	if _, err := consent.EnsureStore(file); err != nil {
+		t.Fatal(err)
+	}
+	if err := consent.Change(file, func(s *consent.State) error {
+		if err := consent.Set(s, "copilot", false, "", "", time.Now()); err != nil {
+			return err
+		}
+		s.Requests[consent.ReceiptKey(s.StoreEpoch, "legacy-revoke")] = consent.Receipt{
+			RequestHash:   strings.Repeat("a", 64),
+			Result:        json.RawMessage(`{"ok":false,"error":"cleanup_pending"}`),
+			PendingForget: []string{"copilot"},
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	paths := quota.Paths{Cache: filepath.Join(home, "cache"), ConnectionsFile: filepath.Join(home, "connections.json")}
+	if err := quota.SetConnection(paths.ConnectionsFile, quota.QuotaSource{Provider: "copilot", Backend: quota.BackendNative}); err != nil {
+		t.Fatal(err)
+	}
+	config := reviewConfig(home, false, nil)
+	config.Paths = func(a consent.Admission) quota.Paths {
+		p := paths
+		p.Admission = &a
+		return p
+	}
+	backend, err := NewSharedBackend(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertRow := func(want rows.Code) {
+		t.Helper()
+		view, err := backend.Get(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range view.Projection.Rows {
+			if row.ID == "copilot" {
+				if row.Reason.Code != want || len(row.Accounts) != 0 {
+					t.Fatalf("Copilot reason %q, accounts %d; want %q and no accounts", row.Reason.Code, len(row.Accounts), want)
+				}
+				return
+			}
+		}
+		t.Fatal("missing Copilot row")
+	}
+	assertRow(rows.CodeCleanupPending)
+	if err := consent.RetryCleanup(file, func(string, bool, consent.EraseGuard) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	assertRow(rows.CodeNotAdmitted)
 }

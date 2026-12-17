@@ -67,6 +67,25 @@ final class BridgeTests: XCTestCase {
     XCTAssertThrowsError(try state.accept(reply(load, "ready", 1, extra: ["yellowBelow": 60]), source: source))
     XCTAssertEqual(try state.accept(reply(load, "ready", 1), source: source), .ready)
   }
+  func testD667UnreadAcknowledgementRequiresActiveCurrentPageAndExactRecordIDs() throws {
+    let state = CockpitBridgeState(context: try context())
+    let load = try ready(state)
+    let ids = (0..<128).map { String(format: "%032x", $0) }
+    func action(_ envelope: String, _ sequence: Int, _ ids: [String]) throws -> String {
+      try reply(envelope, "action", sequence, extra: ["action": "unreadAck", "ids": ids])
+    }
+    _ = try state.setVisibility(.init(visible: true, occluded: false, key: false))
+    XCTAssertThrowsError(try state.accept(action(load, 2, ids), source: source))
+    _ = try state.setVisibility(.init(visible: true, occluded: false, key: true))
+    for invalid in [[], [ids[0], ids[0]], ids + [String(repeating: "b", count: 32)], ["local-caution"], [String(repeating: "A", count: 32)]] {
+      XCTAssertThrowsError(try state.accept(action(load, 2, invalid), source: source))
+    }
+    XCTAssertEqual(try state.accept(action(load, 2, ids), source: source), .action(.unreadAck(ids)))
+    XCTAssertThrowsError(try state.accept(action(load, 2, ids), source: source))
+    let clear = try state.clear()
+    XCTAssertThrowsError(try state.accept(action(clear, 3, ids), source: source))
+    XCTAssertThrowsError(try state.accept(action(load, 3, ids), source: source))
+  }
   func testActualSourceAndContextAreRequired() throws {
     let state = CockpitBridgeState(context: try context())
     let load = try state.load(.init(theme: .day, locale: .en, profile: .full), shell: .init(closed: false, attached: true, forcedClosed: false, tier: .tall))
@@ -357,15 +376,15 @@ final class BridgeTests: XCTestCase {
     _ = try state.setVisibility(.init(visible:true,occluded:false,key:true))
     let display=try state.display(fixture(),ticket:XCTUnwrap(state.queryTicket))
     _ = try state.accept(reply(display,"rendered",2),source:source)
-    let link=try XCTUnwrap(CockpitWebsiteLink(page:"plans",value:"openai"))
-    XCTAssertEqual(try state.accept(reply(load,"action",3,extra:["action":"openWebsite","page":"plans","value":"openai"]),source:source),.action(.openWebsite(link)))
-    XCTAssertEqual(link.url.absoluteString,"https://modelplan.ai/plans?seller=openai")
-    XCTAssertEqual(CockpitWebsiteLink(page:"effort",value:"gpt-6.1-sol")?.url.absoluteString,"https://modelplan.ai/effort?model=gpt-6.1-sol")
+    let link=try XCTUnwrap(CockpitWebsiteLink(page:"effort",value:"gpt-6.1-sol"))
+    XCTAssertEqual(try state.accept(reply(load,"action",3,extra:["action":"openWebsite","page":"effort","value":"gpt-6.1-sol"]),source:source),.action(.openWebsite(link)))
+    XCTAssertEqual(link.url.absoluteString,"https://modelplan.ai/effort?model=gpt-6.1-sol")
+    XCTAssertNil(CockpitWebsiteLink(page:"plans",value:"openai"),"the plans page is no longer a website link")
     XCTAssertEqual(CockpitWebsiteLink(page:"methodology",value:"effort-ladder")?.url.absoluteString,"https://modelplan.ai/methodology#effort-ladder")
     var sequence=4
-    for extra:[String:Any] in [["page":"home","value":"x"],["page":"plans","value":"a b"],["page":"plans","value":"https://evil.example"],
-                               ["page":"plans","value":String(repeating:"x",count:65)],["page":"plans"],["value":"x"],
-                               ["page":"plans","value":"x","url":"https://evil.example"]] {
+    for extra:[String:Any] in [["page":"home","value":"x"],["page":"effort","value":"a b"],["page":"effort","value":"https://evil.example"],
+                               ["page":"effort","value":String(repeating:"x",count:65)],["page":"effort"],["value":"x"],
+                               ["page":"effort","value":"x","url":"https://evil.example"]] {
       XCTAssertThrowsError(try state.accept(reply(load,"action",sequence,extra:extra.merging(["action":"openWebsite"]){$1}),source:source),"\(extra)")
       sequence += 1
     }
@@ -379,6 +398,18 @@ final class BridgeTests: XCTestCase {
     XCTAssertEqual(try state.accept(reply(load,"action",3,extra:["action":"openSettingsSubscriptions"]),source:source),.action(.openSettingsSubscriptions))
     XCTAssertThrowsError(try state.accept(reply(load,"action",4,extra:["action":"openSettingsSubscriptions","pane":"about"]),source:source),"no pane or URL crosses")
   }
+  func testRetryReadingsRequiresAnActiveDisplayAndNoPayload() throws {
+    let state=CockpitBridgeState(context:try context()),load=try ready(state)
+    _ = try state.setVisibility(.init(visible:true,occluded:false,key:true))
+    XCTAssertThrowsError(try state.accept(reply(load,"action",2,extra:["action":"retryReadings"]),source:source))
+    let display=try state.display(fixture(),ticket:XCTUnwrap(state.queryTicket))
+    _ = try state.accept(reply(display,"rendered",3),source:source)
+    XCTAssertThrowsError(try state.accept(reply(load,"action",4,extra:["action":"retryReadings","key":"all"]),source:source))
+    XCTAssertEqual(try state.accept(reply(load,"action",5,extra:["action":"retryReadings"]),source:source),.action(.retryReadings))
+    _ = try state.setVisibility(.init(visible:false,occluded:false,key:false))
+    XCTAssertThrowsError(try state.accept(reply(load,"action",6,extra:["action":"retryReadings"]),source:source))
+  }
+
   /// D532 option B: the gear's update lamp opens Settings on About through one fixed action with no payload.
   func testOpenSettingsUpdateIsAFixedActionWithNoPayload() throws {
     let state=CockpitBridgeState(context:try context()),load=try ready(state)
@@ -569,6 +600,61 @@ final class BridgeTests: XCTestCase {
     XCTAssertThrowsError(try state.accept(freshAction,source:source),"A valid new revision cannot revive retired display membership")
     state.dispose()
     XCTAssertThrowsError(try state.accept(action("all",6),source:source))
+  }
+
+  /// F05: while a clear blocks the page only a dismissal crosses the barrier (it carries no data), also from the view
+  /// revision before the clear; a revision the host never sent, another page, a Glance action on a Deck page, any other
+  /// action and a replay stay refused.
+  func testF05OnlyADismissalCrossesAClearBarrier() throws {
+    let state = CockpitBridgeState(context: try context()), load = try ready(state)
+    _ = try state.setVisibility(.init(visible: true, occluded: false, key: true))
+    _ = try state.clear()
+    XCTAssertTrue(state.blocked)
+    func act(_ name: String, _ sequence: Int, _ change: (inout [String: Any]) -> Void = { _ in }) throws -> String {
+      var body = try object(reply(load, "action", sequence, extra: ["action": name]))
+      body["requestId"] = UUID().uuidString; change(&body); return try encode(body)
+    }
+    XCTAssertThrowsError(try state.accept(act("openSettings", 3), source: source))
+    XCTAssertThrowsError(try state.accept(act("glanceDismiss", 3), source: source))
+    XCTAssertThrowsError(try state.accept(act("close", 3) { $0["viewRevision"] = "9" }, source: source))
+    XCTAssertThrowsError(try state.accept(act("close", 3) { $0["pageId"] = UUID().uuidString }, source: source))
+    XCTAssertEqual(try state.accept(act("close", 3), source: source), .action(.close))
+    XCTAssertThrowsError(try state.accept(act("close", 3), source: source), "a replay is refused")
+    XCTAssertTrue(state.blocked, "the barrier stays closed for data")
+    XCTAssertNil(state.queryTicket)
+  }
+
+  /// macrevb-1810-1 (F05): an old-revision dismissal is taken only from the exact pre-clear context and only while that
+  /// clear is pending; another context, an older revision and the pre-clear revision after either receipt (known or unknown
+  /// floor) are refused. On the unknown-floor waiting state a current-revision dismissal still closes.
+  func testF05AnOldRevisionDismissalIsTakenOnlyFromThePreClearContextWhileItsClearIsPending() throws {
+    for known in [false, true] {
+      let state = CockpitBridgeState(context: try context()), load = try ready(state)
+      _ = try state.setVisibility(.init(visible: true, occluded: false, key: true))
+      var sequence = 1
+      func close(_ from: String, _ change: (inout [String: Any]) -> Void = { _ in }) throws -> String {
+        sequence += 1
+        var body = try object(reply(from, "action", sequence, extra: ["action": "close"]))
+        body["requestId"] = UUID().uuidString; change(&body); return try encode(body)
+      }
+      // An earlier clear (known floor, same context) makes revision 0 older than the pre-clear revision 1.
+      let first = try state.clear(adopting: state.context)
+      sequence += 1; _ = try state.accept(reply(first, "cleared", sequence), source: source)
+      let next = try CockpitEngineContext(sessionID: UUID(), storeEpoch: "fixture-epoch-2", generation: 1)
+      let clear = try state.clear(adopting: known ? next : nil)
+      XCTAssertTrue(state.blocked)
+      XCTAssertThrowsError(try state.accept(close(load), source: source), "an older revision than the pre-clear one (known \(known))")
+      XCTAssertThrowsError(try state.accept(close(first) { $0["sessionId"] = UUID().uuidString }, source: source))
+      XCTAssertThrowsError(try state.accept(close(first) { $0["storeEpoch"] = "other-epoch" }, source: source))
+      XCTAssertThrowsError(try state.accept(close(first) { $0["generation"] = "2" }, source: source))
+      XCTAssertEqual(try state.accept(close(first), source: source), .action(.close), "the exact pre-clear context while pending")
+      sequence += 1; _ = try state.accept(reply(clear, "cleared", sequence), source: source)
+      XCTAssertThrowsError(try state.accept(close(first), source: source), "the pre-clear revision after the receipt (known \(known))")
+      if !known {
+        XCTAssertTrue(state.clearedAwaitingFloor)
+        XCTAssertEqual(try state.accept(close(clear), source: source), .action(.close), "the waiting state's own close")
+      }
+    }
   }
 
   /// G3-56: the page reports acknowledged cautions as an `ids` string array; the flat parser must carry it to an intent.

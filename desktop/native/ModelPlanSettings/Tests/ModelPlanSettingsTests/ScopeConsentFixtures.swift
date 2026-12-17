@@ -8,14 +8,14 @@ enum ScopeConsentFixtures {
     static let local = "gemini.local_history"
     static let gemini = "gemini.account_usage.saved_login"
     static let cursor = "cursor.account_usage.saved_login"
-    static func facts(grantedGemini: Bool = false, cursorDefault: Bool = false, retiredGemini: Bool = false, unknownGeminiRoute: Bool = false, deniedLocal: Bool = false) throws -> WireConsentFacts {
+    static func facts(grantedGemini: Bool = false, cursorDefault: Bool = false, retiredGemini: Bool = false, unknownGeminiRoute: Bool = false, deniedLocal: Bool = false, codexLocal: (state: String, cleanupPending: Bool)? = nil) throws -> WireConsentFacts {
         var root = URL(fileURLWithPath: #filePath).resolvingSymlinksInPath().deletingLastPathComponent()
         while root.path != "/", !FileManager.default.fileExists(atPath: root.appendingPathComponent("schema/app-cli/captures/WireConsentFacts.json").path) { root.deleteLastPathComponent() }
         let data = try Data(contentsOf: root.appendingPathComponent("schema/app-cli/captures/WireConsentFacts.json"))
         guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let capturedScopes = object["scopes"] as? [[String: Any]], let base = capturedScopes.first else { throw Failure.missingCapture }
         let specs = [(local, "gemini", "local_log", true), (gemini, "gemini", "saved_login_api", false), (cursor, "cursor", "saved_login_api", cursorDefault)]
-        let scopes = specs.map { id, tool, route, checked -> [String: Any] in
+        var scopes = specs.map { id, tool, route, checked -> [String: Any] in
             var value = base
             value["scope"] = id; value["tool"] = tool; value["route"] = route
             if id == gemini && unknownGeminiRoute { value["route"] = "future-route-canary" }
@@ -24,6 +24,14 @@ enum ScopeConsentFixtures {
             value["defaultCheck"] = checked; value["cleanupPending"] = false
             value.removeValue(forKey: "keychain"); value.removeValue(forKey: "disabledReason")
             return value
+        }
+        if let codexLocal {
+            var value = base
+            value["scope"] = "codex.local_history"; value["tool"] = "codex"; value["route"] = "local_log"
+            value["detected"] = true; value["retired"] = false; value["state"] = codexLocal.state
+            value["defaultCheck"] = true; value["cleanupPending"] = codexLocal.cleanupPending
+            value.removeValue(forKey: "keychain"); value.removeValue(forKey: "disabledReason")
+            scopes.append(value)
         }
         return try WireDecoder.decode(WireConsentFacts.self, from: JSONSerialization.data(withJSONObject: ["consentTextVersion": object["consentTextVersion"] as Any, "scopes": scopes]))
     }

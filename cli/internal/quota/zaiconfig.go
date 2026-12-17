@@ -21,7 +21,7 @@ type ZaiConfigSource struct {
 	Keychain *ZCodeKeychain `json:"-"`
 	// Resolved receives the account a read opened (ZCode sign-in route only) and returns the
 	// generation to file its result under, and whether it is the account the read was admitted for.
-	Resolved func(zcodeLogin) (string, bool) `json:"-"`
+	Resolved func(zcodeLogin) (generation, account string, same bool) `json:"-"`
 }
 type zaiConfigSourceKey struct{}
 
@@ -30,7 +30,13 @@ type zaiConfigSourceKey struct{}
 // the same provider lock/gate as any other Z.ai source. No new provider alias.
 func RefreshConfiguredZai(ctx context.Context, cache string, source ZaiConfigSource, now time.Time) ZaiConfigResult {
 	ctx = context.WithValue(ctx, zaiConfigSourceKey{}, source)
-	collectZaiConfig(ctx, nil, cache, now)
+	if _, blocked := zaiConfigAdmission(ctx); blocked == "" && cache != "" {
+		unlock, ok := lockFile(filepath.Join(cache, "observed", "native.lock"), now, 2*nativeTimeout)
+		if ok {
+			defer unlock()
+			collectZaiConfig(ctx, nil, cache, now)
+		}
+	}
 	return ReadZaiConfigCache(ctx, cache, now)
 }
 
@@ -211,7 +217,8 @@ func fetchZaiConfigKey(ctx context.Context, c *http.Client, now time.Time) (code
 	}
 	if source.Tool == zcodeLoginTool {
 		// D369: ZCode's sign-in. Its credential never leaves fetchZCodeLogin: no key is returned,
-		// so no subscription reference (a keyed hash) is derived from it or stored.
+		// so no subscription reference is derived from it. The reference (D632) is keyed on the
+		// account stamp the read resolved instead.
 		e := fetchZCodeLogin(ctx, c, source, now)
 		if e.Status != "ok" {
 			state := "upstream_changed"
@@ -230,6 +237,9 @@ func fetchZaiConfigKey(ctx context.Context, c *http.Client, now time.Time) (code
 		e.Plan = ""
 		return e, ""
 	}
+	if !zaiReadAdmitted(ctx) {
+		return codexbarEntry{Status: "error", ErrorCode: "consent_required", Error: zaiConfigNext("consent_required")}, ""
+	}
 	region, key, state, code := zaiConfiguredKeyCode(source)
 	if state != "" {
 		return codexbarEntry{Status: "error", ErrorCode: code, Error: zaiConfigNext(state)}, ""
@@ -247,7 +257,9 @@ func fetchZaiConfigKey(ctx context.Context, c *http.Client, now time.Time) (code
 		authorization = key
 	}
 	e := fetchZaiAuthorization(ctx, &client, region, key, authorization, now)
-	if e.Status != "ok" {
+	if e.Status == "ok" {
+		e.Region = region
+	} else {
 		// Existing parser messages can contain provider text; never propagate it.
 		state = "upstream_changed"
 		if strings.Contains(e.Error, "rejected") {

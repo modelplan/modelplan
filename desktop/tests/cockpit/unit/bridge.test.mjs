@@ -78,6 +78,7 @@ test('same-floor invalidation and a new session cannot revive old deliveries',()
 test('openWebsite carries a typed page and value, never a URL (CKP-MFD-24)',()=>{
   const f=fixture();
   for(const bad of [undefined,'plans','plans/','/openai','home/x','plans/a b','plans/a?b=1','https://evil.example/x','plans/'+'x'.repeat(65)])assert.equal(f.bridge.action('openWebsite',bad),false,String(bad));
+  assert.equal(f.bridge.action('openWebsite','plans/openai'),false,'the plans page is no longer a website link');
   assert.equal(f.bridge.action('openWebsite','methodology/effort-ladder'),true);
   const last=f.events.at(-1);assert.equal(last.action,'openWebsite');assert.equal(last.page,'methodology');assert.equal(last.value,'effort-ladder');assert.equal(last.url,undefined);
 });
@@ -427,6 +428,44 @@ test('WP-22 #1062: the host tells the page the enlarged field closed, strictly t
   f.bridge.view.fieldClosed=()=>{throw Error('view');};
   assert.equal(f.bridge.receive(f.send('fieldClosed',{}),source),false);assert.equal(f.bridge.lastReject,'fieldClosed.view');
   assert.notEqual(f.bridge.state,'unloaded');assert.equal(closed,1);
+});
+test('D695: the Glance offersDeck message is strictly typed, and the Glance actions are fixed names',()=>{
+  const f=fixture();const seen=[];f.bridge.view.glance=value=>seen.push(value);
+  assert.equal(f.bridge.receive(f.send('glance',{offersDeck:true}),source),true);assert.deepEqual(seen,[true]);
+  assert.equal(f.bridge.receive(f.send('glance',{offersDeck:'yes'}),source),false);assert.equal(f.bridge.lastReject,'glance.fields');
+  assert.equal(f.bridge.receive(f.send('glance',{}),source),false);
+  f.bridge.view.glance=()=>{throw Error('view');};
+  assert.equal(f.bridge.receive(f.send('glance',{offersDeck:false}),source),false);assert.equal(f.bridge.lastReject,'glance.view');
+  assert.notEqual(f.bridge.state,'unloaded');
+  for(const action of ['glanceToDeck','glanceEscape','glanceDismiss'])assert.equal(f.bridge.action(action),true);
+  assert.deepEqual(f.events.filter(e=>e.type==='action').map(e=>e.action),['glanceToDeck','glanceEscape','glanceDismiss']);
+  assert.equal(f.bridge.action('glanceOpen'),false);
+});
+test('Glance opens only an active, currently displayed member', () => {
+  const f = fixture();
+  const data = capture();
+  const key = data.subscriptions[0].subscriptionRef;
+  assert.equal(f.bridge.action('glanceOpenMember', key), false);
+  assert.equal(f.bridge.receive(f.send('display', { data }), source), true);
+  assert.equal(f.bridge.action('glanceOpenMember', 'all'), false);
+  assert.equal(f.bridge.action('glanceOpenMember', 'ffffffffffffffff'), false);
+  assert.equal(f.bridge.action('glanceOpenMember', key), true);
+  assert.equal(f.events.at(-1).key, key);
+  assert.equal(f.bridge.receive(f.send('visibility', { visible: false, occluded: false, key: false }), source), true);
+  assert.equal(f.bridge.action('glanceOpenMember', key), false);
+});
+test('Alerts Retry is a payload-free action from an active display', () => {
+  const f = fixture();
+  assert.equal(f.bridge.action('retryReadings'), false);
+  assert.equal(f.bridge.receive(f.send('display', { data: capture() }), source), true);
+  assert.equal(f.bridge.action('retryReadings', 'all'), false);
+  assert.equal(f.bridge.action('retryReadings'), true);
+  const [sent] = f.events.filter(e => e.type === 'action');
+  assert.equal(sent.action, 'retryReadings');
+  assert.equal('tool' in sent || 'key' in sent, false);
+  assert.equal(f.bridge.receive(f.send('visibility', { visible: false, occluded: false, key: false }), source), true);
+  assert.equal(f.bridge.action('retryReadings'), false);
+  assert.equal(f.events.filter(e => e.type === 'action').length, 1);
 });
 test('G3-96: reset events as CLI v0.5.59 emits them (kind, confirmedAt, confirmedAtBasis) are displayed, not rejected as data.schema',()=>{
   // Build 14d: the CLI sets kind on every reset event and a confirmation time on a confirmed one. Their schema nodes

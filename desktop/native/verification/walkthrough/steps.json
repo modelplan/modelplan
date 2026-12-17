@@ -58,12 +58,14 @@
           ]
         },
         {
-          "op": "click",
-          "target": "ax:firstRun.done"
+          "op": "press",
+          "by": "id",
+          "value": "firstRun.done"
         },
         {
-          "op": "wait",
-          "seconds": 1.5
+          "op": "awaitAbsent",
+          "target": "ax:firstRun.done",
+          "timeout": 20
         },
         {
           "op": "park"
@@ -83,12 +85,8 @@
     {
       "id": "widget-found",
       "title": "Widget starts expanded after first run",
-      "expected": "A fresh install shows the Quota Widget expanded after first run (D114, DOCK-3.1.1-02: auto-collapse is off by default), so the walk needs no Settings change and no Find Quota Widget. Later steps still turn Auto-Collapse on and off and use Find Quota Widget on purpose.",
+      "expected": "A fresh install shows the Quota Gauges expanded after first run (D114, DOCK-3.1.1-02: auto-collapse is off by default), so the walk needs no Settings change and no Find Quota Gauges. Later steps still turn Auto-Collapse on and off and use Find Quota Gauges on purpose. No key is sent here: the tour invite (D641) can already be up, and Esc is its Skip tour key.",
       "actions": [
-        {
-          "op": "key",
-          "name": "escape"
-        },
         {
           "op": "park"
         },
@@ -108,17 +106,16 @@
       ]
     },
     {
-      "id": "widget-rest",
-      "title": "Widget at rest",
-      "expected": "Rings, gauges and percentages at rest. Pointer away from the widget.",
-      "prototype": "dock study prototype, rest state",
+      "id": "tour-invite-skipped",
+      "title": "Tour invite skipped",
+      "expected": "After the first widget the tour asks once; Skip ends it for good, so the hint steps that follow are not held back.",
+      "requires": [
+        "widget-found"
+      ],
       "actions": [
         {
-          "op": "dismissHints"
-        },
-        {
           "op": "await",
-          "target": "ax^:dock.subscription.",
+          "target": "ax:tour.skipInvite",
           "timeout": 20
         },
         {
@@ -126,69 +123,118 @@
         },
         {
           "op": "wait",
-          "seconds": 2
+          "seconds": 0.5
         },
         {
-          "op": "mirrorPixels"
-        }
-      ],
-      "shot": {
-        "crop": "window-of:ax:dock.grip.0",
-        "window": "window-of:ax:dock.grip.0"
-      },
-      "checks": [
-        {
-          "exists": "ax^:dock.subscription."
+          "op": "press",
+          "by": "id",
+          "value": "tour.skipInvite"
         },
         {
-          "nonblank": "window-of:ax:dock.grip.0"
-        }
-      ]
-    },
-    {
-      "id": "widget-hover",
-      "title": "Widget hover and magnify",
-      "expected": "The ring under the pointer magnifies; the others stay put.",
-      "prototype": "dock study prototype, hover state",
-      "requires": [
-        "widget-rest"
-      ],
-      "actions": [
+          "op": "wait",
+          "seconds": 1
+        },
         {
-          "op": "hover",
-          "target": "ax^:dock.subscription.",
-          "seconds": 1.2
-        }
-      ],
-      "shot": {
-        "crop": "window-of:ax:dock.grip.0",
-        "window": "window-of:ax:dock.grip.0"
-      },
-      "checks": [
-        {
-          "exists": "ax^:dock.subscription."
-        }
-      ]
-    },
-    {
-      "id": "ring-card-map",
-      "title": "Card per ring",
-      "expected": "Pointing at each painted ring opens that ring's own card. The manifest also records what opens at the frame the app reports.",
-      "requires": [
-        "widget-rest"
-      ],
-      "actions": [
-        {
-          "op": "ringCardMap"
+          "op": "park"
         }
       ],
       "shot": {},
+      "checks": [
+        {
+          "absent": "ax:tour.skipInvite"
+        }
+      ],
+      "requirement": "D641"
+    },
+    {
+      "id": "widget-rest",
+      "title": "TE Widget at rest",
+      "expected": "The top key and quota tiles are visible with the pointer parked and the hover card closed.",
+      "prototype": "TE Widget",
+      "actions": [
+        {
+          "op": "dismissHints"
+        },
+        {
+          "op": "await",
+          "target": "ax^:dock.subscription.",
+          "timeout": 12
+        },
+        {
+          "op": "park"
+        },
+        {
+          "op": "wait",
+          "seconds": 1
+        }
+      ],
+      "shot": {
+        "crop": "window-of:ax:dock.ignition",
+        "window": "window-of:ax:dock.ignition"
+      },
+      "checks": [
+        {
+          "opened": "ax:dock.ignition"
+        },
+        {
+          "opened": "ax^:dock.subscription."
+        },
+        {
+          "absent": "ax:dock.card.text.name"
+        },
+        {
+          "nonblank": "window-of:ax:dock.ignition"
+        }
+      ],
+      "d766State": "widget-rest"
+    },
+    {
+      "id": "widget-hover",
+      "title": "TE tile hover",
+      "expected": "Hover opens the TE card for the first quota tile.",
+      "prototype": "TE Widget",
+      "requires": [
+        "widget-rest"
+      ],
+      "actions": [
+        {
+          "op": "hoverTile",
+          "index": 0
+        }
+      ],
+      "shot": {
+        "crop": "window-of:ax:dock.card.text.name",
+        "window": "window-of:ax:dock.card.text.name"
+      },
+      "checks": [
+        {
+          "cardNamed": true
+        }
+      ],
+      "d766State": "widget-hover"
+    },
+    {
+      "id": "tile-card-map",
+      "title": "Tile-to-card accessibility map",
+      "expected": "Pointing at each reported tile frame shows that tile’s own card.",
+      "requires": [
+        "widget-rest"
+      ],
+      "actions": [
+        {
+          "op": "tileCardMap"
+        }
+      ],
+      "shot": {
+        "crop": "window-of:ax:dock.ignition",
+        "window": "window-of:ax:dock.ignition"
+      },
       "checks": []
     },
     {
       "id": "drag-carry",
-      "title": "Drag, carried",
-      "expected": "While carried the widget follows the pointer; no click-through outline shows.",
+      "title": "Carry the TE Widget",
+      "expected": "Drag from the painted band between the top key and first tile. The widget follows the pointer.",
       "requires": [
         "widget-rest"
       ],
@@ -198,51 +244,60 @@
         },
         {
           "op": "wait",
-          "seconds": 1.5
+          "seconds": 1
         },
         {
           "op": "assertAbsent",
-          "target": "ax^:dock.card."
+          "target": "ax:dock.card.text.name"
         },
         {
           "op": "remember",
-          "target": "window-of:ax:dock.grip.0"
+          "target": "window-of:ax:dock.ignition"
         },
         {
           "op": "dragStart",
-          "target": "ax:dock.grip.0"
+          "target": "window-of:ax:dock.ignition",
+          "offset": [
+            0.5,
+            24
+          ]
         },
         {
           "op": "dragTo",
           "point": [
             0.5,
             0.5
-          ],
-          "seconds": 1.0
+          ]
         },
         {
           "op": "wait",
           "seconds": 0.5
         }
       ],
-      "shot": {},
-      "checks": []
+      "shot": {
+        "crop": "window-of:ax:dock.ignition",
+        "window": "window-of:ax:dock.ignition"
+      },
+      "checks": [
+        {
+          "moved": "window-of:ax:dock.ignition"
+        }
+      ]
     },
     {
       "id": "drag-snap",
       "title": "Drag and snap",
       "expected": "Released near the left edge, the widget snaps to that edge. No card is open.",
       "requires": [
-        "widget-rest"
+        "drag-carry"
       ],
       "actions": [
         {
           "op": "dragTo",
           "point": [
-            0.04,
+            0.01,
             0.5
-          ],
-          "seconds": 1.0
+          ]
         },
         {
           "op": "dragEnd"
@@ -260,434 +315,43 @@
         }
       ],
       "shot": {
-        "crop": "window-of:ax:dock.grip.0"
+        "crop": "window-of:ax:dock.ignition",
+        "window": "window-of:ax:dock.ignition"
       },
       "checks": [
         {
-          "moved": "window-of:ax:dock.grip.0"
+          "moved": "window-of:ax:dock.ignition"
         },
         {
-          "absent": "ax^:dock.card."
-        }
-      ]
-    },
-    {
-      "id": "widget-size-S",
-      "title": "Quota Widget size S",
-      "expected": "Settings > Quota Widget size S resizes the widget; the visual comparison reads its window shot against the prototype's S widget. Taken right after the drag-snap, while all five synthetic rings are still there and the widget is docked on the left edge like the prototype.",
-      "requires": [
-        "drag-snap"
-      ],
-      "actions": [
-        {
-          "op": "when",
-          "absent": "ax:settings.sidebar",
-          "then": [
-            {
-              "op": "click",
-              "target": "status-item",
-              "button": "right"
-            },
-            {
-              "op": "wait",
-              "seconds": 1.2
-            },
-            {
-              "op": "press",
-              "by": "title",
-              "value": "Settings…"
-            },
-            {
-              "op": "await",
-              "target": "ax:settings.sidebar",
-              "timeout": 15
-            }
-          ]
+          "leftEdge": "window-of:ax:dock.ignition"
         },
         {
-          "op": "when",
-          "absent": "ax:settings.size",
-          "then": [
-            {
-              "op": "click",
-              "target": "ax:settings.pane.dock"
-            },
-            {
-              "op": "await",
-              "target": "ax:settings.size",
-              "timeout": 5
-            }
-          ]
-        },
-        {
-          "op": "press",
-          "by": "id",
-          "value": "settings.size"
-        },
-        {
-          "op": "wait",
-          "seconds": 0.6
-        },
-        {
-          "op": "press",
-          "by": "title",
-          "value": "S"
-        },
-        {
-          "op": "wait",
-          "seconds": 2
-        },
-        {
-          "op": "park"
-        },
-        {
-          "op": "wait",
-          "seconds": 1
-        }
-      ],
-      "shot": {
-        "crop": "window-of:ax:dock.grip.0",
-        "window": "window-of:ax:dock.grip.0"
-      },
-      "checks": [
-        {
-          "exists": "ax:dock.grip.0"
-        }
-      ]
-    },
-    {
-      "id": "widget-size-L",
-      "title": "Quota Widget size L",
-      "expected": "Settings > Quota Widget size L resizes the widget; the visual comparison reads its window shot against the prototype's L widget.",
-      "requires": [
-        "drag-snap"
-      ],
-      "actions": [
-        {
-          "op": "when",
-          "absent": "ax:settings.size",
-          "then": [
-            {
-              "op": "click",
-              "target": "ax:settings.pane.dock"
-            },
-            {
-              "op": "await",
-              "target": "ax:settings.size",
-              "timeout": 5
-            }
-          ]
-        },
-        {
-          "op": "press",
-          "by": "id",
-          "value": "settings.size"
-        },
-        {
-          "op": "wait",
-          "seconds": 0.6
-        },
-        {
-          "op": "press",
-          "by": "title",
-          "value": "L"
-        },
-        {
-          "op": "wait",
-          "seconds": 2
-        },
-        {
-          "op": "park"
-        },
-        {
-          "op": "wait",
-          "seconds": 1
-        }
-      ],
-      "shot": {
-        "crop": "window-of:ax:dock.grip.0",
-        "window": "window-of:ax:dock.grip.0"
-      },
-      "checks": [
-        {
-          "exists": "ax:dock.grip.0"
-        }
-      ]
-    },
-    {
-      "id": "widget-size-M",
-      "title": "Quota Widget size back to M",
-      "expected": "Settings > Quota Widget size M restores the default widget.",
-      "requires": [
-        "drag-snap"
-      ],
-      "actions": [
-        {
-          "op": "when",
-          "absent": "ax:settings.size",
-          "then": [
-            {
-              "op": "click",
-              "target": "ax:settings.pane.dock"
-            },
-            {
-              "op": "await",
-              "target": "ax:settings.size",
-              "timeout": 5
-            }
-          ]
-        },
-        {
-          "op": "press",
-          "by": "id",
-          "value": "settings.size"
-        },
-        {
-          "op": "wait",
-          "seconds": 0.6
-        },
-        {
-          "op": "press",
-          "by": "title",
-          "value": "M"
-        },
-        {
-          "op": "wait",
-          "seconds": 2
-        },
-        {
-          "op": "park"
-        },
-        {
-          "op": "wait",
-          "seconds": 1
-        },
-        {
-          "op": "press",
-          "by": "subrole",
-          "value": "AXCloseButton",
-          "within": "settings.sidebar"
-        },
-        {
-          "op": "wait",
-          "seconds": 1
-        }
-      ],
-      "shot": {},
-      "checks": [
-        {
-          "exists": "ax:dock.grip.0"
-        }
-      ]
-    },
-    {
-      "id": "status-menu-right",
-      "title": "Status menu, right click",
-      "expected": "Right click shows the status menu with Show Quota Widget, Open Cockpit, Help, Settings and Quit.",
-      "actions": [
-        {
-          "op": "click",
-          "target": "status-item",
-          "button": "right"
-        },
-        {
-          "op": "wait",
-          "seconds": 1.2
-        }
-      ],
-      "shot": {},
-      "checks": [
-        {
-          "opened": "ax:status.help"
-        }
-      ]
-    },
-    {
-      "id": "first-use-hint",
-      "title": "First-use hint",
-      "expected": "Turning the widget off from the status menu shows the hint at the menu bar icon telling how to get it back.",
-      "requires": [
-        "status-menu-right"
-      ],
-      "actions": [
-        {
-          "op": "click",
-          "target": "status-item",
-          "button": "right"
-        },
-        {
-          "op": "wait",
-          "seconds": 1.2
-        },
-        {
-          "op": "press",
-          "by": "id",
-          "value": "status.showQuotaWidget"
-        },
-        {
-          "op": "park"
-        },
-        {
-          "op": "awaitNewWindow",
-          "timeout": 12
-        },
-        {
-          "op": "wait",
-          "seconds": 1
-        }
-      ],
-      "shot": {},
-      "checks": [
-        {
-          "absent": "ax:dock.grip.0"
-        }
-      ]
-    },
-    {
-      "id": "widget-shown-again",
-      "title": "Widget shown again",
-      "expected": "Show Quota Widget brings the widget back at its snapped place.",
-      "requires": [
-        "status-menu-right"
-      ],
-      "actions": [
-        {
-          "op": "key",
-          "name": "escape"
-        },
-        {
-          "op": "click",
-          "target": "status-item",
-          "button": "right"
-        },
-        {
-          "op": "wait",
-          "seconds": 1.2
-        },
-        {
-          "op": "press",
-          "by": "id",
-          "value": "status.showQuotaWidget"
-        },
-        {
-          "op": "wait",
-          "seconds": 2
-        },
-        {
-          "op": "park"
-        },
-        {
-          "op": "wait",
-          "seconds": 1
-        }
-      ],
-      "shot": {
-        "crop": "window-of:ax:dock.grip.0"
-      },
-      "checks": [
-        {
-          "exists": "ax:dock.grip.0"
-        },
-        {
-          "matches": {
-            "step": "drag-snap",
-            "max": 0.005
-          }
-        }
-      ]
-    },
-    {
-      "id": "help-map",
-      "title": "Help map from the status menu",
-      "expected": "Help in the status menu draws the help map over the visible widget; every note is on screen and readable to its end.",
-      "requires": [
-        "widget-shown-again"
-      ],
-      "actions": [
-        {
-          "op": "click",
-          "target": "status-item",
-          "button": "right"
-        },
-        {
-          "op": "wait",
-          "seconds": 1.2
-        },
-        {
-          "op": "click",
-          "target": "ax:status.help"
-        },
-        {
-          "op": "park"
-        },
-        {
-          "op": "wait",
-          "seconds": 2.5
-        }
-      ],
-      "shot": {},
-      "checks": [
-        {
-          "exists": "ax:help.map.header"
-        },
-        {
-          "allOnScreen": "ax^:help.map."
-        }
-      ],
-      "requirement": "G3-12"
-    },
-    {
-      "id": "help-map-dismissed",
-      "title": "Help map dismissed",
-      "expected": "Escape closes the help map.",
-      "requires": [
-        "help-map"
-      ],
-      "actions": [
-        {
-          "op": "key",
-          "name": "escape"
-        },
-        {
-          "op": "wait",
-          "seconds": 1.5
-        },
-        {
-          "op": "park"
-        },
-        {
-          "op": "wait",
-          "seconds": 1
-        }
-      ],
-      "shot": {},
-      "checks": [
-        {
-          "absent": "ax:help.map.header"
+          "absent": "ax:dock.card.text.name"
         }
       ]
     },
     {
       "id": "widget-collapse",
-      "title": "Widget collapsed to the sliver",
-      "expected": "Auto-Collapse from the widget's right-click menu folds the widget into the edge sliver once the pointer leaves. A ring at 0% must be obvious on the sliver (the prototype glows red).",
-      "prototype": "dock study prototype, collapsed sliver",
+      "title": "TE Widget collapsed to the sliver",
+      "expected": "Auto-Collapse in the widget menu folds the tiles into the visible edge sliver.",
+      "prototype": "TE Widget",
       "requires": [
-        "widget-shown-again"
+        "widget-rest"
       ],
       "actions": [
         {
           "op": "remember",
-          "target": "window-of:ax:dock.grip.0"
+          "target": "window-of:ax:dock.ignition"
         },
         {
           "op": "click",
-          "target": "ax:dock.grip.0",
+          "target": "ax:dock.ignition",
           "button": "right"
         },
         {
-          "op": "wait",
-          "seconds": 1.2
+          "op": "await",
+          "target": "ax:dock.menu.autoCollapse",
+          "timeout": 12
         },
         {
           "op": "press",
@@ -698,46 +362,58 @@
           "op": "park"
         },
         {
-          "op": "wait",
-          "seconds": 3
+          "op": "await",
+          "target": "ax:dock.sliver",
+          "timeout": 12
         }
       ],
       "shot": {
-        "crop": "remembered",
-        "window": "remembered"
+        "crop": "window-of:ax:dock.sliver",
+        "window": "window-of:ax:dock.sliver"
       },
       "checks": [
         {
-          "collapsed": "window-of:ax:dock.grip.0"
+          "opened": "ax:dock.sliver"
+        },
+        {
+          "absent": "ax^:dock.subscription."
         }
-      ]
+      ],
+      "d766State": "widget-collapse"
     },
     {
       "id": "widget-reveal",
       "title": "Widget revealed from the sliver",
       "expected": "Pointing at the sliver brings the whole widget back at its snapped place.",
-      "prototype": "dock study prototype, reveal",
+      "prototype": "TE Widget",
       "requires": [
         "widget-collapse"
       ],
       "actions": [
         {
-          "op": "hoverRemembered",
-          "at": [
-            0.03,
-            0.5
-          ],
+          "op": "hover",
+          "target": "ax:dock.sliver",
           "seconds": 2
+        },
+        {
+          "op": "await",
+          "target": "ax^:dock.subscription.",
+          "timeout": 12
         }
       ],
       "shot": {
-        "crop": "window-of:ax:dock.grip.0"
+        "crop": "window-of:ax:dock.ignition",
+        "window": "window-of:ax:dock.ignition"
       },
       "checks": [
         {
-          "exists": "ax:dock.grip.0"
+          "sameFrame": "window-of:ax:dock.ignition"
+        },
+        {
+          "opened": "ax^:dock.subscription."
         }
-      ]
+      ],
+      "d766State": "widget-reveal"
     },
     {
       "id": "widget-collapse-off",
@@ -749,12 +425,13 @@
       "actions": [
         {
           "op": "click",
-          "target": "ax:dock.grip.0",
+          "target": "ax:dock.ignition",
           "button": "right"
         },
         {
-          "op": "wait",
-          "seconds": 1.2
+          "op": "await",
+          "target": "ax:dock.menu.autoCollapse",
+          "timeout": 12
         },
         {
           "op": "press",
@@ -770,172 +447,40 @@
         }
       ],
       "shot": {
-        "crop": "window-of:ax:dock.grip.0"
+        "crop": "window-of:ax:dock.ignition",
+        "window": "window-of:ax:dock.ignition"
       },
       "checks": [
         {
-          "exists": "ax:dock.grip.0"
-        }
-      ]
-    },
-    {
-      "id": "widget-out-again",
-      "title": "Widget out again after the collapse steps",
-      "expected": "Recovery, not a feature check: when the collapse steps leave the widget folded (build 14: the widget menu can close before Auto-Collapse is pressed), Auto-Collapse is turned off in Settings and Find Quota Widget brings it out, so the card, cockpit and size steps still see the whole widget.",
-      "actions": [
-        {
-          "op": "key",
-          "name": "escape"
+          "opened": "ax^:dock.subscription."
         },
         {
-          "op": "park"
-        },
-        {
-          "op": "wait",
-          "seconds": 1
-        },
-        {
-          "op": "when",
-          "absent": "ax^:dock.subscription.",
-          "then": [
-            {
-              "op": "key",
-              "name": "escape"
-            },
-            {
-              "op": "click",
-              "target": "status-item",
-              "button": "right"
-            },
-            {
-              "op": "wait",
-              "seconds": 1.2
-            },
-            {
-              "op": "when",
-              "present": "ax:status.findQuotaWidget",
-              "then": [
-                {
-                  "op": "press",
-                  "by": "title",
-                  "value": "Settings…"
-                },
-                {
-                  "op": "await",
-                  "target": "ax:settings.sidebar",
-                  "timeout": 15
-                },
-                {
-                  "op": "click",
-                  "target": "ax:settings.pane.dock"
-                },
-                {
-                  "op": "await",
-                  "target": "ax:settings.autoHide",
-                  "timeout": 5
-                },
-                {
-                  "op": "when",
-                  "then": [
-                    {
-                      "op": "press",
-                      "by": "id",
-                      "value": "settings.autoHide"
-                    },
-                    {
-                      "op": "wait",
-                      "seconds": 0.6
-                    },
-                    {
-                      "op": "press",
-                      "by": "title",
-                      "value": "Off"
-                    },
-                    {
-                      "op": "wait",
-                      "seconds": 1.5
-                    }
-                  ],
-                  "equals": {
-                    "target": "ax:settings.autoHide",
-                    "value": "On"
-                  }
-                },
-                {
-                  "op": "click",
-                  "target": "subrole:AXCloseButton"
-                },
-                {
-                  "op": "wait",
-                  "seconds": 1
-                },
-                {
-                  "op": "click",
-                  "target": "status-item",
-                  "button": "right"
-                },
-                {
-                  "op": "wait",
-                  "seconds": 1.2
-                },
-                {
-                  "op": "press",
-                  "by": "id",
-                  "value": "status.findQuotaWidget"
-                },
-                {
-                  "op": "await",
-                  "target": "ax^:dock.subscription.",
-                  "timeout": 10
-                }
-              ]
-            },
-            {
-              "op": "key",
-              "name": "escape"
-            },
-            {
-              "op": "park"
-            },
-            {
-              "op": "wait",
-              "seconds": 3
-            }
-          ]
-        }
-      ],
-      "shot": {},
-      "checks": [
-        {
-          "exists": "ax^:dock.subscription."
+          "absent": "ax:dock.sliver"
         }
       ]
     },
     {
       "id": "popup-card",
-      "title": "Popup card",
-      "expected": "A click on the top ring opens its card with the synthetic windows and reset times.",
-      "prototype": "dock study prototype, card",
+      "title": "First tile’s hover card",
+      "expected": "Hover the first tile to show its quota windows and reset times.",
+      "prototype": "TE Widget",
       "requires": [
-        "widget-rest"
+        "widget-rest",
+        "widget-collapse-off"
       ],
       "actions": [
         {
-          "op": "clickRing",
+          "op": "hoverTile",
           "index": 0
-        },
-        {
-          "op": "wait",
-          "seconds": 1.5
         }
       ],
       "shot": {
-        "crop": "window-of:ax^:dock.card.",
-        "window": "window-of:ax^:dock.card."
+        "crop": "window-of:ax:dock.card.text.name",
+        "window": "window-of:ax:dock.card.text.name"
       },
       "checks": [
         {
-          "exists": "ax^:dock.card."
+          "opened": "ax:dock.card.text.name"
         },
         {
           "cardNamed": true
@@ -943,29 +488,55 @@
       ]
     },
     {
-      "id": "card-third-ring",
-      "title": "Card of the third ring",
-      "expected": "With a card open, a click on the third ring shows the third ring's own card (G3-14).",
+      "id": "d-card-second",
+      "profiles": [
+        "dogfood"
+      ],
+      "title": "Second tile’s hover card",
+      "expected": "Move to the GLM tile to show its own plan and reset readings.",
+      "prototype": "TE Widget",
       "requires": [
         "popup-card"
       ],
       "actions": [
         {
-          "op": "clickRing",
-          "index": 2
-        },
-        {
-          "op": "wait",
-          "seconds": 1.5
+          "op": "hoverTile",
+          "index": 1
         }
       ],
       "shot": {
-        "crop": "window-of:ax^:dock.card.",
-        "window": "window-of:ax^:dock.card."
+        "crop": "window-of:ax:dock.card.text.name",
+        "window": "window-of:ax:dock.card.text.name"
       },
       "checks": [
         {
-          "exists": "ax^:dock.card."
+          "opened": "ax:dock.card.text.name"
+        },
+        {
+          "cardNamed": true
+        }
+      ]
+    },
+    {
+      "id": "card-third-tile",
+      "title": "Third tile’s hover card",
+      "expected": "Move to the third synthetic tile to show its own quota card.",
+      "requires": [
+        "popup-card"
+      ],
+      "actions": [
+        {
+          "op": "hoverTile",
+          "index": 2
+        }
+      ],
+      "shot": {
+        "crop": "window-of:ax:dock.card.text.name",
+        "window": "window-of:ax:dock.card.text.name"
+      },
+      "checks": [
+        {
+          "opened": "ax:dock.card.text.name"
         },
         {
           "cardNamed": true
@@ -976,7 +547,7 @@
     {
       "id": "card-pointer-away",
       "title": "Card closes when the pointer leaves",
-      "expected": "An unpinned card closes once the pointer has left the widget and the card (G3-14).",
+      "expected": "The hover card closes when the pointer leaves the tile.",
       "requires": [
         "popup-card"
       ],
@@ -999,32 +570,34 @@
     },
     {
       "id": "card-empty-quota",
-      "title": "Card of a ring at 0%",
-      "expected": "The card of a subscription with no quota left says so plainly; compare with the prototype's exhausted state.",
-      "prototype": "dock study prototype, card, exhausted",
+      "title": "Exhausted tile’s hover card",
+      "expected": "Hover the exhausted tile to show the TE used-up conclusion.",
+      "prototype": "TE Widget",
       "requires": [
         "widget-rest"
       ],
       "actions": [
         {
-          "op": "clickRing",
+          "op": "hoverTile",
           "target": "ax^:dock.subscription.declared:synthetic-empty"
-        },
-        {
-          "op": "wait",
-          "seconds": 1.5
         }
       ],
       "shot": {
-        "crop": "window-of:ax^:dock.card.",
-        "window": "window-of:ax^:dock.card."
+        "crop": "window-of:ax:dock.card.text.name",
+        "window": "window-of:ax:dock.card.text.name"
       },
       "checks": [
         {
-          "exists": "ax^:dock.card."
+          "opened": "ax:dock.card.text.name"
         },
         {
           "cardNamed": true
+        },
+        {
+          "valueIs": {
+            "target": "ax:dock.card.text.te.conclusion",
+            "value": "Used up"
+          }
         }
       ]
     },
@@ -1052,769 +625,1219 @@
       ]
     },
     {
-      "id": "cockpit-open",
-      "title": "Cockpit open from a left click",
-      "expected": "Left click on the status item opens the cockpit (owner test build).",
-      "prototype": "desktop/cockpit/study/rocket-r1",
+      "id": "d-freshen",
+      "profiles": [
+        "dogfood"
+      ],
+      "title": "Refresh seeded live Codex sessions",
+      "expected": "After the live rollouts are refreshed, the observer counts the seeded GPT-6.1 Sol turn and records its medium effort.",
       "actions": [
         {
-          "op": "click",
-          "target": "status-item"
+          "op": "freshenSessions",
+          "model": "gpt-6.1-sol",
+          "effort": "medium"
+        }
+      ],
+      "shot": {},
+      "checks": []
+    },
+    {
+      "id": "cockpit-open",
+      "title": "Open the Deck from the widget top key",
+      "expected": "The widget top key opens the Deck. The first-open guide appears before the quota page.",
+      "prototype": "TE Deck",
+      "actions": [
+        {
+          "op": "toggleCockpit",
+          "want": "open"
         },
         {
           "op": "await",
-          "target": "label:ModelPlan Cockpit",
+          "target": "window:ModelPlan",
           "timeout": 25,
           "timed": true
         },
         {
-          "op": "wait",
-          "seconds": 6
+          "op": "await",
+          "target": "label:Enter Start",
+          "timeout": 20
         },
         {
           "op": "park"
-        },
-        {
-          "op": "wait",
-          "seconds": 1
         }
       ],
       "shot": {
-        "crop": "label:ModelPlan Cockpit",
-        "window": "label:ModelPlan Cockpit"
+        "crop": "window:ModelPlan",
+        "window": "window:ModelPlan"
       },
       "checks": [
         {
-          "exists": "label:ModelPlan Cockpit"
+          "opened": "label:Enter Start"
         },
         {
           "absent": "value:Cockpit unavailable"
         },
         {
-          "nonblank": "label:ModelPlan Cockpit"
+          "nonblank": "window:ModelPlan"
         }
       ],
       "requirement": "G3-40, G3-42"
+    },
+    {
+      "id": "tour-1",
+      "title": "TE Deck tour introduction",
+      "expected": "The first Deck open shows the introduction to the six-page guide.",
+      "requires": [
+        "cockpit-open"
+      ],
+      "actions": [
+        {
+          "op": "await",
+          "target": "label:Enter Start",
+          "timeout": 12
+        },
+        {
+          "op": "park"
+        }
+      ],
+      "shot": {
+        "crop": "window:ModelPlan",
+        "window": "window:ModelPlan"
+      },
+      "checks": [
+        {
+          "opened": "label:Enter Start"
+        },
+        {
+          "opened": "label:Esc For later"
+        }
+      ],
+      "requirement": "D641"
+    },
+    {
+      "id": "tour-2",
+      "title": "TE Deck tour: Subscription keys",
+      "expected": "The tour advances to subscription keys.",
+      "requires": [
+        "tour-1"
+      ],
+      "actions": [
+        {
+          "op": "click",
+          "target": "label:Enter Start"
+        },
+        {
+          "op": "await",
+          "target": "label^:1 / 5 · ",
+          "timeout": 12
+        },
+        {
+          "op": "park"
+        }
+      ],
+      "shot": {
+        "crop": "window:ModelPlan",
+        "window": "window:ModelPlan"
+      },
+      "checks": [
+        {
+          "opened": "label^:1 / 5 · "
+        }
+      ],
+      "requirement": "D641"
+    },
+    {
+      "id": "tour-3",
+      "title": "TE Deck tour: Page keys",
+      "expected": "The tour advances to page keys.",
+      "requires": [
+        "tour-2"
+      ],
+      "actions": [
+        {
+          "op": "click",
+          "target": "label:→ Next"
+        },
+        {
+          "op": "await",
+          "target": "label^:2 / 5 · ",
+          "timeout": 12
+        },
+        {
+          "op": "park"
+        }
+      ],
+      "shot": {
+        "crop": "window:ModelPlan",
+        "window": "window:ModelPlan"
+      },
+      "checks": [
+        {
+          "opened": "label^:2 / 5 · "
+        }
+      ],
+      "requirement": "D641"
+    },
+    {
+      "id": "tour-4",
+      "title": "TE Deck tour: Comparison knob",
+      "expected": "The tour advances to comparison knob.",
+      "requires": [
+        "tour-3"
+      ],
+      "actions": [
+        {
+          "op": "click",
+          "target": "label:→ Next"
+        },
+        {
+          "op": "await",
+          "target": "label^:3 / 5 · ",
+          "timeout": 12
+        },
+        {
+          "op": "park"
+        }
+      ],
+      "shot": {
+        "crop": "window:ModelPlan",
+        "window": "window:ModelPlan"
+      },
+      "checks": [
+        {
+          "opened": "label^:3 / 5 · "
+        }
+      ],
+      "requirement": "D641"
+    },
+    {
+      "id": "tour-5",
+      "title": "TE Deck tour: Time tape",
+      "expected": "The tour advances to time tape.",
+      "requires": [
+        "tour-4"
+      ],
+      "actions": [
+        {
+          "op": "click",
+          "target": "label:→ Next"
+        },
+        {
+          "op": "await",
+          "target": "label^:4 / 5 · ",
+          "timeout": 12
+        },
+        {
+          "op": "park"
+        }
+      ],
+      "shot": {
+        "crop": "window:ModelPlan",
+        "window": "window:ModelPlan"
+      },
+      "checks": [
+        {
+          "opened": "label^:4 / 5 · "
+        }
+      ]
+    },
+    {
+      "id": "tour-6",
+      "title": "TE Deck tour: Glance and Deck",
+      "expected": "The tour advances to glance and deck.",
+      "requires": [
+        "tour-5"
+      ],
+      "actions": [
+        {
+          "op": "click",
+          "target": "label:→ Next"
+        },
+        {
+          "op": "await",
+          "target": "label^:5 / 5 · ",
+          "timeout": 12
+        },
+        {
+          "op": "park"
+        }
+      ],
+      "shot": {
+        "crop": "window:ModelPlan",
+        "window": "window:ModelPlan"
+      },
+      "checks": [
+        {
+          "opened": "label^:5 / 5 · "
+        }
+      ]
+    },
+    {
+      "id": "tour-done",
+      "title": "Tour done",
+      "expected": "Done closes the bubble and the circles.",
+      "requires": [
+        "tour-6"
+      ],
+      "actions": [
+        {
+          "op": "click",
+          "target": "label:Enter Finish"
+        },
+        {
+          "op": "awaitAbsent",
+          "target": "label:Enter Finish"
+        },
+        {
+          "op": "await",
+          "target": "label:Quota",
+          "timeout": 12
+        },
+        {
+          "op": "park"
+        }
+      ],
+      "shot": {
+        "crop": "window:ModelPlan",
+        "window": "window:ModelPlan"
+      },
+      "checks": [
+        {
+          "opened": "label:Quota"
+        },
+        {
+          "absent": "label:Enter Finish"
+        }
+      ],
+      "requirement": "D641"
     },
     {
       "id": "cockpit-widget-visible",
       "title": "Widget stays with the cockpit open",
       "expected": "With the cockpit open the widget is still there; it is drawn above the cockpit and the cockpit never covers it (D49, G3-41).",
       "requires": [
-        "cockpit-open"
+        "tour-done"
       ],
       "actions": [],
-      "shot": {},
+      "shot": {
+        "crop": "window-of:ax:dock.ignition",
+        "window": "window-of:ax:dock.ignition"
+      },
       "checks": [
         {
-          "exists": "ax:dock.grip.0"
+          "opened": "ax^:dock.subscription."
+        },
+        {
+          "opened": "ax:dock.ignition"
         }
       ],
       "requirement": "G3-41"
     },
     {
-      "id": "shutter-closed",
-      "title": "Porthole shutter closed",
-      "expected": "The shutter folds the porthole closed; the rest of the cockpit stays.",
-      "prototype": "desktop/cockpit/study/rocket-r1 shutter",
+      "id": "widget-size-S",
+      "title": "TE Widget size S",
+      "expected": "The Deck’s Quota Bar Size menu sets each tile to 48 by 48 points.",
       "requires": [
-        "cockpit-open"
+        "cockpit-widget-visible"
       ],
       "actions": [
         {
-          "op": "brightDesktop"
-        },
-        {
-          "op": "closeShutter"
-        },
-        {
-          "op": "wait",
-          "seconds": 1.5
-        },
-        {
-          "op": "park"
-        },
-        {
-          "op": "wait",
-          "seconds": 1
+          "op": "chooseWidgetSize",
+          "deck": "window:ModelPlan",
+          "menu": "ax:deck.menu.size",
+          "item": "ax:deck.menu.size.small",
+          "size": [
+            48,
+            48
+          ]
         }
       ],
       "shot": {
-        "crop": "label:ModelPlan Cockpit",
-        "window": "label:ModelPlan Cockpit"
+        "crop": "window-of:ax:dock.ignition",
+        "window": "window-of:ax:dock.ignition"
       },
       "checks": [
         {
-          "on": "label:Porthole shutter"
-        },
-        {
-          "noGaps": "window"
+          "frameSize": {
+            "target": "ax^:dock.subscription.",
+            "size": [
+              48,
+              48
+            ]
+          }
         }
-      ]
+      ],
+      "d766State": "widget-size-S"
     },
     {
-      "id": "porthole-open",
-      "title": "Porthole shutter open and HUD",
-      "expected": "The shutter is open and the porthole shows the fleet with the HUD model list.",
-      "prototype": "desktop/cockpit/study/rocket-r1 porthole",
+      "id": "widget-size-L",
+      "title": "TE Widget size L",
+      "expected": "The Deck’s Quota Bar Size menu sets each tile to 64 by 64 points.",
       "requires": [
-        "cockpit-open"
+        "widget-size-S"
       ],
       "actions": [
         {
-          "op": "openShutter"
-        },
-        {
-          "op": "wait",
-          "seconds": 5
-        },
-        {
-          "op": "park"
-        },
-        {
-          "op": "wait",
-          "seconds": 1
+          "op": "chooseWidgetSize",
+          "deck": "window:ModelPlan",
+          "menu": "ax:deck.menu.size",
+          "item": "ax:deck.menu.size.large",
+          "size": [
+            64,
+            64
+          ]
         }
       ],
       "shot": {
-        "crop": "label:ModelPlan Cockpit",
-        "window": "label:ModelPlan Cockpit"
+        "crop": "window-of:ax:dock.ignition",
+        "window": "window-of:ax:dock.ignition"
       },
       "checks": [
         {
-          "checked": "label:Porthole shutter"
+          "frameSize": {
+            "target": "ax^:dock.subscription.",
+            "size": [
+              64,
+              64
+            ]
+          }
         }
-      ]
+      ],
+      "d766State": "widget-size-L"
     },
     {
-      "id": "faders",
-      "title": "Faders",
-      "expected": "One fader per model; moving one by a detent changes its effort step.",
-      "prototype": "desktop/cockpit/study/rocket-r1/fader-view.js",
+      "id": "widget-size-M",
+      "title": "TE Widget size M",
+      "expected": "The Deck’s Quota Bar Size menu sets each tile to 56 by 56 points.",
       "requires": [
-        "cockpit-open"
+        "widget-size-L"
       ],
       "actions": [
         {
-          "op": "park"
-        },
-        {
-          "op": "faderStep",
-          "target": "role:AXSlider"
-        },
-        {
-          "op": "wait",
-          "seconds": 1.5
+          "op": "chooseWidgetSize",
+          "deck": "window:ModelPlan",
+          "menu": "ax:deck.menu.size",
+          "item": "ax:deck.menu.size.medium",
+          "size": [
+            56,
+            56
+          ]
         }
       ],
       "shot": {
-        "crop": "label:ModelPlan Cockpit"
+        "crop": "window-of:ax:dock.ignition",
+        "window": "window-of:ax:dock.ignition"
       },
       "checks": [
         {
-          "exists": "role:AXSlider"
-        },
-        {
-          "changed": "role:AXSlider"
+          "frameSize": {
+            "target": "ax^:dock.subscription.",
+            "size": [
+              56,
+              56
+            ]
+          }
         }
-      ]
+      ],
+      "d766State": "widget-size-M"
     },
     {
-      "id": "porthole-enlarged",
-      "title": "Porthole enlarged 3D view",
-      "expected": "A click on the porthole opens the enlarged launch field (WP-22, D298): a panel 88% of the display's visible frame (820x560 to 1600x1000) over a plain dim of the whole display, with the launch-field window, its menu, its keys and the 3D scene.",
-      "prototype": "desktop/cockpit/study/rocket-r1 porthole.js enlarge",
-      "requires": [
-        "porthole-open"
-      ],
+      "id": "deck-home",
+      "title": "Quota home in the selected finish",
+      "expected": "The settled quota home and the TE plate are ready for the palette and selection comparison.",
       "actions": [
         {
           "op": "click",
-          "target": "label:Open the 3D launch field · Or click anywhere on the field"
+          "target": {
+            "within": "window:ModelPlan",
+            "match": "label:Quota"
+          }
         },
         {
-          "op": "wait",
-          "seconds": 8
+          "op": "click",
+          "target": {
+            "within": "window:ModelPlan",
+            "match": "label:All"
+          }
+        },
+        {
+          "op": "clickIn",
+          "target": "window:ModelPlan",
+          "at": [
+            0.5,
+            0.13
+          ]
         },
         {
           "op": "park"
         },
         {
           "op": "wait",
-          "seconds": 2
+          "seconds": 1
         }
       ],
-      "shot": {},
+      "shot": {
+        "crop": "window:ModelPlan",
+        "window": "window:ModelPlan"
+      },
+      "prototype": "TE Deck",
+      "d766State": "quota-4plans",
+      "requires": [
+        "tour-done"
+      ],
       "checks": [
         {
-          "newWindow": true
+          "on": {
+            "within": "window:ModelPlan",
+            "match": "label:Quota"
+          }
+        },
+        {
+          "nonblank": "window:ModelPlan"
+        },
+        {
+          "finish": true
         }
       ]
     },
     {
-      "id": "porthole-enlarged-closed",
-      "title": "Enlarged view closed",
-      "expected": "Esc on the idle field (the launch-field component's Esc ladder, onClose esc) closes the enlarged panel and its dim; the cockpit stays open. The whole field rectangle counts as inside (D298), so a press on the porthole under it no longer closes it.",
-      "requires": [
-        "porthole-enlarged"
-      ],
+      "id": "deck-cmd-a",
+      "title": "Command-A leaves the Deck clear of selection",
+      "expected": "Command-A produces no accessibility text selection or visible highlight on the quota home.",
       "actions": [
         {
           "op": "key",
-          "name": "escape"
+          "name": "cmd-a"
         },
         {
           "op": "wait",
-          "seconds": 2
-        },
-        {
-          "op": "park"
-        },
-        {
-          "op": "wait",
-          "seconds": 1
+          "seconds": 0.4
         }
       ],
       "shot": {
-        "crop": "label:ModelPlan Cockpit"
+        "crop": "window:ModelPlan",
+        "window": "window:ModelPlan"
       },
+      "prototype": "TE Deck",
+      "d766State": "quota-cmd-a",
+      "requires": [
+        "deck-home"
+      ],
       "checks": [
         {
-          "windowClosed": true
+          "noSelection": "window:ModelPlan"
+        },
+        {
+          "matches": {
+            "step": "deck-home",
+            "max": 0.005
+          }
         }
       ]
     },
     {
-      "id": "hud-select",
-      "title": "HUD row",
-      "expected": "A click on the first HUD row opens that model on the Models page and nothing else. Each HUD row is an accessibility button titled by its rank (\"1 Astra \u2605Med\"); the 3D-field label now names only the \u2922 key, so a position inside it opens the field.",
-      "prototype": "desktop/cockpit/study/rocket-r1 hud-selection",
-      "requires": [
-        "porthole-enlarged-closed"
-      ],
+      "id": "deck-range-today",
+      "title": "Quota time range · Today",
+      "expected": "The Deck selects Today and shows its time strip.",
       "actions": [
         {
           "op": "click",
-          "target": "label~:· No. 1 ·"
+          "target": {
+            "within": "window:ModelPlan",
+            "match": "label:Today"
+          }
         },
         {
           "op": "wait",
-          "seconds": 1.5
+          "seconds": 0.6
         },
         {
           "op": "park"
-        },
-        {
-          "op": "wait",
-          "seconds": 1
         }
       ],
       "shot": {
-        "crop": "label:ModelPlan Cockpit"
+        "crop": "window:ModelPlan",
+        "window": "window:ModelPlan"
       },
+      "prototype": "TE Deck",
+      "d766State": "quota-range-today",
+      "requires": [
+        "deck-home"
+      ],
       "checks": [
         {
-          "on": "label:Models"
+          "on": {
+            "within": "window:ModelPlan",
+            "match": "label:Today"
+          }
         },
         {
-          "noNewWindow": true
+          "opened": "label^:Quota · "
+        },
+        {
+          "nonblank": "label^:Quota · "
+        }
+      ]
+    },
+    {
+      "id": "deck-range-7d",
+      "title": "Quota time range · 7 days",
+      "expected": "The Deck selects 7 days and shows its time strip.",
+      "actions": [
+        {
+          "op": "click",
+          "target": {
+            "within": "window:ModelPlan",
+            "match": "label:7 days"
+          }
+        },
+        {
+          "op": "wait",
+          "seconds": 0.6
+        },
+        {
+          "op": "park"
+        }
+      ],
+      "shot": {
+        "crop": "window:ModelPlan",
+        "window": "window:ModelPlan"
+      },
+      "prototype": "TE Deck",
+      "d766State": "quota-range-7d",
+      "requires": [
+        "deck-home"
+      ],
+      "checks": [
+        {
+          "on": {
+            "within": "window:ModelPlan",
+            "match": "label:7 days"
+          }
+        },
+        {
+          "opened": "label^:Quota · "
+        },
+        {
+          "nonblank": "label^:Quota · "
+        }
+      ]
+    },
+    {
+      "id": "deck-range-30d",
+      "title": "Quota time range · 30 days",
+      "expected": "The Deck selects 30 days and shows its time strip.",
+      "actions": [
+        {
+          "op": "click",
+          "target": {
+            "within": "window:ModelPlan",
+            "match": "label:30 days"
+          }
+        },
+        {
+          "op": "wait",
+          "seconds": 0.6
+        },
+        {
+          "op": "park"
+        }
+      ],
+      "shot": {
+        "crop": "window:ModelPlan",
+        "window": "window:ModelPlan"
+      },
+      "prototype": "TE Deck",
+      "d766State": "quota-range-30d",
+      "requires": [
+        "deck-home"
+      ],
+      "checks": [
+        {
+          "on": {
+            "within": "window:ModelPlan",
+            "match": "label:30 days"
+          }
+        },
+        {
+          "opened": "label^:Quota · "
+        },
+        {
+          "nonblank": "label^:Quota · "
         }
       ]
     },
     {
       "id": "j-tab-second",
-      "title": "Second subscription tab",
-      "expected": "Pressing the second tab lights it and scopes the table, faders and records to that subscription.",
+      "title": "Subscription key selects the first tile",
+      "expected": "The Deck selects the control and displays its page.",
       "prototype": "feature journey (D75)",
       "requires": [
         "cockpit-open"
       ],
       "actions": [
         {
-          "op": "park"
-        },
-        {
           "op": "click",
-          "target": "label:Overview"
+          "target": "label^:1 · "
         },
         {
           "op": "wait",
           "seconds": 1
         },
         {
-          "op": "click",
-          "target": "label:Codex · Shortcut key 1"
-        },
-        {
-          "op": "wait",
-          "seconds": 1.5
-        },
-        {
           "op": "park"
-        },
-        {
-          "op": "wait",
-          "seconds": 0.5
         }
       ],
       "shot": {
-        "crop": "label:ModelPlan Cockpit"
+        "crop": "window:ModelPlan",
+        "window": "window:ModelPlan"
       },
       "checks": [
         {
-          "on": "label:Codex · Shortcut key 1"
+          "on": "label^:1 · "
+        },
+        {
+          "opened": "label^:Quota · "
+        },
+        {
+          "nonblank": "label^:Quota · "
         }
       ],
       "requirement": "D75 feature journeys"
     },
     {
       "id": "j-tab-all",
-      "title": "All tab again",
-      "expected": "The All key returns every subscription.",
+      "title": "All restores the Deck overview",
+      "expected": "The Deck selects the control and displays its page.",
       "prototype": "feature journey (D75)",
       "requires": [
         "cockpit-open"
       ],
       "actions": [
         {
-          "op": "park"
-        },
-        {
           "op": "click",
-          "target": "label:Overview"
+          "target": "label:All"
         },
         {
           "op": "wait",
           "seconds": 1
         },
         {
-          "op": "click",
-          "target": "label:All · Shortcut key 0"
-        },
-        {
-          "op": "wait",
-          "seconds": 1.5
-        },
-        {
           "op": "park"
-        },
-        {
-          "op": "wait",
-          "seconds": 0.5
         }
       ],
       "shot": {
-        "crop": "label:ModelPlan Cockpit"
+        "crop": "window:ModelPlan",
+        "window": "window:ModelPlan"
       },
       "checks": [
         {
-          "on": "label:All · Shortcut key 0"
+          "on": "label:All"
+        },
+        {
+          "opened": "label^:Quota · All"
+        },
+        {
+          "nonblank": "label^:Quota · All"
         }
       ],
       "requirement": "D75 feature journeys"
     },
     {
       "id": "j-page-subscription",
-      "title": "MFD page Plans",
-      "expected": "The Plans page key lights (the key reads Plans, not Subscription: V1-FINAL 14) and the page shows its own content.",
+      "title": "Usage page",
+      "expected": "The Deck selects the control and displays its page.",
       "prototype": "feature journey (D75)",
       "requires": [
-        "cockpit-open"
+        "tour-done"
       ],
       "actions": [
         {
-          "op": "park"
+          "op": "click",
+          "target": {
+            "within": "window:ModelPlan",
+            "match": "label:7 days"
+          }
         },
         {
           "op": "click",
-          "target": "label:Plans"
+          "target": "label:Usage"
         },
         {
           "op": "wait",
-          "seconds": 1.5
+          "seconds": 1
         },
         {
           "op": "park"
-        },
-        {
-          "op": "wait",
-          "seconds": 0.5
         }
       ],
       "shot": {
-        "crop": "label:ModelPlan Cockpit"
+        "crop": "window:ModelPlan",
+        "window": "window:ModelPlan"
       },
       "checks": [
         {
-          "on": "label:Plans"
+          "on": "label:Usage"
+        },
+        {
+          "opened": "label^:Usage · "
+        },
+        {
+          "nonblank": "label^:Usage · "
+        },
+        {
+          "rows": {
+            "target": "label^:Usage · ",
+            "min": 3
+          }
+        },
+        {
+          "opened": {
+            "within": "window:ModelPlan",
+            "match": "title^:7 days · daily"
+          }
         }
       ],
-      "requirement": "D75 feature journeys"
+      "requirement": "D75 feature journeys",
+      "d766State": "usage-7d"
     },
     {
       "id": "j-page-effort",
-      "title": "MFD page Models",
-      "expected": "The Models page key lights and the page shows its own content.",
+      "title": "Models page",
+      "expected": "The Deck selects the control and displays its page.",
       "prototype": "feature journey (D75)",
       "requires": [
-        "cockpit-open"
+        "tour-done"
       ],
       "actions": [
-        {
-          "op": "park"
-        },
         {
           "op": "click",
           "target": "label:Models"
         },
         {
           "op": "wait",
-          "seconds": 1.5
+          "seconds": 1
         },
         {
           "op": "park"
-        },
-        {
-          "op": "wait",
-          "seconds": 0.5
         }
       ],
       "shot": {
-        "crop": "label:ModelPlan Cockpit"
+        "crop": "window:ModelPlan",
+        "window": "window:ModelPlan"
       },
       "checks": [
         {
           "on": "label:Models"
-        }
-      ],
-      "requirement": "D75 feature journeys"
-    },
-    {
-      "id": "j-page-breakdown",
-      "title": "MFD page Breakdown",
-      "expected": "The Breakdown page key lights and the page shows its own content.",
-      "prototype": "feature journey (D75)",
-      "requires": [
-        "cockpit-open"
-      ],
-      "actions": [
-        {
-          "op": "park"
         },
         {
-          "op": "click",
-          "target": "label:Breakdown"
+          "opened": "label^:Models · "
         },
         {
-          "op": "wait",
-          "seconds": 1.5
+          "nonblank": "label^:Models · "
         },
         {
-          "op": "park"
-        },
-        {
-          "op": "wait",
-          "seconds": 0.5
-        }
-      ],
-      "shot": {
-        "crop": "label:ModelPlan Cockpit"
-      },
-      "checks": [
-        {
-          "on": "label:Breakdown"
-        }
-      ],
-      "requirement": "D75 feature journeys"
-    },
-    {
-      "id": "j-opt-grid",
-      "title": "Overview option key Bars | Grid",
-      "expected": "Back on Overview, pressing the Bars | Grid key lights Grid and swaps the bars for the day-by-hour heatmap, or its no-hourly-record line when none exists; its hint now names the heatmap (CKP-MFD-62, D390).",
-      "prototype": "feature journey (D75)",
-      "requires": [
-        "cockpit-open"
-      ],
-      "actions": [
-        {
-          "op": "park"
-        },
-        {
-          "op": "click",
-          "target": "label:Overview"
-        },
-        {
-          "op": "wait",
-          "seconds": 1
-        },
-        {
-          "op": "when",
-          "absent": "label^:Bars | Grid",
-          "then": [
+          "anyOf": [
             {
-              "op": "click",
-              "target": "label:Overview"
+              "opened": {
+                "within": "window:ModelPlan",
+                "match": "value~:Compare only, nothing changes"
+              }
             },
             {
-              "op": "wait",
-              "seconds": 1.5
+              "emptyBody": "label^:Models · "
             }
           ]
         },
         {
+          "absent": {
+            "within": "window:ModelPlan",
+            "match": [
+              "title^:Projects",
+              "title^:7 days · daily"
+            ]
+          }
+        }
+      ],
+      "requirement": "D75 feature journeys",
+      "d766State": "models-ladder"
+    },
+    {
+      "id": "deck-knob",
+      "title": "Turn the model effort knob",
+      "expected": "A real scroll detent changes GPT-6.1 Sol from its observed medium effort to a different published effort preview.",
+      "actions": [
+        {
           "op": "click",
-          "target": "label^:Bars | Grid"
+          "target": {
+            "within": "window:ModelPlan",
+            "match": "label:GPT-6.1 Sol M"
+          }
         },
         {
-          "op": "wait",
-          "seconds": 1.5
+          "op": "assertAbsent",
+          "target": {
+            "within": "window:ModelPlan",
+            "match": "label^:Preview "
+          }
+        },
+        {
+          "op": "turnKnob",
+          "target": {
+            "within": "window:ModelPlan",
+            "match": "label:Effort preview"
+          },
+          "direction": "down"
+        },
+        {
+          "op": "await",
+          "target": {
+            "within": "window:ModelPlan",
+            "match": "label^:Preview GPT-6.1 Sol "
+          },
+          "timeout": 5
         },
         {
           "op": "park"
-        },
-        {
-          "op": "wait",
-          "seconds": 0.5
         }
       ],
       "shot": {
-        "crop": "label:ModelPlan Cockpit"
+        "crop": "window:ModelPlan",
+        "window": "window:ModelPlan"
       },
+      "prototype": "TE Deck",
+      "d766State": "knob-preview",
+      "requires": [
+        "j-page-effort"
+      ],
+      "profiles": [
+        "dogfood"
+      ],
       "checks": [
         {
-          "exists": "label:ModelPlan Cockpit"
+          "on": {
+            "within": "window:ModelPlan",
+            "match": "label:Models"
+          }
+        },
+        {
+          "opened": {
+            "within": "window:ModelPlan",
+            "match": "label^:Preview GPT-6.1 Sol "
+          }
+        },
+        {
+          "differsFrom": {
+            "step": "j-page-effort",
+            "min": 0.002
+          }
         }
-      ],
-      "requirement": "D75 feature journeys"
+      ]
     },
     {
-      "id": "j-press-strip",
-      "title": "Press a fader name strip",
-      "expected": "Pressing a fader name strip opens that model's effort page on the MFD (Effort · model: ability, cost and time per effort, with the Fast key). The ‹ back key is gone (D405, D387); the way back is covered by j-compare-back and j-esc-compare.",
+      "id": "j-page-breakdown",
+      "title": "Where page",
+      "expected": "The Deck selects the control and displays its page.",
       "prototype": "feature journey (D75)",
       "requires": [
-        "cockpit-open"
+        "tour-done"
       ],
       "actions": [
         {
-          "op": "park"
-        },
-        {
           "op": "click",
-          "target": "label:Overview"
+          "target": "label:Where"
         },
         {
           "op": "wait",
           "seconds": 1
         },
         {
-          "op": "awaitStable",
-          "target": "label~:Click to open the effort page",
-          "quiet": 3
-        },
-        {
-          "op": "click",
-          "target": "label~:Click to open the effort page"
-        },
-        {
-          "op": "wait",
-          "seconds": 1.5
-        },
-        {
           "op": "park"
-        },
-        {
-          "op": "wait",
-          "seconds": 0.5
         }
       ],
       "shot": {
-        "crop": "label:ModelPlan Cockpit"
+        "crop": "window:ModelPlan",
+        "window": "window:ModelPlan"
       },
       "checks": [
         {
-          "exists": "label:ModelPlan Cockpit"
+          "on": "label:Where"
         },
         {
-          "exists": "label~:ability (left axis) and cost per task (right axis) by effort"
+          "opened": "label^:Where · "
+        },
+        {
+          "nonblank": {
+            "target": "label^:Where · ",
+            "orText": {
+              "within": "window:ModelPlan",
+              "match": "value:No projects recorded"
+            }
+          }
+        },
+        {
+          "opened": {
+            "within": "window:ModelPlan",
+            "match": "title^:Projects"
+          }
         }
       ],
-      "requirement": "D75 feature journeys"
-    },
-    {
-      "id": "j-compare-back",
-      "title": "Return from the comparison",
-      "expected": "Pressing the same strip again ends the effort page (D405: the ‹ back key is gone; a page key, Esc, the same card or empty fader space returns) and Overview lights again.",
-      "prototype": "feature journey (D75)",
-      "requires": [
-        "j-press-strip"
-      ],
-      "actions": [
-        {
-          "op": "park"
-        },
-        {
-          "op": "clickFirst",
-          "targets": [
-            "label~:Click to open the effort page",
-            "label~:Back to Overview",
-            "label^:‹",
-            "label^:Back"
-          ]
-        },
-        {
-          "op": "wait",
-          "seconds": 1.5
-        },
-        {
-          "op": "park"
-        },
-        {
-          "op": "wait",
-          "seconds": 0.5
-        }
-      ],
-      "shot": {
-        "crop": "label:ModelPlan Cockpit"
-      },
-      "checks": [
-        {
-          "on": "label:Overview"
-        }
-      ],
-      "requirement": "D75 feature journeys"
+      "requirement": "D75 feature journeys",
+      "d766State": "where-all"
     },
     {
       "id": "j-alert-open",
-      "title": "ALERT lamp",
-      "expected": "Pressing the ALERT lamp opens the alert list on the MFD with a way back.",
+      "title": "Alerts open",
+      "expected": "The Deck selects the control and displays its page.",
       "prototype": "feature journey (D75)",
       "requires": [
-        "cockpit-open"
+        "tour-done"
       ],
       "actions": [
         {
-          "op": "park"
-        },
-        {
           "op": "click",
-          "target": "label^:Alert"
-        },
-        {
-          "op": "wait",
-          "seconds": 1.5
-        },
-        {
-          "op": "park"
-        },
-        {
-          "op": "wait",
-          "seconds": 0.5
-        }
-      ],
-      "shot": {
-        "crop": "label:ModelPlan Cockpit"
-      },
-      "checks": [
-        {
-          "exists": "label:ModelPlan Cockpit"
-        }
-      ],
-      "requirement": "D75 feature journeys"
-    },
-    {
-      "id": "j-esc-compare",
-      "title": "Esc ends the comparison first",
-      "expected": "With a comparison open, Esc leaves the comparison and the cockpit stays open (CKP-SHELL-26).",
-      "prototype": "feature journey (D75)",
-      "requires": [
-        "j-press-strip"
-      ],
-      "actions": [
-        {
-          "op": "park"
-        },
-        {
-          "op": "click",
-          "target": "label:Overview"
+          "target": "label^:Alerts"
         },
         {
           "op": "wait",
           "seconds": 1
         },
         {
-          "op": "click",
-          "target": "label~:Click to open the effort page"
-        },
-        {
-          "op": "wait",
-          "seconds": 1.5
-        },
-        {
-          "op": "key",
-          "name": "escape"
-        },
-        {
-          "op": "wait",
-          "seconds": 1.5
-        },
-        {
           "op": "park"
-        },
-        {
-          "op": "wait",
-          "seconds": 0.5
         }
       ],
       "shot": {
-        "crop": "label:ModelPlan Cockpit"
+        "crop": "window:ModelPlan",
+        "window": "window:ModelPlan"
       },
       "checks": [
         {
-          "exists": "label:ModelPlan Cockpit"
+          "on": "label^:Alerts"
+        },
+        {
+          "opened": "value~:unread"
         }
       ],
-      "requirement": "D75 feature journeys"
+      "requirement": "D75 feature journeys",
+      "d766State": "alerts"
     },
     {
-      "id": "cockpit-toggle-close",
-      "title": "Menu bar icon closes the cockpit",
-      "expected": "A second left click on the menu bar icon closes the cockpit; the widget is there (G3-40).",
-      "requires": [
-        "cockpit-open"
-      ],
+      "id": "settings-window",
+      "title": "Open Settings with Command-comma",
+      "expected": "Command-comma opens Settings and its subscription management control has rendered.",
       "actions": [
         {
           "op": "key",
-          "name": "escape"
+          "name": "cmd-comma"
         },
         {
-          "op": "wait",
-          "seconds": 0.5
+          "op": "await",
+          "target": "settings-window",
+          "timeout": 20
         },
         {
-          "op": "click",
-          "target": "status-item"
-        },
-        {
-          "op": "wait",
-          "seconds": 2
+          "op": "await",
+          "target": {
+            "within": "settings-window",
+            "match": [
+              "ax:settings.search",
+              "ax:settings.subscriptions.manage"
+            ]
+          },
+          "timeout": 30
         },
         {
           "op": "park"
+        }
+      ],
+      "shot": {
+        "crop": "settings-window",
+        "window": "settings-window"
+      },
+      "prototype": "TE Settings",
+      "d766State": "settings",
+      "requires": [
+        "tour-done"
+      ],
+      "checks": [
+        {
+          "opened": "settings-window"
         },
         {
-          "op": "wait",
-          "seconds": 1
+          "opened": {
+            "within": "settings-window",
+            "match": [
+              "ax:settings.search",
+              "ax:settings.subscriptions.manage"
+            ]
+          }
+        },
+        {
+          "nonblank": "settings-window"
+        }
+      ]
+    },
+    {
+      "id": "subscriptions-window",
+      "title": "Open the Subscriptions window",
+      "expected": "Manage opens the Subscriptions window with its Add control.",
+      "actions": [
+        {
+          "op": "when",
+          "present": {
+            "within": "settings-window",
+            "match": "ax:settings.pane.subscriptions"
+          },
+          "then": [
+            {
+              "op": "clickAlong",
+              "target": {
+                "within": "settings-window",
+                "match": "ax:settings.pane.subscriptions"
+              },
+              "dx": 110
+            }
+          ]
+        },
+        {
+          "op": "await",
+          "target": {
+            "within": "settings-window",
+            "match": "ax:settings.subscriptions.manage"
+          },
+          "timeout": 20
+        },
+        {
+          "op": "click",
+          "target": {
+            "within": "settings-window",
+            "match": "ax:settings.subscriptions.manage"
+          }
+        },
+        {
+          "op": "await",
+          "target": "subscriptions-window",
+          "timeout": 25
+        },
+        {
+          "op": "await",
+          "target": {
+            "within": "subscriptions-window",
+            "match": "label:Add…"
+          },
+          "timeout": 20
+        },
+        {
+          "op": "park"
+        }
+      ],
+      "shot": {
+        "crop": "subscriptions-window",
+        "window": "subscriptions-window"
+      },
+      "prototype": "TE Subscriptions",
+      "d766State": "subscriptions",
+      "requires": [
+        "settings-window"
+      ],
+      "checks": [
+        {
+          "opened": "subscriptions-window"
+        },
+        {
+          "opened": {
+            "within": "subscriptions-window",
+            "match": "label:Add…"
+          }
+        },
+        {
+          "nonblank": "subscriptions-window"
+        }
+      ]
+    },
+    {
+      "id": "subscriptions-close",
+      "title": "Close Subscriptions",
+      "expected": "Escape dismisses Subscriptions.",
+      "actions": [
+        {
+          "op": "when",
+          "present": "subscriptions-window",
+          "then": [
+            {
+              "op": "key",
+              "name": "escape"
+            },
+            {
+              "op": "awaitAbsent",
+              "target": "subscriptions-window",
+              "timeout": 12
+            }
+          ]
         }
       ],
       "shot": {},
       "checks": [
         {
-          "absent": "label:ModelPlan Cockpit"
+          "absent": "subscriptions-window"
+        }
+      ]
+    },
+    {
+      "id": "settings-close",
+      "title": "Close Settings",
+      "expected": "Escape dismisses Settings if it is still open after Subscriptions.",
+      "actions": [
+        {
+          "op": "when",
+          "present": "settings-window",
+          "then": [
+            {
+              "op": "key",
+              "name": "cmd-w"
+            },
+            {
+              "op": "awaitAbsent",
+              "target": "settings-window",
+              "timeout": 12
+            }
+          ]
+        }
+      ],
+      "shot": {},
+      "checks": [
+        {
+          "absent": "settings-window"
+        }
+      ]
+    },
+    {
+      "id": "cockpit-toggle-close",
+      "title": "Close from the Deck key",
+      "expected": "Close dismisses the Deck while the TE widget stays visible.",
+      "requires": [
+        "cockpit-open"
+      ],
+      "actions": [
+        {
+          "op": "toggleCockpit",
+          "want": "closed"
         },
         {
-          "exists": "ax:dock.grip.0"
+          "op": "awaitAbsent",
+          "target": "window:ModelPlan"
+        },
+        {
+          "op": "park"
+        }
+      ],
+      "shot": {},
+      "checks": [
+        {
+          "absent": "window:ModelPlan"
+        },
+        {
+          "opened": "ax^:dock.subscription."
         }
       ],
       "requirement": "G3-40"
@@ -1832,94 +1855,53 @@
           "want": "closed"
         },
         {
-          "op": "wait",
-          "seconds": 1.5
-        },
-        {
-          "op": "click",
-          "target": "status-item"
+          "op": "toggleCockpit",
+          "want": "open"
         },
         {
           "op": "await",
-          "target": "label:ModelPlan Cockpit",
+          "target": "window:ModelPlan",
           "timeout": 25,
           "timed": true
         },
         {
-          "op": "wait",
-          "seconds": 3
+          "op": "await",
+          "target": "label:Quota",
+          "timeout": 20
         },
         {
           "op": "park"
-        },
-        {
-          "op": "wait",
-          "seconds": 1
         }
       ],
       "shot": {
-        "crop": "label:ModelPlan Cockpit"
+        "crop": "window:ModelPlan",
+        "window": "window:ModelPlan"
       },
       "checks": [
         {
-          "exists": "label:ModelPlan Cockpit"
+          "opened": "label:Quota"
         },
         {
-          "nonblank": "label:ModelPlan Cockpit"
+          "nonblank": "window:ModelPlan"
         }
       ],
       "requirement": "G3-42"
     },
     {
-      "id": "cockpit-detach",
-      "title": "Cockpit detached",
-      "expected": "The detach key (strip slot 502) turns the cockpit into its own window where it is; the same slot now holds Put back and the menu bar icon is no longer pressed (D88, G3-54).",
+      "id": "cockpit-drag-title",
+      "title": "Tear off by dragging the Deck title",
+      "expected": "Dragging the left part of the title strip moves the detached window (G3-43).",
       "requires": [
         "cockpit-reopen"
       ],
       "actions": [
         {
-          "op": "click",
-          "target": "label:Detach"
-        },
-        {
-          "op": "wait",
-          "seconds": 1.5
-        },
-        {
-          "op": "park"
-        },
-        {
-          "op": "wait",
-          "seconds": 1
-        }
-      ],
-      "shot": {
-        "crop": "label:ModelPlan Cockpit",
-        "window": "label:ModelPlan Cockpit"
-      },
-      "checks": [
-        {
-          "exists": "label:Put back"
-        }
-      ],
-      "requirement": "G3-43"
-    },
-    {
-      "id": "cockpit-drag-title",
-      "title": "Detached cockpit dragged by its title strip",
-      "expected": "Dragging the left part of the title strip moves the detached window (G3-43).",
-      "requires": [
-        "cockpit-detach"
-      ],
-      "actions": [
-        {
           "op": "remember",
-          "target": "window-of:label:ModelPlan Cockpit"
+          "target": "window:ModelPlan"
         },
         {
           "op": "dragStrip",
-          "window": "window-of:label:ModelPlan Cockpit",
+          "window": "window:ModelPlan",
           "by": [
             -320,
             40
@@ -1937,42 +1919,54 @@
           "seconds": 1
         }
       ],
-      "shot": {},
+      "shot": {
+        "crop": "window:ModelPlan",
+        "window": "window:ModelPlan"
+      },
       "checks": [
         {
-          "moved": "window-of:label:ModelPlan Cockpit"
+          "moved": "window:ModelPlan"
         }
       ],
       "requirement": "G3-43"
     },
     {
       "id": "cockpit-put-back",
-      "title": "Cockpit put back",
-      "expected": "The put-back key returns the cockpit centred under the menu bar icon; the slot reads Detach again (D88, G3-54).",
+      "title": "Drag the Deck back to its menu-bar position",
+      "expected": "Releasing the Deck in the catch zone restores the original frame and keeps Quota visible.",
       "requires": [
-        "cockpit-detach"
+        "cockpit-drag-title"
       ],
       "actions": [
         {
-          "op": "click",
-          "target": "label:Put back"
+          "op": "dragStrip",
+          "window": "window:ModelPlan",
+          "toRemembered": true
         },
         {
           "op": "wait",
-          "seconds": 1.5
+          "seconds": 2
+        },
+        {
+          "op": "awaitStable",
+          "target": "window:ModelPlan",
+          "quiet": 1,
+          "timeout": 8
         },
         {
           "op": "park"
-        },
-        {
-          "op": "wait",
-          "seconds": 1
         }
       ],
-      "shot": {},
+      "shot": {
+        "crop": "window:ModelPlan",
+        "window": "window:ModelPlan"
+      },
       "checks": [
         {
-          "exists": "label:Detach"
+          "sameFrame": "window:ModelPlan"
+        },
+        {
+          "opened": "label:Quota"
         }
       ]
     },
@@ -1985,44 +1979,135 @@
       ],
       "actions": [
         {
-          "op": "key",
-          "name": "escape"
+          "op": "toggleCockpit",
+          "want": "closed"
         },
         {
-          "op": "wait",
-          "seconds": 1
-        },
-        {
-          "op": "click",
-          "target": "label:Close"
-        },
-        {
-          "op": "wait",
-          "seconds": 2.5
+          "op": "awaitAbsent",
+          "target": "window:ModelPlan"
         },
         {
           "op": "park"
-        },
-        {
-          "op": "wait",
-          "seconds": 1
         }
       ],
       "shot": {},
       "checks": [
         {
-          "absent": "label:ModelPlan Cockpit"
+          "absent": "window:ModelPlan"
         },
         {
-          "exists": "ax:dock.grip.0"
+          "opened": "ax^:dock.subscription."
+        }
+      ]
+    },
+    {
+      "id": "glance-open",
+      "title": "Open Glance from the menu-bar mark",
+      "expected": "The real status-item click opens the 352 × 396 Glance window and shows its web content.",
+      "actions": [
+        {
+          "op": "click",
+          "target": "status-item"
+        },
+        {
+          "op": "await",
+          "target": "ax:te.glance",
+          "timeout": 25
+        },
+        {
+          "op": "await",
+          "target": {
+            "within": "ax:te.glance",
+            "match": "role:AXWebArea"
+          },
+          "timeout": 20
+        },
+        {
+          "op": "await",
+          "target": {
+            "within": "ax:te.glance",
+            "match": "label^:Alerts"
+          },
+          "timeout": 12
+        },
+        {
+          "op": "wait",
+          "seconds": 1
+        },
+        {
+          "op": "park"
+        }
+      ],
+      "shot": {
+        "crop": "ax:te.glance",
+        "window": "ax:te.glance"
+      },
+      "prototype": "TE Glance",
+      "d766State": "glance",
+      "profiles": [
+        "dogfood"
+      ],
+      "checks": [
+        {
+          "frameSize": {
+            "target": "ax:te.glance",
+            "size": [
+              352,
+              396
+            ]
+          }
+        },
+        {
+          "absent": "window:ModelPlan"
+        },
+        {
+          "nonblank": "ax:te.glance"
+        },
+        {
+          "opened": {
+            "within": "ax:te.glance",
+            "match": "label^:Alerts"
+          }
+        }
+      ]
+    },
+    {
+      "id": "glance-close",
+      "title": "Close Glance from the menu-bar mark",
+      "expected": "A second status-item click closes Glance.",
+      "actions": [
+        {
+          "op": "when",
+          "present": "ax:te.glance",
+          "then": [
+            {
+              "op": "click",
+              "target": "status-item"
+            },
+            {
+              "op": "awaitAbsent",
+              "target": "ax:te.glance",
+              "timeout": 12
+            }
+          ]
+        }
+      ],
+      "shot": {},
+      "profiles": [
+        "dogfood"
+      ],
+      "checks": [
+        {
+          "absent": "ax:te.glance"
         }
       ]
     },
     {
       "id": "air-1440x900",
+      "reportOnly": "D681",
       "title": "Cockpit at 1440x900, Dock at the bottom",
-      "expected": "On a 1440x900 screen (13-inch MacBook Air) the full cockpit opens under the menu bar icon and its body fits between the menu bar and the Dock (G3-39); the flame-only strip under the bell row may hang below the visible area (D500). Hosted Macs offer no 1440x900, so the walk uses 1600x900: the same height, which is what decides the fit.",
-      "prototype": "desktop/cockpit/study/rocket-r1",
+      "expected": "The TE Deck fits in the display’s visible area at this height, above the Dock.",
+      "prototype": "TE Deck",
       "actions": [
         {
           "op": "toggleCockpit",
@@ -2058,23 +2143,24 @@
         }
       ],
       "shot": {
-        "crop": "window-of:label:ModelPlan Cockpit",
-        "window": "label:ModelPlan Cockpit"
+        "crop": "window:ModelPlan",
+        "window": "window:ModelPlan"
       },
       "checks": [
         {
-          "bodyFits": "window-of:label:ModelPlan Cockpit"
+          "fits": "window:ModelPlan"
         },
         {
-          "nonblank": "label:ModelPlan Cockpit"
+          "nonblank": "window:ModelPlan"
         }
       ],
       "requirement": "G3-39"
     },
     {
       "id": "air-1470x956",
+      "reportOnly": "D681",
       "title": "Cockpit at 1470x956, Dock at the bottom",
-      "expected": "On a 1470x956 screen (MacBook Air M2/M3 default) the full cockpit body fits between the menu bar and the Dock (G3-39); only the flame-only strip under the bell row may hang below (D500). Hosted Macs offer no 1470x956, so the walk uses 1280x960: nearly the same height, which is what decides the fit.",
+      "expected": "The TE Deck fits in the display’s visible area at this height, above the Dock.",
       "actions": [
         {
           "op": "toggleCockpit",
@@ -2110,15 +2196,15 @@
         }
       ],
       "shot": {
-        "crop": "window-of:label:ModelPlan Cockpit",
-        "window": "label:ModelPlan Cockpit"
+        "crop": "window:ModelPlan",
+        "window": "window:ModelPlan"
       },
       "checks": [
         {
-          "bodyFits": "window-of:label:ModelPlan Cockpit"
+          "fits": "window:ModelPlan"
         },
         {
-          "nonblank": "label:ModelPlan Cockpit"
+          "nonblank": "window:ModelPlan"
         }
       ],
       "requirement": "G3-39"
@@ -2147,52 +2233,10 @@
       "shot": {},
       "checks": [
         {
-          "absent": "label:ModelPlan Cockpit"
+          "absent": "window:ModelPlan"
         },
         {
-          "exists": "ax:dock.grip.0"
-        }
-      ]
-    },
-    {
-      "id": "settings-window",
-      "title": "Settings window",
-      "expected": "Settings… in the status menu opens the Settings window on its first page; the visual comparison reads its window shot.",
-      "actions": [
-        {
-          "op": "click",
-          "target": "status-item",
-          "button": "right"
-        },
-        {
-          "op": "wait",
-          "seconds": 1.2
-        },
-        {
-          "op": "press",
-          "by": "title",
-          "value": "Settings…"
-        },
-        {
-          "op": "await",
-          "target": "ax:settings.sidebar",
-          "timeout": 15
-        },
-        {
-          "op": "park"
-        },
-        {
-          "op": "wait",
-          "seconds": 1
-        }
-      ],
-      "shot": {
-        "crop": "window-of:ax:settings.sidebar",
-        "window": "window-of:ax:settings.sidebar"
-      },
-      "checks": [
-        {
-          "exists": "ax:settings.sidebar"
+          "opened": "ax^:dock.subscription."
         }
       ]
     }

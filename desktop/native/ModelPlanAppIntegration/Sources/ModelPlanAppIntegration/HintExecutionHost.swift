@@ -126,6 +126,12 @@ extension SettingsStore: HintPreferenceWriting {
         guard let rest = hints.trialRest, rest.target == target else { return }
         _ = beginOperation(); hints.cancelTrialRest(rest, reason: reason); armDeadline()
     }
+    /// D641: apply a tour transition to the stored hint preferences and queue the write.
+    public func updateTour(_ body: (inout FirstUseHintPreferences) -> Void) {
+        guard !disposed else { return }
+        hints.updateTour(body)
+        queuePersistence()
+    }
     public func dismiss() {
         guard !disposed else { return }
         let operation = beginOperation(), previous = hints.visible

@@ -13,9 +13,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 )
 
@@ -47,6 +49,9 @@ type Cycle struct {
 	HitLimit bool      `json:"hitLimit,omitempty"`
 	// Spent: the points of each rise, attributed to the configuration of the reading that saw it.
 	Spent []Share `json:"spent,omitempty"`
+	// Feeds: the provenance of the readings written into this cycle (quota.Window.Provenance), so a
+	// scoped Forget finds what that scope produced (AUD-01). Empty: written before it was kept.
+	Feeds []string `json:"feeds,omitempty"`
 }
 
 // Share is the points one configuration spent in a cycle.
@@ -73,8 +78,21 @@ func Path(cache string) string { return filepath.Join(cache, "observed", "cycles
 // Off: the user turned recording off.
 func Off() bool { return os.Getenv("MODELPLAN_HISTORY") == "off" }
 
-// Load never fails: a missing or unreadable ledger is empty; one of a newer schema is empty with Newer set.
+// Load returns quota history admitted for the current reader scopes.
 func Load(cache string) Ledger {
+	l := load(cache)
+	if allowed, _, _, _ := consent.Capture().ScopeGrant(consent.ScopeCodexAccountUsageSavedLogin); !allowed {
+		side, _ := loadFeeds(Path(cache))
+		l.Cycles = slices.DeleteFunc(l.Cycles, func(c Cycle) bool {
+			return withdrawnCodexHistory(side, feedKey(c.Source, c.Plan, c.Limit, c.Kind, c.WindowMinutes, c.ResetsAt, c.LastAt, c.LastUsed, 0), c.Feeds)
+		})
+	}
+	return l
+}
+
+// load reads the entire ledger for a writer. A withdrawal hides history;
+// only a scoped Forget erases it.
+func load(cache string) Ledger {
 	l := Ledger{SchemaVersion: 1}
 	b, err := os.ReadFile(Path(cache))
 	if err != nil || len(b) > 1<<20 {
@@ -106,9 +124,16 @@ func observe(cache string, r quota.Report, now time.Time) error {
 		return nil
 	}
 	defer unlock()
-	l := Load(cache)
+	l := load(cache)
 	if l.Newer {
 		return nil // a newer build's ledger: not ours to overwrite
+	}
+	side, sideOK := loadFeeds(Path(cache))
+	for i := range l.Cycles {
+		c := &l.Cycles[i]
+		if len(c.Feeds) == 0 { // stripped by an older build's rewrite (A01), or never kept
+			c.Feeds = quota.MatchLedgerFeed(side, feedKey(c.Source, c.Plan, c.Limit, c.Kind, c.WindowMinutes, c.ResetsAt, c.LastAt, c.LastUsed, 0))
+		}
 	}
 	changed := false
 	for i := range r.Accounts {
@@ -124,8 +149,53 @@ func observe(cache string, r quota.Report, now time.Time) error {
 		return nil
 	}
 	l.prune(now)
+	var feeds []quota.LedgerFeed
+	for _, c := range l.Cycles {
+		feeds = appendFeed(feeds, feedKey(c.Source, c.Plan, c.Limit, c.Kind, c.WindowMinutes, c.ResetsAt, c.LastAt, c.LastUsed, 0), c.Feeds)
+	}
 	b, _ := json.MarshalIndent(l, "", " ")
-	return write(Path(cache), append(b, '\n'))
+	return errors.Join(writeFeeds(Path(cache), sideOK, feeds), write(Path(cache), append(b, '\n')))
+}
+
+// The provenance sidecar (quota.LedgerFeedsPath) keeps each row's feeds where builds before
+// v0.5.83, which rewrite the ledger without them, cannot strip them (A01). It is written before the
+// ledger: an entry describes a row only while the row ends at that entry's reading, so a write cut
+// short in between leaves no entry that is wrong for its row.
+
+// loadFeeds reads a ledger's sidecar; ok is false when it is there but cannot be used, and it is
+// then neither trusted nor written over.
+func loadFeeds(ledger string) (entries []quota.LedgerFeed, ok bool) {
+	entries, status := quota.LoadLedgerFeeds(quota.LedgerFeedsPath(ledger))
+	return entries, status == "" || status == "missing"
+}
+
+func withdrawnCodexHistory(side []quota.LedgerFeed, row quota.LedgerFeed, feeds []string) bool {
+	if row.Source != "codex" {
+		return false
+	}
+	if matched := quota.MatchLedgerFeed(side, row); matched != nil {
+		feeds = matched
+	}
+	return quota.CodexHistoryMayContainSavedLogin(row.Last, row.ResetsAt, feeds)
+}
+
+func feedKey(source, plan, limit, kind string, windowMinutes int, resetsAt, last time.Time, used float64, readings int) quota.LedgerFeed {
+	return quota.LedgerFeed{Source: source, Plan: plan, Limit: limit, Kind: kind, WindowMinutes: windowMinutes, ResetsAt: resetsAt, Last: last, Used: used, Readings: readings}
+}
+
+func appendFeed(entries []quota.LedgerFeed, key quota.LedgerFeed, feeds []string) []quota.LedgerFeed {
+	if len(feeds) == 0 {
+		return entries
+	}
+	key.Feeds = append([]string(nil), feeds...)
+	return append(entries, key)
+}
+
+func writeFeeds(ledger string, ok bool, entries []quota.LedgerFeed) error {
+	if !ok {
+		return nil
+	}
+	return quota.WriteLedgerFeeds(quota.LedgerFeedsPath(ledger), entries)
 }
 
 func (l *Ledger) add(a *quota.Account, w quota.Window) bool {
@@ -136,13 +206,15 @@ func (l *Ledger) add(a *quota.Account, w quota.Window) bool {
 	c := l.find(a, w)
 	if c == nil {
 		l.Cycles = append(l.Cycles, Cycle{Source: a.Source, Plan: a.Plan, Limit: w.Limit, Kind: w.Kind, WindowMinutes: w.WindowMinutes, ResetsAt: w.ResetsAt.UTC(),
-			FirstAt: w.ObservedAt.UTC().Truncate(time.Second), FirstUsed: used, LastAt: w.ObservedAt.UTC().Truncate(time.Second), LastUsed: used, HitLimit: used >= 100})
+			FirstAt: w.ObservedAt.UTC().Truncate(time.Second), FirstUsed: used, LastAt: w.ObservedAt.UTC().Truncate(time.Second), LastUsed: used, HitLimit: used >= 100,
+			Feeds: []string{w.Provenance()}})
 		return true
 	}
 	// An older reading (another thread's) or a meter that did not move adds nothing.
 	if !w.ObservedAt.After(c.LastAt) || used <= c.LastUsed {
 		return false
 	}
+	c.Feeds = addFeed(c.Feeds, w.Provenance())
 	c.spend(config(a), used-c.LastUsed)
 	c.LastAt, c.LastUsed = w.ObservedAt.UTC().Truncate(time.Second), used
 	c.HitLimit = c.HitLimit || used >= 100
@@ -159,6 +231,20 @@ func (l *Ledger) find(a *quota.Account, w quota.Window) *Cycle {
 		}
 	}
 	return nil
+}
+
+// addFeed records one more reading's provenance. A cycle begun before provenance was kept stays
+// marked unknown, since its earlier readings cannot be told apart.
+func addFeed(feeds []string, feed string) []string {
+	if len(feeds) == 0 {
+		feeds = []string{quota.ProvenanceUnknown}
+	}
+	for _, f := range feeds {
+		if f == feed {
+			return feeds
+		}
+	}
+	return append(feeds, feed)
 }
 
 func config(a *quota.Account) Share {

@@ -2,7 +2,7 @@
 // The same rendered-state inspector is used by the walk and its geometry regressions.
 export function inspectPage(checkPointer){
   const p=document.querySelector('.mfd-page'),overlay=[...document.querySelectorAll('.mfd-screen .pl-screen')],selected=[...document.querySelectorAll('.mfd-pk .pk[aria-pressed="true"]')],header=[...document.querySelectorAll('[data-range-key][aria-checked="true"]')];
-  const range=header[0]?.getAttribute('data-range-key'),opt=document.querySelector('.mfd-ok [data-opt="range"] b.on')?.getAttribute('data-choice');
+  const range=header[0]?.getAttribute('data-range-key'),opt=document.querySelector('.mfd-ok [data-opt="range"]');
   const violations=[];
   if(!p||overlay.length>1)violations.push('one lower-panel view');
   if(header.length!==1)violations.push('one header range');
@@ -20,7 +20,7 @@ export function inspectPage(checkPointer){
   else if(lit.length!==1&&document.querySelector('.eng-keys .ek,.ek[data-all]'))violations.push('one subscription or All key is lit');
   const foreign={overview:'.sp-now,.sa-list,.md-list,.cmp-lad',sub:'.ov-top,.ov-chart,.md-list,.cmp-lad',tune:'.ov-top,.ov-chart,.sp-now,.sa-list,.cmp-lad',where:'.ov-top,.ov-chart,.sp-now,.sa-list,.md-list,.cmp-lad',compare:'.ov-top,.ov-chart,.sp-now,.sa-list,.md-list'};
   for(const [id,selector] of Object.entries(foreign))if(p?.classList.contains('pg-'+id)&&p.querySelector(selector))violations.push(`foreign content in ${id}`);
-  if(opt&&opt!==range)violations.push(`range mismatch ${range}/${opt}`);
+  if(opt)violations.push('D667 second range key on the big screen');// the strip's keys are the one range
   const stats=p?.querySelector('.sp-stats[data-days]')?.getAttribute('data-days');
   if(stats&&stats!==({today:'today','7d':'7','30d':'30'})[range])violations.push(`statistics range mismatch ${range}/${stats}`);
   const chart=p?.querySelector('.ov-chart[data-buckets]')?.getAttribute('data-buckets');

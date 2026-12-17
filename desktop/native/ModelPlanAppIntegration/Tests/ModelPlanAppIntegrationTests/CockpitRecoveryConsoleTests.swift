@@ -5,25 +5,6 @@ import ModelPlanCockpitWeb
 @testable import ModelPlanAppIntegration
 
 #if MODELPLAN_TEST_ONLY_SPI
-/// A fake console scheduler and monotonic clock: callbacks fire only when a test advances it, in due order.
-final class FakeRecoveryClock {
-    var now: UInt64 = 1_000
-    private var nextID = 0
-    private(set) var timers: [Int: (due: UInt64, fire: @MainActor () -> Void)] = [:]
-    func arm(_ delay: UInt64, _ fire: @escaping @MainActor () -> Void) -> () -> Void {
-        let id = nextID; nextID += 1
-        timers[id] = (due: now + delay, fire: fire)
-        return { [weak self] in self?.timers[id] = nil }
-    }
-    @MainActor func advance(by ms: UInt64) {
-        let end = now + ms
-        while let next = timers.filter({ $0.value.due <= end }).min(by: { ($0.value.due, $0.key) < ($1.value.due, $1.key) }) {
-            timers[next.key] = nil; now = next.value.due; next.value.fire()
-        }
-        now = end
-    }
-}
-
 /// The real console, owner and coordinator (whose page factory throws, so an open reports `open.noClient`), with the
 /// fake scheduler and clock. Page events are what the controller and coordinator would report.
 @MainActor final class RecoveryConsoleRig {

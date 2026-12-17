@@ -605,6 +605,41 @@
       "support": "quota-only"
     },
     {
+      "quotaAccess": {
+        "host": "https://api.deepseek.com",
+        "endpointNotice": "GET /user/balance on api.deepseek.com is in DeepSeek's published API reference. It reports money only: no allowance, window or reset.",
+        "provider": "deepseek",
+        "name": "DeepSeek",
+        "backend": "off",
+        "origin": "",
+        "region": "global",
+        "keyEnv": "DEEPSEEK_API_KEY",
+        "keySet": false,
+        "read": "env:DEEPSEEK_API_KEY",
+        "hosts": [
+          "https://api.deepseek.com"
+        ]
+      },
+      "id": "native:deepseek",
+      "kind": "quota",
+      "installed": {
+        "status": "not-applicable"
+      },
+      "history": {
+        "status": "not-applicable",
+        "reason": "quota-only"
+      },
+      "authorization": {
+        "status": "off",
+        "reason": "not-enabled"
+      },
+      "quota": {
+        "status": "off",
+        "binding": "unknown"
+      },
+      "support": "quota-only"
+    },
+    {
       "id": "gemini",
       "kind": "agent",
       "installed": {
@@ -1750,6 +1785,6 @@
   ],
   "recording": true,
   "note": "Built on this machine from what the harnesses write locally; never sent anywhere. Public recommendations are in the verified publication, which clients read themselves.",
-  "dataRevision": "sha256:3ef5799a6916d8d5a9a892d12c135ffa",
+  "dataRevision": "sha256:2eb9b15ec5a8eaa34dc7bee67b814b7d",
   "validUntil": "2026-10-18T09:04:50Z"
 }

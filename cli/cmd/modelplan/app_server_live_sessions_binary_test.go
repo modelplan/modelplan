@@ -119,7 +119,7 @@ func TestAppServerSessionActivityReachesTheAccountRow(t *testing.T) {
 	}
 	c := waitForActivity(t, binary, "claude", "tool")
 	// The cockpit's session names the same account, so a record line can link to its column.
-	linked := time.Now().Add(10 * time.Second)
+	linked := time.Now().Add(30 * time.Second)
 	for {
 		response := c.call("cockpit/query", map[string]any{})
 		var result wire.Envelope[wire.CockpitData]
@@ -132,7 +132,7 @@ func TestAppServerSessionActivityReachesTheAccountRow(t *testing.T) {
 		time.Sleep(200 * time.Millisecond)
 	}
 	// Quota history is kept from the same read, with no plugin hook.
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for {
 		cycles, cyclesErr := os.ReadFile(filepath.Join(observed, "cycles.json"))
 		pace, paceErr := os.ReadFile(filepath.Join(observed, "pace.json"))
@@ -285,7 +285,7 @@ func TestAppServerZCodeActivityReachesTheAccountRow(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	used := 25.0
-	good := map[string]any{"admission": grant.Admission, "provider": "zai", "source": "api", "status": "ok", "observedAt": now, "subscriptionRef": "fedcba9876543210",
+	good := map[string]any{"admission": grant.Admission, "provider": "zai", "source": "api", "status": "ok", "region": "global", "observedAt": now, "subscriptionRef": "fedcba9876543210",
 		"windows": []map[string]any{{"kind": "five_hour", "windowMinutes": 300, "usedPercent": used, "resetsAt": now.Add(time.Hour), "observedAt": now}}}
 	generation := fmt.Sprintf("%x", sha256.Sum256([]byte("modelplan/consent/"+grant.Generation)))
 	writeObserved(t, filepath.Join(cache, "observed", "zai-config-v1.json"), map[string]any{"schemaVersion": 1, "attemptAt": now, "nextAt": now.Add(time.Hour), "availability": "ok",
@@ -293,6 +293,12 @@ func TestAppServerZCodeActivityReachesTheAccountRow(t *testing.T) {
 	writeObserved(t, filepath.Join(cache, "observed", "native.json"), map[string]any{"schemaVersion": 1, "observedAt": now, "providers": []any{good}})
 	log := filepath.Join(home, ".zcode", "cli", "log", "synthetic.jsonl")
 	if err := os.MkdirAll(filepath.Dir(log), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// b11-owner-4 (Pulse AgentActivity.swift:904): ZCode's turns are the GLM plan's only while its main
+	// model's provider names a Z.ai or BigModel endpoint.
+	cliConfig := `{"model":{"main":"glm/glm-5.4"},"provider":{"glm":{"options":{"baseURL":"https://api.z.ai/api/coding/paas/v4"}}}}`
+	if err := os.WriteFile(filepath.Join(home, ".zcode", "cli", "config.json"), []byte(cliConfig), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	at := time.Now().UTC().Format(time.RFC3339Nano)

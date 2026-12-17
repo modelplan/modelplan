@@ -2,6 +2,7 @@ package render
 
 import (
 	"bytes"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -10,41 +11,52 @@ import (
 )
 
 func TestQuotaNoticeLines(t *testing.T) {
-	f := func(v float64) *float64 { return &v }
 	n := func(v int) *int { return &v }
-	down := &advise.Step{Action: "step_down", Effort: "medium", Label: "Med", Recommended: true, AbilityDelta: f(-4.4), CostRatio: f(0.72)}
-	cheaper := &advise.Step{Action: "cheaper_model", ModelName: "Claude Sonnet 5.5", Effort: "high", Label: "High", AbilityDelta: f(0.3), CostRatio: f(0.55)}
 	for _, c := range []struct {
+		name   string
 		n      advise.QuotaNotice
 		en, zh string
 	}{
-		{advise.QuotaNotice{Kind: "low", Window: "weekly", Remaining: 4, ResetsIn: 26*60 + 27, RunsOutIn: n(180), RateOver: "day"},
-			"Weekly quota: 4% left, 16% of the window to go · at the last day's rate it runs out in ~3h, before the reset in 26h27m · stay at ★ or step down.",
-			"每周额度：剩 4%，周期剩 16% 时间 · 按最近一天的用量约3时后用完，早于26时27分后的重置 · 保持 ★ 或降一档。"},
-		{advise.QuotaNotice{Kind: "low", Window: "five_hour", Remaining: 18, ResetsIn: 120, Down: down},
-			"5-hour quota: 18% left, 40% of the window to go · faster than time · stay at ★ or step down; resets in 2h. The effort is above ★: ★Med uses ×0.72 the quota of the current effort (-4.4 pts); suggest it to the user once.",
-			"5小时额度：剩 18%，周期剩 40% 时间 · 用得比时间快 · 保持 ★ 或降一档；2时后重置。当前档位高于★：★Med 的额度消耗是当前档的 ×0.72（-4.4 分），可以向用户提一次。"},
-		{advise.QuotaNotice{Kind: "low", Window: "five_hour", Remaining: 60, ResetsIn: 180, RunsOutIn: n(50), RateOver: "recent", Cheaper: cheaper},
-			"5-hour quota: 60% left, 60% of the window to go · at the recent rate it runs out in ~50m, before the reset in 3h · stay at ★ or step down. Claude Sonnet 5.5 High scores as well at ×0.55 the cost (+0.3 pts).",
-			"5小时额度：剩 60%，周期剩 60% 时间 · 按最近的用量约50分后用完，早于3时后的重置 · 保持 ★ 或降一档。Claude Sonnet 5.5 High 能力相当，成本 ×0.55（+0.3 分）。"},
-		{advise.QuotaNotice{Kind: "pace", Verdict: "surplus", Window: "weekly", Remaining: 20, ResetsIn: 19*60 + 49, WindowMinutes: 10080},
-			"Weekly quota: 20% left, 12% of the window to go · slower than time, use it freely, step up if useful; resets in 19h49m.",
-			"每周额度：剩 20%，周期剩 12% 时间 · 用得比时间慢，放开用，可以升档；19时49分后重置。"},
-		{advise.QuotaNotice{Kind: "pace", Verdict: "on_track", Window: "five_hour", Remaining: 45, ResetsIn: 150},
-			"5-hour quota: 45% left, 50% of the window to go · on pace, use the ★ effort, no need to save; resets in 2h30m.",
-			"5小时额度：剩 45%，周期剩 50% 时间 · 节奏正常，按 ★ 推荐档用，不必节省；2时30分后重置。"},
-		{advise.QuotaNotice{Kind: "wait", Window: "five_hour", Remaining: 8, ResetsIn: 42, Longer: "weekly"},
-			"5-hour quota has 8% left, refills in 42m; weekly quota is ample, no need to cut work.",
-			"5小时额度只剩 8%，42分后恢复；每周额度宽裕，不必削减任务。"},
-		{advise.QuotaNotice{Kind: "reset", Window: "five_hour", Remaining: 96, ResetsIn: 300},
-			"5-hour window reset: 96% left, resets in 5h.",
-			"5小时窗口已重置：剩余96%，5时后重置。"},
+		{"weekly runs out first", advise.QuotaNotice{Kind: "runout", Window: "weekly", ResetsIn: 8 * 60, RunsOutIn: n(180)},
+			"Weekly quota: at the current pace it runs out in about 3 hours, 5 hours before the reset (resets in 8 hours).",
+			"每周额度：按现在的速度，约 3 小时后用完，比重置早 5 小时（8 小时后重置）。"},
+		{"5-hour runs out first", advise.QuotaNotice{Kind: "runout", Window: "five_hour", ResetsIn: 190, RunsOutIn: n(50)},
+			"5-hour quota: at the current pace it runs out in about 50 minutes, 2 hours 20 minutes before the reset (resets in 3 hours 10 minutes).",
+			"5小时额度：按现在的速度，约 50 分后用完，比重置早 2 小时 20 分（3 小时 10 分后重置）。"},
+		{"days and singular units", advise.QuotaNotice{Kind: "runout", Window: "weekly", ResetsIn: 3*1440 + 4*60, RunsOutIn: n(61)},
+			"Weekly quota: at the current pace it runs out in about 1 hour 1 minute, 3 days 2 hours before the reset (resets in 3 days 4 hours).",
+			"每周额度：按现在的速度，约 1 小时 1 分后用完，比重置早 3 天 2 小时（3 天 4 小时后重置）。"},
+		{"weekly too fast, runs out before the reset", advise.QuotaNotice{Kind: "fast", Window: "weekly", ResetsIn: 9480, RunsOutIn: n(3*60 + 20), Used: 35, EvenShare: 100.0 / 7, DaysBegun: 1, DaysTotal: 7},
+			"Weekly quota: 35% used, day 1 of 7 begun (even share 14%); at the average pace so far it runs out in about 3 hours 20 minutes (resets in 6 days 14 hours).",
+			"每周额度：已用 35%，已进入第 1 天（共 7 天，均匀份额 14%）；按目前的平均速度，约 3 小时 20 分后用完（6 天 14 小时后重置）。"},
+		{"weekly nearly out, the average pace lasts", advise.QuotaNotice{Kind: "near", Window: "weekly", ResetsIn: 2 * 1440, RunsOutIn: n(3 * 1440), Used: 86, EvenShare: 500.0 / 7, DaysBegun: 5, DaysTotal: 7},
+			"Weekly quota: 86% used, day 5 of 7 begun (even share 71%); resets in 2 days.",
+			"每周额度：已用 86%，已进入第 5 天（共 7 天，均匀份额 71%）；2 天后重置。"},
+		{"already used up", advise.QuotaNotice{Kind: "out", Window: "weekly", ResetsIn: 41},
+			"Weekly quota is used up; it resets in 41 minutes.",
+			"每周额度已用完，41 分后重置。"},
+		{"used up, 5-hour", advise.QuotaNotice{Kind: "out", Window: "five_hour", ResetsIn: 60},
+			"5-hour quota is used up; it resets in 1 hour.",
+			"5小时额度已用完，1 小时后重置。"},
+		{"a run-out that is not before the reset is stated as nothing more than the reset", advise.QuotaNotice{Kind: "runout", Window: "weekly", ResetsIn: 30, RunsOutIn: n(30)},
+			"Weekly quota is used up; it resets in 30 minutes.",
+			"每周额度已用完，30 分后重置。"},
 	} {
-		if got := (Style{T: EN}).QuotaNotice(c.n); got != c.en {
-			t.Errorf("en:\ngot  %s\nwant %s", got, c.en)
+		en, zh := (Style{T: EN}).QuotaNotice(c.n), (Style{T: ZH}).QuotaNotice(c.n)
+		if en != c.en {
+			t.Errorf("%s en:\ngot  %s\nwant %s", c.name, en, c.en)
 		}
-		if got := (Style{T: ZH}).QuotaNotice(c.n); got != c.zh {
-			t.Errorf("zh:\ngot  %s\nwant %s", got, c.zh)
+		if zh != c.zh {
+			t.Errorf("%s zh:\ngot  %s\nwant %s", c.name, zh, c.zh)
+		}
+		// Information only: no advice, no model or step, and no bare percentage left.
+		for _, word := range []string{"放开用", "升档", "降一档", "不必", "保持", "建议", "可以向用户", "★", "use it", "step up", "step down", "stay at", "no need", "suggest", "scores as well", "能力相当", "slow", "节省", "留意"} {
+			if strings.Contains(en, word) || strings.Contains(zh, word) {
+				t.Errorf("%s: advice word %q in %q / %q", c.name, word, en, zh)
+			}
+		}
+		if (c.n.Kind != "fast" && c.n.Kind != "near") && regexp.MustCompile("%").MatchString(en+zh) {
+			t.Errorf("%s: a percentage in %q / %q", c.name, en, zh)
 		}
 	}
 }
@@ -59,32 +71,21 @@ func TestQuotaSaysWhyNothingWasRead(t *testing.T) {
 	}
 }
 
-func TestSpendNoticeAndOtherPlan(t *testing.T) {
-	f := func(v float64) *float64 { return &v }
-	cheaper := &advise.Step{Action: "cheaper_model", ModelName: "Claude Sonnet 5.5", Label: "High", AbilityDelta: f(0.3), CostRatio: f(0.55)}
-	other := &advise.OtherPlan{Name: "Codex", Window: "weekly", Remaining: 60, ResetsIn: 48 * 60}
-	n := []advise.QuotaNotice{{Kind: "low", Window: "weekly", Remaining: 8, ResetsIn: 180, Other: other, Cheaper: cheaper}}
+func TestSpendNoticeIsTheSameFactsWithNothingAdded(t *testing.T) {
+	n := func(v int) *int { return &v }
+	ns := []advise.QuotaNotice{
+		{Kind: "runout", Window: "five_hour", ResetsIn: 190, RunsOutIn: n(50)},
+		{Kind: "out", Window: "weekly", ResetsIn: 41},
+	}
 	for _, c := range []struct {
-		s                 Style
-		user, model, line string
+		s    Style
+		want string
 	}{
-		{Style{T: EN},
-			"Quota is tight; keep an eye on usage when spawning subagents. Weekly quota: 8% left, 2% of the window to go · faster than time · stay at ★ or step down; resets in 3h; Codex still has 60% of its weekly quota left, resets in 2d.",
-			"Quota is tight; keep an eye on usage when spawning subagents. Weekly quota: 8% left, 2% of the window to go · faster than time · stay at ★ or step down; resets in 3h; Codex still has 60% of its weekly quota left, resets in 2d. For subagents that do not need this model, Claude Sonnet 5.5 High scores as well at ×0.55 the cost (+0.3 pts); use it if the task allows.",
-			"Weekly quota: 8% left, 2% of the window to go · faster than time · stay at ★ or step down; resets in 3h; Codex still has 60% of its weekly quota left, resets in 2d. Claude Sonnet 5.5 High scores as well at ×0.55 the cost (+0.3 pts)."},
-		{Style{T: ZH},
-			"额度偏紧，派子代理时可以留意一下用量。每周额度：剩 8%，周期剩 2% 时间 · 用得比时间快 · 保持 ★ 或降一档；3时后重置；Codex 每周额度还剩60%，2天后重置。",
-			"额度偏紧，派子代理时可以留意一下用量。每周额度：剩 8%，周期剩 2% 时间 · 用得比时间快 · 保持 ★ 或降一档；3时后重置；Codex 每周额度还剩60%，2天后重置。不需要当前模型的子代理，任务允许时可以改用 Claude Sonnet 5.5 High，能力相当，成本 ×0.55（+0.3 分）。",
-			"每周额度：剩 8%，周期剩 2% 时间 · 用得比时间快 · 保持 ★ 或降一档；3时后重置；Codex 每周额度还剩60%，2天后重置。Claude Sonnet 5.5 High 能力相当，成本 ×0.55（+0.3 分）。"},
+		{Style{T: EN}, "5-hour quota: at the current pace it runs out in about 50 minutes, 2 hours 20 minutes before the reset (resets in 3 hours 10 minutes). Weekly quota is used up; it resets in 41 minutes."},
+		{Style{T: ZH}, "5小时额度：按现在的速度，约 50 分后用完，比重置早 2 小时 20 分（3 小时 10 分后重置）。 每周额度已用完，41 分后重置。"},
 	} {
-		if got := c.s.SpendNotice(n, nil, false); got != c.user {
-			t.Errorf("user:\ngot  %s\nwant %s", got, c.user)
-		}
-		if got := c.s.SpendNotice(n, cheaper, true); got != c.model {
-			t.Errorf("model:\ngot  %s\nwant %s", got, c.model)
-		}
-		if got := c.s.QuotaNotice(n[0]); got != c.line {
-			t.Errorf("prompt notice:\ngot  %s\nwant %s", got, c.line)
+		if got := c.s.SpendNotice(ns); got != c.want {
+			t.Errorf("got  %s\nwant %s", got, c.want)
 		}
 	}
 }
