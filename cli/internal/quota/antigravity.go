@@ -648,12 +648,12 @@ const antigravityWeeklyBlockPrefix = "You have hit your weekly limit, the 5-hour
 func parseAntigravitySummary(b []byte, now time.Time) codexbarEntry {
 	e := codexbarEntry{ErrorCode: "schema_changed", Status: "error", ObservedAt: now.UTC(), Error: antigravityNext("not_supported_yet")}
 	type bucket struct {
-		BucketID    string   `json:"bucketId"`
-		DisplayName string   `json:"displayName"`
-		Window      string   `json:"window"`
-		Disabled    bool     `json:"disabled"`
-		Description string   `json:"description"`
-		Fraction    *float64 `json:"remainingFraction"`
+		BucketID    string          `json:"bucketId"`
+		DisplayName string          `json:"displayName"`
+		Window      string          `json:"window"`
+		Disabled    bool            `json:"disabled"`
+		Description json.RawMessage `json:"description"`
+		Fraction    *float64        `json:"remainingFraction"`
 		Remaining   *struct {
 			Fraction *float64 `json:"remainingFraction"`
 			Case     string   `json:"case"`
@@ -736,8 +736,12 @@ func parseAntigravitySummary(b []byte, now time.Time) codexbarEntry {
 			if kind == "five_hour" {
 				// Reference: Token Monitor@9a9ac76a renderer/providers/antigravity/windows.js. A disabled five-hour bucket
 				// with no reset of its own whose note is the service's weekly-cap reason is blocked, not unknown.
+				var note string
+				if json.Unmarshal(bk.Description, &note) != nil {
+					note = "" // a note that is not text is ignored (Token Monitor probe.js:quotaSummaryWindows)
+				}
 				if bk.Disabled && (len(bk.Reset) == 0 || string(bk.Reset) == "null") &&
-					strings.HasPrefix(bk.Description, antigravityWeeklyBlockPrefix) {
+					strings.HasPrefix(note, antigravityWeeklyBlockPrefix) {
 					blocked = len(session)
 				}
 				w.WindowMinutes = 300
