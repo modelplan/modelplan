@@ -632,7 +632,7 @@ for (const theme of ['day', 'night']) {
     expect(await deck.locator('.te-dial-index').evaluate(node => {
       const style = getComputedStyle(node);
       return [style.transitionDuration, style.transitionTimingFunction];
-    })).toEqual(['0.14s', 'cubic-bezier(0.3, 1.35, 0.5, 1)']);
+    })).toEqual(['0.116s', 'cubic-bezier(0.2, 0.84, 0.3, 1)']);
   });
 }
 
