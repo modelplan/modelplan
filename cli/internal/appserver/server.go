@@ -27,6 +27,8 @@ type Handler struct {
 	ExtraCapabilities []string
 	Query             bool
 	Private           bool
+	// Unscoped lets a private reply carry no scope: the query also answers before anything was admitted.
+	Unscoped bool
 	// Control requests are admitted beside the ordinary ones, so a busy engine never refuses
 	// them. The reply is small and carries no data.
 	Control bool
@@ -495,7 +497,7 @@ func (s *Server) dispatch(r wire.Request) {
 			return Reply{}, err
 		}
 		reply.unread = unread
-		if handler.Private && (!s.isCurrent(stamp) || reply.Stamp != stamp || len(reply.Scopes) == 0) {
+		if handler.Private && (!s.isCurrent(stamp) || reply.Stamp != stamp || len(reply.Scopes) == 0 && !handler.Unscoped) {
 			return Reply{}, ProtocolError{wire.CodeConsentChanged}
 		}
 
@@ -654,7 +656,7 @@ func (s *Server) startPolicy(r wire.Request, query, control, data, private bool,
 					s.armAccountTodayDeadline(s.view)
 					s.armUnreadDeadlineLocked(time.Now())
 					reply.Scopes = s.view.Scopes
-					projection := wire.ProjectWithEvents(s.view.Projection, s.view.ResetEvents, s.clientCapabilities[CapabilityResetEvents], s.clientCapabilities[CapabilityWindowSources], s.clientCapabilities[CapabilityMemberRefresh], s.clientCapabilities[CapabilityResetEventLinksV1], s.clientCapabilities[CapabilityAccountTodayV1], s.clientCapabilities[CapabilityCockpitForecastV1], s.clientCapabilities[CapabilityResetEventFallbackV1], s.clientCapabilities[CapabilityAPIAccountsV1], s.clientCapabilities[CapabilityWindowDeadlinesV1], s.clientCapabilities[CapabilityQuotaDisplayV1])
+					projection := wire.ProjectWithEvents(s.view.Projection, s.view.ResetEvents, s.clientCapabilities[CapabilityResetEvents], s.clientCapabilities[CapabilityWindowSources], s.clientCapabilities[CapabilityMemberRefresh], s.clientCapabilities[CapabilityResetEventLinksV1], s.clientCapabilities[CapabilityAccountTodayV1], s.clientCapabilities[CapabilityCockpitForecastV1], s.clientCapabilities[CapabilityResetEventFallbackV1], s.clientCapabilities[CapabilityAPIAccountsV1], s.clientCapabilities[CapabilityWindowDeadlinesV1], s.clientCapabilities[CapabilityQuotaDisplayV1], s.clientCapabilities[CapabilityWidgetRefillV1])
 					unread = s.unreadSnapshotLocked(time.Now())
 					projection.Unread = unread
 					reply.Data = wire.RowsSnapshot{Sequence: s.sequence, Projection: projection}
@@ -972,6 +974,7 @@ func (s *Server) readView(ctx context.Context, reuse bool) error {
 	apiEnabled := s.clientCapabilities[CapabilityAPIAccountsV1]
 	deadlinesEnabled := s.clientCapabilities[CapabilityWindowDeadlinesV1]
 	displayEnabled := s.clientCapabilities[CapabilityQuotaDisplayV1]
+	refillEnabled := s.clientCapabilities[CapabilityWidgetRefillV1]
 	for key, op := range s.credentials {
 		if op.stamp != v.Stamp {
 			op.timer.Stop()
@@ -1004,7 +1007,7 @@ func (s *Server) readView(ctx context.Context, reuse bool) error {
 			s.armAccountTodayDeadline(v)
 			s.armUnreadDeadlineLocked(publishAt)
 			s.mu.Unlock()
-			projection := wire.ProjectWithEvents(v.Projection, v.ResetEvents, eventsEnabled, sourcesEnabled, membersEnabled, linksEnabled, todayEnabled, forecastEnabled, fallbackEnabled, apiEnabled, deadlinesEnabled, displayEnabled)
+			projection := wire.ProjectWithEvents(v.Projection, v.ResetEvents, eventsEnabled, sourcesEnabled, membersEnabled, linksEnabled, todayEnabled, forecastEnabled, fallbackEnabled, apiEnabled, deadlinesEnabled, displayEnabled, refillEnabled)
 			projection.Unread = unread
 			s.out.rowsMessage(unreadFrame{notification(session, "rows/changed", v.Stamp, v.Scopes, wire.RowsSnapshot{Sequence: seq, Projection: projection}), unread}, v.Stamp, func(error) {
 				s.mu.Lock()
