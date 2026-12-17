@@ -113,10 +113,16 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 }
 .te-deck:not(.te-panel) * { -webkit-user-drag:none; cursor:default!important }
 .te-deck:not(.te-panel) :focus { outline:none }
-/* P2-60 (TE-D26-020): a pointer leaves no ring; keyboard navigation draws one 1 px line, dark ink on silver and light ink on black. */
+/* P2-60 (TE-D26-020): a pointer leaves no ring; keyboard navigation draws one 1 px line inside keys and the dial,
+   dark ink on a light surface and light ink on a dark one (dark keys and the screen are dark on both finishes). */
 .te-deck { --te-focus-ring:#85412f }
-.te-deck[data-finish=black] { --te-focus-ring:#fff1de }
-#cockpit.te-deck[data-kbd-nav] button:focus-visible { outline:1px solid var(--te-focus-ring); outline-offset:1px }
+.te-deck[data-finish=black], .te-deck :is(.te-screen, .te-lower, .te-snapshot-lower, .te-sub, [data-role=te-close], [data-role=te-all],
+  [data-role=te-next], [data-role=te-alert], [data-role=te-expand]) { --te-focus-ring:#fff1de }
+.te-deck[data-finish=black] .te-pages .te-key { --te-focus-ring:#111 }
+#cockpit.te-deck[data-kbd-nav] button:focus { outline:1px solid var(--te-focus-ring); outline-offset:0 }
+#cockpit.te-deck[data-kbd-nav] .te-key:focus { outline-offset:-2px }
+#cockpit.te-deck[data-kbd-nav] .te-range .te-key:focus { outline-offset:-1px }
+#cockpit.te-deck[data-kbd-nav] .te-dial:focus { outline-offset:-3px }
 .te-deck:not(.te-panel) :is(textarea, input:not([type]), input:is([type=text], [type=search], [type=email], [type=url], [type=tel], [type=password], [type=number])) {
   -webkit-user-select:text; user-select:text; cursor:text!important
 }

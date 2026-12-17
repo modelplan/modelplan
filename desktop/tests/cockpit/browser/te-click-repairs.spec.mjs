@@ -316,20 +316,41 @@ test('Q-17 draws no lamp in an empty subscription slot', async ({ page }) => {
 });
 
 // P2-60: the feedback rows, each against the value in the frozen prototype.
-for (const [theme, ring] of [['day', 'rgb(133, 65, 47)'], ['night', 'rgb(255, 241, 222)']]) {
+const inkOnLight = 'rgb(133, 65, 47)', inkOnDark = 'rgb(255, 241, 222)';
+// Surface by surface: a light page key, a dark function key, a dark subscription key, a button on the screen, the range lever and the dial.
+for (const [theme, rings] of [
+  ['day', { page: inkOnLight, close: inkOnDark, sub: inkOnDark, screen: inkOnDark, range: inkOnLight, dial: inkOnLight }],
+  ['night', { page: 'rgb(17, 17, 17)', close: inkOnDark, sub: inkOnDark, screen: inkOnDark, range: inkOnDark, dial: inkOnDark }],
+]) {
   test(`TE-D26-020 draws no focus ring for a pointer and one 1 px ring for the keyboard (${theme})`, async ({ page }) => {
-    await open(page, models(), { reduceMotion: true, theme });
+    const { receive, settings } = await open(page, models(), { reduceMotion: true, theme });
     const key = page.locator('[data-act=page1]');
     await click(page, key);
     await expect(key).toBeFocused();
     await expect(key).toHaveCSS('outline-style', 'none');
     await page.keyboard.press('Tab');
-    const focused = page.locator(':focus');
-    await expect(focused).toHaveCSS('outline-style', 'solid');
-    await expect(focused).toHaveCSS('outline-width', '1px');
-    await expect(focused).toHaveCSS('outline-color', ring);
+    const controls = [
+      ['page', '[data-act=page1]', '-2px'], ['close', '[data-role=te-close]', '-2px'], ['sub', '[data-role=te-subscription][data-act="0"]', '-2px'],
+      ['range', '[data-act="30d"]', '-1px'], ['dial', '[data-role=te-dial]', '-3px'],
+    ];
+    for (const [name, selector, offset] of controls) {
+      const control = page.locator(selector).first();
+      await control.focus();
+      await expect(control, name).toHaveCSS('outline-style', 'solid');
+      await expect(control, name).toHaveCSS('outline-width', '1px');
+      await expect(control, name).toHaveCSS('outline-color', rings[name]);
+      await expect(control, name).toHaveCSS('outline-offset', offset);
+    }
     await click(page, page.locator('[data-act=page2]'));
     await expect(page.locator(':focus')).toHaveCSS('outline-style', 'none');
+    await receive('appearance', { ...settings, teTour: true });
+    const next = page.locator('.te-screen [data-tour=next]');
+    await next.focus();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Shift+Tab');
+    await expect(next).toBeFocused();
+    await expect(next).toHaveCSS('outline-color', rings.screen);
+    await expect(next).toHaveCSS('outline-offset', '0px');
   });
 }
 
