@@ -37,7 +37,8 @@ function readings() {
   codex.windows.push({ ...codex.windows[0], id: 'extra', poolKey: 'models', remainingPercent: 0,
     label: { en: 'Extra model', zh: '专项型号' } });
   const gemini = data.projection.rows[3].accounts[0];
-  gemini.windows = [{ ...gemini.windows[0], full: true, remainingPercent: 0 }];
+  // The generic fixture exercises availability with overage but without a known next event.
+  gemini.windows = [{ ...gemini.windows[0], full: true, remainingPercent: 0, resetsAt: null }];
   return data;
 }
 
@@ -1980,6 +1981,8 @@ for (const locale of ['en', 'zh-CN']) {
 test('#1849: an overage line with an empty right cell keeps the whole sentence, and the single-window row too', async ({ page }) => {
   const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', reduceMotion: true } });
   const data = quotaHomeDesignFixture();
+  const gemini = data.projection.rows[3].accounts[0];
+  gemini.windows[0].resetsAt = gemini.freshUntil;
   expect(await receive('display', { data })).toBe(true);
   await expect(page.locator('.te-overage-reset').last()).toHaveText('Overage · resets in 1h');
 });
