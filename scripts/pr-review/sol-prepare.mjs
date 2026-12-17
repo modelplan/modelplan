@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { activeCompileRuns, compileResult } from "../mac-compile/result.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { readDataSyncEvidence } from "../merge-gates/codex.mjs";
-import { dataSyncProblem, dataSyncRunId, prRunScope, feed, parseGlmTiers, parseLocalScope } from "../merge-gates/rules.mjs";
+import { connectorReviewScope, dataSyncProblem, dataSyncRunId, prRunScope, feed, parseGlmTiers, parseLocalScope } from "../merge-gates/rules.mjs";
 import { coordinatorRulings } from "./rulings.mjs";
 import { OVERSIZE_EVENT, buildSolPrompt, decideSol, diffOmitReason, omitGeneratedDiffs, prDelta } from "./sol.mjs";
 
@@ -36,13 +36,13 @@ const comments = await gh.all(`/issues/${n}/comments`);
 const items = feed(comments, await gh.all(`/pulls/${n}/reviews`));
 const rulings = coordinatorRulings(items);
 const head = String(pr.head?.sha ?? "");
-const codex = env.LOCAL_REVIEW_SCOPE === "off" || env.CODEX_REVIEW_MODE === "on";
+const codex = ["off", "minimal"].includes(env.LOCAL_REVIEW_SCOPE) || env.CODEX_REVIEW_MODE === "on";
 const localScope = parseLocalScope(env.LOCAL_REVIEW_SCOPE, codex);
 const dispatched = env.EVENT === "workflow_dispatch";
 const fallbackHead = env.FALLBACK_HEAD ?? "";
 if (fallbackHead && (fallbackHead !== head || !["timeout", "quota"].includes(env.FALLBACK_REASON)))
   stop(n, "the connector fallback dispatch has a stale head or invalid reason");
-const admittedDataSync = localScope === "off" && dispatched && !!dataSyncRunId(pr) &&
+const admittedDataSync = connectorReviewScope(localScope, files) && dispatched && !!dataSyncRunId(pr) &&
   !dataSyncProblem({ pr, files, sync: await readDataSyncEvidence(gh, pr), requireVerdict: false });
 
 // Both readiness checks are read fresh for the exact head, whichever event started the run.
