@@ -1357,8 +1357,8 @@ test("macrev2-1974-1 and macrev2-1974-2: the merge gate distinguishes reader pol
   const staleHosted = comment(v("merge", H, "ghglm"));
   const fallback = comment(C.fallbackBody("timeout", H));
   const hosted = comment(v("merge", H, "ghglm"));
-  const judge = (filename, codex, comments = [], localScope = "minimal") => R.evaluatePr({
-    pr: pr({ body: PORTED_BODY }), files: [file(filename)], items: R.feed(comments),
+  const judge = (filename, codex, comments = [], localScope = "minimal", p = pr({ body: PORTED_BODY })) => R.evaluatePr({
+    pr: p, files: [file(filename)], items: R.feed(comments),
     runs: greenCi, statuses: [compileOk], verifiedEdge: () => false, conf, codex, localScope, portRefs: PORTED_REFS,
   });
 
@@ -1394,6 +1394,35 @@ test("macrev2-1974-1 and macrev2-1974-2: the merge gate distinguishes reader pol
       "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/SettingsScopeConsentView.swift",
       "cli/internal/appserver/wire/unread.go",
     ]) assert.equal(judge(filename, connector).state, R.SUCCESS, filename);
+  });
+
+  await t.test("credential-handling quota readers require an exact-head local verdict", () => {
+    const p = pr({
+      body: "Reference: none (test fixture for review routing independent of port citations)",
+      labels: [{ name: R.PORT_NONE_LABEL }],
+    });
+    for (const filename of [
+      "cli/internal/quota/claude_default.go",
+      "cli/internal/quota/claudeaccount.go",
+      "cli/internal/quota/cursor.go",
+      "cli/internal/quota/deepseek.go",
+      "cli/internal/quota/gemini.go",
+      "cli/internal/quota/grok.go",
+      "cli/internal/quota/kimi.go",
+      "cli/internal/quota/minimax.go",
+      "cli/internal/quota/opencodego.go",
+      "cli/internal/quota/opencodego_store.go",
+      "cli/internal/quota/zai.go",
+      "cli/internal/quota/zaiconfig.go",
+      "cli/internal/quota/zaiconfig_state.go",
+      "cli/internal/quota/zcode_reset.go",
+    ]) {
+      const result = judge(filename, connector, [], "minimal", p);
+      assert.equal(result.state, R.PENDING, `${filename}: ${result.why}`);
+      assert.match(result.why, /macrevb/, filename);
+      assert.equal(judge(filename, connector, [], "off", p).state, R.SUCCESS, filename);
+      assert.equal(judge(filename, connector, [local], "minimal", p).state, R.SUCCESS, filename);
+    }
   });
 
   await t.test("macrev2-1974-2: token counters follow off through connector fallback", () => {
