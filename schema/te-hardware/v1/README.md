@@ -6,6 +6,6 @@ The host sends `HardwareInput` with a tagged `event`. The page sends `HardwareFr
 
 `legends` and `recommendedTier` carry what the page prints on the machine: the words, brands and tiers of the keys, the range labels and the star on the knob's scale. The page decides them; the renderer only prints them. Both are optional, and a frame without `legends` says nothing about the print.
 
-While the tour is open, `tour` carries its step, localized interaction lock and optional highlight in deck points from the upper-left. Step zero has no rectangle. Subsequent steps carry the rectangle the page highlights. When the tour closes the next frame omits `tour`. The underlying keys, lamps, legends and their ordinary availability keep their own state during the temporary lock.
+While the tour is open, `tour` carries its step from 1 to 5 and the required highlight in deck points from the upper-left, and the parts locked during that step with their localized explanation. When the tour closes the next frame omits `tour`. The keys, lamps, legends and their ordinary availability keep their own state during the temporary lock.
 
 Run `node scripts/generate-te-hardware.mjs` to renew the TypeScript and Swift types. Use `--check` to verify them. The schema carries transport constraints such as safe integer revisions and valid lever positions. The generated types do not attach a transport or control handlers.

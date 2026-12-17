@@ -1,0 +1,1 @@
+The Full Panel keeps subscription quota visible beside exhausted model-specific limits, describes failed reads and measured-zero usage, and opens the detected subscription's disclosure from the first-run screen.

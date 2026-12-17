@@ -531,6 +531,17 @@ test("macrevb-1544-1 (pinned workflow): named checkout and runner preparation ar
   if (pinned?.status === 0) for (const s of PREP) assert.ok(pinned.stdout.includes("name: " + s), "pinned trusted-mac.yml has the step " + s);
 });
 
+test("named GUI artifact uploads do not count as product failures", () => {
+  const verdict = { legs: [{ key: "native", id: 7 }], failed: [{ key: "native", cls: "product", why: "failed on owner Mac" }] };
+  for (const name of ["Keep the GUI leg test log", "Archive offscreen Dock visual probes"]) {
+    const upload = { number: 2, name, conclusion: "failure" };
+    const appTests = { number: 1, name: "App integration tests, GUI leg (window-server classes; the rest run in native-headless)", conclusion: "success" };
+    assert.equal(evidence(verdict, [{ id: 7, steps: [appTests, upload] }])[0].cls, "infrastructure", name);
+    appTests.conclusion = "failure";
+    assert.equal(evidence(verdict, [{ id: 7, steps: [appTests, upload] }])[0].cls, "product", name);
+  }
+});
+
 test("macrevb-1544-1 end to end: the named seed checkout failing on both attempts yields no culprit and no revert plan", async () => {
   const { w, range } = seeded({ fail1: { native: SEED_CHECKOUT }, fail2: { native: SEED_CHECKOUT } });
   const out = await runRed({ gh: w.gh, incidentOn: true, tools: tools([R1, G]), revertOn: true, readRange: () => range });

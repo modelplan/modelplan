@@ -26,7 +26,7 @@ import ModelPlanTEShell
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     var highlight: CGRect? {
-        tour?.rect.map { CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height) }
+        tour.map { CGRect(x: $0.rect.x, y: $0.rect.y, width: $0.rect.width, height: $0.rect.height) }
     }
 
     override func draw(_ dirtyRect: NSRect) {

@@ -285,7 +285,7 @@ func TestAppServerZCodeActivityReachesTheAccountRow(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	used := 25.0
-	good := map[string]any{"admission": grant.Admission, "provider": "zai", "source": "api", "status": "ok", "observedAt": now, "subscriptionRef": "fedcba9876543210",
+	good := map[string]any{"admission": grant.Admission, "provider": "zai", "source": "api", "status": "ok", "region": "global", "observedAt": now, "subscriptionRef": "fedcba9876543210",
 		"windows": []map[string]any{{"kind": "five_hour", "windowMinutes": 300, "usedPercent": used, "resetsAt": now.Add(time.Hour), "observedAt": now}}}
 	generation := fmt.Sprintf("%x", sha256.Sum256([]byte("modelplan/consent/"+grant.Generation)))
 	writeObserved(t, filepath.Join(cache, "observed", "zai-config-v1.json"), map[string]any{"schemaVersion": 1, "attemptAt": now, "nextAt": now.Add(time.Hour), "availability": "ok",

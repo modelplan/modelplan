@@ -49,6 +49,8 @@ on:
       - U7 credential agent
       - U7 prebuilt universal helper
       - Verification pointer helper
+      - mac-compile runner smoke
+      - macOS updater compile
     # requested: only a PR GUI run's start re-evaluates (the job's if: below), so a newer
     # same-head PR GUI run turns the gate pending as soon as it is queued; every other run re-evaluates on completion.
     types: [completed, requested]
@@ -94,6 +96,7 @@ permissions:
   pull-requests: read
   actions: read
   checks: read
+  issues: read
 jobs:
   gates:
     # Decided before a runner is taken; an event that cannot change a gate starts no job.
@@ -206,6 +209,7 @@ jobs:
         timeout-minutes: ${{ (inputs.group_sha || inputs.queue_head || github.event.workflow_run.event == 'merge_group') && 5 || 12 }}
         env:
           GITHUB_TOKEN: ${{ steps.gates_app.outputs.token || github.token }}
+          GATE_ISSUES_TOKEN: ${{ github.token }}
           GATE_PR_EVALUATIONS_FILE: ${{ github.ref == 'refs/heads/main' && '.merge-gates-pr-evaluations.json' || '' }}
           # GLM-out fallback window (rules.mjs): unset = closed, so (sonnet) DESIGN/GLMREV markers never pass.
           GLM_FALLBACK_UNTIL: ${{ vars.GLM_FALLBACK_UNTIL }}

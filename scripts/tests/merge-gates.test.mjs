@@ -9,6 +9,8 @@ import * as R from "../merge-gates/rules.mjs";
 import * as G from "../merge-gates/git.mjs";
 import * as C from "../merge-gates/codex.mjs";
 import { readQueueJobs } from "../merge-gates/queue-mac.mjs";
+import { META_TITLE, SCENE_TITLE, SCENES, VISUAL_JOB, VISUAL_WORKFLOW } from "../merge-gates/visual.mjs";
+import { HOSTED_ATTEMPTS, NOT_ACQUIRED } from "../merge-gates/hosted-retry.mjs";
 import { expireWake } from "../rerun-once.mjs";
 import { workflowProblems } from "../workflow-policy.mjs";
 
@@ -583,7 +585,7 @@ test("CI scope in the merge queue: only this repository's merge_group runs count
   assert.equal(R.evaluateGroup({ steps: [{ pr: 7, prResult: head, mergeProof: { ok: true } }], queueRuns: greenQueue }).state, R.FAILURE);
 });
 
-test("CI cancelled upstream: the newest run being cancelled fails the head; a superseded head's cancel is skipped", () => {
+test("CI cancelled upstream: an unmatched cancellation fails the head; a superseded head's cancel is skipped", () => {
   const CI = ".github/workflows/ci.yml";
   const timedOut = evalPr({ comments: [comment(v("merge"))], runs: [run(CI, "cancelled", 2)] });
   assert.equal(timedOut.state, R.FAILURE, "a timed-out run never leaves the head pending");
@@ -593,6 +595,60 @@ test("CI cancelled upstream: the newest run being cancelled fails the head; a su
     queueRuns: [qrun(CI, "cancelled"), qrun(".github/workflows/desktop.yml")] }).state, R.FAILURE);
   assert.equal(evalPr({ comments: [comment(v("merge"))],
     runs: [...greenCi, run(CI, "cancelled", 9, "completed", { head_sha: OLD })] }).state, R.SUCCESS, "an old head's cancel does not count");
+});
+
+test("CI duplicate cancellation #1965: replay the two repo checks runs from PR #1896", () => {
+  const path = ".github/workflows/repo-checks.yml";
+  const repo = "modelplan/modelplan";
+  const head = { sha: "2e02977043305f9e0fbd71a5e21794d8201b53d3", ref: "claude/te-models-prototype", repo: { full_name: repo } };
+  const shared = { workflow_id: 411182944, name: "repo checks", head_sha: head.sha, head_branch: head.ref,
+    event: "pull_request", pull_requests: [{ number: 1896 }], run_attempt: 1, created_at: "2026-12-16T23:42:25Z" };
+  const green = run(path, "success", 49934190257, "completed", { ...shared, updated_at: "2026-12-16T23:45:29Z" });
+  const cancelled = run(path, "cancelled", 49934190258, "completed", { ...shared, updated_at: "2026-12-16T23:42:27Z" });
+  const options = { required: [path], scope: R.prRunScope(pr({ number: 1896, head })) };
+  for (const runs of [[cancelled, green], [green, cancelled]]) {
+    assert.equal(R.ciState(runs, [], options).state, R.SUCCESS);
+  }
+});
+
+test("CI duplicate cancellation #1965: a lone cancellation or timeout still fails", () => {
+  const path = R.ANCHOR_WORKFLOW;
+  const cancelled = run(path, "cancelled", 9, "completed", { run_attempt: 2 });
+  const green = run(path, "success", 8);
+  const scope = R.prRunScope(pr());
+  for (const candidates of [[], [{ ...green, workflow_id: "other" }], [{ ...green, head_sha: OLD }],
+    [{ ...green, event: "workflow_dispatch" }], [{ ...green, head_repository: { full_name: "fork/modelplan" } }],
+    [{ ...green, conclusion: "action_required" }], [{ ...green, id: cancelled.id, run_attempt: 1 }]]) {
+    const result = R.ciState([cancelled, ...candidates], [], { scope });
+    assert.equal(result.state, R.FAILURE);
+    assert.match(result.why, /cancelled upstream/);
+  }
+  assert.match(R.ciState([{ ...cancelled, conclusion: "timed_out" }]).why, /timed_out/);
+});
+
+test("CI duplicate cancellation #1965: a failed sibling still fails", () => {
+  const path = R.ANCHOR_WORKFLOW;
+  const failed = run(path, "failure", 2);
+  const cancelled = run(path, "cancelled", 4);
+  const manual = run(path, "success", 3, "completed", { event: "workflow_dispatch", pull_requests: [] });
+  const scope = R.prRunScope(pr());
+  for (const runs of [[run(path, "success", 1), failed, cancelled], [failed, manual, cancelled], [cancelled, manual, failed]]) {
+    const result = R.ciState(runs, [], { scope });
+    assert.equal(result.state, R.FAILURE);
+    assert.match(result.why, /ci\.yml failure/);
+  }
+});
+
+test("CI duplicate cancellation #1965: an in-progress sibling keeps the head pending", () => {
+  const path = R.ANCHOR_WORKFLOW;
+  const running = run(path, null, 1, "in_progress");
+  const manual = run(path, "success", 2, "completed", { event: "workflow_dispatch", pull_requests: [] });
+  const cancelled = run(path, "cancelled", 3);
+  for (const runs of [[running, cancelled], [running, manual, cancelled]]) {
+    const result = R.ciState(runs, [], { scope: R.prRunScope(pr()) });
+    assert.equal(result.state, R.PENDING);
+    assert.equal(result.checksInProgress, true);
+  }
 });
 
 test("D243: evidence lines are read exactly as before but only reported; G3 mentions no longer force a Scenarios line", () => {
@@ -857,7 +913,7 @@ async function gateReplay(check) {
     ]));
     let eventRun, active = refs, override;
     reply = (path, query) => {
-      const injected = override?.(path);
+      const injected = override?.(path, query);
       if (injected !== undefined) return injected;
       if (path === "/rate_limit") return { resources: { core: { remaining: 5000 } } };
       if (path === "/git/matching-refs/heads/gh-readonly-queue/main/") return active;
@@ -925,6 +981,100 @@ async function gateReplay(check) {
     rmSync(dir, { recursive: true, force: true });
   }
 }
+
+test("CI duplicate cancellation #1965: the PR evaluator reads strict visual evidence from the selected run", async () => {
+  await gateReplay(async ({ replay, posts, requests, statuses, pulls, intercept, first, group, base, setRefs }) => {
+    setRefs([]);
+    Object.assign(pulls[0], { labels: [{ name: "skin-split" }], merge_commit_sha: group });
+    const anchor = run(R.ANCHOR_WORKFLOW, "success", 7, "completed", { head_sha: first });
+    const green = run(VISUAL_WORKFLOW, "success", 21, "completed", { head_sha: first });
+    const cancelled = { ...green, id: 22, conclusion: "cancelled" };
+    const note = (title, value) => ({ title, message: JSON.stringify(value), annotation_level: "notice" });
+    const report = [note(META_TITLE, { v: 1, base, head: first, subject: first, areas: {} }),
+      ...SCENES.map((scene) => note(SCENE_TITLE, { v: 1, scene, size: [636, 951], pixels: 0, boxes: [] }))];
+    let annotations = [], candidates = [green, cancelled];
+    intercept((path, query) => {
+      if (path === "/actions/runs" && query.get("head_sha") === first) return { workflow_runs: [anchor, ...candidates] };
+      if (path === "/actions/runs/21/jobs") return { jobs: [{ id: 51, name: VISUAL_JOB, status: "completed", conclusion: "success" }] };
+      if (path === "/check-runs/51/annotations") return annotations;
+      if (path === `/commits/${group}`) return { parents: [{ sha: base }, { sha: first }] };
+    });
+    const check = async (state) => {
+      const result = await replay();
+      assert.equal(result.code, 0, result.out);
+      assert.equal(posts.get(first), state, result.out);
+    };
+    await check(R.FAILURE);
+    assert.ok(requests.includes("/check-runs/51/annotations"));
+    assert.match(statuses.get(first).description, /visual/);
+    annotations = report;
+    await check(R.SUCCESS);
+    candidates = [cancelled];
+    await check(R.FAILURE);
+  });
+});
+
+test("CI duplicate cancellation #1965: the legacy queue evaluator reads GUI evidence from the selected desktop run", async () => {
+  await gateReplay(async ({ replay, posts, requests, intercept, group, refs, setRefs }) => {
+    setRefs(refs.slice(0, 1));
+    const runs = R.QUEUE_WORKFLOWS.map((path, i) => qrun(path, "success", 100 + i, "completed", {
+      head_sha: group, head_branch: refs[0].ref.slice("refs/heads/".length),
+    }));
+    const green = runs.find((r) => r.path === R.DESKTOP_WORKFLOW);
+    const cancelled = { ...green, id: 999, conclusion: "cancelled" };
+    const jobsPath = `/actions/runs/${green.id}/jobs`;
+    let steps = [{ name: R.GUI_NOT_NEEDED_STEP, conclusion: "success" }];
+    intercept((path, query) => {
+      if (path === "/actions/runs" && query.get("head_sha") === group) return { workflow_runs: [...runs, cancelled] };
+      if (path === jobsPath) return { jobs: [{ name: "queue-scope", status: "completed", conclusion: "success", steps }] };
+    });
+    const check = async (state) => {
+      const result = await replay(undefined, "workflow_dispatch", { group_sha: group });
+      assert.equal(result.code, 0, result.out);
+      assert.equal(posts.get(group), state, result.out);
+      assert.ok(requests.includes(jobsPath));
+    };
+    await check(R.SUCCESS);
+    steps = [];
+    await check(R.FAILURE);
+  });
+});
+
+test("a hosted Mac capacity miss waits and expires on the selected run beside a cancelled sibling", async () => {
+  await gateReplay(async ({ replay, posts, requests, statuses, intercept, first, setRefs }) => {
+    setRefs([]);
+    const now = new Date().toISOString();
+    const anchor = run(R.ANCHOR_WORKFLOW, "success", 7, "completed", { head_sha: first });
+    const miss = run(".github/workflows/mac-compile-runner-smoke.yml", "failure", 21, "completed", {
+      head_sha: first, created_at: now, updated_at: now, run_attempt: 1,
+    });
+    const duplicate = { ...miss, id: 22, conclusion: "cancelled", run_attempt: HOSTED_ATTEMPTS };
+    const incident = (id) => ({ title: `Hosted Mac retry exhausted for run ${id}`, user: { id: 41898282 } });
+    let incidents = [incident(duplicate.id)];
+    intercept((path, query) => {
+      if (path === "/actions/runs" && query.get("head_sha") === first) return { workflow_runs: [anchor, miss, duplicate] };
+      if (path === `/actions/runs/21/attempts/${miss.run_attempt}/jobs`) return { jobs: [{
+        id: 51, status: "completed", conclusion: "cancelled", labels: ["macos-latest"], steps: [], run_attempt: miss.run_attempt,
+      }] };
+      if (path === "/check-runs/51/annotations") return [{ message: NOT_ACQUIRED }];
+      if (path === "/issues") return incidents;
+    });
+    const check = async (state, reason) => {
+      const result = await replay();
+      assert.equal(result.code, 0, result.out);
+      assert.equal(posts.get(first), state, result.out);
+      assert.match(statuses.get(first).description, reason);
+      assert.ok(requests.includes("/check-runs/51/annotations"));
+      assert.ok(!requests.some((path) => path.startsWith("/actions/runs/22/")));
+    };
+    await check(R.PENDING, /waiting for a hosted Mac/);
+    incidents = [incident(miss.id)];
+    await check(R.FAILURE, /hosted Mac infrastructure.*automatic retry stopped/);
+    incidents = [];
+    miss.run_attempt = HOSTED_ATTEMPTS;
+    await check(R.FAILURE, /hosted Mac infrastructure.*attempt limit reached/);
+  });
+});
 
 test("gate batch re-reads every PR head after a coalesced wake or partial failure", async () => {
   await gateReplay(async ({ replay, posts, base, first, second, other, headRun, intercept, setRefs }) => {
@@ -1137,6 +1287,123 @@ test("nonrequired PR runs are ignored while the group's own running checks hold 
   const finished = qrun(".github/workflows/repo-checks.yml", "success", 2, "completed", { check_suite_id: 70 });
   const failedCheck = { name: "required job", status: "completed", conclusion: "failure", check_suite: { id: 70 } };
   assert.equal(group([...running, finished], [failedCheck]).state, R.FAILURE);
+});
+
+test("minimal local review keeps only credential and privacy policy source", () => {
+  assert.equal(R.parseLocalScope("minimal", false), "minimal");
+  for (const [scope, expected] of [
+    ["product", ["both", "both", "legacy", "legacy", "both"]],
+    ["sensitive", ["both", "both", "legacy", "legacy", "legacy"]],
+    ["minimal", ["both", "connector", "connector", "connector", "connector"]],
+    ["off", ["connector", "connector", "connector", "connector", "connector"]],
+    [null, ["legacy", "legacy", "legacy", "legacy", "legacy"]],
+  ]) {
+    const cases = [
+      { minimal: true, sensitive: true },
+      { minimal: false, sensitive: true },
+      { minimal: true, sensitive: true, exempt: true },
+      { minimal: true, sensitive: true, needsReview: false },
+      {},
+    ];
+    assert.deepEqual(cases.map((change) => R.reviewNeeds({ scope, ...change })), expected, scope);
+  }
+
+  const consent = file("cli/internal/appserver/unread.go"); // #1955 and #1864
+  const gate = file("scripts/ci-ok/run.mjs"); // #1970, carried by #1971
+  const route = (files, localScope, fallback = false) =>
+    R.prReview({ paths: R.prPaths(files ?? []), files, localScope, fallback });
+  for (const [kind, files] of [
+    ["consent (#1955 and #1864)", [consent]],
+    ["credentials (#1866)", [file("cli/internal/quota/manualkey.go")]],
+    ["privacy filter", [file("cli/internal/appserver/wire/redact.go")]],
+    ["reader allow-list", [file("cli/internal/consent/verify_readers.go")]],
+    ["existing reader allow-list pattern", [file("cli/internal/readers/allowlist.go")]],
+    ["existing token pattern", [file("cli/internal/speed/tokens.go")]],
+    ["mixed change", [gate, consent]],
+    ["policy moved out of area", [file("cli/internal/appserver/policy.go", { previous_filename: consent.filename })]],
+  ]) {
+    assert.equal(route(files, "minimal").localOnly, true, kind);
+    assert.equal(route(files, "minimal", true).connectorWaived, true, kind);
+    assert.equal(R.connectorReviewScope("minimal", files), false, kind);
+  }
+
+  for (const [kind, files, sensitive = true] of [
+    ["gate (#1970)", [gate]],
+    ["reviewer (#1922)", [file("scripts/pr-review/codex-request.mjs")]],
+    ["workflow (#1903)", [file(".github/workflows/merge-gates.yml")]],
+    ["runner workflow", [file(".github/workflows/trusted-mac.yml")]],
+    ["reader transport", [file("cli/internal/readers/transport.go")]],
+    ["wire seam (#1867)", [file("cli/internal/appserver/wire/cockpit.go")]],
+    ["consent wire envelope", [file("cli/internal/appserver/wire/unread.go")]],
+    ["pin", [file("desktop/native/credential-agent-artifact-pin.json")]],
+    ["docs (#1955)", [file("changelog.d/opencode-linked-consent.md")]],
+    ["copy", [file("desktop/cockpit/src/strings/te/consent.ts")]],
+    ["styles", [file("desktop/cockpit/web/cockpit.css")], false],
+    ["generated style tokens", [file("desktop/cockpit/src/ui-tokens.ts")]],
+    ["token tests", [file("cli/internal/speed/tokens_test.go")], false],
+    ["consent page layout", [file("desktop/cockpit/src/skins/te/overlays/consent.ts")]],
+    ["native consent layout", [file("desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/SettingsScopeConsentView.swift")]],
+    ["tests (#1864)", [file("cli/internal/appserver/unread_test.go")], false],
+    ["missing file list", null],
+    ["truncated list with a consent path", [consent, ...Array.from({ length: R.FILE_LIST_LIMIT - 1 }, (_, i) => file(`cli/a${i}.go`))]],
+  ]) {
+    assert.equal(R.sensitiveReview({ files: files ?? [] }).sensitive, sensitive, kind);
+    assert.equal(R.connectorReviewScope("minimal", files), true, kind);
+    for (const fallback of [false, true]) assert.deepEqual(route(files, "minimal", fallback), route(files, "off", fallback), kind);
+  }
+});
+
+test("minimal scope follows the existing area patterns at the merge gate", () => {
+  const connector = { state: "pass" };
+  const waiting = { state: "pending" };
+  const local = comment(v("merge", H, "macrevb"));
+  const staleHosted = comment(v("merge", H, "ghglm"));
+  const fallback = comment(C.fallbackBody("timeout", H));
+  const hosted = comment(v("merge", H, "ghglm"));
+  const p = pr({
+    body: "Reference: none (test fixture for review routing independent of port citations)",
+    labels: [{ name: R.PORT_NONE_LABEL }],
+  });
+  const judge = (filename, codex, comments = [], localScope = "minimal") => R.evaluatePr({
+    pr: p, files: [file(filename)], items: R.feed(comments),
+    runs: greenCi, statuses: [compileOk], verifiedEdge: () => false, conf, codex, localScope,
+  });
+  for (const filename of [
+    "cli/internal/consent/verify_readers.go",
+    "cli/internal/appserver/wire/redact.go",
+    "cli/internal/quota/manualkey.go",
+    "cli/internal/speed/tokens.go",
+  ]) {
+    assert.equal(R.sensitiveReview({ files: [file(filename)] }).sensitive, true, filename);
+    assert.equal(judge(filename, connector, [], "sensitive").state, R.PENDING, filename);
+    assert.equal(judge(filename, connector).state, R.PENDING, filename);
+    assert.equal(judge(filename, connector, [comment(v("merge", OLD, "macrevb"))]).state, R.PENDING, filename);
+    assert.equal(judge(filename, connector, [local]).state, R.SUCCESS, filename);
+    assert.equal(judge(filename, waiting, [fallback, hosted]).state, R.PENDING, filename);
+    assert.equal(judge(filename, waiting, [fallback, local]).state, R.SUCCESS, filename);
+  }
+  for (const filename of [
+    "scripts/merge-gates/rules.mjs",
+    "cli/internal/readers/transport.go",
+    "desktop/cockpit/src/ui-tokens.ts",
+    "cli/internal/quota/copilot_state.go",
+    "cli/internal/quota/antigravity_state.go",
+    "cli/internal/quota/codexaccount.go",
+    "cli/internal/quota/antigravity.go",
+    "cli/internal/quota/antigravity_hub.go",
+    "cli/internal/speed/admission.go",
+  ]) {
+    for (const [codex, comments, state] of [
+      [connector, [], R.SUCCESS],
+      [waiting, [fallback], R.PENDING],
+      [waiting, [staleHosted, fallback], R.PENDING],
+      [waiting, [fallback, hosted], R.SUCCESS],
+    ]) {
+      const result = judge(filename, codex, comments);
+      assert.equal(result.state, state, `${filename}: ${result.why}`);
+      assert.deepEqual(result, judge(filename, codex, comments, "off"), filename);
+    }
+  }
 });
 
 test("AUD-1942: an earlier attempt's check cannot fail a pending group", async () => {
@@ -2043,6 +2310,9 @@ test("D239: widget, menu-bar and native-shell PRs name an allowed reference (ref
   for (const p of [`${AI}CommunityMenuBar.swift`, `${AI}U6StatusItemFrameSampler.swift`, `${AI}HelpOverlayRouter.swift`, `${AI}DockHelpPresenter.swift`,
     "desktop/native/ModelPlanCockpitShell/Sources/ModelPlanCockpitShell/CockpitWindowState.swift",
     "desktop/native/ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/CockpitWindowController.swift",
+    "desktop/native/ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/CockpitWindowController+Window.swift",
+    "desktop/native/ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/CockpitWindowController+LaunchRack.swift",
+    "desktop/native/ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/CockpitWindowTypes.swift",
     "desktop/native/Sources/ModelPlanShell/SystemEvents.swift", "desktop/native/Sources/ModelPlanShell/StatusItemPlacement.swift",
     "desktop/native/Sources/ModelPlanCommunityHost/CommunityDelegate.swift", "desktop/native/Sources/ModelPlanCommunityHost/CommunityMenuBarPresentation.swift"]) assert.deepEqual(names(p), ["menu-bar and native shell"], p);
   for (const p of [`${AI}CommunityCockpitFactory.swift`, "desktop/native/ModelPlanSelection/Sources/a.swift", "docs/readers/integration-standard.md"]) assert.deepEqual(names(p), [], p);
@@ -3830,12 +4100,13 @@ test("D566 gate: Codex decides a non-sensitive IMPORTANT head; credentials, priv
   const NEED = {
     sensitive: Object.fromEntries(Object.keys(heads).map((h) => [h, sensitiveHeads.includes(h) || h === "labelGate" ? "both" : "legacy"])),
     product: Object.fromEntries(Object.keys(heads).map((h) => [h, h === "docs" ? "legacy" : "both"])),
+    minimal: Object.fromEntries(Object.keys(heads).map((h) => [h, h === "consent" ? "both" : "connector"])),
     off: Object.fromEntries(Object.keys(heads).map((h) => [h, "connector"])),
   };
   const local = (sha = H) => [comment(v("merge", sha, "macrevb"))];
   const outcome = (scope, head, codex, comments = []) => { const h = heads[head]; return ev(codex, h.files, [...comments, ...(h.items ?? [])], h.pr ?? pr({ body: PORTED_BODY }), scope).state; };
   const S_ = R.SUCCESS, P_ = R.PENDING;
-  for (const scope of ["sensitive", "product", R.parseLocalScope("bogus"), R.parseLocalScope("off")]) for (const head of Object.keys(heads)) {
+  for (const scope of ["sensitive", "product", R.parseLocalScope("bogus"), R.parseLocalScope("off"), R.parseLocalScope("minimal")]) for (const head of Object.keys(heads)) {
     const need = NEED[scope][head], at = `${scope}/${head}`;
     const probes = { alone: [pass, []], both: [pass, local()], localOnly: [wait, local()], hostedPlusPass: [pass, [comment(v("merge", H, "ghsol"))]], glmPlusPass: [pass, [comment(v("merge", H, "ghglm"))]] };
     for (const [name, [codex, comments]] of Object.entries(probes)) {

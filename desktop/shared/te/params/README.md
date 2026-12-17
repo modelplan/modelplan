@@ -21,7 +21,7 @@ record which one the table was read from. `fidelity:snapshot` copies it in, loca
 `node desktop/shared/te/params/generate.mjs` writes them, `--check` fails when one differs (part of `npm run check` and `npm test` in
 `desktop/cockpit`). To change a number: edit `params.json`, run the generator, commit both.
 
-- `generated/te-params.ts`: `teParams`, for the web skin.
+- `desktop/cockpit/generated/te-params.ts`: `teParams`, for the web skin.
 - `desktop/native/ModelPlanTEShell/Sources/ModelPlanTEShell/Generated/TEDesignParams.swift`: `TEDesignParams.<Section>.<Group>.<name>`, for the native shell.
 - `generated/scene-params.json`: shared Metal parameters (light89 smoothstep, WALL89, SEAL89, PRINT89, CAST89, SLOT89, DEPTH89, LIP89 and the section 16 LCD radii).
 - Both bundled Metal scenes combine those parameters with the D845 capture and finish values in `desktop/official-visuals/te-shell/deck-scene.source.json`. Edit shared values in `params.json` and Metal-only values in the reserved scene source, then run the same generator. `--check` verifies both bundled scenes.
