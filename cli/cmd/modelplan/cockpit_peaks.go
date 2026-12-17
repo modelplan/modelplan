@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"net/url"
 	"sort"
 	"strings"
@@ -12,9 +13,21 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/digest"
 	"github.com/modelplan/modelplan/cli/internal/rows"
+	"github.com/modelplan/modelplan/cli/internal/store"
 )
 
 const cockpitPeakHorizon = 24 * time.Hour
+
+// surfacePeaks gives the native widget the same windows as the cockpit (AUD-10).
+func surfacePeaks(st *store.Store) func(context.Context, appserver.View, time.Time) ([]wire.CockpitPeak, error) {
+	return func(ctx context.Context, view appserver.View, now time.Time) ([]wire.CockpitPeak, error) {
+		published, err := loadCockpitPublication(ctx, st)
+		if err != nil {
+			return nil, err
+		}
+		return cockpitPeaks(published, view, now), nil
+	}
+}
 
 const cockpitPeakCalendarHorizon = 31 * cockpitPeakHorizon
 

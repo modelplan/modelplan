@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { readFileSync } from 'node:fs';
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
-import { appearance, rawCommands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
-
+import { appearance, pageId, rawCommands, sampleWithDetails, shell } from '../fixture.mjs';
 import { quotaTimeline } from '../quota-display-fixture.mjs';
 
 const snapshot = JSON.parse(readFileSync(new URL('../../../../schema/app-cli/captures/rows-quota-display.json', import.meta.url)));
@@ -36,7 +35,6 @@ for (const locale of ['en', 'zh-CN']) {
         Object.assign(window, { current: true, validUntil: until, resetsAt: until, displayUntil: until });
       }
     }
-    claudeAccount.quotaDisplay = quotaTimeline(claude, claudeAccount, [], +now);
     const withdrawn = { ...captured.quotaDisplay.at(-1) };
     delete withdrawn.from;
     const codexDeadline = new Date(deadline).toISOString();
@@ -46,6 +44,7 @@ for (const locale of ['en', 'zh-CN']) {
     });
     for (const window of codexAccount.windows) window.displayUntil = codexDeadline;
     codex.state = 'stale';
+    claudeAccount.quotaDisplay = quotaTimeline(claude, claudeAccount, [], +now);
     expect(await receive('display', { data })).toBe(true);
     const headline = page.locator('.te-quota-conclusion');
     const zh = locale === 'zh-CN';
@@ -97,13 +96,12 @@ test('D791 D887 TE Deck explains rebuilt quota expiry alone and beside a current
   const until = new Date(at + 60_000).toISOString();
   Object.assign(current, { state: 'fresh', expiresAt: null });
   const [account] = current.accounts;
-  delete account.quotaDisplay;
   Object.assign(account, { observedAt, freshUntil: until, valueState: 'current' });
   for (const window of account.windows) {
     Object.assign(window, { current: true, validUntil: until, resetsAt: until });
   }
-
   account.quotaDisplay = quotaTimeline(current, account, [], at);
+
   const headline = page.locator('.te-quota-conclusion');
   data.projection.rows = [current];
   expect(await receive('display', { data })).toBe(true);

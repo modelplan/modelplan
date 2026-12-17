@@ -179,8 +179,8 @@ func limits(a, b judged) bool {
 	return a.state == QuotaStateUsedUp && b.state != a.state
 }
 
-// planWideQuotaWindow: the window limits the whole plan, not one model or pool.
-func planWideQuotaWindow(w Window) bool {
+// PlanWide: the window limits the whole plan, not one model or pool.
+func PlanWide(w Window) bool {
 	return (w.ModelScope == nil || len(w.ModelScope.Models) == 0) && w.PoolKey == "main"
 }
 
@@ -203,7 +203,7 @@ func decideQuotaHeld(row Row, a Account, at time.Time, held *windowHold) QuotaDi
 
 	windows := make([]judged, 0, len(a.Windows))
 	for _, w := range a.Windows {
-		j := judged{Window: w, horizon: math.Inf(1), planWide: planWideQuotaWindow(w)}
+		j := judged{Window: w, horizon: math.Inf(1), planWide: PlanWide(w)}
 		j.shown = !consent && admitted && w.RemainingPercent != nil && (w.DisplayUntil == nil || at.Before(*w.DisplayUntil))
 		if j.shown {
 			if *w.RemainingPercent <= 0 {

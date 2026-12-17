@@ -119,6 +119,25 @@ test('Q23: gap coverage uses the engine forecast when the reset is unknown', () 
   assert.equal(gapText20(null), 'Not enough readings to estimate yet');
 });
 
+test('#2005: a full window with no reset and no forecast is not evidence for the gap', () => {
+  const capture = JSON.parse(readFileSync(new URL('../../../../schema/app-cli/captures/rows-window-deadlines.json', import.meta.url), 'utf8')).result.data.projection;
+  const kimi = structuredClone(capture.rows.find(item => item.id === 'kimi')), account = kimi.accounts[0];
+  const weekly = { ...account.windows.find(item => item.role === 'weekly'), remainingPercent: 0, full: true,
+    current: true, validUntil: '2099-01-01T00:00:00Z' };
+  for (const key of ['resetsAt', 'displayUntil', 'displayEnds', 'nextChangeAt']) delete weekly[key];
+  Object.assign(kimi, { state: 'fresh', expiresAt: '2099-01-01T00:00:00Z' });
+  Object.assign(account, { valueState: 'current', freshUntil: '2099-01-01T00:00:00Z', observedAt: new Date(now).toISOString(), windows: [weekly] });
+  delete account.lastFailure;
+  const [read] = quotaRows(withQuotaDisplay({ projection: { ...capture, rows: [kimi] }, subscriptions: [], details: { forecasts: [] } }), now);
+  assert.equal(read.windows[0].full, true);
+  assert.ok(Number.isNaN(read.windows[0].reset));
+  assert.equal(read.windows[0].forecastAt, null);
+  assert.equal(gapText(gapPage('en', [exhausted(), read])), 'Not enough readings to estimate yet');
+  // An explicit engine time past the gap's end is evidence, reset or not.
+  read.windows[0].forecastAt = now + 4 * HOUR;
+  assert.match(gapText(gapPage('en', [exhausted(), read])), /^Available through the gap: Kimi/);
+});
+
 test('Q23: nobody lasts, but every forecast is known: say so with the pace basis', () => {
   const rows = [exhausted(), other('a', 'Alpha', { pace: 'tight', runOut: now + HOUR })];
   assert.equal(gapText(gapPage('en', rows)), 'No subscription lasts through the gap (at current pace)');
@@ -140,6 +159,42 @@ test('Q23: one unreadable plan window leaves the subscription unknown, whatever 
   assert.equal(gapText(gapPage('en', [exhausted(), half({ pace: 'tight', runOut: now + HOUR })])), 'No subscription lasts through the gap (at current pace)');
   // Another subscription that does cover is still named.
   assert.equal(gapText(gapPage('en', [exhausted(), half({ pace: 'on_track' }), other('gemini', 'Gemini CLI', { pace: 'surplus' })])), 'Available through the gap: Gemini CLI (at current pace)');
+});
+
+test('#2005: a window that resets before the gap ends cannot promise the whole gap on its own', () => {
+  const gapRow = () => row('zcode', 'ZCode', [win(week, { remaining: 40, runOut: now + 12 * HOUR, reset: now + 84 * HOUR, pace: 'tight' })]);
+  const short = (fields, ...more) => row('claude', 'Claude Code', [win(five, { reset: now + 3 * HOUR, ...fields }), ...more]);
+  const text = candidate => gapText(gapPage('en', [gapRow(), candidate]));
+  const unknown = 'Not enough readings to estimate yet';
+  for (const pace of ['on_track', 'surplus', 'full']) assert.equal(text(short({ pace, full: pace === 'full' })), unknown, pace);
+  // Resetting inside the gap is no better than resetting before it; resetting as the gap ends covers it.
+  assert.equal(text(short({ pace: 'on_track', reset: now + 48 * HOUR })), unknown);
+  assert.equal(text(short({ pace: 'on_track', reset: now + 84 * HOUR })), 'Available through the gap: Claude Code (at current pace)');
+  // Another plan window of the same subscription that reaches the gap's end is the evidence for it.
+  assert.equal(text(short({ pace: 'on_track' }, win(week, { reset: now + 5 * 24 * HOUR, pace: 'on_track' }))), 'Available through the gap: Claude Code (at current pace)');
+  // That longer window still has to be read, and its run-out still wins.
+  assert.equal(text(short({ pace: 'on_track' }, win(week, { reset: now + 5 * 24 * HOUR }))), unknown);
+  assert.equal(text(short({ pace: 'on_track' }, win(week, { reset: now + 5 * 24 * HOUR, pace: 'tight', runOut: now + 24 * HOUR }))),
+    'No subscription lasts through the gap (at current pace)');
+});
+
+test('#2017: a window that resets before the gap starts cannot rule a subscription out', () => {
+  // The gap runs from 12 hours to 84 hours from now.
+  const gapRow = () => row('zcode', 'ZCode', [win(week, { remaining: 40, runOut: now + 12 * HOUR, reset: now + 84 * HOUR, pace: 'tight' })]);
+  const short = (fields, ...more) => row('claude', 'Claude Code', [win(five, { reset: now + 3 * HOUR, ...fields }), ...more]);
+  const text = candidate => gapText(gapPage('en', [gapRow(), candidate]));
+  const weekly = () => win(week, { reset: now + 5 * 24 * HOUR, pace: 'on_track' });
+  const covered = 'Available through the gap: Claude Code (at current pace)';
+  const unknown = 'Not enough readings to estimate yet';
+  const nobody = 'No subscription lasts through the gap (at current pace)';
+  const usedUp = { remaining: 0, pace: 'exhausted' }, runsOut = { pace: 'tight', runOut: now + HOUR };
+  for (const fields of [usedUp, runsOut]) {
+    assert.equal(text(short(fields, weekly())), covered);
+    assert.equal(text(short(fields)), unknown);
+    // Resetting as the gap starts is still before it; resetting inside it rules the subscription out.
+    assert.equal(text(short({ ...fields, reset: now + 12 * HOUR }, weekly())), covered);
+    assert.equal(text(short({ ...fields, reset: now + 13 * HOUR }, weekly())), nobody);
+  }
 });
 
 test('Q23: the used-up first line keeps the fact and the gap length; no recommendation words', () => {

@@ -1,1 +1,0 @@
-Opening the Full Panel while all readers are off, or before any tool is allowed, no longer shows "The Full Panel can't open right now". The panel stays open and empty, and fills by itself once a tool is allowed.
