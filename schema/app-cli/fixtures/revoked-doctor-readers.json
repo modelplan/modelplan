@@ -4,6 +4,7 @@
     {
       "admitted": "no",
       "beta": true,
+      "cause": "not_admitted",
       "consent": "none",
       "detected": "no",
       "last": "unknown",
@@ -14,6 +15,7 @@
     {
       "admitted": "no",
       "beta": true,
+      "cause": "not_admitted",
       "consent": "none",
       "detected": "no",
       "last": "unknown",
@@ -24,6 +26,7 @@
     {
       "admitted": "no",
       "beta": true,
+      "cause": "not_admitted",
       "consent": "none",
       "detected": "no",
       "last": "unknown",
@@ -34,6 +37,7 @@
     {
       "admitted": "no",
       "beta": true,
+      "cause": "not_admitted",
       "consent": "none",
       "detected": "yes",
       "last": "unknown",
@@ -44,6 +48,7 @@
     {
       "admitted": "no",
       "beta": true,
+      "cause": "not_admitted",
       "consent": "none",
       "detected": "no",
       "last": "unknown",
@@ -54,6 +59,7 @@
     {
       "admitted": "no",
       "beta": true,
+      "cause": "not_admitted",
       "consent": "none",
       "detected": "yes",
       "last": "unknown",
@@ -64,6 +70,7 @@
     {
       "admitted": "no",
       "beta": false,
+      "cause": "denied",
       "consent": "denied",
       "detected": "yes",
       "last": "unknown",
@@ -74,6 +81,7 @@
     {
       "admitted": "no",
       "beta": true,
+      "cause": "denied",
       "consent": "denied",
       "detected": "no",
       "last": "unknown",
@@ -84,6 +92,7 @@
     {
       "admitted": "no",
       "beta": true,
+      "cause": "denied",
       "consent": "denied",
       "detected": "yes",
       "last": "unknown",
@@ -94,6 +103,7 @@
     {
       "admitted": "no",
       "beta": true,
+      "cause": "denied",
       "consent": "denied",
       "detected": "no",
       "last": "unknown",
@@ -104,6 +114,7 @@
     {
       "admitted": "no",
       "beta": true,
+      "cause": "not_admitted",
       "consent": "none",
       "detected": "no",
       "last": "unknown",
@@ -114,6 +125,7 @@
     {
       "admitted": "no",
       "beta": true,
+      "cause": "not_admitted",
       "consent": "none",
       "detected": "no",
       "last": "unknown",
@@ -123,7 +135,19 @@
     },
     {
       "admitted": "no",
+      "beta": false,
+      "cause": "not_admitted",
+      "consent": "none",
+      "detected": "no",
+      "last": "unknown",
+      "provider": "deepseek",
+      "state": "unavailable:not_admitted",
+      "windows": 0
+    },
+    {
+      "admitted": "no",
       "beta": true,
+      "cause": "not_admitted",
       "consent": "none",
       "detected": "no",
       "last": "unknown",
@@ -134,6 +158,7 @@
     {
       "admitted": "no",
       "beta": true,
+      "cause": "not_admitted",
       "consent": "none",
       "detected": "no",
       "last": "unknown",
@@ -144,6 +169,7 @@
     {
       "admitted": "no",
       "beta": true,
+      "cause": "not_admitted",
       "consent": "none",
       "detected": "no",
       "last": "unknown",
@@ -154,6 +180,7 @@
     {
       "admitted": "no",
       "beta": true,
+      "cause": "not_admitted",
       "consent": "none",
       "detected": "no",
       "last": "unknown",
@@ -164,6 +191,7 @@
     {
       "admitted": "no",
       "beta": true,
+      "cause": "not_admitted",
       "consent": "none",
       "detected": "no",
       "last": "unknown",
@@ -174,6 +202,7 @@
     {
       "admitted": "no",
       "beta": true,
+      "cause": "not_admitted",
       "consent": "none",
       "detected": "no",
       "last": "unknown",
@@ -184,6 +213,7 @@
     {
       "admitted": "no",
       "beta": true,
+      "cause": "not_admitted",
       "consent": "none",
       "detected": "no",
       "last": "unknown",
@@ -194,6 +224,7 @@
     {
       "admitted": "no",
       "beta": false,
+      "cause": "not_admitted",
       "consent": "none",
       "detected": "no",
       "last": "unknown",
@@ -204,6 +235,7 @@
     {
       "admitted": "no",
       "beta": false,
+      "cause": "not_admitted",
       "consent": "none",
       "detected": "no",
       "last": "unknown",
@@ -214,6 +246,7 @@
     {
       "admitted": "no",
       "beta": false,
+      "cause": "not_admitted",
       "consent": "none",
       "detected": "no",
       "last": "unknown",
@@ -224,6 +257,7 @@
     {
       "admitted": "no",
       "beta": true,
+      "cause": "not_admitted",
       "consent": "none",
       "detected": "no",
       "last": "unknown",
@@ -234,10 +268,16 @@
     {
       "admitted": "no",
       "beta": false,
+      "cause": "not_admitted",
       "consent": "none",
       "detected": "no",
       "last": "unknown",
       "provider": "zai",
+      "refresh": {
+        "dispatched": false,
+        "result": "not_admitted",
+        "source": "detected-key"
+      },
       "state": "unavailable:not_admitted",
       "windows": 0,
       "zcodeLogin": "no_login"

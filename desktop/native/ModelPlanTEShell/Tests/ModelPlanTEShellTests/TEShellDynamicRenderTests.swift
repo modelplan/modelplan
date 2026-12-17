@@ -1,0 +1,219 @@
+// SPDX-License-Identifier: MIT
+import Foundation
+import Metal
+import XCTest
+@testable import ModelPlanTEShell
+
+final class TEShellDynamicRenderTests: XCTestCase {
+  func testIdleDeckKeepsTheNeedleAtNoonWithoutATier() throws {
+    let layout = try deck()
+    for theme in TEShellScene.themes {
+      let scene = try TEShellScene.bundled(theme)
+      let idle = TEShellDynamicUniforms(scene: scene, frame: .rest, layout: layout, dpr: 2)
+      XCTAssertEqual(idle.overlay[2], 1)
+      XCTAssertEqual(idle.overrides["uKnob"]?[2], 0)
+      for index in 0..<Int(idle.overlay[0]) {
+        let lamp = 8 + index * 8
+        XCTAssertEqual(idle.overlay[lamp + 4], 0, "no core")
+        XCTAssertEqual(idle.overlay[lamp + 6], 0, "no glow")
+      }
+    }
+  }
+
+  func testD833MetalDrawsPressureNeedleLeverFocusAndSeparateLampLayers() throws {
+    guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device on this runner") }
+    let renderer = try TEShellRenderer(device: device)
+    let layout = try deck()
+    let clock = TEManualClock()
+    let animator = TEShellAnimator(clock: clock)
+    animator.setControls(pressed: ["key-sub-2": .dark], knobAngle: 60, leverPosition: 2, focus: "key-sub-2")
+    animator.setLamps(["key-sub-1-lamp": .orange])
+    _ = animator.nextFrame()
+    clock.advance(40)
+    _ = animator.nextFrame()
+    animator.setLamps(["key-sub-2-lamp": .orange])
+    let frame = try XCTUnwrap(animator.nextFrame())
+    for theme in TEShellScene.themes {
+      let scene = try TEShellScene.bundled(theme)
+      let reference = try renderer.render(scene)
+      let image = try renderer.render(scene, frame: frame, layout: layout)
+      let pad = 128
+      func pixel(_ image: TEShellImage, _ x: Double, _ y: Double) -> (r: UInt8, g: UInt8, b: UInt8, a: UInt8) {
+        image.pixel(Int(x * 2) + pad, Int(y * 2) + pad)
+      }
+      func changed(_ x: Double, _ y: Double) -> Bool {
+        let a = pixel(reference, x, y), b = pixel(image, x, y)
+        return a.r != b.r || a.g != b.g || a.b != b.b
+      }
+      let core = pixel(image, 88.5, 155.5)
+      XCTAssertGreaterThan(core.r, 230)
+      XCTAssertGreaterThan(core.g, 200)
+      let orangeEdge = pixel(image, 89.5, 155.5)
+      XCTAssertGreaterThan(Int(orangeEdge.r) - Int(orangeEdge.b), 35)
+      let glowOnly = pixel(image, 88.5, 107.5)
+      XCTAssertLessThan(glowOnly.r, 100)
+      XCTAssertTrue(changed(27, 155), "press depth")
+      XCTAssertTrue(changed(512, 465), "knob needle")
+      XCTAssertTrue(changed(408, 32), "range lever")
+      XCTAssertTrue(changed(58, 149.5), "focus outline")
+      XCTAssertEqual(pixel(image, -50, -50).a, 0)
+    }
+  }
+
+  /// A model key with no model (and More with no further models) is the page key's blank disabled face: no model window.
+  func testBlankModelKeysTakeTheDisabledPath() throws {
+    let layout = try deck()
+    for theme in TEShellScene.themes {
+      let scene = try TEShellScene.bundled(theme)
+      let boxes = try XCTUnwrap(scene.uniforms["uB"]), settled = try XCTUnwrap(scene.uniforms["uBP"])
+      func material(_ id: String, _ profiles: [Double]) throws -> Double {
+        let rect = try XCTUnwrap(layout.parts.first { $0.id == id }).rect
+        let at = try XCTUnwrap(stride(from: 0, to: boxes.count - 3, by: 4).first {
+          boxes[$0] == rect.x && boxes[$0+1] == rect.y && boxes[$0+2] == rect.w && boxes[$0+3] == rect.h
+        })
+        return profiles[at + 2]
+      }
+      let ids: Set<String> = ["key-model-3", "key-model-more"]
+      let visible: Set<String> = ["key-model-2-lamp", "key-model-3-lamp", "key-model-more-lamp"]
+      let orange = TEShellAnimator.LampFrame(core: .orange, glowColor: .orange, glowOpacity: 1)
+      let frame = TEShellAnimator.Frame(lamps: ["key-model-3-lamp": orange],
+          pressDepth: ["key-model-3": 0.6, "key-model-more": 1], knobAngle: nil, leverPosition: nil,
+          focus: "key-model-3", visibleLamps: visible, disabledLampParents: ids, blankKeys: ids)
+      let uniforms = TEShellDynamicUniforms(scene: scene, frame: frame, layout: layout, dpr: 2)
+      let blank = try XCTUnwrap(uniforms.overrides["uBP"])
+      XCTAssertEqual(uniforms.overlay[0], 1, "no lens or core for either blank model key")
+      XCTAssertEqual(uniforms.overlay[1], 0, "no stale focus mark on a blank key")
+      let expected = TEShellAnimator.Frame(lamps: [:], pressDepth: [:], knobAngle: nil, leverPosition: nil,
+          focus: nil, visibleLamps: ["key-model-2-lamp"], disabledLampParents: ids, blankKeys: ids)
+      XCTAssertEqual(blank, TEShellDynamicUniforms(scene: scene, frame: expected, layout: layout, dpr: 2).overrides["uBP"],
+                     "stale press movement has no effect on the blank faces")
+      let page = try material("key-next", settled)
+      XCTAssertNotEqual(try material("key-model-3", settled), page, "a model key has its own material at rest")
+      XCTAssertEqual(try material("key-model-3", blank), page)
+      XCTAssertEqual(try material("key-model-more", blank), page)
+      XCTAssertEqual(try material("key-model-1", blank), try material("key-model-1", settled))
+      XCTAssertEqual(try material("key-model-2", blank), try material("key-model-2", settled))
+      let rest = TEShellDynamicUniforms(scene: scene, frame: .rest, layout: layout, dpr: 2)
+      XCTAssertEqual(rest.overrides["uBP"], settled)
+    }
+  }
+
+  func testD833ReducedMotionAndIdleDrawRequests() throws {
+    let clock = TEManualClock()
+    let animator = TEShellAnimator(clock: clock)
+    animator.reduceMotion = true
+    animator.setControls(pressed: ["key-sub-2": .dark], knobAngle: -60, leverPosition: 0, focus: nil)
+    let frame = try XCTUnwrap(animator.nextFrame())
+    XCTAssertEqual(frame.pressDepth["key-sub-2"], 1)
+    XCTAssertEqual(frame.knobAngle, -60)
+    XCTAssertEqual(frame.leverPosition, 0)
+    XCTAssertFalse(animator.isAnimating)
+    for _ in 0..<60 {
+      clock.advance(1000.0 / 60)
+      XCTAssertNil(animator.nextFrame())
+    }
+  }
+
+  private func deck() throws -> TELayout.Surface {
+    let desktop = URL(fileURLWithPath: #filePath)
+      .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+      .deletingLastPathComponent().deletingLastPathComponent()
+    let path = desktop.appendingPathComponent("shared/te/layout/deck.layout.json")
+    return try XCTUnwrap(TELayout.decode(Data(contentsOf: path)).surfaces.first { $0.id == "range-lever" })
+  }
+}
+
+extension TEShellDynamicRenderTests {
+  private struct Reference: Decodable {
+    struct Sample: Decodable {
+      let theme, id: String
+      let time: Int
+      let lamps: [String: String]
+    }
+    let frames: [Sample]
+  }
+
+  func testD833WriteOffscreenFidelityFramesWhenRequested() throws {
+    guard let referencePath = ProcessInfo.processInfo.environment["TESHELL_DYNAMIC_REFERENCE"],
+          let outputPath = ProcessInfo.processInfo.environment["TESHELL_DYNAMIC_OUTPUT"] else {
+      throw XCTSkip("offscreen comparison requires captured WebKit frames")
+    }
+    let reference = try JSONDecoder().decode(Reference.self, from: Data(contentsOf: URL(fileURLWithPath: referencePath)))
+    let directory = URL(fileURLWithPath: outputPath, isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let package = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    let scenarioFile = try JSONDecoder().decode(TEFidelityScenarioFile.self,
+      from: Data(contentsOf: package.appendingPathComponent("fidelity/scenarios.json")))
+    let renderer = try TEShellRenderer()
+    let layout = try deck()
+    var captures: [[String: Any]] = []
+    let groups = Dictionary(grouping: reference.frames) { "\($0.theme)/\($0.id)" }
+    for samples in groups.values {
+      let samples = samples.sorted { $0.time < $1.time }
+      let first = try XCTUnwrap(samples.first)
+      let scene = try TEShellScene.bundled(first.theme)
+      let clock = TEManualClock()
+      let animator = TEShellAnimator(clock: clock)
+      let lever = TELeverMachine(selected: 1, clock: clock)
+      let knob = TEKnobMachine(real: .high, clock: clock)
+      let level = TEControlParameters.d26.knob
+      var traces: [String: TEControlTrace] = [:]
+      if var scenario = scenarioFile.scenarios.first(where: { $0.id == first.id }),
+         let marker = scenario.steps.firstIndex(where: { $0.frame == true }),
+         !scenario.steps.contains(where: { TEControlScenarioRunner.bandOps.contains($0.op) }) {
+        scenario.steps = Array(scenario.steps[...marker])
+        for tick in 0...160 {
+          if tick > 0 { scenario.steps.append(TEFidelityStep(op: "advance", ms: 1)) }
+          scenario.steps.append(TEFidelityStep(op: "trace", label: String(tick)))
+        }
+        traces = TEControlScenarioRunner().run(scenario).traces
+      }
+      func setLamps(_ sample: Reference.Sample) {
+        animator.setLamps(sample.lamps.mapValues { $0 == "orange" ? .orange : .white })
+      }
+      func write(_ sample: Reference.Sample, _ frame: TEShellAnimator.Frame) throws {
+        let name = "\(sample.theme)-\(sample.id)-\(sample.time)"
+        let image = try renderer.render(scene, frame: frame, layout: layout)
+        try image.pngData().write(to: directory.appendingPathComponent(name + ".png"))
+        captures.append(["theme": sample.theme, "id": sample.id, "time": sample.time,
+                         "press": frame.pressDepth, "knob": frame.knobAngle as Any? ?? NSNull(),
+                         "lever": frame.leverPosition as Any? ?? NSNull(),
+                         "lamps": frame.lamps.mapValues { ["core": $0.core.map { String(describing: $0) } ?? "off",
+                                                           "glow": $0.glowOpacity] }])
+      }
+      animator.reduceMotion = true
+      setLamps(first)
+      animator.setControls(pressed: [:], knobAngle: 0, leverPosition: 1, focus: nil)
+      var frame = try XCTUnwrap(animator.nextFrame())
+      try write(first, frame)
+      animator.reduceMotion = false
+      if first.id == "range-lever" {
+        _ = lever.pointerDown(x: 122, trackWidth: 244, button: .primary, pointerId: 1)
+        _ = lever.pointerMove(x: 170, pointerId: 1)
+        _ = lever.pointerUp(pointerId: 1)
+      } else if first.id == "needle" {
+        _ = knob.pointerDown(at: .zero, button: .primary, pointerId: 1)
+        _ = knob.pointerMove(to: TEPoint(0, -26), pointerId: 1)
+      }
+      for tick in 0...160 {
+        clock.set(Double(tick))
+        knob.poll()
+        let trace = traces[String(tick)]
+        var pressed: [String: TEPressKind] = [:]
+        for (part, down) in trace?.pressed ?? [:] where down {
+          pressed[part] = part == "knob" ? .knob : TEControlScenarioRunner.control(forPart: part)?.kind ?? .grey
+        }
+        if first.id == "needle", knob.capPressed { pressed["knob"] = .knob }
+        let angle = trace?.view.flatMap(TEEffortLevel.init(code:)).map(level.angle(of:)) ?? knob.needleAngle
+        animator.setControls(pressed: pressed, knobAngle: angle, leverPosition: lever.position,
+                             focus: first.id == "focus" ? "key-sub-2" : nil)
+        let sample = samples.first { $0.time == tick }
+        if let sample { setLamps(sample) }
+        if let next = animator.nextFrame() { frame = next }
+        if let sample { try write(sample, frame) }
+      }
+    }
+    let data = try JSONSerialization.data(withJSONObject: captures, options: [.prettyPrinted, .sortedKeys])
+    try data.write(to: directory.appendingPathComponent("frames.json"))
+  }
+}

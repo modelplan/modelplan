@@ -1,5 +1,5 @@
 {
-  "_doc": "D540 adapter bar. One row per tool reader in cli/internal. See README.md. Paths under evidence, proof and code are relative to cli/internal. tests/test: scripts/tests/adapter-levels.test.mjs.",
+  "_doc": "D540 adapter bar. One row per tool reader in cli/internal. See README.md. Paths under evidence, proof and code are relative to cli/internal. tests/test: scripts/tests/adapter-levels.test.mjs. capabilities: the D540 L3 level split into session, title and speed per tool (status met|partial|missing|n/a, evidence Go tests, reason when not met); a tool without speed reads 'speed: not available (<reason>)'.",
   "lastUpstreamCheck": "2026-12-02",
   "pins": {
     "Pulse": "8f56b6fc",
@@ -106,6 +106,27 @@
           ],
           "proof": null
         }
+      },
+      "capabilities": {
+        "session": {
+          "status": "met",
+          "evidence": [
+            "speed/project_d470_test.go",
+            "speed/speed_test.go"
+          ]
+        },
+        "title": {
+          "status": "met",
+          "evidence": [
+            "speed/project_d470_test.go"
+          ]
+        },
+        "speed": {
+          "status": "met",
+          "evidence": [
+            "speed/speed_test.go"
+          ]
+        }
       }
     },
     {
@@ -161,6 +182,27 @@
             "localusage/projection_test.go"
           ],
           "proof": null
+        }
+      },
+      "capabilities": {
+        "session": {
+          "status": "met",
+          "evidence": [
+            "speed/project_d470_test.go",
+            "localusage/projection_test.go"
+          ]
+        },
+        "title": {
+          "status": "met",
+          "evidence": [
+            "speed/project_d470_test.go"
+          ]
+        },
+        "speed": {
+          "status": "met",
+          "evidence": [
+            "speed/speed_test.go"
+          ]
         }
       }
     },
@@ -223,6 +265,27 @@
           ],
           "proof": null
         }
+      },
+      "capabilities": {
+        "session": {
+          "status": "met",
+          "evidence": [
+            "speed/project_d470_test.go",
+            "speed/activity_signals_test.go"
+          ]
+        },
+        "title": {
+          "status": "met",
+          "evidence": [
+            "speed/project_d470_test.go"
+          ]
+        },
+        "speed": {
+          "status": "met",
+          "evidence": [
+            "speed/zcode_speed_test.go"
+          ]
+        }
       }
     },
     {
@@ -273,6 +336,23 @@
           "proof": null,
           "note": "History reports tokens by model and day only; no sessions, projects or speed."
         }
+      },
+      "capabilities": {
+        "session": {
+          "status": "missing",
+          "evidence": [],
+          "reason": "no session records are read for this tool"
+        },
+        "title": {
+          "status": "missing",
+          "evidence": [],
+          "reason": "no session records are read for this tool"
+        },
+        "speed": {
+          "status": "missing",
+          "evidence": [],
+          "reason": "no session records are read for this tool"
+        }
       }
     },
     {
@@ -315,6 +395,23 @@
           "status": "missing",
           "evidence": [],
           "proof": null
+        }
+      },
+      "capabilities": {
+        "session": {
+          "status": "missing",
+          "evidence": [],
+          "reason": "no session records are read for this tool"
+        },
+        "title": {
+          "status": "missing",
+          "evidence": [],
+          "reason": "no session records are read for this tool"
+        },
+        "speed": {
+          "status": "missing",
+          "evidence": [],
+          "reason": "no session records are read for this tool"
         }
       }
     },
@@ -369,6 +466,25 @@
           "proof": null,
           "note": "Activity signal only."
         }
+      },
+      "capabilities": {
+        "session": {
+          "status": "partial",
+          "evidence": [
+            "speed/activity_signals_test.go"
+          ],
+          "reason": "only the activity signal is read (is it working now), no per-session records"
+        },
+        "title": {
+          "status": "missing",
+          "evidence": [],
+          "reason": "only the activity signal is read, no session titles"
+        },
+        "speed": {
+          "status": "missing",
+          "evidence": [],
+          "reason": "only the activity signal is read, no output timing"
+        }
       }
     },
     {
@@ -422,6 +538,23 @@
           "proof": null,
           "note": "No sessions, projects or speed view."
         }
+      },
+      "capabilities": {
+        "session": {
+          "status": "missing",
+          "evidence": [],
+          "reason": "no session records are read for this tool"
+        },
+        "title": {
+          "status": "missing",
+          "evidence": [],
+          "reason": "no session records are read for this tool"
+        },
+        "speed": {
+          "status": "missing",
+          "evidence": [],
+          "reason": "no session records are read for this tool"
+        }
       }
     },
     {
@@ -474,7 +607,27 @@
           "evidence": [],
           "proof": null
         }
-      }
+      },
+      "capabilities": {
+        "session": {
+          "status": "missing",
+          "evidence": [],
+          "reason": "no session records are read for this tool"
+        },
+        "title": {
+          "status": "missing",
+          "evidence": [],
+          "reason": "no session records are read for this tool"
+        },
+        "speed": {
+          "status": "missing",
+          "evidence": [],
+          "reason": "no session records are read for this tool"
+        }
+      },
+      "readerIds": [
+        "copilot-otel"
+      ]
     },
     {
       "tool": "cursor",
@@ -521,6 +674,23 @@
           "evidence": [],
           "proof": null
         }
+      },
+      "capabilities": {
+        "session": {
+          "status": "missing",
+          "evidence": [],
+          "reason": "no session records are read for this tool"
+        },
+        "title": {
+          "status": "missing",
+          "evidence": [],
+          "reason": "no session records are read for this tool"
+        },
+        "speed": {
+          "status": "missing",
+          "evidence": [],
+          "reason": "no session records are read for this tool"
+        }
       }
     },
     {
@@ -563,6 +733,23 @@
           "status": "missing",
           "evidence": [],
           "proof": null
+        }
+      },
+      "capabilities": {
+        "session": {
+          "status": "missing",
+          "evidence": [],
+          "reason": "no session records are read for this tool"
+        },
+        "title": {
+          "status": "missing",
+          "evidence": [],
+          "reason": "no session records are read for this tool"
+        },
+        "speed": {
+          "status": "missing",
+          "evidence": [],
+          "reason": "no session records are read for this tool"
         }
       }
     },
@@ -623,6 +810,24 @@
           ],
           "proof": null
         }
+      },
+      "capabilities": {
+        "session": {
+          "status": "met",
+          "evidence": [
+            "speed/project_d470_test.go"
+          ]
+        },
+        "title": {
+          "status": "missing",
+          "evidence": [],
+          "reason": "the OpenCode database names a project, not a session title"
+        },
+        "speed": {
+          "status": "missing",
+          "evidence": [],
+          "reason": "the OpenCode database records no first-token time, so only end-to-end time exists and it is not read as speed"
+        }
       }
     },
     {
@@ -674,6 +879,23 @@
           "evidence": [],
           "proof": null
         }
+      },
+      "capabilities": {
+        "session": {
+          "status": "missing",
+          "evidence": [],
+          "reason": "no session records are read for this tool"
+        },
+        "title": {
+          "status": "missing",
+          "evidence": [],
+          "reason": "no session records are read for this tool"
+        },
+        "speed": {
+          "status": "missing",
+          "evidence": [],
+          "reason": "no session records are read for this tool"
+        }
       }
     },
     {
@@ -724,6 +946,23 @@
           "evidence": [],
           "proof": null
         }
+      },
+      "capabilities": {
+        "session": {
+          "status": "missing",
+          "evidence": [],
+          "reason": "no session records are read for this tool"
+        },
+        "title": {
+          "status": "missing",
+          "evidence": [],
+          "reason": "no session records are read for this tool"
+        },
+        "speed": {
+          "status": "missing",
+          "evidence": [],
+          "reason": "no session records are read for this tool"
+        }
       }
     },
     {
@@ -760,6 +999,23 @@
           "status": "missing",
           "evidence": [],
           "proof": null
+        }
+      },
+      "capabilities": {
+        "session": {
+          "status": "missing",
+          "evidence": [],
+          "reason": "no session records are read for this tool"
+        },
+        "title": {
+          "status": "missing",
+          "evidence": [],
+          "reason": "no session records are read for this tool"
+        },
+        "speed": {
+          "status": "missing",
+          "evidence": [],
+          "reason": "no session records are read for this tool"
         }
       }
     },
@@ -805,6 +1061,77 @@
           "status": "missing",
           "evidence": [],
           "proof": null
+        }
+      },
+      "capabilities": {
+        "session": {
+          "status": "missing",
+          "evidence": [],
+          "reason": "no session records are read for this tool"
+        },
+        "title": {
+          "status": "missing",
+          "evidence": [],
+          "reason": "no session records are read for this tool"
+        },
+        "speed": {
+          "status": "missing",
+          "evidence": [],
+          "reason": "no session records are read for this tool"
+        }
+      }
+    },
+    {
+      "tool": "deepseek",
+      "v1Target": 1,
+      "postV1Target": 1,
+      "current": 1,
+      "proven": 1,
+      "lastUpstreamCheck": "2026-12-02",
+      "code": [
+        "quota/deepseek.go"
+      ],
+      "reference": {
+        "L1": {
+          "app": "Pulse",
+          "pin": "8f56b6fc",
+          "file": "Sources/Pulse/Providers/DeepSeekUsageService.swift"
+        }
+      },
+      "levels": {
+        "L1": {
+          "status": "met",
+          "evidence": [
+            "quota/deepseek_test.go"
+          ],
+          "proof": null
+        },
+        "L2": {
+          "status": "missing",
+          "evidence": [],
+          "proof": null
+        },
+        "L3": {
+          "status": "missing",
+          "evidence": [],
+          "proof": null
+        }
+      },
+      "capabilities": {
+        "session": {
+          "status": "missing",
+          "evidence": [],
+          "reason": "no session records are read for this tool"
+        },
+        "title": {
+          "status": "missing",
+          "evidence": [],
+          "reason": "no session records are read for this tool"
+        },
+        "speed": {
+          "status": "missing",
+          "evidence": [],
+          "reason": "no session records are read for this tool"
         }
       }
     }

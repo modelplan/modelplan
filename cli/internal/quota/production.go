@@ -19,8 +19,8 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/profile"
 )
 
-// ProductionPaths is the single CLI/App/hooks constructor. It reads ModelPlan
-// consent and presence metadata only, never a login file or a provider endpoint.
+// ProductionPaths is the single CLI/App/hooks constructor for quota route selection.
+// App activity consumes recorded route evidence through ZCodeActivityAttribution.
 func ProductionPaths(cache, version string) Paths {
 	p := ProductionPathsWithAdmission(cache, version, consent.Capture())
 	// Existing refresh/worker callers reselect after taking reader locks. Only
@@ -228,11 +228,12 @@ func applyZCodeLogin(p *Paths, home string, state consent.State, mode string, co
 		p.ZCodeLoginRoute = "configured_key_route"
 		return
 	}
-	if r, decided := state.Tools["zai"]; decided && (!r.Allowed || (zaiRecordChoseSource(r) && !zaiStaleDefaultKeyEnv(r, p.Cache))) {
+	if r, decided := state.Tools["zai"]; decided && (!r.Allowed || (zaiRecordChoseSource(r) &&
+		(!zaiStaleDefaultKeyEnv(r) || projectZaiManualKeyPresent(p.Cache)))) {
 		p.ZCodeLoginRoute = "glm_decision"
 		return
 	}
-	if keyAllowed && (os.Getenv(nativeReaders["zai"].KeyEnv) != "" || ManualKeyPresent(p.Cache, "zai")) {
+	if keyAllowed && (os.Getenv(nativeReaders["zai"].KeyEnv) != "" || projectZaiManualKeyPresent(p.Cache)) {
 		p.ZCodeLoginRoute = "env_or_pasted_key"
 		return
 	}
@@ -271,7 +272,22 @@ func applyZCodeLogin(p *Paths, home string, state consent.State, mode string, co
 	fence := state.Fence()
 	dir := ZCodeLoginDir(home)
 	cache := p.Cache
-	loginStamp, loginSeal := zcodeLoginStampSeal(cache, dir)
+	// PRIV-07: state was captured before this projection; another process may withdraw the grant
+	// (or its Keychain choice) at any moment. Every open of ZCode's sign-in files for the stamp and
+	// every derived stamp write asks the store as it is now: same store, no revoke of this scope
+	// since the capture, the scope and its Keychain choice still allowed in Automatic mode.
+	revokedAt := state.Revoked[scope]
+	admit := func() bool {
+		current, effective := consent.Current()
+		return effective == consent.Automatic && !nativeOff() && current.StoreEpoch == fence.StoreEpoch &&
+			current.Revoked[scope] == revokedAt && current.AllowsScope(scope, effective) &&
+			current.ScopeKeychainStatus(scope, effective) == "allowed"
+	}
+	loginStamp, loginSeal := zcodeLoginStampSeal(cache, dir, admit)
+	if loginSeal == zcodeStampWithdrawn {
+		p.ZCodeLoginRoute = "consent_withdrawn"
+		return
+	}
 	if loginStamp == "" {
 		// No installation key yet (or nothing to keep while ZCode writes its files): skip the route
 		// for this projection rather than emit a generation that is not installation-keyed.
@@ -297,20 +313,25 @@ func applyZCodeLogin(p *Paths, home string, state consent.State, mode string, co
 			}
 			// The sealed values are those the generation was built from. A file caught mid-write
 			// keeps it: the completed write is judged by the next projection.
-			_, seal := zcodeLoginStampSeal(cache, dir)
+			_, seal := zcodeLoginStampSeal(cache, dir, admit)
 			return seal == loginSeal || seal == "transient"
 		},
 		ConfigSource: &ZaiConfigSource{Tool: zcodeLoginTool, SettingsPath: dir, Keychain: keychain,
 			// The read reports the account it opened. Its result is filed under that account's
 			// generation, and only when that is the account this grant was built for (or, for a
 			// Keychain-bound store the projection could not open, exactly the sealed values it saw).
-			Resolved: func(login zcodeLogin) (string, bool) {
-				stamp, seal := zcodeRememberSeal(cache, dir, login.sel, login.format, login.store, login.material)
+			Resolved: func(login zcodeLogin) (string, string, bool) {
+				stamp, seal := zcodeRememberSeal(cache, dir, login.sel, login.format, login.store, login.material, admit)
 				if stamp == "" {
-					return "", false
+					return "", "", false
 				}
 				same := stamp == loginStamp || (loginStamp == zcodeUnresolved+loginSeal && seal == loginSeal)
-				return readerGenerationID(prefix + stamp), same
+				account := stamp
+				if !login.identified {
+					// D632 / ZC-3: a stamp named only by the plaintext key mirror is never a reference basis.
+					account = ""
+				}
+				return readerGenerationID(prefix + stamp), account, same
 			}}}
 }
 
@@ -400,12 +421,12 @@ func zaiRecordChoseSource(r consent.Record) bool {
 
 // zaiStaleDefaultKeyEnv (macrevb-1390-1): a GLM grant from before b8-owner-38 recorded the default environment-key
 // name although that variable was unset (the app has none). That descriptor names no key that can be read, so it does
-// not take the route from ZCode's QR-code sign-in, which still reads only after its own permission and Keychain choice.
-// A key that is set (or a pasted key), another variable name, a profile or another backend stays a chosen source.
-func zaiStaleDefaultKeyEnv(r consent.Record, cache string) bool {
+// not take the route from ZCode's QR-code sign-in unless a pasted key is also present.
+// Another variable name, a profile or another backend stays a chosen source.
+func zaiStaleDefaultKeyEnv(r consent.Record) bool {
 	name := nativeReaders["zai"].KeyEnv
 	return r.KeyEnv == name && len(r.Profiles) == 0 && (r.Backend == "" || r.Backend == BackendNative) &&
-		os.Getenv(name) == "" && !ManualKeyPresent(cache, "zai")
+		os.Getenv(name) == ""
 }
 
 // glmSourceConfigured: a GLM (Z.ai) source the user already chose in connections.json or
@@ -501,6 +522,10 @@ func forgetProductionReaderState(cache, tool, scope string) error {
 	if tool == "zai" {
 		// b8-owner-6: the kept "provider file selects no key" verdict goes with the GLM readings.
 		if err := os.Remove(zcodeKeylessPath(cache)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		// macrev2-1794: the deferral note goes with the readings it explains.
+		if err := os.Remove(zaiDeferredPath(cache)); err != nil && !os.IsNotExist(err) {
 			return err
 		}
 	}

@@ -14,16 +14,17 @@ const terra={id:'model0',name:'GPT-6.1 Terra',short:'Terra 6.1',rec:'High',pool:
 globalThis.document??={documentElement:{}}; // setLanguage sets the page language
 const view={models:[terra],speedTiers:{},sessionRanking:[],accounts:[],now:0};
 const ui={lang:'en',scope:null,fill:{cmp:{w:300,h:60}}};
-const nums=html=>[...html.matchAll(/<b class="ev ev-(cur|try)" data-role="(\w+)">(\d+)%</g)].map(m=>[m[2],m[3]+'%']);
+const nums=html=>[...html.matchAll(/<b class="ev ev-(cur|try)(?: ref)?" data-role="(\w+)">(\d+)%</g)].map(m=>[m[2],m[3]+'%']);
 const dataV=(html,cls)=>[...html.matchAll(new RegExp('class="'+cls+'" data-v="([\\d.]+)"','g'))].map(m=>Number(m[1]));
 
 test('CKP-MFD-19: with current unknown nothing stands in for it; the trial and ★ are still drawn',()=>{
  setLanguage('en');
  const html=comparison(view,ui,{modelId:'model0',current:null,trial:'XHigh',currentFast:false});
  assert.match(html,/<span class="er-now ref">Ref ★High<\/span>/); // b7-owner-11e: compared with ★, and it says so
- assert.doesNotMatch(html,/data-role="current"/);assert.doesNotMatch(html,/pc-band-current|eg-cur|pc-cur-line/);
+ // b10-owner-166: the ★ reference is drawn as the baseline, in gold ("ref"), but nothing marks a current effort in the chart
+ assert.match(html,/class="eg-cur ref"/);assert.doesNotMatch(html,/pc-band-current|pc-cur-line/);
  // XHigh: 61.1 / 70.3 and 0.6 / 1.1 of the top effort (Max): the trial lane only, cost then ability
- assert.deepEqual(nums(html),[['trial','55%'],['trial','87%']]);
+ assert.deepEqual(nums(html),[['current','32%'],['trial','55%'],['current','82%'],['trial','87%']]);
  assert.match(html,/<svg class="cmp-chart" data-scale="absolute"/);
  assert.equal((html.match(/<polyline points=/g)??[]).length,2); // ability and cost per task; no time line any more
  assert.match(html,/class="pc-band pc-band-trial"[^>]*data-effort="XHigh"/);

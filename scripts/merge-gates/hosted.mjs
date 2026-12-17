@@ -2,8 +2,8 @@
 // D508 (owner 2026-11-30) supersedes this for merge groups: the legs below now run in the merge queue and gate it (a leg that
 // can turn main red must run before the merge). A pull request still never starts them and still sets them aside.
 // D314 item 2 (owner 2026-11-19): GitHub-hosted macOS legs no longer gate a merge. They waited 15-47 min for a runner,
-// were cancelled and flaked on wall-clock timing (process review 11-19), stopping whole merge groups. They now run on
-// every main commit and report through post-merge-hosted.yml (one `post-merge-red` issue), which never stops the line.
+// were cancelled and flaked on wall-clock timing (process review 11-19), stopping whole merge groups. They now run in the
+// main train and report through post-merge-hosted.yml (one `post-merge-red` issue), which never stops the line.
 // Self-hosted legs (mac-compile, the native GUI leg, native-headless) and every Linux job stay required.
 //
 // Pure functions, no I/O; rules.mjs (ciState, queueCheckState) and post-merge.mjs use them.
@@ -27,21 +27,21 @@ export const HOSTED_RUNNER_GROUP = "GitHub Actions";
 // Not here, so required whatever runner they get: desktop.yml native / native-hosted / native-owner-gui (the GUI leg),
 // native-headless, and mac-compile.yml (a self-hosted check that reports as a commit status).
 export const HOSTED_MAC_LEGS = Object.freeze([
-  { workflow: ".github/workflows/ci.yml", key: "claude-code-macos", name: /^claude-code-macos$/ },
+  { workflow: ".github/workflows/ci.yml", key: "claude-code-macos", name: /^claude-code-macos$/, trainLinux: true },
   { workflow: ".github/workflows/desktop.yml", key: "app-smoke", name: /^app-smoke$/ },
   { workflow: ".github/workflows/desktop.yml", key: "cockpit-spi-tests", name: /^cockpit-spi-tests$/ },
   { workflow: ".github/workflows/dock-host-port.yml", key: "contracts", name: /^contracts$/ },
-  { workflow: ".github/workflows/e2e-journey.yml", key: "e2e-journey", name: /^e2e-journey$/ },
   { workflow: ".github/workflows/macos-distribution.yml", key: "neutral-build", name: /^neutral-build$/ },
   { workflow: ".github/workflows/official-dock.yml", key: "geometry", name: /^geometry$/ },
-  { workflow: ".github/workflows/repo-checks.yml", key: "notices-macos", name: /^notices-macos$/ },
-  { workflow: ".github/workflows/u10-candidate.yml", key: "candidate", name: /^candidate$/ },
+  { workflow: ".github/workflows/repo-checks.yml", key: "notices-macos", name: /^notices-macos$/, trainLinux: true },
+  { workflow: ".github/workflows/u10-candidate.yml", key: "candidate", name: /^candidate$/, trainLinux: true },
   { workflow: ".github/workflows/u11-native.yml", key: "native", name: /^native \/ u11-native \(macos-15\)$/ },
-  { workflow: ".github/workflows/u14-engine-drive.yml", key: "engine-drive", name: /^engine-drive \(macos-latest\)$/ },
+  { workflow: ".github/workflows/u14-engine-drive.yml", key: "engine-drive", name: /^engine-drive \(macos-latest\)$/, trainLinux: true },
   { workflow: ".github/workflows/u14-macos.yml", key: "macos-skeleton", name: /^macos-skeleton$/ },
-  { workflow: ".github/workflows/u4-swift-wire.yml", key: "swift-decoder", name: /^swift-decoder$/ },
+  { workflow: ".github/workflows/u4-swift-wire.yml", key: "swift-decoder", name: /^swift-decoder$/, trainLinux: true },
   { workflow: ".github/workflows/u7-credential-agent.yml", key: "fake-contract", name: /^fake-contract$/ },
-  { workflow: ".github/workflows/u7-helper-producer.yml", key: "universal-helper", name: /^universal-helper$/ },
+  { workflow: ".github/workflows/u7-helper-producer.yml", key: "universal-helper", name: /^universal-helper$/,
+    keepsPush: "supplies the pinned credential helper, and the pin needs a wholly green run: any other red train leg would spoil it" },
   { workflow: ".github/workflows/verification-pointer-helper.yml", key: "pointer-helper", name: /^pointer-helper$/ },
 ]);
 
@@ -49,18 +49,56 @@ export const HOSTED_WORKFLOWS = Object.freeze([...new Set(HOSTED_MAC_LEGS.map((l
 
 // Every table leg's `if:` (or its matrix `os:` list) carries this guard, so it never starts on pull_request or
 // merge_group: a PR or group run then finishes without waiting for a hosted runner and its workflow_run re-evaluates
-// the gate (merge-gates.yml has no job-level trigger: workflow_job is a webhook, not an Actions event). The legs keep
-// running on every main push (post-merge-hosted.yml reports them) and by workflow_dispatch on any branch.
+// the gate (merge-gates.yml has no job-level trigger: workflow_job is a webhook, not an Actions event). After the merge the
+// main train (train.yml) runs them; they also run by workflow_dispatch on any branch. post-merge-hosted.yml reports them.
 // Exceptions, all callers of the pinned trusted-mac.yml, which alone decides the runner (workflow-policy.mjs forbids
 // any other workflow line that names the self-hosted route or its variable value):
-//  - u11-native keeps its leg before merge only while MAC_CI_NONGUI routes it to the owner Macs.
-//  - transport and sequences (u4b, u6) are not in the table: D512 routes their macOS matrix leg to hosted macos-15 on every
-//    event (the caller passes os: macos-15, so the pinned trusted-mac.yml never picks the owner Macs). They run on PRs in
-//    a few minutes and are required like any other job. Neither workflow runs in merge groups.
+//  - u11-native: D587 WP5 made it a plain table leg (no pull_request run, whatever MAC_CI_NONGUI says), so no PR head
+//    reaches an owner Mac; merge groups and main keep it.
+//  - transport and sequences (u4b, u6): D512 routes their macOS leg to hosted macos-15 on every event (the caller passes
+//    os: macos-15, so the pinned trusted-mac.yml never picks the owner Macs). They are TRAIN_OWN_LEGS, not table rows: the main
+//    train runs them as named steps on a shared Mac. D890 (owner 2026-12-15):
+//    their macOS leg no longer starts on a pull_request (PR_SKIP on the caller's if:), because the hosted queue made it
+//    wait 70 to 106 min (p90) and in 556 PR runs since 12-03 no Mac failure came from the tests themselves. A PR run is judged
+//    by its own jobs as for any other workflow: transport-linux and sequences-linux run the same task and must be green.
+//    Merge groups still run the macOS leg (D508, mac-tail).
 // Checked against main's workflows by tests/merge-gates-hosted.test.mjs.
 // D508 (owner 2026-11-30): the guard no longer names merge_group. A group runs the legs (each workflow has a merge_group
 // trigger and a queue-scope job), and rules.mjs evaluateGroup no longer sets them aside; only a pull_request skips them.
-export const PRE_MERGE_SKIP = "github.event_name != 'pull_request'";
+// #1477 (12-15): a push to main ran every leg a second time beside the train, on the same few hosted Macs. While
+// vars.MAIN_TRAIN is on, a workflow's own push run skips them. A workflow the train CALLS sees the train's own event, which is
+// push too, so the guard must let that caller through (a bare event_name != 'push' would empty the train of its legs). With
+// the train off, nothing else runs after a merge, so the push runs carry the legs again: no switch leaves main unproven.
+export const TRAIN_CALLER = "startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@')";
+export const PUSH_SKIP = `(github.event_name != 'push' || vars.MAIN_TRAIN != 'on' || ${TRAIN_CALLER})`;
+export const PR_SKIP = "github.event_name != 'pull_request'";
+export const PRE_MERGE_SKIP = `${PR_SKIP} && ${PUSH_SKIP}`;
+// trainLinux marks a mixed workflow whose Linux jobs are still called by the
+// train. Its macOS check now runs on a shared train job.
+const SHARED_SKIP = `${PR_SKIP} && !${TRAIN_CALLER} && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on')`;
+export function legSkip(leg) {
+  if (leg.keepsPush) return PR_SKIP;
+  return leg.trainLinux ? SHARED_SKIP : PRE_MERGE_SKIP;
+}
+// Three more macOS legs outside the table skip the push the same way; the train runs each directly (outside the workflow that holds it), so their guard needs no caller exception. job: the original job name used by the train readers.
+export const TRAIN_OWN_SKIP = "(github.event_name != 'push' || vars.MAIN_TRAIN != 'on')";
+export const TRAIN_OWN_LEGS = Object.freeze([
+  { workflow: ".github/workflows/desktop.yml", key: "native-headless", job: "train-native-headless / native-headless (macos-latest)" },
+  { workflow: ".github/workflows/u4b-engine-client.yml", key: "transport", job: "train-transport / transport" },
+  { workflow: ".github/workflows/u6-engine-store-core.yml", key: "sequences", job: "train-sequences / sequences" },
+]);
+
+// Every job that can start on a macOS runner for a pull_request skips it (PR_SKIP: the table above and TRAIN_OWN_LEGS) or is in
+// this closed list, each with the reason neither Linux nor the main train can prove it before the merge. A new Mac job on a
+// pull_request that is in neither fails tests/merge-gates-hosted.test.mjs; add it to the table (or TRAIN_OWN_LEGS) first.
+export const PR_MAC_EXCEPTIONS = Object.freeze([
+  { workflow: ".github/workflows/desktop.yml", key: "native-headless",
+    why: "runs the app-integration tests against AppKit in a PR that changes Mac code (pr-scope); Linux has no AppKit and the train runs it only after the merge" },
+  { workflow: ".github/workflows/mac-compile-runner-smoke.yml", key: "smoke",
+    why: "exercises the PR's own copy of scripts/mac-compile/run.sh; the compile Macs run main's trusted copy, so neither Linux nor the train sees an edit of it" },
+  { workflow: ".github/workflows/macos-updater-compile.yml", key: "compile",
+    why: "compiles the MODELPLAN_SPARKLE=1 updater path that no other workflow builds; only a PR touching those files starts it" },
+]);
 
 // A path that can change job names, runner labels or needs: edges. Any workflow, not only the table's: reusable
 // workflows (trusted-mac.yml) name the called jobs.

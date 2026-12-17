@@ -86,11 +86,13 @@ public enum DiagnosticsBundleFilter {
         case symbol
         /// A fixed-shape string such as an OS version or timestamp.
         case pattern(String)
+        case oneOf(Set<String>), nullableBool
         var expression: NSRegularExpression? {
             switch self {
             case .token: return DiagnosticsBundleFilter.tokenRule
             case .symbol: return DiagnosticsBundleFilter.symbolRule
             case .pattern(let value): return DiagnosticsBundleFilter.regex(value)
+            case .oneOf, .nullableBool: return nil
             }
         }
     }
@@ -123,6 +125,12 @@ public enum DiagnosticsBundleFilter {
     /// Keeps a value only where `shape` allows it; a disallowed string becomes "<omitted>", unknown keys are dropped.
     static func project(_ value: Any, _ shape: Shape) -> Any? {
         switch shape {
+        case .value(.nullableBool):
+            if value is NSNull { return value }
+            return value as? Bool
+        case .value(.oneOf(let allowed)):
+            guard let text = value as? String, allowed.contains(text) else { return nil }
+            return text
         case .value(let rule):
             if let text = value as? String {
                 return full(rule.expression, text) != nil ? DiagnosticsRedactor.redact(text) : "<omitted>"
@@ -164,11 +172,27 @@ public enum DiagnosticsBundleFilter {
 
     // MARK: doctor-readers.json
 
+    static let quotaRefreshResults: Set<String> = [
+        "ok", "unknown", "not_read", "refresh_deferred", "reading_lost", "not_admitted", "policy_pending",
+        "denied", "consent_required", "privacy_blocked", "not_detected", "rate_limited", "confirmation_needed",
+        "partial", "update_required", "catalogue_off", "config_unavailable", "no_provider_file",
+        "cache_unavailable", "scope_not_decided", "file_missing", "file_unreadable", "no_key", "not_signed_in",
+        "login_expired", "unsupported_login", "region_refused", "keychain_unset", "keychain_denied",
+        "keychain_canceled", "keychain_confirmation_needed", "keychain_unavailable", "no_plan", "no_limits",
+        "http_401", "http_403", "http_429", "http_5xx", "timeout", "network", "parse_error", "schema_changed", "other",
+    ]
+
     static let doctorShape: Shape = .object([
         "consentStore": .value(.token),
         "readers": .array(.object([
             "provider": .value(.token), "detected": .value(.token), "consent": .value(.token), "admitted": .value(.token),
             "state": .value(.token), "windows": .value(.token), "last": .value(.token), "beta": .value(.token), "cause": .value(.token),
+            "nextRetry": .value(.pattern(#"^[0-9]+s$"#)),
+            "refresh": .object([
+                "source": .value(.oneOf(["detected-key", "pasted-key", "provider-file", "saved-login"])),
+                "dispatched": .value(.nullableBool),
+                "result": .value(.oneOf(quotaRefreshResults)),
+            ]),
             "failures": .array(.object(["code": .value(.token), "at": .value(.token), "streakSeconds": .value(.token)])),
         ])),
     ])

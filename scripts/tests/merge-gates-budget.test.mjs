@@ -128,3 +128,13 @@ test("macrevb-1473-2: a settling read never seeds a cache entry a later group ca
   assert.equal(B.readPr(cache, 7, 10, true, load), "approve-withdrawn");
   assert.equal(cache.has(7), false, "a fresh read leaves nothing behind");
 });
+
+
+test("macrev2-1941-2: every ready head gets the first slot across cacheless budget windows", async () => {
+  const { orderPrBatch } = await import("../merge-gates/budget.mjs");
+  const pulls = [9, 2, 5, 3].map((number) => ({ number, head: { sha: String(number) } }));
+  const hour = 3_600_000;
+  const first = (window) => orderPrBatch(pulls, {}, hour * window)[0].number;
+  assert.deepEqual(new Set([10, 11, 12, 13].map(first)), new Set([2, 3, 5, 9]));
+  assert.equal(orderPrBatch(pulls, { 2: 50, 3: 30, 5: 10, 9: 40 }, hour * 10)[0].number, 5);
+});

@@ -53,7 +53,7 @@ function week(){
 for(const [locale,runOut,legendWords,legendRun] of [['zh-CN','预计用完','高峰','预计用完'],['en','est. run-out','Peak','Run-out']])
 test(`b7-owner-11b D501 every mark of the 日历 week opens a popover saying what it is, and the header legend names them (${locale})`,async({page})=>{
  await open(page,week(),{locale,range:'7d'});
- await page.locator('.mfd-pk .pk[data-mfd="page:calendar"]').click();
+ await page.locator('.mfd-pk [data-role=page-key][data-mfd="page:calendar"]').click();
  const cal=page.locator('.pg-calendar .cal-page');await expect(cal).toHaveAttribute('data-view','7d');
  const tip=cal.locator('.cal-pop');
  // The run-out line is a hairline: it still hovers (a taller hit area), and the popover says it is a forecast.

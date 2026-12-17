@@ -23,9 +23,19 @@ final class T2StatusPaletteTests: XCTestCase {
         }
     }
 
-    /// D65 (owner): a window that is used up is painted red on purpose, as a status signal, so these inks may sit
-    /// near the brand reds. Nothing else may; add a key here only for an ink that carries a status.
+    /// D65 (owner): the used-up inks carry a status. D667 (owner 2026-12-09) re-grades them to dim neutrals, so they too must
+    /// stay away from the brand reds now (see the D667 test below); the set still names the status inks the skin must carry.
     static let statusInks: Set<String> = ["usedUpTrack", "usedUpFace", "usedUpMark"]
+
+    /// D667: a used-up ring is dimmed, not red: every used-up ink is a neutral (r ≈ g ≈ b) and none is near a brand red.
+    func testD667UsedUpInksAreDimNeutralsNotRed() throws {
+        let inks = try palette()
+        for key in Self.statusInks.sorted() {
+            let ink = try XCTUnwrap(inks[key], key)
+            XCTAssertLessThanOrEqual(max(ink.r, ink.g, ink.b) - min(ink.r, ink.g, ink.b), 8, "\(key) is a neutral")
+        }
+        XCTAssertEqual(nearBrandRed(inks, allowing: []), [], "D667: no ink, the used-up ones included, is near the brand reds")
+    }
 
     private func nearBrandRed(_ palette: [String: (r: Double, g: Double, b: Double)], allowing status: Set<String>) -> [String] {
         palette.compactMap { key, ink in

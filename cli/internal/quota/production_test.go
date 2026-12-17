@@ -288,6 +288,15 @@ var productionLegacyTests = map[string]func(*testing.T) (time.Time, func() int){
 		t.Setenv("MINIMAX_CODING_API_KEY", "synthetic-key")
 		return minimaxNow, func() int { return hits }
 	},
+	"deepseek": func(t *testing.T) (time.Time, func() int) {
+		hits := 0
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits++; _, _ = w.Write([]byte(deepseekReplyCNY)) }))
+		old := nativeClient
+		t.Cleanup(func() { srv.Close(); nativeClient = old })
+		nativeClient = readerFixtureClient(t, srv, "api.deepseek.com")
+		t.Setenv("DEEPSEEK_API_KEY", "synthetic-key")
+		return deepseekNow, func() int { return hits }
+	},
 	"opencodego": func(t *testing.T) (time.Time, func() int) {
 		hits := 0
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

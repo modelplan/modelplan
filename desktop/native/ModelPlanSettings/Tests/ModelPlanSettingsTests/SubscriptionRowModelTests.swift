@@ -282,7 +282,7 @@ final class RowFixTableTests: XCTestCase {
         let codes = ["file_missing", "file_unreadable", "parse_error", "schema_changed", "http_401", "http_403",
                      "http_429", "http_5xx", "network", "timeout", "runtime_missing", "unsupported_login",
                      "not_signed_in", "not_found", "rpc_error", "closed", "no_key", "region_refused",
-                     "codex_custom_provider", "team_unsupported", "no_plan", "other"]
+                     "codex_custom_provider", "team_unsupported", "no_plan", "unsupported_client", "option_rejected", "other"]
 
         for code in codes {
             let fix = try XCTUnwrap(ReaderCauseTable.rowEntry(code: code, tool: "codex", toolName: "Codex"), code)

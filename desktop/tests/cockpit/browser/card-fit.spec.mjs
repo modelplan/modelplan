@@ -47,7 +47,7 @@ test(`the captions and figures of the effort screen do not touch each other (${l
  await open(page,locale);
  await page.locator('.fd-ch:not(.empty)').filter({hasText:'Sol'}).first().locator('.fd-strip').click();
  await page.locator('.cmp-lad [data-mfd="try:Med"]').click();
- await expect(page.locator('.mfd-page.pg-compare')).toBeVisible();
+ await expect(page.locator('[data-role=screen-page][data-page-id=compare]')).toBeVisible();
  const gaps=await page.locator('.mfd-page .er-c').evaluateAll(cols=>cols.flatMap(col=>{const row=sel=>[...col.querySelectorAll(sel)].map(e=>e.getBoundingClientRect());
   const name=row('.er-name')[0],d=row('.er-d')[0],of=row('.eg-of')[0],nums=row('.ev'),c=col.getBoundingClientRect();
   return [{what:'caption to change',gap:d.left-name.right},{what:'of Max to first number',gap:nums[0].left-of.right},{what:'numbers inside the column',gap:c.right-nums.at(-1).right}];}));

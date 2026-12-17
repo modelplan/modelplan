@@ -45,6 +45,9 @@ const inputSchema = { modelIds: z.array(z.string().max(180)).max(32).optional(),
   lang: z.enum(["zh", "en"]).optional(), include_my_usage: z.boolean().optional(), view: z.enum(["lineup", "effort"]).optional(), modelId: z.string().max(180).optional() };
 // get_model_dashboard returns publication data only unless include_my_usage is true: the user's own
 // quota, other providers' quota, hints and measured efforts would otherwise enter the conversation.
+// The setup state (local executable paths, Node runtime, hook activity times, the automatic-hints
+// preference, CodexBar providers, installed plugin versions) is machine-local too: it follows the
+// same opt-in, is not even read without it, and `setup` is null in the result.
 // The card and the user-opened panels show the user's own usage by default (see their descriptions).
 const NO_USAGE = { quota: { status: "not_requested", reason: "include_my_usage not set", reader: null, account: null, others: [] },
   advice: { status: "not_requested", events: [] }, measured: { status: "not_requested", rows: [] } };
@@ -53,13 +56,13 @@ const handler = (usageByDefault, d) => async function result(args) {
     const mine = args.include_my_usage ?? usageByDefault;
     const [published, quota, advice, state, measured] = await Promise.all([d.reader({ refresh: args.refresh }),
       mine ? d.readQuota() : NO_USAGE.quota, mine ? d.readAdvice() : NO_USAGE.advice,
-      setupStatus().then(async st => ({ ...st, pluginUpdate: await pluginUpdate({ version }) })), mine ? d.readMeasured() : NO_USAGE.measured]);
+      mine ? d.setupStatus().then(async st => ({ ...st, pluginUpdate: await d.pluginUpdate({ version }) })) : null, mine ? d.readMeasured() : NO_USAGE.measured]);
     const data = filterDashboard(published, args.modelIds);
     const model = args.modelId ? data.models.find(m => m.id === args.modelId) : null;
     if (args.modelId && !model) throw Error("unknown_model_id");
     if (args.view === "effort" && !model) throw Error("effort_view_requires_modelId");
     return {
-      structuredContent: { ...data, quota, advice, measured, setup: setup(quota, advice, state), focusModelId: model?.id ?? null, language: args.lang ?? "zh", includesMyUsage: !!mine },
+      structuredContent: { ...data, quota, advice, measured, setup: mine ? setup(quota, advice, state) : null, focusModelId: model?.id ?? null, language: args.lang ?? "zh", includesMyUsage: !!mine },
       content: [{ type: "text", text: args.view === "effort" ? renderEffort(model, args.lang, data.speedTiers, measured.rows) : renderLineup(data, args.lang) },
         ...(mine ? [{ type: "text", text: renderQuota(quota, args.lang, advice, setup(quota, advice, state)) }] : []),
         { type: "text", text: `Publication ${data.publicationId}${data.stale ? " (last-good: " + data.error + ")" : ""}.\n` +
@@ -72,7 +75,7 @@ const handler = (usageByDefault, d) => async function result(args) {
 }
 // `deps` lets tests inject the readers; the plugin always runs with the real ones.
 export function makeServer(deps = {}) {
-  const d = { reader, readQuota, readAdvice, readMeasured, ...deps };
+  const d = { reader, readQuota, readAdvice, readMeasured, setupStatus, pluginUpdate, ...deps };
   const result = handler(true, d), publicResult = handler(false, d);
   const s = new McpServer({ name: "modelplans-dashboard", version });
   for (const [surface, { uri, modes, preferred }] of Object.entries(SURFACES))
@@ -82,7 +85,7 @@ export function makeServer(deps = {}) {
     }] }));
   s.registerTool("get_model_dashboard", {
     title: "Read model capability, cost and recommended efforts", inputSchema, annotations,
-    description: "Read the verified OpenAI lineup at recommended efforts (view=lineup), or one model's ladder relative to its recommendation (view=effort, modelId required). Text uses the modelplan CLI wording and order; structured values match the website. Returns public publication data only (lineup, ladders, public reset notices). The user's own quota is NOT included unless you pass include_my_usage: true; doing so reads the user's Codex usage windows, other plans' quota, hints and measured efforts from this machine and puts them into this conversation, so the model sees them. Pass it only when the user asked for their own quota. No host settings change.",
+    description: "Read the verified OpenAI lineup at recommended efforts (view=lineup), or one model's ladder relative to its recommendation (view=effort, modelId required). Text uses the modelplan CLI wording and order; structured values match the website. Returns public publication data only (lineup, ladders, public reset notices). The user's own quota is NOT included unless you pass include_my_usage: true; doing so reads the user's Codex usage windows, other plans' quota, hints, measured efforts and this machine's setup state (local CLI and Node paths, hook activity, the automatic-hints preference, CodexBar status) and puts them into this conversation, so the model sees them. Pass it only when the user asked for their own quota or to check ModelPlan setup. No host settings change.",
   }, publicResult);
   s.registerTool("open_model_dashboard", {
     title: "Codex models & resets", inputSchema, annotations,

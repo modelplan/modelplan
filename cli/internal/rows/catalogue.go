@@ -4,6 +4,7 @@ package rows
 import (
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -18,7 +19,13 @@ var titles = []title{
 	{"qwen", "Qwen", "Qwen", ""}, {"opencodego", "OpenCode Go", "OpenCode Go", "opencode"},
 	{"kiro", "Kiro", "Kiro", ""}, {"amp", "Amp", "Amp", ""}, {"droid", "Droid", "Droid", ""},
 	{"antigravity", "Antigravity", "Antigravity", ""}, {"minimax", "MiniMax", "MiniMax", ""},
+	{"deepseek", "DeepSeek API", "DeepSeek API", ""},
 }
+
+// apiAccountTools are the prepaid pay-as-you-go API accounts (D543/D544): money only, no quota
+// windows or resets. Every other tool's accounts are subscriptions.
+var apiAccountTools = map[string]bool{"deepseek": true}
+
 var toolPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,47}$`)
 var refPattern = regexp.MustCompile(`^[a-f0-9]{16}$`)
 
@@ -77,7 +84,8 @@ var plans = map[string]Name{
 	"business": {EN: "Business", ZH: "企业"}, "enterprise": {EN: "Enterprise", ZH: "企业"},
 	"ultra": {EN: "Ultra", ZH: "Ultra"}, "premium": {EN: "Premium", ZH: "Premium"},
 	"grok build": {EN: "Grok Build", ZH: "Grok Build"}, "the x subscription": {EN: "The X Subscription", ZH: "The X Subscription"},
-	"kimi code": {EN: "Kimi Code", ZH: "Kimi Code"}, "kimi code (china)": {EN: "Kimi Code (China)", ZH: "Kimi Code（中国）"},
+	"glm coding plan": {EN: "GLM Coding Plan", ZH: "GLM Coding Plan"},
+	"kimi code":       {EN: "Kimi Code", ZH: "Kimi Code"}, "kimi code (china)": {EN: "Kimi Code (China)", ZH: "Kimi Code（中国）"},
 	"minimax": {EN: "MiniMax", ZH: "MiniMax"},
 }
 
@@ -92,20 +100,23 @@ var codexPlans = map[string]string{
 }
 var codexPlanNames = map[string]string{"prolite": "Pro 100", "pro": "Pro 200", "promax": "Pro 500"}
 
-// PlanLabel is the plan text to show for a reader's account: Codex's Pro tier ids by price; any
-// other plan text, which readers already give as a label, unchanged.
+var unknownPlanName = Name{EN: "Unknown plan", ZH: "未知套餐"}
+
+// PlanLabel resolves labels for callers that display plain text.
 func PlanLabel(tool, raw string) string {
-	if CanonicalTool(tool) == "codex" {
-		if canonical, ok := codexPlans[strings.ToLower(raw)]; ok {
-			return codexPlanNames[canonical]
-		}
+	return PlanDisplayLabel(tool, raw, "", false)
+}
+
+// PlanDisplayLabel resolves a plan using the same names as the account and row.
+func PlanDisplayLabel(tool, raw, custom string, chinese bool) string {
+	p := resolvePlan(CanonicalTool(tool), raw, custom)
+	if p.Name == nil {
+		return ""
 	}
-	if CanonicalTool(tool) == "kiro" {
-		if _, name, ok := kiroPlan(raw); ok {
-			return name
-		}
+	if chinese {
+		return p.Name.ZH
 	}
-	return raw
+	return p.Name.EN
 }
 
 // kiroPlans: the Kiro CLI reports its tier in capitals ("KIRO PRO+"). The plus is part of the tier
@@ -126,10 +137,29 @@ func kiroPlan(raw string) (id, name string, ok bool) {
 
 func planValue(tool, raw, declared string) Plan {
 	if declared != "" {
-		name := Name{EN: declared, ZH: declared, UserAuthored: true}
-		return Plan{ID: declared, Name: &name}
+		return declaredPlanValue(declared, "")
 	}
-	id := strings.ToLower(raw)
+	return resolvePlan(tool, raw, "")
+}
+
+func declaredPlanValue(id, custom string) Plan {
+	p := resolvePlan("", id, custom)
+	p.ID = id // stable key used to match the user's declaration and its windows
+	if p.Name == nil {
+		name := unknownPlanName
+		p.Name = &name
+	}
+	return p
+}
+
+func resolvePlan(tool, raw, custom string) Plan {
+	if custom != "" {
+		return Plan{ID: raw, Name: &Name{EN: custom, ZH: custom, UserAuthored: true}}
+	}
+	id := strings.ToLower(strings.TrimSpace(raw))
+	if name := cataloguePlanNames[id]; name != "" {
+		return Plan{ID: id, Name: &Name{EN: name, ZH: name}}
+	}
 	if tool == "codex" {
 		if canonical, ok := codexPlans[id]; ok {
 			label := codexPlanNames[canonical]
@@ -153,7 +183,11 @@ func planValue(tool, raw, declared string) Plan {
 			return Plan{ID: "cursor-" + suffix, Name: &name}
 		}
 	}
-	return Plan{ID: "unknown"}
+	if id == "" {
+		return Plan{ID: "unknown"}
+	}
+	name := unknownPlanName
+	return Plan{ID: "unknown", Name: &name}
 }
 
 var limitKeys = map[string]bool{"main": true, "reserve": true, "premium_interactions": true, "code_review": true, "requests": true, "tokens": true, "spend": true, "credits": true, "five_hour": true, "daily": true, "weekly": true, "monthly": true, "mcp": true, "claude_gpt": true, "gemini_argon": true, "other": true, "kiro_credits": true, "kiro_agentic_requests": true}
@@ -187,6 +221,36 @@ func limitKey(raw string) string {
 // D417: an extra window is named by what it is. These short forms are the labels the widget and the
 // cockpit column show in full (at most 6 characters), so neither surface clips or abbreviates them.
 var scopeLabels = map[string]string{"opus": "Opus", "sonnet": "Sonnet", "fable": "Fable", "gemini-2.5-pro": "Pro", "gemini-2.5-flash": "Flash"}
+
+// otherModelLabel is the D516 glossary label of a per-model quota without a reviewed model name (G8): "Other model" /
+// 其他模型, numbered only when an account has two or more of them.
+func otherModelLabel(n, count int) Text {
+	if count < 2 {
+		return Text{EN: "Other model", ZH: "其他模型"}
+	}
+	return Text{EN: "Other model " + strconv.Itoa(n), ZH: "其他模型 " + strconv.Itoa(n)}
+}
+
+func isOtherModel(v WindowInput, scope *ModelScope, key string) bool {
+	return v.OtherModel && key == "other" && scope != nil && len(scope.Models) == 1 && scope.Models[0] == "unknown"
+}
+
+func otherModelCount(raw []WindowInput) int {
+	n := 0
+	for _, v := range raw {
+		if scope, ok := modelScope(v.ModelIDs); ok && isOtherModel(v, scope, limitKey(v.Limit)) {
+			n++
+		}
+	}
+	return n
+}
+
+// ScopeLabel is the fixed label a reviewed single-model scope shows (scopeLabels), so a reader can keep its other
+// windows' names distinct from it.
+func ScopeLabel(model string) (string, bool) {
+	label, ok := scopeLabels[model]
+	return label, ok
+}
 
 // namedLimits: a provider's reviewed pool name, its limit key and the short label (at most 6 characters) both
 // surfaces show in full. Antigravity's Claude/GPT and Gemini 4 Argon groups (b8-owner-1); the Gemini group is

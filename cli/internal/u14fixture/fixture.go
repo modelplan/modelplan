@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -21,7 +20,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/appserver/queries"
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/consent"
-	"github.com/modelplan/modelplan/cli/internal/detect"
+	"github.com/modelplan/modelplan/cli/internal/digest"
 )
 
 const scope = "codex.local_history"
@@ -190,10 +189,10 @@ func (r *recordingTransport) RoundTrip(request *http.Request) (*http.Response, e
 	return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(bytes.NewReader(data)), Request: request}, nil
 }
 
-// WrapDetection injects repeated consent churn only for the pending-state fault
-// scenario. It uses real transactions; every third build leaves the fallback's
-// captured fence stable. Ordinary binaries do not link this provider helper.
-func WrapDetection(base func() detect.Report) func() detect.Report {
+// PendingResetPublication commits one scoped deny during each of BuildStable's
+// two normal view attempts. The fallback skips publication, so its fence can
+// settle. Detection and token sampling remain read-only.
+func PendingResetPublication(base func() (*digest.Digest, error)) func() (*digest.Digest, error) {
 	home := os.Getenv("HOME")
 	var input Input
 	raw, err := os.ReadFile(filepath.Join(home, ConfigFile))
@@ -201,16 +200,32 @@ func WrapDetection(base func() detect.Report) func() detect.Report {
 		return base
 	}
 	var mu sync.Mutex
-	n := 0
-	return func() detect.Report {
+	scopes := []string{consent.ScopeQwenLocalHistory, consent.ScopeDroidLocalHistory}
+	return func() (*digest.Digest, error) {
 		mu.Lock()
 		defer mu.Unlock()
-		n++
-		if n%3 != 0 {
-			state, err := consent.Load(consent.Path())
-			if err == nil {
-				_, _ = consent.ApplyGrant(consent.Path(), consent.Grant{RequestID: fmt.Sprintf("u14-churn-%d", n), ExpectStoreEpoch: state.StoreEpoch, ExpectGeneration: state.Generation, ConsentTextVersion: consent.TextVersion, Deny: []string{consent.ScopeQwenLocalHistory}}, consent.GrantHooks{})
-			}
+		if len(scopes) == 0 {
+			return base()
+		}
+		// Arm after initialize so startup watcher activity cannot consume the fault.
+		if _, err := os.Stat(filepath.Join(home, ".u14-pending-armed")); err != nil {
+			return base()
+		}
+		scope := scopes[0]
+		scopes = scopes[1:]
+		state, err := consent.Load(consent.Path())
+		if err != nil {
+			return nil, err
+		}
+		_, err = consent.ApplyGrant(consent.Path(), consent.Grant{
+			RequestID: "u14-pending-deny-" + scope, ExpectStoreEpoch: state.StoreEpoch,
+			ExpectGeneration: state.Generation, ConsentTextVersion: consent.TextVersion, Deny: []string{scope},
+		}, consent.GrantHooks{
+			// These two tools have no readings in the synthetic home.
+			Cleanup: func(string, bool) error { return nil },
+		})
+		if err != nil {
+			return nil, err
 		}
 		return base()
 	}

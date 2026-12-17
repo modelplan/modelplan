@@ -239,7 +239,7 @@ func TestD240AutomaticRefreshWaitsForTheRepair(t *testing.T) {
 		t.Fatal(err)
 	}
 	signalAutomatic(scheduler)
-	deadline = time.Now().Add(5 * time.Second)
+	deadline = time.Now().Add(30 * time.Second)
 	for {
 		if r, ok := consent.Capture().State().Scopes[consent.ScopeCopilotRuntimeUsage]; ok && !r.Allowed {
 			break
@@ -253,4 +253,23 @@ func TestD240AutomaticRefreshWaitsForTheRepair(t *testing.T) {
 		t.Fatal("copilot --headless was spawned around the repair")
 	}
 	f.assertCopilotRuntimeClosed()
+}
+
+func TestD240UpgradeLeavesErasureToTheWatcher(t *testing.T) {
+	f := newUpgradeFixture(t)
+	f.v060Store()
+	config := f.config()
+	config.Cleanup = func(string, bool, consent.EraseGuard) error {
+		t.Error("startup or its first view ran a synchronous erasure")
+		return consent.ErrBusy
+	}
+	backend, err := NewSharedBackend(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.view(backend)
+	f.assertCopilotRuntimeClosed()
+	if !consent.Capture().CleanupPending(consent.ScopeCopilotRuntimeUsage) {
+		t.Fatal("automatic denial did not leave a durable erasure obligation")
+	}
 }

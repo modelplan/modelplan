@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: MIT
+import type { WireCockpitData } from '../../../generated/wire.js';
+import type { CockpitRange } from '../../range.js';
+import type { QuotaRow } from './quota.js';
+
+export function usageSourceBindings(data: WireCockpitData | undefined, rows: readonly QuotaRow[]) {
+  const history = data?.history?.coverage === 'local-history' ? data.history : null;
+  const cost = history?.cost?.basis === 'api-list-price' && history.cost.currency === 'USD' ? history.cost : null;
+  const verified = new Set(data?.subscriptions.map(sub => sub.subscriptionRef));
+  const members = new Set(rows.filter(row => !row.consent && row.account?.subscriptionRef === row.id && verified.has(row.id)).map(row => row.id));
+  const owners = new Map<string, string | null>();
+  for (const binding of history?.subscriptions ?? []) {
+    if (!verified.has(binding.subscriptionRef)) continue;
+    for (const { source } of binding.sources) {
+      if (!owners.has(source)) owners.set(source, binding.subscriptionRef);
+      else if (owners.get(source) !== binding.subscriptionRef) owners.set(source, null);
+    }
+  }
+  const owner = (source: string) => {
+    const ref = owners.get(source);
+    return ref && members.has(ref) ? ref : null;
+  };
+  return { history, cost, owner };
+}
+
+/** Q16: under 1000 the plain count; above it K, M or B with one decimal and no trailing .0. A value that rounds to 1000K is written 1M. */
+export function usageNumber(tokens: number) {
+  const units = [[1e3, 'K'], [1e6, 'M'], [1e9, 'B']] as const;
+  if (tokens < 1e3) return [String(tokens), ''] as const;
+  let index = tokens >= 1e9 ? 2 : tokens >= 1e6 ? 1 : 0;
+  let value = Math.round(tokens * 10 / units[index][0]) / 10;
+  if (value >= 1000 && index < 2) { index += 1; value = Math.round(tokens * 10 / units[index][0]) / 10; }
+  return [String(value), units[index][1]] as const;
+}
+
+export type QuotaUsage = { tokens: number; unit: 'total' | 'output'; usd: number | null };
+
+// D794: Go sums each subscription's usage per range and says whether it was measured; the page only displays it.
+// (Cell placement and scoped-window replacement stay in the web until the architecture refactor moves them to Go.)
+export function quotaUsageView(data: WireCockpitData | undefined, rows: readonly QuotaRow[], currentDay: boolean, range: CockpitRange, keepOldDays = false) {
+  const values = new Map<string, QuotaUsage>();
+  const todaySpend = new Map<string, number>();
+  // The engine computes all three ranges against the same local day. After local midnight the day's own figures are gone at once
+  // (Q20); the Full Panel's 7 and 30 day columns may keep the last delivery, which the page labels "as of" its date.
+  if (!currentDay && !(keepOldDays && range !== 'today')) return { values, todaySpend };
+  const history = data?.history?.coverage === 'local-history' ? data.history : null;
+  const verified = new Set(data?.subscriptions.map(sub => sub.subscriptionRef));
+  for (const row of rows) {
+    if (row.consent || row.account?.subscriptionRef !== row.id || !verified.has(row.id)) continue;
+    const usage = history?.subscriptions.find(sub => sub.subscriptionRef === row.id)?.usage;
+    if (!usage) continue;
+    const selected = range === 'today' ? usage.today : range === '7d' ? usage.recent7d : usage.recent30d;
+    if (selected.state === 'measured') values.set(row.id, { tokens: selected.tokens, unit: selected.unit as QuotaUsage['unit'], usd: selected.estimatedUsd ?? null });
+    if (currentDay && usage.today.state === 'measured' && usage.today.estimatedUsd != null) todaySpend.set(row.id, usage.today.estimatedUsd);
+  }
+  return { values, todaySpend };
+}

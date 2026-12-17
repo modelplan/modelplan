@@ -11,7 +11,7 @@ import ModelPlanWire
 /// MENU-13: requests from the status menu and Settings reach the host at normal entry.
 /// Login is covered by CommunityLoginServiceAdapterTests; shortcuts by SET905ShortcutRegistrationJourneyTests.
 @MainActor final class MenuHostDispatchJourneyTests: XCTestCase {
-    private func makeApp(languages: [String] = ["en"]) throws -> EngineDockMenuApplication {
+    private func makeApp(languages: [String] = ["en"], official: Bool = false) throws -> EngineDockMenuApplication {
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("menu-host-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: profile) }
         let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
@@ -20,7 +20,7 @@ import ModelPlanWire
         let config = EngineClientConfiguration(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true)
         return EngineRowsEntry.make(configuration: config,
             settingsStore: try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: languages),
-            createsNativePanels: false, dockEnvironment: normalEntryTestEnvironment,
+            createsNativePanels: false, dockEnvironment: normalEntryTestEnvironment, edition: official ? .official : .current,
             makeClient: { _, store in SettingsJourneyClient(store: store, rows: rows) }, activateSettings: {})
     }
 
@@ -41,6 +41,35 @@ import ModelPlanWire
         XCTAssertEqual(opened.count, 2)
         XCTAssertEqual(opened.first, SettingsPublicLink.repository.url)
         XCTAssertTrue(opened.last?.absoluteString.hasPrefix(SettingsFeedbackIssue.newIssueURL + "?template=" + SettingsFeedbackIssue.template) ?? false)
+    }
+
+    func testD534TEStatusMenuSendsFeedbackOnlyAfterConfirmation() async throws {
+        for (language, title) in [("en", "Send Feedback…"), ("zh-CN", "发送反馈…")] {
+            let app = try makeApp(languages: [language], official: true)
+            defer { app.composition.dock.close() }
+            var opened: [URL] = []
+            var confirmations = 0
+            var confirmed = false
+            app.openPublicURL = { opened.append($0) }
+            app.confirmFeedback = { _ in confirmations += 1; return confirmed }
+            await app.prepare()
+            app.usesPackagedTEDeck = true
+            app.renderMenu()
+            let menu = try XCTUnwrap(app.liveStatusMenu)
+            XCTAssertTrue(menu.items.contains { $0.accessibilityIdentifier() == "status.openDeck" })
+            let index = try XCTUnwrap(menu.items.firstIndex { $0.accessibilityIdentifier() == "status.sendFeedback" })
+            XCTAssertEqual(menu.items[index].title, title)
+            XCTAssertTrue(menu.items[index].isEnabled)
+
+            menu.performActionForItem(at: index)
+            XCTAssertEqual(confirmations, 1)
+            XCTAssertTrue(opened.isEmpty)
+            confirmed = true
+            menu.performActionForItem(at: index)
+            XCTAssertEqual(confirmations, 2)
+            XCTAssertEqual(opened.count, 1)
+            XCTAssertTrue(opened.first?.absoluteString.hasPrefix(SettingsFeedbackIssue.newIssueURL + "?template=") == true)
+        }
     }
 
     /// macrevb-1392-7: cancel opens nothing; confirm opens a link holding exactly the fields the dialog showed.

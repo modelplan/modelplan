@@ -159,6 +159,7 @@ const (
 	DecisionAntigravity  RefreshDecisionScope = "antigravity.runtime_usage"
 	DecisionZai          RefreshDecisionScope = "zai.account_usage.api_key"
 	DecisionMiniMax      RefreshDecisionScope = "minimax.account_usage.api_key"
+	DecisionDeepSeek     RefreshDecisionScope = "deepseek.account_usage.api_key"
 	DecisionOpenCodeGo   RefreshDecisionScope = "opencodego.account_usage.api_key"
 	DecisionZaiLogin     RefreshDecisionScope = "zai.account_usage.saved_login"
 )
@@ -187,6 +188,14 @@ const (
 	DecisionCompleted   RefreshDecisionReason = "completed"
 )
 
+type SystemSignalKind string
+
+const (
+	SignalWake            SystemSignalKind = "wake"
+	SignalNetworkLost     SystemSignalKind = "network_lost"
+	SignalNetworkReturned SystemSignalKind = "network_returned"
+)
+
 type MemberRefreshOutcome string
 
 const (
@@ -202,6 +211,13 @@ const (
 	MemberRefreshBudget     MemberRefreshReason = "budget"
 	MemberRefreshNotGranted MemberRefreshReason = "not_granted"
 	MemberRefreshOffline    MemberRefreshReason = "offline"
+)
+
+type UnreadSeverity string
+
+const (
+	UnreadWarning  UnreadSeverity = "warning"
+	UnreadCritical UnreadSeverity = "critical"
 )
 
 type ForecastPace string

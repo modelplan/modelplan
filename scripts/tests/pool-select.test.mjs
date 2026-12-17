@@ -27,6 +27,17 @@ test("job counts: owner while a slot is free, hosted when full", () => {
   assert.equal(decide({ ...base, jobs: [job("completed")] }).pool, "owner-mac");
 });
 
+test("per-runner seed renewals, queued or running, take no compile capacity from a PR", () => {
+  const compile = { ...base, label: "modelplan-compile" };
+  const on = (status, minutesAgo, ...labels) => ({ ...job(status, minutesAgo), labels: ["modelplan-compile", ...labels] });
+  const seed = (status, slot, minutesAgo = 1) => on(status, minutesAgo, `modelplan-compile-slot-${slot}`);
+  assert.equal(decide({ ...compile, jobs: [seed("in_progress", 1), seed("in_progress", 2)] }).pool, "owner-mac", "the seeds yield to an owner compile");
+  assert.equal(decide({ ...compile, jobs: [seed("queued", 2, 600)] }).pool, "owner-mac", "an offline slot's renewal does not push PRs to hosted");
+  // Real compile work still fills the pool.
+  assert.equal(decide({ ...compile, jobs: [seed("in_progress", 1), on("in_progress", 1), on("queued", 1)] }).pool, "hosted");
+  assert.equal(decide({ ...compile, jobs: [on("queued", 16)] }).pool, "hosted");
+});
+
 test("jobs of other labels and of this run do not count", () => {
   const other = { status: "in_progress", labels: ["self-hosted", "modelplan-mac-nongui"], created_at: new Date(now).toISOString(), run_id: 2 };
   assert.equal(decide({ ...base, jobs: [other, other, other] }).pool, "owner-mac");

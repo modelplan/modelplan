@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import Network
 import OSLog
 import ModelPlanCore
 import ModelPlanEngineClient
@@ -21,8 +22,11 @@ import ModelPlanWire
     private var startTask: Task<Void, Never>?, stopTask: Task<Void, Never>?
     /// The resume's own start and subscriptions are in flight; the session they bring up is adopted there.
     private var starting = false
+    private struct StartupReadSuperseded: Error {}
     /// The latest session the client reported ready, while starting too: reconciled once the start attempt finishes.
     private var lastReady: EngineDeliveryContext?
+    /// The last wake, told to the client before every start: the engine decides its quiet time from it.
+    private var wokeAt: ContinuousClock.Instant?
     /// G3-116 / recovery step 6: the engine stopped on its own (crash limit cooldown, cleanup failure, stall). The
     /// supervisor brings it back by itself (step 5); Refresh and the next resume reconcile with it sooner.
     private(set) var engineStopped = false
@@ -37,7 +41,17 @@ import ModelPlanWire
         self.composition = composition; self.onPause = onPause; self.onReady = onReady; self.onStartFailed = onStartFailed
         attachment = composition.store.attach(self)
     }
-    func suspend() {
+    func report(_ signal: EngineSystemSignal) {
+        let now = ContinuousClock.now, client = composition.client
+        if signal == .wake { wokeAt = now }
+        Task { await client.system(signal, at: now) }
+    }
+    func suspend() { suspend(announcingPause: true) }
+    /// `announcingPause: false` restarts the engine without withdrawing the presentation (owner b10-owner-120): a clock or
+    /// time-zone change is not a sleep or lock, so a visible cockpit stays open while the engine reconnects. If the
+    /// restart fails, the start failure path still pauses.
+    private func suspend(announcingPause: Bool) {
+        let onPause: @MainActor () -> Void = announcingPause ? self.onPause : {}
         if desired { DiagnosticsLog.shared.info("lifecycle", "engine suspend") }
         if !desired, stopTask != nil { onPause(); return }
         generation &+= 1; desired = false; subscriptionReady = false; delivered = false; starting = false
@@ -54,7 +68,9 @@ import ModelPlanWire
         let prior = stopTask
         startTask = Task { @MainActor [weak self] in
             await prior?.value
+            if let wokeAt = self?.wokeAt { await self?.composition.client.system(.wake, at: wokeAt) }
             guard let self, self.desired, self.generation == token, !Task.isCancelled else { return }
+            defer { self.finishStart(token) }
             do {
                 let context: EngineDeliveryContext
                 do { context = try await (useRetry ? self.composition.client.retry() : self.composition.client.start()) }
@@ -69,23 +85,49 @@ import ModelPlanWire
                 }
                 guard self.desired, self.generation == token, !Task.isCancelled else { return }
                 self.expected = context
-                do { _ = try await self.composition.client.subscribeRows(timeout: nil) }
-                catch EngineClientError.rpc(let code, _) where code == WireErrorCode.busy {
-                    // The client's bootstrap recovery will deliver the first rows. Keep this
-                    // session and let publishIfFresh wait for its accepted rows and consent.
+                try await self.retryStartupRead(for: context) {
+                    do { _ = try await self.composition.client.subscribeRows(timeout: nil) }
+                    catch EngineClientError.rpc(let code, _) where code == WireErrorCode.busy {
+                        // The client owns busy recovery for the first rows subscription.
+                    }
                 }
                 guard self.desired, self.generation == token, !Task.isCancelled else { return }
-                do { _ = try await self.composition.client.consent(timeout: nil) }
-                catch EngineClientError.unsupportedCapability { /* Older engines may not expose consent. */ }
+                try await self.retryStartupRead(for: context) {
+                    do { _ = try await self.composition.client.consent(timeout: nil) }
+                    catch EngineClientError.unsupportedCapability { /* Older engines may not expose consent. */ }
+                }
                 guard self.desired, self.generation == token, !Task.isCancelled else { return }
                 self.subscriptionReady = true; self.publishIfFresh()
-                self.finishStart(token)
+            } catch is StartupReadSuperseded {
+                // finishStart reconciles the replacement session with the store.
             } catch {
                 guard self.desired, self.generation == token, !Task.isCancelled else { return }
                 Self.log.error("Engine restart or consent failed error=\(Self.errorName(error), privacy: .public)")
                 self.subscriptionReady = false; self.delivered = false; self.onPause(); self.onStartFailed?()
-                self.finishStart(token)
             }
+        }
+    }
+    /// Retry startup reads on the connected child. Suspension cancels the task and a ready replacement takes over
+    /// through the normal supervisor path. Successful RPCs still wait for current, accepted rows before presentation.
+    private func retryStartupRead(for context: EngineDeliveryContext, _ read: @MainActor () async throws -> Void) async throws {
+        var delayMilliseconds = 250
+        while true {
+            try Task.checkCancellation()
+            if let ready = lastReady, ready.sessionID != context.sessionID, composition.client.isCurrent(ready) {
+                throw StartupReadSuperseded()
+            }
+            do {
+                try await read()
+                return
+            } catch let error as EngineClientError {
+                switch error {
+                case .deadlineExceeded, .localBusy, .staleValue: break
+                case .rpc(let code, _) where code == WireErrorCode.busy: break
+                default: throw error
+                }
+            }
+            try await Task.sleep(for: .milliseconds(delayMilliseconds))
+            delayMilliseconds = min(delayMilliseconds * 2, 2_000)
         }
     }
     func stopAndWait() async {
@@ -94,7 +136,7 @@ import ModelPlanWire
         await stopping?.value; await starting?.value
         if let attachment { composition.store.detach(attachment); self.attachment = nil }
     }
-    func clockOrTimeZoneChanged() { if desired { suspend(); resume() } }
+    func clockOrTimeZoneChanged() { if desired { suspend(announcingPause: false); resume() } }
     func retryPending() { if desired && !delivered { suspend(); manualRetry = true; resume() } }
     /// Recovery step 6: a session the supervisor brought up by itself (after a crash, a cooldown, a stall, or after the
     /// resume's own start failed) is the lifecycle's session from now on. The client subscribes rows and consent on
@@ -146,6 +188,7 @@ import ModelPlanWire
     private let worker: EngineLifecycleWorker
     private let gate: LifecycleCoordinator
     private let events: SystemEvents
+    private var path: NWPathMonitor?
     init(composition: EngineDockMenuComposition, workspace: NotificationCenter, local: NotificationCenter,
          lockEvents: NotificationCenter, displayIDs: @escaping @MainActor () -> Set<UInt32>, onConsole: @escaping @MainActor () -> Bool?,
          displaysAsleep: @escaping @MainActor (Set<UInt32>) -> Bool, screenLocked: (@MainActor () -> Bool?)? = nil,
@@ -162,7 +205,22 @@ import ModelPlanWire
             if allowed { onGateOpen() } else { onPause() }
         }
     }
-    func start() { events.start() }
+    func start() {
+        let worker = self.worker
+        // The gate updates before this subscriber runs and the resume it starts is a later main-actor turn, so the
+        // wake is recorded before the engine starts.
+        _ = events.subscribe { signal in
+            if signal == .wake || signal == .screensWake { worker.report(.wake) }
+        }
+        events.start()
+        let path = NWPathMonitor()
+        path.pathUpdateHandler = { update in
+            // Only "no route" is a loss; .requiresConnection (a VPN on demand) still connects when used.
+            let lost = update.status == .unsatisfied
+            MainActor.assumeIsolated { worker.report(lost ? .networkLost : .networkReturned) }
+        }
+        path.start(queue: .main); self.path = path
+    }
     /// Spec item 2: the single wake/unlock/clock/display source for every other consumer (the cockpit).
     func subscribe(_ handler: @escaping @MainActor (SystemSignal) -> Void) -> () -> Void { events.subscribe(handler) }
     var canRetry: Bool { gate.canPresent }
@@ -170,5 +228,5 @@ import ModelPlanWire
     var engineStopped: Bool { worker.engineStopped }
     func retryPending() { guard gate.canPresent else { return }; worker.retryPending() }
     func setActivityPaused(_ paused: Bool) { gate.set(.activity, blocked: paused) }
-    func stop() async { events.stop(); await gate.stop() }
+    func stop() async { path?.cancel(); path = nil; events.stop(); await gate.stop() }
 }

@@ -42,6 +42,8 @@ type codexOAuthServer struct {
 	body        []byte
 	resetStatus int
 	resetBody   []byte
+	// onRequest runs before an answer is sent (the client is waiting for it), outside the lock.
+	onRequest func(path string)
 }
 
 func (s *codexOAuthServer) count() int { s.mu.Lock(); defer s.mu.Unlock(); return len(s.requests) }
@@ -85,7 +87,11 @@ func codexOAuthFixture(t *testing.T) (home string, srv *codexOAuthServer, bin, c
 		if r.URL.Path == "/backend-api/wham/rate-limit-reset-credits" {
 			status, b = srv.resetStatus, srv.resetBody
 		}
+		hook := srv.onRequest
 		srv.mu.Unlock()
+		if hook != nil {
+			hook(r.URL.Path)
+		}
 		w.WriteHeader(status)
 		_, _ = w.Write(b)
 	}))

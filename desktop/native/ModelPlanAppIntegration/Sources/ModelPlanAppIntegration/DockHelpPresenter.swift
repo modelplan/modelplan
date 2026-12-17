@@ -246,7 +246,9 @@ import ModelPlanSettings
                 if optionHeld && !held { dismissMap(nil) }
                 optionHeld = held
             }
-            if event.type == .leftMouseDown || event.type == .rightMouseDown { funnel.request(.outsidePress) }
+            // D641: the replay footer under the map is part of the map; pressing it is not an outside press.
+            let onFooter = event.window !== window && event.window?.identifier == CockpitWindowController.helpOverlayIdentifier
+            if (event.type == .leftMouseDown || event.type == .rightMouseDown) && !onFooter { funnel.request(.outsidePress) }
             return event
         }
         deactivateObserver = notificationCenter.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in

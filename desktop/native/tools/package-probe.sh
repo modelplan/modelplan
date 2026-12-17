@@ -15,10 +15,22 @@ for probe_arch in arm64 x86_64; do
         --cache-path "$output_dir/spm-cache" --disable-sandbox --configuration release \
         --triple "$probe_arch-apple-macosx14.0" --jobs 2 --product "$probe_product"
 done
+probe_bin() {
+    local bin
+    bin=$(swift build --package-path "$native_root" --scratch-path "$output_dir/build-$1" \
+        --cache-path "$output_dir/spm-cache" --disable-sandbox --configuration release \
+        --triple "$1-apple-macosx14.0" --show-bin-path)
+    if [ -z "$bin" ] || [ ! -f "$bin/$probe_product" ]; then
+        echo "SwiftPM bin path '$bin' does not hold $probe_product" >&2; exit 1
+    fi
+    printf '%s\n' "$bin"
+}
+arm64_bin=$(probe_bin arm64)
+x86_64_bin=$(probe_bin x86_64)
 app="$output_dir/$probe_product.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-xcrun lipo -create "$output_dir/build-arm64/arm64-apple-macosx/release/$probe_product" \
-    "$output_dir/build-x86_64/x86_64-apple-macosx/release/$probe_product" -output "$app/Contents/MacOS/$probe_product"
+xcrun lipo -create "$arm64_bin/$probe_product" \
+    "$x86_64_bin/$probe_product" -output "$app/Contents/MacOS/$probe_product"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

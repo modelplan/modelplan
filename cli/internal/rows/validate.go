@@ -76,7 +76,7 @@ func Validate(in Input, out Projection) error {
 				return fail("declared id provenance")
 			}
 			declaredPlan = plan
-			if row.Name != (Name{EN: plan, ZH: plan, UserAuthored: true}) || row.VendorKey != nil || row.Consent != ConsentNotRequired {
+			if row.Name != *declaredPlanValue(plan, in.DeclaredPlanNames[plan]).Name || row.VendorKey != nil || row.Consent != ConsentNotRequired {
 				return fail("declared name/consent")
 			}
 		default:
@@ -102,13 +102,17 @@ func Validate(in Input, out Projection) error {
 				return fail("unpermitted values")
 			}
 		}
-		if err := validateOutcome(row.ID, &row.Name, row.State, row.Reason, row.NextStep, in.Now); err != nil {
+		establishedZai := row.ID == "zai" && in.ZaiSubscriptionEstablished && row.State == StateFailed
+		if err := validateOutcome(row.ID, &row.Name, row.State, row.Reason, row.NextStep, in.Now, establishedZai); err != nil {
 			return err
 		}
 		var expiry *time.Time
 		for _, a := range row.Accounts {
 			if err := validateAccount(in, row.ID, a, declaredPlan, refs); err != nil {
 				return err
+			}
+			if !reflect.DeepEqual(a.QuotaDisplay, quotaTimeline(row, a, in.Now)) {
+				return fail("account quota display")
 			}
 			if a.ValueState == ValueStateCurrent {
 				expiry = earlier(expiry, a.FreshUntil)
@@ -130,7 +134,7 @@ func Validate(in Input, out Projection) error {
 			if row.StateAfterExpiry == nil || row.StateAfterExpiry.State == StateFresh {
 				return fail("missing/conservative latch")
 			}
-			if err := validateOutcome(row.ID, nil, row.StateAfterExpiry.State, row.StateAfterExpiry.Reason, row.StateAfterExpiry.NextStep, in.Now); err != nil {
+			if err := validateOutcome(row.ID, nil, row.StateAfterExpiry.State, row.StateAfterExpiry.Reason, row.StateAfterExpiry.NextStep, in.Now, false); err != nil {
 				return err
 			}
 		}
@@ -161,9 +165,12 @@ func Validate(in Input, out Projection) error {
 
 // name: the row's name, whose not-signed-in sentence names the tool (G3-38); nil for the expiry
 // latch, which keeps the generic action text.
-func validateOutcome(tool string, name *Name, state State, reason Reason, step *NextStep, now time.Time) error {
+func validateOutcome(tool string, name *Name, state State, reason Reason, step *NextStep, now time.Time, establishedZai bool) error {
 	expected, ok := outcomes[reason.Code]
-	if !ok || expected.State != state || expected.Text != reason.Text {
+	if establishedZai {
+		expected = establishedZaiOutcome(expected)
+	}
+	if !ok || expected.State != state || reasonForTool(tool, expected) != reason {
 		return fmt.Errorf("invalid rows field: state/reason message table")
 	}
 	if step == nil {
@@ -229,6 +236,22 @@ func validateAccount(in Input, tool string, a Account, declared string, refs map
 		}
 		seenActivity[v.SessionRef] = true
 	}
+	if safeSourceDetail(a.SourceDetail) != a.SourceDetail {
+		return fail("account source detail")
+	}
+	if c := a.Credits; c != nil {
+		for _, at := range []*time.Time{c.ObservedAt, c.DisplayUntil} {
+			if at != nil && !validTime(at) {
+				return fail("credits time")
+			}
+		}
+		if c.DisplayUntil != nil && (c.ObservedAt == nil || c.DisplayUntil.Before(*c.ObservedAt) || !in.Now.Before(*c.DisplayUntil)) {
+			return fail("credits display deadline")
+		}
+	}
+	if a.NextChangeAt != nil && (!validTime(a.NextChangeAt) || !a.NextChangeAt.After(in.Now)) {
+		return fail("account next change")
+	}
 	if a.Route == "" || safeRoute(a.Route) != a.Route {
 		return fail("account route")
 	}
@@ -241,11 +264,11 @@ func validateAccount(in Input, tool string, a Account, declared string, refs map
 		}
 	}
 	if declared != "" {
-		if !reflect.DeepEqual(a.Plan, planValue("", "", declared)) {
+		if !reflect.DeepEqual(a.Plan, declaredPlanValue(declared, in.DeclaredPlanNames[declared])) {
 			return fail("declared plan")
 		}
 	} else if a.Plan.ID == "unknown" {
-		if a.Plan.Name != nil {
+		if a.Plan.Name != nil && *a.Plan.Name != unknownPlanName {
 			return fail("unknown plan name")
 		}
 	} else {
@@ -332,6 +355,14 @@ func validateAccount(in Input, tool string, a Account, declared string, refs map
 						expectedLabel = w.Label
 					}
 				}
+				// G8: an unreviewed per-model quota carries the compiled "Other model" label, numbered within its account.
+				if n := otherModelCount(account.Windows); n > 0 {
+					for i := 1; i <= n; i++ {
+						if otherModelLabel(i, n) == w.Label && isOtherModel(WindowInput{OtherModel: true}, w.ModelScope, w.LimitKey) {
+							expectedLabel = w.Label
+						}
+					}
+				}
 			}
 		}
 		switch w.Role {
@@ -369,7 +400,7 @@ func validateAccount(in Input, tool string, a Account, declared string, refs map
 		if w.RemainingPercent != nil && finite(w.RemainingPercent, 0, 100) == nil {
 			return fail("percentage")
 		}
-		for _, at := range []*time.Time{w.ResetsAt, w.ObservedAt, w.ValidUntil} {
+		for _, at := range []*time.Time{w.ResetsAt, w.ObservedAt, w.ValidUntil, w.DisplayUntil, w.NextChangeAt} {
 			if at != nil && !validTime(at) {
 				return fail("window time")
 			}
@@ -384,6 +415,29 @@ func validateAccount(in Input, tool string, a Account, declared string, refs map
 		current := a.ValueState == ValueStateCurrent && w.RemainingPercent != nil && w.ValidUntil != nil && in.Now.Before(*w.ValidUntil)
 		if w.Current != current {
 			return fail("window current")
+		}
+		// Q1: the display deadline names its own clock, and a value past it is never shown.
+		switch w.DisplayEnds {
+		case "":
+			if w.DisplayUntil != nil {
+				return fail("window display end")
+			}
+		case DisplayEndReset:
+			if w.DisplayUntil == nil || w.ResetsAt == nil || !w.ResetsAt.Equal(*w.DisplayUntil) {
+				return fail("window display end")
+			}
+		case DisplayEndRetention:
+			if w.DisplayUntil == nil || w.ResetsAt != nil && !w.ResetsAt.After(*w.DisplayUntil) {
+				return fail("window display end")
+			}
+		default:
+			return fail("window display end")
+		}
+		if w.DisplayUntil != nil && !in.Now.Before(*w.DisplayUntil) && w.RemainingPercent != nil {
+			return fail("window shown past its display deadline")
+		}
+		if !reflect.DeepEqual(w.NextChangeAt, windowNextChange(w, in.Now)) {
+			return fail("window next change")
 		}
 	}
 	return nil

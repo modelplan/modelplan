@@ -32,7 +32,7 @@ test('COL-2.1-18 D250 alternates: same tone, clearly darker; Cursor takes a mid 
  assert.deepEqual(resolveColours(['openai','glm','cursor','claude']),['#6aa8ff','#0096ae','#eef2f6','#ff9a6a']);
 });
 test('COL-2.1-18 no cockpit source hard-codes the old per-vendor colours',()=>{
- for(const file of ['field-model','prototype-engine','session-binding','prototype-deck','prototype-tape']){
+ for(const file of ['field-model','skins/rocket/prototype-engine','session-binding','skins/rocket/prototype-deck','skins/rocket/prototype-tape']){
   const text=readFileSync(new URL('../../../cockpit/src/'+file+'.ts',import.meta.url),'utf8');
   for(const old of ['#6aa8ff','#ff9a6a','#8f7dff','#63d69c','#c08cff','#eef2f6','#b5d65a','#ececec','#b9c2cc'])assert.ok(!text.includes(old),file+' still names '+old);
  }

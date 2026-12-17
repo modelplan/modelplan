@@ -1,0 +1,31 @@
+{
+  "clock": "2026-11-21T12:00:00Z",
+  "cases": {
+    "contradictory-counters": {
+      "code": 200, "success": true,
+      "data": {"limits": [
+        {"type": "CREDIT_LIMIT", "unit": 6, "number": 1, "percentage": 92, "usage": 300, "remaining": 200, "currentValue": 20, "nextResetTime": 1795608000000},
+        {"type": "TOKENS_LIMIT", "unit": 3, "number": 5, "percentage": 99, "usage": 100, "remaining": 80, "currentValue": 30, "nextResetTime": 1795273200000}
+      ]}
+    },
+    "counters-without-percentage": {
+      "code": 200, "success": true,
+      "data": {"limits": [
+        {"type": "CREDIT_LIMIT", "unit": 3, "number": 5, "percentage": null, "usage": 200, "remaining": 200, "nextResetTime": null}
+      ]}
+    },
+    "implausible-reset-and-monthly-marker": {
+      "code": 200, "success": true,
+      "data": {"limits": [
+        {"type": "TOKENS_LIMIT", "unit": 3, "number": 5, "percentage": 100, "nextResetTime": 1795608000000},
+        {"type": "TIME_LIMIT", "unit": 5, "number": 1, "percentage": 25, "nextResetTime": null}
+      ]}
+    },
+    "empty-limits": {
+      "code": 200, "success": true, "data": {"limits": []}
+    },
+    "null-limits": {
+      "code": 200, "success": true, "data": {"limits": null}
+    }
+  }
+}

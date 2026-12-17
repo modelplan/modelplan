@@ -15,7 +15,9 @@ import (
 )
 
 // This observer lives in the existing app-server, not in the UI or an extra child. It runs every
-// two seconds, so it opens session logs and ModelPlan's own cache only, never a credential file.
+// two seconds, so it opens session logs and ModelPlan's own cache, never a credential file, and
+// for ZCode its CLI config.json, of which only the main model's endpoint is decoded
+// (quota.ZCodeStorefront).
 func appActivity(cache string) func(context.Context, consent.Admission, logindex.Ticket, time.Time) []rows.ActivityInput {
 	return appActivityClock(cache, time.Now, nil)
 }
@@ -40,7 +42,7 @@ func appActivityClock(cache string, elapsed func() time.Time, inventory *loginde
 		allowed := func(scope, tool string) bool {
 			return state.AllowsScope(scope, a.Mode()) && !a.CleanupPending(scope) && !a.CleanupPending(tool)
 		}
-		claude, codex, zcode, zcodeRef := "", "", "", ""
+		claude, codex := "", ""
 		if allowed(consent.ScopeClaudeLocalHistory, "claude") {
 			claude = os.Getenv("CLAUDE_CONFIG_DIR")
 			if claude == "" {
@@ -50,23 +52,25 @@ func appActivityClock(cache string, elapsed func() time.Time, inventory *loginde
 		if allowed(consent.ScopeCodexLocalHistory, "codex") {
 			codex = quota.CodexHome()
 		}
-		// ZCode's ledger has no account. Its one configured key does, and that reading also proves
-		// ZCode points at Z.ai, so nothing needs to open ZCode's own settings here.
-		if allowed(consent.ScopeZaiLocalHistory, "zai") {
-			if zcodeRef = quota.ZCodeSubscription(cache, a, now); zcodeRef != "" {
-				zcode = filepath.Join(home, ".zcode")
-			}
-		}
-		logs := logsIndex.LogsWith(claude, codex, zcode, a.Fence(), now, elapsed(), ticket)
+		// ZCode's ledger has no account (b11-owner-4; Pulse@fd98328 AgentActivity.swift:888-920).
+		// Its log is opened only after ZCode's local-history consent, a verified reading of the
+		// account the selected ZCode route (provider-file key or QR-code sign-in) names now, and a
+		// main-model endpoint that matches the verified reading's storefront.
+		zcode := quota.ZCodeActivityAttribution(cache, a, now)
+		logs := logsIndex.LogsWith(claude, codex, zcode.Root, a.Fence(), now, elapsed(), ticket)
 		bindings := []speed.ActivityBinding{}
 		if len(logs) > 0 {
 			bindings = speed.ExistingActivityBindings(cache, a)
 		}
-		values := observer.Observe(ctx, logs, bindings, now)
+		// a was captured before this sample: every log open asks the consent store as it is now.
+		values := observer.ObserveAdmitted(ctx, func() bool { return consent.CurrentFence(a.Fence()) }, logs, bindings, now, zcode.Allows)
 		out := []rows.ActivityInput{}
 		for _, v := range values {
-			if v.Source == "zcode" && !v.RecordAt.Before(state.Scopes[consent.ScopeZaiLocalHistory].At) {
-				v.SubscriptionRef = zcodeRef
+			if v.Source == "zcode" {
+				if v.RecordAt.Before(state.Scopes[consent.ScopeZaiLocalHistory].At) {
+					continue
+				}
+				v.SubscriptionRef = zcode.Ref
 			}
 			if v.SubscriptionRef == "" {
 				continue
