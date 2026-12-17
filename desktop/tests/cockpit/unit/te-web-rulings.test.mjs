@@ -58,6 +58,27 @@ function gapPage(locale, rows, gapRow = rows[0], gapWindow = gapRow.windows[0]) 
   return conclusions(c, undefined, rows, now, false);
 }
 
+test('#2046: the Deck conclusion only announces a run-out inside the selected range', () => {
+  const weeks = [other('codex', 'Codex', { runOut: now + 48 * HOUR, pace: 'tight' })];
+  const fortnight = wire('fortnight', 'other', 1_209_600, { en: 'Two weeks', zh: '两周' });
+  const later = [row('codex', 'Codex', [win(fortnight, { runOut: now + 8 * 24 * HOUR, reset: now + 14 * 24 * HOUR, pace: 'tight' })])];
+  const atBoundary = [other('codex', 'Codex', { runOut: now + 24 * HOUR, pace: 'tight' })];
+  const heading = (locale, range, rows) => conclusions(stub(locale, rows, { range }), undefined, rows, now, false)
+    .match(/^<h2[^>]*>(.*?)<\/h2>/)?.[1];
+
+  for (const [locale, today, weekWithoutChange, runOut] of [
+    ['en', 'No known change today', 'No known change in 7 days', /runs out/],
+    ['zh-CN', '今天没有已知变化', '近 7 天没有已知变化', /用完/],
+  ]) {
+    assert.equal(heading(locale, 'today', weeks), today);
+    assert.match(heading(locale, '7d', weeks), runOut);
+    assert.match(heading(locale, '30d', weeks), runOut);
+    assert.equal(heading(locale, '7d', later), weekWithoutChange);
+    assert.match(heading(locale, '30d', later), runOut);
+    assert.match(heading(locale, 'today', atBoundary), runOut);
+  }
+});
+
 test('#1932: the All view keeps the run-out headline and the expired reading detail', () => {
   const capture = JSON.parse(readFileSync(new URL('../../../../schema/app-cli/captures/rows-quota-display-rebuilt.json', import.meta.url), 'utf8')).result.data;
   const [expired] = quotaRows({ ...capture, subscriptions: [] }, now);

@@ -14,7 +14,7 @@ import { displayedWindow, hasRetainedQuota, planWide, quotaCells } from '../quot
 import { renderHomeUsage } from '../quota-home-usage.js';
 import type { QuotaRow, QuotaWindow } from '../quota.js';
 import type { TE } from '../state.js';
-import { escapeHTML as html, projectedRemaining, tapeEventTime, tapeHTML } from '../tape.js';
+import { escapeHTML as html, projectedRemaining, tapeEventTime, tapeHTML, tapeSpan } from '../tape.js';
 import { countedDay, sameLocalDay, subscriptionUsageTotals } from '../usage.js';
 
 /** A labelled window's line (#1849): the time is always written whole and only the label is cut; the title carries the full sentence. */
@@ -213,11 +213,13 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   if (c.glance) return glanceConclusion(c, selected, visible, now);
   const gap = c.gap && !c.tapeOffset ? gapDetails(c, now, visible, selected) : '';
   if (gap) return gap;
-  const affected = (selected ? [selected] : c.rows).flatMap(row => row.windows.filter(window => planWide(window) && window.runOut)
+  const affected = (selected ? [selected] : c.rows).flatMap(row => row.windows
+    .filter(window => planWide(window) && window.runOut !== null && window.runOut > now)
     .map(window => ({ row, window }))).sort((a, b) => a.window.runOut! - b.window.runOut!);
-  const urgent = affected[0];
+  const urgent = !c.note && !c.tapeOffset ? affected[0] : undefined;
+  const outsideRange = urgent && urgent.window.runOut! > now + tapeSpan(c.range);
   const tape = c.model ? tapeHTML(c.model.data, visible, selected, now, c.range, c.appearance.locale, c.local) : '';
-  const forecast = urgent && !c.note && !c.tapeOffset ? forecastConclusion(c, urgent.row, urgent.window, now, !!selected) : '';
+  const forecast = urgent && !outsideRange ? forecastConclusion(c, urgent.row, urgent.window, now, !!selected) : '';
   const available = availableRows(c, now);
   const name = (row: QuotaRow) => c.local(row.row.name);
   // Go owns the notice and its priority. A clock tick can select a later entry from the same snapshot.
@@ -227,7 +229,8 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
     return !best || candidate.priority > best.priority ? candidate : best;
   }, undefined);
   const shownNotice = !selected && (notice?.showWithAvailable || !available.length) ? notice : undefined;
-  const heading = selected ? name(selected) + (selected.account?.plan.name ? ' · ' + c.local(selected.account.plan.name) : '') :
+  const heading = outsideRange ? teQuotaWords[c.appearance.locale].noKnownChange[c.range] :
+    selected ? name(selected) + (selected.account?.plan.name ? ' · ' + c.local(selected.account.plan.name) : '') :
     c.rows.length && c.rows.every(row => row.failed) ?
       (hasRetainedQuota(c.rows) ? teQuotaWords[c.appearance.locale].failedAll : c.text('cannotRead')) :
     shownNotice ? c.local(shownNotice.heading) :
@@ -237,11 +240,11 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
     { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false }))}</span>
       <button type="button" class="te-outline" data-act="tape-now">${teQuotaWords[c.appearance.locale].backToNow}</button></div>` : '';
   const noticeDetail = shownNotice?.detail ? c.local(shownNotice.detail) : '';
-  const detail = forecast ? (shownNotice ? [c.local(shownNotice.heading), noticeDetail].filter(Boolean).join(' · ') : '') :
+  const detail = urgent ? (shownNotice ? [c.local(shownNotice.heading), noticeDetail].filter(Boolean).join(' · ') : '') :
     c.note || (c.tapeOffset ? teQuotaWords[c.appearance.locale].tapeEstimate :
       noticeDetail || (selected ? observe(c, selected, now) : ''));
-  const detailLine = forecast && !detail ? '' : `<p class="te-tape-note">${html(detail)}</p>`;
-  const names = !selected && !shownNotice && available.length ? available.map(row => availableName(c, row, now)) : null;
+  const detailLine = urgent && !detail ? '' : `<p class="te-tape-note">${html(detail)}</p>`;
+  const names = !outsideRange && !selected && !shownNotice && available.length ? available.map(row => availableName(c, row, now)) : null;
   const metered = available.at(-1) && payAsYouGo(c, available.at(-1)!, now);
   return (forecast || `<h2 class="te-quota-conclusion" title="${html(heading)}"${names ? ` data-available-names="${html(JSON.stringify(names))}"${metered ? ' data-metered-tail' : ''}` : ''}>${html(heading)}</h2>`) +
     previewPlate + detailLine + tape;
