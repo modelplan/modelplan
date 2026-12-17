@@ -44,17 +44,18 @@ function busy(){
  const c=data.projection.rows[2].accounts[0];c.valueState='none';c.windows=[];c.lastFailure={at:iso(-1),code:'not_signed_in'};
  return data;
 }
-const lamp=page=>page.locator('[data-caution]');
+const lamp=page=>page.locator('[data-role=alert-control]');
 const rows=page=>page.locator('.pg-alerts .mfd-alerts.all > li');
 
 test('CKP-MFD-55 / ALR-50 / ALR-51 the list: title, order, two lines, the shared sentence',async({page})=>{
  await open(page,busy());
- await expect(lamp(page)).toHaveClass(/\bred\b/);
- await expect(page.locator('.ec.tint-red')).not.toHaveCount(0);await expect(page.locator('.ec.tint-amber')).not.toHaveCount(0);
- // ALR-50: the overview line is the same sentence as the list row.
- await expect(page.locator('.pg-overview .mfd-alerts li').first()).toContainText('Claude Code 5h 10% · resets in 1h00');
+ // D667: the lamp is amber with the unread count (never red), no column is washed, and the red and amber quota lines are
+ // not at the top of the overview any more; the lamp opens them.
+ await expect(lamp(page)).toHaveClass(/\bamber\b/);await expect(lamp(page)).not.toHaveClass(/\bred\b/);await expect(lamp(page).locator('.lamp-n')).toHaveText('3');
+ await expect(page.locator('.ec.tint-red,.ec.tint-amber')).toHaveCount(0);
+ await expect(page.locator('.pg-overview .mfd-alerts')).not.toContainText('Claude Code 5h 10%');
  await lamp(page).click();
- await expect(page.locator('.pg-alerts .al-head')).toHaveText('Alerts · 3');// D474: the news and grey rows are not counted
+ await expect(page.locator('.pg-alerts .al-head')).toHaveText('Notices · 3');// D474: the news and grey rows are not counted
  await expect(rows(page)).toHaveCount(5);
  expect(await rows(page).evaluateAll(li=>li.map(x=>x.className.split(' ')[0]))).toEqual(['al-red','al-red','al-amber','al-blue','al-grey']);
  await expect(rows(page).nth(0).locator('.al-l1')).toHaveText('Claude Code 5h 10% · resets in 1h00');
@@ -78,8 +79,8 @@ test('CKP-MFD-55 an unlit lamp still opens the list; with nothing to show it say
  await open(page,calm());
  await expect(lamp(page)).not.toHaveClass(/\blit\b/);
  await lamp(page).click();
- await expect(page.locator('.pg-alerts .al-head')).toHaveText('Alerts · 0');
- await expect(page.locator('.pg-alerts .mfd-alerts.all li.al-none')).toHaveText('No alerts');
+ await expect(page.locator('.pg-alerts .al-head')).toHaveText('Notices · 0');
+ await expect(page.locator('.pg-alerts .mfd-alerts.all li.al-none')).toHaveText('No notices');
  await lamp(page).click();
  await expect(page.locator('.pg-alerts')).toHaveCount(0);
 });
@@ -89,7 +90,7 @@ test('ALR-51 grey and stale rows never light the lamp or wash a column',async({p
  const s=data.projection.rows[1].accounts[0];s.valueState='retained';s.observedAt=iso(-120);
  await open(page,data);
  await expect(lamp(page)).not.toHaveClass(/\b(lit|red|amber)\b/);
- await expect(page.locator('.ec[data-col]')).not.toHaveCount(0);
+ await expect(page.locator('[data-role=subscription-column][data-col]')).not.toHaveCount(0);
  await expect(page.locator('.ec.tint-red,.ec.tint-amber')).toHaveCount(0);
  await lamp(page).click();
  await expect(page.locator('.pg-alerts .mfd-alerts.all li.al-blue')).toHaveCount(0);
@@ -134,7 +135,7 @@ test('CKP-MFD-57 opening the list acknowledges: the lamp stops blinking and stay
  win(data,0).remainingPercent=55;expect(await receive(send('display',{data}))).toBe(true);
  await expect(lamp(page)).not.toHaveClass(/\bflash\b/);
  win(data,0).remainingPercent=20;expect(await receive(send('display',{data}))).toBe(true);
- await expect(lamp(page)).toHaveClass(/\bflash\b/);await expect(lamp(page)).toHaveClass(/\bred\b/);
+ await expect(lamp(page)).toHaveClass(/\bflash\b/);await expect(lamp(page)).toHaveClass(/\bamber\b/);// D667: never the red lamp
 });
 
 // macrev2 11-19 finding 1: the producer drops the Dock surface from a signed-out or unreadable tool row (cli/internal/rows
@@ -145,9 +146,9 @@ test('ALR-51 / CKP-MFD-56 a signed-out row the producer kept off the Dock still 
  const c=row.accounts[0];c.valueState='none';c.windows=[];c.lastFailure={at:iso(-1),code:'not_signed_in'};
  hidden.surfaces=[];const h=hidden.accounts[0];h.valueState='none';h.windows=[];h.lastFailure={at:iso(-1),code:'not_signed_in'};
  await open(page,data);
- await expect(page.locator('.ec[data-col]')).toHaveCount(2);
+ await expect(page.locator('[data-role=subscription-column][data-col]')).toHaveCount(2);
  await lamp(page).click();
- await expect(page.locator('.pg-alerts .al-head')).toHaveText('Alerts · 0');// D474: a grey row is listed, not counted
+ await expect(page.locator('.pg-alerts .al-head')).toHaveText('Notices · 0');// D474: a grey row is listed, not counted
  await expect(rows(page).nth(0).locator('.al-l1')).toHaveText('Cursor no reading · not signed in');
  await expect(rows(page).nth(0).locator('.al-l2')).toHaveText('Open Settings ›');
  await rows(page).nth(0).click();
@@ -160,8 +161,8 @@ test('CKP-MFD-55 a partial reset-card list says resets are available without a c
  detail.resetCards={state:'partial',count:2,truncated:false,sources:[{observedAt:iso(-5),source:'saved_login'}],items:[{id:'1'.padStart(64,'0'),expiresAt:iso(60*30)}]};
  await open(page,data);await lamp(page).click();
  const text=await rows(page).locator('.al-l2').allTextContents();
- expect(text.join('|')).toContain('Resets available');
- expect(text.join('|')).not.toMatch(/\b1 reset available\b/);
+ expect(text.join('|')).toContain('Banked resets available');
+ expect(text.join('|')).not.toMatch(/\b1 banked reset available\b/);
 });
 
 // macrev2 11-19 finding 4: a refresh that re-sorts the list keeps keyboard focus on the same alert, never on another subscription.
@@ -183,13 +184,13 @@ test('ALR-51 a one-row signed-out projection without details still lists its gre
  const row=data.projection.rows[0];row.surfaces=['menu','settings'];row.state='needs_action';row.reason={...row.reason,code:'not_signed_in'};
  const c=row.accounts[0];c.valueState='none';c.windows=[];c.lastFailure={at:iso(-1),code:'not_signed_in'};
  const {send,receive}=await open(page,data);await lamp(page).click();
- await expect(page.locator('.pg-alerts .al-head')).toHaveText('Alerts · 0');// D474: grey rows are not counted
+ await expect(page.locator('.pg-alerts .al-head')).toHaveText('Notices · 0');// D474: grey rows are not counted
  await expect(rows(page)).toHaveCount(1);
  await expect(rows(page).nth(0).locator('.al-l1')).toHaveText('Cursor no reading · not signed in');
  // A routine refresh with the same account keeps the list open and the focus on the same row (never closes a live alert).
  await rows(page).nth(0).locator('button').focus();
  for(let i=0;i<2;i++){expect(await receive(send('display',{data}))).toBe(true);}
- await expect(page.locator('.pg-alerts .al-head')).toHaveText('Alerts · 0');await expect(rows(page)).toHaveCount(1);
+ await expect(page.locator('.pg-alerts .al-head')).toHaveText('Notices · 0');await expect(rows(page)).toHaveCount(1);
  expect(await page.evaluate(()=>document.activeElement?.closest('li')?.textContent??'')).toContain('Cursor');
 });
 

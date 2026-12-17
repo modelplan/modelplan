@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {cockpitMembers} from '../../../cockpit/.tmp/compiled/src/members.js';
-import {sessionMemberKey} from '../../../cockpit/.tmp/compiled/src/prototype-base.js';
+import {sessionMemberKey} from '../../../cockpit/.tmp/compiled/src/skins/rocket/prototype-base.js';
 import {visualFixture} from '../visual-fixture.mjs';
 
 // CKP-ENG-17 (D73): a bell burns from the real session signal, bound like the faders and the record strip

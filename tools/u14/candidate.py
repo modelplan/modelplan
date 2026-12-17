@@ -57,17 +57,29 @@ def artifact(path, allow_tree=False):
     return {'state': 'available', 'kind': 'tree', 'sha256': digest(encoded(records))}
 
 
+def dirty_paths(path, run_git=git):
+    """Porcelain lines that make a source checkout dirty.
+    Every clean-source check (U10 packaging, U14 runs and manifests) goes through this one function;
+    run_git lets a caller keep its own git seam."""
+    return run_git(path, 'status', '--porcelain', '--untracked-files=all').splitlines()
+
+
 def generate_bundle(spec, baseline, destination):
     validate(spec, 'candidate-input.schema.json')
-    validate(baseline, 'baseline.schema.json')
+    if baseline is not None:
+        validate(baseline, 'baseline.schema.json')
+    elif not any(check['id'] == 'runner-setup' and check['outcome'] in ('fail', 'timeout')
+                 for check in spec.get('checks', [])):
+        raise ValueError('a missing baseline requires a failed runner-setup check')
     sources = []
     seen = set()
     for source in spec['sources']:
         if source['repository'] in seen:
             raise ValueError('duplicate source repository')
         seen.add(source['repository'])
-        if git(source['path'], 'status', '--porcelain', '--untracked-files=all'):
-            raise ValueError('source repository is dirty')
+        changed = dirty_paths(source['path'])
+        if changed:
+            raise ValueError('source repository is dirty: ' + '; '.join(changed[:20]))
         sources.append({'repository': source['repository'],
                         'sha': git(source['path'], 'rev-parse', '--verify', 'HEAD'), 'dirty': False})
     inputs = spec['artifacts']
@@ -104,7 +116,9 @@ def generate_bundle(spec, baseline, destination):
     derived = {'app-package', 'helper', 'official-visuals', 'visual-baselines', 'publication-data',
                'synthetic-home', 'preference-inputs', 'consent-v1'}
     available = set(spec['availableCapabilities']) - derived
-    available.update(baseline['availableCapabilities'])
+    if baseline is not None:
+        available.update(baseline['availableCapabilities'])
+    covered = set(baseline['covers']) if baseline is not None else set()
     for key, capability in [('app', 'app-package'), ('helper', 'helper'),
                             ('officialVisualsManifest', 'official-visuals')]:
         if artifacts[key]['state'] == 'available':
@@ -119,7 +133,7 @@ def generate_bundle(spec, baseline, destination):
     for scenario in catalog:
         result = results.get(scenario['id'], {'outcome': 'not-run', 'evidence': []})
         missing = sorted(set(scenario['capabilities']) - available)
-        structures = sorted(set(scenario['structures']) - set(baseline['covers']))
+        structures = sorted(set(scenario['structures']) - covered)
         scenarios.append({'id': scenario['id'], **result,
                           'outcome': 'unsupported' if missing or structures else result['outcome'],
                           'missingCapabilities': missing, 'missingStructures': structures})

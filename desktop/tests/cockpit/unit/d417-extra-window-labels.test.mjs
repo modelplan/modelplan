@@ -14,10 +14,10 @@ const render=(lang,accounts)=>engineView(engineModel({accounts,alerts:[],now:NOW
 const headings=html=>[...html.matchAll(/<span class="lb lb-other">([^<]*)<\/span>/g)].map(m=>m[1]);
 const cellTags=html=>[...html.matchAll(/data-kind="extra" data-tag="([^"]*)"/g)].map(m=>m[1]);
 
-for(const lang of ['zh-CN','en'])test(`D417 ZCode MCP names itself in the row heading and the cell (${lang})`,()=>{
+for(const lang of ['zh-CN','en'])test(`D417 / D667 ZCode MCP names itself in the cell; the row heading is the fixed 额外/Extra (${lang})`,()=>{
  setLanguage(lang);
  const html=render(lang,[account('z','ZCode',[extra('month','MCP')])]);
- assert.deepEqual(headings(html),['MCP']);
+ assert.deepEqual(headings(html),[lang==='en'?'Extra':'额外'],'D667: the heading never turns into the window name');
  assert.match(cellTags(html)[0],/^MCP/);
  assert.doesNotMatch(html,/>其他<|>Other</);
  assert.deepEqual(checkTables().missing.filter(k=>/extra\.|eng\./.test(k)),[]);
@@ -33,25 +33,25 @@ for(const lang of ['zh-CN','en'])test(`D417 mixed extra windows keep their own n
  for(const name of ['MCP','Opus','Fable'])assert.ok(attrs.some(a=>a.includes(name)),'the narrow text variants keep '+name);
 });
 
-for(const lang of ['zh-CN','en'])test(`b8-owner-1 Antigravity's Claude/GPT group names itself (${lang})`,()=>{
+for(const lang of ['zh-CN','en'])test(`b8-owner-1 / D667 Antigravity's Claude/GPT group names itself in its cell (${lang})`,()=>{
  setLanguage(lang);
  const html=render(lang,[account('a','Antigravity',[extra('week','C/GPT')])]);
- assert.deepEqual(headings(html),['C/GPT']);
+ assert.deepEqual(headings(html),[lang==='en'?'Extra':'额外']);
  assert.match(cellTags(html)[0],/^C\/GPT/);
  assert.doesNotMatch(html,/>其他<|>Other</);
 });
 
-test('D417 a truly unknown window still reads Other',()=>{
+test('D417 a truly unknown window reads Extra',()=>{
  setLanguage('en');
  const html=render('en',[account('g','Grok',[extra('other','')])]);
  assert.deepEqual(headings(html),['Extra']);
- assert.match(html,/Other/);
+ assert.match(html,/Extra/);
 });
 
 for(const [lang,label] of [['zh-CN','其他限额'],['en','Other limit']])test(`D417 an unnamed window's generic label keeps the compact fallback (${lang})`,()=>{
  setLanguage(lang);
  const html=render(lang,[account('g','Grok',[extra('other',label,false)])]);
- const attrs=[...html.matchAll(/data-(?:short|small)="([^"]*)"/g)].map(m=>m[1]).filter(a=>a.includes(label[0]));
+ const attrs=[...html.matchAll(/data-(?:short|small)="([^"]*)"/g)].map(m=>m[1]).filter(a=>a.includes(lang==='en'?'E':'额'));
  assert.ok(attrs.length>0);
  for(const a of attrs)assert.ok(!a.includes(label),'the narrow variants do not repeat the full generic label: '+a);
  assert.deepEqual(headings(html),[lang==='en'?'Extra':'额外']);

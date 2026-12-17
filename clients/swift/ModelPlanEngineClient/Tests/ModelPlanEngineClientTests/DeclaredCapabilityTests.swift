@@ -10,6 +10,12 @@ final class DeclaredCapabilityTests: XCTestCase {
         XCTAssertTrue(ProcessEngineClient.declaredCapabilities(withCredentials: true).contains("accountTodayV1"))
     }
 
+    /// P2-38: the server sends `projection.unread` (the menu-bar dot's only source) only to a client that declares it.
+    func testHandshakeDeclaresUnreadRecordsV1() {
+        XCTAssertTrue(ProcessEngineClient.declaredCapabilities(withCredentials: false).contains("unreadRecordsV1"))
+        XCTAssertTrue(ProcessEngineClient.declaredCapabilities(withCredentials: true).contains("unreadRecordsV1"))
+    }
+
     func testCredentialsAreDeclaredOnlyWithACredentialAgent() {
         XCTAssertFalse(ProcessEngineClient.declaredCapabilities(withCredentials: false).contains("credentials"))
         XCTAssertTrue(ProcessEngineClient.declaredCapabilities(withCredentials: true).contains("credentials"))

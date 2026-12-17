@@ -1,0 +1,26 @@
+{
+  "command": [
+    "consent",
+    "--json"
+  ],
+  "syntheticHomeOnly": true,
+  "ownerHomeDenied": true,
+  "networkDenied": true,
+  "allReadersOff": true,
+  "capturePlatform": "linux_arm64",
+  "sourceRelease": "https://github.com/modelplan/modelplan/releases/tag/v0.5.82",
+  "sourceCommit": "f83c440448a7f119e577bd3a6f06f47dcbc5b2f8",
+  "sourceArchiveSHA256": "4483e60594ec909ffbbd32b6a203cd1b16d8a205d1d6413ff2fb1a91b3ecb288",
+  "rawSourceHelperSHA256": "656863c075387bfcca5f31d2b81ee5c67689c7c3a7c7b3614588bfb2b41823b5",
+  "outputSHA256": "4189d3aab1b0ee2d71b5363e7c521890b7d746f1cb1775b7bc0a3de8dbcd490f",
+  "bytes": 3602,
+  "exit": 0,
+  "isolation": {
+    "filesystem": "bubblewrap --unshare-all with a synthetic HOME holding empty Claude and Codex presence directories; owner home not mounted; cleared environment, empty PATH; MODELPLAN_READERS, MODELPLAN_HISTORY and MODELPLAN_CODEXBAR off",
+    "network": "private network namespace (no interfaces up); closed local base URL http://127.0.0.1:9; an outbound connect probe in the same sandbox failed with ENETUNREACH",
+    "outsideDirectoryReadDenied": true,
+    "networkSocketDenied": true
+  },
+  "purpose": "complete real released-CLI contract fixture; synthetic metadata only, not an owner observation",
+  "cliVersion": "0.5.82"
+}

@@ -15,7 +15,10 @@ import { pathToFileURL } from "node:url";
 // null (no runner token or unreadable) or the repository's runners ({status, busy, labels: [{name}]}).
 function pick({ label, ownerValue = "owner", capacity = label === "modelplan-mac-gui" ? 1 : 2, force = "", fallbackMinutes = 15, now = Date.now(), jobs = [], runners = null, ownRunId = "" }) {
   if (force === "hosted" || force === ownerValue) return { pool: force, reason: "forced by MAC_CI_GUI_POOL / the dispatch input" };
-  const mine = jobs.filter((j) => (j.labels ?? []).includes(label) && String(j.run_id) !== String(ownRunId));
+  // A per-runner seed renewal stops for owner PR work (seed-renew.mjs), so queued or running it takes no capacity:
+  // counting it would send the PR to hosted, and no owner compile would then exist for the seed to yield to.
+  const mine = jobs.filter((j) => (j.labels ?? []).includes(label) && String(j.run_id) !== String(ownRunId) &&
+    !(j.labels ?? []).some((l) => l.startsWith("modelplan-compile-slot-")));
   const queued = mine.filter((j) => j.status === "queued");
   const running = mine.filter((j) => j.status === "in_progress");
   const stale = queued.filter((j) => now - Date.parse(j.created_at) > fallbackMinutes * 60000);
@@ -70,10 +73,13 @@ export async function mainSupportsDeferral(repo, token) {
 // Whether native-owner-gui has work: gui-scope's class selection ("full", "none" or comma-separated class names)
 // against the ownerGui classes of native-test-partition.json (the classes that cannot finish on a hosted Mac). A full
 // selection (merge queue, nightly, main) always has; an unreadable manifest or selection counts as needed.
+export function hostedGuiDisabled(manifest) { return manifest?.hostedGuiLeg === "disabled"; }
 export function ownerGuiNeeded(classes, manifest) {
   const sel = String(classes ?? "full");
   if (sel === "none") return false;
   if (!manifest?.packages || typeof manifest.packages !== "object") return true;
+  // Hosted GUI leg disabled (manifest hostedGuiLeg): the owner leg carries every GUI class, so any selection needs it.
+  if (hostedGuiDisabled(manifest)) return true;
   const owner = Object.values(manifest.packages).flatMap((p) => p?.ownerGui ?? []);
   if (sel === "full" || !/^[A-Za-z_][A-Za-z0-9_]*(,[A-Za-z_][A-Za-z0-9_]*)*$/.test(sel)) return true;
   return sel.split(",").some((c) => owner.includes(c));
@@ -192,7 +198,8 @@ export async function main(env) {
     summary.push(needed ? "native-owner-gui runs: ownerGui classes are in scope (selection: " + env.GUI_CLASSES + "); they run only on a self-hosted GUI Mac." : "native-owner-gui skipped: no ownerGui class in the selection (" + env.GUI_CLASSES + ").");
     out.push(`hosted_slot=${hostedSlot(opts.ownRunId, opts.force === "hosted", opts.hostedCap)}`);
     let deferred = false;
-    if (needed && result.pool === "hosted" && env.EVENT_NAME === "merge_group" && opts.force !== ownerValue) {
+    // Hosted GUI leg disabled: the owner leg is the only GUI coverage, so it is never deferred to the nightly run.
+    if (needed && result.pool === "hosted" && env.EVENT_NAME === "merge_group" && opts.force !== ownerValue && !hostedGuiDisabled(manifest)) {
       try {
         const deferMinutes = Number(env.DEFER_MINUTES || 30);
         const jobs = await readJobs(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN, { workflow: "desktop.yml", completedSince: opts.now - deferMinutes * 60000 });

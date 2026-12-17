@@ -27,8 +27,8 @@ async function open(page,{locale='zh-CN',counters=false}={}){
  const show=async id=>{const key=page.locator(`.eng-keys .pl-key[data-plugin="${id}"]`);if(await key.count())await key.click();else expect(await receive(send('pluginScreen',{id}))).toBe(true);};
  return {send,receive,push,show};
 }
-const keyWidths=page=>page.evaluate(()=>[...document.querySelectorAll('.dk-mfd .mfd-pk > .pk, .dk-mfd .mfd-pk > .pk-seg')].filter(e=>!e.hidden&&e.getClientRects().length).map(e=>Math.round(e.getBoundingClientRect().width*100)/100));
-const seg=page=>page.locator('.dk-mfd .mfd-pk .pk-seg');
+const keyWidths=page=>page.evaluate(()=>[...document.querySelectorAll('[data-role=screen] .mfd-pk > .pk, [data-role=screen] .mfd-pk > .pk-seg')].filter(e=>!e.hidden&&e.getClientRects().length).map(e=>Math.round(e.getBoundingClientRect().width*100)/100));
+const seg=page=>page.locator('[data-role=screen] .mfd-pk .pk-seg');
 
 
 test('D502 each panel: icon, name 11.5 bold white and the reading share a line; detail and peak/average the next; the chart is taller',async({page})=>{
@@ -43,6 +43,6 @@ test('D502 each panel: icon, name 11.5 bold white and the reading share a line; 
    icon:r('[data-icon]').width>5,line1:Math.abs(r('[data-name]').top+r('[data-name]').height/2-(r('[data-value]').top+r('[data-value]').height/2))<8,
    line2:Math.abs(r('[data-detail]').bottom-r('[data-pv]').bottom)<3&&r('[data-detail]').top>r('[data-name]').bottom-3,chart:b.height,below:b.top>=r('[data-detail]').bottom-1};}));
  for(const r of rows){expect(r.icon,r.card).toBe(true);expect(r.size,r.card).not.toBe('');expect(r.fill).toBe('#ffffff');expect(Number(r.weight)).toBeGreaterThanOrEqual(700);expect(r.line1,r.card).toBe(true);expect(r.line2,r.card).toBe(true);expect(r.below,r.card).toBe(true);expect(r.chart,r.card).toBeGreaterThan(30);}
- await expect(page.locator('.dk-mfd .mfd-pk .pk-seg')).toBeVisible();
+ await expect(page.locator('[data-role=screen] .mfd-pk .pk-seg')).toBeVisible();
  await page.locator('.mfd-screen').screenshot({path:process.env.D502_SHOT??test.info().outputPath('d502-resources.png')});
 });

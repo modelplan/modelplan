@@ -588,7 +588,7 @@ func geminiConsumerTierSignal(b []byte) bool {
 }
 
 func geminiNextStep(state, code string) string {
-	if state == "unavailable" && code == "unsupported_login" {
+	if state == "unavailable" && code == "unsupported_client" {
 		return geminiConsumerTierNotice
 	}
 	if state == "expired" || state == "denied" {
@@ -631,7 +631,7 @@ func geminiJSON(ctx context.Context, c *http.Client, method, token string, body,
 	}
 	if resp.StatusCode == 400 || resp.StatusCode == 401 || resp.StatusCode == 403 {
 		if eb, err := io.ReadAll(io.LimitReader(resp.Body, 16<<10)); err == nil && geminiConsumerTierSignal(eb) {
-			return "unavailable", retry, "unsupported_login"
+			return "unavailable", retry, "unsupported_client"
 		}
 	}
 	switch resp.StatusCode {
@@ -653,7 +653,7 @@ func geminiJSON(ctx context.Context, c *http.Client, method, token string, body,
 		return "unsupported_schema", retry, "schema_changed"
 	}
 	if method == "loadCodeAssist" && geminiConsumerTierSignal(b) {
-		return "unavailable", retry, "unsupported_login"
+		return "unavailable", retry, "unsupported_client"
 	}
 	if err := json.Unmarshal(b, out); err != nil {
 		return "unsupported_schema", retry, jsonErrorCode(err)

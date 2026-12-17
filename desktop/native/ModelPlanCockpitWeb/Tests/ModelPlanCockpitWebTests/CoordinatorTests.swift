@@ -67,7 +67,7 @@ actor HeldClient: EngineClient {
   init(_ context: CockpitEngineContext) { state = CockpitBridgeState(context: context) }
   func ack(_ raw: String, _ type: String) {
     var value = try! JSONSerialization.jsonObject(with: Data(raw.utf8)) as! [String: Any]
-    value["shell"] = nil; value["appearance"] = nil; value["redBelow"] = nil; value["showUsedPercent"] = nil; value["showAllModels"] = nil
+    value["shell"] = nil; value["appearance"] = nil; value["redBelow"] = nil; value["yellowBelow"] = nil; value["showUsedPercent"] = nil; value["showAllModels"] = nil
     if type == "ready" {
       value["appearanceVersion"] = 2; value["capabilities"] = ["appearanceUpdates", "shellState", "shellActions"]
     }
@@ -148,6 +148,19 @@ final class CoordinatorTests: XCTestCase {
     let coordinator = EngineCockpitCoordinator { pages += 1; return PageProbe($0) }
     let client = HeldClient(); coordinator.bind(client: client)
     coordinator.open(); coordinator.close()
+    await coordinator.consume(.context(EngineDeliveryContext(
+      sessionID: "s-" + UUID().uuidString.lowercased(),
+      floor: .init(storeEpoch: "synthetic", generation: 1), revision: 1)))
+    XCTAssertFalse(coordinator.presented)
+    XCTAssertTrue(pages <= 1, "At most a prewarmed page, never a presented one")
+    await coordinator.shutdown(); await client.stop()
+  }
+
+  @MainActor func testRequestCloseBeforeTheEngineIsReadyCancelsThePendingOpen() async {
+    var pages = 0
+    let coordinator = EngineCockpitCoordinator { pages += 1; return PageProbe($0) }
+    let client = HeldClient(); coordinator.bind(client: client)
+    coordinator.open(); coordinator.requestClose()
     await coordinator.consume(.context(EngineDeliveryContext(
       sessionID: "s-" + UUID().uuidString.lowercased(),
       floor: .init(storeEpoch: "synthetic", generation: 1), revision: 1)))

@@ -27,7 +27,7 @@ public struct SettingsApplication: Sendable {
     /// Reuse the existing quota projection; used-percent display never changes remaining-based status.
     public func dockReading(for input: DockInstrumentInput, at now: Date) throws -> DockInstrumentReading {
         try DockInstrumentProjection.evaluate(snapshot.preferences.applying(to: input), now: now,
-                                             redBelow: Double(effective.redBelow))
+                                             redBelow: Double(effective.redBelow), yellowBelow: Double(effective.yellowBelow))
     }
 }
 

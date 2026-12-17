@@ -31,12 +31,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
 MANIFEST = Path(__file__).with_name("native-test-partition.json")
-LEGS = ("gui", "headless", "hosted-gui", "owner-gui")
+LEGS = ("gui", "headless", "hosted-gui", "owner-gui", "rocket-report")
 # D62: the GUI share splits further into "hosted-gui" (a hosted Mac's real WindowServer session) and
 # "owner-gui" (the manifest's ownerGui classes, which need the owner's GUI Mac). gui = hosted-gui + owner-gui.
 CLASS_RE = re.compile(r"\bclass\s+(\w+)\s*:\s*XCTestCase\b")
@@ -51,11 +53,64 @@ STRING_RE = re.compile(r'#+"""[\s\S]*?"""#+|"""[\s\S]*?"""|#+"(?:[^"\n]|"(?!#))*
 TEST_FUNC_RE = re.compile(r"(?:^|[;\n{}])\s*((?:@[\w.]+(?:\([^)]*\))?\s*)*)((?:\w+[ \t]+)*)func\s+(test\w*)\s*\(\s*\)")
 
 
+def hosted_disabled(manifest: dict) -> bool:
+    """Manifest switch: "hostedGuiLeg": "disabled" means the owner GUI leg carries the whole GUI share."""
+    value = manifest.get("hostedGuiLeg")
+    if value not in (None, "disabled"):
+        raise PartitionError(f'hostedGuiLeg must be absent or "disabled", not {value!r}')
+    return value == "disabled"
+
+
 def load_manifest(path: Path = MANIFEST) -> dict:
     manifest = json.loads(path.read_text())
     if manifest.get("schemaVersion") != 1:
         raise PartitionError("unsupported partition manifest schemaVersion")
     return manifest
+
+
+FROZEN_PATH = "desktop/tests/cockpit/rocket-frozen.json"
+DEFAULT_FROZEN_REF = "origin/main"
+
+
+def trusted_frozen(root: Path, ref: str | None = None) -> dict:
+    """The Rocket-only exclusions, read from the trusted base ref and never from the checkout under test.
+
+    A PR that adds an entry to rocket-frozen.json must not exempt its own tests: the entry takes effect only after it
+    merges. The ref is --rocket-frozen-ref, else ROCKET_FROZEN_BASE_REF, else origin/main. When the ref cannot be read
+    nothing is excluded, so every test stays required (never the other way round).
+    """
+    ref = ref or os.environ.get("ROCKET_FROZEN_BASE_REF") or DEFAULT_FROZEN_REF
+    shown = subprocess.run(["git", "-C", str(root), "show", f"{ref}:{FROZEN_PATH}"], capture_output=True, text=True)
+    return json.loads(shown.stdout) if shown.returncode == 0 else {}
+
+
+def load_rocket_report(manifest: dict, frozen: dict, require_reasons: bool = False) -> None:
+    """Reasons are enforced where an entry is written (check, on the checkout); the trusted base is only trusted for its names."""
+    reasons = frozen.get("nativeGuiReasons", {})
+    if require_reasons:
+        # A typo in the package key would silently exclude nothing; name it instead.
+        for name in [*frozen.get("nativeGuiClasses", []), *frozen.get("nativeGuiCases", {})]:
+            key = name.partition(":")[0] if ":" in name else ""
+            if key not in manifest["packages"]:
+                raise PartitionError(f"unknown package key {key!r} in rocket-frozen.json entry {name}")
+    for key, pkg in manifest["packages"].items():
+        prefix = key + ":"
+        classes = [name.removeprefix(prefix) for name in frozen.get("nativeGuiClasses", []) if name.startswith(prefix)]
+        cases = {name.removeprefix(prefix): reason for name, reason in frozen.get("nativeGuiCases", {}).items()
+                 if name.startswith(prefix)}
+        for name in classes:
+            if not re.fullmatch(r"\w+", name) or (require_reasons and not reasons.get(prefix + name, "").strip()):
+                raise PartitionError(f"invalid Rocket report class or missing reason: {name}")
+        for name, reason in cases.items():
+            if not re.fullmatch(r"\w+/test\w+", name) or (require_reasons and not reason.strip()):
+                raise PartitionError(f"invalid Rocket report test or missing reason: {name}")
+        pkg["rocketReport"] = classes + sorted(cases)
+
+
+def rocket_report_filters(pkg: dict) -> list[str]:
+    module = re.escape(pkg["testModule"])
+    return ["^" + module + r"\." + re.escape(name) + ("$" if "/" in name else "/")
+            for name in pkg.get("rocketReport", [])]
 
 
 def package(manifest: dict, key: str) -> dict:
@@ -106,6 +161,10 @@ def file_problems(text: str, manifest: dict) -> list[str]:
 
 def check(root: Path, manifest: dict) -> list[str]:
     errors: list[str] = []
+    try:
+        hosted_disabled(manifest)
+    except PartitionError as error:
+        errors.append(str(error))
     for key, pkg in manifest["packages"].items():
         classes = source_classes(root, pkg)
         headless = pkg["headless"]
@@ -122,6 +181,12 @@ def check(root: Path, manifest: dict) -> list[str]:
             if re.search(r"^\s*#if\b", text, flags=re.M):
                 errors.append(f"{key}: headless class {name} is conditionally compiled; it would vanish from the listed suite")
             errors += [f"{key}: {name} ({file.relative_to(root)}): {p}" for p in file_problems(text, manifest)]
+        for selector in pkg.get("rocketReport", []):
+            name, _, case = selector.partition("/")
+            if name not in classes or (not case and name in headless):
+                errors.append(f"{key}: Rocket report entry {selector} must name a declared case or a GUI class")
+            elif case and not re.search(r"\bfunc\s+" + re.escape(case) + r"\s*\(", classes[name].read_text()):
+                errors.append(f"{key}: Rocket report entry {selector} must name a declared test")
         owner = pkg.get("ownerGui", [])
         if owner != sorted(owner) or len(set(owner)) != len(owner):
             errors.append(f"{key}: keep the ownerGui list sorted and unique")
@@ -198,7 +263,7 @@ def static_ids(root: Path, pkg: dict) -> list[str]:
     duplicates = sorted({i for i in ids if ids.count(i) > 1})
     if duplicates:
         raise PartitionError("test methods declared twice: " + ", ".join(duplicates))
-    return ids
+    return [i for i in ids if not any(re.search(pattern, i) for pattern in rocket_report_filters(pkg))]
 
 
 def plan_static(pkg: dict, listed: list[str], leg: str) -> tuple[list[str], list[str], dict]:
@@ -215,7 +280,7 @@ def plan_static(pkg: dict, listed: list[str], leg: str) -> tuple[list[str], list
     missing = [n for n in headless if f"{module}.{n}" not in present]
     if missing:
         raise PartitionError("headless classes absent from the static list: " + ", ".join(missing))
-    args = [a for s in pkg.get("preexistingSkip", []) for a in ("--skip", s)] + ["--filter", selector]
+    args = [a for s in pkg.get("preexistingSkip", []) + rocket_report_filters(pkg) for a in ("--skip", s)] + ["--filter", selector]
     return args, suite, {"suite": len(suite), "headless": len(suite), "list": "static"}
 
 
@@ -242,6 +307,12 @@ def parse_only(value: str | None) -> list[str] | None:
     return [] if value == "none" else sorted(set(value.split(",")))
 
 
+def hosted_only_skips(pkg: dict) -> list[str]:
+    """--skip arguments for the manifest's hostedOnly tests (exact ids, anchored)."""
+    module = pkg["testModule"]
+    return [a for h in pkg.get("hostedOnly", []) for a in ("--skip", "^" + re.escape(f"{module}.{h}") + "$")]
+
+
 def narrow(pkg: dict, args: list[str], expected: list[str], summary: dict, only: list[str]) -> tuple[list[str], list[str], dict]:
     """Keep the leg's own share of the selected classes (D169). Tests of other modules in the leg stay.
 
@@ -255,7 +326,9 @@ def narrow(pkg: dict, args: list[str], expected: list[str], summary: dict, only:
     summary = {**summary, "selected": len(keep), "selectedClasses": len(names)}
     if not keep:
         return [], [], summary
-    narrowed = [a for s in pkg.get("preexistingSkip", []) for a in ("--skip", s)]
+    narrowed = [a for s in pkg.get("preexistingSkip", []) + rocket_report_filters(pkg) for a in ("--skip", s)]
+    if summary.get("hostedOnlyUnrun"):
+        narrowed += hosted_only_skips(pkg)
     if names:
         narrowed += ["--filter", class_regex(module, names)]
     for other in others:
@@ -263,13 +336,22 @@ def narrow(pkg: dict, args: list[str], expected: list[str], summary: dict, only:
     return narrowed, keep, summary
 
 
-def plan(pkg: dict, listed: list[str], leg: str, only: list[str] | None = None) -> tuple[list[str], list[str], dict]:
+def plan(pkg: dict, listed: list[str], leg: str, only: list[str] | None = None,
+         hosted_disabled: bool = False) -> tuple[list[str], list[str], dict]:
+    """The leg's arguments and expected tests. hosted_disabled (manifest "hostedGuiLeg": "disabled"): the hosted GUI leg
+    runs nothing, so the owner-gui leg takes the WHOLE GUI share (ownerGui plus the window-server classes the hosted leg
+    used to run) and no class is left unrun."""
     if only is not None:
-        return narrow(pkg, *plan(pkg, listed, leg), only)
+        return narrow(pkg, *plan(pkg, listed, leg, hosted_disabled=hosted_disabled), only)
     if leg not in LEGS:
         raise PartitionError(f"unknown leg {leg!r}")
     module, headless = pkg["testModule"], pkg["headless"]
-    suite = [i for i in listed if not any(re.search(s, i) for s in pkg.get("preexistingSkip", []))]
+    report_filters = rocket_report_filters(pkg)
+    if leg == "rocket-report":
+        report = [i for i in listed if any(re.search(pattern, i) for pattern in report_filters)]
+        return [a for pattern in report_filters for a in ("--filter", pattern)], report, {"suite": len(report)}
+    skips = pkg.get("preexistingSkip", []) + report_filters
+    suite = [i for i in listed if not any(re.search(pattern, i) for pattern in skips)]
     present = {i.split("/")[0] for i in suite}
     missing = [n for n in headless if f"{module}.{n}" not in present]
     if missing:
@@ -281,11 +363,25 @@ def plan(pkg: dict, listed: list[str], leg: str, only: list[str] | None = None) 
     assert not set(expected_headless) & set(expected_gui)
     if not expected_headless or not expected_gui:
         raise PartitionError("both legs must run at least one test")
-    args = [a for s in pkg.get("preexistingSkip", []) for a in ("--skip", s)]
+    args = [a for pattern in skips for a in ("--skip", pattern)]
     summary = {"suite": len(suite), "gui": len(expected_gui), "headless": len(expected_headless)}
     if leg in ("headless", "gui"):
         args += ["--filter", selector] if leg == "headless" else ["--skip", selector]
         return args, (expected_headless if leg == "headless" else expected_gui), summary
+    if hosted_disabled:
+        if leg == "hosted-gui":
+            raise PartitionError("the hosted GUI leg is disabled in the manifest (hostedGuiLeg); it plans no tests")
+        # hostedOnly tests (a status-item placement test that only runs on a hosted Mac) are never selected on the owner Mac,
+        # where they could only skip and certify green without running. They stay assigned to the hosted leg, which is off:
+        # the plan names them as unrun so that gap is explicit, and the partition stays complete (owner + headless + hostedOnly).
+        hosted_only = pkg.get("hostedOnly", [])
+        absent = [h for h in hosted_only if f"{module}.{h}" not in set(suite)]
+        if absent:
+            raise PartitionError("hostedOnly tests absent from the listed suite: " + ", ".join(absent))
+        unrun = [i for i in expected_gui if i.split(".", 1)[1] in hosted_only]
+        owner_share = [i for i in expected_gui if i not in unrun]
+        return (args + ["--skip", selector] + hosted_only_skips(pkg), owner_share,
+                {**summary, "hosted-gui": 0, "owner-gui": len(owner_share), "hostedOnlyUnrun": unrun})
     owner = pkg.get("ownerGui", [])
     if not owner:
         if leg == "owner-gui":
@@ -345,9 +441,18 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--log", required=True, type=Path, help="the leg's swift test output")
         p.add_argument("--only", help="D169: full (default), none, or comma-separated classes of the test module")
         p.add_argument("--static", action="store_true", help="--list is static-list output (headless leg only)")
+    for p in sub.choices.values():
+        p.add_argument("--rocket-frozen-ref", help="git ref to read rocket-frozen.json from (default origin/main), never the checkout")
     ns = parser.parse_args(argv)
     try:
         manifest = load_manifest()
+        repo = ns.root if ns.command in ("check", "static-list") else Path(__file__).resolve().parents[4]
+        if ns.command == "check":
+            # Static rules look at the checkout's own file, so a malformed or dangling entry fails its PR.
+            head = repo / FROZEN_PATH
+            load_rocket_report(manifest, json.loads(head.read_text()) if head.exists() else {}, require_reasons=True)
+        else:
+            load_rocket_report(manifest, trusted_frozen(repo, ns.rocket_frozen_ref))
         if ns.command == "check":
             errors = check(ns.root, manifest)
             if errors:
@@ -368,7 +473,8 @@ def main(argv: list[str] | None = None) -> int:
                 raise PartitionError("--static takes the whole headless share; --only narrows a swift test list")
             args, expected, summary = plan_static(pkg, listed, ns.leg)
         else:
-            args, expected, summary = plan(pkg, listed, ns.leg, parse_only(ns.only))
+            args, expected, summary = plan(pkg, listed, ns.leg, parse_only(ns.only),
+                                           hosted_disabled=hosted_disabled(manifest))
         if ns.command == "plan":
             ns.args.write_text("".join(a + "\n" for a in args))
             print(json.dumps({"leg": ns.leg, **summary}))

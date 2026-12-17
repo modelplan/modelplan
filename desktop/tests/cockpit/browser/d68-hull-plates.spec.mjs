@@ -47,7 +47,7 @@ test(`D68 ${tier}${closed?' closed':''}: r3 plain wall from ${wallTop} px to the
  // Closed, the study's aft is its own closed plate (D72).
  expect(v.aft).toContain(closed?'/assets/hull/aft-closed-':`/assets/hull/aft-${plate}-`);
  // The strip panel's own outer 16 px wall paint is clipped so the hull rails run through, as the study does.
- expect(v.strip).toBe('inset(0px 16px)');
+ expect(v.strip).toBe('inset(0px 16px 8px)'); // S3 (2026-12-01): the plate art stops 8 pt above its bottom edge; the ::after groove band draws the rest
  expect(v.all).not.toMatch(/detail|mouth/);
  expect(bad.filter(p=>p.startsWith('/assets/hull'))).toEqual([]);
 });

@@ -12,6 +12,20 @@ import (
 // 256 KiB store and the next Deny or Forget was refused, leaving the old grant authoritative.
 // Completed receipts are now bounded; pending cleanup and the recent replay window are kept.
 func TestManyGrantsNeverFillTheStoreAndDenyStillCommits(t *testing.T) {
+	if testing.Short() {
+		t.Skip("1200 fsynced grants take over 20 minutes on a loaded box; the short variant below covers the same pruning with a few more rounds than the window, CI runs this one in full")
+	}
+	manyGrantsKeepTheStoreBounded(t, 1200) // well past what 256 KiB of retained receipts could hold
+}
+
+// The same property as above with just enough rounds to push the first request out of the receipt window, so the fsync path
+// is still exercised (and preflight's go test -short still proves the pruning) at a fraction of the cost.
+func TestFewMoreGrantsThanTheWindowStillPruneAndDenyStillCommits(t *testing.T) {
+	manyGrantsKeepTheStoreBounded(t, receiptWindow+8)
+}
+
+func manyGrantsKeepTheStoreBounded(t *testing.T, rounds int) {
+	t.Helper()
 	file := filepath.Join(t.TempDir(), "consent.json")
 	s, err := EnsureStore(file)
 	if err != nil {
@@ -19,7 +33,6 @@ func TestManyGrantsNeverFillTheStoreAndDenyStillCommits(t *testing.T) {
 	}
 	hooks := GrantHooks{Cleanup: func(string, bool) error { return nil }}
 	var first Grant
-	const rounds = 1200 // well past what 256 KiB of retained receipts could hold
 	for i := 0; i < rounds; i++ {
 		current, err := Load(file)
 		if err != nil {

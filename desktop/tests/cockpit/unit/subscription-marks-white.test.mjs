@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: MIT
 // b8-owner-10/11 (owner 2026-11-30), rule: every subscription key shows the vendor's white mark (its alpha only, filled
 // white; dark ink by day as the white marks already were), never the vendor's colours; a vendor without a mark shows a
-// white monogram in the same box, never a blank. The Dock ring and card follow the same rule (SubscriptionMarksAreWhiteTests).
+// white monogram in the same box, never a blank. The native card follows the same rule (SubscriptionMarksAreWhiteTests).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 
 const root=new URL('../../../cockpit/',import.meta.url);
 const css=readFileSync(new URL('web/cockpit.css',root),'utf8');
-const engine=readFileSync(new URL('src/prototype-engine.ts',root),'utf8');
+const engine=readFileSync(new URL('src/skins/rocket/prototype-engine.ts',root),'utf8');
 
 test('every subscription key shows the vendor\'s white mark or a white monogram',async()=>{
  // Every key mark image, whatever its file, is drawn as white coverage at night and as the white marks' dark ink by day.

@@ -136,7 +136,7 @@ public struct DockNozzlePose: Equatable, Sendable {
         c.translateBy(x: -canvas.minX, y: -canvas.minY)
         c.setAllowsAntialiasing(true);c.setShouldAntialias(true);c.interpolationQuality = .high
         func ink(_ name:String) throws -> CGColor {guard let v=skin.palette[name],v.valid else{throw DockArtworkError.invalidManifest};return v.cg}
-        func image(_ resource:String,_ rect:CGRect,preserveSourcePixels:Bool = false,fitVisibleGlyph:Bool = false,whiteMark:Bool = false) throws {
+        func image(_ resource:String,_ rect:CGRect,preserveSourcePixels:Bool = false,fitVisibleGlyph:Bool = false) throws {
             guard rect.minX.isFinite,rect.minY.isFinite,rect.width>0,rect.height>0,rect.width<=4096,rect.height<=4096 else{throw DockArtworkError.invalidManifest}
             let size=Int(ceil(max(rect.width,rect.height)*CGFloat(scale)))
             var image: CGImage
@@ -144,10 +144,6 @@ public struct DockNozzlePose: Equatable, Sendable {
             catch DockArtworkError.missingResource {
                 guard let supplementalResources else { throw DockArtworkError.missingResource(resource) }
                 image = try fitVisibleGlyph ? supplementalResources.fittedGlyph(resource,targetPixelSize:max(1,size)) : supplementalResources.image(resource,maximumPixelSize:max(1,size),preserveSourcePixels:preserveSourcePixels)
-            }
-            if whiteMark {
-                guard let white = DockWhiteMark.whitened(image) else { throw DockArtworkError.corruptResource(resource) }
-                image = white
             }
             // Static SVG marks retain their intrinsic aspect ratio in the square
             // placement box, matching SVG's default xMidYMid meet behavior.
@@ -257,7 +253,8 @@ public struct DockNozzlePose: Equatable, Sendable {
                 guard dash.count<=16,dash.allSatisfy({$0.isFinite && $0>0 && $0<=256}) else{throw DockArtworkError.invalidManifest}
                 c.setLineDash(phase:0,lengths:dash)
             }
-            // D65: a used-up window (0 % remaining) draws its whole track in the skin's dark red, where the arc would be.
+            // D65, re-graded by D667: a used-up window (0 % remaining) draws its whole track in the skin's used-up ink, now a dim
+            // neutral (no red).
             if usedUp(arc), let red = skin.palette["usedUpTrack"], red.valid {
                 c.setAlpha(1);c.setStrokeColor(red.cg)
             } else { c.setStrokeColor(try ink("track")) }
@@ -274,7 +271,8 @@ public struct DockNozzlePose: Equatable, Sendable {
                     c.strokePath();c.restoreGState()
                 }
             }
-            if let arc,let fraction=arc.fraction,fraction.isFinite,(0...1).contains(fraction),fraction>0 {
+            // D667: a used-up window draws no status arc (in "used" mode that would be a full red ring); the dimmed track says it.
+            if let arc,plugin != nil || !usedUp(arc),let fraction=arc.fraction,fraction.isFinite,(0...1).contains(fraction),fraction>0 {
                 // D399: an urgent inner (5 h) ring is drawn brighter, in its status colour.
                 if plugin == nil {c.setAlpha(DockRingBrightness.arcOpacity(base:recipe.opacity,status:arc.status,isInner:isInner))}
                 c.setStrokeColor(try pluginInk ?? ink(arc.status.rawValue))
@@ -284,8 +282,8 @@ public struct DockNozzlePose: Equatable, Sendable {
                     // one-pixel seam reported in G3-125. Stroke the ellipse as a closed path instead.
                     c.strokeEllipse(in: rect)
                 } else {
-                    // Pulse UsageRingView (v1.12.4) trims a Circle and strokes with round caps. The rounded ends
-                    // overlap when the remaining arc is shorter than the stroke, so near-full quota rings close.
+                    // Pulse UsageRingView (fd98328) trims a Circle and strokes with round caps (owner 12-03: round
+                    // caps are fine). The rounded ends overlap when the remaining arc is shorter than the stroke.
                     c.setLineCap(.round)
                     c.addArc(center:centre,radius:recipe.radius,startAngle:-.pi/2,
                         endAngle:-.pi/2+visibleFraction*2 * .pi,clockwise:false)
@@ -421,11 +419,9 @@ public struct DockNozzlePose: Equatable, Sendable {
                 c.strokeEllipse(in:CGRect(x:station.centre.x-rr,y:station.centre.y-rr,width:2*rr,height:2*rr))
                 try ring(station.outer,reading.outer,station.centre,plugin:reading.pluginRing,faint:reading.pluginRing?.outerFaint ?? 0)
                 if reading.inner != nil {try ring(station.inner,reading.inner,station.centre,plugin:reading.pluginRing,isInner:true)}
-                if station.notchWidth>0 {
-                    c.setLineWidth(station.notchWidth);c.setStrokeColor(try ink("notch"))
-                    c.move(to:CGPoint(x:station.centre.x,y:station.centre.y-station.diameter/2))
-                    c.addLine(to:CGPoint(x:station.centre.x,y:station.centre.y-radius));c.strokePath()
-                }
+                // b9-owner-79: the skin's `notchWidth` used to stroke a dark radial line across the ring at twelve o'clock,
+                // which read as a broken notch or tick on every ring, even a 100 % one. Pulse's UsageRingView draws no
+                // such marker, so none is drawn: the arc starts at twelve and the rest is a plain track.
                 if reading.pluginRing != nil {
                     let opacity=station.glyphOpacity ?? 1
                     guard opacity.isFinite,(0...1).contains(opacity) else{throw DockArtworkError.invalidManifest}
@@ -433,13 +429,13 @@ public struct DockNozzlePose: Equatable, Sendable {
                 } else if let key=reading.vendorResourceKey,let resource=station.glyphs[key] {
                     let opacity=station.glyphOpacity ?? 1
                     guard opacity.isFinite,(0...1).contains(opacity) else{throw DockArtworkError.invalidManifest}
-                    c.saveGState();c.setAlpha(opacity);defer{c.restoreGState()};try image(resource,station.glyphRect,fitVisibleGlyph:true,whiteMark:true)
+                    c.saveGState();c.setAlpha(opacity);defer{c.restoreGState()};try image(resource,station.glyphRect,fitVisibleGlyph:true)
                 } else if station.fallbackVendorName != false {
                     // b8-owner-11: no checked mark is a white monogram, never a blank (a skin may still opt out explicitly).
                     try text(DockVendorFallback.mark(reading.name), station.glyphRect, skin.aliasText, DockWhiteMark.ink, fit: true)
                 }
-                // D65 option B (the prototype's used-up nozzle): a window at 0 % tints the face light red and dims
-                // the vendor mark. Skins without these inks (community) draw nothing extra.
+                // D65 option B, re-graded by D667: a window at 0 % dims the face (a neutral shade over the nozzle gradient, which
+                // stays visible) and the vendor mark. Skins without these inks (community) draw nothing extra.
                 if usedUp(reading.outer) || (reading.inner != nil && usedUp(reading.inner)) {
                     if let face = skin.palette["usedUpFace"], face.valid {
                         c.setFillColor(face.cg)
@@ -478,7 +474,24 @@ public struct DockNozzlePose: Equatable, Sendable {
                     // macrevb-1096-5: the label stays in the normal readout ink; the number takes the tone.
                     let labelInk=skin.readoutPalette?[DockQuotaStatus.normal.rawValue] ?? "text"
                     try text(reading.readout,station.readout,skin.text,try ink(labelInk),numberColor:try ink(textColor))
-                } else { try text(reading.readout,station.readout,skin.text,try ink(textColor)) }
+                } else if let restore = reading.restoreReadout {
+                    // D667: a used-up ring says when it comes back, in the neutral ink, fitted to the readout box.
+                    try text(restore,station.readout,skin.text,try ink("unknown"),fit:true)
+                } else {
+                    try text(reading.readout,station.readout,skin.text,try ink(textColor))
+                    // D661a A1: a small light-white tag before the number; the number does not move.
+                    if let tag=reading.windowTag,reading.remainingPercent != nil,let numberAdvance=metrics.last?.advance {
+                        var recipe=skin.aliasText;recipe.size=max(6.5,skin.text.size*8.5/13);recipe.weight=0.23
+                        let font=CTFontCreateUIFontForLanguage(.system,recipe.size,recipe.language.map{$0 as CFString})!
+                        let line=CTLineCreateWithAttributedString(NSAttributedString(string:tag,attributes:[NSAttributedString.Key(kCTFontAttributeName as String):font]))
+                        let tagAdvance=CGFloat(CTLineGetTypographicBounds(line,nil,nil,nil))
+                        let others=[station.eventRect]+(station.aliasRect.map{[$0]} ?? [])
+                        if let rect=DockWindowTagGeometry.rect(readout:station.readout,numberAdvance:CGFloat(numberAdvance),tagAdvance:tagAdvance,tagHeight:ceil(recipe.size*1.2),gap:skin.text.size*0.2,avoiding:others) {
+                            c.setAlpha(opacity*0.62)
+                            try text(tag,rect,recipe,try ink(skin.readoutPalette?[DockQuotaStatus.normal.rawValue] ?? "text"))
+                        }
+                    }
+                }
             }
             if let alias=reading.alias,let rect=station.aliasRect {try text(alias,rect,skin.aliasText,try ink("alias"))}
             if let notice=notices[id] { try drawNotice(notice, station) }

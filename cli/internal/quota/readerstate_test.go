@@ -1,7 +1,9 @@
 package quota
 
 import (
+	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -90,5 +92,103 @@ func TestManagedRevocationDiscardsInFlightResult(t *testing.T) {
 	s, _ := loadReaderState(p.Cache, "claude")
 	if len(s.Entries) != 0 || s.NextAttemptAt.Before(claudeTestNow.Add(5*time.Minute)) {
 		t.Fatal("revocation discarded reservation or published result")
+	}
+}
+
+func TestManagedXSubscriptionConsentRetry(t *testing.T) {
+	for _, tc := range []struct {
+		name, provider string
+		sent           bool
+	}{
+		{name: "cursor_unsent", provider: "cursor"},
+		{name: "grok_unsent", provider: "grok"},
+		{name: "cursor_sent", provider: "cursor", sent: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var p Paths
+			var now time.Time
+			if tc.provider == "cursor" {
+				p, _ = cursorAdmittedPaths(t)
+				now = cursorNow
+			} else {
+				p = grokTestPaths(t)
+				now = grokNow
+			}
+
+			ctx := context.Background()
+			valid := true
+			grant := p.ReaderAccess.Grants[tc.provider]
+			grant.StillValid = func() bool { return valid }
+			p.ReaderAccess.Grants[tc.provider] = grant
+			reader := nativeReaders[tc.provider]
+			managed, client := reader.Managed, nativeClient
+			t.Cleanup(func() { reader.Managed, nativeClient = managed, client })
+			if !tc.sent {
+				reader.Managed = func(ctx context.Context, c *http.Client, r readerContext) readerOutcome {
+					if xSubscriptionDue(p.Cache, tc.provider, now) {
+						t.Fatal("shared floor must be reserved before credential I/O")
+					}
+					valid = false
+					return managed(ctx, c, r)
+				}
+			}
+			requests := 0
+			nativeClient = &http.Client{Transport: productionTransport(func(req *http.Request) (*http.Response, error) {
+				requests++
+				if tc.sent && requests == 1 {
+					valid = false
+				}
+				var fixture string
+				switch req.URL.Path {
+				case "/api/dashboard/get-plan-info":
+					fixture = "cursor/merged-plan.json"
+				case "/aiserver.v1.DashboardService/GetCurrentPeriodUsage":
+					fixture = "cursor/period-usage.json"
+				case "/v1/billing":
+					fixture = "grok-quota/unified.json"
+				case "/v1/models":
+					return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("[]"))}, nil
+				default:
+					t.Fatalf("unexpected request path %q", req.URL.Path)
+				}
+				body, err := os.ReadFile(filepath.Join("testdata", fixture))
+				if err != nil {
+					return nil, err
+				}
+				return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(bytes.NewReader(body))}, nil
+			})}
+
+			if err := RefreshNative(ctx, p, now); err == nil || !strings.Contains(err.Error(), "consent changed") {
+				t.Fatalf("first read should be discarded after consent changed, got %v", err)
+			}
+			firstRequests := 0
+			if tc.sent {
+				firstRequests = 1
+			}
+			if requests != firstRequests {
+				t.Fatalf("discarded read forwarded %d requests, want %d", requests, firstRequests)
+			}
+
+			reader.Managed = managed
+			grant.Generation += "-current"
+			grant.StillValid = func() bool { return true }
+			p.ReaderAccess.Grants[tc.provider] = grant
+			retryAt := now.Add(time.Second)
+			if err := RefreshNative(ctx, p, retryAt); err != nil {
+				t.Fatal(err)
+			}
+			if tc.sent {
+				// Check the other provider's shared floor independently of the provider attempt.
+				if requests != firstRequests || xSubscriptionDue(p.Cache, "grok", now.Add(5*time.Minute-time.Second)) {
+					t.Fatal("a forwarded Cursor request must keep the Cursor/Grok floor")
+				}
+				if err := RefreshNative(ctx, p, now.Add(5*time.Minute)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if requests != firstRequests+2 {
+				t.Fatalf("retry forwarded %d requests, want %d", requests-firstRequests, 2)
+			}
+		})
 	}
 }

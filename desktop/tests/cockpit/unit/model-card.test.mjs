@@ -29,7 +29,7 @@ test('CKP-FAD-50 D464 a used model: name, tokens large, share bar, "≈$64 17%",
 test('CKP-FAD-50/51 current = ★ shows only "★Med"; no public price puts tokens in the large slot and the bar by tokens',()=>{
  setLanguage('en');
  const follows=channel(fader({current:'Med',use:{tokens:480e6,share:.81,cost:310}}));
- assert.deepEqual(follows.card.eff,{cur:'',rec:'Med',note:''});
+ assert.deepEqual(follows.card.eff,{cur:'',rec:'Med',kind:'now',tag:'Now',note:''});
  const unpriced=channel(fader({use:{tokens:96e6,share:.02}}));
  assert.equal(unpriced.card.big,'96M');assert.equal(unpriced.card.bigKind,'tokens');assert.equal(unpriced.card.bar,.02);
 });
@@ -39,11 +39,11 @@ test('CKP-FAD-51 unused, no usage record, effort unreported',()=>{
  const unused=channel(fader({live:false,current:null,rec:'High'}));
  assert.equal(unused.card.state,'unused');assert.deepEqual(cardText(unused.card),['Sol 6.1','未使用','★High']);
  const norecord=channel(fader({recorded:true,live:false,current:null}));
- assert.equal(norecord.card.state,'norecord');assert.equal(norecord.card.big,'无用量记录');
+ assert.equal(norecord.card.state,'norecord');assert.equal(norecord.card.big,'还没有用量');
  const unreported=channel(fader({current:null,use:{tokens:5e6,share:.4}}));
- assert.equal(unreported.card.eff.note,'档位未报告');
+ assert.deepEqual(cardText(unreported.card).slice(-1),['未报 ★Med']); // D667: the full tag is 11 cells in a 9-cell slot
  setLanguage('en');
- assert.equal(channel(fader({current:null,use:{tokens:5e6,share:.4}})).card.eff.note,'Effort ?');
+ assert.deepEqual(cardText(channel(fader({current:null,use:{tokens:5e6,share:.4}})).card).slice(-1),['n/a ★Med']);
 });
 
 test('CKP-FAD-52 a trial reads "试 XHigh / 当前 High" with no multiple; every card line is at most 9 characters',()=>{
@@ -137,8 +137,9 @@ test('G3-145 D464 the card cost is a short form on the small line: under $0.01 "
  setLanguage('en');
  const card=cost=>channel(fader({use:{tokens:432,share:.01,cost}})).card;
  assert.equal(card(0.004).use[0],'<$0.01');assert.equal(card(0.004).useFull[0],'≈$0.004');
- assert.equal(card(0.012).use[0],'≈$0.01');assert.equal(card(0.42).use[0],'≈$0.42');
- assert.equal(card(9.1).use[0],'≈$9.1');assert.equal(card(1234).use[0],'≈$1.2k');
+ // b8-owner-78: the share stays on the line; a cost too long for it loses its "≈" first (the accessible text keeps it)
+ assert.deepEqual(card(0.012).use,['$0.01','1%']);assert.deepEqual(card(0.42).use,['$0.42','1%']);
+ assert.deepEqual(card(9.1).use,['≈$9.1','1%']);assert.deepEqual(card(1234).use,['$1.2k','1%']);assert.equal(card(1234).useFull[0],'≈$1.2k');
  assert.equal(card(9.1).big,'432');
  for(const v of [0.0004,0.004,0.012,0.09,0.42,0.999,1,9.1,64,310,1234,12345])assert.ok(chars(card(v).use.join(' '))<=9,`${v} -> ${card(v).use}`);
 });

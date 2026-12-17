@@ -14,6 +14,19 @@ spec.loader.exec_module(guard)
 
 
 class BundleMetadataTests(unittest.TestCase):
+    def test_official_te_logo_matches_the_reserved_svg(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / 'desktop/reserved/te/deck-black.svg'
+            path.parent.mkdir(parents=True)
+            svg = b'<svg />'
+            path.write_bytes(svg)
+            files = {'assets/te/deck-black.svg': svg}
+            guard.check_register(root, 'official', files, 'desktop/reserved/', {})
+            files['assets/te/deck-black.svg'] = b'<svg><path /></svg>'
+            with self.assertRaisesRegex(ValueError, 'differs from its reserved source'):
+                guard.check_register(root, 'official', files, 'desktop/reserved/', {})
+
     def test_appledouble_is_ignored_but_corruption_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

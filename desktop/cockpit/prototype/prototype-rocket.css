@@ -139,7 +139,7 @@ body.study-hidden *,body.study-hidden *::before,body.study-hidden *::after{trans
 .fx-n{position:absolute}.fx-n .engine{display:block}
 .fx-disc{position:absolute;transform:translate(-50%,-50%);border-radius:50%;background:radial-gradient(circle,#2a2d31 0 55%,#1a1c1f 56% 70%,#101113 71%);box-shadow:0 0 0 1px #9c968d44,0 20px 40px #000a}
 .fx-disc:after{content:"尾盘 · 临时占位";position:absolute;left:50%;bottom:-18px;transform:translateX(-50%);font-size:10px;color:#ffffff55;white-space:nowrap}
-.fx-trace{position:absolute;inset:0}.fx-trace line{stroke:#d9fff0;stroke-width:1.2;stroke-dasharray:100;filter:drop-shadow(0 0 4px #5ad9ba)}
+.fx-trace{position:absolute;inset:0}.fx-trace line{stroke:#d9fff0;stroke-width:1.2;stroke-dasharray:100;filter:drop-shadow(0 0 4px var(--st-ok))}
 .fx-dot{position:absolute;width:6px;height:6px;border-radius:50%;background:#f0fff8;box-shadow:0 0 8px 2px #5ad9ba99}
 
 

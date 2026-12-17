@@ -33,6 +33,7 @@ type v16Model struct {
 	Small               json.RawMessage `json:"small"`
 	Evaluation          json.RawMessage `json:"evaluation"`
 	Price               json.RawMessage `json:"price"`
+	PricesByProvider    json.RawMessage `json:"pricesByProvider"`
 	Efforts             json.RawMessage `json:"efforts"` // absent, null and [] stay distinct
 	Recommended         json.RawMessage `json:"recommended"`
 	RecommendationBasis json.RawMessage `json:"recommendationBasis"`
@@ -97,7 +98,7 @@ func screenClientV16(data json.RawMessage) (json.RawMessage, []string, error) {
 			return nil, nil, errV16Projection
 		}
 		for _, m := range d.Models {
-			if present(m.Small) || present(m.Price) || present(m.Evaluation) {
+			if present(m.Small) || present(m.Price) || present(m.PricesByProvider) || present(m.Evaluation) {
 				return nil, nil, errV16Projection
 			}
 		}
@@ -178,6 +179,13 @@ func screenClientV16(data json.RawMessage) (json.RawMessage, []string, error) {
 					m["price"], priced = kept, true
 				}
 			}
+			if v, ok := m["pricesByProvider"]; ok {
+				var providers map[string]json.RawMessage
+				if len(m["price"]) == 0 || json.Unmarshal(v, &providers) != nil || !validProviderPrices(providers) {
+					delete(m, "pricesByProvider")
+					dropped, modelsChanged = append(dropped, "models["+id+"].pricesByProvider"), true
+				}
+			}
 		}
 		if modelsChanged {
 			if b, err := json.Marshal(models); err == nil {
@@ -219,6 +227,20 @@ func screenClientV16(data json.RawMessage) (json.RawMessage, []string, error) {
 		return nil, nil, err
 	}
 	return b, dropped, nil
+}
+
+func validProviderPrices(providers map[string]json.RawMessage) bool {
+	for id, raw := range providers {
+		if len(id) == 0 || len(id) > 40 || strings.ContainsFunc(id, func(r rune) bool {
+			return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-')
+		}) {
+			return false
+		}
+		if _, note := screenPrice(raw); note != "" {
+			return false
+		}
+	}
+	return len(providers) != 0
 }
 
 // fields decodes a strict JSON object: only the listed keys, every required key present, no nulls.

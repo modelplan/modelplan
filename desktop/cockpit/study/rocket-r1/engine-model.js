@@ -5,6 +5,7 @@
 
 import {timeLeft, litTimeDots} from './window-time.js';
 import {reserveSoon} from './reserve-expiry.js';
+import {quotaColour} from './quota-colour.js';
 
 export const PER = 6; // the widest page (zh); a language's own capacity (D474 §3.1: zh 6, en 5, the pseudo-long test locale 4) arrives as ui.per
 export const KINDS = ['5h', 'day', 'week', 'month']; // window kinds by length
@@ -19,9 +20,14 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 // the band's own geometry decides (588 pt less the label column over the slots): up to 3 columns are wide.
 export const WIDE_MIN = 140;
 export const widthClass = (n, colWidth = null) => Number.isFinite(colWidth) && colWidth > 0 ? (colWidth >= WIDE_MIN ? 'wide' : 'narrow') : n <= 3 ? 'wide' : 'narrow';
-// D474 decision 2 (C9): red (`low`) = at or under "turn red below" (settings, default 25), used up, or drawing points;
-// amber (`mid`) = the estimate runs out before the reset (it will be lost); otherwise `ok`. There is no 50 % rule.
-export const levelOf = (r, redAt = 25, {runOutBefore = false, drawing = false} = {}) => r == null ? 'none' : r <= redAt || r <= 0 || drawing ? 'low' : runOutBefore ? 'mid' : 'ok';
+// D539: fixed thresholds and run-out forecast, with retained readings in neutral ink.
+const BAR_LEVEL = {none: 'none', normal: 'ok', warning: 'mid', critical: 'low'};
+export const levelOf = (r, redAt, {runOutBefore = false, drawing = false, fresh = true, yellowAt} = {}) =>
+  BAR_LEVEL[quotaColour(drawing && r != null ? 0 : r, {fresh, forecast: runOutBefore, red: redAt, yellow: yellowAt})];
+// D667: the engine cell's own level. 'grey' is a used-up window (never red), 'low' a run-out before the reset (or credits
+// being drawn), 'ok' everything else that has a fresh reading, 'none' no reading or a kept/stale one.
+export const cellLevel = (r, {runOutBefore = false, drawing = false, fresh = true} = {}) =>
+  !fresh || r == null || !Number.isFinite(r) ? 'none' : drawing || (runOutBefore && r > 0) ? 'low' : r <= 0 ? 'grey' : 'ok';
 // Lit segments of the 10-segment bar: tens, rounded, but a window with anything left keeps one segment lit, so only a
 // used-up window shows an empty bar.
 // In used mode (Settings "used", D130) the bar fills with what is used, 100 - r, by the same rule; colours stay keyed to r.
@@ -54,14 +60,23 @@ export const PLENTY_RESET_MINUTES = 720, PLENTY_MIN_REMAINING = 25;
 export const plentyHint = ({period, remaining, resetIn, runOutBefore}) =>
   (period === 'week' || period === 'month') && !runOutBefore && remaining != null && remaining >= PLENTY_MIN_REMAINING
   && resetIn != null && resetIn > 0 && resetIn <= PLENTY_RESET_MINUTES;
+// The reading a column cell shows for a window (null while loading, failed, or lapsed): the ONE rule the cell and the hull page key's
+// card and menu (tightest) share, so a hidden subscription is never summarised from a number its own column no longer shows.
+export const cellRemaining = (a, w) => a.state === 'loading' || a.state === 'error' || lapsed(a, w) ? null : w.remaining ?? null;
 function cellOf(a, w, ui, runOutW, grey, runOut = null) {
   const gone = lapsed(a, w);
-  const r = a.state === 'loading' || a.state === 'error' || gone ? null : w.remaining ?? null;
+  const r = cellRemaining(a, w);
   const runOutMin = runOut !== null ? runOut : a.forecast && w.trend != null && w.trend < 0 && w.runOutMin != null && r != null && !grey && a.state !== 'stale' ? w.runOutMin : null;
   const runOutBefore = runOutMin != null && r != null && r > 0 && (w.resetIn == null || runOutMin < w.resetIn);
-  const drawing = r === 0 && !grey && !!a.credits?.drawing, level = levelOf(r, ui.redAt, {runOutBefore, drawing});
+  // D507 step 3 / Pulse b22fcc3: a limit that may run over (producer pace "full") is full at 100%, not used up: no red, no drawing.
+  const full = r === 0 && !grey && w.full === true;
+  const drawing = r === 0 && !grey && !full && !!a.credits?.drawing;
+  // D667 (owner 2026-12-09, restraint pass step 1): red only while a window is in use and projected to run out before its
+  // reset (or drawing credits); a used-up window is grey (empty bar, "x后恢复" in neutral text); a low reading with no
+  // run-out forecast is calm. The fixed thresholds no longer colour a cell; they still order the alert list.
+  const level = full ? 'ok' : cellLevel(r, {runOutBefore, drawing, fresh: !GREY.has(a.state)});
   return {focusIdentity: w.focusIdentity ?? null, kind: w.kind, period: PERIODS[w.kind] || w.kind, remaining: r, value: r == null ? null : ui.pctMode === 'used' ? 100 - r : r, level, lit: litSegments(r, ui.pctMode === 'used'),
-    drawing, noData: r == null && a.state === 'ok', lapsed: gone,
+    drawing, full, noData: r == null && a.state === 'ok', lapsed: gone,
     runOutMin: runOutBefore ? runOutMin : null,
     // D522: a window that lasts to its reset has no line 2 at all (silence means fine); D504's near-reset hint is the one positive exception.
     // D504: line 2 says "Resets soon · plenty left" (teal).
@@ -72,6 +87,14 @@ function cellOf(a, w, ui, runOutW, grey, runOut = null) {
 }
 // An extra quota (专项) as a cell: its own period and run-out time, and its name for the tag (Fable·周). `short` is the
 // narrow tag used next to +1: a name of up to three characters as it is, else its initial (which then takes the period).
+// G8: an unreviewed per-model quota is labelled "Other model" (numbered when an account has two or more). Its compact
+// English form keeps the number inside six characters: "Other", "Other2"; the Chinese label already fits and is shown
+// as a named scope. The native table (EngineDockContentProvider.otherModelShort) and
+// desktop/tests/shared/reader-causes.json `otherModel` hold the same.
+export function otherModelShort(name) {
+  const m = /^Other model(?: (\d+))?$/.exec(name || '');
+  return m ? 'Other' + (m[1] ?? '') : null;
+}
 function extraCell(a, w, ui, grey) {
   const period = PERIODS[w.period || w.kind] || w.kind;
   const own = w.trend != null && w.trend < 0 && w.runOutMin != null && w.remaining != null && !grey && a.state !== 'stale' && a.state !== 'error' && !lapsed(a, w) ? w.runOutMin : null;
@@ -79,6 +102,8 @@ function extraCell(a, w, ui, grey) {
   const name = w.name || w.scope?.label || '';
   // D417: only a window the engine names (a model scope or MCP) is shown in full, up to 6 characters; an unnamed
   // window's generic label ("Other limit", 其他限额) keeps the compact first-character fallback.
+  const other = otherModelShort(name);
+  if (other) return {...c, extra: true, named: true, period, name: other, label: w.label || name, tag: other, tagPeriod: false};
   const full = w.named ? [...name].length <= 6 : [...name].length <= 3;
   return {...c, extra: true, named: !!w.named, period, name, label: w.label || name, tag: full ? name : [...name][0], tagPeriod: !full};
 }
@@ -120,7 +145,7 @@ function columnOf(a, i, ui, status, now) {
   // D466: `news` is the key's one blue dot (hollow = announced, solid = confirmed) while a reset announcement is news.
   return {id: a.id, name: a.name, short: a.short, alias:a.alias, plan: a.plan || '', updated: a.updated || '', colour: a.colour, logo: a.logo, key: i + 1, news: a.news || null, newsMarks: a.newsMarks || '',
     on: ui.scope === a.id, off: !!ui.scope && ui.scope !== a.id,
-    state: a.state, grey, ageMin: a.ageMin ?? null, status: st, tint: ui.tint && st ? st : null,
+    state: a.state, grey, ageMin: a.ageMin ?? null, status: st, tint: null /* D667: no column wash, whatever ui.tint says */,
     quotaOnly: a.support === 'quota-only' && (a.state === 'ok' || a.state === 'stale'), noUsage: !!a.noUsage && a.support === 'quota-only' && (a.state === 'ok' || a.state === 'stale'), today: a.todayTokens ?? null,
     // G-a: a source shared with another subscription cannot be split: the range cell is "—" and says why on hover.
     shared: a.state === 'ok' || a.state === 'stale' ? a.shared ?? null : null, tool: a.tool || '', unpricedShare: a.unpricedShare ?? null, kinds: a.kinds ?? null,
@@ -135,17 +160,20 @@ function columnOf(a, i, ui, status, now) {
 // {empty, pages, page, cls, rows, reserve, cols, leds, caution, used, scoped}. Rows: fixed 5h, Weekly, Other,
 // then the combined today row, then reserve when a column on the page has banked resets
 // or credits (spec 4). Columns keep the user's order (never by activity); 6 to a page.
+// D612: the tightest remaining share of a subscription (the number the hull page key's card and menu show): the general windows and the
+// extra quotas the table also draws, so a hidden subscription is never reported looser than its destination column; null when nothing is read.
+export const tightest = a => { const v = [...(a.windows || []), ...(a.extras || [])].map(w => cellRemaining(a, w)).filter(Number.isFinite); return v.length ? Math.min(...v) : null; };
 export function engineModel(d, ui) {
   const per = Number.isInteger(ui.per) && ui.per >= 3 && ui.per <= PER ? ui.per : PER;
   const list = d.accounts || [], pages = pageCount(list.length, per), page = clamp(ui.page | 0, 0, pages - 1);
   const shown = list.slice(page * per, page * per + per), status = statusBySub(d.alerts);
-  const cols = shown.map((a, i) => columnOf(a, i, ui, status, d.now));
+  const cols = shown.map((a, i) => columnOf(a, page * per + i, ui, status, d.now));
   // Task 35 prototype: compare six fixed bays with richer columns only for 1–3 total subscriptions.
   const rich = ui.few === 'b' && list.length > 0 && list.length <= 3;
   const slots = rich ? cols.length : ['c', 'c3', 'c4'].includes(ui.few) && list.length <= per ? Math.max(list.length, ui.few === 'c3' ? 3 : 4) : per;
   const rows = cols.length ? [...ROWS] : [];
   // A page LED lights in the colour of the worst subscription on its page; the current page's LED is the long one.
-  const leds = Array.from({length: pages}, (_, p) => ({page: p, current: p === page, accounts:list.slice(p*per,p*per+per).map(a=>({name:a.name,status:GREY.has(a.state)?null:status.get(a.id)||null})),
+  const leds = Array.from({length: pages}, (_, p) => ({page: p, current: p === page, from: p * per, accounts:list.slice(p*per,p*per+per).map(a=>({id:a.id,name:a.name,remaining:tightest(a),state:a.state,ageMin:a.ageMin??null,status:GREY.has(a.state)?null:status.get(a.id)||null})),
     level: list.slice(p * per, p * per + per).reduce((l, a) => GREY.has(a.state) ? l : worse(l, status.get(a.id) || null), null)}));
   const c = d.caution || {level: null, key: ''};
   return {empty: !list.length, pages, page, slots, rich, cls: widthClass(slots, ui.colWidth), rows, reserve: cols.some(x => x.reserve),

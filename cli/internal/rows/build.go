@@ -2,6 +2,7 @@
 package rows
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -157,6 +158,7 @@ func Build(in Input) Projection {
 		}
 	}
 	mergeProjectionResetCards(&out)
+	attachQuotaDisplays(out.Rows, in.Now)
 	out.RowsSummary = summary(in, out.Rows, allowed, declaredCount)
 	return out
 }
@@ -177,7 +179,7 @@ func buildCandidate(in Input, c *candidate) Row {
 	f.Retired = f.Retired || c.consent.State == ConsentRetired
 	if c.declared != "" {
 		row.Kind = KindDeclared
-		row.Name = Name{EN: c.declared, ZH: c.declared, UserAuthored: true}
+		row.Name = *declaredPlanValue(c.declared, in.DeclaredPlanNames[c.declared]).Name
 		row.VendorKey = nil
 		row.Order = 1000
 		f.Declared = true
@@ -304,8 +306,8 @@ func buildCandidate(in Input, c *candidate) Row {
 	keepUnavailable := c.id == "zai" && in.ZaiSubscriptionEstablished && allow && !f.Outdated && !f.Retired &&
 		(f.Veto == "" || f.Veto == CodeKeyMissing)
 	outcome := classify(f)
-	if keepUnavailable && outcome.Code == CodeNotReadYet {
-		outcome = Describe(CodeNoUsageWindows)
+	if keepUnavailable {
+		outcome = establishedZaiOutcome(outcome)
 	}
 	applyOutcome(&row, in, c, outcome)
 	if offeredLater(c, f) {
@@ -314,9 +316,12 @@ func buildCandidate(in Input, c *candidate) Row {
 		// exported; like every unreadable tool it has no Dock ring (G3-38, owner D76).
 		row.Surfaces = []Surface{SurfaceMenu, SurfaceSettings}
 	}
-	if keepUnavailable && unreadable(row) {
-		// A tool-level ring has no account identity or measurements to borrow.
-		row.Accounts = []Account{{Route: RouteUnknown, Plan: planValue(c.id, "", ""), ValueState: ValueStateNone, Windows: []Window{}}}
+	// An expired reading still establishes the subscription and carries its quota notice.
+	keepExpired := row.Reason.Code == CodeNoUsageWindows && slices.ContainsFunc(row.Accounts, func(a Account) bool {
+		return a.expiredQuotaReading && !readFailed(row, a)
+	})
+	if keepUnavailable && unreadable(row) && !keepExpired {
+		row.Accounts = []Account{establishedPlaceholder(in, c.id, row.Reason.Code)}
 	}
 	if row.Reason.Code == CodeNotSignedIn && !keepUnavailable {
 		// G3-38 (owner D52): a signed-out tool has no ring. Settings and the menu still say why.
@@ -342,14 +347,14 @@ func buildCandidate(in Input, c *candidate) Row {
 		}
 		latchInput := in
 		latchInput.Now = *row.ExpiresAt
-		row.StateAfterExpiry = &ExpiryState{State: latch.State, Reason: Reason{Code: latch.Code, Text: latch.Text}, NextStep: nextStep(latchInput, c, latch)}
+		row.StateAfterExpiry = &ExpiryState{State: latch.State, Reason: reasonForTool(c.id, latch), NextStep: nextStep(latchInput, c, latch)}
 	}
 	if row.Kind == KindTool && freeGrok(row) {
 		// D322: a free Grok Build subscription ($0, no usage percentage) has no ring and no cockpit column
 		// (both follow the Dock surface). One line in Settings says why.
 		row.Surfaces = []Surface{SurfaceSettings}
 	}
-	if row.Kind == KindTool && unreadable(row) && !keepUnavailable {
+	if row.Kind == KindTool && unreadable(row) && !keepUnavailable && !keepExpired {
 		// G3-38 (owner decision D76): a detected subscription with no reading and no way to get
 		// one from ModelPlan has no ring. Settings and the menu still list it with the reason.
 		surfaces := row.Surfaces[:0:0]
@@ -361,6 +366,29 @@ func buildCandidate(in Input, c *candidate) Row {
 		row.Surfaces = surfaces
 	}
 	return row
+}
+
+// establishedPlaceholder (b8-owner-61; Pulse UsageStore.start keeps an enabled account's slot as
+// .unavailable(reason)): the ring of an established subscription that has no reading now. It has no
+// measurements to borrow. It keeps the last verified subscription reference when one is known and
+// not proven to be another account's, so the cockpit and the widget keep the member they showed,
+// and it always carries a failure code, so the alert list gives it a grey line with the cause.
+func establishedPlaceholder(in Input, tool string, reason Code) Account {
+	a := Account{Route: RouteUnknown, Plan: planValue(tool, "", ""), ValueState: ValueStateNone, Windows: []Window{}}
+	if e, ok := in.Established[tool]; ok {
+		a.SubscriptionRef = safeRef(e.SubscriptionRef, in.IdentityOff)
+	}
+	code := reason
+	switch reason {
+	case "", CodeOK, CodeEstimated, CodeNotReadYet, CodeNoUsageWindows, CodeStaleReading, CodeUsageNotReported:
+		// Keep the member's unavailable alert. The row reason describes what
+		// happened on the selected route for the card and detail.
+		code = CodeOther
+	}
+	if validTime(&in.Now) {
+		a.LastFailure = &Failure{Code: code, At: in.Now}
+	}
+	return a
 }
 
 // unreadable: the row holds no value. G3-38 (D76): a subscription with no reading has no ring from
@@ -414,7 +442,7 @@ func earlier(a, b *time.Time) *time.Time {
 }
 func applyOutcome(row *Row, in Input, c *candidate, outcome Outcome) {
 	row.State = outcome.State
-	row.Reason = Reason{Code: outcome.Code, Text: outcome.Text}
+	row.Reason = reasonForTool(c.id, outcome)
 	row.NextStep = nextStep(in, c, outcome)
 	if outcome.Code == CodeNotSignedIn && row.NextStep != nil {
 		// One sentence pair across first run, Settings and the rows (G3-38): the Chinese line

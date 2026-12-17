@@ -28,7 +28,7 @@ func admitted(sources ...string) *consent.Admission {
 	for _, s := range sources {
 		state.Scopes[s] = consent.Record{Allowed: true, ConsentTextVersion: consent.TextVersion}
 	}
-	for _, s := range []string{consent.ScopeClaudeLocalHistory, consent.ScopeCodexLocalHistory} {
+	for _, s := range []string{consent.ScopeClaudeLocalHistory, consent.ScopeCodexLocalHistory, consent.ScopeZaiLocalHistory} {
 		if _, ok := state.Scopes[s]; !ok { // undecided scopes would be implicit grants: deny explicitly
 			state.Scopes[s] = consent.Record{Allowed: false, ConsentTextVersion: consent.TextVersion}
 		}

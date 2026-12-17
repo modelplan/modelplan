@@ -40,6 +40,7 @@
   },
   "accounts": [
     {
+      "kind": "subscription",
       "today": {
         "observedOutputTokens": 12000,
         "generationTps": 42,
@@ -76,6 +77,7 @@
       },
       "refreshNotBefore": "2026-10-29T12:00:00.123456789Z",
       "route": "saved_login_api",
+      "sourceDetail": "cli",
       "subscriptionRef": "0123456789abcdef",
       "accountLocator": "0123456789abcdef",
       "plan": {
@@ -89,7 +91,11 @@
       "credits": {
         "balance": 42.5,
         "unit": "synthetic",
-        "currency": "USD"
+        "currency": "USD",
+        "baseline": 42.5,
+        "baselineSince": "2026-10-29T12:00:00.123456789Z",
+        "observedAt": "2026-10-29T12:00:00.123456789Z",
+        "displayUntil": "2026-10-29T12:00:00.123456789Z"
       },
       "valueState": "current",
       "observedAt": "2026-10-29T12:00:00.123456789Z",
@@ -120,7 +126,37 @@
           "resetsAt": "2026-10-29T12:00:00.123456789Z",
           "observedAt": "2026-10-29T12:00:00.123456789Z",
           "current": false,
-          "validUntil": "2026-10-29T12:00:00.123456789Z"
+          "validUntil": "2026-10-29T12:00:00.123456789Z",
+          "displayUntil": "2026-10-29T12:00:00.123456789Z",
+          "displayEnds": "reset",
+          "nextChangeAt": "2026-10-29T12:00:00.123456789Z"
+        }
+      ],
+      "nextChangeAt": "2026-10-29T12:00:00.123456789Z",
+      "quotaDisplay": [
+        {
+          "from": "2026-10-29T12:00:00Z",
+          "state": "runs_out",
+          "available": true,
+          "payAsYouGo": false,
+          "readingUsable": true,
+          "order": "00812500000000040.00",
+          "limitingWindowId": "weekly",
+          "tightestWindowId": "weekly",
+          "cells": [
+            {},
+            {
+              "windowId": "weekly",
+              "scoped": true
+            }
+          ],
+          "windows": [
+            {
+              "id": "weekly",
+              "state": "runs_out",
+              "runsOutAt": "2026-10-29T12:00:00Z"
+            }
+          ]
         }
       ]
     }
@@ -153,5 +189,31 @@
         }
       }
     }
-  }
+  },
+  "quotaDisplay": [
+    {
+      "from": "2026-10-29T12:00:00Z",
+      "state": "runs_out",
+      "available": true,
+      "payAsYouGo": false,
+      "readingUsable": true,
+      "order": "00812500000000040.00",
+      "limitingWindowId": "weekly",
+      "tightestWindowId": "weekly",
+      "cells": [
+        {},
+        {
+          "windowId": "weekly",
+          "scoped": true
+        }
+      ],
+      "windows": [
+        {
+          "id": "weekly",
+          "state": "runs_out",
+          "runsOutAt": "2026-10-29T12:00:00Z"
+        }
+      ]
+    }
+  ]
 }

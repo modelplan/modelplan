@@ -279,8 +279,12 @@ func TestG320ReviewUnavailableRuntimeKeepsLocalFallback(t *testing.T) {
 			if err := RefreshCodexAccount(context.Background(), cache, bin, acctNow.Add(-time.Minute)); err != nil {
 				t.Fatal(err)
 			}
-			if s := loadAccount(cache); s == nil || s.Status != "ok" {
-				t.Fatalf("fixture must leave a successful recent runtime reading: %+v", s)
+			wantStatus := "ok"
+			if tc.name == "no_runtime_windows" {
+				wantStatus = "error" // D692 treats an empty answer as a failed observation.
+			}
+			if s := loadAccount(cache); s == nil || s.Status != wantStatus {
+				t.Fatalf("last runtime attempt = %+v, want %s", s, wantStatus)
 			}
 			tc.after(t)
 			if CodexRuntimeAvailable(cache, consent.Capture(), acctNow) {

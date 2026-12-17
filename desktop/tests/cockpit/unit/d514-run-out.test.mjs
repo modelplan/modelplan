@@ -39,7 +39,7 @@ test('D514 the clock form (接下来, the calendar): a time of day, zh and en',(
 test('D514 one colour: the tone is the red status ink, the same as the native critical tone; red text under 18 px is #ff5f5f (D519)',()=>{
  assert.equal(RUN_OUT_TONE,'crit');
  assert.equal(RUN_OUT_TEXT_COLOUR,fixture.textColour);assert.equal(RUN_OUT_TEXT_COLOUR,'#ff5f5f');
- const css=readFileSync(new URL('../../../cockpit/prototype/prototype-theme.css',import.meta.url),'utf8');
+ const css=readFileSync(new URL('../../../cockpit/prototype/prototype-tokens.css',import.meta.url),'utf8');
  assert.match(css,/--st-crit-text:#ff5f5f/);assert.match(css,/--st-low:#ef4444/,'bars, rings and the lamp keep #ef4444');
  assert.equal(fixture.tone,'critical');
 });
@@ -56,11 +56,11 @@ test('D514 the tables, the alert sentence and the cell hover all take the words 
  assert.equal(s.text.en,'Codex Weekly 14% · est. out in 20h35 · resets in 1d17h');
 });
 
-for(const [lang,text] of [['en','est. out in 20h35'],['zh-CN','预计 20h35 后用完']])test('D514 the cell says the estimate exactly once, in red, and only when it runs out before the reset ('+lang+')',()=>{
+for(const [lang,text] of [['en','est. out in 20h35'],['zh-CN','预计 20h35 后用完']])test('D514 the cell says the estimate exactly once, in amber (D667), and only when it runs out before the reset ('+lang+')',()=>{
  const out=view([account('a',[win('5h',60,null),win('week',60,2460,{trend:-1,runOutMin:1235})],{runOutMin:1235})],lang);
  const est=estimateLines(out).filter(l=>l.full===text);
  assert.equal(est.length,1,'once');
- assert.match(est[0].cls,/\bcrit\b/);assert.doesNotMatch(est[0].cls,/\bwarn\b/);
+ assert.match(est[0].cls,/\bwarn\b/);assert.doesNotMatch(est[0].cls,/\bcrit\b/);
  // no run-out (the window lasts to the reset): no estimate line at all (D522)
  const calm=view([account('a',[win('5h',60,null),win('week',60,2460,{lasts:true})])],lang);
  assert.equal(estimateLines(calm).filter(l=>l.full===text).length,0);

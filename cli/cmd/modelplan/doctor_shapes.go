@@ -18,6 +18,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/publication"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/shapecapture"
+	"github.com/modelplan/modelplan/cli/internal/speed"
 	"github.com/modelplan/modelplan/cli/internal/store"
 )
 
@@ -66,6 +67,9 @@ func shapesHistoryRefused(tool string) bool {
 	ct, ok := shapesHistoryTool[tool]
 	if !ok {
 		return false
+	}
+	if speed.Off() {
+		return true // MODELPLAN_HISTORY=off: the app's history path never ingests, so sampling needs a yes
 	}
 	a := consent.Capture()
 	return a.Mode() == consent.Off || !a.Allows(ct, consent.Local)

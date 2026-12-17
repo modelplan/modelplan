@@ -1,1 +1,0 @@
-Cockpit Overview redesign (D536): a fixed 30 px alert slot ("No alerts" when empty), a one-baseline totals row, a full-width chart with a label under every day and a date under every 7th at 30 days, and one bottom key row on every page (range key always in the middle, also on Calendar, Models and Where).

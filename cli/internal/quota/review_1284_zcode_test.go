@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -37,7 +38,17 @@ func review1284Edit(t *testing.T, dir, name string, edit func(map[string]any)) {
 	if err := os.WriteFile(path, out, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// The projection's memo keys a file by size, mtime and mode. An edit that keeps the size (one
+	// subject swapped for another of the same length) inside one filesystem timestamp tick (coarse,
+	// ~4 ms on Linux, so it depends on machine load) would look unchanged. Give every edit its own
+	// mtime, as ZCode's real rewrites have.
+	mtime := time.Unix(1_700_000_000+review1284Mtime.Add(1), 0)
+	if err := os.Chtimes(path, mtime, mtime); err != nil {
+		t.Fatal(err)
+	}
 }
+
+var review1284Mtime atomic.Int64
 
 func review1284Shown(t *testing.T, cache string, at time.Time) bool {
 	t.Helper()
@@ -148,8 +159,8 @@ func TestReview1284StartPlanSubject(t *testing.T) {
 
 // A Keychain-bound (enc:v2:os) store opens only inside a read. The read records which account its
 // sealed values name, so later projections keep the reading through rewrites that keep them; a
-// reseal the projection cannot open holds the reading back until a read settles it, and that read
-// files the result under the same account.
+// reseal the projection cannot open keeps the reading, marked stale, until the read that is due at
+// once settles it (b8-owner-61), and that read files the result under the same account.
 func TestReview1284KeychainStoreResolvedByRead(t *testing.T) {
 	isolateHome(t)
 	t.Setenv("Z_AI_API_KEY", "")
@@ -183,8 +194,14 @@ func TestReview1284KeychainStoreResolvedByRead(t *testing.T) {
 		profile, _ := json.Marshal(map[string]any{"user_id": zcodeIdentityCanary})
 		m["oauth:zai:user_info"] = zcodeTestEncryptV2(t, string(profile), key)
 	})
-	if review1284Shown(t, cache, now.Add(2*time.Minute)) {
-		t.Fatal("an unopened reseal was trusted as the same account")
+	// b8-owner-61 (2), after Pulse UsageCache: an unopened reseal proves no other account, so the last
+	// reading stays, marked stale (never current), and a read is due at once to settle the account.
+	held, _, _ := zcodeReport(t, cache, now.Add(2*time.Minute))
+	if a := zcodeAccount(held); a == nil || len(a.Windows) == 0 || !a.retained {
+		t.Fatalf("an unopened reseal dropped the reading or showed it as current: %+v", a)
+	}
+	if !zcodeGenerationRetryDue(ProductionPathsWithAdmission(cache, "1.0.0", consent.Capture()), now.Add(2*time.Minute)) {
+		t.Fatal("the reseal did not make a read due at once")
 	}
 	refresh(now.Add(20 * time.Minute))
 	if !review1284Shown(t, cache, now.Add(21*time.Minute)) || z.calls.Load() != 2 {
@@ -290,12 +307,12 @@ func TestReview1284ReadOfAnotherAccountIsRejected(t *testing.T) {
 	if code != "" {
 		t.Fatalf("read: %s", code)
 	}
-	if gen, same := g.ConfigSource.Resolved(login); same || gen == "" {
+	if gen, _, same := g.ConfigSource.Resolved(login); same || gen == "" {
 		t.Fatalf("a read of account B was accepted for a grant built for A (gen %q)", gen)
 	}
 	writeZCodeLogin(t, home, zcodeFixture{family: "zai", kind: "individual-coding-plan", accountKey: true})
 	login, _ = readZCodeLogin(context.Background(), dir, keychain, time.Now())
-	if _, same := g.ConfigSource.Resolved(login); !same {
+	if _, _, same := g.ConfigSource.Resolved(login); !same {
 		t.Fatal("a read of the admitted account was rejected")
 	}
 }

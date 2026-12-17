@@ -34,7 +34,15 @@
       "route": "self-hosted",
       "via": "runs-on",
       "reason": "owner compile pool (D486); hosted overflow is the separate compile-hosted job",
-      "snapshot": "d04586c6a7223af3"
+      "snapshot": "84ce970573c26540"
+    },
+    {
+      "workflow": "mac-compile.yml",
+      "job": "seed",
+      "route": "self-hosted",
+      "via": "runs-on",
+      "reason": "the build seed lives on the runner that wrote it; one leg per runner slot label",
+      "snapshot": "4ae7464dd759a2d8"
     },
     {
       "workflow": "desktop.yml",
@@ -65,7 +73,7 @@
       "job": "transport",
       "route": "hosted",
       "via": "trusted-mac",
-      "os": "matrix-macos-15",
+      "os": "macos-15",
       "reason": "D512: owner Mac queued up to 82 min (21 min median run); hosted ran 4 of 4 green in 3 to 5 min"
     },
     {
@@ -73,7 +81,7 @@
       "job": "sequences",
       "route": "hosted",
       "via": "trusted-mac",
-      "os": "matrix-macos-15",
+      "os": "macos-15",
       "reason": "D512: owner Mac queued up to 281 min; hosted ran 4 of 4 green in 1 to 2 min"
     }
   ]

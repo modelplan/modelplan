@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import Foundation
+import ModelPlanDock
 import ModelPlanWire
 
 public enum EngineRowsEventState:Equatable,Sendable {
@@ -86,6 +87,27 @@ public enum EngineRowsEventDecoder {
 }
 
 extension EngineResetEvent {
+    /// The news-clock id and anchor of this event at `now` (b8-owner-65: an announcement's due phase).
+    public func newsIdentity(at now: Date) -> (id: String, anchor: Date) {
+        DockNewsClock.identity(eventID: id, status: status, publishedAt: publishedAt, confirmedAt: confirmedAt,
+                               scheduledThrough: scheduledThrough, at: now)
+    }
+    /// b8-owner-65: when an announced direct reset is scheduled, for the card's "接下来" block; nil for a reset credit,
+    /// a confirmed event, a date-only schedule (the calendar shows it all day) or no schedule. A deadline is its own
+    /// time ("before"); a window starts at its start; an approximate time is its middle.
+    public var scheduledResetFact: DockNextFact? {
+        guard status == "announced", !isResetCredit, let from = scheduledFrom, let through = scheduledThrough,
+              let precision = schedulePrecision, from <= through else { return nil }
+        switch precision {
+        case "deadline": return DockNextFact(kind: .officialReset, at: through, byDeadline: true)
+        case "window": return DockNextFact(kind: .officialReset, at: from)
+        case "approximate": return DockNextFact(kind: .officialReset, at: from.addingTimeInterval(through.timeIntervalSince(from) / 2))
+        default: return nil
+        }
+    }
+}
+
+extension EngineResetEvent {
     /// DOCK-3.7-03 / C19 (D474, macrev2-1289-4 round 4): evidence that this account's quota really restarted after the
     /// confirmation, the one rule the widget shares with the cockpit (`newsRetired` in news-clock.ts): a current reading
     /// of a current window LONGER than five hours, whose reset is still ahead, and whose current cycle (its reset minus its
@@ -97,6 +119,19 @@ extension EngineResetEvent {
     public static let restartSkew: TimeInterval = 60
     /// Windows of this length or shorter never prove a reset (the cockpit's `span<=18000`).
     public static let restartMinimumWindow: Int64 = 18000
+    /// Reset lifecycle (design-audit-1202; the cockpit's NEWS_PENDING_RETIRE_MS and NEWS_UNDATED_RETIRE_MS): a dated
+    /// announcement is kept 24 h past the end of its window (awaiting confirmation), an undated one 48 h after publication.
+    public static let pendingRetention: TimeInterval = 24 * 3600
+    public static let undatedRetention: TimeInterval = 48 * 3600
+    public func pendingRetired(at now: Date) -> Bool {
+        guard status == "announced" else { return false }
+        // A10: a date-only window ends with that whole day (a date makes no midnight), as the cockpit's pendingBound.
+        if let through = scheduledThrough {
+            let end = schedulePrecision == "date" ? through.addingTimeInterval(24 * 3600) : through
+            return now >= end.addingTimeInterval(Self.pendingRetention)
+        }
+        return now >= publishedAt.addingTimeInterval(Self.undatedRetention)
+    }
     public func restartedReading(in account: RowsAccount, at now: Date) -> Bool {
         guard !isResetCredit, account.valueState == .current else { return false }
         let confirmed = confirmedAt ?? publishedAt

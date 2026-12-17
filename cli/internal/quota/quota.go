@@ -12,8 +12,8 @@ package quota
 import (
 	"encoding/json"
 	"github.com/modelplan/modelplan/cli/internal/consent"
-	"github.com/modelplan/modelplan/cli/internal/logindex"
 	"github.com/modelplan/modelplan/cli/internal/localusage"
+	"github.com/modelplan/modelplan/cli/internal/logindex"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"math"
 	"os"
@@ -31,6 +31,8 @@ type RequestUsage struct {
 	Remaining *int64 `json:"remaining,omitempty"` // independently reported; never inferred as a limit
 	Unlimited bool   `json:"unlimited,omitempty"`
 	Reason    string `json:"reason,omitempty"`
+	// Over: requests made beyond the allowance (used minus limit), reported honestly instead of a percent above 100.
+	Over *float64 `json:"over,omitempty"` // a fractional overage (SDK Double) keeps its precision
 }
 
 // Window is one usage window as last observed, plus values derived at evaluation time.
@@ -54,31 +56,44 @@ func (w *Window) evalRequests(now time.Time) {
 }
 
 type Window struct {
-	Origin string `json:"-"`
+	Disabled bool   `json:"disabled,omitempty"` // The provider explicitly disabled this window.
+	Origin   string `json:"-"`
+	// savedLogin: the reading came by Codex's saved sign-in (codex.account_usage.saved_login), so
+	// what the derived ledgers keep of it goes when that scope is forgotten (AUD-01). Memory only.
+	savedLogin         bool
+	scopedCodexRuntime bool
 	// ModelIDs records explicit provider scope; nil means plan-wide.
 	ModelIDs []string `json:"modelIds,omitempty"`
 	// ScopeName is the provider's own name for an unreviewed model scope (Claude), already reduced to
 	// safe characters. The rows layer shows it as the label of an unknown-scoped extra window.
 	ScopeName string `json:"scopeName,omitempty"`
+	// OtherModel marks a per-model quota whose model has no reviewed name (G8): the row labels it "Other model",
+	// numbered when an account has two or more. No provider text is kept for it.
+	OtherModel bool `json:"otherModel,omitempty"`
 	// ScopeKnown distinguishes fresh plan-wide windows from older cached records.
-	ScopeKnown    bool       `json:"scopeKnown,omitempty"`
-	Kind          string     `json:"kind"` // five_hour | weekly | monthly | spend | unknown
-	Limit         string     `json:"limit,omitempty"`
-	UsedPercent   *float64   `json:"usedPercent"`
-	WindowMinutes int        `json:"windowMinutes,omitempty"`
-	ResetsAt      *time.Time `json:"resetsAt"`
-	ResetMode     string     `json:"resetMode,omitempty"` // fixed | rolling | unknown; harness windows are fixed
-	ObservedAt    time.Time  `json:"observedAt"`
-	UsedUSD       *float64   `json:"usedUsd,omitempty"`
-	LimitUSD      *float64   `json:"limitUsd,omitempty"`
+	ScopeKnown    bool     `json:"scopeKnown,omitempty"`
+	Kind          string   `json:"kind"` // five_hour | weekly | monthly | spend | unknown
+	Limit         string   `json:"limit,omitempty"`
+	UsedPercent   *float64 `json:"usedPercent"`
+	WindowMinutes int      `json:"windowMinutes,omitempty"`
+	// DurationUnreported keeps WindowMinutes as a sort key when cycle length is unknown.
+	DurationUnreported bool       `json:"durationUnreported,omitempty"`
+	ResetsAt           *time.Time `json:"resetsAt"`
+	ResetMode          string     `json:"resetMode,omitempty"` // fixed | rolling | unknown; harness windows are fixed
+	ObservedAt         time.Time  `json:"observedAt"`
+	UsedUSD            *float64   `json:"usedUsd,omitempty"`
+	LimitUSD           *float64   `json:"limitUsd,omitempty"`
 
-	Requests         *RequestUsage `json:"requests,omitempty"`
+	Requests *RequestUsage `json:"requests,omitempty"`
+	// OverageAllowed: the provider states whether use may continue past this limit (Copilot overage). Nil when
+	// it does not say, and then 100% still reads as spent. When true, 100% is "full", not "exhausted".
+	OverageAllowed   *bool `json:"overageAllowed,omitempty"`
 	observedRequests *RequestUsage
 
 	RemainingPercent *float64 `json:"remainingPercent"`
 	ResetsInMinutes  *int     `json:"resetsInMinutes"`
 	ElapsedPercent   *float64 `json:"elapsedPercent"`   // share of the window already elapsed
-	ProjectedPercent *float64 `json:"projectedPercent"` // share used at reset if the current pace holds
+	ProjectedPercent *float64 `json:"projectedPercent"` // share used at reset at the cycle-average pace
 	AgeMinutes       *int     `json:"ageMinutes"`
 	// Stale: this window's reading is older than ObservationFreshness; do not report it as current.
 	Stale bool `json:"stale,omitempty"`
@@ -89,10 +104,11 @@ type Window struct {
 	// (or at any time when the reset is unknown).
 	RunsOutInMinutes *int   `json:"runsOutInMinutes"`
 	UnknownReason    string `json:"unknownReason,omitempty"` // reset_passed: awaiting a reading of the new cycle
-	Pace             string `json:"pace"`                    // exhausted | tight | on_track | surplus | reset_passed | unknown
+	Pace             string `json:"pace"`                    // exhausted | full | tight | on_track | surplus | reset_passed | unknown
 
 	observedUsedPercent *float64 // retained only in memory for clock-independent snapshot revisions
 	observedUsedUSD     *float64
+	recentRateExact     float64  // the unrounded rate used by both recent run-out views
 	recent              []Sample // earlier readings of this window in its current cycle, oldest first
 	// cycleStart: with no reset time, the first reading after a drop that stood for an unseen
 	// reset. Readings before it belong to an earlier cycle, whichever history merge brings them back.
@@ -137,6 +153,10 @@ const (
 	recentMinRise = 2.0
 )
 
+// PaceMargin is how many points allowance left must lead or trail the share of time left before
+// a window is called surplus or tight.
+const PaceMargin = 5.0
+
 // RunsOutTight: a run-out at the recent rate within this many minutes, before the reset (or with
 // no reset known), makes a window tight.
 const RunsOutTight = 180
@@ -174,27 +194,51 @@ type Credits struct {
 	Unit       string    `json:"unit,omitempty"`     // money | credits; absent for legacy readings
 	ObservedAt time.Time `json:"observedAt"`
 	AgeMinutes *int      `json:"ageMinutes,omitempty"`
+	// DeepSeek (D543; the fields follow the reply that deepseek.go reads): the prepaid balance is money and nothing else.
+	// Granted and ToppedUp split Balance; Peak is the highest balance seen since it last rose (the ring's
+	// "since top-up" basis, never a guess), PeakSince when that was seen; Exhausted is the vendor's own
+	// is_available=false; Wallets lists every currency the account holds (Balance is the chosen one).
+	Granted   *float64   `json:"grantedBalance,omitempty"`
+	ToppedUp  *float64   `json:"toppedUpBalance,omitempty"`
+	Peak      *float64   `json:"peakBalance,omitempty"`
+	PeakSince *time.Time `json:"peakSince,omitempty"`
+	Exhausted bool       `json:"exhausted,omitempty"`
+	Wallets   []Wallet   `json:"wallets,omitempty"`
+}
+
+// Wallet is one currency's money in a multi-currency prepaid account.
+type Wallet struct {
+	Currency string   `json:"currency"`
+	Balance  float64  `json:"balance"`
+	Granted  *float64 `json:"grantedBalance,omitempty"`
+	ToppedUp *float64 `json:"toppedUpBalance,omitempty"`
 }
 
 // CreditsFresh: a balance read this recently is quoted without its age.
 const CreditsFresh = 15 * time.Minute
 
+var plainBalance = regexp.MustCompile(`^(?:\d+(?:\.\d+)?|\.\d+)$`)
+
 // creditsFrom: has, unlimited and balance as sent (a decimal string, a number or null). Nil
 // when the account has no credits.
 func creditsFrom(has, unlimited bool, balance json.RawMessage, at time.Time) *Credits {
-	if !has && !unlimited {
-		return nil
-	}
 	// Codex's usage credits are credits (owner bad case 2026-11-28): without the unit the card's
 	// reserve row repeated its own label ("储备 储备 1,865"). CodexBar a26ca57b5
 	// Sources/CodexBarCore/UsageFetcher.swift:1508-1512 shows the balance as credits.
 	c := &Credits{Unlimited: unlimited, Unit: "credits", ObservedAt: at.UTC()}
 	raw := strings.Trim(strings.TrimSpace(string(balance)), `"`)
-	if v, err := strconv.ParseFloat(raw, 64); err == nil && v >= 0 && v < 1e12 {
-		c.Balance = &v
+	// Token Monitor@e154726c: only a plain non-negative decimal is a balance (no exponent, hex or sign).
+	if plainBalance.MatchString(raw) {
+		if v, err := strconv.ParseFloat(raw, 64); err == nil && v < 1e12 {
+			c.Balance = &v
+		}
 	}
 	if c.Balance == nil && !unlimited {
 		return nil // credits with no figure tell the user nothing they can check
+	}
+	// An unflagged zero is no wallet; a positive balance is one even when the flag is missing.
+	if !has && !unlimited && *c.Balance <= 0 {
+		return nil
 	}
 	return c
 }
@@ -204,19 +248,27 @@ type Account struct {
 	ResetCards *rows.ResetCards `json:"-"`
 	// ReportedModels (D98): model ids the tool itself lists for this account (Codex model/list), native ids as
 	// the harness names them. Internal: it reaches the cockpit wire mapped to published ids, not this JSON.
-	ReportedModels []string  `json:"-"`
-	Beta           bool      `json:"beta,omitempty"` // reader has not completed real-account verification
-	Source         string    `json:"source"`         // claude-code | codex | user | codexbar:<provider>
-	Plan           string    `json:"plan,omitempty"`
-	Region         string    `json:"region,omitempty"`
-	Generation     string    `json:"generation,omitempty"` // user: the plan's metering generation, as declared
-	ObservedAt     time.Time `json:"observedAt"`
-	Stale          bool      `json:"stale"`
+	ReportedModels   []string  `json:"-"`
+	Beta             bool      `json:"beta,omitempty"` // reader has not completed real-account verification
+	Source           string    `json:"source"`         // claude-code | codex | user | codexbar:<provider>
+	Plan             string    `json:"plan,omitempty"`
+	DeclaredPlanName string    `json:"-"` // optional local.json display text, never a matching key
+	Region           string    `json:"region,omitempty"`
+	Generation       string    `json:"generation,omitempty"` // user: the plan's metering generation, as declared
+	ObservedAt       time.Time `json:"observedAt"`
+	Stale            bool      `json:"stale"`
 	// retained: the newest reading is one kept after a failed refresh; stale until a refresh succeeds.
 	retained bool
-	Harness  *Harness `json:"harness,omitempty"`
-	Windows  []Window `json:"windows"`
-	Cards    []Card   `json:"cards,omitempty"`
+	// sourceDetail: the finer lane of the route for the label ("cli": the tool's own CLI answered); never identity.
+	sourceDetail string
+	// Expiry evidence for rows survives pruning and is internal to the report.
+	expiredQuotaReading bool
+	Harness             *Harness `json:"harness,omitempty"`
+	Windows             []Window `json:"windows"`
+	// RevisionWindows preserves the source facts behind clock-projected Windows.
+	// Snapshot revisions use these to remain stable when a reset hides a window.
+	RevisionWindows []Window `json:"-"`
+	Cards           []Card   `json:"cards,omitempty"`
 	// Subscription: the account the windows belong to, when a reader saw it (identity.go).
 	Subscription *Binding `json:"subscription,omitempty"`
 	// Credits: the account's usage credits (Codex: bought or granted), which the harness draws on
@@ -314,11 +366,21 @@ type Report struct {
 	EvaluatedAt       time.Time      `json:"evaluatedAt"`
 	Accounts          []Account      `json:"accounts"`
 	Sources           []SourceStatus `json:"sources"`
+	// RevisionAccounts preserves raw reader facts when a clock-only projection hides
+	// the entire account from the displayed report.
+	RevisionAccounts []Account `json:"-"`
+	// RevisionSources preserves source statuses hidden by clock-only projection.
+	RevisionSources []SourceStatus `json:"-"`
+	// Accounts whose last displayable reading was pruned from the legacy report.
+	expiredAccounts []Account
 	// Refresh: what `quota --refresh-account` did, so old figures never pass for a fresh reading.
 	Refresh *AccountRefresh `json:"refresh,omitempty"`
 	Note    string          `json:"note"`
 
 	ZaiSubscriptionEstablished bool `json:"-"` // local presentation evidence, independent of quota values
+	// Established (b8-owner-61): per tool, the identity an established subscription keeps while it has
+	// no reading (rows.Input.Established). Local presentation evidence only.
+	Established map[string]rows.Established `json:"-"`
 }
 
 const note = "Local observations only, read from files on this machine; never sent anywhere. Percentages are the harness's own usage meters, not token or task counts. Pace and headroom are estimates that assume the recent rate of use continues."
@@ -349,7 +411,15 @@ type Paths struct {
 	ZCodeKeychainPending        string                    // D380: ZCode's Keychain-bound sign-in awaits the Keychain choice ("unset" | "denied")
 	ZCodeLoginConsent           bool                      // ZCode's sign-in is there but its saved-login scope is undecided (D369)
 	ZCodeLoginDenied            bool                      // ZCode's sign-in is there but the user denied its saved-login scope
-	eraseGuard                  consent.EraseGuard        // retry erasure fence, checked under the reader lock (macrevb-1218-5)
+	// ZCodeLoginRoute (b8-owner-61, doctor only): which branch of applyZCodeLogin decided the sign-in
+	// route, a fixed name ("selected", "login_file_missing:setting.json", "login_stamp_unkeyed", ...).
+	// "selected_unresolved": selected, but the projection could not name the account of the sealed
+	// (Keychain-bound) store, so it waits for a read to settle it.
+	ZCodeLoginRoute string
+	// ZCodeLoginSkipped: the fixed error code an established ZCode subscription reports when the
+	// sign-in route was skipped for this projection (file_missing, file_unreadable, other); "" otherwise.
+	ZCodeLoginSkipped string
+	eraseGuard        consent.EraseGuard // retry erasure fence, checked under the reader lock (macrevb-1218-5)
 }
 
 // Read gathers every available source and evaluates it at now.
@@ -371,6 +441,162 @@ func Read(p Paths, now time.Time) Report {
 		Evaluate(&r.Accounts[i], now)
 	}
 	return r
+}
+
+// QuotaWindowKeep bounds cached quota, independently of the shorter period
+// during which a reading is fresh. A window can expire earlier at its own reset.
+const QuotaWindowKeep = 24 * time.Hour
+
+// viaKeepsQuota: the producers whose cached windows live under QuotaWindowKeep.
+func viaKeepsQuota(via string) bool {
+	switch via {
+	case "native", "codex-account", "codexbar":
+		return true
+	}
+	return false
+}
+
+// retentionCeiling (Q1) is the instant a reading observed at at stops being shown; nil when unknown.
+// The rows projection takes the earlier of it and the window's reset as the display deadline.
+func retentionCeiling(at time.Time) *time.Time {
+	if at.IsZero() {
+		return nil
+	}
+	until := at.Add(QuotaWindowKeep).UTC()
+	return &until
+}
+
+func quotaWindowObservedAt(w Window, fallback time.Time) time.Time {
+	if w.ObservedAt.IsZero() {
+		return fallback // Older captures may stamp only the account envelope.
+	}
+	return w.ObservedAt
+}
+
+func withinQuotaWindow(w Window, fallback, now time.Time) bool {
+	at := quotaWindowObservedAt(w, fallback)
+	return (at.IsZero() || now.Before(at.Add(QuotaWindowKeep))) &&
+		(w.ResetsAt == nil || w.ResetsAt.After(now))
+}
+
+func visibleQuotaWindows(windows []Window, observedAt, now time.Time) []Window {
+	var visible []Window
+	for _, w := range windows {
+		if withinQuotaWindow(w, observedAt, now) {
+			visible = append(visible, w)
+		}
+	}
+	return visible
+}
+
+// expiredQuotaWindows reports clock withdrawal of a previously usable plan-wide percentage meter.
+func expiredQuotaWindows(windows []Window, observedAt, now time.Time, pool string, keep bool) bool {
+	for _, w := range windows {
+		if w.ModelIDs != nil {
+			continue
+		}
+		if key := windowPool(pool, w.Limit); key != "" && key != "main" {
+			continue
+		}
+		at := quotaWindowObservedAt(w, observedAt)
+		if at.IsZero() || at.After(now) {
+			continue
+		}
+		reset := false
+		if w.ResetsAt != nil && !w.ResetsAt.IsZero() {
+			if !w.ResetsAt.After(at) {
+				continue // The window had already reset when it was read.
+			}
+			reset = !w.ResetsAt.After(now)
+		}
+		if !reset && (!keep || now.Before(at.Add(QuotaWindowKeep))) {
+			continue
+		}
+		used := w.UsedPercent
+		if w.UnknownReason == "reset_passed" {
+			used = w.observedUsedPercent
+		}
+		if finite(used, 0, 1000) != nil {
+			return true
+		}
+	}
+	return false
+}
+
+type displayReading struct {
+	windows    []Window
+	lastGoodAt time.Time
+	stale      bool
+	reason     string
+}
+
+type displayAttempt struct {
+	ok         bool
+	code       string
+	windows    []Window // A balance-only answer supplies no windows.
+	observedAt time.Time
+}
+
+type displayBoundary struct {
+	accountChanged bool
+	consentRevoked bool
+	signedOut      bool
+}
+
+// decideDisplay reconciles windows for a single admitted subscription. Window
+// values and clocks travel together so a failed read cannot renew the old data.
+func decideDisplay(previous displayReading, attempt displayAttempt, now time.Time, boundary displayBoundary) displayReading {
+	if boundary.consentRevoked || boundary.signedOut {
+		return displayReading{}
+	}
+	if boundary.accountChanged {
+		previous = displayReading{}
+	}
+	current := displayReading{lastGoodAt: previous.lastGoodAt, reason: attempt.code}
+	for _, window := range previous.windows {
+		if displayWindowCurrent(window, previous.lastGoodAt, now) {
+			window.ObservedAt = quotaWindowObservedAt(window, previous.lastGoodAt)
+			current.windows = append(current.windows, window)
+		}
+	}
+	if attempt.ok && !attempt.observedAt.Before(previous.lastGoodAt) {
+		for _, window := range attempt.windows {
+			if !displayWindowCurrent(window, attempt.observedAt, now) {
+				continue
+			}
+			window.ObservedAt = quotaWindowObservedAt(window, attempt.observedAt)
+			replaced := false
+			for i, old := range current.windows {
+				if old.Kind == window.Kind && old.Limit == window.Limit && old.WindowMinutes == window.WindowMinutes {
+					current.windows[i] = window
+					replaced = true
+					break
+				}
+			}
+			if !replaced {
+				current.windows = append(current.windows, window)
+			}
+			current.lastGoodAt = attempt.observedAt
+		}
+	}
+	current.stale = len(current.windows) > 0 && (current.lastGoodAt.Equal(previous.lastGoodAt) ||
+		now.Sub(current.lastGoodAt) > staleAfter)
+	if len(current.windows) == 0 {
+		current.lastGoodAt = time.Time{}
+	}
+	return current
+}
+
+func displayWindowCurrent(window Window, observedAt, now time.Time) bool {
+	return hasQuotaFact(window) && withinQuotaWindow(window, observedAt, now)
+}
+
+func hasQuotaFact(window Window) bool {
+	if finite(window.UsedPercent, 0, 1000) != nil || finite(window.UsedUSD, 0, 1e9) != nil {
+		return true
+	}
+	r := window.Requests
+	return r != nil && (r.Unlimited || r.Limit != nil || r.Used != nil || r.Remaining != nil)
 }
 
 // Evaluate fills the derived fields and the account's headroom.
@@ -407,7 +633,13 @@ func Boundaries(a *Account) []time.Time {
 	}
 	for i := range a.Windows {
 		w := &a.Windows[i]
+		if hasQuotaFact(*w) && !w.ObservedAt.IsZero() && viaKeepsQuota(a.Via) {
+			out = append(out, w.ObservedAt.Add(QuotaWindowKeep))
+		}
 		if w.UsedPercent == nil {
+			if hasQuotaFact(*w) && w.ResetsAt != nil {
+				out = append(out, *w.ResetsAt)
+			}
 			continue
 		}
 		// The reading's own freshness expires with or without a reset time: its recent rate (and a
@@ -423,7 +655,7 @@ func Boundaries(a *Account) []time.Time {
 		if length == 0 {
 			length = defaultMinutes[w.Kind]
 		}
-		if length == 0 || w.ResetMode == "rolling" {
+		if length == 0 || w.DurationUnreported || w.ResetMode == "rolling" {
 			continue
 		}
 		used := *w.UsedPercent
@@ -453,7 +685,7 @@ func evalWindow(w *Window, now time.Time) {
 	}
 	w.UnknownReason = ""
 	w.RemainingPercent, w.ResetsInMinutes, w.ElapsedPercent, w.ProjectedPercent, w.AgeMinutes = nil, nil, nil, nil, nil
-	w.RecentPercentPerHour, w.RunsOutInMinutes = nil, nil
+	w.RecentPercentPerHour, w.RunsOutInMinutes, w.recentRateExact = nil, nil, 0
 	if !w.ObservedAt.IsZero() {
 		age := int(math.Max(0, now.Sub(w.ObservedAt).Minutes()))
 		w.AgeMinutes = &age
@@ -483,9 +715,12 @@ func evalWindow(w *Window, now time.Time) {
 	}
 	if used >= 100 {
 		w.Pace = "exhausted"
+		if w.OverageAllowed != nil && *w.OverageAllowed {
+			w.Pace = "full" // Pulse b22fcc3: a limit that may run over is full at 100%, not spent
+		}
 		return
 	}
-	if w.ResetsAt == nil || w.WindowMinutes == 0 || w.ResetMode == "rolling" {
+	if w.ResetsAt == nil || w.WindowMinutes == 0 || w.DurationUnreported || w.ResetMode == "rolling" {
 		if w.ResetsAt == nil {
 			// No reset to beat: the burn rate alone forecasts the run-out (CKP-ENG-26, D277).
 			recentRate(w, now)
@@ -499,18 +734,23 @@ func evalWindow(w *Window, now time.Time) {
 	left := float64(*w.ResetsInMinutes)
 	elapsed := math.Max(0, math.Min(1, 1-left/length))
 	w.ElapsedPercent = round1(elapsed * 100)
-	if elapsed >= 0.1 {
+	// D539: half a window already spent is meaningful even before 10% of its clock has elapsed.
+	if elapsed > 0 && (elapsed >= 0.1 || used >= 50) {
 		w.ProjectedPercent = round1(used / elapsed)
 	}
 	recentRate(w, now)
+	// One measure: allowance left against time left in the window (usage runs ahead of or behind
+	// time). Tight needs the window to be underway (a fifth of it gone or half used), or a recent
+	// burst that runs it out within three hours, before the reset, whatever the average. A burst
+	// that runs it out later never makes it surplus. A nearly full window is not tight while
+	// less of it remains to wait: 8% left with 6% of the week to go is on track.
+	rem, timeLeft := 100-used, left/length*100
 	switch {
-	// Early in a window the projection is noisy, so it alone decides only after a fifth of it; a
-	// window already half used that is on pace to run out is tight however early it is. A recent
-	// burst that runs it out within three hours, before the reset, is tight whatever the average.
-	case used >= 90 || (w.ProjectedPercent != nil && *w.ProjectedPercent > 100 && (elapsed >= 0.2 || used >= 50)) ||
-		(w.RunsOutInMinutes != nil && *w.RunsOutInMinutes <= RunsOutTight):
+	case (rem < timeLeft-PaceMargin && (elapsed >= 0.2 || used >= 50)) ||
+		(w.RunsOutInMinutes != nil && *w.RunsOutInMinutes <= RunsOutTight) ||
+		(rem < 10 && rem < timeLeft):
 		w.Pace = "tight"
-	case 100-used >= 30 && (left <= length*0.25 || (w.ProjectedPercent != nil && *w.ProjectedPercent <= 60 && elapsed >= 0.5)):
+	case w.RunsOutInMinutes == nil && rem >= timeLeft+PaceMargin && rem >= 5:
 		w.Pace = "surplus"
 	default:
 		w.Pace = "on_track"
@@ -540,7 +780,7 @@ func recentRate(w *Window, now time.Time) {
 		return
 	}
 	rate := rise / span.Hours()
-	w.RecentPercentPerHour = round1(rate)
+	w.RecentPercentPerHour, w.recentRateExact = round1(rate), rate
 	if rise < recentMinRise || *w.UsedPercent >= 100 || (w.ResetsAt != nil && w.ResetsInMinutes == nil) {
 		return
 	}
@@ -590,6 +830,28 @@ const (
 // withHistory is w, which replaces older, keeping older's readings (and older itself) as samples.
 // Without a reset time, the later of the two inferred cycle starts holds: a merge never brings
 // back readings from before a drop either side has seen.
+// Provenance names the reading behind a window for the derived quota-history ledgers, which keep
+// it per cycle so a scoped Forget can find what that scope produced (AUD-01).
+func (w Window) Provenance() string {
+	switch {
+	case w.savedLogin:
+		return ProvenanceSavedLogin
+	case w.scopedCodexRuntime:
+		return ProvenanceCodexRuntime
+	case w.Origin == "runtime" || w.Origin == "local_history":
+		return w.Origin
+	}
+	return ProvenanceOther
+}
+
+const (
+	ProvenanceSavedLogin   = "saved_login"
+	ProvenanceCodexRuntime = "codex_runtime"
+	ProvenanceOther        = "other"
+	// ProvenanceUnknown marks a cycle that was begun before the ledgers tracked provenance.
+	ProvenanceUnknown = "unknown"
+)
+
 func withHistory(w, older Window) Window { return mergeHistory(w, older, true) }
 
 // mergeHistory is withHistory; spaced false keeps every reading of the cycle unthinned, for a
@@ -698,38 +960,26 @@ func (w Window) sampleOf() (Sample, bool) {
 	return Sample{At: w.ObservedAt, Used: *w.UsedPercent, ResetsAt: w.ResetsAt}, true
 }
 
-// headroom: an exhausted or tight window decides (longest window first). Spending more is
-// suggested only when a window will end with allowance left and no window is near its limit.
+// headroom: an exhausted window decides; else the longest window with a known pace decides in
+// both directions (tight: conserve, surplus: spend, on pace: normal). A tight shorter window under
+// a relaxed longer one is a short wait, not a reason to save: it never makes the account conserve.
 func headroom(ws []Window) (string, string) {
 	sorted := append([]Window(nil), ws...)
 	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].WindowMinutes > sorted[j].WindowMinutes })
-	for _, p := range [][2]string{{"exhausted", "exhausted"}, {"tight", "conserve"}} {
-		for _, w := range sorted {
-			if w.Pace == p[0] {
-				return p[1], w.Kind
-			}
+	for _, w := range sorted {
+		if w.Pace == "exhausted" {
+			return "exhausted", w.Kind
 		}
 	}
-	spend, known := "", false
 	for _, w := range sorted {
 		switch w.Pace {
+		case "tight":
+			return "conserve", w.Kind
 		case "surplus":
-			known = true
-			if spend == "" {
-				spend = w.Kind
-			}
+			return "spend", w.Kind
 		case "on_track":
-			known = true
-			if w.ProjectedPercent == nil || *w.ProjectedPercent > 80 {
-				return "normal", w.Kind
-			}
+			return "normal", w.Kind
 		}
-	}
-	switch {
-	case spend != "":
-		return "spend", spend
-	case known:
-		return "normal", ""
 	}
 	return "unknown", ""
 }

@@ -212,7 +212,11 @@ extension CommunityCockpitEntryTests {
         owner.pageFailure?(.provisionalNavigationFailed)
         try await Task.sleep(for:.milliseconds(900))
         XCTAssertEqual(notices.count,1)
-        XCTAssertTrue(notices.first?.bundleProblem ?? false,"a bundled file that cannot be served is a reinstall problem")
+        let notice = try XCTUnwrap(notices.first)
+        XCTAssertTrue(notice.bundleProblem,"a bundled file that cannot be served is a reinstall problem")
+        XCTAssertTrue(notice.fullPanelMessage(english: true).contains("Reinstall ModelPlan"))
+        XCTAssertFalse(notice.fullPanelMessage(english: true).contains("Glance and the Quota Bar still work"))
+        XCTAssertFalse(notice.fullPanelMessage(english: false).contains("速览和额度条照常工作"))
         XCTAssertTrue(lines.contains { $0.hasPrefix("notice-shown cause=page.bundleResource bundleProblem=true") },lines.joined(separator:"\n"))
         surface.hide();await coordinator.shutdown();await composition.stop()
     }
@@ -238,7 +242,10 @@ extension CommunityCockpitEntryTests {
         coordinator.onUnavailable?(.query("timeout"))    // an independent later failure
         for _ in 0..<300 where notices.count < 2 { try await Task.sleep(for:.milliseconds(10)) }
         XCTAssertEqual(notices.count,2)
-        XCTAssertFalse(notices.last?.bundleProblem ?? true,"the working bundle is not a reinstall problem")
+        let notice = try XCTUnwrap(notices.last)
+        XCTAssertFalse(notice.bundleProblem,"the working bundle is not a reinstall problem")
+        XCTAssertTrue(notice.fullPanelMessage(english: true).contains("Glance and the Quota Bar still work"))
+        XCTAssertTrue(notice.fullPanelMessage(english: false).contains("速览和额度条照常工作"))
         XCTAssertTrue(lines.contains { $0.hasPrefix("notice-shown cause=query.timeout bundleProblem=false") },lines.joined(separator:"\n"))
         surface.hide();await coordinator.shutdown();await composition.stop()
     }

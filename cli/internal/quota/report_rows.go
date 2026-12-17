@@ -3,6 +3,7 @@ package quota
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,7 +23,7 @@ func RouteForSource(source string) rows.Route {
 			return rows.RouteSavedLoginAPI
 		case "copilot", "kiro", "antigravity":
 			return rows.RouteRuntimeRPC
-		case "zai", "minimax", "opencodego":
+		case "zai", "minimax", "opencodego", "deepseek":
 			return rows.RouteAPIKeyAPI
 		}
 	}
@@ -36,6 +37,17 @@ func RouteForSource(source string) rows.Route {
 	}
 	return rows.RouteUnknown
 }
+
+// windowPool is the pool one window meters. An account's Pool is the allowance its latest turn drew from; it
+// names the windows of that limit only. Every other window (the plan-wide weekly one above all) stays in the
+// main pool, so drawing from the credit reserve never files a used-up weekly window outside Weekly (b11-owner-12).
+func windowPool(accountPool, limit string) string {
+	if accountPool != "" && limit == accountPool {
+		return accountPool
+	}
+	return ""
+}
+
 func reportTime(at time.Time) *time.Time {
 	if at.IsZero() {
 		return nil
@@ -58,7 +70,11 @@ func AppendReportRows(in *rows.Input, report Report, declaredOnly bool) {
 			in.Sources = append(in.Sources, rows.SourceState{ToolID: tool, Source: source.Source, Status: source.Status, ErrorCode: source.ErrorCode})
 		}
 	}
-	for index, account := range report.Accounts {
+	accounts := report.Accounts
+	if len(report.expiredAccounts) != 0 {
+		accounts = slices.Concat(accounts, report.expiredAccounts)
+	}
+	for index, account := range accounts {
 		tool := rows.CanonicalTool(account.Source)
 		declared := ""
 		route := RouteForSource(account.Source)
@@ -69,18 +85,31 @@ func AppendReportRows(in *rows.Input, report Report, declaredOnly bool) {
 				continue
 			}
 			in.DeclaredPlanIDs = append(in.DeclaredPlanIDs, declared)
+			if account.DeclaredPlanName != "" {
+				if in.DeclaredPlanNames == nil {
+					in.DeclaredPlanNames = map[string]string{}
+				}
+				in.DeclaredPlanNames[declared] = account.DeclaredPlanName
+			}
 		} else if declaredOnly || managed[tool] {
 			continue
 		}
 		profileKey := fmt.Sprintf("report:%s:%d", account.Source, index)
 		value := rows.AccountInput{ToolID: tool, DeclaredPlanID: declared, ProfileKey: profileKey, Source: account.Source, Route: route, PlanID: account.Plan, Beta: account.Beta}
+		value.ExpiredQuotaReading = account.expiredQuotaReading || expiredQuotaWindows(account.Windows, account.ObservedAt, in.Now, account.Pool, false)
+		if account.sourceDetail == string(rows.SourceDetailCLI) {
+			value.SourceDetail = rows.SourceDetailCLI
+		}
 		if account.Subscription != nil && account.Subscription.Status == "verified" {
 			ref := account.Subscription.Ref
 			value.SubscriptionRef = &ref
 		}
 		value.ResetCards = account.ResetCards
 		if account.Credits != nil {
-			value.Credits = &rows.CreditsInput{Balance: account.Credits.Balance, Unit: account.Credits.Unit, Currency: account.Credits.Currency}
+			value.Credits = &rows.CreditsInput{Balance: account.Credits.Balance, Unit: account.Credits.Unit, Currency: account.Credits.Currency, Peak: account.Credits.Peak, PeakSince: account.Credits.PeakSince, ObservedAt: reportTime(account.Credits.ObservedAt)}
+			if viaKeepsQuota(account.Via) {
+				value.Credits.KeepUntil = retentionCeiling(account.Credits.ObservedAt)
+			}
 		}
 		for _, window := range account.Windows {
 			source := rows.WindowSourceOther
@@ -101,10 +130,14 @@ func AppendReportRows(in *rows.Input, report Report, declaredOnly bool) {
 					source = rows.WindowSourceAPIKey
 				}
 			}
-			raw := rows.WindowInput{Source: source, Kind: window.Kind, Limit: window.Limit, ModelIDs: window.ModelIDs, ScopeName: window.ScopeName, Pool: account.Pool, ResetMode: window.ResetMode, RemainingPercent: window.RemainingPercent, ResetsAt: window.ResetsAt, ObservedAt: reportTime(window.ObservedAt), Forecast: window.RunOutForecast()}
-			if window.WindowMinutes > 0 {
+			raw := rows.WindowInput{Source: source, Kind: window.Kind, Limit: window.Limit, ModelIDs: window.ModelIDs, ScopeName: window.ScopeName, OtherModel: window.OtherModel, Pool: windowPool(account.Pool, window.Limit), ResetMode: window.ResetMode, RemainingPercent: window.RemainingPercent, ResetsAt: window.ResetsAt, ObservedAt: reportTime(window.ObservedAt), Forecast: window.RunOutForecast()}
+			if window.WindowMinutes > 0 && !window.DurationUnreported {
 				duration := int64(window.WindowMinutes) * 60
 				raw.DurationSeconds = &duration
+			}
+			if viaKeepsQuota(account.Via) {
+				// Q1: each window's own observation, never a newer envelope, sets its ceiling.
+				raw.KeepUntil = retentionCeiling(quotaWindowObservedAt(window, account.ObservedAt))
 			}
 			value.Windows = append(value.Windows, raw)
 		}

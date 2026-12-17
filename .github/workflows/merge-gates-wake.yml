@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: MIT
+# Retries interrupted PR batches and merge-group evaluations. A rate-limited run includes the API reset time
+# in its failure annotation. The wait runs on a hosted runner.
+#
+# Trust boundary: workflow_run runs main's definition; main's scripts only (checkout of main, no PR code). The default token needs
+# actions: write (the merge-gates workflow_dispatch) and checks: read (annotations); it is a separate budget from the gates App's.
+name: merge-gates wake
+on:
+  workflow_run:
+    workflows: [merge-gates]
+    types: [completed]
+permissions:
+  contents: read
+  actions: write
+  checks: read
+concurrency:
+  group: merge-gates-wake-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+jobs:
+  wake:
+    if: github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && contains(fromJSON('["failure","cancelled","timed_out"]'), github.event.workflow_run.conclusion) && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75   # waits for the hourly API budget reset (at most 65 minutes), then dispatches
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/merge-gates-wake.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}

@@ -6,9 +6,11 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 )
 
@@ -47,6 +49,8 @@ type PaceCycle struct {
 	Points    float64 `json:"points"`
 	GapPoints float64 `json:"gapPoints"`
 	Spent     []Share `json:"spent,omitempty"`
+	// Feeds: as Cycle.Feeds.
+	Feeds []string `json:"feeds,omitempty"`
 }
 
 type PaceLedger struct {
@@ -80,9 +84,20 @@ func GapLimit(kind string) time.Duration {
 
 func PacePath(cache string) string { return filepath.Join(cache, "observed", "pace.json") }
 
-// LoadPace reads the ledger: a missing file is a new one (zero Since); ok is false for a file
-// that is there but cannot be used, which is then left alone.
-func LoadPace(cache string) (l PaceLedger, ok bool) {
+// LoadPace returns pace history admitted for the current reader scopes.
+func LoadPace(cache string) (PaceLedger, bool) {
+	l, ok := loadPace(cache)
+	if allowed, _, _, _ := consent.Capture().ScopeGrant(consent.ScopeCodexAccountUsageSavedLogin); ok && !allowed {
+		side, _ := loadFeeds(PacePath(cache))
+		l.Cycles = slices.DeleteFunc(l.Cycles, func(c PaceCycle) bool {
+			return withdrawnCodexHistory(side, feedKey(c.Source, c.Plan, c.Limit, c.Kind, c.WindowMinutes, c.ResetsAt, c.LastObservedAt, c.LastUsed, c.Readings), c.Feeds)
+		})
+	}
+	return l, ok
+}
+
+// loadPace includes withdrawn entries so a writer can preserve them for Forget.
+func loadPace(cache string) (l PaceLedger, ok bool) {
 	b, err := os.ReadFile(PacePath(cache))
 	if errors.Is(err, os.ErrNotExist) {
 		return PaceLedger{SchemaVersion: 1}, true
@@ -102,13 +117,20 @@ func observePace(cache string, r quota.Report, now time.Time) error {
 		return nil
 	}
 	defer unlock()
-	l, ok := LoadPace(cache)
+	l, ok := loadPace(cache)
 	if !ok {
 		return nil
 	}
 	created := l.Since.IsZero()
 	if created {
 		l.Since = now.UTC().Truncate(time.Second)
+	}
+	side, sideOK := loadFeeds(PacePath(cache))
+	for i := range l.Cycles {
+		c := &l.Cycles[i]
+		if len(c.Feeds) == 0 { // as in observe (A01)
+			c.Feeds = quota.MatchLedgerFeed(side, feedKey(c.Source, c.Plan, c.Limit, c.Kind, c.WindowMinutes, c.ResetsAt, c.LastObservedAt, c.LastUsed, c.Readings))
+		}
 	}
 	changed := false
 	for i := range r.Accounts {
@@ -124,8 +146,12 @@ func observePace(cache string, r quota.Report, now time.Time) error {
 		return nil
 	}
 	l.prune(now)
+	var feeds []quota.LedgerFeed
+	for _, c := range l.Cycles {
+		feeds = appendFeed(feeds, feedKey(c.Source, c.Plan, c.Limit, c.Kind, c.WindowMinutes, c.ResetsAt, c.LastObservedAt, c.LastUsed, c.Readings), c.Feeds)
+	}
 	b, _ := json.Marshal(l)
-	return write(PacePath(cache), append(b, '\n'))
+	return errors.Join(writeFeeds(PacePath(cache), sideOK, feeds), write(PacePath(cache), append(b, '\n')))
 }
 
 func lengthBasis(source, kind string) string {
@@ -147,13 +173,15 @@ func (l *PaceLedger) add(a *quota.Account, w quota.Window) bool {
 	c := l.find(a, w)
 	if c == nil {
 		l.Cycles = append(l.Cycles, PaceCycle{Source: a.Source, Plan: a.Plan, Limit: w.Limit, Kind: w.Kind, WindowMinutes: w.WindowMinutes,
-			LengthBasis: lengthBasis(a.Source, w.Kind), ResetsAt: w.ResetsAt.UTC(), FirstObservedAt: at, FirstUsed: used, LastObservedAt: at, LastUsed: used, Readings: 1})
+			LengthBasis: lengthBasis(a.Source, w.Kind), ResetsAt: w.ResetsAt.UTC(), FirstObservedAt: at, FirstUsed: used, LastObservedAt: at, LastUsed: used, Readings: 1,
+			Feeds: []string{w.Provenance()}})
 		return true
 	}
 	gap := at.Sub(c.LastObservedAt)
 	if gap <= 0 || (used == c.LastUsed && gap < paceThrottle) {
 		return false
 	}
+	c.Feeds = addFeed(c.Feeds, w.Provenance())
 	if gap > GapLimit(w.Kind) {
 		c.GapCount++
 	}

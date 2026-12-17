@@ -469,11 +469,16 @@ func TestDoctorShapesZCodeOverrideRequiresConfirmation(t *testing.T) {
 	for _, tc := range []struct {
 		name, input, readers string
 		yes, capture         bool
+		granted, historyOff  bool
 	}{
 		{name: "refused-eof"},
 		{name: "refused-empty", input: "\n"},
 		{name: "refused-no", input: "n\n"},
 		{name: "readers-off", readers: "off"},
+		{name: "granted-history-off-eof", granted: true, historyOff: true},
+		{name: "granted-history-off-no", granted: true, historyOff: true, input: "n\n"},
+		{name: "granted-history-off-yes", granted: true, historyOff: true, input: "y\n", capture: true},
+		{name: "granted-history-on", granted: true, capture: true},
 		{name: "explicit-answer", input: "y\n", capture: true},
 		{name: "yes-flag", yes: true, capture: true},
 	} {
@@ -481,7 +486,10 @@ func TestDoctorShapesZCodeOverrideRequiresConfirmation(t *testing.T) {
 			isolateHome(t)
 			t.Setenv("MODELPLAN_CACHE", t.TempDir())
 			t.Setenv("MODELPLAN_READERS", "")
-			if tc.readers == "" {
+			if tc.historyOff {
+				t.Setenv("MODELPLAN_HISTORY", "off")
+			}
+			if tc.readers == "" && !tc.granted {
 				shapesDenyHistory(t, consent.ScopeZaiLocalHistory)
 			}
 			t.Setenv("MODELPLAN_READERS", tc.readers)
@@ -512,8 +520,8 @@ func TestDoctorShapesZCodeOverrideRequiresConfirmation(t *testing.T) {
 			if rc != 0 {
 				t.Fatalf("doctor shapes exited %d: %s", rc, stderr)
 			}
-			if asked := strings.Contains(stdout, "[zcode] db:"); asked != !tc.yes {
-				t.Errorf("database prompt shown=%v, want %v", asked, !tc.yes)
+			if asked := strings.Contains(stdout, "[zcode] db:"); asked != (!tc.yes && !tc.granted || tc.historyOff && !tc.yes) {
+				t.Errorf("database prompt shown=%v", asked)
 			}
 			var manifest struct {
 				Tools []shapecapture.Manifest `json:"tools"`

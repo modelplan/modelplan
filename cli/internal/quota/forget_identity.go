@@ -8,20 +8,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 )
 
-// ForgetScopeIdentity removes ModelPlan's derived identity entries without
+// forgetScopeIdentityLocked removes ModelPlan's derived identity entries without
 // changing its installation key, other tools or provider budget reservations.
-func forgetScopeIdentity(cache, tool, scopeClass string) error {
-	if _, status := readBounded(subscriptionsPath(cache), 256<<10); status == "missing" {
-		return nil
-	}
-	unlock, ok := lockFile(filepath.Join(cache, "observed", "subscriptions.lock"), time.Now(), 10*time.Second)
-	if !ok {
-		return errors.New("identity cleanup busy")
-	}
-	defer unlock()
+// The caller holds subscriptions.lock.
+func forgetScopeIdentityLocked(cache, tool, scopeClass, scope string) error {
 	raw, status := readBounded(subscriptionsPath(cache), 256<<10)
 	if status == "missing" {
 		return nil
@@ -68,7 +60,18 @@ func forgetScopeIdentity(cache, tool, scopeClass string) error {
 			}
 		}
 	}
+	storeScope := scope == consent.ScopeOpenCodeGoAccountUsageOpenCodeStore
 	for _, name := range []string{"native.json", "codexbar.json"} {
+		if storeScope && name == "native.json" {
+			// PRIV-11: the store scope's own readings are in native.json (forgetScopedNative removes
+			// them); their references go too, including one made before the store scope had its own
+			// basis. Such a reference whose reading was since replaced or revoked carries the
+			// OpenCodeStore mark (markOpenCodeStoreRefs) and goes below.
+			for _, ref := range openCodeStoreStampedRefs(cache) {
+				refs[ref] = true
+			}
+			continue
+		}
 		if scopeClass == consent.Credential || scopeClass == consent.Bridge && name == "native.json" {
 			continue
 		}
@@ -86,7 +89,9 @@ func forgetScopeIdentity(cache, tool, scopeClass string) error {
 		}
 	}
 	for id, item := range m.Refs {
-		if refs[item.Ref] {
+		// D632: forgetting ZCode's sign-in scope erases the sign-in's own reference.
+		if refs[item.Ref] || storeScope && (item.Basis == openCodeStoreIdentityBasis || item.OpenCodeStore) ||
+			scope == consent.ScopeZaiAccountUsageSavedLogin && item.Basis == zcodeLoginBasis {
 			delete(m.Refs, id)
 			continue
 		}

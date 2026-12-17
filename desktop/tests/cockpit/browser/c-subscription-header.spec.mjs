@@ -22,15 +22,17 @@ test('B13 Subscription header: subscription name, vendor mark, plan and whole mi
  const head=page.locator('.mfd-page .sp-h');
  await expect(head.locator('b')).toHaveText('ChatGPT Pro');
  const mark=await head.locator('.mg').evaluate(e=>({ink:getComputedStyle(e).getPropertyValue('--v').trim(),mask:getComputedStyle(e).webkitMaskImage||getComputedStyle(e).maskImage}));
- expect(mark.ink).toBe('#6aa8ff');expect(mark.mask).toContain('assets/brands/openai-white.svg');
- await expect(page.locator('.mfd-page .sp-sub .pl')).toHaveText('Pro');
+ expect(mark.mask).toContain('assets/brands/openai-white.svg');
+  // D535 / b8-owner-45: the plan is left out when the name already says it (ChatGPT Pro contains Pro); the mark is white (D517).
+ await expect(page.locator('.mfd-page .sp-sub .pl')).toHaveCount(0);
+ expect(await head.locator('.mg').evaluate(e=>getComputedStyle(e).backgroundColor)).toBe('rgb(233, 237, 240)');
  const age=await page.locator('.mfd-page .sp-sub .src').textContent();
- expect(age).toMatch(/· 4 min ago$/);expect(age).not.toMatch(/\d\.\d/);
+ expect(age).toBe('Updated 4 min ago');expect(age).not.toMatch(/\d\.\d/);
 });
 
 test('B13 Subscription header: a reading under a minute old says just now (Chinese)',async({page})=>{
  const data=build13Profile();for(const row of data.projection.rows)for(const a of row.accounts)a.observedAt=new Date(Date.now()-20000).toISOString();
  await open(page,data,'zh-CN');
  await expect(page.locator('.mfd-page .sp-h b')).toHaveText('ChatGPT Pro');
- expect(await page.locator('.mfd-page .sp-sub .src').textContent()).toMatch(/刚刚$/);
+ expect(await page.locator('.mfd-page .sp-sub .src').textContent()).toBe('刚刚更新');
 });

@@ -155,7 +155,9 @@ func (in StatuslineInput) Account(now time.Time) Account {
 		if x.kind == "five_hour" && finite(x.w.UsedPercentage, 0, 1000) == nil {
 			continue
 		}
-		w := Window{Kind: x.kind, UsedPercent: finite(x.w.UsedPercentage, 0, 1000), ResetsAt: unixTime(x.w.ResetsAt), ResetMode: "fixed", ObservedAt: a.ObservedAt}
+		// Origin (PRIV-09): the status line is Claude's local history, so Forget of that scope finds what
+		// its readings left in the derived quota-history ledgers.
+		w := Window{Kind: x.kind, UsedPercent: finite(x.w.UsedPercentage, 0, 1000), ResetsAt: unixTime(x.w.ResetsAt), ResetMode: "fixed", ObservedAt: a.ObservedAt, Origin: "local_history"}
 		if x.kind == "five_hour" {
 			w.WindowMinutes = 300
 		} else if x.kind == "weekly" {
@@ -205,6 +207,9 @@ func RecordClaudeCode(cache string, in StatuslineInput, now time.Time) error {
 // AttachRecent gives a Claude Code account read from status-line input the earlier readings the
 // snapshot keeps, so the status line sees the same recent rate as the hook and `quota`.
 func AttachRecent(cache string, a *Account) {
+	if a.Source != "claude-code" {
+		return // the snapshot holds Claude Code readings only; another provider's windows must not borrow them
+	}
 	b, status := readBounded(snapshotPath(cache), 64<<10)
 	var s ccSnapshot
 	if status != "" || json.Unmarshal(b, &s) != nil || s.SchemaVersion != 1 {
@@ -283,6 +288,7 @@ func readClaudeCode(cache, session string, now time.Time) ([]Account, SourceStat
 	}
 	a := Account{Source: "claude-code", ObservedAt: s.ObservedAt, Harness: &s.Harness, Windows: s.Windows}
 	for i := range a.Windows {
+		a.Windows[i].Origin = "local_history" // PRIV-09: the status-line snapshot (Origin is not saved)
 		for _, x := range s.Recent[a.Windows[i].Kind] {
 			a.Windows[i].addSample(x)
 		}
@@ -880,6 +886,7 @@ func readLocal(path string, now time.Time) ([]Account, SourceStatus) {
 		SchemaVersion int `json:"schemaVersion"`
 		Plans         []struct {
 			PlanID     string `json:"planId"`
+			Name       string `json:"name"`
 			Generation string `json:"generation"`
 			Region     string `json:"region"`
 		} `json:"plans"`
@@ -926,6 +933,7 @@ func readLocal(path string, now time.Time) ([]Account, SourceStatus) {
 		}
 		acct(p.PlanID).Generation = p.Generation
 		acct(p.PlanID).Region = clip(p.Region)
+		acct(p.PlanID).DeclaredPlanName = label(p.Name)
 	}
 	for _, c := range raw.ResetCards {
 		if !ident.MatchString(c.PlanID) {

@@ -55,7 +55,8 @@ func TestD87DiagnosticCauseOnlyForFailedStates(t *testing.T) {
 		{"unavailable:binary_found_but_runtime_missing", "runtime_missing"},
 		{"unavailable:reader_error:timeout", "timeout"},
 		{"unavailable:reader_error:secret", "other"},
-		{"unavailable:not_admitted", ""},
+		{"unavailable:not_admitted", "not_admitted"},
+		{"unavailable:not_read", "not_read"},
 		{"ok", ""},
 		{"stale", ""},
 	} {

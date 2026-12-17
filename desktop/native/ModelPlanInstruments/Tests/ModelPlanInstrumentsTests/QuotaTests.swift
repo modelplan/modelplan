@@ -11,7 +11,7 @@ final class QuotaTests: XCTestCase {
         XCTAssertEqual(rows.tightestOther?.period, .monthly)
         for language in [InstrumentLanguage.chinese, .english] {
             let format = InstrumentFormat(language)
-            XCTAssertEqual(format.rowName(.other), language == .chinese ? "其他" : "Other")
+            XCTAssertEqual(format.rowName(.other), language == .chinese ? "额外" : "Extra")
             XCTAssertEqual(format.period(rows.tightestOther!.period), language == .chinese ? "月" : "mo")
         }
     }
@@ -45,6 +45,20 @@ final class QuotaTests: XCTestCase {
         XCTAssertEqual(late.level, .healthy)
         XCTAssertEqual(QuotaCell(InstrumentQuota(id: "q", period: .fiveHours, remaining: 45, resetsAt: reset), now: now).level, .healthy)
         XCTAssertEqual(QuotaCell(InstrumentQuota(id: "q", period: .fiveHours, remaining: 0, resetsAt: reset), now: now).level, .critical)
+    }
+
+    /// b10-owner-152: a run-out at or after the reset is not a run-out at all, so no surface (engine table, subscription page) prints it.
+    func testD539RunOutAtOrAfterTheResetIsDropped() {
+        let reset = now.addingTimeInterval(4 * 3600)
+        func cell(_ runsOut: TimeInterval) -> QuotaCell {
+            QuotaCell(InstrumentQuota(id: "q", period: .fiveHours, remaining: 60, resetsAt: reset, durationMinutes: 300,
+                                      runsOutAt: now.addingTimeInterval(runsOut)), now: now)
+        }
+        XCTAssertNotNil(cell(3600).runsOutAt)
+        XCTAssertNil(cell(4 * 3600).runsOutAt)
+        XCTAssertNil(cell(5 * 3600).runsOutAt)
+        // No reset time known: nothing to beat, the forecast stands.
+        XCTAssertNotNil(QuotaCell(InstrumentQuota(id: "q", period: .fiveHours, remaining: 60, runsOutAt: now.addingTimeInterval(3600)), now: now).runsOutAt)
     }
 
     func testEveryConfiguredCriticalThresholdIsInclusive() {

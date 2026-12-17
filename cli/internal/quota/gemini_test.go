@@ -215,7 +215,7 @@ func TestGeminiConsumerTierShutdownNamesAntigravity(t *testing.T) {
 	}
 	s, _ := loadReaderState(p.Cache, "gemini")
 	e := s.Entries[0]
-	if e.Status != "unavailable" || e.ErrorCode != "unsupported_login" || e.Notice != geminiConsumerTierNotice || strings.Contains(e.Notice, "Open Gemini CLI") {
+	if e.Status != "unavailable" || e.ErrorCode != "unsupported_client" || e.Notice != geminiConsumerTierNotice || strings.Contains(e.Notice, "Open Gemini CLI") {
 		t.Fatalf("shutdown not named: %+v", e)
 	}
 	if len(paths) != 1 {

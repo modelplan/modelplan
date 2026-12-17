@@ -16,9 +16,10 @@ import CoreText
     }
     static func make(rows:[SubscriptionNowRow],identity:String,language:InstrumentLanguage,in viewport:CGRect)->MainScreenListRecipe {
         let foreground=EngineInk(NSColor.labelColor),muted=EngineInk(NSColor.secondaryLabelColor)
-        let input=rows.isEmpty ? [SubscriptionNowRow(id:identity+".empty",title:language == .chinese ? "暂无信息":"No information available",value:"--",help:HelpCatalog(language).explanation(.subscription))]:rows
+        let input=rows.isEmpty ? [SubscriptionNowRow(id:identity+".empty",title:language == .chinese ? "还没有信息":"No information available",value:"--",help:HelpCatalog(language).explanation(.subscription))]:rows
         let rows=input.map { row -> MainScreenListRowRecipe in
-            let color=row.level == .critical ? EngineInk(NSColor.systemRed):row.level == .amber ? EngineInk(NSColor.systemOrange):foreground
+            let color=row.level == .critical ? EngineInk(UIToken.critText):row.level == .amber ? EngineInk(UIToken.warn):foreground
+            let markColor=row.level == .critical ? EngineInk(UIToken.crit):color
             let extra=row.reset == nil ? 0.0:36.0
             let height=(row.quota == nil ? 40.0:56.0)+extra,rect=CGRect(x:0,y:0,width:viewport.width,height:height)
             var commands:[EngineDrawingCommand]=[
@@ -34,7 +35,7 @@ import CoreText
                 for i in 0..<10 {
                     let bar=CGRect(x:6+Double(i)*(segment+3),y:42+extra,width:segment,height:8)
                     commands.append(.stroke(rect:bar,radius:0,width:0.5,ink:EngineInk(NSColor.separatorColor)))
-                    if let lit=quota.segments,i<lit {commands.append(.fill(rect:bar,radius:0,ink:color))}
+                    if let lit=quota.segments,i<lit {commands.append(.fill(rect:bar,radius:0,ink:markColor))}
                 }
             }
             return .init(height:height,commands:commands,region:.init(id:row.id,rect:rect,action:row.scopeTarget.map{.subscriptionScope($0)},

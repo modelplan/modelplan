@@ -105,16 +105,20 @@ func TestOpenCodeTokens(t *testing.T) {
 		name, raw string
 		ok        bool
 		want      Buckets
+		reported  int64
 	}{
-		{"parts", `{"input":100,"output":200,"reasoning":50,"cache":{"read":1000,"write":10}}`, true, Buckets{Input: 100, Output: 200, Reasoning: 50, CacheRead: 1000, CacheWrite: 10}},
-		{"total only", `{"input":0,"output":0,"reasoning":0,"cache":{"read":0,"write":0},"total":500}`, true, Buckets{Output: 500}},
-		{"total beyond parts", `{"input":10,"output":5,"total":20}`, true, Buckets{Input: 10, Output: 5, Reasoning: 5}},
-		{"cache not an object", `{"input":10,"output":5,"cache":7}`, true, Buckets{Input: 10, Output: 5}},
-		{"float is not a count", `{"input":10.5,"output":5}`, true, Buckets{Output: 5}},
-		{"empty", `{"input":0,"output":0}`, false, Buckets{}},
-		{"none", ``, false, Buckets{}},
+		{"parts", `{"input":100,"output":200,"reasoning":50,"cache":{"read":1000,"write":10}}`, true, Buckets{Input: 100, Output: 200, Reasoning: 50, CacheRead: 1000, CacheWrite: 10}, 0},
+		{"total only", `{"input":0,"output":0,"reasoning":0,"cache":{"read":0,"write":0},"total":500}`, true, Buckets{}, 500},
+		{"total beyond parts", `{"input":10,"output":5,"total":20}`, true, Buckets{Input: 10, Output: 5}, 20},
+		{"cache not an object", `{"input":10,"output":5,"cache":7}`, true, Buckets{Input: 10, Output: 5}, 0},
+		{"float is not a count", `{"input":10.5,"output":5}`, true, Buckets{Output: 5}, 0},
+		{"empty", `{"input":0,"output":0}`, false, Buckets{}, 0},
+		{"none", ``, false, Buckets{}, 0},
 	} {
-		got, ok := OpenCodeTokens(tc.raw)
+		got, reported, ok := OpenCodeTokens(tc.raw)
+		if reported != tc.reported {
+			t.Fatalf("%s: reported total %d, want %d", tc.name, reported, tc.reported)
+		}
 		if ok != tc.ok {
 			t.Fatalf("%s: ok %v", tc.name, ok)
 		}

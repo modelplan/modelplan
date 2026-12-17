@@ -30,6 +30,7 @@ import AppKit
     private let privacy = NSTextField(wrappingLabelWithString: "")
     private let recommendation = NSTextField(wrappingLabelWithString: "")
     private let subscriptions = NSTextField(wrappingLabelWithString: "")
+    private let usageDisclosure = NSTextField(wrappingLabelWithString: "")
     private let readerStack = NSStackView()
     private weak var contentStack: NSStackView?
     private lazy var connectionsView = SettingsConnectionsView(editor: editor, firstRun: true)
@@ -122,6 +123,8 @@ import AppKit
         privacy.font = .systemFont(ofSize: 26, weight: .semibold)
         recommendation.font = .systemFont(ofSize: 14); recommendation.textColor = .secondaryLabelColor
         subscriptions.font = .systemFont(ofSize: 13)
+        usageDisclosure.font = .systemFont(ofSize: 13)
+        usageDisclosure.setAccessibilityIdentifier("firstRun.usageDisclosure")
         learnMoreButton.isBordered = false; learnMoreButton.alignment = .left
         learnMoreButton.target = self; learnMoreButton.action = #selector(learnMore)
         learnMoreButton.setAccessibilityIdentifier("firstRun.learnMore")
@@ -138,13 +141,13 @@ import AppKit
         loginButton.setAccessibilityIdentifier("firstRun.login")
         loginSubtitle.font = .systemFont(ofSize: 12); loginSubtitle.textColor = .secondaryLabelColor
         // Wrapping copy wraps at the column width instead of growing past it or clipping a line.
-        for field in [privacy, recommendation, subscriptions, loginSubtitle, status, doneReason] {
+        for field in [privacy, recommendation, subscriptions, usageDisclosure, loginSubtitle, status, doneReason] {
             field.preferredMaxLayoutWidth = Self.column; field.lineBreakMode = .byWordWrapping; field.maximumNumberOfLines = 0
         }
         // The footer shares its row with the buttons, so this line wraps narrower than the column.
         loginSubtitle.preferredMaxLayoutWidth = 300
         let login = NSStackView(views: [loginButton,loginSubtitle]); login.orientation = .vertical; login.alignment = .leading; login.spacing = 5
-        status.font = .systemFont(ofSize: 12); status.textColor = .systemRed
+        status.font = .systemFont(ofSize: 12); status.textColor = UIToken.critText
         status.setAccessibilityIdentifier("firstRun.status")
         doneReason.font = .systemFont(ofSize: 12); doneReason.textColor = .secondaryLabelColor
         doneReason.setAccessibilityIdentifier("firstRun.doneReason"); doneReason.isHidden = true
@@ -162,7 +165,7 @@ import AppKit
         footer.setViews([login], in: .leading); footer.setViews([buttons], in: .trailing)
         let rule = NSBox(); rule.boxType = .separator
         let firstRunScopes = scopePresentation?.container ?? NSStackView()
-        for view in [titleLabel,privacy,recommendation,learnMoreButton,subscriptions,firstRunScopes,connectionsView,readerStack,status,doneReason,rule,footer] {
+        for view in [titleLabel,privacy,usageDisclosure,recommendation,learnMoreButton,subscriptions,firstRunScopes,connectionsView,readerStack,status,doneReason,rule,footer] {
             stack.addArrangedSubview(view)
             view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
@@ -193,7 +196,13 @@ import AppKit
             learnMoreButton.title = FirstRunCopy.learnMore.value(language)
             learnMoreButton.attributedTitle = NSAttributedString(string: learnMoreButton.title, attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.linkColor])
             titleLabel.stringValue = SettingsWords.text("Set up ModelPlan", "设置 ModelPlan", language)
-            privacy.stringValue = page.privacy.value(language)
+            let usage = scopeConsentEntry?.controller.facts?.firstRunUsage
+            privacy.stringValue = usage.map { SettingsText($0.title.en, $0.title.zh).value(language) } ?? page.privacy.value(language)
+            usageDisclosure.isHidden = usage == nil
+            if let usage {
+                let readings = [usage.quota, usage.usage].map { SettingsText($0.en, $0.zh).value(language) }
+                usageDisclosure.stringValue = (readings + [page.privacy.value(language)]).joined(separator: "\n")
+            }
             recommendation.stringValue = page.publicRecommendation.value(language)
             connectionsView.apply(language: language)
             connectionsView.isHidden = scopeConsentEntry != nil

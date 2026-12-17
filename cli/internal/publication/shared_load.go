@@ -45,11 +45,63 @@ func LoadShared(s *store.Store) (*digest.Digest, store.State, error) {
 	return d, st, err
 }
 
+// LoadSharedWindows adds the verified calendar supplement for long-lived readers.
+// Ordinary shared readers still see only the client digest. A missing or changed
+// cache object invalidates the supplement without discarding the client digest.
+func LoadSharedWindows(s *store.Store) (*digest.Digest, store.State, error) {
+	base, st, err := LoadShared(s)
+	if err != nil {
+		return base, st, err
+	}
+	sharedMu.Lock()
+	entry, ok := windowsShared[s.Dir]
+	sharedMu.Unlock()
+	if ok && entry.base == base && entry.current() {
+		return entry.d, st, nil
+	}
+	m, ok := calendarManifest(s, st, true)
+	if !ok {
+		return base, st, nil
+	}
+	next := sharedWindowsEntry{base: base, readAt: time.Now()}
+	for i, name := range []string{"rules", "calendar"} {
+		ref := m.Components[name]
+		if ref.Hash != "" {
+			next.paths[i] = s.ObjectPath(ref.Hash)
+			next.stamps[i] = stampFile(next.paths[i])
+		}
+	}
+	d := *base
+	attachCalendar(s, m, &d)
+	next.d = &d
+	sharedMu.Lock()
+	windowsShared[s.Dir] = next
+	sharedMu.Unlock()
+	return next.d, st, nil
+}
+
+type sharedWindowsEntry struct {
+	base, d *digest.Digest
+	readAt  time.Time
+	paths   [2]string
+	stamps  [2]fileStamp
+}
+
+func (e sharedWindowsEntry) current() bool {
+	for i, stamp := range e.stamps {
+		if !stamp.same(stampFile(e.paths[i])) || !stamp.settled(e.readAt) {
+			return false
+		}
+	}
+	return true
+}
+
 const sharedSettle = time.Second
 
 var (
-	sharedMu sync.Mutex
-	shared   = map[string]sharedEntry{}
+	sharedMu      sync.Mutex
+	shared        = map[string]sharedEntry{}
+	windowsShared = map[string]sharedWindowsEntry{}
 )
 
 type sharedEntry struct {
@@ -63,7 +115,7 @@ type sharedEntry struct {
 
 func (e sharedEntry) settled() bool {
 	for _, f := range []fileStamp{e.state, e.manifest, e.object} {
-		if f.info != nil && e.readAt.Sub(f.info.ModTime()) < sharedSettle {
+		if !f.settled(e.readAt) {
 			return false
 		}
 	}
@@ -82,6 +134,10 @@ func stampFile(path string) fileStamp {
 		return fileStamp{}
 	}
 	return fileStamp{info}
+}
+
+func (f fileStamp) settled(readAt time.Time) bool {
+	return f.info == nil || readAt.Sub(f.info.ModTime()) >= sharedSettle
 }
 
 func (a fileStamp) same(b fileStamp) bool {

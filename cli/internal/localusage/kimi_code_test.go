@@ -325,3 +325,96 @@ func TestKimiVersionOneCachePairsRetainedTurnAcrossStores(t *testing.T) {
 		t.Fatalf("retained Code copy: got %d, want 10 attributed to k3: %+v", got, r.Rows)
 	}
 }
+
+func TestKimiProductionProfileSurvivesStoreChanges(t *testing.T) {
+	for _, previousBoth := range []bool{false, true} {
+		t.Run(fmt.Sprintf("previous-both-%t", previousBoth), func(t *testing.T) {
+			testenv.IsolateHome(t)
+			t.Setenv("KIMI_DATA_DIR", "")
+			t.Setenv("MODELPLAN_READERS", "")
+			t.Setenv("MODELPLAN_HISTORY", "")
+			home, _ := os.UserHomeDir()
+			cache := t.TempDir()
+			at := testNow.Add(-2 * time.Hour)
+			legacy := filepath.Join(home, ".kimi", "sessions")
+			code := filepath.Join(home, ".kimi-code", "sessions")
+			legacyWire := filepath.Join(legacy, "grp/ses/wire.jsonl")
+			codeWire := filepath.Join(code, kimiCodeWire)
+			fixtureFile(t, legacyWire, kimiLegacyRecord(at, 10, 2, 5, 1)+kimiLegacyRecord(at.Add(time.Minute), 7, 1, 0, 0))
+			if err := consent.Change(consent.Path(), func(s *consent.State) error {
+				return consent.Set(s, "kimi", true, "native:kimi", "native", testNow)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			_, a := ProductionHistoryAccess(home, "kimi", true)
+			oldAccess := func(root string) HistoryAccess {
+				return HistoryAccess{Allowed: true, Key: a.Key, Admission: a.Admission, CaptureAllowed: a.CaptureAllowed,
+					ProfileRef: historyHash(a.Key, "production/profile", "kimi\x00"+root)}
+			}
+			if got := kimiInputTotal(RefreshHistory(context.Background(), "kimi", legacy, cache, oldAccess(legacy), testNow)); got != 17 {
+				t.Fatalf("legacy-only seed = %d, want 17", got)
+			}
+			codeTurns := kimiCodeRecord("turn", "p/k3", at, 10, 2, 5, 1) + kimiCodeRecord("turn", "p/k3", at.Add(2*time.Minute), 4, 1, 0, 0)
+			fixtureFile(t, codeWire, codeTurns)
+			if previousBoth {
+				// A previous dual-store cache has replayed the shared turn, but
+				// the other retained legacy turn has already rotated out.
+				fixtureFile(t, legacyWire, kimiLegacyRecord(at, 10, 2, 5, 1))
+				both := strings.Join([]string{legacy, code}, string(os.PathListSeparator))
+				if got := kimiInputTotal(RefreshHistory(context.Background(), "kimi", both, cache, oldAccess(both), testNow.Add(time.Hour))); got != 14 {
+					t.Fatalf("dual-store seed = %d, want 14", got)
+				}
+			}
+			if err := os.Rename(legacy, legacy+".inactive"); err != nil {
+				t.Fatal(err)
+			}
+			now := testNow.Add(2 * time.Hour)
+			want := int64(17)
+			if previousBoth {
+				want = 21
+			}
+			if r := ProductionHistory(home, cache, "kimi", true, now); kimiInputTotal(r) != want {
+				t.Fatalf("retained usage before refresh = %d, want %d: %+v", kimiInputTotal(r), want, r)
+			}
+			fixtureFile(t, codeWire, codeTurns+kimiCodeRecord("turn", "p/k3", at.Add(3*time.Minute), 3, 1, 0, 0))
+			if r := ProductionHistory(home, cache, "kimi", false, now); kimiInputTotal(r) != 24 {
+				t.Fatalf("after store transition = %d, want 24: %+v", kimiInputTotal(r), r)
+			}
+			if err := os.Rename(code, code+".inactive"); err != nil {
+				t.Fatal(err)
+			}
+			_, changed := ProductionHistoryAccess(home, "kimi", false)
+			if changed.ProfileRef != a.ProfileRef {
+				t.Fatalf("availability changed the profile: %q -> %q", a.ProfileRef, changed.ProfileRef)
+			}
+			if r := ProductionHistory(home, cache, "kimi", true, now); kimiInputTotal(r) != 24 {
+				t.Fatalf("after both stores rotated = %d, want 24: %+v", kimiInputTotal(r), r)
+			}
+		})
+	}
+}
+
+// macrev2-1425-1: an existing version-2 cache already pairs migrated copies at
+// read time, so a cache-only read before any replay counts the turn once.
+func TestReview1425CacheOnlyV2CountsMigratedTurnOnce(t *testing.T) {
+	a := historyTestAccess(t)
+	code, legacy, cache := t.TempDir(), t.TempDir(), t.TempDir()
+	root := strings.Join([]string{code, legacy}, string(os.PathListSeparator))
+	at := testNow.Add(-2 * time.Hour)
+	fixtureFile(t, filepath.Join(code, kimiCodeWire), kimiCodeRecord("turn", "p/k3", at, 10, 2, 5, 1))
+	fixtureFile(t, filepath.Join(legacy, "grp/ses/wire.jsonl"), kimiLegacyRecord(at, 10, 2, 5, 1))
+	if r := RefreshHistory(context.Background(), "kimi", root, cache, a, testNow); kimiInputTotal(r) != 10 {
+		t.Fatalf("seed pair: %+v", r)
+	}
+	s := historyReadState(cache, "kimi", a)
+	s.KimiDecoder = 2
+	if !historySave(historyPath(cache, "kimi", a), s) {
+		t.Fatal("write version-two cache")
+	}
+	if got := kimiInputTotal(ReadHistoryCache(cache, "kimi", a, testNow)); got != 10 {
+		t.Fatalf("cache-only V2: input=%d want 10", got)
+	}
+	if got := kimiInputTotal(RefreshHistory(context.Background(), "kimi", root, cache, a, testNow.Add(time.Hour))); got != 10 {
+		t.Fatalf("after replay: input=%d want 10", got)
+	}
+}

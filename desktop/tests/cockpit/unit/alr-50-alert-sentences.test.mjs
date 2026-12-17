@@ -32,8 +32,8 @@ test('ALR-50 cause phrases come from the shared table',()=>{
 });
 
 test('ALR-50 available resets: singular and plural',()=>{
- assert.deepEqual(resetsAvailable(1),{en:'1 reset available',zh:'可用重置 1 次'});
- assert.deepEqual(resetsAvailable(2),{en:'2 resets available',zh:'可用重置 2 次'});
+ assert.deepEqual(resetsAvailable(1),{en:'1 banked reset available',zh:'可用额外重置 1 次'});
+ assert.deepEqual(resetsAvailable(2),{en:'2 banked resets available',zh:'可用额外重置 2 次'});
 });
 
 test('G3-218 Antigravity runtime_missing reads not running; other tools keep not installed',()=>{

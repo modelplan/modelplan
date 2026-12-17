@@ -131,7 +131,7 @@ test('the official porthole opens the field by click and keyboard',async({page})
  expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
  expect(await receive(send('display',{data:visualFixture().data}))).toBe(true);
  const port=page.locator('.ck-port'),key=page.locator('.port-big[data-bigfield]');await expect(port).not.toHaveAttribute('tabindex');await expect(port).not.toHaveAttribute('role','button');
- await expect(key).toHaveAttribute('aria-label',/^Open the 3D launch field/);
+ await expect(key).toHaveAttribute('aria-label',/^Open the Model Fleet/);
  await port.click();await key.focus();await page.keyboard.press('Enter');
  expect(await page.evaluate(()=>window.posted.filter(m=>m.type==='action'&&m.action==='openField').length)).toBe(2);
 });
@@ -153,8 +153,13 @@ test('build 14c: a click and Escape on the porthole leave no ring on the port or
  await page.locator('.port-big').click();await page.keyboard.press('Escape');
  v=await read();expect(v.active).not.toBe('key');expect(v.key).toBe('none');
  // Real keyboard navigation: Tab from the control just before the key lands on it and shows the gold ring.
- await page.evaluate(()=>{const k=document.querySelector('.port-big'),all=[...document.querySelectorAll('button,[tabindex="0"],a[href]')].filter(e=>e.offsetParent&&!e.disabled&&e.tabIndex>=0);
-  const i=all.indexOf(k);document.body.focus();if(i>0)all[i-1].focus();});
+ await page.evaluate(macWebKit=>{
+  const k=document.querySelector('.port-big');
+  // Opt the key into native Tab traversal on macOS for the keyboard focus-ring check.
+  if(macWebKit)k.tabIndex=0;
+  const all=[...document.querySelectorAll('button,[tabindex="0"],a[href]')].filter(e=>e.offsetParent&&!e.disabled&&e.tabIndex>=0);
+  const i=all.indexOf(k);document.body.focus();if(i>0)all[i-1].focus();
+ },process.platform==='darwin');
  for(let n=0;n<40&&(await read()).active!=='key';n++)await page.keyboard.press('Tab');
  v=await read();expect(v.active).toBe('key');expect([v.key,v.keyWidth]).toEqual(['solid','2px']);
 });
@@ -179,7 +184,7 @@ const opens=page=>page.evaluate(()=>window.posted.filter(m=>m.type==='action'&&m
 test('D63 the ⤢ key opens the field, with a label that says the field itself also opens it',async({page})=>{
  await openCockpit(page);
  const key=page.locator('.ck-port [data-bigfield]');await expect(key).toBeVisible();await expect(key).toHaveText('⤢');
- await expect(key).toHaveAttribute('aria-label','Open the 3D launch field · Or click anywhere on the field');
+ await expect(key).toHaveAttribute('aria-label','Open the Model Fleet · Or click anywhere on the view');
  expect(await key.evaluate(e=>{const s=getComputedStyle(e);return [s.right,s.top,s.width,s.height];})).toEqual(['44px','79px','22px','22px']);
  await key.click();expect(await opens(page)).toEqual([null]);
 });

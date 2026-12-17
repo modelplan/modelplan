@@ -20,7 +20,8 @@ type Style struct {
 	T     Text
 	// Narrow: the status line has under StatuslineWide columns; it drops the ability and
 	// shortens the quota bars.
-	Narrow bool
+	Narrow                bool
+	QuotaRed, QuotaYellow int
 }
 
 // StatuslineWide is the width (COLUMNS) from which the status line shows its full form.
@@ -41,7 +42,7 @@ const (
 )
 
 func (s Style) c(code, v string) string {
-	if !s.Color || v == "" {
+	if !s.Color || code == "" || v == "" {
 		return v
 	}
 	return "\x1b[" + code + "m" + v + "\x1b[0m"

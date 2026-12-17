@@ -28,15 +28,24 @@ type AmpPool struct {
 	Remaining float64  `json:"remaining"`
 	Limit     *float64 `json:"limit,omitempty"`
 }
+
+// AmpPercentage reports the percentage left in a named allowance.
+type AmpPercentage struct {
+	Kind      string  `json:"kind"`
+	Remaining float64 `json:"remainingPercent"`
+}
+
 type AmpResult struct {
-	Availability  string    `json:"availability"`
-	Freshness     string    `json:"freshness"`
-	Confidence    string    `json:"confidence"`
-	Beta          bool      `json:"beta"`
-	NextStep      string    `json:"nextStep"`
-	ObservedAt    time.Time `json:"observedAt,omitempty"`
-	NextAttemptAt time.Time `json:"nextAttemptAt,omitempty"`
-	Pools         []AmpPool `json:"pools"`
+	Availability   string          `json:"availability"`
+	Freshness      string          `json:"freshness"`
+	Confidence     string          `json:"confidence"`
+	Beta           bool            `json:"beta"`
+	NextStep       string          `json:"nextStep"`
+	ObservedAt     time.Time       `json:"observedAt,omitempty"`
+	NextAttemptAt  time.Time       `json:"nextAttemptAt,omitempty"`
+	Pools          []AmpPool       `json:"pools"`
+	Percentages    []AmpPercentage `json:"percentages,omitempty"`
+	EnterprisePaid bool            `json:"enterprisePaid,omitempty"`
 }
 
 // AmpAccess is supplied by CLIJIT after consent. Only a provider/source audit can
@@ -103,21 +112,45 @@ func runAmpUsage(ctx context.Context, bin string) ([]byte, error) {
 var ampMoney = regexp.MustCompile(`^(Amp Free|Free|Individual|Paid|Balance|Credits|Included):\s*\$([0-9]+(?:\.[0-9]{1,2})?)(?:\s*(?:/|of)\s*\$([0-9]+(?:\.[0-9]{1,2})?))?\s+remaining(?:\s+\(\+\$[0-9]+(?:\.[0-9]{1,2})?/(?:hour|day)\))?$`)
 var ampANSI = regexp.MustCompile("\x1b\\[[0-9;]*m")
 
-func parseAmpUsage(raw []byte) ([]AmpPool, bool) {
+// Match CodexBar@311c5045b (AmpUsageParser.swift). The workspace name is display text
+// and does not enter the retained reading.
+var ampEnterprise = regexp.MustCompile(`(?i)^Workspace\s+[^:]+:\s*usage\s+paid\s+by\s+your\s+enterprise\b`)
+var ampFreePercent = regexp.MustCompile(`(?i)^Amp Free:\s*([0-9]+(?:\.[0-9]+)?)%\s+remaining(?:\s+today)?(?:\s*\(resets daily\))?$`)
+var ampSubscription = regexp.MustCompile(`(?i)^(?:Subscription\s+[^:]+|Amp\s+[^:]+\s+Subscription):\s*([0-9]+(?:\.[0-9]+)?)%\s+other usage and\s+([0-9]+(?:\.[0-9]+)?)%\s+orb usage remaining\s+-\s+resets upon renewal in\s+[0-9,]+\s+(?:days?|months?)(?:\s+-\s+https?://\S+)?$`)
+var ampSubscriptionMoney = regexp.MustCompile(`(?i)^Amp\s+[^:]+\s+Tier:\s*agent usage \$([0-9]+(?:\.[0-9]{1,2})?) of \$([0-9]+(?:\.[0-9]{1,2})?) remaining\b`)
+
+func parseAmpUsage(raw []byte) (AmpResult, bool) {
 	if len(raw) > 64<<10 {
-		return nil, false
+		return AmpResult{}, false
 	}
-	var pools []AmpPool
+	r := AmpResult{Pools: []AmpPool{}}
 	seen := map[string]bool{}
 	sc := bufio.NewScanner(bytes.NewReader(raw))
 	sc.Buffer(make([]byte, 4096), 8192)
 	for sc.Scan() {
 		line := strings.TrimSpace(strings.ReplaceAll(ampANSI.ReplaceAllString(sc.Text(), ""), "**", ""))
 		m := ampMoney.FindStringSubmatch(line)
-		if m == nil {
-			continue
-		}
 		kind := "paid"
+		switch {
+		case ampEnterprise.MatchString(line):
+			r.EnterprisePaid = true
+			continue
+		case m == nil:
+			if pct := ampFreePercent.FindStringSubmatch(line); pct != nil {
+				r.Percentages = appendAmpPercent(r.Percentages, "free", pct[1])
+				continue
+			}
+			if pct := ampSubscription.FindStringSubmatch(line); pct != nil {
+				r.Percentages = appendAmpPercent(r.Percentages, "subscription", pct[1])
+				r.Percentages = appendAmpPercent(r.Percentages, "orb", pct[2])
+				continue
+			}
+			tier := ampSubscriptionMoney.FindStringSubmatch(line)
+			if tier == nil {
+				continue
+			}
+			m = []string{tier[0], "Included", tier[1], tier[2]}
+		}
 		if m[1] == "Free" || m[1] == "Amp Free" {
 			kind = "free"
 		}
@@ -125,25 +158,38 @@ func parseAmpUsage(raw []byte) ([]AmpPool, bool) {
 			kind = "included"
 		}
 		if seen[kind] {
-			return nil, false
+			return AmpResult{}, false
 		}
 		seen[kind] = true
 		remaining, err := strconv.ParseFloat(m[2], 64)
 		if err != nil || remaining > 1e9 {
-			return nil, false
+			return AmpResult{}, false
 		}
 		p := AmpPool{Kind: kind, Currency: "USD", Remaining: remaining}
 		if m[3] != "" {
 			limit, err := strconv.ParseFloat(m[3], 64)
 			if err != nil || limit < remaining || limit > 1e9 {
-				return nil, false
+				return AmpResult{}, false
 			}
 			p.Limit = &limit
 		}
-		pools = append(pools, p)
+		r.Pools = append(r.Pools, p)
 	}
-	return pools, sc.Err() == nil && len(pools) > 0
+	return r, sc.Err() == nil && (r.EnterprisePaid || len(r.Pools) > 0 || len(r.Percentages) > 0)
 }
+func appendAmpPercent(out []AmpPercentage, kind, raw string) []AmpPercentage {
+	n, err := strconv.ParseFloat(raw, 64)
+	if err != nil || n > 100 {
+		return out
+	}
+	for _, p := range out {
+		if p.Kind == kind {
+			return out
+		}
+	}
+	return append(out, AmpPercentage{Kind: kind, Remaining: n})
+}
+
 func ampNext(state string) string {
 	switch state {
 	case "ok":
@@ -195,15 +241,17 @@ func ampAdmission(ctx context.Context) (AmpAccess, string) {
 }
 
 type ampState struct {
-	GoodGeneration  string    `json:"goodGeneration,omitempty"`
-	LoginGeneration string    `json:"loginGeneration,omitempty"`
-	SchemaVersion   int       `json:"schemaVersion"`
-	AttemptAt       time.Time `json:"attemptAt"`
-	NextAt          time.Time `json:"nextAt"`
-	Failures        int       `json:"failures"`
-	Availability    string    `json:"availability"`
-	ObservedAt      time.Time `json:"observedAt"`
-	Pools           []AmpPool `json:"pools"`
+	GoodGeneration  string          `json:"goodGeneration,omitempty"`
+	LoginGeneration string          `json:"loginGeneration,omitempty"`
+	SchemaVersion   int             `json:"schemaVersion"`
+	AttemptAt       time.Time       `json:"attemptAt"`
+	NextAt          time.Time       `json:"nextAt"`
+	Failures        int             `json:"failures"`
+	Availability    string          `json:"availability"`
+	ObservedAt      time.Time       `json:"observedAt"`
+	Pools           []AmpPool       `json:"pools"`
+	Percentages     []AmpPercentage `json:"percentages,omitempty"`
+	EnterprisePaid  bool            `json:"enterprisePaid,omitempty"`
 }
 
 func ampPath(cache string) string { return filepath.Join(cache, "observed", "amp-v1.json") }
@@ -250,7 +298,11 @@ func ReadAmpCache(ctx context.Context, cache string, now time.Time) AmpResult {
 	r.NextStep = ampNext(r.Availability)
 	if !s.ObservedAt.IsZero() && !s.ObservedAt.After(now) {
 		r.ObservedAt = s.ObservedAt
-		r.Pools = s.Pools
+		if s.Pools != nil {
+			r.Pools = s.Pools
+		}
+		r.Percentages = s.Percentages
+		r.EnterprisePaid = s.EnterprisePaid
 		r.Freshness = "fresh"
 		if r.Availability != "ok" || now.Sub(s.ObservedAt) > staleAfter {
 			r.Freshness = "stale"
@@ -309,8 +361,10 @@ func RefreshAmp(ctx context.Context, cache string, now time.Time) AmpResult {
 			} else if errors.Is(err, toolcli.ErrRuntimeMissing) {
 				s.Availability = toolcli.RuntimeMissing
 			} else if err == nil {
-				if pools, valid := parseAmpUsage(raw); valid {
-					s.Pools = pools
+				if reading, valid := parseAmpUsage(raw); valid {
+					s.Pools = reading.Pools
+					s.Percentages = reading.Percentages
+					s.EnterprisePaid = reading.EnterprisePaid
 					s.ObservedAt = now.UTC()
 					s.GoodGeneration = access.LoginGeneration
 					s.Availability = "ok"
