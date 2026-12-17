@@ -170,7 +170,7 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
   const listedSubtotal = partial && projects.length > 0;
   const summaryCount = pagedAll && otherSessions ? words.listedSessionCount.replace('{count}', count(sessionCount)) : count(sessionCount);
   const summary = teRangeNames[appearance.locale][range] + words.countSeparator + summaryCount +
-    (active ? ' · ' + words.activeCount.replace('{n}', String(active)) : '');
+    (active ? ' · ' + (selected ? words.activeCount : words.activeFirstCount).replace('{n}', String(active)) : '');
   const subtotalLabel = listedSubtotal ? `<span aria-hidden="true">${html(words.countSeparator + words.listed)}</span>` : '';
   // How many drawn rows do not fit; four rows leave no line for the notice, so it takes the fixed place instead.
   let listed = 0;

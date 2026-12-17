@@ -145,7 +145,7 @@ test('MP1707-3: a history-only running session schedules its expiry without a li
   activity.running = true;
   expect(await receive('display', { data })).toBe(true);
   await expect(marker).toHaveCount(1);
-  await expect(projects.locator('h2 small')).toHaveText('Today · 2 sessions · 1 running');
+  await expect(projects.locator('h2 small')).toHaveText('Today · 2 sessions · 1 running first');
   await expect.poll(latestDeadline).toBe(deadline);
 
   await page.getByRole('button', { name: 'Quota', exact: true }).click();
@@ -586,9 +586,12 @@ test('#2050: Where lists running sessions first, then by recent activity, never 
 
   await page.getByRole('button', { name: '2 · Claude Code' }).click();
   await expect(names).toHaveText(own);
-  await expect(summary).toContainText('Today · 6 sessions · 2 running first');
+  // One subscription counts its running sessions without "first", as the approved design words it.
+  await expect(summary).toContainText(/Today · 6 sessions · 2 running(?! first)/);
   expect(await receive('appearance', { ...appearance, locale: 'zh-CN' })).toBe(true);
-  await expect(summary).toContainText('今天 6 个会话 · 运行中 2 个在前');
+  await expect(summary).toContainText(/今天 6 个会话 · 运行中 2 个(?!在前)/);
+  await page.getByRole('button', { name: '全部', exact: true }).click();
+  await expect(summary).toContainText('运行中 2 个在前');
 });
 
 function pagedWhereData() {
