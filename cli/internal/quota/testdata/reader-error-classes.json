@@ -157,6 +157,21 @@
    "code": "other",
    "class": "unavailable",
    "wordingKey": "reader_error.other"
+  },
+  {
+   "code": "no_limits",
+   "class": "unavailable",
+   "wordingKey": "reader_error.no_limits"
+  },
+  {
+   "code": "option_rejected",
+   "class": "unavailable",
+   "wordingKey": "reader_error.option_rejected"
+  },
+  {
+   "code": "unsupported_client",
+   "class": "unavailable",
+   "wordingKey": "reader_error.unsupported_client"
   }
  ]
 }
