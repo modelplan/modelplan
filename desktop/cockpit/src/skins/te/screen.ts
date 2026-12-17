@@ -43,7 +43,8 @@ export function refresh(c: TE, deliveredAt: number) {
   c.models = c.model ? modelKeys(c.model.data, scopedRows, c.range, now, all, currentDay) : [];
   if (!c.models.some(entry => entry.model.id === c.modelID)) { c.modelID = c.models[0]?.model.id ?? ''; c.preview = null; }
   const key = c.models.find(entry => entry.model.id === c.modelID);
-  if (previousKey?.current !== key?.current) {
+  // A hold compares against the effort it started on. A preview without a hold can update its baseline.
+  if (c.holdingDial && previousKey?.current !== key?.current) {
     c.preview = null;
     c.holdingDial = false;
   }
