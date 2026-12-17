@@ -44,7 +44,7 @@ import ModelPlanTEShell
         let hidden = subscriptions.filter { preferences.subscriptions.hiddenIDs.contains($0.id) }.count
         page.update(row: "manage", enabled: true, note: t("\(subscriptions.count) 个 · \(hidden) 个隐藏", "\(subscriptions.count) subscriptions · \(hidden) hidden"))
         let names = detected.map { SettingsScopeConsentView.toolName($0.tool).value(preferences.language) }.joined(separator: t("、", ", "))
-        page.update(row: "detected", enabled: true, note: names.isEmpty ? t("暂无检测结果", "No tools reported yet") : names)
+        page.update(row: "detected", enabled: true, note: names.isEmpty ? t("还没有检测结果", "No tools reported yet") : names)
         page.update(row: "history", enabled: detected.contains { $0.tool == "antigravity" })
     }
 
