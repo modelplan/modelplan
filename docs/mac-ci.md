@@ -624,11 +624,12 @@ To track each runner separately:
    other. One label per runner, and both runners need one.
 2. Set the repository variable `MAC_CI_SEED_SLOTS` to `on`.
 
-The `seed` job then has one leg per slot. The nightly planner judges each slot by its own last renewal, so
-a pending or failed leg leaves only that slot due. A leg for a current slot runs no step. Seed legs stop for
-PR compiles and the main train as the single job does. An offline runner's leg waits without holding the
-other slot, and the pool selector ignores it. Unset the variable to return to the single job. With one
-eligible runner, leave it unset: the other slot's leg would wait for a runner that does not exist.
+The `seed` job then has one leg per slot. The nightly planner judges each slot by its own last renewal in
+any attempt of a run, so a pending or failed leg leaves only that slot due. A leg for a current slot runs no
+step. The pool selector does not count seed legs, queued or running: a PR compile still goes to the owner
+pool, and the legs stop for it, as they do for the main train. An offline runner's leg waits without holding
+the other slot. Unset the variable to return to the single job. With one eligible runner, leave it unset:
+the other slot's leg would wait for a runner that does not exist.
 
 ## Migration
 

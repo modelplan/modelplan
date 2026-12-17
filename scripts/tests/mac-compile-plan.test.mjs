@@ -405,11 +405,28 @@ test("a slot's success counts inside a run whose other leg failed or is still pe
   }
 });
 
+test("retrying one failed leg keeps the other slot's success from the earlier attempt", async () => {
+  const run = { id: 7, run_attempt: 2, display_title: "mac-compile seed", head_sha: "a".repeat(40) };
+  const leg = (slot, conclusion, days = 0) => ({ labels: [slot], conclusion, steps: [{ name: SEED_STEP, conclusion }],
+    completed_at: conclusion ? new Date(NOW - days * 86_400_000).toISOString() : null });
+  for (const [status, retry, due] of [["in_progress", null, [TWO]], ["success", "success", []]]) {
+    const second = leg(TWO, retry);
+    const read = async (url, key) => {
+      if (key === "workflow_runs") return url.includes("created=") && url.includes("event=schedule") && url.includes(`&status=${status}&`) ? [run] : [];
+      if (url === "/actions/runs/7/jobs?filter=all") return [leg(ONE, "success"), leg(TWO, "failure"), second];
+      return url === "/actions/runs/7/attempts/2/jobs" ? [second] : [];
+    };
+    assert.deepEqual((await slotAdmission(read)).due, due, status);
+  }
+});
+
 test("slot renewals keep the priority of PR compiles and the main train; a dispatch renews every slot", async () => {
   const stale = [[ONE, 8, "success"]];
   assert.deepEqual(await slotAdmission(slotHistory(stale, { train: [{ id: 3 }] })), { reason: "the main train is active", due: [] });
   const waiting = { compiles: [{ id: 2, run_attempt: 1, display_title: "mac-compile PR #1 @ head" }], jobs: [{ name: "compile", status: "queued" }] };
   assert.match((await slotAdmission(slotHistory(stale, waiting))).reason, /owner compile/);
+  // The arriving PR that the selector leaves on the owner pool is what stops a running renewal, before it has a runner.
+  assert.match(await busyReason(slotHistory([], waiting), 1), /owner compile/);
   const dispatch = { GITHUB_EVENT_NAME: "workflow_dispatch" };
   assert.deepEqual(await slotAdmission(slotHistory([[ONE, 1, "success"]]), dispatch), { reason: null, due: SEED_SLOTS });
   assert.deepEqual(await slotAdmission(slotHistory([]), { ...dispatch, SEED_SLOTS: "false" }), { reason: null, due: [null] });

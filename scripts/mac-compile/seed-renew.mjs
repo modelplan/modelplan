@@ -122,7 +122,9 @@ export async function lastSuccesses(read, now, ownRun, slots = [null]) {
   // A run that changes status between two listings can appear in both.
   for (const run of new Map(lists.flat().map((run) => [run.id, run])).values()) {
     if (run.display_title !== SEED_TITLE || String(run.id) === String(ownRun) || !SHA.test(run.head_sha)) continue;
-    const jobs = await jobsFor(read, run, signal);
+    // Retrying one failed leg starts a new attempt; the other slot's success may then be listed only under an older one.
+    const jobs = slots[0] === null ? await jobsFor(read, run, signal)
+      : await read(`/actions/runs/${run.id}/jobs?filter=all`, "jobs", signal);
     for (const slot of slots) {
       for (const job of jobs) {
         const renewed = slot === null ? job.name === "compile"
