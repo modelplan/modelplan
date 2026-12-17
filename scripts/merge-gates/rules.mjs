@@ -456,6 +456,7 @@ const MINIMAL_POLICY_PATHS = new Set([
   // Runtime admission and capture checks decide whether quota may be read or displayed.
   "cli/internal/quota/amp.go",
   "cli/internal/quota/antigravity_state.go",
+  "cli/internal/quota/codexaccount.go",
   "cli/internal/quota/copilot_state.go",
   "cli/internal/quota/capture_provenance.go",
   // Scoped refresh and local-history admission gate diagnostic, live, and cached reads.
