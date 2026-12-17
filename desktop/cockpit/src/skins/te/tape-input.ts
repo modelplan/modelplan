@@ -340,20 +340,21 @@ export function wireTape(c: TE) {
   }
   let shownHelp = false;
   let legendTimer: Animation | undefined;
-  let legendText = '';
+  let legendMarker: HTMLElement | null = null;
+  let legendPoint: { x: number; y: number } | undefined;
   const clearLegend = () => {
     legendTimer?.cancel();
-    legendText = '';
+    legendMarker = null;
     c.get('te-tape-legend').hidden = true;
     delete c.lower.dataset.tapeLegend;
   };
-  const hoverLegend = (event: PointerEvent) => {
-    const marker = (event.target as Element).closest<HTMLElement>('[data-tip]');
-    const text = marker?.dataset.tip ?? '';
-    if (text === legendText) return;
+  const hoverLegend = (target: Element | null) => {
+    const marker = target?.closest<HTMLElement>('[data-tip]') ?? null;
+    if (marker === legendMarker) return;
     clearLegend();
+    const text = marker?.dataset.tip;
     if (!text) return;
-    legendText = text;
+    legendMarker = marker;
     legendTimer = tapeAfter(c, 300, () => {
       const heading = c.lower.querySelector<HTMLElement>('.te-quota-conclusion');
       if (!heading || !marker?.isConnected || c.tapeOffset || c.tapeDrag) return;
@@ -364,7 +365,14 @@ export function wireTape(c: TE) {
       c.lower.dataset.tapeLegend = '';
     });
   };
+  c.refreshTapeLegend = () => {
+    if (!legendPoint || c.tapeHover === null || c.tapeOffset || c.tapeDrag) return;
+    const target = document.elementFromPoint(legendPoint.x, legendPoint.y);
+    const tape = target?.closest<HTMLElement>('[data-role=quota-tape]');
+    hoverLegend(tape && c.lower.contains(tape) && interactive(tape) ? target : null);
+  };
   const leave = () => {
+    legendPoint = undefined;
     clearLegend();
     if (c.tapeHover === null || c.tapeHoverFadeUntil !== undefined) return;
     if (still(c)) { clearHover(c); paintTapeCursor(c); return; }
@@ -412,7 +420,8 @@ export function wireTape(c: TE) {
     if (!tape || !interactive(tape) || c.tapeOffset || c.tapeGlide || !canPreview(c) || !band || event.clientX < band.left ||
       event.clientX > band.left + band.scale * band.width) { leave(); return; }
     clearHover(c);
-    hoverLegend(event);
+    legendPoint = { x: event.clientX, y: event.clientY };
+    hoverLegend(event.target as Element);
     c.tapeHover = tapePosition(c, event);
     if (!shownHelp) {
       shownHelp = true;

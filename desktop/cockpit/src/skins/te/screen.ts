@@ -137,6 +137,7 @@ export function refresh(c: TE, deliveredAt: number) {
     const active = document.activeElement as HTMLElement | null;
     const focusedRole = active?.dataset.role;
     const tapeAction = active?.closest('.te-tape-event-controls') ? active.dataset.act : undefined;
+    const tapeRange = c.lower.querySelector<HTMLElement>('[data-role=quota-tape]')?.dataset.range;
     c.get('te-tape-legend').hidden = true;
     delete c.lower.dataset.tapeLegend;
     c.lower.innerHTML = shownLower;
@@ -152,6 +153,7 @@ export function refresh(c: TE, deliveredAt: number) {
     }
     c.lower.dataset.html = shownLower;
     fitQuotaConclusion(c);
+    if (tapeRange && tape && tapeRange !== tape.dataset.range) c.refreshTapeLegend?.();
     if (document.fonts.status === 'loading') void document.fonts.ready.then(() => {
       fitQuotaConclusion(c);
       paintTapeCursor(c);

@@ -285,6 +285,7 @@ for (const range of ['today', '7d']) {
     const gap = lane.locator('.te-tape-forecast');
     const span = (range === 'today' ? 1 : 7) * 24 * 60;
     await expect(gap).toHaveCount(1);
+    await expect(gap).toBeVisible();
     await expect(gap).toHaveCSS('background-image', /^repeating-linear-gradient/);
     // Run-out 12:30 and reset 13:00, thirty and sixty minutes from now.
     expect(Number.parseFloat(await gap.getAttribute('data-tape-left'))).toBeCloseTo(100 * 30 / span, 2);
@@ -301,13 +302,12 @@ test('#2014 the 30-day time band draws no five-hour forecast', async ({ page }) 
 test('#2014 nine subscriptions page as 4, 4 and 1 under one All conclusion and wrap to the first page', async ({ page }) => {
   await scene(page, 'nine', { locale: 'zh-CN' });
   const title = page.locator('.te-screen-title').first();
-  const conclusion = page.locator('.te-quota-conclusion');
-  const event = 'Gemini CLI 13:00 回到额度内（现在按量）';
+  const conclusion = 'Gemini CLI 13:00 回到额度内（现在按量）';
   for (const [bank, keys] of [['1/3', 4], ['2/3', 4], ['3/3', 1], ['1/3', 4]]) {
     await expect(title).toContainText('额度 · 全部 9 家');
     await expect(title).toContainText(bank);
     await expect(subscriptionKeys(page).and(page.locator(':enabled'))).toHaveCount(keys);
-    await expect(conclusion).toHaveAttribute('title', bank === '1/3' ? event : event + '（第 1 页）');
+    await expect(page.locator('.te-lower h2')).toHaveAttribute('title', conclusion + (bank === '1/3' ? '' : '（第 1 页）'));
     await page.locator('[data-role=te-next]').press('Enter');
   }
 });
@@ -432,29 +432,20 @@ test('#2014 Meta+1 to Meta+4 open Quota, Usage, Where and Models', async ({ page
   }
 });
 
-test('#2014 a resting pointer on the time band follows a range change and loses its tip on another page', async ({ page }) => {
+test('#2014 a resting pointer on the time band follows a range change and loses its legend on another page', async ({ page }) => {
   await scene(page, 'warning');
-  const forecast = page.locator('.te-tape-track').first().locator('.te-tape-forecast');
-  await expect(forecast).toBeVisible();
-  const box = await forecast.boundingBox();
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  const tip = page.locator('.te-tape-tip');
-  const minutesAfterNoon = stamp => {
-    const [hours, minutes] = stamp.split(':').map(Number);
-    return (hours - 12) * 60 + minutes;
-  };
-  await expect(tip).toBeVisible();
-  await expect(tip).toHaveText(/^12:[3-5]\d$/);
-  const today = await tip.textContent();
+  // The same point is inside the forecast gap on Today and beyond it on the 7-day ruler.
+  await page.locator('.te-tape-track').first().locator('.te-tape-forecast').hover();
+  const legend = page.locator('[data-role=te-tape-legend]');
+  await expect(legend).toHaveText('Codex · Runs out at current pace (estimate)');
+  await expect(legend).toBeVisible();
   await page.keyboard.press('t');
   await expect(rangeKey(page, '7d')).toHaveAttribute('aria-pressed', 'true');
-  await expect(tip).toBeVisible();
-  await expect(tip).not.toHaveText(today);
-  const week = await tip.textContent();
-  // The pointer is stationary. The same horizontal position spans seven times as many minutes.
-  expect(Math.abs(minutesAfterNoon(week) - 7 * minutesAfterNoon(today))).toBeLessThan(7);
+  await expect(legend).toHaveText('Codex · Available');
+  await expect(legend).toBeVisible();
   await page.keyboard.press('Meta+2');
-  await expect(tip).toBeHidden();
+  await expect(legend).toBeHidden();
+  await expect(page.locator('.te-tape-tip')).toBeHidden();
 });
 
 test('#2014 with every read failed the conclusion says the greyed numbers are old', async ({ page }) => {
