@@ -2367,7 +2367,7 @@ test("macrev2-1922-1: requester and gate agree on the resolver policy in every l
   const finding = { id: 501, user: CXBOT, body: "![P1 Badge](https://img.shields.io/badge/P1-orange) A real defect", created_at: "2026-12-04T00:40:00Z" };
   const summary = { ...cxDone(H), created_at: "2026-12-04T00:40:00Z", updated_at: "2026-12-04T00:40:00Z",
     body: cxDone(H).body.replace('"has_unresolved_findings":false', '"has_unresolved_findings":true') };
-  const state = { comments: [], dispatched: [] };
+  const state = { comments: [], dispatched: [], reviewPages: null };
   const thread = { id: "T1", isOutdated: false, isResolved: true, resolvedBy: { login: "someone-else", databaseId: 7 }, comments: { nodes: [{ databaseId: 501 }] } };
   const repoRecord = { full_name: repo };
   const server = createServer((req, res) => {
@@ -2378,7 +2378,12 @@ test("macrev2-1922-1: requester and gate agree on the resolver policy in every l
     if (u === `/repos/${repo}/pulls/7`) return send(pr({ labels: [] }));
     if (u === `/repos/${repo}/pulls/7/files`) return send(t1n);
     if (u === `/repos/${repo}/pulls/7/reviews`) return send([]);
-    if (u === `/repos/${repo}/pulls/7/comments`) return send([finding]);
+    if (u === `/repos/${repo}/pulls/7/comments`) {
+      if (!state.reviewPages) return send([finding]);
+      const page = Number(new URL(req.url, "http://x").searchParams.get("page") ?? 1);
+      if (page < state.reviewPages.length) res.setHeader("link", `<http://127.0.0.1:${server.address().port}${u}?per_page=100&page=${page + 1}>; rel="next"`);
+      return send(state.reviewPages[page - 1]);
+    }
     if (req.method === "GET" && u === `/repos/${repo}/issues/7/comments`) return send(state.comments);
     if (u === `/repos/${repo}/actions/workflows/ci.yml/runs`) return send({ workflow_runs: [{ created_at: "2026-12-04T00:00:00Z", status: "completed", conclusion: "success", head_sha: H, head_repository: repoRecord, head_branch: "feature/x", pull_requests: [] }] });
     let b = ""; req.on("data", (d) => (b += d));
@@ -2412,6 +2417,23 @@ test("macrev2-1922-1: requester and gate agree on the resolver policy in every l
       await request(mode);
       assert.equal(requests(), asks ? 2 : 1, `never a third, loop mode ${mode}`);
       assert.deepEqual(state.dispatched, [], `still waiting on the second request, loop mode ${mode}`);
+    }
+    // More review comments than the client reads: an open finding can sit on the unread page, so no second request is made
+    // and the fallback clock stays on the first one. The same 3,000 comments read to the end still ask again.
+    const full = Array.from({ length: 30 }, (_, p) => Array.from({ length: 100 }, (_, i) =>
+      p === 0 && i === 0 ? finding : { id: 1000 + p * 100 + i, in_reply_to_id: 501, user: CXBOT, body: "reply" }));
+    for (const [label, reviewPages, requests, dispatches] of [
+      ["complete at the limit", full, 2, 0],
+      ["an unread page holds a finding", [...full, [{ ...finding, id: 9999 }]], 1, 1],
+    ]) {
+      state.reviewPages = reviewPages;
+      state.comments = [summary, { user: ME, created_at: "2026-12-04T00:20:00Z", body: C.requestBody(H) }];
+      state.dispatched = [];
+      const r = await request();
+      assert.equal(r.code, 0, r.log);
+      assert.equal(state.comments.filter((c) => String(c.body).includes(C.requestMark(H))).length, requests, `${label}: ${r.log}`);
+      assert.equal(state.dispatched.length, dispatches, `${label}: ${r.log}`);
+      if (dispatches) assert.equal(state.dispatched[0].inputs.fallback_reason, "timeout", label);
     }
   } finally { server.close(); }
 });
