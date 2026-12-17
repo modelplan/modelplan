@@ -48,6 +48,9 @@ func connectCmd(cmd string, args []string, stdout, stderr io.Writer, st *store.S
 			if !quiet && !c.json {
 				p = quota.InteractiveReaders(p)
 			}
+			if finishOwedCleanup(st) && !quiet {
+				fmt.Fprintln(stderr, cleanupStillOwed)
+			}
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			defer cancel()
 			home, _ := os.UserHomeDir()

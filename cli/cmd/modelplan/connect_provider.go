@@ -287,6 +287,9 @@ func connectProvider(args []string, stdin io.Reader, stdout, stderr io.Writer, s
 			return exitErr
 		}
 	}
+	if finishOwedCleanup(st) {
+		fmt.Fprintln(stdout, cleanupStillOwed)
+	}
 	fmt.Fprintln(stdout, "Consent saved; no reader was run. / 已保存授权；未运行读取器。")
 	return 0
 }

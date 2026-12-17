@@ -212,7 +212,15 @@ func (s State) ScopeKeychainStatus(id, mode string) string {
 	return "allowed"
 }
 
+// AllowsScope admits one scope. No scope of a tool that still owes erasure is admitted
+// (owedErasures).
 func (s State) AllowsScope(id, mode string) bool {
+	tool, _, _ := strings.Cut(id, ".")
+	return !s.owedErasures()[tool] && s.permitsScope(id, mode)
+}
+
+// permitsScope is permits for one scope.
+func (s State) permitsScope(id, mode string) bool {
 	if mode == Off {
 		return false
 	}
@@ -220,7 +228,7 @@ func (s State) AllowsScope(id, mode string) bool {
 	if !known {
 		return false
 	}
-	if d.Requires != "" && !s.AllowsScope(d.Requires, mode) {
+	if d.Requires != "" && !s.permitsScope(d.Requires, mode) {
 		return false
 	}
 	r, decided := s.Scopes[id]

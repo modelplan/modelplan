@@ -501,6 +501,9 @@ func grantConsent(request consentRequest, stdout io.Writer, st *store.Store) int
 		return exitErr
 	}
 	if committed {
+		if len(request.Allow) > 0 {
+			finishOwedCleanup(st)
+		}
 		keychainGrantRead(request, st)
 	}
 	return 0

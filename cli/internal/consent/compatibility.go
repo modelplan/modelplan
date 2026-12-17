@@ -29,7 +29,7 @@ func KeychainSupported(tool, backend, reader string) bool {
 // Keychain fields on other tools never describe a permission the reader uses.
 func (s State) KeychainStatus(tool, mode string) string {
 	status := s.keychainStatus(tool)
-	if status == "allowed" && !s.Allows(tool, "keychain", mode) {
+	if status == "allowed" && !s.permits(tool, "keychain", mode) {
 		return "denied"
 	}
 	return status

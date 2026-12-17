@@ -67,6 +67,8 @@ type State struct {
 	ReadingGeneration uint64 `json:"readingGeneration,omitempty"`
 	// extensionOnly marks the pending commit as touching only extension scopes; never stored.
 	extensionOnly bool
+	// owed keeps owedErasures on a permissionCopy, which has no receipts; never stored.
+	owed map[string]bool
 }
 
 // Receipt is committed with permissions. Results contain only public consent
@@ -76,6 +78,9 @@ type Receipt struct {
 	Result        json.RawMessage `json:"result"`
 	PendingForget []string        `json:"pendingForget,omitempty"`
 	ForgetScopes  map[string]bool `json:"forgetScopes,omitempty"`
+	// RevokedAt is when each tool of the disconnect receipt was last disconnected. The tool's own
+	// record cannot say so once it is granted again. Absent in receipts of earlier builds.
+	RevokedAt map[string]time.Time `json:"revokedAt,omitempty"`
 }
 
 var toolID = regexp.MustCompile(`^[a-z][a-z0-9-]{0,47}$`)
@@ -174,15 +179,22 @@ func Current() (State, string) {
 
 // Allows preserves legacy explicit grants when no new decision exists. A
 // persisted refusal/revocation always wins. Passive permits only credential-free
-// local/runtime reads and explicitly configured environment keys.
+// local/runtime reads and explicitly configured environment keys. A tool that still owes erasure
+// is not admitted, even when it was granted again (owedErasures).
 func (s State) Allows(tool, class, mode string) bool {
+	return !s.owedErasures()[tool] && s.permits(tool, class, mode)
+}
+
+// permits is the recorded decision alone, for permission readback and for commits that carry a
+// decision over. Whoever reads or records data asks Allows or AllowsScope.
+func (s State) permits(tool, class, mode string) bool {
 	if s.SchemaVersion == 2 {
 		id := s.scopeFor(tool, class)
 		if class == "keychain" {
-			return s.AllowsScope(id, mode) && s.keychainStatus(tool) == "allowed"
+			return s.permitsScope(id, mode) && s.keychainStatus(tool) == "allowed"
 		}
 		if id != "" {
-			return s.AllowsScope(id, mode)
+			return s.permitsScope(id, mode)
 		}
 	}
 	return s.legacyAllows(tool, class, mode)
@@ -346,9 +358,6 @@ func Set(s *State, id string, allowed bool, reader, backend string, now time.Tim
 	// Reconnecting does not clear a Keychain Deny. Only explicit Settings Retry
 	// may clear that source after informing the user; no retry is offered here.
 	s.Tools[id] = r
-	if allowed {
-		s.clearDisconnectCleanup(id)
-	}
 	setToolScopes(s, id, r)
 	return nil
 }

@@ -593,7 +593,7 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 	}
 	var legacy map[string]string
 	if history {
-		if err := markHistoryCleared(p.Cache, tool); err != nil {
+		if err := markHistoryCleared(p.Cache, tool, consent.HistoryBoundary(tool, time.Now())); err != nil {
 			return err
 		}
 		// The per-response accounting ledger is local history too: the boundary hides it from
@@ -966,12 +966,12 @@ func ledgerLogRoots(p Paths) []speed.LogRoot {
 	return roots
 }
 
-// markHistoryCleared sets the tool's clear boundary (and, for a database tool, the row its
+// markHistoryCleared sets the tool's clear boundary to through (and, for a database tool, the row its
 // database was cleared through) before its ledger state is removed, so a
 // failure part way leaves the boundary in place rather than cursors gone without one. The caller
 // holds the ledger locks.
-func markHistoryCleared(cache, tool string) error {
-	if err := speed.MarkCleared(cache, tool, time.Now()); err != nil {
+func markHistoryCleared(cache, tool string, through time.Time) error {
+	if err := speed.MarkCleared(cache, tool, through); err != nil {
 		return err
 	}
 	home, _ := os.UserHomeDir()

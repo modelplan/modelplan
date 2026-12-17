@@ -28,13 +28,16 @@ func (g EraseGuard) Check() error {
 type Eraser func(scope string, forget bool, guard EraseGuard) error
 
 // disconnectReceiptID is reserved like owedReceiptID. Keep standalone cleanup
-// separate so a re-grant can retire it without changing older API receipts.
+// separate so each erasure knows which disconnect asked for it (Receipt.RevokedAt).
+// Only a finished erasure retires it: a new grant never does. Until then the tool is not
+// admitted (State.owedErasures), so a late erasure finds nothing recorded after that grant.
 var disconnectReceiptID = strings.Repeat("~", 129) + "disconnect"
 
 func (s *State) clearDisconnectCleanup(tool string) {
 	key := ReceiptKey(s.StoreEpoch, disconnectReceiptID)
 	receipt := s.Requests[key]
 	receipt.PendingForget = slices.DeleteFunc(receipt.PendingForget, func(id string) bool { return id == tool })
+	delete(receipt.RevokedAt, tool)
 	if len(receipt.PendingForget) == 0 {
 		delete(s.Requests, key)
 	} else {
@@ -42,7 +45,7 @@ func (s *State) clearDisconnectCleanup(tool string) {
 	}
 }
 
-// QueueDisconnectCleanup records cleanup in the same transaction as the tool denial.
+// QueueDisconnectCleanup records cleanup in the same transaction as the tool denial, after it.
 func (s *State) QueueDisconnectCleanup(tool string) {
 	if s.StoreEpoch == "" {
 		s.StoreEpoch = newEpoch()
@@ -53,7 +56,46 @@ func (s *State) QueueDisconnectCleanup(tool string) {
 	key := ReceiptKey(s.StoreEpoch, disconnectReceiptID)
 	receipt := owe(s.Requests[key], tool, false)
 	receipt.RequestHash, receipt.Result = owedReceiptHash, []byte(`{}`)
+	if receipt.RevokedAt == nil {
+		receipt.RevokedAt = map[string]time.Time{}
+	}
+	receipt.RevokedAt[tool] = s.Tools[tool].At
 	s.Requests[key] = receipt
+}
+
+// owedErasures lists the tools and scopes whose committed Deny, Forget or Disconnect still owes
+// erasure; nil when there is none. A whole tool in it is not admitted, whatever was granted since:
+// what its late erasure deletes is then all from before that grant, and nothing recorded under the
+// grant is lost. This does not hold for a single scope in it: that one is admitted as soon as it is
+// granted again. Its captures from before the denial stay hidden by their stamp (CaptureAllowed).
+func (s State) owedErasures() map[string]bool {
+	if s.Requests == nil {
+		return s.owed // a permissionCopy carries no receipts
+	}
+	var owed map[string]bool
+	for _, receipt := range s.Requests {
+		for _, id := range receipt.PendingForget {
+			if owed == nil {
+				owed = map[string]bool{}
+			}
+			owed[id] = true
+		}
+	}
+	return owed
+}
+
+// HistoryBoundary is the time through which an erasure of the whole tool clears its history: now,
+// or, when the tool was granted again before its disconnect's erasure could run, that disconnect.
+// The tool's own logs written since then stay countable, as they would after a prompt erasure.
+func HistoryBoundary(tool string, now time.Time) time.Time {
+	s, err := loadAuthoritative(Path())
+	if err != nil || !s.Tools[tool].Allowed {
+		return now
+	}
+	if at := s.Requests[ReceiptKey(s.StoreEpoch, disconnectReceiptID)].RevokedAt[tool]; !at.IsZero() && at.Before(now) {
+		return at
+	}
+	return now
 }
 
 // FinishDisconnectCleanup clears the standalone obligation only for the denial that
@@ -115,7 +157,8 @@ func owes(state State, scope string) (owed, forget bool) {
 // gets a guard that, at the point of deletion, passes only while the authoritative store is
 // still the snapshot's epoch and still owes that scope at least as strongly. A confirmed reset,
 // or a re-grant after the obligation was met, therefore makes a waiting retry erase nothing,
-// so a capture admitted afterwards survives.
+// so a capture admitted afterwards survives. A re-grant before that leaves the obligation, and
+// the retry's authority, in place: a disconnected tool is not admitted until it is met.
 func RetryCleanup(file string, cleanup Eraser) error {
 	if err := writable(); err != nil {
 		return err
@@ -138,13 +181,6 @@ func RetryCleanup(file string, cleanup Eraser) error {
 			}
 			still, strong := owes(current, scope)
 			if current.StoreEpoch != snapshot.StoreEpoch || !still || (forget && !strong) {
-				return ErrChanged
-			}
-			disconnect := current.Requests[ReceiptKey(current.StoreEpoch, disconnectReceiptID)]
-			if slices.Contains(disconnect.PendingForget, scope) {
-				return current.CheckDisconnectRevocation(scope, snapshot.Tools[scope].At)
-			}
-			if slices.Contains(snapshot.Requests[ReceiptKey(snapshot.StoreEpoch, disconnectReceiptID)].PendingForget, scope) {
 				return ErrChanged
 			}
 			return nil
@@ -186,6 +222,7 @@ func RetryCleanup(file string, cleanup Eraser) error {
 			// Clear only what was erased at least as strongly as this receipt owes.
 			if done[scope] && (owed[scope] || !forget) {
 				changed = true
+				delete(receipt.RevokedAt, scope)
 				continue
 			}
 			pending = append(pending, scope)

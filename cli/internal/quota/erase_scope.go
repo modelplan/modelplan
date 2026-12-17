@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/localusage"
@@ -189,7 +190,7 @@ func forgetLocalHistory(p Paths, tool string) error {
 func forgetLocalSpeedLedgers(p Paths, tool string) error {
 	cache := p.Cache
 	observed := filepath.Join(cache, "observed")
-	if err := markHistoryCleared(cache, tool); err != nil {
+	if err := markHistoryCleared(cache, tool, time.Now()); err != nil {
 		return err
 	}
 	if err := speed.ForgetAccountingLocked(cache, tool); err != nil {

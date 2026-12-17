@@ -166,7 +166,7 @@ func ApplyGrant(file string, grant Grant, hooks GrantHooks) (GrantReceipt, error
 				// A legacy native grant can be allowed without an explicit
 				// Keychain field. Preserve that existing permission and make
 				// its scope readback explicit; never infer a new grant.
-				if choice == "" && old.Keychain == "" && s.AllowsScope(id, Automatic) &&
+				if choice == "" && old.Keychain == "" && s.permitsScope(id, Automatic) &&
 					!old.DeniedSources["keychain"] && !old.DeniedSources[keychainUnset] &&
 					s.KeychainStatus(d.Tool, Automatic) == "allowed" && KeychainSupported(d.Tool, r.Backend, r.ReaderID) {
 					choice = "allow"
@@ -184,7 +184,6 @@ func ApplyGrant(file string, grant Grant, hooks GrantHooks) (GrantReceipt, error
 				tool.Keychain, tool.DeniedSources = r.Keychain, r.DeniedSources
 			}
 			s.Tools[d.Tool] = tool
-			s.clearDisconnectCleanup(d.Tool)
 		}
 		for _, id := range cleanup {
 			s.RevokeScope(id)
@@ -340,7 +339,7 @@ func syncScopeTool(s *State, tool string) {
 	record := s.Tools[tool]
 	// The independent Z.ai key can still be admitted by default after the saved
 	// login is denied or forgotten. Preserve the legacy route descriptor in that case.
-	record.Allowed = tool == "zai" && s.AllowsScope(ScopeZaiAccountUsageAPIKey, Automatic)
+	record.Allowed = tool == "zai" && s.permitsScope(ScopeZaiAccountUsageAPIKey, Automatic)
 	record.ConsentTextVersion = TextVersion
 	// Prefer an explicitly configured key when both key and saved-login scopes
 	// are granted. Local scope metadata never changes an account reader's route.
@@ -357,6 +356,8 @@ func syncScopeTool(s *State, tool string) {
 		record.Keychain = r.Keychain
 		record.DeniedSources = cloneRecord(r).DeniedSources
 	}
+	// A cookie cache still to be cleared is the tool's duty; a scope's record does not know it.
+	record.BrowserCookieCache = s.Tools[tool].BrowserCookieCache
 	s.Tools[tool] = record
 }
 

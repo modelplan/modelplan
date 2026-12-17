@@ -23,13 +23,7 @@ func NewAdmission(state State, mode string) Admission {
 	default:
 		mode = Off
 	}
-	cleanup := map[string]bool{}
-	for _, receipt := range state.Requests {
-		for _, tool := range receipt.PendingForget {
-			cleanup[tool] = true
-		}
-	}
-	return Admission{state: permissionCopy(state), mode: mode, cleanup: cleanup}
+	return Admission{state: permissionCopy(state), mode: mode, cleanup: state.owedErasures()}
 }
 
 // State returns a detached copy for projection adapters. Receipts and hints are
@@ -56,7 +50,7 @@ func (a Admission) ScopeKeychainStatus(scope string) string {
 }
 
 func permissionCopy(state State) State {
-	copy := State{SchemaVersion: state.SchemaVersion, Generation: state.Generation, ReadingGeneration: state.ReadingGeneration, StoreEpoch: state.StoreEpoch, RequireConsent: state.RequireConsent, Revoked: map[string]uint64{}, Scopes: make(map[string]Record, len(state.Scopes)), Privacy: state.Privacy, Tools: make(map[string]Record, len(state.Tools))}
+	copy := State{SchemaVersion: state.SchemaVersion, Generation: state.Generation, ReadingGeneration: state.ReadingGeneration, StoreEpoch: state.StoreEpoch, RequireConsent: state.RequireConsent, Revoked: map[string]uint64{}, Scopes: make(map[string]Record, len(state.Scopes)), Privacy: state.Privacy, owed: state.owedErasures(), Tools: make(map[string]Record, len(state.Tools))}
 	for scope, generation := range state.Revoked {
 		copy.Revoked[scope] = generation
 	}

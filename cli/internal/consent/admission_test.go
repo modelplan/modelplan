@@ -12,7 +12,7 @@ func TestAdmissionIsImmutable(t *testing.T) {
 	state.Generation = 7
 	state.Tools["claude"] = Record{Allowed: true, ConsentTextVersion: TextVersion, Profiles: []string{"default"}, DeniedSources: map[string]bool{"keychain": true}}
 	state.Scopes[ScopeClaudeLocalHistory] = Record{Allowed: true, ConsentTextVersion: TextVersion}
-	state.Requests = map[string]Receipt{"request": {PendingForget: []string{"claude"}}}
+	state.Requests = map[string]Receipt{"request": {PendingForget: []string{"gemini"}}}
 	admission := NewAdmission(state, Automatic)
 	state.Requests["request"].PendingForget[0] = "codex"
 	record := state.Tools["claude"]
@@ -20,7 +20,7 @@ func TestAdmissionIsImmutable(t *testing.T) {
 	record.DeniedSources[Local] = true
 	delete(state.Tools, "claude")
 	copy := admission.State()
-	if !admission.CleanupPending("claude") || admission.CleanupPending("codex") || copy.Requests != nil || copy.Tools["claude"].Profiles[0] != "default" || !admission.Allows("claude", Local) || admission.Generation() != 7 {
+	if !admission.CleanupPending("gemini") || admission.CleanupPending("codex") || copy.Requests != nil || copy.Tools["claude"].Profiles[0] != "default" || !admission.Allows("claude", Local) || admission.Generation() != 7 {
 		t.Fatalf("input mutation reached admission: %+v", copy)
 	}
 	record = copy.Tools["claude"]

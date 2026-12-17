@@ -245,9 +245,14 @@ func connectDetected(stdin io.Reader, stdout, stderr io.Writer, st *store.Store,
 			return exitErr
 		}
 	}
+	if finishOwedCleanup(st) {
+		fmt.Fprintln(stdout, cleanupStillOwed)
+	}
 	fmt.Fprintln(stdout, "Consent saved. No reader was run. / 已保存授权；未运行读取器。")
 	return 0
 }
+
+const cleanupStillOwed = "Readings from before a disconnect are still being deleted; that tool is read again once this is done. / 断开前的读数仍在删除；删除完成后才会重新读取该工具。"
 
 func rememberOffered(rows []consentChoice) {
 	// Not now preserves existing grants but suppresses automatic repeat hints.
@@ -372,17 +377,28 @@ func forgetConsentToolGuarded(st *store.Store, id string, cookies bool, guard co
 }
 
 func disconnectProvider(p quota.Paths, id string, guard consent.EraseGuard) error {
-	if guard != nil {
-		unlock, err := consent.ReaderLockWait()
-		if err != nil {
-			return err
-		}
-		defer unlock()
-		if err := guard.Check(); err != nil {
-			return err
-		}
+	write := func() error {
+		return quota.SetConnection(p.ConnectionsFile, quota.QuotaSource{Provider: id, Backend: quota.BackendNative, Enabled: false})
 	}
-	return quota.SetConnection(p.ConnectionsFile, quota.QuotaSource{Provider: id, Backend: quota.BackendNative, Enabled: false})
+	if guard == nil {
+		return write()
+	}
+	unlock, err := consent.ReaderLockWait()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := guard.Check(); err != nil {
+		return err
+	}
+	state, err := consent.Load(consent.Path())
+	if err != nil {
+		return err
+	}
+	if state.Tools[id].Allowed {
+		return nil // granted again while the erasure was owed: the connection is the new grant's
+	}
+	return consent.Publish(state.Fence(), write)
 }
 
 // A newly found tool gets a single CLI hint. Explicit previews/detection never

@@ -1,0 +1,1 @@
+Allowing a tool again no longer cancels the deletion of its earlier readings when a disconnect could not finish deleting them. The tool is read again as soon as that deletion is done, and nothing recorded under the new permission is removed by it.

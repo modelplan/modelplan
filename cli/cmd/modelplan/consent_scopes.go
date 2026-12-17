@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/detect"
@@ -54,10 +55,40 @@ func grantScopes(r consentRequest, stdout io.Writer, st *store.Store) int {
 	if printJSON(stdout, receipt) != 0 || receipt.Code != "ok" {
 		return exitErr
 	}
+	if !receipt.Replayed && len(grant.Allow) > 0 {
+		finishOwedCleanup(st)
+	}
 	if !receipt.Replayed && r.Keychain[consent.ScopeClaudeAccountUsageSavedLogin] == "allow" {
 		keychainGrantRead(consentRequest{Allow: []string{"claude"}, Keychain: map[string]string{"claude": "allow"}}, st)
 	}
 	return 0
+}
+
+// finishOwedCleanup retries the erasures that hold back a new grant, where no engine may be running
+// to do it: a tool granted again is not read until then. It starts no further erasure after
+// two seconds, so the command stays responsive, and reports whether one is still owed.
+func finishOwedCleanup(st *store.Store) (owed bool) {
+	holding := func() map[string]bool {
+		ids, admission := map[string]bool{}, consent.Capture()
+		for id, record := range admission.State().Tools {
+			if record.Allowed && admission.CleanupPending(id) {
+				ids[id] = true
+			}
+		}
+		return ids
+	}
+	ids := holding()
+	if len(ids) == 0 {
+		return false
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	_ = consent.RetryCleanup(consent.Path(), func(scope string, forget bool, guard consent.EraseGuard) error {
+		if !ids[scope] || time.Now().After(deadline) {
+			return consent.ErrBusy
+		}
+		return cleanupScopeGuarded(st, scope, forget, guard)
+	})
+	return len(holding()) > 0
 }
 
 func cleanupScope(st *store.Store, scope string, forget bool) error {
@@ -69,14 +100,16 @@ func cleanupScope(st *store.Store, scope string, forget bool) error {
 // whose store was reset or whose scope was re-granted erases nothing (macrevb-1218-5).
 func cleanupScopeGuarded(st *store.Store, scope string, forget bool, guard consent.EraseGuard) error {
 	if !strings.Contains(scope, ".") {
+		if err := forgetConsentToolGuarded(st, scope, false, guard); err != nil {
+			return err
+		}
 		state, err := consent.Load(consent.Path())
 		if err != nil {
 			return err
 		}
-		if err := forgetConsentToolGuarded(st, scope, false, guard); err != nil {
-			return err
-		}
-		if state.Tools[scope].BrowserCookieCache {
+		// Once the tool is granted again its cookie cache is in use or keeps its own mark for the
+		// next disconnect. The readings are erased, so they no longer hold the grant back.
+		if record := state.Tools[scope]; record.BrowserCookieCache && !record.Allowed {
 			return errors.New("cookie cleanup requires explicit action")
 		}
 		return nil

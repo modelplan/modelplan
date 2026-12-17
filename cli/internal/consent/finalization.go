@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 package consent
 
+import "maps"
+
 // FinalizationError distinguishes failures after the durable commit point.
 // Its receipt is the original committed recovery result, never the unpersisted
 // in-memory cleanup result. It contains no provider or credential error text.
@@ -29,5 +31,6 @@ func copyReceipt(r Receipt) Receipt {
 		}
 		r.ForgetScopes = m
 	}
+	r.RevokedAt = maps.Clone(r.RevokedAt)
 	return r
 }
