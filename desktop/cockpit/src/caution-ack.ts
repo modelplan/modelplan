@@ -41,6 +41,7 @@ const REFILL=10;
 const amberStable=(id:string)=>parse(id)?.[2]==='amber';
 /** The persisted form: the stable identity, plus the cycle's reset moment (to the minute) when it has one. */
 const persisted=(stable:string,cycle:number|null)=>{if(cycle===null)return stable;const p=parse(stable)!;return JSON.stringify([...p,new Date(Math.round(cycle/MINUTE)*MINUTE).toISOString().replace('.000Z','Z')]);};
+export const cautionEpisode=(item:CautionItem)=>persisted(item.stable,item.cycle??null);
 const fromPersisted=(id:string):[string,number|null]|null=>{
  const p=parse(id);if(!p)return null;if(p.length===3)return [id,null];
  if(p.length!==4||typeof p[3]!=='string')return null;const at=Date.parse(p[3]);return Number.isFinite(at)?[JSON.stringify(p.slice(0,3)),at]:null;
@@ -52,10 +53,11 @@ export interface CautionMemory {
  update(items:readonly CautionItem[],read:ReadonlyMap<string,ReadWindow>,canBlink?:boolean):boolean;
  /** Recovery contract: the lamp memory as it is now; calling the result puts it back (a refused render, glm-990-1). */
  checkpoint():()=>void;
- /** The lamp was pressed: everything lit is acknowledged. Returns the newest acknowledged caution's stable identity. */
- acknowledge():string|null;
+ /** Acknowledge lit cautions, optionally limited to the supplied episode identities. */
+ acknowledge(only?: ReadonlySet<string>):string|null;
  /** D667: how many lit cautions are not acknowledged yet (the lamp's count; 0 = dark lamp). */
  unread():number;
+ isUnread(stable:string):boolean;
  /** D667: the newest unread caution's stable identity (the row the list marks when the lamp opens it), without acknowledging. */
  peek():string|null;
  /** Identities the host remembered from an earlier run. They count as acknowledged and are not reported back. */
@@ -112,9 +114,10 @@ export function createCautionMemory(onChange:(ids:string[])=>void=()=>{}):Cautio
    return fresh.length>0;
   },
   unread(){return current.filter(x=>!acked.has(x.stable)).length;},
+  isUnread(stable){return current.some(x=>x.stable===stable)&&!acked.has(stable);},
   peek(){const open=current.filter(x=>!acked.has(x.stable)).map(x=>x.stable);return newest!==null&&open.includes(newest)?newest:open[0]??null;},
-  acknowledge(){
-   const before=durable().join('|');for(const x of current)if(!acked.has(x.stable))acked.set(x.stable,x.cycle??null);if(durable().join('|')!==before)report();
+  acknowledge(only){
+   const before=durable().join('|');for(const x of current)if(!acked.has(x.stable)&&(!only||only.has(cautionEpisode(x))))acked.set(x.stable,x.cycle??null);if(durable().join('|')!==before)report();
    const ids=current.map(x=>x.stable);if(newest===null||!ids.includes(newest))newest=ids[0]??null;
    return newest;
   },

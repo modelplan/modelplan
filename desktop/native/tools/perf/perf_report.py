@@ -15,8 +15,9 @@ a missing file) or when a measured number is over its budget (D653: the budgets 
 metric on stderr). --report-only prints the numbers and the over-budget lines but exits 0 for them (measurement problems still
 fail). The budget values are CKP-SHELL-19/53/54 (G3-123): they are not changed here.
 
-Not measured by this harness (no timing or CPU file is written for them): the 3D porthole (D644) frame cap of 12 fps when open,
-0 frames when closed or hidden, and its idle CPU. They are listed in the report so nobody reads their absence as a pass.
+The Rocket 3D porthole items (12 fps cap, 0 frames closed, idle CPU while open) are not budgeted any more: the TE skin has no
+porthole (D864). Cold start, open/close, idle CPU and the TE numbers (D714) remain; a TE number this run did not write is
+listed in the report as not measured, so nobody reads its absence as a pass.
 
   perf_report.py --dir <dir> [--cores N] [--meta key=value ...] [--report-only]
 """
@@ -35,6 +36,14 @@ import summarize_timing  # noqa: E402
 REQUIRED = 10
 IDLE_SECONDS = 60
 BUDGETS = {"visibleMs": 200, "animationMs": 400, "idleCpuPercent": 10}
+# D714 / D696 (TE): the TE surfaces' own numbers, from te-motion.txt (`<metric> <value>` per sample) and te-deck-idle-cpu.txt
+# (the idle-cpu.txt format, TE Deck open and idle). The motion budgets are the spec 4 durations plus 70 ms of scheduling
+# slack; the idle budget is the cockpit's (D653); the widget redraw budget is one 60 Hz frame's quarter. Missing files
+# are listed as not measured (the TE skin is selectable only once #1685 lands), never a measurement problem.
+TE_MOTION = {"glance-open": ("Glance open, animation complete (ms)", 250), "glance-close": ("Glance close, gone (ms)", 230),
+             "deck-open": ("Deck open, animation complete (ms)", 250), "deck-close": ("Deck close, gone (ms)", 230),
+             "widget-redraw": ("widget redraw (ms per redraw)", 4)}
+TE_IDLE_BUDGET = 10
 # (json key, stage name in the log)
 COLD_STAGES = [("engineHandshake", "engine-handshake"), ("firstRendered", "first-rendered"),
                ("firstRenderedWithData", "first-rendered-with-data")]
@@ -111,12 +120,43 @@ def build(directory: str, cores: int = 0, meta: dict | None = None) -> dict:
             check(f"{scenario} {label} ms", "median", row["median"], budget)
             check(f"{scenario} {label} ms", "p90", row["p90"], budget)
     check("idle CPU %", "mean", sections["idleCpu"]["meanPercent"], BUDGETS["idleCpuPercent"])
+    te = sections["te"] = {"motion": {}, "idleCpu": None}
+    motion_path = os.path.join(directory, "te-motion.txt")
+    if os.path.exists(motion_path):
+        samples: dict = {}
+        with open(motion_path, encoding="utf-8") as handle:
+            for line in handle:
+                parts = line.split()
+                if len(parts) == 2 and parts[0] in TE_MOTION:
+                    try:
+                        samples.setdefault(parts[0], []).append(float(parts[1]))
+                    except ValueError:
+                        problems.append(f"te-motion.txt: unreadable value {parts[1]!r}")
+        for key, (label, budget) in TE_MOTION.items():
+            row = te["motion"][key] = stats(samples.get(key, []))
+            if row["n"]:
+                if row["n"] < REQUIRED:
+                    problems.append(f"TE {key}: n={row['n']} < {REQUIRED}")
+                check(f"TE {label}", "median", row["median"], budget)
+                check(f"TE {label}", "p90", row["p90"], budget)
+    te_idle = os.path.join(directory, "te-deck-idle-cpu.txt")
+    if os.path.exists(te_idle):
+        result = summarize_timing.cpu([te_idle], cores)
+        te["idleCpu"] = {"samples": result["samples"], "meanPercent": result["totalMeanPercent"], "maxPercent": result["totalMaxPercent"]}
+        if result["samples"] < IDLE_SECONDS:
+            problems.append(f"TE idle CPU: {result['samples']} samples < {IDLE_SECONDS}")
+        check("TE Deck idle CPU %", "mean", te["idleCpu"]["meanPercent"], TE_IDLE_BUDGET)
     return {"schema": 1, "required": REQUIRED, "budgets": BUDGETS, "meta": meta or {}, "sections": sections,
             "budgetCheck": checks, "problems": problems}
 
 
-UNMEASURED = ["3D porthole (D644): 12 fps cap while open", "3D porthole (D644): 0 frames while closed or hidden",
-              "3D porthole (D644): idle CPU while open"]
+def unmeasured(result: dict) -> list:
+    """Every TE number this run did not write (D714)."""
+    te = result["sections"].get("te", {})
+    missing = [f"TE: {label}" for key, (label, _) in TE_MOTION.items() if not te.get("motion", {}).get(key, {}).get("n")]
+    if not te.get("idleCpu"):
+        missing.append("TE: Deck open and idle, CPU %")
+    return missing
 
 
 def over_budget(result: dict) -> list:
@@ -149,7 +189,16 @@ def markdown(result: dict) -> str:
             row(f"{scenario} open: {OPEN_LABELS[key]} (ms)", sections[scenario]["open"][key])
         row(f"{scenario} close: gone (ms)", sections[scenario]["close"]["gone"])
     idle = sections["idleCpu"]
-    lines += [f"| idle CPU, cockpit open (% of one core, per second) | {idle['samples']} | {fmt(idle['meanPercent'])} (mean) | - | - | {fmt(idle['maxPercent'])} |", ""]
+    lines += [f"| idle CPU, cockpit open (% of one core, per second) | {idle['samples']} | {fmt(idle['meanPercent'])} (mean) | - | - | {fmt(idle['maxPercent'])} |"]
+    te = sections.get("te", {})
+    for key, (label, _) in TE_MOTION.items():
+        s = te.get("motion", {}).get(key)
+        if s and s["n"]:
+            row(label, s)
+    if te.get("idleCpu"):
+        t = te["idleCpu"]
+        lines.append(f"| TE Deck idle CPU (% of one core, per second) | {t['samples']} | {fmt(t['meanPercent'])} (mean) | - | - | {fmt(t['maxPercent'])} |")
+    lines.append("")
     lines += ["| budget | statistic | measured | budget | |", "|---|---|---:|---:|---|"]
     for c in result["budgetCheck"]:
         lines.append(f"| {c['name']} | {c['statistic']} | {fmt(c['value'])} | budget {fmt(c['budget'])} | {c['status']} |")
@@ -158,8 +207,18 @@ def markdown(result: dict) -> str:
         lines += ["", "Over budget:"] + [f"- {line}" for line in over]
     if result["problems"]:
         lines += ["", "Measurement problems:"] + [f"- {p}" for p in result["problems"]]
-    lines += ["", "Not measured by this harness:"] + [f"- {item}" for item in UNMEASURED]
+    missing = unmeasured(result)
+    if missing:
+        lines += ["", "Not measured by this harness:"] + [f"- {item}" for item in missing]
     return "\n".join(lines) + "\n"
+
+
+def write_summary(directory, stem: str, result: dict, table: str) -> None:
+    with open(os.path.join(directory, stem + ".json"), "w", encoding="utf-8") as handle:
+        json.dump(result, handle, indent=2)
+        handle.write("\n")
+    with open(os.path.join(directory, stem + ".md"), "w", encoding="utf-8") as handle:
+        handle.write(table)
 
 
 def main(argv: list[str]) -> int:
@@ -171,12 +230,8 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     meta = dict(item.split("=", 1) for item in args.meta if "=" in item)
     result = build(args.dir, args.cores, meta)
-    with open(os.path.join(args.dir, "perf-summary.json"), "w", encoding="utf-8") as handle:
-        json.dump(result, handle, indent=2)
-        handle.write("\n")
     text = markdown(result)
-    with open(os.path.join(args.dir, "perf-summary.md"), "w", encoding="utf-8") as handle:
-        handle.write(text)
+    write_summary(args.dir, "perf-summary", result, text)
     print(text, end="")
     over = over_budget(result)
     for line in over:

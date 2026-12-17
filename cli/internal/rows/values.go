@@ -65,6 +65,7 @@ func buildAccounts(in Input, c *candidate) []Account {
 			}
 			discard := p.LoginChanged || p.GenerationChanged
 			if !discard {
+				a.expiredQuotaReading = raw.ExpiredQuotaReading && a.Kind != AccountKindAPI
 				a.ResetCards = unknownResetCards()
 				if p.LatestAttempt == AttemptResultSucceeded && p.WithinFreshness && p.FreshUntil != nil && in.Now.Before(*p.FreshUntil) {
 					a.ResetCards = sanitizeResetCards(raw.ResetCards, in.Now)
@@ -84,7 +85,8 @@ func buildAccounts(in Input, c *candidate) []Account {
 						default:
 							unit = "other"
 						}
-						a.Credits = &Credits{Balance: balance, Unit: unit}
+						a.Credits = &Credits{Balance: balance, Unit: unit, ObservedAt: observed(raw.Credits.ObservedAt, in.Now)}
+						a.Credits.DisplayUntil = creditsDisplayUntil(a.Credits.ObservedAt, raw.Credits.KeepUntil)
 						if unit == "money" && isoCurrency(raw.Credits.Currency) {
 							a.Credits.Currency = raw.Credits.Currency
 						}
@@ -94,6 +96,10 @@ func buildAccounts(in Input, c *candidate) []Account {
 								a.Credits.Baseline = peak
 								a.Credits.BaselineSince = observed(raw.Credits.PeakSince, in.Now)
 							}
+						}
+						if a.Credits.DisplayUntil != nil && !in.Now.Before(*a.Credits.DisplayUntil) {
+							a.expiredQuotaReading = a.expiredQuotaReading || a.Kind == AccountKindAPI
+							a.Credits = nil // Q1: past its own ceiling the balance is gone, not shown stale.
 						}
 					}
 				}
@@ -106,6 +112,7 @@ func buildAccounts(in Input, c *candidate) []Account {
 				has := a.Credits != nil || a.ResetCards != nil && a.ResetCards.State != ResetCardUnknown
 				for _, w := range a.Windows {
 					has = has || w.RemainingPercent != nil
+					a.expiredQuotaReading = a.expiredQuotaReading || w.expiredValue && planWideQuotaWindow(w)
 				}
 				if has {
 					a.ValueState = ValueStateRetained
@@ -127,6 +134,7 @@ func buildAccounts(in Input, c *candidate) []Account {
 			}
 			for i := range a.Windows {
 				a.Windows[i].Current = a.ValueState == ValueStateCurrent && a.Windows[i].RemainingPercent != nil && a.Windows[i].ValidUntil != nil && in.Now.Before(*a.Windows[i].ValidUntil)
+				a.Windows[i].NextChangeAt = windowNextChange(a.Windows[i], in.Now)
 			}
 			if !discard && !in.ConsentChanged && !in.ReadersOff && !in.PrivacyBlocked && a.SubscriptionRef != nil {
 				for _, v := range in.Activities {
@@ -140,6 +148,7 @@ func buildAccounts(in Input, c *candidate) []Account {
 				}
 				sort.Slice(a.Activity, func(i, j int) bool { return a.Activity[i].SessionRef < a.Activity[j].SessionRef })
 			}
+			a.NextChangeAt = accountNextChange(a, in.Now)
 			result = append(result, a)
 		}
 	}
@@ -259,6 +268,12 @@ func buildWindows(raw []WindowInput, account Account, now time.Time) []Window {
 		w := Window{Forecast: v.Forecast, Source: source, ModelScope: scope, ID: string(r) + ":" + durationKey + ":" + key + ":" + poolKey(v.Pool), Role: r, DurationSeconds: duration, Label: label, LimitKey: key, PoolKey: poolKey(v.Pool), ResetMode: mode, RemainingPercent: finite(v.RemainingPercent, 0, 100), ResetsAt: knownTime(v.ResetsAt), ObservedAt: observed(v.ObservedAt, now)}
 		w.Full = v.Forecast != nil && v.Forecast.Pace == "full"
 		w.ValidUntil = windowValidUntil(account, w)
+		w.DisplayUntil, w.DisplayEnds = windowDisplayEnd(w.ResetsAt, v.KeepUntil)
+		if w.DisplayUntil != nil && !now.Before(*w.DisplayUntil) {
+			// Q1: past its display deadline a value is withdrawn, never shown as the new cycle's.
+			w.expiredValue = w.RemainingPercent != nil
+			w.RemainingPercent = nil
+		}
 		result = append(result, w)
 	}
 	sort.SliceStable(result, func(i, j int) bool {

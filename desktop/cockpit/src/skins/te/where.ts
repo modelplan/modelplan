@@ -1,31 +1,40 @@
 // SPDX-License-Identifier: MIT
+import { nameHTML } from './label.js';
 import type { WireCockpitData, WireCockpitUsageProject, WireCockpitUsageSession } from '../../../generated/wire.js';
 import type { Appearance } from '../../bridge.js';
 import type { CockpitRange } from '../../range.js';
-import { teRangeNames, teWhereWords } from '../../strings/te.js';
-import { STALE_MS, type QuotaRow } from './quota.js';
+import { teDuration, teRangeNames } from '../../strings/te/common.js';
+import { teWhereWords } from '../../strings/te/where.js';
+import { effortMark } from './dot.js';
+import { PAGE_SIZE, publishedModelLookup, STALE_MS, type QuotaRow } from './quota.js';
 import { escapeHTML as html } from './tape.js';
+import { sameLocalDay } from './usage.js';
 
 const formatTokens = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
+const tokenHTML = (total: number) => formatTokens.formatToParts(total).map(part =>
+  part.type === 'compact' ? `<sup>${html(part.value)}</sup>` : html(part.value)).join('');
 const largest = (a: { tokens: number }, b: { tokens: number }) => b.tokens - a.tokens;
 const windowKey = { today: 'today', '7d': 'recent7d', '30d': 'recent30d' } as const;
+// The wire bounds the pre-cap scope metadata independently of the session rows.
+const projectScopeCap = 128;
 
-export function whereHTML(data: WireCockpitData | undefined, rows: QuotaRow[], selected: QuotaRow | undefined, range: CockpitRange,
-  appearance: Appearance, now: number, deliveredAt: number) {
+export function whereHTML(data: WireCockpitData | undefined, rows: readonly QuotaRow[], visible: readonly QuotaRow[],
+  selected: QuotaRow | undefined, range: CockpitRange, appearance: Appearance, now: number,
+  deliveredAt: number, brand: (row: QuotaRow) => string) {
   const words = teWhereWords[appearance.locale];
+  const pagedAll = !selected && rows.length > PAGE_SIZE;
+  const visibleRefs = new Set(visible.map(row => row.id));
   const history = data?.history;
-  const delivery = new Date(deliveredAt);
-  const startOfDeliveryDay = +new Date(delivery.getFullYear(), delivery.getMonth(), delivery.getDate());
-  const endOfDeliveryDay = +new Date(delivery.getFullYear(), delivery.getMonth(), delivery.getDate() + 1);
-  const currentDay = range !== 'today' || (startOfDeliveryDay <= now && now < endOfDeliveryDay);
+  const currentDay = range !== 'today' || sameLocalDay(new Date(now), new Date(deliveredAt));
+  // Q20: after local midnight today's lists are empty at once and say so, until a new delivery brings today's records.
+  const noRecords = currentDay ? words.noSessions : words.noToday;
   const usage = currentDay && history?.coverage === 'local-history' && history.usage?.measure === 'total-tokens' ?
     history.usage[windowKey[range]] : null;
-  let nextDeadline = usage && range === 'today' ? endOfDeliveryDay : Infinity;
   const admitted = new Set(data?.subscriptions.map(subscription => subscription.subscriptionRef));
-  const names = new Map(rows.filter(row => !row.consent && row.account?.subscriptionRef === row.id && admitted.has(row.id))
-    .map(row => [row.id, appearance.locale === 'en' ? row.row.name.en : row.row.name.zh]));
-  const labels = new Map((data?.details?.publication?.models ?? data?.details?.publishedModels ?? []).map(model => [model.id, model.name]));
-  const belongs = (ref: string | null) => ref !== null && names.has(ref) && (!selected || selected.id === ref);
+  const members = new Map(rows.filter(row => !row.consent && row.account?.subscriptionRef === row.id && admitted.has(row.id))
+    .map(row => [row.id, row]));
+  const labels = publishedModelLookup(data?.details);
+  const belongs = (ref: string | null) => ref !== null && members.has(ref) && (!selected || selected.id === ref);
   const projectName = (kind: WireCockpitUsageProject['kind'], label: string | null, hidden: boolean) => {
     if (kind === 'independent') return words.independent;
     if (kind === 'home') return words.home;
@@ -35,16 +44,21 @@ export function whereHTML(data: WireCockpitData | undefined, rows: QuotaRow[], s
   const groupingKey = (session: WireCockpitUsageSession) => session.projectRef ?? 'kind:' + session.projectKind;
   const sessionList = (usage?.sessions ?? []).filter(session => belongs(session.subscriptionRef) && session.tokens.total > 0)
     .sort((a, b) => b.tokens.total - a.tokens.total || Date.parse(b.lastObservedAt) - Date.parse(a.lastObservedAt));
-  const scopedRanking = selected ? usage?.subscriptionProjects : undefined;
-  const selection = selected && names.has(selected.id) ? scopedRanking?.find(scope => scope.subscriptionRef === selected.id) : undefined;
+  const subscriptionProjects = usage?.subscriptionProjects;
+  const scopedRanking = selected ? subscriptionProjects : undefined;
+  const selection = selected && members.has(selected.id) ? scopedRanking?.find(scope => scope.subscriptionRef === selected.id) : undefined;
   const legacyCapped = !!selected && !scopedRanking && !!usage?.otherSessions.count;
   const covered = (project: WireCockpitUsageProject) => project.subscriptionRefs.length > 0 &&
     project.subscriptionRefs.every(belongs) && !selected;
   const projectRows = new Map((usage?.projects ?? []).filter(project => covered(project) && project.tokens.total > 0)
-    .map(project => [project.ref, { name: projectName(project.kind, project.label, false), tokens: project.tokens.total, sessions: project.sessions }]));
-  const partial = !scopedRanking && !legacyCapped && (!!selected || sessionList.some(session => !projectRows.has(groupingKey(session))));
+    .map(project => {
+      const minutes = Math.floor((Date.parse(project.lastObservedAt) - Date.parse(project.firstObservedAt)) / 60_000);
+      const span = minutes >= 0 ? teDuration(appearance.locale, minutes) : '';
+      return [project.ref, { name: projectName(project.kind, project.label, false), tokens: project.tokens.total, sessions: project.sessions, span }];
+    }));
+  const partial = !scopedRanking && (!!selected || sessionList.some(session => !projectRows.has(groupingKey(session))));
   if (partial) projectRows.clear();
-  const scoped = new Map<string, { name: string; tokens: number; sessions: number }>();
+  const scoped = new Map<string, { name: string; tokens: number; sessions: number; span?: string }>();
   for (const session of partial ? sessionList : []) {
     const key = groupingKey(session);
     const entry = scoped.get(key) ?? {
@@ -55,49 +69,82 @@ export function whereHTML(data: WireCockpitData | undefined, rows: QuotaRow[], s
     scoped.set(key, entry);
   }
   const recent = new Map((data?.details?.sessions ?? []).map(session => [session.sessionRef, session]));
+  const listedBySubscription = new Map<string, number>();
   let active = 0;
+  let historyDeadline = Infinity;
   const count = (n: number) => (n === 1 ? words.oneSession : words.count).replace('{n}', String(n));
+  const duration = (at: string, running: boolean) => {
+    const minutes = Math.floor((now - Date.parse(at)) / 60_000);
+    if (running && appearance.locale === 'en' && minutes >= 0 && minutes < 60) return minutes + ' min';
+    return Number.isFinite(minutes) && minutes >= 0 ? teDuration(appearance.locale, minutes) : '';
+  };
   const sessions = sessionList.map(session => {
-    const tool = names.get(session.subscriptionRef!)!;
+    const row = members.get(session.subscriptionRef!)!;
     const local = recent.get(session.sessionRef);
     const observedAt = Date.parse(session.lastObservedAt);
-    const historyExpiresAt = observedAt + STALE_MS;
-    const runningFromHistory = local?.subscriptionRef !== session.subscriptionRef &&
-      session.running && observedAt <= now && now < historyExpiresAt;
-    if (runningFromHistory) nextDeadline = Math.min(nextDeadline, historyExpiresAt);
-    const running = local?.subscriptionRef === session.subscriptionRef ? local.state === 'running' : runningFromHistory;
+    const expiresAt = observedAt + STALE_MS;
+    const hasLiveMatch = local?.subscriptionRef === session.subscriptionRef;
+    const running = hasLiveMatch ? local.state === 'running' : session.running && observedAt <= now && now < expiresAt;
+    if (running && !hasLiveMatch) historyDeadline = Math.min(historyDeadline, expiresAt);
     if (running) active++;
+    if (!selected && !visibleRefs.has(row.id)) return '';
+    listedBySubscription.set(row.id, (listedBySubscription.get(row.id) ?? 0) + 1);
+    const tool = appearance.locale === 'en' ? row.row.name.en : row.row.name.zh;
     const title = appearance.showProjectNames && session.title ? session.title :
       projectName(session.projectKind, session.projectLabel, session.projectState === 'hidden');
-    const status = running ? words.running : words.last.replace('{at}', new Date(session.lastObservedAt)
-      .toLocaleTimeString(appearance.locale, { hour: '2-digit', minute: '2-digit', hour12: false }));
-    const name = session.model ? labels.get(session.model) ?? session.model : '';
-    const model = [name, session.effort].filter(Boolean).join(' ');
-    return `<div class="te-where-session" role="row"><span role="rowheader"><b title="${html(title)}">${html(title)}</b><small>${html(tool)}</small></span>
-      <small class="te-where-status" role="cell">${running ? '<i aria-hidden="true"></i>' : ''}${html(status)}</small>
-      <small role="cell">${html(model)}</small><strong class="te-reading-clip" role="cell"
-        data-reading="${html('where:' + range + ':' + session.sessionRef)}"><span data-role="reading-number">${formatTokens.format(session.tokens.total)}</span></strong></div>`;
-  });
+    const elapsed = duration(running ? session.firstObservedAt : session.lastObservedAt, running);
+    const published = session.model && labels.get(session.model);
+    const name = (published && published.name) || session.model || '';
+    const mark = effortMark(session.effort);
+    const recommended = published && session.effort && session.effort === published.recommended;
+    const model = nameHTML(name) + (mark === '—' ? '' :
+      ` <span>${recommended ? '<i class="star">★</i>' : ''}${mark}</span>`);
+    return `<div class="te-where-session" role="row"><span role="rowheader">${nameHTML(title, 'b')}
+      <small class="te-where-tool">${selected ? '' : brand(row)}${nameHTML(tool)}</small></span>
+      <small class="te-where-status" role="cell">${running ? '<i aria-hidden="true"></i>' + words.running +
+        (elapsed ? `<span>${html(elapsed)}</span>` : '') : elapsed ? html(words.last.replace('{at}', elapsed)) : '—'}</small>
+      <small class="te-where-model" role="cell">${model}</small><strong class="te-reading-clip" role="cell"
+        data-reading="${html('where:' + range + ':' + session.sessionRef)}" data-reading-owner="${html(row.id)}"
+        ${!row.stale && !row.failed ? `data-reading-value="${session.tokens.total}" data-reading-unit="${html(formatTokens.formatToParts(session.tokens.total).find(part => part.type === 'compact')?.value ?? '')}"` : ''}><span data-role="reading-number">${tokenHTML(session.tokens.total)}</span></strong></div>`;
+  }).join('');
   const projectReadings = scopedRanking ? (selection?.projects ?? []).map(project => ({
-    name: projectName(project.kind, project.label, false), tokens: project.tokens, sessions: project.sessions,
+    name: projectName(project.kind, project.label, false), tokens: project.tokens, sessions: project.sessions, span: '',
   })) : [...projectRows.values(), ...scoped.values()];
   const projects = projectReadings.sort(largest).map(project =>
-    `<li><b title="${html(project.name)}">${html(project.name)}</b><small>${html(count(project.sessions))}</small>
-      <strong>${formatTokens.format(project.tokens)}</strong></li>`);
+    `<li>${nameHTML(project.name, 'b')}<small>${html(count(project.sessions))}${project.span ? ` · ${html(project.span)}` : ''}</small>
+      <strong>${tokenHTML(project.tokens)}</strong></li>`);
   const sessionCount = scopedRanking ? selection?.sessionCount ?? 0 : sessionList.length;
   const otherSessions = scopedRanking ? sessionCount > sessionList.length : !!usage?.otherSessions.count;
+  let sessionNotice: string = otherSessions ? words.moreSessions : '';
+  if (pagedAll && otherSessions) {
+    const totals = new Map(subscriptionProjects?.map(scope => [scope.subscriptionRef, scope.sessionCount]));
+    const incompleteScopes = !subscriptionProjects || subscriptionProjects.length === projectScopeCap;
+    let omitted = 0;
+    let countUnknown = false;
+    for (const ref of visibleRefs) {
+      if (!members.has(ref)) continue;
+      const total = totals.get(ref);
+      if (total === undefined) countUnknown ||= incompleteScopes;
+      else omitted += Math.max(0, total - (listedBySubscription.get(ref) ?? 0));
+    }
+    sessionNotice = countUnknown ? words.sessionsMayBeUnlisted : omitted === 0 ? '' :
+      (omitted === 1 ? words.oneSessionNotListed : words.sessionsNotListed).replace('{n}', String(omitted));
+  }
   const otherProjects = scopedRanking ? !!selection?.otherProjects : !legacyCapped && !!usage?.otherProjects.count;
-  const summary = teRangeNames[appearance.locale][range] + words.countSeparator + count(sessionCount) +
+  const listedSubtotal = partial && projects.length > 0;
+  const summaryCount = pagedAll && otherSessions ? words.listedSessionCount.replace('{count}', count(sessionCount)) : count(sessionCount);
+  const summary = teRangeNames[appearance.locale][range] + words.countSeparator + summaryCount +
     (active ? ' · ' + words.activeCount.replace('{n}', String(active)) : '');
+  const subtotalLabel = listedSubtotal ? `<span aria-hidden="true">${html(words.countSeparator + words.listed)}</span>` : '';
   return {
-    nextDeadline,
-    top: `<div class="te-where-sessions" data-role="te-where-sessions" role="rowgroup">
-      ${sessions.join('') || (otherSessions ? '' : `<p class="te-muted">${words.noSessions}</p>`)}
-      ${otherSessions ? `<p class="te-muted">${words.moreSessions}</p>` : ''}</div>`,
+    historyDeadline,
+    scopeLabel: pagedAll ? words.allCount.replace('{count}', String(rows.length)) : undefined,
+    top: `<div class="te-where-sessions" data-role="te-where-sessions" role="rowgroup">${sessions}
+      ${sessionNotice || !sessions ? `<p class="te-muted${sessions ? '' : ' te-where-empty'}">${html(sessionNotice || noRecords)}</p>` : ''}</div>`,
     lower: `<section class="te-where-projects" data-role="te-where-projects">
-      <h2${partial ? ` aria-description="${words.listed}"` : ''}>${words.projects}<small>${html(summary)}</small></h2>
+      <h2${listedSubtotal ? ` aria-description="${words.listed}"` : ''}>${words.projects}<small>${html(summary)}${subtotalLabel}</small></h2>
       ${projects.length ? `<ul>${projects.join('')}</ul>` : otherProjects ? '' :
-        `<p class="te-muted">${legacyCapped ? words.projectTotalsUnavailable : words.noProjects}</p>`}
+        `<p class="te-muted">${legacyCapped ? words.projectTotalsUnavailable : currentDay ? words.noProjects : words.noToday}</p>`}
       ${otherProjects ? `<p class="te-muted">${words.moreProjects}</p>` : ''}</section>`,
     labels: `<div class="te-where-labels" aria-hidden="true"><span></span><small>${words.sessions}</small><small>${words.model}</small><small>${words.tokens}</small></div>`,
   };

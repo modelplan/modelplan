@@ -10,7 +10,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {costView,subscriptionCost,estCostText,bandUsage} from '../../../cockpit/.tmp/compiled/src/prototype-cost.js';
-import {assertAscending} from '../chart-order.mjs';
+import {assertAscending,assertChartOrder} from '../chart-order.mjs';
 
 const fx=JSON.parse(readFileSync(new URL('../../../../testdata/cost-fixture/independent-cost.json',import.meta.url),'utf8'));
 // 23:30 local on 2026-11-20 (Los Angeles) is already 2026-11-21 in UTC: a UTC calendar day would report tomorrow as Today.
@@ -95,4 +95,17 @@ test('G-a: a source shared by two subscriptions is not attributed: today is shar
 test('without prices (no cost section) the band has no cost.* figure and falls back to the caller\'s output reading',()=>{
  const w=wire();delete w.history.cost;
  assert.deepEqual(bandUsage(w,ref,'today',now),{tokens:null,from:null,shared:null,unpricedShare:null,kinds:null});
+});
+
+test('hourly cost draws each saved hour once in chronological order, including a repeated hour',()=>{
+ for(const c of fx.legacySlotHours.cases){
+  const w=wire();
+  w.history.cost.hourly=c.hours.slice().reverse().map(h=>({
+   at:h.hour,source:'codex',estimatedUsd:h.expectedUsd,pricedTokens:h.input,unpricedTokens:0,
+  }));
+  const at=Date.parse(c.hours.at(-1).requestAt)+3600000;
+  const bars=costView(w,at).hourly;
+  assertChartOrder(bars.map((b,pos)=>({id:b.at,pos})),c.hours.map(h=>h.hour),c.name);
+  for(const [pos,h] of c.hours.entries())near(bars[pos].usd,h.expectedUsd,h.hour);
+ }
 });

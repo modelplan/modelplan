@@ -17,7 +17,7 @@ const zcodeTimedSchema = `CREATE TABLE model_usage (id TEXT PRIMARY KEY, session
 func TestZCode_D540_ReadsTimingColumns(t *testing.T) {
 	db := sqliteDB(t, filepath.Join(t.TempDir(), "db.sqlite"), zcodeTimedSchema)
 	exec(t, db, `INSERT INTO model_usage VALUES ('a', 's', 'glm-5', 'completed', 1000, 3000, 13000, 12000, 2000, 10, 600)`)
-	rows, err := readZCode(db, 0, nil)
+	rows, err := readZCode(zcodeTitles)(db, 0, nil)
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("%v %+v", err, rows)
 	}
@@ -86,7 +86,7 @@ func TestZCodeTimingReadsOlderDatabasesWithoutTheColumns(t *testing.T) {
 	db := sqliteDB(t, filepath.Join(t.TempDir(), "db.sqlite"), `CREATE TABLE model_usage (id TEXT PRIMARY KEY, session_id TEXT, model_id TEXT, status TEXT, started_at INTEGER,
 		completed_at INTEGER, output_tokens INTEGER);`)
 	exec(t, db, `INSERT INTO model_usage VALUES ('a', 's', 'glm-5', 'completed', 1000, 2000, 50)`)
-	rows, err := readZCode(db, 0, nil)
+	rows, err := readZCode(zcodeTitles)(db, 0, nil)
 	if err != nil || len(rows) != 1 || rows[0].ttftMs != 0 || rows[0].firstAt != 0 {
 		t.Fatalf("%v %+v", err, rows)
 	}

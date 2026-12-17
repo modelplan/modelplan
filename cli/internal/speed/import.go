@@ -83,6 +83,16 @@ type RetryFile struct {
 // (zcode.go); the others are log files.
 var importSources = []string{"claude-code", "codex", "zcode"}
 
+// ImportsHistoryScope reports whether the importer has a reader for this scope.
+func ImportsHistoryScope(scope string) bool {
+	for _, source := range importSources {
+		if sourceScope(source) == scope {
+			return true
+		}
+	}
+	return false
+}
+
 // RetryKey is the ledger's identity of an unreadable log.
 func RetryKey(path string) string {
 	h := sha256.Sum256([]byte(path))
@@ -827,7 +837,7 @@ func (j *importJob) read(ctx context.Context, prog *importProgress) error {
 }
 
 // readDB imports one database's finished requests that started in the job's ranges. Only token
-// counts, model and times are read (readZCode's columns, as the live reader reads them); a request
+// counts, model and times are read (zcodeUsage: no session field, not even its id); a request
 // still running is left to the live reader.
 func (j *importJob) readDB(admitted func() error, prog *importProgress) error {
 	defer func() { prog.done++; prog.report() }()
@@ -854,7 +864,7 @@ func (j *importJob) readDB(admitted func() error, prog *importProgress) error {
 			}
 			return err
 		}
-		rows, err := readZCode(db, after, nil)
+		rows, err := readZCode(zcodeUsage)(db, after, nil)
 		if err != nil {
 			return err
 		}

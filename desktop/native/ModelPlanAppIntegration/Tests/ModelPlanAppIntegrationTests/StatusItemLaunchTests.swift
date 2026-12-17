@@ -706,7 +706,7 @@ import XCTest
         // The warning belongs to Settings only: the widget's context menu never carries it (G3-57).
         XCTAssertFalse(app.composition.dock.menu().items.contains { $0.title == notice },
                        "the widget context menu has no hidden-icon item")
-        XCTAssertEqual(app.settingsHost.application.editor.context.statusItemNotice?.chinese, "菜单栏图标被遮住了。可能是菜单栏已满，或被屏幕刘海挡住，拖动也不一定有用。仍可用：额度仪表。", "cockpit entry off: no ignition key or shortcut is promised")
+        XCTAssertEqual(app.settingsHost.application.editor.context.statusItemNotice?.chinese, "菜单栏图标被遮住了。可能是菜单栏已满，或被屏幕刘海挡住，拖动也不一定有用。仍可用：额度条。", "cockpit entry off: no ignition key or shortcut is promised")
         visible = true
         app.checkStatusItemVisibility()
         XCTAssertNil(app.settingsHost.application.editor.context.statusItemNotice)

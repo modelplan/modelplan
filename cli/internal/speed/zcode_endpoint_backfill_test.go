@@ -43,7 +43,7 @@ func TestMP05BackfillIndexedZCodeEndpoints(t *testing.T) {
 			// The old parser indexed the same SQLite rows with no regional data.
 			if err := observePerf(cache, now, Ingest{}, func(l *PerfLedger) bool {
 				return l.scanDB(path, "zcode", ParserZCode, zcodeAnchor, zcodePostClear, now, func(db *sql.DB, after int64, pending []int64) ([]dbRow, error) {
-					rows, err := readZCode(db, after, pending)
+					rows, err := readZCode(zcodeTitles)(db, after, pending)
 					for i := range rows {
 						if !tc.partial || rows[i].priceProvider != "zhipuai" {
 							rows[i].priceProvider = ""

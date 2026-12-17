@@ -1,1 +1,1 @@
-Fix TE Where to keep exact subscription project totals when the session list is capped, retain history after quota failures, clear yesterday’s Today history at local midnight, and expire history-only running markers on time.
+Clear the running marker and count for TE Where history-only sessions as soon as they expire.

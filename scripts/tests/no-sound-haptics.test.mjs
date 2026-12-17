@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // MOT-2.3-12 prohibits app sound and haptics. D696 allows the TE dial's native alignment detent
-// with Reduce Motion off. The cockpit web page cannot create audio or vibrate.
+// with Reduce Motion off, and only while the web deck drives it: the native deck gives its own. The cockpit web page cannot create audio or vibrate.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -17,11 +17,16 @@ const DETENT_PATH = join('desktop', 'native', 'ModelPlanAppIntegration', 'Source
   'CommunityCockpitApplicationFactory.swift');
 const DETENT_BRANCH = new RegExp([
   String.raw`^([ \t]*)case \.deckDetent:`,
-  String.raw`\1    if !owner\.appearance\.reduceMotion && owner\.teFeel\.haptics \{`,
+  String.raw`\1    if owner\.currentPage\?\.hasNativeDeck != true && !owner\.appearance\.reduceMotion && owner\.teFeel\.haptics \{`,
   String.raw`\1        NSHapticFeedbackManager\.defaultPerformer\.perform\(\.alignment, performanceTime: \.now\)`,
   String.raw`\1    \}`,
   String.raw`(?=\1case \.)`,
 ].join('\n'), 'm');
+// D803 (merged interaction spec rows 7 and 8, plan row P2-25): the TE feedback layer may play its bundled press samples
+// (NSSound) and the three approved haptics (NSHapticFeedbackManager / Performer). Only these two files, only these names.
+const FEEDBACK_DIR = join('desktop', 'native', 'ModelPlanTEShell', 'Sources', 'ModelPlanTEShell', 'Feedback');
+const FEEDBACK_FILES = new Set(['TEFeedback.swift', 'TEFeedbackAppKit.swift'].map(name => join(FEEDBACK_DIR, name)));
+const FEEDBACK_NAMES = /\b(NSSound|NSHapticFeedbackManager|NSHapticFeedbackPerformer)\b/g;
 const strip = text => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
 
 function files(dir, extensions) {
@@ -35,9 +40,12 @@ function files(dir, extensions) {
   return found;
 }
 const strippedSource = path => strip(readFileSync(path, 'utf8'));
+function excludeApprovedFeedback(path, source) {
+  return FEEDBACK_FILES.has(path) ? source.replace(FEEDBACK_NAMES, name => ' '.repeat(name.length)) : source;
+}
 function excludeApprovedDetent(path, source) {
-  if (path !== DETENT_PATH) return source;
-  return source.replace(DETENT_BRANCH, branch => branch.replace(/[^\n]/g, ' '));
+  if (path === DETENT_PATH) return source.replace(DETENT_BRANCH, branch => branch.replace(/[^\n]/g, ' '));
+  return excludeApprovedFeedback(path, source);
 }
 const offenders = (paths, pattern, source = strippedSource) => paths.flatMap(path =>
   source(path).split('\n').flatMap((line, i) => pattern.test(line) ? [`${relative(root, path)}:${i + 1}: ${line.trim()}`] : []));
@@ -59,8 +67,21 @@ test('D696 only exempts the guarded alignment detent in the cockpit intent handl
   assert.doesNotMatch(excludeApprovedDetent(DETENT_PATH, example), NATIVE);
   assert.match(excludeApprovedDetent('Other.swift', example), NATIVE);
   assert.match(excludeApprovedDetent(DETENT_PATH, example.replace('!owner.appearance.reduceMotion', 'true')), NATIVE);
+  assert.match(excludeApprovedDetent(DETENT_PATH, example.replace('owner.currentPage?.hasNativeDeck != true && ', '')), NATIVE);
   assert.match(excludeApprovedDetent(DETENT_PATH, example.replace('.alignment,', '.generic,')), NATIVE);
   assert.match(excludeApprovedDetent(DETENT_PATH, example + '\nNSBeep()'), NATIVE);
+});
+
+test('D803 exempts only the NSSound and haptic names, only in the two TEFeedback files', () => {
+  const sample = 'let s = NSSound(contentsOf: url, byReference: false)\nNSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)';
+  const [appKit] = [...FEEDBACK_FILES].filter(p => p.endsWith('TEFeedbackAppKit.swift'));
+  assert.doesNotMatch(excludeApprovedDetent(appKit, sample), NATIVE);
+  // the same code in any other file stays banned, including a sibling in the Feedback directory
+  assert.match(excludeApprovedDetent(join(FEEDBACK_DIR, 'Other.swift'), sample), NATIVE);
+  assert.match(excludeApprovedDetent(join('desktop', 'native', 'ModelPlanTEShell', 'Sources', 'ModelPlanTEShell', 'Controls', 'TEPressMachine.swift'), sample), NATIVE);
+  // inside the approved files every other sound or haptic entry point stays banned
+  for (const banned of ['NSBeep()', 'let p = AVAudioPlayer()', 'CHHapticEngine()', 'AudioServicesPlaySystemSound(1104)'])
+    assert.match(excludeApprovedDetent(appKit, sample + '\n' + banned), NATIVE, banned);
 });
 
 test('MOT-2.3-12 native sources play no sounds or unapproved haptics', () => {

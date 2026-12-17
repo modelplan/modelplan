@@ -56,9 +56,11 @@ function rangeFields(account:WireAccount,data:WireCockpitData,detail:ReturnType<
  const band=bandUsage(data,ref??null,range,now),own=range==='today'?band.from==='cost'||band.shared!==null:false;
  let tokens:number|null=band.tokens,speed:number|null=null;
  if(range==='today'){
-  // Speed and the ≈cost stay the supplement's; without prices (no cost.*) the supplement's output reading is the fallback.
-  if(!own&&band.from===null)tokens=detail.todayTokens;
-  speed=detail.todayAverageGenerationTps;usd=rangeCost(detail)??usd;
+  // A retained reply can cross midnight. Its supplement is valid only for the local day the engine counted.
+  if(data.calculatedOn===dayKeyOf(now)){
+   if(!own&&band.from===null)tokens=detail.todayTokens;
+   speed=detail.todayAverageGenerationTps;usd=rangeCost(detail)??usd;
+  }
  }
  else if(sub&&tokens!==null&&sub.sources.length===1){const g=(range==='7d'?sub.sources[0]!.recent7d:sub.sources[0]!.recent30d).generationTps;speed=g!==null&&g>=0?g:null;}
  const noUsage=readHistory&&tokens===null&&usd===null;

@@ -40,17 +40,18 @@ public enum CrashPromptChoice: Equatable { case send, exportDiagnostics, dismiss
 
 public enum FeedbackCopy {
     public static let menuItem = SettingsText("Send Feedback…", "发送反馈…")
-    public static let crashQuestion = SettingsText("ModelPlan quit unexpectedly last time. Send feedback?", "上次意外退出，要发送反馈吗？")
-    public static let crashDetail = SettingsText("Send Feedback first shows the exact versions, reader ids and error codes it would fill into a public issue form, and opens your browser only if you confirm. Export Diagnostics only saves a file on this Mac.",
-                                                 "“发送反馈”会先列出要填进公开问题表单的版本、读取器标识和错误代码，原样展示；你确认后才会打开浏览器。“导出诊断信息”只在本机保存文件。")
-    public static let send = SettingsText("Send Feedback", "发送反馈")
-    public static let export = SettingsText("Export Diagnostics…", "导出诊断信息…")
+    public static let crashQuestion = SettingsText("ModelPlan quit unexpectedly last time", "ModelPlan 上次意外退出")
+    public static let crashDetail = SettingsText("Send feedback? You’ll first see what will go into the public form (versions, reader IDs and error codes). The browser opens after you confirm. Export Diagnostics saves the file on this Mac.",
+                                                 "要发送反馈吗？发送前会先列出要填进公开表单的内容（版本、读取器标识、错误代码），你确认后才打开浏览器。导出诊断包只存在本机。")
+    public static let send = menuItem
+    public static let export = SettingsText("Export Diagnostics…", "导出诊断包…")
     public static let dismiss = SettingsText("Not Now", "不用了")
 
     /// The one-time prompt after an unexpected quit.
     @MainActor public static func presentCrashPrompt(language: SettingsLanguage) -> CrashPromptChoice {
         NSApplication.shared.activate()
         let alert = NSAlert()
+        alert.icon = NSApplication.shared.applicationIconImage
         alert.messageText = crashQuestion.value(language)
         alert.informativeText = crashDetail.value(language)
         alert.addButton(withTitle: send.value(language))

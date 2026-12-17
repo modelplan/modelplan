@@ -190,11 +190,7 @@ func ReadAntigravityCache(ctx context.Context, cache string, now time.Time) Anti
 	if s.Good != nil && !s.Good.ObservedAt.IsZero() && !s.Good.ObservedAt.After(now) {
 		r.ObservedAt = s.Good.ObservedAt
 		a := Account{Source: "native:antigravity", ObservedAt: r.ObservedAt, Via: "native", Windows: []Window{}, ReportedModels: s.Good.ReportedModels, sourceDetail: nativeSourceDetail("antigravity", *s.Good)}
-		for _, w := range s.Good.Windows {
-			if w.ResetsAt == nil || w.ResetsAt.After(now) {
-				a.Windows = append(a.Windows, w)
-			}
-		}
+		a.Windows = decideDisplay(displayReading{windows: s.Good.Windows, lastGoodAt: s.Good.ObservedAt}, displayAttempt{}, now, displayBoundary{}).windows
 		r.Freshness = "fresh"
 		if r.Availability != "ok" || now.Sub(r.ObservedAt) > staleAfter || len(a.Windows) == 0 {
 			r.Freshness = "stale"
@@ -230,12 +226,8 @@ func antigravityCachedEntry(s antigravityState, now time.Time, generation string
 		e.ErrorCode = s.ErrorCode
 		e.Error = antigravityNext(availability)
 	}
-	e.Windows = nil
-	for _, w := range s.Good.Windows {
-		if w.ResetsAt == nil || w.ResetsAt.After(now) {
-			e.Windows = append(e.Windows, w)
-		}
-	}
+	// Disabled and unknown buckets are observations even without a meter.
+	e.Windows = visibleQuotaWindows(s.Good.Windows, s.Good.ObservedAt, now)
 	return e
 }
 
@@ -288,13 +280,23 @@ func collectAntigravity(ctx context.Context, _ *http.Client, cache string, now t
 	if s.Availability == "expired_login" && access.LoginGeneration != "" && s.LoginGeneration == access.LoginGeneration {
 		return antigravityCachedEntry(s, now, access.LoginGeneration)
 	}
+	if s.LoginGeneration != access.LoginGeneration {
+		s.Good, s.GoodGeneration = nil, ""
+	}
 	s.AttemptAt = now.UTC()
 	s.NextAt = now.Add(5 * time.Minute).UTC()
 	s.LoginGeneration = access.LoginGeneration
+	undo := restoreUnsentCheckpoint(antigravityStatePath(cache), 128<<10, &antigravityAttempts, cache, now, s)
 	if !publishReaderCache(access.Publish, func() bool { return saveAntigravityState(cache, s) }) {
 		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: "Antigravity attempt gate unavailable"}
 	}
 	antigravityAttempts.Store(cache, now)
+	ctx, sent := trackReadingDispatch(ctx)
+	if _, blocked := antigravityAdmission(ctx); blocked != "" || ctx.Err() != nil {
+		undo()
+		reason := runtimeReadStopReason(ctx, blocked)
+		return codexbarEntry{Status: "error", ErrorCode: reason, ObservedAt: now.UTC(), Error: antigravityNext(reason)}
+	}
 	keepGrouped := s.Good != nil && s.GoodGeneration == access.LoginGeneration &&
 		typedCaptureAllowed(s.Good.Admission, consent.ScopeAntigravityRuntimeUsage, access.CaptureAllowed) &&
 		slices.ContainsFunc(s.Good.Windows, func(w Window) bool { return w.Kind == "five_hour" || w.Kind == "weekly" })
@@ -309,9 +311,17 @@ func collectAntigravity(ctx context.Context, _ *http.Client, cache string, now t
 	}
 	// CLIJIT cancels in-flight reads on revocation. Never republish their result.
 	if _, blocked := antigravityAdmission(ctx); ctx.Err() != nil || blocked != "" {
-		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: antigravityNext("consent_required")}
+		reason := runtimeReadStopReason(ctx, blocked)
+		code := reason
+		if !sent.Load() {
+			undo()
+		} else if blocked != "" {
+			code = ""
+		}
+		return codexbarEntry{Status: "error", ErrorCode: code, ObservedAt: now.UTC(), Error: antigravityNext(reason)}
 	}
 	if e.Status == "ok" {
+		// The runtime does not verify account continuity across successful replies.
 		e.Admission = access.Admission
 		s.Good = &e
 		s.GoodGeneration = access.LoginGeneration
@@ -321,6 +331,9 @@ func collectAntigravity(ctx context.Context, _ *http.Client, cache string, now t
 		s.NextAt = now.Add(10 * time.Minute).UTC()
 	} else {
 		s.ErrorCode = ReaderErrorCode(e.ErrorCode)
+		if s.ErrorCode == "not_signed_in" {
+			s.Good, s.GoodGeneration = nil, ""
+		}
 		s.Availability = "upstream_changed"
 		for _, state := range []string{"not_detected", "expired_login", "not_supported_yet"} {
 			if e.Error == antigravityNext(state) {
@@ -340,6 +353,9 @@ func collectAntigravity(ctx context.Context, _ *http.Client, cache string, now t
 		}
 	}
 	if !publishReaderCache(access.Publish, func() bool { return saveAntigravityState(cache, s) }) {
+		if _, blocked := antigravityAdmission(ctx); !sent.Load() && (blocked != "" || ctx.Err() != nil) {
+			undo()
+		}
 		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: "Antigravity result cache unavailable"}
 	}
 	return antigravityCachedEntry(s, now, access.LoginGeneration)

@@ -37,7 +37,27 @@
             "eligibleRequests": 1
           }
         }
-      ]
+      ],
+      "usage": {
+        "today": {
+          "state": "synthetic",
+          "tokens": 1,
+          "unit": "synthetic",
+          "estimatedUsd": 42.5
+        },
+        "recent7d": {
+          "state": "synthetic",
+          "tokens": 1,
+          "unit": "synthetic",
+          "estimatedUsd": 42.5
+        },
+        "recent30d": {
+          "state": "synthetic",
+          "tokens": 1,
+          "unit": "synthetic",
+          "estimatedUsd": 42.5
+        }
+      }
     }
   ],
   "models": {
@@ -184,6 +204,9 @@
     "models": {
       "today": [
         {
+          "trend": [
+            1
+          ],
           "model": "synthetic",
           "source": "synthetic",
           "estimatedUsd": 42.5,
@@ -193,6 +216,9 @@
       ],
       "recent7d": [
         {
+          "trend": [
+            1
+          ],
           "model": "synthetic",
           "source": "synthetic",
           "estimatedUsd": 42.5,
@@ -202,6 +228,9 @@
       ],
       "recent30d": [
         {
+          "trend": [
+            1
+          ],
           "model": "synthetic",
           "source": "synthetic",
           "estimatedUsd": 42.5,
@@ -282,6 +311,7 @@
           "costUsd": 42.5,
           "costState": "priced",
           "model": "synthetic",
+          "modelDisplay": "synthetic",
           "modelApprox": false,
           "effort": "synthetic"
         }
@@ -343,7 +373,25 @@
               "sessions": 1
             }
           ],
-          "otherProjects": 1
+          "otherProjects": 1,
+          "models": [
+            {
+              "model": "synthetic",
+              "modelDisplay": "synthetic",
+              "tokens": 1,
+              "effort": "synthetic",
+              "lastObservedAt": "2026-10-29T12:00:00.123456789Z"
+            }
+          ]
+        }
+      ],
+      "unboundModels": [
+        {
+          "model": "synthetic",
+          "modelDisplay": "synthetic",
+          "tokens": 1,
+          "effort": "synthetic",
+          "lastObservedAt": "2026-10-29T12:00:00.123456789Z"
         }
       ]
     },
@@ -416,6 +464,7 @@
           "costUsd": 42.5,
           "costState": "priced",
           "model": "synthetic",
+          "modelDisplay": "synthetic",
           "modelApprox": false,
           "effort": "synthetic"
         }
@@ -477,7 +526,25 @@
               "sessions": 1
             }
           ],
-          "otherProjects": 1
+          "otherProjects": 1,
+          "models": [
+            {
+              "model": "synthetic",
+              "modelDisplay": "synthetic",
+              "tokens": 1,
+              "effort": "synthetic",
+              "lastObservedAt": "2026-10-29T12:00:00.123456789Z"
+            }
+          ]
+        }
+      ],
+      "unboundModels": [
+        {
+          "model": "synthetic",
+          "modelDisplay": "synthetic",
+          "tokens": 1,
+          "effort": "synthetic",
+          "lastObservedAt": "2026-10-29T12:00:00.123456789Z"
         }
       ]
     },
@@ -550,6 +617,7 @@
           "costUsd": 42.5,
           "costState": "priced",
           "model": "synthetic",
+          "modelDisplay": "synthetic",
           "modelApprox": false,
           "effort": "synthetic"
         }
@@ -611,7 +679,25 @@
               "sessions": 1
             }
           ],
-          "otherProjects": 1
+          "otherProjects": 1,
+          "models": [
+            {
+              "model": "synthetic",
+              "modelDisplay": "synthetic",
+              "tokens": 1,
+              "effort": "synthetic",
+              "lastObservedAt": "2026-10-29T12:00:00.123456789Z"
+            }
+          ]
+        }
+      ],
+      "unboundModels": [
+        {
+          "model": "synthetic",
+          "modelDisplay": "synthetic",
+          "tokens": 1,
+          "effort": "synthetic",
+          "lastObservedAt": "2026-10-29T12:00:00.123456789Z"
         }
       ]
     }

@@ -100,6 +100,22 @@
           "wrongType": true,
           "strict": false,
           "nullPolicy": "coalesced"
+        },
+        {
+          "field": "nextChangeAt",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "quotaDisplay",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
         }
       ],
       "required": [
@@ -194,6 +210,22 @@
         },
         {
           "field": "baselineSince",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "observedAt",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "displayUntil",
           "omission": true,
           "null": false,
           "wrongType": true,
@@ -340,6 +372,120 @@
       ],
       "required": [
         "id"
+      ]
+    },
+    {
+      "file": "RowsQuotaAvailabilityNotice.json",
+      "type": "RowsQuotaAvailabilityNotice",
+      "optional": [
+        {
+          "field": "showWithAvailable",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "detail",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "priority",
+        "heading"
+      ]
+    },
+    {
+      "file": "RowsQuotaCell.json",
+      "type": "RowsQuotaCell",
+      "optional": [
+        {
+          "field": "windowId",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "scoped",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": []
+    },
+    {
+      "file": "RowsQuotaDisplay.json",
+      "type": "RowsQuotaDisplay",
+      "optional": [
+        {
+          "field": "from",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "limitingWindowId",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "tightestWindowId",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "availabilityNotice",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "state",
+        "available",
+        "payAsYouGo",
+        "readingUsable",
+        "order",
+        "cells",
+        "windows"
+      ]
+    },
+    {
+      "file": "RowsQuotaWindowDisplay.json",
+      "type": "RowsQuotaWindowDisplay",
+      "optional": [
+        {
+          "field": "runsOutAt",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "id",
+        "state"
       ]
     },
     {
@@ -564,6 +710,14 @@
           "wrongType": true,
           "strict": false,
           "nullPolicy": "coalesced"
+        },
+        {
+          "field": "quotaDisplay",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
         }
       ],
       "required": [
@@ -673,6 +827,30 @@
           "wrongType": true,
           "strict": false,
           "nullPolicy": "forbidden"
+        },
+        {
+          "field": "displayUntil",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "displayEnds",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "nextChangeAt",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
         }
       ],
       "required": [
@@ -742,6 +920,51 @@
         "costState",
         "modelApprox",
         "lastObservedAt"
+      ]
+    },
+    {
+      "file": "WireCockpitComparisonModel.json",
+      "type": "WireCockpitComparisonModel",
+      "optional": [
+        {
+          "field": "modelDisplay",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "current",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
+        }
+      ],
+      "required": [
+        "model",
+        "tokens"
+      ]
+    },
+    {
+      "file": "WireCockpitComparisonScope.json",
+      "type": "WireCockpitComparisonScope",
+      "optional": [
+        {
+          "field": "liveModels",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "scope",
+        "models",
+        "otherModels"
       ]
     },
     {
@@ -822,6 +1045,17 @@
       ]
     },
     {
+      "file": "WireCockpitCurrentEffort.json",
+      "type": "WireCockpitCurrentEffort",
+      "optional": [],
+      "required": [
+        "effort",
+        "basis",
+        "source",
+        "observedAt"
+      ]
+    },
+    {
       "file": "WireCockpitCycle.json",
       "type": "WireCockpitCycle",
       "optional": [],
@@ -874,6 +1108,14 @@
       "file": "WireCockpitData.json",
       "type": "WireCockpitData",
       "optional": [
+        {
+          "field": "calculatedOn",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
         {
           "field": "details",
           "omission": true,
@@ -947,6 +1189,14 @@
           "wrongType": false,
           "strict": true,
           "nullPolicy": "forbidden"
+        },
+        {
+          "field": "effortComparisons",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
         }
       ],
       "required": [
@@ -957,6 +1207,153 @@
         "sessionCoverage",
         "resetEvents",
         "alerts"
+      ]
+    },
+    {
+      "file": "WireCockpitEffortComparison.json",
+      "type": "WireCockpitEffortComparison",
+      "optional": [
+        {
+          "field": "abilityBaseline",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
+        },
+        {
+          "field": "abilityTarget",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
+        },
+        {
+          "field": "abilityDelta",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
+        },
+        {
+          "field": "abilityRelative",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
+        },
+        {
+          "field": "abilityRatio",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "abilityPercent",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
+        },
+        {
+          "field": "costCurrent",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
+        },
+        {
+          "field": "costTarget",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
+        },
+        {
+          "field": "costRatio",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
+        },
+        {
+          "field": "timeCurrent",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
+        },
+        {
+          "field": "timeTarget",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
+        },
+        {
+          "field": "speedRatio",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
+        }
+      ],
+      "required": [
+        "effort"
+      ]
+    },
+    {
+      "file": "WireCockpitEffortComparisons.json",
+      "type": "WireCockpitEffortComparisons",
+      "optional": [
+        {
+          "field": "fallbackLadders",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "publicationId",
+        "today",
+        "recent7d",
+        "recent30d",
+        "ladders",
+        "truncated"
+      ]
+    },
+    {
+      "file": "WireCockpitEffortLadder.json",
+      "type": "WireCockpitEffortLadder",
+      "optional": [
+        {
+          "field": "baseline",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "model",
+        "current",
+        "efforts",
+        "targets"
       ]
     },
     {
@@ -1120,9 +1517,26 @@
       ]
     },
     {
+      "file": "WireCockpitLadderBaseline.json",
+      "type": "WireCockpitLadderBaseline",
+      "optional": [],
+      "required": [
+        "effort",
+        "basis"
+      ]
+    },
+    {
       "file": "WireCockpitModelCost.json",
       "type": "WireCockpitModelCost",
       "optional": [
+        {
+          "field": "trend",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
         {
           "field": "estimatedUsd",
           "omission": true,
@@ -1303,6 +1717,25 @@
       "required": []
     },
     {
+      "file": "WireCockpitRangeUsage.json",
+      "type": "WireCockpitRangeUsage",
+      "optional": [
+        {
+          "field": "estimatedUsd",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "state",
+        "tokens",
+        "unit"
+      ]
+    },
+    {
       "file": "WireCockpitRankedEntity.json",
       "type": "WireCockpitRankedEntity",
       "optional": [],
@@ -1418,6 +1851,14 @@
         },
         {
           "field": "modelApprox",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "modelDisplay",
           "omission": true,
           "null": false,
           "wrongType": false,
@@ -1707,10 +2148,29 @@
     {
       "file": "WireCockpitSubscriptionHistory.json",
       "type": "WireCockpitSubscriptionHistory",
-      "optional": [],
+      "optional": [
+        {
+          "field": "usage",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
       "required": [
         "subscriptionRef",
         "sources"
+      ]
+    },
+    {
+      "file": "WireCockpitSubscriptionUsage.json",
+      "type": "WireCockpitSubscriptionUsage",
+      "optional": [],
+      "required": [
+        "today",
+        "recent7d",
+        "recent30d"
       ]
     },
     {
@@ -1826,12 +2286,48 @@
     {
       "file": "WireCockpitUsageProjectScope.json",
       "type": "WireCockpitUsageProjectScope",
-      "optional": [],
+      "optional": [
+        {
+          "field": "models",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
       "required": [
         "subscriptionRef",
         "sessionCount",
         "projects",
         "otherProjects"
+      ]
+    },
+    {
+      "file": "WireCockpitUsageScopedModel.json",
+      "type": "WireCockpitUsageScopedModel",
+      "optional": [
+        {
+          "field": "modelDisplay",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "effort",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
+        }
+      ],
+      "required": [
+        "model",
+        "tokens",
+        "lastObservedAt"
       ]
     },
     {
@@ -1906,6 +2402,14 @@
           "nullPolicy": "coalesced"
         },
         {
+          "field": "modelDisplay",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "effort",
           "omission": true,
           "null": true,
@@ -1968,6 +2472,14 @@
           "wrongType": false,
           "strict": true,
           "nullPolicy": "forbidden"
+        },
+        {
+          "field": "unboundModels",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
         }
       ],
       "required": [
@@ -1984,7 +2496,16 @@
     {
       "file": "WireConsentFacts.json",
       "type": "WireConsentFacts",
-      "optional": [],
+      "optional": [
+        {
+          "field": "firstRunUsage",
+          "omission": true,
+          "null": true,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "coalesced"
+        }
+      ],
       "required": [
         "consentTextVersion",
         "scopes"
@@ -2214,6 +2735,26 @@
       ]
     },
     {
+      "file": "WireFirstRunUsage.json",
+      "type": "WireFirstRunUsage",
+      "optional": [
+        {
+          "field": "afterDone",
+          "omission": true,
+          "null": true,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "coalesced"
+        }
+      ],
+      "required": [
+        "title",
+        "quota",
+        "usage",
+        "toolHistory"
+      ]
+    },
+    {
       "file": "WireHealth.json",
       "type": "WireHealth",
       "optional": [],
@@ -2365,7 +2906,16 @@
     {
       "file": "WireInitializeParams.json",
       "type": "WireInitializeParams",
-      "optional": [],
+      "optional": [
+        {
+          "field": "signals",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        }
+      ],
       "required": [
         "sessionId",
         "protocolVersion",
@@ -2683,6 +3233,14 @@
           "nullPolicy": "forbidden"
         },
         {
+          "field": "unread",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "forecasts",
           "omission": true,
           "null": false,
@@ -2741,6 +3299,44 @@
         "jsonrpc",
         "id",
         "result"
+      ]
+    },
+    {
+      "file": "WireSystemSignal.json",
+      "type": "WireSystemSignal",
+      "optional": [],
+      "required": [
+        "kind",
+        "agoMs"
+      ]
+    },
+    {
+      "file": "WireUnreadAcknowledgeParams.json",
+      "type": "WireUnreadAcknowledgeParams",
+      "optional": [],
+      "required": [
+        "ids"
+      ]
+    },
+    {
+      "file": "WireUnreadRecord.json",
+      "type": "WireUnreadRecord",
+      "optional": [],
+      "required": [
+        "id",
+        "source",
+        "subscriptionRef",
+        "windowId",
+        "severity",
+        "expiresAt"
+      ]
+    },
+    {
+      "file": "WireUnreadState.json",
+      "type": "WireUnreadState",
+      "optional": [],
+      "required": [
+        "records"
       ]
     }
   ]

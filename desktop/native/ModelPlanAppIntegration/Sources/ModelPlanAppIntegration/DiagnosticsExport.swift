@@ -43,8 +43,8 @@ public struct DiagnosticsBundleInputs: Sendable {
 public enum DiagnosticsBundle {
     public static let title = SettingsText("Export diagnostics", "导出诊断包")
     public static let disclosure = SettingsText(
-        "The diagnostics file contains:\n• ModelPlan app and engine logs\n• ModelPlan crash reports from the last 14 days\n• Reader status reported by the engine (states and error codes only)\n• App, engine and macOS versions\n\nIt never contains API keys, tokens, sign-in cookies, prompts or replies, or account emails and ids. Text in a log that looks like a key or token is replaced before saving.\n\nNothing is uploaded: you choose where to save the file and whom to send it to.",
-        "诊断包包含：\n• ModelPlan 应用日志与引擎日志\n• 最近 14 天的 ModelPlan 崩溃报告\n• 引擎报告的读取状态（只有状态和错误代码）\n• 应用、引擎与 macOS 版本\n\n其中不会包含 API 密钥、token、登录凭据、提示词或回复、账户邮箱或账户标识。日志里看起来像密钥或 token 的文字会在保存前被替换。\n\n不会上传：由你选择保存位置，也由你决定发给谁。")
+        "Includes app and engine logs, crash reports from the last 14 days, reader states and error codes, and app, engine and macOS versions.\nExcludes API keys, tokens, account names and project names.\n\nThe file is saved where you choose. Nothing is uploaded automatically.",
+        "包里有：应用和引擎日志、最近 14 天的崩溃报告、各家的读取状态和错误代码、应用、引擎和 macOS 版本号。\n没有：API 密钥、令牌、账户名、项目名。\n\n只存到你选的位置，不会自动发送，不会上传。")
     public static let chooseLocation = SettingsText("Choose Location…", "选择保存位置…")
     public static let cancel = SettingsText("Cancel", "取消")
     public static let failed = SettingsText("Could not export diagnostics. Nothing was saved.", "无法导出诊断包，未保存任何文件。")
@@ -134,20 +134,36 @@ public enum DiagnosticsBundle {
 
     /// Zips a staged folder (macOS `ditto`, the Finder's own archive format) to `destination`.
     public static func zip(_ folder: URL, to destination: URL) throws {
+        try zip(folder, to: destination, compress: makeZip)
+    }
+
+    /// One archive write at a time: the Save panel and a direct call can both reach the same destination.
+    private static let writeLock = NSLock()
+
+    /// Compresses into a private staging folder beside `destination` (same volume), then publishes with one atomic
+    /// `rename`, so the previous archive stays whole until a complete replacement exists, even if two writers overlap.
+    static func zip(_ folder: URL, to destination: URL, compress: (URL, URL) throws -> Void) throws {
+        writeLock.lock(); defer { writeLock.unlock() }
         let manager = FileManager.default
-        let partial = destination.deletingLastPathComponent().appendingPathComponent("." + destination.lastPathComponent + ".partial")
-        try? manager.removeItem(at: partial)
+        let staging = destination.deletingLastPathComponent()
+            .appendingPathComponent("." + destination.lastPathComponent + "." + UUID().uuidString + ".staging", isDirectory: true)
+        try manager.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? manager.removeItem(at: staging) }
+        let partial = staging.appendingPathComponent("archive.zip")
+        try compress(folder, partial)
+        guard manager.fileExists(atPath: partial.path) else { throw CocoaError(.fileNoSuchFile) }
+        guard rename(partial.path, destination.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    }
+
+    private static func makeZip(_ folder: URL, to partial: URL) throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
         process.arguments = ["-c", "-k", "--sequesterRsrc", "--keepParent", folder.path, partial.path]
         process.standardInput = FileHandle.nullDevice; process.standardOutput = FileHandle.nullDevice; process.standardError = FileHandle.nullDevice
         try process.run(); process.waitUntilExit()
         guard process.terminationReason == .exit, process.terminationStatus == 0 else {
-            try? manager.removeItem(at: partial)
             throw CocoaError(.fileWriteUnknown)
         }
-        if manager.fileExists(atPath: destination.path) { try manager.removeItem(at: destination) }
-        try manager.moveItem(at: partial, to: destination)
     }
 
     /// Stages into a private temporary folder, zips to `destination`, and removes the staging folder.
@@ -235,11 +251,12 @@ public enum DiagnosticsBundle {
 }
 
 /// Settings → Diagnostics → Export diagnostics…: say what is included, let the user pick where to save, then
-/// write the file off the main thread and show it in the Finder.
+/// write the file off the main thread and offer to show it in Finder.
 @MainActor public enum DiagnosticsExportFlow {
     public static func present(language: SettingsLanguage, inputs: @escaping @Sendable () -> DiagnosticsBundleInputs) {
         NSApplication.shared.activate()
         let alert = NSAlert()
+        alert.icon = NSApplication.shared.applicationIconImage
         alert.messageText = DiagnosticsBundle.title.value(language)
         alert.informativeText = DiagnosticsBundle.disclosure.value(language)
         alert.addButton(withTitle: DiagnosticsBundle.chooseLocation.value(language))
@@ -263,7 +280,7 @@ public enum DiagnosticsBundle {
                 let ms = Int(Date().timeIntervalSince(started) * 1000)
                 await MainActor.run {
                     DiagnosticsLog.shared.notice("settings", "diagnostics export finished files=\(files.count) ms=\(ms)")
-                    NSWorkspace.shared.activateFileViewerSelecting([destination])
+                    presentCompletion(destination: destination, language: language)
                 }
             } catch {
                 await MainActor.run {
@@ -276,4 +293,21 @@ public enum DiagnosticsBundle {
             }
         }
     }
+
+    private static func presentCompletion(destination: URL, language: SettingsLanguage) {
+        let english = language == .english
+        let alert = NSAlert()
+        alert.icon = NSApplication.shared.applicationIconImage
+        alert.messageText = english ? "Diagnostics file saved" : "诊断包已存好"
+        let folder = destination.deletingLastPathComponent()
+        let folderName = (try? folder.resourceValues(forKeys: [.localizedNameKey]))?.localizedName ?? folder.lastPathComponent
+        alert.informativeText = destination.lastPathComponent + "\n" +
+            (english ? "In the “\(folderName)” folder" : "在“\(folderName)”文件夹")
+        alert.addButton(withTitle: english ? "OK" : "好")
+        alert.addButton(withTitle: english ? "Show in Finder" : "在访达中显示")
+        if alert.runModal() == .alertSecondButtonReturn {
+            NSWorkspace.shared.activateFileViewerSelecting([destination])
+        }
+    }
+
 }

@@ -124,6 +124,40 @@ private actor KeyEngine: EngineClient {
         return try XCTUnwrap(tools.first { ($0["id"] as? String) == "zai" })
     }
 
+    func testTEBlockedToolKeepsPerScopeRevocationForEveryAdmittedRoute() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-revoke-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (manager, entry, _) = try teSubscriptions(facts: zcodeFacts(key: .allowed, history: .allowed), root: root)
+        let captures = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../schema/app-cli/captures").standardizedFileURL
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: captures.appendingPathComponent("WireRowsSnapshot.json"))) as? [String: Any])
+        var projection = try XCTUnwrap(object["projection"] as? [String: Any])
+        var rows = try XCTUnwrap(projection["rows"] as? [[String: Any]])
+        var row = try XCTUnwrap(rows.first)
+        row["id"] = "zai"
+        row["vendorKey"] = "zai"
+        row["reason"] = ["code": "not_signed_in", "text": ["en": "Sign in required", "zh": "需要登录"]]
+        rows[0] = row
+        projection["rows"] = rows
+        object["projection"] = projection
+        let blockedRows = try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: object))
+        entry.acceptedRows(blockedRows)
+
+        let first = try zcodeRow(manager)
+        XCTAssertEqual(first["status"] as? String, "signed-out")
+        XCTAssertTrue(try XCTUnwrap(first["actions"] as? [String]).contains("revoke"), "blocked status must not hide revocation for two allowed routes")
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+        manager.perform(tool: "zai", action: "revoke", window: window)
+        guard case .confirmation(let firstRevoke) = entry.controller.phase else { return XCTFail("expected a per-scope revocation confirmation") }
+        XCTAssertEqual(firstRevoke.intent.denyIDs, ["zai.local_history"])
+
+        entry.acceptedFacts(try zcodeFacts(key: .allowed, history: .denied))
+        manager.factsChanged()
+        manager.perform(tool: "zai", action: "revoke", window: window)
+        guard case .confirmation(let secondRevoke) = entry.controller.phase else { return XCTFail("the remaining route stays withdrawable") }
+        XCTAssertEqual(secondRevoke.intent.denyIDs, [zaiScope])
+    }
+
     func testTESubscriptionsOffersSecureKeyEntryWithLocalHistoryAlreadyReading() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-key-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -174,6 +208,143 @@ private actor KeyEngine: EngineClient {
         }
         let confirmed = await client.recordedGrants()
         XCTAssertEqual(confirmed, [["zai.local_history"]])
+    }
+
+    func testD831RemoveSheetHidesAndRestoresTheSameSubscriptionWithoutChangingConsent() async throws {
+        _ = NSApplication.shared
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("te-remove-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try SettingsStore(url: directory.appendingPathComponent("settings.json"))
+        let editor = SettingsEditor(store: store)
+        await editor.reload()
+        let id = "0123456789abcdef"
+        var context = editor.context
+        context.subscriptions = [.init(id: id, name: .init("Codex", "Codex"), source: .fresh, tool: "codex")]
+        editor.update(context: context)
+        let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json")
+        let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: Data(contentsOf: capture))
+        let entry = ScopeConsentEntry(client: SettingsJourneyClient(store: EngineStore(), rows: rows), ready: { true },
+                                      makeGrant: { _ in
+            XCTFail("Hiding or restoring must not send a consent mutation")
+            throw SettingsError.invalidPreference
+        })
+        let scope = try WireConsentScope(scope: "codex.runtime_usage", tool: "codex", route: .runtimeRpc,
+            detected: true, retired: false, state: .allowed, defaultCheck: false, cleanupPending: false)
+        entry.controller.receiveAcceptedFacts(try WireConsentFacts(consentTextVersion: 17, scopes: [scope]))
+        let manager = TEManagedSubscriptions(entry: entry, editor: editor, focus: id)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        window.orderFront(nil)
+        defer {
+            if let sheet = window.attachedSheet { window.endSheet(sheet, returnCode: .alertThirdButtonReturn) }
+            window.orderOut(nil)
+        }
+
+        func isHidden() -> Bool { editor.snapshot?.preferences.subscriptions.hiddenIDs.contains(id) == true }
+        func until(_ predicate: () -> Bool) async throws {
+            for _ in 0..<200 {
+                if predicate() { return }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTFail("Subscription visibility action did not finish")
+        }
+        manager.perform(tool: id, action: "remove", window: window)
+        let cancelled = try XCTUnwrap(window.attachedSheet)
+        XCTAssertNil(cancelled.defaultButtonCell)
+        window.endSheet(cancelled, returnCode: .alertThirdButtonReturn)
+        try await until {
+            if case .idle = entry.controller.phase { return true }
+            return false
+        }
+        XCTAssertFalse(isHidden())
+
+        manager.perform(tool: id, action: "remove", window: window)
+        window.endSheet(try XCTUnwrap(window.attachedSheet), returnCode: .alertSecondButtonReturn)
+        try await until { isHidden() }
+        let stored = await editor.store.snapshot()
+        XCTAssertEqual(try stored.preferences.presentedSubscriptionIDs([id]), [])
+        XCTAssertNil(stored.preferences.te.dismissedSubscriptions)
+        let managed = try XCTUnwrap(manager.snapshot()["subscriptionTools"] as? [[String: Any]])
+        XCTAssertEqual(managed.first?["actions"] as? [String], ["restore"])
+        XCTAssertTrue(entry.controller.isAllowed(scope.scope))
+
+        manager.perform(tool: id, action: "restore", window: window)
+        try await until { !isHidden() }
+        let restored = await editor.store.snapshot()
+        XCTAssertEqual(try restored.preferences.presentedSubscriptionIDs([id]), [id])
+        XCTAssertTrue(entry.controller.isAllowed(scope.scope))
+    }
+
+    func testTESubscriptionsDisclosesExactlyTheStagedQuotaSources() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-quota-disclosure-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let saved = try WireConsentScope(scope: "claude.account_usage.saved_login", tool: "claude", route: .savedLoginApi,
+            detected: true, retired: false, state: .unset, defaultCheck: false, cleanupPending: false)
+        let status = try WireConsentScope(scope: "claude.status", tool: "claude", route: .statusLine,
+            detected: true, retired: false, state: .unset, defaultCheck: false, cleanupPending: false)
+        let runtime = try WireConsentScope(scope: "claude.runtime_usage", tool: "claude", route: .runtimeRpc,
+            detected: true, retired: false, state: .unset, defaultCheck: false, cleanupPending: false)
+        let facts = try WireConsentFacts(consentTextVersion: 17, scopes: [saved, status, runtime])
+        let (manager, entry, client) = try teSubscriptions(facts: facts, root: root)
+        let rows = try XCTUnwrap(manager.snapshot()["subscriptionTools"] as? [[String: Any]])
+        let row = try XCTUnwrap(rows.first { ($0["id"] as? String) == "claude" })
+        XCTAssertTrue(try XCTUnwrap(row["location"] as? String).contains("Keychain"))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        window.orderFront(nil)
+        defer {
+            if let sheet = window.attachedSheet { window.endSheet(sheet, returnCode: .alertSecondButtonReturn) }
+            window.orderOut(nil)
+        }
+        func openSheet() throws -> NSWindow {
+            manager.perform(tool: "claude", action: "allow", window: window)
+            return try XCTUnwrap(window.attachedSheet)
+        }
+        func waitForCompletion(_ predicate: () async -> Bool) async throws {
+            for _ in 0..<200 {
+                if await predicate() { return }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTFail("Settings quota confirmation did not complete")
+        }
+        func sheetText(_ sheet: NSWindow) throws -> String {
+            descendants(try XCTUnwrap(sheet.contentView)).compactMap { ($0 as? NSTextField)?.stringValue }.joined(separator: "\n")
+        }
+        let sheet = try openSheet()
+        let message = try sheetText(sheet)
+        XCTAssertTrue(message.contains("Local runtime interface"))
+        XCTAssertTrue(message.contains("The tool’s status-line readings"))
+        XCTAssertFalse(message.contains("Keychain"))
+        XCTAssertFalse(message.contains(".credentials.json"))
+        if case .confirmation(let staged) = entry.controller.phase {
+            XCTAssertEqual(staged.intent.allowIDs, [runtime.scope, status.scope])
+        } else {
+            XCTFail("Settings did not stage the disclosed quota scopes")
+        }
+        window.endSheet(sheet, returnCode: .alertSecondButtonReturn)
+        try await waitForCompletion {
+            guard window.attachedSheet == nil, case .idle = entry.controller.phase else { return false }
+            return true
+        }
+        let afterCancel = await client.recordedGrants()
+        XCTAssertTrue(afterCancel.isEmpty)
+
+        let invalidated = try openSheet()
+        entry.acceptedFacts(try WireConsentFacts(consentTextVersion: 17, scopes: [saved, status]))
+        window.endSheet(invalidated, returnCode: .alertFirstButtonReturn)
+        try await waitForCompletion { window.attachedSheet == nil }
+        let afterInvalidation = await client.recordedGrants()
+        XCTAssertTrue(afterInvalidation.isEmpty)
+
+        let current = try openSheet()
+        let updatedMessage = try sheetText(current)
+        XCTAssertTrue(updatedMessage.contains("The tool’s status-line readings"))
+        XCTAssertFalse(updatedMessage.contains("Local runtime interface"))
+        window.endSheet(current, returnCode: .alertFirstButtonReturn)
+        try await waitForCompletion { !(await client.recordedGrants()).isEmpty }
+        let grants = await client.recordedGrants()
+        XCTAssertEqual(grants, [[status.scope]])
     }
 
     /// Normal entry: the app is built the way production builds it; the key area is not there until

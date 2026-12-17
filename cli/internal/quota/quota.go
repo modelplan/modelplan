@@ -56,7 +56,8 @@ func (w *Window) evalRequests(now time.Time) {
 }
 
 type Window struct {
-	Origin string `json:"-"`
+	Disabled bool   `json:"disabled,omitempty"` // The provider explicitly disabled this window.
+	Origin   string `json:"-"`
 	// savedLogin: the reading came by Codex's saved sign-in (codex.account_usage.saved_login), so
 	// what the derived ledgers keep of it goes when that scope is forgotten (AUD-01). Memory only.
 	savedLogin         bool
@@ -92,7 +93,7 @@ type Window struct {
 	RemainingPercent *float64 `json:"remainingPercent"`
 	ResetsInMinutes  *int     `json:"resetsInMinutes"`
 	ElapsedPercent   *float64 `json:"elapsedPercent"`   // share of the window already elapsed
-	ProjectedPercent *float64 `json:"projectedPercent"` // share used at reset if the current pace holds
+	ProjectedPercent *float64 `json:"projectedPercent"` // share used at reset at the cycle-average pace
 	AgeMinutes       *int     `json:"ageMinutes"`
 	// Stale: this window's reading is older than ObservationFreshness; do not report it as current.
 	Stale bool `json:"stale,omitempty"`
@@ -107,6 +108,7 @@ type Window struct {
 
 	observedUsedPercent *float64 // retained only in memory for clock-independent snapshot revisions
 	observedUsedUSD     *float64
+	recentRateExact     float64  // the unrounded rate used by both recent run-out views
 	recent              []Sample // earlier readings of this window in its current cycle, oldest first
 	// cycleStart: with no reset time, the first reading after a drop that stood for an unseen
 	// reset. Readings before it belong to an earlier cycle, whichever history merge brings them back.
@@ -259,9 +261,14 @@ type Account struct {
 	retained bool
 	// sourceDetail: the finer lane of the route for the label ("cli": the tool's own CLI answered); never identity.
 	sourceDetail string
-	Harness      *Harness `json:"harness,omitempty"`
-	Windows      []Window `json:"windows"`
-	Cards        []Card   `json:"cards,omitempty"`
+	// Expiry evidence for rows survives pruning and is internal to the report.
+	expiredQuotaReading bool
+	Harness             *Harness `json:"harness,omitempty"`
+	Windows             []Window `json:"windows"`
+	// RevisionWindows preserves the source facts behind clock-projected Windows.
+	// Snapshot revisions use these to remain stable when a reset hides a window.
+	RevisionWindows []Window `json:"-"`
+	Cards           []Card   `json:"cards,omitempty"`
 	// Subscription: the account the windows belong to, when a reader saw it (identity.go).
 	Subscription *Binding `json:"subscription,omitempty"`
 	// Credits: the account's usage credits (Codex: bought or granted), which the harness draws on
@@ -359,6 +366,13 @@ type Report struct {
 	EvaluatedAt       time.Time      `json:"evaluatedAt"`
 	Accounts          []Account      `json:"accounts"`
 	Sources           []SourceStatus `json:"sources"`
+	// RevisionAccounts preserves raw reader facts when a clock-only projection hides
+	// the entire account from the displayed report.
+	RevisionAccounts []Account `json:"-"`
+	// RevisionSources preserves source statuses hidden by clock-only projection.
+	RevisionSources []SourceStatus `json:"-"`
+	// Accounts whose last displayable reading was pruned from the legacy report.
+	expiredAccounts []Account
 	// Refresh: what `quota --refresh-account` did, so old figures never pass for a fresh reading.
 	Refresh *AccountRefresh `json:"refresh,omitempty"`
 	Note    string          `json:"note"`
@@ -429,6 +443,86 @@ func Read(p Paths, now time.Time) Report {
 	return r
 }
 
+// QuotaWindowKeep bounds cached quota, independently of the shorter period
+// during which a reading is fresh. A window can expire earlier at its own reset.
+const QuotaWindowKeep = 24 * time.Hour
+
+// viaKeepsQuota: the producers whose cached windows live under QuotaWindowKeep.
+func viaKeepsQuota(via string) bool {
+	switch via {
+	case "native", "codex-account", "codexbar":
+		return true
+	}
+	return false
+}
+
+// retentionCeiling (Q1) is the instant a reading observed at at stops being shown; nil when unknown.
+// The rows projection takes the earlier of it and the window's reset as the display deadline.
+func retentionCeiling(at time.Time) *time.Time {
+	if at.IsZero() {
+		return nil
+	}
+	until := at.Add(QuotaWindowKeep).UTC()
+	return &until
+}
+
+func quotaWindowObservedAt(w Window, fallback time.Time) time.Time {
+	if w.ObservedAt.IsZero() {
+		return fallback // Older captures may stamp only the account envelope.
+	}
+	return w.ObservedAt
+}
+
+func withinQuotaWindow(w Window, fallback, now time.Time) bool {
+	at := quotaWindowObservedAt(w, fallback)
+	return (at.IsZero() || now.Before(at.Add(QuotaWindowKeep))) &&
+		(w.ResetsAt == nil || w.ResetsAt.After(now))
+}
+
+func visibleQuotaWindows(windows []Window, observedAt, now time.Time) []Window {
+	var visible []Window
+	for _, w := range windows {
+		if withinQuotaWindow(w, observedAt, now) {
+			visible = append(visible, w)
+		}
+	}
+	return visible
+}
+
+// expiredQuotaWindows reports clock withdrawal of a previously usable plan-wide percentage meter.
+func expiredQuotaWindows(windows []Window, observedAt, now time.Time, pool string, keep bool) bool {
+	for _, w := range windows {
+		if w.ModelIDs != nil {
+			continue
+		}
+		if key := windowPool(pool, w.Limit); key != "" && key != "main" {
+			continue
+		}
+		at := quotaWindowObservedAt(w, observedAt)
+		if at.IsZero() || at.After(now) {
+			continue
+		}
+		reset := false
+		if w.ResetsAt != nil && !w.ResetsAt.IsZero() {
+			if !w.ResetsAt.After(at) {
+				continue // The window had already reset when it was read.
+			}
+			reset = !w.ResetsAt.After(now)
+		}
+		if !reset && (!keep || now.Before(at.Add(QuotaWindowKeep))) {
+			continue
+		}
+		used := w.UsedPercent
+		if w.UnknownReason == "reset_passed" {
+			used = w.observedUsedPercent
+		}
+		if finite(used, 0, 1000) != nil {
+			return true
+		}
+	}
+	return false
+}
+
 type displayReading struct {
 	windows    []Window
 	lastGoodAt time.Time
@@ -446,12 +540,13 @@ type displayAttempt struct {
 type displayBoundary struct {
 	accountChanged bool
 	consentRevoked bool
+	signedOut      bool
 }
 
 // decideDisplay reconciles windows for a single admitted subscription. Window
 // values and clocks travel together so a failed read cannot renew the old data.
 func decideDisplay(previous displayReading, attempt displayAttempt, now time.Time, boundary displayBoundary) displayReading {
-	if boundary.consentRevoked {
+	if boundary.consentRevoked || boundary.signedOut {
 		return displayReading{}
 	}
 	if boundary.accountChanged {
@@ -459,15 +554,17 @@ func decideDisplay(previous displayReading, attempt displayAttempt, now time.Tim
 	}
 	current := displayReading{lastGoodAt: previous.lastGoodAt, reason: attempt.code}
 	for _, window := range previous.windows {
-		if displayWindowCurrent(window, now) {
+		if displayWindowCurrent(window, previous.lastGoodAt, now) {
+			window.ObservedAt = quotaWindowObservedAt(window, previous.lastGoodAt)
 			current.windows = append(current.windows, window)
 		}
 	}
 	if attempt.ok && !attempt.observedAt.Before(previous.lastGoodAt) {
 		for _, window := range attempt.windows {
-			if !displayWindowCurrent(window, now) {
+			if !displayWindowCurrent(window, attempt.observedAt, now) {
 				continue
 			}
+			window.ObservedAt = quotaWindowObservedAt(window, attempt.observedAt)
 			replaced := false
 			for i, old := range current.windows {
 				if old.Kind == window.Kind && old.Limit == window.Limit && old.WindowMinutes == window.WindowMinutes {
@@ -490,9 +587,16 @@ func decideDisplay(previous displayReading, attempt displayAttempt, now time.Tim
 	return current
 }
 
-func displayWindowCurrent(window Window, now time.Time) bool {
-	return finite(window.UsedPercent, 0, 1000) != nil &&
-		(window.ResetsAt == nil || window.ResetsAt.After(now))
+func displayWindowCurrent(window Window, observedAt, now time.Time) bool {
+	return hasQuotaFact(window) && withinQuotaWindow(window, observedAt, now)
+}
+
+func hasQuotaFact(window Window) bool {
+	if finite(window.UsedPercent, 0, 1000) != nil || finite(window.UsedUSD, 0, 1e9) != nil {
+		return true
+	}
+	r := window.Requests
+	return r != nil && (r.Unlimited || r.Limit != nil || r.Used != nil || r.Remaining != nil)
 }
 
 // Evaluate fills the derived fields and the account's headroom.
@@ -529,7 +633,13 @@ func Boundaries(a *Account) []time.Time {
 	}
 	for i := range a.Windows {
 		w := &a.Windows[i]
+		if hasQuotaFact(*w) && !w.ObservedAt.IsZero() && viaKeepsQuota(a.Via) {
+			out = append(out, w.ObservedAt.Add(QuotaWindowKeep))
+		}
 		if w.UsedPercent == nil {
+			if hasQuotaFact(*w) && w.ResetsAt != nil {
+				out = append(out, *w.ResetsAt)
+			}
 			continue
 		}
 		// The reading's own freshness expires with or without a reset time: its recent rate (and a
@@ -575,7 +685,7 @@ func evalWindow(w *Window, now time.Time) {
 	}
 	w.UnknownReason = ""
 	w.RemainingPercent, w.ResetsInMinutes, w.ElapsedPercent, w.ProjectedPercent, w.AgeMinutes = nil, nil, nil, nil, nil
-	w.RecentPercentPerHour, w.RunsOutInMinutes = nil, nil
+	w.RecentPercentPerHour, w.RunsOutInMinutes, w.recentRateExact = nil, nil, 0
 	if !w.ObservedAt.IsZero() {
 		age := int(math.Max(0, now.Sub(w.ObservedAt).Minutes()))
 		w.AgeMinutes = &age
@@ -670,7 +780,7 @@ func recentRate(w *Window, now time.Time) {
 		return
 	}
 	rate := rise / span.Hours()
-	w.RecentPercentPerHour = round1(rate)
+	w.RecentPercentPerHour, w.recentRateExact = round1(rate), rate
 	if rise < recentMinRise || *w.UsedPercent >= 100 || (w.ResetsAt != nil && w.ResetsInMinutes == nil) {
 		return
 	}

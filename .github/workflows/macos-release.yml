@@ -32,6 +32,12 @@ name: macOS release signing
 # no dependency code, assembles the owner test app (owner_test_parts.py assemble), signs and notarizes it, and hands it
 # only to a draft release in the private repository named by the environment variable OWNER_TEST_RELEASE_REPO, with the
 # environment secret OWNER_TEST_RELEASE_TOKEN in that one step's env. No sealing key is needed.
+# D770 (owner, 12-13): the owner is the only beta user, so the official package on the BETA channel (owner_test off,
+# channel beta) is packaged with the cockpit entry OPEN (package-neutral.sh --beta-cockpit: release identity, updater on,
+# the pinned cockpit page inside the app), so a beta copy updates straight to the TE cockpit. STABLE packages keep the
+# entry closed, unchanged; owner test runs are unchanged. developer_id.py --beta-cockpit signs only a package whose entry
+# matches the dispatch, the receipt says cockpitEntry (open/closed) and updateChannel, and update_feed.py,
+# update_publish.py receipt and check-upload refuse a stable feed carrying an open-cockpit build.
 on:
   workflow_dispatch:
     inputs:
@@ -91,6 +97,10 @@ jobs:
           set -euo pipefail
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(beta|rc)\.[0-9]+)?$ ]] || { echo "::error::version must be x.y.z or x.y.z-beta.N"; exit 1; }
           case "$VERSION" in *-beta.*|*-rc.*) [ "$CHANNEL" = beta ] || { echo "::error::a pre-release version goes to the beta channel"; exit 1; } ;; esac
+          # D770: the beta channel package opens the cockpit entry and reaches the owner through the beta feed only.
+          if [ "$CHANNEL" = beta ] && [ "$OWNER_TEST" != true ] && [ "$UPDATER" != true ]; then
+            echo "::error::a beta channel release package opens the cockpit entry (D770) and needs the updater"; exit 1
+          fi
           if [ "$UPDATER" = true ]; then
             test -s desktop/native/update/sparkle-public-key.txt || { echo "::error::commit desktop/native/update/sparkle-public-key.txt first"; exit 1; }
             # Release notes are for the feed; an owner test package never enters one (D625, D665).
@@ -103,7 +113,8 @@ jobs:
           # Monotonic on main, so every published build number is higher than the last, so Sparkle offers each new build.
           echo "build=$(git rev-list --count HEAD)" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        if: ${{ inputs.owner_test }}
+        # The cockpit page is built for the owner test parts and for the beta channel package (D770).
+        if: ${{ inputs.owner_test || inputs.channel == 'beta' }}
         with:
           node-version: "24"
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
@@ -152,11 +163,15 @@ jobs:
           MODELPLAN_APP_VERSION: ${{ inputs.version }}
           MODELPLAN_APP_BUILD: ${{ steps.version.outputs.build }}
           OWNER_TEST: ${{ inputs.owner_test }}
+          CHANNEL: ${{ inputs.channel }}
         run: |
           set -euo pipefail
           # No arrays: the hosted /bin/bash is 3.2, where an empty array under set -u aborts (macrevb-1594-1).
           if [ "$OWNER_TEST" = true ]; then
             bash desktop/native/tools/package-neutral.sh "$RUNNER_TEMP/cli-archives" "$RUNNER_TEMP/release-build" --owner-test-parts
+          elif [ "$CHANNEL" = beta ]; then
+            # D770: the beta channel package opens the cockpit entry; stable (below) keeps it closed.
+            bash desktop/native/tools/package-neutral.sh "$RUNNER_TEMP/cli-archives" "$RUNNER_TEMP/release-build" --beta-cockpit
           else
             bash desktop/native/tools/package-neutral.sh "$RUNNER_TEMP/cli-archives" "$RUNNER_TEMP/release-build"
           fi
@@ -299,10 +314,13 @@ jobs:
           MACOS_TEAM_ID: ${{ secrets.MACOS_TEAM_ID }}
           UPDATER: ${{ inputs.updater }}
           OWNER_TEST: ${{ inputs.owner_test }}
+          CHANNEL: ${{ inputs.channel }}
         run: |
           set -euo pipefail
           # No arrays: the hosted /bin/bash is 3.2, where an empty array under set -u aborts (macrevb-1594-1, ghglm-1393-2).
+          # D770: --beta-cockpit (beta channel release package) expects the entry open; without it, closed.
           owner=; [ "$OWNER_TEST" = true ] && owner=--owner-test
+          [ "$OWNER_TEST" != true ] && [ "$CHANNEL" = beta ] && owner=--beta-cockpit
           feed=; [ "$UPDATER" = true ] && feed="$MODELPLAN_UPDATE_FEED_URL"
           python3 desktop/native/tools/distribution/developer_id.py sign --app "$RUNNER_TEMP/release-app/ModelPlan.app" ${owner:+"$owner"} ${feed:+--update-feed-url "$feed"}
       - name: Notarize, staple and verify
@@ -313,9 +331,11 @@ jobs:
           APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
           UPDATER: ${{ inputs.updater }}
           OWNER_TEST: ${{ inputs.owner_test }}
+          CHANNEL: ${{ inputs.channel }}
         run: |
           set -euo pipefail
           owner=; [ "$OWNER_TEST" = true ] && owner=--owner-test
+          [ "$OWNER_TEST" != true ] && [ "$CHANNEL" = beta ] && owner=--beta-cockpit
           feed=; [ "$UPDATER" = true ] && feed="$MODELPLAN_UPDATE_FEED_URL"
           python3 desktop/native/tools/distribution/developer_id.py notarize --app "$RUNNER_TEMP/release-app/ModelPlan.app" --output "$RUNNER_TEMP/signed-artifact" ${owner:+"$owner"} ${feed:+--update-feed-url "$feed"}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -386,10 +406,11 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
           BUILD: ${{ needs.build.outputs.build_number }}
+          CHANNEL: ${{ inputs.channel }}
         run: |
           set -euo pipefail
           python3 desktop/native/tools/distribution/update_publish.py receipt --artifact "$RUNNER_TEMP/signed-artifact" \
-            --version "$VERSION" --build "$BUILD" --feed "$MODELPLAN_UPDATE_FEED_URL" --output "$RUNNER_TEMP/update-artifact" \
+            --version "$VERSION" --build "$BUILD" --feed "$MODELPLAN_UPDATE_FEED_URL" --channel "$CHANNEL" --output "$RUNNER_TEMP/update-artifact" \
             --github-output "$GITHUB_OUTPUT"
           mkdir "$RUNNER_TEMP/app"
           ditto -x -k "$RUNNER_TEMP/update-artifact/$(cat "$RUNNER_TEMP/update-artifact/ARCHIVE")" "$RUNNER_TEMP/app"

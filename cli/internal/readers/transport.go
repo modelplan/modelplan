@@ -71,6 +71,14 @@ func NewReadTransport(scope string, next http.RoundTripper) *ReadTransport {
 	return &ReadTransport{scope: scope, next: next, stage: -1}
 }
 
+// Dispatched reports whether the transport forwarded a request after its pin
+// and live admission checks. A timeout can still occur after dispatch.
+func (t *ReadTransport) Dispatched() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.attempts != 0
+}
+
 func (t *ReadTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()

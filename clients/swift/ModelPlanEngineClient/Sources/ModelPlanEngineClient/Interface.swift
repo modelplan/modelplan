@@ -18,7 +18,7 @@ public enum EngineInvalidationReason: Sendable, Equatable {
 }
 
 public enum EngineFeature: Sendable, Equatable {
-    case rows, consent, history, cockpit, publication, pluginInstall, diagnostics, historyImport, readerKey
+    case rows, consent, history, cockpit, publication, pluginInstall, diagnostics, historyImport, readerKey, unread
 }
 
 /// D90: the three manual-key methods. The key travels only in the request params.
@@ -51,6 +51,7 @@ public enum EngineResponse: Sendable {
     case grant(EngineGrantResult)
     case refresh(EngineReply<[WireRefreshScheduled]>)
     case memberRefresh(EngineReply<WireMemberRefreshResult>)
+    case unreadAcknowledged
     case history(EngineReply<WireHistoryPage>)
     case cockpit(EngineReply<WireCockpitData>)
     case pluginInstall(EngineReply<WirePluginInstallResult>)
@@ -113,6 +114,8 @@ public protocol EngineClient: Actor {
     func start() async throws -> EngineDeliveryContext
     func stop() async
     func retry() async throws -> EngineDeliveryContext
+    /// Reports a wake or a network change, also while no engine runs. Never waits for the engine.
+    func system(_ signal: EngineSystemSignal, at instant: ContinuousClock.Instant) async
     func subscribeRows(timeout: Duration?) async throws -> EngineRequestCompletion
     func consent(timeout: Duration?) async throws -> EngineRequestCompletion
     func grant(_ request: WireConsentGrantParams, userAction: EngineUserAction?,
@@ -125,6 +128,8 @@ public protocol EngineClient: Actor {
                  prepared: @escaping @Sendable (WireRequestID) async -> Void) async throws -> EngineRequestCompletion
     func history(_ query: WireHistoryQueryParams,
                  timeout: Duration?) async throws -> EngineRequestCompletion
+    func acknowledgeUnread(_ request: WireUnreadAcknowledgeParams, in context: EngineDeliveryContext,
+                           timeout: Duration?) async throws -> EngineRequestCompletion
     func cockpit(timeout: Duration?) async throws -> EngineRequestCompletion
     func pluginInstall(_ request: WirePluginInstallParams,
                        timeout: Duration?) async throws -> EngineRequestCompletion
@@ -142,12 +147,17 @@ public protocol EngineClient: Actor {
 }
 
 extension EngineClient {
+    public func acknowledgeUnread(_ request: WireUnreadAcknowledgeParams, in context: EngineDeliveryContext,
+                                  timeout: Duration?) async throws -> EngineRequestCompletion {
+        throw EngineClientError.unsupportedCapability
+    }
     /// A client without the manual-key methods reports them unsupported.
     public func readerKey(_ method: EngineReaderKeyMethod, _ params: WireReaderKeyParams,
                           timeout: Duration?) async throws -> EngineRequestCompletion {
         throw EngineClientError.unsupportedCapability
     }
     public func supportsCapability(_ capability: String) async -> Bool { false }
+    public func system(_ signal: EngineSystemSignal, at instant: ContinuousClock.Instant) async {}
     public func acceptedServerVersion() async -> String? { nil }
     public func historyImportStart(_ request: WireHistoryImportStartParams, timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
     public func historyImportStatus(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }

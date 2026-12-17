@@ -8,6 +8,7 @@
 # Switch: vars.MAIN_TRAIN == 'on'. Rollback: set it off; green stays where it is (the last verified commit).
 # D648: requeue reruns, on the same train run, hosted legs GitHub never started ("not acquired": no runner, no step),
 # only when they are the train's only failures and no train waits or runs (scripts/train/requeue.mjs, vars.TRAIN_REQUEUE).
+# D857 records a capacity-only miss as neutral until the required work passes. It never authorizes a build.
 # D587 WP3 (only with vars.TRAIN_RED_INCIDENT == 'on'; unset = no red or revert job runs): red reruns the first red train's failed legs once, keeps one train-red incident per red range and attributes a
 # reproduced product failure (scripts/train/red.mjs). revert opens one revert PR for a proved culprit only while
 # vars.TRAIN_REVERT == 'on' (environment train-revert, secret TRAIN_REVERT_TOKEN: an author token that can push a branch
@@ -107,6 +108,7 @@ jobs:
       contents: read
       actions: write
       issues: write
+      checks: read
     outputs:
       revert: ${{ steps.red.outputs.revert }}
     steps:

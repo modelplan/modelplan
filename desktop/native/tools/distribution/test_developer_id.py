@@ -178,7 +178,8 @@ def make_app(directory):
     (contents / 'Resources/credential-agent.json').write_text(json.dumps(manifest, sort_keys=True) + '\n')
     (contents / 'Info.plist').write_bytes(plistlib.dumps({
         'CFBundleIdentifier': 'ai.modelplan.app', 'CFBundleExecutable': 'ModelPlan', 'ModelPlanEdition': 'official',
-        'CFBundleShortVersionString': '0.1.0', 'CFBundleVersion': '1', 'ModelPlanBundledHelperSHA256': sha(cli)}))
+        'CFBundleShortVersionString': '0.1.0', 'CFBundleVersion': '1', 'ModelPlanBundledHelperSHA256': sha(cli),
+        'ModelPlanCockpitEntryEnabled': False}))
     pin = Path(directory) / 'credential-agent-artifact-pin.json'
     pin.write_text(json.dumps({'runID': '1', 'artifactName': 'synthetic-helper', 'sha256': sha(helper)}))
     return app, pin
@@ -704,6 +705,94 @@ class UpdaterBuild(unittest.TestCase):
         self.assertIsNone(devid.update_configuration(None))
 
 
+class BetaCockpitPackage(unittest.TestCase):
+    """D770 (owner, 12-13): the official beta channel package opens the cockpit entry; the stable package keeps it closed.
+    The dispatch says which (--beta-cockpit on the beta channel), the package must match it, and the receipt says it."""
+    # The updater package fixture, without re-running UpdaterBuild's own tests.
+    FEED, setUp, update, sign = UpdaterBuild.FEED, UpdaterBuild.setUp, UpdaterBuild.update, UpdaterBuild.sign
+
+    def set_info(self, **change):
+        info_path = self.app / 'Contents/Info.plist'
+        info = plistlib.loads(info_path.read_bytes())
+        for key, value in change.items():
+            if value is None:
+                info.pop(key, None)
+            else:
+                info[key] = value
+        info_path.write_bytes(plistlib.dumps(info))
+
+    def sign_and_notarize(self, beta_cockpit):
+        mac = FakeMac(self.app)
+        devid.setup_keychain(trusted_env(), self.root, mac, fetch_ca=lambda: SYNTH_CA)
+        record = devid.sign_app(self.app, trusted_env(), self.root, mac, pin_file=self.pin, update=self.update(),
+                                beta_cockpit=beta_cockpit)
+        devid.notarize_app(self.app, self.output, trusted_env(), self.root, mac, pin_file=self.pin, update=self.update(),
+                           beta_cockpit=beta_cockpit)
+        return record, json.loads((self.output / 'build-receipt.json').read_text())
+
+    def test_the_beta_official_package_is_signed_open_and_the_receipt_says_so(self):
+        self.set_info(ModelPlanUpdateChannel='beta', ModelPlanCockpitEntryEnabled=True)
+        record, receipt = self.sign_and_notarize(True)
+        self.assertEqual((record['cockpitEntry'], record['updateChannel']), ('open', 'beta'))
+        self.assertEqual((receipt['cockpitEntry'], receipt['updateChannel']), ('open', 'beta'))
+        self.assertIs(receipt['updateCandidate'], True)
+        self.assertIs(receipt['ownerTestBuild'], False)
+        self.assertEqual(receipt['archive'], 'ModelPlan-arm64.zip')
+
+    def test_the_stable_official_package_is_signed_closed_and_the_receipt_says_so(self):
+        self.set_info(ModelPlanUpdateChannel='stable')
+        record, receipt = self.sign_and_notarize(False)
+        self.assertEqual((receipt['cockpitEntry'], receipt['updateChannel']), ('closed', 'stable'))
+        self.assertIs(receipt['updateCandidate'], True)
+
+    def test_an_open_entry_off_the_beta_channel_or_against_the_dispatch_is_refused_before_any_signature(self):
+        for beta_cockpit, change in (
+                (False, {'ModelPlanUpdateChannel': 'stable', 'ModelPlanCockpitEntryEnabled': True}),   # stable, open
+                (True, {'ModelPlanUpdateChannel': 'stable', 'ModelPlanCockpitEntryEnabled': True}),    # stable, open, flag
+                (True, {'ModelPlanUpdateChannel': None, 'ModelPlanCockpitEntryEnabled': True}),        # no channel
+                (True, {'ModelPlanUpdateChannel': 'beta', 'SUFeedURL': None, 'ModelPlanCockpitEntryEnabled': True}),
+                (False, {'ModelPlanUpdateChannel': 'beta', 'ModelPlanCockpitEntryEnabled': True}),     # flag missing
+                (True, {'ModelPlanUpdateChannel': 'beta', 'ModelPlanCockpitEntryEnabled': False}),     # flag, closed
+                (False, {'ModelPlanUpdateChannel': 'stable', 'ModelPlanCockpitEntryEnabled': None}),   # unstated
+                (False, {'ModelPlanUpdateChannel': 'stable', 'ModelPlanCockpitEntryEnabled': 'false'})):
+            with self.subTest(beta_cockpit=beta_cockpit, change=change):
+                original = (self.app / 'Contents/Info.plist').read_bytes()
+                self.set_info(**change)
+                with self.assertRaises(devid.StageError):
+                    devid.check_app(self.app, beta_cockpit=beta_cockpit)
+                (self.app / 'Contents/Info.plist').write_bytes(original)
+        self.set_info(ModelPlanUpdateChannel='stable', ModelPlanCockpitEntryEnabled=True)
+        mac = FakeMac(self.app)
+        with self.assertRaisesRegex(devid.StageError, 'D770'):
+            self.sign(mac, self.update())
+        self.assertEqual(mac.signed, [])
+
+    def test_an_owner_test_package_is_not_a_beta_cockpit_package(self):
+        self.set_info(ModelPlanUpdateChannel='beta', ModelPlanCockpitEntryEnabled=True, ModelPlanOwnerTestBuild=True)
+        with self.assertRaisesRegex(devid.StageError, 'D770'):
+            devid.check_app(self.app, owner_test=True, beta_cockpit=True)
+        self.assertEqual(devid.check_app(self.app, owner_test=True)['ModelPlanCockpitEntryEnabled'], True)
+
+    def test_notarizing_a_package_changed_after_signing_is_refused(self):
+        self.set_info(ModelPlanUpdateChannel='beta', ModelPlanCockpitEntryEnabled=True)
+        mac = FakeMac(self.app)
+        devid.setup_keychain(trusted_env(), self.root, mac, fetch_ca=lambda: SYNTH_CA)
+        devid.sign_app(self.app, trusted_env(), self.root, mac, pin_file=self.pin, update=self.update(), beta_cockpit=True)
+        record_file = self.root / devid.STATE / 'signing-record.json'
+        record = json.loads(record_file.read_text())
+        record_file.write_text(json.dumps(dict(record, cockpitEntry='closed')))
+        with self.assertRaisesRegex(devid.StageError, 'cockpit entry'):
+            devid.notarize_app(self.app, self.output, trusted_env(), self.root, mac, pin_file=self.pin, update=self.update(),
+                               beta_cockpit=True)
+
+    def test_the_workflow_opens_the_entry_only_for_the_beta_channel_release_package(self):
+        workflow = (ROOT / '.github/workflows/macos-release.yml').read_text()
+        self.assertIn('elif [ "$CHANNEL" = beta ]; then\n', workflow)
+        self.assertIn('"$RUNNER_TEMP/release-build" --beta-cockpit\n', workflow)
+        self.assertEqual(workflow.count('[ "$OWNER_TEST" != true ] && [ "$CHANNEL" = beta ] && owner=--beta-cockpit\n'), 2)
+        self.assertIn('--channel "$CHANNEL"', workflow)
+
+
 class OwnerTestPackage(unittest.TestCase):
     """D617: the owner test package (cockpit open) is also Developer ID signed and notarized, through the same sign job
     and guards; it is marked as an owner test build, never an update candidate, and gets its own archive name."""
@@ -939,14 +1028,14 @@ class WorkflowShape(unittest.TestCase):
                 if 'OWNER_TEST: ' in chunk and 'run: |' in chunk and 'Check the version' not in head:
                     bodies.append((head, chunk.split('run: |\n', 1)[1]))
         self.assertEqual(len(bodies), 4, [b[0] for b in bodies])
-        for owner, updater in (('true', 'true'), ('true', 'false'), ('false', 'true'), ('false', 'false')):
+        for owner, updater, channel in [(o, u, c) for o in ('true', 'false') for u in ('true', 'false') for c in ('beta', 'stable')]:
             for head, body in bodies:
                 script = '\n'.join(line[10:] for line in body.splitlines())
                 stub = 'python3() { printf "%s\\n" "$*" >> "$LOG"; }\nbash() { printf "%s\\n" "$*" >> "$LOG"; }\n'
                 with tempfile.TemporaryDirectory() as directory:
                     log = Path(directory) / 'log'
                     result = subprocess.run(['bash', '-c', stub + script], capture_output=True, text=True,
-                                            env={'OWNER_TEST': owner, 'UPDATER': updater, 'LOG': str(log), 'RUNNER_TEMP': directory,
+                                            env={'OWNER_TEST': owner, 'UPDATER': updater, 'CHANNEL': channel, 'LOG': str(log), 'RUNNER_TEMP': directory,
                                                  'MODELPLAN_UPDATE_FEED_URL': 'https://updates.modelplan.ai/macos/appcast.xml', 'PATH': os.environ['PATH']})
                     self.assertEqual(result.returncode, 0, (head, owner, result.stderr))
                     calls = log.read_text().splitlines()
@@ -956,6 +1045,8 @@ class WorkflowShape(unittest.TestCase):
                     self.assertEqual('--require-release-identity' in call, owner == 'false', (head, owner, call))
                 else:
                     self.assertEqual('--owner-test' in call, owner == 'true', (head, owner, call))
+                    # D770: the beta channel release package (and only it) opens the cockpit entry, in packaging and signing.
+                    self.assertEqual('--beta-cockpit' in call, owner == 'false' and channel == 'beta', (head, owner, channel, call))
                 if 'package-neutral.sh' in call:
                     # D665: the build job packages only the owner test parts; the sign job assembles the app.
                     self.assertEqual(call.endswith(' --owner-test-parts'), owner == 'true', (head, owner, call))

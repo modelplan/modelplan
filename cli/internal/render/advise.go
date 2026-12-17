@@ -169,7 +169,7 @@ func (s Style) AdviceLine(e advise.Event) string {
 	}
 	tail := s.stepTail(st)
 	switch e.Type {
-	case advise.WindowPace:
+	case advise.WindowPace, advise.WindowNear:
 		tool := s.qt().Source[e.Source]
 		if tool == "" {
 			tool = rows.PlanDisplayLabel(e.Source, e.Plan, e.DeclaredPlanName, s.T != EN)
@@ -185,12 +185,26 @@ func (s Style) AdviceLine(e advise.Event) string {
 			if e.Limit != "" {
 				kind += " " + LimitName(e.Limit)
 			}
-			return fmt.Sprintf("%s %s quota runs out in ~%s at the last-24h rate, before the reset in %s", tool, kind, s.dur(e.RunsOutInMinutes), s.dur(e.InMinutes))
+			if e.UsedPercent != nil {
+				line := fmt.Sprintf("%s %s quota: %.0f%% used, day %d of %d begun (even share %.0f%%)", tool, kind, *e.UsedPercent, e.DaysBegun, e.DaysTotal, 100*float64(e.DaysBegun)/float64(e.DaysTotal))
+				if e.RunsOutInMinutes != nil && e.InMinutes != nil && *e.RunsOutInMinutes < *e.InMinutes {
+					line += fmt.Sprintf("; at the average pace so far it runs out in ~%s", s.dur(e.RunsOutInMinutes))
+				}
+				return line + fmt.Sprintf("; resets in %s", s.dur(e.InMinutes))
+			}
+			return fmt.Sprintf("%s %s quota runs out in ~%s at the recent rate, %s before its reset in %s", tool, kind, s.dur(e.RunsOutInMinutes), s.dur(minus(e.InMinutes, e.RunsOutInMinutes)), s.dur(e.InMinutes))
 		}
 		if e.Limit != "" {
 			kind += " " + LimitName(e.Limit)
 		}
-		return fmt.Sprintf("按最近 24 小时的速度，%s%s额度约 %s 后用完，早于 %s 后的重置", tool, kind, s.dur(e.RunsOutInMinutes), s.dur(e.InMinutes))
+		if e.UsedPercent != nil {
+			line := fmt.Sprintf("%s%s额度：已用 %.0f%%，已进入第 %d 天（共 %d 天，均匀份额 %.0f%%）", tool, kind, *e.UsedPercent, e.DaysBegun, e.DaysTotal, 100*float64(e.DaysBegun)/float64(e.DaysTotal))
+			if e.RunsOutInMinutes != nil && e.InMinutes != nil && *e.RunsOutInMinutes < *e.InMinutes {
+				line += fmt.Sprintf("；按目前的平均速度约 %s 后用完", s.dur(e.RunsOutInMinutes))
+			}
+			return line + fmt.Sprintf("；%s 后重置", s.dur(e.InMinutes))
+		}
+		return fmt.Sprintf("按最近的速度，%s%s额度约 %s 后用完，比 %s 后的重置早 %s", tool, kind, s.dur(e.RunsOutInMinutes), s.dur(e.InMinutes), s.dur(minus(e.InMinutes, e.RunsOutInMinutes)))
 	case advise.WindowExhausted:
 		act := t.Wait
 		if st.Action == "use_card" {
@@ -319,7 +333,7 @@ func (s Style) AdviceLine(e advise.Event) string {
 
 // AdviceShort is the status-line hint, or "" when the quota segment already says it.
 func (s Style) AdviceShort(e advise.Event) string {
-	if e.Type == advise.WindowPace {
+	if advise.IsPaceWarning(e.Type) {
 		return s.c(warn, s.AdviceLine(e))
 	}
 	st := e.Suggest
@@ -554,9 +568,9 @@ func TaskBrief(b *advise.Brief) string {
 		up = "High or XHigh of the default for a complex, cross-module task, back to the default after"
 	case "spend":
 		below = ""
-		up = "High or XHigh of the default, or the stronger model, for real work: there is room to spare, so do not hold back"
+		up = "High or XHigh of the default, or the stronger model, for real work"
 	}
-	lines = append(lines, "Say nothing about models or efforts unless the setting clearly does not fit this task; then suggest one configuration from these lines in one sentence with its multiplier and carry on ("+below+up+"). Bring up quota only to pass on a ModelPlan low-quota notice: once, in one line, with its step. If the user asks about quota or a ModelPlan hint, run `modelplan quota` or `modelplan advise` for current figures.")
+	lines = append(lines, "Say nothing about models or efforts unless the setting clearly does not fit this task; then suggest one configuration from these lines in one sentence with its multiplier and carry on ("+below+up+"). If the user asks about quota or a ModelPlan hint, run `modelplan quota` or `modelplan advise` for current figures.")
 	return strings.Join(lines, "\n")
 }
 
@@ -581,4 +595,13 @@ func ladderLine(b *advise.Brief) string {
 		return b.Model + " efforts against the current one: " + steps(b.Ladder, "current") + "."
 	}
 	return b.Model + " efforts against its ★: " + steps(b.Ladder, "★") + "."
+}
+
+// minus is a - b in minutes for a countdown; nil when either is unknown.
+func minus(a, b *int) *int {
+	if a == nil || b == nil {
+		return nil
+	}
+	d := max(*a-*b, 0)
+	return &d
 }

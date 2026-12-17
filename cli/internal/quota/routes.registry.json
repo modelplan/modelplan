@@ -13,7 +13,7 @@
       "ours": [
         {
           "path": "cli/internal/quota/zaiconfig.go",
-          "lines": "266-345",
+          "lines": "269-348",
           "covers": "provider file path and selected-key parse (zcodeProviderKey)"
         },
         {
@@ -106,7 +106,7 @@
           "behaviour": "the key comes from ZCode's provider_config.json (selected rule, coding-plan template or access type only)",
           "gap": "no_coverage",
           "reason": "no reference app reads provider_config.json: searched CodexBar, Pulse, Token Monitor and ccusage at the pins for provider_config (only Bifrost's unrelated provider_configs matched); the references read env keys, key files or ZCode's sign-in store",
-          "ours": "cli/internal/quota/zaiconfig.go:279"
+          "ours": "cli/internal/quota/zaiconfig.go:282"
         },
         {
           "behaviour": "no BIGMODEL_/ZHIPU_/GLM_ env keys or ~/.config key files are harvested",
@@ -118,7 +118,7 @@
           "behaviour": "after a provider-file rewrite the kept reading is hidden until a read checks the key; a failed read whose key looks up to the same verified subscription keeps it stale under the new generation, any other key never borrows it (b8-owner-61)",
           "gap": "privacy",
           "reason": "Pulse keys its cache by account and never re-checks a rewritten key file; G3-21 / macrev2-1284-2: a rewritten file may name another account, so numbers wait for the key check",
-          "ours": "cli/internal/quota/zaiconfig_state.go:322"
+          "ours": "cli/internal/quota/zaiconfig_state.go:328"
         },
         {
           "behaviour": "a moved route generation is read at once, at most once a minute, by the dispatcher, the desktop planner and NativeDue alike (b8-owner-61, macrevb-1413-1)",
@@ -138,6 +138,72 @@
         "runtime": "node",
         "io": "parseZaiUsage(quotaBody, subscriptionBody) is a pure exported function of the two response bodies",
         "note": "differential test under Node 24 on the replay bodies; the provider-file discovery has no upstream and stays ours"
+      },
+      "activity": {
+        "tool": "zcode",
+        "signal": "log",
+        "implemented": true,
+        "authority": {
+          "app": "Pulse",
+          "repo": "qunqin24/Pulse",
+          "commit": "fd98328a9063b2be1f6e2446ebdde201915cda26",
+          "licence": "Apache-2.0",
+          "files": [
+            {
+              "path": "Sources/Pulse/Usage/AgentActivity.swift",
+              "lines": "141-144",
+              "covers": "2 MiB tail of ZCode's heartbeat-flooded lifecycle log"
+            },
+            {
+              "path": "Sources/Pulse/Usage/AgentActivity.swift",
+              "lines": "478-535",
+              "covers": "turn verdict: turnId only, completion settles a turn, tool and model waits, heartbeats alone are not work"
+            },
+            {
+              "path": "Sources/Pulse/Usage/AgentActivity.swift",
+              "lines": "904-920",
+              "covers": "attribution gate: the main model's provider endpoint is a Z.ai or BigModel host"
+            }
+          ]
+        },
+        "ours": [
+          {
+            "path": "cli/internal/quota/zcode_login_storefront.go",
+            "lines": "40-69",
+            "covers": "gate: local-history consent, the verified account of the selected route, then the endpoint; work binds only from when this account became current (ZC-1)"
+          },
+          {
+            "path": "cli/internal/quota/zcode_login_storefront.go",
+            "lines": "116-202",
+            "covers": "endpoint of the main model from ~/.zcode/cli/config.json and when it was switched to GLM (ZC-5)"
+          },
+          {
+            "path": "cli/internal/quota/identity.go",
+            "lines": "322-362",
+            "covers": "provider-file account binding, configured-source veto (ZC-2), current window (ZC-4)"
+          },
+          {
+            "path": "cli/internal/speed/activity.go",
+            "lines": "395",
+            "covers": "ZCode tail"
+          },
+          {
+            "path": "cli/internal/speed/activity.go",
+            "lines": "519-665",
+            "covers": "per-turn verdict keyed by turn id alone over all logs together, with the turn's start (ZC-6)"
+          },
+          {
+            "path": "cli/cmd/modelplan/app_activity.go",
+            "lines": "62",
+            "covers": "the observer opens ZCode's log only through the gate"
+          },
+          {
+            "path": "cli/cmd/modelplan/main.go",
+            "lines": "1548",
+            "covers": "ZCode sessions bind to the same account, per request start (b11-owner-7, ZC-1)"
+          }
+        ],
+        "replay": "TestB11Owner4ZCodeActivityEndToEnd/zcode.provider_file_key"
       },
       "contract": {
         "symbol": "parseZaiUsage",
@@ -177,12 +243,12 @@
         },
         {
           "path": "cli/internal/quota/zcode_login.go",
-          "lines": "389-523",
+          "lines": "390-539",
           "covers": "store read, key choice, mirror rules (readZCodeLogin)"
         },
         {
           "path": "cli/internal/quota/zcode_login.go",
-          "lines": "839-880",
+          "lines": "855-896",
           "covers": "provider-file keyless verdict that hands the zai key scope to this route"
         }
       ],
@@ -247,19 +313,19 @@
           "behaviour": "an account key entry that is present but does not decrypt is login_expired, never the provider mirror",
           "gap": "privacy",
           "reason": "the entry names an account; a mirror may hold whoever wrote it before a switch (Token Monitor's own identityWithoutKey rule, zcodeDiscovery.js:197-210 and 322, applied to a decrypt failure too); no decision id yet (parity audit D!)",
-          "ours": "cli/internal/quota/zcode_login.go:508"
+          "ours": "cli/internal/quota/zcode_login.go:521"
         },
         {
           "behaviour": "a provider_config.json classified keyless keeps this route across rewrites and engine restarts until an admitted scan finds a key (#1348)",
           "gap": "no_coverage",
           "reason": "no reference app has a provider-file key route, so none arbitrates between it and the sign-in",
-          "ours": "cli/internal/quota/zcode_login.go:839"
+          "ours": "cli/internal/quota/zcode_login.go:855"
         },
         {
           "behaviour": "one quota request per read for the selected plan, no billing (Start/Weekend) leg",
           "gap": "privacy",
           "reason": "docs/readers/zai.md:117 one request per read; the pinned request set (cli/internal/readers/request_set.go)",
-          "ours": "cli/internal/quota/zcode_login.go:595"
+          "ours": "cli/internal/quota/zcode_login.go:611"
         },
         {
           "behaviour": "after a reseal the last reading stays stale only while the sealed store's account is unresolved (including a settling read that fails at the Keychain before it opens the store); a resolved other account, a withdrawn scope or the 24 h keep ends it (b8-owner-61, macrevb-1413-2)",
@@ -293,6 +359,72 @@
         "io": "discoverZcodeConnection(options, deps) takes readFileSync, env, homeDir and zcodeDir as injected dependencies; decrypt is node:crypto with the injected secret",
         "note": "run on the replay fixture folder with the test secret (never a real store); the Go port stays the shipped reader"
       },
+      "activity": {
+        "tool": "zcode",
+        "signal": "log",
+        "implemented": true,
+        "authority": {
+          "app": "Pulse",
+          "repo": "qunqin24/Pulse",
+          "commit": "fd98328a9063b2be1f6e2446ebdde201915cda26",
+          "licence": "Apache-2.0",
+          "files": [
+            {
+              "path": "Sources/Pulse/Usage/AgentActivity.swift",
+              "lines": "141-144",
+              "covers": "2 MiB tail of ZCode's heartbeat-flooded lifecycle log"
+            },
+            {
+              "path": "Sources/Pulse/Usage/AgentActivity.swift",
+              "lines": "478-535",
+              "covers": "turn verdict: turnId only, completion settles a turn, tool and model waits, heartbeats alone are not work"
+            },
+            {
+              "path": "Sources/Pulse/Usage/AgentActivity.swift",
+              "lines": "904-920",
+              "covers": "attribution gate: the main model's provider endpoint is a Z.ai or BigModel host"
+            }
+          ]
+        },
+        "ours": [
+          {
+            "path": "cli/internal/quota/zcode_login_storefront.go",
+            "lines": "40-69",
+            "covers": "gate: local-history consent, the verified account of the selected route, then the endpoint; work binds only from when this account became current (ZC-1)"
+          },
+          {
+            "path": "cli/internal/quota/zcode_login_storefront.go",
+            "lines": "116-202",
+            "covers": "endpoint of the main model from ~/.zcode/cli/config.json and when it was switched to GLM (ZC-5)"
+          },
+          {
+            "path": "cli/internal/quota/identity.go",
+            "lines": "380-409",
+            "covers": "sign-in account binding (D632): current account stamp, no file opened, current window"
+          },
+          {
+            "path": "cli/internal/speed/activity.go",
+            "lines": "395",
+            "covers": "ZCode tail"
+          },
+          {
+            "path": "cli/internal/speed/activity.go",
+            "lines": "519-665",
+            "covers": "per-turn verdict keyed by turn id alone over all logs together, with the turn's start (ZC-6)"
+          },
+          {
+            "path": "cli/cmd/modelplan/app_activity.go",
+            "lines": "62",
+            "covers": "the observer opens ZCode's log only through the gate"
+          },
+          {
+            "path": "cli/cmd/modelplan/main.go",
+            "lines": "1548",
+            "covers": "ZCode sessions bind to the same account, per request start (b11-owner-7, ZC-1)"
+          }
+        ],
+        "replay": "TestB11Owner4ZCodeActivityEndToEnd/zcode.signin"
+      },
       "contract": {
         "symbol": "discoverZcodeConnection",
         "inputs": [
@@ -313,6 +445,7 @@
     },
     {
       "id": "antigravity.hub",
+      "adapter": "antigravity",
       "reader": "antigravity",
       "scope": "antigravity.runtime_usage",
       "status": "pilot",
@@ -438,6 +571,25 @@
         "io": "quotaSummaryWindows(payload) is pure and exported as _quotaSummaryWindows; descriptor and socket checks read files and launch lsof, so they are ported, never run",
         "note": "differential test on the replay summary body; CodexBar's parseQuotaSummaryResponse(Data) is pure Swift and could be a second oracle on macOS CI only"
       },
+      "activity": {
+        "tool": "antigravity",
+        "signal": "database",
+        "implemented": false,
+        "authority": {
+          "app": "Pulse",
+          "repo": "qunqin24/Pulse",
+          "commit": "fd98328a9063b2be1f6e2446ebdde201915cda26",
+          "licence": "Apache-2.0",
+          "files": [
+            {
+              "path": "Sources/Pulse/Usage/AgentActivity.swift",
+              "lines": "581-588",
+              "covers": "newest step of the conversation database decides the turn"
+            }
+          ]
+        },
+        "missing": "not read by this engine yet (speed/activity_signals.go Implemented=false); D542 puts Antigravity at L2 for v1, L3 sessions after v1"
+      },
       "contract": {
         "symbol": "quotaSummaryWindows",
         "inputs": [
@@ -458,6 +610,7 @@
     },
     {
       "id": "antigravity.agy_cli",
+      "adapter": "antigravity",
       "reader": "antigravity",
       "scope": "antigravity.runtime_usage",
       "status": "unmigrated",
@@ -499,6 +652,7 @@
     },
     {
       "id": "antigravity.language_server",
+      "adapter": "antigravity",
       "reader": "antigravity",
       "scope": "antigravity.runtime_usage",
       "status": "pilot",
@@ -605,6 +759,25 @@
         "io": "poolForModel and collapsePools are pure and exported (_poolForModel, _collapsePools); callLs does network I/O and is ported",
         "note": "ccusage normalize_antigravity_model is pub(super) Rust inside the adapter crate: port the one function (MIT), as #1352 does"
       },
+      "activity": {
+        "tool": "antigravity",
+        "signal": "database",
+        "implemented": false,
+        "authority": {
+          "app": "Pulse",
+          "repo": "qunqin24/Pulse",
+          "commit": "fd98328a9063b2be1f6e2446ebdde201915cda26",
+          "licence": "Apache-2.0",
+          "files": [
+            {
+              "path": "Sources/Pulse/Usage/AgentActivity.swift",
+              "lines": "581-588",
+              "covers": "newest step of the conversation database decides the turn"
+            }
+          ]
+        },
+        "missing": "not read by this engine yet (speed/activity_signals.go Implemented=false); D542 puts Antigravity at L2 for v1, L3 sessions after v1"
+      },
       "contract": {
         "symbol": "groupedQuotaFromCandidates",
         "inputs": [
@@ -690,6 +863,32 @@
         "verdict": "port",
         "runtime": "swift",
         "io": "strategy selection is a Swift pipeline over app types; ported as Go (#1493), checked by the replays and route-selectors.mjs"
+      },
+      "activity": {
+        "tool": "codex",
+        "signal": "session-file",
+        "implemented": true,
+        "authority": {
+          "app": "Pulse",
+          "repo": "qunqin24/Pulse",
+          "commit": "fd98328a9063b2be1f6e2446ebdde201915cda26",
+          "licence": "Apache-2.0",
+          "files": [
+            {
+              "path": "Sources/Pulse/Usage/AgentActivity.swift",
+              "lines": "354-372",
+              "covers": "Codex rollout verdict: task_started, tool calls and their outputs, task_complete and turn_aborted"
+            }
+          ]
+        },
+        "ours": [
+          {
+            "path": "cli/internal/speed/activity.go",
+            "lines": "321-333",
+            "covers": "Codex rollout verdict"
+          }
+        ],
+        "replay": "TestD521CodexActivityReplay/codex.oauth"
       },
       "contract": {
         "symbol": "resolveStrategies",
@@ -912,6 +1111,7 @@
     },
     {
       "id": "claude.saved_login",
+      "adapter": "claude",
       "reader": "claude",
       "scope": "claude.account_usage.saved_login",
       "status": "unmigrated",
@@ -1313,6 +1513,7 @@
     },
     {
       "id": "kiro.runtime",
+      "adapter": "kiro",
       "reader": "kiro",
       "scope": "kiro.runtime_usage",
       "status": "unmigrated",
@@ -1331,6 +1532,10 @@
           {
             "path": "Sources/Pulse/Providers/KiroACPClient.swift",
             "covers": "kiro-cli acp getUsage client (our port source)"
+          },
+          {
+            "path": "Sources/Pulse/Providers/KiroUsageService.swift",
+            "covers": "windows: pool identity from the ACP resourceType (pinned 637e08d; present at the authority commit)"
           }
         ]
       },
@@ -1353,6 +1558,7 @@
     },
     {
       "id": "copilot.runtime",
+      "adapter": "copilot",
       "reader": "copilot",
       "scope": "copilot.runtime_usage",
       "status": "unmigrated",
@@ -1505,6 +1711,25 @@
         "runtime": "none",
         "io": "SQLite files read through modernc read-only; ccusage's Rust parser is ported, never run",
         "note": "fixtures are handwritten protobuf blobs shaped like ccusage's test_support.rs"
+      },
+      "activity": {
+        "tool": "antigravity",
+        "signal": "database",
+        "implemented": false,
+        "authority": {
+          "app": "Pulse",
+          "repo": "qunqin24/Pulse",
+          "commit": "fd98328a9063b2be1f6e2446ebdde201915cda26",
+          "licence": "Apache-2.0",
+          "files": [
+            {
+              "path": "Sources/Pulse/Usage/AgentActivity.swift",
+              "lines": "581-588",
+              "covers": "newest step of the conversation database decides the turn"
+            }
+          ]
+        },
+        "missing": "not read by this engine yet (speed/activity_signals.go Implemented=false); D542 puts Antigravity at L2 for v1, L3 sessions after v1"
       },
       "contract": {
         "symbol": "parse_sqlite_file",

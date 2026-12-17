@@ -188,6 +188,14 @@ const (
 	DecisionCompleted   RefreshDecisionReason = "completed"
 )
 
+type SystemSignalKind string
+
+const (
+	SignalWake            SystemSignalKind = "wake"
+	SignalNetworkLost     SystemSignalKind = "network_lost"
+	SignalNetworkReturned SystemSignalKind = "network_returned"
+)
+
 type MemberRefreshOutcome string
 
 const (
@@ -203,6 +211,13 @@ const (
 	MemberRefreshBudget     MemberRefreshReason = "budget"
 	MemberRefreshNotGranted MemberRefreshReason = "not_granted"
 	MemberRefreshOffline    MemberRefreshReason = "offline"
+)
+
+type UnreadSeverity string
+
+const (
+	UnreadWarning  UnreadSeverity = "warning"
+	UnreadCritical UnreadSeverity = "critical"
 )
 
 type ForecastPace string

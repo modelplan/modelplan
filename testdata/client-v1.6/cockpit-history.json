@@ -33,7 +33,27 @@
       "eligibleRequests": 46
      }
     }
-   ]
+   ],
+   "usage": {
+    "today": {
+     "state": "measured",
+     "tokens": 3101000,
+     "unit": "total",
+     "estimatedUsd": 3.2
+    },
+    "recent7d": {
+     "state": "measured",
+     "tokens": 3211000,
+     "unit": "total",
+     "estimatedUsd": 4.4
+    },
+    "recent30d": {
+     "state": "measured",
+     "tokens": 3211000,
+     "unit": "total",
+     "estimatedUsd": 4.4
+    }
+   }
   },
   {
    "subscriptionRef": "fedcba9876543210",
@@ -62,7 +82,26 @@
       "eligibleRequests": 12
      }
     }
-   ]
+   ],
+   "usage": {
+    "today": {
+     "state": "measured",
+     "tokens": 0,
+     "unit": "total"
+    },
+    "recent7d": {
+     "state": "measured",
+     "tokens": 1160000,
+     "unit": "total",
+     "estimatedUsd": 1.74
+    },
+    "recent30d": {
+     "state": "measured",
+     "tokens": 1160000,
+     "unit": "total",
+     "estimatedUsd": 1.74
+    }
+   }
   }
  ],
  "models": {
@@ -235,6 +274,15 @@
    ],
    "recent7d": [
     {
+     "trend": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      3100000
+     ],
      "model": "sol-6.1",
      "source": "codex",
      "estimatedUsd": 3.2,
@@ -243,6 +291,15 @@
      "approximate": true
     },
     {
+     "trend": [
+      0,
+      0,
+      0,
+      0,
+      1160000,
+      0,
+      0
+     ],
      "model": "opus",
      "source": "claude-code",
      "estimatedUsd": 1.74,
@@ -250,6 +307,15 @@
      "unpricedTokens": 0
     },
     {
+     "trend": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      110000,
+      0
+     ],
      "model": "astra-6.2",
      "source": "codex",
      "estimatedUsd": 1.2,
@@ -258,6 +324,15 @@
      "approximate": true
     },
     {
+     "trend": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1000
+     ],
      "model": "unknown",
      "source": "codex",
      "estimatedUsd": null,
@@ -267,6 +342,38 @@
    ],
    "recent30d": [
     {
+     "trend": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      3100000
+     ],
      "model": "sol-6.1",
      "source": "codex",
      "estimatedUsd": 3.2,
@@ -275,6 +382,38 @@
      "approximate": true
     },
     {
+     "trend": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1160000,
+      0,
+      0
+     ],
      "model": "opus",
      "source": "claude-code",
      "estimatedUsd": 1.74,
@@ -282,6 +421,38 @@
      "unpricedTokens": 0
     },
     {
+     "trend": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      110000,
+      0
+     ],
      "model": "astra-6.2",
      "source": "codex",
      "estimatedUsd": 1.2,
@@ -290,6 +461,38 @@
      "approximate": true
     },
     {
+     "trend": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1000
+     ],
      "model": "unknown",
      "source": "codex",
      "estimatedUsd": null,

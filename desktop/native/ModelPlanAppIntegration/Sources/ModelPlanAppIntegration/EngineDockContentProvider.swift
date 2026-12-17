@@ -125,6 +125,12 @@ public enum EngineDeadlineFacts {
             include(row.expiresAt)
             for account in accounts {
                 include(account.freshUntil)
+                // Q1 (windowDeadlinesV1): an earlier next change may wake the host before either a window or the wallet expires.
+                if let change = EngineResetTimestampContract.date(account.nextChangeAt) { includeDate(change) }
+                if let until = EngineResetTimestampContract.date(account.credits?.displayUntil) { includeDate(until) }
+                for window in account.windows {
+                    if let until = EngineResetTimestampContract.date(window.displayUntil) { includeDate(until) }
+                }
                 for window in account.windows where window.current {
                     include(window.validUntil)
                     if window.resetsAt != nil { include(window.resetsAt) }
@@ -187,6 +193,7 @@ public enum EngineDeadlineFacts {
     /// Consumers must discard session placement and scope for these members on every refresh.
     public private(set) var memberInstability:[String:Bool] = [:]
     public var language="en"
+    var teWidgetEnabled = false
     /// D466 / DOCK-3.7-05: the shared news clock (also handed to the Dock host, which records looks). Every refresh ticks
     /// it with the items drawn; an item it retired is left out of the dot, the card block and the alert row alike.
     public var newsClock = DockNewsClockStore()
@@ -316,13 +323,6 @@ public enum EngineDeadlineFacts {
             keptBoundaries.append(kept.until)
             if let dims = DockStaleRule.dimsAt(observedAt: kept.observedAt, now: context.now) { keptBoundaries.append(dims) }
         }
-        if let soonest = keptBoundaries.filter({ $0 > context.now }).min() {
-            switch passDeadline {
-            case .scheduled(let date, let unknown): passDeadline = .scheduled(min(date, soonest), hasUnknownDeadline: unknown)
-            case .unknown: passDeadline = .scheduled(soonest, hasUnknownDeadline: true)
-            case .none: passDeadline = .scheduled(soonest, hasUnknownDeadline: false)
-            }
-        }
         var passSignals:[DockSubscriptionSignal] = []
         var passNewsKeys:[String] = []
         var passSeen:[(key:String,durable:Bool)] = []
@@ -336,12 +336,24 @@ public enum EngineDeadlineFacts {
             input.fullWindowIDs = fullWindowIDs(member, forecasts: value.forecasts)
             // Decision 3: a good reading now (current or kept) records the member; one never read on this Mac has no
             // ring (Settings and the grey line carry it). A numbered fallback is remembered for this session only.
-            let goodNow = value.status == .ready && (member.account.valueState == .current || member.account.valueState == .retained)
+            let hasReading = member.account.valueState == .current || member.account.valueState == .retained
+            let goodNow = value.status == .ready && hasReading
             if goodNow { passSeen.append((member.id, member.isStable)) }
-            // b8-owner-61 (cockpit members.ts seenMember): the engine's established ZCode placeholder (no reading now,
-            // route unknown) was read on this Mac by proof, so it keeps its ring even when its key is a session fallback.
+            // b8-owner-61: the engine proves that this unavailable ZCode subscription was previously read on this Mac.
             let establishedPlaceholder = member.rowID == "zai" && member.account.route.rawValue == "unknown" &&
-                member.account.valueState != .current && member.account.valueState != .retained
+                member.account.valueState == .none
+            if teWidgetEnabled {
+                let needsConsent = row.consent == .denied || row.consent == .unset || row.state == .needsConsent ||
+                    row.reason.code.rawValue == "consent_changed"
+                let lastFailure = member.account.lastFailure?.code.rawValue
+                let unreadable = row.state == .failed || row.state == .needsAction || row.state == .needsKeychain ||
+                    (lastFailure != nil && lastFailure != "ok")
+                // Older snapshots can still mark an admitted reading "off" with a successful reason.
+                // The account keeps its slot; makeInput still checks whether its quota is current.
+                let inactive = row.state == .off && (row.reason.code.rawValue != "ok" || !hasReading)
+                if needsConsent || inactive || row.state == .unsupported ||
+                    (unreadable && !hasReading && !establishedPlaceholder) { continue }
+            }
             if let seen = seenSubscriptions, value.status == .ready, !seen.shows(member.id, goodNow: goodNow || establishedPlaceholder) { continue }
             inputs.append(input)
             let message = message(row, now: context.now)
@@ -419,7 +431,7 @@ public enum EngineDeadlineFacts {
             if let resetCount { reserve.append(resetCount.row) }
             if (row.consent == .allowed || row.consent == .implicit || row.consent == .notRequired),
                account.valueState == .current || account.valueState == .retained,
-               let credits=account.credits,let balance=credits.balance,balance.isFinite,balance >= 0 {
+               let credits = displayableCredits(account, now: context.now), let balance = credits.balance, balance.isFinite, balance >= 0 {
                 let lastKnown = account.valueState == .retained || row.state != .fresh ||
                     (date(row.expiresAt).map { context.now >= $0 } ?? false) ||
                     (date(account.freshUntil).map { context.now >= $0 } ?? false)
@@ -597,8 +609,10 @@ public enum EngineDeadlineFacts {
             }
             var planName: String = member.account.plan.name.map { text($0) } ?? ""
             // S9: "only the balance is shown" (usage_not_reported) holds on the Settings line too.
-            if settingsOnlyIDs.contains(member.id), let balance = settingsBalance(member.account) {
+            if settingsOnlyIDs.contains(member.id), let credits = displayableCredits(member.account, now: context.now),
+               let balance = settingsBalance(credits) {
                 planName = planName.isEmpty ? balance : planName + " · " + balance
+                if let until = date(credits.displayUntil) { keptBoundaries.append(until) }
             }
             return SettingsSubscription(id: member.id,
                 name: .init(member.name(english: true), member.name(english: false)),
@@ -611,10 +625,23 @@ public enum EngineDeadlineFacts {
         // still owns a Settings row carrying the cause. Build those rows from the Settings surface, not the Dock.
         let accountless: [SettingsSubscription] = value.settingsRows.compactMap { row in
             guard row.accounts.isEmpty, !memberRows.contains(row.id),
-                  row.state == .failed || row.state == .needsAction || row.state == .needsKeychain else { return nil }
+                  row.state == .failed || row.state == .needsAction || row.state == .needsKeychain || row.state == .unsupported else { return nil }
             let authorized = row.consent == .allowed || row.consent == .implicit || row.consent == .notRequired
             return SettingsSubscription(id: row.id, name: .init(row.name.en, row.name.zh), vendor: row.vendorKey ?? row.id,
                 source: authorized ? .unavailable : .denied, isUnstable: true, causeCode: message(row, now: context.now).0.code.rawValue)
+        }
+        if teWidgetEnabled {
+            let readTimes = passWindows.compactMap { fact in
+                reasons[fact.memberID]?.cardObservedAt(selectedWindowID: fact.windowID)
+            } + passRetained.map(\.observedAt)
+            keptBoundaries += readTimes.map { $0.addingTimeInterval(600) }
+        }
+        if let soonest = keptBoundaries.filter({ $0 > context.now }).min() {
+            switch passDeadline {
+            case .scheduled(let date, let unknown): passDeadline = .scheduled(min(date, soonest), hasUnknownDeadline: unknown)
+            case .unknown: passDeadline = .scheduled(soonest, hasUnknownDeadline: true)
+            case .none: passDeadline = .scheduled(soonest, hasUnknownDeadline: false)
+            }
         }
         let content = DockContent(snapshot: .init(inputs: inputs, subscriptions: subscriptions + accountless,presentationRows: reasons),
                      menuStatusLines: lines.isEmpty ? [status] : lines, emptyText: status, signals:passSignals)
@@ -643,11 +670,12 @@ public enum EngineDeadlineFacts {
         return DockTodayRow.make(label: WidgetCardText.today.value(language), cost: cost,
                                  tokens: tokens, running: running, tokensPerSecond: today?.generationTps)
     }
-    /// D507 step 3: the current windows of this verified subscription the producer calls full (a limit that may run over).
+    /// AUD-07: the row can carry an overage fact directly. Older producers supply a subscription-scoped forecast.
     private func fullWindowIDs(_ member: EngineAccountMember, forecasts: [WireCockpitForecast]) -> Set<String> {
-        guard let ref = member.subscriptionRef, member.isStable, member.id == ref, member.account.valueState == .current,
+        guard member.account.valueState == .current,
               member.row.consent == .allowed || member.row.consent == .implicit || member.row.consent == .notRequired else { return [] }
-        var result = Set<String>()
+        var result = Set(member.account.windows.filter { $0.current && $0.full == true }.map(\.id))
+        guard let ref = member.subscriptionRef, member.isStable, member.id == ref else { return result }
         for forecast in forecasts where forecast.source == member.row.id && forecast.subscriptionRef == ref && forecast.pace == .full {
             if let window = member.account.windows.first(where: { $0.id == forecast.windowId && $0.current }) { result.insert(window.id) }
         }
@@ -689,7 +717,8 @@ public enum EngineDeadlineFacts {
         // macrevb-1051-1: only a producer-stated reset ends a kept reading. A guessed end (reading time plus duration) can
         // outlive the real reset by hours when the reading was taken near the window's end, so no reset means no kept value.
         guard let reset = date(window.resetsAt) else { return nil }
-        let until = reset
+        // Q1: the engine's display deadline (reset, or 24 h after this window's own reading) ends a kept value too.
+        let until = date(window.displayUntil).map { min($0, reset) } ?? reset
         guard until.timeIntervalSinceReferenceDate.isFinite, until > now else { return nil }
         return .init(memberID: member.id, windowID: window.id, remainingPercent: percent, resetsAt: reset, observedAt: observed, until: until)
     }
@@ -726,10 +755,13 @@ public enum EngineDeadlineFacts {
         if let code = credits.currency, let money = M5CreditsDisplayFormat.currencyText(value, code: code, english: english) { return money }
         return M5CreditsDisplayFormat.moneyText(value, english: english)
     }
+    private func displayableCredits(_ account: RowsAccount, now: Date) -> RowsCredits? {
+        guard let credits = account.credits, date(credits.displayUntil).map({ now < $0 }) ?? true else { return nil }
+        return credits
+    }
     /// S9: a reported money balance for a Settings-only line ("$0.00"); nil without a finite money balance.
-    private func settingsBalance(_ account: RowsAccount) -> String? {
-        guard let credits = account.credits, let balance = credits.balance, balance.isFinite, balance >= 0,
-              credits.unit == "money" else { return nil }
+    private func settingsBalance(_ credits: RowsCredits) -> String? {
+        guard let balance = credits.balance, balance.isFinite, balance >= 0, credits.unit == "money" else { return nil }
         if let code = credits.currency, let money = M5CreditsDisplayFormat.currencyText(balance, code: code, english: english) { return money }
         return M5CreditsDisplayFormat.moneyText(balance, english: english)
     }
@@ -933,8 +965,9 @@ public enum EngineDeadlineFacts {
         }
         // D544: an API account has no quota window; its one ring is the balance against the chosen basis, with no
         // reset or time dots (no resetsAt, no duration). With no denominator the readout is the money itself.
+        let credits = displayableCredits(account, now: now)
         var apiBalance = false
-        if account.kind == .api, accountCurrent, let credits = account.credits, let balance = credits.balance, balance.isFinite, balance >= 0 {
+        if account.kind == .api, accountCurrent, let credits, let balance = credits.balance, balance.isFinite, balance >= 0 {
             apiBalance = true
             input.balanceReadout = Self.apiMoneyText(credits, balance, english: english)
             let choice = apiBalanceBasis(member.id)
@@ -947,7 +980,7 @@ public enum EngineDeadlineFacts {
         }
         // D228: a current balance-only reading (Grok's X Subscription: a balance, no usage percentage) is a
         // successful read. Its quota stays unknown ("--"), but the card is not presented as a failed one.
-        let balanceOnly = accountCurrent && row.reason.code == .usageNotReported && account.credits?.balance != nil &&
+        let balanceOnly = accountCurrent && row.reason.code == .usageNotReported && credits?.balance != nil &&
             input.windows.allSatisfy { $0.remainingPercent == nil }
         input.dataState = currentReading || balanceOnly || apiBalance ? .fresh : keptReading ? .stale : .unavailable
         if source.dockContent.status == .ready, accountCurrent, member.isStable, let ref=member.subscriptionRef {

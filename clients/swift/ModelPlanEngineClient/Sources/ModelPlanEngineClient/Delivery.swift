@@ -295,7 +295,7 @@ extension ProcessEngineClient {
                     }
                     capabilities = Set(result.data.capabilities); serverVersion = result.data.serverVersion; handshaken = true
                     LaunchTimingLog.shared.mark("engine-handshake")
-                    finishRequest(key)
+                    finishRequest(key); sendSystemSignals()
                     if !adopt(EngineConsentFloor(storeEpoch: envelope.storeEpoch, generation: envelope.consentGeneration)) {
                         epochUncertain = true; invalidate(.epochChanged, next: nil)
                         emit(.featureFailure(.consent, .notReady))
@@ -345,10 +345,9 @@ extension ProcessEngineClient {
                 }
                 if let key, let entry = pending[key] {
                     let error = EngineClientError.rpc(code: failure.error.code, context: failure.error.data)
-                    // The bootstrap timer can expire while the coalesced caller's fallback request
-                    // is pending. Its busy reply must keep bootstrap recovery active on this child.
-                    if entry.method == "rows/subscribe", failure.error.code == WireErrorCode.busy,
-                       entry.purpose == .bootstrap || rowsBootstrapBusyCount > 0 {
+                    // An ordinary retry after a bootstrap timeout can still be acquiring the first rows.
+                    // Keep recovery on this child until it has an accepted sequence.
+                    if entry.method == "rows/subscribe", failure.error.code == WireErrorCode.busy, sequence == nil {
                         finishRequest(key, error: error)
                         retryBusyRowsBootstrap(id, error: error)
                         return
@@ -397,6 +396,7 @@ extension ProcessEngineClient {
         case "consent/get", "consent/grant": feature = .consent
         case "history/query": feature = .history
         case "cockpit/query": feature = .cockpit
+        case "unread/acknowledge": feature = .unread
         case "publication/get": feature = .publication
         case "plugin/install": feature = .pluginInstall
         case "readerkey/set", "readerkey/test", "readerkey/remove", "readerkey/status": feature = .readerKey
@@ -439,6 +439,9 @@ extension ProcessEngineClient {
                 } else {
                     result = .refresh(EngineReply(envelope: try decodeEnvelope(envelope, as: [WireRefreshScheduled].self).value, delivery: context))
                 }
+            case "unread/acknowledge":
+                _ = try decodeEnvelope(envelope, as: WireEmpty.self)
+                result = .unreadAcknowledged
             case "history/query": result = .history(EngineReply(envelope: try decodeEnvelope(envelope, as: WireHistoryPage.self).value, delivery: context))
             case "cockpit/query": result = .cockpit(EngineReply(envelope: try decodeEnvelope(envelope, as: WireCockpitData.self).value, delivery: context))
             case "publication/get": result = .publication(EngineReply(envelope: try decodeEnvelope(envelope, as: WirePublicationResult.self).value, delivery: context))

@@ -145,7 +145,7 @@ func TestTightOnABeatenModelOffersTheBetterOneOnce(t *testing.T) {
 	a := onModel("codex", "gpt-6-astra", "medium")
 	a.Windows[0].UsedPercent = f(90)
 	quota.Evaluate(&a, now)
-	es := derive(t, nil, d, a)
+	es := withoutPace(derive(t, nil, d, a))
 	if len(es) != 1 || es[0].Type != WindowTight {
 		t.Fatalf("the tight hint offers the switch, not a second hint too: %v", types(es))
 	}
