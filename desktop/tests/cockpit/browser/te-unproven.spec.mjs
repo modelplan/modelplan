@@ -562,7 +562,8 @@ for (const theme of ['day', 'night']) {
           const { overflowX, overflowY } = getComputedStyle(parent);
           const edge = parent.getBoundingClientRect();
           if (overflowX !== 'visible') clipped ||= text.left < edge.left - 1 || text.right > edge.right + 1;
-          if (overflowY !== 'visible') clipped ||= top < edge.top - 1 || bottom > edge.bottom + 1;
+          // Up and down, a list that scrolls (auto) does not cut what is below its fold.
+          if (overflowY === 'hidden' || overflowY === 'clip') clipped ||= top < edge.top - 1 || bottom > edge.bottom + 1;
         }
         if (clipped) cut.push(node.matches('.te-usage-name > b') ? 'usage row name: ' + own : own);
       }
