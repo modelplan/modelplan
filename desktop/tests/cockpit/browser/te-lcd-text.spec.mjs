@@ -85,6 +85,7 @@ for (const theme of ['day', 'night']) {
     expect(Math.abs((await box(page, '.te-quota-home-row .te-reading-name', 0)).x - 142)).toBeLessThanOrEqual(.5);
     expect(Math.abs((await box(page, '.te-quota-home-row > strong small', 0)).x - 142)).toBeLessThanOrEqual(.5);
     // G: title line y 96-97 and x 114-550, time line 336, weekdays +3.5, first bar 354.5 and 7 high
+    await expect(page.locator('[data-role=quota-tape]')).toHaveAttribute('data-range', '7d');
     expect([m.title.x, m.title.y + m.title.h - 1, m.title.x + m.title.w, m.title.y + m.title.h]).toEqual([114, 96, 550, 97]);
     expect(m.time.y).toBeCloseTo(336, 0);
     expect([m.time.x, m.time.x + m.time.w]).toEqual([114, 550]); // the time line
