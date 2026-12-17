@@ -41,6 +41,7 @@ func TestAntigravityBlockedFiveHourShowsExhausted(t *testing.T) {
 		{"weekly rounds near zero only", antigravityBlockSummary("0.0000004", note), "five_hour ? -,weekly 100 reset"},
 		{"weekly has no reading", antigravityBlockSummary("null", note), "five_hour ? -,weekly ? reset"},
 		{"no description", antigravityBlockSummary("0", ""), "five_hour ? -,weekly 100 reset"},
+		{"a second five-hour bucket", antigravityBlockSummary("0", note+`},{"bucketId":"3p-5h","remainingFraction":0.5`), "five_hour ? -,five_hour 50 -,weekly 100 reset"},
 	}
 	for _, c := range cases {
 		e := parseAntigravitySummary([]byte(c.summary), now)
