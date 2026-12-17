@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/consent"
 )
 
 // ZaiConfigSource is a CLIJIT-authorised selected profile, never an automatic
@@ -31,7 +33,7 @@ type zaiConfigSourceKey struct{}
 func RefreshConfiguredZai(ctx context.Context, cache string, source ZaiConfigSource, now time.Time) ZaiConfigResult {
 	ctx = context.WithValue(ctx, zaiConfigSourceKey{}, source)
 	if _, blocked := zaiConfigAdmission(ctx); blocked == "" && cache != "" {
-		unlock, ok := lockFile(filepath.Join(cache, "observed", "native.lock"), now, 2*nativeTimeout)
+		unlock, ok := consent.TryCacheLock(filepath.Join(cache, "observed", "native.lock"))
 		if ok {
 			defer unlock()
 			collectZaiConfig(ctx, nil, cache, now)
