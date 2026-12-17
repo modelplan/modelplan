@@ -13,6 +13,12 @@ The `hull.cut.*` params are the D910 softer lit edge: on the outer hull only, th
 `uMetal` width, and on black its strength is 0.68; on silver the part of the lit cut above 0.92 keeps 24 %. Shadowed cuts, the roll and the
 inner rims keep `uMetal`.
 
+Shadows follow the height of the part (`cast5`, `shade5`, `keyZ5` in the shader): keys, the knob ring and cap, the slider thumb and the main glass cast
+along the light by their own height over the plate, with a penumbra that grows with the height, and the stroke already eased by the animator (the
+fourth component of `uBP` and of `uKnob`) moves the shadow of a pressed key and of the knob cap. The old shadow values (`pocket.cast`,
+`cast.*`, `slot.contact` to `slot.soft1`, `knob.castLength` to `knob.seat`, and the `uKPF` uniform) keep their index and their value in the scene
+files, so the buffer layout does not move, and nothing reads them; `TEShellVisuals.parameterNames` marks them as retired.
+
 Under the [ModelPlan Official Visuals License 1.0](../LICENSE.md), not MIT. The lighting maths partly derives from oyn
 (MIT, Copyright (c) 2026 govizlora); see `desktop/native/ModelPlanTEShell/LICENSE-oyn.txt`, which those portions keep.
 

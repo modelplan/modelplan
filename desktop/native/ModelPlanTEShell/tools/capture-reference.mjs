@@ -6,6 +6,8 @@
 // The material layer is the canvas only: no DOM text, ink or lamps.
 // Usage: PLAYWRIGHT_MODULE=<dir>/node_modules/playwright node capture-reference.mjs <d26-proto.html[?query]> <out dir>
 // (the query reaches the page: a prototype that holds several finishes selects one with it).
+// UNIFORM_PATCH='{"uBP":{"15":1},"uKnob":{"3":1}}' sets single components (by flat index) of uniform arrays before every GL call, so the
+// capture shows a part pressed (BP.w, uKnob.w) without driving the page's input; the written scene carries the patched values.
 // Writes <out>/<theme>.scene.json (uniforms; PARAMS_FROM=<Scenes dir> also copies the generated material parameters)
 // and <out>/<theme>.rgba.gz
 // (raw premultiplied canvas, not committed) plus <theme>.png (straight alpha, for people).
@@ -23,7 +25,7 @@ const [protoFile, query] = proto.split("?");
 fs.mkdirSync(out, { recursive: true });
 
 // Records every uniform the material layer sets, per GL context, by name.
-const init = () => {
+const init = (patch) => {
   try { localStorage.setItem("d26zoom", "1"); } catch (_) {}
   const P = WebGL2RenderingContext.prototype;
   const getLoc = P.getUniformLocation;
@@ -31,6 +33,11 @@ const init = () => {
   for (const f of ["uniform1f", "uniform1i", "uniform2f", "uniform3f", "uniform4f", "uniform2fv", "uniform3fv", "uniform4fv", "uniform1fv"]) {
     const o = P[f];
     P[f] = function (loc, ...a) {
+      if (loc && loc.__n && patch && patch[loc.__n]) {
+        const set = patch[loc.__n];
+        if (a.length === 1 && a[0] && typeof a[0] === "object") { const c = Array.from(a[0]); for (const [i, v] of Object.entries(set)) c[+i] = v; a = [new Float32Array(c)]; }
+        else for (const [i, v] of Object.entries(set)) a[+i] = v;
+      }
       if (loc && loc.__n) {
         const v = a.length === 1 && a[0] && typeof a[0] === "object" ? Array.from(a[0]) : a.map(Number);
         (this.__u || (this.__u = {}))[loc.__n] = { f, v };
@@ -45,7 +52,7 @@ const result = { browser: b.version(), themes: {} };
 try {
   const p = await b.newPage({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2 });
   p.on("pageerror", (e) => console.log("pageerror", e.message));
-  await p.addInitScript(init);
+  await p.addInitScript(init, process.env.UNIFORM_PATCH ? JSON.parse(process.env.UNIFORM_PATCH) : null);
   await p.goto(pathToFileURL(path.resolve(protoFile)).href + (query ? "?" + query : ""), { waitUntil: "domcontentloaded" });
   await p.waitForFunction(() => window.D26?.stats().draws > 0, null, { timeout: 120000 });
   for (const theme of ["silver", "black"]) {

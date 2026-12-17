@@ -35,7 +35,7 @@ copy equal) and emits the same trace labels at the same time points (D843). The 
 `TECONTROL-TRACE` line.
 
 Check: `swift test` renders both themes at DPR 2 and prints the raw render (`TESHELL-RAW`); on Linux,
-`tools/compare.mjs <ref dir> <log> <out>` diffs it against the WebKit capture and reports Astra's material metrics
+`tools/compare.mjs <ref dir> <log> <out>` diffs it against the WebKit capture (`UNIFORM_PATCH` in `capture-reference.mjs` captures a pressed key or knob: the prototype's shader with `BP.w` or `uKnob.w` set) and reports Astra's material metrics
 (four-corner plate G, key edge profiles, LCD right lip, key face G) for both.
 
 The shader's lighting maths partly derives from oyn (MIT, Copyright (c) 2026 govizlora); its notice is

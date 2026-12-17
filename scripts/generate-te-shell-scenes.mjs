@@ -56,7 +56,7 @@ export function buildMetalScenes(shared, prototypeSHA256) {
   };
   assert.ok(Object.values(sharedValues).every(Number.isFinite), 'missing TE scene parameter');
   const outer = section16Radius(shared.lcdRadii, shared.shaderConstants);
-  const { source: hullSource, pageSHA256, finishesSHA256 } = captured.hull;
+  const { source: hullSource, pageSHA256, finishesSHA256, deckSHA256 } = captured.hull;
   const outputs = {};
   for (const theme of ['silver', 'black']) {
     const uniforms = finishValues(captured, theme, 'uniforms');
@@ -74,7 +74,7 @@ export function buildMetalScenes(shared, prototypeSHA256) {
       theme,
       source: captured.source,
       prototypeSHA256,
-      hull: { source: hullSource, pageSHA256, finishesSHA256 },
+      hull: { source: hullSource, pageSHA256, finishesSHA256, deckSHA256 },
       browser: captured.browser,
       size: captured.size,
       pixels: captured.pixels,

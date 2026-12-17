@@ -7,7 +7,8 @@
  "hull": {
   "source": "aluminium hull study, finish best",
   "pageSHA256": "2dbf2447d2642eef1a068bf72232ae7df24121f287e7417a928dac7fe8434bd7",
-  "finishesSHA256": "370649d52b21adf60cb630764b563b5f3d13961ddb09f1743f8691078a781aef"
+  "finishesSHA256": "370649d52b21adf60cb630764b563b5f3d13961ddb09f1743f8691078a781aef",
+  "deckSHA256": "47f2e3656747a82c2cfdea94b0bd0b4f11b01f54886ee7d1829e2e98aab963b5"
  },
  "browser": "26.0",
  "size": [

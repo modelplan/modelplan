@@ -279,10 +279,11 @@
   }
  },
  "hull": {
-  "note": "The approved aluminium finish. Its uniforms replace the captured D26 values; its params are the constants of the hull functions, read from the study shader. Geometry and every other value stay the D26 capture above. The hull.cut values (D910, softer lit edge on the outer hull) and the Deck pixels follow the later approved prototype (SHA-256 4209fa622fc0f6ee7329c85ce9176ba036d164609edecee0af937d496da18928), which draws the Deck with the same uniforms.",
+  "note": "The approved aluminium finish. Its uniforms replace the captured D26 values; its params are the constants of the hull functions, read from the study shader. Geometry and every other value stay the D26 capture above. The hull.cut values (D910, softer lit edge on the outer hull), the Deck pixels and the shadows that follow the height of the part follow the later approved prototype (deckSHA256, SHA-256 47f2e3656747a82c2cfdea94b0bd0b4f11b01f54886ee7d1829e2e98aab963b5), which draws the Deck with the same uniforms.",
   "source": "aluminium hull study, finish best",
   "pageSHA256": "2dbf2447d2642eef1a068bf72232ae7df24121f287e7417a928dac7fe8434bd7",
   "finishesSHA256": "370649d52b21adf60cb630764b563b5f3d13961ddb09f1743f8691078a781aef",
+  "deckSHA256": "47f2e3656747a82c2cfdea94b0bd0b4f11b01f54886ee7d1829e2e98aab963b5",
   "browser": "26.0",
   "uniforms": {
    "uRecLamp": [ -167.8, -560, 616 ],

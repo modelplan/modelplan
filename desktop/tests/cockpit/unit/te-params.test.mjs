@@ -68,7 +68,9 @@ test('both Metal scenes carry the aluminium hull and name the study it came from
   const out = build(table());
   for (const theme of ['silver', 'black']) {
     const scene = JSON.parse(out[theme + 'Scene']), finish = hull.finishes[theme];
-    assert.deepEqual(scene.hull, { source: hull.source, pageSHA256: hull.pageSHA256, finishesSHA256: hull.finishesSHA256 });
+    assert.deepEqual(scene.hull, { source: hull.source, pageSHA256: hull.pageSHA256, finishesSHA256: hull.finishesSHA256, deckSHA256: hull.deckSHA256 });
+    // The Deck pixels and the shadows that follow the height of the part come from this prototype (not in the repository).
+    assert.equal(scene.hull.deckSHA256, '47f2e3656747a82c2cfdea94b0bd0b4f11b01f54886ee7d1829e2e98aab963b5');
     assert.equal(scene.uniforms.uMetal.length, 4);
     assert.ok(scene.uniforms.uMetal[0] > 0, theme + ' draws the aluminium hull');
     for (const [name, value] of Object.entries({ ...hull.uniforms, ...finish.uniforms })) assert.deepEqual(scene.uniforms[name], value, theme + ' ' + name);
@@ -99,6 +101,30 @@ test('D910: the lit cut of the outer hull is narrower and softer than the shadow
     assert.equal(metal[3], 0.87);
   }
   for (const name of cut) assert.match(shader, new RegExp('P\\[' + names.indexOf(name) + '\\]'), name + ' is read by the shader');
+});
+
+test('shadows follow the height of the part: the shader casts from heights and no longer reads the old shadow parameters', () => {
+  const shader = readFileSync(resolve(VISUALS, 'Sources/ModelPlanTEShellVisuals/TEShellVisuals.swift'), 'utf8');
+  const listed = shader.split('parameterNames: [String] = [')[1].split('\n  ]')[0];
+  const names = [...listed.matchAll(/^\s+"([\w.]+)",$/gm)].map(match => match[1]);
+  const source = shader.split('shaderSource = #"""')[1];
+  for (const name of ['cast5', 'shade5', 'keyZ5']) assert.match(source, new RegExp('static float3? ' + name + '\\('), name);
+  assert.doesNotMatch(source, /CAST89/);
+  // Heights in points: ring 2.4, slider thumb -0.3 and track floor, main glass 2.4, cap 4.4 - 2 * press.
+  for (const height of ['cast5(C, 2.4)', 'cast5(C, 1.3)', 'cast5(C, 1.6)', 'cast5(C, 4.4 - 2. * press)', 'return -.3;', 'return .45;']) assert.ok(source.includes(height), height);
+  // The old parameters keep index and scene value, and nothing reads them: the buffer layout does not move.
+  const retired = [23, 82, 83, 84, 85, 86, 87, 88, 132, 133, 134, 135, 136, 137, 138, 139, 171, 172, 173, 174, 175, 176, 177];
+  assert.deepEqual(retired.map(i => names[i]).filter((_, k) => [0, 1, 7, 8, 15, 16, 22].includes(k)),
+    ['pocket.cast', 'cast.disabledWeight', 'cast.fade1', 'slot.contact', 'slot.soft1', 'knob.castLength', 'knob.seat']);
+  for (const index of retired) assert.doesNotMatch(source, new RegExp('P\\[' + index + '\\]'), names[index] + ' is read again');
+  const out = build(table());
+  for (const theme of ['silver', 'black']) {
+    const scene = JSON.parse(out[theme + 'Scene']);
+    for (const index of retired) assert.equal(typeof scene.params[names[index]], 'number', theme + ' ' + names[index] + ' keeps its value');
+    assert.equal(Object.keys(scene.params).length, names.length);
+  }
+  const read = new Set([...source.matchAll(/P\[(\d+)\]/g)].map(match => Number(match[1])));
+  assert.deepEqual([...Array(names.length).keys()].filter(i => !read.has(i)), retired);
 });
 
 test('the Metal uniform struct and the Swift packing agree on the hull slot and the block size', () => {
