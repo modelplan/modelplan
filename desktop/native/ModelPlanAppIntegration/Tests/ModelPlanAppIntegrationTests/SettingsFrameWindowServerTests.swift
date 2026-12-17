@@ -130,9 +130,10 @@ import ModelPlanWire
 }
 
 extension SettingsFrameWindowServerTests {
-    func testP243SubscriptionsKeyOpensTheManagerFromTheCurrentPane() async throws {
+    func testP243SubscriptionsKeyShowsThePageAndItsButtonOpensTheManager() async throws {
         let app = try application()
         await app.reload()
+        try await app.editor.commit(SettingsB21Edit.language(.english))
         let presence = PulseDockPresence(currentPolicy: { .accessory }, setPolicy: { _ in }, activate: {})
         let before = Set(NSApplication.shared.windows.map(\.windowNumber))
         let preview = try SettingsFramePreview(editor: app.editor, presence: presence)
@@ -142,16 +143,24 @@ extension SettingsFrameWindowServerTests {
         let frame = try XCTUnwrap(window.contentView as? TEWindowFrame)
         var opens = 0
         preview.onManageSubscriptions = { focus in
-            XCTAssertNil(focus, "the section key opens the manager without picking a subscription")
+            XCTAssertNil(focus, "the page button opens the manager without picking a subscription")
             opens += 1
         }
 
         let key = try XCTUnwrap(frame.navigationKeys.first { $0.identifier?.rawValue == "section-subs" })
         key.performClick(nil)
 
+        XCTAssertEqual(opens, 0, "the section key only shows the page")
+        XCTAssertEqual(frame.selectedSection, "section-subs")
+        func buttons(in view: NSView) -> [NSButton] {
+            view.subviews.flatMap { ($0 as? NSButton).map { [$0] } ?? buttons(in: $0) }
+        }
+        frame.layoutSubtreeIfNeeded()
+        let manage = try XCTUnwrap(buttons(in: frame.bodyView).first { $0.title == "Manage Subscriptions…" })
+        manage.performClick(nil)
+
         XCTAssertEqual(opens, 1)
-        XCTAssertEqual(frame.selectedSection, "section-about")
-        XCTAssertFalse(frame.bodyView.subviews.isEmpty)
+        XCTAssertEqual(frame.selectedSection, "section-subs")
     }
 
     func testPageSelectionFitsTheContentAndLinksKeyboardFocus() async throws {

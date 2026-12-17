@@ -49,10 +49,9 @@ import ModelPlanTEShell
     }
 
     private func build(_ t: TESettingsText) {
-        let manageKey = TEWindowFrame.makeKey(t("管理…", "Manage…"), style: .grey, finish: finish)
+        let manageKey = TEWindowFrame.makeKey(t("订阅管理…", "Manage Subscriptions…"), style: .grey, finish: finish)
         manageKey.target = self
         manageKey.action = #selector(openManager)
-        manageKey.setAccessibilityLabel(t("管理订阅", "Manage subscriptions"))
         let history = TEWindowFrame.makeKey(t("管理…", "Manage…"), style: .grey, finish: finish)
         history.target = self
         history.action = #selector(openHistory)
