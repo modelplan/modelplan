@@ -1,0 +1,271 @@
+// SPDX-License-Identifier: MIT
+// Design rulings 12-16 (accept-1216/design-rulings-zh.md) for the Full Panel web pages. The number in each test name is the question.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { linkCompiledStudy } from '../compiled-study-link.mjs';
+
+globalThis.document ??= { documentElement: {} };
+linkCompiledStudy();
+const compiled = '../../../cockpit/.tmp/compiled/src/';
+const { conclusions, quotaPace, value } = await import(compiled + 'skins/te/pages/quota.js');
+const { quotaRows } = await import(compiled + 'skins/te/quota.js');
+const { teCopy, teCountdown } = await import(compiled + 'strings/te/common.js');
+const { teGapSpan } = await import(compiled + 'strings/te/quota.js');
+const { usageNumber } = await import(compiled + 'skins/te/usage-data.js');
+const { shareText, usageSlots } = await import(compiled + 'skins/te/usage.js');
+const { observe, readAt } = await import(compiled + 'skins/te/page.js');
+const { act } = await import(compiled + 'skins/te/input.js');
+
+const now = new Date(2026, 11, 15, 12).getTime();
+const HOUR = 3_600_000;
+const utc = at => new Date(at).toISOString().slice(11, 16);
+
+function stub(locale, rows, extra = {}) {
+  const c = {
+    appearance: { locale }, rows, gap: null, tapeOffset: 0, glance: false, models: [], modelID: '', preview: null, holdingDial: false,
+    scope: 'all', note: '', range: 'today', model: { data: { projection: { rows: [] } } }, engineBusy: false, showUsed: false, active: true,
+    local: text => text[locale === 'zh-CN' ? 'zh' : 'en'],
+    text: key => teCopy[locale][key],
+    since: minutes => teCountdown(locale, minutes),
+    shortTime: at => utc(at),
+    ...extra,
+  };
+  return c;
+}
+const wire = (id, role, durationSeconds, label) => ({ id, role, durationSeconds, label, poolKey: 'main', modelScope: null });
+const win = (wireWindow, fields) => ({ wire: wireWindow, remaining: 50, reset: now + 3 * HOUR, runOut: null, full: false, pace: null, ...fields });
+const row = (id, name, windows, fields = {}) => ({
+  id, row: { id, name: { en: name, zh: name } }, windows, failed: false, consent: false, stale: false, observed: now, account: { kind: 'subscription' }, ...fields,
+});
+const five = wire('5h', 'session', 18_000, { en: '5 hours', zh: '5时' });
+const week = wire('wk', 'weekly', 604_800, { en: 'Week', zh: '周' });
+const gapText = html => /<p class="te-tape-note te-muted">([^<]*)<\/p>/.exec(html)?.[1];
+const exhausted = () => row('codex', 'Codex', [win(five, { remaining: 0, reset: now + 3 * HOUR })]);
+const other = (id, name, windowFields, rowFields) => row(id, name, [win(week, { reset: now + 5 * 24 * HOUR, ...windowFields })], rowFields);
+function gapPage(locale, rows, gapRow = rows[0], gapWindow = gapRow.windows[0]) {
+  const c = stub(locale, rows, { gap: { row: gapRow.id, window: gapWindow.wire.id } });
+  return conclusions(c, undefined, rows, now, false);
+}
+
+test('#1932: the All view keeps the run-out headline and the expired reading detail', () => {
+  const capture = JSON.parse(readFileSync(new URL('../../../../schema/app-cli/captures/rows-quota-display-rebuilt.json', import.meta.url), 'utf8')).result.data;
+  const [expired] = quotaRows({ ...capture, subscriptions: [] }, now);
+  const current = row('claude', 'Claude Code', [win(five, { runOut: now + HOUR, pace: 'tight' })]);
+  const rows = [expired, current];
+  const markup = conclusions(stub('en', rows), undefined, rows, now, false);
+  assert.match(markup, /^<h2[^>]*>.*<b>Claude Code <\/b>.*5-hour runs out ~13:00.*<small> \(at current pace\)<\/small><\/h2>/);
+  assert.match(markup, /<\/h2><p class="te-tape-note">Readings are out of date · Updates after the next successful read\.<\/p>/);
+});
+
+test('section 5: a subscription the engine says lasts to its reset (on_track, surplus, full) covers the gap', () => {
+  for (const pace of ['on_track', 'surplus', 'full']) {
+    const rows = [exhausted(), other('claude', 'Claude Code', { pace, full: pace === 'full' })];
+    assert.equal(gapText(gapPage('en', rows)), 'Available through the gap: Claude Code (at current pace)', pace);
+    assert.equal(gapText(gapPage('zh-CN', rows)), '那段时间还能用的：Claude Code（按当前速度）', pace);
+  }
+});
+
+test('Q23: the covering list keeps subscription order and puts pay-as-you-go last, marked', () => {
+  const metered = row('cursor', 'Cursor', [win(week, { remaining: 0, full: true, pace: 'full', reset: now + 5 * 24 * HOUR })]);
+  const rows = [exhausted(), metered, other('claude', 'Claude Code', { pace: 'on_track' }), other('gemini', 'Gemini CLI', { pace: 'surplus' })];
+  assert.equal(gapText(gapPage('en', rows)), 'Available through the gap: Claude Code, Gemini CLI, Cursor (PAYG) (at current pace)');
+  assert.equal(gapText(gapPage('zh-CN', rows)), '那段时间还能用的：Claude Code、Gemini CLI、Cursor（按量）（按当前速度）');
+});
+
+test('Q23: a run-out after the gap ends also covers; one before it does not', () => {
+  const covers = other('a', 'Alpha', { pace: 'tight', runOut: now + 4 * HOUR });
+  const falls = other('b', 'Beta', { pace: 'tight', runOut: now + 2 * HOUR });
+  assert.match(gapText(gapPage('en', [exhausted(), covers, falls])), /^Available through the gap: Alpha \(at current pace\)$/);
+});
+
+test('Q23: a run-out time before the gap ends wins over a pace of on_track', () => {
+  const early = other('a', 'Alpha', { pace: 'on_track', runOut: now + 2 * HOUR });
+  const late = other('b', 'Beta', { pace: 'on_track', runOut: now + 4 * HOUR });
+  assert.equal(gapText(gapPage('en', [exhausted(), early, late])), 'Available through the gap: Beta (at current pace)');
+  assert.equal(gapText(gapPage('en', [exhausted(), early])), 'No subscription lasts through the gap (at current pace)');
+});
+
+test('Q23: gap coverage uses the engine forecast when the reset is unknown', () => {
+  const capture = JSON.parse(readFileSync(new URL('../../../../schema/app-cli/captures/rows-window-deadlines.json', import.meta.url), 'utf8')).result.data.projection;
+  const kimi = structuredClone(capture.rows.find(item => item.id === 'kimi')), account = kimi.accounts[0];
+  const weekly = { ...account.windows.find(item => item.role === 'weekly'), remainingPercent: 10,
+    current: true, validUntil: '2099-01-01T00:00:00Z' };
+  for (const key of ['resetsAt', 'displayUntil', 'displayEnds', 'nextChangeAt']) delete weekly[key];
+  Object.assign(kimi, { state: 'fresh', expiresAt: '2099-01-01T00:00:00Z' });
+  Object.assign(account, { valueState: 'current', subscriptionRef: 'kimi-ref', freshUntil: '2099-01-01T00:00:00Z', observedAt: new Date(now).toISOString(), windows: [weekly] });
+  delete account.lastFailure;
+  const gapText20 = minutes => {
+    const forecast = { source: 'kimi', subscriptionRef: 'kimi-ref', windowId: weekly.id, pace: 'tight', observedAt: account.observedAt,
+      basis: minutes === null ? 'none' : 'recent-rate', runsOutAt: minutes === null ? null : new Date(now + minutes * 60_000).toISOString() };
+    const [read] = quotaRows({ projection: { ...capture, rows: [kimi] }, subscriptions: [], details: { forecasts: [forecast] } }, now);
+    assert.equal(read.windows[0].pace, 'tight');
+    assert.equal(read.windows[0].forecastAt, minutes === null ? null : now + minutes * 60_000);
+    assert.equal(read.windows[0].runOut, null, 'the Full Panel writes no warning without a reset');
+    return gapText(gapPage('en', [row('codex', 'Codex', [win(five, { remaining: 0, reset: now + 20 * 60_000 })]), read]));
+  };
+  assert.match(gapText20(40), /^Available through the gap: Kimi/);
+  assert.equal(gapText20(10), 'No subscription lasts through the gap (at current pace)');
+  assert.equal(gapText20(null), 'Not enough readings to estimate yet');
+});
+
+test('Q23: nobody lasts, but every forecast is known: say so with the pace basis', () => {
+  const rows = [exhausted(), other('a', 'Alpha', { pace: 'tight', runOut: now + HOUR })];
+  assert.equal(gapText(gapPage('en', rows)), 'No subscription lasts through the gap (at current pace)');
+  assert.equal(gapText(gapPage('zh-CN', rows)), '那段时间没有一直能用的订阅（按当前速度）');
+});
+
+test('Q23: nobody lasts and one forecast is missing: "not enough readings", never "none"', () => {
+  const rows = [exhausted(), other('a', 'Alpha', { pace: 'tight', runOut: now + HOUR }), other('b', 'Beta', { pace: null })];
+  assert.equal(gapText(gapPage('en', rows)), 'Not enough readings to estimate yet');
+  assert.equal(gapText(gapPage('zh-CN', rows)), '读数还不够，估不出来');
+  const unreadable = [exhausted(), other('c', 'Gamma', { pace: 'on_track' }, { failed: true })];
+  assert.equal(gapText(gapPage('en', unreadable)), 'Not enough readings to estimate yet');
+});
+
+test('Q23: one unreadable plan window leaves the subscription unknown, whatever its other window says', () => {
+  const half = readable => row('claude', 'Claude Code', [win(five, { remaining: null }), win(week, { reset: now + 5 * 24 * HOUR, ...readable })]);
+  assert.equal(gapText(gapPage('en', [exhausted(), half({ pace: 'on_track' })])), 'Not enough readings to estimate yet');
+  // The other window is known to end first: that subscription cannot cover, read or not.
+  assert.equal(gapText(gapPage('en', [exhausted(), half({ pace: 'tight', runOut: now + HOUR })])), 'No subscription lasts through the gap (at current pace)');
+  // Another subscription that does cover is still named.
+  assert.equal(gapText(gapPage('en', [exhausted(), half({ pace: 'on_track' }), other('gemini', 'Gemini CLI', { pace: 'surplus' })])), 'Available through the gap: Gemini CLI (at current pace)');
+});
+
+test('Q23: the used-up first line keeps the fact and the gap length; no recommendation words', () => {
+  const html = gapPage('zh-CN', [exhausted(), other('claude', 'Claude Code', { pace: 'on_track' })]);
+  assert.match(html, /Codex 5时额度已用完 · 15:00 恢复/);
+  assert.match(html, /<small>空档 3时<\/small>/);
+  assert.doesNotMatch(html, /先用|first|then /);
+});
+
+test('Q23: a projected gap writes its length: hours under 36, days from 36 hours, the window as a word in English', () => {
+  assert.equal(teGapSpan('en', 35 * HOUR), '35 hours');
+  assert.equal(teGapSpan('en', 36 * HOUR), '2 days');
+  assert.equal(teGapSpan('zh-CN', 72 * HOUR), '3 天');
+  assert.equal(teGapSpan('zh-CN', 5 * HOUR), '5 小时');
+  const zcode = row('zcode', 'ZCode', [win(week, { remaining: 40, runOut: now + 12 * HOUR, reset: now + 12 * HOUR + 72 * HOUR, pace: 'tight' })]);
+  const rows = [zcode, other('claude', 'Claude Code', { pace: 'on_track' })];
+  assert.equal(/<h2[^>]*><span[^>]*>([^<]*)<\/span>/.exec(gapPage('zh-CN', rows))[1], 'ZCode 周额预计空档约 3 天（按当前速度）');
+  assert.equal(/<h2[^>]*><span[^>]*>([^<]*)<\/span>/.exec(gapPage('en', rows))[1], 'ZCode weekly: projected gap about 3 days (at current pace)');
+  assert.equal(gapText(gapPage('en', rows)), 'Available through the gap: Claude Code (at current pace)');
+});
+
+test('Q12: time still to wait never reads earlier than the truth', () => {
+  assert.equal(teCountdown('zh-CN', 59 + 10 / 60), '1时');
+  assert.equal(teCountdown('en', 59 + 10 / 60), '1h');
+  assert.equal(teCountdown('zh-CN', 140 * 60 + 1), '5天21时');
+  assert.equal(teCountdown('en', 140 * 60 + 1), '5d 21h');
+  assert.equal(teCountdown('zh-CN', 2 * 1440 + 5 * 60 + 1), '2天6时');
+  assert.equal(teCountdown('zh-CN', 3 * 1440 - 1), '3天');
+  assert.equal(teCountdown('en', 3 * 1440 - 1), '3d');
+  assert.equal(teCountdown('zh-CN', 45), '45 分钟');
+  assert.equal(teCountdown('zh-CN', 3 * 60 + 12), '3时12分');
+  assert.equal(teCountdown('en', 2 * 1440 + 5 * 60), '2d 5h');
+});
+
+test('Q16: token units round at 1000 into the next unit and never write 1000K', () => {
+  assert.deepEqual(usageNumber(999), ['999', '']);
+  assert.deepEqual(usageNumber(0), ['0', '']);
+  assert.deepEqual(usageNumber(1_000), ['1', 'K']);
+  assert.deepEqual(usageNumber(999_949), ['999.9', 'K']);
+  assert.deepEqual(usageNumber(999_950), ['1', 'M']);
+  assert.deepEqual(usageNumber(12_000_000), ['12', 'M']);
+  assert.deepEqual(usageNumber(16_540_000), ['16.5', 'M']);
+  assert.deepEqual(usageNumber(999_950_000), ['1', 'B']);
+});
+
+test('Q16: a share above zero and under half a percent reads <1%', () => {
+  assert.equal(shareText(0.2), '&lt;1%');
+  assert.equal(shareText(0.5), '1%');
+  assert.equal(shareText(64.4), '64%');
+  assert.equal(shareText(100), '100%');
+});
+
+test('Q11: the 30 day bars are five weeks counted back from today, each labelled with its own dates', () => {
+  const today = new Date(2026, 10, 4, 12);
+  for (const locale of ['zh-CN', 'en']) for (const retained of [false, true]) {
+    const slots = usageSlots(today, '30d', locale, retained);
+    assert.deepEqual(slots.map(slot => slot.label), ['10/6–7', '10/8–14', '10/15–21', '10/22–28', '10/29–11/4']);
+    assert.equal(slots.at(-1).current, !retained);
+    assert.equal(slots[0].endsAt - slots[0].startsAt, 2 * 86_400_000 - (new Date(2026, 9, 6).getTimezoneOffset() - new Date(2026, 9, 8).getTimezoneOffset()) * 60_000);
+  }
+});
+
+test('Q15: used share minus elapsed share, written only when more than 5 points apart', () => {
+  const fiveHour = remaining => win(five, { remaining, reset: now + 0.2 * 18_000_000 });
+  const r = row('a', 'A', []);
+  const words = { 'zh-CN': ['用得比时间快', '用得比时间慢'], en: ['Above even pace', 'Below even pace'] };
+  for (const locale of ['zh-CN', 'en']) {
+    const c = stub(locale, [r]);
+    assert.equal(quotaPace(c, fiveHour(10), r, now), words[locale][0], 'used 90, elapsed 80');
+    assert.equal(quotaPace(c, fiveHour(25), r, now), '', 'used 75, elapsed 80: within 5');
+    assert.equal(quotaPace(c, fiveHour(15), r, now), '', 'used 85, elapsed 80: exactly 5');
+    assert.equal(quotaPace(c, fiveHour(14), r, now), words[locale][0], 'used 86, elapsed 80');
+    assert.equal(quotaPace(c, fiveHour(26), r, now), words[locale][1], 'used 74, elapsed 80');
+    assert.equal(quotaPace(c, win(week, { remaining: 79, reset: now + 0.006 * 604_800_000 }), r, now), words[locale][1], 'weekly used 21, elapsed 99.4');
+  }
+});
+
+test('Q15: no sentence for old readings, overage, unknown reset; the used-up window waits; a trusted run-out names its time', () => {
+  const fresh = row('a', 'A', []);
+  const c = stub('en', [fresh]);
+  const base = { remaining: 10, reset: now + 0.2 * 18_000_000 };
+  assert.equal(quotaPace(c, win(five, base), row('a', 'A', [], { stale: true }), now), '');
+  assert.equal(quotaPace(c, win(five, { ...base, remaining: 0, full: true }), fresh, now), '');
+  assert.equal(quotaPace(c, win(five, { ...base, reset: NaN }), fresh, now), '');
+  assert.equal(quotaPace(c, win(five, { ...base, remaining: 0 }), fresh, now), 'Wait for the reset');
+  assert.equal(quotaPace(c, win(five, { ...base, runOut: now + HOUR / 2, pace: 'tight' }), fresh, now), 'Runs out ~12:30 (at current pace)');
+  assert.equal(quotaPace(stub('zh-CN', [fresh]), win(five, { ...base, runOut: now + HOUR / 2 }), fresh, now), '约 12:30 用完（按当前速度）');
+});
+
+test('Q3: a trusted early run-out puts a small "!" block next to that window\'s number; the row itself carries no warning state', () => {
+  const c = stub('en', []);
+  const r = row('a', 'A', []);
+  const flagged = value(c, win(five, { remaining: 10, runOut: now + HOUR, pace: 'tight' }), r, now, false, true);
+  assert.match(flagged, /<b[^>]*><span data-role="reading-number">10<sup>%<\/sup><\/span><\/b>[\s\S]*<i class="te-badge te-warning">!<\/i>/);
+  const plain = value(c, win(five, { remaining: 10 }), r, now, false, true);
+  assert.doesNotMatch(plain, /te-warning/);
+});
+
+test('Q2: when the number on screen was read: today a time, yesterday the word, earlier the month and day', () => {
+  const c = stub('en', []);
+  const at = new Date(2026, 11, 15, 12, 0).getTime();
+  const read = (day, hour, minute) => readAt(c, new Date(2026, 11, day, hour, minute).getTime(), at);
+  assert.equal(read(15, 10, 7), utc(new Date(2026, 11, 15, 10, 7).getTime()));
+  assert.equal(read(14, 23, 59), 'yesterday');
+  assert.equal(read(14, 0, 1), 'yesterday');
+  assert.equal(read(13, 18, 0), '12/13');
+  assert.equal(readAt(c, new Date(2026, 10, 2, 9, 0).getTime(), at), '11/2');
+});
+
+test('Q2: a row that failed to read says "Can\'t read · time"; never read says only "Can\'t read"', () => {
+  for (const [locale, word] of [['en', "Can't read"], ['zh-CN', '读不到']]) {
+    const c = stub(locale, []);
+    const failed = row('a', 'A', [], { failed: true, observed: new Date(2026, 11, 15, 10, 7).getTime() });
+    assert.equal(observe(c, failed, new Date(2026, 11, 15, 12).getTime()), word + ' · ' + utc(failed.observed));
+    assert.equal(observe(c, { ...failed, observed: new Date(2026, 11, 14, 22).getTime() }, new Date(2026, 11, 15, 1).getTime()), word + ' · ' + teCopy[locale].yesterday);
+    assert.equal(observe(c, { ...failed, observed: NaN }, now), word);
+  }
+});
+
+test('Q18: the page key keeps a time being previewed and returns to All', () => {
+  const rows = Array.from({ length: 6 }, (_, index) => row('r' + index, 'R' + index, []));
+  const actions = [];
+  const c = stub('en', rows, {
+    tapeOffset: 3 * HOUR, tapeHover: 0.3, page: 0, scope: 'r2', screenPage: 0, hardware: undefined, alerts: false, more: false, detected: [],
+    actions: { action: (...args) => actions.push(args) }, refresh() {}, widgetTapeMinute: 777,
+    root: { dispatchEvent() {}, dataset: { reduceMotion: 'true' } }, screen: { dataset: {} }, top: { cloneNode: () => ({}) }, lower: { cloneNode: () => ({}) },
+    pages: { models: { wireframe: false, onLeave() {}, onReselect() {} } },
+    reminderMemory: { acknowledge() {} },
+  });
+  act(c, 'next');
+  assert.equal(c.tapeOffset, 3 * HOUR, 'the previewed moment does not change');
+  assert.equal(c.widgetTapeMinute, 777);
+  assert.equal(c.scope, 'all');
+  assert.equal(c.page, 1);
+  assert.deepEqual(actions.filter(item => item[0] === 'deckTape'), []);
+  act(c, 'next');
+  assert.equal(c.page, 0, 'the last page cycles back to the first');
+  assert.equal(c.tapeOffset, 3 * HOUR);
+});
