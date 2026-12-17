@@ -7,6 +7,7 @@ import ModelPlanEngineClient
 import ModelPlanDock
 import ModelPlanEngineStore
 import ModelPlanSettings
+import ModelPlanWire
 import os
 #if MODELPLAN_U6_DRIVE
 import ModelPlanMenuVerification
@@ -1948,10 +1949,8 @@ struct StatusNoticePresentation {
         let helpError = helpMapUnavailable ? SettingsText("Help unavailable. Try again when the Quota Bar are visible.", "说明暂不可用，请在额度条可见时重试。").value(language) : nil
         let normalDetail = helpError ?? showFeedbackText(language) ?? (lifecyclePaused ? (canRetry ? EngineRowsText.waitingForFresh : EngineRowsText.paused).value(language) : composition.menuPresentation.detail)
         let detail = setupActive ? FirstRunCopy.menuTip.value(language) : normalDetail
-        if composition.provider.dockContent.status == .cleared {
-            teHasUnread = false
-            LivePrivateMenus.scrub(menu)
-        }
+        let cleared = composition.provider.dockContent.status == .cleared
+        if cleared { LivePrivateMenus.scrub(menu) }
         let english = language == .english
         func label(_ en: String, _ zh: String) -> String { english ? en : zh }
         let available = !lifecyclePaused
@@ -2111,7 +2110,8 @@ struct StatusNoticePresentation {
         liveStatusMenu = menu
         if let status { component.attach(to: status) }
         if let button = status?.button {
-            configureStatusImage(button, te: usesTEMenuBar)
+            let unread = !cleared && Self.teStatusUnread(composition.store.snapshot.rows?.projection.unread)
+            configureStatusImage(button, te: usesTEMenuBar, unread: unread)
             button.contentTintColor = nil
         }
         if let status, let button = status.button {
@@ -2156,20 +2156,16 @@ struct StatusNoticePresentation {
     static func statusAccessibilityLabel(title: String) -> String { title.isEmpty ? "ModelPlan" : "ModelPlan \(title)" }
     private var statusUsesTEImage = false
     private var statusTEImageHasUnread = false
-    private var teHasUnread = false
-    func setTEStatusUnread(_ unread: Bool) {
-        guard teHasUnread != unread, !terminating else { return }
-        teHasUnread = unread
-        if usesTEMenuBar { renderMenu() }
-    }
+    /// P2-38 / D667: the menu-bar dot reflects the engine's unread set on each rows delivery.
+    static func teStatusUnread(_ unread: WireUnreadState?) -> Bool { !(unread?.records.isEmpty ?? true) }
 
-    private func configureStatusImage(_ button: NSStatusBarButton, te: Bool) {
+    private func configureStatusImage(_ button: NSStatusBarButton, te: Bool, unread: Bool) {
         let height = NSStatusBar.system.thickness
         if te, let mark = teStatusImage ?? CommunityMenuBarResources.statusImage() {
-            if !statusUsesTEImage || statusTEImageHasUnread != teHasUnread || button.image?.size.height != height {
-                button.image = CommunityMenuBarResources.teStatusTemplate(mark: mark, barHeight: height, unread: teHasUnread)
+            if !statusUsesTEImage || statusTEImageHasUnread != unread || button.image?.size.height != height {
+                button.image = CommunityMenuBarResources.teStatusTemplate(mark: mark, barHeight: height, unread: unread)
                 button.imageScaling = .scaleNone
-                statusTEImageHasUnread = teHasUnread
+                statusTEImageHasUnread = unread
             }
         } else {
             Self.configureStatusButton(button, image: CommunityMenuBarResources.statusImage(),

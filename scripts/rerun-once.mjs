@@ -8,7 +8,7 @@
 //
 // Trust boundary: main's scripts only (the workflow checks out main, no PR code); the run, its jobs, annotations and
 // logs are read through the API as data. Pure decisions live in classifyJob and planRerun; main() does the API calls.
-import { client } from "./merge-gates/github.mjs";
+import { client, firstCompletedAttempt } from "./merge-gates/github.mjs";
 import { QUEUE_WORKFLOWS, RERUN_GRACE_MS } from "./merge-gates/rules.mjs";
 import { appendFileSync, readFileSync } from "node:fs";
 
@@ -129,7 +129,7 @@ export async function main(env, io = {}) {
     if (infra.length) console.log(`::notice title=rerun-once infra error::${run.path} run ${run.id}: ${infra.join(" ")} (infrastructure, not a test failure)`);
     // macrevc-1480-2: the reads above take a while; re-read the run right before the write and send nothing unless it is still the failed first attempt
     const again = await gh.get(`/actions/runs/${runId}`);
-    if (again.run_attempt !== 1 || again.status !== "completed" || again.conclusion !== "failure") {
+    if (!firstCompletedAttempt(again) || again.conclusion !== "failure") {
       console.log(`rerun-once: run ${runId} is now ${again.status}/${again.conclusion} attempt ${again.run_attempt}: no rerun sent`);
       break attempt;
     }

@@ -184,6 +184,54 @@ import ModelPlanWire
         }
     }
 
+    func testD826_WidgetForecastInvertsTileWithoutABadge() throws {
+        var window = DockQuotaWindowInput(id: "week", period: .week, label: "Week",
+            remainingPercent: 12, resetsAt: base.addingTimeInterval(7200), durationSeconds: 604_800)
+        window.runOutAt = base.addingTimeInterval(3600)
+        var input = DockInstrumentInput(id: "codex", name: "Codex", windows: [window])
+        input.dataState = .fresh
+        let reading = try DockInstrumentProjection.evaluate(input, now: base)
+        XCTAssertEqual(reading.widgetRunOutAt, window.runOutAt)
+
+        let view = DockInstrumentView(frame: .zero)
+        defer { view.dispose() }
+        let layout = TEWidgetLayout(side: 48, count: 1)
+        try view.applyTEWidget([reading], layout: layout, dark: true, locale: "en", marks: [:],
+            topMark: nil, peakIDs: [], failedIDs: [], consentIDs: [], now: base,
+            deckOpen: false, showsPercentages: false)
+        let bitmap = NSBitmapImageRep(cgImage: try widgetImage(view))
+        let tile = try XCTUnwrap(layout.tiles.first)
+        for y in Int(tile.minY + 19)..<Int(tile.minY + 36) {
+            for x in Int(tile.maxX - 13)..<Int(tile.maxX - 3) {
+                let pixel = try XCTUnwrap(bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
+                XCTAssertGreaterThan(pixel.redComponent, 0.8, "The inverted tile has a clear readout area")
+            }
+        }
+    }
+
+    func testD826_FailedWidgetIgnoresRetainedReading() throws {
+        let view = DockInstrumentView(frame: .zero)
+        defer { view.dispose() }
+        let layout = TEWidgetLayout(side: 48, count: 1)
+        func failedTile(remaining: Double) throws -> Data {
+            let window = DockQuotaWindowInput(id: "week", period: .week, label: "Week",
+                remainingPercent: remaining, resetsAt: base.addingTimeInterval(7200), durationSeconds: 604_800)
+            var input = DockInstrumentInput(id: "codex", name: "Codex", windows: [window])
+            input.dataState = .fresh
+            let reading = try DockInstrumentProjection.evaluate(input, now: base)
+            XCTAssertEqual(reading.remainingPercent, remaining)
+            try view.applyTEWidget([reading], layout: layout, dark: true, locale: "en", marks: [:],
+                topMark: nil, peakIDs: [], failedIDs: [reading.subscriptionID], consentIDs: [],
+                now: base, deckOpen: false)
+            let nodes = (view.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
+            let node = try XCTUnwrap(nodes.first { $0.accessibilityIdentifier() == "dock.subscription.codex" })
+            XCTAssertNil(node.accessibilityValue())
+            XCTAssertEqual(node.accessibilityHelp(), "Could not read")
+            return try XCTUnwrap(widgetImage(view).dataProvider?.data) as Data
+        }
+        XCTAssertEqual(try failedTile(remaining: 12), try failedTile(remaining: 80))
+    }
+
     func testD710CaptureTEWidgetDesignEvidence() async throws {
         try checkActivityLampMotion()
         try await captureTEEvidence(language: .chinese, folder: "d710")

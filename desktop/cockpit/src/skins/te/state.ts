@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 import type { Appearance } from '../../bridge.js';
-import { createCautionMemory } from '../../caution-ack.js';
 import type { CockpitActions, DeckModel } from '../../deck-model.js';
 import type { DetectedTool } from '../../first-run-detection.js';
 import { INITIAL_RANGE } from '../../range.js';
@@ -22,7 +21,8 @@ export interface TE {
   readonly glance: boolean;
   readonly abort: AbortController;
   readonly keyClick: ReturnType<typeof createTEKeyClick>;
-  readonly reminderMemory: ReturnType<typeof createCautionMemory>;
+  /** IDs in the Alerts list on its opening paint. */
+  openedAlertIDs: string[] | null;
   readonly reduced: MediaQueryList;
   readonly numbers: Map<string, { text: string; remaining: number; reset: number }>;
   /** What controls.ts printed on each key; the native shell prints the same (te-hardware v1 `legends`). */
@@ -93,7 +93,7 @@ export function createTE(root: HTMLElement, actions: CockpitActions, form: TEFor
     root, actions, form, glance: form === 'glance',
     abort: new AbortController(),
     keyClick: createTEKeyClick(),
-    reminderMemory: createCautionMemory(actions.acknowledge),
+    openedAlertIDs: null,
     reduced: matchMedia('(prefers-reduced-motion: reduce)'),
     numbers: new Map(),
     legends: new Map(),

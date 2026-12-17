@@ -36,8 +36,8 @@ export const INERT = Object.freeze([/^docs\//, /^[^/]+\.md$/]);
 const STATE_RE = /<!-- train-red-state (.*?) -->/s;
 const BS = String.fromCharCode(92);
 export const REVERT_BRANCH = (pr, sha) => "train-revert/pr-" + pr + "-" + sha.slice(0, 12);
-// The owner legs only (the hosted legs have their own push runs and owners).
-export const RED_POLICY = Object.freeze({ ...POLICY, hostedMain: false });
+// Owner legs and the shared Mac checks. Independently routed hosted jobs have their own report.
+export const RED_POLICY = Object.freeze({ ...POLICY, hostedMain: false, sharedMain: true });
 export const WORKFLOW_API = "/actions/workflows/" + POLICY.workflow.split("/").pop();
 
 export const inert = (path) => INERT.some((re) => re.test(path));
@@ -66,6 +66,9 @@ export function evidence(verdict, jobs, earlier = null) {
   for (const f of verdict.failed) {
     if (f.cls === "missing" && earlier && earlier.legs.some((l) => l.key === f.key && l.conclusion === "success") && !earlier.failed.some((e) => e.key === f.key)) continue;
     if (f.cls !== "product") { out.push({ ...f, cls: f.cls === "not-acquired" ? "infrastructure" : f.cls, step: null }); continue; }
+    // The Jobs API has one outcome for the whole composite, including checkout,
+    // setup and uploads. Name the check, but require finer evidence for a revert.
+    if (f.shared) { out.push({ ...f, cls: "infrastructure" }); continue; }
     const row = verdict.legs.find((l) => l.key === f.key);
     const step = failingStep((jobs ?? []).find((j) => row?.id != null && j.id === row.id));
     if (!step) out.push({ ...f, cls: "infrastructure", step: null, why: f.why + "; no failed step recorded" });
@@ -273,14 +276,14 @@ export async function runRed({ gh, tools, incidentOn = false, revertOn, dryRun =
   if (dryRun) return null;
   let reran = false;
   if (p.rerun) {
-    // macrevb-1544-4: the waiting slot is read again just before the request; a train that started waiting since the
-    // first read keeps it, and the rerun follows on a later pass. The run itself must still be the judged attempt.
+    // Check the exact SHA first, then read the branch-wide waiting slot immediately before the write.
+    const exact = await latestRunAt(gh, p.rerunSha);
     const fresh = await gh.all(WORKFLOW_API + "/runs?branch=main", "workflow_runs", 100);
+    const newest = latestPerSha(fresh).get(p.rerunSha) ?? exact;
+    const sameAttempt = (r) => r?.id === p.rerun && r.status === "completed" && r.run_attempt === p.rerunAttempt;
     const waiting = fresh.filter((r) => WAITING.has(r.status));
-    // macrevb-1544-8: the newest run at that commit, not the old run by id: a newer run (or a rerun) there supersedes it.
-    const newest = waiting.length ? null : await latestRunAt(gh, p.rerunSha);
     if (waiting.length) say({ deferred: p.rerun, why: "train " + waiting.map((r) => r.id).join(", ") + " is waiting in the concurrency group" });
-    else if (!newest || newest.id !== p.rerun || newest.status !== "completed" || newest.run_attempt !== p.rerunAttempt) say({ deferred: p.rerun, why: "run " + p.rerun + " is no longer the newest completed run at " + p.rerunSha.slice(0, 12) });
+    else if (!sameAttempt(exact) || !sameAttempt(newest)) say({ deferred: p.rerun, why: "run " + p.rerun + " is no longer the newest completed run at " + p.rerunSha.slice(0, 12) });
     else { await gh.post("/actions/runs/" + p.rerun + "/rerun-failed-jobs", {}); reran = true; say({ reran: p.rerun }); }
   }
   let out = null;
