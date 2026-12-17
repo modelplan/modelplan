@@ -746,9 +746,11 @@ test('D772: the 30-day strip ports D24 weekly fills and recovery markers', async
     source: { kind: 'publication', publicationId: data.details.publication.publicationId } }];
   expect(await receive('display', { data })).toBe(true);
   await expect(codexLane.locator('.te-tape-announced path')).toHaveCount(1);
-  await expect(codexLane.locator('.te-tape-available')).toHaveAttribute('x', '11.3');
-  await expect(codexLane.locator('.te-tape-reset')).toHaveCount(3);
-  await expect(codexLane.locator('.te-tape-reset').first()).toHaveAttribute('data-tip', /Projected cycle reset/);
+  // P2-49: an announced reset is only its hollow mark; it leaves the band where the confirmed reset puts it.
+  await expect(codexLane.locator('.te-tape-available')).toHaveAttribute('x', '22.5');
+  await expect(codexLane.locator('.te-tape-reset')).toHaveCount(4);
+  await expect(codexLane.locator('.te-tape-reset').first()).toHaveAttribute('data-tip', /Reading reset/);
+  await expect(codexLane.locator('.te-tape-reset').last()).toHaveAttribute('data-tip', /Projected cycle reset/);
   await page.getByRole('button', { name: /1 · Codex/ }).press('Enter');
   await expect(tape.locator('[data-role=tape-lane]')).toHaveText(['Week']);
 });
@@ -1155,7 +1157,9 @@ test('TE Quota names the full six subscriptions while its rows and tape are page
   await expect(rows).toHaveCount(4);
   await expect(rows.filter({ hasText: 'Antigravity' })).toHaveCount(0);
   await expect(lanes).toHaveText(['Codex', 'Claude Code', 'Cursor', 'Gemini CLI']);
-  await expect(conclusion).toContainText('Antigravity');
+  // P2-49: the conclusion is the next event of any subscription; it names the page only when the event is on another one.
+  await expect(conclusion).toContainText('Codex');
+  await expect(conclusion).not.toContainText('(page');
   await expect(topModel).toHaveAttribute('title', 'Bravo');
 
   await page.locator('[data-role=te-next]').press('Enter');
@@ -1164,6 +1168,7 @@ test('TE Quota names the full six subscriptions while its rows and tape are page
   await expect(rows).toHaveCount(2);
   await expect(lanes).toHaveText(['Kimi', 'Antigravity']);
   await expect(conclusion).toContainText('Codex');
+  await expect(conclusion).toContainText('(page 1)');
   await expect(topModel).toHaveAttribute('title', 'Bravo');
 
   const secondRow = rows.filter({ hasText: 'Antigravity' });
@@ -1576,7 +1581,8 @@ test('SOL-1715-3: an app-owned scope change closes a different subscription gap'
   await expect(page.getByRole('table')).toHaveAccessibleName(/Quota.*Claude Code/);
   await expect(page.locator('[data-role=te-quota-gap]')).toHaveCount(0);
   await expect(page.locator('.te-gap-reading[aria-pressed="true"]')).toHaveCount(0);
-  await expect(page.locator('.te-lower h2')).toHaveText('Claude Code · Synthetic plan');
+  await expect(page.locator('.te-lower h2')).toHaveText(/^weekly resets \d\d:\d\d$/);
+  await expect(page.locator('.te-lower h2')).not.toContainText('Codex');
   await expect(page.locator('.te-lower [data-role=tape-lane]')).toHaveText(['5 hours', 'Week']);
 });
 
@@ -2175,7 +2181,7 @@ test.describe('P2-58 Deck forecasts', () => {
     expect(await receive('appearance', { ...shown, locale: 'zh-CN' })).toBe(true);
     await expect(value.getByText('时间未知', { exact: true })).toBeVisible();
     if (captureDir) await captureDeck(page, `${captureDir}/q05-silver-zh@2x.png`);
-    await page.getByRole('button', { name: /Codex/ }).click();
+    await page.getByRole('button', { name: '1 · Codex', exact: true }).click();
     const single = page.getByRole('row').filter({ hasText: '5时' }).first();
     await expect(single.getByText('时间未知', { exact: true })).toBeVisible();
     await expect(single).not.toContainText(/0分后|恢复|用完/);
