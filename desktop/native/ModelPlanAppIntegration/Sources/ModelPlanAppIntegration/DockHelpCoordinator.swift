@@ -137,10 +137,10 @@ struct DockStatusHelpDismissal {
                 case .ringRefresh: return (zh ? "悬停查看详情 · 点击刷新" : "Hover to see details · click to refresh", zh ? "不再显示" : "Don't show again")
                 case .findWidget: return (EngineRowsText.widgetCollapsedHint.value(zh ? .chinese : .english), zh ? "知道了" : "OK")
                 case .widgetOff: return (EngineRowsText.widgetTurnedOffHint.value(zh ? .chinese : .english), zh ? "知道了" : "OK")
-                case .ignition: return (zh ? "点按打开驾驶舱" : "Tap to open Cockpit", zh ? "关闭" : "Close")
+                case .ignition: return (zh ? "点按打开完整面板" : "Tap to open Full Panel", zh ? "关闭" : "Close")
                 case .drag: return (zh ? "拖喷口换顺序，拖底座换到别的边" : "Drag a nozzle to reorder; drag the base to move to another edge", zh ? "关闭" : "Close")
                 // D88: the keys' glyphs are an arrow out of a box (detach) and an arrow into it (put back).
-                case .detach: return (zh ? "拖动标题条或点 ↗ 可把驾驶舱变成独立窗口" : "Drag the title strip or press ↗ to float the cockpit as a window", zh ? "关闭" : "Close")
+                case .detach: return (zh ? "拖动标题条或点 ↗ 可把完整面板变成独立窗口" : "Drag the title strip or press ↗ to float the full panel as a window", zh ? "关闭" : "Close")
                 case .putBack: return (zh ? "点 ↙ 或拖回菜单栏图标即可贴在菜单栏" : "Press ↙ or drag it back to the menu-bar icon to attach it to the menu bar", zh ? "关闭" : "Close")
                 default: return nil
                 }
@@ -277,6 +277,7 @@ struct DockStatusHelpDismissal {
                 return self.application.latest?.snapshot.preferences.onboarding.completed == true
                     && self.dock?.spotlightHold != true && self.dock?.currentDockHelpSurface != nil
             },
+            spotlightHold: { [weak self] in self?.dock?.spotlightHold == true },
             widgetTurnedOff: { [weak self] in
                 if case .suppressed(.userHidden)? = self?.dock?.edgePresentation?.state { return true }
                 return false
@@ -325,7 +326,7 @@ struct DockStatusHelpDismissal {
         var anchors = surface.mapAnchors.map { DockRequestedHelpAnchor(id: $0.id, region: $0.region, rect: local($0.rect), visible: $0.visible, caption: $0.caption) }
         if let status = statusAnchor(), viewport.contains(status.frame) {
             mapStatusFrame = status.frame
-            let caption = application.latest?.effective.language == .chinese ? "右键点菜单栏图标，选「找到额度仪表」。" : "Right-click the menu bar icon and choose Find Quota Gauges."
+            let caption = application.latest?.effective.language == .chinese ? "右键点菜单栏图标，选「找到额度条」。" : "Right-click the menu bar icon and choose Find Quota Bar."
             anchors.append(.init(id: "status.menu", region: .sliver, rect: local(status.frame), visible: true, caption: caption))
         } else { mapStatusFrame = nil }
         let blockers = (dock?.dockHelpMapBlockingRects(surface) ?? []).map(local)

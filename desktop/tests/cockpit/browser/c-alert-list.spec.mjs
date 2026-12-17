@@ -31,7 +31,7 @@ for(const [name,hours,en,zh] of [
 ])test(`D63 banked resets expiring soon are listed: ${name}`,async({page})=>{
  const {send,receive}=await open(page,cards(hours));
  await expect(blue(page)).toHaveText(en);
- await expect(page.locator('[data-caution]')).not.toHaveClass(/\b(lit|red|amber)\b/);
+ await expect(page.locator('[data-role=alert-control]')).not.toHaveClass(/\b(lit|red|amber)\b/);
  expect(await receive(send('appearance',{...appearance,locale:'zh-CN'}))).toBe(true);
  await expect(blue(page)).toHaveText(zh);
 });
@@ -43,7 +43,7 @@ for(const [name,hours,state] of [['cards later than 48 h',[49,200],'complete'],[
 test('D63 the lamp opens the full list with the expiring resets in it',async({page})=>{
  const data=cards([30]);data.projection.rows[0].accounts[0].windows[0].remainingPercent=10;
  await open(page,data);
- await page.locator('[data-caution]').click();
+ await page.locator('[data-role=alert-control]').click();
  await expect(page.locator('.mfd-alerts.all li.al-red')).toHaveCount(1);
  await expect(page.locator('.mfd-alerts.all li.al-amber.al-t-reserve')).toHaveText('Codex · 1 reset expires within 48 hours');
  await expect(page.locator('.mfd-alerts.all li.al-t-reserve .al-dot')).toHaveCount(0);

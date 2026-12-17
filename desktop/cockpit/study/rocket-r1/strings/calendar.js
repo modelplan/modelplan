@@ -52,7 +52,7 @@ register('cal', {
   nothingDay: ['line', '这天没有重置或高峰', 'Nothing on this day'],
   nothingRange: ['line', '这段时间没有重置', 'No resets in this range'],
   span24: ['line', '接下来 24 小时 · {a} → {b}', 'Next 24 h · {a} → {b}'],
-  legend: ['aria', '色块 = 高峰 · 白 = 重置 · 红虚线 = 预计用完 · 空心蓝点 = 已公告 · 实心蓝点 = 已确认', 'Block = peak · white = reset · red dash = run-out · hollow blue dot = announced · solid blue dot = confirmed'],
+  legend: ['aria', '色块 = 高峰 · 白 = 重置 · 琥珀虚线 = 预计用完 · 空心蓝点 = 已公告 · 实心蓝点 = 已确认', 'Block = peak · white = reset · amber dash = run-out · hollow blue dot = announced · solid blue dot = confirmed'], // D667: the run-out is the amber warning
   legPeak: ['lcd', '高峰', 'Peak'],
   legReset: ['lcd', '重置', 'Reset'],
   legRun: ['lcd', '预计用完', 'Run-out'],

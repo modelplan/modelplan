@@ -23,7 +23,7 @@ const css=readFileSync(new URL('../../../cockpit/prototype/prototype-mfd.css',im
 const f={id:'m',name:'GPT-6.1 Terra',short:'Terra 6.1',rec:'High',e:terra.e,current:null,currentFast:false,tier:null,live:true,pinned:false,others:{},accounts:['a'],sessions:[],use:{tokens:5e6,share:.4}};
 const card=(cur,previews={})=>{const c=faderModel({faders:[{...f,current:cur}],accounts:[{id:'a',colour:'#6aa8ff'}]},{bank:0,bankSize:3,selModel:null,previews,view:null}).channels[0];return c};
 
-test('reported == ★: header 当前 ★High · 推荐, white bars with the share line, card "当前 ★High"',()=>{
+test('reported == ★: header 当前 ★High · 推荐, white bars with the share line, card "★High" (D667: the 当前 tag is dropped when it would clip)',()=>{
  setLanguage('zh-CN');
  const html=comparison(view,{...ui,lang:'zh-CN'},{modelId:'model0',current:'High',trial:'XHigh'});
  assert.equal(sw(html),'当前 ★High · 推荐→试算 XHigh');
@@ -31,7 +31,7 @@ test('reported == ★: header 当前 ★High · 推荐, white bars with the shar
  assert.deepEqual(lanes(html),['cur','try','cur','try']);
  assert.equal(shares(html).length,2);for(const s of shares(html))assert.match(s,/^占 Max \d+%→\d+%$/);
  assert.doesNotMatch(status(html),/未报告/);
- assert.deepEqual(cardText(card('High').card).slice(-1),['当前 ★High']);
+ assert.deepEqual(cardText(card('High').card).slice(-1),['★High']); // D667: "当前 ★High" is 10 cells in a 9-cell slot; the tag goes, the ★ stays whole
  setLanguage('en');
  assert.equal(sw(comparison(view,ui,{modelId:'model0',current:'High',trial:'XHigh'})),'Now ★High · Rec→Try XHigh');
  assert.deepEqual(cardText(card('High').card).slice(-1),['Now ★High']);
@@ -52,8 +52,8 @@ test('not reported: ★ is the gold baseline in the bars, the share line still r
  assert.deepEqual(lanes(html),['cur ref','try','cur ref','try']);
  for(const s of shares(html))assert.match(s,/^占 Max \d+%→\d+%$/);
  assert.equal(status(html),'档位未报告 · 按推荐档位对比');
- assert.deepEqual(cardText(card(null).card).slice(-1),['未报告 ★High']);
- assert.deepEqual(cardText(card(null,{m:'XHigh'}).card).includes('未报告 ★High'),false); // a trial replaces the line (reads 比 ★High)
+ assert.deepEqual(cardText(card(null).card).slice(-1),['★High']); // D667: "未报告 ★High" was clipped to "★Hig"; the tag goes, the ★ stays whole
+ assert.deepEqual(cardText(card(null,{m:'XHigh'}).card).includes('★High'),false); // a trial replaces the line (reads 比 ★High)
  setLanguage('en');
  assert.equal(status(comparison(view,ui,{modelId:'model0',current:null,trial:'XHigh'})),'Effort not reported · compared with ★');
  assert.deepEqual(cardText(card(null).card).slice(-1),['n/a ★High']);
@@ -62,7 +62,9 @@ test('not reported: ★ is the gold baseline in the bars, the share line still r
 
 test('the card tells the three states apart with a gold ★ and a tag; none exceeds 9 characters',()=>{
  setLanguage('zh-CN');
- const html=lcdView(card(null));assert.match(html,/cd-tag unrep[^>]*>未报告</);
- assert.match(lcdView(card('High')),/cd-tag now[^>]*>当前</);
+ const med=(cur)=>faderModel({faders:[{...f,rec:'Med',current:cur}],accounts:[{id:'a',colour:'#6aa8ff'}]},{bank:0,bankSize:3,selModel:null,previews:{},view:null}).channels[0];
+ assert.match(lcdView(med(null)),/cd-tag unrep[^>]*>未报</,'D667: the short tag fits beside ★Med'); assert.match(lcdView(med('Med')),/cd-tag now[^>]*>当前</);
+ assert.doesNotMatch(lcdView(card(null)),/cd-tag/,'D667: nothing is cut off beside ★High'); assert.match(lcdView(card(null)),/cd-eff cd-follows/,'an unreported current stays told apart by the gold ★');
+ assert.doesNotMatch(lcdView(card('High')),/cd-tag/);
  assert.doesNotMatch(lcdView(card('Med')),/cd-tag/);
 });

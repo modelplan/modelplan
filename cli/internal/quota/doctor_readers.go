@@ -30,8 +30,12 @@ type ReaderDiagnostic struct {
 	Windows  int    `json:"windows"`
 	Last     string `json:"last"`
 	Beta     bool   `json:"beta"`
-	// Cause: the fixed failure code behind a failed state (reader_error:<code> or runtime_missing).
-	Cause string `json:"cause,omitempty"`
+	// NextRetry (b15-owner-1): seconds until the next automatic read of a reader that is waiting out a
+	// failure backoff, "<n>s"; absent otherwise.
+	NextRetry string `json:"nextRetry,omitempty"`
+	// Cause names every unavailable state with a fixed code.
+	Cause   string                `json:"cause,omitempty"`
+	Refresh *ZaiRefreshDiagnostic `json:"refresh,omitempty"`
 	// Failures: Codex's recent failures, oldest first (fixed codes and times only).
 	Failures []DiagnosticFailure `json:"failures,omitempty"`
 	// CodexCLI: the Codex CLI the newest read ran, "<source> <version>": source is override, app (the
@@ -47,6 +51,10 @@ type ReaderDiagnostic struct {
 // found no reading to join for the current route or generation (D506 backstop).
 const readingLostState = "unavailable:reading_lost"
 
+// refreshDeferredState (macrev2-1794-2): a user-asked refresh of an admitted ZCode/GLM reader was held by
+// another read's lock or the attempt budget before any read finished.
+const refreshDeferredState = "unavailable:refresh_deferred"
+
 // DiagnosticFailure is one entry of the Codex failure ring.
 type DiagnosticFailure struct {
 	Code          string `json:"code"`
@@ -56,16 +64,24 @@ type DiagnosticFailure struct {
 
 // diagnosticCause names the fixed code behind a failed diagnostic state, or "".
 func diagnosticCause(state string) string {
-	if state == "unavailable:"+toolcli.RuntimeMissing {
-		return "runtime_missing"
-	}
-	if state == readingLostState {
-		return "reading_lost"
-	}
 	if code, ok := strings.CutPrefix(state, "unavailable:reader_error:"); ok {
 		return ReaderErrorCode(code)
 	}
-	return ""
+	code, unavailable := strings.CutPrefix(state, "unavailable:")
+	if !unavailable {
+		return ""
+	}
+	switch code {
+	case toolcli.RuntimeMissing:
+		return "runtime_missing"
+	case "reading_lost", "refresh_deferred", "not_read", "denied", "consent_required",
+		"privacy_blocked", "not_detected", "rate_limited", "login_expired", "confirmation_needed",
+		"partial", "no_key", "update_required", "catalogue_off", "not_admitted", "policy_pending",
+		"config_unavailable", "no_provider_file", "cache_unavailable", "scope_not_decided":
+		return code
+	default:
+		return "other"
+	}
 }
 
 func yesNo(v bool) string {
@@ -139,10 +155,10 @@ func diagnosticBlocked(blocked string) string {
 		return "unavailable:not_admitted"
 	}
 }
-func diagnosticWindows(ws []Window, now time.Time) int {
+func diagnosticWindows(ws []Window, observedAt, now time.Time) int {
 	n := 0
 	for _, w := range ws {
-		if w.ResetsAt == nil || w.ResetsAt.After(now) {
+		if withinQuotaWindow(w, observedAt, now) {
 			n++
 		}
 	}
@@ -163,12 +179,10 @@ func codexFailureState(s *accountSnap) string {
 // to describe anything current is stale, not reader_error.
 func codexAccountState(s *accountSnap, now time.Time) string {
 	switch {
-	case s.Status != "ok" && (now.Sub(s.ObservedAt) > accountKeep || s.ObservedAt.After(now)):
+	case !now.Before(s.ObservedAt.Add(accountKeep)) || s.ObservedAt.After(now):
 		return "stale"
 	case s.Status != "ok":
 		return codexFailureState(s)
-	case now.Sub(s.ObservedAt) > accountKeep || s.ObservedAt.After(now):
-		return "stale"
 	}
 	return "ok"
 }
@@ -191,11 +205,11 @@ func codexDiagnostic(p Paths, policy consent.State, detected bool, now time.Time
 	row.State = "unavailable:not_read"
 	if s := loadAccount(p.Cache); s != nil {
 		reading := s
-		if s.Status != "ok" && s.Good != nil && now.Sub(s.Good.ObservedAt) <= accountKeep {
+		if s.Status != "ok" && s.Good != nil && now.Before(s.Good.ObservedAt.Add(accountKeep)) {
 			reading = s.Good // the retained last good reading: its age and windows
 		}
 		row.Last = diagnosticAge(reading.ObservedAt, now)
-		row.Windows = diagnosticWindows(reading.Windows, now)
+		row.Windows = diagnosticWindows(reading.Windows, reading.ObservedAt, now)
 		for _, f := range s.Failures {
 			row.Failures = append(row.Failures, DiagnosticFailure{Code: ReaderErrorCode(f.Code), At: f.At.UTC().Format(time.RFC3339), StreakSeconds: f.StreakSeconds})
 		}
@@ -242,8 +256,9 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 		selected[x.Provider] = x
 	}
 	old := map[string]codexbarEntry{}
-	if s := loadNative(p.Cache); s != nil {
-		for _, e := range s.Providers {
+	native := loadNative(p.Cache)
+	if native != nil {
+		for _, e := range native.Providers {
 			old[e.Provider] = e
 		}
 	}
@@ -266,8 +281,10 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 			admitted = false
 		}
 		row := ReaderDiagnostic{Provider: id, Detected: yesNo(presence[id]), Consent: diagnosticConsent(policy, id, class), Admitted: yesNo(admitted), Last: "unknown", State: "unavailable:not_admitted", Beta: n.Managed != nil || id == "copilot" || id == "antigravity" || (id == "zai" && g.ConfigSource != nil)}
+		var zaiSource string
 		if id == "zai" {
 			row.ZCodeLogin = p.ZCodeLoginRoute
+			zaiSource = zaiSelectedSource(p)
 		}
 		// Legacy explicit connections are existing consent, even without a new record.
 		if _, decided := policy.Tools[id]; !decided && (admitted || (x.Origin == "connections.json" && x.Backend == BackendNative)) {
@@ -301,6 +318,7 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 			}
 			row.State = "unavailable:not_read"
 			var last time.Time
+			retained := false
 			failure := ""
 			for _, e := range s.Entries {
 				state := nativeDiagnosticState(e.Status, e.ErrorCode)
@@ -308,16 +326,17 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 					failure = state
 				}
 				if e.Account != nil && captureAllowed(p, id, e.Admission, false) {
-					row.Windows += diagnosticWindows(e.Account.Windows, now)
+					row.Windows += diagnosticWindows(e.Account.Windows, e.Account.ObservedAt, now)
 					if e.Account.ObservedAt.After(last) {
 						last = e.Account.ObservedAt
+						retained = managedReadingRetained(e)
 					}
 				}
 			}
 			if len(s.Entries) > 0 {
 				row.State = "ok"
 			}
-			if last.IsZero() || now.Sub(last) > staleAfter || last.After(now) {
+			if retained || last.IsZero() || now.Sub(last) > staleAfter || last.After(now) {
 				if len(s.Entries) > 0 {
 					row.State = "stale"
 				}
@@ -328,12 +347,18 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 			row.Last = diagnosticAge(last, now)
 		default:
 			e, exists := old[id]
+			if id == "zai" && (zaiSource == zaiPastedKey || zaiSource == zaiDetectedKey) {
+				e, exists = nativeJoin(p, x, e, exists, now)
+				if native != nil && exists && e.Status != "" {
+					row.Refresh = native.ZaiRefresh
+				}
+			}
 			row.State = "unavailable:not_read"
 			if exists {
 				row.State = nativeDiagnosticState(e.Status, e.ErrorCode)
 				row.Last = diagnosticAge(e.ObservedAt, now)
-				row.Windows = diagnosticWindows(e.Windows, now)
-				if row.State == "ok" && (e.ObservedAt.IsZero() || now.Sub(e.ObservedAt) > readingKeep(p, id) || e.ObservedAt.After(now)) {
+				row.Windows = diagnosticWindows(e.Windows, e.ObservedAt, now)
+				if row.State == "ok" && (e.ObservedAt.IsZero() || !now.Before(e.ObservedAt.Add(nativeKeep)) || e.ObservedAt.After(now)) {
 					row.State = "stale"
 				}
 			}
@@ -353,17 +378,30 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 				if r.ErrorCode != "" {
 					row.State = nativeDiagnosticState(r.Availability, r.ErrorCode)
 				}
-			case id == "zai" && g.ConfigSource != nil:
+			case id == "zai" && (zaiSource == zaiSavedLogin || zaiSource == zaiProviderFile):
 				r := ReadZaiConfigCache(ctx, p.Cache, now)
+				row.Refresh = r.refresh
 				fillDiagnosticCache(&row, r.Availability, r.Freshness, r.ObservedAt, r.Reading, now)
 				if r.ErrorCode != "" {
 					row.State = nativeDiagnosticState(r.Availability, r.ErrorCode)
+					if wait := r.NextAttemptAt.Sub(now); !r.authHeld && wait > 0 {
+						row.NextRetry = fmt.Sprintf("%ds", int64(wait.Seconds()))
+					}
 				}
-				// G3-112: no attempt recorded at all is "not read yet", not a stale reading.
-				if loadZaiConfigState(p.Cache).Availability == "" {
+				if zs := loadZaiConfigState(p.Cache); zs.Availability == "" {
 					row.State = "unavailable:not_read"
 				}
 			}
+		}
+		if id == "zai" {
+			if admitted && row.State == "unavailable:not_read" {
+				state, next := zaiPendingRefresh(p, zaiSource, now)
+				row.State = state
+				if wait := next.Sub(now); wait > 0 {
+					row.NextRetry = fmt.Sprintf("%ds", int64(wait.Seconds()))
+				}
+			}
+			row.Refresh = zaiDiagnosticRefresh(p, zaiSource, row.Refresh, row.State)
 		}
 		rows = append(rows, row)
 	}
@@ -377,13 +415,20 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 		if r.Availability == "ok" && r.Freshness != "fresh" {
 			state = "stale"
 		}
+		undecided := id == "antigravity" && policy.Tools[id].Allowed && !policy.ScopeDecided(id, consent.Local)
 		if !admitted {
 			state = "unavailable:not_admitted"
 			if a.Denied {
 				state = "unavailable:denied"
+			} else if undecided {
+				// D628: the quota scope is granted, the history scope was never decided.
+				state = "unavailable:scope_not_decided"
 			}
 		}
 		grant := diagnosticConsent(policy, id, consent.Local)
+		if undecided {
+			grant = "none" // the tool record is the quota grant's, not a decision for this scope
+		}
 		if grant == "denied" {
 			state = "unavailable:denied"
 		}
@@ -437,7 +482,7 @@ func historyDiagnosticAdmission(tool, root string, a localusage.HistoryAccess) b
 // gates reserve before I/O; ordinary and diagnostic legacy dispatch share the
 // persistent floor and cached interval/backoff. No helper fallback is run.
 func RefreshReaderDiagnostics(ctx context.Context, p Paths, now time.Time) error {
-	err := refreshNative(ctx, InteractiveReaders(p), now, true)
+	err := refreshNative(withDeferralNote(ctx), InteractiveReaders(p), now, true)
 	home, _ := os.UserHomeDir()
 	for _, id := range localusage.HistoryProviders() {
 		if ctx.Err() != nil {
@@ -457,7 +502,7 @@ func fillDiagnosticCache(row *ReaderDiagnostic, availability, freshness string, 
 		row.State = "stale"
 	}
 	if a != nil {
-		row.Windows = diagnosticWindows(a.Windows, now)
+		row.Windows = diagnosticWindows(a.Windows, a.ObservedAt, now)
 	}
 }
 

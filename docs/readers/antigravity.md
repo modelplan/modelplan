@@ -14,7 +14,7 @@
 
 - Panel, pinned above: local language-server quota/status family, including a different quota-summary RPC; its extra endpoint is not added to ModelPlan's single GetUserStatus read.
 - [CodexBar@ee890b5f](https://github.com/steipete/CodexBar/blob/ee890b5f392e70d6e20162d3e95cf9f1be265b60/Sources/CodexBarCore/Providers/Antigravity/AntigravityStatusProbe+LocalEndpoints.swift): alternate local endpoint/source selection. Its broader fallback/auth sources do not authorize a ModelPlan waterfall.
-- [Pulse@78eddaaf](https://github.com/qunqin24/Pulse/blob/78eddaaf9f19bc17c5a5446aee8d98724961b8f9/Docs/providers/antigravity.md): local quota summary and optional CLI fallback; documents why older `agy` print-mode slash commands could become paid prompts and why CLI logging matters. That CLI path is not launched here.
+- [Pulse@78eddaaf](https://github.com/qunqin24/Pulse/blob/78eddaaf9f19bc17c5a5446aee8d98724961b8f9/Docs/providers/antigravity.md): local quota summary and optional CLI fallback; documents why older `agy` print-mode slash commands could become paid prompts and why CLI logging matters. ModelPlan launches that CLI only as the fallback in the standalone `agy` row below (D563, widened by D628 and D634).
 
 ## Candidate paths
 
@@ -22,17 +22,18 @@
 | --- | --- | --- | --- | --- | --- |
 | Already-running verified language server | R, loopback HTTP | runtime; transient local CSRF nonce | Undocumented local RPC | Runtime's inner network/auth/storage effects unknown | Selected, with listener binding; review incomplete |
 | Extra quota-summary / alternate port probing | R | runtime | Different RPCs or ambiguous peer | Extra calls or nonce to wrong process | Rejected |
-| Launch `agy`, OAuth HTTP, browser or Keychain fallback | R / H / S | runtime / O / C | Different capabilities | Startup refresh, prompt, logs or credential extraction risk | Excluded |
+| Standalone `agy` (D563, 2026-12-04; widened by D628, 2026-12-08) | R | runtime (the CLI's own saved login) | `agy usage --json` since 1.5.22; print-mode `/usage` from 1.1.11 | Starts the CLI's runtime incl. the user's MCP servers (vendor issue google-antigravity/antigravity-cli#2169); network call | Selected as fallback: on any refresh (the shared attempt floor and backoff apply) when no language server produced figures; agy >= 1.1.11 (`usage --json` from 1.5.22, else `-p /usage --output-format json --log-file <null device>`); not started without a network; `AGY_CLI_DISABLE_AUTO_UPDATE=true`, do-nothing `open`/`xdg-open` first on PATH and as `BROWSER`, 3 s version / 30 s usage, process group and tagged descendants stopped, reply used only with `num_turns` 0 and no conversation id, credentials never read, consent admission re-checked immediately before every launch. Found on PATH, the usual folders, then `~/.gemini/bin/agy`, then the copy inside Gemini.app (`Contents/Helpers/agy` in `/Applications` or `~/Applications`, D634: the one bundle exception besides the Codex desktop CLI; no other program in that bundle runs). Reference: Token Monitor@282dbc6c `cliQuota.js`; Pulse@e66568f `AntigravityCLIUsage.swift`; CodexBar@fb5adb1a5 `runPrintUsage` |
+| OAuth HTTP, browser or Keychain fallback | H / S | O / C | Different capabilities | Credential extraction risk | Excluded |
 
 ## Incidents and pitfalls
 
 - A PID/port descriptor can become stale between discovery and connect. → [TestAntigravityListenerBindingBeforeHTTP](https://github.com/modelplan/modelplan/blob/61ef253f0667a5e10a2c438212757775e116559a/cli/internal/quota/antigravity_test.go) (`TestAntigravityListenerBindingBeforeHTTP`) checks revalidation before nonce transmission.
-- Reference CLI behavior is version dependent: Pulse reports print-mode `/usage` could become a prompt before its supported version, and logging can alter the CLI log pointer. This justifies excluding that fallback; it is not evidence about ModelPlan's loopback RPC. → [TestAntigravityNoRedirectRetryOrOAuth](https://github.com/modelplan/modelplan/blob/61ef253f0667a5e10a2c438212757775e116559a/cli/internal/quota/antigravity_test.go) (`TestAntigravityNoRedirectRetryOrOAuth`).
+- Reference CLI behavior is version dependent: Pulse reports print-mode `/usage` could become a prompt before its supported version, and logging can alter the CLI log pointer. This is why the `agy` fallback refuses versions before 1.1.11 and points `--log-file` at the null device; it is not evidence about ModelPlan's loopback RPC. A refusal committed while a refresh runs (Deny, revoke, privacy downgrade) is re-checked before the fallback and before each `agy` launch, so it starts no CLI process. → `TestAgyBelow1111IsNeverAskedForUsage`, `TestCollectDoesNotRunAgyAfterRevokeDuringServerRead`, `TestCollectDoesNotRunAgyUsageAfterRevokeDuringVersionProbe`. → [TestAntigravityNoRedirectRetryOrOAuth](https://github.com/modelplan/modelplan/blob/61ef253f0667a5e10a2c438212757775e116559a/cli/internal/quota/antigravity_test.go) (`TestAntigravityNoRedirectRetryOrOAuth`).
 
 ## Choice
 
 - R/runtime; standard pre-selection requires completed side-effect review. The compiled definition has `defaultCheck: true`, but no reviewed language-server version/hash or inner side-effect evidence is supplied here. Display: “Read by Antigravity's own runtime”.
-- Use the already-running same-user process, exact app marker, declared port and nonce; no app launch, browser scan, port probing, OAuth file read or fallback.
+- Use the already-running same-user process, exact app marker, declared port and nonce; no app launch, browser scan, port probing or OAuth file read. The only fallback is the standalone `agy` CLI (row above), on any refresh where no language server produced figures, re-admitted before each launch.
 - Licence: the existing Go implementation identifies independent contract use from the pinned Panel source. All three upstream licences remain attached to their own sources; this card copies no implementation or account fixture.
 
 ### Fixed request set and runtime side-effect review
@@ -44,6 +45,9 @@
 HTTP is the default loopback scheme; a supplied verified TLS descriptor selects HTTPS. The body fields are compiled constants. The CSRF nonce is local connection metadata, used transiently; the owning app retains its vendor login. ModelPlan removes proxies for this verified local connection, disables redirects, binds the exact address and rechecks ownership after connecting before sending headers. One RPC per read, 20-second request timeout and 1-MiB response bound; no retry/fallback. Discovery uses bounded same-user process/listener metadata commands after admission, not a vendor call.
 
 Runtime version reviewed: **none installed or observed**. The Panel/source pins identify comparison code, not a tested Google executable. No official no-refresh flag was established for GetUserStatus. ModelPlan issues no login, session creation, generation or state-change method; whether this RPC can trigger vendor authentication renewal, config/credential writes, audit/state updates or paid calls inside the language server remains unknown. A loopback recording cannot prove zero vendor network activity.
+
+The local `--version` probe checks compatibility and does not spend the quota attempt. An admitted
+`agy` usage subprocess counts as a dispatch as soon as it starts, even if it exits without a reply.
 
 The wrapper preserves a five-minute attempt floor, ten-minute success cadence and 10/20/40/60-minute failure backoff. HTTP 401/403 ends this call; a verified nonempty login generation can hold the expired-login state until recovery. Legacy unbound dispatch may retry after backoff, so no unconditional durable auth-stop claim is made.
 

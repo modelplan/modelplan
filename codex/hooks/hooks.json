@@ -32,7 +32,7 @@
           {
             "type": "command",
             "command": "sh \"$PLUGIN_ROOT/hooks/pre-tool.sh\"",
-            "statusMessage": "ModelPlan: low-quota note before spawning subagents",
+            "statusMessage": "ModelPlan: quota note before spawning subagents",
             "timeout": 3
           }
         ]

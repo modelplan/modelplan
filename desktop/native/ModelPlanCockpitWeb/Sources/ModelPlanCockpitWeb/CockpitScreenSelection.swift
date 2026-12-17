@@ -76,25 +76,92 @@ public enum CockpitScreenSelection {
            y: max(floor, min(rect.minY, usable.maxY - rect.height)),
            width: rect.width, height: rect.height)
   }
+  /// D635 (owner 12-08 and 12-09, b10-owner-154 / b11-owner-3): the detached cockpit moves like a normal macOS window. It
+  /// may hang partly off the left, right and bottom edges of a display; about 40 pt of its title strip always stay on
+  /// screen so it can be grabbed back. The strip is `handle` (in window points from the window's origin): at least
+  /// `reachMinWidth` of its width (all of it when it is narrower) and its whole height must lie inside the visible frame
+  /// of some display. The top edge still stops at the visible
+  /// frame's top, below the menu bar, so the strip is never under it.
+  public static let reachMinWidth: CGFloat = 40
+  /// True when the title strip of a window at `rect` is reachable on one of `usables` (see `reachMinWidth`) and the window's
+  /// top edge is not above that display's visible frame (it never goes under the menu bar).
+  public static func reachable(_ rect: CGRect, handle: CGRect, in usables: [CGRect]) -> Bool {
+    let strip = handle.offsetBy(dx: rect.minX, dy: rect.minY)
+    let reach = min(handle.width, reachMinWidth)
+    let eps: CGFloat = 1e-6
+    return usables.contains { usable in
+      min(strip.maxX, usable.maxX) - max(strip.minX, usable.minX) >= reach - eps
+        && strip.minY >= usable.minY - eps && rect.maxY <= usable.maxY + eps
+    }
+  }
+  /// D635: `rect` moved just enough to keep its title strip reachable on `usable` (and its top edge at or below the top
+  /// of `usable`); the rest of the window may hang off the left, right and bottom edges. A `usable` too small for the
+  /// strip falls back to the whole-window clamp.
+  public static func clamp(_ rect: CGRect, handle: CGRect, into usable: CGRect) -> CGRect {
+    let reach = min(handle.width, reachMinWidth)
+    let lowX = usable.minX + reach - handle.maxX, highX = usable.maxX - reach - handle.minX
+    let lowY = usable.minY - handle.minY
+    guard lowX <= highX, handle.height <= usable.height else { return clamp(rect, into: usable) }
+    return CGRect(x: min(max(rect.minX, lowX), highX),
+                  y: min(max(rect.minY, lowY), usable.maxY - rect.height),
+                  width: rect.width, height: rect.height)
+  }
+  /// D635: the share (0...1) of `rect`'s area that lies on the visible frames `usables` (displays do not overlap).
+  public static func visibleFraction(_ rect: CGRect, in usables: [CGRect]) -> CGFloat {
+    let area = rect.width * rect.height
+    guard area > 0 else { return 0 }
+    let seen = usables.reduce(CGFloat(0)) { sum, usable in
+      let part = usable.intersection(rect)
+      return part.isNull ? sum : sum + part.width * part.height
+    }
+    return min(1, seen / area)
+  }
+  /// D635: a window with less than this share on screen is "mostly off-screen"; a reopen pulls it back.
+  public static let mostlyOffScreenBelow: CGFloat = 0.5
+  /// D635: a window of `size` centred in `usable` (Window > Center, Move to display, Bring Cockpit Back), its top edge at
+  /// or below the top of `usable` and its strip reachable.
+  public static func centered(_ size: CGSize, in usable: CGRect, handle: CGRect) -> CGRect {
+    let rect = CGRect(x: (usable.midX - size.width / 2).rounded(), y: (usable.midY - size.height / 2).rounded(), width: size.width, height: size.height)
+    return clamp(rect, handle: handle, into: usable)
+  }
+  /// D635: on a reopen, the origin a mostly off-screen window is pulled back to (centred on the display that holds most of
+  /// it); nil when it is not mostly off-screen or no display holds any of it. Dragging may leave a window half out; only
+  /// a reopen pulls it back.
+  public static func reopenOrigin(origin: CGPoint, size: CGSize, screens: [CockpitScreen], handle: CGRect) -> CGPoint? {
+    guard origin.x.isFinite, origin.y.isFinite, size.width > 0, size.height > 0 else { return nil }
+    let rect = CGRect(origin: origin, size: size)
+    guard visibleFraction(rect, in: screens.map(\.visibleFrame)) < mostlyOffScreenBelow,
+          let screen = overlapping(rect, in: screens.filter { !$0.visibleFrame.intersection(rect).isEmpty }) else { return nil }
+    return centered(size, in: screen.visibleFrame, handle: handle).origin
+  }
   /// A remembered window origin replayed: kept (clamped into its display's visible frame) only while a window of
   /// `size` there still overlaps some display's visible frame; nil when that display is gone or has moved away.
-  public static func replayFrame(origin: CGPoint, size: CGSize, screens: [CockpitScreen], bottomOverhang: CGFloat = 0) -> CGRect? {
+  /// D635: with a title `handle` the frame is kept as it was while the strip is still reachable on some display (a
+  /// window that hangs partly off an edge stays there), and is otherwise moved just enough to make it reachable.
+  public static func replayFrame(origin: CGPoint, size: CGSize, screens: [CockpitScreen], bottomOverhang: CGFloat = 0,
+                                 handle: CGRect? = nil) -> CGRect? {
     guard origin.x.isFinite, origin.y.isFinite, size.width > 0, size.height > 0 else { return nil }
     let rect = CGRect(origin: origin, size: size)
     let visible = screens.filter { !$0.visibleFrame.intersection(rect).isEmpty }
     guard let screen = overlapping(rect, in: visible) ?? visible.first else { return nil }
+    if let handle {
+      if reachable(rect, handle: handle, in: visible.map(\.visibleFrame)) { return rect }
+      return clamp(rect, handle: handle, into: screen.visibleFrame)
+    }
     return clamp(rect, into: screen.visibleFrame, bottomOverhang: bottomOverhang)
   }
   /// A drag of a window that started at `start`: it moves with the pointer and stays inside the visible frame of the
   /// display under the pointer, so it can be taken to any display. `inset` keeps a margin from that frame's edges.
   /// `bottomOverhang` (G3-159): the transparent strip under the visible body (the base bells' flame reserve) may hang
   /// below the display's bottom edge, so the body itself, not the window, reaches it.
+  /// D635: with a title `handle` only the strip is held on the display (see `clamp(_:handle:into:)`); `bottomOverhang` is unused.
   public static func dragFrame(start: CGRect, from: CGPoint, to pointer: CGPoint, screens: [CockpitScreen],
-                               fallback: CGRect?, inset: CGFloat = 0, bottomOverhang: CGFloat = 0) -> CGRect {
+                               fallback: CGRect?, inset: CGFloat = 0, bottomOverhang: CGFloat = 0, handle: CGRect? = nil) -> CGRect {
     let moved = start.offsetBy(dx: pointer.x - from.x, dy: pointer.y - from.y)
     guard let usable = containing(pointer, in: screens)?.visibleFrame ?? overlapping(moved, in: screens)?.visibleFrame ?? fallback
     else { return moved }
     let inner = usable.insetBy(dx: inset, dy: inset)
+    if let handle { return clamp(moved, handle: handle, into: inner.isEmpty ? usable : inner) }
     return clamp(moved, into: inner.isEmpty ? usable : inner, bottomOverhang: bottomOverhang)
   }
 }

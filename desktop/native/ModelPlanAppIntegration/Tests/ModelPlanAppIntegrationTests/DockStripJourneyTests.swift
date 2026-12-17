@@ -195,7 +195,9 @@ private actor DockStripEngine: EngineClient {
         let updated = try reading()
         XCTAssertEqual(updated.inner?.fraction, 0.82, "D399: the refreshed 5-hour value stays on the inner ring")
         XCTAssertEqual(updated.outer?.fraction, 0.70, "D399: the weekly outer ring is unchanged")
-        XCTAssertEqual(updated.readout, "70%", "the still-tighter weekly window remains the selected readout")
+        // D661a: the held window (5-hour, the tighter one at first) stays for 10 minutes even though the weekly window is now
+        // 12 points lower, so the readout follows the refreshed 5-hour value. #1646 replaced the old least-remaining pick.
+        XCTAssertEqual(updated.readout, "82%", "D661a: the held 5-hour window keeps the readout inside the 10-minute hold")
         XCTAssertEqual(fixture.host.dockView.presentedNoticesForChecks[member]?.key.kind, .resetAnnounced)
     }
 

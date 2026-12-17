@@ -11,7 +11,7 @@ Choose a distinct identity for materially modified third-party distributions and
 
 ## Product appearance
 
-The overall look of the official ModelPlan apps and website identifies the official product: the rocket cockpit, the dock of engine nozzles with the ignition button, the launch field and the launch pad. Do not present software or services with a confusingly similar appearance as ModelPlan or as affiliated with it. This does not withdraw rights granted under MIT/CC or applicable law, or restrict truthful, lawful references.
+The overall look of the official ModelPlan apps and website identifies the official product: the rocket cockpit, the dock of engine nozzles with the Launch button, the Model Map and the launch pad. Do not present software or services with a confusingly similar appearance as ModelPlan or as affiliated with it. This does not withdraw rights granted under MIT/CC or applicable law, or restrict truthful, lawful references.
 
 ## Community and official editions
 

@@ -46,6 +46,15 @@ type CostRow struct {
 // off-peak hours, D543). A Pricer without it prices every request alike.
 type TimedPricer interface {
 	RequestAt(source, model, tier string, at time.Time, b tokenacct.Buckets) (usd float64, ok bool)
+	// TimeSensitive: the price of this source's use of the model depends on the request's time. Only such use is priced
+	// from a row's time slots (CostSlot); the rest is priced by the day, so a long-context rate is never chosen from a
+	// slot's sum of requests.
+	TimeSensitive(source, model string) bool
+}
+
+// ProviderPricer prices a bucket whose requests all name the same verified endpoint.
+type ProviderPricer interface {
+	AggregateForProvider(source, model, provider string, b tokenacct.Buckets) (usd float64, ok, approximate bool)
 }
 
 func requestAt(p Pricer, source, model, tier string, at time.Time, b tokenacct.Buckets) (float64, bool) {
@@ -100,7 +109,26 @@ func (v PerfView) Costs(p Pricer) []CostRow {
 		add(k, usd, classified, ok, approximate)
 		add(k, 0, total-classified, false, false)
 	}
+	type slotHour struct{ source, model, hour string }
+	type slotPrice struct {
+		usd                 float64
+		tokens              int64
+		priced, approximate bool
+	}
+	type hourSlots struct {
+		explicit, legacy tokenacct.Buckets
+		legacyPrices     []slotPrice
+	}
+	slotHours := map[slotHour]*hourSlots{}
+	savedHours := map[[2]string][]Hourly{}
+	for _, h := range v.Ledger.Hourly {
+		k := [2]string{h.Source, h.Model}
+		savedHours[k] = append(savedHours[k], h)
+	}
+	hourCutoff := v.Now.Add(-costHours)
 	perResponse := map[string]bool{} // sources whose hours come from their responses
+	endpointPricer, endpointPricing := p.(ProviderPricer)
+	timedPricer, timedPricing := p.(TimedPricer)
 	for _, r := range v.Ledger.UsageRows {
 		perResponse[r.Source] = true
 	}
@@ -120,6 +148,52 @@ func (v PerfView) Costs(p Pricer) []CostRow {
 			continue
 		}
 		b, known := rowBuckets(r)
+		if len(r.Slots) != 0 && (endpointPricing && r.Source == "zcode" || timedPricing && timedPricer.TimeSensitive(r.Source, r.Model)) {
+			// Apply endpoint prices or time rules only to usage whose slots retained that evidence.
+			sum := slotsSum(r.Slots)
+			for _, s := range r.Slots {
+				at, sb := slotTime(s), s.buckets()
+				var usd float64
+				var ok, approximate bool
+				if s.Provider != "" && endpointPricing {
+					usd, ok, approximate = endpointPricer.AggregateForProvider(r.Source, r.Model, s.Provider, sb)
+				} else {
+					usd, ok = requestAt(p, r.Source, r.Model, "", at, sb)
+				}
+				add(key{r.Day, "", r.Source, r.Model, r.Origin, false}, usd, sb.Sum(), ok, approximate)
+				if r.Origin == OriginImport {
+					continue
+				}
+				hour := s.Hour
+				if hour == "" {
+					if perResponse[r.Source] || !at.Add(slotSeconds*time.Second).After(hourCutoff) {
+						continue
+					}
+					hour = legacySlotHour(at, savedHours[[2]string{r.Source, r.Model}])
+				}
+				hs, err := time.Parse(time.RFC3339, hour)
+				if err != nil || !hs.After(hourCutoff) || hs.After(v.Now) {
+					continue
+				}
+				h := slotHour{r.Source, r.Model, hour}
+				x := slotHours[h]
+				if x == nil {
+					x = &hourSlots{}
+					slotHours[h] = x
+				}
+				buckets := &x.explicit
+				if s.Hour == "" {
+					buckets = &x.legacy
+					x.legacyPrices = append(x.legacyPrices, slotPrice{usd, sb.Sum(), ok, approximate})
+				} else {
+					add(key{day(hs), hour, r.Source, r.Model, "", true}, usd, sb.Sum(), ok, approximate)
+				}
+				buckets.Add(sb)
+			}
+			b, known, reported := leaveSlots(b, known, r.TotalTokens, sum)
+			addAggregate(key{r.Day, "", r.Source, r.Model, r.Origin, false}, b, reported, known)
+			continue
+		}
 		addAggregate(key{r.Day, "", r.Source, r.Model, r.Origin, false}, b, r.TotalTokens, known)
 	}
 	for _, h := range v.costHourly() {
@@ -129,7 +203,24 @@ func (v PerfView) Costs(p Pricer) []CostRow {
 		}
 		row := PerfRow{TokenKinds: h.TokenKinds, ObservedOutputTokens: h.ObservedOutputTokens}
 		b, known := rowBuckets(&row)
-		addAggregate(key{day(at), h.Hour, h.Source, h.Model, "", true}, b, h.TotalTokens, known)
+		reported := h.TotalTokens
+		k := key{day(at), h.Hour, h.Source, h.Model, "", true}
+		hk := slotHour{h.Source, h.Model, h.Hour}
+		if slots := slotHours[hk]; slots != nil {
+			if slots.explicit.Sum() > 0 {
+				b, known, reported = leaveSlots(b, known, reported, slots.explicit)
+			}
+			// Replace part of the aggregate only if the saved hour can give up every
+			// legacy token after accounting for slots that recorded their hour.
+			if _, covered := without(b, slots.legacy); known && covered && len(slots.legacyPrices) != 0 {
+				for _, p := range slots.legacyPrices {
+					add(k, p.usd, p.tokens, p.priced, p.approximate)
+				}
+				b, known, reported = leaveSlots(b, known, reported, slots.legacy)
+				slots.legacy, slots.legacyPrices = tokenacct.Buckets{}, nil
+			}
+		}
+		addAggregate(k, b, reported, known)
 	}
 	out := make([]CostRow, 0, len(sums))
 	for _, r := range sums {
@@ -236,4 +327,23 @@ func codexTier(v string) string {
 		return v
 	}
 	return "unknown"
+}
+
+// leaveSlots is what a row (or hour) holds beyond the slots already priced: the buckets, whether they are known, and the
+// recorded total. Tokens whose kinds are not known are all unpriced, but the slots' own are not counted twice.
+func leaveSlots(b tokenacct.Buckets, known bool, reported *int64, sum tokenacct.Buckets) (tokenacct.Buckets, bool, *int64) {
+	if reported != nil {
+		x := max(*reported-sum.Sum(), 0)
+		reported = &x
+	}
+	if !known {
+		// Only the unpriced total matters: the known kinds less the slots, or the recorded total less them.
+		rest := tokenacct.Buckets{Output: max(b.Sum()-sum.Sum(), 0)}
+		return rest, false, reported
+	}
+	rest, ok := without(b, sum)
+	if !ok {
+		return tokenacct.Buckets{}, true, nil // the row holds less than its slots: they are all it has
+	}
+	return rest, true, reported
 }

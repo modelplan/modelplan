@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: MIT
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { busyReason, guardedBuild, lastSuccess, manifestsChanged, renewalDue } from "../mac-compile/seed-renew.mjs";
 import { HOSTED_NEVER_RUN, forHosted, SPI_FLAG, withTestTargets, seedPlan, APP_INTEGRATION_MAX_CLASSES, FILTER_MAX, NEVER_RUN, ownerPackage, plan, testClasses, toTsv } from "../mac-compile/plan.mjs";
 
 const files = {
@@ -192,4 +197,164 @@ test("D480: the workflow passes --hosted to the plan only when the pool is hoste
   assert.match(yml, /hosted=; \[ "\$POOL" != hosted \] \|\| hosted=--hosted/);
   assert.equal((yml.match(/--hosted/g) ?? []).length, 1, "one place, behind the pool test");
   assert.doesNotMatch(yml, /plan\.mjs --seed[^\n]*--hosted/);
+});
+
+// D709 / R11 CI-1: the PR head never decides which of its own tests the required Mac leg omits.
+
+const planScript = resolve(dirname(fileURLToPath(import.meta.url)), "../mac-compile/plan.mjs");
+const frozenPath = "desktop/tests/cockpit/rocket-frozen.json";
+const TRUSTED_AI = "desktop/native/ModelPlanAppIntegration";
+
+function planFromRepo(baseFrozen, headFrozen, extraClass) {
+  const dir = mkdtempSync(join(tmpdir(), "plan-trusted-"));
+  try {
+    const git = (...a) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { encoding: "utf8" });
+    const put = (f, text) => { mkdirSync(dirname(join(dir, f)), { recursive: true }); writeFileSync(join(dir, f), text); };
+    git("init", "-q", "-b", "main");
+    put("desktop/native/Package.swift", "");
+    put(`${TRUSTED_AI}/Package.swift`, "");
+    put(`${TRUSTED_AI}/Tests/T/SkinNeutralTests.swift`, "final class SkinNeutralTests: XCTestCase {}");
+    put(`${TRUSTED_AI}/Tests/T/RocketOnlyTests.swift`, "final class RocketOnlyTests: XCTestCase {}");
+    if (extraClass) put(`${TRUSTED_AI}/Tests/T/${extraClass}.swift`, `final class ${extraClass}: XCTestCase {}`);
+    put(frozenPath, JSON.stringify(baseFrozen));
+    git("add", "-A"); git("commit", "-qm", "base");
+    const base = git("rev-parse", "HEAD").trim();
+    put(`${TRUSTED_AI}/Tests/T/SkinNeutralTests.swift`, "final class SkinNeutralTests: XCTestCase { func testX() {} }");
+    put(`${TRUSTED_AI}/Tests/T/RocketOnlyTests.swift`, "final class RocketOnlyTests: XCTestCase { func testY() {} }");
+    if (extraClass) put(`${TRUSTED_AI}/Tests/T/${extraClass}.swift`, `final class ${extraClass}: XCTestCase { func testZ() {} }`);
+    put(frozenPath, JSON.stringify(headFrozen));
+    git("add", "-A"); git("commit", "-qm", "head");
+    const out = execFileSync("node", [planScript, base, git("rev-parse", "HEAD").trim()], { cwd: dir, encoding: "utf8" });
+    return out.split("\n").map((l) => l.split("\t")).find((c) => c[0] === TRUSTED_AI);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+test("D709: a class listed only in the PR head's rocket-frozen.json still runs in the required leg", () => {
+  const row = planFromRepo({}, { nativeGuiClasses: ["app-integration:SkinNeutralTests"] });
+  assert.equal(row[2], "filter");
+  assert.equal(row[3], "RocketOnlyTests|SkinNeutralTests");
+  assert.ok(!row[4].includes("SkinNeutralTests"), "the head's own exclusion never reaches the skip pattern");
+});
+
+test("D709: a class listed in the trusted base is skipped from the required leg", () => {
+  const frozen = { nativeGuiClasses: ["app-integration:RocketOnlyTests"], nativeGuiCases: { "app-integration:SkinNeutralTests/testX": "r" } };
+  const row = planFromRepo(frozen, {});
+  assert.equal(row[3], "SkinNeutralTests");
+  assert.ok(row[4].split("|").includes("^ModelPlanAppIntegrationTests\\.RocketOnlyTests/"));
+  assert.ok(row[4].split("|").includes("^ModelPlanAppIntegrationTests\\.SkinNeutralTests/testX$"));
+});
+
+test("D709-1: an approved class or case skips exactly that class or case, never a look-alike", () => {
+  const frozen = { nativeGuiClasses: ["app-integration:G3CardMarkAndGapTests"], nativeGuiCases: { "app-integration:SkinNeutralTests/testX": "r" } };
+  const skip = new RegExp(planFromRepo(frozen, {}, "G3CardMarkAndGapTests")[4]);
+  const id = (c, m) => `ModelPlanAppIntegrationTests.${c}/${m}`;
+  assert.ok(skip.test(id("G3CardMarkAndGapTests", "testA")), "the approved class is skipped");
+  assert.ok(!skip.test(id("TEG3CardMarkAndGapTests", "testA")), "a class that merely ends with the name still runs");
+  assert.ok(!skip.test(id("G3CardMarkAndGapTestsMore", "testA")), "a class that merely starts with the name still runs");
+  assert.ok(skip.test(id("SkinNeutralTests", "testX")), "the approved case is skipped");
+  assert.ok(!skip.test(id("OtherSkinNeutralTests", "testX")), "the same test name in a look-alike class still runs");
+  assert.ok(!skip.test(id("SkinNeutralTests", "testXY")), "a longer test name still runs");
+});
+
+test("seed renewal follows manifest changes on main, including a change that was reverted", (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "seed-main-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", ["-c", "user.name=Seed test", "-c", "user.email=seed@example.com", ...args],
+    { cwd, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" }).trim();
+  git("init", "-b", "main");
+  const engine = "clients/swift/ModelPlanEngineClient";
+  const layout = "desktop/shared/te/layout";
+  const unrelated = "clients/swift/Unrelated";
+  const commit = (file, contents = "changed") => {
+    mkdirSync(dirname(join(cwd, file)), { recursive: true });
+    writeFileSync(join(cwd, file), contents);
+    git("add", file);
+    git("commit", "-m", file);
+    return git("rev-parse", "HEAD");
+  };
+  commit(`${AI}/Package.swift`, `dependencies: [.package(path: "../../../${engine}"), .package(path: "../../shared/te/layout")]`);
+  commit(`${engine}/Package.swift`, "// Engine client");
+  commit(`${layout}/Package.swift`, "// Layout");
+  const base = commit(`${unrelated}/Package.swift`, "// Unrelated");
+  const code = commit("desktop/native/sub/Code.swift");
+  const webManifest = commit("desktop/web/Package.swift");
+  assert.equal(manifestsChanged(base, webManifest, cwd), false);
+  const lockfile = commit("desktop/native/sub/Package.resolved");
+  assert.equal(manifestsChanged(code, lockfile, cwd), true);
+  git("revert", "--no-edit", lockfile);
+  assert.equal(manifestsChanged(code, git("rev-parse", "HEAD"), cwd), true);
+  const rootManifest = commit("desktop/native/Package.swift");
+  assert.equal(manifestsChanged(`${rootManifest}^`, rootManifest, cwd), true);
+
+  const now = Date.UTC(2026, 11, 16, 8, 17);
+  for (const [file, expected] of [
+    [`${unrelated}/Package.swift`, false],
+    [`${engine}/Package.swift`, true],
+    [`${layout}/Package.swift`, true],
+    [`${layout}/Package.resolved`, true],
+  ]) {
+    const head = commit(file);
+    const last = { sha: `${head}^`, finished: now - 86_400_000 };
+    assert.equal(renewalDue({ now, last, changed: (sha) => manifestsChanged(sha, head, cwd) }), expected, file);
+  }
+});
+
+test("seed renewal waits when current and renews by seven days without changes", () => {
+  const now = Date.UTC(2026, 11, 16, 8, 17);
+  const day = 86_400_000;
+  const current = { sha: "main", finished: now - day };
+  const unchanged = () => false;
+  assert.equal(renewalDue({ now, changed: unchanged }), true);
+  assert.equal(renewalDue({ now, last: current, changed: unchanged }), false);
+  assert.equal(renewalDue({ now, last: current, changed: (sha) => sha === "main" }), true);
+  assert.equal(renewalDue({ now, last: { ...current, finished: now - 6 * day + 1 }, changed: unchanged }), false);
+  assert.equal(renewalDue({ now, last: { ...current, finished: now - 6 * day - 1 }, changed: unchanged }), true);
+  assert.equal(renewalDue({ now, last: { ...current, finished: now - 7 * day }, changed: unchanged }), true);
+});
+
+test("seed renewal defers for a waiting owner compile or an active train", async () => {
+  const run = (id, display_title = "mac-compile PR #1 @ head") => ({ id, display_title, run_attempt: 1 });
+  const read = ({ trains = [], compiles = [], jobs = [] }) => async (query, key) => {
+    if (key === "jobs") return jobs;
+    if (query.includes("train.yml") && query.endsWith("status=in_progress")) return trains;
+    if (query.includes("mac-compile.yml") && query.endsWith("status=queued")) return compiles;
+    return [];
+  };
+  assert.match(await busyReason(read({ trains: [run(3)] }), 1), /train/);
+  assert.match(await busyReason(read({ compiles: [run(2)], jobs: [{ name: "compile", status: "queued" }] }), 1), /owner compile/);
+  assert.match(await busyReason(read({ compiles: [run(2)] }), 1), /routing is pending/);
+  assert.equal(await busyReason(read({ compiles: [run(2)], jobs: [{ name: "compile", status: "completed", conclusion: "skipped" }] }), 1), null);
+  assert.equal(await busyReason(read({ compiles: [run(1), run(2, "mac-compile seed")] }), 1), null);
+  await assert.rejects(busyReason(async () => { throw new Error("Actions unavailable"); }, 1), /unavailable/);
+});
+
+test("seed history accepts a successful Mac build and ignores a skipped one", async () => {
+  const now = Date.UTC(2026, 11, 16, 8, 17);
+  const sha = "a".repeat(40);
+  const finished = now - 1000;
+  const read = async (url, key) => {
+    if (key === "workflow_runs") {
+      assert.match(url, /branch=main&status=success/);
+      if (url.includes("event=workflow_dispatch")) return [];
+      return [
+        { id: 11, run_attempt: 1, display_title: "mac-compile seed", head_sha: "b".repeat(40) },
+        { id: 10, run_attempt: 2, display_title: "mac-compile seed", head_sha: sha },
+      ];
+    }
+    if (url === "/actions/runs/11/attempts/1/jobs") return [{ name: "compile", conclusion: "skipped" }];
+    assert.equal(url, "/actions/runs/10/attempts/2/jobs");
+    return [{ name: "compile", conclusion: "success", completed_at: new Date(finished).toISOString() }];
+  };
+  assert.deepEqual(await lastSuccess(read, now, 12), { sha, finished });
+});
+
+test("a running seed stops for new priority work and keeps its API token out of the build", { timeout: 10_000 }, async (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "seed-stop-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const started = join(cwd, "started");
+  const script = "require('fs').writeFileSync(process.argv[1], String(process.env.GH_TOKEN)); setTimeout(() => {}, 5000);";
+  const check = async () => existsSync(started) ? "an owner compile is waiting" : null;
+  const result = await guardedBuild(process.execPath, ["-e", script, started], { ...process.env, GH_TOKEN: "fixture" }, check, 20);
+  assert.equal(result, 1);
+  assert.equal(readFileSync(started, "utf8"), "undefined");
 });

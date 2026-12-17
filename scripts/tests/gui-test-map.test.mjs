@@ -13,6 +13,17 @@ const { FILE_LIST_LIMIT } = R;
 
 const root = new URL("../..", import.meta.url).pathname;
 const map = M.parseMap(readFileSync(join(root, M.MAP_PATH), "utf8"));
+const frozenGui = new Set(JSON.parse(readFileSync(join(root, "desktop/tests/cockpit/rocket-frozen.json"), "utf8")).nativeGuiClasses);
+
+test("D700: rocket-only classes stay in the suite but are outside the PR GUI map", () => {
+  const mapped = M.mappedClasses([], [map], { truncated: true });
+  for (const name of frozenGui) {
+    assert.ok(declaredAll.has(name), `${name} must still exist`);
+    assert.ok(!mapped.includes(name), `${name} is rocket-only`);
+  }
+  assert.ok(mapped.includes("app-integration:WP15WidgetRingCardGUITests"), "mixed widget card journeys still apply");
+});
+
 const partition = JSON.parse(readFileSync(join(root, "desktop/native/tools/ci/native-test-partition.json"), "utf8")).packages["app-integration"];
 // The same declaration check gui-scope and the gate's evidence use (gui-map.mjs declaredClasses).
 const { plain: declaredAll, conditional: conditionalAll } = M.classDeclarations(root, map.packages);
@@ -167,7 +178,7 @@ print(json.dumps(out))`;
   for (const [area, f] of named) {
     const mapped = new Set(M.mappedClasses([f], [map]).filter((q) => q.startsWith("app-integration:")).map((q) => q.slice(16)));
     // The seeding rule skips conditionally compiled classes (R11).
-    const missing = found[f].filter((c) => !mapped.has(c) && !conditionalAll.has(`app-integration:${c}`));
+    const missing = found[f].filter((c) => !mapped.has(c) && !frozenGui.has(`app-integration:${c}`) && !conditionalAll.has(`app-integration:${c}`));
     assert.deepEqual(missing, [], `${area}: ${f} misses classes that name its declarations`);
   }
 });

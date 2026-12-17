@@ -163,7 +163,7 @@ func TestHistoryScopeCleanupErasesOnlyItsPerformanceRecords(t *testing.T) {
 				t.Fatal(err)
 			}
 			path := filepath.Join(dir, "perf.json")
-			b := []byte(`{"schemaVersion":1,"since":"2026-11-01T00:00:00Z","rows":[{"source":"codex"},{"source":"claude-code"}],"live":[{"source":"codex"},{"source":"claude-code"}]}`)
+			b := []byte(`{"schemaVersion":1,"since":"2026-11-01T00:00:00Z","rows":[{"source":"codex"},{"source":"claude-code"}],"shed":[{"day":"2026-11-01","source":"codex"}],"live":[{"source":"codex"},{"source":"claude-code"}]}`)
 			if err := os.WriteFile(path, b, 0600); err != nil {
 				t.Fatal(err)
 			}

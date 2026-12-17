@@ -75,11 +75,6 @@ import XCTest
         return try decode(output.fileHandleForReading.readDataToEndOfFile())
     }
 
-    private func text(_ name: String, in root: NSView) -> String? {
-        if let field = root as? NSTextField, field.accessibilityIdentifier() == "dock.card.text." + name { return field.stringValue }
-        return root.subviews.lazy.compactMap { self.text(name, in: $0) }.first
-    }
-
     func testSameRuntimeMemberUpdatesTheOpenCard() async throws {
         let (root, helper, environment) = try sandbox()
         let cache = root.appendingPathComponent("Library/Caches/modelplan/observed")
@@ -186,16 +181,14 @@ import XCTest
         XCTAssertEqual(account(in: app)?.observedAt?.rawValue, old)
         XCTAssertEqual(account(in: app)?.valueState, .retained)
 
-        let dock = app.composition.dock, view = dock.dockView
+        let dock = app.composition.dock
         func openCard() throws -> DockCardView {
-            let placement = try XCTUnwrap(dock.edgePresentation?.placement)
-            let anchor = try XCTUnwrap(view.interactionAnchor(ref))
-            pointer = CGPoint(x: placement.frame.minX + anchor.midX - view.bounds.minX,
-                y: placement.frame.maxY - anchor.midY + view.bounds.minY)
-            let events = try XCTUnwrap(view.nozzleEventDelegate)
-            events.hoverNozzle(nil)
-            events.hoverNozzle(ref)
-            elapsed += 0.251; dock.interactionControllerForChecks?.refresh()
+            let tile = try dockTileFrame(dock, id: ref)
+            pointer = CGPoint(x: tile.midX, y: tile.midY)
+            let interaction = try XCTUnwrap(dock.interactionControllerForChecks)
+            interaction.refresh()
+            elapsed += 0.301
+            interaction.refresh()
             return try XCTUnwrap(dock.detachedCardForChecks)
         }
         let card = try openCard()
@@ -204,9 +197,9 @@ import XCTest
         XCTAssertEqual(window.observedAt?.rawValue, old)
         XCTAssertEqual(window.source, .runtime)
         let weekly = "row.quota:" + window.id
-        XCTAssertEqual(text(weekly + ".value", in: card), "20%", "A retained reading whose producer-stated reset has not passed stays on the card (macrevb-1051-1)")
+        XCTAssertEqual(dockCardText(weekly + ".value", in: card), "20%", "A retained reading whose producer-stated reset has not passed stays on the card (macrevb-1051-1)")
         // DOCK-3.8-50: the header is age-only; the complete field value must equal the age text, so a source label fails.
-        XCTAssertEqual(text("source", in: card), "Updated 3 h ago", "Retained window header must be age-only")
+        XCTAssertEqual(dockCardText("source", in: card), "Updated 3 h ago", "Retained window header must be age-only")
         try await wait { FileManager.default.fileExists(atPath: requested.path) }
         XCTAssertTrue(FileManager.default.fileExists(atPath: requested.path), "The normal session started the runtime RPC")
         try FileManager.default.removeItem(at: hold)
@@ -223,8 +216,8 @@ import XCTest
         let currentCard: DockCardView
         if let displayed = dock.detachedCardForChecks { currentCard = displayed }
         else { currentCard = try openCard() }
-        XCTAssertEqual(text(weekly + ".value", in: currentCard), "70%")
-        XCTAssertEqual(text("source", in: currentCard), "Updated just now")
+        XCTAssertEqual(dockCardText(weekly + ".value", in: currentCard), "70%")
+        XCTAssertEqual(dockCardText("source", in: currentCard), "Updated just now")
 
         let deny = try WireConsentGrantParams(requestId: UUID().uuidString.lowercased(),
             expectStoreEpoch: delivery.floor.storeEpoch, expectGeneration: delivery.floor.generation,
@@ -234,7 +227,7 @@ import XCTest
         _ = try await app.composition.client.grant(deny, userAction: .init(id: UUID()), timeout: nil)
         HostedRunnerTiming.enforce("Consent withdrawal must not creep toward the 30 s limit (s)", measured: Double(revokeStarted.duration(to: .now) / .seconds(1)), atMost: 20)
         XCTAssertNil(dock.detachedCardForChecks, "Consent withdrawal must close the card before the grant returns")
-        XCTAssertNil(text(weekly + ".value", in: currentCard))
+        XCTAssertNil(dockCardText(weekly + ".value", in: currentCard))
         _ = try await app.composition.client.subscribeRows(timeout: Self.requestWait)
         XCTAssertNil(account(in: app), "A revoked subscription must not reappear on the next real rows reply")
         XCTAssertNil(try dock.cardContent(for: ref))
@@ -320,22 +313,21 @@ import XCTest
         XCTAssertEqual(firstWindow.source, .localHistory)
         XCTAssertEqual(firstWindow.observedAt?.rawValue, iso.string(from: old))
 
-        let dock = app.composition.dock, view = dock.dockView
+        let dock = app.composition.dock
         let member = "codex#local_log"
         func openLocalCard() throws -> DockCardView {
-            let placement = try XCTUnwrap(dock.edgePresentation?.placement)
-            let anchor = try XCTUnwrap(view.interactionAnchor(member))
-            pointer = CGPoint(x: placement.frame.minX + anchor.midX - view.bounds.minX,
-                              y: placement.frame.maxY - anchor.midY + view.bounds.minY)
-            try XCTUnwrap(view.nozzleEventDelegate).hoverNozzle(member)
-            elapsed += 0.251
-            try XCTUnwrap(dock.interactionControllerForChecks).refresh()
+            let tile = try dockTileFrame(dock, id: member)
+            pointer = CGPoint(x: tile.midX, y: tile.midY)
+            let interaction = try XCTUnwrap(dock.interactionControllerForChecks)
+            interaction.refresh()
+            elapsed += 0.301
+            interaction.refresh()
             return try XCTUnwrap(dock.detachedCardForChecks)
         }
         if initialState == .current {
             let initialCard = try openLocalCard()
-            XCTAssertEqual(text("row.quota:" + firstWindow.id + ".value", in: initialCard), "\(initialRemaining)%")
-            XCTAssertEqual(text("source", in: initialCard), "Updated 2 min ago")
+            XCTAssertEqual(dockCardText("row.quota:" + firstWindow.id + ".value", in: initialCard), "\(initialRemaining)%")
+            XCTAssertEqual(dockCardText("source", in: initialCard), "Updated 2 min ago")
         }
 
         func appendReading(used: Int, at observed: Date) throws {
@@ -367,8 +359,8 @@ import XCTest
         XCTAssertEqual(currentWindow.observedAt?.rawValue, iso.string(from: fresh))
         XCTAssertNil(current.subscriptionRef, "Local history must not be linked to a runtime account")
         let card = try openLocalCard()
-        XCTAssertEqual(text("row.quota:" + currentWindow.id + ".value", in: card), "\(updatedRemaining)%")
-        XCTAssertEqual(text("source", in: card), "Updated just now")
+        XCTAssertEqual(dockCardText("row.quota:" + currentWindow.id + ".value", in: card), "\(updatedRemaining)%")
+        XCTAssertEqual(dockCardText("source", in: card), "Updated just now")
 
         // Commit the denial from the same synthetic profile while the read-only
         // App stays subscribed. The consent event must withdraw the actual card.
@@ -382,7 +374,7 @@ import XCTest
             try await Task.sleep(for: .milliseconds(20))
         }
         XCTAssertNil(dock.detachedCardForChecks)
-        XCTAssertNil(text("row.quota:" + currentWindow.id + ".value", in: card))
+        XCTAssertNil(dockCardText("row.quota:" + currentWindow.id + ".value", in: card))
         try appendReading(used: 10, at: Date())
         try await Task.sleep(for: .milliseconds(1_250))
         XCTAssertNil(localAccount())

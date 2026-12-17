@@ -39,10 +39,15 @@ export function scheduledAt(e:Pick<WireResetEvent,'schedule'>):number|null {
 export const undated=(e:Pick<WireResetEvent,'schedule'>)=>!e.schedule||ms(e.schedule.from)===null&&ms(e.schedule.through)===null;
 /** When an unconfirmed announcement stops being kept (the earlier of its own expiry and the pending bound). */
 export function pendingUntil(e:WireResetEvent):number {
- const expires=ms(e.expiresAt)??Infinity,published=ms(e.publishedAt),s=e.schedule;
+ return Math.min(ms(e.expiresAt)??Infinity,pendingBound(e));
+}
+/** The one pending deadline of an unconfirmed announcement, before its own expiry: 48 h after publication when undated, else 24 h
+ *  past the end of its window, and a date-only window ends with that whole day (a date makes no midnight). The calendar's
+ *  `pendingRetired`, the widget card and `pendingUntil` all read this. Infinity when nothing bounds it. */
+export function pendingBound(e:Pick<WireResetEvent,'publishedAt'|'schedule'>):number {
+ const published=ms(e.publishedAt),s=e.schedule;
  const end=ms(s?.through)??ms(s?.from);
- const bound=undated(e)?(published===null?Infinity:published+PENDING_UNDATED_MS):end===null?Infinity:(s!.precision==='date'?end+86_400_000:end)+PENDING_AFTER_WINDOW_MS;
- return Math.min(expires,bound);
+ return undated(e)?(published===null?Infinity:published+PENDING_UNDATED_MS):end===null?Infinity:(s!.precision==='date'?end+86_400_000:end)+PENDING_AFTER_WINDOW_MS;
 }
 
 /** Does this Mac's reading show the change the confirmation announced? Only fresh, matching evidence counts. */

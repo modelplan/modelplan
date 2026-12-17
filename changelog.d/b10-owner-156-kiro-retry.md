@@ -1,1 +1,0 @@
-Kiro: when kiro-cli rejects an option or exits before answering, the reader asks once more with no options instead of reporting a closed service; a missing usage call no longer says the CLI is "too old"; overage and bonus credits show as their own windows.

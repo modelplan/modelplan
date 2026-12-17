@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: MIT
+import { nameHTML } from '../label.js';
+import { teCommonWords } from '../../../strings/te/common.js';
+import { teConsentWords } from '../../../strings/te/consent.js';
+import { teTourWords } from '../../../strings/te/tour.js';
+import type { QuotaLocation } from '../../../first-run-detection.js';
+import { brand } from '../brand.js';
+import { PAGE_SIZE } from '../quota.js';
+import type { TE } from '../state.js';
+import { escapeHTML as html } from '../tape.js';
+
+export function pendingTools(c: TE) {
+  const list = c.rows.filter(row => row.consent).map(row => ({
+    id: row.row.id, name: c.local(row.row.name), detected: true,
+  }));
+  return [...list, ...c.detected.filter(tool => tool.detected && !c.rows.some(row => row.row.id === tool.id))];
+}
+
+export function consentTool(c: TE) {
+  return pendingTools(c).find(tool => c.scope === 'consent:' + tool.id);
+}
+
+export function consentSources(c: TE, tool: string) {
+  return c.detected.find(entry => entry.id === tool && entry.detected)?.quotaSources ?? [];
+}
+
+const loginFiles = new Map([
+  ['codex', '~/.codex/auth.json'],
+  ['cursor', '~/Library/Application Support/Cursor/User/globalStorage/state.vscdb'],
+  ['gemini', '~/.gemini/oauth_creds.json'],
+  ['grok', '~/.grok/auth.json'],
+  ['kimi', '~/.kimi-code/credentials/kimi-code.json'],
+]);
+
+function detectedLocations(c: TE, tool: string): QuotaLocation[] {
+  const detected = c.detected.find(entry => entry.id === tool && entry.detected);
+  return [...new Set([...detected?.quotaSources ?? [], ...detected?.quotaLocations ?? []])];
+}
+
+function sourceLabel(c: TE, tool: string, source: QuotaLocation, compact: boolean) {
+  const words = teConsentWords[c.appearance.locale];
+  if (source === 'runtime') return words.runtimeSource;
+  if (source === 'status') return words.statusSource;
+  return tool === 'claude' ? words.claudeLogin : tool === 'zai' ? words.zcodeLogin :
+    compact && tool === 'cursor' ? '~/…/Cursor/User/globalStorage/state.vscdb' : loginFiles.get(tool);
+}
+
+export function consentLocationsHTML(c: TE, tool: string) {
+  const labels = detectedLocations(c, tool).map(location => {
+    const label = sourceLabel(c, tool, location, true);
+    return label ? `<small title="${html(sourceLabel(c, tool, location, false) ?? label)}">${html(label)}</small>` : '';
+  });
+  const words = teConsentWords[c.appearance.locale];
+  // The short form fits the Glance row (one 11 pt line, no ellipsis); the full sentence stays in the tooltip and the consent panel.
+  return labels.join('') || `<small title="${html(words.unknownSource)}">${words.unknownSourceShort}</small>`;
+}
+
+export function focusedConsentHTML(c: TE) {
+  return `<div class="te-focused-consent" role="row">${c.text('consentHint')}</div>`;
+}
+
+export function consentPanel(c: TE) {
+  const tool = consentTool(c);
+  if (!tool) {
+    const words = teConsentWords[c.appearance.locale];
+    const first = pendingTools(c)[c.page * PAGE_SIZE];
+    const primary = c.glance || !first ? '' : `<button type="button" data-primary data-act="consent-settings:${html(first.id)}">${html(words.reviewFirst(first.name))}</button>`;
+    return `<h2>${c.text('consentTitle')}</h2><p>${c.glance ? words.chooseGlance : words.chooseDeck}</p>${primary}`;
+  }
+  const sources = consentSources(c, tool.id);
+  const locations = sources.length ? sources : detectedLocations(c, tool.id);
+  const from = locations.map(source => sourceLabel(c, tool.id, source, false)).filter(Boolean).join(' · ') ||
+    teConsentWords[c.appearance.locale].unknownSource;
+  const manage = `<button type="button" ${sources.length ? 'class="te-outline"' : 'data-primary'} data-act="subscriptions">${teCommonWords[c.appearance.locale].subscriptions}${sources.length ? '' : '<span aria-hidden="true"> ⏎</span>'}</button>`;
+  // #1756: Glance has no consent confirmation of its own (the grant needs the Deck in front); its primary key hands
+  // the disclosure to the Deck instead, so the shown button always works.
+  const confirm = sources.length && c.glance ?
+    `<button type="button" data-primary data-act="consent-to-deck" data-role="consent-to-deck" data-tool="${html(tool.id)}">${teConsentWords[c.appearance.locale].allowInDeck}</button>` :
+    sources.length ?
+    `<button type="button" data-primary data-act="consent" data-tool="${html(tool.id)}" data-sources="${sources.join(',')}">${teConsentWords[c.appearance.locale].allowRead}</button>` :
+    '';
+  const later = `<button type="button" class="te-outline" data-act="all">${c.text('notNow')} Esc</button>`;
+  const actions = sources.length ? confirm + later + manage : manage + later;
+  return `<h2 data-role="consent-title" tabindex="-1">${nameHTML(tool.name + ' · ' + c.text('consentTitle'))}</h2><dl class="te-consent">
+      <dt>${teConsentWords[c.appearance.locale].reads}</dt><dd>${[teConsentWords[c.appearance.locale].quotaWindows, teConsentWords[c.appearance.locale].remainingAmounts, teConsentWords[c.appearance.locale].resetTimes].map(item =>
+      `<div>${item}</div>`).join('')}</dd>
+      <dt>${teConsentWords[c.appearance.locale].from}</dt><dd>${html(from)}</dd>
+      <dt>${teConsentWords[c.appearance.locale].keeps}</dt><dd>${teConsentWords[c.appearance.locale].keepsHint}</dd>
+      <dt>${teConsentWords[c.appearance.locale].never}</dt><dd>${teConsentWords[c.appearance.locale].neverHint}</dd>
+      </dl>${actions}`;
+}
+
+/** First run: the detected tools that still wait for consent. */
+export function firstRunHTML(c: TE, firstRun: boolean, visiblePending: ReturnType<typeof pendingTools>) {
+  if (!firstRun) return '';
+  const tourFirst = c.appearance.teTour;
+  const rows = visiblePending.map((tool, index) => {
+    const key = c.glance ? '' : ` data-lcd-key="${index}"`;
+    return `<div class="te-first-row" role="row"${key}>${key ? '<i class="te-home-tick" data-role="quota-home-tick" aria-hidden="true"></i>' : ''}${brand(tool.id, tool.name)}
+      <button type="button" data-act="consent-review:${html(tool.id)}">${nameHTML(tool.name)}</button>
+      <span>${teConsentWords[c.appearance.locale].signInFound}${tourFirst ? '' : ' · ' + teConsentWords[c.appearance.locale].planUnread}${consentLocationsHTML(c, tool.id)}</span></div>`;
+  }).join('');
+  return rows + (tourFirst && visiblePending.length < 4 ? `<p class="te-tour-add">${teTourWords[c.appearance.locale].addHint}</p>` : '');
+}

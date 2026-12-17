@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -28,6 +29,11 @@ const LiveIdleMax = 5
 const LiveRateWindow = time.Minute
 const maxLive = 64
 const liveTail = 256 << 10
+
+// zcodeTail is the activity tail of ZCode's shared lifecycle log (Pulse@fd98328
+// AgentActivity.swift:141-144): heartbeats and memory samples flood it, so a verbose turn's
+// lifecycle records can sit far behind the newest 256 KiB (b11-owner-4).
+const zcodeTail = 2 << 20
 
 // LiveLog names a local log to inspect. Paths never leave the parser or its hashed cursor key.
 type LiveLog struct {
@@ -173,9 +179,13 @@ func ActiveLogsIn(inv *logindex.Inventory, fence consent.Fence, ticket logindex.
 	return recentLogsCached(inv, fence, []liveRoot{{filepath.Join(claudeHome, "projects"), "claude-code", claudeHome != ""}, {filepath.Join(codexHome, "sessions"), "codex", codexHome != ""}}, now, now, nil, ticket)
 }
 
-// IdleLogsIn selects, per harness, the newest LiveIdleMax logs that changed after LiveIdleKeep ago but before
-// LiveWithin: sessions that went quiet before this observer started. A session recorded while it was active is
-// already in the ledger and is not re-read (ObserveLive). b8-owner-64: the strip listed two of three recent Codex
+// codexIdleLogs: the quiet Codex logs offered to ObserveLive, which gives out the LiveIdleMax places. Only the log says
+// that a thread is Codex's own auto-review, and such a thread takes none.
+const codexIdleLogs = maxLive
+
+// IdleLogsIn selects, per harness, the newest logs that changed after LiveIdleKeep ago but before LiveWithin
+// (LiveIdleMax of them; for Codex codexIdleLogs): sessions that went quiet before this observer started. A session
+// recorded while it was active is already in the ledger and is not re-read (ObserveLive). b8-owner-64: the strip listed two of three recent Codex
 // sessions because only logs changed in the last five minutes were ever tailed.
 func IdleLogsIn(inv *logindex.Inventory, fence consent.Fence, ticket logindex.Ticket, claudeHome, codexHome string, now time.Time) []LiveLog {
 	if inv == nil {
@@ -210,7 +220,11 @@ func IdleLogsIn(inv *logindex.Inventory, fence consent.Fence, ticket logindex.Ti
 	})
 	out, per := []LiveLog{}, map[string]int{}
 	for _, c := range cands {
-		if c.log.Sidechain || per[c.log.Source] == LiveIdleMax {
+		limit := LiveIdleMax
+		if c.log.Source == "codex" {
+			limit = codexIdleLogs
+		}
+		if c.log.Sidechain || per[c.log.Source] == limit {
 			continue
 		}
 		per[c.log.Source]++
@@ -333,8 +347,11 @@ var liveCandidateVisits atomic.Int64
 func ObserveLive(cache string, logs []LiveLog, labels bool, subscriptions map[string]string, now time.Time) error {
 	return observePerf(cache, now, Ingest{Labels: labels}, func(l *PerfLedger) bool {
 		changed := false
-		active := 0
+		active, idle := 0, map[string]int{}
 		for _, log := range logs {
+			if log.Idle && idle[log.Source] == LiveIdleMax {
+				continue
+			}
 			if !log.Idle {
 				if active == maxLive {
 					continue
@@ -346,9 +363,20 @@ func ObserveLive(cache string, logs []LiveLog, labels bool, subscriptions map[st
 				continue
 			}
 			if log.Idle && l.hasLive(fileKey(log.Path), log.Source) {
+				idle[log.Source]++
 				continue // already recorded while it was active; its record only ages
 			}
+			if log.Idle && reviewLogs.has(log.Path, fi) {
+				continue
+			}
 			x, ok := probeLog(log, now)
+			if log.Idle && ok && autoReview(x.cfg.model) {
+				reviewLogs.add(log.Path, fi)
+				continue
+			}
+			if log.Idle {
+				idle[log.Source]++
+			}
 			if !ok {
 				continue
 			}
@@ -358,7 +386,7 @@ func ObserveLive(cache string, logs []LiveLog, labels bool, subscriptions map[st
 				continue
 			}
 			// Reuse the decisive lifecycle parser without changing token/rate eligibility.
-			if verdicts, err := readActivityTail(log, fi, now); err == nil && len(verdicts) == 1 && !verdicts[0].RecordAt.Before(l.start(log.Source)) {
+			if verdicts, _, err := readActivityTail(log, fi, now); err == nil && len(verdicts) == 1 && !verdicts[0].RecordAt.Before(l.start(log.Source)) {
 				for j := range l.Live {
 					if l.Live[j].Key == fileKey(log.Path) && l.Live[j].Source == log.Source && sameEpoch(l.Live[j].GrantEpoch, currentEpoch(l.admission, log.Source)) {
 						v := verdicts[0].TurnActivity
@@ -369,6 +397,38 @@ func ObserveLive(cache string, logs []LiveLog, labels bool, subscriptions map[st
 		}
 		return changed
 	})
+}
+
+// reviewLogs remembers the quiet auto-review logs this process read, as they were then, so the next pass does not read
+// them again. Keys are the ledger's path hashes; nothing is stored.
+var reviewLogs reviewLogMemo
+
+type reviewLogMemo struct {
+	mu   sync.Mutex
+	seen map[string]reviewLog
+}
+
+type reviewLog struct {
+	size     int64
+	modified int64
+}
+
+func reviewLogOf(fi os.FileInfo) reviewLog { return reviewLog{fi.Size(), fi.ModTime().UnixNano()} }
+
+func (m *reviewLogMemo) has(path string, fi os.FileInfo) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	old, ok := m.seen[fileKey(path)]
+	return ok && old == reviewLogOf(fi)
+}
+
+func (m *reviewLogMemo) add(path string, fi os.FileInfo) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.seen == nil || len(m.seen) >= 4*codexIdleLogs {
+		m.seen = map[string]reviewLog{}
+	}
+	m.seen[fileKey(path)] = reviewLogOf(fi)
 }
 
 func (l *PerfLedger) hasLive(key, source string) bool {
@@ -467,12 +527,13 @@ func (l *PerfLedger) setLive(key, source string, x liveProbe, subscription strin
 	}
 	r := LiveRecord{GrantEpoch: currentEpoch(l.admission, source), Key: key, Ref: newRef(), Source: source, Model: clip(x.cfg.model), Effort: clip(x.cfg.effort), Speed: speedMode(x.cfg.speed), StartedAt: x.start.UTC(), LastAt: x.last.UTC(), Running: x.running, SubscriptionRef: subscription}
 	recorded := false // the recorded session is the authority on its project, even when it has none
+	unbound := false  // ZC-1b: a session filed under no account for good keeps its live record unbound too
 	for _, s := range l.Sessions {
 		if s.Key == key && s.Source == source && sameEpoch(s.GrantEpoch, r.GrantEpoch) {
 			recorded = true
 			r.Ref = s.Ref
 			r.ProjectRef = s.ProjectRef
-			r.SubscriptionRef = s.SubscriptionRef
+			r.SubscriptionRef, unbound = s.SubscriptionRef, s.Unbound
 			if s.FirstAt.Before(r.StartedAt) {
 				r.StartedAt = s.FirstAt
 			}
@@ -492,7 +553,7 @@ func (l *PerfLedger) setLive(key, source string, x liveProbe, subscription strin
 			if r.ProjectRef == "" && !recorded {
 				r.ProjectRef = old.ProjectRef
 			}
-			if r.SubscriptionRef == "" {
+			if r.SubscriptionRef == "" && !unbound {
 				r.SubscriptionRef = old.SubscriptionRef
 			}
 			break
@@ -550,7 +611,14 @@ func (l *PerfLedger) pruneLive(now time.Time) {
 	}
 	l.Live = kept
 }
-func (v PerfView) LiveSessions() []LiveSession {
+
+// LiveSessions is the session list: every running session and the newest LiveIdleMax idle ones.
+func (v PerfView) LiveSessions() []LiveSession { return v.liveSessions(LiveIdleMax, false) }
+
+// LiveEvidence is every live record, for reading what each thread last ran under. It is not a list to show.
+func (v PerfView) LiveEvidence() []LiveSession { return v.liveSessions(maxLive, true) }
+
+func (v PerfView) liveSessions(idleMax int, requestTime bool) []LiveSession {
 	out := []LiveSession{}
 	if !v.OK || !v.Recording {
 		return out
@@ -578,7 +646,10 @@ func (v PerfView) LiveSessions() []LiveSession {
 				a.Phase = "finished"
 			}
 			x.Activity = &a
-			x.LastAt = a.RecordAt
+			// Lifecycle records can date a status change without recording a request.
+			if !requestTime {
+				x.LastAt = a.RecordAt
+			}
 			if a.Phase == "finished" {
 				x.Status = "idle"
 			} else {
@@ -624,12 +695,12 @@ func (v PerfView) LiveSessions() []LiveSession {
 		}
 		return out[i].LastAt.After(out[j].LastAt)
 	})
-	// Running rows are never cut; only the newest LiveIdleMax idle rows stay, however recently they finished.
+	// Running rows are never cut; only the newest idleMax idle rows stay, however recently they finished.
 	idle := 0
 	kept := out[:0]
 	for _, x := range out {
 		if x.Status != "running" {
-			if idle == LiveIdleMax {
+			if idle == idleMax {
 				continue
 			}
 			idle++

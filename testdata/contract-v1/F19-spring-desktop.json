@@ -122,7 +122,7 @@
   "accounts": [
     {
       "source": "codex",
-      "plan": "synthetic-plan",
+      "plan": "未知套餐",
       "observedAt": "2026-03-08T11:59:00Z",
       "stale": false,
       "harness": {

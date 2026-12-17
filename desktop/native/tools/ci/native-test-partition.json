@@ -47,6 +47,7 @@
         "CLIConsentPortTests",
         "CancellationPresentationTests",
         "CanonicalConnectionBackendTests",
+        "CockpitConsoleRecoveryTests",
         "CockpitInstrumentCompositionTests",
         "CommunityContextHelpTests",
         "CommunityEmptyReaderMenuTests",
@@ -112,6 +113,10 @@
         "StaticDockPresentationTests",
         "SubscriptionCatalogueOwnershipTests",
         "T2MaterialSeamTests",
+        "TEDetentGateTests",
+        "TEEntryRouterTests",
+        "TEGlanceGeometryTests",
+        "TEWidgetLayoutTests",
         "U8ConsentJourneyTests",
         "WP15WidgetCardStateTests"
       ],
@@ -184,6 +189,14 @@
           "leg": "gui",
           "reason": "G1 partial journey; deferred: signed/unsigned packaged build comparison requires separately authorized signed artifacts"
         },
+        "NativeDeckMountTests/testBrandEdgesHavePartialCoverageAtBothBackingScales": {
+          "leg": "gui",
+          "reason": "needs the canonical official cockpit build; the hosted cockpit-spi-tests job builds it and requires this test to pass"
+        },
+        "NativeDeckMountTests/testMountedOfficialPage": {
+          "leg": "gui",
+          "reason": "opt-in native window proof: runs only with TE_DECK_PROOF naming a proof directory, which no CI leg supplies"
+        },
         "S1GalleryTests/testProduceOffscreenGallery": {
           "leg": "headless",
           "reason": "gallery producer runs only with MODELPLAN_S1_GOLDEN_DIR and MODELPLAN_S1_GALLERY_DIR"
@@ -199,6 +212,10 @@
         "DockCodexRuntimeRealServerTests/testSameRuntimeMemberUpdatesTheOpenCard": {
           "leg": "headless",
           "reason": "requires the real synthetic-test CLI supplied and required by the U11 workflow"
+        },
+        "TEGlanceMountTests/testD695F01MarkClickRendersAQuotaRowAndThePagerFromTheEngineReply": {
+          "leg": "gui",
+          "reason": "requires the canonical official cockpit and generated pins supplied by the hosted desktop cockpit tests"
         },
         "U6StatusItemFrameTests/testHostedStatusItemTitleChangePublishesLastSettledTopFrame": {
           "leg": "gui",

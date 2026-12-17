@@ -66,13 +66,15 @@ test('WP-12 CKP-MFD-59 a record shorter than the range says "since" on the total
 test('WP-12 CKP-MFD-59 a record longer than the range names the range',async({page})=>{
  await open(page,recorded(60));
  await expect(page.locator('.pg-overview .ov-top .lbl').first()).toHaveText('7d');
- await page.locator('[data-opt="range"] b',{hasText:/^30d$/}).click();
+ await page.locator('[data-role=range-key][data-range-key="30d"]').click();// D667: the strip's keys are the one range
  await expect(page.locator('.pg-overview .ov-top .lbl').first()).toHaveText('30d');
 });
 
-test('WP-12 CKP-MFD-60 no price data draws no bars, only the token total',async({page})=>{
+// A05 (audit 2026-12-10): admitted token history is plotted under All even with no cost section; only ≈$ is absent.
+test('WP-12 CKP-MFD-60 no price data draws the token bars and no ≈$',async({page})=>{
  await open(page,recorded(60));
- await expect(page.locator('.pg-overview svg.ov-chart')).toHaveCount(0);
+ await expect(page.locator('.pg-overview svg.ov-chart[data-unit="tokens"]')).toHaveCount(1);
+ await expect(page.locator('.pg-overview .ov-usd')).toHaveCount(0);
  await expect(page.locator('.pg-overview .ov-top .ov-total')).toHaveText('1k');
 });
 
@@ -101,8 +103,8 @@ test('WP-12 CKP-MFD-62 the Grid key switches to the day-by-hour heatmap and back
  await expect(chart.locator('b.on')).toHaveText('Grid');
  await expect(page.locator('.pg-overview svg.ov-heat')).toHaveCount(1);await expect(page.locator('.pg-overview svg.ov-chart')).toHaveCount(0);
  await expect(chart).toHaveAttribute('data-tip',/hour/i);
- // The range key applies; the stack key belongs to the bars only.
- await expect(page.locator('[data-opt="range"]')).toHaveCount(1);await expect(page.locator('[data-opt="stack"]')).toHaveCount(0);
+ // D667: no second range key on the big screen; the stack key belongs to the bars only.
+ await expect(page.locator('[data-opt="range"]')).toHaveCount(0);await expect(page.locator('[data-opt="stack"]')).toHaveCount(0);
  await page.locator('[data-opt="chart"] b',{hasText:/^Bars$/}).click();
  await expect(chart.locator('b.on')).toHaveText('Bars');await expect(page.locator('.pg-overview svg.ov-heat')).toHaveCount(0);
  await expect(chart).toHaveAttribute('data-tip',/bar/i);await expect(page.locator('[data-opt="stack"]')).toHaveCount(1);
@@ -118,6 +120,7 @@ function priced(){
 test('WP-12 CKP-MFD-60 wire cost draws one bar per day, the ≈cost beside the token total and the unpriced note',async({page})=>{
  await open(page,priced());
  await expect(page.locator('.pg-overview svg.ov-chart')).toHaveCount(1);
+ await expect(page.locator('.pg-overview svg.ov-chart')).toHaveAttribute('data-unit','tokens'); // D656: 全部 plots tokens
  await expect(page.locator('.pg-overview .ov-bucket')).toHaveCount(7);
  await expect(page.locator('.pg-overview .ov-top .ov-usd')).toContainText('9');await expect(page.locator('.pg-overview .ov-top .ov-total')).not.toContainText('≈');
  await expect(page.locator('.pg-overview .ov-note')).toContainText('has no public price');
@@ -134,9 +137,10 @@ test('b8-owner-46 the bars fill the measured width: 7 bars, today at the right e
 
 test('sampling 11-22: a full-height overview keeps the chart at its original height',async({page})=>{
  await open(page,priced(),'en','tall');
- const chart=page.locator('.pg-overview .ov-chart');
- const ah=await page.locator('.pg-overview [data-fill="ov"]').evaluate(e=>Math.floor(e.clientHeight));
- await expect(chart).toHaveAttribute('height',String(ah));
+ const chart=page.locator('.pg-overview .ov-chart'),area=()=>page.locator('.pg-overview [data-fill="ov"]').evaluate(e=>Math.floor(e.clientHeight));
+ // D667: the session strip settles its height after the first reading, so the chart is compared once the screen has its size.
+ await expect.poll(async()=>Number(await chart.getAttribute('height'))-await area()).toBe(0);
+ const ah=await area();
  const h=await chart.evaluate(e=>e.getBoundingClientRect().height);
  expect(h).toBeCloseTo(ah,0);
 });

@@ -5,8 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/modelplan/modelplan/cli/internal/toolcli"
 	"net"
+
+	"github.com/modelplan/modelplan/cli/internal/toolcli"
 )
 
 // ReaderErrorCode is the complete public vocabulary. Never return input text,
@@ -22,7 +23,7 @@ func ReaderErrorCode(code string) string {
 
 // readerErrorCodes is the vocabulary; schema/app-cli/common.json#/$defs/readerErrorCode lists
 // exactly these (a test compares them).
-var readerErrorCodes = []string{"policy_pending", "file_missing", "file_unreadable", "parse_error", "schema_changed", "http_401", "http_403", "http_429", "http_5xx", "network", "timeout", "runtime_missing", "unsupported_login", "not_signed_in", "not_found", "rpc_error", "closed", "no_key", "region_refused", "codex_custom_provider", "team_unsupported", "no_plan", "unsupported_client", "option_rejected", "login_expired", "consent_required", "keychain_unset", "keychain_denied", "keychain_canceled", "keychain_confirmation_needed", "keychain_unavailable", "other"}
+var readerErrorCodes = []string{"policy_pending", "file_missing", "file_unreadable", "parse_error", "schema_changed", "http_401", "http_403", "http_429", "http_5xx", "network", "timeout", "runtime_missing", "unsupported_login", "not_signed_in", "not_found", "rpc_error", "closed", "no_key", "region_refused", "codex_custom_provider", "team_unsupported", "no_plan", zaiNoLimitsCode, "unsupported_client", "option_rejected", "login_expired", "consent_required", "keychain_unset", "keychain_denied", "keychain_canceled", "keychain_confirmation_needed", "keychain_unavailable", "other"}
 
 func fileErrorCode(status string) string {
 	if status == "missing" {
@@ -55,6 +56,15 @@ func transportErrorCode(err error) string {
 		return "timeout"
 	}
 	return "network"
+}
+
+// runtimeReadStopReason distinguishes a live admission refusal from an
+// expired or canceled context. A refusal takes precedence if both occurred.
+func runtimeReadStopReason(ctx context.Context, blocked string) string {
+	if blocked != "" {
+		return "consent_required"
+	}
+	return transportErrorCode(ctx.Err())
 }
 
 type nativeReadError struct{ code, message string }

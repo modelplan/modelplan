@@ -181,7 +181,7 @@
   "accounts": [
     {
       "source": "codex",
-      "plan": "synthetic-plan",
+      "plan": "未知套餐",
       "observedAt": "2026-10-20T21:04:00Z",
       "stale": false,
       "harness": {
@@ -234,7 +234,7 @@
     },
     {
       "source": "claude-code",
-      "plan": "synthetic-plan",
+      "plan": "未知套餐",
       "observedAt": "2026-10-20T21:04:00Z",
       "stale": false,
       "harness": {
@@ -287,7 +287,7 @@
     },
     {
       "source": "synthetic-source-02",
-      "plan": "synthetic-plan",
+      "plan": "未知套餐",
       "observedAt": "2026-10-20T21:04:00Z",
       "stale": false,
       "windows": [
@@ -334,7 +334,7 @@
     },
     {
       "source": "synthetic-source-03",
-      "plan": "synthetic-plan",
+      "plan": "未知套餐",
       "observedAt": "2026-10-20T21:04:00Z",
       "stale": false,
       "windows": [
@@ -381,7 +381,7 @@
     },
     {
       "source": "synthetic-source-04",
-      "plan": "synthetic-plan",
+      "plan": "未知套餐",
       "observedAt": "2026-10-20T21:04:00Z",
       "stale": false,
       "windows": [
@@ -428,7 +428,7 @@
     },
     {
       "source": "synthetic-source-05",
-      "plan": "synthetic-plan",
+      "plan": "未知套餐",
       "observedAt": "2026-10-20T21:04:00Z",
       "stale": false,
       "windows": [

@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/readers/contract"
 	"github.com/modelplan/modelplan/cli/internal/toolcli"
 	"io"
 	"math"
@@ -22,9 +24,31 @@ import (
 // prompt is sent, and Kiro keeps its sign-in (nothing of it is read here). Each credit pool with a
 // limit becomes a monthly window ending at the billing-cycle reset. Ported from Pulse
 // (github.com/qunqin24/Pulse, Apache-2.0, KiroACPClient.swift and KiroUsageService.swift at
-// 8410d08), which validated the route with Kiro CLI 2.22.1.
+// 8410d08), which validated the route with Kiro CLI 2.22.1. The pool identity (kiroPoolName: the ACP
+// resourceType names the pool, never its position or label) is ported from Pulse@637e08d
+// Sources/Pulse/Providers/KiroUsageService.swift, function windows; unlike Pulse it does not fall back to the
+// display name (an untyped pool reads as "Usage").
 
 var kiroReader = &nativeReader{Regions: []string{"local"}, Fetch: fetchKiro}
+
+type kiroAdapter struct{}
+
+func init() { registerReaderAdapter(kiroAdapter{}) }
+
+func (kiroAdapter) Detect(context.Context) adapterTarget { return adapterTarget{runtime: kiroBin()} }
+
+func (kiroAdapter) Vendor() string { return "kiro" }
+
+func (kiroAdapter) Routes() []contract.Route {
+	return []contract.Route{{ID: "kiro.runtime", Permission: consent.ScopeKiroRuntimeUsage, Priority: 1, BudgetGroup: "kiro.runtime"}}
+}
+
+func (kiroAdapter) ConsentScope() string    { return consent.ScopeKiroRuntimeUsage }
+func (kiroAdapter) DiagnosticRoute() string { return "acp" }
+func (kiroAdapter) Read() *nativeReader     { return kiroReader }
+func (kiroAdapter) ParseWindows(raw json.RawMessage, now time.Time) codexbarEntry {
+	return parseKiro(raw, now)
+}
 
 const kiroTimeout = 20 * time.Second
 
@@ -45,7 +69,8 @@ var kiroBin = func() string {
 
 func fetchKiro(ctx context.Context, _ *http.Client, _, _ string, now time.Time) codexbarEntry {
 	e := codexbarEntry{Status: "error", ObservedAt: now.UTC()}
-	bin := kiroBin()
+	adapter := kiroAdapter{}
+	bin := adapter.Detect(ctx).runtime
 	if bin == "" {
 		e.Error = kiroInstall
 		e.ErrorCode = "runtime_missing"
@@ -64,7 +89,8 @@ func fetchKiro(ctx context.Context, _ *http.Client, _, _ string, now time.Time) 
 		}
 		return e
 	}
-	return parseKiro(raw, now)
+	blackboxAnswer(ctx, "kiro.usage", 0, "application/json", raw)
+	return adapter.ParseWindows(raw, now)
 }
 
 // kiroArgs are the options asked for first; kiroBareArgs is the one retry. A newer kiro-cli may drop or
@@ -126,6 +152,7 @@ func askKiroOnce(ctx context.Context, bin string, args []string, initialized *bo
 		}
 		return nil, codeError("runtime_missing", "kiro-cli did not start")
 	}
+	markReadingDispatched(ctx)
 	go func() { _, _ = io.Copy(stderr, stderrPipe); close(stderrDone) }()
 	// closedError names a rejected --agent-engine flag when the CLI printed that before it went away. The CLI's
 	// stderr drains on its own goroutine, so give it a moment to finish instead of racing the closed pipe.
@@ -278,7 +305,6 @@ func (n *kiroNum) UnmarshalJSON(b []byte) error {
 
 type kiroBreakdown struct {
 	ResourceType string  `json:"resourceType"`
-	DisplayName  string  `json:"displayName"`
 	Used         kiroNum `json:"used"`
 	Limit        kiroNum `json:"limit"`
 	Percentage   kiroNum `json:"percentage"`
@@ -360,11 +386,14 @@ func kiroReset(raw json.RawMessage) *time.Time {
 	return nil
 }
 
-// kiroPoolName: the display name, else the resource type made readable ("AGENTIC_REQUEST" becomes
-// "Agentic request"), else "Usage"; a repeated name gets a number so no two windows are unnamed twins.
+// Known meter types identify the two Kiro pools even when their display names
+// are missing, localized, or give only the period.
 func kiroPoolName(b kiroBreakdown) string {
-	if n := label(b.DisplayName); n != "" {
-		return n
+	switch strings.ToUpper(strings.TrimSpace(b.ResourceType)) {
+	case "CREDIT", "CREDITS":
+		return "Credits"
+	case "AGENTIC_REQUEST", "AGENTIC_REQUESTS":
+		return "Agentic requests"
 	}
 	if r := strings.ToLower(strings.TrimSpace(strings.ReplaceAll(b.ResourceType, "_", " "))); r != "" {
 		if n := label(strings.ToUpper(r[:1]) + r[1:]); n != "" {

@@ -123,7 +123,9 @@ const kimiPairedReadVersion = 2
 // 7e51f6593). Version 0/1 rows counted every model subtotal and dropped turns without a breakdown.
 // Version 3 also accepts the xAI routing prefix when projecting the raw model.
 // Version 4 records costUsdTicks (Tokei 915e33b).
-const grokDecoderVersion = 4
+// Version 5 keeps each model's tokens when the model costs conflict with the turn cost (A08), so caches
+// decoded by version 4 are read again once.
+const grokDecoderVersion = 5
 
 type historyGate struct {
 	SchemaVersion int `json:"schemaVersion"`
@@ -1032,7 +1034,8 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 			}
 			for _, row := range rows {
 				c := row.Counts.valid()
-				if !c.known() && row.Copilot == nil {
+				// A cost-only row (a Grok turn cost no model can claim) is kept: its recorded cost is the only copy.
+				if !c.known() && row.Copilot == nil && row.CostUSD == nil {
 					continue
 				}
 				at := row.At

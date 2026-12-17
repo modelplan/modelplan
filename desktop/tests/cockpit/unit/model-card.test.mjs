@@ -41,7 +41,7 @@ test('CKP-FAD-51 unused, no usage record, effort unreported',()=>{
  const norecord=channel(fader({recorded:true,live:false,current:null}));
  assert.equal(norecord.card.state,'norecord');assert.equal(norecord.card.big,'还没有用量');
  const unreported=channel(fader({current:null,use:{tokens:5e6,share:.4}}));
- assert.deepEqual(cardText(unreported.card).slice(-1),['未报告 ★Med']);
+ assert.deepEqual(cardText(unreported.card).slice(-1),['未报 ★Med']); // D667: the full tag is 11 cells in a 9-cell slot
  setLanguage('en');
  assert.deepEqual(cardText(channel(fader({current:null,use:{tokens:5e6,share:.4}})).card).slice(-1),['n/a ★Med']);
 });

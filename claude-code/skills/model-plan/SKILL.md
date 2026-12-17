@@ -55,8 +55,7 @@ For "which plan still has quota", "Claude ran out, what now" or before a large b
 2. Every other account in the report: what is left, which window, its reset and its reading age. A plan whose account or window has `stale: true`, whose window has `unknownReason` (`reset_passed`: waiting for a reading of the new cycle), or that is listed in `sources` as not read is **not** "still has quota": say it is unknown and why (`sources[].reason`). Never fill in a number.
 3. One recommendation: wait for the reset, or switch to a named plan's model and effort. Compare models only with ModelPlan's published ability and cost (lineup, ladder); when a model has no published data, say so instead of comparing from memory. Percentages of different windows (5-hour, weekly, monthly) are not the same unit: say which window each one is.
 
-List only plans the report shows; never suggest buying a plan. Nothing switches on its own: the user decides. The plugins' hooks may already have named one other plan with room beside a low-quota notice; that line is a cached reading, so read the report before you build on it.
-
+List only plans the report shows; never suggest buying a plan. Nothing switches on its own: the user decides.
 ## 2. Pick the model and effort
 
 1. Work out what the task needs. Ask only for facts that change the choice.

@@ -2,7 +2,10 @@ package speed
 
 import (
 	"database/sql"
+	"net/url"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"time"
 )
@@ -28,14 +31,44 @@ func ZCodeDB(home string) string {
 	return filepath.Join(home, ".zcode", "cli", "db", "db.sqlite")
 }
 
-func readZCode(db *sql.DB, after int64, pending []int64) ([]dbRow, error) {
-	join, dir, pid, title := "", "''", "''", "''"
-	if hasColumns(db, "session", "id", "directory") {
+// zcodeFields: what a read of model_usage takes from the request's session. Each level adds to the one
+// before; a field not named is not selected, so it is never read into memory (F07). A field left out
+// reads as empty.
+type zcodeFields int
+
+const (
+	zcodeUsage     zcodeFields = iota // usage only, no session field (the history import)
+	zcodeSessionID                    // + the session id, which only becomes a hashed key (the price backfill)
+	zcodeFolders                      // + the session's folder and project, which become a project reference
+	zcodeTitles                       // + its title: only while project labels are on (D470)
+)
+
+// zcodeScanFields: what the live scan reads, by the project label setting.
+func zcodeScanFields(titles bool) zcodeFields {
+	if titles {
+		return zcodeTitles
+	}
+	return zcodeFolders
+}
+
+// readZCode: a reader of the rows past after and the pending ones, taking fields from their sessions.
+func readZCode(fields zcodeFields) func(db *sql.DB, after int64, pending []int64) ([]dbRow, error) {
+	return func(db *sql.DB, after int64, pending []int64) ([]dbRow, error) {
+		return readZCodeRows(db, "mu.rowid > ?"+inRowIDs("mu.rowid", pending), fields, after)
+	}
+}
+
+func readZCodeRows(db *sql.DB, predicate string, fields zcodeFields, args ...any) ([]dbRow, error) {
+	join, session, dir, pid, title := "", "''", "''", "''", "''"
+	if fields >= zcodeSessionID {
+		session = "COALESCE(mu.session_id, '')"
+	}
+	if fields >= zcodeFolders && hasColumns(db, "session", "id", "directory") {
 		join, dir = " LEFT JOIN session s ON s.id = mu.session_id", "COALESCE(s.directory, '')"
 		if hasColumns(db, "session", "project_id") {
 			pid = "COALESCE(s.project_id, '')"
 		}
-		if hasColumns(db, "session", "title") {
+		if fields >= zcodeTitles && hasColumns(db, "session", "title") {
 			title = "COALESCE(s.title, '')"
 		}
 	}
@@ -54,10 +87,30 @@ func readZCode(db *sql.DB, after int64, pending []int64) ([]dbRow, error) {
 	if hasColumns(db, "model_usage", "status") {
 		end = "CASE WHEN mu.status = 'completed' THEN COALESCE(mu.completed_at, 0) ELSE 0 END"
 	}
-	q := `SELECT mu.rowid, CAST(mu.id AS TEXT), COALESCE(mu.session_id, ''), COALESCE(mu.model_id, ''),
-		COALESCE(mu.started_at, 0), ` + end + `, COALESCE(mu.output_tokens, 0), ` + dir + `, ` + pid + `, ` + title + `, ` + strings.Join(kinds, ",") + `
-		FROM model_usage mu` + join + ` WHERE mu.rowid > ?` + inRowIDs("mu.rowid", pending) + ` ORDER BY mu.rowid LIMIT ` + itoa64(dbBatch)
-	rows, err := db.Query(q, after)
+	// The request's own timing (first token, duration), read when the database has it.
+	timing := []string{}
+	for _, name := range []string{"first_token_at", "time_to_first_token_ms", "duration_ms"} {
+		expr := "0"
+		if hasColumns(db, "model_usage", name) {
+			expr = "COALESCE(mu." + name + ", 0)"
+		}
+		timing = append(timing, expr)
+	}
+	provider := "NULL"
+	if hasColumns(db, "model_usage", "provider_id") {
+		provider = "mu.provider_id"
+	}
+	// Newer databases also record when the turn began, which can precede the first model call.
+	// Older schemas provide only the request's own start.
+	turnStart := "0"
+	if fields >= zcodeFolders && hasColumns(db, "model_usage", "turn_id") && hasColumns(db, "turn_usage", "session_id", "turn_id", "started_at") {
+		turnStart = `COALESCE((SELECT MIN(tu.started_at) FROM turn_usage tu
+			WHERE tu.session_id = mu.session_id AND tu.turn_id = mu.turn_id AND tu.started_at > 0), 0)`
+	}
+	q := `SELECT mu.rowid, CAST(mu.id AS TEXT), ` + session + `, COALESCE(mu.model_id, ''),
+		COALESCE(mu.started_at, 0), ` + end + `, COALESCE(mu.output_tokens, 0), ` + dir + `, ` + pid + `, ` + title + `, ` + strings.Join(timing, ",") + `, ` + strings.Join(kinds, ",") + `, ` + provider + ", " + turnStart + `
+		FROM model_usage mu` + join + ` WHERE ` + predicate + ` ORDER BY mu.rowid LIMIT ` + itoa64(dbBatch)
+	rows, err := db.Query(q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -66,10 +119,13 @@ func readZCode(db *sql.DB, after int64, pending []int64) ([]dbRow, error) {
 	for rows.Next() {
 		var r dbRow
 		var id string
+		var recordedProvider sql.NullString
 		var input, read, write, reported sql.NullInt64
-		if rows.Scan(&r.rowid, &id, &r.session, &r.model, &r.start, &r.end, &r.out, &r.cwd, &r.np.ID, &r.np.Title, &input, &read, &write, &reported) != nil {
+		if rows.Scan(&r.rowid, &id, &r.session, &r.model, &r.start, &r.end, &r.out, &r.cwd, &r.np.ID, &r.np.Title, &r.firstAt, &r.ttftMs, &r.durMs, &input, &read, &write, &reported, &recordedProvider, &r.turnStart) != nil {
 			continue
 		}
+		r.timed = true
+		r.priceProvider = zcodePriceProvider(recordedProvider.String)
 		r.TokenKinds = zcodeKinds(nullCount(input), nullCount(read), nullCount(write))
 		if reported.Valid && reported.Int64 > 0 {
 			// ccusage 941de4c1: a residual in the recorded total never
@@ -87,6 +143,50 @@ func readZCode(db *sql.DB, after int64, pending []int64) ([]dbRow, error) {
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+// ZCode's provider inventory pins these request-time coding plan identities to
+// api.z.ai and open.bigmodel.cn. User-configurable providers prove neither host.
+func zcodePriceProvider(id string) string {
+	switch id {
+	case "account:zai-individual-coding-plan", "account:zai-team-coding-plan", "builtin:zai-coding-plan":
+		return "zai"
+	case "account:bigmodel-individual-coding-plan", "account:bigmodel-team-coding-plan", "builtin:bigmodel-coding-plan":
+		return "zhipuai"
+	default:
+		return ""
+	}
+}
+
+// ZCodeStorefrontForURL maps ZCode's configured or recorded request endpoint to a storefront.
+func ZCodeStorefrontForURL(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return ""
+	}
+	host := strings.ToLower(u.Hostname())
+	switch {
+	case host == "open.bigmodel.cn" || strings.HasSuffix(host, ".bigmodel.cn"):
+		return "bigmodel-cn"
+	case host == "api.z.ai" || strings.HasSuffix(host, ".z.ai"):
+		return "global"
+	}
+	return ""
+}
+
+func zcodeRequestStorefront(priceProvider, modelID string) string {
+	if priceProvider == "" {
+		if providerID, _, qualified := strings.Cut(modelID, "/"); qualified {
+			priceProvider = zcodePriceProvider(providerID)
+		}
+	}
+	switch priceProvider {
+	case "zai":
+		return "global"
+	case "zhipuai":
+		return "bigmodel-cn"
+	}
+	return ""
 }
 
 // zcodeKinds: ZCode's input_tokens includes the cache counters, so the cache is taken out of
@@ -118,9 +218,176 @@ func ObserveZCode(cache, home string, in Ingest, now time.Time) error {
 		return nil
 	}
 	return observePerf(cache, now, in, func(l *PerfLedger) bool {
-		migrated := l.reattributeDB(path, "zcode", zcodeSessions)
-		return l.scanDB(path, "zcode", ParserZCode, zcodeAnchor, zcodePostClear, now, readZCode) || migrated
+		migrated := l.reattributeDB(path, "zcode", func(db *sql.DB) ([]dbSession, error) { return zcodeSessions(db, l.titles) })
+		backfilled := l.backfillZCodeEndpoints(path, now)
+		return l.scanDB(path, "zcode", ParserZCode, zcodeAnchor, zcodePostClear, now, readZCode(zcodeScanFields(l.titles))) || migrated || backfilled
 	})
+}
+
+// backfillZCodeEndpoints checks the database under the existing ledger lock,
+// separately from the cursor's normal scan. It only replaces pricing metadata
+// on complete, matching day/model cohorts; vanished requests and unclear
+// endpoints remain unpriced.
+func (l *PerfLedger) backfillZCodeEndpoints(path string, now time.Time) bool {
+	key := "zcode:" + fileKey(path)
+	cursor := l.Stores[key]
+	scope := sourceScope("zcode")
+	allowed, _, _, _ := l.admission.ScopeGrant(scope)
+	if !allowed || l.admission.CleanupPending(scope) || l.admission.CleanupPending("zai") || cursor.ZCodeSessionEndpoints || cursor.RowID == 0 || cursor.Anchor == "" ||
+		cursor.More || cursor.Unread || cursor.ResetRow != 0 || l.cleared.Newer {
+		return false
+	}
+	from, err := time.ParseInLocation(time.DateOnly, windowFrom(now, 30), time.Local)
+	if err != nil {
+		return false
+	}
+	type cohort struct{ day, model string }
+	type recovery struct {
+		row      *PerfRow
+		db       PerfRow
+		sessions map[string]*SessionDay // by session key: the same requests as the session days hold them
+	}
+	epoch := currentEpoch(l.admission, "zcode")
+	recovered := make(map[cohort]*recovery)
+	for i := range l.Rows {
+		r := &l.Rows[i]
+		if r.Source == "zcode" && r.Origin == "" && r.Parser == ParserZCode && r.Day >= day(from) && r.Day <= day(now) &&
+			r.EffortStatus == "unreported" && r.Effort == "" && r.Speed == "" && r.Eligibility == EligibilityV1 && sameEpoch(r.GrantEpoch, epoch) {
+			recovered[cohort{r.Day, r.Model}] = &recovery{row: r, sessions: map[string]*SessionDay{}}
+		}
+	}
+	if len(recovered) == 0 {
+		return false
+	}
+
+	file, sig := fileID(path), dbSig(path)
+	if cursor.File != "" && file != cursor.File {
+		return false
+	}
+	db, err := openRO(path)
+	if err != nil {
+		return false
+	}
+	defer db.Close()
+	if !hasColumns(db, "model_usage", "provider_id") {
+		return false
+	}
+	if anchor, err := anchorOf(db, zcodeAnchor, cursor.RowID); err != nil || anchor != cursor.Anchor {
+		return false
+	}
+
+	start := from
+	for _, boundary := range []time.Time{l.Since, l.start("zcode")} {
+		if boundary.After(start) {
+			start = boundary
+		}
+	}
+	seen := map[string]bool{}
+	for after := int64(0); after < cursor.RowID; {
+		batch, err := readZCodeRows(db, "mu.rowid > ? AND mu.rowid <= ? AND mu.started_at >= ?", zcodeSessionID, after, cursor.RowID, start.UnixMilli())
+		if err != nil {
+			return false
+		}
+		for _, r := range batch {
+			after = r.rowid
+			at, end := time.UnixMilli(r.start), time.UnixMilli(r.end)
+			key := cohort{day(at), clip(r.model)}
+			group := recovered[key]
+			if group == nil || r.end <= 0 || at.Before(start) || r.start > cursor.Mark || end.After(now) ||
+				slices.Contains(cursor.Pending, r.rowid) || seen[r.key] {
+				continue
+			}
+			if group.db.ObservedRequests >= group.row.ObservedRequests {
+				delete(recovered, key) // the database also holds unindexed requests for this cohort
+				continue
+			}
+			seen[r.key] = true
+			group.db.TokenKinds.add(r.TokenKinds, group.db.ObservedRequests == 0)
+			group.db.ObservedRequests++
+			group.db.ObservedOutputTokens = sat(group.db.ObservedOutputTokens, max(r.out, 0))
+			group.db.seen(end)
+			q := request{TokenKinds: r.TokenKinds, out: max(r.out, 0), end: end, slot: r.priceProvider != "", priceProvider: r.priceProvider}
+			group.db.addSlot(q)
+			if r.session != "" {
+				sk := fileKey("zcode:" + r.session)
+				sd := group.sessions[sk]
+				if sd == nil {
+					sd = &SessionDay{Kinds: &TokenKinds{}}
+					group.sessions[sk] = sd
+				}
+				sd.Kinds.add(r.TokenKinds, sd.ObservedRequests == 0)
+				sd.addEndpoint(q)
+				sd.ObservedRequests++
+				sd.ObservedOutputTokens = sat(sd.ObservedOutputTokens, max(r.out, 0))
+			}
+		}
+		if len(batch) < dbBatch {
+			break
+		}
+	}
+	if dbSig(path) != sig || fileID(path) != file {
+		return false
+	}
+	for key, recovered := range recovered {
+		r, got := recovered.row, &recovered.db
+		if got.ObservedRequests == r.ObservedRequests && got.ObservedOutputTokens == r.ObservedOutputTokens &&
+			reflect.DeepEqual(got.LastAt, r.LastAt) && reflect.DeepEqual(got.TokenKinds, r.TokenKinds) &&
+			zcodeSlotsCover(got.Slots, r.Slots) {
+			r.Slots = got.Slots
+			l.backfillSessionEndpoints(epoch, key.day, key.model, recovered.sessions)
+		}
+	}
+	cursor.ZCodeEndpoints, cursor.ZCodeSessionEndpoints = true, true
+	l.Stores[key] = cursor
+	return true
+}
+
+// backfillSessionEndpoints gives the session days of a recovered cohort the endpoints its requests carry,
+// so session and project prices follow the day rows (b15-audit1212-f04). A session day is touched
+// only when its usage equals what the database holds for that session, day and model.
+func (l *PerfLedger) backfillSessionEndpoints(epoch *GrantEpoch, dayKey, model string, found map[string]*SessionDay) {
+	for i := range l.Sessions {
+		s := &l.Sessions[i]
+		sd := found[s.Key]
+		if s.Source != "zcode" || sd == nil || !sameEpoch(s.GrantEpoch, epoch) {
+			continue
+		}
+		for j := range s.Days {
+			x := &s.Days[j]
+			if x.Day != dayKey || x.Model != model || x.EffortStatus != "unreported" || x.Effort != "" || x.Speed != "" ||
+				x.ObservedRequests != sd.ObservedRequests || x.ObservedOutputTokens != sd.ObservedOutputTokens || !reflect.DeepEqual(x.Kinds, sd.Kinds) {
+				continue
+			}
+			covers := true
+			for _, old := range x.EndpointBuckets {
+				if !slices.ContainsFunc(sd.EndpointBuckets, func(b sessionEndpointBucket) bool {
+					return b.Provider == old.Provider && b.Input >= old.Input && b.CacheRead >= old.CacheRead && b.CacheWrite >= old.CacheWrite && b.Output >= old.Output
+				}) {
+					covers = false
+				}
+			}
+			if covers {
+				x.EndpointBuckets = sd.EndpointBuckets
+			}
+		}
+	}
+}
+
+// A backfill can extend a partially priced day, provided the reconstructed
+// day also contains the endpoint evidence already recorded for it.
+// The local hour is not compared: a slot saved before it was kept has none, and one saved in another time zone
+// names another.
+func zcodeSlotsCover(recovered, current []CostSlot) bool {
+	recovered, current = hourlessSlots(recovered), hourlessSlots(current)
+	for _, old := range current {
+		if !slices.ContainsFunc(recovered, func(s CostSlot) bool {
+			return s.At == old.At && s.Provider == old.Provider && s.Input >= old.Input &&
+				s.CacheRead >= old.CacheRead && s.CacheWrite >= old.CacheWrite && s.Output >= old.Output
+		}) {
+			return false
+		}
+	}
+	return true
 }
 
 // splitZCodeKinds takes the cache out of a stored input that still includes it:
@@ -195,8 +462,9 @@ func (l *LongLedger) splitZCodeDaily() {
 	}
 }
 
-// zcodeSessions: every session's folder, project and title, as readZCode joins them.
-func zcodeSessions(db *sql.DB) ([]dbSession, error) {
+// zcodeSessions: every session's folder and project, as readZCode joins them, and its title only while project
+// labels are on (D470): with them off the title column is not selected.
+func zcodeSessions(db *sql.DB, titles bool) ([]dbSession, error) {
 	if !hasColumns(db, "session", "id", "directory") {
 		return nil, nil
 	}
@@ -204,7 +472,7 @@ func zcodeSessions(db *sql.DB) ([]dbSession, error) {
 	if hasColumns(db, "session", "project_id") {
 		pid = "COALESCE(project_id, '')"
 	}
-	if hasColumns(db, "session", "title") {
+	if titles && hasColumns(db, "session", "title") {
 		title = "COALESCE(title, '')"
 	}
 	rows, err := db.Query(`SELECT CAST(id AS TEXT), COALESCE(directory, ''), ` + pid + `, ` + title + ` FROM session`)

@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Bounded anonymous-pipe driver for the actual app-server binary."""
+from collections import deque
+from contextvars import ContextVar
 import hashlib
 import json
 import os
@@ -10,14 +12,85 @@ import threading
 import time
 
 MAX_FRAME = 8 << 20
+MAX_MESSAGES = 256
+ROWS_STATES = ('ok', 'readers_off', 'pending', 'no_consent', 'empty')
+NOTIFICATIONS = ('engine/health', 'rows/changed', 'consent/changed')
+DIAGNOSTICS = ContextVar('engine_diagnostics', default=None)
 
 
 class EngineFailure(Exception):
-    pass
+    def __init__(self, code, expected=None, received=None):
+        super().__init__(code)
+        self.expected, self.received = expected, received
 
 
 class EngineTimeout(EngineFailure):
     pass
+
+
+def rows_state(value):
+    return value if value in ROWS_STATES else 'unknown'
+
+
+def _object(value):
+    return value if isinstance(value, dict) else {}
+
+
+class EngineDiagnostics:
+    """Keep only fixed protocol labels and numeric metadata from synthetic runs."""
+
+    def __init__(self):
+        self.messages = deque(maxlen=5)
+        self.operation = None
+        self.case = None
+
+    def __enter__(self):
+        self.token = DIAGNOSTICS.set(self)
+        return self
+
+    def __exit__(self, *_):
+        DIAGNOSTICS.reset(self.token)
+
+    def frame(self, value):
+        message = _object(value)
+        if 'method' in message:
+            method = message['method']
+            summary = {'kind': 'notification', 'method': method if method in NOTIFICATIONS else 'unknown'}
+            envelope = _object(message.get('params'))
+        elif 'error' in message:
+            summary = {'kind': 'error'}
+            error = _object(message['error'])
+            if type(error.get('code')) is int:
+                summary['code'] = error['code']
+            envelope = _object(error.get('data'))
+        else:
+            summary = {'kind': 'result' if 'result' in message else 'invalid'}
+            envelope = _object(message.get('result'))
+        data = _object(envelope.get('data'))
+        for source, key in ((message, 'id'), (data, 'sequence')):
+            if type(source.get(key)) is int:
+                summary[key] = source[key]
+        projection = _object(data.get('projection'))
+        if 'rowsSummary' in projection:
+            summary['rowsState'] = rows_state(_object(projection['rowsSummary']).get('state'))
+        self.messages.append(summary)
+
+    def failure(self, exc):
+        timed_out = isinstance(exc, (EngineTimeout, subprocess.TimeoutExpired))
+        expected = 'operation completes'
+        received = 'deadline expired' if timed_out else 'operation failed'
+        if isinstance(exc, EngineFailure) and exc.expected is not None:
+            expected, received = exc.expected, exc.received
+        elif timed_out and self.operation is not None and isinstance(exc, EngineTimeout):
+            expected, received = 'matching reply', 'no matching reply'
+        report = {'outcome': 'timeout' if timed_out else 'fail',
+                  'errorCode': str(exc) if isinstance(exc, EngineFailure) else type(exc).__name__,
+                  'expected': expected, 'received': received, 'lastEngineMessages': list(self.messages)}
+        if self.case is not None:
+            report['case'] = self.case
+        if self.operation is not None:
+            report['operation'] = self.operation
+        return report
 
 
 def build_binary(repo, output, overlay=None):
@@ -109,6 +182,9 @@ class EngineProcess:
             raise EngineFailure('stderr-cleanup-unconfirmed')
 
     def send(self, id, method, params):
+        trace = DIAGNOSTICS.get()
+        if trace is not None:
+            trace.operation = method
         request = {'jsonrpc': '2.0', 'method': method, 'params': params}
         if id is not None:
             request['id'] = id
@@ -124,7 +200,7 @@ class EngineProcess:
                 while view:
                     remaining = deadline - time.monotonic()
                     if remaining <= 0 or not selector.select(remaining):
-                        raise EngineTimeout('input-deadline')
+                        raise EngineTimeout('input-deadline', 'request written', 'input pipe blocked')
                     written = self.process.stdin.write(view)
                     if written:
                         view = view[written:]
@@ -132,6 +208,9 @@ class EngineProcess:
             raise EngineFailure('input-pipe-closed') from exc
 
     def request(self, method, params=None, timeout=5):
+        trace = DIAGNOSTICS.get()
+        if trace is not None:
+            trace.operation = method
         self.counter += 1
         self.send(self.counter, method, {} if params is None else params)
         return self.response(self.counter, timeout)
@@ -173,12 +252,15 @@ class EngineProcess:
                                  parse_constant=lambda _: (_ for _ in ()).throw(EngineFailure('invalid-json-number')))
         except (ValueError, UnicodeError) as exc:
             raise EngineFailure('invalid-json-frame') from exc
+        trace = DIAGNOSTICS.get()
+        if trace is not None:
+            trace.frame(message)
         try:
             self._validate(message)
         except (KeyError, TypeError, AttributeError) as exc:
             raise EngineFailure('malformed-message-shape') from exc
-        if len(self.messages) >= 256:
-            raise EngineFailure('message-bound')
+        if len(self.messages) >= MAX_MESSAGES:
+            raise EngineFailure('message-bound', MAX_MESSAGES, len(self.messages) + 1)
         self.messages.append(message)
         return message
 
@@ -227,10 +309,10 @@ class EngineProcess:
                 raise EngineFailure('duplicate-row-identity')
             sequence = data.get('sequence')
             if type(sequence) is not int or sequence < self.sequence:
-                raise EngineFailure('sequence-regressed')
+                raise EngineFailure('sequence-regressed', self.sequence, sequence if type(sequence) is int else 'invalid')
             if message.get('method') == 'rows/changed':
                 if sequence <= self.changed_sequence:
-                    raise EngineFailure('notification-sequence-not-increasing')
+                    raise EngineFailure('notification-sequence-not-increasing', self.changed_sequence + 1, sequence)
                 self.changed_sequence = sequence
             self.sequence = sequence
             if envelope['consentGeneration'] < self.floor:
@@ -265,7 +347,7 @@ class EngineProcess:
         try:
             result = self.process.wait(timeout=timeout)
         except subprocess.TimeoutExpired as exc:
-            raise EngineTimeout('process-deadline') from exc
+            raise EngineTimeout('process-deadline', 'engine exit', 'engine still running') from exc
         self.stderr_thread.join(timeout=2)
         if self.stderr_bytes:
             raise EngineFailure('unexpected-stderr')

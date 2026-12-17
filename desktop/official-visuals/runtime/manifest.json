@@ -14883,6 +14883,30 @@
         "height": 144
       },
       "scale": 3
+    },
+    {
+      "file": "porthole-3d/README.md",
+      "kind": "notice",
+      "sha256": "f2b8785416c412a43bb9bc4eaae5cdd952ae6174f5cf5936eb6299c3b5d414af",
+      "bytes": 2762,
+      "license": "LicenseRef-ModelPlan-Visuals-1.0",
+      "size": null
+    },
+    {
+      "file": "porthole-3d/manifest.json",
+      "kind": "porthole-3d-manifest",
+      "sha256": "bb2c6d69dcd8212c786f14d28bd0be500efe29b18887dfb1fb6f068c93bb6049",
+      "bytes": 1091,
+      "license": "LicenseRef-ModelPlan-Visuals-1.0",
+      "size": null
+    },
+    {
+      "file": "porthole-3d/porthole-fleet.bin",
+      "kind": "porthole-3d-geometry",
+      "sha256": "310ecb5d9642c5d7480d9323cf55b2028ab8a7981db34201ba3399344fe0ddc1",
+      "bytes": 584280,
+      "license": "LicenseRef-ModelPlan-Visuals-1.0",
+      "size": null
     }
   ],
   "baselines": [

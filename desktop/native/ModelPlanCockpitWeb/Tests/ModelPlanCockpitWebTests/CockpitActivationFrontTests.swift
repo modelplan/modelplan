@@ -53,6 +53,27 @@ import XCTest
     XCTAssertEqual(activations, 1, "already active: nothing more")
   }
 
+  /// ghglm-1636-1 (D635): Bring Cockpit Back from the icon menu, with another app frontmost over a shown cockpit
+  /// (attached or detached), activates the app once; already active, nothing more.
+  func testBringCockpitBackActivatesInactiveApp() throws {
+    guard NSScreen.main != nil else { throw XCTSkip("needs a display") }
+    for detached in [false, true] {
+      let session = CockpitShellSession(); session.detached = detached
+      let page = try page(session: session, click: nil)
+      defer { page.discard() }
+      var active = false, activations = 0
+      page.verificationApplicationActive = { active }
+      page.verificationActivateApplication = { active = true; activations += 1 }
+      page.prewarm(); detachSyntheticLoad(page)
+      page.open()
+      active = false; activations = 0
+      page.bringCockpitBack()
+      XCTAssertEqual(activations, 1, "Bring Cockpit Back (detached: \(detached)) activates the inactive app")
+      page.bringCockpitBack()
+      XCTAssertEqual(activations, 1, "already active: nothing more")
+    }
+  }
+
   /// b9-owner-81 (owner correction): the cockpit was closed, another app is frontmost, and the menu bar icon opens it:
   /// the open activates the app before ordering the window front, attached or detached, like the red button's press.
   func testColdOpenWhileAnotherAppIsActiveActivatesBeforeFront() throws {

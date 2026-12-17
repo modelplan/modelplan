@@ -125,6 +125,12 @@ public enum EngineDeadlineFacts {
             include(row.expiresAt)
             for account in accounts {
                 include(account.freshUntil)
+                // Q1 (windowDeadlinesV1): an earlier next change may wake the host before either a window or the wallet expires.
+                if let change = EngineResetTimestampContract.date(account.nextChangeAt) { includeDate(change) }
+                if let until = EngineResetTimestampContract.date(account.credits?.displayUntil) { includeDate(until) }
+                for window in account.windows {
+                    if let until = EngineResetTimestampContract.date(window.displayUntil) { includeDate(until) }
+                }
                 for window in account.windows where window.current {
                     include(window.validUntil)
                     if window.resetsAt != nil { include(window.resetsAt) }
@@ -177,6 +183,9 @@ public enum EngineDeadlineFacts {
     public private(set) var verifiedWindows: [EngineVerifiedWindow] = []
     public private(set) var retainedWindows: [EngineRetainedWindow] = []
     /// WP-06 hook: the estimated cost text for a member's today row ("≈$10.2"). Unset in WP-15, so no ≈$ is shown yet.
+    /// D544: the ring basis (and budget) the user chose for an API account, by member ID. Default: the observed
+    /// baseline (Pulse BalanceBasis.default); Settings supplies the stored choice.
+    public var apiBalanceBasis: (String) -> (basis: APIBalanceBasis, budget: Double?) = { _ in (APIBalanceBasis.default, nil) }
     public var todayCost: ((String) -> String?)?
     /// Master spec §2.1 / DOCK-3.8-51 (D474, C23): a verified subscription's today figures from `cost.daily` (total tokens,
     /// priced + unpriced, and the ≈$ text when any usage is priced); nil without a cost section. Keyed by subscription ref.
@@ -184,6 +193,7 @@ public enum EngineDeadlineFacts {
     /// Consumers must discard session placement and scope for these members on every refresh.
     public private(set) var memberInstability:[String:Bool] = [:]
     public var language="en"
+    var teWidgetEnabled = false
     /// D466 / DOCK-3.7-05: the shared news clock (also handed to the Dock host, which records looks). Every refresh ticks
     /// it with the items drawn; an item it retired is left out of the dot, the card block and the alert row alike.
     public var newsClock = DockNewsClockStore()
@@ -199,6 +209,38 @@ public enum EngineDeadlineFacts {
     /// an announcement already confirmed gives way to its confirmation; a confirmed direct reset whose window reading
     /// has restarted is no longer news (macrev2-1289-4, DOCK-3.7-03; a banked reset never is); a retired item is filtered
     /// out before the newest is chosen (macrev2-1289-2), so a still-live older event takes the slot.
+    /// 12-03 design: what this Mac's own reading lets the confirmed card say. No value now: it cannot be read; a kept, stale or
+    /// expired value: out of date; otherwise the reading either shows the change or does not yet.
+    /// 12-03 design: the reserve counts this Mac read, per member, while the member is on screen (a member that leaves the
+    /// display, as after a consent change or Forget, loses its readings on the next pass). A banked reset counts as arrived
+    /// only when a count read at or after the confirmation exceeds the latest count read before it (never from the
+    /// confirmation alone, never without a baseline). Independent of the direct-reset dot-retirement predicate.
+    private var reserveReadings: [String: [(count: Int, at: Date)]] = [:]
+    nonisolated static func reserveRose(_ readings: [(count: Int, at: Date)], confirmedAt: Date) -> Bool {
+        guard let baseline = readings.last(where: { $0.at < confirmedAt }),
+              let latest = readings.last(where: { $0.at >= confirmedAt }) else { return false }
+        return latest.count > baseline.count
+    }
+    private func noteReserveReadings(_ members: [EngineAccountMember]) {
+        let present = Set(members.map(\.id))
+        reserveReadings = reserveReadings.filter { present.contains($0.key) }
+        for member in members {
+            guard member.account.valueState == .current, let facts = member.account.resetCards, facts.state == .complete,
+                  !facts.truncated, let count = facts.count, let at = date(member.account.observedAt) else { continue }
+            var list = reserveReadings[member.id] ?? []
+            if let last = list.last, last.at >= at { continue }
+            list.append((count, at)); if list.count > 32 { list.removeFirst() }
+            reserveReadings[member.id] = list
+        }
+    }
+
+    static func resetReading(account: RowsAccount, rowFresh: Bool, rose: Bool, now: Date) -> EngineResetEventWording.Reading {
+        guard account.valueState == .current || account.valueState == .retained else { return .unreadable }
+        let expired = EngineResetTimestampContract.date(account.freshUntil).map { now >= $0 } ?? false
+        if account.valueState == .retained || !rowFresh || expired { return .stale }
+        return rose ? .observed : .notSeen
+    }
+
     static func newsEvent(_ events: [EngineResetEvent], account: RowsAccount, clock: DockNewsClockStore, at now: Date) -> EngineResetEvent? {
         let confirmedIDs = Set(events.filter { $0.status == "confirmed" }.compactMap(\.confirms))
         return events.filter { event in
@@ -244,6 +286,8 @@ public enum EngineDeadlineFacts {
     func bindDockMenuTracking(_ host: StaticDockPreviewHost) { liveMenus.watch(host) }
     func scrubInvalidatedMenus() { if source.dockContent.status == .cleared { liveMenus.scrubAll() } }
     public let source: EngineDockMenuProvider
+    /// D661a: what each subscription's dial showed last. Per provider, so two providers never share a hold.
+    private let windowMemories = DockWindowSelectionMemories()
     public init(source: EngineDockMenuProvider) { self.source = source }
     public func makeContentAndDeadline(_ context: DockContentContext) -> EngineContentAndDeadline {
         project(context)
@@ -256,6 +300,7 @@ public enum EngineDeadlineFacts {
         var inputs: [DockInstrumentInput] = []
         var reasons: [String: DockContentRow] = [:]
         let members=EngineAccountMemberCatalogue(rows:value.dockRows).members
+        noteReserveReadings(members)
         let passWindows = value.status == .ready ? verifiedWindowFacts(members, now: context.now) : []
         let passInstability=Dictionary(uniqueKeysWithValues:members.map { ($0.id,!$0.isStable) })
         let events:[EngineResetEvent]
@@ -278,13 +323,6 @@ public enum EngineDeadlineFacts {
             keptBoundaries.append(kept.until)
             if let dims = DockStaleRule.dimsAt(observedAt: kept.observedAt, now: context.now) { keptBoundaries.append(dims) }
         }
-        if let soonest = keptBoundaries.filter({ $0 > context.now }).min() {
-            switch passDeadline {
-            case .scheduled(let date, let unknown): passDeadline = .scheduled(min(date, soonest), hasUnknownDeadline: unknown)
-            case .unknown: passDeadline = .scheduled(soonest, hasUnknownDeadline: true)
-            case .none: passDeadline = .scheduled(soonest, hasUnknownDeadline: false)
-            }
-        }
         var passSignals:[DockSubscriptionSignal] = []
         var passNewsKeys:[String] = []
         var passSeen:[(key:String,durable:Bool)] = []
@@ -292,15 +330,30 @@ public enum EngineDeadlineFacts {
         for member in members {
             let row=member.row
             var input = makeInput(member, now: context.now)
+            // D661 / D661a: the hold memory rides on the input, but nothing opts in here (ruling 1646b). Only the widget
+            // dial does, through `forWidgetDial()`; menu, console and the rest keep the least-remaining pick.
+            input.selectionMemory = windowMemories.memory(for: member.id)
             input.fullWindowIDs = fullWindowIDs(member, forecasts: value.forecasts)
             // Decision 3: a good reading now (current or kept) records the member; one never read on this Mac has no
             // ring (Settings and the grey line carry it). A numbered fallback is remembered for this session only.
-            let goodNow = value.status == .ready && (member.account.valueState == .current || member.account.valueState == .retained)
+            let hasReading = member.account.valueState == .current || member.account.valueState == .retained
+            let goodNow = value.status == .ready && hasReading
             if goodNow { passSeen.append((member.id, member.isStable)) }
-            // b8-owner-61 (cockpit members.ts seenMember): the engine's established ZCode placeholder (no reading now,
-            // route unknown) was read on this Mac by proof, so it keeps its ring even when its key is a session fallback.
+            // b8-owner-61: the engine proves that this unavailable ZCode subscription was previously read on this Mac.
             let establishedPlaceholder = member.rowID == "zai" && member.account.route.rawValue == "unknown" &&
-                member.account.valueState != .current && member.account.valueState != .retained
+                member.account.valueState == .none
+            if teWidgetEnabled {
+                let needsConsent = row.consent == .denied || row.consent == .unset || row.state == .needsConsent ||
+                    row.reason.code.rawValue == "consent_changed"
+                let lastFailure = member.account.lastFailure?.code.rawValue
+                let unreadable = row.state == .failed || row.state == .needsAction || row.state == .needsKeychain ||
+                    (lastFailure != nil && lastFailure != "ok")
+                // Older snapshots can still mark an admitted reading "off" with a successful reason.
+                // The account keeps its slot; makeInput still checks whether its quota is current.
+                let inactive = row.state == .off && (row.reason.code.rawValue != "ok" || !hasReading)
+                if needsConsent || inactive || row.state == .unsupported ||
+                    (unreadable && !hasReading && !establishedPlaceholder) { continue }
+            }
             if let seen = seenSubscriptions, value.status == .ready, !seen.shows(member.id, goodNow: goodNow || establishedPlaceholder) { continue }
             inputs.append(input)
             let message = message(row, now: context.now)
@@ -365,10 +418,9 @@ public enum EngineDeadlineFacts {
                 if !isNews && event.status == "announced" { cardOnlyEventID = event.id }
                 // A confirmed banked reset says only what the public message says until this Mac's inventory shows it.
                 // macrev2-1586-4: the same wording during and after the dot; the count is unverified until local evidence.
-                let unverifiedCredit = event.status == "confirmed" && event.isResetCredit
-                reserve.append(.init(id: "reset-event:" + event.id + ":" + event.status, kind: .notice,
+                        reserve.append(.init(id: "reset-event:" + event.id + ":" + event.status, kind: .notice,
                     label: wording.label(event), value: wording.title(event, now: context.now),
-                    detail: unverifiedCredit ? wording.bankedUnverifiedDetail() : wording.detail(event, rose: signal.reset?.readingRetiresDot == true, now: context.now),
+                    detail: wording.detail(event, reading: Self.resetReading(account: account, rowFresh: row.state == .fresh, rose: signal.reset?.readingRetiresDot == true || (event.isResetCredit && event.status == "confirmed" && Self.reserveRose(reserveReadings[member.id] ?? [], confirmedAt: event.confirmedAt ?? event.publishedAt)), now: context.now), now: context.now),
                     // D466: the state is a dot and a word: hollow = announced, solid = confirmed (one rule on every surface).
                     pill: event.status == "confirmed" ? (english ? (isNews ? "● Confirmed" : "Confirmed") : (isNews ? "● 已确认" : "已确认"))
                         : pending ? (english ? "Pending" : "待确认")
@@ -379,7 +431,7 @@ public enum EngineDeadlineFacts {
             if let resetCount { reserve.append(resetCount.row) }
             if (row.consent == .allowed || row.consent == .implicit || row.consent == .notRequired),
                account.valueState == .current || account.valueState == .retained,
-               let credits=account.credits,let balance=credits.balance,balance.isFinite,balance >= 0 {
+               let credits = displayableCredits(account, now: context.now), let balance = credits.balance, balance.isFinite, balance >= 0 {
                 let lastKnown = account.valueState == .retained || row.state != .fresh ||
                     (date(row.expiresAt).map { context.now >= $0 } ?? false) ||
                     (date(account.freshUntil).map { context.now >= $0 } ?? false)
@@ -395,6 +447,17 @@ public enum EngineDeadlineFacts {
                     case .missing,.invalid: number=nil
                     }
                     if let number { reserve.append(.init(id:"credits",kind:.reserve,label:english ? "Reserve":"储备",value:number+(english ? " credits":" 点数"),detail:reserveDetail(),hint:"credits")) }
+                case "money" where account.kind == .api:
+                    // D544: the balance with the basis it is measured against ("观测基准 ¥60.00 · 剩余 60%"); the
+                    // ring shows the same fraction. Balance only, or no denominator yet: just the money.
+                    let money = Self.apiMoneyText(credits, balance, english: english)
+                    let choice = apiBalanceBasis(member.id)
+                    let denominator = choice.basis == .observedBaseline ? credits.baseline : choice.basis == .budget ? choice.budget : nil
+                    var detail = ""
+                    if let denominator, let fraction = APIBalanceRing.remainingFraction(balance: balance, basis: choice.basis, budget: choice.budget, baseline: credits.baseline) {
+                        detail = APIBalanceRing.basisLine(basis: choice.basis, denominatorText: Self.apiMoneyText(credits, denominator, english: english), remainingFraction: fraction, english: english)
+                    }
+                    reserve.append(.init(id:"credits",kind:.reserve,label:english ? "Balance":"余额",value:money,detail:reserveDetail(detail),hint:"money"))
                 case "money":
                     // G3-103 follow-up: a reader that reports its currency (Grok: USD) shows it; only a balance
                     // without one keeps the "currency not reported" note.
@@ -416,7 +479,7 @@ public enum EngineDeadlineFacts {
             }
             // D228/D233: a reading with a balance but no usage percentage needs no action, so the shared cause
             // table's sentence is only a small grey footnote at the bottom of the card (no fix line, no button).
-            if row.reason.code == .usageNotReported,
+            if row.reason.code == .usageNotReported, account.kind != .api,
                let entry = ReaderCauseTable.entry(code: "usage_not_reported", tool: row.id, toolName: member.name(english: english)) {
                 reserve.append(.init(id: "usage-not-reported", kind: .footnote, label: "", value: entry.reason.value(english ? .english : .chinese)))
             }
@@ -481,12 +544,13 @@ public enum EngineDeadlineFacts {
                 default: nextStepText = rung.action.value(language)
                 }
             }
-            let planName: String = account.plan.name.map { text($0) } ?? ""
+            // D544: an API account's plan line says how it is paid ("API · 按量付费"), never a subscription plan.
+            let planName: String = account.kind == .api ? APIBalanceRing.planLine(english: english) : account.plan.name.map { text($0) } ?? ""
             // The kept card item carries the same sources as the news item did (original, official, AIHot).
             let linkList = (preferred ?? cardShownEvent).map(resetEventLinks) ?? []
             var presentation = DockContentRow(input: input, reason: reasonText, nextStep: nextStepText,
                 originalObservedAt: date(account.observedAt), plan: planName,
-                sourceName: sourceName(account.route), resetTimes: resets, windowDescriptions: descriptions,
+                sourceName: Self.sourceName(account, tool: row.id, english: english), resetTimes: resets, windowDescriptions: descriptions,
                 additionalRows: reserve, resetCountExpiry: resetCount?.expiry, links: linkList,
                 windowObservations: observations, cardReadingState: cardState,
                 runOutTimes: runOutTimes(member, forecasts: value.forecasts, now: context.now),
@@ -545,23 +609,39 @@ public enum EngineDeadlineFacts {
             }
             var planName: String = member.account.plan.name.map { text($0) } ?? ""
             // S9: "only the balance is shown" (usage_not_reported) holds on the Settings line too.
-            if settingsOnlyIDs.contains(member.id), let balance = settingsBalance(member.account) {
+            if settingsOnlyIDs.contains(member.id), let credits = displayableCredits(member.account, now: context.now),
+               let balance = settingsBalance(credits) {
                 planName = planName.isEmpty ? balance : planName + " · " + balance
+                if let until = date(credits.displayUntil) { keptBoundaries.append(until) }
             }
             return SettingsSubscription(id: member.id,
                 name: .init(member.name(english: true), member.name(english: false)),
                 plan: planName, vendor: member.row.vendorKey ?? "",
                 source: sourceState(member, now: context.now), isUnstable: !member.isStable,
-                causeCode: causeCode, tool: member.row.id)
+                causeCode: causeCode, tool: member.row.id, readRoute: member.account.route,
+                observedAt: date(member.account.observedAt), payAsYouGo: member.account.kind == .api)
         }
         // SET-9-42: a reader that failed before any account or reading exists has no Dock member, yet its tool
         // still owns a Settings row carrying the cause. Build those rows from the Settings surface, not the Dock.
         let accountless: [SettingsSubscription] = value.settingsRows.compactMap { row in
             guard row.accounts.isEmpty, !memberRows.contains(row.id),
-                  row.state == .failed || row.state == .needsAction || row.state == .needsKeychain else { return nil }
+                  row.state == .failed || row.state == .needsAction || row.state == .needsKeychain || row.state == .unsupported else { return nil }
             let authorized = row.consent == .allowed || row.consent == .implicit || row.consent == .notRequired
             return SettingsSubscription(id: row.id, name: .init(row.name.en, row.name.zh), vendor: row.vendorKey ?? row.id,
                 source: authorized ? .unavailable : .denied, isUnstable: true, causeCode: message(row, now: context.now).0.code.rawValue)
+        }
+        if teWidgetEnabled {
+            let readTimes = passWindows.compactMap { fact in
+                reasons[fact.memberID]?.cardObservedAt(selectedWindowID: fact.windowID)
+            } + passRetained.map(\.observedAt)
+            keptBoundaries += readTimes.map { $0.addingTimeInterval(600) }
+        }
+        if let soonest = keptBoundaries.filter({ $0 > context.now }).min() {
+            switch passDeadline {
+            case .scheduled(let date, let unknown): passDeadline = .scheduled(min(date, soonest), hasUnknownDeadline: unknown)
+            case .unknown: passDeadline = .scheduled(soonest, hasUnknownDeadline: true)
+            case .none: passDeadline = .scheduled(soonest, hasUnknownDeadline: false)
+            }
         }
         let content = DockContent(snapshot: .init(inputs: inputs, subscriptions: subscriptions + accountless,presentationRows: reasons),
                      menuStatusLines: lines.isEmpty ? [status] : lines, emptyText: status, signals:passSignals)
@@ -590,11 +670,12 @@ public enum EngineDeadlineFacts {
         return DockTodayRow.make(label: WidgetCardText.today.value(language), cost: cost,
                                  tokens: tokens, running: running, tokensPerSecond: today?.generationTps)
     }
-    /// D507 step 3: the current windows of this verified subscription the producer calls full (a limit that may run over).
+    /// AUD-07: the row can carry an overage fact directly. Older producers supply a subscription-scoped forecast.
     private func fullWindowIDs(_ member: EngineAccountMember, forecasts: [WireCockpitForecast]) -> Set<String> {
-        guard let ref = member.subscriptionRef, member.isStable, member.id == ref, member.account.valueState == .current,
+        guard member.account.valueState == .current,
               member.row.consent == .allowed || member.row.consent == .implicit || member.row.consent == .notRequired else { return [] }
-        var result = Set<String>()
+        var result = Set(member.account.windows.filter { $0.current && $0.full == true }.map(\.id))
+        guard let ref = member.subscriptionRef, member.isStable, member.id == ref else { return result }
         for forecast in forecasts where forecast.source == member.row.id && forecast.subscriptionRef == ref && forecast.pace == .full {
             if let window = member.account.windows.first(where: { $0.id == forecast.windowId && $0.current }) { result.insert(window.id) }
         }
@@ -636,7 +717,8 @@ public enum EngineDeadlineFacts {
         // macrevb-1051-1: only a producer-stated reset ends a kept reading. A guessed end (reading time plus duration) can
         // outlive the real reset by hours when the reading was taken near the window's end, so no reset means no kept value.
         guard let reset = date(window.resetsAt) else { return nil }
-        let until = reset
+        // Q1: the engine's display deadline (reset, or 24 h after this window's own reading) ends a kept value too.
+        let until = date(window.displayUntil).map { min($0, reset) } ?? reset
         guard until.timeIntervalSinceReferenceDate.isFinite, until > now else { return nil }
         return .init(memberID: member.id, windowID: window.id, remainingPercent: percent, resetsAt: reset, observedAt: observed, until: until)
     }
@@ -668,10 +750,18 @@ public enum EngineDeadlineFacts {
                 date(facts.earliestExpiresAt))
     }
 
+    /// D544: an API account's money in its reported currency ("¥36.00"); without a currency, the grouped number.
+    static func apiMoneyText(_ credits: RowsCredits, _ value: Double, english: Bool) -> String {
+        if let code = credits.currency, let money = M5CreditsDisplayFormat.currencyText(value, code: code, english: english) { return money }
+        return M5CreditsDisplayFormat.moneyText(value, english: english)
+    }
+    private func displayableCredits(_ account: RowsAccount, now: Date) -> RowsCredits? {
+        guard let credits = account.credits, date(credits.displayUntil).map({ now < $0 }) ?? true else { return nil }
+        return credits
+    }
     /// S9: a reported money balance for a Settings-only line ("$0.00"); nil without a finite money balance.
-    private func settingsBalance(_ account: RowsAccount) -> String? {
-        guard let credits = account.credits, let balance = credits.balance, balance.isFinite, balance >= 0,
-              credits.unit == "money" else { return nil }
+    private func settingsBalance(_ credits: RowsCredits) -> String? {
+        guard let balance = credits.balance, balance.isFinite, balance >= 0, credits.unit == "money" else { return nil }
         if let code = credits.currency, let money = M5CreditsDisplayFormat.currencyText(balance, code: code, english: english) { return money }
         return M5CreditsDisplayFormat.moneyText(balance, english: english)
     }
@@ -732,6 +822,15 @@ public enum EngineDeadlineFacts {
     }
     private func sourceName(_ route:RowsRoute) -> String {
         Self.sourceName(route, english: english)
+    }
+    /// The account's source label: the route's name, or the finer lane when the reading names one (D563; Token Monitor
+    /// connectionPresentation.js:sourceForReading lets `sourceDetail` win over `source`). Antigravity's CLI is named by its
+    /// program, "agy", as Pulse does (UsageRoute.swift: `antigravityCLI` -> "agy"), in both languages.
+    static func sourceName(_ account: RowsAccount, tool: String, english: Bool) -> String {
+        if account.sourceDetail == .cli {
+            return tool == "antigravity" ? "agy CLI" : (english ? "Tool CLI" : "工具命令行")
+        }
+        return sourceName(account.route, english: english)
     }
     static func sourceName(_ route: RowsRoute, english: Bool) -> String {
         switch route {
@@ -814,6 +913,8 @@ public enum EngineDeadlineFacts {
         // D42: most catalogue rows carry no vendor key; their tool ID names the mark.
         input.vendorResourceKey = row.vendorKey.flatMap { $0.isEmpty ? nil : $0 } ?? row.id
         input.duplicateAccountTag=member.duplicateTag
+        // D661a: the window tag follows the interface language. Only the widget dial opts into the binding-window choice, through forWidgetDial() (ruling 1646b).
+        input.englishLabels=english
         // A non-fresh row remains non-fresh. The Dock model currently cannot
         // display a current weekly window while its overall input is non-fresh.
         let authorized = row.consent == .allowed || row.consent == .implicit || row.consent == .notRequired
@@ -862,11 +963,26 @@ public enum EngineDeadlineFacts {
             let a=left.remainingPercent ?? .infinity,b=right.remainingPercent ?? .infinity
             return a == b ? left.id < right.id:a < b
         }
+        // D544: an API account has no quota window; its one ring is the balance against the chosen basis, with no
+        // reset or time dots (no resetsAt, no duration). With no denominator the readout is the money itself.
+        let credits = displayableCredits(account, now: now)
+        var apiBalance = false
+        if account.kind == .api, accountCurrent, let credits, let balance = credits.balance, balance.isFinite, balance >= 0 {
+            apiBalance = true
+            input.balanceReadout = Self.apiMoneyText(credits, balance, english: english)
+            let choice = apiBalanceBasis(member.id)
+            if let fraction = APIBalanceRing.remainingFraction(balance: balance, basis: choice.basis, budget: choice.budget, baseline: credits.baseline) {
+                var ring = DockQuotaWindowInput(id: DockInstrumentProjection.apiBalanceWindowID, period: .other, label: APIBalanceRing.ringLabel(basis: choice.basis, english: english),
+                    remainingPercent: (fraction * 100).rounded(), resetsAt: nil, durationSeconds: nil)
+                ring.showsCardRow = false
+                input.windows.append(ring)
+            }
+        }
         // D228: a current balance-only reading (Grok's X Subscription: a balance, no usage percentage) is a
         // successful read. Its quota stays unknown ("--"), but the card is not presented as a failed one.
-        let balanceOnly = accountCurrent && row.reason.code == .usageNotReported && account.credits?.balance != nil &&
+        let balanceOnly = accountCurrent && row.reason.code == .usageNotReported && credits?.balance != nil &&
             input.windows.allSatisfy { $0.remainingPercent == nil }
-        input.dataState = currentReading || balanceOnly ? .fresh : keptReading ? .stale : .unavailable
+        input.dataState = currentReading || balanceOnly || apiBalance ? .fresh : keptReading ? .stale : .unavailable
         if source.dockContent.status == .ready, accountCurrent, member.isStable, let ref=member.subscriptionRef {
             let admitted=(account.activity ?? []).compactMap { activity -> Date? in
                 guard activity.bindingVerified, activity.subscriptionRef == ref,

@@ -204,6 +204,23 @@ const (
 	RouteUnknown        Route = "unknown"
 )
 
+// SourceDetail is the finer lane inside a route, for the label only (Token Monitor@9c63e554
+// connectionPresentation.js:sourceForReading: `source` plus `sourceDetail`). It never takes part in an
+// account's identity: members stay keyed by row and route.
+type SourceDetail string
+
+const (
+	// SourceDetailCLI: the tool's own command-line program answered (Antigravity: `agy usage --json`, D563).
+	SourceDetailCLI SourceDetail = "cli"
+)
+
+func safeSourceDetail(detail SourceDetail) SourceDetail {
+	if detail == SourceDetailCLI {
+		return detail
+	}
+	return ""
+}
+
 func safeRoute(route Route) Route {
 	switch route {
 	case RouteSavedLoginAPI, RouteRuntimeRPC, RouteLocalLog, RouteAPIKeyAPI,
@@ -214,6 +231,26 @@ func safeRoute(route Route) Route {
 	}
 }
 
+// AccountKind (D544) says how an account is paid for. Absent (the engine omits it) or "subscription"
+// means a subscription with quota windows (every account before D544); "api" is a prepaid pay-as-you-go API account (DeepSeek, D543):
+// money only, never a quota window, a reset or reset cards. Sent only to clients that declare
+// apiAccountsV1, so an older app keeps reading the account as a plain balance.
+type AccountKind string
+
+const (
+	AccountKindSubscription AccountKind = "subscription"
+	AccountKindAPI          AccountKind = "api"
+)
+
+// DisplayEnd (Q1, D726) names the clock that ends a window's display: the window's own reset, or the
+// retention ceiling after its own observation (24 hours), whichever comes first. A tie is a reset.
+type DisplayEnd string
+
+const (
+	DisplayEndReset     DisplayEnd = "reset"
+	DisplayEndRetention DisplayEnd = "retention"
+)
+
 type WindowSource string
 
 const (
@@ -222,4 +259,17 @@ const (
 	WindowSourceSavedLogin   WindowSource = "saved_login"
 	WindowSourceAPIKey       WindowSource = "api_key"
 	WindowSourceOther        WindowSource = "other"
+)
+
+// QuotaState is the verdict, in priority order. QuotaStateNone is outside §7.4: no reading yet and nothing failed.
+type QuotaState string
+
+const (
+	QuotaStateConsent QuotaState = "consent"
+	QuotaStateFailed  QuotaState = "failed"
+	QuotaStateStale   QuotaState = "stale" // old, or an estimate that cannot be trusted
+	QuotaStateUsedUp  QuotaState = "used_up"
+	QuotaStateRunsOut QuotaState = "runs_out" // trusted: before its reset
+	QuotaStateNormal  QuotaState = "normal"
+	QuotaStateNone    QuotaState = "none"
 )

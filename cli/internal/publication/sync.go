@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/digest"
+	"github.com/modelplan/modelplan/cli/internal/netproxy"
 	"github.com/modelplan/modelplan/cli/internal/store"
 )
 
@@ -62,6 +63,8 @@ type Client struct {
 	Now       func() time.Time
 	// Jitter draws independent delays in [0, 60s]; tests may inject a source.
 	Jitter func() time.Duration
+	// ProxySource is netproxy's status source; it only tells a PAC failure from a plain network failure.
+	ProxySource func() string
 	// NoCheckDelay suppresses the pre-request delay for explicit user syncs.
 	// The interval still applies unless Sync is forced.
 	NoCheckDelay bool
@@ -90,6 +93,7 @@ func New(base string, st *store.Store, version string) (*Client, error) {
 		Now:           time.Now,
 		ForceInterval: forceIntervalDefault,
 		Jitter:        func() time.Duration { return time.Duration(rand.Int64N(int64(maxCheckJitter) + 1)) },
+		ProxySource:   func() string { return netproxy.Default.Status().Source },
 		wait:          waitForCheck,
 	}, nil
 }
@@ -288,9 +292,10 @@ func (c *Client) Sync(ctx context.Context, force bool) (Result, error) {
 	if err != nil {
 		// A failed source never costs another source's verified publication or schedule: its attempt
 		// and backoff are recorded in its own state only (mergeState keeps the displayed one).
-		st.LastError = err.Error()
+		st.LastError = Class(err, c.ProxySource())
 		st.Failures++
 		st.NextCheckAt = now.Add(c.failureWait(st, err, now))
+		err = &syncError{st.LastError, err}
 	} else {
 		st.LastError = ""
 		st.Failures = 0
@@ -389,12 +394,15 @@ func ResetPending(s *store.Store, st store.State, now time.Time) bool {
 	if err != nil || sum(b) != st.ComponentHash {
 		return false
 	}
-	var o struct {
-		Data struct {
-			Resets []json.RawMessage `json:"resets"`
-		} `json:"data"`
+	// The same decode path as the digest: a schemaVersion 2 body carries its resets inside the record table.
+	data, err := digest.ClientData(b)
+	if err != nil {
+		return false
 	}
-	return json.Unmarshal(b, &o) == nil && HasPendingReset(o.Data.Resets, now)
+	var o struct {
+		Resets []json.RawMessage `json:"resets"`
+	}
+	return json.Unmarshal(data, &o) == nil && HasPendingReset(o.Resets, now)
 }
 
 // failureWait is the delay before the next unforced check after n consecutive failures:
@@ -460,8 +468,9 @@ func HasPendingReset(resets []json.RawMessage, now time.Time) bool {
 		Confirms    string    `json:"confirms"`
 		PublishedAt time.Time `json:"publishedAt"`
 		Schedule    *struct {
-			From    time.Time `json:"from"`
-			Through time.Time `json:"through"`
+			Precision string    `json:"precision"`
+			From      time.Time `json:"from"`
+			Through   time.Time `json:"through"`
 		} `json:"schedule"`
 	}
 	var announced []record
@@ -491,6 +500,11 @@ func HasPendingReset(resets []json.RawMessage, now time.Time) bool {
 				end = r.Schedule.From
 			}
 			if !end.IsZero() {
+				// A date-only marker denotes the whole final calendar day (resetevents.scheduleEnd), so the
+				// awaiting-confirmation day starts when that day ends, not at its midnight marker.
+				if r.Schedule.Precision == "date" {
+					end = end.AddDate(0, 0, 1)
+				}
 				until = end.Add(awaitingConfirmation)
 			}
 		} else if !r.PublishedAt.IsZero() {
@@ -587,7 +601,7 @@ func (c *Client) sync(ctx context.Context, st *store.State, displayed bool, keep
 
 	name := digest.ComponentClient
 	comp, ok := m.Components[name]
-	if !ok || comp.SchemaVersion != 1 || !hashRe.MatchString(comp.Hash) || comp.Bytes < 2 || comp.Bytes > maxObjectBytes {
+	if !ok || (comp.SchemaVersion != 1 && comp.SchemaVersion != 2) || !hashRe.MatchString(comp.Hash) || comp.Bytes < 2 || comp.Bytes > maxObjectBytes {
 		return Result{}, errors.New("manifest: no supported client component")
 	}
 	ob, err := c.Store.Object(comp.Hash)
@@ -681,6 +695,7 @@ func loadOwn(s *store.Store, st store.State, displayed bool) (*digest.Digest, er
 		return nil, err
 	}
 	d.PublicationID, d.PublishedAt = m.PublicationID, m.PublishedAt
+	d.CheckedAt = st.CheckedAt
 	return d, nil
 }
 
@@ -703,7 +718,7 @@ func (c *Client) getLimit(ctx context.Context, path, etag string, budget int64) 
 		if ctx.Err() != nil {
 			return nil, "", 0, ctx.Err()
 		}
-		return nil, "", 0, errors.New("publication request failed")
+		return nil, "", 0, classifyRequest(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotModified {
@@ -718,7 +733,10 @@ func (c *Client) getLimit(ctx context.Context, path, etag string, budget int64) 
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, budget+1))
 	if err != nil {
-		return nil, "", 0, err
+		if ctx.Err() != nil {
+			return nil, "", 0, ctx.Err()
+		}
+		return nil, "", 0, classifyRequest(err) // a dropped transfer is a network failure; the cause is not kept
 	}
 	if int64(len(b)) > budget {
 		return nil, "", 0, fmt.Errorf("GET %s: response too large", path)
@@ -756,7 +774,7 @@ func verify(m manifest, ob []byte) error {
 	}
 	for _, name := range []string{"methods", "registry", "models", "plans", "rules", "news", "calendar", "client"} {
 		r, ok := m.Components[name]
-		if !ok || (r.SchemaVersion != 1 && r.SchemaVersion != 2) || (name == "client" && r.SchemaVersion != 1) || !hashRe.MatchString(r.Hash) || r.Bytes < 2 || r.Bytes > 50000000 {
+		if !ok || (r.SchemaVersion != 1 && r.SchemaVersion != 2) || !hashRe.MatchString(r.Hash) || r.Bytes < 2 || r.Bytes > 50000000 {
 			return errors.New("manifest: invalid references")
 		}
 	}
@@ -777,10 +795,14 @@ func verify(m manifest, ob []byte) error {
 		return errors.New("client: hash or size mismatch")
 	}
 	var c struct {
-		Dependencies map[string]string `json:"dependencies"`
+		SchemaVersion int               `json:"schemaVersion"`
+		Dependencies  map[string]string `json:"dependencies"`
 	}
 	if err := json.Unmarshal(ob, &c); err != nil {
 		return err
+	}
+	if c.SchemaVersion != r.SchemaVersion { // 1: plain data; 2: record-packed data (digest.Parse expands it)
+		return errors.New("client: schema version differs from manifest")
 	}
 	if len(c.Dependencies) != 4 {
 		return errors.New("client: incompatible dependencies")

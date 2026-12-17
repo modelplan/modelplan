@@ -93,6 +93,31 @@ test('model prices are strict: positive input and output, non-null cache rates, 
   await verifyClientDigest(await publication(d => { delete model(d, id).price.cacheRead; delete model(d, id).price.cacheWrite; }));
 });
 
+test('pricesByProvider carries per-endpoint prices beside the default price, and is validated like price', async () => {
+  const id = 'opus';
+  const withMap = (edit = () => {}) => d => {
+    const p = model(d, id).price;
+    model(d, id).pricesByProvider = {zai: {...p, input: 1.4, output: 4.4, cacheRead: 0.26}, zhipuai: {...p}};
+    edit(model(d, id));
+  };
+  await verifyClientDigest(await publication(withMap()));
+  await rejects(withMap(m => { delete m.price; }), 'invalid_client_prices_by_provider');
+  await rejects(withMap(m => { m.pricesByProvider = {}; }), 'invalid_client_prices_by_provider');
+  // zod skips an own "__proto__" key in a record, so the provider-id check would never see it.
+  await rejects(withMap(m => { Object.defineProperty(m.pricesByProvider, '__proto__', {value: m.pricesByProvider.zai, enumerable: true, writable: true, configurable: true}); }), 'invalid_client_prices_by_provider');
+  for (const edit of [
+    m => { m.pricesByProvider.zai.input = 0; }, m => { m.pricesByProvider.zai.extra = 1; }, m => { m.pricesByProvider.zai.source = 'openrouter'; },
+    m => { m.pricesByProvider.Zai = m.pricesByProvider.zai; }, m => { m.pricesByProvider.zai = null; },
+  ]) await assert.rejects(async () => verifyClientDigest(await publication(withMap(edit))));
+  await rejects(d => {
+    d.projectionVersion = 'client-v1.5';
+    delete d.priceUnit; delete d.usageTrend;
+    for (const m of d.models) { delete m.small; delete m.price; delete m.evaluation; }
+    for (const t of d.speedTiers) delete t.apiPriceMultiplier;
+    model(d, id).pricesByProvider = {zai: JSON.parse(example).models[0].price};
+  }, 'invalid_client_v16_projection');
+});
+
 test('usageTrend keys are published models, every array covers the days, and it fits 8192 bytes', async () => {
   await rejects(d => { d.usageTrend.ranks['not-a-model'] = Array(d.usageTrend.days).fill(null); }, 'invalid_client_usage_trend');
   await rejects(d => { d.usageTrend.ranks[Object.keys(d.usageTrend.ranks)[0]].pop(); }, 'invalid_client_usage_trend');

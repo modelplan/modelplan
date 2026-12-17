@@ -2,6 +2,7 @@
 package diagnostics
 
 import (
+	"encoding/json"
 	"encoding/xml"
 	"io"
 	"os"
@@ -30,6 +31,8 @@ type Feedback struct {
 	ReaderMode      string   `json:"readerMode"`
 	EnabledScopes   []string `json:"enabledScopes"`
 	RecentErrors    []string `json:"recentErrors"`
+	// BlackBox: the reader black box, only as previewed by the owner (blackbox.Previewed), only when asked.
+	BlackBox json.RawMessage `json:"blackBox,omitempty"`
 }
 
 var safeVersionRE = regexp.MustCompile(`^[vV]?[0-9]{1,6}(?:\.[0-9]{1,6}){1,3}(?:-(?:dev|alpha|beta|rc)(?:[.-]?[0-9]{1,6})?)?$`)

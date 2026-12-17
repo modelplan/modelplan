@@ -59,11 +59,14 @@ func (s sharedCockpit) cockpitHistory(ctx context.Context, view appserver.View, 
 	now := cockpitHistoryNow()
 	var perf, live *speed.PerfView
 	var imported []speed.PerfRow
+	coverage, costFrom := map[string]string{}, map[string]string{}
+	var impLedger speed.ImportLedger
 	if s.cache != "" && len(allowed) != 0 {
 		ledger, ok := speed.LoadPerf(s.cache)
 		// Imported history (observed/imported.json) counts only for admitted sources, only before a
 		// source's first live day, and only while the file is readable.
-		impLedger, impOK := speed.LoadImported(s.cache)
+		var impOK bool
+		impLedger, impOK = speed.LoadImported(s.cache)
 		var impRows []speed.PerfRow
 		if impOK && !speed.Off() {
 			for _, r := range impLedger.Rows {
@@ -99,9 +102,22 @@ func (s sharedCockpit) cockpitHistory(ctx context.Context, view appserver.View, 
 		out.Sources = append(out.Sources, "local-history")
 		if perf != nil {
 			out.DailyFrom, out.Daily, out.Hourly = cockpitBuckets(*live, imported, allowed, now)
+			cleared := speed.LoadCleared(s.cache)
+			for source := range allowed {
+				if from := speed.SourceCoverageFrom(*live, impLedger, current, cleared, source); from != "" {
+					coverage[source] = from
+				}
+			}
 			out.Projects = cockpitProjects(perf.Projects(), projectLabels(), view.PublicModels)
-			out.Usage = cockpitUsage(*perf, allowed, projectLabels(), view.PublicModels, view.PublicSpeedTiers, view.PublicMultipliers...)
+			out.Usage = cockpitUsage(*perf, allowed, groups, projectLabels(), view.PublicModels, view.PublicSpeedTiers, view.PublicMultipliers...)
 			out.Cost = cockpitCost(*perf, allowed, view.PublicModels, view.PublicSpeedTiers, now, view.PublicMultipliers...)
+			if out.Cost != nil {
+				for source := range allowed {
+					costFrom[source] = speed.CostCoverageFrom(*live, source)
+				}
+				stale := snapshot.PublicationStaleAt(view.PublicCheckedAt, now)
+				out.Cost.PublicationStale = &stale
+			}
 			if ledger, ok := history.LoadPace(s.cache); ok {
 				pace := history.PaceView{Ledger: ledger, OK: true, Recording: !history.Off(), Now: now}
 				out.Cycles = cockpitCycles(pace.GroupsShowing(cockpitCycleScan), snapshot.SourceBindings(view.QuotaReport.Accounts, now), allowed, groups, view.PublicModels)
@@ -122,6 +138,7 @@ func (s sharedCockpit) cockpitHistory(ctx context.Context, view appserver.View, 
 			}
 			out.Subscriptions = append(out.Subscriptions, entry)
 		}
+		cockpitSubscriptionUsage(&out, coverage, costFrom, now)
 	}
 	return out, ctx.Err()
 }

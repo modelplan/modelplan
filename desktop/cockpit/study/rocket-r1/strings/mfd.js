@@ -155,6 +155,8 @@ register('mfd', {
   ovUnreadN: ['line', '{n} 个订阅读不到 · 去设置 ›', '{n} subscriptions not read · Open Settings ›'],
   ovChartAria: ['aria', '近 {d} 天每天的 ≈费用', 'Estimated cost per day, last {d} days'],
   ovHourAria: ['aria', '今天每小时的 ≈费用', 'Estimated cost per hour, today'],
+  ovChartAriaTok: ['aria', '近 {d} 天每天的 token 用量', 'Tokens per day, last {d} days'],
+  ovHourAriaTok: ['aria', '今天每小时的 token 用量', 'Tokens per hour, today'],
   // 模型: the recommendation chart (FrontierChart style)
   ability: ['silk', '能力', 'Ability'],
   cost: ['silk', '成本', 'Cost'],

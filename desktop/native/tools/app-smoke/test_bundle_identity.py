@@ -107,7 +107,12 @@ class BundleIdentityModeTests(unittest.TestCase):
         self.assertIn('git rev-parse HEAD', zipping)
         guard = zipping.index('"$SOURCE_SHA" ]')
         self.assertLess(guard, zipping.index('ditto -c'))  # refused before anything is zipped
-        self.assertIn("name: native-app-${{ inputs.owner_test && 'test' || 'unverified' }}-" + head, smoke)
+        # #1594 / D665: only an unverified build is ever uploaded here. An owner test build (cockpit entry open)
+        # must not become an artifact readable by any signed-in reader of this public repository.
+        self.assertIn('name: native-app-unverified-' + head, smoke)
+        self.assertNotIn('native-app-test', smoke)
+        upload = smoke.split('name: native-app-unverified-', 1)[0].rsplit('- uses: actions/upload-artifact@v4', 1)[1]
+        self.assertIn('!inputs.owner_test', upload)
 
 
 if __name__ == '__main__':

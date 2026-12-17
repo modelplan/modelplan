@@ -39,6 +39,10 @@ export function createReader({base=process.env.MODELPLAN_BASE||DEFAULT_BASE,cach
       await loadCached();
       const r=await reader.refresh();await cache.note({errorCode:r.errorCode,etag});
       if(!r.digest)throw Error(r.errorCode||'publication_client_unavailable');
+      // An unchanged publication is not downloaded again, so a shared cache file changed on disk since it was
+      // verified would stay unreadable (to the CLI too): rewrite it from the verified digest held in memory.
+      if(r.state==='current'){const s=await cache.state();
+        if(s.base===base&&s.publicationId===r.digest.manifest.publicationId&&!(await cache.load().catch(()=>null)))await cache.save(r.digest);}
       await cache.prune().catch(()=>{});
       return response(r.digest,await cache.state(),r.errorCode);
     }catch(e){if(reader.current)return response(reader.current,await cache.state(),e.message);throw e;}

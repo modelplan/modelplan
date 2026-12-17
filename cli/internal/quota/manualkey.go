@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
@@ -141,6 +142,44 @@ func ManualKeyPresent(dir, provider string) bool {
 	return ok
 }
 
+type zaiManualKeyVerdict struct {
+	revision string
+	present  bool
+}
+
+var zaiManualKeyVerdicts sync.Map // cache directory -> zaiManualKeyVerdict
+
+// projectZaiManualKeyPresent records only the presence verdict for the exact file revision
+// inspected by quota selection. Activity observers can use it without reading any key.
+func projectZaiManualKeyPresent(dir string) bool {
+	path := ManualKeyPath(dir)
+	revision := readerFileRevision(path)
+	_, present, err := loadManualKeyChecked(dir, "zai")
+	if err == nil && revision != "" && readerFileRevision(path) == revision {
+		zaiManualKeyVerdicts.Store(dir, zaiManualKeyVerdict{revision: revision, present: present})
+	}
+	return present
+}
+
+// zaiManualKeyMayBePresent holds back sign-in attribution while an existing key file is
+// unclassified or has changed. An absent file cannot supply a pasted key.
+func zaiManualKeyMayBePresent(dir string) bool {
+	if dir == "" {
+		return false
+	}
+	path := ManualKeyPath(dir)
+	if _, err := os.Lstat(path); os.IsNotExist(err) {
+		return false
+	}
+	if value, ok := zaiManualKeyVerdicts.Load(dir); ok {
+		verdict := value.(zaiManualKeyVerdict)
+		if verdict.revision == readerFileRevision(path) {
+			return verdict.present
+		}
+	}
+	return true
+}
+
 // ManualKeyRegion: the stored region name ("global" or "china") for provider, "" when none.
 func ManualKeyRegion(dir, provider string) string {
 	k, _ := loadManualKey(dir, provider)
@@ -254,6 +293,8 @@ func manualKeyGenerations(dir string) map[string]uint64 {
 	return out
 }
 
+// It rewrites native.json from a copy read inside the lock; a Forget cleanup filters native.json under the same lock
+// (forgetTool), so an erased reading is never written back. Lock order: see lockManualKeys.
 // invalidateManualKeyReadings runs under lockManualKeys (before persisting GLM, after other providers): it bumps the provider's generation, so any
 // reading in flight or carried by a running refresh is dropped at its publish, and (OpenCode Go) removes the provider's
 // cached reading, read with the previous key and possibly another account's. The request-budget reservation is kept:
@@ -277,6 +318,7 @@ func invalidateManualKeyReadings(dir, provider string) error {
 			s.ZaiMembership = zaiMembership(dir, s, state)
 			for i, e := range s.Providers {
 				if e.Provider == "zai" {
+					e.ReadingErasedAt = nil
 					s.Providers[i] = glmReferenceOnly(e)
 				}
 			}
@@ -311,7 +353,12 @@ func glmReferenceOnly(e codexbarEntry) codexbarEntry {
 		deadline := e.ObservedAt.Add(wait)
 		next = &deadline
 	}
-	return codexbarEntry{Provider: "zai", DetectedKeyRef: e.DetectedKeyRef, NativeNextAttemptAt: next}
+	erased := e.ReadingErasedAt
+	if erased == nil {
+		now := time.Now().UTC()
+		erased = &now
+	}
+	return codexbarEntry{Provider: "zai", DetectedKeyRef: e.DetectedKeyRef, NativeNextAttemptAt: next, ReadingErasedAt: erased}
 }
 
 // writeGLMNativeCache allows the cache-write error path to be exercised without changing other writes.
@@ -379,6 +426,9 @@ func fetchManualKey(ctx context.Context, c *http.Client, provider string, k Manu
 // Z_AI_API_KEY), read on this Mac only to compare with the entered key. "" when there is none.
 func detectedZaiKey(p Paths, x Selection) string {
 	if g, ok := p.ReaderAccessGrant("zai"); ok && g.ConfigSource != nil {
+		if g.StillValid != nil && !g.StillValid() {
+			return ""
+		}
 		_, key, state, _ := zaiConfiguredKeyCode(*g.ConfigSource)
 		if state != "" {
 			return ""

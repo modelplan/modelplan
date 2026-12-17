@@ -83,6 +83,69 @@ extension RealBinaryTests {
         XCTAssertTrue(client.isCurrent(context), "the retry succeeds on the original session")
     }
 
+    func testBootstrapTimeoutThenBusyRetryRecoversTheFirstRows() async throws {
+        let home = try home()
+        let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../tests/fixtures/rows-startup-timeout.py").standardizedFileURL
+        let probe = EventProbe()
+        var runtime = ClientRuntime()
+        runtime.requestTimeout = .seconds(2)
+        let client = ProcessEngineClient(configuration: configuration(script, home: home), consumer: probe, runtime: runtime)
+        let release = home.appendingPathComponent("rows-release")
+        addTeardownBlock {
+            try? Data().write(to: release)
+            await client.stop()
+        }
+
+        // XCTest can attribute a thrown error to a different task's source line. Record both sides of the exchange.
+        func step<T: Sendable>(_ name: String, file: StaticString = #filePath, line: UInt = #line,
+                               _ body: () async throws -> T) async throws -> T {
+            do { return try await body() } catch {
+                let cancelled = Task.isCancelled
+                let traceURL = home.appendingPathComponent("rows-startup-trace")
+                let trace = (try? String(contentsOf: traceURL, encoding: .utf8)) ?? "(no events recorded)"
+                let coalesced = await client.coalescedRequests
+                let rows = await probe.rowCount()
+                XCTFail("step '\(name)' ended with \(error) (test task cancelled: \(cancelled), coalesced: \(coalesced), rows delivered: \(rows))\n\(trace)",
+                        file: file, line: line)
+                throw error
+            }
+        }
+
+        let context = try await step("start") { try await client.start() }
+        let first = Task { try await client.subscribeRows(timeout: nil) }
+        try await step("bootstrap timeout") {
+            try await eventually { await client.coalescedRequests == 1 }
+            do {
+                _ = try await first.value
+                XCTFail("the coalesced bootstrap request must time out")
+            } catch EngineClientError.deadlineExceeded(.cancelled) {}
+        }
+
+        try await step("busy retry") {
+            do {
+                _ = try await client.subscribeRows(timeout: nil)
+                XCTFail("the first retry must receive busy")
+            } catch EngineClientError.rpc(let code, let errorContext) {
+                XCTAssertEqual(code, WireErrorCode.busy)
+                XCTAssertEqual(errorContext.sessionId, context.sessionID)
+            }
+        }
+
+        try await step("background retry") {
+            let success = home.appendingPathComponent("rows-success-request")
+            try await eventually({ FileManager.default.fileExists(atPath: success.path) }, timeout: 4)
+            XCTAssertEqual(try String(contentsOf: success, encoding: .utf8), context.sessionID)
+            let rowsBeforeRelease = await probe.rowCount()
+            XCTAssertEqual(rowsBeforeRelease, 0)
+        }
+        try await step("first rows") {
+            try Data().write(to: release)
+            try await eventually { await probe.rowCount() == 1 }
+        }
+        XCTAssertTrue(client.isCurrent(context), "the successful subscription belongs to the original session")
+    }
+
     func testBootstrapRecoversAfterTheCoalescedFallbackAlsoReturnsBusy() async throws {
         let binary = try binary(); let home = try home(); let probe = EventProbe()
         try cli(binary, home: home, arguments: ["consent", "init", "--json"])

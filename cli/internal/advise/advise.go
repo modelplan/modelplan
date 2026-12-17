@@ -26,6 +26,7 @@ const (
 	WindowExhausted = "window_exhausted"
 	WindowTight     = "window_tight"
 	WindowPace      = "window_pace_warning"
+	WindowNear      = "window_near_warning" // weekly window nearly out, user-only like WindowPace
 	SwitchBack      = "reset_passed_switch_back"
 	// BetterModel: the publication marks the session's model as beaten (dominatedBy), and the
 	// model that beats it runs in this harness at an effort that scores within a tie for clearly
@@ -41,7 +42,7 @@ const (
 	PublicReset       = "public_reset_announced"
 )
 
-var rank = map[string]int{WindowExhausted: 0, WindowPace: 1, WindowTight: 2, SwitchBack: 2, BetterModel: 3, ResetSoonSurplus: 4, AnnouncedSurplus: 5, PeakStartsSoon: 6, OffpeakStartsSoon: 7, CardsExpiring: 8, PublicReset: 9}
+var rank = map[string]int{WindowExhausted: 0, WindowPace: 1, WindowNear: 1, WindowTight: 2, SwitchBack: 2, BetterModel: 3, ResetSoonSurplus: 4, AnnouncedSurplus: 5, PeakStartsSoon: 6, OffpeakStartsSoon: 7, CardsExpiring: 8, PublicReset: 9}
 
 const (
 	// The status line's horizon also wakes at the start of a window's last quarter.
@@ -125,6 +126,7 @@ type Event struct {
 	Severity         string     `json:"severity"` // warn | info
 	Source           string     `json:"source"`   // claude-code | codex | user | public
 	Plan             string     `json:"plan,omitempty"`
+	DeclaredPlanName string     `json:"-"`
 	Basis            string     `json:"basis,omitempty"` // the declared plan's billing basis, for a session linked to it
 	Window           string     `json:"window,omitempty"`
 	Limit            string     `json:"limit,omitempty"` // the window's allowance when not the main one (Codex: reserve)
@@ -132,10 +134,15 @@ type Event struct {
 	InMinutes        *int       `json:"inMinutes,omitempty"`
 	RemainingPercent *float64   `json:"remainingPercent,omitempty"`
 	// RunsOutInMinutes: at the recent rate of use the window is used up this soon, before its reset.
-	RunsOutInMinutes *int   `json:"runsOutInMinutes,omitempty"`
-	Model            string `json:"model,omitempty"`  // harness model id as reported
-	Effort           string `json:"effort,omitempty"` // harness effort as reported
-	Count            *int   `json:"count,omitempty"`  // banked resets
+	RunsOutInMinutes *int `json:"runsOutInMinutes,omitempty"`
+	// UsedPercent, DaysBegun, DaysTotal: the weekly pace warnings state the share used and the days
+	// begun of the window's days (the even share follows from them).
+	UsedPercent *float64 `json:"usedPercent,omitempty"`
+	DaysBegun   int      `json:"daysBegun,omitempty"`
+	DaysTotal   int      `json:"daysTotal,omitempty"`
+	Model       string   `json:"model,omitempty"`  // harness model id as reported
+	Effort      string   `json:"effort,omitempty"` // harness effort as reported
+	Count       *int     `json:"count,omitempty"`  // banked resets
 	// Credits: window_exhausted only; the account's usage credits, which the harness draws on now.
 	Credits *quota.Credits `json:"credits,omitempty"`
 	Suggest *Step          `json:"suggest,omitempty"`
@@ -211,6 +218,7 @@ func Derive(in Input) []Event {
 		if in.State != nil {
 			in.State.arm(es)
 		}
+		start := len(out)
 		out = append(out, es...)
 		if plan == nil && harnessOf(a.Source) != "" {
 			out = append(out, betterEvents(a, in.Digest, now)...)
@@ -218,6 +226,9 @@ func Derive(in Input) []Event {
 		out = append(out, cardEvents(a, now)...)
 		if a.Source == "user" && a.Plan != "" && in.Digest != nil {
 			out = append(out, rateEvents(a, in.Digest, now)...)
+		}
+		for i := start; i < len(out); i++ {
+			out[i].DeclaredPlanName = a.DeclaredPlanName
 		}
 	}
 	if in.State != nil {
@@ -661,29 +672,6 @@ func fastNow(a *quota.Account, c config, d *digest.Digest) *Speed {
 		return nil
 	}
 	return quotaSpeed(c, d, harnessOf(a.Source))
-}
-
-// NoticeSteps is what a low quota notice to the model may name, from the thread's own reported
-// model and effort (never another thread's). Above ★: the step to ★, when it saves quota on
-// this plan. At or below ★ no step down (★ is where the effort is worth its cost); only another
-// model that scores as well for less, when one exists.
-func NoticeSteps(a *quota.Account, r quota.Report, d *digest.Digest, now time.Time) (down, cheaper *Step) {
-	if a == nil || a.Harness == nil || a.Harness.Effort == "" || a.Harness.Attribution != "current-thread" || d == nil {
-		return nil, nil
-	}
-	eff, plan := Link(a, r, d)
-	c := current(&eff, d)
-	c.plan, c.now = plan, now
-	if c.model == nil || c.cur == nil || c.model.Effort(a.Harness.Effort) == nil {
-		return nil, nil
-	}
-	if c.rec != nil && index(c.model, c.cur) > index(c.model, c.rec) {
-		if s := c.step("step_down", c.rec); s.CostRatio != nil && *s.CostRatio < 1 {
-			return s, nil
-		}
-		return nil, nil
-	}
-	return nil, c.cheaper(d, harnessOf(a.Source))
 }
 
 // down: back to ★ when above it, otherwise one effort lower.
