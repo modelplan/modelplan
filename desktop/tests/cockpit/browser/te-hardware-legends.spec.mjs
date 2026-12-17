@@ -138,7 +138,8 @@ test('native tour sends every page highlight and keeps populated model faces', a
     else if (step) await page.keyboard.press('ArrowRight');
     const current = await frame();
     const rect = Object.fromEntries(['x', 'y', 'width', 'height'].map((key, index) => [key, coordinates[index]]));
-    expect(current.tour).toMatchObject({ step, lockReason: 'Locked during the tour', rect });
+    expect(current.tour).toMatchObject({ step: step + 1, lockReason: 'Locked during the tour', rect });
+    await expect(page.locator('[data-tour-step]')).toHaveAttribute('data-tour-step', String(step + 1));
     expect(hull.filter(partId => !current.tour.lockedParts.includes(partId))).toEqual(unlocked[step]);
     expect(await border.evaluate(node => ['left', 'top', 'width', 'height'].map(key => parseFloat(node.style[key])))).toEqual(coordinates);
     expect(modelLegends(current)).toEqual(modelLegends(original));
@@ -147,11 +148,11 @@ test('native tour sends every page highlight and keeps populated model faces', a
   }
 
   await page.locator('[data-tour=back]').click();
-  expect((await frame()).tour).toMatchObject({ step: 3 });
+  expect((await frame()).tour).toMatchObject({ step: 4 });
   await visibility(false);
   expect((await frame()).tour).toBeUndefined();
   await visibility(true);
-  expect((await frame()).tour).toMatchObject({ step: 0 });
+  expect((await frame()).tour).toMatchObject({ step: 1 });
   const { context, viewRevision } = await frame();
   await receive('hardware', { visible: true, occluded: false, key: true, input: { context, viewRevision,
     event: { kind: 'key', key: 'Escape', code: 'Escape', modifiers: [], isRepeat: false } } });

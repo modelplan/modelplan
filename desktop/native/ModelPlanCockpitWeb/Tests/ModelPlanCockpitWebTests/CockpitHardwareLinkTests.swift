@@ -140,7 +140,8 @@ import XCTest
       HardwareTourRect(x: 104, y: 344, width: 460, height: 70),
       HardwareTourRect(x: 478, y: 14, width: 88, height: 36),
     ]
-    for (step, rect) in rectangles.enumerated() {
+    for (index, rect) in rectangles.enumerated() {
+      let step = index + 1
       var message = rig.frameMessage(.h, focus: "lcd-main")
       var frame = try XCTUnwrap(message["frame"] as? [String: Any])
       let spot = ["x": rect.x, "y": rect.y, "width": rect.width, "height": rect.height]
@@ -156,9 +157,9 @@ import XCTest
     var frame = try XCTUnwrap(message["frame"] as? [String: Any])
     let rect = ["x": 14, "y": 46, "width": 88, "height": 370]
     let invalidTours: [[String: Any]] = [
-      ["step": 0, "rect": rect, "lockReason": "Locked"],
+      ["step": 0, "rect": rect, "lockReason": "Locked", "lockedParts": ["key-alert"]],
       ["step": 1, "lockReason": "Locked", "lockedParts": ["key-alert"]],
-      ["step": 5, "rect": rect, "lockReason": "Locked", "lockedParts": ["key-alert"]],
+      ["step": 6, "rect": rect, "lockReason": "Locked", "lockedParts": ["key-alert"]],
       ["step": 1, "rect": ["x": 80, "y": 90, "width": 0, "height": 50], "lockReason": "Locked", "lockedParts": ["key-alert"]],
     ]
     for bad in invalidTours {

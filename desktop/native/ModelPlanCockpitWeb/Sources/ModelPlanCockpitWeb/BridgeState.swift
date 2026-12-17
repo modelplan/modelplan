@@ -865,7 +865,7 @@ public final class CockpitBridgeState {
     else { throw CockpitBridgeError.invalidMessage }
     if let tour = frame.tour {
       let rect = tour.rect
-      guard (0...4).contains(tour.step), !tour.lockReason.isEmpty,
+      guard (1...5).contains(tour.step), !tour.lockReason.isEmpty,
         rect.x >= 0, rect.y >= 0, rect.width > 0, rect.height > 0,
         tour.lockedParts.allSatisfy({ !$0.isEmpty })
       else { throw CockpitBridgeError.invalidMessage }

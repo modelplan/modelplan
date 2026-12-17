@@ -220,7 +220,7 @@
       "required": ["step", "rect", "lockReason", "lockedParts"],
       "additionalProperties": false,
       "properties": {
-        "step": {"type": "integer", "minimum": 0, "maximum": 4, "description": "Zero-based tour step."},
+        "step": {"type": "integer", "minimum": 1, "maximum": 5, "description": "One-based tour step."},
         "rect": {"$ref": "#/$defs/HardwareTourRect"},
         "lockReason": {"type": "string", "minLength": 1, "description": "Localized explanation for controls locked during this step."},
         "lockedParts": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "Part IDs locked during this step."}

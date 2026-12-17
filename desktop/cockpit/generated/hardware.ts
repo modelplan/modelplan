@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/te-hardware/v1/hardware.schema.json. Do not edit.
-// Schema SHA-256: dab905aa1bfc85edc52949cc189dd603746c3ead99c115c46a734c6ab8961d69
+// Schema SHA-256: fa26c114bb506007dd9e8b8850d4d20520cfd88c366dcd289546ae49366b5592
 import type { Schema } from "../src/schema.js";
 
 export type HardwareTier = "L" | "M" | "H" | "XH" | "MAX";
@@ -780,9 +780,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
     "properties": {
       "step": {
         "type": "integer",
-        "minimum": 0,
-        "maximum": 4,
-        "description": "Zero-based tour step."
+        "minimum": 1,
+        "maximum": 5,
+        "description": "One-based tour step."
       },
       "rect": {
         "$ref": "#/$defs/HardwareTourRect"

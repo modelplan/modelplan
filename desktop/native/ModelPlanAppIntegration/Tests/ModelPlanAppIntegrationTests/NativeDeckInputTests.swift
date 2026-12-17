@@ -748,15 +748,15 @@ extension NativeDeckInputTests {
             for id in ids { XCTAssertTrue(try XCTUnwrap(deck.input.parts[id]).enabled) }
 
             let pageKey = try XCTUnwrap(deck.input.parts["key-page-usage"])
-            for step in 0...4 {
+            for step in 1...5 {
                 // Use synthetic highlights that move through the LCD. The browser case pins the real page geometry.
                 let rect = HardwareTourRect(x: 90 + step, y: 110 + step, width: 100, height: 50)
-                let lockedParts = step == 1 ? ids : ids + [pageKey.id]
+                let lockedParts = step == 2 ? ids : ids + [pageKey.id]
                 let tour = HardwareTour(step: step, rect: rect, lockReason: "Locked during the tour", lockedParts: lockedParts)
                 apply(tour)
                 XCTAssertEqual(overlay.tour, tour)
                 XCTAssertEqual(overlay.highlight, CGRect(x: rect.x, y: rect.y, width: rect.width, height: rect.height))
-                XCTAssertEqual(pageKey.enabled, step == 1)
+                XCTAssertEqual(pageKey.enabled, step == 2)
                 XCTAssertTrue(deck.blankModelKeys.isEmpty)
                 XCTAssertTrue(deck.controls.disabled.isEmpty)
                 XCTAssertEqual(deck.controls.legends, legends)
@@ -773,7 +773,7 @@ extension NativeDeckInputTests {
                 XCTAssertEqual(rgba(150, rect.y), [223, 96, 76, 255], "Frame crosses the LCD")
             }
 
-            let intro = HardwareTour(step: 0, rect: .init(x: 14, y: 46, width: 88, height: 370),
+            let intro = HardwareTour(step: 1, rect: .init(x: 14, y: 46, width: 88, height: 370),
                                      lockReason: "Locked during the tour", lockedParts: ids)
             apply(intro, empty: true)
             XCTAssertEqual(deck.blankModelKeys, Set([ids[3]]))

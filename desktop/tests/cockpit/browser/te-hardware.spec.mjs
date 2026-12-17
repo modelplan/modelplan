@@ -638,7 +638,7 @@ test('focus leaves the glass at either end and comes back to the key that opened
   expect(await receive('appearance', { ...appearance, teTour: true })).toBe(true);
   expect(await directive()).toEqual({ kind: 'focusRequest', partId: 'lcd-main' });
   const locked = await lastFrame(page);
-  expect(locked.tour).toMatchObject({ step: 0, rect: { x: 14, y: 46, width: 88, height: 370 }, lockReason: expect.stringMatching(/\S/) });
+  expect(locked.tour).toMatchObject({ step: 1, rect: { x: 14, y: 46, width: 88, height: 370 }, lockReason: expect.stringMatching(/\S/) });
   expect(locked.disabled).toEqual(ordinaryDisabled);
   const disabled = locked.tour.lockedParts;
   expect(disabled).toEqual(expect.arrayContaining(['key-alert', 'key-page-usage', 'knob', 'range-lever']));

@@ -30,26 +30,26 @@ export function mountTETour(root: HTMLElement, screen: HTMLElement, save: () => 
   guide.setAttribute('role', 'dialog');
 
   let previous: HTMLElement | null = null;
-  let locale: Locale = 'en', step = 0, handled = false;
+  let locale: Locale = 'en', step = 1, handled = false;
 
-  const allows = (element: Element) => !guide.isConnected || !!element.closest(interactive[step]);
+  const allows = (element: Element) => !guide.isConnected || !!element.closest(interactive[step - 1]);
   function paint() {
     const words = teTourWords[locale];
-    const [title, line, detail] = words.steps[step];
-    const spot = highlights[step];
+    const [title, line, detail] = words.steps[step - 1];
+    const spot = highlights[step - 1];
     // The step attribute counts from 1 (the stylesheet's per-step layout is keyed to it).
-    guide.dataset.step = root.dataset.tourStep = String(step + 1);
+    guide.dataset.step = root.dataset.tourStep = String(step);
     controls.forEach(button => { button.inert = !allows(button); });
     screen.querySelector<HTMLElement>('.te-top')!.inert = true;
     guide.setAttribute('aria-label', words.label);
-    const forward = step === highlights.length - 1 ? words.finish : words.next;
-    const progress = words.progress.replace('{n}', String(step + 1)).replace('{total}', String(highlights.length));
+    const forward = step === highlights.length ? words.finish : words.next;
+    const progress = words.progress.replace('{n}', String(step)).replace('{total}', String(highlights.length));
     guide.innerHTML = `<h2 tabindex="-1">${html(title)}</h2>
       <p>${html(line)}</p>${detail ? `<p>${html(detail)}</p>` : ''}
-      <span class="te-tour-progress" role="img" aria-label="${html(progress)}">${highlights.map((_, index) => `<i${index === step ? ' class="on"' : index < step ? ' class="seen"' : ''}></i>`).join('')}</span>
+      <span class="te-tour-progress" role="img" aria-label="${html(progress)}">${highlights.map((_, index) => `<i${index + 1 === step ? ' class="on"' : index + 1 < step ? ' class="seen"' : ''}></i>`).join('')}</span>
       <div class="te-tour-controls">
-        <button type="button" data-tour="next">${step === highlights.length - 1 ? 'Enter' : '→'} ${forward}</button>
-        ${step ? `<span aria-hidden="true"> · </span><button type="button" data-tour="back">← ${words.back}</button>` : ''}
+        <button type="button" data-tour="next">${step === highlights.length ? 'Enter' : '→'} ${forward}</button>
+        ${step > 1 ? `<span aria-hidden="true"> · </span><button type="button" data-tour="back">← ${words.back}</button>` : ''}
         <span aria-hidden="true"> · </span><button type="button" data-tour="skip">Esc ${words.skip}</button>
       </div>`;
     for (const node of [shade, border]) {
@@ -76,10 +76,10 @@ export function mountTETour(root: HTMLElement, screen: HTMLElement, save: () => 
 
   function finish() { handled = true; close(); complete(); }
   function next() {
-    if (step === highlights.length - 1) finish();
+    if (step === highlights.length) finish();
     else { step += 1; paint(); }
   }
-  function back() { if (step > 0) { step -= 1; paint(); } }
+  function back() { if (step > 1) { step -= 1; paint(); } }
 
   guide.addEventListener('click', event => {
     if (!event.isTrusted || !(event.target instanceof HTMLButtonElement)) return;
@@ -103,9 +103,9 @@ export function mountTETour(root: HTMLElement, screen: HTMLElement, save: () => 
     else if (event.target instanceof Element && allows(event.target)) {
       if (event.ctrlKey || event.metaKey) return true;
       if (event.key === 'Enter' || event.key === ' ') return false;
-      if (step === 0 && (/^[0-4]$/.test(event.key) || ['ArrowUp', 'ArrowDown'].includes(event.key))) return false;
-      if (step === 2 && /^(Arrow|Home$|End$)/.test(event.key)) return false;
-      if (step === 3 && ['ArrowLeft', 'ArrowRight'].includes(event.key)) return false;
+      if (step === 1 && (/^[0-4]$/.test(event.key) || ['ArrowUp', 'ArrowDown'].includes(event.key))) return false;
+      if (step === 3 && /^(Arrow|Home$|End$)/.test(event.key)) return false;
+      if (step === 4 && ['ArrowLeft', 'ArrowRight'].includes(event.key)) return false;
       return true;
     }
     else if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return true;
@@ -124,7 +124,7 @@ export function mountTETour(root: HTMLElement, screen: HTMLElement, save: () => 
     key, allows,
     frame() {
       if (!guide.isConnected) return;
-      const [x, y, width, height] = highlights[step];
+      const [x, y, width, height] = highlights[step - 1];
       return { step, rect: { x, y, width, height } };
     },
     show(ready: boolean, requested: boolean, language: Locale) {
@@ -135,7 +135,7 @@ export function mountTETour(root: HTMLElement, screen: HTMLElement, save: () => 
         if (language !== locale) { locale = language; paint(); }
         return;
       }
-      locale = language; step = 0;
+      locale = language; step = 1;
       previous = document.activeElement instanceof HTMLElement && root.contains(document.activeElement) ? document.activeElement : null;
       restore = save();
       root.append(shade, border);
