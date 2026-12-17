@@ -60,6 +60,28 @@ func TestD507CodexLegacyReplayUsesPreForkParentSuffix(t *testing.T) {
 	}
 }
 
+func TestD507CodexLegacyChildResponseAfterFork(t *testing.T) {
+	started := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	record := func(key string, offset time.Duration, output int64) usageRecord {
+		return usageRecord{Key: key, At: started.Add(offset), usageBuckets: usageBuckets{Output: output}}
+	}
+	parent := usageFile{Source: "codex", Session: "parent", Records: []usageRecord{
+		record("parent-first", -2*time.Minute, 10),
+		record("parent-last", -time.Minute, 20),
+	}}
+	child := usageFile{Source: "codex", Session: "child", Parent: "parent", Started: started, Records: []usageRecord{
+		record("child-own", 5*time.Minute, 20),
+	}}
+	ledger := accountingLedger{Files: map[string]usageFile{"parent": parent, "child": child}}
+	rows, _, sessions := usageRows(ledger, Cleared{}, nil)
+	if len(rows) != 1 || rows[0].ObservedRequests != 3 || rows[0].ObservedOutputTokens != 50 {
+		t.Errorf("daily usage = %+v, want 3 responses and 50 output tokens", rows)
+	}
+	if len(sessions["parent"]) != 2 || len(sessions["child"]) != 1 || sessions["child"][0].Buckets.Output != 20 {
+		t.Errorf("session usage = %+v, want both parent responses and the independent 20-token child response", sessions)
+	}
+}
+
 func TestD507CodexPairsUsageByTypedResponseID(t *testing.T) {
 	const at = "2026-12-02T12:00:00Z"
 	file := func(session, owner, response string) usageFile {

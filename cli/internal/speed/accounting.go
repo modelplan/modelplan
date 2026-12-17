@@ -1056,11 +1056,18 @@ func withoutForkReplay(f usageFile, l accountingLedger) []usageRecord {
 	if f.Started.IsZero() {
 		return f.Records
 	}
+	// Legacy forks can rewrite copied timestamps near session_meta. Stop the
+	// counter match once ordinary usage leaves that one-second startup window.
+	replayThrough := f.Started.Add(time.Second)
 	var leading []usageBuckets
 	for _, r := range f.Records {
-		if !r.Response {
-			leading = append(leading, r.usageBuckets)
+		if r.Response {
+			continue
 		}
+		if r.At.After(replayThrough) {
+			break
+		}
+		leading = append(leading, r.usageBuckets)
 	}
 	if len(leading) == 0 {
 		return f.Records
