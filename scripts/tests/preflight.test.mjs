@@ -8,7 +8,8 @@ import { join } from "node:path";
 import { createServer, connect } from "node:net";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { GO_TEST_FLAGS, WEBKIT_CAP, NOTICE_INPUTS, NOTICE_GO_FAILURE, stepSkip, prBodyFile, prFormatReport, freePort, goAffectedDirs, goPackageLines, importedPaths, relatedWebkitSpecs, runGrouped, selectChecks, teProtoDiffMode, withSnapshot, runBodyCheck } from "../preflight.mjs";
+import { ROUTE_CAP, localRouteContracts, GO_TEST_FLAGS, WEBKIT_CAP, NOTICE_INPUTS, NOTICE_GO_FAILURE, stepSkip, prBodyFile, prFormatReport, freePort, goAffectedDirs, goPackageLines, importedPaths, relatedWebkitSpecs, runGrouped, selectChecks, teProtoDiffMode, withSnapshot, runBodyCheck } from "../preflight.mjs";
+import { routeContracts } from "../merge-gates/route-contracts.mjs";
 
 const names = (c) => c.map((x) => x.name);
 const A = "desktop/tests/cockpit/unit/host-strings.test.mjs";
@@ -390,4 +391,44 @@ test("the TE prototype diff mode comes from a flag or TE_PROTO_DIFF", () => {
   assert.equal(teProtoDiffMode([], { TE_PROTO_DIFF: "1" }), "report");
   assert.equal(teProtoDiffMode([], { TE_PROTO_DIFF: "strict" }), "strict");
   assert.equal(teProtoDiffMode([], { TE_PROTO_DIFF: "0" }), false);
+});
+
+const routeSteps = (changed, goAvailable = true) => selectChecks({ changed, goAvailable }).filter((c) => c.name.startsWith("reader route contract"));
+
+test("one changed route file runs that route's contract only", () => {
+  for (const path of ["cli/internal/quota/grok.go", "cli/internal/quota/grok_test.go"]) {
+    const steps = routeSteps([path]);
+    assert.deepEqual(steps.map(({ name, kind, mustPass }) => [name, kind, mustPass]),
+      [["reader route contract grok.saved_login", "run", "TestGrokSingleReadIncludedWalletAndReadOnlyCredential"]]);
+    assert.deepEqual(steps[0].args, ["test", "-json", "-count=1", "-run", "^TestGrokSingleReadIncludedWalletAndReadOnlyCredential$", "./internal/quota"]);
+  }
+  // A replay fixture selects its own subtest; a ZCode route adds the differential replay.
+  const zcode = routeSteps(["cli/internal/quota/testdata/replay/zcode.signin/b8-owner-6-zcode-flap.json"]);
+  assert.deepEqual(zcode.map(({ mustPass }) => mustPass), ["TestD507RouteReplays/zcode.signin", "TestD702ZCodeDifferential/zcode.signin"]);
+  assert.equal(zcode[0].args[4], "^TestD507RouteReplays$/^zcode\\.signin$");
+  assert.equal(routeSteps(["cli/internal/quota/grok.go"], false)[0].skipped, true);
+});
+
+test("a changed shared file leaves its route contracts to CI with their number", () => {
+  const all = routeContracts.length;
+  for (const path of ["cli/internal/rows/build.go", "cli/internal/quota/production.go", "cli/go.mod"]) {
+    const steps = routeSteps([path]);
+    assert.deepEqual(steps.map(({ kind, skipped }) => [kind, skipped]), [["note", undefined]], path);
+    assert.match(steps[0].note, new RegExp(`CI will run ${all} affected route contract`));
+  }
+  // The route that also changed its own file still runs here.
+  const mixed = routeSteps(["cli/internal/rows/build.go", "cli/internal/quota/grok.go"]);
+  assert.deepEqual(mixed.map(({ kind }) => kind), ["run", "note"]);
+  assert.match(mixed[1].note, new RegExp(`CI will run ${all - 1} affected`));
+});
+
+test("more than three changed routes run three here and count the rest for CI", () => {
+  const changed = ["grok", "kiro", "copilot", "gemini", "cursor"].map((n) => `cli/internal/quota/${n}.go`);
+  const { run, ci } = localRouteContracts(changed);
+  assert.equal(run.length, ROUTE_CAP);
+  assert.equal(ci, 2);
+  const steps = routeSteps(changed);
+  assert.deepEqual(steps.map(({ kind }) => kind), ["run", "run", "run", "note"]);
+  assert.match(steps[3].note, /CI will run 2 affected/);
+  assert.deepEqual(routeSteps(["docs/readers/zai.md"]), []);
 });

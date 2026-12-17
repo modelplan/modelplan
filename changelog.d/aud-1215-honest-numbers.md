@@ -1,1 +1,0 @@
-A usage total is shown as not reported when part of its range is no longer on this device, instead of as a complete number. An interrupted first ZCode or GLM read names its cause instead of "not read". The Codex plugin no longer drops what other ModelPlan clients on this device recorded for other sources when it repairs the shared cache.
