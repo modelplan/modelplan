@@ -613,6 +613,24 @@ test('b15-owner-16 (D879): the Glance shows every subscription, its conclusion a
   expect(await page.evaluate(() => window.sent.filter(message => message.action === 'glanceOpenMember').map(message => message.key))).toEqual([member]);
 });
 
+test('TS-21 the Glance strip stays read-only and seven days long after a Deck range change', async ({ page }) => {
+  const { receive } = await open(page);
+  const tape = page.locator('[data-role=quota-tape]');
+  const pin = tape.locator('.te-tape-reset').first();
+  const position = await pin.getAttribute('data-tape-left');
+  expect(parseFloat(position)).toBeCloseTo(100 / 168, 2);
+  expect(await receive('shell', { ...shell, range: '30d' })).toBe(true);
+  await expect(pin).toHaveAttribute('data-tape-left', position);
+  await expect(tape).toHaveAttribute('data-read-only', '');
+  await expect(tape).not.toHaveAttribute('tabindex', '0');
+  const box = await tape.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width, box.y + box.height / 2);
+  await page.mouse.up();
+  expect(await actions(page)).not.toContain('deckTape');
+});
+
 test('D887: TE Glance strip keeps seven days when the Deck changes range', async ({ page }) => {
   const { receive } = await open(page);
   const tape = page.locator('[data-role=quota-tape]');

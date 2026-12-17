@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { nameHTML } from './label.js';
 import { tePageNames, teRangeNames } from '../../strings/te/common.js';
-import { teEdgeWords, tePayAsYouGo } from '../../strings/te/quota.js';
+import { tePayAsYouGo } from '../../strings/te/quota.js';
 import { teTourWords } from '../../strings/te/tour.js';
 import { teUsageWords } from '../../strings/te/usage.js';
 import { paintDial, paintDot, paintFinish, paintKeys, paintNav, synchronizeActivityLamps } from './controls.js';
@@ -15,13 +15,16 @@ import type { PageContext } from './page.js';
 import { PAGE_SIZE, modelKeys, quotaRows } from './quota.js';
 import { after } from './state.js';
 import type { TE } from './state.js';
-import { paintTapeCursor } from './tape-input.js';
+import { paintTapeCursor, resetTape } from './tape-input.js';
+import { follow } from './tape-push.js';
 import { escapeHTML as html, tapeHTML } from './tape.js';
 import { sameLocalDay } from './usage.js';
 
 export function refresh(c: TE, deliveredAt: number) {
   if (!c.appearance) return;
   const now = c.model?.now ?? Date.now();
+  if (c.tapeOffset && now !== c.tapeNow) { follow(c, now - c.tapeNow); if (!c.tapeOffset) resetTape(c); }
+  c.tapeNow = now;
   c.rows = c.model ? quotaRows(c.model.data, now, c.managedSubscriptions) : [];
   const selected = c.rows.find(row => row.id === c.scope);
   if (c.managedSubscriptions && c.model && !selected) {
@@ -41,7 +44,7 @@ export function refresh(c: TE, deliveredAt: number) {
   const all = c.scope === 'all';
   const scopedRows = all ? c.rows : selected ? [selected] : [];
   const currentDay = sameLocalDay(new Date(now), new Date(deliveredAt));
-  c.models = c.model ? modelKeys(c.model.data, scopedRows, c.range, now, all, currentDay) : [];
+  c.models = c.model ? modelKeys(c.model.data, scopedRows, c.tapeHome ?? c.range, now, all, currentDay) : [];
   if (!c.models.some(entry => entry.model.id === c.modelID)) { c.modelID = c.models[0]?.model.id ?? ''; c.preview = null; }
   const key = c.models.find(entry => entry.model.id === c.modelID);
   if (c.preview && (c.preview === key?.base || !key?.ladder?.efforts.includes(c.preview))) c.preview = null;
@@ -127,12 +130,18 @@ export function refresh(c: TE, deliveredAt: number) {
       c.top.querySelector<HTMLButtonElement>(selector)?.focus({ preventScroll: true });
     }
   }
-  if (repaintTop || readingContextChanged) animateReadings(c);
+  if (!c.tapeOffset && (repaintTop || readingContextChanged)) animateReadings(c);
   const touringTape = c.root.dataset.tourStep === '4' && !c.glance ? c.model?.data : undefined;
   const shownLower = touringTape ? tapeHTML(touringTape, visible, selected, now, c.range, c.appearance.locale, c.local) : lowerHTML;
   if (c.lower.dataset.html !== shownLower) {
-    const focusedRole = (document.activeElement as HTMLElement | null)?.dataset.role;
+    const active = document.activeElement as HTMLElement | null;
+    const focusedRole = active?.dataset.role;
+    const tapeAction = active?.closest('.te-tape-event-controls') ? active.dataset.act : undefined;
+    c.get('te-tape-legend').hidden = true;
+    delete c.lower.dataset.tapeLegend;
     c.lower.innerHTML = shownLower;
+    const tape = c.lower.querySelector<HTMLElement>('[data-role=quota-tape]');
+    if (tape) tape.style.setProperty('--te-tape-lanes', tape.dataset.lanes!);
     for (const marker of c.lower.querySelectorAll<HTMLElement>('[data-tape-left]')) {
       marker.style.left = marker.dataset.tapeLeft!;
       if (marker.dataset.tapeRight) marker.style.right = marker.dataset.tapeRight;
@@ -145,9 +154,13 @@ export function refresh(c: TE, deliveredAt: number) {
     fitQuotaConclusion(c);
     if (document.fonts.status === 'loading') void document.fonts.ready.then(() => {
       fitQuotaConclusion(c);
+      paintTapeCursor(c);
       c.syncKnobHint?.();
     });
-    if (focusedRole === 'quota-tape' || focusedRole === 'consent-title') {
+    if (tapeAction) {
+      const control = c.lower.querySelector<HTMLButtonElement>(`[data-act="${tapeAction}"]:not(:disabled)`);
+      (control ?? c.lower.querySelector<HTMLElement>('[data-role=quota-tape]'))?.focus({ preventScroll: true });
+    } else if (focusedRole === 'quota-tape' || focusedRole === 'consent-title') {
       c.lower.querySelector<HTMLElement>('[data-role="' + focusedRole + '"]')?.focus({ preventScroll: true });
     }
   }
@@ -157,45 +170,19 @@ export function refresh(c: TE, deliveredAt: number) {
   c.syncKnobHint?.();
 }
 
-/** Design review #1716 (1): "能用：…" stays on one line; names that do not fit become "等 N 家" / "+N". */
 export function fitQuotaConclusion(c: TE) {
   if (c.glance) { fitGlanceConclusion(c.lower); return; }
   const heading = c.lower.querySelector<HTMLElement>('.te-quota-conclusion');
   if (!heading) return;
-  const runOut = heading.querySelector<HTMLElement>('[data-role=deck-run-out]');
-  if (runOut) {
-    runOut.textContent = runOut.title;
-    const name = heading.querySelector('b');
-    if (heading.scrollWidth > heading.clientWidth || (name && name.scrollWidth > name.clientWidth)) {
-      runOut.textContent = runOut.dataset.compact!;
+  const navigation = c.lower.querySelector<HTMLElement>('.te-tape-event-controls');
+  heading.style.marginInlineEnd = `${(navigation?.offsetWidth ?? 0) + 8}px`;
+  const detail = heading.querySelector<HTMLElement>('[data-compact]');
+  if (detail) {
+    detail.textContent = detail.title;
+    const name = heading.querySelector('button');
+    if (heading.scrollWidth > heading.clientWidth || name && name.scrollWidth > name.clientWidth) {
+      detail.textContent = detail.dataset.compact!;
     }
-    return;
-  }
-  const preview = c.lower.querySelector<HTMLElement>('.te-tape-preview');
-  heading.style.marginInlineEnd = preview ? `${preview.offsetWidth + 5}px` : '';
-  if (!heading.dataset.availableNames) return;
-  heading.setAttribute('aria-label', heading.title);
-  const names = JSON.parse(heading.dataset.availableNames) as string[];
-  const paid = heading.hasAttribute('data-metered-tail') ? names.pop() : undefined;
-  const words = teEdgeWords[c.appearance.locale], separator = c.text('listSeparator'), prefix = c.text('available');
-  const overflows = () => heading.scrollWidth > heading.clientWidth;
-  const show = (summary: string) => { heading.textContent = prefix + [summary, paid].filter(Boolean).join(separator); };
-  heading.textContent = heading.title;
-  for (let shown = names.length - 1; shown > 0 && overflows(); shown--) {
-    const suffix = words.availableMore.replace('{total}', String(names.length)).replace('{remaining}', String(names.length - shown));
-    show(names.slice(0, shown).join(separator) + suffix);
-  }
-  if (overflows()) show(words.availableCount.replace('{total}', String(names.length)));
-  if (paid && overflows()) {
-    const suffix = words.meteredSuffix;
-    const vendor = paid.endsWith(suffix) ? paid.slice(0, -suffix.length).trim() : paid;
-    const parts = vendor.split(/\s+/).filter(Boolean);
-    const count = words.availableCount.replace('{total}', String(names.length));
-    for (let shown = parts.length; shown > 0; shown--) {
-      heading.textContent = prefix + count + separator + tePayAsYouGo(c.appearance.locale, parts.slice(0, shown).join(' '));
-      if (!overflows()) return;
-    }
-    heading.textContent = prefix + count + separator + suffix.trim();
   }
 }
 
