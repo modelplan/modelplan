@@ -2,7 +2,7 @@ package quota
 
 import "testing"
 
-// Bucket fields as Token Monitor@ce3af5a0 src/shared/providers/antigravity/cliQuota.js:parseCliUsage reads them from
+// Bucket fields as Token Monitor@9c63e554 src/shared/providers/antigravity/cliQuota.js:parseCliUsage reads them from
 // `agy usage --json`; a blocked five-hour bucket has the note and no reading or reset.
 func TestAgyBlockedFiveHourShowsExhausted(t *testing.T) {
 	report := `{"status":"SUCCESS","num_turns":0,"command":{"name":"usage","data":{"groups":[{"name":"Claude and GPT models","buckets":[
