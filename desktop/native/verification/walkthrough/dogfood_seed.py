@@ -81,8 +81,10 @@ def rollout_lines(session, start):
     """One Codex rollout: session_meta (cwd), then per turn task_started, turn_context, token_count, task_complete.
     The last line is at start + rollout_seconds(session)."""
     def line(moment, kind, payload):
-        return json.dumps({"timestamp": moment.strftime("%Y-%m-%dT%H:%M:%S.000Z"), "type": kind, "payload": payload})
-    out = [line(start, "session_meta", {"cwd": session["cwd"], "id": session.get("id", "")})]
+        # The Codex timing reader recognizes the compact header that Codex writes.
+        return json.dumps({"timestamp": moment.strftime("%Y-%m-%dT%H:%M:%S.000Z"), "type": kind, "payload": payload},
+                          separators=(",", ":"))
+    out = [line(start, "session_meta", {"cwd": session["cwd"], "id": session_id(session, start)})]
     total = {"input_tokens": 0, "cached_input_tokens": 0, "output_tokens": 0, "reasoning_output_tokens": 0}
     turns = max(1, session.get("turns", 1))
     for n in range(turns):
@@ -162,6 +164,22 @@ def write_sessions(home, seed, now, live_only=False):
     return written
 
 
+def freshened_seed(seed):
+    # Every session stays in the list, in order: a session's id comes from its index, so the rewrite replaces its rollout.
+    return dict(seed, history=None, sessions=[dict(s, turns=1, minutesAgo=s.get("minutesAgo", 2) / 3) if s.get("live") else s for s in seed.get("sessions", [])])
+
+
+def freshen_ready_after(seed):
+    """Seconds after recording starts before every freshened turn can have finished."""
+    live = (s for s in freshened_seed(seed)["sessions"] if s.get("live"))
+    return max((s["minutesAgo"] * 60 + rollout_seconds(s) for s in live), default=0) + 5
+
+
+def freshen_sessions(home, seed, now):
+    """The d-freshen rewrite: the seed's live sessions as one short recent turn each."""
+    return write_sessions(home, freshened_seed(seed), now, live_only=True)
+
+
 def write_files(home, files, now):
     """Plain files of the seed (Claude settings, a fake kiro-cli, reader state), relative to HOME, never outside it."""
     root = Path(home).resolve()
@@ -237,12 +255,13 @@ def retarget(value, mapping):
         return {k: retarget(v, mapping) for k, v in value.items()}
     if isinstance(value, list):
         return [retarget(v, mapping) for v in value]
+    if isinstance(value, str) and value.startswith("window-of:") and value not in mapping:
+        return "window-of:" + retarget(value.removeprefix("window-of:"), mapping)
     return mapping.get(value, value) if isinstance(value, str) else value
 
 
 def profile_actions(actions, profile):
-    """An action with 'profiles' runs only for those profiles (a seed without walk.profile is 'synthetic'), such as the
-    critical-ring pixel probe, which needs the synthetic seed's red ring."""
+    """An action with 'profiles' runs only for those profiles. The default profile is synthetic."""
     return [dict(a, then=profile_actions(a["then"], profile)) if "then" in a else a
             for a in actions if profile in a.get("profiles", (profile,))]
 

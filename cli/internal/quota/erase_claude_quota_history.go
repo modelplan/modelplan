@@ -5,25 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"path/filepath"
 )
 
 // PRIV-09: the Claude Code status line (claude.local_history) feeds the derived quota-history ledgers
 // (history.Observe: cycles.json and pace.json). Forget of that scope erases what it left there, under
 // the ledger writers' lock files, as AUD-01 does for Codex's saved sign-in (erase_quota_history.go).
-
-// forgetClaudeLocalQuotaHistory removes the claude-code rows a status-line reading fed. Rows of other
-// tools, and claude-code rows fed only by another scope (Claude's saved-login reader), stay. The caller
-// holds the reader lock.
-func forgetClaudeLocalQuotaHistory(cache string) error {
-	observed := filepath.Join(cache, "observed")
-	if _, err := os.Stat(observed); errors.Is(err, os.ErrNotExist) {
-		return nil
-	} else if err != nil {
-		return err
-	}
-	return filterQuotaHistoryLedgers(observed, claudeLocalHistoryRow)
-}
 
 // errUnreadableQuotaLedger: a ledger exists but could not be read now; the cleanup is retried.
 var errUnreadableQuotaLedger = errors.New("quota history unreadable; retry cleanup")

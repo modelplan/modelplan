@@ -46,7 +46,8 @@ func paceOnly(es []advise.Event) []advise.Event {
 	return out
 }
 
-func TestPaceWarningConjunction(t *testing.T) {
+// paceAccount is 40% of the way through the week: day 3 begun, so twice the even share is 85.7%.
+func TestPaceWarningIsTwiceTheEvenShare(t *testing.T) {
 	testenv.IsolateHome(t)
 	t.Setenv("MODELPLAN_HISTORY", "")
 	at := time.Date(2026, 10, 31, 12, 0, 0, 0, time.UTC)
@@ -56,10 +57,9 @@ func TestPaceWarningConjunction(t *testing.T) {
 		want         bool
 	}{
 		{"on pace", 40, 20, false},
-		{"ahead but lasting", 60, 55, false},
-		{"ahead and running out", 60, 40, true},
-		{"exactly ten points ahead", 50, 30, true},
-		{"under ten points ahead", 49.9, 29.9, false},
+		{"well ahead of an even pace, not twice it", 60, 40, false},
+		{"just under twice the even share", 85.6, 70, false},
+		{"twice the even share of the days begun", 85.8, 70, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := paceAccount(t, at, tc.used, tc.before)
@@ -67,30 +67,31 @@ func TestPaceWarningConjunction(t *testing.T) {
 			if (len(es) == 1) != tc.want {
 				t.Fatalf("pace events=%+v", es)
 			}
-			if tc.want && (es[0].RunsOutInMinutes == nil || *es[0].RunsOutInMinutes >= *es[0].InMinutes || es[0].Suggest != nil) {
+			if tc.want && (es[0].UsedPercent == nil || es[0].DaysBegun != 3 || es[0].DaysTotal != 7 || es[0].Suggest != nil) {
 				t.Fatal(es)
 			}
 		})
 	}
 }
 
-func TestWeeklyRunoutModelNoticeDoesNotRequirePaceLead(t *testing.T) {
+// A burst is not the week's pace: exactly on pace with a heavy last day tells neither the user
+// nor the model; twice the even share tells both, once.
+func TestWeeklyBurstTellsNobodyButTheEvenShareRuleDoes(t *testing.T) {
 	testenv.IsolateHome(t)
 	t.Setenv("MODELPLAN_HISTORY", "")
 	at := time.Date(2026, 10, 31, 12, 0, 0, 0, time.UTC)
-	// Exactly on pace, but the last day's use would exhaust the window before reset.
 	a := paceAccount(t, at, 40, 20)
-	w := a.Windows[0]
-	if w.ElapsedPercent == nil || *w.UsedPercent-*w.ElapsedPercent >= 10 || w.LastDayRunout(at) == nil {
-		t.Fatalf("invalid synthetic fixture: %+v", w)
-	}
 	state := advise.Load(t.TempDir())
 	if got := paceOnly(advise.Derive(advise.Input{Report: quota.Report{Accounts: []quota.Account{a}}, State: state, Now: at})); len(got) != 0 {
-		t.Fatalf("user pace warning must require a ten-point lead: %+v", got)
+		t.Fatalf("user warning: %+v", got)
 	}
-	notices := state.QuotaNotices("synthetic-thread", &a, at)
-	if len(notices) != 1 || notices[0].Kind != "runout" || notices[0].Window != "weekly" || notices[0].RunsOutIn == nil {
-		t.Fatalf("model must receive the factual run-out notice: %+v", notices)
+	if notices := state.QuotaNotices("synthetic-thread", &a, at); len(notices) != 0 {
+		t.Fatalf("model notice: %+v", notices)
+	}
+	b := paceAccount(t, at, 86, 70)
+	notices := state.QuotaNotices("synthetic-thread", &b, at)
+	if len(notices) != 1 || notices[0].Kind != "fast" || notices[0].Window != "weekly" || notices[0].DaysBegun != 3 || notices[0].RunsOutIn == nil {
+		t.Fatalf("model must receive the fact: %+v", notices)
 	}
 }
 
@@ -98,7 +99,7 @@ func TestPaceWarningOncePerToolWindowAcrossModels(t *testing.T) {
 	testenv.IsolateHome(t)
 	t.Setenv("MODELPLAN_HISTORY", "")
 	at := time.Date(2026, 10, 31, 12, 0, 0, 0, time.UTC)
-	a := paceAccount(t, at, 60, 40)
+	a := paceAccount(t, at, 86, 70)
 	cache := t.TempDir()
 	state := advise.Load(cache)
 	derive := func(a quota.Account) []advise.Event {
@@ -128,7 +129,7 @@ func TestPaceWarningOncePerToolWindowAcrossModels(t *testing.T) {
 		t.Fatal("one tool consumed another tool's window")
 	}
 	later := at.Add(7 * 24 * time.Hour)
-	a = paceAccount(t, later, 60, 40)
+	a = paceAccount(t, later, 86, 70)
 	at = later
 	if len(derive(a)) != 1 {
 		t.Fatal("new window suppressed")

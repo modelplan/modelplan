@@ -186,6 +186,9 @@ func TestQuotaNoticeIsSilentWhileTheWindowLastsToItsReset(t *testing.T) {
 		if got := s.SpendNotices("thread", &a, now); len(got) != 0 {
 			t.Fatalf("%g%% used, lasts, spawn: %+v", used, got)
 		}
+		if used > 60 {
+			continue // a week this far used with 3 days left is "nearly out" (TestWeeklyNearlyOut)
+		}
 		w := weekly(used)
 		if got := s.QuotaNotices("weekly-thread", &w, now); len(got) != 0 {
 			t.Fatalf("%g%% used weekly, lasts: %+v", used, got)
@@ -195,7 +198,7 @@ func TestQuotaNoticeIsSilentWhileTheWindowLastsToItsReset(t *testing.T) {
 
 func TestQuotaNoticeWhenThePaceRunsOutBeforeTheReset(t *testing.T) {
 	s := Load(t.TempDir())
-	a := claude("medium", 40, 3*time.Hour, 300)
+	a := claude("medium", 60, 3*time.Hour, 300)
 	a.Windows[0].RunsOutInMinutes = n(50)
 	got := s.QuotaNotices("thread", &a, now)
 	if len(got) != 1 || got[0].Kind != "runout" || got[0].Window != "five_hour" || got[0].RunsOutIn == nil || *got[0].RunsOutIn != 50 || got[0].ResetsIn != 180 {
@@ -205,7 +208,7 @@ func TestQuotaNoticeWhenThePaceRunsOutBeforeTheReset(t *testing.T) {
 		t.Fatalf("repeat in the same cycle: %+v", got)
 	}
 	// The next cycle tells again.
-	b := claude("medium", 40, 7*time.Hour, 300)
+	b := claude("medium", 60, 7*time.Hour, 300)
 	b.Windows[0].RunsOutInMinutes = n(90)
 	if got := kinds(s.QuotaNotices("thread", &b, now)); got != "runout:five_hour+runout" {
 		t.Fatalf("new cycle: %q", got)
@@ -284,19 +287,19 @@ func TestQuotaNoticeUnknownPaceIsSilent(t *testing.T) {
 
 func TestQuotaNoticeNamesOnlyTheWindowThatRunsOut(t *testing.T) {
 	s := Load(t.TempDir())
-	a := claude("medium", 60, time.Hour, 300)
+	a := claude("medium", 60, 2*time.Hour, 300)
 	a.Windows[0].RunsOutInMinutes = n(20)
 	w := a.Windows[0]
-	w.Kind, w.UsedPercent, w.WindowMinutes, w.RunsOutInMinutes = "weekly", f(97), 10080, nil
+	w.Kind, w.UsedPercent, w.WindowMinutes, w.RunsOutInMinutes, w.ResetsAt = "weekly", f(97), 10080, nil, at(3*24*time.Hour)
 	a.Windows = append(a.Windows, w)
 	quota.Evaluate(&a, now)
 	a.Windows[0].RunsOutInMinutes = n(20)
 	got := s.QuotaNotices("thread", &a, now)
-	if len(got) != 1 || got[0].Window != "five_hour" || got[0].Kind != "runout" {
-		t.Fatalf("only the 5-hour window runs out; the week at 3%% left lasts: %+v", got)
+	if k := kinds(got); k != "runout:five_hour+runout,near:weekly+runout" {
+		t.Fatalf("the 5-hour window runs out and the week at 3%% left with 3 days to go is nearly out: %q", k)
 	}
 	// The other way round: a recent burst in the 5-hour window does not make the week run out.
-	if r := s.QuotaResend("thread", &a, now); len(r) != 1 || r[0].Window != "five_hour" {
+	if r := s.QuotaResend("thread", &a, now); len(r) != 2 {
 		t.Fatalf("resend: %+v", r)
 	}
 	// A window in a different Codex pool is not the prompting model's quota.
@@ -314,25 +317,25 @@ func TestQuotaNoticeNamesOnlyTheWindowThatRunsOut(t *testing.T) {
 
 func TestQuotaResendOnlyWhatStillHolds(t *testing.T) {
 	s := Load(t.TempDir())
-	a := claude("medium", 40, 3*time.Hour, 300)
+	a := claude("medium", 60, 3*time.Hour, 300)
 	a.Windows[0].RunsOutInMinutes = n(50)
 	if r := s.QuotaResend("thread", &a, now); len(r) != 0 {
 		t.Fatalf("nothing sent yet: %+v", r)
 	}
 	s.QuotaNotices("thread", &a, now)
-	b := claude("medium", 40, 3*time.Hour, 300)
+	b := claude("medium", 60, 3*time.Hour, 300)
 	b.Windows[0].RunsOutInMinutes = n(30)
 	if r := s.QuotaResend("thread", &b, now); len(r) != 1 || r[0].Kind != "runout" || *r[0].RunsOutIn != 30 {
 		t.Fatalf("resend with current figures: %+v", r)
 	}
-	if r := s.QuotaResend("thread", ptr(claude("medium", 40, 3*time.Hour, 300)), now); len(r) != 0 {
+	if r := s.QuotaResend("thread", ptr(claude("medium", 60, 3*time.Hour, 300)), now); len(r) != 0 {
 		t.Fatalf("no longer runs out: %+v", r)
 	}
 	if r := s.QuotaResend("other", &a, now); len(r) != 0 {
 		t.Fatalf("another thread: %+v", r)
 	}
 	// A later cycle is not what the thread was told.
-	c := claude("medium", 40, 8*time.Hour, 300)
+	c := claude("medium", 60, 8*time.Hour, 300)
 	c.Windows[0].RunsOutInMinutes = n(30)
 	if r := s.QuotaResend("thread", &c, now); len(r) != 0 {
 		t.Fatalf("later cycle: %+v", r)
@@ -341,7 +344,7 @@ func TestQuotaResendOnlyWhatStillHolds(t *testing.T) {
 
 func TestSpendNoticesShareTheMarksAndTheCap(t *testing.T) {
 	s := Load(t.TempDir())
-	a := claude("medium", 40, 3*time.Hour, 300)
+	a := claude("medium", 60, 3*time.Hour, 300)
 	a.Windows[0].RunsOutInMinutes = n(50)
 	s.QuotaNotices("thread", &a, now)
 	if got := s.SpendNotices("thread", &a, now); len(got) != 0 {

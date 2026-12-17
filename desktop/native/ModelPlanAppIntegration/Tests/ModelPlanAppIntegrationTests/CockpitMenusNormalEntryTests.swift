@@ -88,19 +88,23 @@ extension CommunityCockpitEntryTests {
         }
         let page = try XCTUnwrap(entry.currentCockpitPage?(), "The tile press opens the actual Deck")
         let rendered = try XCTUnwrap(page.verificationWebView)
-        func checkScope(_ selector: String) async throws {
+        let deck = page.window?.contentView?.subviews.compactMap { $0 as? NativeDeckMount }.first
+        XCTAssertEqual(deck != nil, page.hasNativeDeck)
+        func checkScope(_ selector: String, lamp: String) async throws {
             let script = "document.querySelector('#cockpit.te-deck [data-role=\(selector)][aria-pressed=true]') !== null"
             let deadline = ContinuousClock.now + .seconds(10)
             while ContinuousClock.now < deadline {
-                if (try? await rendered.evaluateJavaScript(script)) as? Bool == true { return }
+                let selected = (try? await rendered.evaluateJavaScript(script)) as? Bool == true
+                let nativeLamp = deck?.lastFrame?.lamps.contains { $0.partId == lamp && $0.state == .orange }
+                if selected, deck == nil || nativeLamp == true { return }
                 try await Task.sleep(for: .milliseconds(25))
             }
             XCTFail("The actual Deck did not select \(selector)")
         }
-        try await checkScope("te-subscription")
+        try await checkScope("te-subscription", lamp: "key-sub-1-lamp")
         XCTAssertEqual(scopes, [.subscription(id)])
         XCTAssertTrue(NSApp.sendAction(NSSelectorFromString("ignitionPressed"), to: dock, from: nil))
-        try await checkScope("te-all")
+        try await checkScope("te-all", lamp: "key-all-lamp")
         XCTAssertEqual(scopes, [.subscription(id), .all])
         XCTAssertTrue(entry.currentCockpitPage?() === page, "The top key selects All in the open Deck")
     }
@@ -138,19 +142,21 @@ extension CommunityCockpitEntryTests {
     /// first is kept after a close too.
     @MainActor func testD695APageMadeBeforeThePrewarmStartsIsKeptAfterAClose() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-early-page-" + UUID().uuidString)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        // The verifier inventories every file in the bundle. Keep the writable settings beside it.
+        let bundle = root.appendingPathComponent("bundle")
+        try FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let html = Data("synthetic".utf8)
-        try html.write(to: root.appendingPathComponent("index.html"))
+        try html.write(to: bundle.appendingPathComponent("index.html"))
         let manifest = try JSONSerialization.data(withJSONObject: ["schemaVersion": 1, "edition": "community", "interfaceOnly": true,
             "files": ["index.html": VerifiedCockpitBundle.digest(html)]])
-        try manifest.write(to: root.appendingPathComponent("bundle-manifest.json"))
+        try manifest.write(to: bundle.appendingPathComponent("bundle-manifest.json"))
         let settings = try await completedOnboarding(try EngineRowsEntry.makeSettingsStore(applicationSupport: root.appendingPathComponent("support")))
-        let owner = CockpitConsoleOwner(bundle: root, settingsStore: settings)
+        let owner = CockpitConsoleOwner(bundle: bundle, settingsStore: settings)
         let coordinator = EngineCockpitCoordinator { _ in throw CockpitBridgeError.unavailable }
         owner.coordinator = coordinator
         let page = owner.makePage(context: try .init(sessionID: UUID(), storeEpoch: "synthetic", generation: 1),
-            verified: try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest)))
+            verified: try VerifiedCockpitBundle(root: bundle, manifestSHA256: VerifiedCockpitBundle.digest(manifest)))
         XCTAssertFalse(page.keepClearedPageAfterClose, "fixture: the prewarm has not started")
         owner.startPrewarm(applied: { nil })
         try await waitUntil("the prewarm starts") { coordinator.prewarmEnabled }

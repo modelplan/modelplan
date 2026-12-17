@@ -2,6 +2,7 @@ package quota
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -155,7 +156,7 @@ func TestConsentChangeInsideEarlyReadLeavesNoBackoff(t *testing.T) {
 
 // twoKeyRefresh runs one native refresh of two entered-key providers. change runs inside a request: during the
 // first one, or during the second one, which is after the first provider's own checks.
-func twoKeyRefresh(t *testing.T, firstStatus int, change func(p Paths, request int, first string)) (Paths, time.Time, func() map[string]int) {
+func twoKeyRefresh(t *testing.T, firstStatus int, change func(p Paths, request int, first string)) (Paths, time.Time, func() map[string]int, error) {
 	t.Helper()
 	isolateHome(t)
 	p := nativePaths(t)
@@ -176,6 +177,9 @@ func twoKeyRefresh(t *testing.T, firstStatus int, change func(p Paths, request i
 			change(p, n, first.Load().(string))
 		}
 		if n == 1 && firstStatus != http.StatusOK {
+			if firstStatus == http.StatusServiceUnavailable {
+				w.Header().Set("Retry-After", "3600")
+			}
 			w.WriteHeader(firstStatus)
 			return
 		}
@@ -196,13 +200,13 @@ func twoKeyRefresh(t *testing.T, firstStatus int, change func(p Paths, request i
 		}
 	}
 	now := time.Now().Add(time.Hour)
-	_ = RefreshNative(context.Background(), p, now)
+	refreshErr := RefreshNative(context.Background(), p, now)
 	if requests.Load() == 0 {
 		t.Fatal("nothing was read")
 	}
 	return p, now, func() map[string]int {
 		return map[string]int{"zai": int(counts["zai"].Load()), "opencodego": int(counts["opencodego"].Load()), first.Load().(string) + " (first)": int(counts[first.Load().(string)].Load())}
-	}
+	}, refreshErr
 }
 
 // A key replaced after its provider's own check is dropped by the publication, which itself succeeds. The dropped
@@ -215,7 +219,7 @@ func TestKeyReplacedBeforePublicationLeavesNoWait(t *testing.T) {
 	}{{"good reading", 200, 2}, {"429", 429, 1}} {
 		t.Run(c.name, func(t *testing.T) {
 			changed := ""
-			p, now, counts := twoKeyRefresh(t, c.status, func(p Paths, request int, first string) {
+			p, now, counts, _ := twoKeyRefresh(t, c.status, func(p Paths, request int, first string) {
 				if request != 2 {
 					return
 				}
@@ -248,7 +252,7 @@ func TestKeyReplacedBeforePublicationLeavesNoWait(t *testing.T) {
 // Consent changing during the first provider's request stops the refresh before the second one, so the publication is
 // never reached: the first reading is gone all the same and leaves no wait.
 func TestConsentChangeBetweenProvidersLeavesNoWait(t *testing.T) {
-	p, now, counts := twoKeyRefresh(t, 200, func(_ Paths, request int, _ string) {
+	p, now, counts, _ := twoKeyRefresh(t, 200, func(_ Paths, request int, _ string) {
 		if request == 1 {
 			d529Set(t, []string{consent.ScopeKiroRuntimeUsage}, nil)
 		}
@@ -261,6 +265,76 @@ func TestConsentChangeBetweenProvidersLeavesNoWait(t *testing.T) {
 	}
 	if got := counts(); got["zai"]+got["opencodego"] != 3 {
 		t.Fatalf("the stopped refresh left a wait: %v", got)
+	}
+}
+
+func TestOpenCodeGoKeyReplacementKeepsRetryAfter(t *testing.T) {
+	for _, timing := range []struct {
+		name    string
+		request int
+	}{{"in flight", 1}, {"before publication", 2}} {
+		t.Run(timing.name, func(t *testing.T) {
+			p, now, counts, err := twoKeyRefresh(t, http.StatusServiceUnavailable, func(p Paths, request int, first string) {
+				if request != timing.request {
+					return
+				}
+				if first != "opencodego" {
+					t.Error("expected OpenCode Go to be the first provider")
+					return
+				}
+				if err := SetManualKey(p.Cache, first, "replacement-key", ""); err != nil {
+					t.Error(err)
+				}
+			})
+			if err != nil || counts()["opencodego"] != 1 || counts()["zai"] != 1 {
+				t.Fatalf("initial refresh: %v, requests %v", err, counts())
+			}
+			deadline := now.Add(time.Hour)
+			for _, check := range []struct {
+				at   time.Time
+				want int
+			}{{now, 1}, {deadline.Add(-time.Second), 1}, {deadline, 2}} {
+				if err := RefreshNative(context.Background(), p, check.at); err != nil {
+					t.Fatal(err)
+				}
+				if got := counts()["opencodego"]; got != check.want {
+					t.Errorf("OpenCode Go calls at +%v: got %d, want %d", check.at.Sub(now), got, check.want)
+				}
+			}
+		})
+	}
+}
+
+func TestNativeKeyReplacementWhenConsentRefusesPublication(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		want   int
+	}{{"401", http.StatusUnauthorized, 2}, {"429", http.StatusTooManyRequests, 1}} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, now, counts, err := twoKeyRefresh(t, tc.status, func(p Paths, request int, first string) {
+				if request != 2 {
+					return
+				}
+				if first != "opencodego" {
+					t.Error("expected OpenCode Go to be the first provider")
+					return
+				}
+				if err := SetManualKey(p.Cache, first, "replacement-key", ""); err != nil {
+					t.Error(err)
+				}
+				d529Set(t, []string{consent.ScopeKiroRuntimeUsage}, nil)
+			})
+			if !errors.Is(err, consent.ErrChanged) || counts()["opencodego"] != 1 || counts()["zai"] != 1 {
+				t.Fatalf("expected publication to refuse the two reads: %v, requests %v", err, counts())
+			}
+			if err := RefreshNative(context.Background(), p, now); err != nil {
+				t.Fatal(err)
+			}
+			if got := counts()["opencodego"]; got != tc.want {
+				t.Fatalf("OpenCode Go calls after key replacement: got %d, want %d", got, tc.want)
+			}
+		})
 	}
 }
 

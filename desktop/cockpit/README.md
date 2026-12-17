@@ -2,11 +2,11 @@
 # Cockpit web bundle — U11 interface only
 
 A standalone local web surface for the Go `cockpit/query` display contract.
-Native WKWebView construction, scheme serving, registration and final-package
-proof belong to the native integration lane. This bundle is not reached from the
-production app constructor yet. No porthole imagery is displayed and no live 3D
-code is included. Published U12 PNGs may be carried with the verified public
-runtime pack; this view does not bind or render them.
+The official macOS app draws the TE Deck and its hardware controls in AppKit
+and Metal. This bundle supplies the LCD content in a WKWebView. The same
+bundle supplies the complete TE web shell if the Mac or app package cannot
+draw the native Deck. The standalone web build and browser tests exercise
+the web surface directly.
 
 ## Build and test
 

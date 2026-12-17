@@ -103,7 +103,7 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     resetTape(c); c.preview = null; c.more = false; c.alerts = false;
   } else if (action === 'alerts') {
     if (c.alerts) {
-      c.reminderMemory.acknowledge();
+      if (c.openedAlertIDs?.length) c.actions.acknowledgeUnread(c.openedAlertIDs);
       if (c.openedUpdateReminder) c.actions.action('teAcknowledgeUpdate', c.openedUpdateReminder);
     } else {
       c.openedUpdateReminder = c.appearance.teUpdateReminder;

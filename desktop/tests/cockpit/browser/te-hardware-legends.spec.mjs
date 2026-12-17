@@ -114,3 +114,45 @@ test('a change of the print alone sends a frame, and a clear wipes it', async ({
   expect(legends.filter(legend => legend.icon && legend.partId.startsWith('key-sub-'))).toEqual([]);
   expect(recommendedTier).toBeUndefined();
 });
+
+test('native tour sends every page highlight and keeps populated model faces', async ({ page }) => {
+  const full = scenes.models().data;
+  const { receive, frame } = await open(page, { native: true, change: () => full });
+  const modelPart = partId => partId.startsWith('key-model-');
+  const modelLegends = frame => frame.legends.filter(({ partId }) => modelPart(partId));
+  const modelLamps = frame => frame.lamps.filter(({ partId }) => modelPart(partId));
+  const original = await frame();
+  expect(modelLegends(original)).toHaveLength(4);
+  expect(modelLamps(original)).toHaveLength(4);
+  const show = () => receive('appearance', { ...appearance, theme: 'day', teTour: true });
+  const visibility = visible => receive('visibility', { visible, occluded: false, key: visible });
+  await show();
+  const border = page.locator('.te-tour-border');
+  await expect(border).toBeHidden();
+  const rectangles = [null, [14, 46, 88, 370], [14, 414, 340, 52], [430, 404, 150, 124], [104, 344, 460, 70], [478, 14, 88, 36]];
+  for (const [step, coordinates] of rectangles.entries()) {
+    if (step === 1) await page.locator('[data-tour=next]').click();
+    else if (step) await page.keyboard.press('ArrowRight');
+    const current = await frame();
+    const rect = coordinates && Object.fromEntries(['x', 'y', 'width', 'height'].map((key, index) => [key, coordinates[index]]));
+    expect(current.tour).toEqual({ step, lockReason: 'Locked during the tour', ...(rect ? { rect } : {}) });
+    if (coordinates) {
+      expect(await border.evaluate(node => ['left', 'top', 'width', 'height'].map(key => parseFloat(node.style[key])))).toEqual(coordinates);
+    }
+    expect(modelLegends(current)).toEqual(modelLegends(original));
+    expect(modelLamps(current)).toEqual(modelLamps(original));
+    expect(current.disabled.filter(({ partId }) => modelPart(partId))).toEqual([]);
+  }
+
+  await page.locator('[data-tour=back]').click();
+  expect((await frame()).tour).toMatchObject({ step: 4 });
+  await visibility(false);
+  expect((await frame()).tour).toBeUndefined();
+  await visibility(true);
+  expect((await frame()).tour).toMatchObject({ step: 0 });
+  const { context, viewRevision } = await frame();
+  await receive('hardware', { visible: true, occluded: false, key: true, input: { context, viewRevision,
+    event: { kind: 'key', key: 'Escape', code: 'Escape', modifiers: [], isRepeat: false } } });
+  expect((await frame()).tour).toBeUndefined();
+  expect(modelLegends(await frame())).toEqual(modelLegends(original));
+});
