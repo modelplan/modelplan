@@ -1079,6 +1079,62 @@ func TestABusyEngineStillTakesASystemSignal(t *testing.T) {
 	}
 }
 
+func TestReconnectClearsAutomaticNetworkHoldInWireOrder(t *testing.T) {
+	s := NewRefreshScheduler(context.Background(), RefreshConfig{})
+	defer s.Close()
+
+	lossEntered := make(chan struct{})
+	releaseLoss := make(chan struct{})
+	returnApplied := make(chan struct{})
+	handler := s.SignalHandler()
+	handle := handler.Handle
+	handler.Handle = func(ctx context.Context, raw json.RawMessage, stamp Stamp) (Reply, error) {
+		signal, err := params[wire.SystemSignal](raw)
+		if err != nil {
+			return Reply{}, err
+		}
+		if signal.Kind == wire.SignalNetworkLost {
+			close(lossEntered)
+			select {
+			case <-releaseLoss:
+			case <-ctx.Done():
+				return Reply{}, ctx.Err()
+			}
+		}
+		reply, err := handle(ctx, raw, stamp)
+		if signal.Kind == wire.SignalNetworkReturned {
+			close(returnApplied)
+		}
+		return reply, err
+	}
+	c := startClient(t, Config{Backend: newMemoryBackend(), Handlers: map[string]Handler{"system/signal": handler}})
+	c.initialize(t)
+	c.send(t, 2, "system/signal", wire.SystemSignal{Kind: wire.SignalNetworkLost})
+	select {
+	case <-lossEntered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("loss handler did not start")
+	}
+	c.send(t, 3, "system/signal", wire.SystemSignal{Kind: wire.SignalNetworkReturned})
+	// Give an independently dispatched return a chance to apply before the loss.
+	select {
+	case <-returnApplied:
+	case <-time.After(time.Second):
+	}
+	close(releaseLoss)
+	for _, id := range []int{2, 3} {
+		if reply := c.response(t, id); reply["error"] != nil {
+			t.Fatalf("system signal %d refused: %s", id, reply["error"])
+		}
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if until := s.automaticHold(testScope, s.now()); !until.IsZero() {
+		t.Fatalf("automatic remote reads remain on hold after reconnect until %v", until)
+	}
+}
+
 func TestUpdatesInTheQuietTimeLeaveAsOne(t *testing.T) {
 	backend := &countingBackend{memoryBackend: newMemoryBackend()}
 	var mu sync.Mutex
