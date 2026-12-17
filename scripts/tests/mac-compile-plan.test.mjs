@@ -263,6 +263,7 @@ test("seed renewal follows manifest changes on main, including a change that was
     { cwd, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" }).trim();
   git("init", "-b", "main");
   const engine = "clients/swift/ModelPlanEngineClient";
+  const wire = "clients/swift/ModelPlanWire";
   const layout = "desktop/shared/te/layout";
   const unrelated = "clients/swift/Unrelated";
   const commit = (file, contents = "changed") => {
@@ -272,7 +273,8 @@ test("seed renewal follows manifest changes on main, including a change that was
     git("commit", "-m", file);
     return git("rev-parse", "HEAD");
   };
-  commit(`${AI}/Package.swift`, `dependencies: [.package(path: "../../../${engine}"), .package(path: "../../shared/te/layout")]`);
+  commit(`${AI}/Package.swift`, readFileSync(new URL(`../../${AI}/Package.swift`, import.meta.url), "utf8"));
+  commit(`${wire}/Package.swift`, "// Wire");
   commit(`${engine}/Package.swift`, "// Engine client");
   commit(`${layout}/Package.swift`, "// Layout");
   const base = commit(`${unrelated}/Package.swift`, "// Unrelated");
@@ -289,6 +291,8 @@ test("seed renewal follows manifest changes on main, including a change that was
   const now = Date.UTC(2026, 11, 16, 8, 17);
   for (const [file, expected] of [
     [`${unrelated}/Package.swift`, false],
+    [`${wire}/Sources/Code.swift`, false],
+    [`${wire}/Package.swift`, true],
     [`${engine}/Package.swift`, true],
     [`${layout}/Package.swift`, true],
     [`${layout}/Package.resolved`, true],
