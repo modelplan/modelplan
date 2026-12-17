@@ -76,6 +76,8 @@ extension CockpitWindowController {
     if openedAt == nil { openedAt = ProcessInfo.processInfo.systemUptime }
     if web == nil, !bridge.disposed, !ending { build() }
     guard let panel = window else { return }
+    // P2-50: a closed panel's place is decided once, here (records per display, Glance's growth); an open one only comes forward.
+    if shown { shellSession.nextGlance = nil } else { prepareOpenPlacement() }
     // G3-102: a page built or warmed while the shared session had another attachment opens at the session's level.
     panel.level = Self.level(detached: shellSession.detached)
     panel.collectionBehavior = Self.collectionBehavior(detached: shellSession.detached)
@@ -93,8 +95,8 @@ extension CockpitWindowController {
         }
         else { root.addSubview(web, positioned: .below, relativeTo: dragRegion) }
       }
-      pullBackMostlyOffScreenOrigin()
       applyLayout()
+      shellSession.openingDisplay = nil
       // The catalogue may have arrived between a hidden load and the first open.
       if deck != nil && !freshnessHasRendered { publishShellStatus() }
       publishPluginState()
@@ -638,9 +640,9 @@ extension CockpitWindowController {
   /// size is the same on every display (`sizeBasis`), so this only clamps the place inside the drop display's visible
   /// frame; it never shrinks or grows the cockpit.
   func fitToDropDisplay(_ window: NSWindow) {
-    shellSession.remember(window.frame.origin, arrangement: arrangement)
+    rememberPlace(window.frame)
     applyLayout()
-    shellSession.remember(window.frame.origin, arrangement: arrangement)
+    rememberPlace(window.frame)
   }
   /// The cockpit window's frame while it is on screen (the field opens on its display), else nil.
   public var cockpitFrame: CGRect? {
@@ -740,7 +742,8 @@ extension CockpitWindowController {
     lastVisibility = nil; occlusionReported = false
     dismissal.disarm(); menuTrackingHold = nil; menuTrackingDepth = 0; endWidgetPress()
     cancelDrag(); putBackActivation.retire(); stopRack()
-    if shellSession.detached { shellSession.remember(window.frame.origin, arrangement: arrangement) }
+    if shellSession.detached { rememberPlace(window.frame) }
+    shellSession.glanceGrown = nil
     input.removeOutsideMonitors()
     removePassThroughMonitors()
     window.orderOut(nil)

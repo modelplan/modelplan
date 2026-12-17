@@ -7,8 +7,45 @@ import QuartzCore
 
 @MainActor
 extension CockpitWindowController {
-  var arrangement: String { windowLayout.arrangement }
-  func pullBackMostlyOffScreenOrigin() { windowLayout.pullBackMostlyOffScreenOrigin() }
+  /// P2-50: the key of the record the panel's place is read from (its display's), "" with no display.
+  var recordKey: String { windowLayout.recordKey() ?? "" }
+  /// P2-50: a drag, a key detach or a menu move leaves the panel at `frame`: that becomes the record of the display that
+  /// holds most of it. The Glance place is never passed here (rule 3).
+  func rememberPlace(_ frame: CGRect) {
+    guard let key = windowLayout.recordKey(placed: frame) else { return }
+    shellSession.remember(frame.origin, arrangement: key)
+  }
+  /// P2-50 rule 5: Put back clears the record of the display the panel is on.
+  func forgetPlace(_ frame: CGRect) {
+    shellSession.glanceGrown = nil
+    guard let key = windowLayout.recordKey(placed: frame) else { return }
+    shellSession.forget(key)
+  }
+  /// P2-50: decides where a closed panel opens (CockpitDeckPlacement) and sets the session to match: a record on the
+  /// clicked display opens it detached there, no record there opens it attached under the mark, Glance's frame grows it
+  /// in place. A session with no records at all keeps its attachment as it was. Runs once per cold open, before the first layout.
+  func prepareOpenPlacement() {
+    let glance = shellSession.nextGlance
+    shellSession.nextGlance = nil; shellSession.glanceGrown = nil; shellSession.openingDisplay = nil
+    guard windowLayout.placementOverride() == nil, let click = windowLayout.clickDisplay(), let home = attachedFit() else { return }
+    let displays = screens()
+    let records = shellSession.records(on: displays)
+    guard let decided = CockpitDeckPlacement.resolve(
+      entry: glance.map(CockpitDeckPlacement.Entry.glanceExpand) ?? .open, displays: displays, clickDisplay: click.frame, mark: anchor(), records: records,
+      size: home.fit.frame.size, handle: home.fit.scaledTitleDragFrame, underMark: { _, _ in home.fit.frame }) else { return }
+    switch decided.source {
+    case .record, .pulledBack:
+      shellSession.detached = true; shellSession.openingDisplay = click.frame
+      // D635: a pulled-back place replaces the record it came from.
+      if decided.source == .pulledBack { shellSession.remember(decided.frame.origin, arrangement: windowLayout.recordKey(of: click)) }
+    case .glance:
+      shellSession.detached = false; shellSession.glanceGrown = glance
+    case .underMark:
+      // Places exist, but not on this display: it is attached here. (No places at all: the session decides, as before.)
+      if shellSession.hasRecords { shellSession.detached = false }
+    case .unchanged: break
+    }
+  }
   func environment() -> (CGRect, CGRect)? { windowLayout.environment() }
   func attachedHome() -> CGRect? { windowLayout.attachedHome() }
   func attachedFit() -> (fit: CockpitShellLayout, usable: CGRect, icon: CGRect)? { windowLayout.attachedFit() }
@@ -124,7 +161,7 @@ extension CockpitWindowController {
     let frame = CockpitScreenSelection.centered(window.frame.size, in: display.visibleFrame, handle: handle)
     if shellSession.detached {
       window.setFrame(frame, display: true)
-      shellSession.remember(frame.origin, arrangement: arrangement)
+      rememberPlace(frame)
       syncPassThrough(); onShellChanged?()
     } else {
       keyDetach(window, to: frame)
@@ -178,7 +215,7 @@ extension CockpitWindowController {
     // ends it), so its 60 Hz driver never moves the window under the shutter's own motion.
     if !entering { finishEntrance() }
     // G3-108: detached, the body stays where it is now (a close after an open that had to come down keeps that place).
-    if shellSession.detached, let window, !entering, dragStart == nil { shellSession.remember(window.frame.origin, arrangement: arrangement) }
+    if shellSession.detached, let window, !entering, dragStart == nil { rememberPlace(window.frame) }
     shellSession.shutterClosed.toggle(); applyLayout(shutter: true)
   }
   public var isAttached: Bool { !shellSession.detached }
@@ -210,7 +247,8 @@ extension CockpitWindowController {
     let wasActive = applicationIsActive, wasRegular = applicationIsRegular
     shellSession.detached = true
     onPresenceChanged?(true)
-    shellSession.remember(landing.origin, arrangement: arrangement)
+    shellSession.glanceGrown = nil
+    rememberPlace(landing)
     updateAppearance(appearance)
     presentDetached(wasActive: wasActive, wasRegular: wasRegular)
     guard !appearance.reduceMotion || target != nil else {
@@ -252,6 +290,7 @@ extension CockpitWindowController {
   }
   private func keyPutBack(_ window: NSWindow) {
     putBackActivation.beginPutBack()
+    forgetPlace(window.frame) // P2-50 rule 5: the record of the display it leaves goes; a relayout during the flight follows the window
     // G3-102: with no fitting display the frame stays, but the level and the page's shell state still follow the session.
     guard let home = attachedHome() else { latch(); return }
     if window.frame.size != home.size || layout?.frame.size != home.size {
@@ -260,7 +299,6 @@ extension CockpitWindowController {
       let start = CGRect(x: window.frame.minX, y: window.frame.maxY - home.height, width: home.width, height: home.height)
       shellSession.detached = false; applyLayout(); shellSession.detached = true
       window.setFrame(start, display: true)
-      shellSession.remember(start.origin, arrangement: arrangement)
       updateAppearance(appearance)
     }
     guard !appearance.reduceMotion else { latch(); return }
@@ -298,7 +336,7 @@ extension CockpitWindowController {
   /// The cockpit is caught: attached again under the icon, nozzles out.
   func latch() {
     flying = false
-    shellSession.detached = false
+    shellSession.detached = false; shellSession.glanceGrown = nil
     rackExtension = rackIcon() != nil ? 1 : 0; rackTarget = rackExtension
     endLaunchBurn(); ignite(false)
     if placement() != nil { applyLayout() }

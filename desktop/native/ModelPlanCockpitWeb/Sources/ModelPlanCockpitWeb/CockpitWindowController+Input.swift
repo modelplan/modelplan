@@ -76,6 +76,7 @@ extension CockpitWindowController {
       guard shellSession.detached else { return }
       if inCatchZone(window.frame), let home = attachedHome() {
         // The catch zone acts on the release only: straight home along the rack, then latched.
+        forgetPlace(window.frame) // P2-50 rule 5: a put back clears the record of the display it leaves
         dragCatching = false
         guard !appearance.reduceMotion else { latch(); return }
         let start = window.frame

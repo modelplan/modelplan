@@ -98,7 +98,7 @@ import XCTest
     let session = CockpitShellSession()
     let page = try page(session: session, click: clickOnB)
     session.detached = true
-    session.remember(CGPoint(x: 2600, y: 300), arrangement: page.arrangement)
+    session.remember(CGPoint(x: 2600, y: 300), arrangement: page.recordKey)
     let (usable, _) = try XCTUnwrap(page.environment())
     XCTAssertEqual(usable, b.visibleFrame, "detached it stays where it was left, on B")
     let home = try XCTUnwrap(page.attachedHome())
@@ -169,7 +169,7 @@ import XCTest
       let session = CockpitShellSession()
       let page = try page(session: session, click: clickOnB, target: target.frame)
       session.detached = true
-      session.remember(CGPoint(x: 2600, y: 300), arrangement: page.arrangement)
+      session.remember(CGPoint(x: 2600, y: 300), arrangement: page.recordKey)
       XCTAssertEqual(try XCTUnwrap(page.environment()).0, b.visibleFrame, "detached it stays where it was left, on B")
       // One cockpit size on every display (G3-132): the basis is the smallest display's, so home on B is A's size.
       let home = try XCTUnwrap(CockpitShellLayout.fit(usable: expected.visibleFrame, anchor: icon, shutterClosed: false,
@@ -215,7 +215,7 @@ import XCTest
     XCTAssertFalse(page.isAttached, "a drag detaches")
     let handle = try XCTUnwrap(page.placement()).fit.scaledTitleDragFrame
     assertReachable(window.frame, handle: handle, on: b.visibleFrame, "the window followed the pointer onto B (D635: it may hang partly off it)")
-    XCTAssertEqual(session.origin(for: page.arrangement), window.frame.origin, "the place on B is remembered")
+    XCTAssertEqual(session.origin(for: page.recordKey), window.frame.origin, "the place on B is remembered")
   }
 
   /// G3-132 (owner, 11-18; replaces macrev2-845-1's refit at the drop): one cockpit size on every display, capped by
@@ -254,7 +254,7 @@ import XCTest
     XCTAssertEqual(window.frame.size, size, "and back on the short display: the same size")
     assertReachable(window.frame, handle: smallest.scaledTitleDragFrame, on: short.visibleFrame, "the title strip is on the short display (D635: the rest may hang off it)")
     XCTAssertEqual(try XCTUnwrap(page.placement()).frame.size, size)
-    XCTAssertEqual(session.origin(for: page.arrangement), window.frame.origin, "the place is remembered")
+    XCTAssertEqual(session.origin(for: page.recordKey), window.frame.origin, "the place is remembered")
   }
 
   /// G3-132 (owner, 11-18) and D500 (owner, 11-30: no 85 % laptop cap): Auto is 100 %, and every choice is capped by the smallest display's visible height, down to
@@ -299,17 +299,17 @@ import XCTest
     let page = try page(session: session, click: nil)
     page.screens = { [air, wide] }
     session.detached = true
-    session.remember(CGPoint(x: 2000, y: 300), arrangement: page.arrangement)
+    session.remember(CGPoint(x: 2000, y: 300), arrangement: page.recordKey)
     let onTheWide = try XCTUnwrap(page.placement()).frame
-    session.remember(CGPoint(x: 200, y: 200), arrangement: page.arrangement)
+    session.remember(CGPoint(x: 200, y: 200), arrangement: page.recordKey)
     let onTheAir = try XCTUnwrap(page.placement()).frame
     XCTAssertEqual(onTheWide.size, onTheAir.size, "the same size on both displays")
     XCTAssertEqual(onTheWide.width, 562, "Auto 100 %, capped by the Air (D500: 839 / 951)")
     page.screens = { [wide] }
-    session.remember(CGPoint(x: 2000, y: 300), arrangement: page.arrangement)
+    session.remember(CGPoint(x: 2000, y: 300), arrangement: page.recordKey)
     XCTAssertEqual(try XCTUnwrap(page.placement()).frame.width, 636, "the Air unplugged: the external display alone is 100 %")
     page.screens = { [wide, small] }
-    session.remember(CGPoint(x: 2000, y: 300), arrangement: page.arrangement)
+    session.remember(CGPoint(x: 2000, y: 300), arrangement: page.recordKey)
     XCTAssertEqual(try XCTUnwrap(page.placement()).frame.width, (636 * 765 / 951).rounded(.up), accuracy: 1,
                    "a small display plugged in: Auto capped by its 775 pt")
   }
@@ -319,7 +319,7 @@ import XCTest
     let session = CockpitShellSession()
     let page = try page(session: session, click: clickOnB)
     session.detached = true
-    session.remember(CGPoint(x: -3000, y: 200), arrangement: page.arrangement)
+    session.remember(CGPoint(x: -3000, y: 200), arrangement: page.recordKey)
     let (usable, _) = try XCTUnwrap(page.environment())
     XCTAssertEqual(usable, b.visibleFrame, "the stale origin does not pick a display")
     assertInside(try XCTUnwrap(page.placement()).frame, b.visibleFrame, "placed on the click's display")
@@ -336,14 +336,14 @@ import XCTest
     let home = try XCTUnwrap(CockpitShellLayout.fit(usable: a.visibleFrame, anchor: icon, shutterClosed: false, screenWidth: a.frame.width)).frame
     let origin = CGPoint(x: 200, y: home.minY + 5)
     XCTAssertLessThan(origin.y, a.visibleFrame.minY, "the remembered flame hangs below A")
-    session.remember(origin, arrangement: page.arrangement)
+    session.remember(origin, arrangement: page.recordKey)
     let (usable, _) = try XCTUnwrap(page.environment())
     XCTAssertEqual(usable, a.visibleFrame)
     let placed = try XCTUnwrap(page.placement())
     XCTAssertEqual(placed.frame.origin, origin, "replayed where it was left")
     XCTAssertTrue(CockpitShellLayout.bodyContained(placed.frame, in: a.visibleFrame))
     // A bottom-flush origin has its body's top above the menu bar: it moves down by the least needed.
-    session.remember(CGPoint(x: 200, y: 0), arrangement: page.arrangement)
+    session.remember(CGPoint(x: 200, y: 0), arrangement: page.recordKey)
     let pulled = try XCTUnwrap(page.placement())
     XCTAssertEqual(pulled.frame.origin.x, 200); XCTAssertEqual(pulled.frame.maxY, a.visibleFrame.maxY, accuracy: 1e-9)
     // Partly off A's bottom: pulled back inside A rather than dropped.
@@ -370,7 +370,7 @@ import XCTest
     let fresh = CockpitWindowController(bundle: try bundle(), context: context, appearance: .init(theme: .night, locale: .en, profile: .full, reduceMotion: false),
                                         shellSession: session, anchor: { shortIcon }, openPoint: { nil })
     fresh.screens = { displays }
-    session.remember(origin, arrangement: fresh.arrangement)
+    session.remember(origin, arrangement: fresh.recordKey)
     let (usable, _) = try XCTUnwrap(fresh.environment())
     XCTAssertEqual(usable, shortA.visibleFrame, "the display that holds the remembered window, not the taller one")
     let placed = try XCTUnwrap(fresh.placement())
@@ -387,7 +387,7 @@ import XCTest
     let from = CGPoint(x: start.frame.minX + 100, y: start.frame.maxY - 20)
     let dropped = drag.dragFrame(start: start.frame, from: from, to: CGPoint(x: 2600, y: 1))
     session.detached = true
-    session.remember(dropped.origin, arrangement: drag.arrangement)
+    session.remember(dropped.origin, arrangement: drag.recordKey)
 
     let reopened = try page(session: session, click: nil)
     let placement = try XCTUnwrap(reopened.placement())
@@ -466,13 +466,15 @@ import XCTest
     let handle = fit.scaledTitleDragFrame
     // Dropped on A's bottom edge with only the title strip on screen: mostly off-screen (D635: allowed while dragging, pulled back on reopen).
     let edge = CGPoint(x: 100, y: a.visibleFrame.minY - handle.minY)
-    session.remember(edge, arrangement: page.arrangement)
+    session.remember(edge, arrangement: page.recordKey)
     XCTAssertEqual(try XCTUnwrap(page.placement()).frame.origin, edge, "while open the half-out window stays where it is")
     page.prewarm()
     defer { page.discard() }
     let window = try XCTUnwrap(page.window)
-    page.pullBackMostlyOffScreenOrigin()
-    let pulled = try XCTUnwrap(session.origin(for: page.arrangement))
+    // P2-50: the one decision of a cold open pulls it back (the open then clears the display it was decided for).
+    page.prepareOpenPlacement()
+    session.openingDisplay = nil
+    let pulled = try XCTUnwrap(session.origin(for: CockpitDeckPlacement.key(for: a.frame)))
     XCTAssertNotEqual(pulled, edge, "a reopen pulls a mostly off-screen window back")
     XCTAssertGreaterThanOrEqual(CockpitScreenSelection.visibleFraction(CGRect(origin: pulled, size: fit.frame.size), in: [a.visibleFrame, b.visibleFrame]), 0.5)
     // Center on the display it is on, then Move to B.
@@ -483,10 +485,10 @@ import XCTest
     page.bringCockpitBack()
     let size = window.frame.size
     let centred = CockpitScreenSelection.centered(size, in: a.visibleFrame, handle: handle)
-    XCTAssertEqual(session.origin(for: page.arrangement), centred.origin, "Bring Cockpit Back centres a mostly off-screen window on its display")
+    XCTAssertEqual(session.origin(for: page.recordKey), centred.origin, "Bring Cockpit Back centres a mostly off-screen window on its display")
     page.centerCockpit(onDisplay: b.frame)
     XCTAssertEqual(window.frame, CockpitScreenSelection.centered(size, in: b.visibleFrame, handle: handle), "Move to B")
-    XCTAssertEqual(session.origin(for: page.arrangement), window.frame.origin, "the place is remembered")
+    XCTAssertEqual(session.origin(for: page.recordKey), window.frame.origin, "the place is remembered")
     XCTAssertEqual(window.frame.size, size, "never resized")
     let before = window.frame
     page.bringCockpitBack()
@@ -518,5 +520,101 @@ import XCTest
     XCTAssertEqual(CockpitScreenSelection.clamp(rect, into: usable).minY, 0)
     XCTAssertEqual(CockpitScreenSelection.clamp(rect, into: usable, bottomOverhang: 34).minY, -34)
     XCTAssertEqual(CockpitScreenSelection.clamp(CGRect(x: 10, y: 900, width: 300, height: 400), into: usable, bottomOverhang: 34).maxY, 800)
+  }
+
+  // MARK: P2-50 (where the full panel opens): the decision applied to the controller's session
+
+  private func key(_ screen: CockpitScreen) -> String { CockpitDeckPlacement.key(for: screen.frame) }
+
+  /// Rules 1 and 2: a dragged place is used on its own display only. The widget on B, a place only on A: attached under the mark
+  /// on B; the widget on A: detached at the place. Every cold open decides this before its first layout.
+  func testAnOpenReadsOnlyTheRecordOfTheClickedDisplay() throws {
+    let session = CockpitShellSession()
+    let homeA = try XCTUnwrap(CockpitShellLayout.fit(usable: a.visibleFrame, anchor: icon, shutterClosed: false, screenWidth: a.frame.width)).frame
+    let origin = CGPoint(x: 200, y: homeA.minY + 5)
+    session.remember(origin, arrangement: key(a))
+    session.detached = true
+    let onB = try page(session: session, click: clickOnB, target: b.frame)
+    onB.prepareOpenPlacement()
+    XCTAssertFalse(session.detached, "B has no place: attached")
+    XCTAssertNil(session.openingDisplay)
+    let homeB = try XCTUnwrap(CockpitShellLayout.fit(usable: b.visibleFrame, anchor: CockpitShellLayout.menuBarEdgeAnchor(screen: b), shutterClosed: false,
+                                                     screenWidth: b.frame.width, basis: onB.sizeBasis())).frame
+    XCTAssertEqual(try XCTUnwrap(onB.placement()).frame, homeB, "under the mark on B")
+    XCTAssertEqual(session.origin(for: key(a)), origin, "A's place is kept")
+    let onA = try page(session: session, click: nil, target: a.frame)
+    onA.prepareOpenPlacement()
+    XCTAssertTrue(session.detached, "A has a place: detached there")
+    XCTAssertEqual(session.openingDisplay, a.frame, "the open reads A's record")
+    XCTAssertEqual(try XCTUnwrap(onA.placement()).frame.origin, origin, "at its last place")
+    XCTAssertEqual(session.origin(for: key(a)), origin, "an open writes nothing")
+  }
+
+  /// Rule 6: a record of an unplugged display waits for it; an off-screen record is pulled into the clicked display.
+  func testAnUnpluggedDisplaysRecordWaitsAndAnOffScreenRecordIsPulledBack() throws {
+    let session = CockpitShellSession()
+    let originOnB = CGPoint(x: 2000, y: 300)
+    session.remember(originOnB, arrangement: key(b))
+    session.detached = true
+    let alone = try page(session: session, click: nil, target: a.frame)
+    let onlyA = [a]
+    alone.screens = { onlyA }
+    alone.prepareOpenPlacement()
+    XCTAssertFalse(session.detached, "B is unplugged and A has no place: under the mark on A")
+    XCTAssertEqual(session.origin(for: key(b)), originOnB, "B's place is kept for B")
+    let back = try page(session: session, click: clickOnB, target: b.frame)
+    back.prepareOpenPlacement()
+    XCTAssertTrue(session.detached, "B is back: its own place again")
+    XCTAssertEqual(session.openingDisplay, b.frame)
+    // Off screen: mostly off every display, pulled into the clicked one and stored as its record.
+    let far = CockpitShellSession()
+    far.remember(CGPoint(x: -9000, y: 9000), arrangement: key(a))
+    let pulled = try page(session: far, click: nil, target: a.frame)
+    pulled.prepareOpenPlacement()
+    XCTAssertTrue(far.detached)
+    let origin = try XCTUnwrap(far.origin(for: key(a)))
+    XCTAssertNotEqual(origin, CGPoint(x: -9000, y: 9000))
+    let size = try XCTUnwrap(pulled.attachedFit()).fit.frame.size
+    XCTAssertGreaterThanOrEqual(CockpitScreenSelection.visibleFraction(CGRect(origin: origin, size: size), in: [a.visibleFrame, b.visibleFrame]), 0.5)
+  }
+
+  /// Rule 3: the Glance case takes Glance's place (top edge fixed) even when a dragged place exists, attached, and writes no record.
+  func testAnExpandFromGlanceGrowsInPlaceAndWritesNothing() throws {
+    let session = CockpitShellSession()
+    let dragged = CGPoint(x: 2000, y: 300)
+    session.remember(dragged, arrangement: key(b))
+    session.detached = true
+    let glance = CGRect(x: 2600, y: 1009, width: 352, height: 396)
+    session.nextGlance = glance
+    let page = try page(session: session, click: nil, target: b.frame)
+    page.prepareOpenPlacement()
+    XCTAssertNil(session.nextGlance, "consumed by the open")
+    XCTAssertFalse(session.detached, "the grown panel is not a dragged one")
+    XCTAssertEqual(session.glanceGrown, glance)
+    let placed = try XCTUnwrap(page.placement()).frame
+    XCTAssertEqual(placed.maxY, glance.maxY, "the top edge stays")
+    XCTAssertEqual(placed, CockpitDeckPlacement.grownFrame(from: glance, size: placed.size, displays: [a, b]))
+    XCTAssertEqual(session.origin(for: key(b)), dragged, "the record is untouched")
+    // The next open is not from Glance: back to the record, and the growth is gone.
+    let next = try self.page(session: session, click: nil, target: b.frame)
+    next.prepareOpenPlacement()
+    XCTAssertNil(session.glanceGrown); XCTAssertTrue(session.detached)
+    XCTAssertEqual(session.openingDisplay, b.frame)
+  }
+
+  /// Rule 5: a put back clears the record of the display the panel is on, and no other.
+  func testAPutBackClearsTheRecordOfTheDisplayItLeavesOnly() throws {
+    let session = CockpitShellSession()
+    session.remember(CGPoint(x: 200, y: 20), arrangement: key(a)); session.remember(CGPoint(x: 2000, y: 300), arrangement: key(b))
+    session.glanceGrown = CGRect(x: 0, y: 0, width: 352, height: 396)
+    let page = try page(session: session, click: nil)
+    page.forgetPlace(CGRect(x: 2000, y: 300, width: 600, height: 800))
+    XCTAssertNil(session.origin(for: key(b)))
+    XCTAssertEqual(session.origin(for: key(a)), CGPoint(x: 200, y: 20))
+    XCTAssertNil(session.glanceGrown)
+    let next = try self.page(session: session, click: nil, target: b.frame)
+    session.detached = true
+    next.prepareOpenPlacement()
+    XCTAssertFalse(session.detached, "B has no place any more: under the mark")
   }
 }
