@@ -24,7 +24,6 @@ export function paintExpand(c: TE) {
   const expand = c.get('te-expand');
   // Prototype compact key: the mark first, then 展开 / Expand in both states; the Deck-open state only swaps the mark.
   expand.innerHTML = icon(c.offersDeck ? 7 : 8) + c.text('expand');
-  expand.dataset.toDeck = String(c.offersDeck);
   expand.setAttribute('aria-label', c.text('expandLabel'));
 }
 
