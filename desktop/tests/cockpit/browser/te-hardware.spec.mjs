@@ -9,6 +9,8 @@ import { appearance, commands, pageId, shell } from '../fixture.mjs';
 import { withEffortComparisons, withoutCurrentEfforts } from '../te-comparison-fixture.mjs';
 
 const NOW = new Date('2026-11-04T12:00:00Z');
+test.use({ timezoneId: 'UTC' });
+
 const layout = JSON.parse(readFileSync(new URL('../../../shared/te/layout/deck.layout.json', import.meta.url)));
 const partIds = new Set(layout.surfaces.flatMap(surface => surface.parts.map(part => part.id)));
 const TIERS = ['L', 'M', 'H', 'XH', 'MAX'];
@@ -522,8 +524,8 @@ test('frames name parts of the layout and give a reason for every locked one', a
 });
 
 test('with no known current effort the frame leaves the knob free, names no current tier and takes its steps', async ({ page }) => {
-  const { scene, mut } = FIXTURES.normal.skin, made = scenes[scene]();
-  const deck = await open(page, { native: true, data: withoutCurrentEfforts(mut ? mut(made.data) : made.data) });
+  const { data } = fixture('knob');
+  const deck = await open(page, { native: true, data: withoutCurrentEfforts(data) });
   const before = await lastFrame(page);
   expect(before.disabled.map(({ partId }) => partId)).not.toContain('knob');
   expect(before).not.toHaveProperty('currentTier');
@@ -535,7 +537,7 @@ test('with no known current effort the frame leaves the knob free, names no curr
 });
 
 test('without a recommendation the native frame still accepts published tiers for preview', async ({ page }) => {
-  const { data } = fixture('normal');
+  const { data } = fixture('knob');
   for (const model of [...data.details.publication.models, ...data.details.publishedModels ?? []]) {
     model.recommended = '';
     model.efforts = model.efforts.filter(level => ['low', 'high'].includes(level.effort));
@@ -663,7 +665,7 @@ test('D791: reminders own Deck input until dismissed', async ({ page }) => {
 });
 
 test('D26: hiding or losing Deck focus releases the comparison before another hardware input', async ({ page }) => {
-  const { do: hardware, receive } = await open(page, { native: true });
+  const { do: hardware, receive } = await open(page, { native: true, name: 'knob' });
   for (const visible of [false, true]) {
     await hardware.tier(3);
     expect((await lastFrame(page)).previewTier).toBe('XH');
@@ -883,7 +885,7 @@ for (const finish of ['silver', 'black']) for (const locale of ['en', 'zh-CN']) 
   test(`P2-53 tape drag transfers arrow focus from the knob (${finish}, ${locale})`, async ({ page }) => {
     test.slow();
     const theme = finish === 'silver' ? 'day' : 'night';
-    const load = { appearance: { ...appearance, theme, locale } };
+    const load = { appearance: { ...appearance, theme, locale }, shell: { ...shell, range: '7d' } };
     for (const native of [false, true]) {
       const { input, keyEvent } = await open(page, { native, load });
       if (native) await input({ kind: 'focusChanged', partId: 'knob' });
@@ -918,7 +920,7 @@ for (const finish of ['silver', 'black']) for (const locale of ['en', 'zh-CN']) 
   test(`P2-53 tape wheel and trackpad follow the prototype axes (D755) (${finish}, ${locale})`, async ({ page }) => {
     test.slow();
     const theme = finish === 'silver' ? 'day' : 'night';
-    const load = { appearance: { ...appearance, theme, locale } };
+    const load = { appearance: { ...appearance, theme, locale }, shell: { ...shell, range: '7d' } };
     for (const native of [false, true]) {
       await open(page, { native, load });
       const tape = page.locator('[data-role=quota-tape]');
@@ -1000,8 +1002,9 @@ test('D875: TE strip widens only after resting and pushing beyond the edge', asy
 
 test('D759: TE seven-day strip commits a free scrub to the closest hour', async ({ page }) => {
   for (const native of [false, true]) {
-    await open(page, { native });
+    await open(page, { native, load: { shell: { ...shell, range: '7d' } } });
     const tape = page.locator('[data-role=quota-tape]');
+    await expect(tape).toHaveAttribute('data-range', '7d');
     const { x, y, width, height } = await tape.locator('.te-tape-overlay').boundingBox();
     await page.mouse.move(x + width * (61.2 / 168), y + height / 2);
     await page.mouse.down();
@@ -1023,7 +1026,7 @@ test('D759: TE Today strip labels clock times and the weekday at midnight', asyn
 });
 
 test('D839: TE knob rim follows clockwise arcs on both sides', async ({ page }) => {
-  await open(page, { native: false });
+  await open(page, { native: false, name: 'knob' });
   const { x, y, width, height } = await page.locator('[data-role=te-dial]').boundingBox();
   const radius = width * 0.39;
   for (const start of [0, Math.PI]) {

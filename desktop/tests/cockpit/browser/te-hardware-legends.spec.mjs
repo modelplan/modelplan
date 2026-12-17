@@ -96,7 +96,7 @@ test('each kind of key says its print in its own fields', async ({ page }) => {
   expect(recommendedTier).toBe('H');
 });
 
-test('the English words are the prototype\'s', async ({ page }) => {
+test('the English words follow the prototype and the signed Where key ruling', async ({ page }) => {
   const { frame } = await open(page, { native: true });
   const { legends } = await frame();
   expect(Object.fromEntries(legends.filter(({ partId }) => !/^key-(sub-|model-\d)/.test(partId)).map(({ partId, text }) => [partId, text]))).toEqual({
