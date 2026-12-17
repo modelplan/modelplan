@@ -264,13 +264,16 @@ test('K-09 shortens the key shadow without moving the cap', async ({ page }) => 
   await page.mouse.up();
 });
 
-test('L-06 recomputes the pointer dwell after a subscription switch', async ({ page }) => {
+test('L-06 recomputes the strip legend on pointer movement after a subscription switch', async ({ page }) => {
   await open(page, readings(sampleWithDetails()), { reduceMotion: true });
-  await moveTo(page, page.locator('.te-tape-track').first());
-  const tip = page.locator('.te-tape-tip');
-  await expect(tip).toContainText('Codex');
+  const tape = role(page, 'quota-tape');
+  const legend = role(page, 'te-tape-legend');
+  await moveTo(page, tape.getByRole('group', { name: 'Codex', exact: true }).locator('.te-tape-available').first());
+  await expect(legend).toHaveText('Codex · Available');
   await page.keyboard.press('2');
-  await expect(tip).toHaveText('Week · Available (estimated)', { timeout: 1500 });
+  const week = tape.getByRole('group', { name: 'Week', exact: true });
+  await week.locator('.te-tape-available').first().hover({ position: { x: 8, y: 3 } });
+  await expect(legend).toHaveText('Week · Available');
 });
 
 test('MO-09 darkens the hovered tier glyph without a coloured target fill', async ({ page }) => {

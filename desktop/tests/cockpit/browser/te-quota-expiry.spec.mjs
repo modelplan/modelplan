@@ -27,12 +27,13 @@ for (const locale of ['en', 'zh-CN']) {
     const [codex, claude] = data.projection.rows;
     const [codexAccount] = codex.accounts;
     const [claudeAccount] = claude.accounts;
+    const observedAt = now.toISOString();
     const until = new Date(+now + 60_000).toISOString();
     for (const row of [codex, claude]) {
       Object.assign(row, { state: 'fresh', expiresAt: null });
-      Object.assign(row.accounts[0], { observedAt: now.toISOString(), freshUntil: until, valueState: 'current' });
+      Object.assign(row.accounts[0], { observedAt, freshUntil: until, valueState: 'current' });
       for (const window of row.accounts[0].windows) {
-        Object.assign(window, { current: true, validUntil: until, resetsAt: until, displayUntil: until });
+        Object.assign(window, { observedAt, current: true, validUntil: until, resetsAt: until, displayUntil: until });
       }
     }
     const withdrawn = { ...captured.quotaDisplay.at(-1) };
@@ -44,6 +45,8 @@ for (const locale of ['en', 'zh-CN']) {
     });
     for (const window of codexAccount.windows) window.displayUntil = codexDeadline;
     codex.state = 'stale';
+    // P2-49 excludes unused session resets from the headline.
+    for (const window of claudeAccount.windows) Object.assign(window, { role: 'weekly', durationSeconds: 604_800 });
     claudeAccount.quotaDisplay = quotaTimeline(claude, claudeAccount, [], +now);
     expect(await receive('display', { data })).toBe(true);
     const headline = page.locator('.te-quota-conclusion');
@@ -98,7 +101,7 @@ test('D791 D887 TE Deck explains rebuilt quota expiry alone and beside a current
   const [account] = current.accounts;
   Object.assign(account, { observedAt, freshUntil: until, valueState: 'current' });
   for (const window of account.windows) {
-    Object.assign(window, { current: true, validUntil: until, resetsAt: until });
+    Object.assign(window, { role: 'weekly', durationSeconds: 604_800, observedAt, current: true, validUntil: until, resetsAt: until, displayUntil: until });
   }
   account.quotaDisplay = quotaTimeline(current, account, [], at);
 

@@ -1042,7 +1042,9 @@ test('D759: TE thirty-day strip labels Mondays', async ({ page }) => {
 
 test('D759: TE Today strip labels clock times and the weekday at midnight', async ({ page }) => {
   await open(page, { native: true, load: { shell: { ...shell, range: 'today' } } });
-  await expect(page.locator('[data-role=quota-tape] [data-role=tape-day]')).toHaveText(['12:00', '18:00', 'Thu', '06:00']);
+  const ruler = page.locator('[data-role=quota-tape]');
+  await expect(ruler.locator('[data-tick-start]')).toHaveText('Today');
+  await expect(ruler.locator('[data-role=tape-day]:not([data-tick-start])')).toHaveText(['12:00', '18:00', 'Thu', '06:00']);
 });
 
 test('D839: TE knob rim follows clockwise arcs on both sides', async ({ page }) => {

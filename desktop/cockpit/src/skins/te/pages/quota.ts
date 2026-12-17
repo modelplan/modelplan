@@ -200,13 +200,14 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   const gap = c.gap && !c.tapeOffset ? gapDetails(c, now, visible, selected) : '';
   if (gap) return gap;
   const { current, next } = eventNeighbours(c);
-  const event = c.tapeOffset ? current : next;
   const locale = c.appearance.locale, words = teQuotaWords[locale], events = teGlanceConclusion[locale];
   const notice = !selected ? c.rows.reduce<QuotaRow['display']['availabilityNotice']>((best, row) => {
     const candidate = row.display.availabilityNotice;
     return candidate && (candidate.showWithAvailable || !c.rows.some(item => item.display.available)) &&
       (!best || candidate.priority > best.priority) ? candidate : best;
   }, undefined) : undefined;
+  // Keep the engine's expiry notice ahead of routine resets. A run-out still shows the notice below it.
+  const event = c.tapeOffset ? current : notice && next?.kind !== 'forecast' ? undefined : next;
   const fallback = notice ? c.local(notice.heading) : c.rows.every(row => row.failed) ?
     (hasRetainedQuota(c.rows) ? words.failedAll : c.text('cannotRead')) :
     c.rows.every(row => row.display.readingUsable && !row.display.available) ? events.unavailable :
