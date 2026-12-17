@@ -385,7 +385,7 @@ export function prReview({ paths = [], labels = [], override = null, ledger = fa
   if (localScope) {
     const s = sensitiveReview({ files: files ?? [] });
     const minimal = localScope === "minimal" && minimalReview(files);
-    const need = reviewNeeds({ scope: localScope, sensitive: s.sensitive, minimal, needsReview: route.cls === IMPORTANT || base >= 1 || s.sensitive, exempt: !files?.length || paths.every((p) => LOCAL_EXEMPT.test(p)) });
+    const need = reviewNeeds({ scope: localScope, sensitive: s.sensitive, minimal, needsReview: minimal || route.cls === IMPORTANT || base >= 1 || s.sensitive, exempt: !files?.length || paths.every((p) => LOCAL_EXEMPT.test(p)) });
     const floor = Math.max(reviewRouting.importantMinTier, base);
     if (need === "connector") return fallback
       ? { ...d663(route.why), connectorFallback: true }
@@ -432,15 +432,37 @@ const MINIMAL_SOURCE = /^(cli\/|clients\/swift\/|desktop\/(native|cockpit)\/|rea
 const MINIMAL_EXCLUDES = [
   /(^|\/)(docs?|scripts|tools|verification|testdata|fixtures?|strings|locales|l10n|i18n|prototype|study)([\/._-]|$)/i,
   /[-_]pin[^/]*$|(^|\/)(Package\.swift|[^/]+\.(generated|bundle)\.[^/]+)$/i,
-  /^desktop\/cockpit\/src\/skins\/[^/]+\/overlays\/|(?:View|Presentation|Preview|Text|Copy|Layout|BuildSigning|Marks|ScopeConsentEntry)\.swift$/i,
+  /^desktop\/cockpit\/src\/skins\/[^/]+\/overlays\/|(?:View|Presentation|Preview|Text|Copy|Layout|BuildSigning|Marks)\.swift$/i,
   /^cli\/internal\/readers\/[^/]*transport[^/]*\.go$|^cli\/internal\/appserver\/wire\/(?!redact\.go$)/i,
 ];
-const MINIMAL_AREAS = ROUTING_AREAS.filter(({ area }) => SENSITIVE_AREAS.has(area))
-  .concat(SENSITIVE_PATH.filter(({ area }) => area === "credentials" || area === "privacy/consent"));
+const MINIMAL_AREAS = [
+  ...ROUTING_AREAS.filter(({ area }) => SENSITIVE_AREAS.has(area)),
+  ...SENSITIVE_PATH.filter(({ area }) => area === "privacy/consent"),
+  // Bare token names also describe model usage and UI styling. Qualified
+  // credential names (access, refresh, bearer, etc.) are in ROUTING_AREAS.
+  { re: /(^|\/)(auth|oauth|login|keychain|credentials?)([\/_.-]|$)/i },
+];
+const MINIMAL_POLICY_PATHS = new Set([
+  // The admission veto and grant rules used by cached and live quota readers.
+  "cli/internal/readers/admission.go",
+  "cli/internal/quota/admission_policy.go",
+  "cli/internal/quota/connect.go",
+  "cli/internal/quota/production.go",
+  "cli/internal/quota/quota_native.go",
+  "cli/internal/quota/readerstate.go",
+  // The refresh caller and quota selector both constrain which account may be read.
+  "cli/internal/appserver/member_refresh.go",
+  "cli/internal/quota/member_refresh.go",
+  // EngineStoreCore resets its snapshot; EngineStore clears its sinks.
+  // EngineScopeConsentBinding reaches the Settings entry and history import.
+  "clients/swift/ModelPlanEngineStoreCore/Sources/ModelPlanEngineStoreCore/EngineStoreCore.swift",
+  "desktop/native/ModelPlanEngineStore/Sources/ModelPlanEngineStore/EngineStore.swift",
+  "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/HistoryImport.swift",
+]);
 function minimalReview(files) {
   return !!files?.length && files.length < FILE_LIST_LIMIT && prPaths(files).some((path) =>
     MINIMAL_SOURCE.test(path) && !TEST_RE.test(path) && !LOCAL_EXEMPT.test(path) && !MINIMAL_EXCLUDES.some((re) => re.test(path)) &&
-    MINIMAL_AREAS.some(({ re, not }) => re.test(path) && !not?.test(path)));
+    (MINIMAL_POLICY_PATHS.has(path) || MINIMAL_AREAS.some(({ re }) => re.test(path))));
 }
 export const connectorReviewScope = (scope, files) =>
   scope === "off" || scope === "minimal" && reviewNeeds({ scope, minimal: minimalReview(files) }) === "connector";

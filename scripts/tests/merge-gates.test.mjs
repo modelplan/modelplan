@@ -1350,6 +1350,72 @@ test("minimal local review keeps only credential and privacy policy source", () 
   }
 });
 
+test("macrev2-1974-1 and macrev2-1974-2: the merge gate distinguishes reader policy from usage tokens", async (t) => {
+  const connector = { state: "pass" };
+  const waiting = { state: "pending" };
+  const local = comment(v("merge", H, "macrevb"));
+  const staleHosted = comment(v("merge", H, "ghglm"));
+  const fallback = comment(C.fallbackBody("timeout", H));
+  const hosted = comment(v("merge", H, "ghglm"));
+  const judge = (filename, codex, comments = [], localScope = "minimal") => R.evaluatePr({
+    pr: pr({ body: PORTED_BODY }), files: [file(filename)], items: R.feed(comments),
+    runs: greenCi, statuses: [compileOk], verifiedEdge: () => false, conf, codex, localScope, portRefs: PORTED_REFS,
+  });
+
+  await t.test("macrev2-1974-1: reader admission and privacy invalidation require exact-head local review", () => {
+    for (const filename of [
+      "cli/internal/readers/admission.go",
+      "cli/internal/quota/admission_policy.go",
+      "cli/internal/quota/connect.go",
+      "cli/internal/quota/production.go",
+      "cli/internal/quota/quota_native.go",
+      "cli/internal/quota/readerstate.go",
+      "cli/internal/appserver/member_refresh.go",
+      "cli/internal/quota/member_refresh.go",
+      "clients/swift/ModelPlanEngineStoreCore/Sources/ModelPlanEngineStoreCore/EngineStoreCore.swift",
+      "desktop/native/ModelPlanEngineStore/Sources/ModelPlanEngineStore/EngineStore.swift",
+      "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/EngineScopeConsentBinding.swift",
+      "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/ScopeConsentEntry.swift",
+      "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/ScopeConsentController.swift",
+      "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/HistoryImport.swift",
+    ]) {
+      const result = judge(filename, connector);
+      assert.equal(result.state, R.PENDING, `${filename}: ${result.why}`);
+      assert.match(result.why, /local|macrevb/, filename);
+      assert.equal(judge(filename, connector, [comment(v("merge", OLD, "macrevb"))]).state, R.PENDING, filename);
+      assert.equal(judge(filename, connector, [local]).state, R.SUCCESS, filename);
+      assert.equal(judge(filename, waiting, [fallback, hosted]).state, R.PENDING, filename);
+      assert.equal(judge(filename, waiting, [fallback, local]).state, R.SUCCESS, filename);
+    }
+    for (const filename of [
+      "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/SettingsScopeConsentView.swift",
+      "cli/internal/appserver/wire/unread.go",
+    ]) assert.equal(judge(filename, connector).state, R.SUCCESS, filename);
+  });
+
+  await t.test("macrev2-1974-2: token counters follow off through connector fallback", () => {
+    const usage = "cli/internal/speed/tokens.go";
+    assert.equal(R.sensitiveReview({ files: [file(usage)] }).sensitive, true);
+    assert.equal(judge(usage, connector, [], "sensitive").state, R.PENDING);
+    for (const filename of [usage, "desktop/cockpit/src/ui-tokens.ts"]) {
+      for (const [codex, comments, state] of [
+        [connector, [], R.SUCCESS],
+        [waiting, [fallback], R.PENDING],
+        [waiting, [staleHosted, fallback], R.PENDING],
+        [waiting, [fallback, hosted], R.SUCCESS],
+      ]) {
+        const result = judge(filename, codex, comments);
+        assert.equal(result.state, state, `${filename}: ${result.why}`);
+        assert.deepEqual(result, judge(filename, codex, comments, "off"), filename);
+      }
+    }
+    const credentials = "cli/internal/appserver/credential_broker.go";
+    const result = judge(credentials, connector);
+    assert.equal(result.state, R.PENDING, result.why);
+    assert.equal(judge(credentials, connector, [local]).state, R.SUCCESS);
+  });
+});
+
 test("AUD-1942: an earlier attempt's check cannot fail a pending group", async () => {
   const ci = R.ANCHOR_WORKFLOW;
   const retried = qrun(".github/workflows/repo-checks.yml", "success", 31, "completed", { check_suite_id: 70, run_attempt: 2 });
