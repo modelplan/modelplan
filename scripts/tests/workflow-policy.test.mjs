@@ -630,6 +630,9 @@ test("the compile runner is confined to main's mac-compile.yml trigger, dispatch
     ["      actions: read\n    steps:\n      - uses: actions/setup-node@", "      actions: read\n      statuses: write\n    steps:\n      - uses: actions/setup-node@"], // Mac job writes
     ["          path: pr\n          persist-credentials: false\n", "          path: pr\n"],                                         // persisted credentials
     ["          PR: ${{ needs.plan.outputs.pr }}\n", "          PR: ${{ needs.plan.outputs.pr }}\n          T: ${{ secrets.X }}\n"], // a secret
+    ["slot: [modelplan-compile-slot-1, modelplan-compile-slot-2]", "slot: [modelplan-mac-gui]"],                                    // another runner
+    ['modelplan-compile, "${{ matrix.slot }}"]', '"${{ matrix.slot }}"]'],                                                        // outside the compile pool
+    ["needs.plan.outputs.plan != '' && github.repository", "true && github.repository"],                                          // seed gate changed
     ["  compile:\n", "  compile2:\n    needs: plan\n    " + MAC_COMPILE_IF + "\n    " + MAC_COMPILE_ROUTE + "\n    steps: []\n  compile:\n"], // a second Mac job
   ];
   for (const [from, to] of bad) {
@@ -754,7 +757,8 @@ test("D486: compile-hosted runs the owner job's steps on macos-15 with no seed, 
   assert.match(text, /\n      pool:\n        description: .*\n        type: choice\n        options: \[owner, hosted\]\n        default: owner\n/);
   assert.match(text, /\n          POOL: \$\{\{ github\.event_name == 'workflow_dispatch' && inputs\.pool \|\| 'owner' \}\}\n/);
   const group = /^  group: mac-compile-.*$/m.exec(text)[0];
-  assert.match(group, /inputs\.seed && 'seed' \|\| .*format\('head-\{0\}', inputs\.sha\)/);
+  // Per-slot seeds take a unique run group (their jobs serialise by slot); the single seed job keeps the 'seed' group.
+  assert.match(group, /inputs\.seed && \(vars\.MAC_CI_SEED_SLOTS == 'on' && github\.run_id \|\| 'seed'\) \|\| .*format\('head-\{0\}', inputs\.sha\)/);
   assert.match(group, /workflow_run\.head_sha/);
   assert.doesNotMatch(group, /inputs\.pool/);
   assert.match(text, /^  cancel-in-progress: false$/m);
