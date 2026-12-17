@@ -112,6 +112,9 @@ public struct TESurfacePreferences: Codable, Equatable, Sendable {
     public var runLamp: TERunLamp?
     public var tourSeen: Bool?
     public var dismissedSubscriptions: [String]?
+    /// P2-40: set once when the old `theme` choice was carried into `appearance`. It makes the saved `te` object differ from
+    /// the default so the sparse writer keeps it, and the carry never runs a second time.
+    public var themeCarried: Bool?
 }
 
 /// App-owned choices only: no CLI snapshots, credentials, raw errors or inferred login/authorization state.
@@ -148,6 +151,9 @@ public struct SettingsPreferences: Codable, Sendable {
     public var dockDisplayID: String?
     /// Global bottom-to-top on sides, left-to-right on bottom, independent of display dimensions.
     public var dockAlongFraction: Double = 0.5
+    /// P2-40 (D831 placement): the Quota Bar stands free of every edge. Nil means docked. While free, `dockEdge` and
+    /// `dockAlongFraction` stay as saved, so switching back to Left or Right docks at the same height.
+    public var dockFloating: Bool?
     public var readerConsent = ReaderConsent()
     public var helpHints = FirstUseHintPreferences()
     /// App-owned choice, never the observed SMAppService state. Missing v1 fields default on.
@@ -180,7 +186,7 @@ public struct SettingsPreferences: Codable, Sendable {
         case theme, size, motion, transparency, percentageMode, showPercentages, redBelow, yellowBelow, sliverAlert, showAllModels, skin, te
         case showDock, autoHide, revealMilliseconds, magnification, showOverFullscreen, followActiveDisplay
         case openAtLogin, automaticUpdates, updateChannel, menuDisplay, openShortcut, dockShortcut, language, followsSystemLanguage, opening, beatMilliseconds, showProjectNames, cockpitSize
-        case notifications, subscriptions, subscriptionSettings, onboarding, dockEdge, dockDisplayID, dockAlongFraction, readerConsent, helpHints
+        case notifications, subscriptions, subscriptionSettings, onboarding, dockEdge, dockDisplayID, dockAlongFraction, dockFloating, readerConsent, helpHints
     }
     /// Missing v1 choices adopt defaults; malformed preferences fail closed. Progress recovery is flow-owned.
     public init(from decoder: Decoder) throws {
@@ -195,6 +201,9 @@ public struct SettingsPreferences: Codable, Sendable {
         redBelow = try value(.redBelow, redBelow); yellowBelow = try value(.yellowBelow, yellowBelow); sliverAlert = try value(.sliverAlert, sliverAlert)
         showAllModels = try value(.showAllModels, showAllModels)
         skin = try value(.skin, skin); te = try value(.te, te)
+        // P2-40: Appearance replaces the old theme choice. A file that never saved TE choices carries a day or night
+        // theme into the TE appearance once; `theme` itself stays stored (D817: nothing on disk is dropped).
+        if !c.contains(.te), theme != .system { te.appearance = theme; te.themeCarried = true }
         showDock = try value(.showDock, showDock); autoHide = try value(.autoHide, autoHide)
         revealMilliseconds = try value(.revealMilliseconds, revealMilliseconds); magnification = try value(.magnification, magnification)
         showOverFullscreen = try value(.showOverFullscreen, showOverFullscreen); followActiveDisplay = try value(.followActiveDisplay, followActiveDisplay)
@@ -214,6 +223,7 @@ public struct SettingsPreferences: Codable, Sendable {
         helpHints = try value(.helpHints, helpHints)
         dockDisplayID = try c.decodeIfPresent(String.self, forKey: .dockDisplayID)
         dockAlongFraction = try value(.dockAlongFraction, dockAlongFraction)
+        dockFloating = try c.decodeIfPresent(Bool.self, forKey: .dockFloating)
         try validate()
     }
     public func validate() throws {
@@ -349,7 +359,11 @@ public actor SettingsStore {
         _ edit: @Sendable (inout SettingsPreferences) throws -> Void) throws -> SettingsSnapshot {
         if let expectedRevision, expectedRevision != revision { throw SettingsError.staleRevision }
         var candidate = current
-        try edit(&candidate); candidate.onboarding.reconcile(in: onboardingDefinition); try candidate.validate()
+        try edit(&candidate); candidate.onboarding.reconcile(in: onboardingDefinition)
+        // Loading carries a day or night theme into a file without `te`, and the sparse writer drops a default `te`.
+        // Mark it here, so a saved follow-system TE appearance is not replaced by the theme after a restart.
+        if candidate.theme != .system, candidate.te == TESurfacePreferences() { candidate.te.themeCarried = true }
+        try candidate.validate()
         if let backing = foundationBacking {
             guard !backing.writeBlocked else { throw FoundationPreferenceError.recoveryRequired }
             try persistFoundation(.init(settings: candidate, core: backing.document.core), backing: backing)
