@@ -99,6 +99,8 @@ public struct EngineStoreCore: Sendable {
             snapshot.refresh = reply.envelope.data
         case .memberRefresh:
             break // delivered to the request-specific observer, never retained as global state
+        case .unreadAcknowledged:
+            succeeded(.unread)
         case .history(let reply):
             snapshot.history = reply.envelope.data
             succeeded(.history)

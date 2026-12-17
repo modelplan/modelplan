@@ -2,13 +2,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer, connect } from "node:net";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { GO_TEST_FLAGS, WEBKIT_CAP, NOTICE_INPUTS, NOTICE_GO_FAILURE, stepSkip, prBodyFile, prFormatReport, freePort, goAffectedDirs, goPackageLines, importedPaths, relatedWebkitSpecs, runGrouped, selectChecks, teProtoDiffMode, withSnapshot } from "../preflight.mjs";
+import { GO_TEST_FLAGS, WEBKIT_CAP, NOTICE_INPUTS, NOTICE_GO_FAILURE, stepSkip, prBodyFile, prFormatReport, freePort, goAffectedDirs, goPackageLines, importedPaths, relatedWebkitSpecs, runGrouped, selectChecks, teProtoDiffMode, withSnapshot, runBodyCheck } from "../preflight.mjs";
 
 const names = (c) => c.map((x) => x.name);
 const A = "desktop/tests/cockpit/unit/host-strings.test.mjs";
@@ -28,11 +28,11 @@ test("importedPaths resolves static, dynamic and URL references", () => {
 test("cockpit changes add the language audit and tests that import or share a name with the changed file", () => {
   const cockpitTests = {
     [A]: [],
-    "desktop/tests/cockpit/unit/calendar.test.mjs": ["desktop/cockpit/src/calendar.ts"],
-    "desktop/tests/cockpit/unit/other.test.mjs": ["desktop/cockpit/src/other.ts"],
+    "desktop/tests/cockpit/unit/calendar.test.mjs": ["desktop/cockpit/study/calendar.js"],
+    "desktop/tests/cockpit/unit/other.test.mjs": ["desktop/cockpit/study/other.js"],
     "desktop/tests/cockpit/unit/credits-format.test.mjs": [],
   };
-  const c = selectChecks({ changed: ["desktop/cockpit/src/calendar.ts", "desktop/cockpit/src/credits-format.ts"], cockpitTests });
+  const c = selectChecks({ changed: ["desktop/cockpit/study/calendar.js", "desktop/cockpit/study/credits-format.js"], cockpitTests });
   const audit = c.findIndex((x) => x.name === "cockpit language audit");
   assert.deepEqual(c[audit].args, ["--test", A]);
   assert.deepEqual(c[audit + 1].args, ["--test", "desktop/tests/cockpit/unit/calendar.test.mjs", "desktop/tests/cockpit/unit/credits-format.test.mjs"]);
@@ -65,13 +65,19 @@ const real = {
   [`${U}lcd-tap-no-trial.test.mjs`]: importedPaths(`${U}lcd-tap-no-trial.test.mjs`, "import '../../../cockpit/study/rocket-r1/strings/mfd.js';\nimport node from 'node:test';"),
   [`${U}unrelated.test.mjs`]: importedPaths(`${U}unrelated.test.mjs`, "import '../../../cockpit/.tmp/compiled/src/members.js';"),
 };
-const unitArgs = (c) => c.find((x) => x.name === "cockpit unit tests for changed files")?.args.slice(1);
+const unitArgs = (c) => c.find((x) => x.name.startsWith("cockpit unit tests"))?.args.slice(1);
 
 test("compiled imports map back to TypeScript and side-effect imports count", () => {
-  const a = selectChecks({ changed: ["desktop/cockpit/src/prototype-data-adapter.ts"], cockpitTests: real });
-  assert.deepEqual(unitArgs(a), [`${U}window-freshness.test.mjs`]);
+  assert.ok(real[`${U}window-freshness.test.mjs`].includes("desktop/cockpit/src/prototype-data-adapter.ts"));
   const b = selectChecks({ changed: ["desktop/cockpit/study/rocket-r1/strings/mfd.js"], cockpitTests: real });
   assert.deepEqual(unitArgs(b), [`${U}lcd-tap-no-trial.test.mjs`]);
+});
+
+test("a change under desktop/cockpit/src runs the whole unit suite, not only the tests that import it", () => {
+  const c = selectChecks({ changed: ["desktop/cockpit/src/prototype-data-adapter.ts"], cockpitTests: { ...real, [A]: [] } });
+  // bundle.test.mjs-style guards read every source file and import nothing: only the whole suite sees them.
+  assert.deepEqual(unitArgs(c), [`${U}lcd-tap-no-trial.test.mjs`, `${U}unrelated.test.mjs`, `${U}window-freshness.test.mjs`]);
+  assert.ok(!unitArgs(c).includes(A), "the language audit already has its own step");
 });
 
 test("selected cockpit tests are preceded by a clean rebuild from this commit's TypeScript", () => {
@@ -90,6 +96,7 @@ test("a deleted Go package is skipped; surviving importers of it are checked", (
   const goImporters = { "internal/user": ["internal/old"], "internal/dep": ["internal/old"], "internal/other": [] };
   const c = selectChecks({ changed, goAvailable: true, goExistingDirs, goImporters });
   assert.deepEqual(c.find((x) => x.name.startsWith("go vet")).args, ["vet", "./internal/dep", "./internal/other", "./internal/user"]);
+  assert.deepEqual(c.find((x) => x.name.startsWith("go test")).args.slice(4), ["./internal/other", "./internal/user"]);
   const only = selectChecks({ changed: ["cli/internal/old/a.go"], goAvailable: true, goExistingDirs: new Set(), goImporters: {} });
   assert.equal(only.find((x) => x.name === "go").kind, "note");
 });
@@ -102,20 +109,22 @@ test("go test runs -short with a per-package timeout and a long step cap", () =>
   assert.ok(t.timeoutMs > 600000 && t.perPackage);
 });
 
-test("reverse dependencies of changed Go packages are tested, transitively", () => {
+test("D891: vet keeps transitive importers while short tests run only in changed Go packages", () => {
   const goImporters = { "internal/a": ["internal/b"], "internal/b": ["internal/c"], "internal/c": [], "internal/d": ["internal/c"], "cmd/x": ["internal/d"], "internal/z": [] };
   assert.deepEqual(goAffectedDirs(["internal/c"], goImporters).sort(), ["cmd/x", "internal/a", "internal/b", "internal/c", "internal/d"]);
   assert.deepEqual(goAffectedDirs(["internal/z"], goImporters), ["internal/z"]);
   const goExistingDirs = new Set(Object.keys(goImporters));
   const c = selectChecks({ changed: ["cli/internal/c/c.go"], goAvailable: true, goExistingDirs, goImporters });
-  assert.deepEqual(c.find((x) => x.name.startsWith("go test")).args.slice(4), ["./cmd/x", "./internal/a", "./internal/b", "./internal/c", "./internal/d"]);
+  assert.deepEqual(c.find((x) => x.name.startsWith("go vet")).args.slice(1), ["./cmd/x", "./internal/a", "./internal/b", "./internal/c", "./internal/d"]);
+  assert.deepEqual(c.find((x) => x.name.startsWith("go test")).args.slice(4), ["./internal/c"]);
 });
 
-test("cli/go.mod or go.sum changes test every package; without go it is a note", () => {
+test("cli/go.mod or go.sum changes vet every package and test only changed Go packages", () => {
   for (const f of ["cli/go.mod", "cli/go.sum"]) {
     const c = selectChecks({ changed: [f, "cli/internal/a/a.go"], goAvailable: true });
-    assert.deepEqual(c.find((x) => x.name.startsWith("go test")).args, ["test", ...GO_TEST_FLAGS, "./..."]);
+    assert.deepEqual(c.find((x) => x.name.startsWith("go test")).args, ["test", ...GO_TEST_FLAGS, "./internal/a"]);
     assert.deepEqual(c.find((x) => x.name.startsWith("go vet")).args, ["vet", "./..."]);
+    assert.ok(!names(selectChecks({ changed: [f], goAvailable: true })).some((n) => n.startsWith("go test")));
     assert.equal(selectChecks({ changed: [f] }).find((x) => x.name === "go").kind, "note");
   }
 });
@@ -144,10 +153,17 @@ const webkitArgs = (c) => c.filter((x) => x.name === "webkit spec").map((x) => x
 
 test("cockpit changes run the related WebKit specs one file at a time after an official build", () => {
   const c = selectChecks({ changed: ["desktop/cockpit/study/rocket-r1/short-label.js", "desktop/cockpit/web/cockpit.css", "desktop/cockpit/src/calendar-plugin.ts"], browserSpecs: specs });
-  assert.deepEqual(webkitArgs(c), ["browser/c-hud\\.spec\\.mjs$", "browser/c-forecast\\.spec\\.mjs$", "browser/calendar-plugin\\.spec\\.mjs$"]);
+  assert.deepEqual(webkitArgs(c), ["browser/c-hud\\.spec\\.mjs$"]);
+  assert.match(c.find((x) => x.name === "webkit").note, /CI will run.*c-forecast\.spec\.mjs, calendar-plugin\.spec\.mjs/);
   assert.ok(c.findIndex((x) => x.name === "cockpit official build") < c.findIndex((x) => x.name === "webkit spec"));
   assert.ok(c.filter((x) => x.name === "webkit spec").every((x) => x.cwd === "desktop/cockpit" && x.args.length === 5));
   assert.ok(!names(selectChecks({ changed: ["README.md"], browserSpecs: specs })).includes("webkit spec"));
+});
+
+test("--all-webkit asks for every non-frozen browser spec, unrelated ones included", () => {
+  const c = selectChecks({ changed: ["README.md"], browserSpecs: specs, rocketSpecs: ["c-hud.spec.mjs"], allWebkit: true });
+  assert.deepEqual(webkitArgs(c), ["browser/c-forecast\\.spec\\.mjs$", "browser/c-other\\.spec\\.mjs$", "browser/calendar-plugin\\.spec\\.mjs$"]);
+  assert.ok(!c.some((x) => x.name === "webkit" && x.kind === "note"));
 });
 
 test("D700: frozen rocket specs never gate local preflight", () => {
@@ -156,7 +172,8 @@ test("D700: frozen rocket specs never gate local preflight", () => {
     browserSpecs: specs,
     rocketSpecs: ["c-hud.spec.mjs"],
   });
-  assert.deepEqual(webkitArgs(c), ["browser/c-forecast\\.spec\\.mjs$"]);
+  assert.deepEqual(webkitArgs(c), []);
+  assert.ok(!names(c).includes("cockpit official build"));
 });
 
 test("a changed browser spec always runs and ranks first; unrelated specs are left out", () => {
@@ -165,23 +182,24 @@ test("a changed browser spec always runs and ranks first; unrelated specs are le
   assert.deepEqual(relatedWebkitSpecs(["desktop/cockpit/web/cockpit.css", `${B}c-hud.spec.mjs`], specs).map((r) => [r.spec.slice(B.length), r.score]), [["c-hud.spec.mjs", 3], ["c-forecast.spec.mjs", 1]]);
 });
 
-test("more than the cap: the best are run, the rest are named as CI will run (never silent)", () => {
-  const many = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`${B}s${String(i).padStart(2, "0")}.spec.mjs`, "uses cockpit.css"]));
-  many[`${B}zz.spec.mjs`] = "import '../../../cockpit/web/cockpit.css';";
-  const c = selectChecks({ changed: ["desktop/cockpit/web/cockpit.css"], browserSpecs: many });
-  assert.equal(webkitArgs(c).length, WEBKIT_CAP);
-  assert.equal(webkitArgs(c)[0], "browser/zz\\.spec\\.mjs$"); // direct import ranks first
+test("D891: WebKit runs three changed or importing specs and names the rest for CI", () => {
+  const many = Object.fromEntries(["a", "b", "c"].map((n) => [`${B}${n}.spec.mjs`, "import '../../../cockpit/web/cockpit.css';"]));
+  many[`${B}mention.spec.mjs`] = "uses cockpit.css";
+  many[`${B}zz.spec.mjs`] = "";
+  const c = selectChecks({ changed: ["desktop/cockpit/web/cockpit.css", `${B}zz.spec.mjs`], browserSpecs: many });
+  assert.equal(WEBKIT_CAP, 3);
+  assert.deepEqual(webkitArgs(c), ["browser/zz\\.spec\\.mjs$", "browser/a\\.spec\\.mjs$", "browser/b\\.spec\\.mjs$"]);
   const note = c.find((x) => x.name === "webkit" && x.kind === "note");
-  assert.match(note.note, /^CI will run 5 more related spec\(s\)/);
+  assert.equal(note.note, "CI will run 2 more related spec(s): c.spec.mjs, mention.spec.mjs");
 });
 
 test("without Playwright WebKit the specs are a recorded SKIP, not a silent pass", () => {
-  const c = selectChecks({ changed: ["desktop/cockpit/web/cockpit.css"], browserSpecs: specs, webkitAvailable: false });
+  const c = selectChecks({ changed: [`${B}c-other.spec.mjs`, "desktop/cockpit/web/cockpit.css"], browserSpecs: specs, webkitAvailable: false });
   const n = c.find((x) => x.name === "webkit");
   assert.equal(n.skipped, true);
   assert.match(n.note, /not installed/);
   assert.ok(!names(c).includes("webkit spec") && !names(c).includes("cockpit official build"));
-  assert.equal(selectChecks({ changed: ["desktop/cockpit/web/zzz-none.css"], browserSpecs: specs, webkitAvailable: false }).find((x) => x.name === "webkit").skipped, undefined);
+  assert.equal(selectChecks({ changed: ["desktop/cockpit/web/cockpit.css"], browserSpecs: specs, webkitAvailable: false }).find((x) => x.name === "webkit").skipped, undefined);
 });
 
 test("Swift, GUI map or merge-gate changes run the GUI map test and every script test that reads the map", () => {
@@ -235,6 +253,18 @@ test("the snapshot is removed when a check throws", () => {
     let snapDir;
     assert.throws(() => withSnapshot(dir, a, (snap) => { snapDir = snap; throw new Error("boom"); }), /boom/);
     assert.equal(existsSync(snapDir), false);
+    assert.ok(!g("worktree", "list").includes("/preflight/snap-"));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("the PR-body gate runs main's copy of its code and tables, not the branch's own", async () => {
+  const { dir, g } = tmpRepo();
+  try {
+    const gate = (who) => { mkdirSync(join(dir, "scripts"), { recursive: true }); writeFileSync(join(dir, "scripts/check-pr-body.mjs"), `console.log("${who} " + process.argv.slice(2).join(" "));\n`); g("add", "."); g("commit", "-qm", who); };
+    gate("main"); gate("branch"); // the branch edits the gate (as a PR adding its own reference-map entry would)
+    const r = await runBodyCheck(dir, "HEAD~1", ["scripts/check-pr-body.mjs", "--body-file", "b.md"], process.env);
+    assert.equal(r.status, 0);
+    assert.equal(r.stdout.trim(), "main --body-file b.md");
     assert.ok(!g("worktree", "list").includes("/preflight/snap-"));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

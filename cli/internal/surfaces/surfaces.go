@@ -434,7 +434,7 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState) (sentence, 
 	case spent && !room && len(metered) > 0:
 		return plus(text("额度都用完了 · 按量可用：", "Quotas used up · pay-as-you-go: "), joinNames(metered, "、", ", ")), earliest()
 	case room || len(metered) > 0:
-		return text("近 7 天没有已知变化", "No known change in 7 days"), rows.Text{}
+		return text("7天内没有已知变化", "No known changes in the next 7 days"), rows.Text{}
 	case state == wire.SurfaceLoading:
 		return text("正在读取", "Still reading"), rows.Text{}
 	case state == wire.SurfaceEmpty:

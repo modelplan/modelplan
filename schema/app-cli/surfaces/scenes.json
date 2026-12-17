@@ -180,7 +180,19 @@
                         "id": "weekly:604800:main:main",
                         "state": "stale"
                       }
-                    ]
+                    ],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   },
                   {
                     "from": "2026-12-15T04:40:00Z",
@@ -204,7 +216,19 @@
                         "id": "weekly:604800:main:main",
                         "state": "stale"
                       }
-                    ]
+                    ],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   },
                   {
                     "from": "2026-12-19T04:30:00Z",
@@ -217,7 +241,19 @@
                       {},
                       {}
                     ],
-                    "windows": []
+                    "windows": [],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   }
                 ]
               }
@@ -429,7 +465,19 @@
                         "id": "weekly:604800:main:main",
                         "state": "stale"
                       }
-                    ]
+                    ],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   },
                   {
                     "from": "2026-12-15T05:30:00Z",
@@ -453,7 +501,19 @@
                         "id": "weekly:604800:main:main",
                         "state": "stale"
                       }
-                    ]
+                    ],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   },
                   {
                     "from": "2026-12-19T05:30:00Z",
@@ -466,7 +526,19 @@
                       {},
                       {}
                     ],
-                    "windows": []
+                    "windows": [],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   }
                 ]
               }
@@ -626,7 +698,19 @@
                         "id": "weekly:604800:main:main",
                         "state": "stale"
                       }
-                    ]
+                    ],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   },
                   {
                     "from": "2026-12-20T07:30:00Z",
@@ -639,7 +723,19 @@
                       {},
                       {}
                     ],
-                    "windows": []
+                    "windows": [],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   }
                 ]
               }
@@ -798,7 +894,19 @@
                         "id": "weekly:604800:main:main",
                         "state": "stale"
                       }
-                    ]
+                    ],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   },
                   {
                     "from": "2026-12-20T22:30:00Z",
@@ -811,7 +919,19 @@
                       {},
                       {}
                     ],
-                    "windows": []
+                    "windows": [],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   }
                 ]
               }
@@ -1109,8 +1229,8 @@
           "days": [
             {
               "label": {
-                "en": "now",
-                "zh": "今"
+                "en": "Now",
+                "zh": "现在"
               }
             },
             {
@@ -1492,7 +1612,14 @@
                         "id": "weekly:604800:main:main",
                         "state": "used_up"
                       }
-                    ]
+                    ],
+                    "availabilityNotice": {
+                      "priority": 1,
+                      "heading": {
+                        "en": "Nothing available right now",
+                        "zh": "现在没有能用的订阅"
+                      }
+                    }
                   },
                   {
                     "from": "2026-12-15T02:39:00Z",
@@ -1520,7 +1647,14 @@
                         "id": "weekly:604800:main:main",
                         "state": "stale"
                       }
-                    ]
+                    ],
+                    "availabilityNotice": {
+                      "priority": 2,
+                      "heading": {
+                        "en": "Quota availability is unknown",
+                        "zh": "暂不清楚哪些订阅可用"
+                      }
+                    }
                   },
                   {
                     "from": "2026-12-15T03:29:00.001Z",
@@ -1548,7 +1682,19 @@
                         "id": "weekly:604800:main:main",
                         "state": "stale"
                       }
-                    ]
+                    ],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   },
                   {
                     "from": "2026-12-15T04:41:00Z",
@@ -1572,7 +1718,19 @@
                         "id": "weekly:604800:main:main",
                         "state": "stale"
                       }
-                    ]
+                    ],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   },
                   {
                     "from": "2026-12-20T22:30:00Z",
@@ -1585,7 +1743,19 @@
                       {},
                       {}
                     ],
-                    "windows": []
+                    "windows": [],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   }
                 ]
               }
@@ -1731,7 +1901,14 @@
                         "id": "weekly:604800:main:main",
                         "state": "used_up"
                       }
-                    ]
+                    ],
+                    "availabilityNotice": {
+                      "priority": 1,
+                      "heading": {
+                        "en": "Nothing available right now",
+                        "zh": "现在没有能用的订阅"
+                      }
+                    }
                   },
                   {
                     "from": "2026-12-15T02:39:00Z",
@@ -1759,7 +1936,14 @@
                         "id": "weekly:604800:main:main",
                         "state": "stale"
                       }
-                    ]
+                    ],
+                    "availabilityNotice": {
+                      "priority": 2,
+                      "heading": {
+                        "en": "Quota availability is unknown",
+                        "zh": "暂不清楚哪些订阅可用"
+                      }
+                    }
                   },
                   {
                     "from": "2026-12-15T03:29:00.001Z",
@@ -1787,7 +1971,19 @@
                         "id": "weekly:604800:main:main",
                         "state": "stale"
                       }
-                    ]
+                    ],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   },
                   {
                     "from": "2026-12-15T07:30:00Z",
@@ -1811,7 +2007,19 @@
                         "id": "weekly:604800:main:main",
                         "state": "stale"
                       }
-                    ]
+                    ],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   },
                   {
                     "from": "2026-12-16T04:30:00Z",
@@ -1824,7 +2032,19 @@
                       {},
                       {}
                     ],
-                    "windows": []
+                    "windows": [],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   }
                 ]
               }
@@ -1939,7 +2159,14 @@
                         "id": "weekly:604800:main:main",
                         "state": "used_up"
                       }
-                    ]
+                    ],
+                    "availabilityNotice": {
+                      "priority": 1,
+                      "heading": {
+                        "en": "Nothing available right now",
+                        "zh": "现在没有能用的订阅"
+                      }
+                    }
                   },
                   {
                     "from": "2026-12-15T02:35:00Z",
@@ -1952,7 +2179,19 @@
                       {},
                       {}
                     ],
-                    "windows": []
+                    "windows": [],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   }
                 ]
               }
@@ -2197,8 +2436,8 @@
           "days": [
             {
               "label": {
-                "en": "now",
-                "zh": "今"
+                "en": "Now",
+                "zh": "现在"
               }
             },
             {
@@ -2542,7 +2781,14 @@
                         "id": "weekly:604800:main:main",
                         "state": "failed"
                       }
-                    ]
+                    ],
+                    "availabilityNotice": {
+                      "priority": 2,
+                      "heading": {
+                        "en": "Quota availability is unknown",
+                        "zh": "暂不清楚哪些订阅可用"
+                      }
+                    }
                   },
                   {
                     "from": "2026-12-15T04:40:00Z",
@@ -2566,7 +2812,14 @@
                         "id": "weekly:604800:main:main",
                         "state": "failed"
                       }
-                    ]
+                    ],
+                    "availabilityNotice": {
+                      "priority": 2,
+                      "heading": {
+                        "en": "Quota availability is unknown",
+                        "zh": "暂不清楚哪些订阅可用"
+                      }
+                    }
                   },
                   {
                     "from": "2026-12-19T04:30:00Z",
@@ -2583,7 +2836,14 @@
                         "windowId": "weekly:604800:main:main"
                       }
                     ],
-                    "windows": []
+                    "windows": [],
+                    "availabilityNotice": {
+                      "priority": 2,
+                      "heading": {
+                        "en": "Quota availability is unknown",
+                        "zh": "暂不清楚哪些订阅可用"
+                      }
+                    }
                   }
                 ]
               }
@@ -2727,7 +2987,14 @@
                         "id": "weekly:604800:main:main",
                         "state": "failed"
                       }
-                    ]
+                    ],
+                    "availabilityNotice": {
+                      "priority": 2,
+                      "heading": {
+                        "en": "Quota availability is unknown",
+                        "zh": "暂不清楚哪些订阅可用"
+                      }
+                    }
                   },
                   {
                     "from": "2026-12-15T05:30:00Z",
@@ -2751,7 +3018,14 @@
                         "id": "weekly:604800:main:main",
                         "state": "failed"
                       }
-                    ]
+                    ],
+                    "availabilityNotice": {
+                      "priority": 2,
+                      "heading": {
+                        "en": "Quota availability is unknown",
+                        "zh": "暂不清楚哪些订阅可用"
+                      }
+                    }
                   },
                   {
                     "from": "2026-12-19T05:30:00Z",
@@ -2768,7 +3042,14 @@
                         "windowId": "weekly:604800:main:main"
                       }
                     ],
-                    "windows": []
+                    "windows": [],
+                    "availabilityNotice": {
+                      "priority": 2,
+                      "heading": {
+                        "en": "Quota availability is unknown",
+                        "zh": "暂不清楚哪些订阅可用"
+                      }
+                    }
                   }
                 ]
               }
@@ -2861,7 +3142,7 @@
               "lane": {
                 "bands": [
                   {
-                    "usable": true
+                    "usable": false
                   }
                 ],
                 "resets": [
@@ -2917,7 +3198,7 @@
               "lane": {
                 "bands": [
                   {
-                    "usable": true
+                    "usable": false
                   }
                 ],
                 "resets": [
@@ -2930,8 +3211,8 @@
           "days": [
             {
               "label": {
-                "en": "now",
-                "zh": "今"
+                "en": "Now",
+                "zh": "现在"
               }
             },
             {
@@ -3429,8 +3710,8 @@
           "days": [
             {
               "label": {
-                "en": "now",
-                "zh": "今"
+                "en": "Now",
+                "zh": "现在"
               }
             },
             {
@@ -3695,7 +3976,14 @@
                       {},
                       {}
                     ],
-                    "windows": []
+                    "windows": [],
+                    "availabilityNotice": {
+                      "priority": 2,
+                      "heading": {
+                        "en": "Quota availability is unknown",
+                        "zh": "暂不清楚哪些订阅可用"
+                      }
+                    }
                   }
                 ]
               }
@@ -3764,7 +4052,14 @@
                       {},
                       {}
                     ],
-                    "windows": []
+                    "windows": [],
+                    "availabilityNotice": {
+                      "priority": 2,
+                      "heading": {
+                        "en": "Quota availability is unknown",
+                        "zh": "暂不清楚哪些订阅可用"
+                      }
+                    }
                   }
                 ]
               }
@@ -3898,8 +4193,8 @@
           "days": [
             {
               "label": {
-                "en": "now",
-                "zh": "今"
+                "en": "Now",
+                "zh": "现在"
               }
             },
             {
@@ -4150,8 +4445,8 @@
           "days": [
             {
               "label": {
-                "en": "now",
-                "zh": "今"
+                "en": "Now",
+                "zh": "现在"
               }
             },
             {
@@ -4444,7 +4739,19 @@
                         "id": "weekly:604800:main:main",
                         "state": "stale"
                       }
-                    ]
+                    ],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   },
                   {
                     "from": "2026-12-15T04:40:00Z",
@@ -4468,7 +4775,19 @@
                         "id": "weekly:604800:main:main",
                         "state": "stale"
                       }
-                    ]
+                    ],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   },
                   {
                     "from": "2026-12-19T04:30:00Z",
@@ -4481,7 +4800,19 @@
                       {},
                       {}
                     ],
-                    "windows": []
+                    "windows": [],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   }
                 ]
               }
@@ -4665,7 +4996,19 @@
                         "id": "weekly:604800:main:main",
                         "state": "stale"
                       }
-                    ]
+                    ],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   },
                   {
                     "from": "2026-12-15T05:30:00Z",
@@ -4689,7 +5032,19 @@
                         "id": "weekly:604800:main:main",
                         "state": "stale"
                       }
-                    ]
+                    ],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   },
                   {
                     "from": "2026-12-19T05:30:00Z",
@@ -4702,7 +5057,19 @@
                       {},
                       {}
                     ],
-                    "windows": []
+                    "windows": [],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   }
                 ]
               }
@@ -4755,8 +5122,8 @@
             "zh": "7天"
           },
           "sentence": {
-            "en": "No known change in 7 days",
-            "zh": "近 7 天没有已知变化"
+            "en": "No known changes in the next 7 days",
+            "zh": "7天内没有已知变化"
           },
           "note": {
             "en": "",
@@ -4880,8 +5247,8 @@
           "days": [
             {
               "label": {
-                "en": "now",
-                "zh": "今"
+                "en": "Now",
+                "zh": "现在"
               }
             },
             {
@@ -5227,7 +5594,19 @@
                         "id": "weekly:604800:main:main",
                         "state": "stale"
                       }
-                    ]
+                    ],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   },
                   {
                     "from": "2026-12-15T04:40:00Z",
@@ -5251,7 +5630,19 @@
                         "id": "weekly:604800:main:main",
                         "state": "stale"
                       }
-                    ]
+                    ],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   },
                   {
                     "from": "2026-12-19T04:30:00Z",
@@ -5264,7 +5655,19 @@
                       {},
                       {}
                     ],
-                    "windows": []
+                    "windows": [],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   }
                 ]
               }
@@ -5476,7 +5879,19 @@
                         "id": "weekly:604800:main:main",
                         "state": "stale"
                       }
-                    ]
+                    ],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   },
                   {
                     "from": "2026-12-15T05:30:00Z",
@@ -5500,7 +5915,19 @@
                         "id": "weekly:604800:main:main",
                         "state": "stale"
                       }
-                    ]
+                    ],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   },
                   {
                     "from": "2026-12-19T05:30:00Z",
@@ -5513,7 +5940,19 @@
                       {},
                       {}
                     ],
-                    "windows": []
+                    "windows": [],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   }
                 ]
               }
@@ -5672,7 +6111,19 @@
                         "id": "weekly:604800:main:main",
                         "state": "stale"
                       }
-                    ]
+                    ],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   },
                   {
                     "from": "2026-12-18T18:30:00Z",
@@ -5685,7 +6136,19 @@
                       {},
                       {}
                     ],
-                    "windows": []
+                    "windows": [],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   }
                 ]
               }
@@ -5844,7 +6307,19 @@
                         "id": "weekly:604800:main:main",
                         "state": "stale"
                       }
-                    ]
+                    ],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   },
                   {
                     "from": "2026-12-16T18:30:00Z",
@@ -5857,7 +6332,19 @@
                       {},
                       {}
                     ],
-                    "windows": []
+                    "windows": [],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   }
                 ]
               }
@@ -6017,7 +6504,19 @@
                         "id": "weekly:604800:main:main",
                         "state": "stale"
                       }
-                    ]
+                    ],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   },
                   {
                     "from": "2026-12-20T07:30:00Z",
@@ -6030,7 +6529,19 @@
                       {},
                       {}
                     ],
-                    "windows": []
+                    "windows": [],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   }
                 ]
               }
@@ -6189,7 +6700,19 @@
                         "id": "weekly:604800:main:main",
                         "state": "stale"
                       }
-                    ]
+                    ],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   },
                   {
                     "from": "2026-12-20T22:30:00Z",
@@ -6202,7 +6725,19 @@
                       {},
                       {}
                     ],
-                    "windows": []
+                    "windows": [],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   }
                 ]
               }
@@ -6361,7 +6896,19 @@
                         "id": "session:18000:main:main",
                         "state": "stale"
                       }
-                    ]
+                    ],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   },
                   {
                     "from": "2026-12-15T05:54:00Z",
@@ -6374,7 +6921,19 @@
                       {},
                       {}
                     ],
-                    "windows": []
+                    "windows": [],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   }
                 ]
               }
@@ -6481,7 +7040,19 @@
                       {},
                       {}
                     ],
-                    "windows": []
+                    "windows": [],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   }
                 ]
               }
@@ -6992,8 +7563,8 @@
           "days": [
             {
               "label": {
-                "en": "now",
-                "zh": "今"
+                "en": "Now",
+                "zh": "现在"
               }
             },
             {
@@ -7608,7 +8179,19 @@
                         "id": "weekly:604800:main:main",
                         "state": "stale"
                       }
-                    ]
+                    ],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   },
                   {
                     "from": "2026-12-15T04:40:00Z",
@@ -7632,7 +8215,19 @@
                         "id": "weekly:604800:main:main",
                         "state": "stale"
                       }
-                    ]
+                    ],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   },
                   {
                     "from": "2026-12-19T04:30:00Z",
@@ -7645,7 +8240,19 @@
                       {},
                       {}
                     ],
-                    "windows": []
+                    "windows": [],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   }
                 ]
               }
@@ -7857,7 +8464,19 @@
                         "id": "weekly:604800:main:main",
                         "state": "stale"
                       }
-                    ]
+                    ],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   },
                   {
                     "from": "2026-12-15T05:30:00Z",
@@ -7881,7 +8500,19 @@
                         "id": "weekly:604800:main:main",
                         "state": "stale"
                       }
-                    ]
+                    ],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   },
                   {
                     "from": "2026-12-19T05:30:00Z",
@@ -7894,7 +8525,19 @@
                       {},
                       {}
                     ],
-                    "windows": []
+                    "windows": [],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   }
                 ]
               }
@@ -8054,7 +8697,19 @@
                         "id": "monthly:2592000:main:main",
                         "state": "stale"
                       }
-                    ]
+                    ],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   },
                   {
                     "from": "2026-12-28T00:30:00Z",
@@ -8067,7 +8722,19 @@
                       {},
                       {}
                     ],
-                    "windows": []
+                    "windows": [],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   }
                 ]
               }
@@ -8226,7 +8893,19 @@
                         "id": "weekly:604800:main:main",
                         "state": "stale"
                       }
-                    ]
+                    ],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   },
                   {
                     "from": "2026-12-18T18:30:00Z",
@@ -8239,7 +8918,19 @@
                       {},
                       {}
                     ],
-                    "windows": []
+                    "windows": [],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   }
                 ]
               }
@@ -8398,7 +9089,19 @@
                         "id": "weekly:604800:main:main",
                         "state": "stale"
                       }
-                    ]
+                    ],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   },
                   {
                     "from": "2026-12-16T18:30:00Z",
@@ -8411,7 +9114,19 @@
                       {},
                       {}
                     ],
-                    "windows": []
+                    "windows": [],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   }
                 ]
               }
@@ -8571,7 +9286,19 @@
                         "id": "weekly:604800:main:main",
                         "state": "stale"
                       }
-                    ]
+                    ],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   },
                   {
                     "from": "2026-12-20T07:30:00Z",
@@ -8584,7 +9311,19 @@
                       {},
                       {}
                     ],
-                    "windows": []
+                    "windows": [],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   }
                 ]
               }
@@ -8743,7 +9482,19 @@
                         "id": "weekly:604800:main:main",
                         "state": "stale"
                       }
-                    ]
+                    ],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   },
                   {
                     "from": "2026-12-20T22:30:00Z",
@@ -8756,7 +9507,19 @@
                       {},
                       {}
                     ],
-                    "windows": []
+                    "windows": [],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   }
                 ]
               }
@@ -8915,7 +9678,19 @@
                         "id": "session:18000:main:main",
                         "state": "stale"
                       }
-                    ]
+                    ],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   },
                   {
                     "from": "2026-12-15T05:54:00Z",
@@ -8928,7 +9703,19 @@
                       {},
                       {}
                     ],
-                    "windows": []
+                    "windows": [],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   }
                 ]
               }
@@ -9035,7 +9822,19 @@
                       {},
                       {}
                     ],
-                    "windows": []
+                    "windows": [],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
                   }
                 ]
               }
@@ -9968,8 +10767,8 @@
           "days": [
             {
               "label": {
-                "en": "now",
-                "zh": "今"
+                "en": "Now",
+                "zh": "现在"
               }
             },
             {

@@ -2,7 +2,7 @@
 import type { WireAccount, WireCockpitData, WireCockpitEffortLadder, WireCockpitPublicationModel, WireCockpitUsageScopedModel,
   WireQuotaDisplay, WireRow, WireWindow } from '../../../generated/wire.js';
 import { cockpitMembers, hasHiddenMembers, memberOrder, unavailableZCodeMember } from '../../members.js';
-import { scopedWindow, withoutExpiredCredits } from '../../prototype-data-adapter.js';
+import { forecastPace, runOutMinutes, scopedWindow, withoutExpiredCredits } from '../../prototype-data-adapter.js';
 import type { CockpitRange } from '../../range.js';
 import { accountWorkingUntil } from '../../session-activity.js';
 
@@ -15,7 +15,11 @@ export interface QuotaWindow {
   remaining: number | null;
   reset: number;
   runOut: number | null;
+  /** The engine's run-out time also when the reset is unknown: the Full Panel writes no warning then, but the gap list still needs it. */
+  forecastAt?: number | null;
   full: boolean;
+  /** The engine's pace for this window (null when it has no current forecast). Only the engine decides it lasts to its reset. */
+  pace: 'tight' | 'on_track' | 'surplus' | 'exhausted' | 'full' | null;
 }
 
 export interface QuotaRow {
@@ -46,7 +50,7 @@ export function quotaDisplay(row: WireRow, account: WireAccount | undefined, now
 }
 
 export function quotaRows(data: WireCockpitData, now: number, managedSubscriptions = false): QuotaRow[] {
-  const rows = cockpitMembers(data).map(({ key, row, account }) => quotaRow(key, row, account, now));
+  const rows = cockpitMembers(data).map(({ key, row, account }) => quotaRow(data, key, row, account, now));
   // The host's widget catalogue is the membership boundary. Pending tools belong in Subscriptions.
   if (managedSubscriptions) return rows.filter(({ row, account, consent, failed }) => {
     if (consent || row.state === 'unsupported') return false;
@@ -61,21 +65,27 @@ export function quotaRows(data: WireCockpitData, now: number, managedSubscriptio
     const index = order.indexOf(row.id);
     return index < 0 ? order.length + (positions.get(row.row.id) ?? 0) : index;
   };
-  return [...rows, ...consentRows.map(row => quotaRow('consent:' + row.id, row, undefined, now))]
+  return [...rows, ...consentRows.map(row => quotaRow(data, 'consent:' + row.id, row, undefined, now))]
     .sort((a, b) => rank(a) - rank(b));
 }
 
-function quotaRow(id: string, row: WireRow, account: WireAccount | undefined, now: number): QuotaRow {
+function quotaRow(data: WireCockpitData, id: string, row: WireRow, account: WireAccount | undefined, now: number): QuotaRow {
   const observed = time(account?.observedAt);
   const display = quotaDisplay(row, account, now);
   const consent = display.state === 'consent', failed = display.state === 'failed';
   const stale = failed || display.state === 'stale';
   const windows = !account || consent ? [] : account.windows.map(wire => {
     const shown = display.windows.find(window => window.id === wire.id);
-    return { wire, remaining: shown ? wire.remainingPercent : null, reset: time(wire.resetsAt),
-      runOut: shown?.runsOutAt ? time(shown.runsOutAt) : null, full: !!shown && wire.full === true };
+    const unknownReset = !wire.resetsAt;
+    // Go claims no early run-out without a known reset, so no surface writes one then. Only the gap list still reads the
+    // engine's own forecast for a window with no reset (rulings 12-16); it is read here, never judged.
+    const minutes = !unknownReset || !shown || stale || shown.state === 'stale' ? null : runOutMinutes(data, row.id, account, wire, now, true);
+    const forecastAt = minutes === null ? null : now + minutes * 60_000;
+    const runOut = shown?.runsOutAt ? time(shown.runsOutAt) : null;
+    return { wire, remaining: shown ? wire.remainingPercent : null, reset: time(wire.resetsAt), runOut, forecastAt: unknownReset ? forecastAt : runOut,
+      full: !!shown && wire.full === true, pace: stale ? null : forecastPace(data, row.id, account, wire, now) };
   });
-  const workingUntil = !account || consent ? null : accountWorkingUntil({
+  const workingUntil = !account || consent || stale || display.state === 'none' ? null : accountWorkingUntil({
     ...account,
     activity: account.activity?.filter(activity => {
       const record = time(activity.recordAt);
@@ -92,58 +102,79 @@ export const planWide = (window: QuotaWindow): boolean => !scopedWindow(window.w
 
 const windowOf = (row: QuotaRow, id?: string) => id === undefined ? undefined : row.windows.find(window => window.wire.id === id);
 
-/** The plan-wide window that stops the user first. */
-export const limitingWindow = (row: QuotaRow) => windowOf(row, row.display.limitingWindowId);
+/** The plan-wide window the user is shown: the one that stops them first, held for ten minutes after a switch (P2-52). */
+export const displayedWindow = (row: QuotaRow) => windowOf(row, row.display.limitingWindowId);
 
 /** D794: the overview's short and long cell, and the tighter of the two. */
 export const quotaCells = (row: QuotaRow) => ({
   fields: row.display.cells.map(cell => windowOf(row, cell.windowId)), tightest: windowOf(row, row.display.tightestWindowId),
 });
 
-/** A reading that still carries conclusions: not waiting, failed or old. */
+/** An all-failed conclusion can refer to grey readings only if one is still displayed. */
+export function hasRetainedQuota(rows: readonly QuotaRow[]): boolean {
+  return rows.some(row => row.account?.valueState === 'retained' && row.windows.some(window => window.remaining !== null));
+}
+
+/** A reading that still carries conclusions: not waiting, failed or old, and not a kept one. */
 export const readingCurrent = (row: QuotaRow): boolean =>
   !row.consent && !row.failed && !row.stale && row.account?.valueState === 'current';
 
 export function quotaDeadline(rows: QuotaRow[], now: number): number | null {
   const next = Math.min(...rows.flatMap(row => [row.workingUntil ?? NaN, time(row.account?.nextChangeAt), row.walletUntil,
     ...(row.account ? row.account.quotaDisplay : row.row.quotaDisplay)?.map(entry => time(entry.from)) ?? [],
-    ...row.windows.map(window => window.reset)])
+    ...row.windows.flatMap(window => [window.reset, window.runOut ?? NaN])])
     .filter(value => value > now));
   return Number.isFinite(next) ? next : null;
 }
 
 export interface ModelKey {
   model: Pick<WireCockpitPublicationModel, 'id' | 'name' | 'efforts' | 'recommended'>;
+  /** The effort the model ran at last; null when nothing dates one. Only this is ever marked as current. */
   current: string | null;
+  /** The comparison baseline, if available. A ladder can have detents without a baseline. */
+  base: string | null;
   ladder?: WireCockpitEffortLadder;
 }
 
 export function publishedModelLookup(details: WireCockpitData['details']) {
   const publication = [...details?.publishedModels ?? [], ...details?.publication?.models ?? []];
-  return new Map(publication.map(model => [model.id, model]));
+  // A model with only ranking metadata has no published effort levels.
+  return new Map(publication.map(model => [model.id, model.efforts == null ? { ...model, efforts: [] } : model]));
 }
 
 export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: CockpitRange, now: number, all: boolean, currentDay = true): ModelKey[] {
   const byID = publishedModelLookup(data.details);
   const comparisons = data.details?.effortComparisons;
   const verified = new Set(data.subscriptions.map(subscription => subscription.subscriptionRef));
-  // Go's all scope counts every verified subscription, hidden ones included; the web never recomputes that ranking (D791),
-  // so while a member is hidden the All view reads the visible rows instead. Follow-up: Go needs a ranking scoped to the visible set.
-  if (comparisons && currentDay && !(all && hasHiddenMembers(data))) {
+  const publicationMatches = comparisons?.publicationId === data.details?.publication?.publicationId;
+  // All's Go ranking and current evidence include hidden members. Rank from visible observations instead
+  // and use the public recommendation, which is independent of the hidden evidence.
+  const visibleAll = all && hasHiddenMembers(data);
+  const fallbackKey = (model: ModelKey['model']): ModelKey => {
+    const recommended = model.efforts.find(level => level.effort === model.recommended)?.effort ?? null;
+    const publishedLadder = publicationMatches ? comparisons?.fallbackLadders?.find(candidate =>
+      candidate.model === model.id && !candidate.current && (candidate.baseline?.effort ?? null) === recommended) : undefined;
+    const ladder = publishedLadder ?? ((visibleAll || !recommended) && model.efforts.length ?
+      { model: model.id, current: '', efforts: model.efforts.map(level => level.effort), targets: [] } : undefined);
+    const base = (publishedLadder?.baseline || visibleAll) && recommended && ladder?.efforts.includes(recommended) ? recommended : null;
+    return { model, current: null, base, ladder };
+  };
+  if (comparisons && currentDay && !visibleAll) {
     const subscription = rows[0]?.account?.subscriptionRef;
     const scope = all ? 'all' : subscription && subscription === rows[0]?.id && verified.has(subscription) ? subscription : undefined;
     const scopes = comparisons[range === 'today' ? 'today' : range === '7d' ? 'recent7d' : 'recent30d'];
     const ranked = scopes.find(entry => entry.scope === scope);
     if (ranked) {
-      const publicationMatches = comparisons.publicationId === data.details?.publication?.publicationId;
-      return ranked.models.flatMap(entry => {
+      // liveModels have no measured usage yet. They follow the ranking, so the knob has them from the first minute.
+      return [...ranked.models, ...ranked.liveModels ?? []].flatMap(entry => {
         const model = byID.get(entry.model) ?? (entry.model === 'unknown' && entry.modelDisplay ?
           { id: 'unlisted:' + entry.modelDisplay, name: entry.modelDisplay, efforts: [], recommended: '' } : undefined);
         if (!model) return [];
         const current = entry.current?.effort;
-        const ladder = publicationMatches && model.efforts.some(level => level.effort === current) ?
-          comparisons.ladders.find(candidate => candidate.model === model.id && candidate.current === current) : undefined;
-        return [{ model, current: ladder?.current ?? null, ladder }];
+        const ladder = publicationMatches && current && model.efforts.some(level => level.effort === current) ?
+          comparisons.ladders.find(candidate => candidate.model === model.id && candidate.current === current && candidate.efforts.includes(current)) :
+          undefined;
+        return ladder && current ? [{ model, current, base: current, ladder }] : [fallbackKey(model)];
       });
     }
   }
@@ -225,6 +256,6 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
     }
   }
   for (const session of sessions.values()) addUsage(session.model, session.tokens, session.position);
-  return [...usages].map(([id, use]) => ({ model: catalog.get(id)!, current: null, ...use })).sort((a, b) =>
+  return [...usages].map(([id, use]) => ({ ...fallbackKey(catalog.get(id)!), ...use })).sort((a, b) =>
     b.tokens - a.tokens || a.position - b.position);
 }

@@ -62,6 +62,8 @@ export interface CautionItem {
  readonly cycle?:number;
  /** Plain facts allow each skin to format durations and occurrence times in its own layout. */
  readonly at?:number;
+ /** Opaque engine occurrence for the TE Alerts list. */
+ readonly unreadID?:string;
  readonly quota?:{window:Both;remaining:number;resetMinutes:number|null;runOutMinutes:number|null};
  readonly peak?:{endsAt:number|null;tentative:boolean};
 }
@@ -77,8 +79,10 @@ const ladderLevel=(v:unknown)=>{if(typeof v!=='string')return -1;const aliases:R
 const finite=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v);
 
 /** `trustedRunOut` (Q2): Go's trusted run-out of a window, in ms, or null. TE passes it; the frozen Rocket keeps its own join. */
-export function cautionItems(data:WireCockpitData,now:number,redBelow:number,yellowBelow?:number,trustedRunOut?:(member:string,window:string)=>number|null):CautionItem[] {
+export function cautionItems(data:WireCockpitData,now:number,redBelow:number,yellowBelow?:number,engineUnread=false,trustedRunOut?:(member:string,window:string)=>number|null):CautionItem[] {
  const lamp:{item:CautionItem;remaining:number;resetAt:number}[]=[],list:CautionItem[]=[],grey:CautionItem[]=[];
+ const unread = new Map((engineUnread ? data.projection.unread?.records ?? [] : []).map(record =>
+  [JSON.stringify([record.source,record.subscriptionRef,record.windowId]),record]));
  const members=cockpitMembers(data),verified=new Set(data.subscriptions.map(s=>s.subscriptionRef));
  // CKP-MFD-55: available resets (banked resets with time left), joined only through a verified reference.
  // The producer may list only part of the cards (state partial, truncated, or a count above the items), so a count of the
@@ -122,13 +126,15 @@ export function cautionItems(data:WireCockpitData,now:number,redBelow:number,yel
    const quota={window:w.label,remaining:w.remainingPercent,runOutMinutes:out,resetMinutes};
    const at=Date.parse(account.observedAt??'');
    const s=alertSentence({kind:'quota',subscription:subscription(row),...quota});
-   const severity=quotaColour(w.remainingPercent,{forecast:out!==null,red:redBelow,yellow:yellowBelow});
+   const record=unread.get(JSON.stringify([row.id,key,w.id]));
+   const unreadID=record?{unreadID:record.id}:{};
+   const severity=record?.severity ?? quotaColour(w.remainingPercent,{forecast:out!==null,red:redBelow,yellow:yellowBelow});
    if(severity==='normal'||severity==='none')continue;
    if(severity==='warning'){
-    lamp.push({remaining:w.remainingPercent,resetAt:Number.isFinite(resetAt)?resetAt:Infinity,item:{id:JSON.stringify([key,w.id,w.resetsAt,'amber']),stable:JSON.stringify([key,w.id,'amber']),level:'amber',topic:'quota',who:subscription(row),at,quota,member:key,...(Number.isFinite(resetAt)?{cycle:resetAt}:{}),text:s.text,short:s.short,...detail}});
+    lamp.push({remaining:w.remainingPercent,resetAt:Number.isFinite(resetAt)?resetAt:Infinity,item:{id:JSON.stringify([key,w.id,w.resetsAt,'amber']),stable:JSON.stringify([key,w.id,'amber']),level:'amber',topic:'quota',...unreadID,who:subscription(row),at,quota,member:key,...(Number.isFinite(resetAt)?{cycle:resetAt}:{}),text:s.text,short:s.short,...detail}});
     continue;
    }
-   lamp.push({remaining:w.remainingPercent,resetAt:Number.isFinite(resetAt)?resetAt:Infinity,item:{id:JSON.stringify([key,w.id,w.resetsAt]),stable:JSON.stringify([key,w.id,'red']),level:'red',topic:'quota',who:subscription(row),at,quota,member:key,...(Number.isFinite(resetAt)?{cycle:resetAt}:{}),text:s.text,short:s.short,...detail}});
+   lamp.push({remaining:w.remainingPercent,resetAt:Number.isFinite(resetAt)?resetAt:Infinity,item:{id:JSON.stringify([key,w.id,w.resetsAt]),stable:JSON.stringify([key,w.id,'red']),level:'red',topic:'quota',...unreadID,who:subscription(row),at,quota,member:key,...(Number.isFinite(resetAt)?{cycle:resetAt}:{}),text:s.text,short:s.short,...detail}});
   }
  }
  // ALR-51 / CKP-MFD-56: the producer drops the Dock surface from a signed-out or unreadable tool row, so such a row is not

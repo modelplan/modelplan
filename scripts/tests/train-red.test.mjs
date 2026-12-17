@@ -262,6 +262,18 @@ test("macrevb-1544-4: a train that starts waiting after the first read keeps its
   assert.deepEqual(posts(w, /rerun-failed-jobs/).map(([, p]) => p), ["/actions/runs/41/rerun-failed-jobs"]);
 });
 
+test("AUD-1942: a train that starts waiting during the exact-SHA read keeps its slot", async () => {
+  const w = world({ runs: [trainRun(41, R1, 1), trainRun(42, R2, 1, "in_progress", null)] });
+  w.jobs["41#1"] = attemptJobs(R1, 1, { native: STEP });
+  const list = w.gh.all;
+  w.gh.all = async (path) => {
+    if (path.includes("&head_sha=")) w.runs.push(trainRun(43, R3, 1, "pending", null));
+    return list(path);
+  };
+  await runRed({ gh: w.gh, incidentOn: true, tools: tools([R3, R2, R1, G]), revertOn: true, readRange: () => [] });
+  assert.deepEqual(posts(w, /rerun-failed-jobs/), []);
+});
+
 // The seeded GUI regression: R1 = the culprit's merge (with an unrelated docs PR before it), failing native twice.
 function seeded({ fail1 = { native: STEP }, fail2 = { native: STEP }, skip2 = LEG_JOBS.map((l) => l.key).filter((k) => !fail1[k] && !fail2[k]) } = {}) {
   const w = world();
@@ -517,6 +529,17 @@ test("macrevb-1544-1 (pinned workflow): named checkout and runner preparation ar
   // The names are the pinned file's real step names (a rename there must be noticed here).
   const pinned = PINNED ? spawnSync("git", ["show", PINNED + ":.github/workflows/trusted-mac.yml"], { encoding: "utf8", cwd: path.dirname(fileURLToPath(import.meta.url)) }) : null;
   if (pinned?.status === 0) for (const s of PREP) assert.ok(pinned.stdout.includes("name: " + s), "pinned trusted-mac.yml has the step " + s);
+});
+
+test("named GUI artifact uploads do not count as product failures", () => {
+  const verdict = { legs: [{ key: "native", id: 7 }], failed: [{ key: "native", cls: "product", why: "failed on owner Mac" }] };
+  for (const name of ["Keep the GUI leg test log", "Archive offscreen Dock visual probes"]) {
+    const upload = { number: 2, name, conclusion: "failure" };
+    const appTests = { number: 1, name: "App integration tests, GUI leg (window-server classes; the rest run in native-headless)", conclusion: "success" };
+    assert.equal(evidence(verdict, [{ id: 7, steps: [appTests, upload] }])[0].cls, "infrastructure", name);
+    appTests.conclusion = "failure";
+    assert.equal(evidence(verdict, [{ id: 7, steps: [appTests, upload] }])[0].cls, "product", name);
+  }
 });
 
 test("macrevb-1544-1 end to end: the named seed checkout failing on both attempts yields no culprit and no revert plan", async () => {

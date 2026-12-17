@@ -26,6 +26,7 @@ const (
 	WindowExhausted = "window_exhausted"
 	WindowTight     = "window_tight"
 	WindowPace      = "window_pace_warning"
+	WindowNear      = "window_near_warning" // weekly window nearly out, user-only like WindowPace
 	SwitchBack      = "reset_passed_switch_back"
 	// BetterModel: the publication marks the session's model as beaten (dominatedBy), and the
 	// model that beats it runs in this harness at an effort that scores within a tie for clearly
@@ -41,7 +42,7 @@ const (
 	PublicReset       = "public_reset_announced"
 )
 
-var rank = map[string]int{WindowExhausted: 0, WindowPace: 1, WindowTight: 2, SwitchBack: 2, BetterModel: 3, ResetSoonSurplus: 4, AnnouncedSurplus: 5, PeakStartsSoon: 6, OffpeakStartsSoon: 7, CardsExpiring: 8, PublicReset: 9}
+var rank = map[string]int{WindowExhausted: 0, WindowPace: 1, WindowNear: 1, WindowTight: 2, SwitchBack: 2, BetterModel: 3, ResetSoonSurplus: 4, AnnouncedSurplus: 5, PeakStartsSoon: 6, OffpeakStartsSoon: 7, CardsExpiring: 8, PublicReset: 9}
 
 const (
 	// The status line's horizon also wakes at the start of a window's last quarter.
@@ -133,10 +134,15 @@ type Event struct {
 	InMinutes        *int       `json:"inMinutes,omitempty"`
 	RemainingPercent *float64   `json:"remainingPercent,omitempty"`
 	// RunsOutInMinutes: at the recent rate of use the window is used up this soon, before its reset.
-	RunsOutInMinutes *int   `json:"runsOutInMinutes,omitempty"`
-	Model            string `json:"model,omitempty"`  // harness model id as reported
-	Effort           string `json:"effort,omitempty"` // harness effort as reported
-	Count            *int   `json:"count,omitempty"`  // banked resets
+	RunsOutInMinutes *int `json:"runsOutInMinutes,omitempty"`
+	// UsedPercent, DaysBegun, DaysTotal: the weekly pace warnings state the share used and the days
+	// begun of the window's days (the even share follows from them).
+	UsedPercent *float64 `json:"usedPercent,omitempty"`
+	DaysBegun   int      `json:"daysBegun,omitempty"`
+	DaysTotal   int      `json:"daysTotal,omitempty"`
+	Model       string   `json:"model,omitempty"`  // harness model id as reported
+	Effort      string   `json:"effort,omitempty"` // harness effort as reported
+	Count       *int     `json:"count,omitempty"`  // banked resets
 	// Credits: window_exhausted only; the account's usage credits, which the harness draws on now.
 	Credits *quota.Credits `json:"credits,omitempty"`
 	Suggest *Step          `json:"suggest,omitempty"`

@@ -131,6 +131,7 @@
       ],
       "classes": {
         "app-integration": [
+          "CommunityCockpitEntryTests",
           "FindQuotaWidgetWindowTests",
           "HostVerifiedWindowAdapterTests",
           "ProductionApplicationFactoryTests",
@@ -373,6 +374,7 @@
           "DockRingCarryOrderTests",
           "EngineLifecycleNormalEntryTests",
           "G1SettingsJourneys",
+          "NativeDeckDefaultTests",
           "NativeDeckMountTests",
           "NativeShellBatchTests",
           "NightOnlyCockpitTests",

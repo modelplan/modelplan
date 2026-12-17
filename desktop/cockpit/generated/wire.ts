@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/app-cli/app-server.json (Go wire DTOs). DO NOT EDIT.
-// Schema SHA-256: a4042b9e785792b048d64975dde860801a13ca39b4f1701848eab40253714d39
+// Schema SHA-256: 920e840489170651a5ba7ef7254cbc1b200e1138b8a0c8762534023656c53555
 import type { Schema } from '../src/schema.js';
 
 export type WireAccount = {
@@ -74,6 +74,7 @@ export type WireCockpitComparisonModel = {
 };
 
 export type WireCockpitComparisonScope = {
+  readonly "liveModels"?: ReadonlyArray<WireCockpitComparisonModel>;
   readonly "models": ReadonlyArray<WireCockpitComparisonModel>;
   readonly "otherModels": number;
   readonly "scope": string;
@@ -167,6 +168,7 @@ export type WireCockpitEffortComparison = {
   readonly "abilityBaseline": number | null;
   readonly "abilityDelta": number | null;
   readonly "abilityPercent": number | null;
+  readonly "abilityRatio"?: number;
   readonly "abilityRelative": number | null;
   readonly "abilityTarget": number | null;
   readonly "costCurrent": number | null;
@@ -179,6 +181,7 @@ export type WireCockpitEffortComparison = {
 };
 
 export type WireCockpitEffortComparisons = {
+  readonly "fallbackLadders"?: ReadonlyArray<WireCockpitEffortLadder>;
   readonly "ladders": ReadonlyArray<WireCockpitEffortLadder>;
   readonly "publicationId": string;
   readonly "recent30d": ReadonlyArray<WireCockpitComparisonScope>;
@@ -188,6 +191,7 @@ export type WireCockpitEffortComparisons = {
 };
 
 export type WireCockpitEffortLadder = {
+  readonly "baseline"?: WireCockpitLadderBaseline;
   readonly "current": string;
   readonly "efforts": ReadonlyArray<string>;
   readonly "model": string;
@@ -245,6 +249,11 @@ export type WireCockpitHistorySums = {
   readonly "outputTokens": number;
   readonly "reasoningTokens"?: number;
   readonly "totalTokens"?: number;
+};
+
+export type WireCockpitLadderBaseline = {
+  readonly "basis": string;
+  readonly "effort": string;
 };
 
 export type WireCockpitModelCost = {
@@ -632,12 +641,20 @@ export type WireProposedResetSource = {
   readonly "url"?: string;
 };
 
+export type WireQuotaAvailabilityNotice = {
+  readonly "detail"?: WireText;
+  readonly "heading": WireText;
+  readonly "priority": number;
+  readonly "showWithAvailable"?: boolean;
+};
+
 export type WireQuotaCell = {
   readonly "scoped"?: boolean;
   readonly "windowId"?: string;
 };
 
 export type WireQuotaDisplay = {
+  readonly "availabilityNotice"?: WireQuotaAvailabilityNotice;
   readonly "available": boolean;
   readonly "cells": ReadonlyArray<WireQuotaCell>;
   readonly "from"?: string;
@@ -1158,6 +1175,13 @@ export const definitions: Readonly<Record<string, Schema>> = {
   "CockpitComparisonScope": {
     "additionalProperties": false,
     "properties": {
+      "liveModels": {
+        "items": {
+          "$ref": "#/$defs/CockpitComparisonModel"
+        },
+        "maxItems": 32,
+        "type": "array"
+      },
       "models": {
         "items": {
           "$ref": "#/$defs/CockpitComparisonModel"
@@ -1631,6 +1655,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
           }
         ]
       },
+      "abilityRatio": {
+        "type": "number"
+      },
       "abilityRelative": {
         "anyOf": [
           {
@@ -1736,6 +1763,13 @@ export const definitions: Readonly<Record<string, Schema>> = {
   "CockpitEffortComparisons": {
     "additionalProperties": false,
     "properties": {
+      "fallbackLadders": {
+        "items": {
+          "$ref": "#/$defs/CockpitEffortLadder"
+        },
+        "maxItems": 256,
+        "type": "array"
+      },
       "ladders": {
         "items": {
           "$ref": "#/$defs/CockpitEffortLadder"
@@ -1786,9 +1820,11 @@ export const definitions: Readonly<Record<string, Schema>> = {
   "CockpitEffortLadder": {
     "additionalProperties": false,
     "properties": {
+      "baseline": {
+        "$ref": "#/$defs/CockpitLadderBaseline"
+      },
       "current": {
         "maxLength": 64,
-        "minLength": 1,
         "type": "string"
       },
       "efforts": {
@@ -2104,6 +2140,24 @@ export const definitions: Readonly<Record<string, Schema>> = {
       "generationTps",
       "observedRequests",
       "eligibleRequests"
+    ],
+    "type": "object"
+  },
+  "CockpitLadderBaseline": {
+    "additionalProperties": false,
+    "properties": {
+      "basis": {
+        "type": "string"
+      },
+      "effort": {
+        "maxLength": 64,
+        "minLength": 1,
+        "type": "string"
+      }
+    },
+    "required": [
+      "effort",
+      "basis"
     ],
     "type": "object"
   },
@@ -4139,6 +4193,28 @@ export const definitions: Readonly<Record<string, Schema>> = {
     ],
     "type": "object"
   },
+  "QuotaAvailabilityNotice": {
+    "additionalProperties": false,
+    "properties": {
+      "detail": {
+        "$ref": "#/$defs/Text"
+      },
+      "heading": {
+        "$ref": "#/$defs/Text"
+      },
+      "priority": {
+        "type": "integer"
+      },
+      "showWithAvailable": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "priority",
+      "heading"
+    ],
+    "type": "object"
+  },
   "QuotaCell": {
     "additionalProperties": false,
     "properties": {
@@ -4155,6 +4231,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
   "QuotaDisplay": {
     "additionalProperties": false,
     "properties": {
+      "availabilityNotice": {
+        "$ref": "#/$defs/QuotaAvailabilityNotice"
+      },
       "available": {
         "type": "boolean"
       },

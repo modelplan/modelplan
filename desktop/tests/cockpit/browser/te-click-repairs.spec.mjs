@@ -1,0 +1,316 @@
+// SPDX-License-Identifier: MIT
+import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
+import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
+import { withEffortComparisons } from '../te-comparison-fixture.mjs';
+
+const now = new Date('2026-11-04T12:30:00Z');
+const role = (page, name) => page.locator(`[data-role="${name}"]`);
+const effort = (page, name) => page.locator(`[data-act="effort:${name}"]`);
+const title = page => page.locator('.te-screen > .te-top .te-screen-title');
+const guide = page => page.locator('.te-tour');
+
+test.use({ timezoneId: 'UTC' });
+
+function readings(data, codex = 75, claude = 75) {
+  data.projection.rows.slice(0, 2).forEach((row, index) => {
+    row.state = 'fresh'; row.consent = 'allowed'; row.expiresAt = null;
+    const [account] = row.accounts;
+    Object.assign(account, { valueState: 'current', observedAt: '2026-11-04T12:25:00Z', freshUntil: '2026-11-04T13:00:00Z' });
+    account.windows = [{ ...account.windows[0], id: 'week', role: 'weekly', durationSeconds: 604800,
+      label: { en: 'Week', zh: '周' }, remainingPercent: index ? claude : codex, full: false, current: true,
+      resetsAt: '2026-11-08T12:30:00Z', validUntil: account.freshUntil }];
+  });
+  return data;
+}
+
+function unread(data, ...positions) {
+  data.projection.unread = { records: positions.map(position => {
+    const row = data.projection.rows[position];
+    const [account] = row.accounts;
+    const [window] = account.windows;
+    return { id: String(position + 1).padStart(32, '0'), source: row.id, subscriptionRef: account.subscriptionRef,
+      windowId: window.id, severity: 'critical', expiresAt: window.validUntil };
+  }) };
+}
+
+function models() {
+  const data = readings(sampleWithDetails());
+  const [model] = data.details.publication.models;
+  model.recommended = 'high';
+  model.efforts = ['low', 'medium', 'high', 'xhigh', 'max'].map((effort, index) => ({
+    effort, label: effort, ability: 40 + index, cost: 1 + index, time: 5 + index, star: effort === 'high',
+  }));
+  const account = data.projection.rows[0].accounts[0];
+  data.details.recentSessions = [{
+    subscriptionRef: account.subscriptionRef, sessionRef: '00000000000000a0', source: 'codex',
+    model: model.id, effort: 'high', projectLabel: null, lastObservedAt: '2026-11-04T12:25:00Z', totalTokens: 1000,
+  }];
+  return withEffortComparisons(data);
+}
+
+async function open(page, data, { waitForOpening = false, ...options } = {}) {
+  await page.setViewportSize({ width: 580, height: 528 });
+  await page.clock.setFixedTime(now);
+  await page.addInitScript(() => {
+    window.sent = [];
+    window.webkit = { messageHandlers: { cockpit: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
+  });
+  await page.goto('/?skin=te&pageId=' + pageId);
+  const send = commands();
+  const receive = async (type, payload) => {
+    expect(await page.evaluate(raw => window.modelPlanCockpit.receive(raw) ? null : window.modelPlanCockpit.reject(),
+      send(type, payload)), type).toBeNull();
+  };
+  const settings = { ...appearance, theme: 'day', ...options };
+  await receive('load', { appearance: settings, shell, redBelow: 15 });
+  await receive('display', { data });
+  await receive('visibility', { visible: true, occluded: false, key: true });
+  await role(page, 'te-deck').evaluate((root, wait) => {
+    const animations = root.getAnimations();
+    if (wait) return Promise.all(animations.map(animation => animation.finished));
+    animations.forEach(animation => animation.cancel());
+  }, waitForOpening);
+  return { receive, settings };
+}
+
+async function click(page, locator) {
+  await moveTo(page, locator);
+  await page.mouse.down();
+  await page.mouse.up();
+}
+
+async function moveTo(page, locator) {
+  const point = await locator.evaluate(node => {
+    const box = node.getBoundingClientRect();
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  });
+  await page.mouse.move(point.x, point.y);
+}
+
+test('A-03 closes only the reminders visible when opened', async ({ page }) => {
+  const data = readings(sampleWithDetails(), 8);
+  const claude = data.projection.rows[1];
+  const [account] = claude.accounts;
+  const subscriptionRef = '0000000000000022';
+  account.subscriptionRef = subscriptionRef;
+  data.subscriptions.push({ subscriptionRef, accounts: [{ tool: claude.id, account }] });
+  unread(data, 0);
+  const openedID = data.projection.unread.records[0].id;
+  const { receive } = await open(page, data);
+  const key = role(page, 'te-alert');
+  await expect(key).toHaveAttribute('data-unread', '1');
+  await click(page, key);
+  readings(data, 8, 7);
+  unread(data, 0, 1);
+  await receive('display', { data });
+  await expect(key).toHaveAttribute('data-unread', '2');
+  await click(page, key);
+  expect(await page.evaluate(() => window.sent.filter(message => message.action === 'unreadAck').map(message => message.ids)))
+    .toEqual([[openedID]]);
+  await expect(key).toHaveAttribute('data-unread', '2');
+  unread(data, 1);
+  await receive('display', { data });
+  await expect(key).toHaveAttribute('data-unread', '1', { timeout: 1200 });
+  await expect(key).toBeFocused();
+});
+
+test('K-15 turns the bank on pointer down and leaves the title drawn', async ({ page }) => {
+  const data = readings(sampleWithDetails());
+  while (data.projection.rows.length < 5) {
+    const row = structuredClone(data.projection.rows[0]);
+    const ref = (50 + data.projection.rows.length).toString(16).padStart(16, '0');
+    row.id = row.vendorKey = 'zai';
+    row.order = data.projection.rows.length + 1;
+    row.accounts[0].subscriptionRef = ref;
+    data.subscriptions.push({ subscriptionRef: ref, accounts: [{ tool: row.id, account: row.accounts[0] }] });
+    data.projection.rows.push(row);
+  }
+  await open(page, data);
+  await expect(role(page, 'page-index')).toHaveText('1/2');
+  await moveTo(page, role(page, 'te-next'));
+  await page.mouse.down();
+  expect(await role(page, 'page-index').textContent()).toBe('2/2');
+  expect(await title(page).evaluate(node => node.getAnimations().length)).toBe(0);
+  await page.mouse.up();
+  await expect(role(page, 'page-index')).toHaveText('2/2');
+});
+
+test('MO-04 releases a held comparison back to the preview', async ({ page }) => {
+  await open(page, models(), { reduceMotion: true, waitForOpening: true });
+  const dial = role(page, 'te-dial');
+  await dial.press('ArrowRight');
+  await moveTo(page, dial);
+  await page.mouse.down();
+  await expect(effort(page, 'high')).toHaveAttribute('aria-pressed', 'true');
+  await page.mouse.up();
+  await expect(effort(page, 'xhigh')).toHaveAttribute('aria-pressed', 'true', { timeout: 1200 });
+});
+
+test('MO-07 limits held keyboard repeats to one step per 125 milliseconds', async ({ page }) => {
+  await open(page, models(), { reduceMotion: true });
+  await role(page, 'te-dial').focus();
+  await page.clock.install({ time: now });
+  await page.clock.pauseAt(new Date(+now + 1000));
+  await page.keyboard.down('ArrowRight');
+  await page.keyboard.down('ArrowRight');
+  expect(await effort(page, 'xhigh').getAttribute('aria-pressed')).toBe('true');
+  await page.clock.runFor(125);
+  await page.keyboard.down('ArrowRight');
+  expect(await effort(page, 'max').getAttribute('aria-pressed')).toBe('true');
+  await page.keyboard.up('ArrowRight');
+});
+
+test('K-20 routes four arrows to the focused dial and keeps the range independent', async ({ page }) => {
+  await open(page, models(), { reduceMotion: true });
+  const dial = role(page, 'te-dial');
+  for (const [key, tier] of [['ArrowUp', 'xhigh'], ['ArrowDown', 'high'], ['ArrowLeft', 'medium'], ['ArrowRight', 'high']]) {
+    await dial.press(key);
+    expect(await effort(page, tier).getAttribute('aria-pressed')).toBe('true');
+  }
+  await page.locator('[data-act="7d"]').press('ArrowRight');
+  await expect(page.locator('[data-act="30d"]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(effort(page, 'high')).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('T-03 unlocks the highlighted page keys while keeping Alerts locked', async ({ page }) => {
+  const { receive, settings } = await open(page, models(), { reduceMotion: true });
+  await receive('appearance', { ...settings, teTour: true });
+  await guide(page).locator('[data-tour=next]').press('Enter');
+  await expect(guide(page)).toHaveAttribute('data-step', '2');
+  await click(page, page.locator('[data-act=page1]'));
+  await expect(title(page)).toContainText('Usage');
+  await moveTo(page, role(page, 'te-alert'));
+  await page.mouse.down();
+  await page.mouse.up();
+  await expect(role(page, 'te-reminder-list')).toHaveCount(0);
+});
+
+test('T-07 restores the starting view on Escape and Finish after a live update', async ({ page }) => {
+  const data = models();
+  const { receive, settings } = await open(page, data, { reduceMotion: true });
+  const first = role(page, 'te-subscription').first();
+  await first.press('Enter');
+  const before = await title(page).textContent();
+  for (const finish of [false, true]) {
+    await receive('appearance', { ...settings, teTour: true });
+    await page.keyboard.press('ArrowRight');
+    await click(page, page.locator('[data-act=page3]'));
+    await expect(title(page)).toContainText('Models');
+    await guide(page).locator('h2').press('ArrowRight');
+    await click(page, effort(page, 'xhigh'));
+    await expect(effort(page, 'xhigh')).toHaveAttribute('aria-pressed', 'true');
+    await guide(page).locator('[data-tour=next]').press('Enter');
+    const tape = role(page, 'quota-tape');
+    await expect(tape).toBeVisible();
+    await click(page, page.locator('[data-act="30d"]'));
+    await expect(tape).toHaveAttribute('data-range', '7d');
+    for (let step = 0; step < 15; step++) await tape.press('Shift+ArrowRight');
+    await expect(tape).toHaveAttribute('data-range', '30d');
+    const remaining = finish ? 63 : 61;
+    data.projection.rows[0].accounts[0].windows[0].remainingPercent = remaining;
+    await receive('display', { data });
+    if (finish) {
+      await guide(page).locator('[data-tour=next]').press('Enter');
+      await guide(page).locator('[data-tour=next]').press('Enter');
+    } else await page.keyboard.press('Escape');
+    await expect(title(page)).toHaveText(before);
+    await expect(role(page, 'reading-number').first()).toHaveText(remaining + '%');
+    await expect(effort(page, 'high')).toHaveAttribute('aria-pressed', 'true');
+    await expect(first).toBeFocused();
+    await expect(page.locator('[data-act="7d"]')).toHaveAttribute('aria-pressed', 'true');
+    await receive('appearance', { ...settings, teTour: false });
+  }
+});
+
+test('A-01 pulses once when unread changes from zero to one', async ({ page }) => {
+  const data = readings(sampleWithDetails());
+  const { receive } = await open(page, data);
+  const lamp = role(page, 'te-alert').locator('.te-reminder-lamp');
+  await page.evaluate(() => {
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (frames, options) {
+      const animation = animate.call(this, frames, options);
+      if (this.matches('.te-reminder-lamp') && options.duration === 500) animation.pause();
+      return animation;
+    };
+  });
+  readings(data, 8);
+  unread(data, 0);
+  await receive('display', { data });
+  const pulse = () => lamp.evaluate(node => node.getAnimations().filter(animation => animation.effect.getTiming().duration === 500).length);
+  expect(await pulse()).toBe(1);
+  await lamp.evaluate(node => node.getAnimations().forEach(animation => animation.finish()));
+  await receive('display', { data });
+  expect(await pulse()).toBe(0);
+});
+
+test('K-09 shortens the key shadow without moving the cap', async ({ page }) => {
+  await open(page, readings(sampleWithDetails()));
+  const key = role(page, 'te-subscription').first();
+  await moveTo(page, key);
+  const state = () => page.evaluate(() => {
+    const node = document.querySelector('[data-role=te-subscription]');
+    node.style.transition = 'none';
+    return { y: node.getBoundingClientRect().y, down: node.dataset.down, shadow: getComputedStyle(node).boxShadow };
+  });
+  const before = await state();
+  await page.mouse.down();
+  const pressed = await state();
+  expect(pressed.down).toBe('true');
+  expect(pressed.y).toBe(before.y);
+  expect(pressed.shadow).not.toBe(before.shadow);
+  await page.mouse.up();
+});
+
+test('L-06 recomputes the pointer dwell after a subscription switch', async ({ page }) => {
+  await open(page, readings(sampleWithDetails()), { reduceMotion: true });
+  await moveTo(page, page.locator('.te-tape-track').first());
+  const tip = page.locator('.te-tape-tip');
+  await expect(tip).toContainText('Codex');
+  await page.keyboard.press('2');
+  await expect(tip).toHaveText('Week · Available (estimated)', { timeout: 1500 });
+});
+
+test('MO-09 darkens the hovered tier glyph without a coloured target fill', async ({ page }) => {
+  await open(page, models());
+  await moveTo(page, effort(page, 'xhigh'));
+  await expect(effort(page, 'xhigh')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(role(page, 'te-detent').nth(3)).toHaveCSS('fill', 'rgb(28, 29, 31)');
+});
+
+test('C-08 shows three cells during a sustained user read and clears them on completion', async ({ page }) => {
+  const { receive } = await open(page, models(), { waitForOpening: true });
+  const cells = page.locator('.te-reading-progress i');
+  const deck = role(page, 'te-deck');
+  await expect(cells).toHaveCount(0);
+  await receive('shell', { ...shell, busy: true, refreshing: true });
+  expect(await deck.evaluate(node => node.getAnimations().map(animation => animation.effect.getTiming().duration)))
+    .toContain(400);
+  await expect(cells).toHaveCount(3);
+  await receive('shell', { ...shell, busy: true, refreshing: false });
+  await expect(cells).toHaveCount(0);
+});
+
+test('C-10 reduces motion to the content fade', async ({ page }) => {
+  await open(page, models(), { reduceMotion: true });
+  const key = page.locator('[data-act=page1]');
+  await moveTo(page, key);
+  await page.mouse.down();
+  await expect(key).toHaveCSS('transition-duration', '0s');
+  expect(await title(page).evaluate(node => node.getAnimations().some(animation =>
+    animation.effect.getTiming().duration === 150 && animation.effect.getKeyframes()[0].opacity === '0'))).toBe(true);
+  await page.mouse.up();
+});
+
+test('Q-17 draws no lamp in an empty subscription slot', async ({ page }) => {
+  const data = readings(sampleWithDetails());
+  data.projection.rows.splice(1);
+  data.subscriptions.splice(1);
+  await open(page, data);
+  const keys = role(page, 'te-subscription');
+  await expect(keys.first().locator('.te-running-lamp')).toHaveCount(1);
+  for (const key of (await keys.all()).slice(1)) {
+    await expect(key).toBeDisabled();
+    await expect(key.locator('.te-running-lamp')).toHaveCount(0);
+  }
+});

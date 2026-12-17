@@ -58,7 +58,7 @@ func (b *builder) lane(m member) *wire.SurfaceLane {
 // return of what is used up, then each projected run-out until that window's reset. What cannot be read, or waits for
 // consent, is not known to be usable at any time.
 func (b *builder) outages(m member) []outage {
-	if !m.api() && m.left == nil || m.api() && !m.room() {
+	if !m.known() || !m.api() && m.left == nil || m.api() && !m.room() {
 		return []outage{{}}
 	}
 	if m.api() {
@@ -101,9 +101,9 @@ func (b *builder) outages(m member) []outage {
 	return apart
 }
 
-// days label the strip: "now" at its left edge, then each following day at its local noon.
+// days label the strip: "Now" at its left edge, then each following day at its local noon.
 func (b *builder) days() []wire.SurfaceDay {
-	out := []wire.SurfaceDay{{Label: text("今", "now")}}
+	out := []wire.SurfaceDay{{Label: text("现在", "Now")}}
 	y, m, d := b.in.Now.In(b.in.Zone).Date()
 	b.wake(time.Date(y, m, d+1, 0, 0, 0, 0, b.in.Zone))
 	for i := 1; i <= 7; i++ {

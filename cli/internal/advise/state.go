@@ -194,7 +194,7 @@ func (s *State) prune(now time.Time) {
 	for k, t := range s.Seen {
 		// Monthly windows must not repeat a pace notice after the usual 8-day
 		// state retention. Its key ends with the exact window reset.
-		if strings.HasPrefix(k, WindowPace+"|") {
+		if strings.HasPrefix(k, WindowPace+"|") || strings.HasPrefix(k, WindowNear+"|") {
 			if reset, err := time.Parse(time.RFC3339, k[strings.LastIndex(k, "|")+1:]); err == nil && reset.After(now) {
 				continue
 			}
@@ -514,7 +514,7 @@ func (s *State) firstNoted(key string) *time.Time {
 // NoteShown records that the status line showed a better-model hint, so it stops after
 // betterShown even when no hook tells it.
 func (s *State) NoteShown(e Event, now time.Time) {
-	if e.Type == WindowPace {
+	if IsPaceWarning(e.Type) {
 		s.MarkSeen([]Event{e}, now)
 	}
 	if e.Type == BetterModel {
@@ -537,7 +537,11 @@ func mergeMark(own, disk QuotaMark) QuotaMark {
 	if disk.Level > 0 && (own.Level == 0 || disk.Level < own.Level) {
 		own.Level = disk.Level
 	}
-	own.Pace, own.Surplus, own.Out = own.Pace || disk.Pace, own.Surplus || disk.Surplus, own.Out || disk.Out
+	own.Pace = own.Pace || disk.Pace
+	own.Fast = own.Fast || disk.Fast
+	own.Near = own.Near || disk.Near
+	own.Out = own.Out || disk.Out
+	own.Surplus = own.Surplus || disk.Surplus
 	for _, t := range strings.Split(disk.Tier, ",") {
 		own.Tier = own.told(t)
 	}

@@ -26,7 +26,14 @@ export function snapshot() {
     const owner = node.parentElement, style = getComputedStyle(owner);
     if (style.visibility === 'hidden' || style.display === 'none' || +style.opacity === 0) continue;
     const range = document.createRange(); range.selectNodeContents(node);
-    const rects = [...range.getClientRects()].filter(r => r.width > 0 && r.height > 0);
+    // A bounded name is deliberately ellipsized only when its full text is also the hover title.
+    const boundedName = owner.classList.contains('te-name') && style.textOverflow === 'ellipsis' &&
+      style.overflowX === 'hidden' && owner.title === owner.textContent &&
+      !owner.closest('[aria-hidden="true"], [inert]');
+    const nameBox = boundedName ? owner.getBoundingClientRect() : null;
+    const rects = [...range.getClientRects()].filter(r => r.width > 0 && r.height > 0).map(r => nameBox ? {
+      left: Math.max(r.left, nameBox.left), right: Math.min(r.right, nameBox.right), top: r.top, bottom: r.bottom,
+    } : r);
     if (!rects.length) continue;
     let scroller = false;
     for (let el = owner; el && el !== screen.parentElement; el = el.parentElement) {
@@ -37,6 +44,7 @@ export function snapshot() {
     let cut = false;
     for (let el = owner; el && el !== screen.parentElement; el = el.parentElement) {
       const s = getComputedStyle(el);
+      if (boundedName && el === owner) continue;
       if (el.scrollWidth > el.clientWidth + 1 && /(hidden|clip)/.test(s.overflowX) && el.clientWidth > 0) { cut = true; break; }
     }
     if (outside || cut) clipped.push((outside ? 'outside: ' : 'cut: ') + text.slice(0, 48) + ' [' + owner.tagName.toLowerCase() + (owner.className && typeof owner.className === 'string' ? '.' + owner.className.split(' ')[0] : '') + ']');

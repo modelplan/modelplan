@@ -9,7 +9,7 @@
   "ledgerUiOnly": "^desktop/cockpit/(web|prototype|study)/(.*/)?[^/]+\\.css$|^desktop/cockpit/study/[^/]+/strings/[^/]+\\.js$|^docs/.*\\.md$",
   "ledgerHard": "reader|adapter|status[-_ ]?item|placement|anchor|(^|/)bridge[./]|(^|/)host\\.ts$|DockReveal|ScreenFrame|DisplayPlacement|timer|scheduler|concurren",
   "importantMinTier": 1,
-  "localScopes": ["product", "sensitive"],
+  "localScopes": ["product", "sensitive", "minimal", "off"],
   "localExempt": "\\.md$|^changelog\\.d/|(^|/)generated/|(^|/)Generated\\.swift$|^schema/app-cli/captures/",
   "areas": [
     { "area": "consent", "re": "consent|scope_policy|(^|/)scopes?\\.go$|erase_scope|forget_identity|^cli/internal/appserver/(wire/)?unread[^/]*\\.go$" },
@@ -67,6 +67,7 @@
     { "paths": [".github/workflows/ci.yml"], "cls": "important", "why": "gates-ci" },
     { "paths": [".github/workflows/repo-checks.yml"], "cls": "important", "why": "gates-ci" },
     { "paths": [".github/workflows/u11-native.yml"], "cls": "normal" },
+    { "paths": [".github/workflows/runner-smoke.yml"], "cls": "normal" },
     { "paths": [".github/workflows/desktop.yml", "desktop/native/ModelPlanDock/Sources/ModelPlanDock/DockRevealMotion.swift"], "cls": "normal" },
     { "paths": ["scripts/merge-gates/rules.mjs"], "cls": "important", "why": "gates-ci" },
     { "paths": ["cli/internal/cliupdate/update.go"], "cls": "important", "why": "release" },

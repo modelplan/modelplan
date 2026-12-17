@@ -7,7 +7,7 @@ import {readFileSync} from 'node:fs';
 import {linkCompiledStudy} from '../compiled-study-link.mjs';
 
 linkCompiledStudy();
-const {limitingWindow,planWide,quotaRows}=await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+const {displayedWindow,planWide,quotaRows}=await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
 const {teShortWindow}=await import('../../../cockpit/.tmp/compiled/src/strings/te/quota.js');
 const golden=JSON.parse(readFileSync(new URL('../../../../schema/app-cli/surfaces/scenes.json',import.meta.url),'utf8'));
 const now=Date.parse(golden.now);
@@ -19,8 +19,9 @@ test('P2-31: the web Glance reads the same subscriptions, numbers and marks as t
   const web=new Map(quotaRows({projection:scene.projection,subscriptions:[]},now).map(row=>[row.account?.subscriptionRef,row]));
   for(const native of [...scene.surfaces.glance.rows,...scene.surfaces.glance.restRows].filter(row=>row.kind==='subscription')){
    const row=web.get(native.memberId),where=scene.name+' '+native.memberId;
-   if(!row||!native.value.en.match(/^\d+$|^used up$/i))continue;
-   const shown=limitingWindow(row)??row.windows.find(w=>planWide(w)&&w.remaining!==null);
+   if(!native.value.en.match(/^\d+$|^used up$/i))continue;
+   assert.ok(row,where);
+   const shown=displayedWindow(row)??row.windows.find(w=>planWide(w)&&w.remaining!==null);
    assert.ok(shown,where);
    for(const [locale,language] of [['en','en'],['zh-CN','zh']]){
     const label=teShortWindow(locale,shown.wire.durationSeconds);
