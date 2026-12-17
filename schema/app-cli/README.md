@@ -361,3 +361,9 @@ for the Deck conclusion. An expired reading can supply a notice alongside
 available subscriptions. Clients without the capability receive neither field.
 The generator captures the timeline in `rows-quota-display.json` and the
 snapshot rebuilt at its last window's deadline in `rows-quota-display-rebuilt.json`.
+
+`widgetRefillV1` (D875) adds optional `widgetRefill` on the account in
+the rows stream. `windowId` matches the displayed window's ID. `at` is the
+observation time of a confirmed fresh increase across that window's reset.
+A repeated observation keeps the same cue. A widget can play the cue once,
+when that window was already displayed for the same account in this session.
