@@ -300,6 +300,14 @@ test('D695: Chinese Glance fits 到完整面板 and 5时 without cutting (silver
       const range = document.createRange(); range.selectNodeContents(node);
       return new Set([...range.getClientRects()].filter(rect => rect.width > 0).map(rect => Math.round(rect.top))).size === 1 && node.scrollWidth <= node.clientWidth;
     })).toBe(true);
+    // The label and icon keep at least 4 px of the key's width on each side.
+    const room = await expand.evaluate(node => {
+      const range = document.createRange(); range.selectNodeContents(node);
+      const rects = [...range.getClientRects()].filter(rect => rect.width > 0), key = node.getBoundingClientRect();
+      return { left: Math.min(...rects.map(rect => rect.left)) - key.left, right: key.right - Math.max(...rects.map(rect => rect.right)) };
+    });
+    expect(room.left).toBeGreaterThanOrEqual(4);
+    expect(room.right).toBeGreaterThanOrEqual(4);
     expect(await page.locator('.te-glance-row .te-window-name').allInnerTexts()).toEqual(['5时', '5时', '5时', '5时']);
     const line = page.locator('[data-role=glance-conclusion]');
     expect(await line.evaluate(node => node.scrollWidth <= node.clientWidth && node.getBoundingClientRect().height <= 24)).toBe(true);
@@ -429,18 +437,18 @@ test('Glance recovery follows overlapping hard-limit forecasts and preserves gap
   await expectRecovery(first);
   week.resetsAt = null;
   await expectRecovery(first);
+  // D26 §7.4 (P2-28): a run-out with no known reset is not trusted, so it cannot keep the subscription blocked.
   forecast.runsOutAt = '2026-11-04T12:30:00Z';
-  expect(await receive('display', { data })).toBe(true);
-  await expect(conclusion).toHaveText('Nothing available now · return time unknown');
+  await expectRecovery(first);
 });
 
-test('Glance announces an admitted run-out forecast with an unknown reset', async ({ page }) => {
+test('P2-28: Glance announces a run-out only before a known reset', async ({ page }) => {
   const { receive } = await open(page);
   const data = readings();
   const row = data.projection.rows[0];
   const account = row.accounts[0];
   const week = account.windows[1];
-  week.resetsAt = null;
+  week.resetsAt = '2026-11-04T15:00:00Z';
   data.projection.rows = [row];
   const runsOutAt = '2026-11-04T12:30:00Z';
   data.details.forecasts = [{ source: row.id, subscriptionRef: account.subscriptionRef, windowId: week.id,
@@ -451,6 +459,10 @@ test('Glance announces an admitted run-out forecast with an unknown reset', asyn
   }), runsOutAt);
   const conclusion = page.locator('[data-role=glance-conclusion]');
   await expect(conclusion.locator('[data-estimate=true]')).toContainText(`runs out ~${clock} (at current pace)`);
+  week.resetsAt = null;
+  expect(await receive('display', { data })).toBe(true);
+  await expect(conclusion).not.toContainText('runs out');
+  await expect(conclusion.locator('[data-estimate=false]')).toContainText('resets');
   week.resetsAt = '2026-11-04T12:15:00Z';
   expect(await receive('display', { data })).toBe(true);
   await expect(conclusion.locator('[data-estimate=false]')).toContainText('resets');
@@ -599,6 +611,24 @@ test('b15-owner-16 (D879): the Glance shows every subscription, its conclusion a
   expect(await page.evaluate(() => window.sent.filter(message => message.action === 'scopeSelect').length)).toBe(0);
   await rows.first().click();
   expect(await page.evaluate(() => window.sent.filter(message => message.action === 'glanceOpenMember').map(message => message.key))).toEqual([member]);
+});
+
+test('TS-21 the Glance strip stays read-only and seven days long after a Deck range change', async ({ page }) => {
+  const { receive } = await open(page);
+  const tape = page.locator('[data-role=quota-tape]');
+  const pin = tape.locator('.te-tape-reset').first();
+  const position = await pin.getAttribute('data-tape-left');
+  expect(parseFloat(position)).toBeCloseTo(100 / 168, 2);
+  expect(await receive('shell', { ...shell, range: '30d' })).toBe(true);
+  await expect(pin).toHaveAttribute('data-tape-left', position);
+  await expect(tape).toHaveAttribute('data-read-only', '');
+  await expect(tape).not.toHaveAttribute('tabindex', '0');
+  const box = await tape.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width, box.y + box.height / 2);
+  await page.mouse.up();
+  expect(await actions(page)).not.toContain('deckTape');
 });
 
 test('D887: TE Glance strip keeps seven days when the Deck changes range', async ({ page }) => {

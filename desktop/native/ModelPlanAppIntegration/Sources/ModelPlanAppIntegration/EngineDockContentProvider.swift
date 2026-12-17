@@ -286,7 +286,7 @@ public enum EngineDeadlineFacts {
     func bindDockMenuTracking(_ host: StaticDockPreviewHost) { liveMenus.watch(host) }
     func scrubInvalidatedMenus() { if source.dockContent.status == .cleared { liveMenus.scrubAll() } }
     public let source: EngineDockMenuProvider
-    /// D661a: what each subscription's dial showed last. Per provider, so two providers never share a hold.
+    /// Legacy snapshots omit the Go verdict and keep the local dial's hold.
     private let windowMemories = DockWindowSelectionMemories()
     public init(source: EngineDockMenuProvider) { self.source = source }
     public func makeContentAndDeadline(_ context: DockContentContext) -> EngineContentAndDeadline {
@@ -330,9 +330,14 @@ public enum EngineDeadlineFacts {
         for member in members {
             let row=member.row
             var input = makeInput(member, now: context.now)
-            // D661 / D661a: the hold memory rides on the input, but nothing opts in here (ruling 1646b). Only the widget
-            // dial does, through `forWidgetDial()`; menu, console and the rest keep the least-remaining pick.
-            input.selectionMemory = windowMemories.memory(for: member.id)
+            if let timeline = member.account.quotaDisplay {
+                for verdict in timeline {
+                    if let from = EngineResetTimestampContract.date(verdict.from), from > context.now { break }
+                    input.engineBindingWindowID = verdict.limitingWindowId
+                }
+            } else {
+                input.selectionMemory = windowMemories.memory(for: member.id)
+            }
             input.fullWindowIDs = fullWindowIDs(member, forecasts: value.forecasts)
             // Decision 3: a good reading now (current or kept) records the member; one never read on this Mac has no
             // ring (Settings and the grey line carry it). A numbered fallback is remembered for this session only.

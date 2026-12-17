@@ -1,1 +1,0 @@
-ZCode and GLM quota cards can retry from an unavailable reading and show why a refresh failed or is waiting. Diagnostics identify the selected source, whether the request was sent, and its result. The last usable reading for the same account stays visible through temporary failures.
