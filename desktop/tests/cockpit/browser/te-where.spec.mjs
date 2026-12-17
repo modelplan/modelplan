@@ -281,7 +281,7 @@ async function openWhere(page, data, instant = now) {
   expect(await receive('load', { appearance, shell: { ...shell, range: 'today' } })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
   expect(await receive('display', { data })).toBe(true);
-  await page.getByRole('button', { name: 'Where' }).click();
+  await page.getByRole('button', { name: 'Where', exact: true }).press('Enter');
   return {
     receive,
     sessions: page.locator('[data-role=te-where-sessions]'),
