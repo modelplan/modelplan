@@ -226,7 +226,7 @@ import ModelPlanWire
             let nodes = (view.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
             let node = try XCTUnwrap(nodes.first { $0.accessibilityIdentifier() == "dock.subscription.codex" })
             XCTAssertNil(node.accessibilityValue())
-            XCTAssertEqual(node.accessibilityHelp(), "Could not read")
+            XCTAssertEqual(node.accessibilityHelp(), "Can't read")
             return try XCTUnwrap(widgetImage(view).dataProvider?.data) as Data
         }
         XCTAssertEqual(try failedTile(remaining: 12), try failedTile(remaining: 80))
