@@ -420,7 +420,7 @@ struct StatusNoticePresentation {
             teUpdateOfferStore?.save(version: version, acknowledged: true, channel: channel)
         }
         onTEReminderChange?()
-        refreshStatusTooltip()
+        if usesTEMenuBar { renderMenu() }
     }
 
     public init(configuration: EngineClientConfiguration, settingsStore: SettingsStore,
@@ -1330,6 +1330,7 @@ struct StatusNoticePresentation {
         if automaticTEUpdateChecks != preferences.automaticUpdates {
             automaticTEUpdateChecks = preferences.automaticUpdates
             onTEReminderChange?()
+            if usesTEMenuBar { renderMenu() }
         }
         updateService?.apply(automaticChecks: preferences.automaticUpdates, channel: preferences.updateChannel)
     }
@@ -2125,8 +2126,7 @@ struct StatusNoticePresentation {
         liveStatusMenu = menu
         if let status { component.attach(to: status) }
         if let button = status?.button {
-            let unread = !cleared && Self.teStatusUnread(composition.store.snapshot.rows?.projection.unread)
-            configureStatusImage(button, te: usesTEMenuBar, unread: unread)
+            configureStatusImage(button, te: usesTEMenuBar, unread: teStatusHasUnread)
             button.contentTintColor = nil
         }
         if let status, let button = status.button {
@@ -2171,6 +2171,11 @@ struct StatusNoticePresentation {
     static func statusAccessibilityLabel(title: String) -> String { title.isEmpty ? "ModelPlan" : "ModelPlan \(title)" }
     private var statusUsesTEImage = false
     private var statusTEImageHasUnread = false
+    var teStatusHasUnread: Bool {
+        teUpdateReminder != nil || (composition.provider.dockContent.status != .cleared
+            && Self.teStatusUnread(composition.store.snapshot.rows?.projection.unread))
+    }
+
     /// P2-38 / D667: the menu-bar dot reflects the engine's unread set on each rows delivery.
     static func teStatusUnread(_ unread: WireUnreadState?) -> Bool { !(unread?.records.isEmpty ?? true) }
 
