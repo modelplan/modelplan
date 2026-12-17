@@ -582,7 +582,7 @@ test("CI scope in the merge queue: only this repository's merge_group runs count
   assert.equal(R.evaluateGroup({ steps: [{ pr: 7, prResult: head, mergeProof: { ok: true } }], queueRuns: greenQueue }).state, R.FAILURE);
 });
 
-test("CI cancelled upstream: the newest run being cancelled fails the head; a superseded head's cancel is skipped", () => {
+test("CI cancelled upstream: an unmatched cancellation fails the head; a superseded head's cancel is skipped", () => {
   const CI = ".github/workflows/ci.yml";
   const timedOut = evalPr({ comments: [comment(v("merge"))], runs: [run(CI, "cancelled", 2)] });
   assert.equal(timedOut.state, R.FAILURE, "a timed-out run never leaves the head pending");
@@ -592,6 +592,49 @@ test("CI cancelled upstream: the newest run being cancelled fails the head; a su
     queueRuns: [qrun(CI, "cancelled"), qrun(".github/workflows/desktop.yml")] }).state, R.FAILURE);
   assert.equal(evalPr({ comments: [comment(v("merge"))],
     runs: [...greenCi, run(CI, "cancelled", 9, "completed", { head_sha: OLD })] }).state, R.SUCCESS, "an old head's cancel does not count");
+});
+
+test("CI duplicate cancellation #1965: replay the two repo checks runs from PR #1896", () => {
+  const path = ".github/workflows/repo-checks.yml";
+  const repo = "modelplan/modelplan";
+  const head = { sha: "2e02977043305f9e0fbd71a5e21794d8201b53d3", ref: "claude/te-models-prototype", repo: { full_name: repo } };
+  const shared = { workflow_id: 411182944, name: "repo checks", head_sha: head.sha, head_branch: head.ref,
+    event: "pull_request", pull_requests: [{ number: 1896 }], run_attempt: 1, created_at: "2026-12-16T23:42:25Z" };
+  const green = run(path, "success", 49934190257, "completed", { ...shared, updated_at: "2026-12-16T23:45:29Z" });
+  const cancelled = run(path, "cancelled", 49934190258, "completed", { ...shared, updated_at: "2026-12-16T23:42:27Z" });
+  const options = { required: [path], scope: R.prRunScope(pr({ number: 1896, head })) };
+  for (const runs of [[cancelled, green], [green, cancelled]]) {
+    assert.equal(R.ciState(runs, [], options).state, R.SUCCESS);
+  }
+});
+
+test("CI duplicate cancellation #1965: a lone cancellation or timeout still fails", () => {
+  const path = R.ANCHOR_WORKFLOW;
+  const cancelled = run(path, "cancelled", 9, "completed", { run_attempt: 2 });
+  const green = run(path, "success", 8);
+  const scope = R.prRunScope(pr());
+  for (const candidates of [[], [{ ...green, workflow_id: "other" }], [{ ...green, head_sha: OLD }],
+    [{ ...green, event: "workflow_dispatch" }], [{ ...green, head_repository: { full_name: "fork/modelplan" } }],
+    [{ ...green, conclusion: "action_required" }], [{ ...green, id: cancelled.id, run_attempt: 1 }]]) {
+    const result = R.ciState([cancelled, ...candidates], [], { scope });
+    assert.equal(result.state, R.FAILURE);
+    assert.match(result.why, /cancelled upstream/);
+  }
+  assert.match(R.ciState([{ ...cancelled, conclusion: "timed_out" }]).why, /timed_out/);
+});
+
+test("CI duplicate cancellation #1965: a failed sibling still fails", () => {
+  const path = R.ANCHOR_WORKFLOW;
+  const result = R.ciState([run(path, "success", 1), run(path, "failure", 2), run(path, "cancelled", 3)]);
+  assert.equal(result.state, R.FAILURE);
+  assert.match(result.why, /ci\.yml failure/);
+});
+
+test("CI duplicate cancellation #1965: an in-progress sibling keeps the head pending", () => {
+  const path = R.ANCHOR_WORKFLOW;
+  const result = R.ciState([run(path, null, 1, "in_progress"), run(path, "cancelled", 2)]);
+  assert.equal(result.state, R.PENDING);
+  assert.equal(result.checksInProgress, true);
 });
 
 test("D243: evidence lines are read exactly as before but only reported; G3 mentions no longer force a Scenarios line", () => {

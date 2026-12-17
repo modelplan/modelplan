@@ -1048,20 +1048,25 @@ import { TRAIN, builtInTrainMode, runWithoutTrainLegs, trainBuiltRuns, trainJobI
 // runs: Actions workflow runs whose head_sha is the commit. A head sha is not unique to us: a fork can open a PR
 // with the same head and produce its own runs, which the head_sha listing returns too. So only runs that
 // `scope` accepts count (prRunScope / queueRunScope below), and of those only the newest run per workflow, so a
-// superseded or re-triggered run never blocks. A run GitHub rejected at parse time (startup_failure) has no
-// jobs and is caught here too, and so is a cancelled run (a job past its timeout cancels the whole run): when
-// it is the newest run for the head, the head fails rather than waiting. statuses: commit statuses at the
-// commit other than our own context.
+// superseded or re-triggered run never blocks. A cancelled duplicate yields to a run of the same workflow,
+// head and event that finished or is still running. A lone cancellation or startup_failure still reaches CI.
+// statuses: commit statuses at the commit other than our own context.
 const OK_CONCLUSIONS = new Set(["success", "skipped", "neutral"]);
 export function latestRuns(runs, scope = () => true) {
-  const by = new Map();
-  for (const r of runs) {
+  const scoped = runs.filter((r) => {
     const path = String(r.path ?? "").split("@")[0];
     // Both gates run their main-branch rules and share the report-only workflow list.
-    if (Object.hasOwn(ciChecks.ignore, path) || !scope(r)) continue;
+    if (Object.hasOwn(ciChecks.ignore, path) || !scope(r)) return false;
     // action_required: GitHub holds the run for approval (a bot-opened or fork PR) and never executes it, so it
     // proves nothing and must not displace a real run; with no executed run the workflow stays "waiting to start".
-    if (r.status === "completed" && r.conclusion === "action_required") continue;
+    return !(r.status === "completed" && r.conclusion === "action_required");
+  });
+  const by = new Map();
+  for (const r of scoped) {
+    if (r.status === "completed" && r.conclusion === "cancelled" && scoped.some((sibling) =>
+      sibling.id !== r.id && sibling.workflow_id === r.workflow_id && sibling.head_sha === r.head_sha
+      && sibling.event === r.event && (sibling.status === "in_progress"
+        || (sibling.status === "completed" && sibling.conclusion !== "cancelled")))) continue;
     const prev = by.get(r.workflow_id);
     if (!prev || r.id > prev.id || (r.id === prev.id && (r.run_attempt ?? 1) > (prev.run_attempt ?? 1))) by.set(r.workflow_id, r);
   }

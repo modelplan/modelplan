@@ -903,8 +903,8 @@ test("Astra r1 finding 4: a reuse claim without a PR-head run is a failure, neve
   assert.match(v.why, /no pull_request run/);
 });
 
-// A superseded run (cancel-in-progress) must not leave a failed "result" behind, and the readers judge the newest run per workflow / check name.
-test("a cancelled, superseded run before a green newest run never blocks; a genuinely failed or cancelled newest run still does", () => {
+// A superseded run (cancel-in-progress) must not leave a failed "result" behind.
+test("a superseded cancellation never blocks; a newest failure or cancellation without a sibling still does", () => {
   const P = R.ANCHOR_WORKFLOW;
   const prRun = (id, conclusion) => ({ ...qrun(P, { conclusion }), id, workflow_id: P });
   const scope = () => true;
@@ -912,7 +912,8 @@ test("a cancelled, superseded run before a green newest run never blocks; a genu
   assert.equal(state([prRun(1, "cancelled"), prRun(2, "cancelled"), prRun(3, "success")]).state, R.SUCCESS);
   assert.equal(state([prRun(3, "success"), prRun(1, "cancelled")]).state, R.SUCCESS, "order of the list does not matter");
   assert.equal(state([prRun(1, "success"), prRun(2, "failure")]).state, R.FAILURE);
-  assert.equal(state([prRun(1, "success"), prRun(2, "cancelled")]).state, R.FAILURE, "a cancelled newest run is a real stop");
+  const otherEvent = { ...prRun(1, "success"), event: "workflow_dispatch" };
+  assert.equal(state([otherEvent, prRun(2, "cancelled")]).state, R.FAILURE, "a success from a different event cannot cover a cancellation");
   const run = (id, conclusion) => ({ ...prRun(id, conclusion), run_attempt: 2 });
   assert.equal(judgeProducerRun(run(9, "cancelled"), [job("checks", "cancelled"), job(FINAL_JOB, "skipped")], TABLE.producers[P]).state, FAILURE, "a newest cancelled run with a skipped result is red in linux-ok");
 });
