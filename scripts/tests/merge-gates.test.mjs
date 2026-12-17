@@ -1396,11 +1396,34 @@ test("macrev2-1974-1 and macrev2-1974-2: the merge gate distinguishes reader pol
     ]) assert.equal(judge(filename, connector).state, R.SUCCESS, filename);
   });
 
+  const p = pr({
+    body: "Reference: none (test fixture for review routing independent of port citations)",
+    labels: [{ name: R.PORT_NONE_LABEL }],
+  });
+
+  await t.test("runtime and local-history admission require an exact-head local verdict", () => {
+    for (const filename of [
+      "cli/internal/quota/amp.go",
+      "cli/internal/quota/antigravity_state.go",
+      "cli/internal/quota/copilot_state.go",
+      "cli/internal/quota/capture_provenance.go",
+      "cli/internal/quota/scope_execute.go",
+      "cli/internal/quota/doctor_readers.go",
+      "cli/internal/localusage/production.go",
+      "cli/internal/localusage/history_incremental.go",
+      "cli/internal/localusage/projection.go",
+    ]) {
+      const result = judge(filename, connector, [], "minimal", p);
+      assert.equal(result.state, R.PENDING, `${filename}: ${result.why}`);
+      assert.match(result.why, /macrevb/, filename);
+      assert.equal(judge(filename, connector, [], "off", p).state, R.SUCCESS, filename);
+      assert.equal(judge(filename, connector, [local], "minimal", p).state, R.SUCCESS, filename);
+      assert.equal(judge(filename, waiting, [fallback, hosted], "minimal", p).state, R.PENDING, filename);
+      assert.equal(judge(filename, waiting, [fallback, local], "minimal", p).state, R.SUCCESS, filename);
+    }
+  });
+
   await t.test("credential-handling quota readers require an exact-head local verdict", () => {
-    const p = pr({
-      body: "Reference: none (test fixture for review routing independent of port citations)",
-      labels: [{ name: R.PORT_NONE_LABEL }],
-    });
     for (const filename of [
       "cli/internal/quota/claude_default.go",
       "cli/internal/quota/claudeaccount.go",

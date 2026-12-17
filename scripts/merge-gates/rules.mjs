@@ -453,6 +453,17 @@ const MINIMAL_POLICY_PATHS = new Set([
   "cli/internal/quota/production.go",
   "cli/internal/quota/quota_native.go",
   "cli/internal/quota/readerstate.go",
+  // Runtime admission and capture checks decide whether quota may be read or displayed.
+  "cli/internal/quota/amp.go",
+  "cli/internal/quota/antigravity_state.go",
+  "cli/internal/quota/copilot_state.go",
+  "cli/internal/quota/capture_provenance.go",
+  // Scoped refresh and local-history admission gate diagnostic, live, and cached reads.
+  "cli/internal/quota/scope_execute.go",
+  "cli/internal/quota/doctor_readers.go",
+  "cli/internal/localusage/production.go",
+  "cli/internal/localusage/history_incremental.go",
+  "cli/internal/localusage/projection.go",
   // Provider implementations select credential sources or send credentials in authenticated requests.
   "cli/internal/quota/claude_default.go",
   "cli/internal/quota/claudeaccount.go",
