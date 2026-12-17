@@ -1317,7 +1317,8 @@ test("minimal local review keeps only credential and privacy policy source", () 
     ["credentials (#1866)", [file("cli/internal/quota/manualkey.go")]],
     ["privacy filter", [file("cli/internal/appserver/wire/redact.go")]],
     ["reader allow-list", [file("cli/internal/consent/verify_readers.go")]],
-    ["compiled request allow-list", [file("cli/internal/readers/request_set.go")]],
+    ["existing reader allow-list pattern", [file("cli/internal/readers/allowlist.go")]],
+    ["existing token pattern", [file("cli/internal/speed/tokens.go")]],
     ["mixed change", [gate, consent]],
     ["policy moved out of area", [file("cli/internal/appserver/policy.go", { previous_filename: consent.filename })]],
   ]) {
@@ -1338,6 +1339,8 @@ test("minimal local review keeps only credential and privacy policy source", () 
     ["docs (#1955)", [file("changelog.d/opencode-linked-consent.md")]],
     ["copy", [file("desktop/cockpit/src/strings/te/consent.ts")]],
     ["styles", [file("desktop/cockpit/web/cockpit.css")], false],
+    ["generated style tokens", [file("desktop/cockpit/src/ui-tokens.ts")]],
+    ["token tests", [file("cli/internal/speed/tokens_test.go")], false],
     ["consent page layout", [file("desktop/cockpit/src/skins/te/overlays/consent.ts")]],
     ["native consent layout", [file("desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/SettingsScopeConsentView.swift")]],
     ["tests (#1864)", [file("cli/internal/appserver/unread_test.go")], false],
@@ -1350,139 +1353,57 @@ test("minimal local review keeps only credential and privacy policy source", () 
   }
 });
 
-test("macrev2-1974-1 and macrev2-1974-2: the merge gate distinguishes reader policy from usage tokens", async (t) => {
+test("minimal scope follows the existing area patterns at the merge gate", () => {
   const connector = { state: "pass" };
   const waiting = { state: "pending" };
   const local = comment(v("merge", H, "macrevb"));
   const staleHosted = comment(v("merge", H, "ghglm"));
   const fallback = comment(C.fallbackBody("timeout", H));
   const hosted = comment(v("merge", H, "ghglm"));
-  const judge = (filename, codex, comments = [], localScope = "minimal", p = pr({ body: PORTED_BODY })) => R.evaluatePr({
-    pr: p, files: [file(filename)], items: R.feed(comments),
-    runs: greenCi, statuses: [compileOk], verifiedEdge: () => false, conf, codex, localScope, portRefs: PORTED_REFS,
-  });
-
-  await t.test("macrev2-1974-1: reader admission and privacy invalidation require exact-head local review", () => {
-    for (const filename of [
-      "cli/internal/readers/admission.go",
-      "cli/internal/readers/request_set.go",
-      "cli/internal/readers/post_body.go",
-      "cli/internal/quota/admission_policy.go",
-      "cli/internal/quota/connect.go",
-      "cli/internal/quota/production.go",
-      "cli/internal/quota/quota_native.go",
-      "cli/internal/quota/readerstate.go",
-      "cli/internal/appserver/member_refresh.go",
-      "cli/internal/quota/member_refresh.go",
-      "clients/swift/ModelPlanEngineStoreCore/Sources/ModelPlanEngineStoreCore/EngineStoreCore.swift",
-      "desktop/native/ModelPlanEngineStore/Sources/ModelPlanEngineStore/EngineStore.swift",
-      "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/EngineScopeConsentBinding.swift",
-      "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/ScopeConsentEntry.swift",
-      "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/ScopeConsentController.swift",
-      "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/HistoryImport.swift",
-    ]) {
-      const result = judge(filename, connector);
-      assert.equal(result.state, R.PENDING, `${filename}: ${result.why}`);
-      assert.match(result.why, /local|macrevb/, filename);
-      assert.equal(judge(filename, connector, [comment(v("merge", OLD, "macrevb"))]).state, R.PENDING, filename);
-      assert.equal(judge(filename, connector, [local]).state, R.SUCCESS, filename);
-      assert.equal(judge(filename, waiting, [fallback, hosted]).state, R.PENDING, filename);
-      assert.equal(judge(filename, waiting, [fallback, local]).state, R.SUCCESS, filename);
-    }
-    for (const filename of [
-      "cli/internal/readers/transport.go",
-      "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/SettingsScopeConsentView.swift",
-      "cli/internal/appserver/wire/unread.go",
-    ]) assert.equal(judge(filename, connector).state, R.SUCCESS, filename);
-  });
-
   const p = pr({
     body: "Reference: none (test fixture for review routing independent of port citations)",
     labels: [{ name: R.PORT_NONE_LABEL }],
   });
-
-  await t.test("runtime and local-history admission require an exact-head local verdict", () => {
-    for (const filename of [
-      "cli/internal/quota/amp.go",
-      "cli/internal/quota/antigravity_state.go",
-      "cli/internal/quota/codexaccount.go",
-      "cli/internal/quota/copilot_state.go",
-      "cli/internal/quota/capture_provenance.go",
-      "cli/internal/quota/scope_execute.go",
-      "cli/internal/quota/doctor_readers.go",
-      "cli/internal/localusage/production.go",
-      "cli/internal/localusage/history_incremental.go",
-      "cli/internal/localusage/projection.go",
-      "cli/internal/quota/antigravity.go",
-      "cli/internal/quota/antigravity_hub.go",
-      "cli/internal/quota/sources.go",
-      "cli/internal/quota/zai_membership.go",
-      "cli/internal/appserver/live_refresh_policy.go",
-      "cli/internal/appserver/refresh.go",
-      "cli/internal/appserver/shared_backend.go",
-      "cli/internal/localusage/antigravity_usage.go",
-      "cli/internal/speed/activity.go",
-      "cli/internal/speed/admission.go",
-      "cli/internal/speed/perf_read_memo.go",
-      "cli/internal/speed/zcode.go",
+  const judge = (filename, codex, comments = [], localScope = "minimal") => R.evaluatePr({
+    pr: p, files: [file(filename)], items: R.feed(comments),
+    runs: greenCi, statuses: [compileOk], verifiedEdge: () => false, conf, codex, localScope,
+  });
+  for (const filename of [
+    "cli/internal/consent/verify_readers.go",
+    "cli/internal/appserver/wire/redact.go",
+    "cli/internal/quota/manualkey.go",
+    "cli/internal/speed/tokens.go",
+  ]) {
+    assert.equal(R.sensitiveReview({ files: [file(filename)] }).sensitive, true, filename);
+    assert.equal(judge(filename, connector, [], "sensitive").state, R.PENDING, filename);
+    assert.equal(judge(filename, connector).state, R.PENDING, filename);
+    assert.equal(judge(filename, connector, [comment(v("merge", OLD, "macrevb"))]).state, R.PENDING, filename);
+    assert.equal(judge(filename, connector, [local]).state, R.SUCCESS, filename);
+    assert.equal(judge(filename, waiting, [fallback, hosted]).state, R.PENDING, filename);
+    assert.equal(judge(filename, waiting, [fallback, local]).state, R.SUCCESS, filename);
+  }
+  for (const filename of [
+    "scripts/merge-gates/rules.mjs",
+    "cli/internal/readers/transport.go",
+    "desktop/cockpit/src/ui-tokens.ts",
+    "cli/internal/quota/copilot_state.go",
+    "cli/internal/quota/antigravity_state.go",
+    "cli/internal/quota/codexaccount.go",
+    "cli/internal/quota/antigravity.go",
+    "cli/internal/quota/antigravity_hub.go",
+    "cli/internal/speed/admission.go",
+  ]) {
+    for (const [codex, comments, state] of [
+      [connector, [], R.SUCCESS],
+      [waiting, [fallback], R.PENDING],
+      [waiting, [staleHosted, fallback], R.PENDING],
+      [waiting, [fallback, hosted], R.SUCCESS],
     ]) {
-      const result = judge(filename, connector, [], "minimal", p);
-      assert.equal(result.state, R.PENDING, `${filename}: ${result.why}`);
-      assert.match(result.why, /macrevb/, filename);
-      assert.equal(judge(filename, connector, [comment(v("merge", OLD, "macrevb"))], "minimal", p).state, R.PENDING, filename);
-      assert.equal(judge(filename, connector, [], "off", p).state, R.SUCCESS, filename);
-      assert.equal(judge(filename, connector, [local], "minimal", p).state, R.SUCCESS, filename);
-      assert.equal(judge(filename, waiting, [fallback, hosted], "minimal", p).state, R.PENDING, filename);
-      assert.equal(judge(filename, waiting, [fallback, local], "minimal", p).state, R.SUCCESS, filename);
+      const result = judge(filename, codex, comments);
+      assert.equal(result.state, state, `${filename}: ${result.why}`);
+      assert.deepEqual(result, judge(filename, codex, comments, "off"), filename);
     }
-  });
-
-  await t.test("credential-handling quota readers require an exact-head local verdict", () => {
-    for (const filename of [
-      "cli/internal/quota/claude_default.go",
-      "cli/internal/quota/claudeaccount.go",
-      "cli/internal/quota/cursor.go",
-      "cli/internal/quota/deepseek.go",
-      "cli/internal/quota/gemini.go",
-      "cli/internal/quota/grok.go",
-      "cli/internal/quota/kimi.go",
-      "cli/internal/quota/minimax.go",
-      "cli/internal/quota/opencodego.go",
-      "cli/internal/quota/opencodego_store.go",
-      "cli/internal/quota/zai.go",
-      "cli/internal/quota/zaiconfig.go",
-      "cli/internal/quota/zaiconfig_state.go",
-      "cli/internal/quota/zcode_reset.go",
-    ]) {
-      const result = judge(filename, connector, [], "minimal", p);
-      assert.equal(result.state, R.PENDING, `${filename}: ${result.why}`);
-      assert.match(result.why, /macrevb/, filename);
-      assert.equal(judge(filename, connector, [], "off", p).state, R.SUCCESS, filename);
-      assert.equal(judge(filename, connector, [local], "minimal", p).state, R.SUCCESS, filename);
-    }
-  });
-
-  await t.test("macrev2-1974-2: token counters follow off through connector fallback", () => {
-    const usage = "cli/internal/speed/tokens.go";
-    assert.equal(R.sensitiveReview({ files: [file(usage)] }).sensitive, true);
-    assert.equal(judge(usage, connector, [], "sensitive").state, R.PENDING);
-    for (const filename of [usage, "desktop/cockpit/src/ui-tokens.ts"]) {
-      for (const [codex, comments, state] of [
-        [connector, [], R.SUCCESS],
-        [waiting, [fallback], R.PENDING],
-        [waiting, [staleHosted, fallback], R.PENDING],
-        [waiting, [fallback, hosted], R.SUCCESS],
-      ]) {
-        const result = judge(filename, codex, comments);
-        assert.equal(result.state, state, `${filename}: ${result.why}`);
-        assert.deepEqual(result, judge(filename, codex, comments, "off"), filename);
-      }
-    }
-    const credentials = "cli/internal/appserver/credential_broker.go";
-    const result = judge(credentials, connector);
-    assert.equal(result.state, R.PENDING, result.why);
-    assert.equal(judge(credentials, connector, [local]).state, R.SUCCESS);
-  });
+  }
 });
 
 test("AUD-1942: an earlier attempt's check cannot fail a pending group", async () => {

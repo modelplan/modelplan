@@ -294,7 +294,7 @@ const ledgerUiOnly = (paths) => ledgerUiOnlyWith(reviewRouting, paths);
 // D870 (owner 12-15): vars.LOCAL_REVIEW_SCOPE decides which PRs also need a local Sol verdict at the exact head, besides the connector:
 // "product" (the default, also for unknown values) asks for Sol on every PR needing a review.
 // "sensitive" asks for Sol only for sensitive changes. "off" selects the connector for every head.
-// The owner decision of 2026-12-17 adds "minimal": require local Sol for credential and privacy policy source.
+// The 2026-12-17 scope ruling limits "minimal" to product source in the existing consent, privacy and credential areas.
 // A function default of null (no scope) is the pre-D870 behaviour; the workflows pass the parsed variable.
 // reviewNeeds: the one table behind LOCAL_REVIEW_SCOPE. scope x (needs a review, sensitivity, exemption). "both": a clean
 // connector result and a local Sol merge at the exact head. "connector": the connector alone. "legacy": the pre-D870 routes.
@@ -432,79 +432,18 @@ const MINIMAL_SOURCE = /^(cli\/|clients\/swift\/|desktop\/(native|cockpit)\/|rea
 const MINIMAL_EXCLUDES = [
   /(^|\/)(docs?|scripts|tools|verification|testdata|fixtures?|strings|locales|l10n|i18n|prototype|study)([\/._-]|$)/i,
   /[-_]pin[^/]*$|(^|\/)(Package\.swift|[^/]+\.(generated|bundle)\.[^/]+)$/i,
+  /(^|\/)(ui|design)-tokens\.[^/]+$/i,
   /^desktop\/cockpit\/src\/skins\/[^/]+\/overlays\/|(?:View|Presentation|Preview|Text|Copy|Layout|BuildSigning|Marks)\.swift$/i,
   /^cli\/internal\/readers\/[^/]*transport[^/]*\.go$|^cli\/internal\/appserver\/wire\/(?!redact\.go$)/i,
 ];
 const MINIMAL_AREAS = [
   ...ROUTING_AREAS.filter(({ area }) => SENSITIVE_AREAS.has(area)),
-  ...SENSITIVE_PATH.filter(({ area }) => area === "privacy/consent"),
-  // Bare token names also describe model usage and UI styling. Qualified
-  // credential names (access, refresh, bearer, etc.) are in ROUTING_AREAS.
-  { re: /(^|\/)(auth|oauth|login|keychain|credentials?)([\/_.-]|$)/i },
+  ...SENSITIVE_PATH.filter(({ area }) => SENSITIVE_AREAS.has(area) || area === "privacy/consent"),
 ];
-const MINIMAL_POLICY_PATHS = new Set([
-  // The admission veto and grant rules used by cached and live quota readers.
-  "cli/internal/readers/admission.go",
-  // ReadTransport checks this request allow-list and body policy before sending.
-  "cli/internal/readers/request_set.go",
-  "cli/internal/readers/post_body.go",
-  "cli/internal/quota/admission_policy.go",
-  "cli/internal/quota/connect.go",
-  "cli/internal/quota/production.go",
-  "cli/internal/quota/quota_native.go",
-  "cli/internal/quota/readerstate.go",
-  // Runtime admission and capture checks decide whether quota may be read or displayed.
-  "cli/internal/quota/antigravity.go",
-  "cli/internal/quota/antigravity_hub.go",
-  "cli/internal/quota/sources.go",
-  "cli/internal/quota/zai_membership.go",
-  "cli/internal/quota/amp.go",
-  "cli/internal/quota/antigravity_state.go",
-  "cli/internal/quota/codexaccount.go",
-  "cli/internal/quota/copilot_state.go",
-  "cli/internal/quota/capture_provenance.go",
-  // Scoped refresh and local-history admission gate diagnostic, live, and cached reads.
-  "cli/internal/appserver/live_refresh_policy.go",
-  "cli/internal/appserver/refresh.go",
-  "cli/internal/appserver/shared_backend.go",
-  "cli/internal/localusage/antigravity_usage.go",
-  "cli/internal/speed/activity.go",
-  "cli/internal/speed/admission.go",
-  "cli/internal/speed/perf_read_memo.go",
-  "cli/internal/speed/zcode.go",
-  "cli/internal/quota/scope_execute.go",
-  "cli/internal/quota/doctor_readers.go",
-  "cli/internal/localusage/production.go",
-  "cli/internal/localusage/history_incremental.go",
-  "cli/internal/localusage/projection.go",
-  // Provider implementations select credential sources or send credentials in authenticated requests.
-  "cli/internal/quota/claude_default.go",
-  "cli/internal/quota/claudeaccount.go",
-  "cli/internal/quota/cursor.go",
-  "cli/internal/quota/deepseek.go",
-  "cli/internal/quota/gemini.go",
-  "cli/internal/quota/grok.go",
-  "cli/internal/quota/kimi.go",
-  "cli/internal/quota/minimax.go",
-  "cli/internal/quota/opencodego.go",
-  "cli/internal/quota/opencodego_store.go",
-  "cli/internal/quota/zai.go",
-  "cli/internal/quota/zaiconfig.go",
-  "cli/internal/quota/zaiconfig_state.go",
-  "cli/internal/quota/zcode_reset.go",
-  // The refresh caller and quota selector both constrain which account may be read.
-  "cli/internal/appserver/member_refresh.go",
-  "cli/internal/quota/member_refresh.go",
-  // EngineStoreCore resets its snapshot; EngineStore clears its sinks.
-  // EngineScopeConsentBinding reaches the Settings entry and history import.
-  "clients/swift/ModelPlanEngineStoreCore/Sources/ModelPlanEngineStoreCore/EngineStoreCore.swift",
-  "desktop/native/ModelPlanEngineStore/Sources/ModelPlanEngineStore/EngineStore.swift",
-  "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/HistoryImport.swift",
-]);
 function minimalReview(files) {
   return !!files?.length && files.length < FILE_LIST_LIMIT && prPaths(files).some((path) =>
     MINIMAL_SOURCE.test(path) && !TEST_RE.test(path) && !LOCAL_EXEMPT.test(path) && !MINIMAL_EXCLUDES.some((re) => re.test(path)) &&
-    (MINIMAL_POLICY_PATHS.has(path) || MINIMAL_AREAS.some(({ re }) => re.test(path))));
+    MINIMAL_AREAS.some(({ re, not }) => re.test(path) && !not?.test(path)));
 }
 export const connectorReviewScope = (scope, files) =>
   scope === "off" || scope === "minimal" && reviewNeeds({ scope, minimal: minimalReview(files) }) === "connector";
