@@ -381,6 +381,7 @@
           "NightOnlyCockpitTests",
           "NormalEntryActivityTests",
           "SettingsPluginsRefreshTests",
+          "TEGlanceFinishTests",
           "TEGlanceMountTests"
         ]
       }
