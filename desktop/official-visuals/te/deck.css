@@ -458,22 +458,22 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-tape-tip, .te-deck .te-tape-help { position:absolute; bottom:100%; color:var(--te-muted);
   white-space:nowrap; background:var(--te-glass) }
 .te-deck .te-tape-help { right:0 }
-/* D759 strip coordinates start 4 pt into the lower glass. */
+/* D759: the Deck divider spans x 114–550 at y 336; the ruler still starts at x 212. */
 .te-deck:not([data-tour-step]) .te-lower .te-time[data-strip] {
-  position:absolute; top:32px; left:30px; right:0; margin:0; padding:3px 6px 3.5px 0;
+  position:absolute; top:48px; left:6px; right:6px; margin:0; padding:2.5px 0 3.5px 24px;
   border-top:0;
 }
 .te-deck:not([data-tour-step]) .te-time[data-strip]::before {
-  content:''; position:absolute; inset:0 6px auto 0; height:1px; background:#222221;
+  content:''; position:absolute; inset:0 0 auto 0; height:1px; background:#222221;
 }
 .te-deck:not([data-tour-step]) .te-time[data-strip] .te-tape-days {
-  top:1px; margin-left:74px; height:17.5px; line-height:13px;
+  top:1px; margin-left:74px; height:11.5px; line-height:13px;
 }
 .te-deck:not([data-tour-step]) .te-time[data-strip] [data-tick-start] { left:-74px!important }
 .te-deck:not([data-tour-step]) .te-time[data-strip] .te-tape-lane { grid-template-columns:74px minmax(0,1fr) }
 .te-deck:not([data-tour-step]) .te-time[data-strip] .te-tape-lane > span { top:0; margin-inline-end:4px }
 .te-deck:not([data-tour-step]) .te-time[data-strip] .te-tape-track { top:0 }
-.te-deck:not([data-tour-step]) .te-time[data-strip] .te-tape-overlay { inset:17px 6px auto 74px; height:67px }
+.te-deck:not([data-tour-step]) .te-time[data-strip] .te-tape-overlay { inset:13.5px 0 auto 98px; height:67px }
 .te-deck:not([data-tour-step]) .te-time[data-strip] .te-tape-overlay .te-tape-now {
   top:3px; left:0; width:1px; height:64px;
 }

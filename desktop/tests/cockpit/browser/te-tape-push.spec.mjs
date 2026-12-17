@@ -340,8 +340,10 @@ test('TS-16 overage shows a thin band and the reset says back within quota', asy
   await expect(page.locator('.te-quota-conclusion')).toHaveText('Gemini CLI back within quota 13:00 (pay-as-you-go now)');
 });
 
-test('TS-01 four lanes align at 16 points and share the ruler origin', async ({ page }) => {
+test('TS-01 the divider sits at y 336 and four lanes share the ruler origin', async ({ page }) => {
   const deck = await open(page);
+  const divider = await deck.tape.boundingBox();
+  expect([divider.x, divider.y, divider.width]).toEqual([114, 336, 436]);
   const tracks = page.locator('.te-tape-track');
   const first = await tracks.nth(0).boundingBox(), second = await tracks.nth(1).boundingBox();
   expect(second.y - first.y).toBeCloseTo(16, 0);
@@ -350,7 +352,7 @@ test('TS-01 four lanes align at 16 points and share the ruler origin', async ({ 
   expect(first.x).toBeCloseTo(deck.band.x, 0);
   const glass = await page.locator('.te-screen').boundingBox();
   expect(deck.band.x - glass.x - 4).toBe(104);
-  expect(deck.band.y - glass.y - 240).toBe(45);
+  expect(deck.band.y - divider.y).toBe(13.5);
   const clock = deck.tape.getByText('12:00', { exact: true });
   const tick = await clock.evaluate(label => {
     const baseline = document.createElement('i');
@@ -362,10 +364,11 @@ test('TS-01 four lanes align at 16 points and share the ruler origin', async ({ 
     return { x: x + width / 2, y };
   });
   expect(tick.x - glass.x - 4).toBeCloseTo(104, 0);
-  expect(tick.y - glass.y - 240).toBe(42);
+  const days = await deck.tape.locator('.te-tape-days').boundingBox();
+  expect(tick.y - days.y).toBe(14);
   for (let index = 0; index < 4; index++) {
     const track = await tracks.nth(index).boundingBox();
-    expect(track.y + track.height / 2 - glass.y - 240).toBe(56.5 + index * 16);
+    expect(track.y + track.height / 2 - divider.y).toBe(22 + index * 16);
   }
   const reset = await tracks.nth(0).locator('.te-tape-reset').first().boundingBox();
   const centre = reset.x + reset.width / 2;
