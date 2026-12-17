@@ -2,9 +2,11 @@ package speed
 
 import (
 	"database/sql"
+	"math"
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/tokenacct"
@@ -221,6 +223,29 @@ func (l *PerfLedger) reconcileOpenCodeLinks(path string, now time.Time) (reconci
 		l.Stores[key] = old
 		return true, true
 	}
+	epoch := currentEpoch(l.admission, source)
+	current := func(src string, stamp *GrantEpoch) bool { return src == source && sameEpoch(stamp, epoch) }
+	// The aggregates have no database provenance. A second cursor can
+	// contribute to the same day, hour and session as this one.
+	shared := false
+	for store := range l.Stores {
+		if store != key && strings.HasPrefix(store, source+":") {
+			shared = true
+			break
+		}
+	}
+	from := day(floor)
+	hasVersionOne := slices.ContainsFunc(l.Rows, func(r PerfRow) bool {
+		return current(r.Source, r.GrantEpoch) && r.Parser == parserOpenCodeV1 && r.Origin == "" && r.Day >= from
+	})
+	if shared || hasVersionOne {
+		if !l.indexOpenCodeOmissions(path, sig, file, epoch, floor, &old) {
+			return false, false
+		}
+		old.OpenCodeLinksIndexed = true
+		l.Stores[key] = old
+		return true, true
+	}
 	replay := PerfLedger{
 		Since: floor, admission: l.admission, cleared: l.cleared,
 		project: l.project, titles: l.titles,
@@ -266,9 +291,6 @@ func (l *PerfLedger) reconcileOpenCodeLinks(path string, now time.Time) (reconci
 		replay.Stores[key] = cursor
 	}
 
-	epoch := currentEpoch(l.admission, source)
-	current := func(src string, stamp *GrantEpoch) bool { return src == source && sameEpoch(stamp, epoch) }
-	from := day(floor)
 	for _, r := range replay.Rows {
 		covered[cohort{day: r.Day, model: r.Model}] += r.ObservedRequests
 	}
@@ -337,6 +359,73 @@ func (l *PerfLedger) reconcileOpenCodeLinks(path string, now time.Time) (reconci
 	l.Stores[key] = replay.Stores[key]
 	l.recordedDeferredLink = l.recordedDeferredLink || replay.recordedDeferredLink
 	return true, true
+}
+
+// indexOpenCodeOmissions leaves shared aggregates and older parser accounting
+// intact. Matching this cursor's positive evidence to the whole saved cohort
+// proves an additional linked request did not contribute to that cohort.
+func (l *PerfLedger) indexOpenCodeOmissions(path, sig, file string, epoch *GrantEpoch, floor time.Time, c *DBCursor) bool {
+	const source = "opencode"
+	if c.Sig != sig || c.More || c.Unread || c.ResetRow != 0 {
+		return true // the old watermark cannot establish coverage
+	}
+	db, err := openRO(path)
+	if err != nil {
+		return false
+	}
+	defer db.Close()
+
+	type cohort struct{ day, model string }
+	saved, counted := map[cohort]int{}, map[cohort]int{}
+	shedThrough := ""
+	for _, s := range l.Shed {
+		if s.Source == source {
+			shedThrough = max(shedThrough, s.Day)
+		}
+	}
+	for _, r := range l.Rows {
+		if r.Source == source && sameEpoch(r.GrantEpoch, epoch) && r.Origin == "" && r.Day > shedThrough {
+			saved[cohort{r.Day, r.Model}] += r.ObservedRequests
+		}
+	}
+	type omission struct {
+		cohort cohort
+		row    dbRow
+	}
+	var candidates []omission
+	visited := map[string]bool{}
+	for after := int64(0); after < c.RowID; {
+		rows, next, err := readOpenCodeRecovery(db, after, c.RowID, floor, math.MaxInt64)
+		if err != nil {
+			return false
+		}
+		for _, r := range rows {
+			k := cohort{day(time.UnixMilli(r.start)), clip(r.model)}
+			if r.end <= 0 || k.model == "" || k.day <= shedThrough || slices.Contains(c.Pending, r.rowid) || visited[r.key] {
+				continue
+			}
+			visited[r.key] = true
+			if c.Seen[hashID(r.key)] == r.start {
+				counted[k]++
+			} else if r.linked {
+				candidates = append(candidates, omission{k, r})
+			}
+		}
+		after = next
+	}
+	if dbSig(path) != sig || fileID(path) != file {
+		return false
+	}
+	if !sameEpoch(c.DeferredLinkEpoch, epoch) {
+		c.DeferredLinks, c.DeferredLinkScan, c.DeferredLinkEpoch = nil, nil, epoch
+	}
+	for _, candidate := range candidates {
+		if counted[candidate.cohort] == saved[candidate.cohort] {
+			l.deferLink(c, candidate.row, floor)
+			c.DeferredLinkScan = nil
+		}
+	}
+	return true
 }
 
 func openCodeLegacyLinks(path string, old DBCursor, file string, floor time.Time) (linked, same bool, err error) {
