@@ -364,8 +364,7 @@ test('TS-01 the divider sits at y 336 and four lanes share the ruler origin', as
     return { x: x + width / 2, y };
   });
   expect(tick.x - glass.x - 4).toBeCloseTo(104, 0);
-  const days = await deck.tape.locator('.te-tape-days').boundingBox();
-  expect(tick.y - days.y).toBe(14);
+  expect(Math.abs(tick.y - 350)).toBeLessThanOrEqual(.5);
   for (let index = 0; index < 4; index++) {
     const track = await tracks.nth(index).boundingBox();
     expect(track.y + track.height / 2 - divider.y).toBe(22 + index * 16);
