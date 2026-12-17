@@ -96,6 +96,7 @@ type dbRow struct {
 	key           string // the request's own id, or a fingerprint when it has none
 	session       string
 	model         string
+	providerID    string // ZCode's recorded request provider
 	priceProvider string // reviewed publication endpoint, when the request records it
 	turnStart     int64  // ZCode turn start, when recorded separately from the request
 	start, end    int64  // unix ms; end 0 while running
@@ -553,7 +554,7 @@ func (l *PerfLedger) addDBRow(source, parser string, r dbRow) {
 			if r.turnStart > 0 && r.turnStart < r.start {
 				start = time.UnixMilli(r.turnStart)
 			}
-			t.zcodeUnattributed = !l.zcodeAllows(start, zcodeRequestStorefront(r.priceProvider, r.model))
+			t.zcodeUnattributed = !l.zcodeAllows(start, zcodeRequestStorefront(r.providerID, r.model))
 		}
 		l.addSession(fileKey(source+":"+r.session), source, t)
 	}

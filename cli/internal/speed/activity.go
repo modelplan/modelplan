@@ -295,7 +295,7 @@ func (r zcodeRequestIdentity) storefront() string {
 		}
 		return "other"
 	}
-	return zcodeRequestStorefront(zcodePriceProvider(r.ProviderID), r.ModelID)
+	return zcodeRequestStorefront(r.ProviderID, r.ModelID)
 }
 
 type activityLine struct {

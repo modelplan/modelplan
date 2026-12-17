@@ -85,7 +85,9 @@ struct DeckTierTarget {
     private func location(_ event: NSEvent) -> CGPoint { convert(event.locationInWindow, from: nil) }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {
-        guard event.type == .leftMouseDown, event.window === window, event.eventNumber > 0 else { return }
+        // The event number says nothing about the press: AppKit's counter is 16 bits wide, so it turns negative on a Mac
+        // that has been up for long, and a press made by software can carry 0.
+        guard event.type == .leftMouseDown, event.window === window else { return }
         hintTimer?.invalidate()
         hintTimer = nil
         input.begin(self, at: location(event), forceTouch: event.associatedEventsMask.contains(.pressure))

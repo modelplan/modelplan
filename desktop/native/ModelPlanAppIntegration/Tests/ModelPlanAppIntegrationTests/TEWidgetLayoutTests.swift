@@ -128,6 +128,14 @@ final class TEWidgetLayoutTests: XCTestCase {
         XCTAssertEqual(horizontal.body.maxX - horizontal.tiles[0].maxX, 8)
         XCTAssertEqual(horizontal.grip.size, CGSize(width: 3, height: 16))
     }
+    /// The early run-out band is the prototype's number row only: S 17 / 18, M 19 / 20, L 22 / 22, full tile width.
+    func testRiskBandIsTheNumberRowOfEachSize() {
+        for (side, top, height) in [(48, 17, 18), (56, 19, 20), (64, 22, 22)] as [(CGFloat, CGFloat, CGFloat)] {
+            let band = TEWidgetLayout.riskBand(side: side)
+            XCTAssertEqual(band, CGRect(x: 0, y: top, width: side, height: height))
+            XCTAssertLessThan(band.height, side / 2, "the band is a row, not the whole tile")
+        }
+    }
     func testD695HoverDwellRestartsWhenThePointerMovesToAnotherTile() throws {
         var interaction = DockCardInteraction()
         func hover(_ id: String?, at time: Double) throws {

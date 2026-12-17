@@ -288,6 +288,7 @@
           "SettingsPluginsRefreshTests",
           "StatusHelpMenuTests",
           "StatusItemLaunchTests",
+          "TEGlanceFinishTests",
           "TEGlanceMountTests",
           "TEGlanceWindowTests",
           "V05CardJourneyTests",
@@ -495,6 +496,7 @@
       ],
       "classes": {
         "app-integration": [
+          "TEGlanceFinishTests",
           "TEGlanceMountTests",
           "TEGlanceWindowTests"
         ]
