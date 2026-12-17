@@ -12,13 +12,15 @@ function decide(row,account,forecasts,at){
  const old=observed=>ms(observed)+STALE<=at,current=account.valueState==='current';
  const admitted=account.valueState==='retained'||!failed&&(row.state==='fresh'||row.state==='stale');
  const fresh=row.reason?.code!=='estimated'&&current&&before(at,account.freshUntil)&&!old(account.observedAt);
+ const recentRetained=row.reason?.code!=='estimated'&&account.valueState==='retained'&&ms(account.observedAt)<=at&&!old(account.observedAt);
  const windows=(account.windows??[]).map(wire=>{
   const left=wire.remainingPercent,forecast=forecasts.find(f=>f.windowId===wire.id),full=wire.full===true;
   const w={wire,left,full,plan:!(wire.modelScope?.models?.length>0)&&wire.poolKey==='main',horizon:left===0?0:Infinity,
    shown:!consent&&admitted&&left!==null&&left!==undefined&&before(at,wire.displayUntil)};
   if(!w.shown)return {...w,left:Infinity,horizon:Infinity};
   const out=ms(forecast?.runsOutAt),reset=ms(wire.resetsAt);
-  w.state=failed?'failed':!fresh||!wire.current||!(ms(wire.validUntil)>at)||old(wire.observedAt)?'stale':left<=0&&!full?'used_up':
+  w.state=failed?'failed':recentRetained&&!old(wire.observedAt)?'normal':
+   !fresh||!wire.current||!(ms(wire.validUntil)>at)||old(wire.observedAt)?'stale':left<=0&&!full?'used_up':
    !full&&forecast?.basis!=='none'&&reset>at&&out>at&&out<reset?'runs_out':'normal';
   if(w.state==='runs_out')w.horizon=out;
   return w;
@@ -33,7 +35,7 @@ function decide(row,account,forecasts,at){
  const balance=!consent&&before(at,account.credits?.displayUntil)?account.credits?.balance??null:null;
  const room=api?balance>0:plan.length>0&&hard.every(w=>w.left>0),payAsYouGo=api?room:plan.some(w=>w.full&&w.left<=0);
  const shown=windows.filter(w=>w.shown);
- const state=consent?'consent':failed?'failed':account.valueState==='none'||!shown.length&&balance===null?'none':!fresh?'stale':
+ const state=consent?'consent':failed?'failed':account.valueState==='none'||!shown.length&&balance===null?'none':!fresh&&!recentRetained?'stale':
   api&&balance!==null&&!room?'used_up':limiting?.state??'normal';
  const age=at-ms(account.observedAt);
  const readingUsable=!['consent','failed','none'].includes(state)&&(fresh||age>=0&&age<=HOUR);
