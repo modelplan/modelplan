@@ -94,7 +94,7 @@ test('W-01 the project shows the recorded activity span', async ({ page }) => {
   await expect(project).toContainText('1时54分');
 });
 
-test('TS-20 the tape tour explains the push at the end', async ({ page }) => {
+test('TS-20 D895: the tape tour explains the push at the end', async ({ page }) => {
   const { receive, settings } = await open(page, 'normal', 'day', 'zh-CN');
   await receive('appearance', { ...settings, teTour: true });
   for (let step = 0; step < 3; step++) await page.keyboard.press('ArrowRight');
