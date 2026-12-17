@@ -3533,6 +3533,26 @@ test("D493: block-comment examples on the removed side are not removals", () => 
   assert.deepEqual(changes("@@ -1 +0,0 @@", "-/*", "@@ -9 +8,0 @@", "-" + title).removed, removed);
 });
 
+test("D493: a nested Swift comment stays open after its inner close (macrev2-2034-1)", () => {
+  const swift = (...lines) => dt([patchFile("desktop/native/Tests/AppTests/A.swift", lines.join("\n"))]);
+  const example = "-func testD12Same() {}";
+  assert.notEqual(swift("@@ -1,5 +1,4 @@", " /* outer", " /* inner */", example, " */", " let kept = 1").state, R.FAILURE);
+  assert.match(swift("@@ -1,4 +1,3 @@", " /* outer", " /* inner */", " */", example).why, /D12 test removed/);
+});
+
+test("D493: a JavaScript regex does not hide or open a block comment (macrev2-2034-2)", () => {
+  const js = (...lines) => dt([patchFile("a.spec.js", lines.join("\n"))]);
+  const example = '-test("D12 same", () => {});';
+  for (const code of ["const r = /a\\//; /*", "const r = /a\\//g /*", "return /[\\/]+\\//.test(s); /*", "if (ok) /a\\//.test(s); /*"])
+    assert.notEqual(js("@@ -1,3 +1,2 @@", " " + code, example, " */").state, R.FAILURE, code);
+  assert.match(js("@@ -1,4 +1,3 @@", " const r = /a\\//; /*", " note */", " other();", example).why, /D12 test removed/);
+  // A comment marker inside a regex opens nothing, and division is not a regex.
+  for (const code of ["const r = /[/*]/;", "s.split(/[/*]+/);", "const x = a / b; // /*", "const el = <a></a>; // /*"])
+    assert.match(js("@@ -1,2 +1 @@", " " + code, example).why ?? "", /D12 test removed/, code);
+  for (const code of ["const x = a / 2; /*", "i++ / 2; /*", "const el = <a></a> /*"])
+    assert.notEqual(js("@@ -1,3 +1,2 @@", " " + code, example, " */").state, R.FAILURE, code);
+});
+
 test("D493: only a real declaration in another test file offsets a removal", () => {
   for (const [suffix, line] of [
     [".spec.ts", 'test("D12 same", () => {});'],

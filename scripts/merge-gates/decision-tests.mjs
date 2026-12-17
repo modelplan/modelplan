@@ -55,24 +55,33 @@ export function testTitle(path, text) {
   return { key, ids: [...new Set(decisionIds(key, re))] };
 }
 
-// One line without its block comments: { text, inside }, where inside says that a block comment stays open at the end. Quoted
-// strings are kept whole, so a glob such as "tests/**/*.ts" opens no comment.
-export function withoutBlockComments(line, inside = false) {
+// A JavaScript regex literal, and what may stand before one (elsewhere a slash divides). Its closing slash is never the one
+// of a following "/*".
+const JS_FILE = /\.[cm]?[jt]sx?$/;
+const JS_REGEX = /^\/(?![*/])(?:\\.|\[(?:\\.|[^\]\\])*\]|[^/\\[])+\/(?!\*)/;
+const BEFORE_REGEX = /(?:^|[(,=:[!&|?{};}*%>~^]|(?<!\+)\+|(?<!-)-|\b(?:return|typeof|case|delete|void|throw|yield|await|in|of))\s*$/;
+
+// One line of the file `path` without its block comments: { text, depth }, where depth counts the block comments open at the
+// end (only Swift nests them). Quoted strings and regex literals are kept whole, so a glob such as "tests/**/*.ts" opens none.
+export function withoutBlockComments(line, depth = 0, path = "") {
   let text = "", i = 0;
+  const nests = path.endsWith(".swift"), regexes = JS_FILE.test(path);
   while (i < line.length) {
-    if (inside) {
-      const end = line.indexOf("*/", i);
-      if (end < 0) return { text, inside };
-      inside = false; i = end + 2; text += " ";
+    if (depth) {
+      if (line.startsWith("*/", i)) { depth--; i += 2; if (!depth) text += " "; }
+      else if (nests && line.startsWith("/*", i)) { depth++; i += 2; }
+      else i++;
       continue;
     }
-    const quoted = /^(["'`])(?:(?!\1)[^\\]|\\.)*\1/.exec(line.slice(i));
-    if (quoted) { text += quoted[0]; i += quoted[0].length; continue; }
-    if (line.startsWith("//", i)) { text += line.slice(i); break; }
-    if (line.startsWith("/*", i)) { inside = true; i += 2; continue; }
+    const rest = line.slice(i);
+    const whole = /^(["'`])(?:(?!\1)[^\\]|\\.)*\1/.exec(rest) ?? /^\\./.exec(rest)
+      ?? (regexes && BEFORE_REGEX.test(text) ? JS_REGEX.exec(rest) : null);
+    if (whole) { text += whole[0]; i += whole[0].length; continue; }
+    if (rest.startsWith("//")) { text += rest; break; }
+    if (rest.startsWith("/*")) { depth = 1; i += 2; continue; }
     text += line[i++];
   }
-  return { text, inside };
+  return { text, depth };
 }
 
 // { removed: [{id, path, line}], added: [{id, path, line}] }: test titles taken out of / put into test files by the patches.
@@ -94,14 +103,14 @@ export function testLineChanges(files) {
     if (!isTestFile(path) || typeof f.patch !== "string") continue;
     const plus = [], minus = [];
     // Whether a block comment is open in the old and in the new file; each hunk starts outside one.
-    let oldInside = false, newInside = false;
+    let oldDepth = 0, newDepth = 0;
     for (const raw of f.patch.split("\n")) {
-      if (raw.startsWith("@@")) oldInside = newInside = false;
+      if (raw.startsWith("@@")) oldDepth = newDepth = 0;
       if (raw.startsWith("+++") || raw.startsWith("---")) continue;
       let line = raw.slice(1);
       // A context line belongs to both files, so it moves both states; only changed lines are read for titles.
-      if (/^[ -]/.test(raw)) ({ text: line, inside: oldInside } = withoutBlockComments(raw.slice(1), oldInside));
-      if (/^[ +]/.test(raw)) ({ text: line, inside: newInside } = withoutBlockComments(raw.slice(1), newInside));
+      if (/^[ -]/.test(raw)) ({ text: line, depth: oldDepth } = withoutBlockComments(raw.slice(1), oldDepth, path));
+      if (/^[ +]/.test(raw)) ({ text: line, depth: newDepth } = withoutBlockComments(raw.slice(1), newDepth, path));
       if (!/^[+-]/.test(raw)) continue;
       const title = testTitle(path, line);
       if (!title) continue;
