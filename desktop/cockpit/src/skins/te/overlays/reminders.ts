@@ -9,7 +9,8 @@ import { escapeHTML as html } from '../tape.js';
 
 export function paintReminderKey(c: TE, now: number) {
   const visibleMembers = c.managedSubscriptions ? new Set(c.rows.map(row => row.id)) : null;
-  const reminders = c.model ? cautionItems(c.model.data, now, c.redBelow, c.yellowBelow, true)
+  const reminders = c.model ? cautionItems(c.model.data, now, c.redBelow, c.yellowBelow, true, (member, window) =>
+    c.rows.find(row => row.id === member)?.windows.find(entry => entry.wire.id === window)?.runOut ?? null)
     .filter(item => item.topic !== 'advice' && (!visibleMembers || visibleMembers.has(item.member))) : [];
   const unreadIDs = [...new Set(reminders.flatMap(item => item.unreadID ? [item.unreadID] : []))];
   c.openedAlertIDs = c.alerts ? c.openedAlertIDs ?? unreadIDs : null;

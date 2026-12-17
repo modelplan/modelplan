@@ -351,3 +351,18 @@ activity lamp going out. A client drops a value at its `displayUntil` and asks
 for a new snapshot at `nextChangeAt`; it never extends a value past its
 deadline. Without the capability every one of these fields is removed.
 Captures: `rows-window-deadlines.json` / `rows-window-deadlines-legacy.json`.
+
+`quotaDisplayV1` (Q2) adds `quotaDisplay`, the one verdict every surface draws
+for a quota row, on each account and on a row that has no account. It is a
+short timeline: the first entry holds at the snapshot, each later one from its
+`from` on; a client draws the last entry whose `from` has come and compares no
+ages, resets or forecasts itself. `state` is, in priority order, `consent`,
+`failed`, `stale` (old, or an estimate that cannot be trusted), `used_up`,
+`runs_out` (a trusted run-out before a known, future reset) or `normal`;
+`none` means no reading yet. `available`, `payAsYouGo` and `order` (ascending
+by text) give the list of usable subscriptions; `readingUsable` says the
+reading is fresh or kept for at most an hour; `cells` are the overview's
+short and long cell, always two; `limitingWindowId` is the plan-wide window
+that stops the user first. `windows` lists only the windows whose value is
+shown. Without the capability the field is removed.
+Capture: `rows-quota-display.json`.

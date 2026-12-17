@@ -55,6 +55,8 @@ type Row struct {
 	Accounts         []Account    `json:"accounts"`
 	ExpiresAt        *time.Time   `json:"expiresAt" null:"coalesced"`
 	StateAfterExpiry *ExpiryState `json:"stateAfterExpiry" null:"coalesced"`
+	// QuotaDisplay (Q2, quotaDisplayV1) is the verdict of a row that has no account, such as one waiting for consent.
+	QuotaDisplay []QuotaDisplay `json:"quotaDisplay,omitempty" null:"forbidden" schema:"maxItems=24"`
 }
 
 // ExpiryState is a conservative, non-fresh latch, never another full row.
@@ -123,6 +125,9 @@ type Account struct {
 	// deadline, the wallet's display deadline, the fresh account going stale, an activity lamp going
 	// out). A client asks for a new snapshot then. Absent when nothing is scheduled.
 	NextChangeAt *time.Time `json:"nextChangeAt,omitempty" null:"forbidden"`
+	// QuotaDisplay (Q2, quotaDisplayV1) is the one verdict every surface draws, as a timeline: the first entry holds at
+	// the snapshot, each later one from its From on (quota_display.go).
+	QuotaDisplay []QuotaDisplay `json:"quotaDisplay,omitempty" null:"forbidden" schema:"maxItems=24"`
 }
 
 // AccountToday contains only observed values; omission means unknown.
@@ -229,4 +234,38 @@ type Projection struct {
 	ConsentGeneration uint64      `json:"consentGeneration"`
 	Rows              []Row       `json:"rows"`
 	RowsSummary       RowsSummary `json:"rowsSummary"`
+}
+
+// QuotaDisplay is the verdict from From on; the first entry of a timeline has no From and holds at the snapshot.
+type QuotaDisplay struct {
+	From  *time.Time `json:"from,omitempty" null:"forbidden"`
+	State QuotaState `json:"state"`
+	// Available: this subscription can be used now. PayAsYouGo: what is left of it is billed per use.
+	// ReadingUsable: the reading is fresh, or kept for at most an hour, whatever is left of it.
+	Available     bool `json:"available"`
+	PayAsYouGo    bool `json:"payAsYouGo"`
+	ReadingUsable bool `json:"readingUsable"`
+	// Order sorts available subscriptions: ascending by text, the one that lasts longest first, pay-as-you-go last.
+	Order string `json:"order" schema:"maxLength=24"`
+	// LimitingWindowID is the plan-wide window that stops the user first; TightestWindowID is the tighter of the two cells.
+	LimitingWindowID string `json:"limitingWindowId,omitempty" null:"forbidden"`
+	TightestWindowID string `json:"tightestWindowId,omitempty" null:"forbidden"`
+	// Cells (D794) are the overview's short and long cell, always two.
+	Cells []QuotaCell `json:"cells" schema:"minItems=2,maxItems=2"`
+	// Windows holds the windows whose value is shown; any other window has no reading to draw.
+	Windows []QuotaWindowDisplay `json:"windows"`
+}
+
+// QuotaCell names the window one overview cell shows; absent when the group has no plan-wide window. Scoped marks a
+// model-scoped window standing in because it is strictly tighter.
+type QuotaCell struct {
+	WindowID string `json:"windowId,omitempty" null:"forbidden"`
+	Scoped   bool   `json:"scoped,omitempty" null:"forbidden"`
+}
+
+type QuotaWindowDisplay struct {
+	ID    string     `json:"id"`
+	State QuotaState `json:"state"`
+	// RunsOutAt is present only for a trusted early run-out.
+	RunsOutAt *time.Time `json:"runsOutAt,omitempty" null:"forbidden"`
 }
