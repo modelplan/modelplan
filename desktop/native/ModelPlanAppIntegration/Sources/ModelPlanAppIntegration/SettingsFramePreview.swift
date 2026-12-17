@@ -100,7 +100,7 @@ import ModelPlanTEWindowLayout
     private func select(_ id: String) {
         if id == "section-subs", let onManageSubscriptions {
             frame.selectSection(selectedPane)
-            onManageSubscriptions()
+            onManageSubscriptions(nil)
             return
         }
         selectedPane = id

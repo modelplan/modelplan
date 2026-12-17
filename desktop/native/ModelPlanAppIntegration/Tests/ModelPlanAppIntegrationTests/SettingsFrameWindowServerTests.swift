@@ -141,7 +141,10 @@ extension SettingsFrameWindowServerTests {
         let window = try XCTUnwrap(NSApp.windows.first { !before.contains($0.windowNumber) && $0.isVisible })
         let frame = try XCTUnwrap(window.contentView as? TEWindowFrame)
         var opens = 0
-        preview.onManageSubscriptions = { opens += 1 }
+        preview.onManageSubscriptions = { focus in
+            XCTAssertNil(focus, "the section key opens the manager without picking a subscription")
+            opens += 1
+        }
 
         let key = try XCTUnwrap(frame.navigationKeys.first { $0.identifier?.rawValue == "section-subs" })
         key.performClick(nil)
