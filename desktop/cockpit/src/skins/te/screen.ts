@@ -23,7 +23,7 @@ export function refresh(c: TE, deliveredAt: number) {
   const now = c.model?.now ?? Date.now();
   if (c.tapeOffset && now !== c.tapeNow) { follow(c, now - c.tapeNow); if (!c.tapeOffset) resetTape(c); }
   c.tapeNow = now;
-  c.rows = c.model ? quotaRows(c.model.data, now, c.managedSubscriptions, c.glance) : [];
+  c.rows = c.model ? quotaRows(c.model.data, now, c.managedSubscriptions) : [];
   const selected = c.rows.find(row => row.id === c.scope);
   if (c.managedSubscriptions && c.model && !selected) {
     // Only a real scope change ends a held knob gesture; All staying All is not one.
