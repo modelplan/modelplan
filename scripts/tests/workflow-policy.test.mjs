@@ -525,7 +525,8 @@ test("D169: desktop.yml starts GUI legs only on dispatch, in the merge queue and
     assert.equal(night(runs(self, ok5), { JOBS_5: jobs(["native (macos-latest) / native-headless (macos-latest)", "success"]) }), "run=true classes=full", "a non-GUI task is not a GUI pass");
     // An older GUI pass still counts when a newer skipped success sits next to it.
     assert.equal(night(runs(self, ok5, { id: 6, status: "completed", conclusion: "success" }), { JOBS_5: guiSkipped, JOBS_6: guiPassed }), "run=false classes=full");
-    assert.equal(night(runs(self, { id: 5, status: "completed", conclusion: "failure" })), "run=true classes=full", "a failed nightly is retried");
+    assert.equal(night(runs(self, a), { JOBS_4: guiPassed }), "run=false classes=full", "a Linux budget failure does not invalidate a passed GUI leg");
+    assert.equal(night(runs(self, a), { JOBS_4: guiSkipped }), "run=true classes=full", "an unsuccessful GUI leg is retried");
     // glm-866-2: an earlier nightly still queued or running at the same head already holds the GUI Mac for it.
     for (const status of ["queued", "in_progress", "waiting"])
       assert.equal(night(runs(self, { id: 5, status, conclusion: null })), "run=false classes=full", status);
@@ -783,36 +784,49 @@ test("D486: report posts every success; a failure only with no success and no ot
   fs.writeFileSync(`${dir}/gh`, `#!/bin/bash
 case "$*" in
   *"/commits/"*"/statuses?"*)
-    [ "$CURRENT" != unread ] || exit 1
-    [ -z "$CURRENT" ] || echo "https://github.com/o/r/actions/runs/10"
-    exit 0;;
-  *"/actions/runs/10")
     case "$CURRENT" in
-      404) echo 'gh: Not Found (HTTP 404)' >&2; exit 1;;
-      403) echo 'gh: Forbidden (HTTP 403)' >&2; exit 1;;
-      malformed) echo '<invalid>'; exit 0;;
+      "") ;;
+      unread) echo 'status API unavailable' >&2; exit 1;;
+      partial) echo "https://github.com/o/r/actions/runs/11"; echo 'status API unavailable' >&2; exit 1;;
+      403-then-success) printf '%s\\n' "https://github.com/o/r/actions/runs/"{10,11};;
+      *) echo "https://github.com/o/r/actions/runs/10";;
     esac
-    jq -n --arg title "$CURRENT" '{repository:{full_name:"o/r"},path:".github/workflows/mac-compile.yml",head_branch:"main",
-      status:"completed",conclusion:"success",event:"workflow_dispatch",display_title:$title}';;
+    ;;
+  *"/actions/runs/10"|*"/actions/runs/11")
+    event=workflow_dispatch
+    title=$CURRENT
+    case "$CURRENT:$*" in
+      *"/11") event=workflow_run; title="mac-compile $SHA";;
+      404:*) echo 'gh: Not Found (HTTP 404)' >&2; exit 1;;
+      403:*|403-then-success:*) echo 'gh: Forbidden (HTTP 403)' >&2; exit 1;;
+      malformed:*) echo '<invalid>'; exit 0;;
+    esac
+    jq -n --arg event "$event" --arg title "$title" '{repository:{full_name:"o/r"},path:".github/workflows/mac-compile.yml",head_branch:"main",
+      status:"completed",conclusion:"success",event:$event,display_title:$title}';;
   *"/statuses/"*) printf '%s\\n' "$@" > "$POST";;
   *) exit 1;;
 esac
 `, { mode: 0o755 });
   try {
-    for (const [result, current, state] of [
+    const statusWarning = /::warning::Could not list prior mac-compile statuses/;
+    const runWarning = /::warning::Could not verify prior mac-compile run 10/;
+    for (const [result, current, state, warning] of [
       ["success", "", "success"], ["skipped", "", "success"], ["failure", "", "failure"],
       ["cancelled", "", "failure"], ["failure", "mac-compile PR #9", "failure"],
-      ["failure", `mac-compile PR #9 @ ${"d".repeat(40)}`, ""], ["failure", "unread", null],
+      ["failure", `mac-compile PR #9 @ ${"d".repeat(40)}`, ""],
+      ["failure", "unread", "failure", statusWarning], ["failure", "partial", "", statusWarning],
       // macrev2-1947-6: a deleted earlier run cannot prevent reporting a new failure.
-      ["failure", "404", "failure"], ["failure", "403", null], ["failure", "malformed", null],
+      ["failure", "404", "failure", runWarning], ["failure", "403", "failure", runWarning],
+      ["failure", "malformed", "failure", runWarning], ["failure", "403-then-success", "", runWarning],
     ]) {
       const post = `${dir}/post`; fs.rmSync(post, { force: true });
       const r = spawnSync("bash", ["-c", sh], { encoding: "utf8",
         env: { PATH: `${dir}:${process.env.PATH}`, REPO: "o/r", SHA: "d".repeat(40),
           URL: "run-hosted", PR: "9", POOL: "hosted", RESULT: result, CURRENT: current, POST: post } });
-      assert.equal(r.status === 0, state !== null, r.stderr);
+      assert.equal(r.status, 0, `result ${result}, previous run ${current}: ${r.stderr}`);
       const args = fs.existsSync(post) ? fs.readFileSync(post, "utf8") : "";
-      assert.equal(/^state=(.*)$/m.exec(args)?.[1] ?? "", state ?? "", `result ${result}, previous run ${current}`);
+      assert.equal(/^state=(.*)$/m.exec(args)?.[1] ?? "", state, `result ${result}, previous run ${current}`);
+      if (warning) assert.match(r.stderr, warning);
     }
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

@@ -322,21 +322,21 @@ jobs:
               .[] | select(.context == "mac-compile" and .state == "success")
               | select((.creator.login == "github-actions[bot]" and .creator.id == 41898282)
                     or (.creator.login == "modelplan-gates[bot]" and .creator.id == 364911924))
-              | .target_url // empty')
+              | .target_url // empty') ||
+              echo "::warning::Could not list prior mac-compile statuses for $SHA" >&2
             while IFS= read -r url; do
               id=${url#"https://github.com/$REPO/actions/runs/"}
               [[ $id =~ ^[0-9]+$ && $url != "$id" ]] || continue
-              if run=$(gh api "repos/$REPO/actions/runs/$id" 2>&1); then
+              if run=$(gh api "repos/$REPO/actions/runs/$id") &&
                 proven=$(jq --arg repo "$REPO" --arg sha "$SHA" --arg pr "$PR" '
                   .repository.full_name == $repo and .path == ".github/workflows/mac-compile.yml"
                   and .head_branch == "main" and .status == "completed" and .conclusion == "success"
                   and ((.event == "workflow_run" and .display_title == ("mac-compile " + $sha))
                     or (.event == "workflow_dispatch" and .display_title == ("mac-compile PR #" + $pr + " @ " + $sha)))
-                ' <<< "$run")
+                ' <<< "$run"); then
                 if [ "$proven" = true ]; then exit 0; fi
-              elif [[ $run != *"(HTTP 404)" ]]; then
-                printf '%s\n' "$run" >&2
-                exit 1
+              else
+                echo "::warning::Could not verify prior mac-compile run $id for $SHA" >&2
               fi
             done <<< "$urls"
           fi
