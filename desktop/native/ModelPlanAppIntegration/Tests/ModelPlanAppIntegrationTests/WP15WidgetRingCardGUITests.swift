@@ -206,12 +206,15 @@ import ModelPlanWire
         let view = DockInstrumentView(frame: .zero)
         defer { view.dispose() }
         view.presentationBackingScale = 1
+        // Blank marks: without a mark the tile draws the name's first two letters wider than the mark box, into the outer columns.
+        let blank = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { _ in true }
         // The prototype's band for each size: y and height inside the tile, full width.
         let prototypeBand: [Int: (y: Int, height: Int)] = [48: (17, 18), 56: (19, 20), 64: (22, 22)]
         for dark in [false, true] {
             for side in [48, 56, 64] {
                 let layout = TEWidgetLayout(side: CGFloat(side), count: 2)
-                try view.applyTEWidget([riskyReading, calmReading], layout: layout, dark: dark, locale: "en", marks: [:],
+                try view.applyTEWidget([riskyReading, calmReading], layout: layout, dark: dark, locale: "en",
+                    marks: ["codex": blank, "claude": blank],
                     topMark: nil, peakIDs: [], failedIDs: [], consentIDs: [], now: base,
                     deckOpen: false, showsPercentages: false)
                 let bitmap = NSBitmapImageRep(cgImage: try widgetImage(view))
@@ -225,15 +228,14 @@ import ModelPlanWire
                 XCTAssertEqual(band.width, CGFloat(side))
                 let message = "\(side) \(dark ? "black" : "silver")"
                 let tile = layout.tiles[0], control = layout.tiles[1]
-                // The outer columns carry no mark, bar or lamp, so they show only the plate and the band. Above the band the
-                // right-aligned window label can touch the right columns (its last letter, at 64), so that area is read on the left.
+                // The outer columns carry no mark, label, bar or lamp, so they show only the plate and the band.
                 for column in [Int(tile.minX) + 1, Int(tile.minX) + 2, Int(tile.maxX) - 2, Int(tile.maxX) - 1] {
                     let top = Int(tile.minY) + expected.y, bottom = top + expected.height
                     for y in top..<bottom {
                         XCTAssertGreaterThan(try red(column, y), 0.8, "\(message): band row \(y - Int(tile.minY)) is light")
                     }
                     // The mark and label area above the band and the segment bar area below it stay black.
-                    for y in (Int(tile.minY) + 4)..<top where column < Int(tile.midX) {
+                    for y in (Int(tile.minY) + 4)..<top {
                         XCTAssertLessThan(try red(column, y), 0.2, "\(message): row \(y - Int(tile.minY)) above the band is black")
                     }
                     for y in bottom..<(Int(tile.maxY) - 4) {
