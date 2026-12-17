@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 import * as R from "../merge-gates/rules.mjs";
 import * as G from "../merge-gates/git.mjs";
 import * as C from "../merge-gates/codex.mjs";
+import { META_TITLE, SCENE_TITLE, SCENES, VISUAL_JOB, VISUAL_WORKFLOW } from "../merge-gates/visual.mjs";
 import { expireWake } from "../rerun-once.mjs";
 import { workflowProblems } from "../workflow-policy.mjs";
 
@@ -625,16 +626,27 @@ test("CI duplicate cancellation #1965: a lone cancellation or timeout still fail
 
 test("CI duplicate cancellation #1965: a failed sibling still fails", () => {
   const path = R.ANCHOR_WORKFLOW;
-  const result = R.ciState([run(path, "success", 1), run(path, "failure", 2), run(path, "cancelled", 3)]);
-  assert.equal(result.state, R.FAILURE);
-  assert.match(result.why, /ci\.yml failure/);
+  const failed = run(path, "failure", 2);
+  const cancelled = run(path, "cancelled", 4);
+  const manual = run(path, "success", 3, "completed", { event: "workflow_dispatch", pull_requests: [] });
+  const scope = R.prRunScope(pr());
+  for (const runs of [[run(path, "success", 1), failed, cancelled], [failed, manual, cancelled], [cancelled, manual, failed]]) {
+    const result = R.ciState(runs, [], { scope });
+    assert.equal(result.state, R.FAILURE);
+    assert.match(result.why, /ci\.yml failure/);
+  }
 });
 
 test("CI duplicate cancellation #1965: an in-progress sibling keeps the head pending", () => {
   const path = R.ANCHOR_WORKFLOW;
-  const result = R.ciState([run(path, null, 1, "in_progress"), run(path, "cancelled", 2)]);
-  assert.equal(result.state, R.PENDING);
-  assert.equal(result.checksInProgress, true);
+  const running = run(path, null, 1, "in_progress");
+  const manual = run(path, "success", 2, "completed", { event: "workflow_dispatch", pull_requests: [] });
+  const cancelled = run(path, "cancelled", 3);
+  for (const runs of [[running, cancelled], [running, manual, cancelled]]) {
+    const result = R.ciState(runs, [], { scope: R.prRunScope(pr()) });
+    assert.equal(result.state, R.PENDING);
+    assert.equal(result.checksInProgress, true);
+  }
 });
 
 test("D243: evidence lines are read exactly as before but only reported; G3 mentions no longer force a Scenarios line", () => {
@@ -899,7 +911,7 @@ async function gateReplay(check) {
     ]));
     let eventRun, active = refs, override;
     reply = (path, query) => {
-      const injected = override?.(path);
+      const injected = override?.(path, query);
       if (injected !== undefined) return injected;
       if (path === "/rate_limit") return { resources: { core: { remaining: 5000 } } };
       if (path === "/git/matching-refs/heads/gh-readonly-queue/main/") return active;
@@ -967,6 +979,64 @@ async function gateReplay(check) {
     rmSync(dir, { recursive: true, force: true });
   }
 }
+
+test("CI duplicate cancellation #1965: the PR evaluator reads strict visual evidence from the selected run", async () => {
+  await gateReplay(async ({ replay, posts, requests, statuses, pulls, intercept, first, group, base, setRefs }) => {
+    setRefs([]);
+    Object.assign(pulls[0], { labels: [{ name: "skin-split" }], merge_commit_sha: group });
+    const anchor = run(R.ANCHOR_WORKFLOW, "success", 7, "completed", { head_sha: first });
+    const green = run(VISUAL_WORKFLOW, "success", 21, "completed", { head_sha: first });
+    const cancelled = { ...green, id: 22, conclusion: "cancelled" };
+    const note = (title, value) => ({ title, message: JSON.stringify(value), annotation_level: "notice" });
+    const report = [note(META_TITLE, { v: 1, base, head: first, subject: first, areas: {} }),
+      ...SCENES.map((scene) => note(SCENE_TITLE, { v: 1, scene, size: [636, 951], pixels: 0, boxes: [] }))];
+    let annotations = [], candidates = [green, cancelled];
+    intercept((path, query) => {
+      if (path === "/actions/runs" && query.get("head_sha") === first) return { workflow_runs: [anchor, ...candidates] };
+      if (path === "/actions/runs/21/jobs") return { jobs: [{ id: 51, name: VISUAL_JOB, status: "completed", conclusion: "success" }] };
+      if (path === "/check-runs/51/annotations") return annotations;
+      if (path === `/commits/${group}`) return { parents: [{ sha: base }, { sha: first }] };
+    });
+    const check = async (state) => {
+      const result = await replay();
+      assert.equal(result.code, 0, result.out);
+      assert.equal(posts.get(first), state, result.out);
+    };
+    await check(R.FAILURE);
+    assert.ok(requests.includes("/check-runs/51/annotations"));
+    assert.match(statuses.get(first).description, /visual/);
+    annotations = report;
+    await check(R.SUCCESS);
+    candidates = [cancelled];
+    await check(R.FAILURE);
+  });
+});
+
+test("CI duplicate cancellation #1965: the legacy queue evaluator reads GUI evidence from the selected desktop run", async () => {
+  await gateReplay(async ({ replay, posts, requests, intercept, group, refs, setRefs }) => {
+    setRefs(refs.slice(0, 1));
+    const runs = R.QUEUE_WORKFLOWS.map((path, i) => qrun(path, "success", 100 + i, "completed", {
+      head_sha: group, head_branch: refs[0].ref.slice("refs/heads/".length),
+    }));
+    const green = runs.find((r) => r.path === R.DESKTOP_WORKFLOW);
+    const cancelled = { ...green, id: 999, conclusion: "cancelled" };
+    const jobsPath = `/actions/runs/${green.id}/jobs`;
+    let steps = [{ name: R.GUI_NOT_NEEDED_STEP, conclusion: "success" }];
+    intercept((path, query) => {
+      if (path === "/actions/runs" && query.get("head_sha") === group) return { workflow_runs: [...runs, cancelled] };
+      if (path === jobsPath) return { jobs: [{ name: "queue-scope", status: "completed", conclusion: "success", steps }] };
+    });
+    const check = async (state) => {
+      const result = await replay(undefined, "workflow_dispatch", { group_sha: group });
+      assert.equal(result.code, 0, result.out);
+      assert.equal(posts.get(group), state, result.out);
+      assert.ok(requests.includes(jobsPath));
+    };
+    await check(R.SUCCESS);
+    steps = [];
+    await check(R.FAILURE);
+  });
+});
 
 test("gate batch re-reads every PR head after a coalesced wake or partial failure", async () => {
   await gateReplay(async ({ replay, posts, base, first, second, other, headRun, intercept, setRefs }) => {
