@@ -4,6 +4,7 @@ import { dialAngle } from './controls.js';
 import { COCKPIT_RANGES, nextCockpitRange } from '../../range.js';
 import type { CockpitRange } from '../../range.js';
 import { teHardwareWords } from '../../strings/te/hardware.js';
+import { teModelWords } from '../../strings/te/models.js';
 import { consentSources, consentTool, pendingTools } from './overlays/consent.js';
 import { PAGE_SIZE, type ModelKey } from './quota.js';
 import { gapStart } from './pages/quota.js';
@@ -770,7 +771,6 @@ function wireKnobHint(c: TE, dial: HTMLButtonElement, canTurn: () => boolean) {
   const { signal } = c.abort;
   const tiers = c.buttons('te-detent-key');
   const targets = [dial, ...tiers];
-  const names = { en: ['Low', 'Medium', 'High', 'XHigh', 'Max'], 'zh-CN': ['低', '中', '高', '超高', '最高'] };
   let timer: number | undefined;
   let fade: Animation | undefined;
   let learned = false;
@@ -788,20 +788,16 @@ function wireKnobHint(c: TE, dial: HTMLButtonElement, canTurn: () => boolean) {
     !c.alerts && !c.more && !c.note && c.lower.querySelector<HTMLElement>(
       '.te-quota-conclusion, .te-usage-chart > h2, .te-where-projects > h2, .te-compare-head');
   const text = (target: HTMLButtonElement) => {
-    const locale = c.appearance.locale;
-    const english = locale === 'en';
+    const words = teModelWords[c.appearance.locale].knobHint;
     if (target === dial) {
-      if (c.preview) return english ? 'Hold to see current, release to compare · Click to return' : '按住看当前，松开继续比较 · 点一下回当前';
-      if (learned) return english ? 'Turn the edge or scroll to try a tier' : '沿边转或滚动试档';
-      return english ? 'Turn the edge or drag the center vertically. Click a tier to jump.' : '沿边转，中心上下拖 · 点档位可直跳';
+      if (c.preview) return words.comparing;
+      return learned ? words.learned : words.initial;
     }
     const key = dialModel(c);
     const current = target.dataset.act === 'effort:' + key?.current;
     const recommended = target.dataset.act === 'effort:' + key?.model.recommended;
-    return [target.getAttribute('aria-label'), names[locale][tiers.indexOf(target)],
-      recommended ? (english ? '★ recommended' : '★ 推荐') : '',
-      current ? (english ? 'current (click to return)' : '当前（点一下回到当前）')
-        : (english ? 'click to preview' : '点一下预演')].filter(Boolean).join(' · ');
+    return [target.getAttribute('aria-label'), words.tiers[tiers.indexOf(target)],
+      recommended ? words.recommended : '', current ? words.current : words.preview].filter(Boolean).join(' · ');
   };
   const place = (heading: HTMLElement) => {
     // Keep right-aligned totals and notes in place, even if the hint must truncate.

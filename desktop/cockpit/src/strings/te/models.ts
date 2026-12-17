@@ -13,6 +13,15 @@ export const teModelWords = {
     compareHint: "Turn to compare", see3D: "Turn to compare · Models again = 3D", seeFlat: "Turn to compare · Models again = flat",
     recommended: 'Recommended ', recommendedMark: 'Recommended ', recommendedDisplay: 'Recommended', recommendedNote: 'rec.',
     previewDisplay: 'Try', emptyModelDisplay: 'Model', currentDisplay: 'now',
+    knobHint: {
+      tiers: ['Low', 'Medium', 'High', 'XHigh', 'Max'],
+      initial: 'Turn the edge or drag the center vertically. Click a tier to jump.',
+      learned: 'Turn the edge or scroll to try a tier',
+      comparing: 'Hold to see current, release to compare · Click to return',
+      recommended: '★ recommended',
+      current: 'current (click to return)',
+      preview: 'click to preview',
+    },
   },
   'zh-CN': {
     noScores: '没有评分',
@@ -27,5 +36,14 @@ export const teModelWords = {
     compareHint: "转旋钮比较", see3D: "转旋钮比较 · 再按「模型」看立体", seeFlat: "转旋钮比较 · 再按「模型」看平面",
     recommended: '推荐档 ', recommendedMark: '推荐 ', recommendedDisplay: '推荐档', recommendedNote: '推荐',
     previewDisplay: '预演', emptyModelDisplay: '型号', currentDisplay: '当前',
+    knobHint: {
+      tiers: ['低', '中', '高', '超高', '最高'],
+      initial: '沿边转，中心上下拖 · 点档位可直跳',
+      learned: '沿边转或滚动试档',
+      comparing: '按住看当前，松开继续比较 · 点一下回当前',
+      recommended: '★ 推荐',
+      current: '当前（点一下回到当前）',
+      preview: '点一下预演',
+    },
   },
 } as const;
