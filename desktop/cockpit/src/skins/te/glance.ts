@@ -92,9 +92,10 @@ function nextEventLine(c: TE, rows: readonly QuotaRow[], selected: QuotaRow | un
       const restoreAt = nextUnblockedReset(windows, now);
       if (restoreAt !== undefined) add(row, restoreAt, 'restore');
     }
-    const forecastWindow = blocked.length ? undefined : displayedWindow(row);
-    const runOut = forecastWindow?.runOut;
-    if (runOut != null) add(row, runOut, 'forecast', forecastWindow);
+    if (!blocked.length) {
+      const forecastWindow = windows.filter(window => window.runOut !== null).sort((a, b) => a.runOut! - b.runOut!)[0];
+      if (forecastWindow) add(row, forecastWindow.runOut!, 'forecast', forecastWindow);
+    }
     for (const window of windows) {
       const overage = window.full && window.remaining === 0 && !blocked.length;
       add(row, window.reset, overage ? 'overage' : 'reset', window);

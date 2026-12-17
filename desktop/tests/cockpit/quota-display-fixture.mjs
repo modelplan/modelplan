@@ -56,7 +56,7 @@ function decide(row,account,forecasts,at){
 
 /** Without `now` the timeline starts before every clock in the reading, so a scenario may set the page clock anywhere. */
 export function quotaTimeline(row,account,forecasts=[],now){
- const instants=[ms(account.observedAt)+STALE,ms(account.observedAt)+HOUR+1,ms(account.freshUntil),ms(account.credits?.displayUntil),
+ const instants=[ms(account.observedAt),ms(account.observedAt)+STALE,ms(account.observedAt)+HOUR+1,ms(account.freshUntil),ms(account.credits?.displayUntil),
   ...(account.windows??[]).flatMap(w=>[ms(w.observedAt)+STALE,ms(w.validUntil),ms(w.displayUntil),ms(w.resetsAt)]),...forecasts.map(f=>ms(f.runsOutAt))]
   .filter(at=>at>(now??-Infinity)).sort((a,b)=>a-b);
  const timeline=[decide(row,account,forecasts,now??(instants[0]??0)-1)];

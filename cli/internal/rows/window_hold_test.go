@@ -64,20 +64,28 @@ func TestD661WindowResetReleasesHold(t *testing.T) {
 	account.Windows[0].ResetsAt = expiryTestAt(3 * time.Minute)
 	account.Windows[0].DisplayUntil = expiryTestAt(3 * time.Minute)
 	var engine QuotaWindowHolds
-	display := func(at time.Duration) string {
+	display := func(at time.Duration) Account {
 		row.Accounts = []Account{account}
 		p := Projection{Rows: []Row{row}}
 		engine.Apply(&p, "test-epoch", 1, expiryTestNow.Add(at))
-		return p.Rows[0].Accounts[0].QuotaDisplay[0].LimitingWindowID
+		return p.Rows[0].Accounts[0]
 	}
-	if got := display(0); got != "s" {
+	if got := display(0).QuotaDisplay[0].LimitingWindowID; got != "s" {
 		t.Fatalf("initial window %q", got)
 	}
 	at := 3 * time.Minute
 	account.Windows[0].ResetsAt, account.Windows[0].DisplayUntil = expiryTestAt(5*time.Hour), expiryTestAt(5*time.Hour)
 	account.Windows[0].RemainingPercent = ptr(100.0)
-	if got := display(at - time.Millisecond); got != "s" {
-		t.Fatalf("window switched before the reset: %q", got)
+	preview := display(at - time.Millisecond)
+	if preview.QuotaDisplay[0].LimitingWindowID != "s" {
+		t.Fatalf("window switched before the reset: %+v", preview.QuotaDisplay[0])
+	}
+	if len(preview.QuotaDisplay) < 2 || !preview.QuotaDisplay[1].From.Equal(expiryTestNow.Add(at)) ||
+		preview.QuotaDisplay[1].LimitingWindowID != "w" {
+		t.Fatalf("the preview must schedule the switch at the old reset: %+v", preview.QuotaDisplay)
+	}
+	if got := display(at).QuotaDisplay[0].LimitingWindowID; got != "w" {
+		t.Fatalf("a reset preview must not swallow the switch: %q", got)
 	}
 
 	// A reading for the same ID confirms the refill at the old reset boundary.
@@ -85,12 +93,12 @@ func TestD661WindowResetReleasesHold(t *testing.T) {
 	engine = QuotaWindowHolds{}
 	account.Windows[0].ResetsAt, account.Windows[0].DisplayUntil = expiryTestAt(at), expiryTestAt(5*time.Hour)
 	account.Windows[0].RemainingPercent = ptr(60.0)
-	if got := display(0); got != "s" {
+	if got := display(0).QuotaDisplay[0].LimitingWindowID; got != "s" {
 		t.Fatalf("initial window with later display deadline %q", got)
 	}
 	account.Windows[0].ResetsAt, account.Windows[0].DisplayUntil = expiryTestAt(5*time.Hour), expiryTestAt(5*time.Hour)
 	account.Windows[0].RemainingPercent = ptr(100.0)
-	if got := display(at); got != "w" {
+	if got := display(at).QuotaDisplay[0].LimitingWindowID; got != "w" {
 		t.Fatalf("a reset must release immediately: %q", got)
 	}
 }
