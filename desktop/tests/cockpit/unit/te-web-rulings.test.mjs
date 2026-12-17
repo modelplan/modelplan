@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { linkCompiledStudy } from '../compiled-study-link.mjs';
 import { withQuotaDisplay } from '../quota-display-fixture.mjs';
 
-globalThis.document ??= { documentElement: {} };
+globalThis.document ??= { documentElement: {}, timeline: { currentTime: 0 } };
 linkCompiledStudy();
 const compiled = '../../../cockpit/.tmp/compiled/src/';
 const { conclusions, quotaPace, value } = await import(compiled + 'skins/te/pages/quota.js');
@@ -24,7 +24,7 @@ const utc = at => new Date(at).toISOString().slice(11, 16);
 
 function stub(locale, rows, extra = {}) {
   const c = {
-    appearance: { locale }, rows, gap: null, tapeOffset: 0, glance: false, models: [], modelID: '', preview: null, holdingDial: false,
+    appearance: { locale }, rows, gap: null, tapeOffset: 0, tapeReadingAt: null, page: 0, glance: false, models: [], modelID: '', preview: null, holdingDial: false,
     scope: 'all', note: '', range: 'today', root: { dataset: {} }, model: { now, data: { projection: { rows: [] } } }, engineBusy: false, showUsed: false, active: true,
     local: text => text[locale === 'zh-CN' ? 'zh' : 'en'],
     text: key => teCopy[locale][key],
@@ -46,7 +46,7 @@ const display = ({ windows, failed, consent, stale, observed }) => {
 };
 const row = (id, name, windows, fields = {}) => {
   const stub = { id, row: { id, name: { en: name, zh: name } }, windows, failed: false, consent: false, stale: false, observed: now, account: { kind: 'subscription', valueState: 'current' }, ...fields };
-  return { display: display(stub), ...stub };
+  return { display: { ...display(stub), limitingWindowId: windows.find(window => window.runOut !== null)?.wire.id }, ...stub };
 };
 const five = wire('5h', 'session', 18_000, { en: '5 hours', zh: '5时' });
 const week = wire('wk', 'weekly', 604_800, { en: 'Week', zh: '周' });
@@ -267,7 +267,9 @@ test('Q18: the page key keeps a time being previewed and returns to All', () => 
     tapeOffset: 3 * HOUR, tapeHover: 0.3, page: 0, scope: 'r2', screenPage: 0, hardware: undefined, alerts: false, more: false, detected: [],
     actions: { action: (...args) => actions.push(args) }, get: () => ({ disabled: false }), refresh() {}, widgetTapeMinute: 777,
     root: { dispatchEvent() {}, hasAttribute: () => false, dataset: { reduceMotion: 'true' } },
-    screen: { dataset: {}, getBoundingClientRect: () => ({ height: 528 }) },
+    abort: new AbortController(),
+    screen: { dataset: {}, getBoundingClientRect: () => ({ height: 528 }),
+      animate: () => ({ addEventListener() {}, cancel() {} }) },
     top: { ...glass, cloneNode: () => ({ ...glass }) }, lower: { ...glass, cloneNode: () => ({ ...glass }) },
     pages: { models: { wireframe: false, onLeave() {}, onReselect() {} } },
     reminderMemory: { acknowledge() {} },
