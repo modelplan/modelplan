@@ -3775,7 +3775,7 @@ test("V3-4 switch: the qualified-resolver rule is armed only with the review loo
   assert.match(readFileSync(new URL("../merge-gates/codex.mjs", import.meta.url), "utf8"), /readCodexForLoop = .*rule: resolverRule\(loopMode\)/);
   assert.match(ev, /readCodexForLoop\(\{ gh, repo, number, comments, head, loopMode: env\.CODEX_LOOP_MODE, log \}\)/);
   assert.match(readFileSync(new URL("../../.github/workflows/merge-gates.yml", import.meta.url), "utf8"), /^ {10}CODEX_LOOP_MODE: \$\{\{ vars\.CODEX_LOOP_MODE \}\}$/m);
-  const gh = { all: async () => [p1], graphql: async () => ({ repository: { pullRequest: { reviewThreads: { totalCount: 1, nodes: [{ isResolved: true, resolvedBy: author, comments: { nodes: [{ databaseId: p1.id }] } }] } } } }) };
+  const gh = { pages: async () => ({ items: [p1], complete: true }), graphql: async () => ({ repository: { pullRequest: { reviewThreads: { totalCount: 1, nodes: [{ isResolved: true, resolvedBy: author, comments: { nodes: [{ databaseId: p1.id }] } }] } } } }) };
   assert.equal((await C.readCodex({ gh, repo: "o/r", number: 7, comments: [cxState(H)], head: H, rule: "any" })).state, "pass");
   assert.equal((await C.readCodex({ gh, repo: "o/r", number: 7, comments: [cxState(H)], head: H, rule: "qualified" })).state, "block");
 });
@@ -3833,7 +3833,7 @@ test("WP4b codexReview: an open P0/P1 finding blocks; resolved or P2/P3 ones do 
     const src = readFileSync(new URL("../merge-gates/codex.mjs", import.meta.url), "utf8");
     assert.match(src, /resolvedBy\{login databaseId\}/);
     assert.doesNotMatch(src, /\.\.\. on Bot|__typename/);
-    const gh = (graphql) => ({ all: async () => [p1], graphql });
+    const gh = (graphql) => ({ pages: async () => ({ items: [p1], complete: true }), graphql });
     const read = (g) => C.readCodex({ gh: gh(g), repo: "o/r", number: 7, comments: [cxState(H)], head: H });
     assert.equal((await read(async () => { throw new Error("boom"); })).state, "block", "a thread-query error does not fall through to pending");
     const node = (resolvedBy) => async () => ({ repository: { pullRequest: { reviewThreads: { totalCount: 1, nodes: [{ isResolved: true, resolvedBy, comments: { nodes: [{ databaseId: p1.id }] } }] } } } });
@@ -3863,7 +3863,7 @@ test("WP4b codexReview: an open P0/P1 finding blocks; resolved or P2/P3 ones do 
     const ev2 = R.evaluatePr({ pr: pr(), items: R.feed([comment(v("merge", H, "ghglm"))]), files: NORMAL_T1, runs: greenCi, statuses: [compileOk], verifiedEdge: () => false, conf,
       codex: C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [noSev], threads: [open(noSev)] }) });
     assert.equal(ev2.state, R.FAILURE, "through the gate with a counting GLM merge");
-    const gh = { all: async () => [noSev], graphql: async () => ({ repository: { pullRequest: { reviewThreads: { totalCount: 1, nodes: [{ isResolved: false, resolvedBy: null, comments: { nodes: [{ databaseId: noSev.id }] } }] } } } }) };
+    const gh = { pages: async () => ({ items: [noSev], complete: true }), graphql: async () => ({ repository: { pullRequest: { reviewThreads: { totalCount: 1, nodes: [{ isResolved: false, resolvedBy: null, comments: { nodes: [{ databaseId: noSev.id }] } }] } } } }) };
     assert.equal((await C.readCodex({ gh, repo: "o/r", number: 7, comments: [cxState(H)], head: H })).state, "block", "readCodex end to end");
     const p2 = cxFinding("P2");
     assert.equal(C.codexReview({ head: H, comments: [cxState(H)], reviewComments: [p2], threads: [open(p2)] }).state, "pass", "an open P2 still never blocks");
@@ -3889,7 +3889,7 @@ test("macrevb-1903-2: readCodex requires a verified open advisory to explain an 
   const node = (f, isResolved) => ({ isResolved, comments: { nodes: [{ databaseId: f.id }] } });
   const read = (nodes, findings = [p2], rule = "qualified") => C.readCodex({
     gh: {
-      all: async () => findings,
+      pages: async () => ({ items: findings, complete: true }),
       graphql: async () => {
         if (nodes === null) throw new Error("thread read failed");
         return { repository: { pullRequest: { reviewThreads: { totalCount: nodes.length, nodes } } } };
@@ -4245,7 +4245,7 @@ test("WP4b workflows: the gate re-evaluates on Codex's summary and reviews; code
 
 
 test("macrev2-1483-4: a failed optional Codex read stays pending and never stops the gate result (routine pending, IMPORTANT Sol decides)", async () => {
-  const fail = { all: async () => { throw new Error("GET /pulls/7/comments: HTTP 502"); }, graphql: async () => { throw new Error("no"); } };
+  const fail = { pages: async () => { throw new Error("GET /pulls/7/comments: HTTP 502"); }, graphql: async () => { throw new Error("no"); } };
   const logs = [];
   const codex = await C.readCodex({ gh: fail, repo: "modelplan/modelplan", number: 7, comments: [], head: H, log: (x) => logs.push(x) });
   assert.deepEqual(codex, { state: "pending", why: "Codex findings unreadable" });
@@ -4255,7 +4255,7 @@ test("macrev2-1483-4: a failed optional Codex read stays pending and never stops
   assert.equal(ev([file("cli/internal/setup/oauth_flow.go")], [comment(v("merge", H, "macrevb"))]).state, R.SUCCESS, "IMPORTANT head: its local Sol verdict still decides");
   assert.equal(ev([file("cli/main.go")], [comment(v("merge", H, "ghglm"))]).state, R.SUCCESS, "routine head with a GLM verdict still lands");
   // Thread read failing alone: findings present -> pending; none -> the summary decides.
-  const half = { all: async () => [], graphql: async () => { throw new Error("graphql down"); } };
+  const half = { pages: async () => ({ items: [], complete: true }), graphql: async () => { throw new Error("graphql down"); } };
   assert.equal((await C.readCodex({ gh: half, repo: "modelplan/modelplan", number: 7, comments: [cxState()], head: H })).state, "pass");
   // evaluate.mjs goes through this never-throwing reader.
   const src = readFileSync(join(root, "scripts/merge-gates/evaluate.mjs"), "utf8");
@@ -4263,9 +4263,32 @@ test("macrev2-1483-4: a failed optional Codex read stays pending and never stops
   assert.doesNotMatch(src, /gh\.all\(`\/pulls\/\$\{number\}\/comments`\)/);
 });
 
+test("an incomplete Codex comment read keeps a fresh timeout fallback verdict from passing the gate", async () => {
+  const comments = [
+    { ...comment(C.requestBody(H)), created_at: "2026-12-04T00:20:00Z" },
+    { ...comment(C.fallbackBody("timeout", H)), created_at: "2026-12-04T01:00:00Z" },
+    { ...comment(v("merge", H, "ghglm")), created_at: "2026-12-04T01:10:00Z" },
+  ];
+  const evaluate = async (complete, scope) => {
+    const gh = {
+      pages: async () => ({ items: [], complete }),
+      graphql: async () => ({ repository: { pullRequest: { reviewThreads: { totalCount: 0, nodes: [] } } } }),
+    };
+    const codex = await C.readCodexForLoop({ gh, repo: "modelplan/modelplan", number: 7, comments, head: H });
+    return R.evaluatePr({ pr: pr(), files: NORMAL_T1, items: R.feed(comments), runs: greenCi, statuses: [compileOk],
+      verifiedEdge: () => false, conf, codex, codexDecides: !scope, localScope: scope });
+  };
+  for (const scope of [null, "off"]) {
+    assert.equal((await evaluate(true, scope)).state, R.SUCCESS, "the fresh fallback verdict counts after a complete read");
+    const incomplete = await evaluate(false, scope);
+    assert.equal(incomplete.state, R.PENDING, incomplete.why);
+    assert.match(incomplete.why, /Codex comment read incomplete.*Maintainer/);
+  }
+});
+
 test("a malformed Codex findings list cannot be read as a clean review", async () => {
   const read = (reviewComments) => C.readCodex({
-    gh: { all: async () => reviewComments, graphql: async () => { throw new Error("graphql down"); } },
+    gh: { pages: async () => ({ items: reviewComments, complete: true }), graphql: async () => { throw new Error("graphql down"); } },
     repo: "modelplan/modelplan", number: 7, comments: [cxState()], head: H,
   });
   assert.deepEqual(await read(null), { state: "pending", why: "Codex findings unreadable" });

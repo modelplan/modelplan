@@ -207,6 +207,7 @@ function world(over = {}) {
   const gh = {
     get: async (p) => {
       if (p === "/git/ref/heads/green") { if (!w.green) throw new Error("GET: HTTP 404"); return { object: { sha: w.green } }; }
+      if (p === "/git/ref/heads/main") return { object: { sha: w.main } };
       let m;
       if ((m = /^\/commits\/(\w+)\/pulls$/.exec(p))) return w.commitPulls[m[1]] ?? [];
       if ((m = /^\/issues\/(\d+)$/.exec(p))) return w.issues[m[1]];
@@ -272,6 +273,44 @@ test("AUD-1942: a train that starts waiting during the exact-SHA read keeps its 
   };
   await runRed({ gh: w.gh, incidentOn: true, tools: tools([R3, R2, R1, G]), revertOn: true, readRange: () => [] });
   assert.deepEqual(posts(w, /rerun-failed-jobs/), []);
+});
+
+test("cancelled main train: rerun all jobs on the original push run", async () => {
+  const w = world({ main: R1, runs: [trainRun(41, R1, 1, "completed", "cancelled")] });
+  await runRed({ gh: w.gh, incidentOn: true, tools: tools([R1, G]), revertOn: false });
+  assert.deepEqual(w.writes, [["POST", "/actions/runs/41/rerun", {}]]);
+});
+
+test("cancelled main train: skip when main advanced, even before its new train is listed", async () => {
+  const w = world({ main: R2, runs: [trainRun(41, R1, 1, "completed", "cancelled")] });
+  await runRed({ gh: w.gh, incidentOn: true, tools: tools([R1, G]), revertOn: false });
+  assert.deepEqual(w.writes, []);
+
+  // A cancelled older train that got a runner must not enter the failed-jobs retry path either.
+  w.jobs["41#1"] = attemptJobs(R1, 1, { native: STEP });
+  w.jobs["41#1"].find((j) => j.conclusion === "failure").conclusion = "cancelled";
+  await runRed({ gh: w.gh, incidentOn: true, tools: tools([R2, R1, G]), revertOn: false });
+  assert.deepEqual(w.writes, []);
+});
+
+test("cancelled main train: require an unchanged push attempt and an idle train group", async () => {
+  const cancelled = trainRun(41, R1, 1, "completed", "cancelled");
+  for (const [why, fresh] of [
+    ["queued train", [cancelled, trainRun(42, R2, 1, "queued", null)]],
+    ["running train", [cancelled, trainRun(42, R2, 1, "in_progress", null)]],
+    ["another attempt", [{ ...cancelled, run_attempt: 2 }]],
+    ["newer run at the same commit", [cancelled, trainRun(42, R1, 1, "completed", "success")]],
+  ]) {
+    const w = world({ main: R1, runs: [cancelled] });
+    w.onList = (n) => { if (n === 2) w.runs = fresh; };
+    await runRed({ gh: w.gh, incidentOn: true, tools: tools([R1, G]), revertOn: false });
+    assert.deepEqual(w.writes, [], why);
+  }
+  for (const runs of [[], [{ ...cancelled, event: "workflow_dispatch" }]]) {
+    const w = world({ main: R1, runs });
+    await runRed({ gh: w.gh, incidentOn: true, tools: tools([R1, G]), revertOn: false });
+    assert.deepEqual(w.writes, []);
+  }
 });
 
 // The seeded GUI regression: R1 = the culprit's merge (with an unrelated docs PR before it), failing native twice.
