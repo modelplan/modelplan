@@ -168,18 +168,22 @@ extension NativeDeckMountTests {
         // One action of the user: the comparison ends and the knob is back on the current tier.
         let backToCurrent: [HardwareInputEvent] = [.knobStep(.init(partId: "knob", tier: .h)),
                                                    .knobPreviewExit(.init(partId: "knob"))]
+        // Give both scales room to fit even when the test runs on a short display.
+        let placement = (usable: CGRect(x: 0, y: 0, width: 1024, height: 768),
+                         anchor: CGRect(x: 300, y: 700, width: 20, height: 20))
         var widths = Set<CGFloat>()
         for reduced in [false, true] {
             let appearance = CockpitAppearance(theme: .day, locale: .en, profile: .full, reduceMotion: true,
                                                size: reduced ? .percent80 : .percent100, skin: .teSilver)
             let page = CockpitWindowController(bundle: bundle,
                 context: try .init(sessionID: UUID(), storeEpoch: "test", generation: 1),
-                appearance: appearance, anchor: { CGRect(x: 300, y: 700, width: 20, height: 20) })
+                appearance: appearance, anchor: { placement.anchor })
             defer { page.discard() }
             let clock = TEManualClock()
             let deck = try NativeDeckMount(appearance: appearance)
             deck.input = DeckInput(deck: deck, clock: clock)
             page.makeNativeDeck = { _ in deck }
+            page.verificationPlacement = placement
             page.verificationIgnoreDesktopOcclusion = true
             page.open()
             XCTAssertTrue(page.hasNativeDeck)
