@@ -206,9 +206,7 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
     .map(window => ({ row, window }))).sort((a, b) => a.window.runOut! - b.window.runOut!);
   const urgent = affected[0];
   const tape = c.model ? tapeHTML(c.model.data, visible, selected, now, c.range, c.appearance.locale, c.local) : '';
-  if (urgent && !c.note && !c.tapeOffset) {
-    return forecastConclusion(c, urgent.row, urgent.window, now, !!selected) + tape;
-  }
+  const forecast = urgent && !c.note && !c.tapeOffset ? forecastConclusion(c, urgent.row, urgent.window, now, !!selected) : '';
   const available = availableRows(c, now);
   const name = (row: QuotaRow) => c.local(row.row.name);
   // Go owns the notice and its priority. A clock tick can select a later entry from the same snapshot.
@@ -227,11 +225,15 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   const previewPlate = c.tapeOffset ? `<div class="te-tape-preview"><span class="te-badge">${teCommonWords[c.appearance.locale].previewBadge}${html(new Date(now + c.tapeOffset).toLocaleString(c.appearance.locale,
     { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false }))}</span>
       <button type="button" class="te-outline" data-act="tape-now">${teQuotaWords[c.appearance.locale].backToNow}</button></div>` : '';
-  const detail = c.note || (c.tapeOffset ? teQuotaWords[c.appearance.locale].tapeEstimate :
-    shownNotice?.detail ? c.local(shownNotice.detail) : selected ? observe(c, selected, now) : '');
+  const noticeDetail = shownNotice?.detail ? c.local(shownNotice.detail) : '';
+  const detail = forecast ? (shownNotice ? [c.local(shownNotice.heading), noticeDetail].filter(Boolean).join(' · ') : '') :
+    c.note || (c.tapeOffset ? teQuotaWords[c.appearance.locale].tapeEstimate :
+      noticeDetail || (selected ? observe(c, selected, now) : ''));
+  const detailLine = forecast && !detail ? '' : `<p class="te-tape-note">${html(detail)}</p>`;
   const names = !selected && !shownNotice && available.length ? available.map(row => availableName(c, row, now)) : null;
   const metered = available.at(-1) && payAsYouGo(c, available.at(-1)!, now);
-  return `<h2 class="te-quota-conclusion" title="${html(heading)}"${names ? ` data-available-names="${html(JSON.stringify(names))}"${metered ? ' data-metered-tail' : ''}` : ''}>${html(heading)}</h2>${previewPlate}<p class="te-tape-note">${html(detail)}</p>` + tape;
+  return (forecast || `<h2 class="te-quota-conclusion" title="${html(heading)}"${names ? ` data-available-names="${html(JSON.stringify(names))}"${metered ? ' data-metered-tail' : ''}` : ''}>${html(heading)}</h2>`) +
+    previewPlate + detailLine + tape;
 }
 
 type Reserve = ReturnType<typeof cardFacts>;
