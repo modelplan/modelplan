@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import Metal
 import XCTest
 @testable import ModelPlanAppIntegration
 @_spi(DockResourceChecks) import ModelPlanDock
 import ModelPlanOfficialDock
 import ModelPlanSettings
+import ModelPlanTEShell
 
 final class TEWidgetLayoutTests: XCTestCase {
     @MainActor
@@ -48,6 +50,8 @@ final class TEWidgetLayoutTests: XCTestCase {
         let view = app.composition.dock.dockView
         // Leave the system appearance light while the app's TE finish changes.
         view.appearance = NSAppearance(named: .aqua)
+        let hasMetal = MTLCreateSystemDefaultDevice() != nil
+        let unshaded = TECompactPlate()
 
         for (size, side) in [(SettingsSize.small, 48), (.medium, 56), (.large, 64)] {
             _ = try await app.settingsCoordinatorForChecks.commit(.size(size))
@@ -64,9 +68,10 @@ final class TEWidgetLayoutTests: XCTestCase {
                 NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
                 view.draw(view.bounds)
                 let raster = try sRGBBytes(XCTUnwrap(context.makeImage()))
-                func luminance(_ x: Int, _ y: Int) -> Double {
+                func luminance(_ x: Int, _ y: Int, in source: [UInt8]? = nil) -> Double {
+                    let pixels = source ?? raster
                     let index = (y * side + x) * 4
-                    let components = raster[index..<(index + 3)].map { value in
+                    let components = pixels[index..<(index + 3)].map { value in
                         let component = Double(value) / 255
                         return component <= 0.04045 ? component / 12.92 : pow((component + 0.055) / 1.055, 2.4)
                     }
@@ -76,6 +81,17 @@ final class TEWidgetLayoutTests: XCTestCase {
                 let body = luminance(side / 2, 2)
                 if dark { XCTAssertLessThan(body, 0.12, message) }
                 else { XCTAssertGreaterThan(body, 0.55, message) }
+                if hasMetal {
+                    let plate = try XCTUnwrap(unshaded.image(size: view.bounds.size, radius: 9, dark: dark, scale: 1, keys: []))
+                    let reference = try sRGBBytes(XCTUnwrap(plate.cgImage(forProposedRect: nil, context: nil, hints: nil)))
+                    XCTAssertEqual(body, luminance(side / 2, 2, in: reference), accuracy: 0.005, message)
+                    let keyShade = (8..<side - 8).map { x in
+                        luminance(x, 22, in: reference) - luminance(x, 22)
+                    }.max() ?? 0
+                    // A low shadow can quantize away at 1× on black aluminium.
+                    if !dark { XCTAssertGreaterThan(keyShade, 0, message) }
+                    XCTAssertLessThan(keyShade, 0.03, message)
+                }
                 let keycap = luminance(11, 13)
                 let rocket = (7..<19).flatMap { y in
                     (side / 2 - 6..<side / 2 + 6).map { x in luminance(x, y) }

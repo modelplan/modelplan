@@ -286,7 +286,7 @@ struct TEUniforms {
   float4 thumb;    // uThumb
   float4 cap;      // x uCapCrown, y uCapGloss, z uCapRough, w uRecKeyShadow
   float4 win;      // uWin
-  float4 misc;     // x uWinR, y uDishR
+  float4 misc;     // x uWinR, y uDishR, z uCompactScale (compact plate height / Deck height)
   float4 alu;      // uMetal: half-angle slope width of the hull (0 draws the D26 plate), softbox gain (8-bit levels), edge cut width (pt), cut strength
   float4 col[16];  // uCol (rgb)
   float4 B[24];    // uB: raised parts x, y, w, h (CSS px)
@@ -341,6 +341,7 @@ struct Ctx { constant TEUniforms* u; constant float* k; int gCal; float2 glFrag;
 #define uWin (C.u->win)
 #define uWinR (C.u->misc.x)
 #define uDishR (C.u->misc.y)
+#define uCompactScale (C.u->misc.z)
 #define uMetal (C.u->alu)
 #define uCol (C.u->col)
 #define uB (C.u->B)
@@ -589,6 +590,7 @@ static float recTravel(thread Ctx& C, float4 pr) {
 // Shadows follow the height of the part over the plate (parallel projection at the Deck centre, all dimensions in panel points).
 // xy = projected displacement, z = half penumbra including pixel coverage.
 static float3 cast5(thread Ctx& C, float height) {
+  if (uCompactScale > 0.) height *= uCompactScale;
   return float3((RC - uRecLamp.xy) * height / uRecLamp.z,
                 .5 / uDpr + 2. * RSOFT * height / uRecLamp.z);
 }
@@ -607,12 +609,15 @@ static float keyPlateShade(thread Ctx& C, float2 world) {
     float4 b = uB[j], v = uBP[j]; if (v.x < 0.) continue;
     float2 q = world - rW(C, b.xy + b.zw * .5), h = b.zw * .5 * uRecK;
     float r = min(v.x * uRecK, min(h.x, h.y));
-    float d = rbox(q, h, r) / uRecK - SLOT89; if (d < -.5 || d > 7.) continue;
+    // The compact controls have no milled key pocket. Put contact shade at their footprint.
+    float scale = uCompactScale > 0. ? uCompactScale : 1.;
+    float d = rbox(q, h, r) / uRecK - (uCompactScale > 0. ? 0. : SLOT89);
+    if (d < -.5 || d > 7. * scale) continue;
     float3 proj = cast5(C, keyZ5(C, v));
     float sd = rbox(q / uRecK - proj.xy, h / uRecK, r / uRecK);
     float projected = shade5(sd, proj.z);
     // Keep a little contact occlusion even when the cap is below the lip.
-    float root = .16 * (1. - smoothstep(0., .90, d));
+    float root = .16 * (1. - smoothstep(0., .90 * scale, d));
     if (v.z < 0.) projected *= 1. - smoothstep(37., 39., length(q) / uRecK);
     s = max(s, max(root, projected));
   }
@@ -813,6 +818,8 @@ static float4 recorderScene(thread Ctx& C, float2 p) {
     occlusion *= 1. - uFinish820.x * keyPlateShade(C, world);
     col = hull * occlusion;
   }
+  // Glance and the edge widget draw their controls over this plate.
+  if (uCompactScale > 0.) return float4(clamp3(col, 0., 1.) * cover, cover);
   // raised parts
   for (int i = 0; i < MAXB; i++) { if (i >= uNB) break;
     float4 pr = uBP[i]; if (pr.z < 0.) continue;

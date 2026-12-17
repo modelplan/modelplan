@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import ModelPlanTEShell
 import QuartzCore
 
 public enum DockInstrumentAction: Equatable, Sendable {case subscription(String),notice(String),overflow}
@@ -28,6 +29,7 @@ enum DockGripInk {
     public var requestedNozzleDiameter: CGFloat?
     public private(set) var appliedGeometryScale: CGFloat = 1
     private var teFace: TEWidgetFace?
+    private let tePlate = TECompactPlate()
     private var communityRowHeight: CGFloat = 44
     @_spi(DockResourceChecks) public var presentedNozzleDiameters: [CGFloat] { skin?.stations.map(\.diameter) ?? [] }
     /// The host resolves the destination screen even while this view is detached/collapsed.
@@ -871,10 +873,19 @@ enum DockGripInk {
         return reading.remainingPercent == nil && reading.pluginRing == nil
     }
     public override func viewDidChangeEffectiveAppearance(){super.viewDidChangeEffectiveAppearance();invalidatePresentation()}
+    public override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        if teFace != nil { needsDisplay = true }
+    }
     public override func draw(_ dirtyRect:NSRect){
         if !failed, let teFace {
             NSColor.clear.setFill(); dirtyRect.fill(using: .copy)
-            teFace.draw(order: orderedIDs, readings: readings, activityTime: teActivityTimeForChecks ?? Date().timeIntervalSince1970)
+            let hull = teFace.layout.body
+            let topKey = teFace.layout.topKey.offsetBy(dx: -hull.minX, dy: -hull.minY)
+            let plate = tePlate.image(size: hull.size, radius: 9, dark: teFace.dark,
+                                      scale: window?.backingScaleFactor ?? 1, keys: [.init(topKey, profile: .function)])
+            teFace.draw(order: orderedIDs, readings: readings, activityTime: teActivityTimeForChecks ?? Date().timeIntervalSince1970,
+                        aluminium: plate)
             return
         }
         if let image {

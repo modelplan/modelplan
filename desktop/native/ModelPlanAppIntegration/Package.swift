@@ -84,6 +84,7 @@ let package = Package(
         .testTarget(name: "ModelPlanAppIntegrationTests", dependencies: ["ModelPlanAppIntegration", "S1GalleryCore",
             .product(name: "ModelPlanEngineStore", package: "ModelPlanEngineStore"),
             .product(name: "ModelPlanResources", package: "ModelPlanResources"),
+            .product(name: "ModelPlanTEShell", package: "ModelPlanTEShell"),
             .product(name: "ModelPlanDock", package: "ModelPlanNative"),
             .product(name: "ModelPlanPrimitives", package: "ModelPlanNative"),
             .product(name: "ModelPlanOfficialDock", package: "dock"),

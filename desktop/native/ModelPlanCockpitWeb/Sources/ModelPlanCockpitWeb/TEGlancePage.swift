@@ -125,6 +125,21 @@ import ModelPlanWire
     config.websiteDataStore = .nonPersistent()
     config.setURLSchemeHandler(BundleScheme(bundle), forURLScheme: "modelplan-cockpit")
     config.userContentController.add(messages, name: "cockpit")
+    // Keep the browser's Glance styling available to browser previews. In the native page the hull
+    // and key cast shadows come from the Deck shader below WebKit, including the softened hull edge.
+    config.userContentController.addUserScript(WKUserScript(source: """
+      const nativePlate = new CSSStyleSheet();
+      nativePlate.replaceSync(`
+        #cockpit.te-deck[data-form=glance] { background:none; box-shadow:none }
+        #cockpit.te-deck[data-form=glance] > :is(.te-chassis,.te-face) { display:none }
+        #cockpit.te-deck[data-form=glance] > .te-key { --te-key-rest-shadow:0 0 transparent }
+        #cockpit.te-deck[data-form=glance] > .te-key[data-down=true] {
+          box-shadow:inset 0 -1px 0 var(--te-key-lip), inset 0 1px 1px rgba(0,0,0,.12),
+            0 0 0 .5px var(--te-key-outline)
+        }
+      `);
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets, nativePlate];
+      """, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
     web = CockpitWebView(frame: CGRect(origin: .zero, size: Self.size), configuration: config)
     super.init()
     proxy.owner = self
