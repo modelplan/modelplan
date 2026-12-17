@@ -231,12 +231,12 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   const shownNotice = !selected && (notice?.showWithAvailable || !available.length) ? notice : undefined;
   const overageHeading = showOverage ? (selected ? '' : name(overage.row) + ' ') +
     teGlanceConclusion[c.appearance.locale].overage(tapeEventTime(c.appearance.locale, overage.at, now).text) : '';
-  const heading = overageHeading || (selected ? name(selected) + (selected.account?.plan.name ? ' · ' + c.local(selected.account.plan.name) : '') :
+  const heading = selected ? name(selected) + (selected.account?.plan.name ? ' · ' + c.local(selected.account.plan.name) : '') :
     c.rows.length && c.rows.every(row => row.failed) ?
       (hasRetainedQuota(c.rows) ? teQuotaWords[c.appearance.locale].failedAll : c.text('cannotRead')) :
     shownNotice ? c.local(shownNotice.heading) :
     available.length ? c.text('available') + available.map(row => availableName(c, row, now)).join(c.text('listSeparator')) :
-    c.rows.some(row => row.stale && !row.failed && canUseQuotaReading(row, now)) ? teEdgeWords[c.appearance.locale].freshness : c.text('noneAvailable'));
+    c.rows.some(row => row.stale && !row.failed && canUseQuotaReading(row, now)) ? teEdgeWords[c.appearance.locale].freshness : c.text('noneAvailable');
   const previewPlate = c.tapeOffset ? `<div class="te-tape-preview"><span class="te-badge">${teCommonWords[c.appearance.locale].previewBadge}${html(new Date(now + c.tapeOffset).toLocaleString(c.appearance.locale,
     { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false }))}</span>
       <button type="button" class="te-outline" data-act="tape-now">${teQuotaWords[c.appearance.locale].backToNow}</button></div>` : '';
@@ -245,9 +245,11 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
     c.note || (c.tapeOffset ? teQuotaWords[c.appearance.locale].tapeEstimate :
       noticeDetail || (selected ? observe(c, selected, now) : ''));
   const detailLine = forecast && !detail ? '' : `<p class="te-tape-note">${html(detail)}</p>`;
-  const names = !overageHeading && !selected && !shownNotice && available.length ? available.map(row => availableName(c, row, now)) : null;
+  const names = !selected && !shownNotice && available.length ? available.map(row => availableName(c, row, now)) : null;
   const metered = available.at(-1) && payAsYouGo(c, available.at(-1)!, now);
-  return (forecast || `<h2 class="te-quota-conclusion" title="${html(heading)}"${names ? ` data-available-names="${html(JSON.stringify(names))}"${metered ? ' data-metered-tail' : ''}` : ''}>${html(heading)}</h2>`) +
+  const overageConclusion = overageHeading ?
+    `<h2 class="te-quota-conclusion" title="${html(overageHeading)}">${html(overageHeading)}</h2>` : '';
+  return (forecast || overageConclusion || `<h2 class="te-quota-conclusion" title="${html(heading)}"${names ? ` data-available-names="${html(JSON.stringify(names))}"${metered ? ' data-metered-tail' : ''}` : ''}>${html(heading)}</h2>`) +
     previewPlate + detailLine + tape;
 }
 
