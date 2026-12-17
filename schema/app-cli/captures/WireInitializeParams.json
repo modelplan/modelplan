@@ -4,5 +4,11 @@
   "appVersion": "synthetic",
   "capabilities": [
     "synthetic"
+  ],
+  "signals": [
+    {
+      "kind": "wake",
+      "agoMs": 1
+    }
   ]
 }

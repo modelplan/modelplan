@@ -134,8 +134,8 @@ import AppKit
     private func build() {
         let model = configuration.model
         heading(.init("My subscriptions", "我的订阅"), id: "subscriptions.added.heading")
-        note(.init("The order sets the Quota Widget rings and the cockpit columns. An alias changes only the displayed name.",
-                   "顺序同时决定额度挂件的圈和驾驶舱的列。别名只改显示名。"), id: "subscriptions.added.note")
+        note(.init("The order sets the Quota Bar rings and the Full Panel columns. An alias changes only the displayed name.",
+                   "顺序同时决定额度条的圈和完整面板的列。别名只改显示名。"), id: "subscriptions.added.note")
         if model.added.contains(where: { $0.capability != nil }) { fullWidth(capabilityHeader()) }
         if model.added.isEmpty {
             note(.init("Nothing is being read yet. Add a detected tool below.", "目前没有在读取的订阅，可以从下面添加已检测到的工具。"), id: "subscriptions.added.empty")
@@ -192,7 +192,8 @@ import AppKit
             plan.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             titleViews.append(plan)
         }
-        let title = NSStackView(views: titleViews); title.orientation = .horizontal; title.alignment = .firstBaseline; title.spacing = 8
+        // The plan sits under the name: beside it, the three reading-part columns left it too little width and it was truncated.
+        let title = NSStackView(views: titleViews); title.orientation = .vertical; title.alignment = .leading; title.spacing = 1
         let column = NSStackView(views: [title]); column.orientation = .vertical; column.alignment = .leading; column.spacing = 2
         // The reason in grey (orange when it needs attention), then the fix as a blue word in the same line.
         // b8-owner-56: an added subscription says nothing when every part reads fine; a tool with a problem gets one line naming
@@ -201,7 +202,7 @@ import AppKit
         let lineText: SettingsText? = capability != nil ? capability?.line : row.status
         if let lineText {
             let status = NSTextField(wrappingLabelWithString: text(lineText))
-            status.font = .systemFont(ofSize: SettingsGrid.statusFont); status.textColor = row.needsAttention || capability?.hasProblem == true ? .labelColor : .secondaryLabelColor
+            status.font = .systemFont(ofSize: SettingsGrid.statusFont); status.textColor = row.needsAttention ? UIToken.warn : (capability?.hasProblem == true ? .labelColor : .secondaryLabelColor)
             status.setAccessibilityIdentifier(prefix + "status." + row.id)
             status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             status.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -231,7 +232,7 @@ import AppKit
         if let entry = configuration.keyEntry(row) { column.addArrangedSubview(entry) }
         if let notice = configuration.notices[row.id] {
             let field = NSTextField(wrappingLabelWithString: text(notice))
-            field.font = .systemFont(ofSize: 11); field.textColor = .labelColor; field.setAccessibilityIdentifier(prefix + "notice." + row.id)
+            field.font = .systemFont(ofSize: 11); field.textColor = UIToken.warn; field.setAccessibilityIdentifier(prefix + "notice." + row.id)
             column.addArrangedSubview(field); wrappingLabels.append(field)
             field.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
         }
@@ -281,7 +282,7 @@ import AppKit
             switch cell.mark { case .filled: glyph = "●"; case .hollow: glyph = "○"; case .half: glyph = "◐"; case .none: glyph = "" }
             if !glyph.isEmpty {
                 let dot = NSTextField(labelWithString: glyph)
-                dot.font = .systemFont(ofSize: 9); dot.textColor = cell.mark == .filled ? .systemGreen : (cell.isProblem ? .labelColor : .secondaryLabelColor)
+                dot.font = .systemFont(ofSize: 9); dot.textColor = cell.mark == .filled ? UIToken.ok : (cell.isProblem ? .labelColor : .secondaryLabelColor)
                 dot.setAccessibilityElement(false); views.append(dot)
             }
             views.append(word)
@@ -290,6 +291,7 @@ import AppKit
             stack.widthAnchor.constraint(equalToConstant: SettingsGrid.capability).isActive = true
             stack.setAccessibilityIdentifier("subscriptions.cap." + cell.capability.rawValue + "." + row.id)
             stack.setAccessibilityLabel(text(cell.capability.title) + ": " + text(cell.word))
+            stack.toolTip = text(cell.word)   // the column is narrow; a long word is truncated in the cell but whole here
             return stack
         }
     }
@@ -359,8 +361,8 @@ import AppKit
         visibility.becomeSwitch(); buttons.append(visibility)
         visibility.isEnabled = editable; visibility.state = row.visible ? .on : .off
         if !editable, let locked { visibility.toolTip = text(locked); visibility.setAccessibilityHelp(text(locked)) }
-        visibility.setAccessibilityLabel(language == .english ? "Show \(row.name.english) in the Quota Widget and Cockpit" : "在额度挂件和驾驶舱显示 \(row.name.chinese)")
-        if editable { visibility.toolTip = language == .english ? "Show in the Quota Widget and cockpit (display only)" : "在额度挂件和驾驶舱显示（仅影响显示）" }
+        visibility.setAccessibilityLabel(language == .english ? "Show \(row.name.english) in the Quota Bar and Full Panel" : "在额度条和完整面板显示 \(row.name.chinese)")
+        if editable { visibility.toolTip = language == .english ? "Show in the Quota Bar and full panel (display only)" : "在额度条和完整面板显示（仅影响显示）" }
         let movable = Self.movableOrder(configuration.model) { configuration.lockedReason($0) != nil }
         let index = movable.firstIndex(of: row.id)
         let up = button(.init("↑", "↑"), id: "subscriptions.up." + row.id, enabled: editable && (index.map { $0 > 0 } ?? false)) { [handlers = configuration.handlers] in handlers.move(row.id, -1) }

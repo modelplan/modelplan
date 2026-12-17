@@ -40,14 +40,15 @@ test('D539: amber from the threshold or an early run-out, red at the line, used 
  assert.equal(levelOf(25),'low');assert.equal(levelOf(0),'low');assert.equal(levelOf(60,25,{drawing:true}),'low');
  assert.equal(levelOf(null),'none');
  const m=model([account('a',[win('5h',60,240,{trend:-1,runOutMin:120}),win('week',60,3000,{trend:-1,runOutMin:4000})],{forecast:{runOutMin:120}})],'zh-CN');
- assert.equal(m.cols[0].cells.first.level,'mid');assert.equal(m.cols[0].cells.second.level,'ok','an estimate after the reset is not amber');
+ // D667: the engine cell is red only when in use and projected to run out before its reset; an estimate after the reset is calm.
+ assert.equal(m.cols[0].cells.first.level,'low');assert.equal(m.cols[0].cells.second.level,'ok','an estimate after the reset is not coloured');
 });
 
 for(const [lang,reset,resetN,est,estN,lasts,lastsN] of [['zh-CN','4d14h 后重置','4d14h后','预计 2d16h 后用完','2d16h用完','',''],['en','resets in 4d14h','in 4d14h','est. out in 2d16h','out 2d16h','','']])
  test(`decision 1 (C26): two lines per cell, wide and narrow (${lang})`,()=>{
   const a=account('a',[win('5h',90,300,{lasts:true}),win('week',53,6600,{trend:-1,runOutMin:3840})],{forecast:{runOutMin:3840}});
   const wide=cellsOf(view([a],lang));
-  assert.deepEqual([wide[1].l1,wide[1].l2,wide[1].l2cls],[reset,est,'crit'],'line 1 reset (never coloured), line 2 the red estimate (D514)');
+  assert.deepEqual([wide[1].l1,wide[1].l2,wide[1].l2cls],[reset,est,'warn'],'line 1 reset (never coloured), line 2 the amber estimate (D514, D667)');
   assert.ok(!wide[0].l2,'D522: a window that lasts to its reset has an empty line 2');
   assert.doesNotMatch(wide[1].html,/qtxt ql1 (warn|crit)/,'the reset line is never coloured');
   const narrow=cellsOf(fiveCols(a,lang));
@@ -55,10 +56,11 @@ for(const [lang,reset,resetN,est,estN,lasts,lastsN] of [['zh-CN','4d14h 后重�
   assert.doesNotMatch(view([a],lang)+fiveCols(a,lang),/…/);
  });
 
-for(const [lang,usedUp,unread,fail] of [['zh-CN','已用完','读不到','读数过期·2h'],['en','used up','no reading','Stale·2h']])
- test(`used up, kept and lapsed readings (${lang})`,()=>{
+for(const [lang,back,unread,fail] of [['zh-CN','3h18后恢复','读不到','读数过期·2h'],['en','back in 3h18','no reading','Stale·2h']])
+ test(`used up (grey since D667), kept and lapsed readings (${lang})`,()=>{
   const used=cellsOf(view([account('a',[win('5h',0,198)])],lang))[0];
-  assert.equal(used.value,'0');assert.equal(used.l2,usedUp);assert.equal(used.l2cls,'crit');assert.match(used.l1,/3h18/);
+  // D667: 0 with an empty grey bar, line 1 says when it comes back in the neutral ink, no red line 2.
+  assert.equal(used.value,'0');assert.equal(used.l1,back);assert.ok(!used.l2);assert.match(used.html,/qcell lv-grey/);assert.doesNotMatch(used.html,/ crit"/);
   // §3.4: a kept reading keeps its numbers with 读数过期·2h; once its reset passes it lapses to -- 读不到, column kept.
   const kept=account('k',[win('5h',70,30),win('week',40,3000)],{state:'error-lastgood',ageMin:120});
   const [k5,kw]=cellsOf(view([kept],lang));
@@ -70,10 +72,10 @@ for(const [lang,usedUp,unread,fail] of [['zh-CN','已用完','读不到','读数
   assert.equal(cellsOf(view([noReset],lang))[0].value,'--','no reset time: lapses after 24 h');
  });
 
-test('C33: a cell names its extra window only under the 额外 heading; narrow moves the name to line 1 or the hover',()=>{
+test('C33 / D667: an extra cell always names its own window (the heading is a fixed 额外); narrow moves the name to line 1 or the hover',()=>{
  const mcp=(id,more={})=>account(id,[win('5h',90,60)],{extras:[{...win('month',100,21540),name:'MCP',named:true,period:'month',...more}]});
  const same=cellsOf(view([mcp('a'),mcp('b')],'zh-CN')).filter(c=>c.row==='other');
- assert.ok(same.every(c=>!c.l1.includes('MCP')),'the heading names it once');
+ assert.ok(same.every(c=>c.l1.includes('MCP')),'D667: the heading is always 额外, so the cell names MCP even when every column agrees');
  const mixed=[mcp('a'),account('b',[win('5h',90,60)],{extras:[{...win('week',64,3000),name:'Opus',named:true,period:'week'}]})];
  const wide=cellsOf(view(mixed,'zh-CN')).filter(c=>c.row==='other');
  assert.equal(wide[0].l1,'MCP 14d23h 后重置');assert.match(wide[0].html,/MCP · 每月额度/);

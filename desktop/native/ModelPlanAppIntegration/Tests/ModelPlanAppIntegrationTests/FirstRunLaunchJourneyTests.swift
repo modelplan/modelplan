@@ -54,7 +54,7 @@ private actor LaunchEngine: EngineClient {
 }
 
 /// First run v1 (owner OK 2026-11-12, D216; FR-9-09/10/11/12): the guide window comes first, the reader fills it in,
-/// Done is the one consent, and the Quota Widget, the cockpit prewarm and the menu bar follow the setup state.
+/// Done is the one consent, and the Quota Gauges, the cockpit prewarm and the menu bar follow the setup state.
 /// Every test goes through the normal entry (`EngineRowsEntry.make`, `beginSetupAtLaunch`, the real first-run window).
 @MainActor final class FirstRunLaunchJourneyTests: XCTestCase {
     private func captures() -> URL {
@@ -83,7 +83,8 @@ private actor LaunchEngine: EngineClient {
     }
     private struct Launch { let app: EngineDockMenuApplication; let engine: LaunchEngine; let profile: URL }
     private func make(profile: URL? = nil, tools: Bool = true, holdRows: Bool = false, failStart: Bool = false, emptyRows: Bool = false,
-                      present: Set<String> = ["/h/.codex"], locale: String = "en-US") async throws -> Launch {
+                      present: Set<String> = ["/h/.codex"], locale: String = "en-US",
+                      recoveryNotices: (@MainActor (SettingsRecoveryNotice.Message) -> Void)? = nil) async throws -> Launch {
         let profile = profile ?? FileManager.default.temporaryDirectory.appendingPathComponent("first-run-launch-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: profile) }
         let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: [locale])
@@ -97,6 +98,7 @@ private actor LaunchEngine: EngineClient {
                 holder.engine = value; return value
             }, activateSettings: {})
         app.firstRunPresence = FirstRunPresenceDetector(home: "/h", searchDirectories: []) { present.contains($0) }
+        if let recoveryNotices { app.presentSettingsRecoveryNotice = recoveryNotices }
         await app.prepare()
         addTeardownBlock { @MainActor in
             for window in self.firstRunWindows() { window.close() }
@@ -143,13 +145,13 @@ private actor LaunchEngine: EngineClient {
         // The reader starts behind the window; the window and the page stay as they are, and the widget stays away.
         startLifecycle(app)
         XCTAssertEqual(firstRunWindows().count, 1, "the launch's own withdrawal does not hide the guide")
-        XCTAssertNil(app.composition.dock.edgePresentation?.paintedFrame, "no Quota Widget before Done")
+        XCTAssertNil(app.composition.dock.edgePresentation?.paintedFrame, "no Quota Gauges before Done")
         await launch.engine.release()
         try await wait { !app.lifecyclePaused && app.scopeConsentEntry.controller.facts != nil }
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertEqual(firstRunWindows().count, 1, "the reader's arrival does not re-prepare the page")
         XCTAssertTrue(done.isEnabled, "Done opens at the handshake")
-        XCTAssertNil(app.composition.dock.edgePresentation?.paintedFrame, "still no Quota Widget: it waits for Done")
+        XCTAssertNil(app.composition.dock.edgePresentation?.paintedFrame, "still no Quota Gauges: it waits for Done")
         // Done saves the one consent, closes the window and brings the widget, with data.
         done.performClick(nil)
         try await wait { !app.setupActive }
@@ -157,6 +159,28 @@ private actor LaunchEngine: EngineClient {
         XCTAssertNil(app.pendingFirstWidget)
         let grants = await launch.engine.recordedGrants()
         XCTAssertEqual(grants.count, 1, "Done is the one consent request")
+    }
+
+    /// SWIFT-03 (invariant: an unreadable settings document never puts an existing installation back into first run).
+    /// The launch restores defaults, shows one notice naming the kept original, and neither the guide nor the
+    /// setting-up state comes back, so the Quota Gauges and the cockpit are not held.
+    func testDamagedSettingsShowOneRecoveryNoticeAndNoFirstRun() async throws {
+        let profile = FileManager.default.temporaryDirectory.appendingPathComponent("first-run-damaged-" + UUID().uuidString)
+        let folder = profile.appendingPathComponent("ModelPlan", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let damaged = Data(#"{"schemaVersion":99,"settings":{},"core":{}}"#.utf8)
+        try damaged.write(to: folder.appendingPathComponent("settings.json"))
+        final class Notices { var shown: [SettingsRecoveryNotice.Message] = [] }
+        let notices = Notices()
+        let launch = try await make(profile: profile, recoveryNotices: { notices.shown.append($0) })
+        let app = launch.app
+        await app.beginSetupAtLaunch()
+        XCTAssertFalse(app.setupActive, "an existing profile is not set up again")
+        XCTAssertTrue(firstRunWindows().isEmpty, "no first-run guide")
+        XCTAssertEqual(notices.shown.count, 1, "the reset is shown once")
+        let reveal = try XCTUnwrap(notices.shown.first?.reveal)
+        XCTAssertEqual(reveal.deletingLastPathComponent().standardizedFileURL.path, folder.standardizedFileURL.path)
+        XCTAssertEqual(try Data(contentsOf: reveal), damaged, "the notice points at the kept original")
     }
 
     func testReaderThatNeverStartsKeepsTheWindowWithReasonAndRetry() async throws {

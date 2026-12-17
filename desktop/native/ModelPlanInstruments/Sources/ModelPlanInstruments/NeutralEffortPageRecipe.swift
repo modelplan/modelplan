@@ -3,7 +3,7 @@ import AppKit
 
 @MainActor enum NeutralEffortPageRecipe {
     static func make(_ p:EffortPageSnapshot,in area:CGRect)->(commands:[EngineDrawingCommand],regions:[MainScreenHitRegion],list:MainScreenListRecipe?) {
-        let fg=EngineInk(NSColor.labelColor),muted=EngineInk(NSColor.secondaryLabelColor),rule=EngineInk(NSColor.separatorColor),gold=EngineInk(NSColor.systemYellow)
+        let fg=EngineInk(NSColor.labelColor),muted=EngineInk(NSColor.secondaryLabelColor),rule=EngineInk(NSColor.separatorColor),gold=EngineInk(UIToken.star)
         let zh=p.language == .chinese
         func help(_ model:EffortPageModel,_ point:EffortPagePoint)->HelpExplanation {
             let value=[model.name,model.badge,model.availability,point.label,(zh ? "能力 ":"Ability ")+SubscriptionNowSnapshot.number(point.ability),

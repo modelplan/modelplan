@@ -12,7 +12,8 @@ enum MenuAlertLine {
         var worst: (alert: DockCardAlert, name: String)?
         for input in content.snapshot.inputs {
             let runOuts = content.snapshot.presentationRows[input.id]?.runOutTimes ?? [:]
-            guard let alert = DockCardAlertRule.alert(input: input, runOutTimes: runOuts, redBelow: redBelow, yellowBelow: yellowBelow, now: now) else { continue }
+            let full = content.snapshot.presentationRows[input.id]?.fullWindowIDs ?? []
+            guard let alert = DockCardAlertRule.alert(input: input, runOutTimes: runOuts, fullWindowIDs: full, redBelow: redBelow, yellowBelow: yellowBelow, now: now) else { continue }
             if let current = worst?.alert,
                current.severity != alert.severity ? current.severity > alert.severity : current.remaining <= alert.remaining { continue }
             worst = (alert, input.duplicateDisplayName)

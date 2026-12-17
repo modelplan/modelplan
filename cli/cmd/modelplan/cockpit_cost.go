@@ -22,10 +22,12 @@ type publicationPricer struct {
 	pub  digest.Digest
 	ids  map[[2]string]string
 	asOf string
+	// windows are the publication's multiplier windows; DeepSeek's off-peak discount is read from them (D543).
+	windows []digest.MultiplierWindow
 }
 
-func newPublicationPricer(models []digest.Model, tiers []digest.SpeedTier) *publicationPricer {
-	return &publicationPricer{pub: digest.Digest{Models: models, Speed: tiers}, ids: map[[2]string]string{}}
+func newPublicationPricer(models []digest.Model, tiers []digest.SpeedTier, windows ...digest.MultiplierWindow) *publicationPricer {
+	return &publicationPricer{pub: digest.Digest{Models: models, Speed: tiers}, ids: map[[2]string]string{}, windows: windows}
 }
 
 func (p *publicationPricer) id(source, model string) string {
@@ -40,10 +42,11 @@ func (p *publicationPricer) id(source, model string) string {
 
 func (p *publicationPricer) price(source, model string) (string, *digest.Price) {
 	id := p.id(source, model)
-	if id == "unknown" {
+	m := p.pub.Model(id)
+	if id == "unknown" || m == nil || len(m.PricesByProvider) != 0 || source == "zcode" && m.DeveloperID == "zhipuai" {
 		return id, nil
 	}
-	return id, p.pub.Price(id)
+	return id, m.Price
 }
 
 func (p *publicationPricer) used(price *digest.Price) {
@@ -72,8 +75,61 @@ func (p *publicationPricer) Request(source, model, tier string, b tokenacct.Buck
 	return usd, ok
 }
 
+// RequestAt prices a DeepSeek request by its time: the published peak price, times the published off-peak
+// multiplier when the request falls inside an off-peak window. The price is the publication's own when it
+// carries one, else the dated fallback table (cost.DeepSeekFallbackPrice). Other models price as Request.
+func (p *publicationPricer) RequestAt(source, model, tier string, at time.Time, b tokenacct.Buckets) (float64, bool) {
+	id, price := p.price(source, model)
+	if price != nil {
+		if m := p.pub.Model(id); m == nil || m.DeveloperID != cost.DeepSeekDeveloper {
+			return p.Request(source, model, tier, b)
+		}
+		price = cost.WithDeepSeekCacheWrite(price)
+	} else if price = cost.DeepSeekFallbackPrice(model); price == nil {
+		return p.Request(source, model, tier, b)
+	}
+	multiplier := 1.0
+	if m, ok := cost.OffPeakMultiplier(p.windows, at); ok {
+		multiplier = m
+	}
+	if tier != "" {
+		m := p.pub.APIPriceMultiplier(id, source, tier)
+		if m == nil {
+			return 0, false
+		}
+		multiplier *= *m
+	}
+	usd, ok := cost.Request(price, b, multiplier)
+	if ok {
+		p.used(price)
+	}
+	return usd, ok
+}
+
+// TimeSensitive: a DeepSeek model, published or priced by the dated fallback table, whose price follows the off-peak hours.
+func (p *publicationPricer) TimeSensitive(source, model string) bool {
+	id, price := p.price(source, model)
+	if price != nil {
+		m := p.pub.Model(id)
+		return m != nil && m.DeveloperID == cost.DeepSeekDeveloper
+	}
+	return cost.DeepSeekFallbackPrice(model) != nil
+}
+
 func (p *publicationPricer) Aggregate(source, model string, b tokenacct.Buckets) (float64, bool, bool) {
 	_, price := p.price(source, model)
+	return p.aggregate(price, b)
+}
+
+func (p *publicationPricer) AggregateForProvider(source, model, provider string, b tokenacct.Buckets) (float64, bool, bool) {
+	m := p.pub.Model(p.id(source, model))
+	if m == nil || source != "zcode" || (provider != "zai" && provider != "zhipuai") {
+		return 0, false, false
+	}
+	return p.aggregate(m.PricesByProvider[provider], b)
+}
+
+func (p *publicationPricer) aggregate(price *digest.Price, b tokenacct.Buckets) (float64, bool, bool) {
 	usd, ok, approximate := cost.Aggregate(price, b)
 	if ok {
 		p.used(price)
@@ -83,7 +139,7 @@ func (p *publicationPricer) Aggregate(source, model string, b tokenacct.Buckets)
 
 func publishesPrices(models []digest.Model) bool {
 	for _, m := range models {
-		if m.Price != nil {
+		if m.Price != nil || len(m.PricesByProvider) != 0 {
 			return true
 		}
 	}
@@ -98,17 +154,21 @@ const (
 
 // cockpitCost is the negotiated history's ≈cost section, or nil when the publication carries
 // no prices. Only admitted sources count; days and hours are the ledgers' own local ones.
-func cockpitCost(perf speed.PerfView, allowed map[string]bool, models []digest.Model, tiers []digest.SpeedTier, now time.Time) *wire.CockpitCost {
+func cockpitCost(perf speed.PerfView, allowed map[string]bool, models []digest.Model, tiers []digest.SpeedTier, now time.Time, windows ...digest.MultiplierWindow) *wire.CockpitCost {
 	if !publishesPrices(models) {
 		return nil
 	}
-	pricer := newPublicationPricer(models, tiers)
+	pricer := newPublicationPricer(models, tiers, windows...)
 	rows := perf.Costs(pricer)
 	n := now.Local()
 	y, m, d := n.Date()
 	today := n.Format("2006-01-02")
 	from7 := time.Date(y, m, d-6, 12, 0, 0, 0, time.Local).Format("2006-01-02")
 	from30 := time.Date(y, m, d-(cockpitCostDays-1), 12, 0, 0, 0, time.Local).Format("2006-01-02")
+	dayIndex := make(map[string]int, cockpitCostDays)
+	for i := range cockpitCostDays {
+		dayIndex[time.Date(y, m, d-(cockpitCostDays-1)+i, 12, 0, 0, 0, time.Local).Format("2006-01-02")] = i
+	}
 	hourFrom := now.Add(-cockpitCostHours * time.Hour)
 
 	type bucketKey struct{ at, source string }
@@ -126,21 +186,32 @@ func cockpitCost(perf speed.PerfView, allowed map[string]bool, models []digest.M
 	}
 	type modelKey struct{ model, source string }
 	ranges := [3]map[modelKey]*wire.CockpitModelCost{{}, {}, {}}
+	hourlyModels := map[modelKey][]int64{}
 	for _, r := range rows {
 		if !allowed[r.Source] || r.Day < from30 || r.Day > today {
 			continue
 		}
+		k := modelKey{pricer.id(r.Source, r.Model), r.Source}
+		tokens := r.PricedTokens + r.UnpricedTokens
 		if r.Hour != "" {
 			// The last 48 local hours: an hour starting after now−48h and not after now.
 			if at, err := time.Parse(time.RFC3339, r.Hour); err == nil && at.After(hourFrom) && !at.After(now) {
 				addBucket(hours, bucketKey{r.Hour, r.Source}, r)
+				local := at.In(time.Local)
+				if local.Format("2006-01-02") == today {
+					trend := hourlyModels[k]
+					if trend == nil {
+						trend = make([]int64, 24)
+						hourlyModels[k] = trend
+					}
+					trend[local.Hour()] += tokens
+				}
 			}
 		}
 		if r.HourOnly {
 			continue // already in that day's row
 		}
 		addBucket(days, bucketKey{r.Day, r.Source}, r)
-		k := modelKey{pricer.id(r.Source, r.Model), r.Source}
 		for i, from := range [3]string{today, from7, from30} {
 			if r.Day < from {
 				continue
@@ -149,6 +220,12 @@ func cockpitCost(perf speed.PerfView, allowed map[string]bool, models []digest.M
 			if c == nil {
 				c = &wire.CockpitModelCost{Model: k.model, Source: k.source}
 				ranges[i][k] = c
+				if i != 0 {
+					c.Trend = make([]int64, [3]int{0, 7, cockpitCostDays}[i])
+				}
+			}
+			if i != 0 {
+				c.Trend[dayIndex[r.Day]-(cockpitCostDays-len(c.Trend))] += tokens
 			}
 			if r.PricedTokens > 0 {
 				usd := r.USD
@@ -161,6 +238,9 @@ func cockpitCost(perf speed.PerfView, allowed map[string]bool, models []digest.M
 			c.UnpricedTokens += r.UnpricedTokens
 			c.Approximate = c.Approximate || r.Approximate
 		}
+	}
+	for k, c := range ranges[0] {
+		c.Trend = hourlyModels[k]
 	}
 	out := &wire.CockpitCost{Basis: "api-list-price", Currency: "USD", Daily: costBuckets(days, 480), Hourly: costBuckets(hours, 384)}
 	if pricer.asOf != "" {

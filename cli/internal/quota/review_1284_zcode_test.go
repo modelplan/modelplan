@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -37,7 +38,17 @@ func review1284Edit(t *testing.T, dir, name string, edit func(map[string]any)) {
 	if err := os.WriteFile(path, out, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// The projection's memo keys a file by size, mtime and mode. An edit that keeps the size (one
+	// subject swapped for another of the same length) inside one filesystem timestamp tick (coarse,
+	// ~4 ms on Linux, so it depends on machine load) would look unchanged. Give every edit its own
+	// mtime, as ZCode's real rewrites have.
+	mtime := time.Unix(1_700_000_000+review1284Mtime.Add(1), 0)
+	if err := os.Chtimes(path, mtime, mtime); err != nil {
+		t.Fatal(err)
+	}
 }
+
+var review1284Mtime atomic.Int64
 
 func review1284Shown(t *testing.T, cache string, at time.Time) bool {
 	t.Helper()
@@ -296,12 +307,12 @@ func TestReview1284ReadOfAnotherAccountIsRejected(t *testing.T) {
 	if code != "" {
 		t.Fatalf("read: %s", code)
 	}
-	if gen, same := g.ConfigSource.Resolved(login); same || gen == "" {
+	if gen, _, same := g.ConfigSource.Resolved(login); same || gen == "" {
 		t.Fatalf("a read of account B was accepted for a grant built for A (gen %q)", gen)
 	}
 	writeZCodeLogin(t, home, zcodeFixture{family: "zai", kind: "individual-coding-plan", accountKey: true})
 	login, _ = readZCodeLogin(context.Background(), dir, keychain, time.Now())
-	if _, same := g.ConfigSource.Resolved(login); !same {
+	if _, _, same := g.ConfigSource.Resolved(login); !same {
 		t.Fatal("a read of the admitted account was rejected")
 	}
 }

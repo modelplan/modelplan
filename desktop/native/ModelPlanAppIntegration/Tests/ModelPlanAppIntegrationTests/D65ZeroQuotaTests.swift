@@ -40,13 +40,14 @@ private actor D65Engine: EngineClient {
     func hide() {}
 }
 
-/// D65 (owner 11-08, option B): a window at 0 % draws its ring track in dark red, tints the nozzle face
-/// light red and dims the vendor mark; the card adds "5-hour quota used up · resets in 3h 18m"
+/// D65 (owner 11-08, option B), re-graded by D667 (owner 2026-12-09): a window at 0 % draws its ring track dimmed
+/// (a faint neutral, no red), shades the nozzle face (no red tint) and dims the vendor mark, and its centre says when it
+/// comes back instead of a red 0 %; the card adds "5-hour quota used up · resets in 3h 18m"
 /// (5 小时额度已用完 · 3 小时 18 分后重置). Reference: handoffs/shared/zero-quota-options-1108.md and
 /// evidence/zero-quota-options @ 7de7acaa (the option B overlay this ports: track #9c3427 .95,
 /// face #df604c .20, mark #0b0f13 .45).
 @MainActor final class D65ZeroQuotaTests: XCTestCase {
-    private let base = Date()
+    private let base = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
 
     /// Two OpenAI rows with the same vendor mark: 5-hour at 0 % and at 1 %, weekly 76 % for both.
     private func rows() throws -> WireRowsSnapshot {
@@ -103,14 +104,14 @@ private actor D65Engine: EngineClient {
         app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(), displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
         let view = app.composition.dock.dockView
         for _ in 0..<1000 {
-            if !app.lifecyclePaused, view.presentedReadingsForChecks.count == 2, view.presentedImageForChecks != nil { break }
+            if !app.lifecyclePaused, view.presentedReadingsForChecks.count == 2 { break }
             try await Task.sleep(for: .milliseconds(10))
         }
         return (app, view)
     }
 
     /// The nozzle as painted: the empty station against the 1 % station, same vendor, same weekly (outer) ring.
-    func testD65EmptyWindowDrawsRedTrackRedFaceAndDimmedMark() async throws {
+    func testD667EmptyWindowDrawsDimNeutralTrackShadedFaceDimmedMarkAndRestoreText() async throws {
         let (app, view) = try await launch()
         let skin = try XCTUnwrap(view.presentedSkinForChecks), image = try XCTUnwrap(view.presentedImageForChecks)
         let ids = Dictionary(uniqueKeysWithValues: view.presentedReadingsForChecks.map { ($0.value.name, $0.key) })
@@ -135,14 +136,18 @@ private actor D65Engine: EngineClient {
         }
         // Track: the inner (5-hour, D399) ring at 6 o'clock (no arc there at 0 % or 1 %; the weekly outer ring is 76 %).
         let track = { (s: DockStationRecipe) in rgb(CGPoint(x: s.centre.x, y: s.centre.y + s.inner.radius)) }
-        let redTrack = track(empty), plainTrack = track(one)
-        XCTAssertGreaterThan(redTrack[0] - redTrack[1], 60, "the empty ring's track is dark red: \(redTrack)")
+        let dimTrack = track(empty), plainTrack = track(one)
+        XCTAssertLessThan(abs(dimTrack[0] - dimTrack[1]), 12, "D667: the empty ring's track is a neutral, not red: \(dimTrack)")
         XCTAssertLessThan(abs(plainTrack[0] - plainTrack[1]), 25, "a 1 % ring keeps its neutral track: \(plainTrack)")
-        XCTAssertEqual(redTrack[0], 156 * 0.95 + plainTrack[0] * 0.05, accuracy: 18, "track ink #9c3427")
+        XCTAssertLessThanOrEqual(dimTrack.reduce(0, +), plainTrack.reduce(0, +) + 6, "D667: the empty ring's track is dimmed: \(dimTrack) vs \(plainTrack)")
         // Face: between the mark and the case, on the left (no notch there).
         let faceRect = { (s: DockStationRecipe) in CGRect(x: s.centre.x - s.caseInnerRadius * 0.8, y: s.centre.y - 1, width: 2, height: 2) }
-        let redFace = mean(faceRect(empty)), plainFace = mean(faceRect(one))
-        XCTAssertGreaterThan((redFace[0] - redFace[1]) - (plainFace[0] - plainFace[1]), 8, "the face is tinted red: \(redFace) vs \(plainFace)")
+        let dimFace = mean(faceRect(empty)), plainFace = mean(faceRect(one))
+        XCTAssertLessThan(abs((dimFace[0] - dimFace[1]) - (plainFace[0] - plainFace[1])), 8, "D667: the face is not tinted red: \(dimFace) vs \(plainFace)")
+        XCTAssertLessThan(dimFace.reduce(0, +), plainFace.reduce(0, +), "D667: the face is shaded (dimmed): \(dimFace) vs \(plainFace)")
+        // D667: the centre says when the 5-hour window comes back (198 min: "in 3h"), never a red 0 %.
+        XCTAssertEqual(view.presentedReadingsForChecks[try XCTUnwrap(ids["Codex empty"])]?.restoreReadout, "in 3h")
+        XCTAssertNil(view.presentedReadingsForChecks[try XCTUnwrap(ids["Codex one"])]?.restoreReadout, "a 1 % ring keeps its number")
         // Mark: the glyph box is darker than the same mark at 1 %.
         let markLight = { (v: [Double]) in v.reduce(0, +) / 3 }
         let dim = markLight(mean(empty.glyphRect)), lit = markLight(mean(one.glyphRect))
@@ -157,42 +162,24 @@ private actor D65Engine: EngineClient {
         _ = app
     }
 
-    /// The card's plain line, from the normal entry, for the empty window only, and its Chinese pair.
+    /// The normal-entry TE card states exhaustion and the reset in both languages.
     func testD65CardSaysTheWindowIsUsedUpAndWhenItResets() async throws {
-        let (app, view) = try await launch()
-        let ids = Dictionary(uniqueKeysWithValues: view.presentedReadingsForChecks.map { ($0.value.name, $0.key) })
-        let card = try XCTUnwrap(app.composition.dock.cardContent(for: try XCTUnwrap(ids["Codex empty"]), at: base))
-        // D514 (owner 2026-11-30): the card has no bottom alert sentence; a used-up window is said once, by D65's own
-        // red "usedUp:" line (with its reset).
-        XCTAssertTrue(card.rows.filter { $0.id.hasPrefix("usedUp:") }.count == 1, "the D65 line says it, once")
-        XCTAssertFalse(card.rows.contains { $0.kind == .alert }, "D514: no bottom alert line on the card")
-        let footer = try XCTUnwrap(card.rows.first { $0.id.hasPrefix("usedUp:") })
-        XCTAssertEqual(footer.kind, .event)
-        XCTAssertEqual(footer.tone, .critical)
-        let other = try XCTUnwrap(app.composition.dock.cardContent(for: try XCTUnwrap(ids["Codex one"]), at: base))
-        XCTAssertFalse(other.rows.contains { $0.id.hasPrefix("usedUp:") }, "a 1 % window is not used up")
-        XCTAssertFalse(other.rows.contains { $0.value.contains("used up") }, "a 1 % window says nothing about used up")
-        XCTAssertEqual(EngineRowsText.quotaUsedUp(period: .fiveHour, label: "5h", resetMinutes: 198).chinese, "5小时额度已用完 · 3 小时 18 分后重置")
-        XCTAssertEqual(EngineRowsText.quotaUsedUp(period: .week, label: "week", resetMinutes: 2 * 1440 + 300).english, "Weekly quota used up · resets in 2d 5h")
-        XCTAssertEqual(EngineRowsText.quotaUsedUp(period: .fiveHour, label: "5h", resetMinutes: nil).chinese, "5小时额度已用完")
-
-        // Laid out under the readout window, the plate's full width, 6 pt below it (prototype .cd-events p).
-        let view2 = DockCardView(frame: .zero)
-        var style = StaticDockPreviewHost.prototypeCardStyle; style.showsActions = false
-        try view2.apply(card, style: style)
-        let line = try XCTUnwrap(view2.subviews.first { $0.accessibilityLabel() == footer.value })
-        let readings = view2.subviews.filter { $0 !== line && $0.accessibilityRole() == .group && $0.accessibilityLabel()?.contains("·") == true }
-        let bottom = try XCTUnwrap(readings.map(\.frame.maxY).max())
-        XCTAssertGreaterThanOrEqual(line.frame.minY, bottom + 6, "below the readout")
-        XCTAssertEqual(line.frame.width, style.width - 2 * style.padding, accuracy: 0.01)
-        let root = ProcessInfo.processInfo.environment["RUNNER_TEMP"].map { URL(fileURLWithPath: $0, isDirectory: true) } ?? FileManager.default.temporaryDirectory
-        let out = root.appendingPathComponent("dock-instrument-checks/dock-visual/d65", isDirectory: true)
-        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
-        view2.appearance = NSAppearance(named: .darkAqua)
-        if let rep = view2.bitmapImageRepForCachingDisplay(in: view2.bounds) {
-            view2.cacheDisplay(in: view2.bounds, to: rep)
-            try rep.representation(using: .png, properties: [:])?.write(to: out.appendingPathComponent("after-card-empty-en.png"))
+        for (language, conclusion, recovery) in [
+            (SettingsLanguage.english, "Used up", "in 3h 18m"),
+            (.chinese, "额度用完", "3时18分后"),
+        ] {
+            let (app, view) = try await launch(language: language)
+            let ids = Dictionary(uniqueKeysWithValues: view.presentedReadingsForChecks.map { ($0.value.name, $0.key) })
+            let dock = app.composition.dock
+            let empty = try XCTUnwrap(ids["Codex empty"])
+            let card = try XCTUnwrap(dock.cardContent(for: empty, at: base))
+            XCTAssertEqual(card.rows.first?.id, "te.conclusion")
+            XCTAssertEqual(card.rows.filter { $0.value == conclusion }.count, 1)
+            XCTAssertEqual(card.rows.first { $0.id == "te.basis" }?.value, recovery)
+            XCTAssertFalse(card.rows.contains { $0.kind == .alert })
+            XCTAssertEqual(card.rows.first { $0.id == "te.availability" }?.availability?.usableThrough, 0)
+            let other = try XCTUnwrap(dock.cardContent(for: try XCTUnwrap(ids["Codex one"]), at: base))
+            XCTAssertFalse(other.rows.contains { $0.value == conclusion })
         }
-        view2.dispose()
     }
 }

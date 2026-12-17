@@ -4,9 +4,10 @@
 // windows (cockpitPeaksV1, #739), announced resets are the publication's reset events, banked resets and the user's own
 // 5 h / weekly resets come from the local quota readings, all inside the `display` data the native host already sends.
 import type {WireCockpitData} from '../generated/wire.js';
+import {UI_TOKEN} from './ui-tokens.js';
 import {cockpitMembers} from './members.js';
 import {memberColours} from './session-binding.js';
-import {currentWindow} from './prototype-data-adapter.js';
+import {currentWindow,isAPIAccount} from './prototype-data-adapter.js';
 import {exact,record} from './schema.js';
 import {newsLive} from './news-clock.js';
 import {withoutConfirmedAnnouncements} from './reset-events.js';
@@ -111,7 +112,7 @@ export function calendarFromCockpit(data:WireCockpitData,now:number,bounded=true
  // the whole display (macrev2-1291-7), so the band's last bank still has its strip.
  const members=bounded?cockpitMembers(data).slice(0,LIMITS.subs):cockpitMembers(data);
  const colours=memberColours(members);
- const subs:CalendarSub[]=members.map(m=>({abbr:abbreviation(m.row.id,m.row.vendorKey,m.row.name.en),colour:colours.get(m.key)??'#c6ccd4',name:{en:label(m.row.name.en,m.row.id),zh:label(m.row.name.zh,m.row.id)}}));
+ const subs:CalendarSub[]=members.map(m=>({abbr:abbreviation(m.row.id,m.row.vendorKey,m.row.name.en),colour:colours.get(m.key)??UI_TOKEN.ink2,name:{en:label(m.row.name.en,m.row.id),zh:label(m.row.name.zh,m.row.id)}}));
  // A published peak is plan-wide for its row: every subscription on that row has it (two ZCode accounts share one window),
  // not only the first (macrev2-1291-4).
  const subsOfRow=(rowId:string)=>members.flatMap((m,i)=>m.row.id===rowId?[i]:[]);
@@ -126,7 +127,8 @@ export function calendarFromCockpit(data:WireCockpitData,now:number,bounded=true
  }
  // The user's own resets: the next reset of each current 5-hour (session) and weekly window.
  const resets:CalendarReset[]=[];
- members.forEach((m,sub)=>{for(const w of m.account.windows){
+ // D544: an API account never has a reset (its windows are empty by contract; this guard keeps it so on the page).
+ members.forEach((m,sub)=>{if(isAPIAccount(m.account))return;for(const w of m.account.windows){
   if(w.role!=='session'&&w.role!=='weekly'||w.modelScope||!currentWindow(m.account,w,now))continue;
   const at=ms(w.resetsAt);if(at===null||at<=now)continue;
   const kind=w.role==='session'?'5h':'week';if(!resets.some(r=>r.sub===sub&&r.kind===kind&&r.at===at))resets.push({sub,at,kind});
@@ -134,13 +136,14 @@ export function calendarFromCockpit(data:WireCockpitData,now:number,bounded=true
  const spans:CalendarSpan[]=[];
  // Reset cards: personal facts, joined only through a verified subscription reference (as the alert list does).
  members.forEach((m,sub)=>{
+  if(isAPIAccount(m.account))return;
   const facts=cardFacts(data,m,now);if(!facts)return;
   spans.push({sub,kind:'cards',from:now,to:facts.expiries[0]??null,count:facts.count});
  });
  // Announced (or confirmed) public resets for the user's rows, still current.
  for(const e of withoutConfirmedAnnouncements(data.details?.resetEvents??[])){
   // A plan-scoped announcement belongs to that plan's subscription only (as the alert list and the key dot join it).
-  const found=members.findIndex(m=>m.row.id===e.rowId&&(!e.planIds?.length||e.planIds.includes(m.account.plan.id))),sub=found<0?null:found;
+  const found=members.findIndex(m=>m.row.id===e.rowId&&!isAPIAccount(m.account)&&(!e.planIds?.length||e.planIds.includes(m.account.plan.id))),sub=found<0?null:found;
   const published=ms(e.publishedAt),expires=ms(e.expiresAt);
   if(sub===null||published===null||expires===null||expires<=now)continue;
   const at=effectiveAt(e.schedule);

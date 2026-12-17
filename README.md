@@ -196,7 +196,7 @@ Never. It advises; you switch. Trying an effort on a fader is a local comparison
 | | Directory | What it is |
 | --- | --- | --- |
 | **Mac app** | [`desktop/`](desktop/) | The menu bar cockpit, quota widget and calendar |
-| Claude Code plugin | [`claude-code/`](claude-code/) | The Skill, `/modelplan:*` commands, an optional status line and a prompt hook with quota hints |
+| Claude Code plugin | [`claude-code/`](claude-code/) | The Skill, `/modelplan:*` commands, an optional status line and a prompt hook that shows you new hints and gives Claude a factual line only when a window will not last to its reset |
 | Codex plugin | [`codex/`](codex/) | The Skill and a GPT effort dashboard with your Codex quota and public reset notices |
 | Skill | [`skills/model-plan/`](skills/model-plan/) | Model and effort choice for any agent with Skills |
 | `modelplan` CLI | [`cli/`](cli/) | The shared engine: publication reader, quota readers, local history |

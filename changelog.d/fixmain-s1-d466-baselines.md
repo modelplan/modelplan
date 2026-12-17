@@ -1,1 +1,0 @@
-Dock regression baselines native-28 and native-29 now show the owner-approved widget changes: no amber reserve or forecast dots, and a quota ring is amber only when the estimate runs out before the reset (D466, D474).

@@ -2,6 +2,7 @@
 // each macOS/Linux archive, from the release's checksums.txt), including bundled Skill copies, and moves
 // the plugins' own versions up when the pin changes, so that plugin updates carry it to users.
 //   node scripts/pin-cli.mjs v0.5.10   pin that release
+//   node scripts/pin-cli.mjs v0.5.10 --native   also pin the packaged native helper and generate its identity
 //   node scripts/pin-cli.mjs --check   the pins agree and match the release's checksums, and a pin
 //                                      changed since HEAD^1 came with new plugin versions (CI)
 import { execFileSync } from "node:child_process";
@@ -31,8 +32,10 @@ async function pinFor(tag) {
 // One asset per line, so the hooks' POSIX sh can read it with sed.
 const render = p => `{\n  "version": "${p.version}",\n  "release": "${p.release}",\n  "sha256": {\n${keys.map(k => `    "${k}": "${p.sha256[k]}"`).join(",\n")}\n  }\n}\n`;
 
-const arg = process.argv[2];
-if (arg === "--check") {
+const nativePin = "desktop/native/consent-cli-pin.json";
+const nativeTools = "desktop/native/tools";
+const [arg, option, extra] = process.argv.slice(2);
+if (arg === "--check" && option === undefined) {
   const pins = await Promise.all(targets.map(t => readFile(path.join(root, t), "utf8")));
   if (new Set(pins).size !== 1) throw Error("the plugins and Skill pin different CLI releases");
   const pin = JSON.parse(pins[0]);
@@ -42,13 +45,25 @@ if (arg === "--check") {
   const missed = missedBumps(JSON.parse(base(targets[0])).version, pin.version, pluginVersions(base), pluginVersions(f => readFileSync(path.join(root, f), "utf8")));
   if (missed.length) throw Error(`the CLI pin moved to v${pin.version} but these keep their version, so plugin updates would not deliver it: ${missed.join(", ")}`);
   console.log(`CLI pin v${pin.version} matches its release`);
-} else if (/^v\d+\.\d+\.\d+$/.test(arg ?? "")) {
-  const text = render(await pinFor(arg));
+} else if (/^v\d+\.\d+\.\d+$/.test(arg ?? "") && (option === undefined || option === "--native") && extra === undefined) {
+  const pin = await pinFor(arg);
+  const text = render(pin);
+  const native = option === "--native" ? {
+    ...pin,
+    sourceSHA256ByArchitecture: JSON.parse(execFileSync("python3", [`${nativeTools}/distribution/cli-pin-source-hashes.py`], {
+      cwd: root, input: text, encoding: "utf8",
+    })),
+  } : null;
   const moved = JSON.parse(await readFile(path.join(root, targets[0]), "utf8")).version !== arg.slice(1);
   for (const t of targets) await writeFile(path.join(root, t), text);
   if (moved) await bumpPlugins(root);
+  if (native) {
+    await writeFile(path.join(root, nativePin), JSON.stringify(native, null, 2) + "\n");
+    execFileSync("python3", [`${nativeTools}/generate-consent-cli-identity.py`], { cwd: root, stdio: "inherit" });
+    console.log(`pinned ${arg} in ${nativePin} and regenerated the native identity`);
+  }
   console.log(`pinned ${arg} in ${targets.join(", ")}${moved ? "; plugin versions moved up" : ""}`);
 } else {
-  console.error("usage: node scripts/pin-cli.mjs vX.Y.Z | --check");
+  console.error("usage: node scripts/pin-cli.mjs vX.Y.Z [--native] | --check");
   process.exit(2);
 }

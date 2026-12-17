@@ -55,7 +55,7 @@ test('D391 an unticked subscription\'s models show in no cockpit model view, liv
  for(const row of await page.locator('.pg-tune .md-row').all())await expect(row).not.toContainText('GLM');
  await expect(page.locator('.pg-tune .md-row .md-n').first()).toHaveText('Synthetic used');
  // Outside the session tape no text names the unticked subscription's models.
- const texts=await page.locator('#cockpit').evaluate(root=>[...root.querySelectorAll('*')].filter(e=>!e.closest('.ck-tape')&&e.children.length===0).map(e=>e.textContent).filter(t=>t&&t.includes('GLM')));
+ const texts=await page.locator('#cockpit').evaluate(root=>[...root.querySelectorAll('*')].filter(e=>!e.closest('[data-role=session-timeline]')&&e.children.length===0).map(e=>e.textContent).filter(t=>t&&t.includes('GLM')));
  expect(texts).toEqual([]);
 });
 
@@ -78,19 +78,19 @@ test('D391 a Settings visibility update removes model cards but preserves the se
  data.subscriptions.push({subscriptionRef:ref,accounts:[{tool:'zai',account:structuredClone(zai.accounts[0])}]});
  const {send,receive}=await open(page,data);
  await expect(page.locator('.fd-ch:not(.empty) .fd-strip[aria-label^="Synthetic glm-live:"]')).toHaveCount(1);
- await expect(page.locator('.ck-tape [data-session="00000000000000a2"]')).toHaveCount(1);
+ await expect(page.locator('[data-role=session-timeline] [data-session="00000000000000a2"]')).toHaveCount(1);
  expect(await receive(send('shell',{...shell,scope:ref}))).toBe(true);
  await expect(page.locator('#cockpit')).toHaveAttribute('data-scope','subscription');
  expect(await receive(send('appearance',{...appearance,hiddenMembers:[ref]}))).toBe(true);
  await expect(page.locator('.fd-ch:not(.empty) .fd-strip[aria-label^="Synthetic glm-live:"]')).toHaveCount(0);
- await expect(page.locator('.ck-tape [data-session="00000000000000a2"]')).toHaveCount(1);
+ await expect(page.locator('[data-role=session-timeline] [data-session="00000000000000a2"]')).toHaveCount(1);
  await expect(page.locator('#cockpit')).toHaveAttribute('data-scope','all');
  expect(await receive(send('appearance',{...appearance}))).toBe(true);
  await expect(page.locator('.fd-ch:not(.empty) .fd-strip[aria-label^="Synthetic glm-live:"]')).toHaveCount(1);
  const codexRef=data.projection.rows[0].accounts[0].subscriptionRef;
  expect(await receive(send('appearance',{...appearance,hiddenMembers:[ref,codexRef]}))).toBe(true);
  await expect(page.locator('.fd-ch:not(.empty)')).toHaveCount(0);
- await expect(page.locator('.ck-tape [data-session="00000000000000a2"]')).toHaveCount(1);
+ await expect(page.locator('[data-role=session-timeline] [data-session="00000000000000a2"]')).toHaveCount(1);
 });
 
 test('D391 OpenCode Go cannot admit an unticked tool from unattributed history',async({page})=>{
@@ -118,5 +118,5 @@ test('D391 a hidden same-tool account cannot add a fader while its session stays
  expect(await receive(send('appearance',{...appearance,hiddenMembers:[hidden]}))).toBe(true);
  await expect(page.locator('.fd-ch:not(.empty) .fd-strip[aria-label^="Hidden session only:"]')).toHaveCount(0);
  await expect(page.locator('.fd-ch:not(.empty) .fd-strip[aria-label^="Synthetic glm-live:"]')).toHaveCount(1);
- await expect(page.locator('.ck-tape [data-session="00000000000000a3"]')).toHaveCount(1);
+ await expect(page.locator('[data-role=session-timeline] [data-session="00000000000000a3"]')).toHaveCount(1);
 });

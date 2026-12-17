@@ -85,12 +85,14 @@ public struct DockCardAlert: Equatable, Sendable {
     public var usedUp: Bool { remaining <= 0 }
 }
 public enum DockCardAlertRule {
-    public static func alert(input: DockInstrumentInput, runOutTimes: [String: Date] = [:], redBelow: Double = Double(QuotaColour.defaultRed), yellowBelow: Double = Double(QuotaColour.defaultYellow), now: Date) -> DockCardAlert? {
+    public static func alert(input: DockInstrumentInput, runOutTimes: [String: Date] = [:], fullWindowIDs: Set<String> = [], redBelow: Double = Double(QuotaColour.defaultRed), yellowBelow: Double = Double(QuotaColour.defaultYellow), now: Date) -> DockCardAlert? {
         guard input.dataState == .fresh, now.timeIntervalSinceReferenceDate.isFinite, redBelow.isFinite else { return nil }
         var found: [DockCardAlert] = []
         for window in input.windows where window.isGeneral {
             if case .retained = window.validity { continue }
             guard let remaining = DockInstrumentProjection.admittedRemaining(window, in: input, now: now) else { continue }
+            // D507: a window that may run over is full at 100%, never an alert (no used-up red, no run-out).
+            if remaining <= 0, fullWindowIDs.contains(window.id) { continue }
             let reset = window.resetsAt.flatMap { $0 > now ? $0 : nil }
             let runOut = (runOutTimes[window.id] ?? window.runOutAt).flatMap { at -> Date? in
                 guard at.timeIntervalSinceReferenceDate.isFinite, at > now, reset.map({ at < $0 }) ?? true else { return nil }

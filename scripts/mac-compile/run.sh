@@ -38,10 +38,22 @@ while IFS=$'\t' read -r dir scratch mode filter skip flags; do
   sp="$SCRATCH_ROOT/$scratch"; blog="$LOGS/$scratch-build.log"; tlog="$LOGS/$scratch-test.log"
   row_start=$(date +%s); deadline=$(( row_start + LIMIT ))
   clear_path "$sp" || { echo "::error::could not clear or move aside $sp"; exit 1; }
-  if [ -n "$SEED_ROOT" ]; then seed_restore "$dir" "$scratch" "$sp"; [ $? != 2 ] || { echo "::error::could not clear or move aside $sp"; exit 1; }; fi
+  cold=
+  if [ -n "$SEED_ROOT" ] && [ "$SEED_WRITE" != 1 ]; then
+    seed_restore "$dir" "$scratch" "$sp"
+    case $? in
+      0) ;;
+      1) cold=1 ;;
+      *) echo "::error::could not clear or move aside $sp"; exit 1 ;;
+    esac
+  fi
   echo "::group::$dir: swift build --build-tests"
+  build_start=$(date +%s)
   limited swift build --build-tests --package-path "$dir" --scratch-path "$sp" ${fl[@]+"${fl[@]}"} >"$blog" 2>&1; brc=$?
-  build_secs=$(( $(date +%s) - row_start ))
+  build_secs=$(( $(date +%s) - build_start ))
+  if [ -n "$cold" ]; then
+    cold=$(awk -v seconds="$build_secs" 'BEGIN { printf "; cold build %.2f min", seconds / 60 }')
+  fi
   tail -40 "$blog"; echo "::endgroup::"
   build=ok; test="not run"; : >"$tlog"
   if [ "$brc" != 0 ]; then
@@ -72,7 +84,7 @@ while IFS=$'\t' read -r dir scratch mode filter skip flags; do
   if [ "$SEED_WRITE" = 1 ] && [ "$build" = ok ] && [ "$test" != "not run" ] && [ "$trc" = 0 ]; then
     seed_publish "$dir" "$scratch" "$sp" || exit 1
   fi
-  rows="$rows- \`$dir\`${fl[*]:+ ($flags)}: build $build ${build_secs}s; test $test; row $(( $(date +%s) - row_start ))s"$'\n'
+  rows="$rows- \`$dir\`${fl[*]:+ ($flags)}: build $build ${build_secs}s; test $test; row $(( $(date +%s) - row_start ))s$cold"$'\n'
   errors="$errors$(cat "$blog" "$tlog" | grep -E '^[^ :]+:[0-9]+:[0-9]+: error:' | sed "s#^$PWD/##")"$'\n'
 done <"$PLAN"
 

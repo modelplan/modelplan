@@ -47,7 +47,7 @@ for(const locale of ['en','zh-CN'])
    const a=await slot(page);got.push(a);
    expect(a.alerts.height).toBeCloseTo(30,0);
    await expect(page.locator('.pg-overview .ov-alerts li')).toHaveCount(n===0?1:Math.min(n,2));
-   if(n===0)await expect(page.locator('.pg-overview .ov-none')).toHaveText(locale==='en'?'No notices':'没有提醒');
+   if(n===0)await expect(page.locator('.pg-overview .ov-none')).toHaveText('');// D667: an empty slot is blank, never "no notices" beside a lit lamp
    if(n>2){await expect(page.locator('.pg-overview .ov-alerts li').last().locator('.ov-more')).toHaveText('+'+(n-2)+' ▸');await page.locator('.pg-overview .ov-more').click();await expect(page.locator('.mfd-alerts.all li')).toHaveCount(n);}
   }
   for(const k of ['top','chart','foot'])for(const side of ['top','bottom','left','right'])expect(got[1][k][side]).toBeCloseTo(got[0][k][side],1),expect(got[2][k][side]).toBeCloseTo(got[0][k][side],1);
@@ -68,21 +68,23 @@ for(const locale of ['en','zh-CN'])
   labels.forEach((x,i)=>expect(Math.abs(x-slots[i])).toBeLessThan(3));
  });
 
-// D536 / b8-owner-47: one bottom key row. A key never changes slot between pages: the middle cap is the range on every page that has one.
+// D667 (supersedes D536 / b8-owner-47's fixed bottom key row): the big screen reaches the bottom of the console on every page;
+// a page's display options float over its bottom edge only while the pointer is on the big screen (or the keyboard is in it),
+// and none of them is a time range (the strip's keys are the one range).
 for(const locale of ['en','zh-CN'])
- test(`D536: the bottom key row has the same three slots on every page, the range key in the middle (${locale})`,async({page})=>{
+ test(`D667: no bottom key row on any page; the display bar shows only on hover and never carries the range (${locale})`,async({page})=>{
   await open(page,withAlerts(1),locale);
-  const geometry=()=>page.locator('.mfd-ok > *').evaluateAll(es=>es.map(e=>{const r=e.getBoundingClientRect();return [r.left,r.right,r.top,r.bottom].map(v=>Math.round(v*10)/10);}));
-  let first=null;
+  const bar=page.locator('[data-role=screen] .mfd-ok'),shown=()=>bar.evaluate(e=>{const s=getComputedStyle(e);return s.display!=='none'&&s.opacity==='1';});
   for(const id of ['overview','sub','tune','where','calendar']){
-   await page.locator(`.mfd-pk .pk[data-mfd="page:${id}"]`).click();
-   const g=await geometry();expect(g).toHaveLength(3);
-   if(first)expect(g).toEqual(first);else first=g;
-   const mid=page.locator('.mfd-ok > *').nth(1);
-   // the subscription list (3+ rows, no subject) has no time choice yet: its middle cap stays empty (D536 table)
-   if(id!=='sub')await expect(mid).toHaveAttribute('data-opt','range');
-   for(const k of [0,2])await expect(page.locator('.mfd-ok > *').nth(k)).not.toHaveAttribute('data-opt','range');
+   await page.locator(`.mfd-pk [data-role=page-key][data-mfd="page:${id}"]`).click();await page.mouse.move(2,2);
+   await expect(page.locator('.mfd-ok [data-opt="range"]')).toHaveCount(0);
+   await expect.poll(shown,`${id}: hidden while the pointer is away`).toBe(false);
+   const [screen,mfd]=await Promise.all([box(page,'.dk-mfd .mfd-screen'),box(page,'.dk-mfd')]);
+   expect(Math.abs(screen.bottom-mfd.bottom),`${id}: the screen takes the old key row`).toBeLessThan(1);
   }
+  await page.locator('.mfd-pk [data-role=page-key][data-mfd="page:overview"]').click();await page.locator('[data-role=screen] .mfd-screen').hover();
+  await expect.poll(shown,'the overview shows its bar on hover').toBe(true);
+  await expect(bar.locator('[data-opt]')).toHaveCount(2);await expect(bar.locator('[data-opt="chart"]')).toBeVisible();
  });
 
 for(const locale of ['en','zh-CN'])
@@ -90,7 +92,7 @@ for(const locale of ['en','zh-CN'])
   await open(page,withAlerts(2),locale);
   const top=page.locator('.pg-overview .ov-top');
   await top.hover({position:{x:6,y:6}});
-  const tip=page.locator('.dk-mfd .mfd-tip');await expect(tip).toBeVisible();
+  const tip=page.locator('[data-role=screen] .mfd-tip');await expect(tip).toBeVisible();
   const t=await box(page,'.dk-mfd .mfd-tip'),r=await box(page,'.pg-overview .ov-top');
   expect(t.top).toBeGreaterThanOrEqual(r.bottom-.5);
  });
@@ -102,10 +104,10 @@ for(const locale of ['en','zh-CN'])
    const rows=page.locator('.pg-overview .mfd-alerts li[data-tip]');await expect(rows).toHaveCount(n);
    const first=await box(page,'.pg-overview .mfd-alerts li[data-tip]');
    await page.mouse.move(first.left+6,(first.top+first.bottom)/2);
-   await expect(page.locator('.dk-mfd .mfd-tip')).toBeVisible();
+   await expect(page.locator('[data-role=screen] .mfd-tip')).toBeVisible();
    const t=await box(page,'.dk-mfd .mfd-tip'),head=await box(page,'.pg-overview .ov-top');
    expect(t.bottom<=head.top+.5||t.top>=head.bottom-.5).toBe(true);
-   await expect(page.locator('.dk-mfd .mfd-tip')).not.toBeEmpty();
+   await expect(page.locator('[data-role=screen] .mfd-tip')).not.toBeEmpty();
    // the totals row's own tip still sits below it when space permits
    await page.mouse.move(head.left+6,head.top+6);
    const own=await box(page,'.dk-mfd .mfd-tip');

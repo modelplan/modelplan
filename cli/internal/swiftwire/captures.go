@@ -22,12 +22,14 @@ type captureRoot struct {
 func captureRoots() []captureRoot {
 	roots := []reflect.Type{
 		reflect.TypeFor[wire.Request](), reflect.TypeFor[wire.ErrorContext](), reflect.TypeFor[wire.RPCError](), reflect.TypeFor[wire.Failure](),
-		reflect.TypeFor[wire.InitializeParams](), reflect.TypeFor[wire.InitializeResult](), reflect.TypeFor[wire.Empty](), reflect.TypeFor[wire.CancelParams](),
-		reflect.TypeFor[wire.RowsSnapshot](), reflect.TypeFor[wire.ConsentScope](), reflect.TypeFor[wire.ConsentFacts](), reflect.TypeFor[wire.ConsentGrantParams](), reflect.TypeFor[wire.ConsentReceipt](),
-		reflect.TypeFor[wire.CredentialRequest](), reflect.TypeFor[wire.CredentialResult](), reflect.TypeFor[wire.RefreshRequestParams](), reflect.TypeFor[wire.RefreshMember](), reflect.TypeFor[wire.MemberRefreshResult](), reflect.TypeFor[wire.RefreshScheduled](), reflect.TypeFor[wire.PluginInstallParams](), reflect.TypeFor[wire.PluginInstallResult](), reflect.TypeFor[wire.ReaderKeyParams](), reflect.TypeFor[wire.ReaderKeyResult](), reflect.TypeFor[wire.HistoryImportStartParams](), reflect.TypeFor[wire.HistoryImportSource](), reflect.TypeFor[wire.HistoryImportCoverage](), reflect.TypeFor[wire.HistoryImportStatus](), reflect.TypeFor[wire.PublicationResult](), reflect.TypeFor[wire.PublicationUnits](), reflect.TypeFor[wire.PublicationCapability](), reflect.TypeFor[wire.CockpitQueryParams](), reflect.TypeFor[wire.CockpitData](), reflect.TypeFor[wire.CockpitSubscription](), reflect.TypeFor[wire.CockpitAccount](), reflect.TypeFor[wire.CockpitDetails](), reflect.TypeFor[wire.CockpitPublication](), reflect.TypeFor[wire.CockpitPublicationModel](), reflect.TypeFor[wire.CockpitPublicationEffort](), reflect.TypeFor[wire.CockpitPlanModels](), reflect.TypeFor[wire.CockpitSpeedTier](), reflect.TypeFor[wire.CockpitSpeedEligibility](), reflect.TypeFor[wire.CockpitSpeedTierModel](), reflect.TypeFor[wire.CockpitSpeedRatio](), reflect.TypeFor[wire.CockpitSpeedBilling](), reflect.TypeFor[wire.CockpitSubscriptionDetails](), reflect.TypeFor[wire.CockpitResetCount](), reflect.TypeFor[wire.CockpitCredits](), reflect.TypeFor[wire.CockpitToday](), reflect.TypeFor[wire.CockpitSession](), reflect.TypeFor[wire.CockpitRecentSession](), reflect.TypeFor[wire.CockpitPeak](), reflect.TypeFor[wire.CockpitAlert](), reflect.TypeFor[wire.CockpitForecast](), reflect.TypeFor[wire.CockpitHistory](), reflect.TypeFor[wire.CockpitSubscriptionHistory](), reflect.TypeFor[wire.CockpitSourceHistory](), reflect.TypeFor[wire.CockpitHistorySums](), reflect.TypeFor[wire.CockpitCycleGroup](), reflect.TypeFor[wire.CockpitCycle](), reflect.TypeFor[wire.CockpitCycleShare](), reflect.TypeFor[wire.CockpitSourceBucket](), reflect.TypeFor[wire.CockpitCost](), reflect.TypeFor[wire.CockpitCostBucket](), reflect.TypeFor[wire.CockpitCostModels](), reflect.TypeFor[wire.CockpitModelCost](), reflect.TypeFor[wire.CockpitProjectRanking](), reflect.TypeFor[wire.CockpitRankedProject](), reflect.TypeFor[wire.CockpitEntityRanking](), reflect.TypeFor[wire.CockpitEntityWindow](), reflect.TypeFor[wire.CockpitRankedEntity](), reflect.TypeFor[wire.CockpitUsage](), reflect.TypeFor[wire.CockpitUsageWindow](), reflect.TypeFor[wire.CockpitUsageTokens](), reflect.TypeFor[wire.CockpitUsageProject](), reflect.TypeFor[wire.CockpitUsageSession](), reflect.TypeFor[wire.CockpitUsageOther](), reflect.TypeFor[wire.CockpitBackgroundReview](),
+		reflect.TypeFor[wire.InitializeParams](), reflect.TypeFor[wire.SystemSignal](), reflect.TypeFor[wire.InitializeResult](), reflect.TypeFor[wire.Empty](), reflect.TypeFor[wire.CancelParams](),
+		reflect.TypeFor[wire.RowsSnapshot](), reflect.TypeFor[wire.ConsentScope](), reflect.TypeFor[wire.ConsentFacts](), reflect.TypeFor[wire.FirstRunUsage](), reflect.TypeFor[wire.ConsentGrantParams](), reflect.TypeFor[wire.ConsentReceipt](),
+		reflect.TypeFor[wire.CredentialRequest](), reflect.TypeFor[wire.CredentialResult](), reflect.TypeFor[wire.RefreshRequestParams](), reflect.TypeFor[wire.RefreshMember](), reflect.TypeFor[wire.MemberRefreshResult](), reflect.TypeFor[wire.RefreshScheduled](), reflect.TypeFor[wire.PluginInstallParams](), reflect.TypeFor[wire.PluginInstallResult](), reflect.TypeFor[wire.ReaderKeyParams](), reflect.TypeFor[wire.ReaderKeyResult](), reflect.TypeFor[wire.HistoryImportStartParams](), reflect.TypeFor[wire.HistoryImportSource](), reflect.TypeFor[wire.HistoryImportCoverage](), reflect.TypeFor[wire.HistoryImportStatus](), reflect.TypeFor[wire.PublicationResult](), reflect.TypeFor[wire.PublicationUnits](), reflect.TypeFor[wire.PublicationCapability](), reflect.TypeFor[wire.CockpitQueryParams](), reflect.TypeFor[wire.CockpitData](), reflect.TypeFor[wire.CockpitSubscription](), reflect.TypeFor[wire.CockpitAccount](), reflect.TypeFor[wire.CockpitDetails](), reflect.TypeFor[wire.CockpitPublication](), reflect.TypeFor[wire.CockpitPublicationModel](), reflect.TypeFor[wire.CockpitPublicationEffort](), reflect.TypeFor[wire.CockpitPlanModels](), reflect.TypeFor[wire.CockpitSpeedTier](), reflect.TypeFor[wire.CockpitSpeedEligibility](), reflect.TypeFor[wire.CockpitSpeedTierModel](), reflect.TypeFor[wire.CockpitSpeedRatio](), reflect.TypeFor[wire.CockpitSpeedBilling](), reflect.TypeFor[wire.CockpitSubscriptionDetails](), reflect.TypeFor[wire.CockpitResetCount](), reflect.TypeFor[wire.CockpitCredits](), reflect.TypeFor[wire.CockpitToday](), reflect.TypeFor[wire.CockpitSession](), reflect.TypeFor[wire.CockpitRecentSession](), reflect.TypeFor[wire.CockpitPeak](), reflect.TypeFor[wire.CockpitAlert](), reflect.TypeFor[wire.CockpitForecast](), reflect.TypeFor[wire.CockpitEffortComparisons](), reflect.TypeFor[wire.CockpitComparisonScope](), reflect.TypeFor[wire.CockpitComparisonModel](), reflect.TypeFor[wire.CockpitCurrentEffort](), reflect.TypeFor[wire.CockpitEffortLadder](), reflect.TypeFor[wire.CockpitLadderBaseline](), reflect.TypeFor[wire.CockpitEffortComparison](), reflect.TypeFor[wire.CockpitHistory](), reflect.TypeFor[wire.CockpitSubscriptionHistory](), reflect.TypeFor[wire.CockpitSubscriptionUsage](), reflect.TypeFor[wire.CockpitRangeUsage](), reflect.TypeFor[wire.CockpitSourceHistory](), reflect.TypeFor[wire.CockpitHistorySums](), reflect.TypeFor[wire.CockpitCycleGroup](), reflect.TypeFor[wire.CockpitCycle](), reflect.TypeFor[wire.CockpitCycleShare](), reflect.TypeFor[wire.CockpitSourceBucket](), reflect.TypeFor[wire.CockpitCost](), reflect.TypeFor[wire.CockpitCostBucket](), reflect.TypeFor[wire.CockpitCostModels](), reflect.TypeFor[wire.CockpitModelCost](), reflect.TypeFor[wire.CockpitProjectRanking](), reflect.TypeFor[wire.CockpitRankedProject](), reflect.TypeFor[wire.CockpitEntityRanking](), reflect.TypeFor[wire.CockpitEntityWindow](), reflect.TypeFor[wire.CockpitRankedEntity](), reflect.TypeFor[wire.CockpitUsage](), reflect.TypeFor[wire.CockpitUsageWindow](), reflect.TypeFor[wire.CockpitUsageTokens](), reflect.TypeFor[wire.CockpitUsageProject](), reflect.TypeFor[wire.CockpitUsageSession](), reflect.TypeFor[wire.CockpitUsageOther](), reflect.TypeFor[wire.CockpitBackgroundReview](),
 		reflect.TypeFor[wire.HistoryQueryParams](), reflect.TypeFor[wire.HistoryItem](), reflect.TypeFor[wire.HistoryPage](), reflect.TypeFor[wire.Diagnostics](), reflect.TypeFor[wire.RefreshDecision](), reflect.TypeFor[wire.ScopeDiag](), reflect.TypeFor[wire.Health](),
+		reflect.TypeFor[wire.CockpitUsageProjectScope](), reflect.TypeFor[wire.CockpitUsageScopedProject](), reflect.TypeFor[wire.CockpitUsageScopedModel](),
 		reflect.TypeFor[rows.Text](), reflect.TypeFor[rows.Name](), reflect.TypeFor[rows.Reason](), reflect.TypeFor[rows.NextStep](), reflect.TypeFor[rows.Hint](), reflect.TypeFor[rows.Row](), reflect.TypeFor[rows.ExpiryState](), reflect.TypeFor[rows.AccountToday](),
-		reflect.TypeFor[rows.AccountActivity](), reflect.TypeFor[rows.ResetEvent](), reflect.TypeFor[rows.ResetLink](), reflect.TypeFor[rows.ResetSource](), reflect.TypeFor[rows.ResetSchedule](), reflect.TypeFor[rows.ModelScope](), reflect.TypeFor[rows.ResetCards](), reflect.TypeFor[rows.ResetCardItem](), reflect.TypeFor[rows.ResetCardSource](), reflect.TypeFor[rows.Account](), reflect.TypeFor[rows.Plan](), reflect.TypeFor[rows.Credits](), reflect.TypeFor[rows.Failure](), reflect.TypeFor[rows.Window](), reflect.TypeFor[rows.RowsSummary](), reflect.TypeFor[wire.RowsProjection](),
+		reflect.TypeFor[rows.AccountActivity](), reflect.TypeFor[rows.ResetEvent](), reflect.TypeFor[rows.ResetLink](), reflect.TypeFor[rows.ResetSource](), reflect.TypeFor[rows.ResetSchedule](), reflect.TypeFor[rows.ModelScope](), reflect.TypeFor[rows.ResetCards](), reflect.TypeFor[rows.ResetCardItem](), reflect.TypeFor[rows.ResetCardSource](), reflect.TypeFor[rows.Account](), reflect.TypeFor[rows.Plan](), reflect.TypeFor[rows.Credits](), reflect.TypeFor[rows.Failure](), reflect.TypeFor[rows.Window](), reflect.TypeFor[rows.QuotaDisplay](), reflect.TypeFor[rows.QuotaAvailabilityNotice](), reflect.TypeFor[rows.QuotaCell](), reflect.TypeFor[rows.QuotaWindowDisplay](), reflect.TypeFor[rows.RowsSummary](), reflect.TypeFor[wire.RowsProjection](),
+		reflect.TypeFor[wire.UnreadAcknowledgeParams](), reflect.TypeFor[wire.UnreadState](), reflect.TypeFor[wire.UnreadRecord](),
 	}
 	out := []captureRoot{}
 	for _, t := range roots {
@@ -46,6 +48,16 @@ func captureRoots() []captureRoot {
 }
 func (m *model) seed(t reflect.Type, name string) (reflect.Value, error) {
 	now := time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC)
+	if t == reflect.TypeFor[wire.UnreadRecord]() {
+		return reflect.ValueOf(wire.UnreadRecord{ID: strings.Repeat("a", 32), Source: "codex", SubscriptionRef: "0123456789abcdef", WindowID: "five_hour:18000:main:main", Severity: wire.UnreadCritical, ExpiresAt: now.Add(time.Minute)}), nil
+	}
+	if t == reflect.TypeFor[wire.UnreadAcknowledgeParams]() {
+		return reflect.ValueOf(wire.UnreadAcknowledgeParams{IDs: []string{strings.Repeat("a", 32)}}), nil
+	}
+	if t == reflect.TypeFor[rows.QuotaDisplay]() {
+		return reflect.ValueOf(rows.QuotaDisplay{From: &now, State: rows.QuotaStateRunsOut, Available: true, ReadingUsable: true, Order: "00812500000000040.00", LimitingWindowID: "weekly", TightestWindowID: "weekly",
+			Cells: []rows.QuotaCell{{}, {WindowID: "weekly", Scoped: true}}, Windows: []rows.QuotaWindowDisplay{{ID: "weekly", State: rows.QuotaStateRunsOut, RunsOutAt: &now}}}), nil
+	}
 	if t == reflect.TypeFor[rows.AccountToday]() {
 		tokens, rate, count := int64(12000), 42.0, 1
 		return reflect.ValueOf(rows.AccountToday{ObservedOutputTokens: &tokens, GenerationTps: &rate, RunningSessions: &count, BindingBasis: "source-wide-current-binding"}), nil
@@ -114,6 +126,15 @@ func (m *model) seed(t reflect.Type, name string) (reflect.Value, error) {
 			Status: wire.PluginPlanned, Commands: [][]string{{"codex", "plugin", "marketplace", "add", "modelplan/modelplan"}, {"codex", "plugin", "add", "modelplan-codex@modelplan"}},
 			Completed: 0, Docs: "https://github.com/modelplan/modelplan/tree/main/codex"}), nil
 	}
+	if t == reflect.TypeFor[wire.CockpitComparisonScope]() {
+		// Scope is "all" or a subscription reference, never a consent scope (the name-based seed below).
+		models, err := m.seed(reflect.TypeFor[[]wire.CockpitComparisonModel](), "Models")
+		if err != nil {
+			return reflect.Value{}, err
+		}
+		modelList := models.Interface().([]wire.CockpitComparisonModel)
+		return reflect.ValueOf(wire.CockpitComparisonScope{Scope: "all", Models: modelList, OtherModels: 1, LiveModels: modelList}), nil
+	}
 	if t == reflect.TypeFor[time.Time]() {
 		return reflect.ValueOf(time.Date(2026, 10, 29, 12, 0, 0, 123456789, time.UTC)), nil
 	}
@@ -167,6 +188,8 @@ func (m *model) seed(t reflect.Type, name string) (reflect.Value, error) {
 				s = "claude"
 			case "Kind":
 				s = "tokens"
+			case "CalculatedOn":
+				s = "2026-12-15" // a local calendar day
 			case "Currency":
 				s = "USD" // ISO 4217 pattern ^[A-Z]{3}$
 			}
@@ -358,7 +381,91 @@ func Captures(root string) (map[string][]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	// D544: the same DeepSeek API account as a client that declared apiAccountsV1 reads it, and as an
+	// older app reads it (no kind, no baseline: the balance-only account it already showed).
+	if files["rows-api-account.json"], err = apiAccountCapture(true); err != nil {
+		return nil, err
+	}
+	if files["rows-api-account-legacy.json"], err = apiAccountCapture(false); err != nil {
+		return nil, err
+	}
+	// Q1: one subscription with a short window ending at its reset, a weekly window and a wallet ending at
+	// their own retention ceilings, as a windowDeadlinesV1 client and an older app read it.
+	if files["rows-window-deadlines.json"], err = windowDeadlinesCapture(true); err != nil {
+		return nil, err
+	}
+	if files["rows-window-deadlines-legacy.json"], err = windowDeadlinesCapture(false); err != nil {
+		return nil, err
+	}
+	// Q2: the same subscription as a quotaDisplayV1 client reads it; without the capability it is the legacy reply above.
+	if files["rows-quota-display.json"], err = quotaCapture(false, true, false); err != nil {
+		return nil, err
+	}
+	// Rebuild from the same producer input at the last window's display deadline.
+	if files["rows-quota-display-rebuilt.json"], err = quotaCapture(false, true, true); err != nil {
+		return nil, err
+	}
 	return files, nil
+}
+
+// windowDeadlinesCapture is built and validated by the real projector (Q1): every value carries its own
+// display deadline, and the account names the next instant a client should ask for a new snapshot.
+func windowDeadlinesCapture(negotiated bool) ([]byte, error) {
+	return quotaCapture(negotiated, false, false)
+}
+
+func quotaCapture(deadlines, display, rebuilt bool) ([]byte, error) {
+	now := time.Date(2026, 12, 14, 8, 0, 0, 0, time.UTC)
+	shortObserved, weeklyObserved, walletObserved := now.Add(-time.Hour), now.Add(-20*time.Hour), now.Add(-23*time.Hour)
+	fresh, shortReset, weeklyReset := shortObserved.Add(time.Hour), now.Add(2*time.Hour), now.Add(5*24*time.Hour)
+	shortKeep, weeklyKeep, walletKeep := shortObserved.Add(24*time.Hour), weeklyObserved.Add(24*time.Hour), walletObserved.Add(24*time.Hour)
+	fiveHours, week := int64(5*3600), int64(7*86400)
+	balance, shortLeft, weeklyLeft := 12.0, 40.0, 70.0
+	input := rows.Input{Now: now, ConsentGeneration: 7,
+		Catalogue: []rows.CatalogueEntry{{ToolID: "kimi", Detected: true, ReaderExists: true}},
+		Consents:  []rows.ConsentRecord{{ToolID: "kimi", State: rows.ConsentAllowed, Generation: 7}},
+		Profiles:  []rows.ProfileState{{ToolID: "kimi", ProfileKey: "kimi", LatestAttempt: rows.AttemptResultSucceeded, ObservedAt: &shortObserved, FreshUntil: &fresh}},
+		Accounts: []rows.AccountInput{{ToolID: "kimi", ProfileKey: "kimi", Source: "native:kimi", Route: rows.RouteSavedLoginAPI, PlanID: "pro",
+			Credits: &rows.CreditsInput{Balance: &balance, Unit: "credits", ObservedAt: &walletObserved, KeepUntil: &walletKeep},
+			Windows: []rows.WindowInput{
+				{Kind: "five_hour", DurationSeconds: &fiveHours, RemainingPercent: &shortLeft, ObservedAt: &shortObserved, ResetsAt: &shortReset, KeepUntil: &shortKeep},
+				{Kind: "weekly", DurationSeconds: &week, RemainingPercent: &weeklyLeft, ObservedAt: &weeklyObserved, ResetsAt: &weeklyReset, KeepUntil: &weeklyKeep},
+			}}},
+	}
+	if rebuilt {
+		input.Now = weeklyKeep
+	}
+	projection := rows.Build(input)
+	if err := rows.Validate(input, projection); err != nil {
+		return nil, err
+	}
+	message := wire.Success[wire.RowsSnapshot]{JSONRPC: wire.JSONRPC, ID: json.RawMessage(`45`), Result: wire.Envelope[wire.RowsSnapshot]{SessionID: "s-deadlines", StoreEpoch: "e-deadlines", ConsentGeneration: 7, Scopes: []string{"kimi.account_usage.saved_login"}, Data: wire.RowsSnapshot{Sequence: 1, Projection: wire.ProjectWithEvents(projection, nil, false, false, false, false, false, false, false, false, deadlines, display)}}}
+	b, err := json.MarshalIndent(message, "", "  ")
+	return append(b, '\n'), err
+}
+
+// apiAccountCapture is a DeepSeek API account built and validated by the real projector (D544): a
+// CNY 36.00 balance watched up to 60.00 since its last top-up. The reader input also carries a stray
+// window, which the projector must drop: an API account never has a quota window or a reset.
+func apiAccountCapture(negotiated bool) ([]byte, error) {
+	now := time.Date(2026, 12, 3, 5, 20, 0, 0, time.UTC)
+	observed, fresh, since, resets := now.Add(-time.Minute), now.Add(time.Hour), time.Date(2026, 12, 1, 2, 0, 0, 0, time.UTC), now.Add(2*time.Hour)
+	balance, peak, remaining := 36.0, 60.0, 60.0
+	input := rows.Input{Now: now, ConsentGeneration: 7,
+		Catalogue: []rows.CatalogueEntry{{ToolID: "deepseek", Detected: true, ReaderExists: true}},
+		Consents:  []rows.ConsentRecord{{ToolID: "deepseek", State: rows.ConsentAllowed, Generation: 7}},
+		Profiles:  []rows.ProfileState{{ToolID: "deepseek", ProfileKey: "deepseek", LatestAttempt: rows.AttemptResultSucceeded, ObservedAt: &observed, WithinFreshness: true, FreshUntil: &fresh}},
+		Accounts: []rows.AccountInput{{ToolID: "deepseek", ProfileKey: "deepseek", Source: "native:deepseek", Route: rows.RouteAPIKeyAPI,
+			Credits: &rows.CreditsInput{Balance: &balance, Unit: "money", Currency: "CNY", Peak: &peak, PeakSince: &since},
+			Windows: []rows.WindowInput{{Kind: "monthly", RemainingPercent: &remaining, ObservedAt: &observed, ResetsAt: &resets}}}},
+	}
+	projection := rows.Build(input)
+	if err := rows.Validate(input, projection); err != nil {
+		return nil, err
+	}
+	message := wire.Success[wire.RowsSnapshot]{JSONRPC: wire.JSONRPC, ID: json.RawMessage(`44`), Result: wire.Envelope[wire.RowsSnapshot]{SessionID: "s-api", StoreEpoch: "e-api", ConsentGeneration: 7, Scopes: []string{"deepseek.account_usage.api_key"}, Data: wire.RowsSnapshot{Sequence: 1, Projection: wire.ProjectWithEvents(projection, nil, false, false, false, false, false, false, false, negotiated)}}}
+	b, err := json.MarshalIndent(message, "", "  ")
+	return append(b, '\n'), err
 }
 
 // retiredAccountCapture is built and validated by the real projector. Retirement

@@ -97,8 +97,12 @@ func HistoryRootLive(multi bool, root string) bool {
 }
 
 // HistoryToolRootLive is HistoryRootLive after consent: for Antigravity it also checks that a
-// conversation directory exists, which lists nothing. Call it only for an admitted tool.
+// conversation directory exists, which lists nothing; Copilot is live with either its
+// session-state store or its OTel export (macrev2-1386-1). Call it only for an admitted tool.
 func HistoryToolRootLive(tool, root string) bool {
+	if tool == "copilot" {
+		return HistoryDetected(tool, root)
+	}
 	if tool == antigravityTool {
 		for _, r := range antigravityRoots {
 			if safePath(filepath.Join(root, filepath.FromSlash(r), "conversations"), true) == nil {
@@ -117,6 +121,8 @@ func HistoryDetected(tool, root string) bool {
 	switch tool {
 	case "kimi":
 		return HistoryRootLive(true, root)
+	case "copilot":
+		return detect.LocalRoot(root) || detect.LocalRoot(filepath.Join(root, "..", "otel"))
 	case antigravityTool:
 		// Presence of the tool's own directory, the same signal detection already uses; the
 		// conversation store below it is not listed.
@@ -173,6 +179,9 @@ func ProductionHistoryAccessWithAdmission(home, tool string, createKey bool, adm
 		return root, a
 	}
 	live := HistoryRootLive(tool == "kimi", root)
+	if tool == "copilot" {
+		live = true // HistoryToolRootLive above admitted session-state or the OTel export
+	}
 	if !live && tool != "kimi" {
 		return root, a
 	}

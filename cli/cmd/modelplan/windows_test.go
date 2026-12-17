@@ -115,7 +115,7 @@ func TestLineupPositionalAndPlanBillingContext(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(`{"schemaVersion":1,"plans":[{"planId":"test-pro"}]}`), 0600); err != nil {
+	if err := os.WriteFile(path, []byte(`{"schemaVersion":1,"plans":[{"planId":"test-pro","name":"My research plan"}]}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	code, out, err := commandRun("plan", "z-dev", "--json", "--offline")
@@ -123,5 +123,9 @@ func TestLineupPositionalAndPlanBillingContext(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing=%s exit=%d out=%s err=%s", want, code, out, err)
 		}
+	}
+	code, out, err = commandRun("plan", "z-dev", "--offline")
+	if code != 0 || !strings.Contains(out, "My research plan") || strings.Contains(out, "test-pro") {
+		t.Fatalf("CLI should show the declared name: exit=%d out=%s err=%s", code, out, err)
 	}
 }

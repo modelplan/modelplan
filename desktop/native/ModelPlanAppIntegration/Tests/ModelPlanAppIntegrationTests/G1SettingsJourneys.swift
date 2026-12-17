@@ -250,7 +250,7 @@ private struct G1WaitTimedOut: Error {}
         again?.close(); await reopened.stopLifecycle()
     }
 
-    /// SET-9-08 as amended by owner decision D87 item 1 (G3-68, #788): the Quota Widget pane keeps
+    /// SET-9-08 as amended by owner decision D87 item 1 (G3-68, #788): the Quota Gauges pane keeps
     /// Display / Numbers / Position; the shared subscription Order group heads Settings > Subscriptions.
     func testG1_SET_9_08_DockSectionHeadings() async throws {
         for (locale, expected, order) in [
@@ -268,7 +268,7 @@ private struct G1WaitTimedOut: Error {}
                 guard let field = field as? NSTextField, !field.isHiddenOrHasHiddenAncestor else { return nil }
                 return field.stringValue
             }
-            XCTAssertFalse(shown.contains { isHeading($0, order) }, "D87: the Order section is no longer in the Quota Widget pane (\(locale))")
+            XCTAssertFalse(shown.contains { isHeading($0, order) }, "D87: the Order section is no longer in the Quota Gauges pane (\(locale))")
             try XCTUnwrap(window.windowController as? SettingsWindowController).selectPane("subscriptions")
             let subscriptionLabels = flatten(try XCTUnwrap(window.contentView)).compactMap { field -> String? in
                 guard let field = field as? NSTextField, !field.isHiddenOrHasHiddenAncestor else { return nil }

@@ -185,8 +185,10 @@ struct StatusItemAnchor: Equatable {
     /// notch; else, on a display with a notch, no anchor (D378: the cockpit drops from the notch's right edge); else,
     /// on a display without one whose full menu bar squeezed the item out, the slot just left of the leftmost visible
     /// status item there (`menuBarItems`, read only then: other apps' status items, ours being the leftmost); else no anchor.
-    /// - `actedAt` on no display: the display of the button window, else the first display.
+    /// - `actedAt` on no display: the first display (the caller always passes a point on a display).
     /// Supersedes build 6's "go to the display that shows the item" and its last-click and no-notch preferences.
+    /// D627 (owner 12-08): the caller's `actedAt` is the clicked copy's display for a click on the icon and the
+    /// widget's display for every other open; D518's choice of another display that shows the icon is gone.
     struct Placement: Equatable { let display: Display?; let anchor: CGRect? }
     static func placement(window: Known?, copies others: [Known] = [], click: StatusItemAnchor?, actedAt: CGPoint?,
                           itemWidth: CGFloat?, displays: [Display], menuHeight: CGFloat, menuBarItems: () -> [CGRect] = { [] },
@@ -211,7 +213,8 @@ struct StatusItemAnchor: Equatable {
                   !(window.map { $0.rect == rect && !$0.drawn } ?? false) else { return hiddenHere() }
             return Placement(display: clicked, anchor: rect)
         }
-        guard let target = acted ?? window.flatMap({ menuBarDisplay(of: $0.rect, displays: displays, menuHeight: menuHeight) }) ?? displays.first
+        // D627: the acted-on display only; never the button window's display (it follows the last active menu bar).
+        guard let target = acted ?? displays.first
         else { return Placement(display: nil, anchor: nil) }
         guard let own = reported.first(where: { menuBarDisplay(of: $0.rect, displays: displays, menuHeight: menuHeight) == target
                                                     && $0.drawn && !underNotch($0.rect, on: target) }) else {
@@ -261,25 +264,6 @@ struct StatusItemAnchor: Equatable {
                 return "\(key):\(Int(r.minX)),\(Int(r.minY)),\(Int(r.width)),\(Int(r.height))"
             }.joined(separator: "/")
         }
-    }
-
-    /// D518: the display an open without a click on the icon goes to. The acted-on display (widget's or pointer's) when
-    /// it shows the icon; else the display the cockpit was last attached to when it still shows it; else the display
-    /// that shows it nearest to the acted-on one (gap between frames; a tie goes to the active menu bar's display, then
-    /// the order of `displays`); with none showing it, the acted-on display (D513's fallback there).
-    static func choose(acted: Display?, lastAttached: String?, activeMenuBar: Display?, sightings: Sightings,
-                       displays: [Display], menuHeight: CGFloat) -> Display? {
-        let shown = displays.filter { sightings.rect(on: $0, menuHeight: menuHeight) != nil }
-        if let acted, shown.contains(acted) { return acted }
-        if let lastAttached, let last = shown.first(where: { Sightings.key($0) == lastAttached }) { return last }
-        guard !shown.isEmpty else { return acted ?? displays.first }
-        guard let acted else { return shown.first(where: { $0 == activeMenuBar }) ?? shown.first }
-        func gap(_ a: CGRect, _ b: CGRect) -> CGFloat {
-            hypot(max(0, max(a.minX - b.maxX, b.minX - a.maxX)), max(0, max(a.minY - b.maxY, b.minY - a.maxY)))
-        }
-        let best = shown.map { gap(acted.frame, $0.frame) }.min() ?? 0
-        let nearest = shown.filter { abs(gap(acted.frame, $0.frame) - best) < 0.5 }
-        return nearest.first(where: { $0 == activeMenuBar }) ?? nearest.first
     }
 
     /// Owner 11-30: where a squeezed-out item would sit on a display without a notch: just left of the leftmost status

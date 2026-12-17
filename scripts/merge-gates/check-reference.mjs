@@ -34,6 +34,7 @@ if (online && portTouch(paths)) {
   const get = async (url) => {
     const r = await fetch(url, { headers: { accept: "application/vnd.github+json", "user-agent": "modelplan-check-reference", ...(token ? { authorization: `Bearer ${token}` } : {}) } });
     if (!r.ok) throw new Error(`GET ${url}: HTTP ${r.status}`);
+    return r.json();
   };
   refs = await resolveCitations(portCitations(body), get);
 }

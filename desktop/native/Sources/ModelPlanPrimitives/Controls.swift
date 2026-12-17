@@ -64,7 +64,7 @@ public struct DockTiming: Equatable, Sendable {
             let point = NSPoint(x: x + 6, y: 36)
             NSColor.secondaryLabelColor.setFill(); NSBezierPath(ovalIn: NSRect(x: point.x - 2, y: point.y - 2, width: 4, height: 4)).fill()
             if index == current { NSColor.labelColor.setFill(); NSBezierPath(rect: NSRect(x: point.x - 6, y: point.y + 5, width: 12, height: 6)).fill() }
-            if index == trial { NSColor.systemBlue.setStroke(); let ghost = NSBezierPath(rect: NSRect(x: point.x - 7, y: point.y - 7, width: 14, height: 14)); ghost.lineWidth = 2; ghost.stroke() }
+            if index == trial { UIToken.info.setStroke(); let ghost = NSBezierPath(rect: NSRect(x: point.x - 7, y: point.y - 7, width: 14, height: 14)); ghost.lineWidth = 2; ghost.stroke() }
         }
     }
 }
@@ -102,7 +102,7 @@ public struct DockTiming: Equatable, Sendable {
         deadlineTimer?.invalidate(); deadlineTimer = nil
         CATransaction.begin(); CATransaction.setDisableActions(true)
         lens.removeAllAnimations(); lens.opacity = 1
-        lens.backgroundColor = (cautionState.mode == .off ? NSColor.tertiaryLabelColor : cautionState.severity == .red ? .systemRed : .systemOrange).withAlphaComponent(0.35).cgColor
+        lens.backgroundColor = (cautionState.mode == .off ? NSColor.tertiaryLabelColor : cautionState.severity == .red ? UIToken.crit : UIToken.warn).withAlphaComponent(0.35).cgColor
         CATransaction.commit()
         setAccessibilityLabel(chinese ? "警报" : "Alert")
         let modeDescription: String

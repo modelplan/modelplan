@@ -9,7 +9,7 @@ test('initial and live themes reach the strip, engine, deck and help',async({pag
  expect(await receive(send('load',{appearance:{...appearance,theme:'day'},shell}))).toBe(true);
  expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
  expect(await receive(send('display',{data:visualFixture().data}))).toBe(true);
- const colours=()=>page.evaluate(()=>{const css=(s,p)=>getComputedStyle(document.querySelector(s),p);return {theme:document.documentElement.dataset.theme,metal:css('.ek-all').backgroundImage,deck:css('.mfd-pk .pk').backgroundImage,tape:css('.ck-tape').backgroundColor,filter:css('.ck-head','::before').filter,pop:css(document.querySelector('.help-map-title')?'.help-map-title':'.ck-head').color};});
+ const colours=()=>page.evaluate(()=>{const css=(s,p)=>getComputedStyle(document.querySelector(s),p);return {theme:document.documentElement.dataset.theme,metal:(s=>s.backgroundImage==='none'?s.backgroundColor:s.backgroundImage)(css('.ek-all')),deck:(s=>s.backgroundImage==='none'?s.backgroundColor:s.backgroundImage)(css('.mfd-pk .pk'))/* D667: flat keys */,tape:css('.ck-tape').backgroundColor,filter:css('.ck-head','::before').filter,pop:css(document.querySelector('.help-map-title')?'.help-map-title':'.ck-head').color};});
  await page.keyboard.down('Alt');const day=await colours();await expect(page.locator('#help-map')).toBeVisible();await page.keyboard.up('Alt');
  expect(day.theme).toBe('day');expect(day.filter).not.toBe('none');
  expect(await receive(send('appearance',{...appearance,theme:'night'}))).toBe(true);

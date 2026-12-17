@@ -77,6 +77,15 @@ test("not green or not approved at the current head: no arm", () => {
   assert.equal(requiredNotGreen([gate(), { __typename: "CheckRun", name: "linux-ok", status: "IN_PROGRESS", conclusion: null }], ["linux-ok"]), "linux-ok is in_progress");
 });
 
+test("duplicate check runs of one name for one head: the newest completed run decides, superseded cancelled runs are ignored", () => {
+  const cr = (name, conclusion, startedAt, status = "COMPLETED") => ({ __typename: "CheckRun", name, status, conclusion, startedAt });
+  const old = ["FAILURE", "CANCELLED", "SKIPPED"].map((c, i) => cr("result", c, `2026-12-10T11:19:0${i}Z`));
+  assert.equal(requiredNotGreen([gate(), ...old, cr("result", "SUCCESS", "2026-12-10T11:20:30Z")], ["result"]), null);
+  assert.equal(requiredNotGreen([cr("result", "SUCCESS", "2026-12-10T11:20:30Z"), ...old], ["result"]), null);
+  assert.match(requiredNotGreen([cr("result", "SUCCESS", "2026-12-10T11:19:00Z"), cr("result", "FAILURE", "2026-12-10T11:20:30Z")], ["result"]), /failure/);
+  assert.match(requiredNotGreen([cr("result", "FAILURE", "2026-12-10T11:19:00Z"), cr("result", null, "2026-12-10T11:20:30Z", "IN_PROGRESS")], ["result"]), /in_progress/);
+});
+
 test("disarm on push: an armed PR whose new head has no passing gate is withdrawn", () => {
   // after a push the rollup is the new head's, where modelplan-gates has not reported yet
   assert.deepEqual(decide(pr({ ...armed, headRefOid: H2, contexts: [] }), ctx()).action, "disarm");

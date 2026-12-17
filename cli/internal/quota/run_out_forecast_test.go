@@ -274,6 +274,18 @@ func TestBoundariesOfAWindowWithoutAResetTime(t *testing.T) {
 
 func ptrTime(t time.Time) *time.Time { return &t }
 
+func TestRunOutForecastFullPaceHasNoRunOut(t *testing.T) {
+	now := time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC)
+	w := forecastWindow(100, 100*time.Hour, 68*time.Hour, 0, now)
+	yes := true
+	w.OverageAllowed = &yes
+	evalWindow(&w, now)
+	f := w.RunOutForecast()
+	if f == nil || f.Pace != "full" || f.RunsOutAt != nil || f.Basis != "none" {
+		t.Fatalf("forecast = %+v", f)
+	}
+}
+
 func TestD539EarlyWeeklyRunOut(t *testing.T) {
 	now := time.Date(2026, 12, 2, 20, 38, 0, 0, time.UTC)
 	w := forecastWindow(74, 8*time.Hour, 160*time.Hour, 0, now)
@@ -281,5 +293,95 @@ func TestD539EarlyWeeklyRunOut(t *testing.T) {
 	f := w.RunOutForecast()
 	if f == nil || f.Basis != "cycle-average" || f.RunsOutAt == nil || !f.RunsOutAt.After(now) || !f.RunsOutAt.Before(*w.ResetsAt) {
 		t.Fatalf("26%% left with 6d16h until reset must have an early forecast: %+v", f)
+	}
+}
+
+// b10-owner-152: a projected run-out at or after the reset is not a warning, on any surface or rate.
+func TestD539RunOutAtOrAfterTheResetIsNeverForecast(t *testing.T) {
+	now := time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		name  string
+		reset time.Duration
+		want  bool
+	}{
+		{"well before the reset", 5 * time.Hour, true},
+		{"exactly at the reset", 2 * time.Hour, false},
+		{"after the reset", 90 * time.Minute, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			// 10 points in 30 minutes with 40 left: the window runs out in two hours.
+			w := forecastWindow(60, 100*time.Hour, 0, 0, now)
+			reset := now.Add(c.reset)
+			w.ResetsAt = &reset
+			w.WindowMinutes = int((100*time.Hour + c.reset).Minutes())
+			w.recent = []Sample{{At: now.Add(-30 * time.Minute), Used: 50, ResetsAt: w.ResetsAt}}
+			evalWindow(&w, now)
+			f := w.RunOutForecast()
+			shown := w.RunsOutInMinutes != nil || (f != nil && f.RunsOutAt != nil)
+			if shown != c.want {
+				t.Fatalf("runsOutInMinutes=%v forecast=%+v, want shown=%v", w.RunsOutInMinutes, f, c.want)
+			}
+			if !c.want && f != nil && f.Basis != "none" {
+				t.Fatalf("basis = %q, want none", f.Basis)
+			}
+		})
+	}
+}
+
+// The forecast is built from the account's own percent readings (what the provider reports for the whole
+// account), never from this machine's token log, so use on another machine is already inside the rate.
+func TestRunOutForecastUsesOnlyAccountPercentReadings(t *testing.T) {
+	now := time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC)
+	w := forecastWindow(60, 100*time.Hour, 68*time.Hour, 0, now)
+	// The percent climbs 10 points while this machine logged nothing: the forecast still follows the climb.
+	w.recent = []Sample{{At: now.Add(-30 * time.Minute), Used: 50, ResetsAt: w.ResetsAt}}
+	evalWindow(&w, now)
+	if f := w.RunOutForecast(); f == nil || f.Basis != "recent-rate" || f.RunsOutAt == nil {
+		t.Fatalf("forecast = %+v", f)
+	}
+}
+
+func TestD759_ReadForecastKeepsPaceBasesSeparate(t *testing.T) {
+	now := time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC)
+	burst := forecastWindow(25, 60*time.Hour, 108*time.Hour, 0, now)
+	burst.recent = []Sample{{At: now.Add(-30 * time.Minute), Used: 22, ResetsAt: burst.ResetsAt}}
+	evalWindow(&burst, now)
+	if lasts, known := burst.LastsToReset(); !known || !lasts {
+		t.Fatal("the 70% cycle-average projection should last to reset")
+	}
+	if f := burst.RunOutForecast(); f == nil || f.Basis != "recent-rate" || f.RunsOutAt == nil ||
+		!f.RunsOutAt.Equal(now.Add(12*time.Hour+30*time.Minute)) {
+		t.Fatalf("the gap view lost its separate recent-rate forecast: %+v", f)
+	}
+
+	// A 7-point rise in 41 minutes rounds to 10.2 points per hour on the wire.
+	// The timestamp uses the same unrounded rate as the 410-minute countdown.
+	fractional := forecastWindow(30, 40*time.Hour, 128*time.Hour, 0, now)
+	fractional.recent = []Sample{{At: now.Add(-41 * time.Minute), Used: 23, ResetsAt: fractional.ResetsAt}}
+	evalWindow(&fractional, now)
+	f := fractional.RunOutForecast()
+	if f == nil || f.RunsOutAt == nil || f.RunsOutAt.Sub(now).Round(time.Second) != 410*time.Minute {
+		t.Fatalf("recent forecast drifted from the rate behind the countdown: %+v", f)
+	}
+
+	// The five-point pace label margin can still classify a window as on track.
+	// Q23 uses the forecast time ahead of that label when judging gap coverage.
+	nearEven := forecastWindow(42, 40*time.Hour, 60*time.Hour, 0, now)
+	evalWindow(&nearEven, now)
+	if f := nearEven.RunOutForecast(); f == nil || f.Pace != "on_track" || f.Basis != "cycle-average" ||
+		f.RunsOutAt == nil || !f.RunsOutAt.Before(*nearEven.ResetsAt) {
+		t.Fatalf("the cycle average runs out before reset: %+v", f)
+	}
+
+	first := nearEven.RunOutForecast()
+	evalWindow(&nearEven, now.Add(2*time.Hour))
+	if later := nearEven.RunOutForecast(); later == nil || later.RunsOutAt == nil || !later.RunsOutAt.Equal(*first.RunsOutAt) {
+		t.Fatalf("cycle-average forecast moved without a new reading: %+v", later)
+	}
+
+	early := forecastWindow(3, time.Hour, 167*time.Hour, 0, now)
+	evalWindow(&early, now)
+	if f := early.RunOutForecast(); f != nil {
+		t.Fatalf("an unknown outlook cannot establish gap coverage: %+v", f)
 	}
 }

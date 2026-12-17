@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: MIT
+# Workload from .github/workflows/u14-macos.yml (macos-skeleton).
+name: u14-macos-skeleton
+description: Run the u14-macos-skeleton check on the main train hosted Mac.
+runs:
+  using: composite
+  steps:
+    - name: Reset checkout for this check
+      uses: ./.github/actions/train-mac/reset-checkout
+    - name: Keep all scratch under the ignored worktree directory
+      shell: bash
+      run: |
+        mkdir -p .tmp/tmp
+        printf '*\n' > .tmp/.gitignore
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - uses: actions/setup-go@v5
+      with:
+        go-version-file: cli/go.mod
+        cache: false
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '24'
+    - name: Source policy and part E regression checks
+      env:
+        TMPDIR: ${{ github.workspace }}/.tmp/tmp
+      shell: bash
+      run: |
+        node scripts/check-source-policy.mjs
+        python3 -m unittest discover -s tools/u14/tests -p test_macos_runner.py -v
+    - name: Cache the approved credential helper archive
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/modelplan-fetch-cache
+        key: credential-helper-${{ hashFiles('desktop/native/credential-agent-artifact-pin.json') }}
+    - name: Build actual bundle, launch synthetic app, collect AX and offscreen evidence
+      env:
+        TMPDIR: ${{ github.workspace }}/.tmp/tmp
+        GH_TOKEN: ${{ github.token }}
+        MODELPLAN_FETCH_CACHE: ${{ runner.temp }}/modelplan-fetch-cache
+      shell: bash
+      run: python3 tools/u14/macos_runner.py --output "$GITHUB_WORKSPACE/.tmp/u14-macos" --case "$U14_CASE" --scenarios "$U14_SCENARIOS"
+    - name: Preserve only the part-B synthetic evidence bundle
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: u14-macos-${{ github.sha }}-${{ github.run_attempt }}
+        path: ${{ github.workspace }}/.tmp/u14-macos/bundle
+        if-no-files-found: error
+        retention-days: 14
+    - name: Remove this job's generated scratch
+      if: always()
+      continue-on-error: true
+      shell: bash
+      run: |
+        if rm -rf "$GITHUB_WORKSPACE/.tmp/u14-macos" "$GITHUB_WORKSPACE/.tmp/tmp"; then
+          printf '### Scratch cleanup\n\npassed\n' >> "$GITHUB_STEP_SUMMARY"
+        else
+          echo '::warning title=U14 scratch cleanup::Scratch removal failed; scenario outcomes remain in the uploaded part-B bundle.'
+          printf '### Scratch cleanup\n\nfailed; scenario outcomes and the uploaded part-B evidence are unchanged.\n' >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+        fi

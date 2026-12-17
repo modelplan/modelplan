@@ -11,7 +11,7 @@ import CoreText
     static func make(_ display: OverviewPageDisplay, in area: CGRect) throws -> (commands:[EngineDrawingCommand],regions:[MainScreenHitRegion]) {
         let zh=display.language == .chinese
         let fg=EngineInk(NSColor.labelColor),muted=EngineInk(NSColor.secondaryLabelColor),rule=EngineInk(NSColor.separatorColor)
-        let palette=[NSColor.systemBlue,.systemOrange,.systemGreen,.systemPurple,.systemPink,.systemTeal].map(EngineInk.init)
+        let palette=UIToken.chartSeries.map(EngineInk.init)
         var commands:[EngineDrawingCommand]=[],regions:[MainScreenHitRegion]=[]
         func ink(_ id: String) -> EngineInk { display.snapshot.series.first{$0.id==id}?.ink ?? palette[display.snapshot.paletteSlot(for:id)] }
         func text(_ id: String,_ value: String,_ rect: CGRect,_ color: EngineInk = fg,_ size: Double = 11) {
@@ -32,7 +32,7 @@ import CoreText
         let notices=display.visibleNotices(limit:3)
         for (i,notice) in notices.notices.enumerated() {
             let rect=CGRect(x:area.minX,y:area.minY+Double(i)*20,width:area.width,height:18)
-            let color=EngineInk(notice.severity == .critical ? NSColor.systemRed:notice.severity == .amber ? .systemOrange:.systemBlue)
+            let color=EngineInk(notice.severity == .information ? UIToken.hintNotice:UIToken.hintAlert)
             commands.append(.ellipse(rect:CGRect(x:rect.minX,y:rect.midY-3,width:6,height:6),ink:color))
             text("overview.notice.\(notice.id)",notice.text,rect.insetBy(dx:12,dy:0),color)
             regions.append(.init(id:"overview.notice.\(notice.id)",rect:rect,label:notice.text,

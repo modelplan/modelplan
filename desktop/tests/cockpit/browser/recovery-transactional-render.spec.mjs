@@ -23,7 +23,7 @@ test('S1: a refused publication preserves the comparison even when the previous-
   ]};
   expect(await receive(send('display',{data}))).toBe(true);
   await page.locator('.fd-ch:not(.empty) .fd-strip').first().click();
-  await expect(page.locator('.mfd-page.pg-compare')).toBeVisible();
+  await expect(page.locator('[data-role=screen-page][data-page-id=compare]')).toBeVisible();
   const next=structuredClone(data);next.details.publication.publicationId='fedcba9876543210fedcba98';
   const refused=await page.evaluate(raw=>{
     const append=Element.prototype.append,replace=Element.prototype.replaceChildren;let failed=false;
@@ -33,9 +33,9 @@ test('S1: a refused publication preserves the comparison even when the previous-
     finally{Element.prototype.append=append;Element.prototype.replaceChildren=replace;}
   },send('display',{data:next}));
   expect(refused).toEqual({accepted:false,reject:'display.render',failed:true});
-  await expect(page.locator('.mfd-page.pg-compare')).toBeVisible();
+  await expect(page.locator('[data-role=screen-page][data-page-id=compare]')).toBeVisible();
   expect(await receive(send('tick',{nowUnixMs:String(Date.now()),reason:'deadline'}))).toBe(true);
-  await expect(page.locator('.mfd-page.pg-compare')).toBeVisible();
+  await expect(page.locator('[data-role=screen-page][data-page-id=compare]')).toBeVisible();
 });
 
 test('S2: deck checkpoints restore the selected page, alert overlay and tune return target after clear',async({page})=>{
@@ -46,7 +46,7 @@ test('S2: deck checkpoints restore the selected page, alert overlay and tune ret
   ]};
   fixture.data.details.publishedModels=fixture.data.details.publication.models;
   await page.evaluate(async fixture=>{
-    const {mountPrototypeDeck}=await import('/src/prototype-deck.js');
+    const {mountPrototypeDeck}=await import('/src/skins/rocket/prototype-deck.js');
     window.checkpointDeck=mountPrototypeDeck(document.querySelector('#cockpit'),undefined,{publication:fixture.publication,liveSessions:fixture.data.details.sessions,resetEvents:null,history:null});
     window.checkpointDeck.render(fixture.data,Date.now());
   },fixture);
@@ -134,7 +134,7 @@ test('after a refused render the deck, tape and lamp repaint only committed data
   const {send,receive}=await open(page);
   expect(await receive(send('display',{data:capture()}))).toBe(true);
   const mfd=()=>page.evaluate(()=>document.querySelector('.mfd-screen')?.innerHTML??'none');
-  const tape=()=>page.evaluate(()=>document.querySelector('.ck-tape')?.innerHTML??'none');
+  const tape=()=>page.evaluate(()=>document.querySelector('[data-role=session-timeline]')?.innerHTML??'none');
   const committed={mfd:await mfd(),tape:await tape()};
   const next=capture();
   for(const row of next.projection.rows)row.name={en:'Replaced',zh:'已替换'};

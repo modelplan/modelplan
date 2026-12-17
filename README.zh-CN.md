@@ -196,7 +196,7 @@ Anthropic、OpenAI、Google、xAI、智谱、月之暗面（Kimi）、小米、M
 | | 目录 | 是什么 |
 | --- | --- | --- |
 | **Mac App** | [`desktop/`](desktop/) | 菜单栏驾驶舱、额度挂件和日历 |
-| Claude Code 插件 | [`claude-code/`](claude-code/) | Skill、`/modelplan:*` 命令、可选状态栏，以及带额度提示的提示钩子 |
+| Claude Code 插件 | [`claude-code/`](claude-code/) | Skill、`/modelplan:*` 命令、可选状态栏，以及提示钩子：有新的额度提示时显示给你，只在某个窗口撑不到重置时给 Claude 一行额度事实 |
 | Codex 插件 | [`codex/`](codex/) | Skill 和 GPT 档位面板，含你的 Codex 额度和公开重置通知 |
 | Skill | [`skills/model-plan/`](skills/model-plan/) | 给任何支持 Skill 的代理选模型和档位 |
 | `modelplan` CLI | [`cli/`](cli/) | 共用引擎：发布读取、额度读取、本机历史 |

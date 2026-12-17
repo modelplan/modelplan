@@ -249,8 +249,8 @@ func TestMiniMaxNativeCacheResetAndErrorBackoff(t *testing.T) {
 	for _, a := range r.Accounts {
 		if a.Source == "native:minimax" {
 			found = true
-			if a.Windows[0].UsedPercent != nil || a.Windows[0].UnknownReason != "reset_passed" {
-				t.Fatal("reset became full")
+			if len(a.Windows) != 1 || a.Windows[0].Kind != "weekly" || a.Windows[0].UsedPercent == nil || *a.Windows[0].UsedPercent != 36 {
+				t.Fatal("the expired five-hour window must disappear and leave the weekly reading")
 			}
 		}
 	}

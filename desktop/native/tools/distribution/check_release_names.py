@@ -22,18 +22,45 @@ FORBIDDEN += [s.encode('utf-16-be') for s in ('ModelPlan Community', '社区版'
 
 
 OFFICIAL_DOCK = 'ModelPlanOfficialDock_ModelPlanOfficialDock.bundle'
+# P2-26: what the native TE deck draws with. An official app without one of these files opens with the retired web hull.
+TE_MARKS = 'ModelPlanTEMarks_ModelPlanTEMarks.bundle'
+TE_VISUALS = 'ModelPlanTEShellVisuals_ModelPlanTEShellVisuals.bundle'
+TE_LAYOUT = 'ModelPlanTEWindowLayout_ModelPlanTEWindowLayout.bundle'
+TE_DECK_FILES = {
+    TE_MARKS: ('logo/ring-silver-ink-32.svg', 'logo/ring-black-ink-32.svg'),
+    TE_VISUALS: ('Scenes/silver.scene.json', 'Scenes/black.scene.json'),
+    TE_LAYOUT: ('deck.layout.json',),
+}
 TRAY_BUNDLE = 'ModelPlanAppIntegration_ModelPlanAppIntegration.bundle'
 TRAY_FILES = ('tray.png', 'tray@2x.png')
+TE_TRAY_FILES = ('menubar-mark-v2-16.png', 'menubar-mark-v2-32.png')
 
 
 def reserved_art(app):
     """Reserved-licence artwork files in the bundle: the official icon, Dock bundle and menu-bar template."""
     resources = Path(app) / 'Contents/Resources'
-    found = [f'Contents/Resources/{name}' for name in ('AppIcon.icns', OFFICIAL_DOCK) if (resources / name).exists()]
+    found = [f'Contents/Resources/{name}' for name in ('AppIcon.icns', OFFICIAL_DOCK, TE_MARKS, TE_VISUALS)
+             if (resources / name).exists()]
     tray = resources / TRAY_BUNDLE
     if tray.is_dir():
         found += sorted(str(p.relative_to(app)) for p in tray.rglob('*') if p.name in TRAY_FILES)
+    for name in TE_TRAY_FILES:
+        template = resources / 'TE' / name
+        if template.exists() or template.is_symlink():
+            found.append(str(template.relative_to(app)))
     return found
+
+
+def missing_deck_files(app):
+    """Files of the native deck that are absent or empty, in both SwiftPM bundle layouts (flat, or Contents/Resources)."""
+    resources = Path(app) / 'Contents/Resources'
+    missing = []
+    for bundle, files in TE_DECK_FILES.items():
+        for name in files:
+            places = (resources / bundle / name, resources / bundle / 'Contents/Resources' / name)
+            if not any(place.is_file() and place.stat().st_size for place in places):
+                missing.append(f'Contents/Resources/{bundle}/{name}')
+    return missing
 
 
 def problems(app, edition):
@@ -65,6 +92,7 @@ def problems(app, edition):
         for required in ('Contents/Resources/AppIcon.icns', 'Contents/Resources/' + OFFICIAL_DOCK):
             if required not in reserved:
                 found.append('official edition without ' + required)
+        found += ['official edition without ' + name for name in missing_deck_files(app)]
     for path in sorted(p for p in app.rglob('*') if p.is_file() and not p.is_symlink()):
         data = path.read_bytes()
         for needle in FORBIDDEN:

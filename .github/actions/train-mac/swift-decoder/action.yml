@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: MIT
+# Workload from .github/workflows/u4-swift-wire.yml (swift-decoder).
+name: swift-decoder
+description: Run the swift-decoder check on the main train hosted Mac.
+runs:
+  using: composite
+  steps:
+    - name: Reset checkout for this check
+      uses: ./.github/actions/train-mac/reset-checkout
+    - uses: actions/setup-go@v5
+      with:
+        go-version: '1.24'
+    - name: Emit captures through the real Go test seam
+      working-directory: cli
+      shell: bash
+      run: |
+        UPDATE_SWIFT_CAPTURES=1 go test -count=1 -v ./internal/swiftwire/...
+        go run ./internal/swiftwire/cmd --check
+    - name: Generated Swift decodes actual Go encodings and mutations
+      env:
+        MODELPLAN_CAPTURE_DIR: ${{ github.workspace }}/schema/app-cli/captures
+      shell: bash
+      run: |
+        set -o pipefail
+        swift --version
+        swift test --package-path clients/swift/ModelPlanWire 2>&1 | tee "$RUNNER_TEMP/u4-swift-tests.txt"
+    - name: Preserve synthetic decode evidence
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: u4-decode-${{ github.sha }}${{ github.run_attempt != 1 && format('-attempt-{0}', github.run_attempt) || '' }}
+        path: |
+          ${{ runner.temp }}/u4-swift-tests.txt
+          schema/app-cli/captures/
+        retention-days: 14

@@ -334,10 +334,10 @@ private actor G345Engine: EngineClient {
             orderedIDs: ["codex", "grok1"], hiddenIDs: ["grok1"], canSave: true, canResetOrder: true))
         func button(_ id: String) throws -> NSButton { try XCTUnwrap(views(settings).first { $0.accessibilityIdentifier() == id } as? NSButton, "Missing \(id)") }
         func label(_ id: String) throws -> String { try XCTUnwrap(views(settings).first { $0.accessibilityIdentifier() == id } as? NSTextField, "Missing \(id)").stringValue }
-        XCTAssertEqual(try label("subscriptions.status.codex"), "Reading works")
+        XCTAssertNil(views(settings).first { $0.accessibilityIdentifier() == "subscriptions.status.codex" }, "b8-owner-56: a row whose parts all read fine says nothing")
         XCTAssertEqual(try label("subscriptions.plan.codex"), "Pro")
-        XCTAssertEqual(try label("subscriptions.status.grok1"), "The reading timed out; it will retry on its own", "one reason from the shared table")
-        XCTAssertEqual(try button("subscriptions.fix.grok1").title, "Retry now", "and one fix action")
+        XCTAssertEqual(try label("subscriptions.status.grok1"), "Quota: temporarily unavailable · The reading timed out; it will retry on its own", "the part, its state and one reason from the shared table")
+        XCTAssertEqual(try button("subscriptions.fix.grok1").title, "Retry quota", "and one fix action, for the broken part")
         XCTAssertNil(views(settings).first { $0.accessibilityIdentifier() == "subscriptions.fix.codex" }, "a working row has no fix")
         // Visibility is a display switch; order is up and down over the shared order.
         XCTAssertEqual(try button("subscriptions.visible.codex").state, .on); XCTAssertEqual(try button("subscriptions.visible.grok1").state, .off)
@@ -389,7 +389,7 @@ private actor G345Engine: EngineClient {
             subscriptions: [SettingsSubscription(id: "grok1", name: .init("Grok", "Grok"), vendor: "grok", source: .unavailable, causeCode: "timeout")],
             orderedIDs: ["grok1"], hiddenIDs: [], canSave: true))
         let retry = try XCTUnwrap(views(settings).first { $0.accessibilityIdentifier() == "subscriptions.fix.grok1" } as? NSButton, "Retry is offered")
-        XCTAssertEqual(retry.title, "Retry now"); XCTAssertTrue(retry.isEnabled)
+        XCTAssertEqual(retry.title, "Retry quota"); XCTAssertTrue(retry.isEnabled)
         let before = await engine.refreshCount()
         press(retry)
         var after = before
@@ -406,8 +406,8 @@ private actor G345Engine: EngineClient {
             subscriptions: [SettingsSubscription(id: "codex", name: .init("Codex", "Codex"), vendor: "codex", source: .unavailable, causeCode: "not_found")],
             orderedIDs: ["codex"], hiddenIDs: [], canSave: true))
         let status = try XCTUnwrap(views(settings).first { $0.accessibilityIdentifier() == "subscriptions.status.codex" } as? NSTextField)
-        // Master spec §3.4 (D474): the Settings row says the same rung of the one reading ladder as the widget card.
-        XCTAssertEqual(status.stringValue, "No reading · Needs Codex CLI")
+        // b8-owner-56 (#1462): an added subscription names the part, its state and the shared table's cause.
+        XCTAssertEqual(status.stringValue, "Quota: can't read · Can't find the Codex command")
         let fix = try XCTUnwrap(views(settings).first { $0.accessibilityIdentifier() == "subscriptions.fix.codex" } as? NSButton)
         XCTAssertEqual(fix.title, "Open install page"); XCTAssertTrue(fix.isEnabled, "the link is live, not a disabled button")
     }
@@ -639,7 +639,10 @@ private actor G345Engine: EngineClient {
             XCTAssertLessThan(login.maxX, done.minX)
             XCTAssertLessThan(abs(login.midY - done.midY), 40, "login and Done share the footer row")
             // The three former small-print paragraphs are one; the session-file sentence lives in Data & Privacy.
-            XCTAssertEqual(try text("scope.firstRun.import", in: window), FirstRunCopy.smallPrint.value(locale.hasPrefix("zh") ? .chinese : .english))
+            // The engine says what happens after Done; the app adds where to change it.
+            let after = try XCTUnwrap(app.scopeConsentEntry.controller.facts?.firstRunUsage?.afterDone)
+            let smallPrint = locale.hasPrefix("zh") ? after.zh + " · " + FirstRunCopy.smallPrint.value(.chinese) : after.en + " " + FirstRunCopy.smallPrint.value(.english)
+            XCTAssertEqual(try text("scope.firstRun.import", in: window), smallPrint)
             let all = views(try XCTUnwrap(window.contentView)).compactMap { ($0 as? NSTextField)?.stringValue }
             XCTAssertFalse(all.contains { $0.contains("Local session files") || $0.contains("读取本地会话文件") })
             XCTAssertFalse(all.contains { $0.hasPrefix("Choose which tools") || $0.hasPrefix("选择要读取的工具") })

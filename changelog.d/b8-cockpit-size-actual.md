@@ -1,1 +1,0 @@
-Settings now shows the size the cockpit is really drawn at next to a Cockpit size choice the screen cannot hold, for example "100 % (96 % on this screen)", so the control never claims a size that is not drawn. Exported diagnostics list the smallest visible screen frame and the chosen and drawn cockpit size.

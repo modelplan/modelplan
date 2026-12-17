@@ -21,7 +21,7 @@ Quota snapshots for premium interactions, chat and completions: reported used/en
 | Owning runtime RPC | R | runtime | Published SDK RPC contract, protocol 3 | Runtime may access network/login/Keychain internally | Selected outer RPC surface; side effects still unknown |
 | GitHub saved-token HTTP | L → H | O / separately managed token | Undocumented internal endpoint | Extracts/keeps token | Not selected |
 | Automatic bridge fallback | Helper-dependent | Separate access class | Different backend | May add auth/browser/process capabilities | Not selected; explicit separate review needed |
-| Local events | L | none | Local | Token history only | Separate copilot.local_history scope |
+| Local events and existing OTel file exports | L | none | Local | Usage receipts, token counts and recorded credits | Separate copilot.local_history scope |
 
 ## Incidents and pitfalls
 

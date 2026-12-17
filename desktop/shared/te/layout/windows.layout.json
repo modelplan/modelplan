@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "family": "windows",
+  "surfaces": [
+    {
+      "id": "settings",
+      "width": 640,
+      "height": 356,
+      "parts": [
+        {"id": "titlebar", "kind": "plate-region", "rect": {"x": 0, "y": 0, "w": 640, "h": 40}, "section": "header", "focusIndex": null, "a11yKey": null},
+        {"id": "section-general", "kind": "key", "rect": {"x": 16, "y": 40, "w": 144, "h": 28}, "section": "navigation", "focusIndex": 0, "a11yKey": "section-general"},
+        {"id": "section-appearance", "kind": "key", "rect": {"x": 16, "y": 72, "w": 144, "h": 28}, "section": "navigation", "focusIndex": 1, "a11yKey": "section-appearance"},
+        {"id": "section-widget", "kind": "key", "rect": {"x": 16, "y": 104, "w": 144, "h": 28}, "section": "navigation", "focusIndex": 2, "a11yKey": "section-widget"},
+        {"id": "section-notify", "kind": "key", "rect": {"x": 16, "y": 136, "w": 144, "h": 28}, "section": "navigation", "focusIndex": 3, "a11yKey": "section-notify"},
+        {"id": "section-subs", "kind": "key", "rect": {"x": 16, "y": 168, "w": 144, "h": 28}, "section": "navigation", "focusIndex": 4, "a11yKey": "section-subs"},
+        {"id": "section-models", "kind": "key", "rect": {"x": 16, "y": 200, "w": 144, "h": 28}, "section": "navigation", "focusIndex": 5, "a11yKey": "section-models"},
+        {"id": "section-privacy", "kind": "key", "rect": {"x": 16, "y": 232, "w": 144, "h": 28}, "section": "navigation", "focusIndex": 6, "a11yKey": "section-privacy"},
+        {"id": "section-diag", "kind": "key", "rect": {"x": 16, "y": 272, "w": 144, "h": 28}, "section": "navigation", "focusIndex": 7, "a11yKey": "section-diag"},
+        {"id": "section-about", "kind": "key", "rect": {"x": 16, "y": 304, "w": 144, "h": 28}, "section": "navigation", "focusIndex": 8, "a11yKey": "section-about"},
+        {"id": "section-general-lamp", "kind": "lamp", "rect": {"x": 26, "y": 52, "w": 4, "h": 4}, "section": "navigation", "focusIndex": null, "a11yKey": null, "parent": "section-general"},
+        {"id": "section-appearance-lamp", "kind": "lamp", "rect": {"x": 26, "y": 84, "w": 4, "h": 4}, "section": "navigation", "focusIndex": null, "a11yKey": null, "parent": "section-appearance"},
+        {"id": "section-widget-lamp", "kind": "lamp", "rect": {"x": 26, "y": 116, "w": 4, "h": 4}, "section": "navigation", "focusIndex": null, "a11yKey": null, "parent": "section-widget"},
+        {"id": "section-notify-lamp", "kind": "lamp", "rect": {"x": 26, "y": 148, "w": 4, "h": 4}, "section": "navigation", "focusIndex": null, "a11yKey": null, "parent": "section-notify"},
+        {"id": "section-subs-lamp", "kind": "lamp", "rect": {"x": 26, "y": 180, "w": 4, "h": 4}, "section": "navigation", "focusIndex": null, "a11yKey": null, "parent": "section-subs"},
+        {"id": "section-models-lamp", "kind": "lamp", "rect": {"x": 26, "y": 212, "w": 4, "h": 4}, "section": "navigation", "focusIndex": null, "a11yKey": null, "parent": "section-models"},
+        {"id": "section-privacy-lamp", "kind": "lamp", "rect": {"x": 26, "y": 244, "w": 4, "h": 4}, "section": "navigation", "focusIndex": null, "a11yKey": null, "parent": "section-privacy"},
+        {"id": "section-diag-lamp", "kind": "lamp", "rect": {"x": 26, "y": 284, "w": 4, "h": 4}, "section": "navigation", "focusIndex": null, "a11yKey": null, "parent": "section-diag"},
+        {"id": "section-about-lamp", "kind": "lamp", "rect": {"x": 26, "y": 316, "w": 4, "h": 4}, "section": "navigation", "focusIndex": null, "a11yKey": null, "parent": "section-about"}
+      ]
+    },
+    {
+      "id": "subscriptions",
+      "width": 536,
+      "height": 448,
+      "parts": [
+        {"id": "titlebar", "kind": "plate-region", "rect": {"x": 0, "y": 0, "w": 536, "h": 40}, "section": "header", "focusIndex": null, "a11yKey": null},
+        {"id": "lcd-main", "kind": "lcd", "rect": {"x": 12, "y": 44, "w": 512, "h": 352}, "section": "screen", "focusIndex": 0, "a11yKey": "lcd-main"}
+      ]
+    }
+  ]
+}

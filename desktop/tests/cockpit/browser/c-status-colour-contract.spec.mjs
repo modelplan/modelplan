@@ -10,7 +10,7 @@ import {appearance,commands,pageId,shell} from '../fixture.mjs';
 import {visualFixture,renderVisualDeck} from '../visual-fixture.mjs';
 
 const STATUS={ok:[90,217,186],mid:[234,193,123],low:[239,68,68]};
-const DAY_LOW=[179,51,51];
+const DAY_LOW=[192,38,45];
 const BRAND={night:[223,96,76],day:[187,52,44]};
 const css=([r,g,b])=>`rgb(${r}, ${g}, ${b})`;
 const near=(a,b,tolerance)=>a.slice(0,3).every((v,i)=>Math.abs(v-b[i])<=tolerance);
@@ -59,14 +59,17 @@ async function pixel(locator) {
 
 for(const theme of ['night','day'])test(`COL-2.1-01/02/03 status colours reach the dark LCDs in ${theme}`,async({page})=>{
  const fx=reading();await open(page,fx.data,theme);
- for(const [level,rgb] of Object.entries(STATUS)){
+ // D667: a cell is green (ok) or red (in use, out before the reset); amber is the run-out words, never a bar or a column.
+ for(const level of ['ok','low']){const rgb=STATUS[level];
   const cell=page.locator(`.qcell.lv-${level}`).first(),segment=cell.locator('.qbar i.on').first();
   await expect(segment).toHaveCSS('background-color',css(rgb));
   expect(near(await pixel(segment),rgb,8),`${level} bar pixel`).toBe(true); // the LCD glass glare lifts a few levels
   if(level!=='ok')await expect(cell.locator('.qnum')).toHaveCSS('color',css(rgb));
  }
+ await expect(page.locator('.qcell.lv-mid')).toHaveCount(0);
+ await expect(page.locator('.qcell .qtxt.ql2.warn').first()).toHaveCSS('color',css(STATUS.mid));
  await page.getByRole('button',{name:'Plans',exact:true}).click();
- for(const level of ['mid','low'])await expect(page.locator(`.mb10.lv-${level} i.on`).first()).toHaveCSS('background-color',css(STATUS[level]));
+ await expect(page.locator('.mb10.lv-low i.on').first()).toHaveCSS('background-color',css(STATUS.low));
 });
 
 test('COL-2.1-04 critical takes the day step on light surfaces and never the night red',async({page})=>{

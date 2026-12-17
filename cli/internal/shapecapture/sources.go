@@ -240,6 +240,7 @@ func Tools() []Tool {
 		}, Note: "Cursor keeps its sign-in inside its editor database; only whether that database (and its write-ahead log) exists is recorded, nothing in it is opened."},
 		{Name: "copilot", Note: "The Copilot reader asks the installed Copilot CLI runtime; it reads no file, so nothing is captured."},
 		{Name: "minimax", Note: "The MiniMax reader uses an API key from the environment; it reads no file, so nothing is captured."},
+		{Name: "deepseek", Note: "The DeepSeek reader uses an API key from the environment; it reads no file, so nothing is captured."},
 		{Name: "opencodego", Note: "The OpenCode Go reader uses an API key from the environment (or OpenCode's auth.json, captured under opencode); nothing else is captured."},
 		{Name: "zcode", Root: under(".zcode"), Sources: []Source{
 			{Label: "db", Glob: []string{"cli/db/db.sqlite"}, Format: "sqlite", Newest: 1, Tables: []string{"model_usage", "session"}, File: func(e Env) string {
