@@ -56,9 +56,10 @@ private actor IdleEngineClient: EngineClient {
         let settingsStore = try SettingsStore(url: profile.appendingPathComponent("settings.json"))
         try await settingsStore.update { $0.automaticUpdates = false; $0.updateChannel = .beta }
         let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true),
-            settingsStore: settingsStore, createsNativePanels: false,
+            settingsStore: settingsStore, createsNativePanels: false, edition: .official,
             makeClient: { _, store in IdleEngineClient(store: store) },
             makeSettingsSurface: { _ in SilentSettingsSurface() }, activateSettings: {})
+        app.usesPackagedTEDeck = true
         let updater = RecordingUpdater()
         app.updateService = updater
         XCTAssertNil(app.settingsHost.application.editor.snapshot, "cold launch: nothing loaded before prepare()")
@@ -87,5 +88,20 @@ private actor IdleEngineClient: EngineClient {
         updater.onStateChange?(.available, "1.2.0")
         XCTAssertEqual(app.settingsHost.application.editor.context.updateState, .available)
         XCTAssertEqual(app.settingsHost.application.editor.context.availableUpdateVersion, "1.2.0")
+
+        XCTAssertTrue(app.teStatusHasUnread, "the update offer alone lights the shared status dot")
+        let offer = try XCTUnwrap(app.teUpdateReminder)
+        app.acknowledgeTEUpdate(offer)
+        XCTAssertFalse(app.teStatusHasUnread)
+        XCTAssertEqual(editor.context.availableUpdateVersion, "1.2.0")
+        let menu = try XCTUnwrap(app.liveStatusMenu)
+        let install = try XCTUnwrap(menu.items.firstIndex { $0.accessibilityIdentifier() == "status.installUpdate" })
+        menu.performActionForItem(at: install)
+        XCTAssertEqual(updater.checks, 2)
+
+        try await editor.commit(SettingsB21Edit.automaticUpdates(false))
+        updater.onStateChange?(.available, "1.3.0")
+        XCTAssertNil(app.teUpdateReminder)
+        XCTAssertFalse(app.teStatusHasUnread)
     }
 }

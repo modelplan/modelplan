@@ -263,6 +263,38 @@ import ModelPlanTEWindowLayout
         XCTAssertTrue(labels().contains { $0.contains("10:43") && $0.contains("Kimi") })
     }
 
+    func testDiagnosticsPageDoesNotExposeAccountKeyPathOrDevice() async throws {
+        let editor = try await editor()
+        try await editor.commit(SettingsB21Edit.language(.english))
+        let account = "private-account-name"
+        let key = "sk-test-private-value"
+        let path = "/Users/private-user/.codex/auth.json"
+        let device = "Private-MacBook-Serial"
+        var context = editor.context
+        context.about.cliExecutablePath = path
+        context.about.macOSVersion = device
+        context.subscriptions = [
+            .init(id: "codex", name: .init(account, account), vendor: "openai", source: .unavailable,
+                  causeCode: key, tool: "codex", readRoute: .apiKeyApi),
+        ]
+        context.refreshHistory = [
+            .init(relativeTime: "10:41", scope: "Codex", outcome: "OK", reason: key),
+            .init(relativeTime: "10:42", scope: account, outcome: "OK", reason: ""),
+            .init(relativeTime: path, scope: "Codex", outcome: "OK", reason: ""),
+            .init(relativeTime: "10:43", scope: "Codex", outcome: device, reason: ""),
+        ]
+        editor.update(context: context)
+        let section = TEDiagnosticsSection(editor: editor, finish: .silver)
+        section.page.frame = NSRect(x: 0, y: 0, width: 464, height: 600)
+        section.page.layoutSubtreeIfNeeded()
+        let labels = section.page.subviews.flatMap { $0.subviews }.compactMap { $0.accessibilityLabel() }
+        XCTAssertTrue(labels.contains { $0.contains("Codex") && $0.contains("API key") })
+        XCTAssertTrue(labels.contains { $0.contains("Codex") && $0.contains("10:41") })
+        for privateValue in [account, key, "private-user", device] {
+            XCTAssertFalse(labels.contains { $0.contains(privateValue) })
+        }
+    }
+
     func testLiveReaderSummaryAndAbsentHistory() async throws {
         let editor = try await editor()
         try await editor.store.update { p in
@@ -451,7 +483,7 @@ import ModelPlanTEWindowLayout
                         initial[2],
                     ]
                     context.refreshHistory = [
-                        .init(relativeTime: "10:07", scope: "公司 ZCode", outcome: "读不到", reason: "登录过期（401）"),
+                        .init(relativeTime: "10:07", scope: "ZCode", outcome: "读不到", reason: "login_expired"),
                         .init(relativeTime: "10:40", scope: "Antigravity", outcome: "正常", reason: ""),
                         .init(relativeTime: "10:41", scope: "Claude Code", outcome: "正常", reason: ""),
                         .init(relativeTime: "10:41", scope: "Codex", outcome: "正常", reason: ""),

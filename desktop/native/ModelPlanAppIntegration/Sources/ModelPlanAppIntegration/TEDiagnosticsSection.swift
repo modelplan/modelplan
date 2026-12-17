@@ -87,6 +87,34 @@ import ModelPlanWire
         }
     }
 
+    private static func readerName(_ tool: String) -> SettingsText {
+        switch tool {
+        case "kimi": return .init("Kimi", "Kimi")
+        case "deepseek": return .init("DeepSeek", "DeepSeek")
+        case "zai": return .init("ZCode", "ZCode")
+        default: return SettingsScopeConsentView.toolName(tool)
+        }
+    }
+
+    /// Refresh entries are display strings. Admit only known labels and a clock time before drawing the table.
+    private static func safeAttempt(_ attempt: SettingsRefreshAttempt, text t: TESettingsText) -> [String]? {
+        let scopes = SettingsConnectionTool.allCases.map { readerName($0.rawValue).english }
+            + ["DeepSeek", "All subscriptions", "全部订阅"]
+        guard scopes.contains(attempt.scope),
+              attempt.relativeTime.range(of: #"\A(?:[01][0-9]|2[0-3]):[0-5][0-9]\z"#,
+                                         options: .regularExpression) != nil else { return nil }
+        let outcome: String
+        switch attempt.outcome {
+        case "OK", "正常": outcome = t("正常", "OK")
+        case "Can't read", "读不到": outcome = t("读不到", "Can't read")
+        case "Deferred", "推迟": outcome = t("推迟", "Deferred")
+        default: return nil
+        }
+        let reason = shortReason(attempt.reason, tool: "", text: t)
+        let status = [outcome, reason].compactMap { $0 }.joined(separator: " · ")
+        return [attempt.scope, status, attempt.relativeTime]
+    }
+
     func refresh() {
         guard let p = editor.snapshot?.preferences else { return }
         let c = editor.context
@@ -101,14 +129,14 @@ import ModelPlanWire
         let dates = eligible.compactMap(\.observedAt)
         let oldest = dates.count == eligible.count ? dates.min() : nil
         let summary = oldest.map { t("上次全部读完 ", "Last complete read ") + time.string(from: $0) } ?? ""
-        let attempts = (c.refreshHistory ?? []).suffix(12).reversed()
         let values = readers.map { sub in
             let hidden = hiddenIDs.contains(sub.id)
             let last = (hidden ? nil : sub.observedAt).map(time.string(from:)) ?? "—"
-            return [sub.name.value(p.language), Self.how(sub, language: p.language),
+            return [Self.readerName(sub.tool).value(p.language), Self.how(sub, language: p.language),
                     Self.state(sub, hidden: hidden, language: p.language), last, sub.vendor, sub.tool]
         }
-        let key = [[p.language.rawValue, summary]] + values + attempts.map { [$0.scope, $0.relativeTime, $0.outcome, $0.reason] }
+        let attempts = Array((c.refreshHistory ?? []).compactMap { Self.safeAttempt($0, text: t) }.suffix(12).reversed())
+        let key = [[p.language.rawValue, summary]] + values + attempts
         guard key != structure else { return }
         structure = key
         let zai = Bundle.main.object(forInfoDictionaryKey: "zaiMarkEnabled") as? Bool ?? false
@@ -120,10 +148,7 @@ import ModelPlanWire
             return .init(name: fields[0], method: fields[1], status: fields[2], time: fields[3],
                          failure: !hidden && sub.source == .unavailable, muted: hidden, vendor: vendor, mark: mark)
         }
-        let history = attempts.map { attempt -> TEWindowTable.Row in
-            let outcome = [attempt.outcome, attempt.reason].filter { !$0.isEmpty }.joined(separator: " · ")
-            return .init(name: attempt.scope, status: outcome, time: attempt.relativeTime)
-        }
+        let history = attempts.map { TEWindowTable.Row(name: $0[0], status: $0[1], time: $0[2]) }
         let readerHeading = readers.isEmpty ? t("还没有订阅", "No subscriptions yet")
             : t("\(readers.count) 个订阅", readers.count == 1 ? "1 subscription" : "\(readers.count) subscriptions")
         let historyHeading = t("\(history.count) 条记录", history.count == 1 ? "1 entry" : "\(history.count) entries")

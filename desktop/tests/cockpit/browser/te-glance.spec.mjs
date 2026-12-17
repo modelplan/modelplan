@@ -96,15 +96,20 @@ test('D667: an update adds one unread item and the second Alerts press acknowled
   const { receive } = await open(page);
   const offer = '00000000-0000-4000-8000-000000000041';
   const alerts = page.locator('[data-role=te-alert]');
-  const before = Number(await alerts.getAttribute('data-unread'));
+  await expect(alerts).toHaveAttribute('data-unread', '1');
   expect(await receive('appearance', { ...appearance, teUpdateReminder: offer })).toBe(true);
-  await expect(alerts).toHaveAttribute('data-unread', String(before + 1));
+  await expect(alerts).toHaveAttribute('data-unread', '2');
   await alerts.press('Enter');
   await expect(page.getByText('A ModelPlan update is available')).toHaveCount(1);
   expect(await actions(page)).toEqual([]);
   await alerts.press('Enter');
   expect(await page.evaluate(() => window.sent.find(item => item.action === 'teAcknowledgeUpdate')?.key)).toBe(offer);
+  expect(await page.evaluate(() => window.sent.find(item => item.action === 'unreadAck')?.ids)).toEqual([unreadID]);
   expect(await receive('appearance', appearance)).toBe(true);
+  await expect(alerts).toHaveAttribute('data-unread', '1');
+  const read = readings();
+  read.projection.unread.records = [];
+  expect(await receive('display', { data: read })).toBe(true);
   await expect(alerts).toHaveAttribute('data-unread', '0');
 });
 

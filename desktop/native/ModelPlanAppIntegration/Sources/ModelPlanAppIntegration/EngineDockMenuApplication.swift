@@ -398,6 +398,12 @@ struct StatusNoticePresentation {
         currentCockpitPage?()?.setUpdateAvailable(value)
     }
     private var teOfferID: UUID?
+    private var teOfferedVersion: String?
+    private var teUpdateChannel: UpdateChannel?
+    private lazy var teUpdateOfferStore: TEUpdateOfferStore? = {
+        guard let info = Bundle(url: appBundleURL)?.infoDictionary else { return nil }
+        return TEUpdateOfferStore(directory: foundationStore.directory, info: info)
+    }()
     private var acknowledgedTEOffer: UUID?
     private var automaticTEUpdateChecks = false
     var onTEReminderChange: (() -> Void)?
@@ -410,8 +416,11 @@ struct StatusNoticePresentation {
     func acknowledgeTEUpdate(_ id: UUID) {
         guard teUpdateReminder == id else { return }
         acknowledgedTEOffer = id
+        if let version = teOfferedVersion, let channel = teUpdateChannel {
+            teUpdateOfferStore?.save(version: version, acknowledged: true, channel: channel)
+        }
         onTEReminderChange?()
-        refreshStatusTooltip()
+        if usesTEMenuBar { renderMenu() }
     }
 
     public init(configuration: EngineClientConfiguration, settingsStore: SettingsStore,
@@ -1073,6 +1082,12 @@ struct StatusNoticePresentation {
             updateService.onStateChange = { [weak self] state, version in self?.observeUpdate(state, version: version) }
             if let preferences = settings.editor.snapshot?.preferences {
                 automaticTEUpdateChecks = preferences.automaticUpdates
+                teUpdateChannel = preferences.updateChannel
+                if usesTEMenuBar, teOfferID == nil, let offer = teUpdateOfferStore?.load(channel: preferences.updateChannel) {
+                    teOfferID = UUID()
+                    teOfferedVersion = offer.version
+                    acknowledgedTEOffer = offer.acknowledged ? teOfferID : nil
+                }
                 updateService.start(automaticChecks: preferences.automaticUpdates, channel: preferences.updateChannel)
             } else {
                 updateService.start(automaticChecks: false, channel: UpdateChannel.installed)
@@ -1290,15 +1305,15 @@ struct StatusNoticePresentation {
         var context = settings.editor.context
         var offeredVersion = version
         if usesTEMenuBar {
-            switch state {
-            case .available:
-                if context.availableUpdateVersion != version { teOfferID = UUID() }
-            case .checking, .current, .failed:
-                offeredVersion = context.availableUpdateVersion
-            case .unavailable, .notChecked:
-                teOfferID = nil
+            if state == .available, let version, TEUpdateOfferStore.validVersion(version), version != teOfferedVersion {
+                teOfferID = UUID()
+                teOfferedVersion = version
                 acknowledgedTEOffer = nil
+                if let channel = teUpdateChannel {
+                    teUpdateOfferStore?.save(version: version, acknowledged: false, channel: channel)
+                }
             }
+            offeredVersion = teOfferedVersion
         }
         let checked = updateService?.lastUpdateCheckDate
         guard context.updateState != state || context.availableUpdateVersion != offeredVersion
@@ -1312,9 +1327,19 @@ struct StatusNoticePresentation {
     }
     /// A committed Settings change reaches the updater: the automatic-check toggle and the channel.
     func applyUpdatePreferences(_ preferences: SettingsPreferences) {
+        let channelChanged = teUpdateChannel.map { $0 != preferences.updateChannel } ?? false
+        teUpdateChannel = preferences.updateChannel
+        if usesTEMenuBar, channelChanged {
+            teOfferID = nil
+            teOfferedVersion = nil
+            acknowledgedTEOffer = nil
+            teUpdateOfferStore?.clear()
+            onTEReminderChange?()
+        }
         if automaticTEUpdateChecks != preferences.automaticUpdates {
             automaticTEUpdateChecks = preferences.automaticUpdates
             onTEReminderChange?()
+            if usesTEMenuBar { renderMenu() }
         }
         updateService?.apply(automaticChecks: preferences.automaticUpdates, channel: preferences.updateChannel)
     }
@@ -2110,8 +2135,7 @@ struct StatusNoticePresentation {
         liveStatusMenu = menu
         if let status { component.attach(to: status) }
         if let button = status?.button {
-            let unread = !cleared && Self.teStatusUnread(composition.store.snapshot.rows?.projection.unread)
-            configureStatusImage(button, te: usesTEMenuBar, unread: unread)
+            configureStatusImage(button, te: usesTEMenuBar, unread: teStatusHasUnread)
             button.contentTintColor = nil
         }
         if let status, let button = status.button {
@@ -2156,6 +2180,11 @@ struct StatusNoticePresentation {
     static func statusAccessibilityLabel(title: String) -> String { title.isEmpty ? "ModelPlan" : "ModelPlan \(title)" }
     private var statusUsesTEImage = false
     private var statusTEImageHasUnread = false
+    var teStatusHasUnread: Bool {
+        teUpdateReminder != nil || (composition.provider.dockContent.status != .cleared
+            && Self.teStatusUnread(composition.store.snapshot.rows?.projection.unread))
+    }
+
     /// P2-38 / D667: the menu-bar dot reflects the engine's unread set on each rows delivery.
     static func teStatusUnread(_ unread: WireUnreadState?) -> Bool { !(unread?.records.isEmpty ?? true) }
 
