@@ -356,6 +356,7 @@ import XCTest
     }
     for message in [
       changeFrame("extra", true), changeFrame("previewTier", NSNull()), changeFrame("previewTier", "XL"), changeFrame("sliderPosition", 3),
+      changeFrame("inputLock", ["reason": "Reminders", "allowedParts": [""]]),
       changeFrame("context", "another"), changeFrame("viewRevision", 9), change { $0["through"] = "9999" }, change { $0["through"] = nil },
       change { $0["extra"] = "x" }, change { $0["pageId"] = UUID().uuidString }, change { $0["generation"] = "6" },
     ] {
@@ -375,6 +376,7 @@ import XCTest
     var message = rig.frameMessage(.m, focus: "knob")
     var frame = try XCTUnwrap(message["frame"] as? [String: Any])
     frame["previewTier"] = "XH"; frame["recommendedTier"] = "H"; frame["sliderPosition"] = 1
+    frame["inputLock"] = ["reason": "Reminders", "allowedParts": ["key-alert", "key-page-usage"]] as [String: Any]
     // More than any Deck has parts: the limits of a reply leave room for them.
     frame["legends"] = (1...24).map { ["partId": "key-\($0)", "text": "GPT\nSol", "detail": "XH", "icon": "openai", "recommended": true, "dimmed": false] as [String: Any] }
     message["frame"] = frame

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/te-hardware/v1/hardware.schema.json. Do not edit.
-// Schema SHA-256: fa26c114bb506007dd9e8b8850d4d20520cfd88c366dcd289546ae49366b5592
+// Schema SHA-256: a5ffe609f6e0be039a834bd3877b4c765600e20dc96ca4ff1d194785253613f3
 
 import Foundation
 
@@ -488,6 +488,19 @@ public struct HardwareTour: Codable, Equatable, Sendable {
   }
 }
 
+public struct HardwareInputLock: Codable, Equatable, Sendable {
+  public let reason: String
+  public let allowedParts: [String]?
+
+  public init(
+    reason: String,
+    allowedParts: [String]? = nil
+  ) {
+    self.reason = reason
+    self.allowedParts = allowedParts
+  }
+}
+
 public struct HardwareFrame: Codable, Equatable, Sendable {
   public let context: String
   public let viewRevision: Int
@@ -500,6 +513,7 @@ public struct HardwareFrame: Codable, Equatable, Sendable {
   public let sliderPosition: Int?
   public let a11ySummary: String
   public let focus: HardwareFocus?
+  public let inputLock: HardwareInputLock?
   public let tour: HardwareTour?
 
   public init(
@@ -514,6 +528,7 @@ public struct HardwareFrame: Codable, Equatable, Sendable {
     sliderPosition: Int? = nil,
     a11ySummary: String,
     focus: HardwareFocus? = nil,
+    inputLock: HardwareInputLock? = nil,
     tour: HardwareTour? = nil
   ) {
     self.context = context
@@ -527,6 +542,7 @@ public struct HardwareFrame: Codable, Equatable, Sendable {
     self.sliderPosition = sliderPosition
     self.a11ySummary = a11ySummary
     self.focus = focus
+    self.inputLock = inputLock
     self.tour = tour
   }
 }

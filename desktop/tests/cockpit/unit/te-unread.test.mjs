@@ -29,7 +29,7 @@ test('TE uses the opening engine IDs and waits for the engine to change the lamp
   const batches = [];
   const key = { dataset: {}, setAttribute() {} };
   const glass = { cloneNode: () => ({}) };
-  const c = { active: true, top: glass, lower: glass, alerts: false, openedAlertIDs: null, appearance,
+  const c = { root: { hasAttribute: () => false }, active: true, top: glass, lower: glass, alerts: false, openedAlertIDs: null, appearance,
     legends: new Map(), text: () => 'Alerts', get: () => key, rows: [], pages: { models: {} },
     screenPage: 0, model: { data }, redBelow: 15,
     reminderMemory: createCautionMemory(() => assert.fail('TE sent local caution identities')),

@@ -131,6 +131,7 @@
       ],
       "classes": {
         "app-integration": [
+          "CommunityCockpitEntryTests",
           "FindQuotaWidgetWindowTests",
           "HostVerifiedWindowAdapterTests",
           "ProductionApplicationFactoryTests",

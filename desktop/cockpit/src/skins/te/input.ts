@@ -75,8 +75,27 @@ export function stepDial(c: TE, step: number) {
   const next = levels[Math.min(levels.length - 1, Math.max(0, current + step))];
   if (next) previewEffort(c, key, next);
 }
+export function inputOwner(c: TE) {
+  if (c.root.hasAttribute('data-keyboard-help-open')) return 'help';
+  if (c.root.hasAttribute('data-tour-step')) return 'tour';
+  if (c.alerts) return 'alerts';
+}
+
+export function allowsAction(c: TE, action: string | undefined, button?: HTMLElement) {
+  if (!c.active) return false;
+  const owner = inputOwner(c);
+  if (owner === 'tour') {
+    const target = button ?? (action ? c.root.querySelector('[data-act="' + CSS.escape(action) + '"]') : null);
+    return !!target && c.tour.allows(target);
+  }
+  return !owner || owner === 'alerts' &&
+    (action === 'alerts' || action === 'reminder-retry' || action === 'reminder-settings' ||
+      !c.glance && action !== undefined &&
+        (/^(?:[0-3]|all|next|page[0-3]|model3)$/.test(action) || action.startsWith('consent-review:')));
+}
+
 export function act(c: TE, action: string, button?: HTMLButtonElement) {
-  if (!c.active) return;
+  if (!allowsAction(c, action, button)) return;
   const disabledKey = !c.glance && (action === 'next' ? c.get<HTMLButtonElement>('te-next') :
     /^[0-3]$/.test(action) ? c.subKeys[Number(action)] : undefined);
   if (disabledKey && disabledKey.disabled) { showLockedKeyHint(c, disabledKey); return; }
@@ -87,7 +106,7 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
   // Every other action may change the range, scope or model the knob gesture started in: end it where the change is made.
   c.endKnobDrag?.();
   const selected = c.rows.find(row => row.id === c.scope);
-  const dismissed = action === 'all' ? consentTool(c) : undefined;
+  const dismissed = action === 'all' && !c.alertsOpener ? consentTool(c) : undefined;
   if (/^[0-3]$/.test(action)) {
     const previous = c.scope, before = snapshotGlass(c);
     select(c, Number(action));
@@ -128,12 +147,24 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     c.screenPage = Number(action.slice(-1));
     resetTape(c); c.preview = null; c.more = false; c.alerts = false;
   } else if (action === 'alerts') {
-    if (c.alerts && c.openedAlertIDs?.length) c.actions.acknowledgeUnread(c.openedAlertIDs);
+    if (c.alerts) {
+      if (c.openedAlertIDs?.length) c.actions.acknowledgeUnread(c.openedAlertIDs);
+    } else if (!c.glance) {
+      c.alertsOpener = button ?? c.get<HTMLButtonElement>('te-alert');
+    }
     c.alerts = !c.alerts; c.preview = null; c.more = false;
   }
   else if (action === 'dial') c.preview = null;
-  else if (action === 'reminder-retry' && c.alerts) c.actions.action('retryReadings');
-  else if (action === 'reminder-settings' && c.alerts) c.actions.action('openSettingsSubscriptions');
+  else if (c.alerts && (action === 'reminder-retry' || action === 'reminder-settings')) {
+    const intent = action === 'reminder-retry' ? 'retryReadings' : 'openSettingsSubscriptions';
+    if (!c.glance) {
+      c.alerts = false;
+      c.refresh();
+      c.actions.action(intent);
+      return;
+    }
+    c.actions.action(intent);
+  }
   else if (action === 'subscriptions') {
     const first = !c.glance && !c.rows.length && c.scope === 'all' ? pendingTools(c)[0] : undefined;
     const tool = consentTool(c)?.id ?? selected?.row.id ?? first?.id;
@@ -149,6 +180,8 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     if (!pendingTools(c).some(tool => tool.id === id)) return;
     if (c.managedSubscriptions) { c.actions.action('openSettingsRow', id); return; }
     c.scope = 'consent:' + id;
+    // Entering a disclosure puts focus on its heading below.
+    c.alertsOpener = undefined;
     resetTape(c); c.preview = null; c.more = false; c.alerts = false; c.modelID = '';
   }
   else if (action === 'consent-to-deck' && c.glance) {
@@ -227,6 +260,32 @@ function lcdRowKey(c: TE, target: Element): HTMLButtonElement | undefined {
 export type TEKey = Pick<KeyboardEvent, 'key' | 'metaKey' | 'altKey' | 'ctrlKey' | 'shiftKey' | 'repeat' | 'target' | 'preventDefault'>;
 
 export function keyInput(c: TE, event: TEKey, target: Element) {
+  const owner = inputOwner(c);
+  if (owner === 'help' || owner === 'tour' && !c.tour.allows(target)) return;
+  const leavesAlerts = !c.glance && !event.altKey && (event.metaKey ? /^[1-4]$/ : /^[0-4]$/).test(event.key);
+  if (owner === 'alerts' && !leavesAlerts) {
+    const key = event.key.toLowerCase();
+    if (event.metaKey && key === 'w') moveForm(c, false);
+    else if (key === 'tab' && !event.metaKey && !event.altKey) {
+      const stops = [...c.lower.querySelectorAll<HTMLButtonElement>('.te-reminder-action:not(:disabled)')];
+      if (!c.hardware) stops.push(c.get<HTMLButtonElement>('te-alert'));
+      const index = stops.indexOf(target as HTMLButtonElement);
+      const next = index < 0 ? (event.shiftKey ? stops.length - 1 : 0) :
+        (index + (event.shiftKey ? -1 : 1) + stops.length) % stops.length;
+      stops[next]?.focus({ preventScroll: true });
+    }
+    else if (!event.metaKey && !event.altKey && !event.repeat && key === 'l') c.act('alerts');
+    else if (!event.metaKey && key === 'escape') {
+      c.alerts = false;
+      c.refresh();
+    } else if (event.metaKey || key !== 'enter' && key !== ' ') return;
+    else if (!(target instanceof HTMLButtonElement) && !event.repeat && key === 'enter') {
+      const primary = c.lower.querySelector<HTMLButtonElement>('.te-reminder-action');
+      if (primary?.dataset.act) c.act(primary.dataset.act);
+    } else return; // The focused reminder button handles its own activation.
+    event.preventDefault();
+    return;
+  }
   if (event.metaKey) {
     if (c.glance && event.key === 'Enter') { event.preventDefault(); c.act('expand'); return; }
     if (c.glance) {
@@ -251,7 +310,6 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
   if (key === 'escape') {
     if (c.preview) c.preview = null;
     else if (c.gap) c.gap = null;
-    else if (c.alerts) c.alerts = false;
     else if (c.tapeOffset || c.tapeHover !== null) resetTape(c);
     else if (c.scope.startsWith('consent:')) { c.act('all'); event.preventDefault(); return; }
     else if (c.more) c.more = false;
@@ -260,7 +318,7 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
   } else if (key === 'enter' && !(target instanceof HTMLButtonElement)) {
     if (c.preview) c.act('dial');
     else {
-      const primary = c.lower.querySelector<HTMLButtonElement>(c.alerts ? '.te-reminder-action' : '[data-primary]');
+      const primary = c.lower.querySelector<HTMLButtonElement>('[data-primary]');
       if (!primary?.dataset.act) return;
       if (!c.alerts && c.screen.dataset.consent === 'true' &&
         primary.dataset.act !== 'subscriptions' && !primary.dataset.act.startsWith('consent-settings:')) return;
@@ -294,7 +352,7 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
   else if (event.altKey && key === 'arrowdown') c.act('next');
   else if (key === 'arrowdown' || key === 'arrowup') {
     if (c.glance) {
-      if (!c.alerts && !c.scope.startsWith('consent:')) {
+      if (!c.scope.startsWith('consent:')) {
         const rows = glanceRows(c);
         const index = rows.indexOf(document.activeElement as HTMLButtonElement);
         const next = index < 0 ? (key === 'arrowdown' ? 0 : rows.length - 1) :
@@ -304,7 +362,7 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
       event.preventDefault();
       return;
     }
-    if (c.screenPage === 0 && c.scope === 'all' && !c.alerts && c.top.querySelector('[data-lcd-key]')) {
+    if (c.screenPage === 0 && c.scope === 'all' && c.top.querySelector('[data-lcd-key]')) {
       const keys = c.subKeys.filter(button => !button.disabled);
       const index = keys.indexOf(target as HTMLButtonElement);
       const next = index < 0 ? 0 : Math.max(0, Math.min(keys.length - 1, index + (key === 'arrowdown' ? 1 : -1)));
@@ -392,7 +450,7 @@ export function wireInput(c: TE) {
   c.root.addEventListener('click', event => {
     if (!event.isTrusted || !(event.target instanceof Element)) return;
     const button = event.target.closest<HTMLButtonElement>('[data-act]') ?? lcdRowKey(c, event.target);
-    if (button?.disabled || !button?.dataset.act) return;
+    if (button?.disabled || !button?.dataset.act || !allowsAction(c, button.dataset.act, button)) return;
     // D24 handles pointer selection on down. Keep the button's keyboard and AT click path.
     if (activatesOnPress(button) && event.detail !== 0) return;
     if (!c.keyPress.has(button)) { pressKey(c, button); releaseKey(c, button); }
@@ -404,7 +462,7 @@ export function wireInput(c: TE) {
   }, { signal: c.abort.signal });
   const dial = c.get<HTMLButtonElement>('te-dial');
   const needle = c.root.querySelector<HTMLElement>('.te-dial-index')!;
-  const canTurn = () => c.active && !dial.disabled && c.tour.allows(dial);
+  const canTurn = () => !dial.disabled && allowsAction(c, 'dial', dial);
   if (!c.glance) wireKnobHint(c, dial, canTurn);
   let spaceHold: number | undefined;
   let spaceSubject: string | undefined;
@@ -415,10 +473,10 @@ export function wireInput(c: TE) {
   };
   document.addEventListener('keydown', event => {
     const target = event.target;
-    if (!c.active || !event.isTrusted || event.ctrlKey ||
+    if (!c.active || !event.isTrusted || event.defaultPrevented || event.ctrlKey ||
       !(target instanceof Element) || (target !== document.body && !c.root.contains(target))) return;
     if (!event.metaKey && !event.altKey && navigationKeys.has(event.key)) c.root.dataset.kbdNav = '';
-    if (event.key === 'Tab') return;
+    if (event.key === 'Tab' && inputOwner(c) !== 'alerts') return;
     if (event.key === 'Escape' && drag) {
       cancelDrag(true);
       event.preventDefault();
@@ -696,7 +754,7 @@ export function wireKeyPress(c: TE) {
   c.root.addEventListener('pointerdown', event => {
     if (!event.isTrusted || event.button !== 0 || !(event.target instanceof Element)) return;
     const button = event.target.closest<HTMLButtonElement>('button.te-key') ?? lcdRowKey(c, event.target);
-    if (!button || button.disabled) return;
+    if (!button || button.disabled || !allowsAction(c, button.dataset.act, button)) return;
     pressKey(c, button);
     if (activatesOnPress(button)) c.act(button.dataset.act!, button);
   }, { signal: c.abort.signal });

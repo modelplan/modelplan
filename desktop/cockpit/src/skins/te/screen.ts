@@ -150,7 +150,7 @@ export function refresh(c: TE, deliveredAt: number) {
   }
   synchronizeActivityLamps(c);
   paintTapeCursor(c);
-  c.tour.show(c.active && !!c.model, c.appearance.teTour === true, c.appearance.locale);
+  c.tour.show(c.active && !!c.model && !c.alerts && !c.root.hasAttribute('data-keyboard-help-open'), c.appearance.teTour === true, c.appearance.locale);
   c.syncKnobHint?.();
 }
 

@@ -90,7 +90,7 @@ export function mountTETour(root: HTMLElement, screen: HTMLElement, save: () => 
 
   /** True: the open tour took this key. */
   function key(event: TEKey): boolean {
-    if (!guide.isConnected || event.metaKey && event.key.toLowerCase() === 'w') return false;
+    if (!guide.isConnected) return false;
     if (event.key === 'Tab') {
       const buttons = [...root.querySelectorAll<HTMLElement>('button:not(:disabled), [data-role=quota-tape]')]
         .filter(node => (guide.contains(node) || allows(node)) && node.getClientRects().length && getComputedStyle(node).visibility === 'visible');
@@ -99,16 +99,16 @@ export function mountTETour(root: HTMLElement, screen: HTMLElement, save: () => 
       event.preventDefault(); buttons[next].focus();
       return true;
     }
+    if (event.metaKey || event.ctrlKey || event.altKey) { event.preventDefault(); return true; }
     if (event.key === 'Escape' && !event.repeat) finish();
     else if (event.target instanceof Element && allows(event.target)) {
-      if (event.ctrlKey || event.metaKey) return true;
       if (event.key === 'Enter' || event.key === ' ') return false;
       if (step === 1 && (/^[0-4]$/.test(event.key) || ['ArrowUp', 'ArrowDown'].includes(event.key))) return false;
       if (step === 3 && /^(Arrow|Home$|End$)/.test(event.key)) return false;
       if (step === 4 && ['ArrowLeft', 'ArrowRight'].includes(event.key)) return false;
       return true;
     }
-    else if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return true;
+    else if (event.repeat) return true;
     else if (event.key === 'ArrowLeft') back();
     else if (event.key === 'ArrowRight' || event.key === 'Enter' && !(event.target instanceof HTMLButtonElement)) next();
     else return true;

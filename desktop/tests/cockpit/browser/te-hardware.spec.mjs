@@ -26,12 +26,12 @@ const fixture = name => {
 };
 
 /** Mounts the built page as main.ts does. `native` hands the skin a port; frames and their cause land in window.frames. */
-async function open(page, { native, name = 'normal', load = {}, data: given }) {
+async function open(page, { native, name = 'normal', load = {}, data: given, throughBridge = false }) {
   const { data, load: sceneLoad } = fixture(name);
   await page.setViewportSize({ width: 580, height: 528 });
   await page.clock.setFixedTime(NOW);
   await page.goto('/');
-  await page.evaluate(async ({ native, pageId }) => {
+  await page.evaluate(async ({ native, pageId, throughBridge }) => {
     const [{ CockpitBridge }, { deckModel }, { createTESkin }] = await Promise.all(
       ['/src/bridge.js', '/src/deck-model.js', '/src/skins/te/index.js'].map(path => import(path)));
     window.sent = []; window.frames = [];
@@ -40,16 +40,19 @@ async function open(page, { native, name = 'normal', load = {}, data: given }) {
     let bridge;
     const mounted = skin.mount(root, { action: (...call) => bridge.action(...call), acknowledge: ids => bridge.acknowledgeCautions(ids), pin() {}, plugins: {} });
     bridge = new CockpitBridge(pageId, location.origin, raw => window.sent.push(JSON.parse(raw)),
-      { ...mounted.view, render: (data, now) => skin.render(deckModel(data, now)) }, () => crypto.randomUUID());
+      {
+        ...mounted.view, hardware: throughBridge ? skin.hardware : undefined,
+        render: (data, now) => skin.render(deckModel(data, now)),
+      }, () => crypto.randomUUID());
     root.addEventListener('cockpit-deadline', () => bridge.deadlineChanged());
     bridge.documentHidden(false); bridge.ready();
     window.receive = raw => bridge.receive(raw, { origin: location.origin, isMainFrame: true }) || bridge.lastReject;
     window.hardware = skin.hardware;
-  }, { native, pageId });
+  }, { native, pageId, throughBridge });
   const send = commands();
   const receive = (type, payload) => page.evaluate(raw => window.receive(raw), send(type, payload));
   expect(await receive('load', { appearance: { ...appearance, theme: 'day' }, shell, ...sceneLoad, ...load })).toBe(true);
-  if (native) await page.evaluate(() => window.hardware.view('deck-1', 3));
+  if (native && !throughBridge) await page.evaluate(() => window.hardware.view('deck-1', 3));
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
   expect(await receive('display', { data: given ?? data })).toBe(true);
   await page.evaluate(() => document.fonts.ready);
@@ -157,7 +160,8 @@ const SCRIPTS = {
   'turn the key page': ['multi-page', async (t, at) => { for (const label of ['page 2', 'page 1']) { await t.press('key-next'); await t.release(); await at(label); } }],
   'page change during a press': ['normal', async (t, at) => {
     await t.press('key-sub-2'); await t.key('2', ['meta']); await at('usage page while held'); await t.release(); await at('released on the new page');
-    await t.press('key-sub-4'); await t.key('l'); await at('reminders while held'); await t.release(); await at('fourth subscription');
+    await t.press('key-sub-4'); await t.key('l'); await at('reminders while held'); await t.release(); await at('release stays behind reminders');
+    await t.key('Escape'); await at('reminders dismissed');
   }],
   'drag two detents, hold to compare, release': ['normal', async (t, at) => {
     await t.drag(1); await at('one detent'); await t.holdStart(); await at('held'); await t.holdEnd(); await at('back to the preview'); await t.exit(); await at('current');
@@ -317,19 +321,65 @@ test('web body: a knob drag ends when the subscription changes, though the model
 });
 
 test('a replayed sequence neither presses twice nor changes the state', async ({ page }) => {
-  const { input } = await open(page, { native: true, name: 'multi-page' });
-  const sequence = [
-    { kind: 'commit', partId: 'key-next', pointerGen: 1 }, { kind: 'commit', partId: 'key-alert', pointerGen: 2 },
-    { kind: 'commit', partId: 'key-page-usage', pointerGen: 3 }, { kind: 'cancel', partId: 'key-close', pointerGen: 4, reason: 'escape' },
-    { kind: 'slider', partId: 'range-lever', phase: 'committed', position: 2 },
-  ];
-  for (const event of sequence) expect(await input(event)).toBe(true);
-  const first = await trace(page), count = await page.evaluate(() => window.frames.length);
-  expect(first.lit['key-page-usage']).toBe('orange');
-  for (const event of sequence.slice(0, 3)) expect(await input(event), event.partId).toBe(false);
-  expect(await page.evaluate(() => window.frames.length)).toBe(count);
-  for (const event of sequence.slice(3)) await input(event);
-  expect(await trace(page)).toEqual(first);
+  const { send, keyEvent } = await open(page, { native: true, name: 'multi-page', throughBridge: true });
+  const { context, viewRevision } = await lastFrame(page);
+  const packet = event => send('hardware', {
+    visible: true, occluded: false, key: true, input: { context, viewRevision, event },
+  });
+  const deliver = raw => page.evaluate(message => window.receive(message), raw);
+  const take = async event => {
+    const raw = packet(event);
+    expect(await deliver(raw), event.kind).toBe(true);
+    return raw;
+  };
+  const replay = async (...packets) => {
+    const before = await trace(page);
+    const counts = () => page.evaluate(() => [window.frames.length, window.sent.length]);
+    const lengths = await counts();
+    for (const raw of packets) expect(await deliver(raw)).toBe(false);
+    expect(await counts()).toEqual(lengths);
+    expect(await trace(page)).toEqual(before);
+  };
+
+  const commit = (partId, pointerGen) => ({ kind: 'commit', partId, pointerGen });
+  const slider = position => ({ kind: 'slider', partId: 'range-lever', phase: 'committed', position });
+  const next = commit('key-next', 1);
+  const usage = commit('key-page-usage', 2);
+  const nextPacket = await take(next);
+  const usagePacket = await take(usage);
+  const cancelPacket = await take({ kind: 'cancel', partId: 'key-close', pointerGen: 3, reason: 'escape' });
+  const monthPacket = await take(slider(2));
+  expect(await trace(page)).toMatchObject({ lit: { 'key-page-usage': 'orange' }, range: 2 });
+  await replay(nextPacket, usagePacket, cancelPacket, monthPacket, packet(next), packet(usage));
+
+  const alerts = commit('key-alert', 4);
+  const alertsPacket = await take(alerts);
+  const reminders = page.locator('[data-role=te-reminder-list]');
+  await expect(reminders).toBeVisible();
+  // Replaying the alert toggle would close or acknowledge the open list. Check both wire and pointer replay.
+  await replay(alertsPacket, packet(alerts));
+
+  const close = commit('key-close', 5);
+  const openState = await trace(page);
+  const blockedPacket = await take(close);
+  expect(await trace(page)).toEqual(openState);
+  await replay(blockedPacket, packet(close));
+  const escapePacket = await take(keyEvent('Escape'));
+  await expect(reminders).toHaveCount(0);
+
+  // An input consumed under the overlay stays spent once the same control is available again.
+  await replay(blockedPacket, packet(close));
+  await take(commit('key-page-models', 6));
+  await take(slider(1));
+  expect(await trace(page)).toMatchObject({ lit: { 'key-page-models': 'orange' }, range: 1 });
+  await replay(monthPacket, escapePacket);
+
+  await take(commit('key-alert', 7));
+  await expect(reminders).toBeVisible();
+  await replay(escapePacket);
+  await take(keyEvent('Escape'));
+  await take(commit('key-close', 8));
+  expect((await trace(page)).asked.filter(action => action === 'close')).toEqual(['close']);
 });
 
 test('a cancelled knob drag returns to the preview it started from and its leftovers do not count', async ({ page }) => {
@@ -535,15 +585,73 @@ test('the keyboard help opens from a native key and Escape closes it and does no
   const key = (name, modifiers = []) => input({ kind: 'key', key: name, code: name === '?' ? 'Slash' : name, modifiers, isRepeat: false });
   const helpIsOpen = () => page.evaluate(() => document.querySelector('dialog[open]') !== null);
   expect(await helpIsOpen()).toBe(false);
+  await input({ kind: 'focusChanged', partId: 'range-lever' });
   expect(await key('?', ['shift'])).toBe(true);
   expect(await helpIsOpen()).toBe(true);
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('button')).toBeFocused();
   const before = await page.evaluate(() => window.sent.length);
+  const shown = await lastFrame(page);
+  await input({ kind: 'commit', partId: 'key-page-usage', pointerGen: 1 });
+  await input({ kind: 'slider', partId: 'range-lever', phase: 'committed', position: 1 });
+  await input({ kind: 'knobScroll', partId: 'knob', tier: 'XH', source: 'wheel' });
+  await key('2', ['meta']);
+  await key('w', ['meta']);
+  expect(await lastFrame(page)).toMatchObject({ lamps: shown.lamps, sliderPosition: shown.sliderPosition });
+  expect((await lastFrame(page)).previewTier).toBe(shown.previewTier);
+  expect(await page.evaluate(() => window.sent.length)).toBe(before);
+  expect(shown.focus).toEqual({ kind: 'focusRequest', partId: 'lcd-main' });
   expect(await key('Escape')).toBe(true);
   expect(await helpIsOpen()).toBe(false);
+  expect((await lastFrame(page)).focus).toEqual({ kind: 'focusRequest', partId: 'range-lever' });
   // The key that closed the dialog was not also a page Escape (which would have acted on the screen under it).
   expect(await page.evaluate(() => window.sent.length)).toBe(before);
   expect(await key('Escape')).toBe(true);
   expect(await helpIsOpen()).toBe(false);
+  await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt' })));
+  await expect(dialog.getByRole('button')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(dialog).toHaveCount(0);
+  expect((await lastFrame(page)).focus).toEqual({ kind: 'focusRequest', partId: 'range-lever' });
+});
+
+test('D791: reminders own Deck input until dismissed', async ({ page }) => {
+  const { do: hardware, input, nextGen } = await open(page, { native: true, name: 'warning' });
+  await input({ kind: 'focusChanged', partId: 'key-alert' });
+  await hardware.key('l');
+  const reminders = page.locator('[data-role=te-reminder-list]');
+  await expect(reminders).toBeVisible();
+  const shown = await lastFrame(page);
+  expect(shown.inputLock?.allowedParts).toEqual(expect.arrayContaining(['key-alert', 'key-page-usage']));
+  await input({ kind: 'commit', partId: 'key-close', pointerGen: nextGen() });
+  await hardware.range(1);
+  await hardware.tier(3);
+  await expect(reminders).toBeVisible();
+  expect(await lastFrame(page)).toMatchObject({ lamps: shown.lamps, sliderPosition: shown.sliderPosition });
+  expect((await lastFrame(page)).previewTier).toBeUndefined();
+  expect(await page.evaluate(() => window.sent.some(message => message.action === 'close'))).toBe(false);
+
+  await hardware.key('Escape');
+  await expect(reminders).toHaveCount(0);
+  expect((await lastFrame(page)).focus).toEqual({ kind: 'focusRequest', partId: 'key-alert' });
+  await hardware.key('l');
+  await input({ kind: 'commit', partId: 'key-alert', pointerGen: nextGen() });
+  await expect(reminders).toHaveCount(0);
+});
+
+test('D26: hiding or losing Deck focus releases the comparison before another hardware input', async ({ page }) => {
+  const { do: hardware, receive } = await open(page, { native: true });
+  for (const visible of [false, true]) {
+    await hardware.tier(3);
+    expect((await lastFrame(page)).previewTier).toBe('XH');
+    await hardware.holdStart();
+    expect((await lastFrame(page)).previewTier).toBeUndefined();
+    expect(await receive('visibility', { visible, occluded: false, key: false })).toBe(true);
+    expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
+    expect((await lastFrame(page)).previewTier).toBe('XH');
+    await hardware.tier(4);
+    expect((await lastFrame(page)).previewTier).toBe('MAX');
+  }
 });
 
 test('a tier the model does not publish is named and refused', async ({ page }) => {
@@ -639,12 +747,16 @@ test('focus leaves the glass at either end and comes back to the key that opened
   expect(await directive()).toEqual({ kind: 'focusRequest', partId: 'lcd-main' });
   const locked = await lastFrame(page);
   expect(locked.tour).toMatchObject({ step: 1, rect: { x: 14, y: 46, width: 88, height: 370 }, lockReason: expect.stringMatching(/\S/) });
+  expect(locked.inputLock).toMatchObject({ reason: locked.tour.lockReason, allowedParts: expect.arrayContaining(['key-sub-1']) });
   expect(locked.disabled).toEqual(ordinaryDisabled);
   const disabled = locked.tour.lockedParts;
   expect(disabled).toEqual(expect.arrayContaining(['key-alert', 'key-page-usage', 'knob', 'range-lever']));
   expect(disabled).not.toContain('key-sub-1');
   const before = await trace(page);
   for (const event of [{ kind: 'commit', partId: 'key-page-usage', pointerGen: 50 }, { kind: 'knobStep', partId: 'knob', tier: 'MAX' }, { kind: 'slider', partId: 'range-lever', phase: 'committed', position: 2 }]) await input(event);
+  await input(keyEvent('w', ['meta']));
+  await input(keyEvent('2', ['meta']));
+  await input(keyEvent('?', ['shift']));
   expect(await trace(page)).toEqual(before);
   await input(keyEvent('Escape'));
   expect(await page.evaluate(() => window.sent.filter(message => message.action === 'teTourDone').length)).toBe(1);
@@ -653,6 +765,39 @@ test('focus leaves the glass at either end and comes back to the key that opened
 });
 
 const frameCount = page => page.evaluate(() => window.frames.length);
+
+test('Alerts returns focus to its native opener when leaving the notice', async ({ page }) => {
+  const list = page.locator('[data-role=te-reminder-list]');
+  const notice = list.locator('[data-act=reminder-settings]').first();
+  const pointerExits = { 'Alerts pointer commit': 'key-alert', 'page key pointer commit': 'key-page-usage', 'All over a consent disclosure': 'key-all' };
+  for (const leave of ['Escape', ...Object.keys(pointerExits), 'page shortcut', 'notice action']) {
+    await test.step(leave, async () => {
+      const { do: shell, input, keyEvent } = await open(page, { native: true, name: 'pending-consent' });
+      if (pointerExits[leave] === 'key-all') await page.locator('.te-top [data-act^="consent-review:"]').first().click();
+      await input({ kind: 'focusChanged', partId: 'key-alert' });
+      if (leave === 'Escape') await shell.key('l');
+      else { await shell.press('key-alert'); await shell.release(); }
+
+      await input({ kind: 'focusChanged', partId: 'lcd-main' });
+      await notice.focus();
+      await expect(notice).toBeFocused();
+      const before = await frameCount(page);
+      if (leave === 'Escape') await shell.key('Escape');
+      else if (leave === 'page shortcut') await input(keyEvent('2', ['meta']));
+      else if (leave === 'notice action') {
+        await notice.click();
+        expect(await page.evaluate(() => window.sent.filter(message => message.action === 'openSettingsSubscriptions'))).toHaveLength(1);
+      } else {
+        await shell.press(pointerExits[leave]);
+        await shell.release();
+      }
+      expect.soft(await frameCount(page)).toBeGreaterThan(before);
+      expect.soft((await lastFrame(page)).focus).toEqual({ kind: 'focusRequest', partId: 'key-alert' });
+      await expect.soft(list).toHaveCount(0);
+    });
+  }
+});
+
 /** `act` is the page's own event, not an input: it must leave a new frame that asks for this focus. */
 async function asksFocus(page, act, partId) {
   const before = await frameCount(page);

@@ -53,6 +53,7 @@ export interface TE {
   tapePointer?: { x: number; y: number };
   readingIndicator?: boolean;
   userRead?: boolean;
+  alertsOpener?: HTMLButtonElement;
   more: boolean;
   hostScope: string;
   hostScopeRevision: number;

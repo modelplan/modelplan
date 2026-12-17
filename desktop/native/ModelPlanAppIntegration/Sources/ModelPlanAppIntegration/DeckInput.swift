@@ -36,8 +36,8 @@ struct DeckTierTarget {
     fileprivate var offersLockHint: Bool { id == "key-next" || id.hasPrefix("key-sub-") }
     var id: String { part.id }
     override var isFlipped: Bool { true }
-    override var acceptsFirstResponder: Bool { enabled }
-    override var canBecomeKeyView: Bool { enabled && !isHiddenOrHasHiddenAncestor }
+    override var acceptsFirstResponder: Bool { input.canUse(self) }
+    override var canBecomeKeyView: Bool { input.canUse(self) && !isHiddenOrHasHiddenAncestor }
 
     init(_ part: ShellLayout.Part, input: DeckInput) {
         self.part = part
@@ -183,6 +183,18 @@ struct DeckTierTarget {
         return level
     }
     private var suspended = false
+    private var hasSheet: Bool { deck.window?.hasDeckInputSheet == true }
+    private var inputLock: HardwareInputLock? {
+        guard let frame = deck.lastFrame else { return nil }
+        return frame.inputLock ?? frame.tour.map { tour in
+            .init(reason: tour.lockReason, allowedParts: parts.keys.filter { !tour.lockedParts.contains($0) }.sorted())
+        }
+    }
+    var ownsDeckInput: Bool { hasSheet || inputLock != nil }
+
+    func canUse(_ view: DeckPartView) -> Bool {
+        !suspended && !hasSheet && view.enabled && deck.lastFrame != nil
+    }
 
     func setSuspended(_ value: Bool) {
         guard suspended != value else { return }
@@ -287,6 +299,10 @@ struct DeckTierTarget {
         let lang: TEControlStrings.Language = deck.controls.presentation?.locale == .en ? .en : .zh
         let disabled = Set(frame.disabled.map(\.partId))
         let tourLocked = Set(frame.tour?.lockedParts ?? [])
+        let lock = inputLock
+        if lock != nil && (previous?.inputLock != frame.inputLock || previous?.tour?.lockReason != frame.tour?.lockReason) {
+            cancel(.controlDisabled)
+        }
         let reduce = deck.controls.presentation?.reduceMotion == true || deck.controls.presentation?.teMotionOff == true
         knob.reduceMotion = reduce
         lever.reduceMotion = reduce
@@ -296,7 +312,8 @@ struct DeckTierTarget {
         let real = current ?? recommended ?? (offered.contains(.high) ? .high : offered.first ?? .high)
         let sameView = previous?.context == frame.context && previous?.viewRevision == frame.viewRevision
         let sameSubject = sameView && previous?.currentTier == frame.currentTier && previous?.recommendedTier == frame.recommendedTier
-        let enabled = !tourLocked.contains("knob") && !disabled.contains("knob") && offered.contains(real)
+        let enabled = (lock == nil || lock?.allowedParts?.contains("knob") == true)
+            && !tourLocked.contains("knob") && !disabled.contains("knob") && offered.contains(real)
         if sameView, let held, let previous {
             let old = previous.legends?.first { $0.partId == held.id }
             let new = frame.legends?.first { $0.partId == held.id }
@@ -318,9 +335,11 @@ struct DeckTierTarget {
         if let held, tourLocked.contains(held.id) || disabled.contains(held.id) { cancel(.controlDisabled) }
         for (id, view) in parts {
             let legend = deck.controls.legends.first { $0.partId == id }
-            let reason = tourLocked.contains(id) ? frame.tour?.lockReason : frame.disabled.first { $0.partId == id }?.reason
+            let reason = (tourLocked.contains(id) ? frame.tour?.lockReason : nil)
+                ?? (lock?.allowedParts?.contains(id) == true ? nil : lock?.reason)
+                ?? frame.disabled.first { $0.partId == id }?.reason
             view.enabled = reason == nil && (view.part.kind != .knob || enabled)
-            view.setAccessibilityEnabled(view.enabled)
+            view.setAccessibilityEnabled(canUse(view))
 
             view.setAccessibilityHelp(reason)
             switch view.part.kind {
@@ -349,13 +368,16 @@ struct DeckTierTarget {
             }
         }
         deck.lcd.setAccessibilityLabel(frame.a11ySummary)
+        // A late LCD directive must never take focus from an attached sheet.
+        guard !hasSheet else { refresh(); return }
         switch frame.focus {
         case .focusExit(let exit):
             focusMode = .keyboard
             advance(from: exit.partId, backwards: exit.direction == .prev)
         case .focusRequest(let request): choose(request.partId)
         case nil:
-            if let view = deck.window?.firstResponder as? DeckPartView, !view.enabled {
+            if lock != nil, focused != "lcd-main" { choose("lcd-main") }
+            else if let view = deck.window?.firstResponder as? DeckPartView, !view.enabled {
                 advance(from: view.id, backwards: false)
             }
         }
@@ -456,15 +478,15 @@ struct DeckTierTarget {
         hypot(max(0, -p.x, p.x - view.bounds.width), max(0, -p.y, p.y - view.bounds.height))
     }
     func showLockHint(_ view: DeckPartView) {
-        guard !suspended, view.offersLockHint, !view.enabled,
+        guard !suspended, !hasSheet, inputLock == nil, view.offersLockHint, !view.enabled,
               let window = view.window, window.isKeyWindow else { return }
         send(.lockedKeyHint(.init(partId: view.id)))
     }
 
     func begin(_ view: DeckPartView, at p: CGPoint, forceTouch: Bool = false) {
-        pointerPressed()
         if !view.enabled { showLockHint(view); return }
-        guard !suspended, deck.lastFrame != nil, view.enabled else { return }
+        guard canUse(view) else { return }
+        pointerPressed()
         if view.part.kind == .knob, point(p, in: view).length > Self.params.knob.rimOuterRadiusPt {
             guard let level = tier(at: view.convert(p, to: deck.controls)) else { return }
             gen = deck.nextPointer()
@@ -498,7 +520,7 @@ struct DeckTierTarget {
         refresh()
     }
     func move(_ view: DeckPartView, to p: CGPoint) {
-        guard !suspended, held === view, heldTier == nil else { return }
+        guard canUse(view), held === view, heldTier == nil else { return }
         switch view.part.kind {
         case .knob:
             let events = knob.pointerMove(to: point(p, in: view), pointerId: gen)
@@ -518,7 +540,8 @@ struct DeckTierTarget {
         refresh()
     }
     func end(_ view: DeckPartView, at p: CGPoint) {
-        guard !suspended, held === view else { return }
+        guard held === view else { return }
+        guard canUse(view) else { cancel(.controlDisabled); return }
         held = nil
         defer {
             forceTouchSequence = false
@@ -573,7 +596,7 @@ struct DeckTierTarget {
     }
     func scroll(_ event: NSEvent) {
         deck.dismissKnobHint()
-        guard !suspended, parts["knob"]?.enabled == true else { return }
+        guard let view = parts["knob"], canUse(view) else { return }
         hideFocusRing()
         if event.hasPreciseScrollingDeltas {
             let phase: TEScrollPhase = !event.momentumPhase.isEmpty ? .momentum :
@@ -585,7 +608,7 @@ struct DeckTierTarget {
     }
 
     func activate(_ view: DeckPartView) -> Bool {
-        guard !suspended, view.enabled, deck.lastFrame != nil else { return false }
+        guard canUse(view) else { return false }
         if view.part.kind == .knob { return step(view, forward: true) }
         if view.part.kind == .slider { return false }
         let events = keys.keyActivate(key(view.id), isRepeat: false)
@@ -597,7 +620,7 @@ struct DeckTierTarget {
     }
 
     func step(_ view: DeckPartView, forward: Bool) -> Bool {
-        guard !suspended, view.enabled, deck.lastFrame != nil else { return false }
+        guard canUse(view) else { return false }
         switch view.part.kind {
         case .knob:
             let key: TEKnobKey = forward ? .up : .down
@@ -612,7 +635,7 @@ struct DeckTierTarget {
 
     func route(_ event: NSEvent) -> Bool {
         // Consume key events during the fade so they cannot fall through to the LCD.
-        if suspended { return true }
+        if suspended || hasSheet { return true }
         guard let window = deck.window, deck.lastFrame != nil else { return false }
         let responder = window.firstResponder as? NSView
         let inLCD = responder?.isDescendant(of: deck.lcd) == true
@@ -620,19 +643,32 @@ struct DeckTierTarget {
         let down = event.type == .keyDown
         let flags = event.modifierFlags
         let command = flags.contains(.command)
+        let modifiers: [(NSEvent.ModifierFlags, HardwareModifier)] = [(.command,.meta),(.shift,.shift),(.option,.alt),(.control,.control)]
+        let pressedModifiers = modifiers.compactMap { flags.contains($0.0) ? $0.1 : nil }
         let names: [UInt16: String] = [53:"Escape", 36:"Enter", 76:"Enter", 49:" ", 48:"Tab",
                                       123:"ArrowLeft", 124:"ArrowRight", 125:"ArrowDown", 126:"ArrowUp", 115:"Home", 119:"End"]
         // Shift hides the question mark from charactersIgnoringModifiers.
         let typed = event.characters == "?" ? "?" : event.charactersIgnoringModifiers?.lowercased()
         guard let key = names[event.keyCode] ?? typed else { return false }
+        if inputLock != nil && deck.lastFrame?.tour == nil {
+            // WebKit handles trusted navigation and activation within the focused overlay. The page arbitrates
+            // Escape and command keys even if a stale native responder still holds focus.
+            if !command && key != "Escape" { return !inLCD }
+            guard down else { return true }
+            if key == "Escape" || command && ["w", "1", "2", "3", "4", "Enter"].contains(key) {
+                send(.key(.init(key: key, code: key, modifiers: pressedModifiers, isRepeat: event.isARepeat)))
+                return true
+            }
+            return false
+        }
         if !down, key == " ", knob.holdingSpace {
             turn(knob.keyUp(.space).events)
             refresh()
             return true
         }
-        if down, key == "Escape", deck.lastFrame?.tour != nil {
-            if held != nil { cancel(.escape) }
-            send(.key(.init(key: "Escape", code: "Escape", modifiers: [], isRepeat: event.isARepeat)))
+        if down, deck.lastFrame?.tour != nil, key == "Escape" || command {
+            if key == "Escape", held != nil { cancel(.escape) }
+            send(.key(.init(key: key, code: key, modifiers: pressedModifiers, isRepeat: event.isARepeat)))
             return true
         }
         if down, key == "Escape", held != nil { cancel(.escape); return true }
@@ -654,7 +690,7 @@ struct DeckTierTarget {
             focusMode = .keyboard
             refresh()
         }
-        if !command, let target, target.enabled {
+        if !command, let target, canUse(target) {
             let dial: [String: TEKnobKey] = ["ArrowUp":.up,"ArrowDown":.down,"ArrowLeft":.left,"ArrowRight":.right,
                                             "Home":.home,"End":.end,"Escape":.escape," ":.space]
             if target.part.kind == .knob, let button = dial[key] {
@@ -682,15 +718,29 @@ struct DeckTierTarget {
         let navigation = ["Enter", "Escape", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"]
         guard down, shortcuts.contains(key) || navigation.contains(key) else { return false }
         if command && !["w", "Enter", "1", "2", "3", "4"].contains(key) { return false }
-        let modifiers: [(NSEvent.ModifierFlags, HardwareModifier)] = [(.command,.meta),(.shift,.shift),(.option,.alt),(.control,.control)]
         let code = Int(key) != nil ? "Digit" + key : key.count == 1 ? "Key" + key.uppercased() : key
-        send(.key(.init(key: key, code: code, modifiers: modifiers.compactMap { flags.contains($0.0) ? $0.1 : nil },
+        send(.key(.init(key: key, code: code, modifiers: pressedModifiers,
                         isRepeat: event.isARepeat)))
         return true
     }
 
     func attach(to window: NSWindow) {
         guard observers.isEmpty else { return }
+        observers.append(NotificationCenter.default.addObserver(forName: NSWindow.willBeginSheetNotification,
+            object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.cancel(.lostCapture)
+                    self?.parts.values.forEach { $0.setAccessibilityEnabled(false) }
+                }
+            })
+        observers.append(NotificationCenter.default.addObserver(forName: NSWindow.didEndSheetNotification,
+            object: window, queue: .main) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self, !self.hasSheet, !self.suspended else { return }
+                    for view in self.parts.values { view.setAccessibilityEnabled(self.canUse(view)) }
+                    if self.inputLock != nil { self.choose("lcd-main") }
+                }
+            })
         observers.append(NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification,
             object: window, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.cancel(.windowResignedKey) }

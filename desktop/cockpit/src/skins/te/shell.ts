@@ -9,11 +9,11 @@ import { buildControls } from './controls.js';
 import { glanceResetDeadline } from './glance.js';
 import { mountHardware, type HardwarePort } from './hardware.js';
 import type { TEForm } from './index.js';
-import { act, wireInput, wireKeyPress } from './input.js';
+import { act, inputOwner, releaseKey, wireInput, wireKeyPress } from './input.js';
 import { createPages } from './pages/registry.js';
 import { quotaDeadline } from './quota.js';
 import { moveForm, refresh } from './screen.js';
-import { after, createTE } from './state.js';
+import { after, createTE, focusElement } from './state.js';
 import { armTapeReturn, resetTape, wireTape } from './tape-input.js';
 import { mountTETour } from './tour.js';
 import { pendingTools } from './overlays/consent.js';
@@ -22,14 +22,18 @@ import { countedDay, nextUsageDeadline } from './usage.js';
 export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm, port?: HardwarePort) {
   const c = createTE(root, actions, form);
   c.pages = createPages();
-  c.refresh = () => { refresh(c, countedDay(c.model?.data.calculatedOn)); c.hardware?.changed(); };
-  c.act = (action, button) => {
-    if (c.root.dataset.tourStep !== undefined) {
-      const target = button ?? c.root.querySelector('[data-act="' + CSS.escape(action) + '"]');
-      if (!target || !c.tour.allows(target)) return;
+  c.refresh = () => {
+    c.root.toggleAttribute('data-alerts-open', c.alerts);
+    inputOwnerChanged();
+    refresh(c, countedDay(c.model?.data.calculatedOn));
+    if (!c.alerts && c.alertsOpener) {
+      const opener = c.alertsOpener;
+      c.alertsOpener = undefined;
+      if (c.active) focusElement(c, opener);
     }
-    act(c, action, button);
+    c.hardware?.changed();
   };
+  c.act = (action, button) => act(c, action, button);
   buildControls(c);
   c.screen = c.get('te-screen');
   c.screen.innerHTML = '<div class="te-top" role="table"></div><div class="te-lower"></div>';
@@ -59,6 +63,23 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
   c.modelButtons = c.buttons('te-model-key');
   const releaseDial = wireInput(c);
   const resetDial = () => { c.dismissKnobHint?.(); releaseDial(); c.hardware?.dropDrag(); };
+  let owner: ReturnType<typeof inputOwner>;
+  function resetHeldInput() {
+    c.hardware?.cancelDrag();
+    c.dismissKnobHint?.();
+    releaseDial();
+    resetTape(c);
+    c.root.querySelectorAll<HTMLButtonElement>('button[data-down=true]').forEach(button => releaseKey(c, button));
+  }
+  function inputOwnerChanged() {
+    const next = inputOwner(c);
+    if (next === owner) return;
+    owner = next;
+    if (next) resetHeldInput();
+  }
+  const { signal } = c.abort;
+  c.root.addEventListener('te-input-owner-changed', () => c.refresh(), { signal });
+  window.addEventListener('blur', () => { resetHeldInput(); c.refresh(); }, { signal });
   if (!c.glance) wireTape(c);
   wireKeyPress(c);
   if (port) c.hardware = mountHardware(c, port);
@@ -145,9 +166,8 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
         }
       }
       else {
-        resetDial();
         c.formMotion?.cancel(); c.screenMotion?.cancel(); window.clearTimeout(c.lockHintTimer); c.lockHint = '';
-        resetTape(c); c.refresh();
+        resetHeldInput(); c.refresh();
       }
     },
     nextDeadline() {
@@ -162,7 +182,8 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
     glance(value: boolean) { if (c.glance && c.offersDeck !== value) { c.offersDeck = value; c.refresh(); } },
     // #1756: Glance's "Allow in the Deck" opens this tool's disclosure here, over whatever page or subscription was shown.
     consentReview(tool: string) {
-      if (c.glance || !pendingTools(c).some(entry => entry.id === tool)) return;
+      const currentOwner = inputOwner(c);
+      if (c.glance || currentOwner === 'help' || currentOwner === 'tour' || !pendingTools(c).some(entry => entry.id === tool)) return;
       if (c.managedSubscriptions) { c.actions.action('openSettingsRow', tool); return; }
       if (c.screenPage !== 0) { c.pages.models.onLeave(); c.screenPage = 0; }
       c.scope = 'consent:' + tool;
@@ -183,8 +204,9 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
     clear() {
       stopReadingIndicator();
       forgetSeenSubscriptions();
-      resetDial();
-      resetTape(c); c.numbers.clear(); c.noteTimer?.cancel(); c.screenMotion?.cancel(); c.note = '';
+      c.root.dispatchEvent(new CustomEvent('te-keyboard-help', { detail: 'reset' }));
+      resetHeldInput();
+      c.numbers.clear(); c.noteTimer?.cancel(); c.screenMotion?.cancel(); c.note = '';
       c.openedAlertIDs = null;
       c.model = null; c.detected = []; c.page = 0; c.screenPage = 0; c.pages.models.clear(); c.scope = 'all'; c.gap = null; c.preview = null; c.alerts = false; c.more = false; c.modelID = '';
       c.refresh();
