@@ -3488,6 +3488,39 @@ test("D493 rule 1: a title moved unchanged to another test file is not removed, 
   assert.equal(dt([out("big.spec.mjs"), into("small.spec.mjs")], "Decisions: D12").state, R.FAILURE, "a moved title proves no new decision");
 });
 
+test("D493: editing two of three identical titles still leaves one removal", () => {
+  const old = '-test("D12 same", () => {});\n';
+  const edited = '+test("D12 same", async () => {});\n';
+  const files = [patchFile("a.spec.ts", old.repeat(3) + edited.repeat(2))];
+  assert.match(dt(files).why, /D12 test removed/);
+});
+
+test("D493: moving one copy while editing another is neither a removal nor new evidence", () => {
+  const out = '-test("D12 same", () => {});\n';
+  const into = '+test("D12 same", () => {});\n';
+  const edit = out + '+test("D12 same", async () => {});\n';
+  for (const [a, b] of [[out, edit + into], [out + edit, into]]) {
+    const files = [patchFile("a.spec.ts", a), patchFile("b.spec.ts", b)];
+    assert.notEqual(dt(files).state, R.FAILURE);
+    assert.match(dt(files, "Decisions: D12").why, /no added test title/);
+  }
+});
+
+test("D493: only a real declaration in another test file offsets a removal", () => {
+  for (const [suffix, line] of [
+    [".spec.ts", 'test("D12 same", () => {});'],
+    ["_test.go", 't.Run("D12 same", func(t *testing.T) {})'],
+    ["Tests.swift", "func testD12Same() {}"],
+  ]) {
+    const out = patchFile("a" + suffix, "-" + line);
+    const move = (prefix) => dt([out, patchFile("b" + suffix, "+" + prefix + line)]);
+    assert.notEqual(move("").state, R.FAILURE);
+    if (suffix === ".spec.ts") assert.notEqual(move('setup("https://example.org"); ').state, R.FAILURE);
+    assert.match(move("  // ").why, /D12 test removed/);
+    assert.match(move("setup(); // ").why, /D12 test removed/);
+  }
+});
+
 test("D493 rule 1: Go, Swift and comment titles; ordinary lines and non-test files are ignored", () => {
   const go = patchFile("cli/x_test.go", `@@ -1 +0,0 @@\n-func TestD177Overview(t *testing.T) {`);
   assert.match(dt([go]).why, /TestD177Overview/);

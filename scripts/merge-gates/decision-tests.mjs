@@ -10,9 +10,10 @@
 //   JS/TS  test(...) it(...) describe(...) (also .skip/.only/.todo/.concurrent), e.g. test("D12 title", ...)
 //   Go     func Test...D<n>..., t.Run("...D<n>...", and a `// D<n>` comment line (the title comment of the next test)
 //   Swift  func test...D<n>...
-// Rule 1: a removed test line whose exact text is not added again in this PR (a deleted file counts) fails, unless the
+// Pair equal titles one copy at a time, first within each file, then across files. Ignore declarations in line comments.
+// Rule 1: each unpaired removal (including in a deleted file) fails, unless the
 //   body says `Supersedes: D<n> by D<m>` for that D<n>. Rule 2: `Decisions: D<n>[, D<n> ...]` needs, for each D<n> not marked
-//   `(no-build)`, an added test line naming it in some test file; `Decisions: none` or no line = nothing claimed.
+//   `(no-build)`, an unpaired added title naming it in some test file; `Decisions: none` or no line = nothing claimed.
 // NOT detected: changed assertions or bodies under an unchanged title; a test file with no patch (binary, too large, or
 //   renamed without edits); a title that builds the ID at run time; tests in files this module does not treat as test files;
 //   a test whose title was split over several lines. Rule 2 with no patch cannot be proven and fails closed.
@@ -42,11 +43,13 @@ export function decisionIds(text, re = ID) {
 export function testTitle(path, text) {
   const t = String(text);
   let key = null, re = ID, m;
-  if ((m = JS_TEST.exec(t))) key = m[2];
+  if (/\.go$/.test(path) && GO_COMMENT.test(t)) key = t.trim();
+  else if ((m = JS_TEST.exec(t))) key = m[2];
   else if ((m = GO_FUNC.exec(t))) { key = m[1]; re = GO_NAME_ID; }
   else if ((m = SWIFT_FUNC.exec(t))) { key = m[1]; re = SWIFT_NAME_ID; }
   else if ((m = GO_RUN.exec(t))) key = m[2];
-  else if (/\.go$/.test(path) && GO_COMMENT.test(t)) key = t.trim();
+  // Skip quoted strings before the declaration so a URL does not start a comment.
+  if (m && t.slice(0, m.index).replace(/(["'`])(?:(?!\1)[^\\]|\\.)*\1/g, "").includes("//")) return null;
   if (key === null) return null;
   return { key, ids: [...new Set(decisionIds(key, re))] };
 }
@@ -55,31 +58,31 @@ export function testTitle(path, text) {
 // A removed title that is added again unchanged in the same file is a move or a body edit, not a removal. A title that moves to
 // another test file (a split spec) is paired one to one, so two removed copies need two added ones; a moved title is not new.
 export function testLineChanges(files) {
-  let removed = [], added = [];
+  const removed = [], added = [];
+  const count = (list) => list.reduce((n, x) => n.set(x.id + " " + x.line, (n.get(x.id + " " + x.line) ?? 0) + 1), new Map());
+  const unpaired = (list, other) => {
+    const others = count(other);
+    return list.filter((x) => {
+      const key = x.id + " " + x.line, left = others.get(key) ?? 0;
+      if (left) others.set(key, left - 1);
+      return !left;
+    });
+  };
   for (const f of files ?? []) {
     const path = f.filename;
     if (!isTestFile(path) || typeof f.patch !== "string") continue;
     const plus = [], minus = [];
     for (const raw of f.patch.split("\n")) {
-      if (raw.startsWith("+") && !raw.startsWith("+++")) plus.push(testTitle(path, raw.slice(1)));
-      else if (raw.startsWith("-") && !raw.startsWith("---")) minus.push(testTitle(path, raw.slice(1)));
+      if (!/^[+-]/.test(raw) || raw.startsWith("+++") || raw.startsWith("---")) continue;
+      const title = testTitle(path, raw.slice(1));
+      if (!title) continue;
+      const list = raw.startsWith("+") ? plus : minus;
+      for (const id of title.ids) list.push({ id, path, line: title.key });
     }
-    const kept = new Set(plus.filter(Boolean).map((x) => x.key));
-    for (const x of minus) if (x && !kept.has(x.key)) for (const id of x.ids) removed.push({ id, path, line: x.key });
-    // Rule 2 credits only titles new in the file: a title that is also removed in the patch is unchanged (async or assertion edit, move).
-    const dropped = new Set(minus.filter(Boolean).map((x) => x.key));
-    for (const x of plus) if (x && !dropped.has(x.key)) for (const id of x.ids) added.push({ id, path, line: x.key });
+    removed.push(...unpaired(minus, plus));
+    added.push(...unpaired(plus, minus));
   }
-  const count = (list) => list.reduce((n, x) => n.set(x.id + " " + x.line, (n.get(x.id + " " + x.line) ?? 0) + 1), new Map());
-  const unpaired = (list, others) => list.filter((x) => {
-    const key = x.id + " " + x.line, left = others.get(key) ?? 0;
-    if (left) others.set(key, left - 1);
-    return !left;
-  });
-  const gone = count(removed), arrived = count(added);
-  removed = unpaired(removed, arrived);
-  added = unpaired(added, gone);
-  return { removed, added };
+  return { removed: unpaired(removed, added), added: unpaired(added, removed) };
 }
 
 const SUPERSEDES = /^\s*\**Supersedes:?\**:?\s*(D\d+)\s+by\s+(D\d+)\s*$/i;
