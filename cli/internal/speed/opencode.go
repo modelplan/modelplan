@@ -3,6 +3,7 @@ package speed
 import (
 	"database/sql"
 	"path/filepath"
+	"slices"
 	"sort"
 	"time"
 
@@ -180,9 +181,180 @@ func ObserveOpenCode(cache, home string, in Ingest, now time.Time) error {
 		if _, _, admitted := sourceAdmitted(l.admission, "opencode"); !admitted {
 			return false
 		}
+		reconciled, ready := l.reconcileOpenCodeLinks(path, now)
+		if !ready {
+			return false
+		}
 		migrated := l.reattributeDB(path, "opencode", func(db *sql.DB) ([]dbSession, error) { return openCodeSessions(db, l.titles) })
-		return l.scanDB(path, "opencode", ParserOpenCode, openCodeAnchor, openCodePostClear, now, readOpenCode, readOpenCodeLinked) || migrated
+		return l.scanDB(path, "opencode", ParserOpenCode, openCodeAnchor, openCodePostClear, now, readOpenCode, readOpenCodeLinked) || migrated || reconciled
 	})
+}
+
+// Older readers advanced the row watermark over linked requests without recording
+// their omissions. Rebuild the retained usage and cursor together, keeping the
+// old ledger live until every page of the same database generation was read.
+func (l *PerfLedger) reconcileOpenCodeLinks(path string, now time.Time) (reconciled, ready bool) {
+	const source = "opencode"
+	key := source + ":" + fileKey(path)
+	old := l.Stores[key]
+	if old.RowID == 0 || old.OpenCodeLinksIndexed {
+		return false, true
+	}
+	if now.Sub(old.Checked) < dbEvery || l.cleared.Newer {
+		return false, false
+	}
+	sig, file := dbSig(path), fileID(path)
+	floor := dayStart(now.Add(-PerfKeep))
+	for _, at := range []time.Time{l.Since, l.start(source)} {
+		if at.After(floor) {
+			floor = at
+		}
+	}
+	linked, same, err := openCodeLegacyLinks(path, old, file, floor)
+	if err != nil || dbSig(path) != sig || fileID(path) != file {
+		return false, false
+	}
+	if !same || !linked {
+		// A replacement follows the normal reset rules. With no linked rows
+		// behind the cursor there is nothing to reconcile.
+		old.OpenCodeLinksIndexed = true
+		l.Stores[key] = old
+		return true, true
+	}
+	replay := PerfLedger{
+		Since: floor, admission: l.admission, cleared: l.cleared,
+		project: l.project, titles: l.titles,
+	}
+	type cohort struct{ session, day, model string }
+	covered := make(map[cohort]int)
+	newRequests := make(map[string]bool)
+	read := func(db *sql.DB, after int64, pending []int64) ([]dbRow, error) {
+		rows, err := readOpenCode(db, after, pending)
+		for _, r := range rows {
+			at, model := time.UnixMilli(r.start), clip(r.model)
+			if at.Before(floor) || r.end <= 0 || model == "" || r.linked && l.claudeCounts(r) {
+				continue
+			}
+			// Newly finished or recovered requests cannot stand in for
+			// previously counted requests missing from the database.
+			if r.rowid > old.RowID || slices.Contains(old.Pending, r.rowid) || r.linked && old.Seen[hashID(r.key)] != r.start {
+				if newRequests[r.key] {
+					continue
+				}
+				newRequests[r.key] = true
+				covered[cohort{day: day(at), model: model}]--
+				if r.session != "" {
+					covered[cohort{fileKey(source + ":" + r.session), day(at), model}]--
+				}
+			}
+		}
+		return rows, err
+	}
+	for {
+		if !replay.scanDB(path, source, ParserOpenCode, openCodeAnchor, openCodePostClear, now, read, readOpenCodeLinked) ||
+			dbSig(path) != sig || fileID(path) != file {
+			return false, false
+		}
+		cursor := replay.Stores[key]
+		if !cursor.More {
+			break
+		}
+		cursor.Checked = time.Time{}
+		replay.Stores[key] = cursor
+	}
+
+	epoch := currentEpoch(l.admission, source)
+	current := func(src string, stamp *GrantEpoch) bool { return src == source && sameEpoch(stamp, epoch) }
+	from := day(floor)
+	for _, r := range replay.Rows {
+		covered[cohort{day: r.Day, model: r.Model}] += r.ObservedRequests
+	}
+	for _, s := range replay.Sessions {
+		for _, d := range s.Days {
+			covered[cohort{s.Key, d.Day, d.Model}] += d.ObservedRequests
+		}
+	}
+	// The database may have lost messages since it was indexed. Keep the
+	// original history if the replay cannot cover its retained cohorts.
+	keepHistory := func() (bool, bool) {
+		old.OpenCodeLinksIndexed = true
+		l.Stores[key] = old
+		return true, true
+	}
+	for _, r := range l.Rows {
+		if current(r.Source, r.GrantEpoch) && r.Origin == "" && r.Day >= from {
+			k := cohort{day: r.Day, model: r.Model}
+			covered[k] -= r.ObservedRequests
+			if covered[k] < 0 {
+				return keepHistory()
+			}
+		}
+	}
+	// Keep the opaque session references and labels already issued for the same session.
+	existing := make(map[string]PerfSession)
+	for _, s := range l.Sessions {
+		if current(s.Source, s.GrantEpoch) {
+			existing[s.Key] = s
+			for _, d := range s.Days {
+				if d.Day < from {
+					continue
+				}
+				k := cohort{s.Key, d.Day, d.Model}
+				covered[k] -= d.ObservedRequests
+				if covered[k] < 0 {
+					return keepHistory()
+				}
+			}
+		}
+	}
+	for i := range replay.Sessions {
+		s := &replay.Sessions[i]
+		if saved, ok := existing[s.Key]; ok {
+			s.Ref, s.Title = saved.Ref, saved.Title
+		}
+	}
+	for i := range replay.Live {
+		r := &replay.Live[i]
+		if saved, ok := existing[r.Key]; ok {
+			r.Ref = saved.Ref
+		}
+	}
+	l.Rows = append(slices.DeleteFunc(l.Rows, func(r PerfRow) bool {
+		return current(r.Source, r.GrantEpoch) && r.Origin == "" && r.Day >= from
+	}), replay.Rows...)
+	l.Hourly = append(slices.DeleteFunc(l.Hourly, func(r Hourly) bool {
+		return current(r.Source, r.GrantEpoch)
+	}), replay.Hourly...)
+	l.Sessions = append(slices.DeleteFunc(l.Sessions, func(s PerfSession) bool {
+		return current(s.Source, s.GrantEpoch)
+	}), replay.Sessions...)
+	l.Live = append(slices.DeleteFunc(l.Live, func(r LiveRecord) bool {
+		return current(r.Source, r.GrantEpoch)
+	}), replay.Live...)
+	l.Stores[key] = replay.Stores[key]
+	l.recordedDeferredLink = l.recordedDeferredLink || replay.recordedDeferredLink
+	return true, true
+}
+
+func openCodeLegacyLinks(path string, old DBCursor, file string, floor time.Time) (linked, same bool, err error) {
+	if old.File != "" && file != "" && old.File != file {
+		return false, false, nil
+	}
+	db, err := openRO(path)
+	if err != nil {
+		return false, false, err
+	}
+	defer db.Close()
+	if old.Anchor != "" {
+		at, err := anchorOf(db, openCodeAnchor, old.RowID)
+		if err != nil || at != old.Anchor {
+			return false, false, err
+		}
+	}
+	err = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM session_message m WHERE m.rowid <= ?
+		AND `+openCodeCounted+` AND CAST(json_extract(m.data, '$.time.created') AS INTEGER) >= ?
+		AND `+openCodeLinkedExpr(db)+` = 1)`, old.RowID, floor.UnixMilli()).Scan(&linked)
+	return linked, true, err
 }
 
 // openCodeSessions: every session's folder and project, as readOpenCode joins them, and its title only while project

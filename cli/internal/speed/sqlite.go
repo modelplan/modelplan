@@ -64,6 +64,8 @@ type DBCursor struct {
 	DeferredLinks     map[string]deferredLink `json:"deferredLinks,omitempty"`
 	DeferredLinkEpoch *GrantEpoch             `json:"deferredLinkEpoch,omitempty"`
 	DeferredLinkScan  *deferredLinkScan       `json:"deferredLinkScan,omitempty"`
+	// OpenCodeLinksIndexed identifies a cursor whose scan tracked linked omissions from the start.
+	OpenCodeLinksIndexed bool `json:"openCodeLinksIndexed,omitempty"`
 }
 
 type deferredLink struct {
@@ -510,6 +512,9 @@ func (l *PerfLedger) scanDB(path, source, parser, anchor, postClear string, now 
 		c.File = file
 	}
 	c.Pending, c.Sig, c.Day, c.Checked, c.More = pending, sig, day(now), now.UTC().Truncate(time.Second), more
+	if source == "opencode" {
+		c.OpenCodeLinksIndexed = true
+	}
 	l.Stores[key] = c
 	return true
 }

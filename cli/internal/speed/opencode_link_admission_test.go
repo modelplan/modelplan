@@ -149,6 +149,112 @@ func TestOpenCodeLinkedRequestIsLeftOutWithoutAConsentStore(t *testing.T) {
 	}
 }
 
+func TestOpenCodeRecoversLinkedUsageFromLegacyCursor(t *testing.T) {
+	utc(t)
+	for _, tc := range []struct {
+		name                string
+		revokeBeforeUpgrade bool
+		deletedRequest      bool
+	}{
+		{name: "revoke before upgrade", revokeBeforeUpgrade: true},
+		{name: "revoke after upgrade"},
+		{name: "database lost a counted request", revokeBeforeUpgrade: true, deletedRequest: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			claudeHistory(t, true, t0.Add(-time.Minute))
+			f := newLinkFixture(t)
+			setConsent := func(scope string, allowed bool, at time.Time) {
+				t.Helper()
+				if err := consent.Transaction(consent.Path(), func(state *consent.State) error {
+					state.Scopes[scope] = consent.Record{Allowed: allowed, At: at, ConsentTextVersion: consent.TextVersion}
+					if !allowed {
+						state.RevokeScope(scope)
+					}
+					return nil
+				}, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			setConsent(consent.ScopeOpenCodeGoLocalHistory, true, t0.Add(-time.Minute))
+			f.msg("cleared", "claude-agent", `[{"native":{"sessionID":"claude-a"}}]`, t0.Add(-time.Second), 50)
+			if err := MarkCleared(f.cache, "opencodego", t0.Add(-time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			f.msg("linked", "claude-agent", `[{"native":{"sessionID":"claude-a"}}]`, t0, 10)
+			wantBefore, outBefore, watermark := 1, int64(80), int64(3)
+			if tc.deletedRequest {
+				f.msg("deleted", "openai", `[]`, t0, 10)
+				wantBefore, outBefore, watermark = 2, 90, 4
+			}
+			f.msg("plain", "openai", `[]`, t0.Add(time.Second), 80)
+			check := func(after time.Duration, reqs int, out int64) {
+				t.Helper()
+				f.observe(t, after)
+				l := view(t, f.cache, t0.Add(after)).Admitted(consent.Capture()).Ledger
+				var daily, hourly, sessions int
+				var dailyOut, hourlyOut, sessionOut int64
+				for _, r := range l.Rows {
+					daily += r.ObservedRequests
+					dailyOut += r.ObservedOutputTokens
+				}
+				for _, r := range l.Hourly {
+					hourly += r.ObservedRequests
+					hourlyOut += r.ObservedOutputTokens
+				}
+				for _, s := range l.Sessions {
+					for _, r := range s.Days {
+						sessions += r.ObservedRequests
+						sessionOut += r.ObservedOutputTokens
+					}
+				}
+				if daily != reqs || dailyOut != out || hourly != reqs || hourlyOut != out || sessions != reqs || sessionOut != out {
+					t.Fatalf("at %v: daily (%d, %d), hourly (%d, %d), sessions (%d, %d), want (%d, %d) in each",
+						after, daily, dailyOut, hourly, hourlyOut, sessions, sessionOut, reqs, out)
+				}
+			}
+			check(time.Minute, wantBefore, outBefore)
+
+			// Retain the cursor fields written by the reader before it tracked omissions.
+			l, ok := loadPerf(f.cache)
+			if !ok {
+				t.Fatal("cannot load performance ledger")
+			}
+			key := "opencode:" + fileKey(OpenCodeDB(f.home))
+			c := l.Stores[key]
+			if c.RowID != watermark || c.More || len(c.Pending) != 0 {
+				t.Fatalf("setup: expected a settled cursor at row %d, got %+v", watermark, c)
+			}
+			l.Stores[key] = DBCursor{
+				Sig: c.Sig, RowID: c.RowID, Mark: c.Mark, Seen: c.Seen,
+				Day: c.Day, Checked: c.Checked, Anchor: c.Anchor, File: c.File,
+			}
+			b, err := json.Marshal(l)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := write(PerfPath(f.cache), b); err != nil {
+				t.Fatal(err)
+			}
+
+			if !tc.revokeBeforeUpgrade {
+				check(2*time.Minute, 1, 80)
+			}
+			setConsent(consent.ScopeClaudeLocalHistory, false, t0.Add(3*time.Minute))
+			if tc.deletedRequest {
+				exec(t, f.db, `DELETE FROM session_message WHERE id = 'deleted'`)
+				check(3*time.Minute, wantBefore, outBefore)
+				l, _ := loadPerf(f.cache)
+				if l.Stores[key].RowID != watermark || l.Stores[key].Seen[hashID("opencode:deleted")] != ms(t0) {
+					t.Fatal("the replay replaced the existing request with the recovered one")
+				}
+				return
+			}
+			check(3*time.Minute, 2, 90)
+			check(4*time.Minute, 2, 90)
+		})
+	}
+}
+
 func TestOpenCodeReconcilesLinkedRequestsAfterClaudeConsentChanges(t *testing.T) {
 	utc(t)
 	for _, order := range []string{
