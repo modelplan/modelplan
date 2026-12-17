@@ -3477,6 +3477,60 @@ test("D493 rule 1: removing or retitling a test that names a decision fails unle
   assert.notEqual(evalPr({ files: [removed], p: withBody("x") }).state, R.FAILURE);
 });
 
+test("D493 rule 1: a title moved unchanged to another test file is not removed, and not new", () => {
+  const out = (f, n = 1) => patchFile(f, "@@ -1 +0,0 @@\n" + Array(n).fill('-test("D12 same", () => {').join("\n"));
+  const into = (f, title = "D12 same") => patchFile(f, `@@ -0,0 +1 @@\n+test("${title}", async () => {`);
+  assert.notEqual(dt([out("big.spec.mjs"), into("small.spec.mjs")]).state, R.FAILURE, "split");
+  assert.notEqual(dt([into("a-small.spec.mjs"), out("big.spec.mjs")]).state, R.FAILURE, "in either order");
+  assert.equal(dt([out("big.spec.mjs"), into("small.spec.mjs", "D12 other")]).state, R.FAILURE, "retitled on the way");
+  assert.equal(dt([out("big.spec.mjs"), into("docs/notes.md")]).state, R.FAILURE, "not a test file");
+  assert.equal(dt([out("big.spec.mjs", 2), into("small.spec.mjs")]).state, R.FAILURE, "one of two copies is gone");
+  assert.equal(dt([out("big.spec.mjs"), into("small.spec.mjs")], "Decisions: D12").state, R.FAILURE, "a moved title proves no new decision");
+});
+
+test("D493: editing two of three identical titles still leaves one removal", () => {
+  const old = '-test("D12 same", () => {});\n';
+  const edited = '+test("D12 same", async () => {});\n';
+  const files = [patchFile("a.spec.ts", old.repeat(3) + edited.repeat(2))];
+  assert.match(dt(files).why, /D12 test removed/);
+});
+
+test("D493: moving one copy while editing another is neither a removal nor new evidence", () => {
+  const out = '-test("D12 same", () => {});\n';
+  const into = '+test("D12 same", () => {});\n';
+  const edit = out + '+test("D12 same", async () => {});\n';
+  for (const [a, b] of [[out, edit + into], [out + edit, into]]) {
+    const files = [patchFile("a.spec.ts", a), patchFile("b.spec.ts", b)];
+    assert.notEqual(dt(files).state, R.FAILURE);
+    assert.match(dt(files, "Decisions: D12").why, /no added test title/);
+  }
+});
+
+test("D493: a title moved into a block comment is a removal", () => {
+  const out = patchFile("a.spec.ts", '@@ -1 +0,0 @@\n-test("D12 same", () => {});');
+  const into = (...lines) => patchFile("b.spec.ts", "@@ -1,2 +1,4 @@\n" + lines.join("\n"));
+  const title = 'test("D12 same", () => {});';
+  for (const lines of [["+/* " + title + " */"], ["+/*", "+" + title, "+*/"], [" /* kept", "+" + title, " */"]])
+    assert.equal(dt([out, into(...lines)]).state, R.FAILURE, lines.join(" | "));
+  for (const lines of [["+/* moved */ " + title], ["+/*", "+ note", "+*/", "+" + title], ['+const all = "tests/**/*.ts";', "+" + title]])
+    assert.notEqual(dt([out, into(...lines)]).state, R.FAILURE, lines.join(" | "));
+});
+
+test("D493: only a real declaration in another test file offsets a removal", () => {
+  for (const [suffix, line] of [
+    [".spec.ts", 'test("D12 same", () => {});'],
+    ["_test.go", 't.Run("D12 same", func(t *testing.T) {})'],
+    ["Tests.swift", "func testD12Same() {}"],
+  ]) {
+    const out = patchFile("a" + suffix, "-" + line);
+    const move = (prefix) => dt([out, patchFile("b" + suffix, "+" + prefix + line)]);
+    assert.notEqual(move("").state, R.FAILURE);
+    if (suffix === ".spec.ts") assert.notEqual(move('setup("https://example.org"); ').state, R.FAILURE);
+    assert.match(move("  // ").why, /D12 test removed/);
+    assert.match(move("setup(); // ").why, /D12 test removed/);
+  }
+});
+
 test("D493 rule 1: Go, Swift and comment titles; ordinary lines and non-test files are ignored", () => {
   const go = patchFile("cli/x_test.go", `@@ -1 +0,0 @@\n-func TestD177Overview(t *testing.T) {`);
   assert.match(dt([go]).why, /TestD177Overview/);
