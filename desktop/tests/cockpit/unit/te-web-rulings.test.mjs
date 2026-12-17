@@ -48,6 +48,16 @@ function gapPage(locale, rows, gapRow = rows[0], gapWindow = gapRow.windows[0]) 
   return conclusions(c, undefined, rows, now, false);
 }
 
+test('#1932: the All view keeps the run-out headline and the expired reading detail', () => {
+  const capture = JSON.parse(readFileSync(new URL('../../../../schema/app-cli/captures/rows-quota-display-rebuilt.json', import.meta.url), 'utf8')).result.data;
+  const [expired] = quotaRows({ ...capture, subscriptions: [] }, now);
+  const current = row('claude', 'Claude Code', [win(five, { runOut: now + HOUR, pace: 'tight' })]);
+  const rows = [expired, current];
+  const markup = conclusions(stub('en', rows), undefined, rows, now, false);
+  assert.match(markup, /^<h2[^>]*>.*<b>Claude Code <\/b>.*5-hour runs out ~13:00.*<small> \(at current pace\)<\/small><\/h2>/);
+  assert.match(markup, /<\/h2><p class="te-tape-note">Readings are out of date · Updates after the next successful read\.<\/p>/);
+});
+
 test('section 5: a subscription the engine says lasts to its reset (on_track, surplus, full) covers the gap', () => {
   for (const pace of ['on_track', 'surplus', 'full']) {
     const rows = [exhausted(), other('claude', 'Claude Code', { pace, full: pace === 'full' })];
