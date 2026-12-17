@@ -123,7 +123,7 @@ export function writeKey(element: Element, html: string, text = false) {
   if (text) element.textContent = html; else element.innerHTML = html;
 }
 
-/** Every key's print goes through here, so the native shell gets what this page shows (but for `teShellKeyWords`). */
+/** Every key's print goes through here, so the native shell gets what this page shows. */
 export function print<T extends TELegend>(c: TE, button: HTMLButtonElement, legend: T): T {
   c.legends.set(button, legend);
   return legend;
@@ -136,8 +136,7 @@ export function paintNav(c: TE, selected: QuotaRow | undefined, maxPage: number)
   all.setAttribute('aria-pressed', String(!selected));
   const pageKey = c.get<HTMLButtonElement>('te-next');
   pageKey.disabled = maxPage === 0;
-  print(c, pageKey, { text: teShellKeyWords[c.appearance.locale].next, icon: 'next' });
-  writeKey(pageKey, icon(5) + c.text('next'));
+  writeKey(pageKey, icon(5) + print(c, pageKey, { text: teShellKeyWords[c.appearance.locale].next, icon: 'next' }).text);
 }
 
 export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: boolean, visible: QuotaRow[], visiblePending: ReturnType<typeof pendingTools>) {
@@ -156,7 +155,7 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
     const name = row ? c.local(row.row.name) : detectedOnly?.name ?? '';
     button.disabled = !row && !detectedOnly;
     button.dataset.running = String(!!row?.workingUntil);
-    button.dataset.exhausted = String(!!row && limiting(row.windows)?.remaining === 0);
+    button.dataset.exhausted = String(!!row && (row.failed || limiting(row.windows)?.remaining === 0));
     button.setAttribute('aria-pressed', String((!!row && row === selected) || c.scope === "consent:" + detectedOnly?.id));
     button.setAttribute('aria-label', name ? `${index + 1} · ${name}` : String(index + 1));
     const mark = row ? brandID(row) : detectedOnly?.id;
@@ -165,9 +164,8 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
     writeKey(button, `<b>${text}</b>${mark === undefined ? '' : brand(mark, name)}<i class="te-running-lamp" aria-hidden="true"></i>`);
   });
   c.buttons('te-page-key').forEach((button, index) => {
-    const name = tePageNames[c.appearance.locale][index];
-    print(c, button, { text: index === 2 ? teShellKeyWords[c.appearance.locale].where : name, icon: ['quota', 'usage', 'where', 'models'][index] });
-    writeKey(button, icon(index) + name);
+    const { text } = print(c, button, { text: index === 2 ? teShellKeyWords[c.appearance.locale].where : tePageNames[c.appearance.locale][index], icon: ['quota', 'usage', 'where', 'models'][index] });
+    writeKey(button, icon(index) + text);
     button.setAttribute('aria-pressed', String(index === c.screenPage));
   });
   c.modelButtons.forEach((button, index) => {

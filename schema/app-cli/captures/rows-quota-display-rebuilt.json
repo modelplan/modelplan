@@ -1,0 +1,121 @@
+{
+  "jsonrpc": "2.0",
+  "id": 45,
+  "result": {
+    "sessionId": "s-deadlines",
+    "storeEpoch": "e-deadlines",
+    "consentGeneration": 7,
+    "scopes": [
+      "kimi.account_usage.saved_login"
+    ],
+    "data": {
+      "sequence": 1,
+      "projection": {
+        "rowsVersion": 1,
+        "rows": [
+          {
+            "id": "kimi",
+            "kind": "tool",
+            "order": 6,
+            "name": {
+              "en": "Kimi Code",
+              "zh": "Kimi Code"
+            },
+            "vendorKey": "kimi",
+            "surfaces": [
+              "dock",
+              "menu",
+              "settings"
+            ],
+            "consent": "allowed",
+            "state": "empty",
+            "reason": {
+              "code": "no_usage_windows",
+              "text": {
+                "en": "No usage windows were reported",
+                "zh": "未报告用量窗口"
+              }
+            },
+            "nextStep": {
+              "action": "none",
+              "text": {
+                "en": "Wait for the next available reading",
+                "zh": "等待下一次可用读数"
+              }
+            },
+            "accounts": [
+              {
+                "resetCards": {
+                  "state": "unknown",
+                  "count": null,
+                  "truncated": false,
+                  "sources": []
+                },
+                "route": "saved_login_api",
+                "subscriptionRef": null,
+                "accountLocator": null,
+                "plan": {
+                  "id": "pro",
+                  "name": {
+                    "en": "Pro",
+                    "zh": "Pro"
+                  }
+                },
+                "beta": false,
+                "credits": null,
+                "valueState": "none",
+                "observedAt": "2026-12-14T07:00:00Z",
+                "freshUntil": null,
+                "lastFailure": null,
+                "windows": [],
+                "quotaDisplay": [
+                  {
+                    "state": "none",
+                    "available": false,
+                    "payAsYouGo": false,
+                    "readingUsable": false,
+                    "order": "000000000000000000.00",
+                    "cells": [
+                      {},
+                      {}
+                    ],
+                    "windows": [],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
+                  }
+                ]
+              }
+            ],
+            "expiresAt": null,
+            "stateAfterExpiry": null
+          }
+        ],
+        "rowsSummary": {
+          "state": "ok",
+          "reason": {
+            "code": "ok",
+            "text": {
+              "en": "Readings and actions are available",
+              "zh": "读数或操作可用"
+            }
+          },
+          "text": {
+            "en": "Readings and actions are available",
+            "zh": "读数或操作可用"
+          },
+          "nextStep": null
+        }
+      }
+    }
+  }
+}

@@ -62,12 +62,12 @@ func NewActivityObserver() *ActivityObserver {
 // Observe never overlaps a previous scan. Its cache retains verdicts, not tails,
 // content, configuration, turn IDs (a ZCode turn's is hashed) or credentials. Expiry is recomputed on hits.
 func (o *ActivityObserver) Observe(ctx context.Context, logs []LiveLog, bindings []ActivityBinding, now time.Time) []SessionActivity {
-	return o.ObserveAdmitted(ctx, func() bool { return true }, logs, bindings, now)
+	return o.ObserveAdmitted(ctx, func() bool { return true }, logs, bindings, now, nil)
 }
 
 // ObserveAdmitted asks admit, the live consent check, immediately before it opens a log (a new or
 // changed one, or one whose last read failed). When admit refuses, the sample says nothing (macrevb-1641-1).
-func (o *ActivityObserver) ObserveAdmitted(ctx context.Context, admit func() bool, logs []LiveLog, bindings []ActivityBinding, now time.Time) []SessionActivity {
+func (o *ActivityObserver) ObserveAdmitted(ctx context.Context, admit func() bool, logs []LiveLog, bindings []ActivityBinding, now time.Time, allowZCode func(time.Time, string) bool) []SessionActivity {
 	if !o.mu.TryLock() {
 		return nil
 	}
@@ -126,7 +126,7 @@ func (o *ActivityObserver) ObserveAdmitted(ctx context.Context, admit func() boo
 		verdicts = append(verdicts, cached.verdicts...)
 		turns = append(turns, cached.turns...)
 	}
-	zcode, remembered := zcodeVerdicts(turns, o.turns, unread, now)
+	zcode, remembered := zcodeVerdicts(turns, o.turns, unread, now, allowZCode)
 	o.turns = remembered
 	for _, v := range append(verdicts, zcode...) {
 		key := v.Source + "\x00" + v.SessionKey
@@ -282,7 +282,24 @@ func (m *activityMessage) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+type zcodeRequestIdentity struct {
+	BaseURL    string `json:"baseURL"`
+	ProviderID string `json:"providerId"`
+	ModelID    string `json:"modelId"`
+}
+
+func (r zcodeRequestIdentity) storefront() string {
+	if strings.TrimSpace(r.BaseURL) != "" {
+		if storefront := ZCodeStorefrontForURL(r.BaseURL); storefront != "" {
+			return storefront
+		}
+		return "other"
+	}
+	return zcodeRequestStorefront(zcodePriceProvider(r.ProviderID), r.ModelID)
+}
+
 type activityLine struct {
+	zcodeRequestIdentity
 	Interrupted  bool   `json:"-"`
 	LocalCommand bool   `json:"-"`
 	Type         string `json:"type"`
@@ -291,6 +308,7 @@ type activityLine struct {
 	Session      string `json:"sessionId"`
 	Turn         string `json:"turnId"`
 	Context      struct {
+		zcodeRequestIdentity
 		Session string `json:"sessionId"`
 		Turn    string `json:"turnId"`
 	} `json:"context"`
@@ -444,7 +462,7 @@ func readActivityTail(log LiveLog, fi os.FileInfo, now time.Time) ([]SessionActi
 			l.Turn = l.Context.Turn
 		}
 		phase := activityPhase(l, log.Source)
-		if phase == "" {
+		if phase == "" && !(log.Source == "zcode" && l.Event == "model.sdk.stream.completed") {
 			continue
 		}
 		recognized = true
@@ -461,7 +479,14 @@ func readActivityTail(log LiveLog, fi os.FileInfo, now time.Time) ([]SessionActi
 			// session id is optional on any record of the turn (b11-owner-4, ZC-6). Decided below,
 			// once every record of the tail is known.
 			if l.Turn != "" {
-				zrecs = append(zrecs, zcodeTailRecord{turn: l.Turn, session: l.Session, phase: phase, at: at, started: l.Event == "turn.started"})
+				// Model request records can name an endpoint or provider even when the lifecycle
+				// start only names the turn. Retain the classified storefront, never the URL.
+				identity := l.zcodeRequestIdentity
+				if identity.BaseURL == "" && identity.ProviderID == "" && identity.ModelID == "" {
+					identity = l.Context.zcodeRequestIdentity
+				}
+				zrecs = append(zrecs, zcodeTailRecord{turn: l.Turn, session: l.Session, phase: phase, at: at,
+					started: l.Event == "turn.started", storefront: identity.storefront()})
 			}
 			continue
 		}
@@ -512,9 +537,9 @@ func ExistingActivityBindings(cache string, admission consent.Admission) []Activ
 
 // zcodeTailRecord is one ZCode lifecycle record of the tail, in memory only.
 type zcodeTailRecord struct {
-	turn, session, phase string
-	at                   time.Time
-	started              bool
+	turn, session, phase, storefront string
+	at                               time.Time
+	started                          bool
 }
 
 // zcodeTurn is what one log's tail, or the observer's memory of earlier tails, says of one ZCode turn.
@@ -531,6 +556,19 @@ type zcodeTurn struct {
 	// one that carried none. Only zcodeVerdicts fills them; the memory keeps the two apart, so a
 	// sessionless completion is never remembered as one session's own (macrevb-1641-2).
 	namedEnded, anonEnded time.Time
+	// Keep evidence from sessionless records separate for the same reason as completions.
+	storefront, anonStorefront string
+}
+
+func mergeZCodeStorefront(a, b string) string {
+	switch {
+	case a == "":
+		return b
+	case b == "" || a == b:
+		return a
+	default:
+		return "other"
+	}
 }
 
 func (t *zcodeTurn) add(o zcodeTurn) {
@@ -552,6 +590,8 @@ func (t *zcodeTurn) add(o zcodeTurn) {
 	if o.anonEnded.After(t.anonEnded) {
 		t.anonEnded = o.anonEnded
 	}
+	t.storefront = mergeZCodeStorefront(t.storefront, o.storefront)
+	t.anonStorefront = mergeZCodeStorefront(t.anonStorefront, o.anonStorefront)
 	t.read = t.read || o.read
 }
 
@@ -588,11 +628,14 @@ func zcodeTurns(records []zcodeTailRecord) []zcodeTurn {
 			}
 			out = append(out, t)
 		}
-		fact := zcodeTurn{phase: r.phase, at: r.at}
+		fact := zcodeTurn{storefront: r.storefront}
 		if r.phase == "finished" {
-			fact = zcodeTurn{ended: r.at}
-		} else if r.started {
-			fact.started, fact.restarted = r.at, r.at
+			fact.ended = r.at
+		} else if r.phase != "" {
+			fact.phase, fact.at = r.phase, r.at
+			if r.started {
+				fact.started, fact.restarted = r.at, r.at
+			}
 		}
 		out[i].add(fact)
 	}
@@ -609,7 +652,7 @@ func zcodeTurns(records []zcodeTailRecord) []zcodeTurn {
 // known is what earlier samples saw of these turns: a start or a completion that has since left the
 // tail still counts. It is dropped with the last log that names the turn, unless a log could not be
 // read in this sample (unread).
-func zcodeVerdicts(read, known []zcodeTurn, unread bool, now time.Time) (verdicts []SessionActivity, remember []zcodeTurn) {
+func zcodeVerdicts(read, known []zcodeTurn, unread bool, now time.Time, allow func(time.Time, string) bool) (verdicts []SessionActivity, remember []zcodeTurn) {
 	facts := append(append([]zcodeTurn{}, read...), known...)
 	session, ambiguous := map[string]string{}, map[string]bool{}
 	for _, f := range facts {
@@ -634,6 +677,7 @@ func zcodeVerdicts(read, known []zcodeTurn, unread bool, now time.Time) (verdict
 			f.namedEnded = f.ended
 		} else {
 			f.anonEnded = f.ended
+			f.anonStorefront, f.storefront = f.storefront, ""
 		}
 		id := [2]string{f.turn, f.session}
 		if i, ok := index[id]; ok {
@@ -669,15 +713,17 @@ func zcodeVerdicts(read, known []zcodeTurn, unread bool, now time.Time) (verdict
 		if !keep[i] {
 			continue
 		}
-		if t.session != "" && !t.anonEnded.IsZero() {
-			// The completion named no session: keep it apart from the session it was paired with, so a
-			// second claimant seen later drops it instead of leaving this session falsely finished.
-			remember = append(remember, zcodeTurn{turn: t.turn, ended: t.anonEnded})
-			remember = append(remember, zcodeTurn{turn: t.turn, session: t.session, started: t.started, restarted: t.restarted, ended: t.namedEnded})
+		if t.session != "" {
+			if !t.anonEnded.IsZero() || t.anonStorefront != "" {
+				remember = append(remember, zcodeTurn{turn: t.turn, ended: t.anonEnded, storefront: t.anonStorefront})
+			}
+			remember = append(remember, zcodeTurn{turn: t.turn, session: t.session, started: t.started, restarted: t.restarted,
+				ended: t.namedEnded, storefront: t.storefront})
 		} else {
-			remember = append(remember, zcodeTurn{turn: t.turn, session: t.session, started: t.started, restarted: t.restarted, ended: t.ended})
+			remember = append(remember, zcodeTurn{turn: t.turn, started: t.started, restarted: t.restarted,
+				ended: t.ended, storefront: t.anonStorefront})
 		}
-		if !t.read {
+		if !t.read || t.at.IsZero() && t.ended.IsZero() || allow != nil && !allow(t.started, mergeZCodeStorefront(t.storefront, t.anonStorefront)) {
 			continue
 		}
 		// A turn no record of which names a session is its own unit; it binds through the ZCode account.

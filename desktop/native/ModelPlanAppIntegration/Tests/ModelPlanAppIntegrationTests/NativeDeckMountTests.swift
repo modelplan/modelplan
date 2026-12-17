@@ -195,7 +195,7 @@ extension NativeDeckMountTests {
                 ]
                 if english {
                     XCTAssertEqual(actual.first { $0.partId == "key-next" }?.text, "Page")
-                    XCTAssertEqual(actual.first { $0.partId == "key-page-where" }?.text, "Projects")
+                    XCTAssertEqual(actual.first { $0.partId == "key-page-where" }?.text, "Where")
                 }
                 var printed = actual.filter { !$0.partId.hasPrefix("key-model-") } + legends
                 let lamps = frame.lamps.filter { recommendation == nil || $0.partId != "key-sub-4-lamp" }.map { lamp in

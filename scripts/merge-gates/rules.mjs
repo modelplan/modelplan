@@ -301,7 +301,7 @@ export function reviewNeeds({ scope, sensitive = false, needsReview = true, exem
   if (scope === "product") return "both";
   return scope === "sensitive" && sensitive ? "both" : "legacy";
 }
-export const parseLocalScope = (v) => (reviewRouting.localScopes.includes(v) ? v : "product");
+export const parseLocalScope = (v, codexOn = true) => v || codexOn ? (reviewRouting.localScopes.includes(v) ? v : "product") : null;
 const LOCAL_EXEMPT = new RegExp(reviewRouting.localExempt, "i");
 const ROUTING_AREAS = reviewRouting.areas.map((a) => ({ area: a.area, re: new RegExp(a.re, "i") }));
 // The post-merge audit also covers workflows that supply required results. A
@@ -326,6 +326,7 @@ const REQUIRED_CHECK_PATHS = new Set([
   "desktop/native/tools/app-smoke/check-app-smoke.py", "desktop/native/tools/distribution/fetch_credential_artifact.py",
   "desktop/native/tools/distribution/release.py", "desktop/native/tools/distribution/check_release_names.py",
   "desktop/native/tools/perf/perf_report.py", // its exit status decides a required train leg
+  "tools/u10/package_candidate.py",
   "desktop/native/tools/perf/reader_perf.py", // enforces the nightly reader and engine budgets
 ]);
 export function auditGatePath(path) {
@@ -377,7 +378,7 @@ export function prReview({ paths = [], labels = [], override = null, ledger = fa
   // exact head (localOnly: only local Sol lanes count, nothing carries; connectorWaived after the connector's own timeout, the local
   // verdict then decides alone). "connector": the connector alone decides (localScope off; before its timeout nothing else counts;
   // after it D663 applies). "legacy": the pre-D870 routes below. localScope null (a caller that passes none) is always legacy.
-  if (codexDecides && localScope) {
+  if (localScope) {
     const s = sensitiveReview({ files: files ?? [] });
     const need = reviewNeeds({ scope: localScope, sensitive: s.sensitive, needsReview: route.cls === IMPORTANT || base >= 1 || s.sensitive, exempt: !files?.length || paths.every((p) => LOCAL_EXEMPT.test(p)) });
     const floor = Math.max(reviewRouting.importantMinTier, base);
@@ -1219,7 +1220,7 @@ export const highRiskLabel = (labels = []) =>
 // vars.CODEX_REVIEW_MODE is not "on". WP4b: on a NORMAL tier-1/2 head a pass counts as a (codex) merge and a block (an open
 // P0/P1 finding) as a (codex) block, beside the workflow lanes; on an IMPORTANT head (D520 risk paths) it is advice only.
 // Resolving a finding thread is not an Actions event: it takes effect at the next evaluation of the PR.
-export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, guiMapError = null, ownerGui = null, visual = null, decisionTests = false, portRefs = null, codex = null, codexAutoReview = false, localScope = null }) {
+export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, guiMapError = null, ownerGui = null, visual = null, decisionTests = false, portRefs = null, codex = null, codexAutoReview = false, localScope = null, codexDecides = !!codex }) {
   const head = pr.head.sha;
   const connectorScope = localScope === "off";
   const highRisk = !connectorScope && codexAutoReview && highRiskLabel(pr.labels);
@@ -1243,7 +1244,8 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   // D482: the tier is the trusted override or the path tier; a ledger PR (R13) at least ledgerMinTier (1) and IMPORTANT; an
   // IMPORTANT PR at least importantMinTier (1). On a NORMAL PR the (ghglm) verdict decides tiers 1 and 2 like a GPT lane; on an
   // IMPORTANT one only Sol does.
-  const rv = prReview({ paths, labels: pr.labels, override, ledger: ledgerPr(pr), fileCount: files.length, renamed: hasRename(files), files, codexDecides: !!codex || connectorScope, fallback: (!!codex || connectorScope) && fallbackMarked(items, head), localScope: dataSync && !connectorScope ? null : localScope });
+  const fallback = (codexDecides || !!localScope) && fallbackMarked(items, head);
+  const rv = prReview({ paths, labels: pr.labels, override, ledger: ledgerPr(pr), fileCount: files.length, renamed: hasRename(files), files, codexDecides, fallback, localScope: dataSync && !connectorScope ? null : localScope });
   const tier = rv.tier, route = { cls: rv.cls, why: rv.why };
   const lo = !!rv.localOnly, only = rv.connectorOnly ? "connector" : lo ? "local" : false;
   const exact = lo || rv.connectorOnly || rv.connectorFallback;   // D870: the local Sol verdict (and a clean connector result) are required at THIS head: nothing carries
@@ -1266,7 +1268,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   if (fbGlm) allLanes.set(GLM_LANE, fbGlm);
   // WP4b: the Codex review is read from Codex's own records at THIS head (never carried, never from a comment line).
   allLanes.delete(CODEX_LANE);
-  const codexCounts = !!codex && (highRisk || (!dataSync || connectorScope) && (route.cls === NORMAL || !!rv.codexDecided) && (tier === 1 || tier === 2));
+  const codexCounts = !!codex && (codexDecides || lo || connectorScope) && (highRisk || (!dataSync || connectorScope) && (route.cls === NORMAL || !!rv.codexDecided) && (tier === 1 || tier === 2));
   if (codex && (codex.state === "pass" || codex.state === "block")) allLanes.set(CODEX_LANE, codex.state === "pass" ? "merge" : "block");
   // D395 stateless landing (coordinator design, 2026-11-25): landing never depends on who was assigned (REVIEWER: lines are dispatch
   // hints only), which removes the whole class of reassignment races. An IMPORTANT tier-1/2 head lands only on an exact-head (or
@@ -1413,8 +1415,10 @@ export function groupTimeout(queueRuns, queueCheckRuns, repo = REPO, now = Date.
   for (const c of queueCheckRuns) {
     const run = suites.get(c.check_suite?.id);
     if (!run) continue;
-    covered.add(run);
     const j = freshJob.get(c.id);
+    // A completed rerun shares its suite with previous attempts. Only its Jobs response can identify its checks.
+    if (!j && run.run_attempt > 1 && run.status === "completed") continue;
+    covered.add(run);
     if (j) { seenJobs.add(j.id); if (j.status !== "completed") judge(j.name ?? c.name, j.status, jobSince(j), j.id); continue; }
     if (c.status !== "completed") judge(c.name, c.status, t(c.started_at), c.id);
   }
@@ -1440,19 +1444,31 @@ const OK_CHECK = new Set(["success", "skipped", "neutral"]);
 // D587 WP1: with train = true, the check runs of the train legs (queue-mac.mjs) are skipped instead.
 export function queueCheckState(queueRuns, queueCheckRuns, repo = REPO, { hosted = false, train = false, completedOnly = false, now = Date.now() } = {}) {
   const counted = latestRuns(queueRuns, queueRunScope(repo));
-  // While CI is pending, a finished run can still expose a failed job. Leave suites with an active attempt or
-  // an automatic retry window to the workflow judge so their old job records cannot pre-empt the retry. So does a run
-  // whose job list is not read: without it, a set-aside macOS leg cannot be told from a required job.
-  const suites = new Set(counted.filter((r) => !completedOnly || (r.status === "completed" && !rerunPending(r, now) && (!(train || hosted) || Array.isArray(r.jobs))))
-    .map((r) => r.check_suite_id).filter((x) => x != null));
+  // A finished run can still expose a failed job while CI is pending. Leave active attempts and retry windows
+  // to the workflow judge so their old checks cannot pre-empt a retry.
+  const suites = new Map();
+  const failed = [], waiting = [], unreadable = [];
+  for (const r of counted) {
+    const jobsRead = Array.isArray(r.jobs);
+    const rerun = r.run_attempt > 1;
+    // Without current IDs, the shared suite cannot identify checks belonging to this attempt.
+    if (!jobsRead && (r.jobsUnreadable || rerun && r.status === "completed")) {
+      unreadable.push(r.name ?? r.path);
+      continue;
+    }
+    if (r.check_suite_id == null || rerun && !jobsRead ||
+        completedOnly && (r.status !== "completed" || rerunPending(r, now) || (train || hosted) && !jobsRead)) continue;
+    suites.set(r.check_suite_id, rerun ? new Set(r.jobs.map((job) => job.id)) : null);
+  }
   const skip = train ? trainJobIds(counted) : hosted ? hostedJobIds(counted) : new Set();
-  const failed = [], waiting = [];
   for (const c of queueCheckRuns) {
-    if (!suites.has(c.check_suite?.id) || skip.has(c.id)) continue;
+    const jobs = suites.get(c.check_suite?.id);
+    if (jobs === undefined || jobs !== null && !jobs.has(c.id) || skip.has(c.id)) continue;
     if (c.status !== "completed") waiting.push(c.name);
     else if (!OK_CHECK.has(c.conclusion)) failed.push(`${c.name} ${c.conclusion}`);
   }
   if (failed.length) return { state: FAILURE, why: `failed: ${failed.join(", ")}` };
+  if (unreadable.length) return { state: PENDING, why: `jobs not read: ${unreadable.join(", ")}` };
   if (waiting.length) return { state: PENDING, why: `jobs not finished: ${waiting.join(", ")}` };
   return { state: SUCCESS, why: "jobs green" };
 }
@@ -1717,7 +1733,7 @@ export function macCoversState(queueRuns, { groupSha = null, repo = REPO } = {})
   for (const r of latestRuns(queueRuns, queueRunScope(repo))) {
     const workflow = String(r.path ?? "").split("@")[0];
     if (!MAC_TAIL_WORKFLOWS.includes(workflow)) continue;
-    if (r.jobsUnreadable) return { state: PENDING, why: `${r.name}: jobs not read` };
+    if (r.jobsUnreadable && !Array.isArray(r.jobs)) return { state: PENDING, why: `${r.name}: jobs not read` };
     if (!macCovered(r.jobs)) continue;
     const s = macCoverState(r.macCover, { workflow, groupSha, runId: r.id, repo });
     if (s.state !== SUCCESS) return s;

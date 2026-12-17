@@ -260,3 +260,16 @@ const (
 	WindowSourceAPIKey       WindowSource = "api_key"
 	WindowSourceOther        WindowSource = "other"
 )
+
+// QuotaState is the verdict, in priority order. QuotaStateNone is outside §7.4: no reading yet and nothing failed.
+type QuotaState string
+
+const (
+	QuotaStateConsent QuotaState = "consent"
+	QuotaStateFailed  QuotaState = "failed"
+	QuotaStateStale   QuotaState = "stale" // old, or an estimate that cannot be trusted
+	QuotaStateUsedUp  QuotaState = "used_up"
+	QuotaStateRunsOut QuotaState = "runs_out" // trusted: before its reset
+	QuotaStateNormal  QuotaState = "normal"
+	QuotaStateNone    QuotaState = "none"
+)
