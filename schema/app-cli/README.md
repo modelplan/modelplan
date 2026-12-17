@@ -362,3 +362,14 @@ for the Deck conclusion. An expired reading can supply a notice alongside
 available subscriptions. Clients without the capability receive neither field.
 The generator captures the timeline in `rows-quota-display.json` and the
 snapshot rebuilt at its last window's deadline in `rows-quota-display-rebuilt.json`.
+
+`surfaces/query` (P2-31, P2-34; capability `surfacesV1`) returns the finished
+content of the two native forms, the Glance and the widget: rows in the shared
+order, numbers, marks, the conclusion, what VoiceOver says, all in both
+languages. It reads the current view and starts no reader; the parameters are
+display preferences only. A client draws the rows and decides nothing. It asks
+again at `nextChangeAt`, on `rows/changed` and when a preference changes. The
+reply may have no scope: before the first consent the rows say what is waiting.
+While there is no engine to ask, the client draws `WireOfflineSurfaces`.
+Scenes: `surfaces/scenes.json`, written by `go test ./internal/surfaces -args
+-update-surfaces`.
