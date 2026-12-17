@@ -1,1 +1,0 @@
-The TE web screen now draws its text with the prototype's own smoothing and sizes: lighter text, an 11 pt title, a grey "used up" reading with the recovery time in white, aligned baselines, 14-box brand marks, brighter unlit bar cells, and the signed title line, soft light and time band positions.
