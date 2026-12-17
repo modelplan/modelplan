@@ -506,6 +506,7 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 	// Evaluation time is not a displayed fact; keeping it would make every
 	// otherwise identical backend view look changed to rows subscribers.
 	report.EvaluatedAt = time.Time{}
+	facts.FirstRunUsage = firstRunUsage(facts.Scopes)
 	return View{QuotaReport: report, PublicModels: publicModels, PublicCheckedAt: publicCheckedAt, PublicSpeedTiers: publicSpeedTiers, PublicMultipliers: publicMultipliers, Stamp: stampOf(admission.Fence()), Projection: projection, ActivityObserved: b.config.Activity != nil, ResetEvents: resetEvents, DroppedResetConfirmations: droppedResetConfirmations, Consent: facts, Scopes: scopes, Diagnostics: diagnostics, Health: health, accountTodayDeadline: todayDeadline, quotaProjectedAt: in.Now}
 }
 

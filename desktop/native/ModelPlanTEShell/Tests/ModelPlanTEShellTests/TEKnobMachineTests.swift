@@ -179,11 +179,14 @@ final class TEKnobMachineTests: XCTestCase {
     XCTAssertEqual(k.dragMode, .rim)
     XCTAssertEqual(k.pointerMove(to: TEPoint(-20, 0), pointerId: 1), [], "straight through the centre: no 180° jump")
     XCTAssertEqual(k.needleAngle, 0, accuracy: 1e-9)
-    k.pointerMove(to: TEPoint(-20, -2), pointerId: 1)
-    XCTAssertEqual(k.needleAngle, 0, accuracy: 1e-9, "the new angle only re-bases")
-    let base = atan2(-20.0, 2.0) * 180 / Double.pi
-    k.pointerMove(to: rim(base + 10, r: 20), pointerId: 1)
-    XCTAssertEqual(k.needleAngle, 10, accuracy: 1e-6)
+    k.pointerMove(to: rim(-80, r: 20), pointerId: 1)
+    XCTAssertEqual(k.needleAngle, 10, accuracy: 1e-6, "the chord already left the dead centre")
+    k.pointerMove(to: .zero, pointerId: 1)
+    k.pointerMove(to: rim(90, r: 8), pointerId: 1)
+    k.pointerMove(to: rim(110, r: 20), pointerId: 1)
+    XCTAssertEqual(k.needleAngle, 10, accuracy: 1e-6, "the first sample beyond 10 pt only rebases")
+    k.pointerMove(to: rim(120, r: 20), pointerId: 1)
+    XCTAssertEqual(k.needleAngle, 20, accuracy: 1e-6)
   }
 
   // MARK: cap-centre drag

@@ -150,6 +150,7 @@ import WebKit
         self.bridge.viewRevision == revision && (isCurrent?() ?? true)
     }, completed: { [weak self] result in
       guard let self else { return }
+      defer { self.hardwareLink?.deliveryAdvanced() }
       switch result {
       case .accepted: self.deliveryRefusals = 0; onAccepted?(); self.resyncAfterBacklog()
       case .missing: self.host.report(clear ? .clearRejected : .pageAPIUnavailable, #function, #line) // macrevb-981-3: a clear that cannot reach the bridge is a privacy disposal

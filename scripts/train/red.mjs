@@ -51,9 +51,11 @@ export const isTrainRevert = (c) => String(c.branch ?? "").startsWith("train-rev
 // macrevb-1544-1: also the named steps of the pinned trusted-mac.yml that prepare the runner before any product test: the
 // named checkout of main's build-seed script (an action step with a name of its own is not "Run owner/action@ref"), the
 // fetch of main, the scratch path, the GUI-Mac refusal, the hosted Xcode requirement and the seed warm-up.
+// The named GUI artifact uploads are also action steps. Their transport errors cannot prove a product failure.
 export const SETUP_STEPS = Object.freeze([/^Set up job$/, /^Complete job$/, /^Post /, /^Run [\w.-]+\/[\w./-]+@/, /^Run actions\//,
   /^Infrastructure\b/i, /owner Macs only/i, /^Select Xcode\b/, /^Record OS\b/,
-  /^Check out\b/i, /^Checkout\b/i, /^Fetch main\b/, /^One scratch path\b/, /^Refuse the GUI Mac\b/, /^Require Xcode\b/, /^Warm the builds\b/]);
+  /^Check out\b/i, /^Checkout\b/i, /^Fetch main\b/, /^One scratch path\b/, /^Refuse the GUI Mac\b/, /^Require Xcode\b/, /^Warm the builds\b/,
+  /^Keep the GUI leg test log$/, /^Archive offscreen Dock visual probes$/]);
 export function failingStep(job) {
   const steps = Array.isArray(job?.steps) ? [...job.steps].sort((a, b) => (a.number ?? 0) - (b.number ?? 0)) : [];
   return steps.find((s) => s.conclusion === "failure")?.name ?? null;

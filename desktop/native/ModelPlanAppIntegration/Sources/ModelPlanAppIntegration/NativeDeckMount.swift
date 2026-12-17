@@ -4,6 +4,7 @@ import Metal
 import ModelPlanCockpitWeb
 import ModelPlanShellInterface
 import ModelPlanTEShell
+import QuartzCore
 import WebKit
 
 @MainActor final class NativeDeckMount: NSView, CockpitDeckMount {
@@ -17,8 +18,13 @@ import WebKit
     var onInput: ((HardwareInput) -> Void)?
     var nextPointer: () -> Int = { 0 }
     lazy var input = DeckInput(deck: self)
-    func routeKey(_ event: NSEvent) -> Bool { input.route(event) }
+    var ownsDeckInput: Bool { input.ownsDeckInput }
+    func routeKey(_ event: NSEvent) -> Bool {
+        if event.type == .keyDown { dismissKnobHint() }
+        return input.route(event)
+    }
     func setInputSuspended(_ suspended: Bool) {
+        if suspended { dismissKnobHint() }
         tourOverlay.isHidden = suspended
         input.setSuspended(suspended)
     }
@@ -28,10 +34,118 @@ import WebKit
         if let window { input.attach(to: window) }
         else if lastFrame != nil { input.cancel(.controlRemoved) }
     }
+    private var knobTracking: NSTrackingArea?
+    private var knobHintTask: Task<Void, Never>?
+    private var knobHintTarget: KnobHintTarget?
+    private var knobHintPanel: HelpOverlayPanel?
+    private var knobLearned = false
+    private enum KnobHintTarget: Equatable { case cap, tier(TEEffortLevel) }
     private(set) var lastFrame: HardwareFrame?
     private var presentation: CockpitAppearance
     var surfaceBounds: CGRect { CGRect(x: 0, y: 0, width: surface.width, height: surface.height) }
     override var isFlipped: Bool { true }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let knobTracking { removeTrackingArea(knobTracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.inVisibleRect, .mouseEnteredAndExited,
+            .mouseMoved, .activeInKeyWindow], owner: self)
+        addTrackingArea(area)
+        knobTracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
+    override func mouseExited(with event: NSEvent) { dismissKnobHint() }
+    override func mouseMoved(with event: NSEvent) {
+        guard NSEvent.pressedMouseButtons == 0, input.knob.enabled, let knob = input.parts["knob"] else {
+            dismissKnobHint()
+            return
+        }
+        let point = controls.convert(event.locationInWindow, from: nil)
+        let target: KnobHintTarget?
+        if let tier = input.tier(at: point) { target = .tier(tier) }
+        else if hypot(point.x - knob.frame.midX, point.y - knob.frame.midY) <= knob.frame.width / 2 { target = .cap }
+        else { target = nil }
+        guard target != knobHintTarget else { return }
+        dismissKnobHint()
+        guard let target else { return }
+        knobHintTarget = target
+        typealias Timing = TEDesignParams.KnobAddendum.Values
+        let delay = target == .cap && knobLearned ? Timing.hintLaterMs : Timing.hintFirstMs
+        knobHintTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(Int(delay)))
+            guard !Task.isCancelled, let self, self.knobHintTarget == target,
+                  self.input.knob.enabled, let window = self.window, window.isKeyWindow else { return }
+            self.showKnobHint(self.knobHintText(target, english: self.presentation.locale == .en), in: window)
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled else { return }
+            self.hideKnobHintPanel()
+        }
+    }
+
+    private func knobHintText(_ target: KnobHintTarget, english: Bool) -> String {
+        switch target {
+        case .cap:
+            if lastFrame?.previewTier != nil {
+                return english ? "Hold to see current, release to compare · Click to return" : "按住看当前，松开继续比较 · 点一下回当前"
+            }
+            if knobLearned { return english ? "Turn the edge or scroll to try a tier" : "沿边转或滚动试档" }
+            return english ? "Turn the edge or drag the center vertically. Click a tier to jump." : "沿边转，中心上下拖 · 点档位可直跳"
+        case .tier(let tier):
+            let current = lastFrame?.currentTier?.rawValue == tier.code
+            let recommended = lastFrame?.recommendedTier?.rawValue == tier.code
+            let action = current ? (english ? "current (click to return)" : "当前（点一下回到当前）")
+                : (english ? "click to preview" : "点一下预演")
+            return ([tier.code, TEControlStrings.levelName(tier, english ? .en : .zh)] +
+                (recommended ? [english ? "★ recommended" : "★ 推荐"] : []) + [action]).joined(separator: " · ")
+        }
+    }
+
+    static func knobHintFrame(chassis: CGRect, size: CGSize) -> CGRect {
+        CGRect(x: chassis.maxX - 20 - size.width, y: chassis.minY - 8 - size.height,
+               width: size.width, height: size.height)
+    }
+
+    private func showKnobHint(_ text: String, in window: NSWindow) {
+        let label = NSTextField(labelWithString: text)
+        label.font = StaticDockPreviewHost.teWidgetFont(11, .medium)
+        label.textColor = NSColor(calibratedRed: 242/255, green: 242/255, blue: 238/255, alpha: 1)
+        label.setAccessibilityElement(false)
+        let size = label.intrinsicContentSize
+        let frame = Self.knobHintFrame(chassis: window.convertToScreen(convert(bounds, to: nil)),
+                                      size: CGSize(width: size.width + 16, height: size.height + 8))
+        let panel = HelpOverlayPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
+                                     backing: .buffered, defer: false)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.ignoresMouseEvents = true
+        panel.sharingType = window.sharingType
+        panel.collectionBehavior = window.collectionBehavior
+        let background = NSView(frame: CGRect(origin: .zero, size: frame.size))
+        background.wantsLayer = true
+        background.layer?.cornerRadius = 5
+        background.layer?.backgroundColor = NSColor(calibratedRed: 28/255, green: 28/255, blue: 30/255, alpha: 0.9).cgColor
+        label.frame = CGRect(origin: CGPoint(x: 8, y: 4), size: size)
+        background.addSubview(label)
+        panel.contentView = background
+        window.addChildWindow(panel, ordered: .above)
+        panel.orderFront(nil)
+        knobHintPanel = panel
+    }
+
+    private func hideKnobHintPanel() {
+        guard let panel = knobHintPanel else { return }
+        panel.parent?.removeChildWindow(panel)
+        panel.orderOut(nil)
+        knobHintPanel = nil
+    }
+
+    func dismissKnobHint() {
+        knobHintTask?.cancel()
+        knobHintTask = nil
+        knobHintTarget = nil
+        hideKnobHintPanel()
+    }
 
     /// Throws when this Mac or this package cannot draw the deck; the window then keeps the web shell.
     init(appearance: CockpitAppearance, bundle: VerifiedCockpitBundle? = nil, resources main: Bundle = .main,
@@ -62,6 +176,10 @@ import WebKit
         controls.bundle = bundle
         controls.surface = deck
         controls.presentation = appearance
+        controls.tierAtPoint = { [weak self] point in
+            guard let self, self.input.parts["knob"]?.enabled == true else { return nil }
+            return self.input.tier(at: point)
+        }
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { nil }
@@ -72,6 +190,7 @@ import WebKit
     }
 
     func place(in bounds: CGRect, scale: CGFloat) {
+        if frame != bounds { dismissKnobHint() }
         frame = bounds
         let canvas = metal.scene.canvasPoints
         let origin = metal.scene.uniforms["uOrigin"] ?? []
@@ -105,6 +224,7 @@ import WebKit
         tourOverlay.tour = nil
         controls.legends = []
         controls.range = nil
+        controls.clearAlertPulse()
         controls.currentTier = nil
         controls.recommendedTier = nil
         controls.disabled = []
@@ -117,13 +237,23 @@ import WebKit
             input.clear()
             controls.legends = []
         }
+        if frame.currentTier != previous?.currentTier || frame.previewTier != previous?.previewTier ||
+            frame.recommendedTier != previous?.recommendedTier || frame.disabled != previous?.disabled { dismissKnobHint() }
+        knobLearned = knobLearned || frame.previewTier != nil
         lastFrame = frame
         tourOverlay.tour = frame.tour
         if let legends = frame.legends { controls.legends = legends }
         controls.currentTier = frame.currentTier
-        controls.recommendedTier = frame.currentTier == nil ? nil : frame.recommendedTier
         controls.disabled = Set(frame.disabled.map(\.partId))
+        controls.recommendedTier = controls.disabled.contains("knob") ? nil : frame.recommendedTier
         input.update(frame, previous: previous)
+        if let previous, previous.context == frame.context, previous.viewRevision == frame.viewRevision,
+           previous.lamps.first(where: { $0.partId == "key-alert-lamp" })?.state == .off,
+           frame.lamps.first(where: { $0.partId == "key-alert-lamp" })?.state == .white,
+           !controls.disabled.contains("key-alert"), window?.isVisible == true,
+           !presentation.reduceMotion, !presentation.teMotionOff {
+            controls.pulseAlert()
+        }
     }
 
     func paint(_ frame: HardwareFrame) {
@@ -131,13 +261,17 @@ import WebKit
         for level in TEEffortLevel.allCases {
             let code = level.code
             let current = frame.currentTier?.rawValue == code
-            let preview = frame.currentTier != nil && frame.previewTier?.rawValue == code && input.knob.offered.contains(level)
+            let preview = input.knob.enabled && frame.previewTier?.rawValue == code && input.knob.offered.contains(level)
             lamps.append(.init(partId: "tier-lamp-" + code.lowercased(),
                                state: current ? .orange : (preview ? .white : .off)))
         }
-        let level = frame.currentTier.map { _ in input.knob.shown }
-        let local = input.knob.dragMode != nil || input.knob.nextDeadlineMs != nil
-        let angle = level.map { local ? input.knob.needleAngle : TEControlParameters.d26.knob.angle(of: $0) }
+        // Main tracks the presented knob angle. With no known current effort the needle follows the preview
+        // (or, failing that, the recommendation) at its detent, because there is no real position to hold.
+        let known = frame.currentTier != nil
+        let fallbackTier = frame.previewTier ?? frame.recommendedTier
+        let level = known ? input.knob.shown : fallbackTier.flatMap { TEEffortLevel(code: $0.rawValue) }
+        let local = input.knob.enabled && (input.knob.dragMode != nil || input.knob.nextDeadlineMs != nil)
+        let angle = local ? input.knob.needleAngle : level.map { TEControlParameters.d26.knob.angle(of: $0) }
         let hardware = HardwareFrame(context: frame.context, viewRevision: frame.viewRevision, lamps: lamps,
                                      disabled: frame.disabled, a11ySummary: frame.a11ySummary)
         controls.range = frame.sliderPosition
@@ -165,6 +299,67 @@ import WebKit
     override func hitTest(_ point: NSPoint) -> NSView? {
         let hit = super.hitTest(point)
         return hit === self ? nil : hit
+    }
+
+    var tierAtPoint: ((CGPoint) -> TEEffortLevel?)?
+    private var tierTracking: NSTrackingArea?
+    private var hoveredTier: TEEffortLevel? { didSet { if hoveredTier != oldValue { needsDisplay = true } } }
+    private var lastAlertPulse: CFTimeInterval = -.infinity
+    private var alertWakeTime: CFTimeInterval = -.infinity
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tierTracking { removeTrackingArea(tierTracking) }
+        let tracking = NSTrackingArea(rect: .zero,
+            options: [.inVisibleRect, .activeInKeyWindow, .mouseEnteredAndExited, .mouseMoved],
+            owner: self, userInfo: nil)
+        addTrackingArea(tracking)
+        tierTracking = tracking
+    }
+
+    override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
+    override func mouseMoved(with event: NSEvent) {
+        hoveredTier = tierAtPoint?(convert(event.locationInWindow, from: nil))
+    }
+    override func mouseExited(with event: NSEvent) { hoveredTier = nil }
+
+    func suppressAlertAfterWake() { alertWakeTime = CACurrentMediaTime() }
+
+    func clearAlertPulse() {
+        layer?.sublayers?.first { $0.name == "alert-pulse" }?.removeFromSuperlayer()
+    }
+
+    func pulseAlert() {
+        let now = CACurrentMediaTime()
+        guard now - lastAlertPulse >= 2, now - alertWakeTime >= 10, let layer,
+              let lamp = surface?.parts.first(where: { $0.id == "key-alert-lamp" }) else { return }
+        lastAlertPulse = now
+        let rect = lamp.rect
+        let center = CGPoint(x: rect.x + rect.w / 2, y: rect.y + rect.h / 2)
+        let halo = CAShapeLayer()
+        halo.name = "alert-pulse"
+        halo.frame = CGRect(x: center.x - 8, y: center.y - 8, width: 16, height: 16)
+        halo.fillColor = NSColor.clear.cgColor
+        halo.strokeColor = NSColor(white: 0.96, alpha: 0.65).cgColor
+        halo.lineWidth = 1
+        halo.opacity = 0
+        let lens = CGRect(x: 8 - rect.w / 2, y: 8 - rect.h / 2, width: rect.w, height: rect.h)
+        let spread = CABasicAnimation(keyPath: "path")
+        spread.duration = 0.5
+        spread.fromValue = CGPath(ellipseIn: lens, transform: nil)
+        spread.toValue = CGPath(ellipseIn: lens.insetBy(dx: -7, dy: -7), transform: nil)
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.duration = 0.5
+        fade.fromValue = 1
+        fade.toValue = 0
+        let pulse = CAAnimationGroup()
+        pulse.animations = [spread, fade]
+        pulse.duration = 0.5
+        layer.addSublayer(halo)
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { halo.removeFromSuperlayer() }
+        halo.add(pulse, forKey: "alert-pulse")
+        CATransaction.commit()
     }
 
     var currentTier: HardwareTier? { didSet { if currentTier != oldValue { needsDisplay = true } } }
@@ -198,7 +393,10 @@ import WebKit
                 let code = part.id.dropFirst("tier-lamp-".count).uppercased()
                 guard let i = TEEffortLevel(code: code)?.rawValue else { continue }
                 let current = currentTier?.rawValue == code
-                let color = dark ? (current ? B.current : B.tier) : (current ? S.current : S.tier)
+                let hovering = hoveredTier?.code == code && !disabled.contains("knob") &&
+                    !disabled.contains("knob-tier-" + code.lowercased())
+                let hoverInk: [Double] = [28, 29, 31]
+                let color = hovering ? hoverInk : (dark ? (current ? B.current : B.tier) : (current ? S.current : S.tier))
                 DeckLine(code, P.tierSize, P.semibold, color, P.tierTracking)
                     .draw(ctx, P.tierX[i], P.tierBaseline[i], align: P.tierAlign[i])
                 if recommendedTier?.rawValue == code {

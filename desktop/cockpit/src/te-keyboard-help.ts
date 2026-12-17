@@ -5,8 +5,18 @@ import { teKeyboardCommands, teKeyboardHelpWords } from './strings/te/keyboard-h
 export function bindTEKeyboardHelp(root: HTMLElement, signal: AbortSignal) {
   const dialog = document.createElement('dialog');
   dialog.setAttribute('aria-labelledby', 'te-keyboard-help-title');
+  function changed(open: boolean) {
+    root.toggleAttribute('data-keyboard-help-open', open);
+    root.dispatchEvent(new Event('te-input-owner-changed'));
+  }
+  function dismiss() {
+    if (!dialog.open) return;
+    dialog.close();
+    changed(false);
+  }
+  dialog.addEventListener('cancel', event => { event.preventDefault(); dismiss(); });
   dialog.addEventListener('click', event => {
-    if (event.target === dialog) dialog.close();
+    if (event.target === dialog) dismiss();
   });
   signal.addEventListener('abort', () => dialog.remove(), { once: true });
 
@@ -27,16 +37,20 @@ export function bindTEKeyboardHelp(root: HTMLElement, signal: AbortSignal) {
     const close = document.createElement('button');
     close.type = 'button';
     close.textContent = words.close;
-    close.addEventListener('click', () => dialog.close());
+    close.addEventListener('click', dismiss);
     dialog.replaceChildren(heading, list, close);
     if (!dialog.isConnected) document.body.append(dialog);
     dialog.showModal();
+    close.focus({ preventScroll: true });
+    changed(true);
   }
 
+  const canOpen = () => !root.inert && !root.hasAttribute('data-tour-step') && !root.hasAttribute('data-alerts-open');
   window.addEventListener('keydown', event => {
+    if (dialog.open && event.key === 'Escape') { event.preventDefault(); event.stopImmediatePropagation(); dismiss(); return; }
     const nativeHelp = event.key === 'Alt' && !event.isTrusted;
     const helpKey = event.key === '?' && event.isTrusted && !event.metaKey && !event.altKey && !event.ctrlKey;
-    if ((!nativeHelp && !helpKey) || event.repeat || root.inert || dialog.open) return;
+    if ((!nativeHelp && !helpKey) || event.repeat || !canOpen() || dialog.open) return;
     event.preventDefault();
     open();
   }, { signal, capture: true });
@@ -44,8 +58,8 @@ export function bindTEKeyboardHelp(root: HTMLElement, signal: AbortSignal) {
   // The native deck's keys arrive as te-hardware input, not as DOM keydowns: the same dialog opens and closes from them.
   // 'escape' is cancelled when it closed the open dialog, so the page does nothing else with that key.
   root.addEventListener('te-keyboard-help', event => {
-    const { detail } = event as CustomEvent<'open' | 'escape'>;
-    if (detail === 'open') { if (!root.inert && !dialog.open) open(); }
-    else if (dialog.open) { dialog.close(); event.preventDefault(); }
+    const { detail } = event as CustomEvent<'open' | 'escape' | 'reset'>;
+    if (detail === 'open') { if (canOpen() && !dialog.open) open(); }
+    else if (dialog.open) { dismiss(); event.preventDefault(); }
   }, { signal });
 }

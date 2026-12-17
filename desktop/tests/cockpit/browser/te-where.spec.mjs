@@ -141,7 +141,7 @@ test('Where clears the running marker when verified activity expires without a n
   const session = page.getByRole('row').filter({ hasText: 'Claude work' });
   await expect(session).toContainText('Running');
   expect(await receive('tick', { nowUnixMs: String(Date.parse(expiresAt)), reason: 'deadline' })).toBe(true);
-  await expect(session).toContainText('Last seen 7m ago', { timeout: 1500 });
+  await expect(session).toContainText('7m ago', { timeout: 1500 });
   await expect(session.locator('.te-where-status i')).toHaveCount(0);
 });
 
@@ -183,7 +183,7 @@ test('D712 Where uses effort codes, duration, vendor marks, compact token units 
   await expect(projects.locator('li small')).toHaveText('1 session');
 });
 
-test('MP1707-2: the Where midnight tick clears both Today lists until the next delivery', async ({ page }) => {
+test('MP1707-2 + Q20: the Where midnight tick clears both Today lists, with the new-day sentence, until the next delivery', async ({ page }) => {
   const beforeMidnight = new Date('2026-11-04T23:59:00Z');
   const midnight = new Date('2026-11-05T00:00:00Z');
   await page.setViewportSize({ width: 580, height: 528 });
@@ -202,15 +202,17 @@ test('MP1707-2: the Where midnight tick clears both Today lists until the next d
   await expect(projects.locator('h2 small')).toHaveText('Today · 2 sessions');
 
   expect(await receive('tick', { nowUnixMs: String(+midnight), reason: 'deadline' })).toBe(true);
-  await expect(sessions).toContainText('No sessions recorded');
-  await expect(projects).toContainText('No projects recorded');
+  await expect(sessions).toContainText('Nothing recorded today yet');
+  await expect(projects).toContainText('Nothing recorded today yet');
   await expect(projects.locator('h2 small')).toHaveText('Today · 0 sessions');
 
   // AUD-02: the kept reply, drawn again on the new day, is still yesterday's; so is one that does not say its day.
   await page.clock.setFixedTime(midnight);
   for (const calculatedOn of ['2026-11-04', undefined]) {
     expect(await receive('display', { data: { ...usageData(), calculatedOn } })).toBe(true);
-    await expect(sessions).toContainText('No sessions recorded');
+    // D895 Q20/B1: both lists still show the full new-day sentence until a current reply arrives.
+    await expect(sessions).toHaveText('Nothing recorded today yet');
+    await expect(projects.getByText('Nothing recorded today yet', { exact: true })).toBeVisible();
     await expect(projects.locator('h2 small')).toHaveText('Today · 0 sessions');
   }
 
@@ -540,7 +542,7 @@ function pagedWhereData() {
 test('D732 Where pages the listed sessions while keeping the full six-subscription scope', async ({ page }) => {
   const data = pagedWhereData();
   const { receive, sessions, projects } = await openWhere(page, data);
-  const title = page.locator('.te-screen-title b');
+  const title = page.locator('.te-screen > .te-top > .te-screen-title b');
   const bank = page.locator('[data-role=page-index]');
   const names = sessions.locator('[role=rowheader] b');
   const next = page.locator('[data-role=te-next]');
@@ -661,4 +663,22 @@ test('ghglm-1709-8: Where names models supplied by either published list', async
   await expect(sessions).toContainText('Charlie', { timeout: 2000 });
   await expect(sessions).toContainText('Alpha');
   await expect(sessions).not.toContainText('Old Alpha');
+});
+
+test('Projects ellipsizes rows and Alerts uses a three-pixel thumb', async ({ page }) => {
+  await page.setViewportSize({ width: 580, height: 528 });
+  await page.clock.setFixedTime(now);
+  await page.goto('/?skin=te&pageId=' + pageId);
+  const send = commands();
+  const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
+  expect(await receive('load', { appearance, shell: { ...shell, range: 'today' } })).toBe(true);
+  expect(await receive('display', { data: usageData() })).toBe(true);
+  expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
+  await page.keyboard.press('Meta+3');
+  const name = page.locator('.te-where-session > span').first();
+  await expect(name).toHaveCSS('overflow-x', 'hidden', { timeout: 1500 });
+  await expect(name).toHaveCSS('text-overflow', 'ellipsis');
+  await expect(page.locator('.te-where-status').last()).toHaveText('5m ago');
+  await page.keyboard.press('l');
+  expect(await page.locator('.te-screen > .te-lower').evaluate(node => getComputedStyle(node, '::-webkit-scrollbar').width)).toBe('3px');
 });

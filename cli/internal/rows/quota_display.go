@@ -153,6 +153,9 @@ func decideQuotaHeld(row Row, a Account, at time.Time, held *windowHold) QuotaDi
 	admitted := a.ValueState == ValueStateRetained || !failed && (row.State == StateFresh || row.State == StateStale)
 	fresh := row.Reason.Code != CodeEstimated && a.ValueState == ValueStateCurrent &&
 		(a.FreshUntil == nil || at.Before(*a.FreshUntil)) && !old(a.ObservedAt)
+	// A retained value is never a forecast source. It only gets the old-value presentation at the age boundary.
+	recentRetained := row.Reason.Code != CodeEstimated && a.ValueState == ValueStateRetained &&
+		a.ObservedAt != nil && !at.Before(*a.ObservedAt) && !old(a.ObservedAt)
 	out := QuotaDisplay{Cells: make([]QuotaCell, 2), Windows: []QuotaWindowDisplay{}}
 
 	windows := make([]judged, 0, len(a.Windows))
@@ -166,6 +169,8 @@ func decideQuotaHeld(row Row, a Account, at time.Time, held *windowHold) QuotaDi
 			switch {
 			case failed:
 				j.state = QuotaStateFailed
+			case recentRetained && !old(w.ObservedAt):
+				j.state = QuotaStateNormal
 			case !fresh || !w.Current || w.ValidUntil == nil || !at.Before(*w.ValidUntil) || old(w.ObservedAt):
 				j.state = QuotaStateStale
 			case *w.RemainingPercent <= 0 && !w.Full:
@@ -239,7 +244,7 @@ func decideQuotaHeld(row Row, a Account, at time.Time, held *windowHold) QuotaDi
 		out.State = QuotaStateFailed
 	case a.ValueState == ValueStateNone || len(out.Windows) == 0 && !credits:
 		out.State = QuotaStateNone
-	case !fresh:
+	case !fresh && !recentRetained:
 		out.State = QuotaStateStale
 	case api && credits && !room:
 		out.State = QuotaStateUsedUp
@@ -295,7 +300,8 @@ func quotaOrder(metered, api bool, horizon, strength float64) string {
 }
 
 // fillQuotaCells (D794): the short cell takes session, daily and any other window of at most a day; the long cell the
-// rest. Each shows its tightest plan-wide window; a scoped window replaces it only when strictly tighter.
+// rest. A scoped window with quota left may replace a strictly looser plan-wide window. An exhausted
+// specialty remains in the window details so it cannot hide the plan reading or its warning.
 func fillQuotaCells(out *QuotaDisplay, windows []judged) {
 	compare := func(a, b judged) int {
 		if a.usable() != b.usable() {
@@ -321,7 +327,7 @@ func fillQuotaCells(out *QuotaDisplay, windows []judged) {
 			if w.planWide && (primary == nil || compare(*w, *primary) < 0) {
 				primary = w
 			}
-			if !w.planWide && w.usable() && (scoped == nil || compare(*w, *scoped) < 0) {
+			if !w.planWide && w.usable() && *w.RemainingPercent > 0 && (scoped == nil || compare(*w, *scoped) < 0) {
 				scoped = w
 			}
 		}

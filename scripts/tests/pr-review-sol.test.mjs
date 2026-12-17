@@ -344,9 +344,19 @@ test("mac-compile trust: latest status, posted by Actions, linking to main's mac
   assert.equal(S.compileRunHead(run({ display_title: "mac-compile" })), null);
   assert.equal(S.compileRunPr(run({ display_title: `mac-compile PR #12 @ ${H}` })), 12);
   assert.equal(S.compileRunPr(run({ display_title: "mac-compile PR #12" })), null, "SOL-2: a dispatch without the head proves nothing");
-  // mac-compile.yml's run-name produces exactly these titles.
+  for (const event of ["schedule", "workflow_dispatch"]) {
+    const seedRun = run({ event, display_title: "mac-compile seed" });
+    assert.equal(S.compileRunHead(seedRun), null);
+    assert.ok(S.compileRunProblem(seedRun, repo, H, 7), `${event} seed cannot vouch for a PR head`);
+  }
+  // The seed title takes precedence, and each PR title still includes the exact head.
   const mc = readFileSync(join(root, ".github/workflows/mac-compile.yml"), "utf8");
-  assert.match(mc, /^run-name: "\$\{\{ !inputs\.seed && inputs\.pr && inputs\.sha && format\('mac-compile PR #\{0\} @ \{1\}', inputs\.pr, inputs\.sha\) \|\| github\.event\.workflow_run\.head_sha && format\('mac-compile \{0\}', github\.event\.workflow_run\.head_sha\) \|\| '' \}\}"$/m);
+  assert.equal(/^run-name: "\$\{\{ (.+) \}\}"$/m.exec(mc)?.[1], [
+    "(github.event_name == 'schedule' || inputs.seed) && 'mac-compile seed'",
+    "inputs.pr && inputs.sha && format('mac-compile PR #{0} @ {1}', inputs.pr, inputs.sha)",
+    "github.event.workflow_run.head_sha && format('mac-compile {0}', github.event.workflow_run.head_sha)",
+    "''",
+  ].join(" || "));
 });
 
 test("resolve: a status names a commit; exactly one open trusted PR into main must have it as head", () => {
@@ -385,7 +395,7 @@ test("workflow: trusted triggers, off until the mode variable, PR concurrency, s
   assert.deepEqual(workflowProblems(text, PR_REVIEW_SOL_PATH), []);
   assert.deepEqual(prReviewSolProblems(text), []);
   assert.match(text, /\(vars\.PR_REVIEW_SOL_MODE == 'shadow' \|\| vars\.PR_REVIEW_SOL_MODE == 'count' \|\|/);
-  assert.match(text, /LANE: \$\{\{ \(vars\.PR_REVIEW_SOL_MODE == 'count' \|\| \(github\.event_name == 'workflow_dispatch' && vars\.LOCAL_REVIEW_SCOPE == 'off' && inputs\.fallback_head != ''\)\) && 'ghsol' \|\| 'ghsolshadow' \}\}/);
+  assert.match(text, /LANE: \$\{\{ \(vars\.PR_REVIEW_SOL_MODE == 'count' \|\| \(github\.event_name == 'workflow_dispatch' && \(vars\.LOCAL_REVIEW_SCOPE == 'off' \|\| vars\.LOCAL_REVIEW_SCOPE == 'minimal'\) && inputs\.fallback_head != ''\)\) && 'ghsol' \|\| 'ghsolshadow' \}\}/);
   assert.match(text, /concurrency:\n {6}group: .+\n {6}cancel-in-progress: false/);
   assert.match(text, /^ {4}workflows: \[ci, mac-compile, review-label\]$/m, "SOL-1: the mac-compile run's completion is a trigger (its job-token status is not)");
   assert.match(text, /github\.event\.workflow_run\.name == 'mac-compile' &&\n\s+github\.event\.workflow_run\.path == '\.github\/workflows\/mac-compile\.yml' &&\n\s+github\.event\.workflow_run\.head_branch == 'main' &&\n\s+github\.event\.workflow_run\.conclusion == 'success'/);
@@ -1931,7 +1941,7 @@ test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never 
     assert.ok(!r.log.includes(TOKEN));
     // D870: a risk-path (sensitive) PR is asked of the connector under every switch value: off (connector alone), sensitive and
     // the default product (the connector and the local Sol), whoever already holds a local verdict.
-    for (const scope of ["off", "sensitive", "product", undefined]) {
+    for (const scope of ["off", "minimal", "sensitive", "product", undefined]) {
       state.comments = []; state.files = t1;
       await run({ PR_INPUT: "7", TRIGGER_SHA: H, ...(scope ? { LOCAL_REVIEW_SCOPE: scope } : {}) });
       assert.equal(state.comments.length, 1, `the connector is asked for a sensitive head (scope ${scope})`);
@@ -1939,12 +1949,16 @@ test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never 
       await run({ PR_INPUT: "7", TRIGGER_SHA: H, ...(scope ? { LOCAL_REVIEW_SCOPE: scope } : {}) });
       assert.equal(state.comments.length, 2, `a local verdict does not suppress the connector request (scope ${scope})`);
     }
-    for (const filename of ["cli/internal/consent/scopes.go", "scripts/merge-gates/rules.mjs"]) {
-      await t.test(filename, async () => {
+    for (const [scope, filename] of [
+      ["off", "cli/internal/consent/scopes.go"],
+      ["off", "scripts/merge-gates/rules.mjs"],
+      ["minimal", "scripts/merge-gates/rules.mjs"],
+    ]) {
+      await t.test(`${scope}: ${filename}`, async () => {
         state.files = [{ filename, patch: "@@ -1 +1 @@\n-old\n+new" }];
         state.comments = [comment(v("merge", H, "macrevb"))];
         state.dispatched = [];
-        const mode = { LOCAL_REVIEW_SCOPE: "off", CODEX_REVIEW_MODE: "" };
+        const mode = { LOCAL_REVIEW_SCOPE: scope, CODEX_REVIEW_MODE: "" };
         await run({ ...mode, PR_INPUT: "7", TRIGGER_SHA: H });
         assert.equal(state.comments[1]?.body, C.requestBody(H), `${filename}: connector request despite local verdict`);
         await run({ ...mode, PR_INPUT: "7", CODEX_NOW: "2026-12-04T01:30:00Z" });
@@ -1958,7 +1972,7 @@ test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never 
         await run({ ...mode, PR_INPUT: "7" });
         assert.deepEqual(state.dispatched, [{ ref: "main", inputs: { pr: "7", fallback_head: H, fallback_reason: "quota" }, return_run_details: true }], filename);
         assert.match(state.comments[2]?.body, new RegExp(`^CODEX-FALLBACK: quota @ ${H}$`, "m"));
-        const prepare = { pr: state.pr, files: state.files, lane: S.SOL_LANE, checks: {ci: true}, codex: true, localScope: "off" };
+        const prepare = { pr: state.pr, files: state.files, lane: S.SOL_LANE, checks: {ci: true}, codex: true, localScope: scope };
         assert.equal(S.decideSol({ ...prepare, items: [] }).review, false, "automatic hosted review waits for the connector");
         assert.equal(S.decideSol({ ...prepare, items: [], dispatched: true, fallbackHead: H }).review, true, "the exact-head fallback can prepare before its marker is posted");
       });
@@ -1978,14 +1992,19 @@ test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never 
     assert.equal(state.comments.length, 2, "no GLM fallback is issued for a high-risk data-sync PR");
     state.comments = [];
     state.dispatched = [];
-    const offEnv = { LOCAL_REVIEW_SCOPE: "off", CODEX_REVIEW_MODE: "" };
-    await run(offEnv);
-    assert.equal(state.comments[0]?.body, C.requestBody(H), "proven bot PR under off needs no local verdict");
-    await run({ ...offEnv, CODEX_NOW: "2026-12-04T02:30:00Z" });
-    assert.deepEqual(state.dispatched, [{ ref: "main", inputs: { pr: "7", fallback_head: H, fallback_reason: "timeout" }, return_run_details: true }]);
-    state.comments = []; state.files = [{ filename: "scripts/tool.mjs" }];
-    await run(offEnv);
-    assert.deepEqual(state.comments, [], "provenance still rejects bot changes outside data/");
+    for (const scope of ["off", "minimal"]) {
+      const mode = { LOCAL_REVIEW_SCOPE: scope, CODEX_REVIEW_MODE: "" };
+      state.comments = [];
+      state.dispatched = [];
+      state.files = [{ filename: "data/manifest.json" }];
+      await run(mode);
+      assert.equal(state.comments[0]?.body, C.requestBody(H), `proven bot PR under ${scope} needs no local verdict`);
+      await run({ ...mode, CODEX_NOW: "2026-12-04T02:30:00Z" });
+      assert.deepEqual(state.dispatched, [{ ref: "main", inputs: { pr: "7", fallback_head: H, fallback_reason: "timeout" }, return_run_details: true }], scope);
+      state.comments = []; state.files = [{ filename: "scripts/tool.mjs" }];
+      await run(mode);
+      assert.deepEqual(state.comments, [], `provenance still rejects bot changes outside data/ under ${scope}`);
+    }
   } finally {
     server.close();
     rmSync(dir, { recursive: true, force: true });
