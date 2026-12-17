@@ -258,15 +258,30 @@ const pageKeys = page => page.locator('[data-role=te-page-key]');
 const subscriptionKeys = page => page.locator('[data-role=te-subscription]');
 const modelKeys = page => page.locator('[data-role=te-model-key]');
 
-test('#2014 the slow factor for review recordings is applied by one native place only and is off by default', () => {
+test('#2014 the slow factor for review recordings is off by default and applied once to each Glance timing', () => {
+  // Swift does not run in this suite, so this reads the source: every line that uses the factor, as a whole.
   const desktop = new URL('../../../', import.meta.url);
   const sources = directory => readdirSync(new URL(directory, desktop), { recursive: true })
     .filter(name => /\.(swift|ts)$/.test(name) && !/(^|\/)(Tests|\.build|node_modules)\//.test(name))
     .map(name => [directory + name, readFileSync(new URL(directory + name, desktop), 'utf8')]);
   const all = [...sources('native/'), ...sources('cockpit/src/')];
-  const users = all.filter(([, text]) => /\bslowFactor\b|\btok26\.slow\b/.test(text)).map(([name]) => name);
-  expect(users).toEqual(['native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/TEGlanceWindow.swift']);
-  expect(all.find(([name]) => name === users[0])[1]).toContain('var slowFactor: Double = 1\n');
+  const glance = 'native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/TEGlance';
+  const using = (pattern, name) => all.find(([file]) => file === name)[1].split('\n').map(line => line.trim())
+    .filter(line => pattern.test(line) && !line.startsWith('//'));
+  expect(all.filter(([, text]) => /\bslowFactor\b|\btok26\.slow\b/.test(text)).map(([name]) => name)).toEqual([glance + 'Window.swift']);
+  expect(using(/\bslowFactor\b/, glance + 'Window.swift')).toEqual([
+    'var slowFactor: Double = 1',
+    'DispatchQueue.main.asyncAfter(deadline: .now() + Self.contentWaitSeconds * slowFactor) { [weak self] in',
+    'let seconds = TEGlanceMotion.duration(opening: opening, from: from, reduceMotion: reduce, slow: slowFactor)',
+    'back.duration = environment.reduceMotion() ? 0 : Self.springBackSeconds * slowFactor',
+  ]);
+  // The open and close duration takes the factor once; progress only passes it on to that duration.
+  expect(using(/\bslow\b/, glance + 'Geometry.swift')).toEqual([
+    expect.stringMatching(/^static func duration\(.*slow: Double = 1\) -> Double \{$/),
+    'return full * (opening ? 1 - p : p) * slow',
+    expect.stringMatching(/^static func progress\(.*slow: Double = 1\) -> CGFloat \{$/),
+    'let length = duration(opening: opening, from: from, reduceMotion: reduceMotion, slow: slow)',
+  ]);
 });
 
 for (const range of ['today', '7d']) {
