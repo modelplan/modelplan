@@ -229,28 +229,19 @@ func (s *RefreshScheduler) WithholdFirstFailures(in *rows.Input, cache string) {
 	defer s.mu.Unlock()
 	for i := range in.Profiles {
 		p := &in.Profiles[i]
-		if p.LatestAttempt != rows.AttemptResultFailed || p.LastFailure == nil || p.ObservedAt == nil || !hasValue(in.Accounts, p) ||
+		if p.LatestAttempt != rows.AttemptResultFailed || p.LastFailure == nil || p.ObservedAt == nil ||
 			p.LoginChanged || p.GenerationChanged || !withholdable(p.LastFailure.Code) ||
 			!readFailureRecord(cache, p.ToolID).Withheld {
 			continue
 		}
-		p.LatestAttempt, p.LastFailure = rows.AttemptResultSucceeded, nil
-		p.WithinFreshness = p.FreshUntil != nil && in.Now.Before(*p.FreshUntil)
-	}
-}
-
-// hasValue: the profile's account holds something the row can show, a window or a balance. A
-// timestamp alone is no reading, and the cause is the only thing left to say (D202).
-func hasValue(accounts []rows.AccountInput, p *rows.ProfileState) bool {
-	for _, a := range accounts {
-		if a.ToolID != p.ToolID || a.ProfileKey != p.ProfileKey {
-			continue
-		}
-		if len(a.Windows) > 0 || a.Credits != nil && a.Credits.Balance != nil {
-			return true
+		kept := *p
+		kept.LatestAttempt, kept.LastFailure = rows.AttemptResultSucceeded, nil
+		kept.WithinFreshness = p.FreshUntil != nil && in.Now.Before(*p.FreshUntil)
+		// A timestamp alone is no reading, and then the cause is the only thing left to say (D202).
+		if rows.ShowsValue(*in, kept) {
+			*p = kept
 		}
 	}
-	return false
 }
 
 // withholdable: the cause may clear by itself. Codes that need the user map to another state;
