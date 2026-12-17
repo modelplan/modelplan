@@ -252,9 +252,18 @@ type ConsentScope struct {
 	Disabled       *ScopeDisabledReason `json:"disabledReason,omitempty" null:"coalesced"`
 }
 
+type FirstRunUsage struct {
+	Title       rows.Text            `json:"title"`
+	Quota       rows.Text            `json:"quota"`
+	Usage       rows.Text            `json:"usage"`
+	ToolHistory map[string]rows.Text `json:"toolHistory"`
+	AfterDone   *rows.Text           `json:"afterDone,omitempty" null:"coalesced"`
+}
+
 type ConsentFacts struct {
-	TextVersion int            `json:"consentTextVersion"`
-	Scopes      []ConsentScope `json:"scopes"`
+	TextVersion   int            `json:"consentTextVersion"`
+	Scopes        []ConsentScope `json:"scopes"`
+	FirstRunUsage *FirstRunUsage `json:"firstRunUsage,omitempty" null:"coalesced"`
 }
 
 type ConsentGrantParams struct {

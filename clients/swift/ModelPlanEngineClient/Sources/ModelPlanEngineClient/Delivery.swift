@@ -396,6 +396,7 @@ extension ProcessEngineClient {
         case "consent/get", "consent/grant": feature = .consent
         case "history/query": feature = .history
         case "cockpit/query": feature = .cockpit
+        case "unread/acknowledge": feature = .unread
         case "surfaces/query": feature = .surfaces
         case "publication/get": feature = .publication
         case "plugin/install": feature = .pluginInstall
@@ -439,6 +440,9 @@ extension ProcessEngineClient {
                 } else {
                     result = .refresh(EngineReply(envelope: try decodeEnvelope(envelope, as: [WireRefreshScheduled].self).value, delivery: context))
                 }
+            case "unread/acknowledge":
+                _ = try decodeEnvelope(envelope, as: WireEmpty.self)
+                result = .unreadAcknowledged
             case "history/query": result = .history(EngineReply(envelope: try decodeEnvelope(envelope, as: WireHistoryPage.self).value, delivery: context))
             case "cockpit/query": result = .cockpit(EngineReply(envelope: try decodeEnvelope(envelope, as: WireCockpitData.self).value, delivery: context))
             case "surfaces/query": result = .surfaces(EngineReply(envelope: try decodeEnvelope(envelope, as: WireSurfaces.self).value, delivery: context))

@@ -40,7 +40,7 @@ function decide(row,account,forecasts,at){
  const short=w=>['session','daily'].includes(w.wire.role)||w.wire.role==='other'&&w.wire.durationSeconds!=null&&w.wire.durationSeconds<=86_400;
  const chosen=[true,false].map(group=>{
   const options=windows.filter(w=>short(w)===group),primary=options.filter(w=>w.plan).sort(rank)[0];
-  return primary&&(options.filter(w=>!w.plan&&usable(w)&&rank(w,primary)<0).sort(rank)[0]??primary);
+  return primary&&(options.filter(w=>!w.plan&&usable(w)&&w.left>0&&rank(w,primary)<0).sort(rank)[0]??primary);
  });
  const tightest=chosen.filter(w=>w&&usable(w)).sort(tighter)[0];
  const horizon=Math.min(Infinity,...hard.filter(w=>w.state==='runs_out').map(w=>w.horizon)),strength=Math.min(100,...hard.map(w=>w.left));

@@ -11,7 +11,8 @@ import XCTest
     func testNoModelDoesNotLightOrEmphasizeATier() throws {
         _ = NSApplication.shared
         let deck = try NativeDeckMount(appearance: .init(theme: .day, locale: .en, profile: .full, skin: .teSilver))
-        deck.apply(.init(context: "fixture", viewRevision: 1, lamps: [], disabled: [],
+        deck.apply(.init(context: "fixture", viewRevision: 1, lamps: [],
+                         disabled: [.init(partId: "knob", reason: "No efforts")],
                          recommendedTier: .h, a11ySummary: "No model"))
         XCTAssertNil(deck.controls.currentTier)
         XCTAssertNil(deck.controls.recommendedTier)
@@ -90,10 +91,6 @@ extension NativeDeckMountTests {
         }
         _ = NSApplication.shared
         let bundle = try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
-        let defaults = UserDefaults.standard
-        let previous = defaults.object(forKey: "teNativeShell")
-        defaults.set(true, forKey: "teNativeShell")
-        defer { defaults.set(previous, forKey: "teNativeShell") }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let owner = CockpitConsoleOwner(bundle: root, settingsStore: try SettingsStore(url: directory.appendingPathComponent("settings.json")))
@@ -148,14 +145,12 @@ extension NativeDeckMountTests {
         let savedPolicy = app.activationPolicy()
         app.setActivationPolicy(.regular)
         defer { app.setActivationPolicy(savedPolicy) }
-        let defaults = UserDefaults.standard
-        let previous = defaults.object(forKey: "teNativeShell")
-        defer { defaults.set(previous, forKey: "teNativeShell") }
+        let makeDeck = owner.makeDeck
         let edgeCases = ProcessInfo.processInfo.environment["TE_DECK_PRINT_STATES"] == "1"
         let names = edgeCases ? ["silver", "L", "M", "XH", "MAX"] : ["silver", "black", "silver-en", "off"]
         for name in names {
             let recommendation = HardwareTier(rawValue: name)
-            defaults.set(name != "off", forKey: "teNativeShell")
+            owner.makeDeck = name == "off" ? { _, _ in throw NativeDeckResources.Failure.device } : makeDeck
             let english = name == "silver-en"
             let dark = name == "black"
             owner.appearance = .init(theme: dark ? .night : .day, locale: english ? .en : .zhCN, profile: .full,
@@ -201,7 +196,7 @@ extension NativeDeckMountTests {
                 ]
                 if english {
                     XCTAssertEqual(actual.first { $0.partId == "key-next" }?.text, "Page")
-                    XCTAssertEqual(actual.first { $0.partId == "key-page-where" }?.text, "Projects")
+                    XCTAssertEqual(actual.first { $0.partId == "key-page-where" }?.text, "Where")
                 }
                 var printed = actual.filter { !$0.partId.hasPrefix("key-model-") } + legends
                 let lamps = frame.lamps.filter { recommendation == nil || $0.partId != "key-sub-4-lamp" }.map { lamp in

@@ -1,6 +1,7 @@
 package speed
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -40,6 +41,7 @@ func claudeHistory(t testing.TB, allowed bool, since ...time.Time) {
 
 type linkFixture struct {
 	cache, home string
+	db          *sql.DB
 	msg         func(id, provider, content string, at time.Time, out int)
 	link        func(id string)
 }
@@ -54,7 +56,7 @@ func newLinkFixture(t *testing.T) linkFixture {
 		CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, type TEXT NOT NULL, data TEXT NOT NULL);
 		CREATE TABLE session_part (message_id TEXT, data TEXT);`)
 	exec(t, db, `INSERT INTO session_v2 VALUES ('ses-a', '/redacted')`)
-	return linkFixture{cache: cache, home: home,
+	return linkFixture{cache: cache, home: home, db: db,
 		msg: func(id, provider, content string, at time.Time, out int) {
 			data := fmt.Sprintf(`{"id":%q,"time":{"created":%d,"completed":%d},"model":{"id":"opus","providerID":%q},"content":%s,"tokens":{"input":1000,"output":%d,"reasoning":0,"cache":{"read":0,"write":0}}}`,
 				id, ms(at), ms(at.Add(2*time.Second)), provider, content, out)
@@ -144,5 +146,183 @@ func TestOpenCodeLinkedRequestIsLeftOutWithoutAConsentStore(t *testing.T) {
 	f.observe(t, time.Minute)
 	if reqs, out := f.totals(t, time.Minute); reqs != 1 || out != 80 {
 		t.Fatalf("no consent store: %d requests %d output, want the linked one left to Claude (1, 80)", reqs, out)
+	}
+}
+
+func TestOpenCodeReconcilesLinkedRequestsAfterClaudeConsentChanges(t *testing.T) {
+	utc(t)
+	for _, order := range []string{
+		"deny then regrant", "forget then regrant", "forget and regrant before next scan",
+		"deny beyond the cursor deduplication window", "OpenCode deny then regrant", "OpenCode forget then regrant",
+	} {
+		t.Run(order, func(t *testing.T) {
+			claudeHistory(t, true, t0.Add(-time.Minute))
+			f := newLinkFixture(t)
+			setConsent := func(scope string, allowed bool, at time.Time) {
+				t.Helper()
+				err := consent.Transaction(consent.Path(), func(state *consent.State) error {
+					state.Scopes[scope] = consent.Record{Allowed: allowed, At: at, ConsentTextVersion: consent.TextVersion}
+					if !allowed {
+						state.RevokeScope(scope)
+					}
+					return nil
+				}, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			check := func(at time.Duration, wantRequests int, wantOutput int64) {
+				t.Helper()
+				f.observe(t, at)
+				admission := consent.Capture()
+				var requests int
+				var output int64
+				for _, r := range view(t, f.cache, t0.Add(at)).Admitted(admission).Daily() {
+					if r.Source == "opencode" {
+						requests += r.ObservedRequests
+						output += r.ObservedOutputTokens
+					}
+				}
+				if requests != wantRequests || output != wantOutput {
+					t.Errorf("at %v: got (%d, %d), want (%d, %d)", at, requests, output, wantRequests, wantOutput)
+				}
+			}
+
+			setConsent(consent.ScopeOpenCodeGoLocalHistory, true, t0.Add(-time.Minute))
+			f.msg("linked", "claude-agent", `[{"native":{"sessionID":"claude-a"}}]`, t0, 10)
+			f.msg("late", "claude-agent", `[]`, t0.Add(5*time.Second), 20)
+			f.msg("plain", "openai", `[]`, t0.Add(10*time.Second), 80)
+			check(time.Minute, 2, 100)
+			f.link("late")
+			check(2*time.Minute, 1, 80)
+
+			clear := func(tool string) {
+				t.Helper()
+				if err := MarkCleared(f.cache, tool, t0.Add(2*time.Minute)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			switch order {
+			case "deny beyond the cursor deduplication window":
+				f.msg("recent", "openai", `[]`, t0.Add(7*time.Hour), 40)
+				check(7*time.Hour+time.Minute, 2, 120)
+				setConsent(consent.ScopeClaudeLocalHistory, false, t0.Add(7*time.Hour+2*time.Minute))
+				check(7*time.Hour+2*time.Minute, 4, 150)
+				check(7*time.Hour+3*time.Minute, 4, 150)
+			case "OpenCode deny then regrant", "OpenCode forget then regrant":
+				if order == "OpenCode forget then regrant" {
+					clear("opencodego")
+				}
+				setConsent(consent.ScopeOpenCodeGoLocalHistory, false, t0.Add(3*time.Minute))
+				setConsent(consent.ScopeClaudeLocalHistory, false, t0.Add(3*time.Minute))
+				check(3*time.Minute, 0, 0)
+				setConsent(consent.ScopeOpenCodeGoLocalHistory, true, t0.Add(4*time.Minute))
+				f.msg("new", "openai", `[]`, t0.Add(5*time.Minute), 40)
+				check(6*time.Minute, 1, 40)
+			default:
+				if order != "deny then regrant" {
+					clear("claude")
+				}
+				if order != "forget and regrant before next scan" {
+					setConsent(consent.ScopeClaudeLocalHistory, false, t0.Add(3*time.Minute))
+					check(3*time.Minute, 3, 110)
+					check(4*time.Minute, 3, 110)
+				}
+				setConsent(consent.ScopeClaudeLocalHistory, true, t0.Add(5*time.Minute))
+				check(6*time.Minute, 3, 110)
+				f.msg("new-linked", "claude-agent", `[{"native":{"sessionID":"claude-a"}}]`, t0.Add(6*time.Minute), 40)
+				check(7*time.Minute, 3, 110)
+			}
+		})
+	}
+}
+
+func TestReview1955RebuiltDBKeepsDeferredIdentity(t *testing.T) {
+	utc(t)
+	claudeHistory(t, true)
+	f := newLinkFixture(t)
+	f.msg("linked", "claude-agent", `[{"native":{"sessionID":"claude-a"}}]`, t0, 10)
+	f.msg("plain", "openai", `[]`, t0.Add(time.Second), 80)
+	f.msg("watermark", "openai", `[]`, t0.Add(2*time.Second), 40)
+	f.observe(t, time.Minute)
+	if n, out := f.totals(t, time.Minute); n != 2 || out != 120 {
+		t.Fatalf("before rebuild: (%d, %d), want (2, 120)", n, out)
+	}
+
+	exec(t, f.db, `BEGIN;
+		ALTER TABLE session_message RENAME TO old_message;
+		CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, type TEXT NOT NULL, data TEXT NOT NULL);
+		INSERT INTO session_message SELECT * FROM old_message ORDER BY CASE id WHEN 'plain' THEN 1 WHEN 'linked' THEN 2 ELSE 3 END;
+		DROP TABLE old_message;
+		COMMIT;`)
+	claudeHistory(t, false)
+	for _, at := range []time.Duration{2 * time.Minute, 3 * time.Minute} {
+		f.observe(t, at)
+		if n, out := f.totals(t, at); n != 3 || out != 130 {
+			t.Fatalf("after rebuild at %v: (%d, %d), want (3, 130)", at, n, out)
+		}
+	}
+}
+
+func TestReview1955DeferredCapacity(t *testing.T) {
+	utc(t)
+	claudeHistory(t, true)
+	f := newLinkFixture(t)
+	setClaude := func(allowed bool) {
+		t.Helper()
+		if err := consent.Transaction(consent.Path(), func(state *consent.State) error {
+			state.Scopes[consent.ScopeClaudeLocalHistory] = consent.Record{Allowed: allowed, ConsentTextVersion: consent.TextVersion}
+			if !allowed {
+				state.RevokeScope(consent.ScopeClaudeLocalHistory)
+			}
+			return nil
+		}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := consent.Transaction(consent.Path(), func(state *consent.State) error {
+		state.Scopes[consent.ScopeOpenCodeGoLocalHistory] = consent.Record{Allowed: true, At: t0, ConsentTextVersion: consent.TextVersion}
+		return nil
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := MarkCleared(f.cache, "opencodego", t0.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	const link = `[{"native":{"sessionID":"claude-a"}}]`
+	f.msg("before-grant", "claude-agent", link, t0.Add(-time.Second), 1000)
+	f.msg("before-clear", "claude-agent", link, t0, 1000)
+	f.msg("plain", "openai", `[]`, t0.Add(4*time.Second), 80)
+
+	const eligible = 20001
+	exec(t, f.db, `WITH RECURSIVE ids(n) AS (
+		VALUES(1) UNION ALL SELECT n+1 FROM ids WHERE n < ?
+	) INSERT INTO session_message
+	SELECT 'linked-'||n, 'ses-a', 'assistant',
+		json_object('id', 'linked-'||n, 'time', json_object('created', ?, 'completed', ?),
+			'model', json_object('id', 'opus', 'providerID', 'claude-agent'),
+			'content', json(?), 'tokens', json_object('output', 10))
+	FROM ids`, eligible, ms(t0.Add(3*time.Second)), ms(t0.Add(5*time.Second)), link)
+	scans := (eligible+3)/dbBatch + 1
+	for i := 1; i <= scans; i++ {
+		f.observe(t, time.Duration(i)*time.Minute)
+	}
+	if n, out := f.totals(t, time.Duration(scans)*time.Minute); n != 1 || out != 80 {
+		t.Fatalf("before denial: (%d, %d), want (1, 80)", n, out)
+	}
+
+	setClaude(false)
+	last := 1
+	for i := 1; i <= scans+2; i++ {
+		at := time.Duration(scans+i) * time.Minute
+		f.observe(t, at)
+		n, out := f.totals(t, at)
+		if n < last || n-last > dbBatch || n > eligible+1 || out != int64(80+10*(n-1)) {
+			t.Fatalf("scan %d: (%d, %d) after %d requests, want bounded, exact recovery", i, n, out, last)
+		}
+		if i >= scans && n != eligible+1 {
+			t.Fatalf("scan %d: recovered %d of %d eligible requests", i, n-1, eligible)
+		}
+		last = n
 	}
 }

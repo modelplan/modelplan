@@ -1,0 +1,134 @@
+{
+  "desktop": {
+    "job": {
+      "id": 8101,
+      "run_id": 9101,
+      "run_attempt": 1,
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "name": "native-headless (macos-latest) / native-headless (macos-latest)",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "started_at": "2026-12-16T22:36:09Z",
+      "completed_at": "2026-12-16T23:00:22Z",
+      "runner_id": 0,
+      "runner_name": "",
+      "runner_group_name": "",
+      "labels": [
+        "macos-latest"
+      ],
+      "steps": []
+    },
+    "annotations": [
+      {
+        "message": "The job was not acquired by Runner of type hosted even after multiple attempts",
+        "annotation_level": "failure"
+      }
+    ]
+  },
+  "desktopAgain": {
+    "job": {
+      "id": 8102,
+      "run_id": 9101,
+      "run_attempt": 2,
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "name": "native-headless (macos-latest) / native-headless (macos-latest)",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "started_at": "2026-12-16T23:11:44Z",
+      "completed_at": "2026-12-16T23:27:36Z",
+      "runner_id": 0,
+      "runner_name": "",
+      "runner_group_name": "",
+      "labels": [
+        "macos-latest"
+      ],
+      "steps": []
+    },
+    "annotations": [
+      {
+        "message": "The job was not acquired by Runner of type hosted even after multiple attempts",
+        "annotation_level": "failure"
+      }
+    ]
+  },
+  "smoke": {
+    "job": {
+      "id": 8103,
+      "run_id": 9103,
+      "run_attempt": 1,
+      "head_sha": "3333333333333333333333333333333333333333",
+      "name": "smoke",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "started_at": "2026-12-16T22:29:11Z",
+      "completed_at": "2026-12-16T22:54:39Z",
+      "runner_id": 0,
+      "runner_name": "",
+      "runner_group_name": "",
+      "labels": [
+        "macos-latest"
+      ],
+      "steps": []
+    },
+    "annotations": [
+      {
+        "message": "The job was not acquired by Runner of type hosted even after multiple attempts",
+        "annotation_level": "failure"
+      }
+    ]
+  },
+  "ran": {
+    "job": {
+      "id": 8104,
+      "run_id": 9104,
+      "run_attempt": 2,
+      "head_sha": "4444444444444444444444444444444444444444",
+      "name": "native-headless (macos-latest) / native-headless (macos-latest)",
+      "status": "completed",
+      "conclusion": "failure",
+      "started_at": "2026-12-16T19:50:17Z",
+      "completed_at": "2026-12-16T19:57:15Z",
+      "runner_id": 7001,
+      "runner_name": "Synthetic hosted runner",
+      "runner_group_name": "",
+      "labels": [
+        "macos-latest"
+      ],
+      "steps": [
+        {
+          "name": "Compile fixture",
+          "status": "completed",
+          "conclusion": "failure",
+          "number": 1
+        }
+      ]
+    },
+    "annotations": []
+  },
+  "train": {
+    "job": {
+      "id": 8105,
+      "run_id": 9105,
+      "run_attempt": 1,
+      "head_sha": "5555555555555555555555555555555555555555",
+      "name": "hosted-u7-credential-agent / fake-contract",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "started_at": "2026-12-16T22:01:23Z",
+      "completed_at": "2026-12-16T22:44:34Z",
+      "runner_id": 0,
+      "runner_name": "",
+      "runner_group_name": "",
+      "labels": [
+        "macos-latest"
+      ],
+      "steps": []
+    },
+    "annotations": [
+      {
+        "message": "The job was not acquired by Runner of type hosted even after multiple attempts",
+        "annotation_level": "failure"
+      }
+    ]
+  }
+}

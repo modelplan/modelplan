@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 
@@ -518,17 +519,20 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 		if !lease.settle(end) || origState == nil {
 			return
 		}
-		// Put back what the state held before this read. Its own attempt and deadline stay on record:
-		// readerState.deadline voids them, so a revoked tool still shows them and a re-admitted one is due.
+		// Restore the prior state. A sent read keeps its attempt stamp for display.
+		// readerState.deadline uses the lease's release marker to void that wait.
 		if disk, err := loadReaderState(p.Cache, provider); err == nil && disk.AttemptedAt.Equal(now.UTC()) {
-			origState.AttemptedAt, origState.NextAttemptAt = disk.AttemptedAt, disk.NextAttemptAt
+			if !end.unsent {
+				origState.AttemptedAt, origState.NextAttemptAt = disk.AttemptedAt, disk.NextAttemptAt
+			}
 			_ = saveReaderState(p.Cache, origState)
 		}
 	}()
-	if err := reserveXSubscription(p.Cache, provider, now); err != nil {
-		return err
+	budgetPath := n.BudgetPath
+	if provider == "cursor" || provider == "grok" {
+		budgetPath = xSubscriptionPath
 	}
-	if err := n.reserveBudget(p.Cache, now); err != nil {
+	if err := lease.reserveBudget(budgetPath); err != nil {
 		return err
 	}
 	s.NextProfile = (index + 1) % len(profiles)
@@ -545,14 +549,16 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 		return err
 	}
 	if !valid() {
-		return errors.New("reader consent changed") // nothing was sent
+		end.unsent = true
+		return errors.New("reader consent changed")
 	}
 	call, cancel := context.WithTimeout(ctx, nativeTimeout)
 	defer cancel()
 	// Every credentialed dispatch of this read rechecks the live grant (review 11-24 #3).
-	var stopped atomic.Bool // a dispatch was refused for the consent change: the outcome is no provider failure
+	var stopped, dispatched atomic.Bool
 	call = readers.WithLiveAdmission(call, func() bool {
 		if valid() {
+			dispatched.Store(true)
 			return true
 		}
 		stopped.Store(true)
@@ -561,6 +567,7 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 	login := loginStamp(provider, profile)
 	out := n.Managed(call, nativeClient, readerContext{Paths: p, Grant: g, Profile: profile, ProfileKey: profileKey, Previous: previous, Now: now})
 	e := out.Entry
+	end.unsent = stopped.Load() && !dispatched.Load()
 	end.serverWait = e.ErrorCode == "http_429" || !out.RetryAfter.IsZero()
 	// A withdrawal also cancels the read in flight; that is no provider failure either.
 	stop := stopped.Load() || errors.Is(ctx.Err(), context.Canceled)
@@ -568,8 +575,10 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 	if !valid() {
 		if out.RetryAfter.After(s.NextAttemptAt) {
 			// The provider's own wait outlives the discarded reading.
-			if err := n.finishBudget(p.Cache, out.RetryAfter); err != nil {
-				return err
+			if n.BudgetPath != nil {
+				if err := lease.budget.finish(out.RetryAfter); err != nil {
+					return err
+				}
 			}
 			if err := reserveReaderAttempt(p.Cache, provider, out.RetryAfter); err != nil {
 				return err
@@ -689,8 +698,10 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 			budgetNext = out.RetryAfter.UTC()
 		}
 	}
-	if err := n.finishBudget(p.Cache, budgetNext); err != nil {
-		return err
+	if n.BudgetPath != nil {
+		if err := lease.budget.finish(budgetNext); err != nil {
+			return err
+		}
 	}
 	if err := reserveReaderAttempt(p.Cache, provider, s.NextAttemptAt); err != nil {
 		return err
@@ -975,9 +986,14 @@ func readerString(s string) *string {
 func managedRowsAccount(provider, key string, a *Account, cache string, now time.Time, identityOff bool) rows.AccountInput {
 	// Evaluate only the freshly decoded cache copy, never the legacy Report or
 	// a persisted file. This reuses the quota window arithmetic/reset handling.
+	if provider == "claude" || provider == "gemini" {
+		// Older cache entries cannot establish plan-wide scope.
+		a.Windows = slices.DeleteFunc(slices.Clone(a.Windows), func(w Window) bool { return !w.ScopeKnown })
+	}
+	expired := expiredQuotaWindows(a.Windows, a.ObservedAt, now, a.Pool, true)
 	a.Windows = visibleQuotaWindows(a.Windows, a.ObservedAt, now)
 	Evaluate(a, now)
-	out := rows.AccountInput{ToolID: provider, ProfileKey: key, Source: a.Source, Route: rows.RouteSavedLoginAPI, PlanID: a.Plan, Beta: true}
+	out := rows.AccountInput{ToolID: provider, ProfileKey: key, Source: a.Source, Route: rows.RouteSavedLoginAPI, PlanID: a.Plan, Beta: true, ExpiredQuotaReading: expired}
 	if !identityOff {
 		out.SubscriptionRef = readerString(existingReaderSubscription(cache, provider, a.Subscription))
 	}
@@ -986,9 +1002,6 @@ func managedRowsAccount(provider, key string, a *Account, cache string, now time
 		out.Credits = &rows.CreditsInput{Balance: c.Balance, Unit: c.Unit, Currency: c.Currency, Peak: c.Peak, PeakSince: c.PeakSince, ObservedAt: readerTime(c.ObservedAt), KeepUntil: retentionCeiling(c.ObservedAt)}
 	}
 	for _, w := range a.Windows {
-		if (provider == "claude" || provider == "gemini") && !w.ScopeKnown {
-			continue
-		}
 		if provider == "claude" && !displayWindowCurrent(w, a.ObservedAt, now) {
 			continue
 		}
@@ -1102,6 +1115,7 @@ func applyManaged(r *Report, p Paths, provider string, now time.Time) {
 					}
 				}
 			}
+			a.expiredQuotaReading = expiredQuotaWindows(a.Windows, a.ObservedAt, now, a.Pool, true)
 			a.Windows = visibleQuotaWindows(a.Windows, a.ObservedAt, now)
 			key := e.ProfileKey
 			if a.Subscription != nil && a.Subscription.Ref != "" {
@@ -1136,6 +1150,11 @@ func ForgetReader(cache, provider string) error {
 		return errors.New("another provider read is running")
 	}
 	defer unlock()
+	return forgetReaderLocked(cache, provider)
+}
+
+// Caller holds the provider lock.
+func forgetReaderLocked(cache, provider string) error {
 	s, err := loadReaderState(cache, provider)
 	if err != nil {
 		return err

@@ -27,11 +27,34 @@ func predictsEarlyRunOut(w Window, at time.Time) bool {
 		validTime(w.ResetsAt) && w.ResetsAt.After(at) && f.RunsOutAt.After(at) && f.RunsOutAt.Before(*w.ResetsAt)
 }
 
-// TrustedRunOut reports whether the display object of this account predicts an early run-out for this window now.
-func TrustedRunOut(row Row, a Account, w Window, now time.Time) bool {
-	return slices.ContainsFunc(decideQuota(row, a, now).Windows, func(d QuotaWindowDisplay) bool {
-		return d.ID == w.ID && d.State == QuotaStateRunsOut
-	})
+// TrustedRunOutUntil is the lifetime of a forecast-only reminder. The timeline
+// can withdraw the trusted run-out before its projected time, for example when
+// the reading becomes stale.
+func (a Account) TrustedRunOutUntil(windowID string, now time.Time) *time.Time {
+	var until *time.Time
+	for _, display := range a.QuotaDisplay {
+		var runOut *time.Time
+		for _, window := range display.Windows {
+			if window.ID == windowID && window.State == QuotaStateRunsOut {
+				runOut = window.RunsOutAt
+				break
+			}
+		}
+		if display.From != nil && display.From.After(now) {
+			if until == nil || !display.From.Before(*until) {
+				break
+			}
+			if runOut == nil || !runOut.Equal(*until) {
+				return display.From
+			}
+			continue
+		}
+		until = runOut
+	}
+	if until != nil && until.After(now) {
+		return until
+	}
+	return nil
 }
 
 // attachQuotaDisplays gives every account its timeline, and a row without an account its own.
@@ -50,6 +73,11 @@ func attachQuotaDisplays(all []Row, now time.Time) {
 
 // quotaTimeline evaluates the verdict at the snapshot and at every later instant that can change it by the clock alone.
 func quotaTimeline(row Row, a Account, now time.Time) []QuotaDisplay {
+	timeline, _ := quotaTimelineHeld(row, a, now, nil)
+	return timeline
+}
+
+func quotaTimelineHeld(row Row, a Account, now time.Time, held *windowHold) ([]QuotaDisplay, []windowHoldChange) {
 	instants := []time.Time{}
 	add := func(at *time.Time, after time.Duration) {
 		if at != nil && at.Add(after).After(now) {
@@ -72,15 +100,32 @@ func quotaTimeline(row Row, a Account, now time.Time) []QuotaDisplay {
 		}
 	}
 	slices.SortFunc(instants, time.Time.Compare)
-	timeline := []QuotaDisplay{decideQuota(row, a, now)}
-	for _, at := range instants {
-		next, last := decideQuota(row, a, at), timeline[len(timeline)-1]
+	var changes []windowHoldChange
+	evaluate := func(at time.Time) QuotaDisplay {
+		out := decideQuotaHeld(row, a, at, held)
+		if held != nil {
+			if len(changes) == 0 || changes[len(changes)-1].hold != *held {
+				changes = append(changes, windowHoldChange{at: at, hold: *held})
+			}
+			if until := held.since.Add(quotaHoldDuration).UTC(); held.id != "" && until.After(at) {
+				if i, exists := slices.BinarySearchFunc(instants, until, time.Time.Compare); !exists {
+					instants = slices.Insert(instants, i, until)
+				}
+			}
+		}
+		return out
+	}
+	timeline := []QuotaDisplay{evaluate(now)}
+	for len(instants) > 0 {
+		at := instants[0]
+		instants = instants[1:]
+		next, last := evaluate(at), timeline[len(timeline)-1]
 		last.From = nil
 		if reflect.DeepEqual(next, last) {
 			continue
 		}
 		if len(timeline) == maxQuotaDisplays-1 {
-			next = QuotaDisplay{State: QuotaStateStale, Order: next.Order, Cells: make([]QuotaCell, 2), Windows: []QuotaWindowDisplay{}}
+			next = QuotaDisplay{State: QuotaStateStale, Order: next.Order, AvailabilityNotice: quotaUnknownNotice(), Cells: make([]QuotaCell, 2), Windows: []QuotaWindowDisplay{}}
 		}
 		next.From = &at
 		timeline = append(timeline, next)
@@ -88,16 +133,11 @@ func quotaTimeline(row Row, a Account, now time.Time) []QuotaDisplay {
 			break
 		}
 	}
-	return timeline
+	return timeline, changes
 }
 
 func waitsForConsent(row Row) bool {
 	return row.State == StateNeedsConsent || row.Consent == ConsentDenied || row.Consent == ConsentUnset || row.Reason.Code == CodeConsentChanged
-}
-
-// PlanWide: the window limits the whole plan, not one model or pool.
-func PlanWide(w Window) bool {
-	return (w.ModelScope == nil || len(w.ModelScope.Models) == 0) && w.PoolKey == "main"
 }
 
 func readFailed(row Row, a Account) bool {
@@ -139,7 +179,16 @@ func limits(a, b judged) bool {
 	return a.state == QuotaStateUsedUp && b.state != a.state
 }
 
+// PlanWide: the window limits the whole plan, not one model or pool.
+func PlanWide(w Window) bool {
+	return (w.ModelScope == nil || len(w.ModelScope.Models) == 0) && w.PoolKey == "main"
+}
+
 func decideQuota(row Row, a Account, at time.Time) QuotaDisplay {
+	return decideQuotaHeld(row, a, at, nil)
+}
+
+func decideQuotaHeld(row Row, a Account, at time.Time, held *windowHold) QuotaDisplay {
 	consent, failed := waitsForConsent(row), readFailed(row, a)
 	old := func(observed *time.Time) bool { return observed != nil && !at.Before(observed.Add(StaleHintAfter)) }
 	// Freshness is the account's own: a row reads stale as soon as any one of its accounts does. A row in any other state
@@ -147,6 +196,9 @@ func decideQuota(row Row, a Account, at time.Time) QuotaDisplay {
 	admitted := a.ValueState == ValueStateRetained || !failed && (row.State == StateFresh || row.State == StateStale)
 	fresh := row.Reason.Code != CodeEstimated && a.ValueState == ValueStateCurrent &&
 		(a.FreshUntil == nil || at.Before(*a.FreshUntil)) && !old(a.ObservedAt)
+	// A retained value is never a forecast source. It only gets the old-value presentation at the age boundary.
+	recentRetained := row.Reason.Code != CodeEstimated && a.ValueState == ValueStateRetained &&
+		a.ObservedAt != nil && !at.Before(*a.ObservedAt) && !old(a.ObservedAt)
 	out := QuotaDisplay{Cells: make([]QuotaCell, 2), Windows: []QuotaWindowDisplay{}}
 
 	windows := make([]judged, 0, len(a.Windows))
@@ -160,6 +212,8 @@ func decideQuota(row Row, a Account, at time.Time) QuotaDisplay {
 			switch {
 			case failed:
 				j.state = QuotaStateFailed
+			case recentRetained && !old(w.ObservedAt):
+				j.state = QuotaStateNormal
 			case !fresh || !w.Current || w.ValidUntil == nil || !at.Before(*w.ValidUntil) || old(w.ObservedAt):
 				j.state = QuotaStateStale
 			case *w.RemainingPercent <= 0 && !w.Full:
@@ -180,11 +234,17 @@ func decideQuota(row Row, a Account, at time.Time) QuotaDisplay {
 
 	// The limiting window, and what is left of the plan. A hard limit at 0 % wins over any overage.
 	var limiting *judged
+	expiredPlan := a.expiredQuotaReading
 	plan, room, strength := 0, true, 100.0
 	horizon := math.Inf(1)
 	for i := range windows {
 		w := &windows[i]
-		if !w.planWide || !w.shown {
+		if !w.planWide {
+			continue
+		}
+		if !w.shown {
+			expiredPlan = expiredPlan || w.DisplayUntil != nil && !at.Before(*w.DisplayUntil) &&
+				w.RemainingPercent != nil
 			continue
 		}
 		plan++
@@ -204,6 +264,11 @@ func decideQuota(row Row, a Account, at time.Time) QuotaDisplay {
 	if limiting != nil {
 		out.LimitingWindowID = limiting.ID
 	}
+	if held != nil {
+		// The hold controls the displayed window. Availability, risk and
+		// cell placement still use the underlying readings.
+		out.LimitingWindowID = held.selectWindow(at, windows, limiting)
+	}
 	fillQuotaCells(&out, windows)
 
 	credits := !consent && a.Credits != nil && a.Credits.Balance != nil && (a.Credits.DisplayUntil == nil || at.Before(*a.Credits.DisplayUntil))
@@ -222,7 +287,7 @@ func decideQuota(row Row, a Account, at time.Time) QuotaDisplay {
 		out.State = QuotaStateFailed
 	case a.ValueState == ValueStateNone || len(out.Windows) == 0 && !credits:
 		out.State = QuotaStateNone
-	case !fresh:
+	case !fresh && !recentRetained:
 		out.State = QuotaStateStale
 	case api && credits && !room:
 		out.State = QuotaStateUsedUp
@@ -238,8 +303,32 @@ func decideQuota(row Row, a Account, at time.Time) QuotaDisplay {
 	out.ReadingUsable = !consent && !failed && out.State != QuotaStateNone && (fresh ||
 		a.ObservedAt != nil && !at.Before(*a.ObservedAt) && at.Sub(*a.ObservedAt) <= RetainedAvailability)
 	out.Available = out.ReadingUsable && plan > 0 && room
+	if api {
+		expiredPlan = a.expiredQuotaReading || a.Credits != nil && a.Credits.DisplayUntil != nil && !at.Before(*a.Credits.DisplayUntil)
+	}
+	expired := plan == 0 && expiredPlan ||
+		out.State == QuotaStateStale && !out.ReadingUsable && a.ObservedAt != nil && at.Sub(*a.ObservedAt) > RetainedAvailability
+	out.AvailabilityNotice = quotaAvailabilityNotice(out, expired)
 	out.Order = quotaOrder(out.PayAsYouGo, api, horizon, strength)
 	return out
+}
+
+func quotaUnknownNotice() *QuotaAvailabilityNotice {
+	return &QuotaAvailabilityNotice{Priority: 2, Heading: Text{EN: "Quota availability is unknown", ZH: "暂不清楚哪些订阅可用"}}
+}
+
+func quotaAvailabilityNotice(d QuotaDisplay, expired bool) *QuotaAvailabilityNotice {
+	switch {
+	case d.Available || d.State == QuotaStateConsent:
+		return nil
+	case d.State == QuotaStateUsedUp:
+		return &QuotaAvailabilityNotice{Priority: 1, Heading: Text{EN: "Nothing available right now", ZH: "现在没有能用的订阅"}}
+	case expired && d.State != QuotaStateFailed:
+		return &QuotaAvailabilityNotice{Priority: 3, ShowWithAvailable: true, Heading: Text{EN: "Readings are out of date", ZH: "读数已过期"},
+			Detail: &Text{EN: "Updates after the next successful read.", ZH: "下次成功读取后更新"}}
+	default:
+		return quotaUnknownNotice()
+	}
 }
 
 // quotaOrder: paid per use last, API accounts last among those, then the latest run-out first and the most left first.
@@ -254,7 +343,8 @@ func quotaOrder(metered, api bool, horizon, strength float64) string {
 }
 
 // fillQuotaCells (D794): the short cell takes session, daily and any other window of at most a day; the long cell the
-// rest. Each shows its tightest plan-wide window; a scoped window replaces it only when strictly tighter.
+// rest. A scoped window with quota left may replace a strictly looser plan-wide window. An exhausted
+// specialty remains in the window details so it cannot hide the plan reading or its warning.
 func fillQuotaCells(out *QuotaDisplay, windows []judged) {
 	compare := func(a, b judged) int {
 		if a.usable() != b.usable() {
@@ -280,7 +370,7 @@ func fillQuotaCells(out *QuotaDisplay, windows []judged) {
 			if w.planWide && (primary == nil || compare(*w, *primary) < 0) {
 				primary = w
 			}
-			if !w.planWide && w.usable() && (scoped == nil || compare(*w, *scoped) < 0) {
+			if !w.planWide && w.usable() && *w.RemainingPercent > 0 && (scoped == nil || compare(*w, *scoped) < 0) {
 				scoped = w
 			}
 		}

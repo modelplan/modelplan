@@ -18,7 +18,7 @@ public enum EngineInvalidationReason: Sendable, Equatable {
 }
 
 public enum EngineFeature: Sendable, Equatable {
-    case rows, consent, history, cockpit, publication, pluginInstall, diagnostics, historyImport, readerKey, surfaces
+    case rows, consent, history, cockpit, publication, pluginInstall, diagnostics, historyImport, readerKey, unread, surfaces
 }
 
 /// D90: the three manual-key methods. The key travels only in the request params.
@@ -51,6 +51,7 @@ public enum EngineResponse: Sendable {
     case grant(EngineGrantResult)
     case refresh(EngineReply<[WireRefreshScheduled]>)
     case memberRefresh(EngineReply<WireMemberRefreshResult>)
+    case unreadAcknowledged
     case history(EngineReply<WireHistoryPage>)
     case cockpit(EngineReply<WireCockpitData>)
     case pluginInstall(EngineReply<WirePluginInstallResult>)
@@ -128,6 +129,8 @@ public protocol EngineClient: Actor {
                  prepared: @escaping @Sendable (WireRequestID) async -> Void) async throws -> EngineRequestCompletion
     func history(_ query: WireHistoryQueryParams,
                  timeout: Duration?) async throws -> EngineRequestCompletion
+    func acknowledgeUnread(_ request: WireUnreadAcknowledgeParams, in context: EngineDeliveryContext,
+                           timeout: Duration?) async throws -> EngineRequestCompletion
     func cockpit(timeout: Duration?) async throws -> EngineRequestCompletion
     /// The finished rows of the native Glance and widget (`surfacesV1`); the reply is a `.surfaces` response.
     func surfaces(_ query: WireSurfacesQueryParams, timeout: Duration?) async throws -> EngineRequestCompletion
@@ -147,6 +150,10 @@ public protocol EngineClient: Actor {
 }
 
 extension EngineClient {
+    public func acknowledgeUnread(_ request: WireUnreadAcknowledgeParams, in context: EngineDeliveryContext,
+                                  timeout: Duration?) async throws -> EngineRequestCompletion {
+        throw EngineClientError.unsupportedCapability
+    }
     /// A client without the native-forms query reports it unsupported.
     public func surfaces(_ query: WireSurfacesQueryParams, timeout: Duration?) async throws -> EngineRequestCompletion {
         throw EngineClientError.unsupportedCapability

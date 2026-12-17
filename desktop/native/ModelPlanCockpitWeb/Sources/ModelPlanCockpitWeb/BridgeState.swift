@@ -126,10 +126,12 @@ public struct CockpitShellState: Equatable, Sendable {
   public let busy: Bool
   /// D532 option B: an app update is waiting; the page lights a small blue lamp on the gear. Sent only when true.
   public let updateAvailable: Bool
+  public let readersOffText: [String: String]?
   public let attached: Bool, forcedClosed: Bool
-  public init(closed: Bool, attached: Bool, forcedClosed: Bool, tier: Tier, scope: String = "all", range: CockpitRange = .initial, refreshing: Bool = false, busy: Bool = false, updateAvailable: Bool = false, scopeRevision: Int? = nil) {
+  public init(closed: Bool, attached: Bool, forcedClosed: Bool, tier: Tier, scope: String = "all", range: CockpitRange = .initial, refreshing: Bool = false, busy: Bool = false, updateAvailable: Bool = false, scopeRevision: Int? = nil, readersOffText: [String: String]? = nil) {
     self.tier = tier; self.scope = scope; self.range = range; self.refreshing = refreshing; self.busy = busy; self.updateAvailable = updateAvailable
     self.scopeRevision = scopeRevision
+    self.readersOffText = readersOffText
     self.profile = closed || forcedClosed ? .closed : .open
     self.attached = attached; self.forcedClosed = forcedClosed
   }
@@ -137,6 +139,7 @@ public struct CockpitShellState: Equatable, Sendable {
     var out: [String: Any] = ["profile": profile.rawValue, "attached": attached, "forcedClosed": forcedClosed, "tier": tier.rawValue, "scope": scope, "range": range.rawValue, "refreshing": refreshing, "busy": busy]
     if updateAvailable { out["updateAvailable"] = true }
     if let scopeRevision { out["scopeRevision"] = scopeRevision }
+    if let readersOffText { out["readersOffText"] = readersOffText }
     return out
   }
 }
@@ -173,7 +176,7 @@ public enum CockpitIntent: Equatable, Sendable {
   case openSettingsRow(String)
   /// G3-56: the caution identities the owner has acknowledged by pressing the lamp. The coordinator keeps them.
   case cautionAck([String])
-  case teReminderUnread(Bool)
+  case unreadAck([String])
   /// D136: the favourite (long-press pinned) model ids, most recent first. The coordinator keeps them across restarts.
   case pinnedModels([String])
   case openWebsite(CockpitWebsiteLink)
@@ -239,11 +242,12 @@ public struct CockpitMessageSource {
 }
 
 // Replies have scalar fields plus two bounded flat string arrays: the three-string `capabilities` of `ready` and the
-// `ids` (at most CockpitCautionIdentities.maxCount) of `cautionAck`, `pinnedModels` and `pluginsRunning`. The only
+// `ids` of `unreadAck`, `cautionAck`, `pinnedModels` and `pluginsRunning`. The only
 // nested values are the `plugins` body of `pluginsEdit` (macrevc-844-1) and the `frame` of `hardwareFrame` (P2-22),
 // scanned with their own bounds. No other key may carry an array or an object. Reject duplicate keys at every level
 // before JSONSerialization can collapse them.
 enum FlatReply {
+  static let unreadIDLimit = 128
   static let nestedDepth = 4, nestedKeys = 64, nestedItems = 32, nestedBytes = 65_536
   static func parse(_ raw: String) throws -> [String: Any] {
     guard let bytes = raw.data(using: .utf8), bytes.count <= 1_048_576 else {
@@ -349,7 +353,7 @@ enum FlatReply {
         guard i - start <= nestedBytes else { throw CockpitBridgeError.limit }
       } else if ["capabilities", "ids", "sources"].contains(key), i < a.count, a[i] == 91 {
         // Ready capabilities, action identities and the disclosed Deck sources are flat string arrays.
-        let limit = key == "ids" ? CockpitCautionIdentities.maxCount : key == "sources" ? 2 : 3
+        let limit = key == "ids" ? unreadIDLimit : key == "sources" ? 2 : 3
         i += 1; white()
         var count = 0
         while i < a.count, a[i] != 93 {
@@ -859,6 +863,16 @@ public final class CockpitBridgeState {
     guard let again = try JSONSerialization.jsonObject(with: JSONEncoder().encode(frame)) as? NSDictionary,
       again.isEqual(to: body), frame.sliderPosition.map((0...2).contains) ?? true
     else { throw CockpitBridgeError.invalidMessage }
+    if let lock = frame.inputLock {
+      guard !lock.reason.isEmpty, lock.allowedParts?.contains(where: \.isEmpty) != true else { throw CockpitBridgeError.invalidMessage }
+    }
+    if let tour = frame.tour {
+      let rect = tour.rect
+      guard (1...5).contains(tour.step), !tour.lockReason.isEmpty,
+        rect.x >= 0, rect.y >= 0, rect.width > 0, rect.height > 0,
+        tour.lockedParts.allSatisfy({ !$0.isEmpty })
+      else { throw CockpitBridgeError.invalidMessage }
+    }
     guard view == .init(context: frame.context, viewRevision: frame.viewRevision) else { throw CockpitBridgeError.staleContext }
     return .init(frame: frame, sequence: head.sequence, through: through)
   }
@@ -961,18 +975,17 @@ public final class CockpitBridgeState {
       // Strict page sequence rejects replays without a lifetime action cap.
       if let earlyDisplay, sequence <= earlyDisplay.sequence { throw CockpitBridgeError.invalidMessage }
       let action = m["action"] as? String
-      let history = action == "openHistory", scope = action == "scopeSelect" || action == "rangeSelect" || action == "refreshMember" || action == "openSettingsRow" || action == "deckTape" || action == "teReminderUnread", website = action == "openWebsite", ack = action == "cautionAck" || action == "pinnedModels"
+      let history = action == "openHistory", scope = action == "scopeSelect" || action == "rangeSelect" || action == "refreshMember" || action == "openSettingsRow" || action == "deckTape", website = action == "openWebsite", ack = action == "cautionAck" || action == "unreadAck" || action == "pinnedModels"
       let focusedField = action == "openField" && m["key"] != nil, glanceMember = action == "glanceOpenMember", glanceConsent = action == "glanceConsent"
       let running = action == "pluginsRunning", pluginEdit = action == "pluginsEdit", pluginClose = action == "pluginClose", newsLook = action == "newsLook"
       let extra:Set<String> = action == "deckConsent" ? ["action","key","sources"] : history ? ["action","tool"] : scope || focusedField || glanceConsent || glanceMember ? ["action","key"] : website ? ["action","page","value"] : ack || running ? ["action","ids"] : pluginEdit ? ["action","plugins"] : pluginClose ? ["action","id"] : newsLook ? ["action","events"] : ["action"]
       // A page can stop its plugins or restore the widget's live readings when it loses focus.
       let resetsTape = action == "deckTape" && m["key"] as? String == "now"
       // F05: a blocked page's dismissal is taken without the visibility it was last sent (none is sent during a clear);
-      // the host closes only a shown window. Every other action still waits for an unblocked page.
+      // the host may close a shown window or cancel its queued reopen. Other actions wait for an unblocked page.
       let blockedDismissal = blocked && dismissal
-      let visibleReminderReport = action == "teReminderUnread" && visibility.visible && !visibility.occluded
       guard Set(m.keys) == base.union(extra), ready, !blocked || blockedDismissal,
-        running ? pluginsSent : visibility.active || visibleReminderReport || resetsTape || blockedDismissal, !pluginEdit || pluginsSent, !pluginClose || pluginsSent, !newsLook || newsSent
+        running ? pluginsSent : visibility.active || resetsTape || blockedDismissal, !pluginEdit || pluginsSent, !pluginClose || pluginsSent, !newsLook || newsSent
       else { throw CockpitBridgeError.invalidMessage }
       let intent: CockpitIntent
       switch action {
@@ -1033,11 +1046,17 @@ public final class CockpitBridgeState {
       case "openWebsite":
         guard let link = CockpitWebsiteLink(page: m["page"] as? String, value: m["value"] as? String) else { throw CockpitBridgeError.invalidMessage }
         intent = .openWebsite(link)
-      case "teReminderUnread":
-        guard let key = m["key"] as? String, key == "yes" || key == "no" else { throw CockpitBridgeError.invalidMessage }
-        intent = .teReminderUnread(key == "yes")
+      case "unreadAck":
+        guard let ids = m["ids"] as? [String], (1...FlatReply.unreadIDLimit).contains(ids.count),
+          Set(ids).count == ids.count, ids.allSatisfy({ id in
+            id.utf8.count == 32 && id.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+          }) else { throw CockpitBridgeError.invalidMessage }
+        intent = .unreadAck(ids)
       case "cautionAck":
-        guard let ids = m["ids"] as? [String], CockpitCautionIdentities.valid(ids) else { throw CockpitBridgeError.invalidMessage }
+        guard let ids = m["ids"] as? [String] else { throw CockpitBridgeError.invalidMessage }
+        // The parser's bound for `ids` is the larger one of `unreadAck`; too many cautions stay a size refusal.
+        guard ids.count <= CockpitCautionIdentities.maxCount else { throw CockpitBridgeError.limit }
+        guard CockpitCautionIdentities.valid(ids) else { throw CockpitBridgeError.invalidMessage }
         intent = .cautionAck(ids)
       case "pinnedModels":
         guard let ids = m["ids"] as? [String], CockpitCautionIdentities.valid(ids), Set(ids).count == ids.count else { throw CockpitBridgeError.invalidMessage }
