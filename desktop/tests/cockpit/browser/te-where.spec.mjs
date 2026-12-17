@@ -128,7 +128,7 @@ test('MP1707-3: a history-only running session schedules its expiry without a li
     row.expiresAt = null;
     row.state = 'fresh';
     for (const account of row.accounts) {
-      Object.assign(account, { observedAt: '2026-11-04T12:00:00Z', freshUntil: null, windows: [], activity: [] });
+      Object.assign(account, { observedAt: '2026-11-04T11:00:00Z', freshUntil: null, windows: [], activity: [] });
     }
   }
   const activity = data.history.usage.today.sessions[0];
