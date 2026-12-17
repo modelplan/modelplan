@@ -17,8 +17,8 @@ type comparisonEvidence struct {
 	minuteOnly            bool
 }
 
-// newestEffort chooses the latest request across both sources of evidence. Live wins an exact tie
-// with history. Conflicting exact times within one basis, or overlapping legacy minutes, leave it unknown.
+// newestEffort chooses the latest request across both sources of evidence. Live is the basis when both hold the same
+// request. Different efforts at one exact time, or in overlapping legacy minutes, leave it unknown.
 func newestEffort(live, history []comparisonEvidence) *comparisonEvidence {
 	var winner *comparisonEvidence
 	for _, group := range [][]comparisonEvidence{live, history} {
@@ -41,7 +41,7 @@ func newestEffort(live, history []comparisonEvidence) *comparisonEvidence {
 			if (e.minuteOnly || winner.minuteOnly) && e.at.Truncate(time.Minute).Equal(winner.at.Truncate(time.Minute)) {
 				return nil
 			}
-			if e.basis == winner.basis && e.at.Equal(winner.at) {
+			if e.at.Equal(winner.at) {
 				return nil
 			}
 		}

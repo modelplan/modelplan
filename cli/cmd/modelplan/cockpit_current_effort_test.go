@@ -460,6 +460,19 @@ func TestKnobExactTieWithConflictingEffortsIsUnknown(t *testing.T) {
 
 // A removed source takes its evidence with it, in the write that removes the rest. Claude Code's older request is then
 // the newest one the knob may read.
+// Live and recorded evidence of one time cannot be ordered either (review remark on #1975).
+func TestKnobExactTieAcrossLiveAndHistory(t *testing.T) {
+	at := time.Date(2026, 12, 16, 10, 0, 20, 0, time.UTC)
+	live := []comparisonEvidence{{effort: "low", basis: "live", at: at}}
+	if got := newestEffort(live, []comparisonEvidence{{effort: "high", basis: "history", at: at}}); got != nil {
+		t.Fatalf("conflicting efforts at one time gave %q", got.effort)
+	}
+	got := newestEffort(live, []comparisonEvidence{{effort: "low", basis: "history", at: at}})
+	if got == nil || got.effort != "low" || got.basis != "live" {
+		t.Fatalf("the same request in both gave %+v, want low from live", got)
+	}
+}
+
 func TestKnobForgetsARemovedSource(t *testing.T) {
 	grant := func(r *knobRig, change func(*consent.Grant)) {
 		r.t.Helper()
