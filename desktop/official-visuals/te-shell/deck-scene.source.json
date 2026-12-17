@@ -279,7 +279,7 @@
   }
  },
  "hull": {
-  "note": "The approved aluminium finish. Its uniforms replace the captured D26 values; its params are the constants of the hull functions, read from the study shader. Geometry and every other value stay the D26 capture above. The complete approved prototype (SHA-256 ada2a220141ac6b20e5a30a6e34679d63c71bdb3e20004424ee714244839e98e) draws the Deck with the same uniforms and the same pixels.",
+  "note": "The approved aluminium finish. Its uniforms replace the captured D26 values; its params are the constants of the hull functions, read from the study shader. Geometry and every other value stay the D26 capture above. The hull.cut values (D910, softer lit edge on the outer hull) and the Deck pixels follow the later approved prototype (SHA-256 4209fa622fc0f6ee7329c85ce9176ba036d164609edecee0af937d496da18928), which draws the Deck with the same uniforms.",
   "source": "aluminium hull study, finish best",
   "pageSHA256": "2dbf2447d2642eef1a068bf72232ae7df24121f287e7417a928dac7fe8434bd7",
   "finishesSHA256": "370649d52b21adf60cb630764b563b5f3d13961ddb09f1743f8691078a781aef",
@@ -323,7 +323,14 @@
    "knob.hull.facing": 0.032,
    "knob.hull.grooveFreq": 7.2,
    "knob.hull.groove": 0.005,
-   "knob.mill.width": 1.2
+   "knob.mill.width": 1.2,
+   "hull.cut.litFrom": 0,
+   "hull.cut.litTo": 0.5,
+   "hull.cut.litWidth": 1.15,
+   "hull.cut.litGainDark": 0.68,
+   "hull.cut.fadeAbove": 0.92,
+   "hull.cut.fadeStrength": 0.76,
+   "hull.cut.fadeRun": 1
   },
   "finishes": {
    "silver": {

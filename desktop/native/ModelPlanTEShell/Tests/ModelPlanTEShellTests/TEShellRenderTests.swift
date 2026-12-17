@@ -49,7 +49,9 @@ final class TEShellRenderTests: XCTestCase {
   }
 
   /// Mean colour of small areas of the hull, knob ring, LCD edge and a key pocket against the approved finish drawn by
-  /// WebKit (capture-reference.mjs). The whole-image comparison stays in tools/compare.mjs.
+  /// WebKit (capture-reference.mjs). The lit cut of the outer hull (D910: narrower, and softer on black and silver) is
+  /// measured on the top and left edges; the shadowed bottom cut keeps the earlier cut. The whole-image comparison stays
+  /// in tools/compare.mjs.
   func testHullMaterialMatchesTheApprovedFinish() throws {
     let r = try renderer()
     // Device pixels of the canvas at DPR 2: x, y, width, height, then the mean R, G, B.
@@ -61,6 +63,9 @@ final class TEShellRenderTests: XCTestCase {
         ("knob ring", [1072, 1104, 16, 16], [160.50, 161.30, 162.12]),
         ("LCD edge", [1248, 500, 8, 64], [185.13, 185.13, 185.13]),
         ("key pocket", [188, 226, 40, 8], [114.66, 114.92, 115.43]),
+        ("lit top cut", [600, 128, 16, 3], [240.13, 240.13, 240.13]),
+        ("lit left cut", [128, 700, 3, 16], [233.54, 233.54, 233.54]),
+        ("shadowed bottom cut", [600, 1181, 16, 3], [154.31, 154.31, 154.31]),
       ],
       "black": [
         ("face left", [136, 700, 16, 16], [77.26, 77.26, 78.26]),
@@ -69,6 +74,9 @@ final class TEShellRenderTests: XCTestCase {
         ("knob ring", [1072, 1104, 16, 16], [35.29, 36.92, 40.23]),
         ("LCD edge", [1248, 500, 8, 64], [59.17, 59.17, 59.92]),
         ("key pocket", [188, 226, 40, 8], [47.47, 47.98, 49.37]),
+        ("lit top cut", [600, 128, 16, 3], [123.48, 123.48, 124.23]),
+        ("lit left cut", [128, 700, 3, 16], [107.56, 107.56, 108.42]),
+        ("shadowed bottom cut", [600, 1181, 16, 3], [28.19, 28.19, 28.92]),
       ],
     ]
     for theme in TEShellScene.themes {

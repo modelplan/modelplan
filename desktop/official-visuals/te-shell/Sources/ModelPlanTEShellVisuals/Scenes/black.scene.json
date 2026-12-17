@@ -827,6 +827,13 @@
   "knob.hull.facing": 0.032,
   "knob.hull.grooveFreq": 7.2,
   "knob.hull.groove": 0.005,
-  "knob.mill.width": 1.2
+  "knob.mill.width": 1.2,
+  "hull.cut.litFrom": 0,
+  "hull.cut.litTo": 0.5,
+  "hull.cut.litWidth": 1.15,
+  "hull.cut.litGainDark": 0.68,
+  "hull.cut.fadeAbove": 0.92,
+  "hull.cut.fadeStrength": 0.76,
+  "hull.cut.fadeRun": 1
  }
 }

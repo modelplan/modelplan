@@ -78,6 +78,29 @@ test('both Metal scenes carry the aluminium hull and name the study it came from
   }
 });
 
+test('D910: the lit cut of the outer hull is narrower and softer than the shadowed cuts, and the shader reads it by index', () => {
+  const hull = JSON.parse(readFileSync(resolve(VISUALS, 'deck-scene.source.json'), 'utf8')).hull;
+  const shader = readFileSync(resolve(VISUALS, 'Sources/ModelPlanTEShellVisuals/TEShellVisuals.swift'), 'utf8');
+  const listed = shader.split('parameterNames: [String] = [')[1].split('\n  ]')[0];
+  const names = [...listed.matchAll(/^\s+"([\w.]+)",$/gm)].map(match => match[1]);
+  const cut = Object.keys(hull.params).filter(name => name.startsWith('hull.cut.'));
+  assert.deepEqual(cut, ['litFrom', 'litTo', 'litWidth', 'litGainDark', 'fadeAbove', 'fadeStrength', 'fadeRun'].map(name => 'hull.cut.' + name));
+  const out = build(table());
+  for (const theme of ['silver', 'black']) {
+    const scene = JSON.parse(out[theme + 'Scene']), metal = scene.uniforms.uMetal;
+    assert.equal(scene.params['hull.cut.litWidth'], 1.15);
+    assert.ok(scene.params['hull.cut.litWidth'] < metal[2], theme + ' lit cut is narrower than the shadowed cut');
+    assert.equal(scene.params['hull.cut.litGainDark'], 0.68);
+    assert.ok(scene.params['hull.cut.litGainDark'] < metal[3], theme + ' dark lit cut is weaker than the shadowed cut');
+    assert.equal(scene.params['hull.cut.fadeAbove'], 0.92);
+    assert.ok(Math.abs(1 - scene.params['hull.cut.fadeStrength'] - 0.24) < 1e-9, theme + ' silver keeps 24 % above the fade level');
+    // Shadowed cuts, roll and inner rims keep the earlier values.
+    assert.equal(metal[2], 1.45);
+    assert.equal(metal[3], 0.87);
+  }
+  for (const name of cut) assert.match(shader, new RegExp('P\\[' + names.indexOf(name) + '\\]'), name + ' is read by the shader');
+});
+
 test('the Metal uniform struct and the Swift packing agree on the hull slot and the block size', () => {
   const shader = readFileSync(resolve(VISUALS, 'Sources/ModelPlanTEShellVisuals/TEShellVisuals.swift'), 'utf8');
   const packing = readFileSync(resolve(SHELL, 'TEShellUniforms.swift'), 'utf8');

@@ -240,6 +240,13 @@ public enum TEShellVisuals {
     "knob.hull.grooveFreq",
     "knob.hull.groove",
     "knob.mill.width",
+    "hull.cut.litFrom",
+    "hull.cut.litTo",
+    "hull.cut.litWidth",
+    "hull.cut.litGainDark",
+    "hull.cut.fadeAbove",
+    "hull.cut.fadeStrength",
+    "hull.cut.fadeRun",
   ]
 
   /// Metal Shading Language source; compiled at run time with fast math off.
@@ -668,7 +675,16 @@ static float4 recorderScene(thread Ctx& C, float2 p) {
     float depth = -dW / uRecK;
     float roll = exp(-max(depth, 0.) / (P[193] * uMetal.z));
     hull += float3(roll * (P[194] * light89(C, rimN) - P[195]));
-    hull = mill(C, hull, rimN, depth, uMetal.z, uMetal.w);
+    // D910: softer lit edge on the outer hull only. The lit cut is narrower and, on the dark finish, weaker; on silver the
+    // brightest part of the lit cut is eased into the display range. Roll, shadowed cuts and inner rims keep uMetal.
+    float litCut = smoothstep(P[216], P[217], facing89(C, rimN));
+    float cutWidth = mix(uMetal.z, P[218], litCut);
+    float cutGain = uNight ? mix(uMetal.w, P[219], litCut) : uMetal.w;
+    hull = mill(C, hull, rimN, depth, cutWidth, cutGain);
+    if (!uNight) {
+      float fade = litCut * (1. - smoothstep(cutWidth, cutWidth + P[222], depth));
+      hull -= P[221] * fade * max(hull - float3(P[220]), float3(0.));
+    }
   } else hull = plateLit(C, tint, slope, world, z, skyP, p) + plateSheen;
   for (int i = 0; i < MAXW; i++) { if (i >= uNW) break;
     float4 w = uW[i]; float4 wp = uWP[i];
