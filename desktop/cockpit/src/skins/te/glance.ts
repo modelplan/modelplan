@@ -22,10 +22,10 @@ export function shortWindow(c: TE, window: QuotaWindow): string {
 
 export function paintExpand(c: TE) {
   const expand = c.get('te-expand');
-  // Prototype compact key: the mark first, then 展开 / Expand in both states; the Deck-open state only swaps the mark and the longer label.
+  // Prototype compact key: the mark first, then 展开 / Expand in both states; the Deck-open state only swaps the mark.
   expand.innerHTML = icon(c.offersDeck ? 7 : 8) + c.text('expand');
   expand.dataset.toDeck = String(c.offersDeck);
-  expand.setAttribute('aria-label', c.text(c.offersDeck ? 'toDeckLabel' : 'expandLabel'));
+  expand.setAttribute('aria-label', c.text('expandLabel'));
 }
 
 export function glanceRowHTML(c: TE, row: QuotaRow, summary: string, now: number, usage: QuotaUsage | undefined) {

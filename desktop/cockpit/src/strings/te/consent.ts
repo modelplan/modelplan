@@ -2,7 +2,7 @@
 export const teConsentWords = {
   en: {
     allowRead: 'Allow and read ⏎',
-    allowInDeck: 'Allow in the Deck ⏎',
+    allowInDeck: 'Allow in the Full Panel ⏎',
     reviewFirst: (name: string) => `See what ${name} reads ⏎`,
     chooseDeck: 'Press 1 to see what ModelPlan reads',
     chooseGlance: 'Select a row to see what ModelPlan reads',
