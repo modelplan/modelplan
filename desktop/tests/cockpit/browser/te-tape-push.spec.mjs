@@ -560,3 +560,34 @@ test('P2-51 the confirmed ZCode peak is hatched visibly in every range', async (
     expect((await peak.boundingBox()).width).toBeGreaterThan(1);
   }
 });
+
+test('P2-49 the strip paints forecasts dotted and distinguishes open announcements from confirmed resets', async ({ page }) => {
+  const deck = await open(page, { locale: 'en' }, data => {
+    const [codex] = data.projection.rows;
+    const [account] = codex.accounts;
+    data.projection.rows = [codex];
+    for (const window of account.windows) window.resetsAt = '2026-11-05T12:00:00Z';
+    data.details.forecasts = [{ source: codex.id, subscriptionRef: account.subscriptionRef, windowId: 'week',
+      runsOutAt: '2026-11-04T14:00:00Z', pace: 'tight', basis: 'recent-rate', observedAt: account.observedAt }];
+    const notice = (id, status, time) => ({
+      id, version: 1, rowId: codex.id, provider: 'openai', status, kind: 'direct_reset',
+      publishedAt: now.toISOString(), expiresAt: '2026-11-05T12:00:00Z',
+      schedule: { from: time, through: time, precision: 'deadline' },
+      source: { kind: 'publication', publicationId: data.details.publication.publicationId },
+    });
+    data.details.resetEvents = [
+      notice('announced-reset', 'announced', '2026-11-04T16:00:00Z'),
+      notice('confirmed-reset', 'confirmed', '2026-11-04T18:00:00Z'),
+    ];
+  });
+  await expect(deck.tape.locator('.te-tape-forecast')).toHaveCSS('background-image', /^repeating-linear-gradient/);
+  const openMark = deck.tape.locator('button[data-confirmed=false]');
+  const solidMark = deck.tape.locator('button[data-confirmed=true]');
+  await expect(openMark).toBeVisible();
+  await expect(solidMark).toBeVisible();
+  expect(await openMark.evaluate(node => getComputedStyle(node).backgroundColor)).not.toBe(
+    await solidMark.evaluate(node => getComputedStyle(node).backgroundColor));
+  await openMark.click();
+  await expect.poll(deck.moment).toContain('16:00');
+  await expect(page.locator('.te-quota-conclusion')).toContainText('(unconfirmed)');
+});

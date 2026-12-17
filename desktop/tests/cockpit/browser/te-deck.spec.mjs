@@ -732,11 +732,12 @@ test('D772: the 30-day strip ports D24 weekly fills and recovery markers', async
   const codexLane = tape.locator('[data-role=tape-lane]').filter({ hasText: 'Codex' });
   const claudeLane = tape.locator('[data-role=tape-lane]').filter({ hasText: 'Claude Code' });
   const cursorLane = tape.locator('[data-role=tape-lane]').filter({ hasText: 'Cursor' });
-  await expect(codexLane.locator('.te-tape-unavailable')).toHaveAttribute('stroke-dasharray', '2 2');
+  await expect(codexLane.locator('.te-tape-unavailable')).not.toHaveAttribute('stroke-dasharray', /./);
   await expect(codexLane.locator('.te-tape-available')).toHaveAttribute('x', '22.5');
   await expect(codexLane.locator('.te-tape-reset')).toHaveCount(4);
   await expect(claudeLane.locator('.te-tape-available')).toHaveCount(2);
   await expect(claudeLane.locator('.te-tape-unavailable')).toHaveAttribute('x', '23');
+  await expect(claudeLane.locator('.te-tape-unavailable')).toHaveAttribute('stroke-dasharray', '1 2');
   await expect(cursorLane.locator('.te-tape-reset')).toHaveCount(1);
   const reset = at(1);
   data.details.resetEvents = [{ version: 1, id: 'published-reset', rowId: 'codex', provider: 'openai', status: 'announced',
@@ -779,7 +780,9 @@ test('D772: the 30-day vendor lane keeps every plan-wide outage', async ({ page 
 
   forecast.runsOutAt = at(1);
   expect(await receive('display', { data })).toBe(true);
-  await expect(gaps).toHaveCount(1);
+  await expect(gaps).toHaveCount(2);
+  await expect(gaps.first()).not.toHaveAttribute('stroke-dasharray', /./);
+  await expect(gaps.last()).toHaveAttribute('stroke-dasharray', '1 2');
   await expect(bands).toHaveAttribute('x', '56.3');
 });
 
@@ -1519,7 +1522,7 @@ test('b15-design-followups #1771: a subscription with only a 5-hour window keeps
   await page.keyboard.press('1');
   const lanes = page.locator('[data-role=quota-tape] [data-role=tape-lane]');
   await expect(lanes).toHaveCount(1);
-  await expect(lanes.first().locator('.te-tape-track rect')).not.toHaveCount(0);
+  await expect(lanes.first().locator('.te-tape-track .te-tape-available')).toHaveCount(0);
 });
 
 test('TE an exhausted window opens its gap without switching the subscription', async ({ page }) => {

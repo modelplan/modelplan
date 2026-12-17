@@ -432,10 +432,11 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-time[data-range="30d"] .te-tape-days { margin-right:0 }
 .te-deck .te-time[data-range="30d"] .te-tape-overlay { right:1px }
 .te-deck .te-time[data-range="30d"] .te-tape-now { left:-.6px; width:1.2px }
-/* D24 bandsL uses 7 pt SVG bands, 2/2 dash, and a 1.2 pt reset stroke below the band. */
+/* The monthly ruler uses the same solid and dotted marks in SVG. */
 .te-deck .te-month-track { position:absolute; inset:0; width:100%; height:var(--te-month-band-height); overflow:visible }
-.te-month-track .te-tape-available { fill:var(--te-month-band-fill) }
-.te-month-track .te-tape-unavailable { fill:none; stroke:var(--te-month-band-gap) }
+.te-month-track :is(.te-tape-available,.te-tape-metered) { fill:var(--te-month-band-fill) }
+.te-month-track .te-tape-unavailable { height:1px; fill:var(--te-month-band-gap); stroke:none }
+.te-month-track .te-tape-unavailable[data-estimate=true] { fill:none; stroke:var(--te-muted); stroke-width:.5 }
 .te-month-track .te-tape-reset, .te-time[data-range="30d"] .te-tape-announced path {
   stroke:var(--te-ink); stroke-width:var(--te-month-reset-stroke)
 }

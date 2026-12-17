@@ -68,10 +68,10 @@ function spacedPins(times: readonly number[], span: number) {
     .filter((time, index, all) => index + 1 === all.length || all[index + 1] - time >= minimum);
 }
 
-function monthOutages(windows: QuotaWindow[], now: number, end: number, earlyReset: number) {
+function monthOutages(windows: QuotaWindow[], now: number, end: number) {
   const outages = windows.filter(window => window.remaining !== null && !window.full).flatMap(window => {
     const from = window.remaining === 0 ? now : Math.max(now, window.runOut ?? end);
-    const to = Math.min(end, recovery(window, now), window.wire.role === 'weekly' ? earlyReset : Infinity);
+    const to = Math.min(end, recovery(window, now));
     return from < to ? [{ from, to }] : [];
   }).sort((a, b) => a.from - b.from);
   const merged: typeof outages = [];
@@ -84,33 +84,36 @@ function monthOutages(windows: QuotaWindow[], now: number, end: number, earlyRes
 }
 
 /** D24 laneWin and bandsL. Each range is in the prototype's 338 pt × 7 pt lane coordinates. */
-function monthTrack(windows: QuotaWindow[], markerWindow: QuotaWindow | undefined, metered: boolean, now: number, end: number, earlyReset: number,
-    availableTip: string, unavailableTip: string, resetTip: (at: number, measured: boolean) => string) {
+function monthTrack(windows: QuotaWindow[], markerWindow: QuotaWindow | undefined, metered: boolean, now: number, end: number,
+    hints: typeof teTapeLegend.en | typeof teTapeLegend['zh-CN'], label: string, resetTip: (at: number, measured: boolean) => string) {
   const length = 338;
   const x = (at: number) => +(Math.max(0, Math.min(1, (at - now) / (end - now))) * length).toFixed(1);
-  const band = (from: number, through: number, solid: boolean) => {
+  const band = (from: number, through: number, kind: 'available' | 'metered' | 'empty-rail' | 'forecast') => {
     const a = x(from), b = x(through);
     if (b - a < .5) return '';
+    const hint = escapeHTML(label + ' · ' + hints[kind]);
+    if (kind === 'available' || kind === 'metered') {
+      return `<rect class="te-tape-${kind}" x="${a}" y="${kind === 'metered' ? 2 : 0}" width="${(b - a).toFixed(1)}"
+        height="${kind === 'metered' ? 3 : 7}" data-tip="${hint}"/>`;
+    }
     const inset = Math.min(.5, (b - a) / 4);
-    return solid ? `<rect class="te-tape-available" x="${a}" y="0" width="${(b - a).toFixed(1)}" height="7"
-      data-tip="${escapeHTML(availableTip)}"/>` :
-      `<rect class="te-tape-unavailable" x="${+(a + inset).toFixed(1)}" y=".5" width="${(b - a - 2 * inset).toFixed(1)}" height="6"
-      stroke-dasharray="2 2" pointer-events="all" data-tip="${escapeHTML(unavailableTip)}"/>`;
+    return `<rect class="te-tape-unavailable" x="${+(a + inset).toFixed(1)}" y="3" width="${(b - a - 2 * inset).toFixed(1)}"
+      height="1"${kind === 'forecast' ? ' stroke-dasharray="1 2" data-estimate="true"' : ''} pointer-events="all" data-tip="${hint}"/>`;
   };
   const mark = (at: number, measured: boolean) => `<line class="te-tape-reset" x1="${x(at)}" x2="${x(at)}" y1="8" y2="10.5"
       data-measured="${measured}" data-tip="${escapeHTML(resetTip(at, measured))}"${measured ? ` data-tape-event="${at}"` : ''}/>`;
-  let bits = band(now, end, metered);
+  let bits = metered ? band(now, end, 'metered') : '';
   if (markerWindow && !metered) {
     let availableFrom = now;
-    bits = '';
-    for (const { from, to } of monthOutages(windows, now, end, earlyReset)) {
-      bits += band(availableFrom, from, true) + band(from, to, false);
+    const hardUntil = Math.max(now, ...windows.filter(window => window.remaining === 0 && !window.full).map(window => recovery(window, now)));
+    for (const { from, to } of monthOutages(windows, now, end)) {
+      const observedEnd = Math.min(to, Math.max(from, hardUntil));
+      bits += band(availableFrom, from, 'available') + band(from, observedEnd, 'empty-rail') + band(observedEnd, to, 'forecast');
       availableFrom = to;
     }
-    bits += band(availableFrom, end, true);
+    bits += band(availableFrom, end, 'available');
     const reset = recovery(markerWindow, now);
-    const back = markerWindow.wire.role === 'weekly' ? Math.min(reset, earlyReset) : reset;
-    const pins = reset === back && reset <= end ? [reset] : [];
+    const pins = reset <= end ? [reset] : [];
     const period = (markerWindow.wire.durationSeconds ?? 0) * 1000;
     // Future markers are estimates for fixed cycles. A rolling window gives only its observed next reset.
     if (markerWindow.wire.resetMode === 'fixed' && period > 0 && (end - now) / period <= 12) {
@@ -192,7 +195,7 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
         label + ' · ' + (windows.some(window => window.reset === at && window.full && window.remaining === 0) ?
           teGlanceConclusion[locale].overage(eventStamp(at)) : review('tapeRecovery') + ' ' + eventStamp(at)), at)).join('') : '';
     const peakWindows = month ? windows.filter(window => (window.wire.durationSeconds ?? Infinity) >= DAY / 1000) : windows;
-    const outages = monthOutages(peakWindows, now, end, Infinity);
+    const outages = monthOutages(peakWindows, now, end);
     const usablePeaks: { from: number; to: number }[] = [];
     let from = now;
     for (const outage of outages) {
@@ -216,14 +219,11 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
       });
     const monthlyWindow = month && row.display.readingUsable ?
       (selected ? windows.find(window => window.remaining !== null) : monthMarkerWindow(windows, now)) : undefined;
-    const earlyReset = monthlyWindow ? Math.min(...notices.filter(({ event }) =>
-      event.status === 'announced' && event.kind === 'direct_reset' && event.schedule?.precision === 'deadline').map(({ at }) => at)) : Infinity;
     const retained = !compactMark && row.stale && !row.failed && !row.consent;
     const retainedResets = retained ? [...new Set(windows.map(window => window.reset))]
       .filter(at => at > now && at < end).map(at =>
         item('retained-reset', label + ' · ' + review('tapeRecovery') + ' ' + eventStamp(at), at)).join('') : '';
-    const monthBands = month ? monthTrack(windows, monthlyWindow, metered && row.display.readingUsable, now, end, earlyReset,
-      label + ' · ' + review('tapeAvailable'), label + ' · ' + review(monthlyWindow ? 'tapeUnavailable' : 'tapeNoReading'),
+    const monthBands = month ? monthTrack(windows, monthlyWindow, metered && row.display.readingUsable, now, end, teTapeLegend[locale], label,
       (at, measured) => label + ' · ' + review(measured ? 'tapeRecovery' : 'tapeProjectedRecovery') + ' ' + eventStamp(at)) : '';
     const showNotices = !selected || (month ? monthlyWindow?.wire.role === 'weekly' : index === 0);
     const marks = showNotices ? notices.map(({ event, at }) => {
