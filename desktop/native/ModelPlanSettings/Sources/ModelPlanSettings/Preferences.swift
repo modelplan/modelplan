@@ -350,7 +350,11 @@ public actor SettingsStore {
         _ edit: @Sendable (inout SettingsPreferences) throws -> Void) throws -> SettingsSnapshot {
         if let expectedRevision, expectedRevision != revision { throw SettingsError.staleRevision }
         var candidate = current
-        try edit(&candidate); candidate.onboarding.reconcile(in: onboardingDefinition); try candidate.validate()
+        try edit(&candidate); candidate.onboarding.reconcile(in: onboardingDefinition)
+        // Loading carries a day or night theme into a file without `te`, and the sparse writer drops a default `te`.
+        // Mark it here, so a saved follow-system TE appearance is not replaced by the theme after a restart.
+        if candidate.theme != .system, candidate.te == TESurfacePreferences() { candidate.te.themeCarried = true }
+        try candidate.validate()
         if let backing = foundationBacking {
             guard !backing.writeBlocked else { throw FoundationPreferenceError.recoveryRequired }
             try persistFoundation(.init(settings: candidate, core: backing.document.core), backing: backing)
