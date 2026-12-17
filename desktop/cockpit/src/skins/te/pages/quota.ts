@@ -118,19 +118,24 @@ export function gapStart(window: QuotaWindow, row: QuotaRow, now: number) {
   return start !== null && start < window.reset ? start : null;
 }
 
-/** Q23: null means the engine has not established whether the window lasts through the gap. */
-function lastsThrough(candidate: QuotaWindow, until: number): boolean | null {
+/** Q23: null means the engine has not established whether the window lasts through the gap.
+    'reset' means its own reset falls too early to say: it lasts until then but no longer (#2005), or the cycle is over before
+    the gap starts and cannot rule anything out (#2017). Nothing is forecast past a reset. */
+function lastsThrough(candidate: QuotaWindow, from: number, until: number): boolean | 'reset' | null {
+  // Without a reset (NaN) a full window or a pace has no horizon, so it is no evidence either way.
+  const toUntil = candidate.reset >= until ? true : candidate.reset < until ? 'reset' : null;
   if (candidate.remaining === null) return null;
-  if (candidate.full) return true;
+  if (candidate.reset <= from) return 'reset';
   const at = candidate.forecastAt ?? candidate.runOut;
+  if (candidate.full) return toUntil ?? (at !== null && at >= until ? true : null);
   if (at !== null) return at >= until;
   if (candidate.remaining === 0 || candidate.pace === 'exhausted') return false;
-  if (candidate.pace === 'on_track' || candidate.pace === 'surplus' || candidate.pace === 'full') return true;
+  if (candidate.pace === 'on_track' || candidate.pace === 'surplus' || candidate.pace === 'full') return toUntil;
   return null;
 }
 
 /** The gap page's second line (TS §13): the first line that holds. Facts only; it never says which one to use first (D756). */
-function gapCover(c: TE, row: QuotaRow, window: QuotaWindow, now: number) {
+function gapCover(c: TE, row: QuotaRow, window: QuotaWindow, start: number, now: number) {
   const words = teEdgeWords[c.appearance.locale];
   const covering: QuotaRow[] = [];
   let unknown = false;
@@ -138,9 +143,10 @@ function gapCover(c: TE, row: QuotaRow, window: QuotaWindow, now: number) {
     if (other === row || other.consent || other.account?.kind === 'api') continue;
     const windows = other.windows.filter(planWide);
     if (!canUseQuotaReading(other, now) || windows.length === 0) { unknown = true; continue; }
-    const coverage = windows.map(candidate => lastsThrough(candidate, window.reset));
+    const coverage = windows.map(candidate => lastsThrough(candidate, start, window.reset));
     if (coverage.includes(false)) continue;
-    if (coverage.includes(null)) unknown = true;
+    // A shorter window may reset before or during the gap when another plan window of the subscription reaches the gap's end.
+    if (coverage.includes(null) || !coverage.includes(true)) unknown = true;
     else covering.push(other);
   }
   // Subscription order (the number keys); pay-as-you-go ones last.
@@ -157,7 +163,7 @@ function gapDetails(c: TE, now: number, visible: QuotaRow[], selected: QuotaRow 
   if (start === null) return '';
   const locale = c.appearance.locale, words = teEdgeWords[locale], duration = window.reset - now;
   const position = 100 * (start - now) / duration;
-  const cover = html(gapCover(c, row, window, now));
+  const cover = html(gapCover(c, row, window, start, now));
   if (window.remaining === 0 && c.model) {
     const parts = { name: c.local(row.row.name), window: c.local(window.wire.label), reset: tapeEventTime(locale, window.reset, now).text };
     const caption = words.exhausted.replace(/\{(name|window|reset)\}/g, (_, key: keyof typeof parts) => parts[key]);

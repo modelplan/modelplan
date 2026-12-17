@@ -24,6 +24,7 @@ export function paintExpand(c: TE) {
   const expand = c.get('te-expand');
   const outward = '<svg width="9" height="9" viewBox="0 0 9 9" fill="none" stroke="currentColor" aria-hidden="true"><path d="M2 7l5-5M3.5 2H7v3.5"/></svg>';
   expand.innerHTML = c.offersDeck ? icon(7) + c.text('toDeck') : c.text('expand') + outward;
+  expand.dataset.toDeck = String(c.offersDeck);
   expand.setAttribute('aria-label', c.offersDeck ? c.text('toDeck') + ' (⌘↩)' : c.text('expandLabel'));
 }
 
