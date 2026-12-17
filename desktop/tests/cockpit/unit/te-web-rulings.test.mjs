@@ -149,6 +149,25 @@ test('#2005: a window that resets before the gap ends cannot promise the whole g
     'No subscription lasts through the gap (at current pace)');
 });
 
+test('#2017: a window that resets before the gap starts cannot rule a subscription out', () => {
+  // The gap runs from 12 hours to 84 hours from now.
+  const gapRow = () => row('zcode', 'ZCode', [win(week, { remaining: 40, runOut: now + 12 * HOUR, reset: now + 84 * HOUR, pace: 'tight' })]);
+  const short = (fields, ...more) => row('claude', 'Claude Code', [win(five, { reset: now + 3 * HOUR, ...fields }), ...more]);
+  const text = candidate => gapText(gapPage('en', [gapRow(), candidate]));
+  const weekly = () => win(week, { reset: now + 5 * 24 * HOUR, pace: 'on_track' });
+  const covered = 'Available through the gap: Claude Code (at current pace)';
+  const unknown = 'Not enough readings to estimate yet';
+  const nobody = 'No subscription lasts through the gap (at current pace)';
+  const usedUp = { remaining: 0, pace: 'exhausted' }, runsOut = { pace: 'tight', runOut: now + HOUR };
+  for (const fields of [usedUp, runsOut]) {
+    assert.equal(text(short(fields, weekly())), covered);
+    assert.equal(text(short(fields)), unknown);
+    // Resetting as the gap starts is still before it; resetting inside it rules the subscription out.
+    assert.equal(text(short({ ...fields, reset: now + 12 * HOUR }, weekly())), covered);
+    assert.equal(text(short({ ...fields, reset: now + 13 * HOUR }, weekly())), nobody);
+  }
+});
+
 test('Q23: the used-up first line keeps the fact and the gap length; no recommendation words', () => {
   const html = gapPage('zh-CN', [exhausted(), other('claude', 'Claude Code', { pace: 'on_track' })]);
   assert.match(html, /Codex 5时额度已用完 · 15:00 恢复/);
