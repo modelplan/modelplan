@@ -60,6 +60,36 @@ test('D833: Metal scenes read the shared light89 and LCD opening parameters', ()
   }
 });
 
+const VISUALS = resolve(here, '../../../official-visuals/te-shell');
+const SHELL = resolve(here, '../../../native/ModelPlanTEShell/Sources/ModelPlanTEShell');
+
+test('both Metal scenes carry the aluminium hull and name the study it came from', () => {
+  const captured = JSON.parse(readFileSync(resolve(VISUALS, 'deck-scene.source.json'), 'utf8')), hull = captured.hull;
+  const out = build(table());
+  for (const theme of ['silver', 'black']) {
+    const scene = JSON.parse(out[theme + 'Scene']), finish = hull.finishes[theme];
+    assert.deepEqual(scene.hull, { source: hull.source, pageSHA256: hull.pageSHA256, finishesSHA256: hull.finishesSHA256 });
+    assert.equal(scene.uniforms.uMetal.length, 4);
+    assert.ok(scene.uniforms.uMetal[0] > 0, theme + ' draws the aluminium hull');
+    for (const [name, value] of Object.entries({ ...hull.uniforms, ...finish.uniforms })) assert.deepEqual(scene.uniforms[name], value, theme + ' ' + name);
+    for (const [name, value] of Object.entries({ ...hull.params, ...finish.params })) assert.equal(scene.params[name], value, theme + ' ' + name);
+    // Values the hull does not name stay the D26 capture.
+    assert.deepEqual(scene.uniforms.uB, captured.uniforms.uB);
+  }
+});
+
+test('the Metal uniform struct and the Swift packing agree on the hull slot and the block size', () => {
+  const shader = readFileSync(resolve(VISUALS, 'Sources/ModelPlanTEShellVisuals/TEShellVisuals.swift'), 'utf8');
+  const packing = readFileSync(resolve(SHELL, 'TEShellUniforms.swift'), 'utf8');
+  const number = name => Number(new RegExp('static let ' + name + ' = (\\d+)').exec(packing)[1]);
+  const fields = [...shader.split('struct TEUniforms {')[1].split('};')[0].matchAll(/^\s*float4 (\w+)(?:\[(\d+)\])?;/gm)];
+  const scalars = fields.filter(field => !field[2]).map(field => field[1]);
+  assert.equal(scalars.length, number('scalarSlots'));
+  assert.equal(fields.reduce((sum, field) => sum + Number(field[2] ?? 1), 0), number('scalarSlots') + number('colorSlots') + 4 * number('partSlots'));
+  const slot = Number(/s\("uMetal", (\d+), 0, 4\)/.exec(packing)[1]);
+  assert.match(shader, new RegExp('#define uMetal \\(C\\.u->' + scalars[slot] + '\\)'));
+});
+
 test('D833: the sections the shell needs are in the table and in both languages', () => {
   const t = table(), out = build(t);
   assert.deepEqual(Object.keys(t.tok26.wgHide).sort(), ['arrival', 'collapse', 'dwell', 'eventMs', 'leave', 'reveal', 'slackPt', 'slidePt', 'sliverPt', 'wakePt']);

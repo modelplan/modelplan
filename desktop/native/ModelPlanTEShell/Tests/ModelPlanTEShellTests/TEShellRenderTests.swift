@@ -35,6 +35,67 @@ final class TEShellRenderTests: XCTestCase {
     XCTAssertEqual(used, Set(0..<TEShellVisuals.parameterNames.count))
   }
 
+  /// The aluminium hull is drawn only when slot 17 of the block holds uMetal; a zero there falls back to the D26 plate.
+  func testPackedUniformBlockHoldsTheHullMaterial() throws {
+    let expected: [String: [Float]] = ["silver": [0.4, 27, 1.45, 0.87], "black": [0.41, 39, 1.45, 0.87]]
+    for theme in TEShellScene.themes {
+      let scene = try TEShellScene.bundled(theme)
+      let packed = try TEShellUniforms.pack(scene.uniforms)
+      XCTAssertEqual(packed.count * MemoryLayout<Float>.stride, TEShellUniforms.byteCount, theme)
+      XCTAssertEqual(Array(packed[68..<72]), try XCTUnwrap(expected[theme]), theme)
+      let plain = try TEShellUniforms.pack(scene.uniforms, overrides: ["uMetal": [0, 0, 0, 0]])
+      XCTAssertEqual(packed.indices.filter { packed[$0] != plain[$0] }, [68, 69, 70, 71], theme)
+    }
+  }
+
+  /// Mean colour of small areas of the hull, knob ring, LCD edge and a key pocket against the approved finish drawn by
+  /// WebKit (capture-reference.mjs). The whole-image comparison stays in tools/compare.mjs.
+  func testHullMaterialMatchesTheApprovedFinish() throws {
+    let r = try renderer()
+    // Device pixels of the canvas at DPR 2: x, y, width, height, then the mean R, G, B.
+    let areas: [String: [(name: String, box: [Int], mean: [Double])]] = [
+      "silver": [
+        ("face left", [136, 700, 16, 16], [224.52, 224.52, 224.52]),
+        ("face right", [1250, 700, 16, 16], [200.77, 200.77, 200.77]),
+        ("face lower right", [1240, 1150, 16, 16], [198.48, 198.48, 198.48]),
+        ("knob ring", [1072, 1104, 16, 16], [160.50, 161.30, 162.12]),
+        ("LCD edge", [1248, 500, 8, 64], [185.13, 185.13, 185.13]),
+        ("key pocket", [188, 226, 40, 8], [114.66, 114.92, 115.43]),
+      ],
+      "black": [
+        ("face left", [136, 700, 16, 16], [77.26, 77.26, 78.26]),
+        ("face right", [1250, 700, 16, 16], [52.02, 52.02, 52.96]),
+        ("face lower right", [1240, 1150, 16, 16], [42.75, 42.75, 43.75]),
+        ("knob ring", [1072, 1104, 16, 16], [35.29, 36.92, 40.23]),
+        ("LCD edge", [1248, 500, 8, 64], [59.17, 59.17, 59.92]),
+        ("key pocket", [188, 226, 40, 8], [47.47, 47.98, 49.37]),
+      ],
+    ]
+    for theme in TEShellScene.themes {
+      let scene = try TEShellScene.bundled(theme)
+      let img = try r.render(scene)
+      for area in try XCTUnwrap(areas[theme]) {
+        let (x, y, w, h) = (area.box[0], area.box[1], area.box[2], area.box[3])
+        var sum = [0.0, 0.0, 0.0]
+        for row in y..<(y + h) {
+          for column in x..<(x + w) {
+            let p = img.pixel(column, row)
+            sum[0] += Double(p.r); sum[1] += Double(p.g); sum[2] += Double(p.b)
+          }
+        }
+        for channel in 0..<3 {
+          XCTAssertEqual(sum[channel] / Double(w * h), area.mean[channel], accuracy: 1.5, "\(theme) \(area.name) channel \(channel)")
+        }
+      }
+      var uniforms = scene.uniforms
+      uniforms["uMetal"] = [0, 0, 0, 0]
+      let plain = try r.render(TEShellScene(theme: scene.theme, source: scene.source, browser: scene.browser, size: scene.size,
+                                            pixels: scene.pixels, dpr: scene.dpr, uniforms: uniforms, params: scene.params))
+      XCTAssertEqual(plain.pixel(plain.width / 2, plain.height / 2).a, 255, "\(theme): the D26 plate still draws")
+      XCTAssertNotEqual(plain.rgba, img.rgba, theme)
+    }
+  }
+
   func testOverrideChangesOnlyItsParameter() throws {
     let s = try TEShellScene.bundled("silver")
     let base = try TEShellParams.pack(s.params)
