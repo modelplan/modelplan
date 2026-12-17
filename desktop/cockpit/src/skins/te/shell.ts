@@ -18,6 +18,7 @@ import { armTapeReturn, resetTape, wireTape } from './tape-input.js';
 import { mountTETour } from './tour.js';
 import { pendingTools } from './overlays/consent.js';
 import { countedDay, nextUsageDeadline } from './usage.js';
+import { keepWhereScroll } from './where.js';
 
 export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm, port?: HardwarePort) {
   const c = createTE(root, actions, form);
@@ -27,7 +28,9 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, form: TEForm
   function repaint(reportDeadline = true) {
     c.root.toggleAttribute('data-alerts-open', c.alerts);
     inputOwnerChanged();
+    const restoreWhereScroll = keepWhereScroll(c.top);
     refresh(c, countedDay(c.model?.data.calculatedOn));
+    restoreWhereScroll();
     const nextWhereDeadline = wherePage.nextDeadline?.(c) ?? Infinity;
     const deadlineChanged = nextWhereDeadline !== whereDeadline;
     whereDeadline = nextWhereDeadline;
