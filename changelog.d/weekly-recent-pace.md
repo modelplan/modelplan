@@ -1,1 +1,0 @@
-Weekly quota notices also report when the recent pace would use up the window more than a day before reset and the last three hours were faster than the pace needed to last. The first qualifying pace warning is shared across the prompt hook and status line for each weekly cycle.

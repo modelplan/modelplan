@@ -1,1 +1,0 @@
-The top key of Glance now shows its mark before the word, as in the design, and says Expand in both states: a window with a small window inside when the Full Panel is closed, a window with a title bar when the Full Panel is open elsewhere. The trailing arrow is gone.
