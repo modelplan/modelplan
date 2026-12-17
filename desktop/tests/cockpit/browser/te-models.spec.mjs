@@ -1395,7 +1395,8 @@ test('macrevd-1896-5: the selected flat name fits in both languages and finishes
               box.x + box.width <= bounds.width && box.y + box.height <= bounds.height,
             overlaps: [...svg.querySelectorAll('text')].filter(other => other !== node && intersects(other))
               .map(other => other.textContent),
-            visible: node.textContent,
+            visible: [...node.childNodes].filter(child => child.nodeType === Node.TEXT_NODE)
+              .map(child => child.textContent).join(''),
           };
         });
         expect.soft(geometry.inside, context).toBe(true);
@@ -1404,6 +1405,7 @@ test('macrevd-1896-5: the selected flat name fits in both languages and finishes
         if (length === 60 && locale === 'zh-CN') {
           expect.soft(geometry.visible, context).toMatch(/^.+…$/u);
           expect.soft(name.startsWith(geometry.visible.slice(0, -1)), context).toBe(true);
+          await expect.soft(label.locator('title'), context).toHaveText(name);
         }
       }
     }
