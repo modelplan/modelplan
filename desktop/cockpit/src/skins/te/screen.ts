@@ -19,7 +19,7 @@ import { sameLocalDay } from './usage.js';
 export function refresh(c: TE, deliveredAt: number) {
   if (!c.appearance) return;
   const now = c.model?.now ?? Date.now();
-  c.rows = c.model ? quotaRows(c.model.data, now, c.managedSubscriptions) : [];
+  c.rows = c.model ? quotaRows(c.model.data, now, c.managedSubscriptions, c.glance) : [];
   const selected = c.rows.find(row => row.id === c.scope);
   if (c.managedSubscriptions && c.model && !selected) {
     // Only a real scope change ends a held knob gesture; All staying All is not one.
@@ -136,6 +136,15 @@ export function fitQuotaConclusion(c: TE) {
   if (c.glance) { fitGlanceConclusion(c.lower); return; }
   const heading = c.lower.querySelector<HTMLElement>('.te-quota-conclusion');
   if (!heading) return;
+  const runOut = heading.querySelector<HTMLElement>('[data-role=deck-run-out]');
+  if (runOut) {
+    runOut.textContent = runOut.title;
+    const name = heading.querySelector('b');
+    if (heading.scrollWidth > heading.clientWidth || (name && name.scrollWidth > name.clientWidth)) {
+      runOut.textContent = runOut.dataset.compact!;
+    }
+    return;
+  }
   const preview = c.lower.querySelector<HTMLElement>('.te-tape-preview');
   heading.style.marginInlineEnd = preview ? `${preview.offsetWidth + 5}px` : '';
   if (!heading.dataset.availableNames) return;

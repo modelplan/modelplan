@@ -183,7 +183,7 @@ test('D712 Where uses effort codes, duration, vendor marks, compact token units 
   await expect(projects.locator('li small')).toHaveText('1 session');
 });
 
-test('MP1707-2: the Where midnight tick clears both Today lists until the next delivery', async ({ page }) => {
+test('MP1707-2 + Q20: the Where midnight tick clears both Today lists, with the new-day sentence, until the next delivery', async ({ page }) => {
   const beforeMidnight = new Date('2026-11-04T23:59:00Z');
   const midnight = new Date('2026-11-05T00:00:00Z');
   await page.setViewportSize({ width: 580, height: 528 });
@@ -202,15 +202,17 @@ test('MP1707-2: the Where midnight tick clears both Today lists until the next d
   await expect(projects.locator('h2 small')).toHaveText('Today · 2 sessions');
 
   expect(await receive('tick', { nowUnixMs: String(+midnight), reason: 'deadline' })).toBe(true);
-  await expect(sessions).toContainText('No sessions recorded');
-  await expect(projects).toContainText('No projects recorded');
+  await expect(sessions).toContainText('Nothing recorded today yet');
+  await expect(projects).toContainText('Nothing recorded today yet');
   await expect(projects.locator('h2 small')).toHaveText('Today · 0 sessions');
 
   // AUD-02: the kept reply, drawn again on the new day, is still yesterday's; so is one that does not say its day.
   await page.clock.setFixedTime(midnight);
   for (const calculatedOn of ['2026-11-04', undefined]) {
     expect(await receive('display', { data: { ...usageData(), calculatedOn } })).toBe(true);
-    await expect(sessions).toContainText('No sessions recorded');
+    // D895 Q20/B1: both lists still show the full new-day sentence until a current reply arrives.
+    await expect(sessions).toHaveText('Nothing recorded today yet');
+    await expect(projects.getByText('Nothing recorded today yet', { exact: true })).toBeVisible();
     await expect(projects.locator('h2 small')).toHaveText('Today · 0 sessions');
   }
 

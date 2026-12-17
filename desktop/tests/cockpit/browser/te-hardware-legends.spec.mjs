@@ -126,17 +126,16 @@ test('native tour sends every page highlight and keeps populated model faces', a
   const visibility = visible => receive('visibility', { visible, occluded: false, key: visible });
   await show();
   const border = page.locator('.te-tour-border');
-  await expect(border).toBeHidden();
-  const rectangles = [null, [14, 46, 88, 370], [14, 414, 340, 52], [430, 404, 150, 124], [104, 344, 460, 70], [478, 14, 88, 36]];
-  for (const [step, coordinates] of rectangles.entries()) {
-    if (step === 1) await page.locator('[data-tour=next]').click();
-    else if (step) await page.keyboard.press('ArrowRight');
+  const rectangles = [[14, 46, 88, 370], [14, 414, 340, 52], [430, 404, 150, 124], [104, 344, 460, 70], [478, 14, 88, 36]];
+  for (const [index, coordinates] of rectangles.entries()) {
+    const step = index + 1;
+    if (step === 2) await page.locator('[data-tour=next]').click();
+    else if (step > 2) await page.keyboard.press('ArrowRight');
     const current = await frame();
-    const rect = coordinates && Object.fromEntries(['x', 'y', 'width', 'height'].map((key, index) => [key, coordinates[index]]));
-    expect(current.tour).toEqual({ step, lockReason: 'Locked during the tour', ...(rect ? { rect } : {}) });
-    if (coordinates) {
-      expect(await border.evaluate(node => ['left', 'top', 'width', 'height'].map(key => parseFloat(node.style[key])))).toEqual(coordinates);
-    }
+    const rect = Object.fromEntries(['x', 'y', 'width', 'height'].map((key, at) => [key, coordinates[at]]));
+    // The native shell refuses a step without its spot, so every step it gets has one.
+    expect(current.tour).toEqual({ step, lockReason: 'Locked during the tour', rect });
+    expect(await border.evaluate(node => ['left', 'top', 'width', 'height'].map(key => parseFloat(node.style[key])))).toEqual(coordinates);
     expect(modelLegends(current)).toEqual(modelLegends(original));
     expect(modelLamps(current)).toEqual(modelLamps(original));
     expect(current.disabled.filter(({ partId }) => modelPart(partId))).toEqual([]);
@@ -147,7 +146,7 @@ test('native tour sends every page highlight and keeps populated model faces', a
   await visibility(false);
   expect((await frame()).tour).toBeUndefined();
   await visibility(true);
-  expect((await frame()).tour).toMatchObject({ step: 0 });
+  expect((await frame()).tour).toMatchObject({ step: 1 });
   const { context, viewRevision } = await frame();
   await receive('hardware', { visible: true, occluded: false, key: true, input: { context, viewRevision,
     event: { kind: 'key', key: 'Escape', code: 'Escape', modifiers: [], isRepeat: false } } });

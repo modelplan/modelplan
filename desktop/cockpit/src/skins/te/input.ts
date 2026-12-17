@@ -86,7 +86,8 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     return;
   }
   else if (action === 'all' || action === 'next') {
-    resetTape(c);
+    // Q18: paging leaves a time being previewed where it is (TS §9 lists no path that ends a preview by paging).
+    if (action === 'next') c.gap = null; else resetTape(c);
     c.scope = 'all';
     if (!c.glance) c.actions.action('scopeSelect', 'all');
     c.preview = null; c.more = false; c.alerts = false; c.modelID = '';
