@@ -242,8 +242,9 @@ export function allCodexThreadsResolved({ reviewComments = [], threads }) {
 // The read: false on any partial or failed read (fail closed).
 export async function codexThreadsResolved({ gh, repo, number }) {
   try {
-    const reviewComments = await gh.all(`/pulls/${number}/comments`);
-    return Array.isArray(reviewComments) && allCodexThreadsResolved({ reviewComments, threads: await readThreads(gh, repo, number) });
+    // gh.all would drop the completeness flag: a finding on an unread page must not count as resolved.
+    const { items: reviewComments, complete } = await gh.pages(`/pulls/${number}/comments`, null, 3000);
+    return complete && allCodexThreadsResolved({ reviewComments, threads: await readThreads(gh, repo, number) });
   } catch { return false; }
 }
 
