@@ -560,7 +560,7 @@ for (const theme of ['day', 'night']) {
     const names = /ModelPlan|Claude Code|Claude|Codex|Cursor|Gemini CLI|Alpha|Bravo|Workshop|API|token|XH|MAX|Esc|Enter|\bwork\b|codex|claude|cursor|gemini/g;
     for (const { words, cut } of found) {
       expect(words.replace(names, '').match(/(?<![A-Za-z])[A-Za-z]{2,}(?![A-Za-z])/g) ?? [], words).toEqual([]);
-      // The Usage row name "Claude Code" is cut today (filed as a defect); every other word must be whole.
+      // The Usage row name "Claude Code" is cut today (#2032); every other word must be whole.
       expect(cut.filter(text => text !== 'usage row name: Claude Code')).toEqual([]);
     }
   });
