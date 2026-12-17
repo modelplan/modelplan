@@ -326,7 +326,7 @@ test('a replayed sequence neither presses twice nor changes the state', async ({
   const packet = event => send('hardware', {
     visible: true, occluded: false, key: true, input: { context, viewRevision, event },
   });
-  const deliver = raw => page.evaluate(message => window.receive(message), raw);
+  const deliver = raw => page.evaluate(message => window.receive(message) === true, raw);
   const take = async event => {
     const raw = packet(event);
     expect(await deliver(raw), event.kind).toBe(true);
