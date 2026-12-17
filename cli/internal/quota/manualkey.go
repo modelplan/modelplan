@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
@@ -139,6 +140,44 @@ func loadManualKeyChecked(dir, provider string) (ManualKey, bool, error) {
 func ManualKeyPresent(dir, provider string) bool {
 	_, ok := loadManualKey(dir, provider)
 	return ok
+}
+
+type zaiManualKeyVerdict struct {
+	revision string
+	present  bool
+}
+
+var zaiManualKeyVerdicts sync.Map // cache directory -> zaiManualKeyVerdict
+
+// projectZaiManualKeyPresent records only the presence verdict for the exact file revision
+// inspected by quota selection. Activity observers can use it without reading any key.
+func projectZaiManualKeyPresent(dir string) bool {
+	path := ManualKeyPath(dir)
+	revision := readerFileRevision(path)
+	_, present, err := loadManualKeyChecked(dir, "zai")
+	if err == nil && revision != "" && readerFileRevision(path) == revision {
+		zaiManualKeyVerdicts.Store(dir, zaiManualKeyVerdict{revision: revision, present: present})
+	}
+	return present
+}
+
+// zaiManualKeyMayBePresent holds back sign-in attribution while an existing key file is
+// unclassified or has changed. An absent file cannot supply a pasted key.
+func zaiManualKeyMayBePresent(dir string) bool {
+	if dir == "" {
+		return false
+	}
+	path := ManualKeyPath(dir)
+	if _, err := os.Lstat(path); os.IsNotExist(err) {
+		return false
+	}
+	if value, ok := zaiManualKeyVerdicts.Load(dir); ok {
+		verdict := value.(zaiManualKeyVerdict)
+		if verdict.revision == readerFileRevision(path) {
+			return verdict.present
+		}
+	}
+	return true
 }
 
 // ManualKeyRegion: the stored region name ("global" or "china") for provider, "" when none.

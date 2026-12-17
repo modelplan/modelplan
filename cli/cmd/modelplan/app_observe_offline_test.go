@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"go/ast"
 	"go/parser"
@@ -16,17 +17,18 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/logindex"
 	"github.com/modelplan/modelplan/cli/internal/store"
 )
 
-// The only reader package calls the two background observers may reach. Each reads a session log
-// or a file ModelPlan wrote; none opens a credential or a connection.
+// The only quota calls the two background observers may reach. They use session logs, ModelPlan
+// cache and settings, and the local endpoint evidence described below.
 var observerQuotaCalls = map[string]bool{
 	"Background": true, "ClaudeSubscription": true, "CodexHome": true, "CodexSubscription": true,
 	"RecentRollouts": true, "RecentRolloutsIn": true, "ThreadOrigin": true, "ZCodeSubscription": true,
-	// ZCodeSubscription plus the endpoint of ZCode's main model from its CLI config.json, never a
-	// key (b11-owner-4).
-	"ZCodeActivity": true,
+	// Cached ZCode account and route evidence plus the consented CLI main-model endpoint.
+	"ZCodeActivityAttribution": true,
 	// Metadata only: the confinement check right before a rollout is read (D397).
 	"ConfinedRollouts": true,
 }
@@ -128,19 +130,20 @@ func (c *countingTransport) RoundTrip(*http.Request) (*http.Response, error) {
 
 // A run with every tool's login present and every credential command trapped.
 func TestObserveForAppRunMakesNoRequestAndStartsNoCommand(t *testing.T) {
-	home := setupQueryHome(t)
+	base := time.Now().UTC().Add(time.Minute)
+	home, cache, put := b11RouteHome(t, "zcode.provider_file_key", "global", base)
 	for path, body := range map[string]string{
-		".codex/auth.json":               `{"tokens":{"access_token":"canary"}}`,
-		".claude/.credentials.json":      `{"claudeAiOauth":{"accessToken":"canary"}}`,
-		".zcode/v2/provider_config.json": `{"schemaVersion":1}`,
+		".codex/auth.json":          `{"tokens":{"access_token":"canary"}}`,
+		".claude/.credentials.json": `{"claudeAiOauth":{"accessToken":"canary"}}`,
 	} {
 		file := filepath.Join(home, path)
-		if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		put(file, body)
+	}
+	log := filepath.Join(home, ".zcode", "cli", "log", "offline.jsonl")
+	put(log,
+		`{"timestamp":`+strconv.Quote(base.Format(time.RFC3339Nano))+`,"event":"turn.started","sessionId":"offline","turnId":"turn"}`+"\n")
+	if err := os.Chtimes(log, base, base); err != nil {
+		t.Fatal(err)
 	}
 	bin, marker := t.TempDir(), filepath.Join(t.TempDir(), "started")
 	for _, name := range []string{"security", "codex", "claude", "zcode", "gh"} {
@@ -158,7 +161,12 @@ func TestObserveForAppRunMakesNoRequestAndStartsNoCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	observeForApp(st)(time.Now())
+	now := base.Add(time.Second)
+	observeForApp(st)(now)
+	if activity := appActivity(cache)(context.Background(), consent.Capture(), logindex.Ticket{}, now); len(activity) != 1 ||
+		activity[0].ToolID != "zai" || activity[0].SubscriptionRef != b11Ref {
+		t.Fatalf("verified ZCode activity = %+v", activity)
+	}
 	if transport.calls.Load() != 0 {
 		t.Fatalf("requests = %d", transport.calls.Load())
 	}

@@ -57,34 +57,42 @@ func (s Style) weeklyNotice(n advise.QuotaNotice) string {
 	return fmt.Sprintf("%s；%s后重置。", head, s.noticeDur(n.ResetsIn))
 }
 
-// paceKey is the label key for a window's pace: a window the evaluator calls on track says so only
-// when it holds to its reset at the pace so far; while that pace is unknown, or would not last, the
-// line states that instead.
+// paceKey describes a cycle's average pace in the pulled view. A recent
+// burst still has its own countdown, even when it made the engine pace tight.
 func paceKey(x quota.Window) string {
-	if x.Pace != "on_track" {
+	if x.Pace != "on_track" && (x.Pace != "tight" || x.ResetsAt == nil || x.RunsOutInMinutes == nil) {
 		return x.Pace
 	}
 	switch lasts, known := x.LastsToReset(); {
 	case !known:
 		return "on_track_unclear"
 	case !lasts:
+		if x.Pace == "tight" {
+			return "tight"
+		}
 		return "on_track_over"
 	}
-	return x.Pace
+	return "on_track"
 }
 
-// headroomKey is the verdict key for an account: "normal" (on pace) is said only when the deciding
-// window holds to its reset at the pace so far.
+// headroomKey uses the same average-pace verdict as the deciding window.
 func headroomKey(a quota.Account) string {
-	if a.Headroom != "normal" {
+	enginePace := map[string]string{"normal": "on_track", "conserve": "tight"}[a.Headroom]
+	if enginePace == "" {
 		return a.Headroom
 	}
 	for i := range a.Windows {
-		x := a.Windows[i]
-		if x.Kind == a.Deciding && a.InPool(&x) && x.Pace == "on_track" {
-			if k := paceKey(x); k != "on_track" {
-				return "normal_" + strings.TrimPrefix(k, "on_track_")
+		x := &a.Windows[i]
+		if x.Kind == a.Deciding && a.InPool(x) && x.Pace == enginePace {
+			switch paceKey(*x) {
+			case "on_track":
+				return "normal"
+			case "on_track_unclear":
+				return "normal_unclear"
+			case "on_track_over":
+				return "normal_over"
 			}
+			break
 		}
 	}
 	return a.Headroom
@@ -167,7 +175,7 @@ var quotaZH = quotaText{
 	RecentThread: "最近本机会话，不一定是当前对话",
 	Requests:     "请求",
 	Over:         "超出",
-	Title:        "额度", Observed: "观测于", Stale: "读数较旧", Reset: "重置", Remaining: "剩", Projected: "按当前速度重置时用到", None: "没有可读的本机额度。",
+	Title:        "额度", Observed: "观测于", Stale: "读数较旧", Reset: "重置", Remaining: "剩", Projected: "按目前的平均速度重置时用到", None: "没有可读的本机额度。",
 	StaleCodex:        "（modelplan quota --refresh-account 可刷新）",
 	RefreshTooSoon:    "Codex 读数刚问过，%s后才能再问；上面是已有读数。",
 	RefreshFailed:     "Codex 读数没有刷新%s；上面是已有读数。",
@@ -176,7 +184,7 @@ var quotaZH = quotaText{
 	ConsentNewer:      "授权记录由更新版本的 ModelPlan 写入，这个 CLI 读不了，所以没有读取额度。请更新插件或 CLI。",
 	Kinds:             map[string]string{"five_hour": "5小时", "weekly": "每周", "monthly": "每月", "spend": "限额", "full": "完整", "unknown": "窗口"},
 	Source:            map[string]string{"claude-code": "Claude Code", "codex": "Codex", "user": "手填"},
-	Headroom:          map[string]string{"spend": "额度有余量：按现在的速度重置前用不完，可以升档或换更强的模型，直到用量追上时间", "normal": "额度正常：按 ★ 推荐档用，不必节省", "conserve": "额度偏紧：保持 ★ 或降一档", "exhausted": "额度已用完：等重置或换用其他套餐", "unknown": "额度未知", "normal_unclear": "额度速度未明：窗口刚开始，还无法判断能否撑到重置", "normal_over": "按目前的速度，额度可能撑不到重置"},
+	Headroom:          map[string]string{"spend": "额度有余量：按现在的速度重置前用不完，可以升档或换更强的模型，直到用量追上时间", "normal": "额度正常：按 ★ 推荐档用，不必节省", "conserve": "额度偏紧：保持 ★ 或降一档", "exhausted": "额度已用完：等重置或换用其他套餐", "unknown": "额度未知", "normal_unclear": "额度速度未明：窗口刚开始，还无法判断能否撑到重置", "normal_over": "按目前的平均速度，额度可能撑不到重置"},
 	Pace:              map[string]string{"surplus": "有余量", "on_track": "正常", "on_track_unclear": "速度未明", "on_track_over": "可能撑不到重置", "tight": "偏紧", "exhausted": "用完", "full": "已满 · 可超额", "reset_passed": "已过重置，等待读数", "unknown": "—"},
 	Day:               "天", Hour: "时", Min: "分",
 	RunsOut: "按最近的用量约 %s后用完", RunsOutShort: "≈%s用完",
@@ -188,7 +196,7 @@ var quotaEN = quotaText{
 	RecentThread: "latest local thread, may not be this one",
 	Requests:     "requests",
 	Over:         "over",
-	Title:        "Quota", Observed: "observed", Stale: "old reading", Reset: "resets", Remaining: "left", Projected: "at this pace, used by reset", None: "No local quota readings.",
+	Title:        "Quota", Observed: "observed", Stale: "old reading", Reset: "resets", Remaining: "left", Projected: "at the average pace so far, used by reset", None: "No local quota readings.",
 	StaleCodex:        "(modelplan quota --refresh-account refreshes it)",
 	RefreshTooSoon:    "Codex was asked moments ago; it can be asked again in %s. Figures above are the existing reading.",
 	RefreshFailed:     "The Codex reading was not refreshed%s. Figures above are the existing reading.",
@@ -197,7 +205,7 @@ var quotaEN = quotaText{
 	ConsentNewer:      "A newer ModelPlan wrote the consent record and this CLI cannot read it, so no quota was read. Update the plugin or the CLI.",
 	Kinds:             map[string]string{"five_hour": "5h", "weekly": "week", "monthly": "month", "spend": "spend", "full": "full", "unknown": "window"},
 	Source:            map[string]string{"claude-code": "Claude Code", "codex": "Codex", "user": "manual"},
-	Headroom:          map[string]string{"spend": "Room to spare: at this pace it resets unused; step up the effort or use the stronger model until usage catches up", "normal": "On pace: use the ★ effort, no need to save", "conserve": "Tight: stay at ★ or step down", "exhausted": "Exhausted: wait for the reset or use another plan", "unknown": "Quota unknown", "normal_unclear": "Pace unclear: too early in the window to tell whether it lasts to the reset", "normal_over": "At the pace so far the window may not last to the reset"},
+	Headroom:          map[string]string{"spend": "Room to spare: at this pace it resets unused; step up the effort or use the stronger model until usage catches up", "normal": "On pace: use the ★ effort, no need to save", "conserve": "Tight: stay at ★ or step down", "exhausted": "Exhausted: wait for the reset or use another plan", "unknown": "Quota unknown", "normal_unclear": "Pace unclear: too early in the window to tell whether it lasts to the reset", "normal_over": "At the average pace so far the window may not last to the reset"},
 	Pace:              map[string]string{"surplus": "surplus", "on_track": "on track", "on_track_unclear": "pace unclear", "on_track_over": "may not last", "tight": "tight", "exhausted": "exhausted", "full": "full · overage allowed", "reset_passed": "reset passed; awaiting reading", "unknown": "—"},
 	Day:               "d", Hour: "h", Min: "m",
 	RunsOut: "at the recent rate, used up in %s", RunsOutShort: "out ~%s",
@@ -302,7 +310,8 @@ func (s Style) Quota(w io.Writer, r quota.Report) {
 			if x.Kind == "spend" && x.UsedUSD != nil && x.LimitUSD == nil && x.UsedPercent == nil {
 				line = fmt.Sprintf("  %s %s", kind, s.c(hi, fmt.Sprintf("$%.2f", *x.UsedUSD)))
 			} else {
-				line = fmt.Sprintf("  %s %s %s  %s  %s  %s", pad(kind, 8), s.c(s.paceColour(x.Pace), bar(frac, 10)), s.c(hi, pad(used, 5)), s.c(dim, pad(left, 9)), s.c(tcyan, pad(reset, 10)), s.c(s.paceColour(x.Pace), q.Pace[paceKey(x)]))
+				pace := paceKey(x)
+				line = fmt.Sprintf("  %s %s %s  %s  %s  %s", pad(kind, 8), s.c(s.paceColour(pace), bar(frac, 10)), s.c(hi, pad(used, 5)), s.c(dim, pad(left, 9)), s.c(tcyan, pad(reset, 10)), s.c(s.paceColour(pace), q.Pace[pace]))
 			}
 			if x.Stale && !a.Stale {
 				line += " " + s.c(warn, q.Stale)
@@ -349,14 +358,15 @@ func (s Style) Quota(w io.Writer, r quota.Report) {
 			}
 			fmt.Fprintln(w, line)
 		}
-		verdict := q.Headroom[headroomKey(a)]
+		headroom := headroomKey(a)
+		verdict := q.Headroom[headroom]
 		if a.Headroom == "exhausted" && a.Credits != nil {
 			verdict = q.OnCredits
 		}
 		if a.Pool != "" {
 			verdict = LimitName(a.SafeLimit(a.Pool)) + " · " + verdict // the allowance the verdict is about
 		}
-		fmt.Fprintf(w, "  %s %s\n", s.c(dim, "→"), s.c(s.paceColour(map[string]string{"spend": "surplus", "conserve": "tight", "exhausted": "exhausted"}[a.Headroom]), verdict))
+		fmt.Fprintf(w, "  %s %s\n", s.c(dim, "→"), s.c(s.paceColour(map[string]string{"spend": "surplus", "conserve": "tight", "exhausted": "exhausted"}[headroom]), verdict))
 	}
 	if f := r.Refresh; f != nil {
 		line := ""

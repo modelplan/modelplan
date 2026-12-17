@@ -152,6 +152,7 @@ func askKiroOnce(ctx context.Context, bin string, args []string, initialized *bo
 		}
 		return nil, codeError("runtime_missing", "kiro-cli did not start")
 	}
+	markReadingDispatched(ctx)
 	go func() { _, _ = io.Copy(stderr, stderrPipe); close(stderrDone) }()
 	// closedError names a rejected --agent-engine flag when the CLI printed that before it went away. The CLI's
 	// stderr drains on its own goroutine, so give it a moment to finish instead of racing the closed pipe.

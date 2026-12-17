@@ -12,6 +12,7 @@
 
 import { bindGroup, bindPr, parseVisualChange, reportOnlyVisual, skinSplit, visualAccepted, visualState } from "./visual.mjs";
 import ciChecks from "../ci-ok/checks.json" with { type: "json" };
+import { HOSTED_RETRY_WORKFLOWS, HOSTED_WAIT, hostedRetryStop } from "./hosted-retry.mjs";
 import referenceMap from "./reference-map.json" with { type: "json" };
 import reviewRouting from "./review-routing.json" with { type: "json" };
 import { PORT_CITATION_LIMIT, symbolsDeclared } from "./port-refs.mjs";
@@ -51,6 +52,7 @@ export const QUEUE_WORKFLOWS = Object.freeze([
   ".github/workflows/u7-credential-agent.yml", ".github/workflows/u7-helper-producer.yml",
   ".github/workflows/verification-pointer-helper.yml",
 ]);
+export const RETRY_WORKFLOWS = Object.freeze([...QUEUE_WORKFLOWS, ...HOSTED_RETRY_WORKFLOWS]);
 const SHA = /^[0-9a-f]{40}$/;
 
 export const PENDING = "pending";
@@ -292,11 +294,13 @@ const ledgerUiOnly = (paths) => ledgerUiOnlyWith(reviewRouting, paths);
 // D870 (owner 12-15): vars.LOCAL_REVIEW_SCOPE decides which PRs also need a local Sol verdict at the exact head, besides the connector:
 // "product" (the default, also for unknown values) asks for Sol on every PR needing a review.
 // "sensitive" asks for Sol only for sensitive changes. "off" selects the connector for every head.
+// The 2026-12-17 scope ruling limits "minimal" to product source in the existing consent, privacy and credential areas.
 // A function default of null (no scope) is the pre-D870 behaviour; the workflows pass the parsed variable.
-// reviewNeeds: the one table behind LOCAL_REVIEW_SCOPE. scope x (needs a review, sensitive, docs/generated-only). "both": a clean
+// reviewNeeds: the one table behind LOCAL_REVIEW_SCOPE. scope x (needs a review, sensitivity, exemption). "both": a clean
 // connector result and a local Sol merge at the exact head. "connector": the connector alone. "legacy": the pre-D870 routes.
-export function reviewNeeds({ scope, sensitive = false, needsReview = true, exempt = false } = {}) {
+export function reviewNeeds({ scope, sensitive = false, minimal = false, needsReview = true, exempt = false } = {}) {
   if (scope === "off") return "connector";
+  if (scope === "minimal") return minimal && needsReview && !exempt ? "both" : "connector";
   if (!scope || exempt || !needsReview) return "legacy";
   if (scope === "product") return "both";
   return scope === "sensitive" && sensitive ? "both" : "legacy";
@@ -380,12 +384,16 @@ export function prReview({ paths = [], labels = [], override = null, ledger = fa
   // after it D663 applies). "legacy": the pre-D870 routes below. localScope null (a caller that passes none) is always legacy.
   if (localScope) {
     const s = sensitiveReview({ files: files ?? [] });
-    const need = reviewNeeds({ scope: localScope, sensitive: s.sensitive, needsReview: route.cls === IMPORTANT || base >= 1 || s.sensitive, exempt: !files?.length || paths.every((p) => LOCAL_EXEMPT.test(p)) });
+    const minimal = localScope === "minimal" && minimalReview(files);
+    const need = reviewNeeds({ scope: localScope, sensitive: s.sensitive, minimal, needsReview: minimal || route.cls === IMPORTANT || base >= 1 || s.sensitive, exempt: !files?.length || paths.every((p) => LOCAL_EXEMPT.test(p)) });
     const floor = Math.max(reviewRouting.importantMinTier, base);
     if (need === "connector") return fallback
       ? { ...d663(route.why), connectorFallback: true }
       : { tier: floor, cls: IMPORTANT, why: `D901: connector decides (${route.why})`, codexDecided: true, connectorOnly: true };
-    if (need === "both") return { tier: floor, cls: IMPORTANT, why: `D870: local Sol decides (${s.sensitive ? s.why : route.why})`, codexDecided: true, localOnly: true, connectorWaived: !!fallback };
+    if (need === "both") {
+      const why = minimal ? "credential or privacy policy source" : s.sensitive ? s.why : route.why;
+      return { tier: floor, cls: IMPORTANT, why: `D870: local Sol decides (${why})`, codexDecided: true, localOnly: true, connectorWaived: !!fallback };
+    }
   }
   if (codexDecides && fallback && route.cls === IMPORTANT) return d663(route.why);
   if (codexDecides && Array.isArray(files)) {
@@ -419,6 +427,27 @@ const SENSITIVE_PATH = [
   { area: "reader-seam", re: /^cli\/internal\/readers\/[^/]*transport[^/]*\.go$|^cli\/internal\/appserver\/wire\/[^/]*\.go$/i },
   { area: "ci-trust", re: /(^|\/)trusted-mac\.yml$|runner[-_ ]?groups?/i, not: /\.md$/i },
 ];
+// Select product source from the credential, consent and privacy patterns already used by sensitiveReview.
+const MINIMAL_SOURCE = /^(cli\/|clients\/swift\/|desktop\/(native|cockpit)\/|reader\/|codex\/|claude-code\/).+\.(go|swift|[mc]?[jt]sx?)$/i;
+const MINIMAL_EXCLUDES = [
+  /(^|\/)(docs?|scripts|tools|verification|testdata|fixtures?|strings|locales|l10n|i18n|prototype|study)([\/._-]|$)/i,
+  /[-_]pin[^/]*$|(^|\/)(Package\.swift|[^/]+\.(generated|bundle)\.[^/]+)$/i,
+  /(^|\/)(ui|design)-tokens\.[^/]+$/i,
+  /^desktop\/cockpit\/src\/skins\/[^/]+\/overlays\/|(?:View|Presentation|Preview|Text|Copy|Layout|BuildSigning|Marks)\.swift$/i,
+  /^cli\/internal\/readers\/[^/]*transport[^/]*\.go$|^cli\/internal\/appserver\/wire\/(?!redact\.go$)/i,
+];
+const MINIMAL_AREAS = [
+  ...ROUTING_AREAS.filter(({ area }) => SENSITIVE_AREAS.has(area)),
+  ...SENSITIVE_PATH.filter(({ area }) => SENSITIVE_AREAS.has(area) || area === "privacy/consent"),
+];
+function minimalReview(files) {
+  return !!files?.length && files.length < FILE_LIST_LIMIT && prPaths(files).some((path) =>
+    MINIMAL_SOURCE.test(path) && !TEST_RE.test(path) && !LOCAL_EXEMPT.test(path) && !MINIMAL_EXCLUDES.some((re) => re.test(path)) &&
+    MINIMAL_AREAS.some(({ re, not }) => re.test(path) && !not?.test(path)));
+}
+export const connectorReviewScope = (scope, files) =>
+  scope === "off" || scope === "minimal" && reviewNeeds({ scope, minimal: minimalReview(files) }) === "connector";
+
 const CI_FILE = /^\.github\/(workflows|actions)\/|^scripts\/(merge-gates|pr-review|mac-compile)\//;
 const CI_TRUST_LINE = /\bpermissions\s*:|^\s*[a-z][a-z-]*\s*:\s*['"]?(read|write|none)['"]?\s*(#.*)?$|\benvironments?\s*:|\bid-token\b|\bsecrets\b|\bGH_TOKEN\b|runner[-_ ]?groups?|self-hosted|runs-on\s*:[^\n]*\bgroup\b|^\s*group\s*:|trusted-mac/i;
 // D567: at the Codex fallback an earlier advisory (ghglm) verdict (posted while the head was IMPORTANT) never becomes binding: the
@@ -1049,13 +1078,14 @@ import { TRAIN, builtInTrainMode, runWithoutTrainLegs, trainBuiltRuns, trainJobI
 // runs: Actions workflow runs whose head_sha is the commit. A head sha is not unique to us: a fork can open a PR
 // with the same head and produce its own runs, which the head_sha listing returns too. So only runs that
 // `scope` accepts count (prRunScope / queueRunScope below), and of those only the newest run per workflow, so a
-// superseded or re-triggered run never blocks. A run GitHub rejected at parse time (startup_failure) has no
-// jobs and is caught here too, and so is a cancelled run (a job past its timeout cancels the whole run): when
-// it is the newest run for the head, the head fails rather than waiting. statuses: commit statuses at the
-// commit other than our own context.
+// superseded or re-triggered run never blocks. A cancelled duplicate yields to a run of the same workflow,
+// head and event that finished or is still running. A lone cancellation or startup_failure still reaches CI.
+// statuses: commit statuses at the commit other than our own context.
 const OK_CONCLUSIONS = new Set(["success", "skipped", "neutral"]);
 export function latestRuns(runs, scope = () => true) {
-  const by = new Map();
+  const workflows = new Map();
+  const newer = (run, prev) => !prev || run.id > prev.id
+    || (run.id === prev.id && (run.run_attempt ?? 1) > (prev.run_attempt ?? 1));
   for (const r of runs) {
     const path = String(r.path ?? "").split("@")[0];
     // Both gates run their main-branch rules and share the report-only workflow list.
@@ -1063,10 +1093,23 @@ export function latestRuns(runs, scope = () => true) {
     // action_required: GitHub holds the run for approval (a bot-opened or fork PR) and never executes it, so it
     // proves nothing and must not displace a real run; with no executed run the workflow stays "waiting to start".
     if (r.status === "completed" && r.conclusion === "action_required") continue;
-    const prev = by.get(r.workflow_id);
-    if (!prev || r.id > prev.id || (r.id === prev.id && (r.run_attempt ?? 1) > (prev.run_attempt ?? 1))) by.set(r.workflow_id, r);
+    const workflow = r.workflow_id ?? path;
+    if (!workflows.has(workflow)) workflows.set(workflow, new Map());
+    const byId = workflows.get(workflow);
+    if (newer(r, byId.get(r.id))) byId.set(r.id, r);
   }
-  return [...by.values()];
+  return [...workflows.values()].map((byId) => {
+    const latest = [...byId.values()].reduce((prev, r) => newer(r, prev) ? r : prev);
+    if (latest.status !== "completed" || latest.conclusion !== "cancelled") return latest;
+    // Keep the newest run's event authoritative when recovering from a duplicate cancellation.
+    let replacement;
+    for (const r of byId.values()) {
+      if (r.head_sha !== latest.head_sha || r.event !== latest.event) continue;
+      if (r.status !== "in_progress" && (r.status !== "completed" || r.conclusion === "cancelled")) continue;
+      if (newer(r, replacement)) replacement = r;
+    }
+    return replacement ?? latest;
+  });
 }
 
 // A PR head's runs: made in this repository (never a fork's run for the same sha) and owned by this PR. A
@@ -1087,26 +1130,35 @@ export function queueRunScope(repo) {
 // macOS legs; they are only reported (`info`). A run without jobs is judged whole, as before.
 // WP7 (macrevc-1480-1): a required workflow that failed on its FIRST attempt is retried once by rerun-once.yml. For RERUN_GRACE_MS after the run
 // finished the gate stays pending instead of publishing the terminal failure that would remove the PR from the queue before the retry starts; the
-// retry's own completion re-evaluates. Past the grace (no retry came) the failure is published as before. Cancelled runs are never retried.
+// retry's own completion re-evaluates. Confirmed capacity misses have their own backoff and do not spend the real-failure retry.
 export const RERUN_GRACE_MS = 10 * 60 * 1000;
-export const rerunPending = (r, now = Date.now()) => r.run_attempt === 1 && r.status === "completed" && r.conclusion === "failure"
-  && QUEUE_WORKFLOWS.includes(r.path) && now - Date.parse(r.updated_at ?? "") < RERUN_GRACE_MS && now >= Date.parse(r.updated_at ?? "");
+export const rerunPending = (r, now = Date.now()) => (r.run_attempt === 1 || r.firstRealAttempt === true) && !r.hostedCapacityOnly && r.status === "completed" && r.conclusion === "failure"
+  && RETRY_WORKFLOWS.includes(r.path) && now - Date.parse(r.updated_at ?? "") < RERUN_GRACE_MS && now >= Date.parse(r.updated_at ?? "");
 // D587 WP1 (queue-mac.mjs): with train = true, every run is judged by its jobs with the train legs (macOS, GUI and their defer
 // waiters) set aside, a non-green run whose jobs were not read is pending, and a required run that ran no job at all fails.
 export function ciState(runs, statuses = [], { required = [ANCHOR_WORKFLOW], scope, hosted = false, train = false, now = Date.now() } = {}) {
   const latest = latestRuns(runs, scope);
   const failed = [], waiting = [], aside = [];
-  let retryGrace = false;
+  let retryGrace = false, hostedWait = false;
   for (const r of latest) {
     if (train && required.includes(r.path) && r.status === "completed" && ["skipped", "neutral"].includes(r.conclusion)) {
       failed.push(`${r.name} ${r.conclusion} (a required queue run that ran no job)`);
       continue;
     }
     const v = train ? runWithoutTrainLegs(r) : hosted ? runWithoutHostedLegs(r) : null;
+    if (r.hostedCapacityOnly && (!v || v.failed.length)) {
+      const stop = hostedRetryStop(r, now);
+      if (stop) failed.push(`hosted Mac infrastructure: ${r.name} had no runner (${stop})`);
+      else {
+        hostedWait = true;
+        waiting.push(r.name);
+      }
+      continue;
+    }
     // Train mode keeps the WP7 retry window for a run whose own Linux jobs failed on attempt 1 (rerun-once.yml retries them).
     if ((!v || (train && v.failed.length)) && rerunPending(r, now)) {
       retryGrace = true;
-      waiting.push(`${r.name} (failed on attempt 1; one automatic retry pending)`);
+      waiting.push(`${r.name} (failed on attempt ${r.run_attempt}; one automatic retry pending)`);
       continue;
     }
     if (v) {
@@ -1128,6 +1180,7 @@ export function ciState(runs, statuses = [], { required = [ANCHOR_WORKFLOW], sco
   if (failed.length) return { state: FAILURE, why: `failed: ${failed.join(", ")}`, info };
   const missing = required.filter((p) => !latest.some((r) => r.path === p));
   if (missing.length) return { state: PENDING, why: `waiting for ${missing.join(", ")} to start`, info };
+  if (hostedWait) return { state: PENDING, why: `${HOSTED_WAIT}: ${waiting.join(", ")}`, info, checksInProgress: true };
   if (waiting.length) return { state: PENDING, why: `running: ${waiting.join(", ")}`, info, checksInProgress: !retryGrace };
   return { state: SUCCESS, why: "checks green", info };
 }
@@ -1208,7 +1261,7 @@ export const highRiskLabel = (labels = []) =>
 // Resolving a finding thread is not an Actions event: it takes effect at the next evaluation of the PR.
 export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, guiMapError = null, ownerGui = null, visual = null, decisionTests = false, portRefs = null, codex = null, codexAutoReview = false, localScope = null, codexDecides = !!codex }) {
   const head = pr.head.sha;
-  const connectorScope = localScope === "off";
+  const connectorScope = connectorReviewScope(localScope, files);
   const highRisk = !connectorScope && codexAutoReview && highRiskLabel(pr.labels);
   const gpt = gptLabelled(pr);
   if (gpt) glmTiers = [];
@@ -1443,7 +1496,7 @@ export function queueCheckState(queueRuns, queueCheckRuns, repo = REPO, { hosted
       continue;
     }
     if (r.check_suite_id == null || rerun && !jobsRead ||
-        completedOnly && (r.status !== "completed" || rerunPending(r, now) || (train || hosted) && !jobsRead)) continue;
+        completedOnly && (r.status !== "completed" || rerunPending(r, now) || r.hostedCapacityOnly || (train || hosted) && !jobsRead)) continue;
     suites.set(r.check_suite_id, rerun ? new Set(r.jobs.map((job) => job.id)) : null);
   }
   const skip = train ? trainJobIds(counted) : hosted ? hostedJobIds(counted) : new Set();
@@ -1758,7 +1811,7 @@ export function queueCommitState({ queueRuns, queueStatuses = [], queueCheckRuns
     if (fired) return { state: FAILURE, why: `timed out (${fired}); ${ci.why}` };
     // a required workflow that never started at all: bounded by the queued cap from the group's first run
     const starts = queueRuns.filter(queueRunScope(repo)).map((r) => Date.parse(r.created_at)).filter(Number.isFinite);
-    if (/^waiting for /.test(ci.why) && starts.length && now - Math.min(...starts) > QUEUED_WAIT_MS) return { state: FAILURE, why: `timed out (queued cap: ${ci.why} for ${mins(now - Math.min(...starts))} min, cap ${mins(QUEUED_WAIT_MS)} min)` };
+    if (/^waiting for .* to start$/.test(ci.why) && starts.length && now - Math.min(...starts) > QUEUED_WAIT_MS) return { state: FAILURE, why: `timed out (queued cap: ${ci.why} for ${mins(now - Math.min(...starts))} min, cap ${mins(QUEUED_WAIT_MS)} min)` };
   }
   return ci;
 }

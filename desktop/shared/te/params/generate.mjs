@@ -13,7 +13,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, '../../../..');
 export const TABLE_FILE = resolve(here, 'params.json');
 export const OUTPUTS = {
-  ts: resolve(here, 'generated/te-params.ts'),
+  ts: resolve(repo, 'desktop/cockpit/generated/te-params.ts'),
   swift: resolve(repo, 'desktop/native/ModelPlanTEShell/Sources/ModelPlanTEShell/Generated/TEDesignParams.swift'),
   scene: resolve(here, 'generated/scene-params.json'),
   ...METAL_SCENE_OUTPUTS,

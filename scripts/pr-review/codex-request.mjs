@@ -13,7 +13,7 @@
 //   PR_INPUT + TRIGGER_SHA: one PR (a ci completion at that head); neither: every open PR into main (the 10-minute sweep).
 import { appendFileSync } from "node:fs";
 import { client, firstCompletedAttempt } from "../merge-gates/github.mjs";
-import { dataSyncProblem, dataSyncRunId, feed, highRiskLabel, isTrusted, parseGlmTiers, parseLocalScope, prRunScope, TRUSTED, verdicts, withoutPreFallbackVerdicts, withoutStaleGlm } from "../merge-gates/rules.mjs";
+import { connectorReviewScope, dataSyncProblem, dataSyncRunId, feed, highRiskLabel, isTrusted, parseGlmTiers, parseLocalScope, prRunScope, TRUSTED, verdicts, withoutPreFallbackVerdicts, withoutStaleGlm } from "../merge-gates/rules.mjs";
 import { closeOutdatedCodexThreads, codexNext, codexState, fallbackBody, readCodexForLoop, readDataSyncEvidence, requestBody, reviewSettled } from "../merge-gates/codex.mjs";
 import { prRoute } from "./sol.mjs";
 import { fallbackNote, requestNote, verdictWatch } from "../merge-gates/review-watch.mjs";
@@ -30,9 +30,8 @@ if (!isTrusted(me)) fail("the comment token does not belong to the trusted accou
 const now = env.CODEX_NOW ? Date.parse(env.CODEX_NOW) : Date.now();
 const runUrl = env.RUN_URL ?? "";
 const autoReview = env.CODEX_AUTO_REVIEW === "on";
-const codexOn = autoReview || env.CODEX_REVIEW_MODE === "on" || env.LOCAL_REVIEW_SCOPE === "off";
+const codexOn = autoReview || env.CODEX_REVIEW_MODE === "on" || ["off", "minimal"].includes(env.LOCAL_REVIEW_SCOPE);
 const localScope = parseLocalScope(env.LOCAL_REVIEW_SCOPE, codexOn);
-const connectorScope = localScope === "off";
 const watchOn = env.VERDICT_WATCH_MODE === "on";
 const reviewerWorkflow = ".github/workflows/pr-review-sol.yml";
 const dispatchReviewer = (n, fallback = {}) => gh.post("/actions/workflows/pr-review-sol.yml/dispatches", {
@@ -44,6 +43,7 @@ async function one(n, triggerSha = "") {
   const head = String(pr?.head?.sha ?? "");
   if (triggerSha && triggerSha !== head) return say(`#${n}: the trigger was for ${triggerSha.slice(0, 8)}, head is ${head.slice(0, 8)}`);
   const [files, comments, reviews] = await Promise.all([gh.all(`/pulls/${n}/files`), gh.all(`/issues/${n}/comments`), gh.all(`/pulls/${n}/reviews`)]);
+  const connectorScope = connectorReviewScope(localScope, files);
   const highRisk = autoReview && highRiskLabel(pr.labels);
   const items = feed(comments, reviews);
   const syncCandidate = (highRisk || connectorScope) && dataSyncRunId(pr);
@@ -134,7 +134,7 @@ if (input) {
   await one(Number(input), String(env.TRIGGER_SHA ?? "").toLowerCase());
 } else {
   const open = await gh.all("/pulls?state=open&base=main", null, 300);
-  for (const p of open.filter((x) => !x.draft && (isTrusted(x.user) && x.user?.id === TRUSTED.id || (connectorScope || autoReview && highRiskLabel(x.labels)) && dataSyncRunId(x)))) {
+  for (const p of open.filter((x) => !x.draft && (isTrusted(x.user) && x.user?.id === TRUSTED.id || (["off", "minimal"].includes(localScope) || autoReview && highRiskLabel(x.labels)) && dataSyncRunId(x)))) {
     try { await one(p.number); } catch (e) { console.error(`codex-request: #${p.number}: ${String(e?.message || e).slice(0, 200)}`); }
   }
 }

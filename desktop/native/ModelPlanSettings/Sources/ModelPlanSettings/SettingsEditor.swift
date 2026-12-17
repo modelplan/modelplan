@@ -22,7 +22,10 @@ public enum TESurfaceEdit: Sendable {
 
     func apply(to preferences: inout SettingsPreferences) {
         switch self {
-        case .appearance(let value): preferences.te.appearance = value
+        case .appearance(let value):
+            preferences.te.appearance = value
+            // Keep an explicit System choice when sparse serialization would otherwise drop the TE object.
+            if preferences.theme != .system { preferences.te.themeCarried = true }
         case .contrast(let value): preferences.te.contrast = value
         case .keySounds(let value): preferences.te.keySounds = value
         case .haptics(let value): preferences.te.haptics = value

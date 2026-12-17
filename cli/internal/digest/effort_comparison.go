@@ -15,6 +15,8 @@ type EffortComparison struct {
 	AbilityDelta *float64
 	// AbilityRelative is AbilityDelta / AbilityBaseline; nil when the baseline is not positive.
 	AbilityRelative *float64
+	// AbilityRatio is AbilityTarget / AbilityBaseline on the same within-model scale.
+	AbilityRatio *float64
 	// AbilityPercent is AbilityRelative as a whole percent, rounded half away from zero.
 	AbilityPercent *int
 	// CostCurrent and CostTarget are the published costs; CostRatio is target / current, nil when current is not positive.
@@ -51,6 +53,10 @@ func CompareEfforts(m *Model, currentID, targetID string) EffortComparison {
 			rel := *delta / *a
 			pct := int(math.Round(rel * 100))
 			c.AbilityRelative, c.AbilityPercent = &rel, &pct
+			ratio := *b / *a
+			if finite(&ratio) {
+				c.AbilityRatio = &ratio
+			}
 		}
 	}
 	c.CostCurrent, c.CostTarget = finiteOrNil(from.Cost), finiteOrNil(to.Cost)
