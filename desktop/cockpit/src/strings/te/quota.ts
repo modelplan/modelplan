@@ -55,7 +55,7 @@ export const teQuotaWords = {
     slowerPace: 'Below even pace',
     fasterPace: 'Above even pace',
     waitForReset: 'Wait for the reset',
-    failedAll: "Can't read the latest quota · the greyed numbers are the last read",
+    failedAll: "Can't read the latest quota · the greyed numbers below are the last read",
     backToNow: 'Back to now',
     tapeEstimate: 'Estimate · only reset times are certain',
     dragHelp: 'Drag to see ahead',

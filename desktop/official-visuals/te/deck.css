@@ -348,7 +348,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck :is(.te-lower,.te-snapshot-lower) p { margin:4px 0 }
 .te-deck :is(.te-top,.te-snapshot-top)[data-usage=true] :is(.te-screen-title,.te-snapshot-screen-title) { height:41px }
 .te-deck :is(.te-top,.te-snapshot-top)[data-usage=true] :is(.te-screen-title,.te-snapshot-screen-title) b { color:var(--te-ink); font:700 11px/1.2 var(--te-font) }
-.te-deck :is(.te-usage-labels,.te-snapshot-usage-labels,.te-usage-row,.te-snapshot-usage-row) { display:grid; grid-template-columns:88px minmax(0,1fr) 84px 80px; gap:8px }
+.te-deck :is(.te-usage-labels,.te-snapshot-usage-labels,.te-usage-row,.te-snapshot-usage-row) { display:grid; grid-template-columns:96px minmax(0,1fr) 84px 80px; gap:8px }
 .te-deck:lang(en) :is(.te-usage-labels,.te-snapshot-usage-labels,.te-usage-row,.te-snapshot-usage-row) { grid-template-columns:88px minmax(0,1fr) 108px 80px }
 .te-deck :is(.te-usage-labels,.te-snapshot-usage-labels) { position:absolute; left:30px; right:5px; top:0; height:40px; align-items:center; pointer-events:none }
 .te-deck :is(.te-usage-labels,.te-snapshot-usage-labels) small { color:var(--te-muted); font:500 11px/1.2 var(--te-font) }
@@ -518,11 +518,12 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 }
 .te-deck .te-models .te-key { background:var(--te-model); color:var(--te-page-text); padding:4px }
 .te-deck[data-finish=black] .te-models .te-key { color:var(--te-function-text) }
+.te-deck .te-models .te-key:disabled { background:#b2b3b4; opacity:1 }
+.te-deck[data-finish=black] .te-models .te-key:disabled { background:#34363a }
 .te-deck .te-model-window, .te-deck .te-dot { background:var(--te-model-screen); border-radius:3px; color:var(--te-ink);
   font:500 10px/1.3 var(--te-font); overflow:hidden }
 .te-deck .te-model-window { display:grid; align-content:space-between; text-align:left; padding:3px 4px; width:58px; height:32px }
 .te-deck[data-finish=silver] [data-role=te-model-key][data-act=model3] .te-model-window { background:var(--te-glass) }
-.te-deck[data-finish=silver] [data-role=te-model-key][data-act=model3]:disabled { opacity:1 }
 .te-deck[data-finish=silver] [data-role=te-model-key][data-act=model3]:disabled .te-model-window { color:var(--te-muted) }
 .te-deck .te-model-window > span:first-child, .te-deck .te-model-bottom > span {
   min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }

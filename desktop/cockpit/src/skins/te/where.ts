@@ -57,15 +57,17 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
       return [project.ref, { name: projectName(project.kind, project.label, false), tokens: project.tokens.total, sessions: project.sessions, span }];
     }));
   const partial = !scopedRanking && (!!selected || sessionList.some(session => !projectRows.has(groupingKey(session))));
-  if (partial) projectRows.clear();
-  const scoped = new Map<string, { name: string; tokens: number; sessions: number; span?: string }>();
+  const scoped = new Map<string, { name: string; tokens: number; sessions: number; lastObservedAt: number; span?: string }>();
   for (const session of partial ? sessionList : []) {
     const key = groupingKey(session);
+    const lastObservedAt = Date.parse(session.lastObservedAt);
     const entry = scoped.get(key) ?? {
       name: projectName(session.projectKind, session.projectLabel, session.projectState === 'hidden'), tokens: 0, sessions: 0,
+      lastObservedAt,
     };
     entry.tokens += session.tokens.total;
     entry.sessions++;
+    entry.lastObservedAt = Math.max(entry.lastObservedAt, lastObservedAt);
     scoped.set(key, entry);
   }
   const recent = new Map((data?.details?.sessions ?? []).map(session => [session.sessionRef, session]));
@@ -103,10 +105,11 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
         data-reading="${html('where:' + range + ':' + session.sessionRef)}" data-reading-owner="${html(row.id)}"
         ${!row.stale && !row.failed ? `data-reading-value="${session.tokens.total}" data-reading-unit="${html(formatTokens.formatToParts(session.tokens.total).find(part => part.type === 'compact')?.value ?? '')}"` : ''}><span data-role="reading-number">${tokenHTML(session.tokens.total)}</span></strong></div>`;
   }).join('');
-  const projectReadings = scopedRanking ? (selection?.projects ?? []).map(project => ({
-    name: projectName(project.kind, project.label, false), tokens: project.tokens, sessions: project.sessions, span: '',
-  })) : [...projectRows.values(), ...scoped.values()];
-  const projects = projectReadings.sort(largest).map(project =>
+  const projectReadings = partial ? [...scoped.values()].sort((a, b) => largest(a, b) || b.lastObservedAt - a.lastObservedAt) :
+    (scopedRanking ? (selection?.projects ?? []).map(project => ({
+      name: projectName(project.kind, project.label, false), tokens: project.tokens, sessions: project.sessions, span: '',
+    })) : [...projectRows.values()]).sort(largest);
+  const projects = projectReadings.map(project =>
     `<li>${nameHTML(project.name, 'b')}<small>${html(count(project.sessions))}${project.span ? ` · ${html(project.span)}` : ''}</small>
       <strong>${tokenHTML(project.tokens)}</strong></li>`);
   const sessionCount = scopedRanking ? selection?.sessionCount ?? 0 : sessionList.length;

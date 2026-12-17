@@ -45,6 +45,7 @@
     "licenseFile": "desktop/official-visuals/LICENSE.md",
     "licenseText": "LICENSES/LicenseRef-ModelPlan-Visuals-1.0.txt",
     "binaries": {
+      "desktop/official-visuals/review/deck-page-polish/comparison.png": "803877b5022e3eb1f6ea551d29db62b4ef2935293333ee04f988820407ea7bd8",
       "desktop/official-visuals/te/logo/mark-key-ink-13.svg": "0a4c176fc167ef321a6e61c778d1db6b0e6cb7d38ae12a09ec9873d12f4bfae2",
       "desktop/official-visuals/te/logo/mark-menubar-template-16.svg": "2379081c8e011f1420dd2700d6cb90ee5b64fd5e14ebc57d2e18107f4810d0d4",
       "desktop/official-visuals/te/logo/mp-mark-master.svg": "bf05861311429f18ea1d6d2964e3c976eb3728c91a21729e8425de25104d7511",
