@@ -148,6 +148,10 @@ test('D712 Alerts uses Chinese durations, occurrence time, unread dots and singl
   data.details.forecasts = [{ source: 'codex', subscriptionRef: account.subscriptionRef, windowId: 'week',
     runsOutAt: '2026-11-04T14:00:00Z', pace: 'tight', basis: 'recent-rate', observedAt: account.observedAt }];
   expect(await receive('display', { data })).toBe(true);
+  // D26 §7.4: the reading is from 10:42, too old to predict with. A fresh one predicts.
+  await expect(list.locator('li[data-forecast=true]')).toHaveCount(0);
+  account.observedAt = '2026-11-04T12:25:00Z';
+  expect(await receive('display', { data })).toBe(true);
   await expect(list.locator('li[data-forecast=true] i')).toHaveText('!');
   await expect(list.locator('li[data-forecast=true]')).toContainText('1时30分后用完');
   const name = page.getByRole('row').filter({ hasText: 'Claude Code' }).locator('.te-reading-name');
