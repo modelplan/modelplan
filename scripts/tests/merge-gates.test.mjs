@@ -1246,6 +1246,30 @@ test("manual repo checks refresh the groups containing the exact PR head before 
   });
 });
 
+test("#1909: a cancelled PR repo checks run without linked PRs refreshes the groups containing its head", async () => {
+  await gateReplay(async ({ replay, headRun, posts, setRefs, refs, group, descendant, unrelated, first }) => {
+    setRefs(refs);
+    const cancelled = { ...headRun, name: "repo checks", conclusion: "cancelled", pull_requests: [] };
+    const gates = readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8");
+    const condition = /^    if: >-\n((?:      .*\n)+)/m.exec(gates)[1].trim().slice(3, -2);
+    const admitted = new Function("github", "contains", "fromJSON", "startsWith", `return (${condition});`);
+    const event = { action: "completed", workflow_run: cancelled, repository: { default_branch: "main" } };
+    assert.ok(admitted({ event_name: "workflow_run", event, repository: R.REPO },
+      (values, value) => values.includes(value), JSON.parse, (str, prefix) => (str ?? "").startsWith(prefix)));
+    const result = await replay(cancelled);
+    assert.equal(result.code, 0, result.out);
+    assert.equal(posts.get(group), "failure", result.out);
+    assert.equal(posts.get(descendant), "failure", result.out);
+    assert.equal(posts.has(unrelated), false);
+
+    // A run of a superseded head matches no group and does not count against the current head.
+    const superseded = await replay({ ...cancelled, head_sha: OLD });
+    assert.equal(superseded.code, 0, superseded.out);
+    assert.equal(posts.get(first), "success", superseded.out);
+    for (const sha of [group, descendant, unrelated]) assert.equal(posts.has(sha), false, superseded.out);
+  });
+});
+
 test("group admission keeps failures and missing evidence ahead of running checks", () => {
   const ci = R.ANCHOR_WORKFLOW, repoChecks = ".github/workflows/repo-checks.yml";
   const running = run(repoChecks, null, 3, "in_progress");
