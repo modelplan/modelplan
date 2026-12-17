@@ -56,7 +56,7 @@ func TestSpendWarningOnSubagentSpawn(t *testing.T) {
 			resetW := now.Add(72 * time.Hour)
 			// A window that lasts to its reset says nothing, at 40% left or at 2%.
 			for _, left := range []float64{40, 2} {
-				h.reading(harness, now, hookWindow("weekly", left, resetW))
+				h.reading(harness, now, hookWindow("weekly", left, now.Add(20*time.Hour))) // under a day to go: not "nearly out"
 				if u, m := h.spawn("thread", "", "", now); u != "" || m != "" {
 					t.Fatalf("%g%% left, lasts: %q %q", left, u, m)
 				}

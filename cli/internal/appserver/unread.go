@@ -150,8 +150,8 @@ func projectUnreadCandidates(projection rows.Projection, now time.Time) []wire.U
 				if !now.Before(expires) {
 					continue
 				}
-				// D26 §7.4: only the trusted early run-out of the display object counts (reset known, reading not old).
-				forecast := rows.TrustedRunOut(row, account, window, now)
+				forecast := window.Forecast != nil && window.Forecast.RunsOutAt != nil && now.Before(*window.Forecast.RunsOutAt) &&
+					(window.ResetsAt == nil || window.Forecast.RunsOutAt.Before(*window.ResetsAt))
 				var severity wire.UnreadSeverity
 				switch {
 				case remaining <= 25:
@@ -214,9 +214,13 @@ func (s *Server) viewWithUnread(ctx context.Context) (View, *wire.UnreadState, e
 	}
 	now := time.Now()
 	if s.updateUnreadLocked(v, now) {
-		// Rows and reminders move together. Health and consent wait for the refresh, which compares
-		// them with the held view to announce a change.
-		s.view.Projection, s.viewToken = v.Projection, nil
+		// A subscription can publish before the refresh. Install the full capture with
+		// its reminders and retain the last refreshed view for notification comparisons.
+		if s.viewBeforeQuery == nil {
+			previous := s.view
+			s.viewBeforeQuery = &previous
+		}
+		s.view, s.viewToken = v, nil
 		s.sequence++
 		s.rowsPending = s.subscribed
 		s.scheduleRefresh()

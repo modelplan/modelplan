@@ -1,0 +1,1 @@
+A quota read stopped by a consent change before dispatch gives back its cooldowns. The quota view states the cycle-average outlook and labels short-term run-out estimates with their recent-rate basis.

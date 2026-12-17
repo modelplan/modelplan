@@ -53,13 +53,22 @@ public enum NotificationKind: String, Codable, CaseIterable, Sendable { case for
 public struct NotificationPreferences: Codable, Equatable, Sendable {
     /// Per-kind choices do not grant consent. The separate opt-in defaults off.
     public var optedIn = false
-    public var kinds = Set(NotificationKind.allCases)
+    public var kinds = Set(NotificationKind.allCases).subtracting([.stale])
     public init() {}
-    private enum CodingKeys: CodingKey { case optedIn, kinds }
+    private enum CodingKeys: CodingKey { case optedIn, kinds, staleDefaultApplied }
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        optedIn = try values.decode(Bool.self, forKey: .optedIn)
+        kinds = try values.decode(Set<NotificationKind>.self, forKey: .kinds)
+        // Older releases exposed no stale control. Their saved all-kinds default
+        // must not turn on stale notifications when the new producer appears.
+        if try values.decodeIfPresent(Bool.self, forKey: .staleDefaultApplied) != true { kinds.remove(.stale) }
+    }
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(optedIn, forKey: .optedIn)
         try c.encode(kinds.sorted { $0.rawValue < $1.rawValue }, forKey: .kinds)
+        try c.encode(true, forKey: .staleDefaultApplied)
     }
 }
 public struct SubscriptionSetting: Codable, Equatable, Sendable {

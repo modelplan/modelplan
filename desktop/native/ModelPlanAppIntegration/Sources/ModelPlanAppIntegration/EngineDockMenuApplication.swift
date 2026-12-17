@@ -7,6 +7,7 @@ import ModelPlanEngineClient
 import ModelPlanDock
 import ModelPlanEngineStore
 import ModelPlanSettings
+import ModelPlanWire
 import os
 #if MODELPLAN_U6_DRIVE
 import ModelPlanMenuVerification
@@ -33,7 +34,7 @@ struct StatusNoticePresentation {
     private let appBundleURL: URL
     private let edition: ProductionEdition
     private var lastAboutConnectionReady = false
-    private var forecastCheckedSession: String?
+    private var desktopNoticeCheckedSession: String?
     private var status: NSStatusItem?
     private var statusClickMonitor: Any?
     private var statusPressPending = false
@@ -472,10 +473,11 @@ struct StatusNoticePresentation {
             let delivered = self.composition.provider.dockContent
             self.providerReadHistory.observe(delivered.menuRows + delivered.dockRows)
             self.updateMemberRefreshCapability()
-            self.updateForecastProducerCapability()
+            self.updateDesktopNoticeCapability()
             self.updateReaderKeyCapability()
             self.updateSettingsContext(); self.renderMenu(); self.console?.render()
             self.revealPendingWidgetIfReadable()
+            self.revealDesktopNoticeIfReady()
             #if MODELPLAN_U6_DRIVE
             if self.composition.provider.dockContent.status == .cleared { self.driveGuard?.recordClear() }
             #endif
@@ -522,21 +524,29 @@ struct StatusNoticePresentation {
             binding.entry.readerKeys = backend
         }
     }
-    /// SET-9-29: capabilities are fixed per engine session, so each session asks once. The
-    /// forecast producer (F1) reports `forecastProducerV1`; until then the kind stays hidden.
-    private func updateForecastProducerCapability() {
-        guard let delivery = composition.store.snapshot.delivery, composition.client.isCurrent(delivery),
-              forecastCheckedSession != delivery.sessionID else { return }
-        forecastCheckedSession = delivery.sessionID
+    /// Capability negotiation is fixed for the engine session.
+    private func updateDesktopNoticeCapability() {
+        guard let delivery = composition.store.snapshot.delivery, composition.client.isCurrent(delivery) else {
+            desktopNoticeCheckedSession = nil
+            setDesktopNoticeCapability(false)
+            return
+        }
+        guard desktopNoticeCheckedSession != delivery.sessionID else { return }
+        desktopNoticeCheckedSession = delivery.sessionID
         Task { @MainActor [weak self] in
             guard let self else { return }
-            let supported = await self.composition.client.supportsCapability("forecastProducerV1")
-            guard !self.terminating, self.composition.client.isCurrent(delivery),
-                  supported != self.settings.editor.context.capabilities.forecastProducerAvailable else { return }
-            var context = self.settings.editor.context
-            context.observeForecastProducer(supported)
-            self.settings.update(context: context)
+            let supported = await self.composition.client.supportsCapability("desktopNoticesV1")
+            guard !self.terminating, let current = self.composition.store.snapshot.delivery,
+                  current.sessionID == delivery.sessionID, self.composition.client.isCurrent(current) else { return }
+            self.setDesktopNoticeCapability(supported)
         }
+    }
+
+    private func setDesktopNoticeCapability(_ available: Bool) {
+        var context = settings.editor.context
+        guard available != context.capabilities.desktopNoticeProducerAvailable else { return }
+        context.observeDesktopNoticeProducer(available)
+        settings.update(context: context)
     }
     private var engineServerVersion: String?
     /// The accepted server version is asked once per change; a different answer refreshes About.
@@ -637,6 +647,32 @@ struct StatusNoticePresentation {
     var currentSettingsContext: SettingsPageContext { settings.editor.context }
     /// Checks drive the app's own Settings coordinator (the one the Dock catalogue reports to).
     var settingsCoordinatorForChecks: SettingsApplicationCoordinator { settings }
+    private var pendingDesktopNotice: (WireDesktopNoticeForm, String)?
+
+    func openDesktopNotice(_ form: WireDesktopNoticeForm, subscription: String) {
+        pendingDesktopNotice = (form, subscription)
+        revealDesktopNoticeIfReady()
+    }
+
+    private func revealDesktopNoticeIfReady() {
+        guard let (form, subscription) = pendingDesktopNotice, !terminating, !setupActive,
+              lifecycleController != nil, settingsAvailable, form == .diagnostics || !lifecyclePaused else { return }
+        if form == .deck, composition.store.snapshot.rows == nil { return }
+        pendingDesktopNotice = nil
+        switch form {
+        case .deck:
+            guard let member = composition.accountMembers.members.first(where: { $0.subscriptionRef == subscription }),
+                  composition.latestSettings?.snapshot.preferences.subscriptions.hiddenIDs.contains(member.id) != true else { return }
+            teEntry.handle(.widgetTile(member.id), display: teStatusDisplay)
+        case .glance:
+            teEntry.handle(.menuOpenGlance, display: teStatusDisplay)
+        case .diagnostics:
+            Task { await presentSettings(paneID: "diagnostics") }
+        case .unknown:
+            break
+        }
+    }
+
     public func presentSettings(paneID: String? = nil) async { await settingsHost.present(paneID: paneID) }
     /// b8-owner-55 (D549): the cockpit's empty state: Settings › Subscriptions, then the row or section the page named
     /// (`supported`, `detected` or a detected tool's id), highlighted.
@@ -1116,6 +1152,7 @@ struct StatusNoticePresentation {
                 self.lifecyclePaused = false; self.lifecycleEverReady = true
                 self.composition.dock.resumeFromLifecycle(); self.composition.resumeDeadlines()
                 self.allowDockPresentation(); self.dockHelp?.resume(); self.renderMenu()
+                self.revealDesktopNoticeIfReady()
                 if let open = self.launchOpen {
                     self.launchOpen = nil
                     let kept = self.launchActed; self.launchActed = nil
@@ -1434,7 +1471,7 @@ struct StatusNoticePresentation {
             guard !terminating else { return }
             await finishEarlyStartWindow()
             guard !terminating else { return }
-            startLifecycle(); renderMenu()
+            startLifecycle(); renderMenu(); revealDesktopNoticeIfReady()
             LaunchTimingLog.shared.mark("lifecycle-started")
         }
     }
@@ -1900,10 +1937,8 @@ struct StatusNoticePresentation {
         let helpError = helpMapUnavailable ? SettingsText("Help unavailable. Try again when the Quota Bar are visible.", "说明暂不可用，请在额度条可见时重试。").value(language) : nil
         let normalDetail = helpError ?? showFeedbackText(language) ?? (lifecyclePaused ? (canRetry ? EngineRowsText.waitingForFresh : EngineRowsText.paused).value(language) : composition.menuPresentation.detail)
         let detail = setupActive ? FirstRunCopy.menuTip.value(language) : normalDetail
-        if composition.provider.dockContent.status == .cleared {
-            teHasUnread = false
-            LivePrivateMenus.scrub(menu)
-        }
+        let cleared = composition.provider.dockContent.status == .cleared
+        if cleared { LivePrivateMenus.scrub(menu) }
         let english = language == .english
         func label(_ en: String, _ zh: String) -> String { english ? en : zh }
         let available = !lifecyclePaused
@@ -2063,7 +2098,8 @@ struct StatusNoticePresentation {
         liveStatusMenu = menu
         if let status { component.attach(to: status) }
         if let button = status?.button {
-            configureStatusImage(button, te: usesTEMenuBar)
+            let unread = !cleared && Self.teStatusUnread(composition.store.snapshot.rows?.projection.unread)
+            configureStatusImage(button, te: usesTEMenuBar, unread: unread)
             button.contentTintColor = nil
         }
         if let status, let button = status.button {
@@ -2108,20 +2144,16 @@ struct StatusNoticePresentation {
     static func statusAccessibilityLabel(title: String) -> String { title.isEmpty ? "ModelPlan" : "ModelPlan \(title)" }
     private var statusUsesTEImage = false
     private var statusTEImageHasUnread = false
-    private var teHasUnread = false
-    func setTEStatusUnread(_ unread: Bool) {
-        guard teHasUnread != unread, !terminating else { return }
-        teHasUnread = unread
-        if usesTEMenuBar { renderMenu() }
-    }
+    /// P2-38 / D667: the menu-bar dot reflects the engine's unread set on each rows delivery.
+    static func teStatusUnread(_ unread: WireUnreadState?) -> Bool { !(unread?.records.isEmpty ?? true) }
 
-    private func configureStatusImage(_ button: NSStatusBarButton, te: Bool) {
+    private func configureStatusImage(_ button: NSStatusBarButton, te: Bool, unread: Bool) {
         let height = NSStatusBar.system.thickness
         if te, let mark = teStatusImage ?? CommunityMenuBarResources.statusImage() {
-            if !statusUsesTEImage || statusTEImageHasUnread != teHasUnread || button.image?.size.height != height {
-                button.image = CommunityMenuBarResources.teStatusTemplate(mark: mark, barHeight: height, unread: teHasUnread)
+            if !statusUsesTEImage || statusTEImageHasUnread != unread || button.image?.size.height != height {
+                button.image = CommunityMenuBarResources.teStatusTemplate(mark: mark, barHeight: height, unread: unread)
                 button.imageScaling = .scaleNone
-                statusTEImageHasUnread = teHasUnread
+                statusTEImageHasUnread = unread
             }
         } else {
             Self.configureStatusButton(button, image: CommunityMenuBarResources.statusImage(),

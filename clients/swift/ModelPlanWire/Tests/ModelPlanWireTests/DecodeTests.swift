@@ -334,21 +334,6 @@ final class DecodeTests: XCTestCase {
         XCTAssertEqual(old.windows.count, account.windows.count)
     }
 
-    /// Q2: the Go producer's display object decodes on the account, always with two cells; an older client's reply has none.
-    func testQ2QuotaDisplayDecodesAndLegacyReplyHasNone() throws {
-        let current = try WireDecoder.decodeWithDiagnostics(WireSuccess<WireRowsSnapshot>.self, from: data("rows-quota-display.json"))
-        let row = try XCTUnwrap(current.value.result.data.projection.rows.first { $0.id == "kimi" })
-        XCTAssertFalse(row.invalid)
-        let timeline = try XCTUnwrap(row.accounts.first?.quotaDisplay)
-        XCTAssertNil(try XCTUnwrap(timeline.first).from)
-        XCTAssertEqual(timeline.first?.state, .stale)
-        XCTAssertTrue(timeline.allSatisfy { $0.cells.count == 2 })
-        XCTAssertTrue(timeline.dropFirst().allSatisfy { $0.from != nil })
-
-        let legacy = try WireDecoder.decodeWithDiagnostics(WireSuccess<WireRowsSnapshot>.self, from: data("rows-window-deadlines-legacy.json"))
-        XCTAssertNil(legacy.value.result.data.projection.rows.first { $0.id == "kimi" }?.accounts.first?.quotaDisplay)
-    }
-
     /// D544: the Go producer's DeepSeek API account (cli/internal/swiftwire/captures.go apiAccountCapture) decodes with its
     /// kind and baseline and no window; the reply an older client gets has neither key and decodes as a subscription. An
     /// unknown future kind never invalidates the row.

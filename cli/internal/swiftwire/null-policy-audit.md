@@ -157,6 +157,9 @@ containers and failure ID retain their required-key checks.
 | rows.Row.QuotaDisplay | forbidden | [quota_display.go](../rows/quota_display.go), `attachQuotaDisplays` (Q2): the verdict of a row with no account; absent when the row has accounts, and without `quotaDisplayV1`. |
 | rows.Account.QuotaDisplay | forbidden | Same projection (Q2): the account's verdict timeline, never empty; absent only without `quotaDisplayV1`. Null is refused. |
 | rows.QuotaDisplay.From | forbidden | Same projection (Q2), `quotaTimeline`: absent on the first entry, which holds at the snapshot. |
+| rows.QuotaDisplay.AvailabilityNotice | forbidden | `quotaAvailabilityNotice`: absent when the account is usable or awaiting consent. |
+| rows.QuotaAvailabilityNotice.ShowWithAvailable | forbidden | `quotaAvailabilityNotice`: omission keeps the available list ahead of the notice. |
+| rows.QuotaAvailabilityNotice.Detail | forbidden | `quotaAvailabilityNotice`: present for expired readings and describes the next successful read. |
 | rows.QuotaDisplay.LimitingWindowID | forbidden | Same projection (Q2), `decideQuota`: absent when no plan-wide window limits the user. |
 | rows.QuotaDisplay.TightestWindowID | forbidden | Same projection (Q2), `fillQuotaCells`: absent when neither cell holds a usable window. |
 | rows.QuotaCell.WindowID | forbidden | Same projection (D794): absent when the group has no plan-wide window. |
@@ -179,14 +182,3 @@ encoder probe can prove handler semantics for future fields.
 
 | ResetCards.Count | coalesced | Null represents an unknown count; the key remains required. |
 | ResetCardItem.ExpiresAt | coalesced | Null represents no known expiry; it does not invent a deadline. |
-
-## Desktop notice projection
-
-| Field | Declaration | Producer and consumer behavior |
-| --- | --- | --- |
-| RowsProjection.DesktopNotices | forbidden | Omission indicates desktop notices have not been configured. An empty snapshot clears active notice IDs. |
-| DesktopNotice.WindowID | forbidden | A subscription-wide stale-data notice has no quota window or reset card. |
-| DesktopNotice.ExpiresAt | forbidden | The subscription-wide stale-data episode ends with a fresh observation or a change in admission. |
-| DesktopNotice.UsedPercent | forbidden | Only D889 quota notices carry objective use figures. |
-| DesktopNotice.DaysBegun | forbidden | Only weekly D889 quota notices carry the number of days begun. |
-| DesktopNotice.RunsOutAt | forbidden | Supplied for forecast notices with a known expected run-out. |

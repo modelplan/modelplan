@@ -4,7 +4,7 @@ import { effectiveAt } from '../../calendar-data.js';
 import { withoutConfirmedAnnouncements } from '../../reset-events.js';
 import type { CockpitRange } from '../../range.js';
 import type { WireCockpitData, WireText } from '../../../generated/wire.js';
-import { planWide, readingCurrent, type QuotaRow, type QuotaWindow } from './quota.js';
+import { canUseQuotaReading, glanceReadingCurrent, planWide, type QuotaRow, type QuotaWindow } from './quota.js';
 
 export const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -134,8 +134,8 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
   if (month && selected && !selectedWindows?.length) lanes.push({ row: selected, label: local(selected.row.name), windows: [] });
   const html = lanes.map(({ row, label, windows }, index) => {
     const usable = !row.failed && !row.consent && windows.some(window => window.remaining !== null);
-    const compactCurrent = !compactMark || readingCurrent(row);
-    const metered = compactCurrent && !row.failed && !row.consent && row.account?.kind === 'api' && row.display.payAsYouGo;
+    const compactCurrent = !compactMark || glanceReadingCurrent(row, now);
+    const metered = compactCurrent && !row.failed && !row.consent && row.account?.kind === 'api' && (row.account.credits?.balance ?? 0) > 0;
     const changes = month ? [] : [now, end, ...windows.flatMap(window => [window.reset, window.runOut ?? NaN])
       .filter(at => at > now && at < end)].sort((a, b) => a - b);
     const bands = changes.slice(0, -1).map((start, at) => {
@@ -169,11 +169,11 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
         const at = effectiveAt(event.schedule);
         return at !== null && at >= now && at <= end ? [{ event, at }] : [];
       });
-    const monthlyWindow = month && row.display.readingUsable ?
+    const monthlyWindow = month && canUseQuotaReading(row, now) ?
       (selected ? windows.find(window => window.remaining !== null) : monthMarkerWindow(windows, now)) : undefined;
     const earlyReset = monthlyWindow ? Math.min(...notices.filter(({ event }) =>
       event.status === 'announced' && event.kind === 'direct_reset' && event.schedule?.precision === 'deadline').map(({ at }) => at)) : Infinity;
-    const monthBands = month ? monthTrack(windows, monthlyWindow, metered && row.display.readingUsable, now, end, earlyReset,
+    const monthBands = month ? monthTrack(windows, monthlyWindow, metered && canUseQuotaReading(row, now), now, end, earlyReset,
       label + ' · ' + review('tapeAvailable'), label + ' · ' + review(monthlyWindow ? 'tapeUnavailable' : 'tapeNoReading'),
       (at, measured) => label + ' · ' + review(measured ? 'tapeRecovery' : 'tapeProjectedRecovery') + ' ' + stamp(at)) : '';
     const showNotices = !selected || (month ? monthlyWindow?.wire.role === 'weekly' : index === 0);

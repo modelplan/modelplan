@@ -27,19 +27,12 @@ func predictsEarlyRunOut(w Window, at time.Time) bool {
 		validTime(w.ResetsAt) && w.ResetsAt.After(at) && f.RunsOutAt.After(at) && f.RunsOutAt.Before(*w.ResetsAt)
 }
 
-// TrustedRunOut reports whether the display object of this account predicts an early run-out for this window now.
-func TrustedRunOut(row Row, a Account, w Window, now time.Time) bool {
-	return slices.ContainsFunc(decideQuota(row, a, now).Windows, func(d QuotaWindowDisplay) bool {
-		return d.ID == w.ID && d.State == QuotaStateRunsOut
-	})
-}
-
-// attachQuotaDisplays gives every account its timeline, and a row without an account its own.
 // QuotaDisplayAt gives an engine consumer the shared display verdict at its clock.
 func QuotaDisplayAt(row Row, account Account, now time.Time) QuotaDisplay {
 	return decideQuota(row, account, now)
 }
 
+// attachQuotaDisplays gives every account its timeline, and a row without an account its own.
 func attachQuotaDisplays(all []Row, now time.Time) {
 	for i := range all {
 		row := &all[i]
@@ -85,7 +78,7 @@ func quotaTimeline(row Row, a Account, now time.Time) []QuotaDisplay {
 			continue
 		}
 		if len(timeline) == maxQuotaDisplays-1 {
-			next = QuotaDisplay{State: QuotaStateStale, Order: next.Order, Cells: make([]QuotaCell, 2), Windows: []QuotaWindowDisplay{}}
+			next = QuotaDisplay{State: QuotaStateStale, Order: next.Order, AvailabilityNotice: quotaUnknownNotice(), Cells: make([]QuotaCell, 2), Windows: []QuotaWindowDisplay{}}
 		}
 		next.From = &at
 		timeline = append(timeline, next)
@@ -127,6 +120,10 @@ func tighter(a, b judged) int {
 	return cmp.Or(cmp.Compare(a.horizon, b.horizon), cmp.Compare(left(a), left(b)))
 }
 
+func planWideQuotaWindow(w Window) bool {
+	return (w.ModelScope == nil || len(w.ModelScope.Models) == 0) && w.PoolKey == "main"
+}
+
 func decideQuota(row Row, a Account, at time.Time) QuotaDisplay {
 	consent, failed := waitsForConsent(row), readFailed(row, a)
 	old := func(observed *time.Time) bool { return observed != nil && !at.Before(observed.Add(StaleHintAfter)) }
@@ -139,7 +136,7 @@ func decideQuota(row Row, a Account, at time.Time) QuotaDisplay {
 
 	windows := make([]judged, 0, len(a.Windows))
 	for _, w := range a.Windows {
-		j := judged{Window: w, horizon: math.Inf(1), planWide: (w.ModelScope == nil || len(w.ModelScope.Models) == 0) && w.PoolKey == "main"}
+		j := judged{Window: w, horizon: math.Inf(1), planWide: planWideQuotaWindow(w)}
 		j.shown = !consent && admitted && w.RemainingPercent != nil && (w.DisplayUntil == nil || at.Before(*w.DisplayUntil))
 		if j.shown {
 			if *w.RemainingPercent <= 0 {
@@ -168,11 +165,17 @@ func decideQuota(row Row, a Account, at time.Time) QuotaDisplay {
 
 	// The limiting window, and what is left of the plan. A hard limit at 0 % wins over any overage.
 	var limiting *judged
+	expiredPlan := a.expiredQuotaReading
 	plan, room, strength := 0, true, 100.0
 	horizon := math.Inf(1)
 	for i := range windows {
 		w := &windows[i]
-		if !w.planWide || !w.shown {
+		if !w.planWide {
+			continue
+		}
+		if !w.shown {
+			expiredPlan = expiredPlan || w.DisplayUntil != nil && !at.Before(*w.DisplayUntil) &&
+				w.RemainingPercent != nil
 			continue
 		}
 		plan++
@@ -226,8 +229,32 @@ func decideQuota(row Row, a Account, at time.Time) QuotaDisplay {
 	out.ReadingUsable = !consent && !failed && out.State != QuotaStateNone && (fresh ||
 		a.ObservedAt != nil && !at.Before(*a.ObservedAt) && at.Sub(*a.ObservedAt) <= RetainedAvailability)
 	out.Available = out.ReadingUsable && plan > 0 && room
+	if api {
+		expiredPlan = a.expiredQuotaReading || a.Credits != nil && a.Credits.DisplayUntil != nil && !at.Before(*a.Credits.DisplayUntil)
+	}
+	expired := plan == 0 && expiredPlan ||
+		out.State == QuotaStateStale && !out.ReadingUsable && a.ObservedAt != nil && at.Sub(*a.ObservedAt) > RetainedAvailability
+	out.AvailabilityNotice = quotaAvailabilityNotice(out, expired)
 	out.Order = quotaOrder(out.PayAsYouGo, api, horizon, strength)
 	return out
+}
+
+func quotaUnknownNotice() *QuotaAvailabilityNotice {
+	return &QuotaAvailabilityNotice{Priority: 2, Heading: Text{EN: "Quota availability is unknown", ZH: "暂不清楚哪些订阅可用"}}
+}
+
+func quotaAvailabilityNotice(d QuotaDisplay, expired bool) *QuotaAvailabilityNotice {
+	switch {
+	case d.Available || d.State == QuotaStateConsent:
+		return nil
+	case d.State == QuotaStateUsedUp:
+		return &QuotaAvailabilityNotice{Priority: 1, Heading: Text{EN: "Nothing available right now", ZH: "现在没有能用的订阅"}}
+	case expired && d.State != QuotaStateFailed:
+		return &QuotaAvailabilityNotice{Priority: 3, ShowWithAvailable: true, Heading: Text{EN: "Readings are out of date", ZH: "读数已过期"},
+			Detail: &Text{EN: "Updates after the next successful read.", ZH: "下次成功读取后更新"}}
+	default:
+		return quotaUnknownNotice()
+	}
 }
 
 // quotaOrder: paid per use last, API accounts last among those, then the latest run-out first and the most left first.

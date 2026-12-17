@@ -1088,6 +1088,46 @@ public struct RowsPlan: Codable, Sendable {
     }
 }
 
+public struct RowsQuotaAvailabilityNotice: Codable, Sendable {
+    public let `priority`: Int
+    public let `showWithAvailable`: Bool?
+    public let `heading`: RowsText
+    public let `detail`: RowsText?
+    private enum CodingKeys: String, CodingKey {
+        case `priority`
+        case `showWithAvailable`
+        case `heading`
+        case `detail`
+    }
+    public init(`priority`: Int, `showWithAvailable`: Bool? = nil, `heading`: RowsText, `detail`: RowsText? = nil) throws {
+        self.`priority` = `priority`
+        self.`showWithAvailable` = `showWithAvailable`
+        self.`heading` = `heading`
+        self.`detail` = `detail`
+        try validate()
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.`priority` = try c.decode(Int.self, forKey: .`priority`)
+        if c.contains(.`showWithAvailable`), try c.decodeNil(forKey: .`showWithAvailable`) { throw WireDecodeError.invalidIdentity }
+        self.`showWithAvailable` = try? c.decodeIfPresent(Bool.self, forKey: .`showWithAvailable`)
+        self.`heading` = try c.decode(RowsText.self, forKey: .`heading`)
+        if c.contains(.`detail`), try c.decodeNil(forKey: .`detail`) { throw WireDecodeError.invalidIdentity }
+        self.`detail` = try? c.decodeIfPresent(RowsText.self, forKey: .`detail`)
+        try validate()
+    }
+    public func encode(to encoder: Encoder) throws {
+        try validate()
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(`priority`, forKey: .`priority`)
+        try c.encodeIfPresent(`showWithAvailable`, forKey: .`showWithAvailable`)
+        try c.encode(`heading`, forKey: .`heading`)
+        try c.encodeIfPresent(`detail`, forKey: .`detail`)
+    }
+    private func validate() throws {
+    }
+}
+
 public struct RowsQuotaCell: Codable, Sendable {
     public let `windowId`: String?
     public let `scoped`: Bool?
@@ -1129,6 +1169,7 @@ public struct RowsQuotaDisplay: Codable, Sendable {
     public let `tightestWindowId`: String?
     public let `cells`: [RowsQuotaCell]
     public let `windows`: [RowsQuotaWindowDisplay]
+    public let `availabilityNotice`: RowsQuotaAvailabilityNotice?
     private enum CodingKeys: String, CodingKey {
         case `from`
         case `state`
@@ -1140,8 +1181,9 @@ public struct RowsQuotaDisplay: Codable, Sendable {
         case `tightestWindowId`
         case `cells`
         case `windows`
+        case `availabilityNotice`
     }
-    public init(`from`: WireTimestamp? = nil, `state`: RowsQuotaState, `available`: Bool, `payAsYouGo`: Bool, `readingUsable`: Bool, `order`: String, `limitingWindowId`: String? = nil, `tightestWindowId`: String? = nil, `cells`: [RowsQuotaCell], `windows`: [RowsQuotaWindowDisplay]) throws {
+    public init(`from`: WireTimestamp? = nil, `state`: RowsQuotaState, `available`: Bool, `payAsYouGo`: Bool, `readingUsable`: Bool, `order`: String, `limitingWindowId`: String? = nil, `tightestWindowId`: String? = nil, `cells`: [RowsQuotaCell], `windows`: [RowsQuotaWindowDisplay], `availabilityNotice`: RowsQuotaAvailabilityNotice? = nil) throws {
         self.`from` = `from`
         self.`state` = `state`
         self.`available` = `available`
@@ -1152,6 +1194,7 @@ public struct RowsQuotaDisplay: Codable, Sendable {
         self.`tightestWindowId` = `tightestWindowId`
         self.`cells` = `cells`
         self.`windows` = `windows`
+        self.`availabilityNotice` = `availabilityNotice`
         try validate()
     }
     public init(from decoder: Decoder) throws {
@@ -1169,6 +1212,8 @@ public struct RowsQuotaDisplay: Codable, Sendable {
         self.`tightestWindowId` = try? c.decodeIfPresent(String.self, forKey: .`tightestWindowId`)
         self.`cells` = try c.decode([RowsQuotaCell].self, forKey: .`cells`)
         self.`windows` = try c.decode([RowsQuotaWindowDisplay].self, forKey: .`windows`)
+        if c.contains(.`availabilityNotice`), try c.decodeNil(forKey: .`availabilityNotice`) { throw WireDecodeError.invalidIdentity }
+        self.`availabilityNotice` = try? c.decodeIfPresent(RowsQuotaAvailabilityNotice.self, forKey: .`availabilityNotice`)
         try validate()
     }
     public func encode(to encoder: Encoder) throws {
@@ -1184,6 +1229,7 @@ public struct RowsQuotaDisplay: Codable, Sendable {
         try c.encodeIfPresent(`tightestWindowId`, forKey: .`tightestWindowId`)
         try c.encode(`cells`, forKey: .`cells`)
         try c.encode(`windows`, forKey: .`windows`)
+        try c.encodeIfPresent(`availabilityNotice`, forKey: .`availabilityNotice`)
     }
     private func validate() throws {
     }

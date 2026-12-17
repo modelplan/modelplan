@@ -80,7 +80,7 @@ func desktopNoticeCandidates(view View, settings wire.DesktopNoticeSettings, now
 		if !end.IsZero() && (!due.Before(end) || !now.Before(end)) {
 			return
 		}
-		slot := noticeHash(strings.Join([]string{view.Stamp.Epoch, n.SubscriptionRef, n.WindowID, string(n.TextKey)}, "|"))
+		slot := noticeHash(strings.Join([]string{view.Stamp.Epoch, n.SubscriptionRef, n.WindowID, string(n.Kind)}, "|"))
 		n.ID = desktopEpisodeID(slot, cycle)
 		if !end.IsZero() {
 			n.ExpiresAt = &end

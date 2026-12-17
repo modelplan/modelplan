@@ -152,7 +152,8 @@ func TestHookQuotaIsSilentWhileItLasts(t *testing.T) {
 			t.Run(harness+"/"+lang, func(t *testing.T) {
 				h := newQuotaHookTest(t, harness, lang)
 				now := time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC)
-				reset5, resetW := now.Add(3*time.Hour), now.Add(72*time.Hour)
+				// The week resets in under a day: little left is only "nearly out" with more than a day to go.
+				reset5, resetW := now.Add(3*time.Hour), now.Add(20*time.Hour)
 				for _, left := range []float64{90, 25, 18, 8, 5, 2, 1} {
 					h.reading(harness, now, hookWindow("five_hour", left, reset5), hookWindow("weekly", left, resetW))
 					for _, thread := range []string{"thread", "other-thread"} {
@@ -229,7 +230,7 @@ func TestHookQuotaRunsOutFirstNamesOnlyThatWindow(t *testing.T) {
 			}
 			// The same pace but only a little used: it lasts, so nothing is said, at any level left.
 			h2 := newQuotaHookTest(t, "claude-code", lang)
-			h2.readingRate(now, used(10), 8, 30*time.Minute, hookWindow("weekly", 2, resetW))
+			h2.readingRate(now, used(10), 8, 30*time.Minute, hookWindow("weekly", 2, now.Add(20*time.Hour)))
 			if got := h2.prompt("thread", now); got != "" {
 				t.Fatalf("lasts, and the week at 2%% left with an unknown pace: %q", got)
 			}
@@ -397,5 +398,46 @@ func (h quotaHookTest) publish(edits ...string) {
 	}
 	if err := h.st.SaveState(store.State{PublicationID: f.id, ManifestHash: publicationHash(f.manifest), Component: "client", ComponentHash: f.objectHash}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The weekly rule (D889): too fast against the even share of the days begun, then nearly out, each
+// once per window cycle and thread; a peak that is not twice the even share says nothing.
+func TestHookWeeklyNoticeTooFastThenNearlyOut(t *testing.T) {
+	for _, lang := range []string{"en", "zh"} {
+		t.Run(lang, func(t *testing.T) {
+			h := newQuotaHookTest(t, "claude-code", lang)
+			now := time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC)
+			reset := now.Add(7*24*time.Hour - 6*time.Hour) // 6 hours into the week: day 1
+			h.reading("claude-code", now, hookWindow("weekly", 75, reset))
+			if got := h.prompt("thread", now); got != "" {
+				t.Fatalf("25%% on day 1 is under twice the even share: %q", got)
+			}
+			h.reading("claude-code", now, hookWindow("weekly", 65, reset))
+			want := quotaLine(lang,
+				"Weekly quota: 35% used, day 1 of 7 begun (even share 14%); at the average pace so far it runs out in about 11 hours 9 minutes (resets in 6 days 18 hours).",
+				"每周额度：已用 35%，已进入第 1 天（共 7 天，均匀份额 14%）；按目前的平均速度，约 11 小时 9 分后用完（6 天 18 小时后重置）。")
+			if got := h.prompt("thread", now); got != want {
+				t.Fatalf("too fast:\ngot  %q\nwant %q", got, want)
+			}
+			if got := h.prompt("thread", now); got != "" {
+				t.Fatalf("repeat: %q", got)
+			}
+			if got := h.prompt("other-thread", now); got != want {
+				t.Fatalf("another session is told once too: %q", got)
+			}
+			later := now.Add(4*24*time.Hour + 20*time.Hour)
+			reset2 := reset
+			h.reading("claude-code", later, hookWindow("weekly", 10, reset2))
+			want2 := quotaLine(lang,
+				"Weekly quota: 90% used, day 6 of 7 begun (even share 86%); at the average pace so far it runs out in about 13 hours 34 minutes (resets in 46 hours).",
+				"每周额度：已用 90%，已进入第 6 天（共 7 天，均匀份额 86%）；按目前的平均速度，约 13 小时 34 分后用完（46 小时后重置）。")
+			if got := h.prompt("thread", later); got != want2 {
+				t.Fatalf("nearly out:\ngot  %q\nwant %q", got, want2)
+			}
+			if got := h.prompt("thread", later); got != "" {
+				t.Fatalf("nearly out repeat: %q", got)
+			}
+		})
 	}
 }

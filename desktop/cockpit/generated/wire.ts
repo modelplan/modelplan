@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/app-cli/app-server.json (Go wire DTOs). DO NOT EDIT.
-// Schema SHA-256: c51784078b5f48d7419e2b9f6b8a26df41e5c32a3b83ad5925e362bfd900be0f
+// Schema SHA-256: a34e14adb7e17628edc69c9f2df7af58deae3604edfcf6dcbf3bca001134612f
 import type { Schema } from '../src/schema.js';
 
 export type WireAccount = {
@@ -646,12 +646,20 @@ export type WireProposedResetSource = {
   readonly "url"?: string;
 };
 
+export type WireQuotaAvailabilityNotice = {
+  readonly "detail"?: WireText;
+  readonly "heading": WireText;
+  readonly "priority": number;
+  readonly "showWithAvailable"?: boolean;
+};
+
 export type WireQuotaCell = {
   readonly "scoped"?: boolean;
   readonly "windowId"?: string;
 };
 
 export type WireQuotaDisplay = {
+  readonly "availabilityNotice"?: WireQuotaAvailabilityNotice;
   readonly "available": boolean;
   readonly "cells": ReadonlyArray<WireQuotaCell>;
   readonly "from"?: string;
@@ -4228,6 +4236,28 @@ export const definitions: Readonly<Record<string, Schema>> = {
     ],
     "type": "object"
   },
+  "QuotaAvailabilityNotice": {
+    "additionalProperties": false,
+    "properties": {
+      "detail": {
+        "$ref": "#/$defs/Text"
+      },
+      "heading": {
+        "$ref": "#/$defs/Text"
+      },
+      "priority": {
+        "type": "integer"
+      },
+      "showWithAvailable": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "priority",
+      "heading"
+    ],
+    "type": "object"
+  },
   "QuotaCell": {
     "additionalProperties": false,
     "properties": {
@@ -4244,6 +4274,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
   "QuotaDisplay": {
     "additionalProperties": false,
     "properties": {
+      "availabilityNotice": {
+        "$ref": "#/$defs/QuotaAvailabilityNotice"
+      },
       "available": {
         "type": "boolean"
       },

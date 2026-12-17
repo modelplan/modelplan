@@ -8,7 +8,7 @@ import { dotMatrix, effortMark } from './dot.js';
 import { pendingTools } from './overlays/consent.js';
 import type { TELegend } from './hardware.js';
 import { brandID } from './page.js';
-import { PAGE_SIZE } from './quota.js';
+import { PAGE_SIZE, limiting } from './quota.js';
 import type { ModelKey, QuotaRow } from './quota.js';
 import type { TE } from './state.js';
 import { escapeHTML as html } from './tape.js';
@@ -156,7 +156,7 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
     const name = row ? c.local(row.row.name) : detectedOnly?.name ?? '';
     button.disabled = !row && !detectedOnly;
     button.dataset.running = String(!!row?.workingUntil);
-    button.dataset.exhausted = String(row?.display.state === 'used_up');
+    button.dataset.exhausted = String(!!row && limiting(row.windows)?.remaining === 0);
     button.setAttribute('aria-pressed', String((!!row && row === selected) || c.scope === "consent:" + detectedOnly?.id));
     button.setAttribute('aria-label', name ? `${index + 1} · ${name}` : String(index + 1));
     const mark = row ? brandID(row) : detectedOnly?.id;

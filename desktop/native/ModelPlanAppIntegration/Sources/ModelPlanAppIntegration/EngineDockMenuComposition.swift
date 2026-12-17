@@ -149,7 +149,8 @@ public struct EngineMenuRefreshResult {
         set { clock.now = newValue }
     }
     private var resetNotifier:EngineResetNotifier?
-    private var forecastNotifier:EngineForecastNotifier?
+    private var desktopNotifier: EngineDesktopNotifier?
+    private var desktopNoticeAttachment: UUID?
     private var resetScratch:URL?
     private var newsPresence: NewsPresenceMonitor?
     private var seenBinding: SeenSubscriptionsBinding?
@@ -162,6 +163,7 @@ public struct EngineMenuRefreshResult {
         latestSettings = value
         setLanguage(value.snapshot.preferences.language.rawValue)
         dock.apply(value)
+        desktopNotifier?.update(value.snapshot.preferences)
         settingsDidChange?(value)
         menuDidChange?()
     }
@@ -376,7 +378,8 @@ public struct EngineMenuRefreshResult {
     public var memberInstability:[String:Bool] {
         Dictionary(uniqueKeysWithValues: presentedContent.snapshot.subscriptions.map { ($0.id, $0.isUnstable) })
     }
-    func installResetEvents(settings: SettingsStore, live: Bool, isolatedLedger: URL? = nil) {
+    func installResetEvents(settings: SettingsStore, live: Bool, isolatedLedger: URL? = nil,
+                            openNotice: @escaping @MainActor (WireDesktopNoticeForm, String) -> Void) {
         let base: URL
         if let isolatedLedger {
             base = isolatedLedger.deletingLastPathComponent()
@@ -411,17 +414,16 @@ public struct EngineMenuRefreshResult {
         } catch {
             Logger(subsystem:"ai.modelplan.notifications",category:"reset-ledger").error("Reset notification service could not be started.")
         }
-        // ALR-52 (WP-11): v1 sends only reset and official-extra-reset notifications. A forecast is shown on the ALERT
-        // lamp and in its list, never as a system notification, so no forecast notifier is attached.
-        if NotificationKind.delivered.contains(.forecast) {
-            let forecasts=EngineForecastNotifier(settings:settings,cacheURL:base.appendingPathComponent("forecast-notifications.json"),deliverToSystem:live,now:{ [weak self] in self?.currentDate() ?? Date() })
-            forecastNotifier=forecasts;_=store.attach(forecasts)
-        }
+        let desktop = EngineDesktopNotifier(client: client, live: live && isolatedLedger == nil,
+                                            now: { [weak self] in self?.currentDate() ?? Date() }, open: openNotice)
+        desktopNotifier = desktop
+        if let latestSettings { desktop.update(latestSettings.snapshot.preferences) }
+        desktopNoticeAttachment = store.attach(desktop)
     }
-    /// The same seam for forecast notices (unused while ALR-52 sends no forecast notifications).
-    public func setForecastNotificationDelivery(_ delivery:@escaping @MainActor (String) async throws -> Void) {
-        forecastNotifier?.deliveryOverride=delivery
-        forecastNotifier?.apply(store.snapshot)
+
+    public func setForecastNotificationDelivery(_ delivery: @escaping @MainActor (String) async throws -> Void) {
+        desktopNotifier?.forecastOverride = delivery
+        desktopNotifier?.apply(store.snapshot)
     }
     /// A synthetic delivery adapter can be supplied by a non-windowed host.
     public func setResetNotificationDelivery(_ delivery:@escaping @MainActor (String) async throws -> Void) {
@@ -513,5 +515,11 @@ public struct EngineMenuRefreshResult {
     }
     func suspendDeadlines() { deadlineLifecycleSuspended = true; activityExpiryTask?.cancel(); activityExpiryTask = nil; pairedProjection.invalidate(); deadlineDriver.suspend() }
     func resumeDeadlines() { deadlineLifecycleSuspended = false; pairedProjection.invalidate(); deadlineDriver.replace() }
-    public func stop() async { activityExpiryTask?.cancel(); activityExpiryTask = nil; resetNotifier?.stop(); newsPresence?.stop(); newsPresence = nil; seenBinding?.stop(); seenBinding = nil; deadlineDriver.close(); dock.close(); await client.stop(); if let resetScratch { try? FileManager.default.removeItem(at:resetScratch) } }
+    private func stopDesktopNotices() {
+        desktopNotifier?.clear()
+        if let desktopNoticeAttachment { store.detach(desktopNoticeAttachment) }
+        desktopNoticeAttachment = nil
+        desktopNotifier = nil
+    }
+    public func stop() async { activityExpiryTask?.cancel(); activityExpiryTask = nil; resetNotifier?.stop(); stopDesktopNotices(); newsPresence?.stop(); newsPresence = nil; seenBinding?.stop(); seenBinding = nil; deadlineDriver.close(); dock.close(); await client.stop(); if let resetScratch { try? FileManager.default.removeItem(at:resetScratch) } }
 }

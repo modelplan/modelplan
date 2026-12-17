@@ -13,6 +13,8 @@ export function rateLimitNote(headers) {
   return parts.length ? ` [${parts.join(" ")}]` : "";
 }
 
+export const firstCompletedAttempt = (run) => run?.run_attempt === 1 && run.status === "completed";
+
 export function client({ token, repo, api = "https://api.github.com" }) {
   const headers = { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "modelplan-merge-gates" };
   if (token) headers.authorization = `Bearer ${token}`;
@@ -21,17 +23,17 @@ export function client({ token, repo, api = "https://api.github.com" }) {
   const jobMemo = new Map();
   const jobFlight = new Map();
   const jobUses = new Map();
-  async function req(method, path, body) {
+  async function req(method, path, body, retry = true) {
     const url = path.startsWith("http") ? path : `${api}/repos/${repo}${path}`;
     for (let attempt = 0, waited = false; ; attempt++) {
       stats.requests++;
       const r = await fetch(url, { method, headers, body: body ? JSON.stringify(body) : undefined });
-      if (r.status >= 500 && attempt < 2) { await new Promise((ok) => setTimeout(ok, 2000 * (attempt + 1))); continue; }
+      if (retry && r.status >= 500 && attempt < 2) { await new Promise((ok) => setTimeout(ok, 2000 * (attempt + 1))); continue; }
       if (!r.ok) {
         const text = (await r.text()).slice(0, 200);
         if (isRateLimit(r.status, r.headers, text)) {
           const secs = resetSeconds(r.headers);
-          if (!waited && shouldWait(secs)) { waited = true; await new Promise((ok) => setTimeout(ok, (secs + 1) * 1000)); continue; }
+          if (retry && !waited && shouldWait(secs)) { waited = true; await new Promise((ok) => setTimeout(ok, (secs + 1) * 1000)); continue; }
           const resetAt = secs == null ? null : new Date(Date.now() + secs * 1000).toISOString();
           throw new RateLimitError(`${method} ${path}: HTTP ${r.status} rate limit exceeded${resetAt ? `, budget resets at ${resetAt}` : ""}${rateLimitNote(r.headers)}`, resetAt);
         }
@@ -59,7 +61,9 @@ export function client({ token, repo, api = "https://api.github.com" }) {
     let next = path + (path.includes("?") ? "&" : "?") + "per_page=100";
     while (next && out.length < max) {
       const { json, link } = await req("GET", next);
-      out.push(...(key ? json[key] : json));
+      const items = key ? json?.[key] : json;
+      if (!Array.isArray(items)) throw new Error(`GET ${next}: invalid ${key ?? "list"} response`);
+      out.push(...items);
       next = /<([^>]+)>;\s*rel="next"/.exec(link)?.[1] ?? null;
     }
     return { items: out, complete: next === null };
@@ -69,14 +73,19 @@ export function client({ token, repo, api = "https://api.github.com" }) {
   // run attempt never change, so that list is read by its attempt number (/attempts/<n>/jobs, the same answer as
   // filter=latest for the newest attempt) once per process, keyed by repo, run id and attempt, and kept only when every
   // page was read and every job is a completed job of that attempt. A run that is not completed (its current attempt) is
-  // read fresh through filter=latest every time. Errors, partial lists and filter=latest answers are never kept. A rerun
+  // read fresh through filter=latest every time. Incomplete lists are rejected and filter=latest answers are never kept. A rerun
   // makes a new attempt number, which is never served from the old one's entry. Each caller gets its own copy.
   // macrev2-1535-1: readers that overlap (a group's members are read in parallel) join the one traversal already under way
-  // for the same attempt and max, instead of fetching its pages again. That shared read, whatever its outcome (an error, a
-  // cut list), is dropped once it settles, so only a kept complete list serves a later read.
+  // for the same attempt and max, instead of fetching its pages again. That shared read is dropped once it settles, so
+  // only a kept complete list serves a later read.
+  async function readJobPages(path, max) {
+    const { items, complete } = await pages(path, "jobs", max);
+    if (!complete) throw new Error(`GET ${path}: incomplete jobs list (limit ${max})`);
+    return items;
+  }
   async function runJobs(run, max = 500) {
     const n = run?.run_attempt;
-    if (run?.status !== "completed" || !Number.isSafeInteger(n) || n < 1) return all(`/actions/runs/${run.id}/jobs?filter=latest`, "jobs", max);
+    if (run?.status !== "completed" || !Number.isSafeInteger(n) || n < 1) return readJobPages(`/actions/runs/${run.id}/jobs?filter=latest`, max);
     const k = `${repo}#${run.id}#${n}`;
     jobUses.set(k, { id: run.id, n, sha: typeof run.head_sha === "string" ? run.head_sha : null });
     if (jobMemo.has(k)) { stats.cached++; stats.jobsCached++; return structuredClone(jobMemo.get(k)); }
@@ -84,8 +93,8 @@ export function client({ token, repo, api = "https://api.github.com" }) {
     let read = jobFlight.get(f);
     if (read) { stats.cached++; stats.jobsCached++; }
     else {
-      read = pages(`/actions/runs/${run.id}/attempts/${n}/jobs`, "jobs", max).then(({ items, complete }) => {
-        if (complete && items.every((j) => j?.run_attempt === n && j?.status === "completed")) jobMemo.set(k, structuredClone(items));
+      read = readJobPages(`/actions/runs/${run.id}/attempts/${n}/jobs`, max).then((items) => {
+        if (items.every((j) => j?.run_attempt === n && j?.status === "completed")) jobMemo.set(k, structuredClone(items));
         return items;
       });
       jobFlight.set(f, read);
@@ -119,7 +128,7 @@ export function client({ token, repo, api = "https://api.github.com" }) {
     }
     return moved;
   }
-  const post = async (path, body) => (await req("POST", path, body)).json;
+  const post = async (path, body, { retry = true } = {}) => (await req("POST", path, body, retry)).json;
   const patch = async (path, body) => (await req("PATCH", path, body)).json;
   // GraphQL (D488 reads the merge queue); a response with errors throws, like a failed REST call.
   async function graphql(query, variables = {}) {

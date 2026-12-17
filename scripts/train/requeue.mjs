@@ -23,7 +23,8 @@ import { client } from "../merge-gates/github.mjs";
 import { POLICY } from "./train.mjs";
 import { FALLBACK_LEGS, fallbackName, NOT_ACQUIRED, unstarted } from "./fallback.mjs";
 
-export const MAX_ATTEMPTS = 3;
+import { MAX_ATTEMPTS } from "./shared-mac.mjs";
+export { MAX_ATTEMPTS };
 export const WORKFLOW_API = "/actions/workflows/" + POLICY.workflow.split("/").pop();
 const OK = new Set(["success", "skipped", "neutral"]);
 const file = (p) => String(p ?? "").split("@")[0];

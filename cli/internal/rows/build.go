@@ -2,6 +2,7 @@
 package rows
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -315,7 +316,11 @@ func buildCandidate(in Input, c *candidate) Row {
 		// exported; like every unreadable tool it has no Dock ring (G3-38, owner D76).
 		row.Surfaces = []Surface{SurfaceMenu, SurfaceSettings}
 	}
-	if keepUnavailable && unreadable(row) {
+	// An expired reading still establishes the subscription and carries its quota notice.
+	keepExpired := row.Reason.Code == CodeNoUsageWindows && slices.ContainsFunc(row.Accounts, func(a Account) bool {
+		return a.expiredQuotaReading && !readFailed(row, a)
+	})
+	if keepUnavailable && unreadable(row) && !keepExpired {
 		row.Accounts = []Account{establishedPlaceholder(in, c.id, row.Reason.Code)}
 	}
 	if row.Reason.Code == CodeNotSignedIn && !keepUnavailable {
@@ -349,7 +354,7 @@ func buildCandidate(in Input, c *candidate) Row {
 		// (both follow the Dock surface). One line in Settings says why.
 		row.Surfaces = []Surface{SurfaceSettings}
 	}
-	if row.Kind == KindTool && unreadable(row) && !keepUnavailable {
+	if row.Kind == KindTool && unreadable(row) && !keepUnavailable && !keepExpired {
 		// G3-38 (owner decision D76): a detected subscription with no reading and no way to get
 		// one from ModelPlan has no ring. Settings and the menu still list it with the reason.
 		surfaces := row.Surfaces[:0:0]

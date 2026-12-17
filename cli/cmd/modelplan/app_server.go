@@ -62,11 +62,11 @@ func newAppServer(ctx context.Context, options appServerOptions) (*appserver.Ser
 	return newAppServerWithSources(ctx, options, appServerSources{})
 }
 
-// A typed history-source seam allows provider/fault tests to retain the real
-// consent backend, scheduler and transport. The ordinary constructor uses nil.
+// Typed source seams let provider/fault tests retain the real consent backend,
+// scheduler and transport. The ordinary constructor uses nil.
 type appServerSources struct {
-	History func(appserver.Backend, queries.HistorySource) queries.HistorySource
-	Detect  func(func() detect.Report) func() detect.Report
+	History          func(appserver.Backend, queries.HistorySource) queries.HistorySource
+	ResetPublication func(func() (*digest.Digest, error)) func() (*digest.Digest, error)
 	// Clock paces history discovery (the idle-work gates' test clock); nil is time.Now.
 	Clock func() time.Time
 	// Built receives the shared backend and scheduler the server was built from.
@@ -99,8 +99,12 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 	detectTools := func() detect.Report { return detection(st) }
 	// D238: tool ids only; a read-only engine keeps the ledger in memory.
 	seen := detect.NewSeenLedger(filepath.Join(st.Dir, "detected-tools.json"), options.ReadOnly)
-	if sources.Detect != nil {
-		detectTools = sources.Detect(detectTools)
+	loadResetPublication := func() (*digest.Digest, error) {
+		d, _, err := publication.LoadShared(st)
+		return d, err
+	}
+	if sources.ResetPublication != nil {
+		loadResetPublication = sources.ResetPublication(loadResetPublication)
 	}
 	broker := &appserver.CredentialBroker{PathsFor: rawPaths, Offline: options.Offline, ReadOnly: options.ReadOnly}
 	paths := broker.Paths
@@ -125,7 +129,7 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 				observeQuotaHistory(st, report, now)
 			}
 		},
-		ResetPublication: func() (*digest.Digest, error) { d, _, err := publication.LoadShared(st); return d, err }, // read only (WP-17)
+		ResetPublication: loadResetPublication, // read only in the ordinary constructor (WP-17)
 		ResetFallback: func(has func(string) bool) []json.RawMessage {
 			if options.Offline || options.ReadOnly {
 				return nil
@@ -144,7 +148,7 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 		},
 		Detect: detectTools, LaterInstalled: seen.Observe, Paths: paths, WatchPaths: watchPaths, Ticket: codexIndex.Ticket, Offline: options.Offline, ReadOnly: options.ReadOnly,
 		Cleanup: func(scope string, forget bool, guard consent.EraseGuard) error {
-			return quota.EraseScopeGuarded(quota.ProductionPaths(st.Dir, version), scope, forget, guard)
+			return cleanupScopeGuarded(st, scope, forget, guard)
 		},
 	})
 	var backend appserver.Backend = shared
@@ -252,6 +256,7 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 		serverConfig.SystemSignal, serverConfig.HoldUpdates = scheduler.Signal, scheduler.HoldUpdates
 	}
 	if !options.ReadOnly {
+		serverConfig.DesktopPaceRule = appserver.DesktopQuotaPace
 		serverConfig.DesktopNoticeMarksPath = filepath.Join(st.Dir, "desktop-notice-marks.json")
 	}
 	server = appserver.New(serverConfig)

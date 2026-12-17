@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: MIT
+# Workload from .github/workflows/u10-candidate.yml (candidate).
+name: u10-candidate
+description: Run the u10-candidate check on the main train hosted Mac.
+runs:
+  using: composite
+  steps:
+    - name: Reset checkout for this check
+      uses: ./.github/actions/train-mac/reset-checkout
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '24'
+    - uses: actions/setup-go@v5
+      with:
+        go-version-file: cli/go.mod
+        cache: false
+    - name: Pin Xcode 26.6 (17F113)
+      id: xcode
+      shell: bash
+      run: |
+        python3 - <<'PY'
+        import os, plistlib, subprocess
+        from pathlib import Path
+        WANT_VERSION, WANT_BUILD = '26.6', '17F113'
+        for app in sorted(Path('/Applications').glob('Xcode*.app')):
+            try:
+                info = plistlib.loads((app / 'Contents/Info.plist').read_bytes())
+                build = plistlib.loads((app / 'Contents/version.plist').read_bytes())['ProductBuildVersion']
+            except (OSError, KeyError):
+                continue
+            if info['CFBundleShortVersionString'] == WANT_VERSION and build == WANT_BUILD:
+                developer_dir = f'{app}/Contents/Developer'
+                break
+        else:
+            raise SystemExit(f'Pinned Xcode {WANT_VERSION} ({WANT_BUILD}) is not installed on this runner')
+        with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+            output.write(f'DEVELOPER_DIR={developer_dir}\n')
+        print(f'DEVELOPER_DIR={developer_dir}', flush=True)
+        subprocess.run(['xcodebuild', '-version'], check=True, env={**os.environ, 'DEVELOPER_DIR': developer_dir})
+        PY
+    - name: Assemble and seal candidate, archive, and generate U14 manifest
+      env:
+        GH_TOKEN: ${{ github.token }}
+        DEVELOPER_DIR: ${{ steps.xcode.outputs.DEVELOPER_DIR }}
+      shell: bash
+      run: |
+        mkdir -p .tmp/tmp
+        export TMPDIR="$GITHUB_WORKSPACE/.tmp/tmp"
+        python3 tools/u10/package_candidate.py \
+          --output "$GITHUB_WORKSPACE/.tmp/u10-candidate" \
+          --candidate-id "u10-$(git rev-parse HEAD)-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+          --build-number "$GITHUB_RUN_NUMBER"
+    - name: Upload run artifact only
+      uses: actions/upload-artifact@v4
+      with:
+        name: u10-interface-candidate-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
+        path: |
+          .tmp/u10-candidate/ModelPlan-candidate-adhoc.zip
+          .tmp/u10-candidate/SHA256SUMS
+          .tmp/u10-candidate/packaging-receipt.json
+          .tmp/u10-candidate/evidence/
+        if-no-files-found: error
+        retention-days: 7
+    - name: Remove this job's candidate scratch
+      if: always()
+      shell: bash
+      run: rm -rf "$GITHUB_WORKSPACE/.tmp/u10-candidate" "$GITHUB_WORKSPACE/.tmp/tmp"

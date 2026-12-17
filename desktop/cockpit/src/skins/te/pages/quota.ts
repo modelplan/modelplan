@@ -9,7 +9,7 @@ import { consentLocationsHTML, consentPanel } from '../overlays/consent.js';
 import { unread } from '../overlays/empty.js';
 import { bar, observe, percent, rowBrand } from '../page.js';
 import type { TEPage } from '../page.js';
-import { limitingWindow, planWide, quotaCells } from '../quota.js';
+import { canUseQuotaReading, limiting, planWide, quotaHomeSlots } from '../quota.js';
 import { renderHomeUsage } from '../quota-home-usage.js';
 import type { QuotaRow, QuotaWindow } from '../quota.js';
 import type { TE } from '../state.js';
@@ -72,10 +72,9 @@ export function windowRow(c: TE, window: QuotaWindow, row: QuotaRow, now: number
       <span class="te-muted" role="cell">${html(pace)}</span></div>`;
 }
 
-/** Spec §2 按量最后 / design review #1716 r3: credits, or a plan window at its limit that may run over (AUD-07). Go decides it
- *  for now; a scrubbed moment is still projected here (Q3). */
+/** Spec §2 按量最后 / design review #1716 r3: credits, or a plan window at its limit that may run over (AUD-07). */
 export function payAsYouGo(c: TE, row: QuotaRow, now: number) {
-  if (!c.tapeOffset || row.account?.kind === 'api') return row.display.payAsYouGo;
+  if (row.account?.kind === 'api' && (row.account.credits?.balance ?? 0) > 0) return true;
   return row.windows.filter(planWide).some(window => window.full && (projectedRemaining(window, now + c.tapeOffset, now) ?? 0) <= 0);
 }
 /** A name in the availability line, marked（按量）when it is billed per use. */
@@ -85,15 +84,18 @@ export function availableName(c: TE, row: QuotaRow, now: number) {
 }
 
 export function availableRows(c: TE, now: number) {
-  // Go decides who is available now and in which order. A scrubbed moment projects the same readings forward (Q3): every
-  // plan window has room or may run over (AUD-07); an exhausted hard limit always wins (Codex review #1716).
+  const usable = (row: QuotaRow) => row.windows.filter(planWide).filter(window => window.remaining !== null);
+  // Admission: API credits, or every plan window has room or may run over (AUD-07). An exhausted hard limit always wins
+  // (Codex review #1716): payAsYouGo only labels and orders what is admitted.
+  const credits = (row: QuotaRow) => row.account?.kind === 'api' && (row.account.credits?.balance ?? 0) > 0;
   const metered = (row: QuotaRow) => payAsYouGo(c, row, now);
+  const horizon = (row: QuotaRow) => Math.min(...usable(row).map(window => window.runOut ?? Infinity));
+  const strength = (row: QuotaRow) => Math.min(...usable(row).map(window => window.full ? 100 : window.remaining!));
   return c.rows.filter(row => {
-    if (!c.tapeOffset || row.account?.kind === 'api') return row.display.available;
-    const windows = row.windows.filter(window => planWide(window) && window.remaining !== null);
-    return row.display.readingUsable && windows.length > 0 &&
-      windows.every(window => window.full || projectedRemaining(window, now + c.tapeOffset, now)! > 0);
-  }).sort((a, b) => Number(metered(a)) - Number(metered(b)) || Number(a.display.order > b.display.order) - Number(a.display.order < b.display.order));
+    const windows = usable(row);
+    return canUseQuotaReading(row, now) && (credits(row) || windows.length > 0 &&
+      windows.every(window => window.full || (projectedRemaining(window, now + c.tapeOffset, now) ?? 0) > 0));
+  }).sort((a, b) => Number(metered(a)) - Number(metered(b)) || Number(a.account?.kind === 'api') - Number(b.account?.kind === 'api') || horizon(b) - horizon(a) || strength(b) - strength(a));
 }
 
 export function gapStart(window: QuotaWindow, row: QuotaRow, now: number) {
@@ -152,17 +154,26 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   const affected = (selected ? [selected] : c.rows).flatMap(row => row.windows.filter(window => planWide(window) && window.runOut)
     .map(window => ({ row, window }))).sort((a, b) => a.window.runOut! - b.window.runOut!);
   const urgent = affected[0];
+  // Go owns the notice and its priority. A clock tick can select a later entry from the same snapshot.
+  const notice = c.rows.filter(row => !row.consent).reduce<NonNullable<QuotaRow['display']>['availabilityNotice']>((best, row) => {
+    const candidate = row.display?.availabilityNotice;
+    if (!candidate) return best;
+    return !best || candidate.priority > best.priority ? candidate : best;
+  }, undefined);
+  const shownNotice = !selected && (notice?.showWithAvailable || !available.length) ? notice : undefined;
   const heading = selected ? name(selected) + (selected.account?.plan.name ? ' · ' + c.local(selected.account.plan.name) : '') :
     c.rows.length && c.rows.every(row => row.failed) ? teQuotaWords[c.appearance.locale].failedAll :
+    shownNotice ? c.local(shownNotice.heading) :
     available.length ? c.text('available') + available.map(row => availableName(c, row, now)).join(c.text('listSeparator')) :
-    c.rows.some(row => row.stale && row.display.readingUsable) ? teEdgeWords[c.appearance.locale].freshness : c.text('noneAvailable');
+    c.rows.some(row => row.stale && !row.failed && canUseQuotaReading(row, now)) ? teEdgeWords[c.appearance.locale].freshness : c.text('noneAvailable');
   const previewPlate = c.tapeOffset ? `<div class="te-tape-preview"><span class="te-badge">${teCommonWords[c.appearance.locale].previewBadge}${html(new Date(now + c.tapeOffset).toLocaleString(c.appearance.locale,
     { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false }))}</span>
       <button type="button" class="te-outline" data-act="tape-now">${teQuotaWords[c.appearance.locale].backToNow}</button></div>` : '';
   const detail = c.note || (c.tapeOffset ? teQuotaWords[c.appearance.locale].tapeEstimate :
+    shownNotice?.detail ? c.local(shownNotice.detail) :
     urgent ? warning(c, urgent.row, urgent.window, now) : selected ? observe(c, selected, now) : '');
-  const badge = urgent && !c.note && !c.tapeOffset ? '<span class="te-badge te-warning" aria-hidden="true">!</span>' : '';
-  const names = !selected && available.length ? available.map(row => availableName(c, row, now)) : null;
+  const badge = urgent && !shownNotice?.detail && !c.note && !c.tapeOffset ? '<span class="te-badge te-warning" aria-hidden="true">!</span>' : '';
+  const names = !selected && !shownNotice && available.length ? available.map(row => availableName(c, row, now)) : null;
   const metered = available.at(-1) && payAsYouGo(c, available.at(-1)!, now);
   return `<h2 class="te-quota-conclusion" title="${html(heading)}"${names ? ` data-available-names="${html(JSON.stringify(names))}"${metered ? ' data-metered-tail' : ''}` : ''}>${html(heading)}</h2>${previewPlate}<p class="te-tape-note">${badge}${html(detail)}</p>` +
     (c.model ? tapeHTML(c.model.data, visible, selected, now, c.range, c.appearance.locale, c.local) : '');
@@ -178,7 +189,7 @@ function singleWindows(c: TE, row: QuotaRow, now: number, reserve: Reserve) {
   const reserveText = [count, deadline].filter(Boolean).join(' · ');
   const weekly = row.windows.filter(window => planWide(window) && window.wire.role === 'weekly');
   const reserveWindow = reserveText && row.windows.length >= 3 && weekly.length === 1 ? weekly[0] : undefined;
-  const tightest = limitingWindow(row);
+  const tightest = limiting(row.windows);
   const rows = row.windows.map(window => {
     const period = teWindowPeriod(c.appearance.locale, window.wire.durationSeconds);
     const reserveNote = window === reserveWindow ? reserveText : '';
@@ -223,7 +234,7 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
     const payg = api ? [paygValue(moneyText(row.account?.credits ?? null, c.appearance.locale), c.text('walletBalance')),
       '<span class="te-missing"></span>',
       `<span class="te-value te-payg-value te-payg-copy"><span class="te-reading-clip"><b>${c.text('payAsYouGo')}</b></span><small>${c.text('noReset')}</small></span>`] : null;
-    const { fields, tightest } = quotaCells(row);
+    const { fields, tightest } = quotaHomeSlots(row.windows);
     const key = selected || c.glance ? '' : ` data-lcd-key="${index}"`;
     // The signed mock lets a name or plan line use the empty 5-hour cell beside it; with a reading there it ellipsizes.
     const spill = usage && !row.consent && !payg && !fields[0] ? ' te-home-first-empty' : '';

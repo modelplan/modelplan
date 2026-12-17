@@ -28,7 +28,7 @@ func captureRoots() []captureRoot {
 		reflect.TypeFor[wire.HistoryQueryParams](), reflect.TypeFor[wire.HistoryItem](), reflect.TypeFor[wire.HistoryPage](), reflect.TypeFor[wire.Diagnostics](), reflect.TypeFor[wire.RefreshDecision](), reflect.TypeFor[wire.ScopeDiag](), reflect.TypeFor[wire.Health](),
 		reflect.TypeFor[wire.CockpitUsageProjectScope](), reflect.TypeFor[wire.CockpitUsageScopedProject](), reflect.TypeFor[wire.CockpitUsageScopedModel](),
 		reflect.TypeFor[rows.Text](), reflect.TypeFor[rows.Name](), reflect.TypeFor[rows.Reason](), reflect.TypeFor[rows.NextStep](), reflect.TypeFor[rows.Hint](), reflect.TypeFor[rows.Row](), reflect.TypeFor[rows.ExpiryState](), reflect.TypeFor[rows.AccountToday](),
-		reflect.TypeFor[rows.AccountActivity](), reflect.TypeFor[rows.ResetEvent](), reflect.TypeFor[rows.ResetLink](), reflect.TypeFor[rows.ResetSource](), reflect.TypeFor[rows.ResetSchedule](), reflect.TypeFor[rows.ModelScope](), reflect.TypeFor[rows.ResetCards](), reflect.TypeFor[rows.ResetCardItem](), reflect.TypeFor[rows.ResetCardSource](), reflect.TypeFor[rows.Account](), reflect.TypeFor[rows.Plan](), reflect.TypeFor[rows.Credits](), reflect.TypeFor[rows.Failure](), reflect.TypeFor[rows.Window](), reflect.TypeFor[rows.QuotaDisplay](), reflect.TypeFor[rows.QuotaCell](), reflect.TypeFor[rows.QuotaWindowDisplay](), reflect.TypeFor[rows.RowsSummary](), reflect.TypeFor[wire.RowsProjection](),
+		reflect.TypeFor[rows.AccountActivity](), reflect.TypeFor[rows.ResetEvent](), reflect.TypeFor[rows.ResetLink](), reflect.TypeFor[rows.ResetSource](), reflect.TypeFor[rows.ResetSchedule](), reflect.TypeFor[rows.ModelScope](), reflect.TypeFor[rows.ResetCards](), reflect.TypeFor[rows.ResetCardItem](), reflect.TypeFor[rows.ResetCardSource](), reflect.TypeFor[rows.Account](), reflect.TypeFor[rows.Plan](), reflect.TypeFor[rows.Credits](), reflect.TypeFor[rows.Failure](), reflect.TypeFor[rows.Window](), reflect.TypeFor[rows.QuotaDisplay](), reflect.TypeFor[rows.QuotaAvailabilityNotice](), reflect.TypeFor[rows.QuotaCell](), reflect.TypeFor[rows.QuotaWindowDisplay](), reflect.TypeFor[rows.RowsSummary](), reflect.TypeFor[wire.RowsProjection](),
 		reflect.TypeFor[wire.DesktopNotice](), reflect.TypeFor[wire.DesktopNoticeSettings](),
 		reflect.TypeFor[wire.UnreadAcknowledgeParams](), reflect.TypeFor[wire.UnreadState](), reflect.TypeFor[wire.UnreadRecord](),
 	}
@@ -410,7 +410,11 @@ func Captures(root string) (map[string][]byte, error) {
 		return nil, err
 	}
 	// Q2: the same subscription as a quotaDisplayV1 client reads it; without the capability it is the legacy reply above.
-	if files["rows-quota-display.json"], err = quotaCapture(false, true); err != nil {
+	if files["rows-quota-display.json"], err = quotaCapture(false, true, false); err != nil {
+		return nil, err
+	}
+	// Rebuild from the same producer input at the last window's display deadline.
+	if files["rows-quota-display-rebuilt.json"], err = quotaCapture(false, true, true); err != nil {
 		return nil, err
 	}
 	return files, nil
@@ -418,9 +422,11 @@ func Captures(root string) (map[string][]byte, error) {
 
 // windowDeadlinesCapture is built and validated by the real projector (Q1): every value carries its own
 // display deadline, and the account names the next instant a client should ask for a new snapshot.
-func windowDeadlinesCapture(negotiated bool) ([]byte, error) { return quotaCapture(negotiated, false) }
+func windowDeadlinesCapture(negotiated bool) ([]byte, error) {
+	return quotaCapture(negotiated, false, false)
+}
 
-func quotaCapture(deadlines, display bool) ([]byte, error) {
+func quotaCapture(deadlines, display, rebuilt bool) ([]byte, error) {
 	now := time.Date(2026, 12, 14, 8, 0, 0, 0, time.UTC)
 	shortObserved, weeklyObserved, walletObserved := now.Add(-time.Hour), now.Add(-20*time.Hour), now.Add(-23*time.Hour)
 	fresh, shortReset, weeklyReset := shortObserved.Add(time.Hour), now.Add(2*time.Hour), now.Add(5*24*time.Hour)
@@ -437,6 +443,9 @@ func quotaCapture(deadlines, display bool) ([]byte, error) {
 				{Kind: "five_hour", DurationSeconds: &fiveHours, RemainingPercent: &shortLeft, ObservedAt: &shortObserved, ResetsAt: &shortReset, KeepUntil: &shortKeep},
 				{Kind: "weekly", DurationSeconds: &week, RemainingPercent: &weeklyLeft, ObservedAt: &weeklyObserved, ResetsAt: &weeklyReset, KeepUntil: &weeklyKeep},
 			}}},
+	}
+	if rebuilt {
+		input.Now = weeklyKeep
 	}
 	projection := rows.Build(input)
 	if err := rows.Validate(input, projection); err != nil {

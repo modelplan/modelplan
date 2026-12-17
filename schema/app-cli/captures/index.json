@@ -375,6 +375,32 @@
       ]
     },
     {
+      "file": "RowsQuotaAvailabilityNotice.json",
+      "type": "RowsQuotaAvailabilityNotice",
+      "optional": [
+        {
+          "field": "showWithAvailable",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "detail",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "priority",
+        "heading"
+      ]
+    },
+    {
       "file": "RowsQuotaCell.json",
       "type": "RowsQuotaCell",
       "optional": [
@@ -419,6 +445,14 @@
         },
         {
           "field": "tightestWindowId",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "availabilityNotice",
           "omission": true,
           "null": false,
           "wrongType": true,

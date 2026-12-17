@@ -17,6 +17,6 @@ final class SettingsV1NotificationDeliveryTests: XCTestCase {
         XCTAssertEqual(try availability(.official), .available)
         v1.observeNotificationDelivery(false)
         XCTAssertEqual(try availability(.reset), .serviceUnavailable)
-        XCTAssertEqual(SettingsPreferences().notifications.kinds, Set(NotificationKind.allCases))
+        XCTAssertEqual(SettingsPreferences().notifications.kinds, Set(NotificationKind.allCases).subtracting([.stale]))
     }
 }

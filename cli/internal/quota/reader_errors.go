@@ -5,8 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/modelplan/modelplan/cli/internal/toolcli"
 	"net"
+
+	"github.com/modelplan/modelplan/cli/internal/toolcli"
 )
 
 // ReaderErrorCode is the complete public vocabulary. Never return input text,
@@ -55,6 +56,15 @@ func transportErrorCode(err error) string {
 		return "timeout"
 	}
 	return "network"
+}
+
+// runtimeReadStopReason distinguishes a live admission refusal from an
+// expired or canceled context. A refusal takes precedence if both occurred.
+func runtimeReadStopReason(ctx context.Context, blocked string) string {
+	if blocked != "" {
+		return "consent_required"
+	}
+	return transportErrorCode(ctx.Err())
 }
 
 type nativeReadError struct{ code, message string }

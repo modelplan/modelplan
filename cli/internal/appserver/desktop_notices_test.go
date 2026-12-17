@@ -43,7 +43,10 @@ func TestP241NoticeReplays(t *testing.T) {
 	// Sleep across both moments. Both reasons still apply on wake.
 	wake := now.Add(90 * time.Minute)
 	state = stepNotices(state, marks, wake, candidates(wake))
-	if len(state.active) != 2 || state.active[0].Kind != wire.DesktopNoticeExpiring || state.active[1].Kind != wire.DesktopNoticeStale {
+	if len(state.active) != 2 || state.active[0].Kind != wire.DesktopNoticeExpiring || state.active[1].Kind != wire.DesktopNoticeStale ||
+		state.active[0].Form != wire.DesktopFormGlance || state.active[1].Form != wire.DesktopFormDiagnostics ||
+		state.active[0].Text.EN != "An extra reset is about to expire." || state.active[0].Text.ZH != "一次额外重置即将过期。" ||
+		state.active[1].Text.EN != "Data has not been updated for one hour." || state.active[1].Text.ZH != "数据已一小时未更新。" {
 		t.Fatalf("wake = %+v", state.active)
 	}
 	path := t.TempDir() + "/marks.json"
@@ -143,6 +146,61 @@ func TestP241_D889_SharedForecastReplay(t *testing.T) {
 	}
 	if got := stepNotices(state, state.marks, shifted, desktopNoticeCandidates(view, settings, shifted, rule)); len(got.active) != 0 {
 		t.Fatal("forecast survived its reset")
+	}
+}
+
+func TestP241_D889_ProductionForecastEpisode(t *testing.T) {
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	validUntil := now.Add(40 * time.Minute)
+	weeklyReset := now.Add(5*24*time.Hour + time.Hour)
+	shortReset, runout := now.Add(3*time.Hour), now.Add(2*time.Hour)
+	weeklyDuration, shortDuration := int64(7*24*3600), int64(5*3600)
+	weeklyLeft, shortLeft := 80.0, 80.0
+	window := rows.Window{ID: "weekly", Role: rows.RoleWeekly, PoolKey: "main", ResetMode: rows.ResetModeFixed, Current: true,
+		DurationSeconds: &weeklyDuration, RemainingPercent: &weeklyLeft, ResetsAt: &weeklyReset, ObservedAt: &now, ValidUntil: &validUntil}
+	short := rows.Window{ID: "five_hour", Role: rows.RoleSession, PoolKey: "main", ResetMode: rows.ResetModeFixed, Current: true,
+		DurationSeconds: &shortDuration, RemainingPercent: &shortLeft, ResetsAt: &shortReset, ObservedAt: &now, ValidUntil: &validUntil,
+		Forecast: &rows.WindowForecast{Basis: "recent-rate", RunsOutAt: &runout}}
+	ref, scope := "0123456789abcdef", "codex.runtime_usage"
+	settings := wire.DesktopNoticeSettings{Enabled: true, Forecast: true}
+	view := View{Stamp: Stamp{Epoch: "test"}, Scopes: []string{scope}, Consent: wire.ConsentFacts{
+		Scopes: []wire.ConsentScope{{Scope: scope, Tool: "codex", Route: rows.RouteRuntimeRPC, State: wire.ConsentAllowed}}},
+		Projection: rows.Projection{Rows: []rows.Row{{ID: "codex", Kind: rows.KindTool, State: rows.StateFresh, Accounts: []rows.Account{{
+			Route: rows.RouteRuntimeRPC, SubscriptionRef: &ref, ValueState: rows.ValueStateCurrent, Windows: []rows.Window{window, short},
+		}}}}}}
+	tick := func(state noticeState, at time.Time) noticeState {
+		t.Helper()
+		return stepNotices(state, state.marks, at, desktopNoticeCandidates(view, settings, at, DesktopQuotaPace))
+	}
+	state := tick(noticeState{}, now)
+	if len(state.active) != 0 {
+		t.Fatal("ordinary pace was not quiet")
+	}
+	at := now.Add(time.Minute)
+	if got := DesktopQuotaPace(quota.Report{}, rows.Row{}, rows.Account{}, short, at); len(got) != 0 {
+		t.Fatal("a five-hour window below half used produced a forecast")
+	}
+	shortLeft = 50
+	if got := DesktopQuotaPace(quota.Report{}, rows.Row{}, rows.Account{}, short, at); len(got) != 1 ||
+		got[0].Key != wire.DesktopPaceFiveHour || !got[0].RunsOutAt.Equal(runout) {
+		t.Fatalf("five-hour forecast at the 60-minute boundary = %+v", got)
+	}
+	runout = runout.Add(time.Second)
+	if got := DesktopQuotaPace(quota.Report{}, rows.Row{}, rows.Account{}, short, at); len(got) != 0 {
+		t.Fatal("a run-out less than an hour early produced a forecast")
+	}
+	weeklyLeft = 30
+	state = tick(state, at)
+	if len(state.active) != 1 || state.active[0].Form != wire.DesktopFormDeck ||
+		state.active[0].TextKey != wire.DesktopPaceTooFast || state.active[0].DaysBegun == nil || *state.active[0].DaysBegun != 2 ||
+		state.active[0].RunsOutAt == nil || state.active[0].Text.EN == "" || state.active[0].Text.ZH == "" {
+		t.Fatalf("weekly forecast = %+v", state.active)
+	}
+	if got := tick(state, now.Add(rows.StaleHintAfter)); len(got.active) != 0 {
+		t.Fatal("forecast survived the freshness boundary")
+	}
+	if got := tick(noticeState{}, at); len(got.active) != 0 {
+		t.Fatal("first start replayed the forecast")
 	}
 }
 

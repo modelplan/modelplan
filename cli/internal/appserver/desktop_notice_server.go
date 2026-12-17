@@ -156,7 +156,7 @@ func (s *Server) updateDesktopNoticesLocked(view View) bool {
 
 func equalDesktopNotice(a, b wire.DesktopNotice) bool {
 	// Active copy can change with each fresh observation even when its ID holds.
-	return a.ID == b.ID && sameTime(a.ExpiresAt, b.ExpiresAt) && sameTime(a.RunsOutAt, b.RunsOutAt) &&
+	return a.ID == b.ID && a.TextKey == b.TextKey && a.Text == b.Text && sameTime(a.ExpiresAt, b.ExpiresAt) && sameTime(a.RunsOutAt, b.RunsOutAt) &&
 		sameValue(a.UsedPercent, b.UsedPercent) && sameValue(a.DaysBegun, b.DaysBegun)
 }
 
