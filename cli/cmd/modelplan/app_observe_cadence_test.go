@@ -136,19 +136,20 @@ func TestAppObservationWritesPerfWhileARefreshJobIsPending(t *testing.T) {
 		t.Fatal("the refresh read did not start")
 	}
 	perf := filepath.Join(st.Dir, "observed", "perf.json")
+	logPath := appserver.ObserveLogPath(st.Dir)
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		_, err := os.Stat(perf)
-		if err == nil && codexObserveOutcome(s) == appserver.ObserveRan {
+		// The pass records its decision first and writes the log after it, so wait for the
+		// log file itself rather than for the decision.
+		_, logErr := os.Stat(logPath)
+		if err == nil && logErr == nil && codexObserveOutcome(s) == appserver.ObserveRan {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("perf.json was not written within the cadence (stat: %v, decisions: %+v)", err, s.ObserveDecisions())
+			t.Fatalf("perf.json or the observation log was not written within the cadence (perf: %v, log: %v, decisions: %+v)", err, logErr, s.ObserveDecisions())
 		}
 		time.Sleep(10 * time.Millisecond)
-	}
-	if _, err := os.Stat(appserver.ObserveLogPath(st.Dir)); err != nil {
-		t.Fatalf("observation log: %v", err)
 	}
 }
 
