@@ -133,14 +133,31 @@ import ModelPlanWire
                 changed.insert(y * 40 + x)
             }
         }
-        XCTAssertEqual(changed.map { $0 % 40 }.min(), 28)
-        XCTAssertEqual(changed.map { $0 % 40 }.max(), 35)
-        XCTAssertEqual(changed.map { $0 / 40 }.min(), 3)
-        XCTAssertEqual(changed.map { $0 / 40 }.max(), 10)
+        // Lower right of the mark (mark top at 4 pt in a 24 pt bar): x 15..19 pt, y 16..20 pt.
+        XCTAssertEqual(changed.map { $0 % 40 }.min(), 30)
+        XCTAssertEqual(changed.map { $0 % 40 }.max(), 37)
+        XCTAssertEqual(changed.map { $0 / 40 }.min(), 32)
+        XCTAssertEqual(changed.map { $0 / 40 }.max(), 39)
+    }
+
+    /// The dot is 4 pt, on half points and inside the 20 pt item. Its distance to the real mark's ink (2.5 pt at the
+    /// closest, measured from the library SVG) is a property of the artwork, shown in the picture of the change.
+    func testD831UnreadDotRectIsLowerRightOnHalfPoints() {
+        for bar in [22, 23, 24] as [CGFloat] {
+            let markTop = (bar - 16) / 2
+            let rect = CommunityMenuBarResources.teStatusDotRect(markRect: CGRect(x: 0, y: markTop, width: 16, height: 16))
+            XCTAssertEqual(rect.size, CGSize(width: 4, height: 4))
+            XCTAssertEqual(rect.minX, 15)
+            XCTAssertEqual(rect.minY - markTop, 12, "the bottom edge is 4 pt above the mark's bottom edge")
+            XCTAssertEqual(rect.minX * 2, (rect.minX * 2).rounded())
+            XCTAssertEqual(rect.minY * 2, (rect.minY * 2).rounded(), "half points: sharp at 2x")
+            XCTAssertLessThanOrEqual(rect.maxX, CommunityMenuBarResources.teStatusWidth, "nothing leaves the 20 pt item")
+            XCTAssertLessThanOrEqual(rect.maxY, bar)
+        }
     }
 
     /// P2-38: the dot is a template: system-tinted like the mark, so the light and the dark menu bar need no second
-    /// asset; the dot is opaque ink, at 2x the pixels x 28..35, y 3..10, and nothing else changes.
+    /// asset; the dot is opaque ink, at 2x the pixels x 30..37, y 32..39, and nothing else changes.
     func testD831UnreadDotIsOpaqueTemplateInkInLightAndDarkMenuBar() throws {
         let mark = NSImage(size: NSSize(width: 16, height: 16), flipped: true) { _ in
             NSColor.black.setFill()
@@ -169,11 +186,11 @@ import ModelPlanWire
                 XCTAssertEqual(light.colorAt(x: x, y: y), dark.colorAt(x: x, y: y), "the template carries no appearance of its own (\(x),\(y))")
             }
         }
-        let centre = try XCTUnwrap(light.colorAt(x: 31, y: 6)?.usingColorSpace(.deviceRGB))
+        let centre = try XCTUnwrap(light.colorAt(x: 34, y: 36)?.usingColorSpace(.deviceRGB))
         XCTAssertEqual(centre.alphaComponent, 1, accuracy: 0.01)
         XCTAssertEqual(centre.redComponent, 0, accuracy: 0.01, "the dot is the mark's ink, not orange or red")
-        XCTAssertEqual(light.colorAt(x: 27, y: 6)?.alphaComponent ?? 1, 0, accuracy: 0.01, "nothing left of the dot")
-        XCTAssertEqual(light.colorAt(x: 36, y: 6)?.alphaComponent ?? 1, 0, accuracy: 0.01, "nothing right of the dot")
+        XCTAssertEqual(light.colorAt(x: 29, y: 36)?.alphaComponent ?? 1, 0, accuracy: 0.01, "nothing left of the dot")
+        XCTAssertEqual(light.colorAt(x: 38, y: 36)?.alphaComponent ?? 1, 0, accuracy: 0.01, "nothing right of the dot")
     }
 
     /// P2-38 / P2-29: the engine's set is the only source; no set, an empty set and a rows frame without the field show no dot.

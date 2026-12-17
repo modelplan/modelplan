@@ -75,15 +75,24 @@ struct CommunityMenuBarProjector: CommunityMenuBarProviding {
     }
     static let teStatusWidth: CGFloat = 20
 
+    static let teStatusDotSide: CGFloat = 4
+
+    /// The unread dot sits at the lower right of the mark: its left edge at 15 pt, its bottom edge 4 pt above the mark's
+    /// bottom edge, so it keeps at least 2 pt of air to the mark's ink (never at the nose, where it read as a ball on it).
+    /// The item stays 20 pt wide; the dot ends 1 pt inside it. Every value is a half point, so the dot is sharp at 2x.
+    static func teStatusDotRect(markRect: CGRect) -> CGRect {
+        CGRect(x: markRect.minX + 15, y: markRect.maxY - 4, width: teStatusDotSide, height: teStatusDotSide)
+    }
+
     static func teStatusTemplate(mark: NSImage, barHeight: CGFloat, unread: Bool) -> NSImage {
         let size = NSSize(width: teStatusWidth, height: barHeight)
         let image = NSImage(size: size, flipped: true) { bounds in
             let markSide = min(16, bounds.height)
-            mark.draw(in: CGRect(x: 0, y: (bounds.height - markSide) / 2, width: markSide, height: markSide),
-                      from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            let markRect = CGRect(x: 0, y: (bounds.height - markSide) / 2, width: markSide, height: markSide)
+            mark.draw(in: markRect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
             if unread {
                 NSColor.black.setFill()
-                NSBezierPath(ovalIn: CGRect(x: 14, y: 1.5, width: 4, height: 4)).fill()
+                NSBezierPath(ovalIn: teStatusDotRect(markRect: markRect)).fill()
             }
             return true
         }
