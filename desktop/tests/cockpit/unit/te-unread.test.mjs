@@ -27,7 +27,7 @@ test('TE uses the opening engine IDs and waits for the engine to change the lamp
   const next = { ...first, id: 'b'.repeat(32), windowId: daily.id };
 
   const batches = [];
-  const key = { dataset: {}, setAttribute() {}, querySelector: () => null };
+  const key = { dataset: {}, setAttribute() {}, querySelector: () => null, focus() {} };
   const glass = { cloneNode: () => ({}) };
   const c = { root: { dataset: {}, hasAttribute: () => false }, active: true, top: glass, lower: glass, alerts: false, openedAlertIDs: null, appearance,
     legends: new Map(), text: () => 'Alerts', get: () => key, rows: [], pages: { models: {} },
