@@ -33,7 +33,7 @@ export const teCopy = {
     preview: "Effort preview",
     close: "Close",
     expand: "Expand",
-    expandLabel: "Expand to the Full Panel (⌘↩)",
+    expandLabel: "Expand to the Deck (⌘↩)",
     all: "All",
     next: "Next",
     alerts: "Alerts",

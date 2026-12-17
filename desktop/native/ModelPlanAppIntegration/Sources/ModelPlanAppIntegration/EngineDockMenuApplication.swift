@@ -96,7 +96,7 @@ struct StatusNoticePresentation {
     }()
     private let applicationCloseItem = NSMenuItem(title: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
     /// D510: Command-M hides the cockpit like the close control (the cockpit panel answers performMiniaturize).
-    private let applicationMinimizeItem = NSMenuItem(title: "Close Full Panel", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+    private let applicationMinimizeItem = NSMenuItem(title: "Close Deck", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
     private let applicationQuitItem = NSMenuItem(title: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     /// D635: the standard Window menu (Minimize, Zoom, Fill, Center, Move to <display>, Bring All to Front). The menu bar shows
     /// it only while this app is frontmost. Titles and the per-display items are refreshed each time it opens.
@@ -1009,7 +1009,7 @@ struct StatusNoticePresentation {
             context.unavailableControls.removeValue(forKey: .dockShortcut)
             // A build without the cockpit entry has nothing for this shortcut to open.
             if cockpitEntryEnabled { context.unavailableControls.removeValue(forKey: .openShortcut) }
-            else { context.unavailableControls[.openShortcut] = .init("Unavailable until this build can open the full panel.", "此版本可打开完整面板前不可用。") }
+            else { context.unavailableControls[.openShortcut] = .init("Unavailable until this build can open the Deck.", "此版本可打开完整面板前不可用。") }
         }
         // Project names reach the cockpit through `applySettings`, so the row is a real control.
         context.unavailableControls.removeValue(forKey: .projectNames)
@@ -1854,7 +1854,7 @@ struct StatusNoticePresentation {
         var items: [DockMenuPresentationItem] = []
         if let update { items += [update, .init(title: nil)] }
         items += [
-            .init(title: label("Open Full Panel", "打开完整面板"), accessibilityID: "status.openDeck", action: deck),
+            .init(title: label("Open Deck", "打开完整面板"), accessibilityID: "status.openDeck", action: deck),
             .init(title: label("Open Glance", "打开速览"), accessibilityID: "status.openGlance", keyEquivalent: "\r", action: glance),
             .init(title: label("Close", "收起"), accessibilityID: "status.close", keyEquivalent: "w", action: close),
             .init(title: nil),
@@ -2008,7 +2008,7 @@ struct StatusNoticePresentation {
         menuItems += [
             .init(title: nil),
             // WP-17: the item stays enabled during the launch pause; the open is kept until the engine is ready.
-            .init(title: cockpitEntryEnabled ? label("Open Full Panel", "打开完整面板") : EngineRowsText.comingSoon.value(language), action: (available || inLaunchPause) && cockpitEntryEnabled ? { [weak self] in self?.showConsoleMenu() } : nil),
+            .init(title: cockpitEntryEnabled ? label("Open Deck", "打开完整面板") : EngineRowsText.comingSoon.value(language), action: (available || inLaunchPause) && cockpitEntryEnabled ? { [weak self] in self?.showConsoleMenu() } : nil),
         ]
         // b8-owner-27: while the cockpit is open, one checkable item switches it between attached and detached, like the
         // strip's detach / put-back key. A constant title; the checkmark is the state.

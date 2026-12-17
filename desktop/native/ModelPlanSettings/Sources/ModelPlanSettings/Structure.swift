@@ -49,7 +49,7 @@ public struct SettingsStructure: Equatable, Sendable {
     public static let task65 = SettingsStructure(provisional: [
         .init(id: "general", title: .init("General", "通用"), groups: [Settings65Homes.general]),
         .init(id: "dock", title: .init("Quota Bar", "额度条"), groups: Settings65Homes.dock),
-        .init(id: "cockpit", title: .init("Full Panel", "完整面板"), groups: [Settings65Homes.cockpit]),
+        .init(id: "cockpit", title: .init("Deck", "完整面板"), groups: [Settings65Homes.cockpit]),
         .init(id: "appearance", title: .init("Appearance", "外观"), groups: [Settings65Homes.appearance, teAppearance]),
         .init(id: "subscriptions", title: .init("Subscriptions", "订阅"), groups: [Settings65Homes.subscriptionOrder, Settings65Homes.subscriptions]),
         // D376: the cockpit plugins have their own pane right after Subscriptions; its rows are SettingsCockpitPluginsView.
