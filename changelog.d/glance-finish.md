@@ -1,1 +1,0 @@
-The Glance panel now takes its silver or black finish from the TE appearance setting, the same rule as the Deck and the widget, so day on a dark-mode Mac no longer draws a black Glance beside a silver Deck; an open Glance follows a change of the setting, or of macOS with "system", at once, and its Chinese "to full panel" key keeps room at both edges.

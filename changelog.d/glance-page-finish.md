@@ -1,1 +1,0 @@
-The Glance page now takes the same silver or black finish as its plate: with the TE appearance on Day on a dark Mac, or when macOS switches between light and dark while Glance is open on System, the wordmark, logo and keys no longer stay on the other finish.
