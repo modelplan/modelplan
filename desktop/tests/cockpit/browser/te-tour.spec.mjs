@@ -108,8 +108,10 @@ test('D712: tour copy belongs to the lower display and the dial demonstration re
   const tape = page.locator('[data-role=quota-tape]');
   await expect(tape).toBeVisible();
   await expect(page.locator('.te-tour')).toHaveAttribute('data-step', '4');
-  await expect(page.locator('.te-tour p')).toContainText('点 ◇ 看重置来源');
-  expect(await page.locator('.te-tour p').first().evaluate(node => getComputedStyle(node).lineHeight)).toBe('15.4px');
+  const copy = page.locator('.te-tour p');
+  await expect(copy).toHaveCount(2);
+  await expect(copy.first()).toContainText('点 ◇ 看重置来源');
+  expect(await copy.first().evaluate(node => getComputedStyle(node).lineHeight)).toBe('15.4px');
   const [title, lastRow, keys, tapeBox] = await Promise.all([
     page.locator('.te-tour h2').boundingBox(), page.locator('.te-top > [role=row]').last().boundingBox(),
     page.locator('.te-tour-controls').boundingBox(), tape.boundingBox(),
