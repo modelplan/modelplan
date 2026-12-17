@@ -77,8 +77,8 @@ struct CommunityMenuBarProjector: CommunityMenuBarProviding {
 
     static let teStatusDotSide: CGFloat = 4
 
-    /// The unread dot sits at the lower right of the mark: its left edge at 15 pt, its bottom edge 4 pt above the mark's
-    /// bottom edge, so it keeps at least 2 pt of air to the mark's ink (never at the nose, where it read as a ball on it).
+    /// The unread dot sits at the lower right of the mark: its left edge at 15 pt, its bottom edge level with the
+    /// bottom edge of the 16 pt mark, so it keeps at least 2 pt of air to the mark's ink (never at the nose, where it read as a ball on it).
     /// The item stays 20 pt wide; the dot ends 1 pt inside it. Every value is a half point, so the dot is sharp at 2x.
     static func teStatusDotRect(markRect: CGRect) -> CGRect {
         CGRect(x: markRect.minX + 15, y: markRect.maxY - 4, width: teStatusDotSide, height: teStatusDotSide)

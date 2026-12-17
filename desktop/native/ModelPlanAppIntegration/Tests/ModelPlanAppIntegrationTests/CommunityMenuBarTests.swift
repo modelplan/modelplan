@@ -148,7 +148,7 @@ import ModelPlanWire
             let rect = CommunityMenuBarResources.teStatusDotRect(markRect: CGRect(x: 0, y: markTop, width: 16, height: 16))
             XCTAssertEqual(rect.size, CGSize(width: 4, height: 4))
             XCTAssertEqual(rect.minX, 15)
-            XCTAssertEqual(rect.minY - markTop, 12, "the bottom edge is 4 pt above the mark's bottom edge")
+            XCTAssertEqual(markTop + 16 - rect.maxY, 0, "the bottom edge is level with the mark's bottom edge")
             XCTAssertEqual(rect.minX * 2, (rect.minX * 2).rounded())
             XCTAssertEqual(rect.minY * 2, (rect.minY * 2).rounded(), "half points: sharp at 2x")
             XCTAssertLessThanOrEqual(rect.maxX, CommunityMenuBarResources.teStatusWidth, "nothing leaves the 20 pt item")
