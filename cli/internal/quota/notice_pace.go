@@ -88,17 +88,15 @@ func (w Window) FiveHourRunout(now time.Time) *int {
 
 // LastsToReset reports whether the window holds to its reset at the average pace so far:
 // known is false while that pace cannot be told (early window, no reset time, no reading).
+// RunsOutInMinutes is a separate forecast at the recent rate.
 func (w Window) LastsToReset() (lasts, known bool) {
-	if w.UsedPercent == nil || w.ResetsAt == nil || w.ElapsedPercent == nil {
+	if w.UsedPercent == nil || w.ResetsAt == nil {
 		return false, false
 	}
 	if *w.UsedPercent >= 100 {
 		return false, true
 	}
-	if w.RunsOutInMinutes != nil {
-		return false, true
-	}
-	if w.ProjectedPercent == nil {
+	if w.ProjectedPercent == nil || math.IsNaN(*w.ProjectedPercent) || math.IsInf(*w.ProjectedPercent, 0) {
 		return false, false
 	}
 	return *w.ProjectedPercent <= 100, true

@@ -175,7 +175,7 @@ extension SettingsFrameWindowServerTests {
             XCTAssertEqual(frame.selectedSection, key)
         }
         let top = window.frame.maxY
-        for id in ["models", "privacy", "appearance", "widget", "general"] {
+        for id in ["models", "privacy", "appearance", "widget", "notify", "subs", "general"] {
             let key = try XCTUnwrap(frame.navigationKeys.first { $0.identifier?.rawValue == "section-" + id })
             key.performClick(nil)
             frame.layoutSubtreeIfNeeded()

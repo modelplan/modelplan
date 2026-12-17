@@ -190,6 +190,22 @@ func TestEstablishedZCodeKeepsUnavailableRingAcrossCacheAndDetectionChanges(t *t
 	if r := row(); r == nil || hasDockSurface(*r) {
 		t.Fatalf("expired first response established a ring: %+v", r)
 	}
+	// An older cache can recover membership from a reading that was usable before its reset.
+	previous := at.Add(-time.Minute)
+	expiredWindow.ObservedAt = previous
+	writeCache(map[string]any{"provider": "zai", "status": "ok", "admission": stamp,
+		"observedAt": previous, "windows": []quota.Window{expiredWindow}}, false)
+	r := row()
+	if r == nil || !hasDockSurface(*r) || r.State != rows.StateEmpty || len(r.Accounts) != 1 {
+		t.Fatalf("a previously usable reading lost its ring at reset: %+v", r)
+	}
+	a := r.Accounts[0]
+	if a.ValueState != rows.ValueStateNone || len(a.Windows) != 0 || len(a.QuotaDisplay) == 0 {
+		t.Fatalf("expired reading did not become unavailable: %+v", a)
+	}
+	if d := a.QuotaDisplay[0]; d.Available || d.AvailabilityNotice == nil || d.AvailabilityNotice.Heading.EN != "Readings are out of date" {
+		t.Fatalf("expired reading lost its quota notice: %+v", d)
+	}
 	for _, tc := range []struct {
 		name, status, errorCode string
 		state                   rows.State

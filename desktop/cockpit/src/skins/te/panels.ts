@@ -82,7 +82,7 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
         ${row('appearance', [words.system, words.day, words.night])}
         ${state.canUpdate ? row('channel', [words.stable, words.beta]) : ''}
         <div class="te-panel-row"><span>${words.subscriptions}</span><button type="button" class="te-key" data-action="subscriptions">${words.manage}</button></div>
-        <div class="te-panel-row"><span>${teTourWords[state.locale].steps[0][0]}</span><button type="button" class="te-key" data-action="replayTour">${teTourWords[state.locale].replay}</button></div></div>` :
+        <div class="te-panel-row"><span>${teTourWords[state.locale].label}</span><button type="button" class="te-key" data-action="replayTour">${teTourWords[state.locale].replay}</button></div></div>` :
         `<div class="te-panel-about"><i class="te-panel-mark" aria-hidden="true"></i>
           <strong>ModelPlan</strong><p>${html(version)}</p><p>${words.info}</p>
           <nav>${links.map(key => `<div><button type="button" class="te-key" data-link="${key}"

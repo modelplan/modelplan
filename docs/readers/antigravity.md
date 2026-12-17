@@ -46,6 +46,9 @@ HTTP is the default loopback scheme; a supplied verified TLS descriptor selects 
 
 Runtime version reviewed: **none installed or observed**. The Panel/source pins identify comparison code, not a tested Google executable. No official no-refresh flag was established for GetUserStatus. ModelPlan issues no login, session creation, generation or state-change method; whether this RPC can trigger vendor authentication renewal, config/credential writes, audit/state updates or paid calls inside the language server remains unknown. A loopback recording cannot prove zero vendor network activity.
 
+The local `--version` probe checks compatibility and does not spend the quota attempt. An admitted
+`agy` usage subprocess counts as a dispatch as soon as it starts, even if it exits without a reply.
+
 The wrapper preserves a five-minute attempt floor, ten-minute success cadence and 10/20/40/60-minute failure backoff. HTTP 401/403 ends this call; a verified nonempty login generation can hold the expired-login state until recovery. Legacy unbound dispatch may retry after backoff, so no unconditional durable auth-stop claim is made.
 
 ## Tests

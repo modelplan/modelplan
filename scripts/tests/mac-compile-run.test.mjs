@@ -54,6 +54,7 @@ test("a trusted run publishes the seed; a PR run clones it and never writes it",
   const before = fs.readdirSync(pkgSeed(d)).join();
   r = run(d, { SEED_ROOT: seedDir(d) });
   assert.match(r.stdout, /seed hit/);
+  assert.doesNotMatch(r.stdout, /cold build [\d.]+ min/);
   assert.ok(fs.existsSync(path.join(d, "scratch", "desktop_native_Pkg", "product")));
   assert.equal(fs.readdirSync(pkgSeed(d)).join(), before);
   assert.ok(!fs.existsSync(seedDir(d) + ".lock"));
@@ -255,4 +256,18 @@ test("one build compiles product and test targets; swift test then runs with --s
     assert.equal(calls.length, 2, calls.join("\n"));
     assert.equal(calls[1], `test --skip-build --package-path desktop/native/Pkg --scratch-path ${sp} ${expectTest.join(" ")}`);
   }
+});
+
+test("only an owner PR scratch miss reports cold build minutes for each configuration", (t) => {
+  const d = setup();
+  t.after(() => fs.rmSync(d, { recursive: true, force: true }));
+  fs.appendFileSync(path.join(d, "plan.tsv"), "desktop/native/Pkg\tdesktop_native_Pkg_spi\tbuild-tests\t-\tNone\t-DMODELPLAN_TEST_ONLY_SPI\n");
+  const r = run(d, { SEED_ROOT: seedDir(d) });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const summary = fs.readFileSync(path.join(d, "sum"), "utf8");
+  assert.match(summary, /Pkg`: build ok .*cold build \d+\.\d{2} min/);
+  assert.match(summary, /Pkg` \(-DMODELPLAN_TEST_ONLY_SPI\): build ok .*cold build \d+\.\d{2} min/);
+  fs.writeFileSync(path.join(d, "sum"), "");
+  assert.equal(run(d).status, 0);
+  assert.doesNotMatch(fs.readFileSync(path.join(d, "sum"), "utf8"), /cold build/);
 });

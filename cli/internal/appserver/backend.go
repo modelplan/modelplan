@@ -204,6 +204,17 @@ func WindowDeadlinesEnabled(ctx context.Context) bool {
 	return enabled
 }
 
+// CapabilityQuotaDisplayV1 (Q2) opts in to the one display object of a quota row: rows.Account.QuotaDisplay, and
+// rows.Row.QuotaDisplay for a row without an account.
+const CapabilityQuotaDisplayV1 = "quotaDisplayV1"
+
+type quotaDisplayContextKey struct{}
+
+func QuotaDisplayEnabled(ctx context.Context) bool {
+	enabled, _ := ctx.Value(quotaDisplayContextKey{}).(bool)
+	return enabled
+}
+
 func APIAccountsEnabled(ctx context.Context) bool {
 	enabled, _ := ctx.Value(apiAccountsContextKey{}).(bool)
 	return enabled
