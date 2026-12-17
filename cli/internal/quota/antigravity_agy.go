@@ -358,7 +358,7 @@ func parseAntigravityAgy(b []byte, now time.Time) (e codexbarEntry, turn bool) {
 					Name    string `json:"name"`
 					Buckets []struct {
 						ID       string          `json:"id"`
-						Note     string          `json:"description"`
+						Note     json.RawMessage `json:"description"`
 						Window   string          `json:"window"`
 						Fraction *float64        `json:"remaining_fraction"`
 						Reset    json.RawMessage `json:"reset_time"`
@@ -405,7 +405,15 @@ func parseAntigravityAgy(b []byte, now time.Time) (e codexbarEntry, turn bool) {
 	for _, g := range r.Command.Data.Groups {
 		out := group{DisplayName: g.Name}
 		for _, bk := range g.Buckets {
-			out.Buckets = append(out.Buckets, bucket{BucketID: bk.ID, Window: bk.Window, Fraction: bk.Fraction, ResetTime: bk.Reset, Disabled: bk.Disabled, Note: bk.Note})
+			var note string
+			if json.Unmarshal(bk.Note, &note) != nil {
+				note = "" // a note that is not text is ignored (Token Monitor probe.js:quotaSummaryWindows)
+			}
+			reset := bk.Reset
+			if string(reset) == `""` {
+				reset = nil // an empty reset is no reset, like an omitted one (Token Monitor cliQuota.js:parseCliUsage)
+			}
+			out.Buckets = append(out.Buckets, bucket{BucketID: bk.ID, Window: bk.Window, Fraction: bk.Fraction, ResetTime: reset, Disabled: bk.Disabled, Note: note})
 		}
 		summary.Groups = append(summary.Groups, out)
 	}
