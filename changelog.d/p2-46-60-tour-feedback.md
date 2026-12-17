@@ -1,0 +1,1 @@
+The Deck tour dims the panel by 28% and ends on Finish without a Skip key, a keyboard focus ring is one thin line in the finish's own ink, the time lever label is drawn dark outside and white inside the thumb, and the reading squares are three small squares that fill every 240 ms.

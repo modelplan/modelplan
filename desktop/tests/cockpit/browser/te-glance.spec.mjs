@@ -613,3 +613,31 @@ test('D887: TE Glance strip keeps seven days when the Deck changes range', async
   }
   await expect(tape).toHaveAttribute('data-read-only', '');
 });
+
+test('TE-D26-156 the Deck and the Glance share one title row: 13 pt wordmark, 8 pt after the logo, baseline 4 pt above the logo box, all on the 4 pt grid', async ({ page }) => {
+  const rows = {};
+  for (const form of ['glance', 'deck']) {
+    await open(page, 'day', 'en', form);
+    rows[form] = await page.locator('[data-role=te-deck]').evaluate(root => {
+      const origin = root.getBoundingClientRect(), scale = origin.width / root.offsetWidth;
+      const box = node => {
+        const rect = node.getBoundingClientRect();
+        return { x: (rect.left - origin.left) / scale, y: (rect.top - origin.top) / scale, right: (rect.right - origin.left) / scale, bottom: (rect.bottom - origin.top) / scale };
+      };
+      const logo = box(root.querySelector('.te-brand'));
+      const mark = root.querySelector('[data-role=wordmark]');
+      const svg = box(mark.ownerSVGElement);
+      const pages = [...root.querySelectorAll('[data-role=te-page-key]')].map(node => box(node).y);
+      return { logo, size: getComputedStyle(mark).fontSize, gap: svg.x - logo.right, above: logo.bottom - (svg.y + Number(mark.getAttribute('y'))),
+        left: svg.x, top: svg.y, pages, all: box(root.querySelector('[data-role=te-all]')).y };
+    });
+  }
+  for (const row of Object.values(rows)) {
+    expect(row.size).toBe('13px');
+    expect(row.gap).toBeCloseTo(8, 1);
+    expect(row.above).toBeCloseTo(4, 1);
+    for (const edge of [row.logo.x, row.logo.y, row.logo.right, row.logo.bottom, row.left, row.top]) expect(Math.abs(edge / 4 - Math.round(edge / 4)) * 4).toBeLessThanOrEqual(0.05);
+  }
+  expect(rows.deck.all).toBeCloseTo(52, 1);
+  expect(rows.deck.pages.map(top => Math.round(top * 10) / 10)).toEqual([420, 420, 420, 420]);
+});
