@@ -16,10 +16,17 @@ import { escapeHTML as html } from './tape.js';
 
 const icons = ['M1 2h12v2H1zm0 4h9v2H1zm0 4h6v2H1z', 'M1 8h3v5H1zm5-3h3v8H6zm5-4h3v12h-3z',
   'M2 7h4l5-5m-5 5l5 5m-2-10h3v3m-3 7h3V9', 'M2 11l3-5 3 3 4-7M2 11h.5m3-5h.5m3 3h.5m4-7h.5',
-  'M2 3l5 5 5-5M2 11h10', 'M3 5l4 4 4-4', '',
-  // 7: 到完整面板 (a window with its title bar), 8: 展开 (a window with a small one inside); prototype IC_* (D22).
-  'M1.5 2.5h11v9h-11zM1.5 5h11', 'M1.5 2.5h11v9h-11zM3.5 4.5h4v3h-4z'];
-export const icon = (index: number) => index === 6 ?
+  'M2 3l5 5 5-5M2 11h10', 'M3 5l4 4 4-4', ''];
+// Prototype compact keys: an outlined window (14 pt, 1.2 stroke) with a filled part. 7: 到面板 / To Deck, the title bar;
+// 8: 展开 / Expand, a small window inside.
+const windowMarks: Record<number, string> = {
+  7: '<rect x="1" y="2" width="12" height="2.6" fill="currentColor"/>',
+  8: '<rect x="2.8" y="3.8" width="5" height="4" fill="currentColor"/>',
+};
+export const icon = (index: number) => windowMarks[index] ?
+  `<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+    <rect x="1" y="2" width="12" height="10" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/>${windowMarks[index]}
+  </svg>` : index === 6 ?
   `<svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true">
     <rect x="4" y="2" width="8" height="12" rx="1" fill="currentColor"/>
     <path d="M8 4.6v4.6M8 11v.6" stroke="var(--te-alert-ink)" stroke-width="1.6" stroke-linecap="round"/>

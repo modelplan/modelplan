@@ -6,6 +6,21 @@ import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixtu
 const now = new Date('2026-11-04T12:00:00Z');
 const unreadID = 'a'.repeat(32);
 
+// The top key as the prototype draws it: mark first, then the word, nothing after it, margin on both sides.
+function keyParts(key) {
+  return key.evaluate(node => {
+    const svgs = [...node.querySelectorAll('svg')], last = node.lastChild, box = node.getBoundingClientRect();
+    const range = document.createRange(); range.selectNodeContents(node);
+    const rects = [...range.getClientRects()].filter(rect => rect.width > 0);
+    const left = svgs[0].getBoundingClientRect().left - box.left, right = box.right - Math.max(...rects.map(rect => rect.right));
+    return {
+      first: node.firstChild.nodeName.toLowerCase(), last: last.nodeType === 3 ? 'text' : last.nodeName.toLowerCase(), marks: svgs.length,
+      filled: [...svgs[0].querySelectorAll('rect[fill=currentColor]')].map(rect => ['x', 'y', 'width', 'height'].map(name => +rect.getAttribute(name))),
+      fits: left >= 8 && right >= 8 && Math.abs(left - right) <= 2 && new Set(rects.map(rect => Math.round(rect.top))).size <= 2 && node.scrollWidth <= node.clientWidth,
+    };
+  });
+}
+
 function readings() {
   const data = sampleWithDetails();
   const ref = data.subscriptions[0].subscriptionRef;
@@ -251,12 +266,17 @@ for (const theme of ['day', 'night']) {
   });
 }
 
-test('D695: 展开 becomes 到完整面板 when the Deck is open elsewhere, and both ask the host for the Deck', async ({ page }, testInfo) => {
+test('D695: 展开 keeps its word but swaps its mark when the Deck is open elsewhere, and both ask the host for the Deck', async ({ page }, testInfo) => {
   const { receive } = await open(page);
   const expand = page.locator('[data-role=te-expand]');
   await expect(expand).toHaveText('Expand');
+  // Prototype key: the mark first (a window with a small filled window inside), then the word, no trailing arrow.
+  expect(await keyParts(expand)).toEqual({ first: 'svg', last: 'text', marks: 1, filled: [[2.8, 3.8, 5, 4]], fits: true });
+  await expect(expand).toHaveAccessibleName('Expand to the Deck (⌘↩)');
   expect(await receive('glance', { offersDeck: true })).toBe(true);
-  await expect(expand).toHaveText('To Full Panel');
+  await expect(expand).toHaveText('Expand');
+  await expect(expand).toHaveAccessibleName('Expand to the Deck (⌘↩)');
+  expect(await keyParts(expand)).toEqual({ first: 'svg', last: 'text', marks: 1, filled: [[1, 2, 12, 2.6]], fits: true });
   expect(await receive('glance', { offersDeck: 'yes' })).toBe(false);
   await page.screenshot({ path: testInfo.outputPath('te-glance-silver-to-deck-1x.png'), scale: 'css' });
   await expand.click();
@@ -278,7 +298,7 @@ test('D695: Esc closes a layer first and only then asks to close Glance; ⌘W cl
   expect(await actions(page)).toEqual(['glanceEscape', 'glanceDismiss']);
 });
 
-test('D695: Chinese Glance fits 到完整面板 and 5时 without cutting (silver and black)', async ({ page }, testInfo) => {
+test('D695: Chinese Glance fits 展开 and 5时 without cutting (silver and black)', async ({ page }, testInfo) => {
   for (const theme of ['day', 'night']) {
     await page.setViewportSize({ width: 352, height: 396 });
     await page.clock.setFixedTime(now);
@@ -294,7 +314,13 @@ test('D695: Chinese Glance fits 到完整面板 and 5时 without cutting (silver
     expect(await receive('display', { data: readings() })).toBe(true);
     expect(await receive('glance', { offersDeck: true })).toBe(true);
     const expand = page.locator('[data-role=te-expand]');
-    await expect(expand).toHaveText('到完整面板');
+    await expect(expand).toHaveText('展开');
+    expect(await keyParts(expand)).toEqual({ first: 'svg', last: 'text', marks: 1, filled: [[1, 2, 12, 2.6]], fits: true });
+    await receive('glance', { offersDeck: false });
+    await expect(expand).toHaveText('展开');
+    expect(await keyParts(expand)).toEqual({ first: 'svg', last: 'text', marks: 1, filled: [[2.8, 3.8, 5, 4]], fits: true });
+    await page.screenshot({ path: testInfo.outputPath(`te-glance-${theme === 'day' ? 'silver' : 'black'}-zh-expand-1x.png`), scale: 'css' });
+    await receive('glance', { offersDeck: true });
     // One line, not cut: the key's text sits on a single line box.
     expect(await expand.evaluate(node => {
       const range = document.createRange(); range.selectNodeContents(node);
@@ -574,7 +600,7 @@ test('#1756 macrevb-1756-1: Glance hands the consent disclosure for that tool to
   const first = data.projection.rows[0];
   await page.getByRole('row').filter({ hasText: first.name.en }).getByRole('button', { name: first.name.en, exact: true }).click();
   await expect(page.getByRole('button', { name: /Allow and read/ })).toHaveCount(0);
-  const handoff = page.getByRole('button', { name: /Allow in the Full Panel/ });
+  const handoff = page.getByRole('button', { name: /Allow in the Deck/ });
   await expect(handoff).toBeVisible();
   await page.keyboard.press('Enter');
   await handoff.click();
