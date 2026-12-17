@@ -23,6 +23,16 @@ function readings(data, codex = 75, claude = 75) {
   return data;
 }
 
+function unread(data, ...positions) {
+  data.projection.unread = { records: positions.map(position => {
+    const row = data.projection.rows[position];
+    const [account] = row.accounts;
+    const [window] = account.windows;
+    return { id: String(position + 1).padStart(32, '0'), source: row.id, subscriptionRef: account.subscriptionRef,
+      windowId: window.id, severity: 'critical', expiresAt: window.validUntil };
+  }) };
+}
+
 function models() {
   const data = readings(sampleWithDetails());
   const [model] = data.details.publication.models;
@@ -75,14 +85,22 @@ async function moveTo(page, locator) {
 
 test('A-03 closes only the reminders visible when opened', async ({ page }) => {
   const data = readings(sampleWithDetails(), 8);
+  unread(data, 0);
+  const openedID = data.projection.unread.records[0].id;
   const { receive } = await open(page, data);
   const key = role(page, 'te-alert');
   await expect(key).toHaveAttribute('data-unread', '1');
   await click(page, key);
   readings(data, 8, 7);
+  unread(data, 0, 1);
   await receive('display', { data });
   await expect(key).toHaveAttribute('data-unread', '2');
   await click(page, key);
+  expect(await page.evaluate(() => window.sent.filter(message => message.action === 'unreadAck').map(message => message.ids)))
+    .toEqual([[openedID]]);
+  await expect(key).toHaveAttribute('data-unread', '2');
+  unread(data, 1);
+  await receive('display', { data });
   await expect(key).toHaveAttribute('data-unread', '1', { timeout: 1200 });
   await expect(key).toBeFocused();
 });
@@ -201,7 +219,16 @@ test('A-01 pulses once when unread changes from zero to one', async ({ page }) =
   const data = readings(sampleWithDetails());
   const { receive } = await open(page, data);
   const lamp = role(page, 'te-alert').locator('.te-reminder-lamp');
+  await page.evaluate(() => {
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (frames, options) {
+      const animation = animate.call(this, frames, options);
+      if (this.matches('.te-reminder-lamp') && options.duration === 500) animation.pause();
+      return animation;
+    };
+  });
   readings(data, 8);
+  unread(data, 0);
   await receive('display', { data });
   const pulse = () => lamp.evaluate(node => node.getAnimations().filter(animation => animation.effect.getTiming().duration === 500).length);
   expect(await pulse()).toBe(1);
