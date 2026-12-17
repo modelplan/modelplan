@@ -1435,6 +1435,30 @@ test('ruling-1216-A5: grid and axis colours of the line chart and the 3D view', 
   expect(await stroke('polyline.axis')).toBe('rgb(90, 90, 87)');
 });
 
+test('#2051: at MAX the English comparison note and the bar markers start in lower case and fit', async ({ page }) => {
+  const { data } = ownerModels();
+  await openOwnerModels(page, withEffortComparisons(data));
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  const dial = page.getByRole('button', { name: 'Effort preview' });
+  const badge = page.locator('.te-compare-head .te-badge');
+  await expect(dial).toBeEnabled();
+  for (let step = 0; step < 5 && await badge.textContent() !== 'Preview MAX'; step++) await dial.press('ArrowRight');
+  await expect(badge).toHaveText('Preview MAX');
+  const note = page.locator('.te-compare-head small');
+  const marks = page.locator('[data-role=comparison-now]');
+  await expect(note).toHaveText('compare only, nothing changes');
+  await expect(marks).toHaveText(['now H', 'now H', 'now H']);
+  await page.evaluate(() => document.fonts.ready);
+  expect(await note.evaluate(node => {
+    const line = node.closest('h2').getBoundingClientRect(), own = node.getBoundingClientRect();
+    return node.scrollWidth <= node.clientWidth && own.left >= line.left && own.right <= line.right;
+  })).toBe(true);
+  expect(await marks.evaluateAll(nodes => nodes.every(node => {
+    const column = node.parentElement.getBoundingClientRect(), own = node.getBoundingClientRect();
+    return node.scrollWidth <= node.clientWidth + 1 && own.left >= column.left - 1 && own.right <= column.right + 1;
+  }))).toBe(true);
+});
+
 test('ruling-1216-A7-A8: English says Best value and Now, a single model has no frontier, the third page key says Where', async ({ page }) => {
   const { data, models } = ownerModels();
   const receive = await openOwnerModels(page, withEffortComparisons(data));
@@ -1442,8 +1466,8 @@ test('ruling-1216-A7-A8: English says Best value and Now, a single model has no 
   await page.getByRole('button', { name: 'Models', exact: true }).click();
   await expect(page.locator('[data-role=te-frontier-label]')).toHaveText('Best value');
   await expect(page.locator('.te-compare-head .te-badge')).toHaveText('Now H');
-  await expect(page.locator('[data-role=comparison-now]')).toHaveText(['Now H', 'Now H', 'Now H']);
-  await expect(page.locator('.te-comparison')).not.toContainText(/now H/);
+  // #2051: the marker under each bar is lower case, as approved; the badge above keeps its capital.
+  await expect(page.locator('[data-role=comparison-now]')).toHaveText(['now H', 'now H', 'now H']);
   // One model on the chart: its frontier would be its own line, so neither the line nor its name is drawn.
   expect(await receive('appearance', { ...appearance, locale: 'zh-CN', reduceMotion: true })).toBe(true);
   await expect(page.locator('[data-role=te-page-key][data-act=page2]')).toHaveText('去向');
