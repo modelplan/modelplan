@@ -7,6 +7,7 @@
 // D667 (owner 2026-12-09, restraint pass): with nothing running the strip is one line, "没有会话在跑 · 最近：…" (the last
 // session seen); while sessions run it shows them, one to three rows; beyond three, three rows and "另 N 个 ›", which opens
 // the 去向 page's sessions view. The strip reports its line count so the freed height goes to the big screen.
+import {modelName as displayModelName} from '../../model-name.js';
 import {ht} from '../../host-text.js';
 import {TAPE_ROWS,tapeLineCount} from './prototype-layout.js';
 import {tapeLabel} from '../../a11y-labels.js';
@@ -49,17 +50,17 @@ export function mountPrototypeTape(root:HTMLElement,link?:TapeLink,onLines?:(lin
    return !named||state==='hidden'?'--':state==='unnamed'?(ht(locale,'host.projectUnnamed')):state==='none'?(ht(locale,'host.projectNone')):s.projectLabel??'--';};
   const linkedTo=(s:TapeSession)=>!!link&&(!!s.subscriptionRef||link.knows(s.sessionRef));
   const rows:string[]=shown.map(s=>{
-   const line=sessionLine(s,now,locale,modelName);
+   const line=sessionLine(s,now,locale,modelName),name=displayModelName(names.get(s.model),s.modelDisplay,locale);
    const running=line.running?(ht(locale,'host.running')):(ht(locale,'host.lastSeen')),rateLabel=line.rate===null?'':(ht(locale,'host.sessionRate'))+Math.round(line.rate)+' t/s';
    const project=projectOf(s);
    const sessionTitle=named&&s.title?s.title:'',cost=costs.get(s.sessionRef)??'';
    const linked=linkedTo(s);
    // CKP-STRIP-16: an unknown elapsed time or token count leaves its cell empty (the grid keeps its columns), never "--".
-   const model=line.unknownModel?ht(locale,'host.unknownModel'):line.model,badge=ht(locale,'host.unlistedModel'),elapsed=line.elapsed===null?'':ht(locale,'host.sessionElapsed',{d:line.elapsed}),tokens=line.tokens===null?'':ht(locale,'host.sessionTokens',{n:line.tokens});
+   const model=name.name,badge=ht(locale,'host.unlistedModel'),elapsed=line.elapsed===null?'':ht(locale,'host.sessionElapsed',{d:line.elapsed}),tokens=line.tokens===null?'':ht(locale,'host.sessionTokens',{n:line.tokens});
    const right=line.running?`●${line.rate===null?'':` ${esc(Math.round(line.rate))}<em class="t-unit"> t/s</em>`}<i class="t-cur" aria-hidden="true"></i>`:esc(line.ago??'');
-   return `<button class="tl t-observed" data-role="session-row" type="button"${linked?'':' aria-disabled="true" tabindex="-1"'} data-session="${esc(s.sessionRef)}" data-state="${line.running?'running':'idle'}" aria-label="${esc([line.tool,project,sessionTitle,[model,line.unlisted?badge:'',line.effort].filter(Boolean).join(' '),elapsed,tokens,cost,running,line.running?rateLabel:line.ago].filter(Boolean).join(' · '))}">
+   return `<button class="tl t-observed" data-role="session-row" type="button"${linked?'':' aria-disabled="true" tabindex="-1"'} data-session="${esc(s.sessionRef)}" data-state="${line.running?'running':'idle'}" aria-label="${esc([line.tool,project,sessionTitle,[model,name.unlisted?badge:'',line.effort].filter(Boolean).join(' '),elapsed,tokens,cost,running,line.running?rateLabel:line.ago].filter(Boolean).join(' · '))}">
    <i class="chip"></i><span class="t-tool" title="${esc(s.source)}">${esc(line.tool)}</span><span class="t-proj">${esc(project)}</span><span class="t-title"${sessionTitle?` title="${esc(sessionTitle)}"`:''}>${esc(sessionTitle)}</span>
-   <span class="t-me"><span class="t-model${line.unknownModel?' t-unknown':line.unlisted?' t-unlisted':''}" title="${esc(line.unlisted?(s.modelDisplay??''):s.model)}">${esc(model)}</span>${line.unlisted?` <span class="t-badge">${esc(badge)}</span>`:''}${line.effort?` <span class="t-eff">${esc(line.effort)}</span>`:''}</span>
+   <span class="t-me"><span class="t-model${name.unknown?' t-unknown':name.unlisted?' t-unlisted':''}" title="${esc(name.name)}">${esc(model)}</span>${name.unlisted?` <span class="t-badge">${esc(badge)}</span>`:''}${line.effort?` <span class="t-eff">${esc(line.effort)}</span>`:''}</span>
    <span class="t-elapsed">${esc(line.elapsed??'')}</span><span class="t-tok">${esc(line.tokens??'')}</span><span class="t-cost">${esc(cost)}</span><span class="t-live">${right}</span></button>`;
   });
   // CKP-STRIP-50 / D667: past three running sessions a short last line opens the where page's sessions ("另 2 个 ›").
@@ -68,7 +69,7 @@ export function mountPrototypeTape(root:HTMLElement,link?:TapeLink,onLines?:(lin
   else if(!shown.length){
    const quiet=coverage==='local-last-seen'?`<span class="t-none">${esc(ht(locale,'host.tapeQuiet'))}</span>`:'';
    let last='';
-   if(quiet&&recent){const line=sessionLine(recent,now,locale,modelName),model=line.unknownModel?ht(locale,'host.unknownModel'):line.model;
+   if(quiet&&recent){const line=sessionLine(recent,now,locale,modelName),model=displayModelName(names.get(recent.model),recent.modelDisplay,locale).label;
     const words=[line.tool,projectOf(recent),[model,line.effort].filter(Boolean).join(' '),line.ago??''].filter(Boolean).join('  ');
     last=`<i class="t-sep" aria-hidden="true"> · </i><button class="t-recent" type="button"${linkedTo(recent)?'':' aria-disabled="true" tabindex="-1"'} data-session="${esc(recent.sessionRef)}" data-state="idle">${esc(ht(locale,'host.tapeRecent'))}${esc(words)}</button>`;}
    rows.push(`<div class="tl t-quiet">${quiet}${last}</div>`);

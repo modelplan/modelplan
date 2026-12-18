@@ -4,6 +4,7 @@ import type { WireAccount, WireCockpitData, WireCockpitEffortLadder, WireCockpit
 import { cockpitMembers, hasHiddenMembers, memberOrder, unavailableZCodeMember } from '../../members.js';
 import { forecastPace, runOutMinutes, scopedWindow, withoutExpiredCredits } from '../../prototype-data-adapter.js';
 import type { CockpitRange } from '../../range.js';
+import { modelName } from '../../model-name.js';
 import { accountWorkingUntil } from '../../session-activity.js';
 
 export const PAGE_SIZE = 4;
@@ -142,7 +143,7 @@ export function publishedModelLookup(details: WireCockpitData['details']) {
   return new Map(publication.map(model => [model.id, model.efforts == null ? { ...model, efforts: [] } : model]));
 }
 
-export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: CockpitRange, now: number, all: boolean, currentDay = true): ModelKey[] {
+export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: CockpitRange, now: number, all: boolean, currentDay = true, locale = 'en'): ModelKey[] {
   const byID = publishedModelLookup(data.details);
   const comparisons = data.details?.effortComparisons;
   const verified = new Set(data.subscriptions.map(subscription => subscription.subscriptionRef));
@@ -181,9 +182,9 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
       }
       const star = (key: ModelKey) => Number(key.current !== null && key.current === key.model.recommended);
       const ordered = (entries: typeof ranked.models) => entries.flatMap(entry => {
-        const model = byID.get(entry.model) ?? (entry.model === 'unknown' && entry.modelDisplay ?
-          { id: 'unlisted:' + entry.modelDisplay, name: entry.modelDisplay, efforts: [], recommended: '' } : undefined);
-        if (!model) return [];
+        const published = byID.get(entry.model);
+        const name = modelName(published?.name, entry.modelDisplay, locale);
+        const model = published ?? { id: name.unlisted ? 'unlisted:' + name.name : 'unknown', name: name.name, efforts: [], recommended: '' };
         const current = entry.current?.effort;
         const ladder = publicationMatches && current && model.efforts.some(level => level.effort === current) ?
           comparisons.ladders.find(candidate => candidate.model === model.id && candidate.current === current && candidate.efforts.includes(current)) :
@@ -200,10 +201,10 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
   const catalog = new Map<string, ModelKey['model']>(byID);
   const observedID = (id: string | null, display?: string) => {
     if (id && catalog.has(id)) return id;
-    if ((id && id !== 'unknown') || !display) return;
-    const unlisted = 'unlisted:' + display;
-    if (!catalog.has(unlisted)) catalog.set(unlisted, { id: unlisted, name: display, efforts: [], recommended: '' });
-    return unlisted;
+    const name = modelName(undefined, display, locale);
+    const observed = name.unlisted ? 'unlisted:' + name.name : 'unknown';
+    if (!catalog.has(observed)) catalog.set(observed, { id: observed, name: name.name, efforts: [], recommended: '' });
+    return observed;
   };
   const today = new Date(now);
   const daysBack = range === 'today' ? 0 : range === '7d' ? 6 : 29;
@@ -223,7 +224,8 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
     for (const observation of observations) {
       const id = observedID(observation.model, observation.modelDisplay);
       const at = Date.parse(observation.lastObservedAt);
-      if (!id || !(at >= since && at <= now) || ids.has(id)) continue;
+      if (!id || !(at >= since && at <= now)) continue;
+      if (ids.has(id) && id !== 'unknown' && !id.startsWith('unlisted:')) continue;
       addUsage(id, observation.tokens, position);
       ids.add(id);
     }
