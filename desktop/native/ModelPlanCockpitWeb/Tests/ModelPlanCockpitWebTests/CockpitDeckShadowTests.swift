@@ -26,7 +26,8 @@ final class CockpitDeckShadowTests: XCTestCase {
     let layers = try XCTUnwrap(shadow.contentView?.layer?.sublayers)
     XCTAssertEqual(layers.count, 2)
     XCTAssertTrue(layers.allSatisfy { $0.shadowPath != nil })
-    XCTAssertEqual(layers.map(\.shadowOffset), [CGSize(width: 0.5, height: -1), CGSize(width: 5, height: -8)])
+    let attachedOffset = CGSize(width: 9, height: -6.53)
+    XCTAssertEqual(layers.map(\.shadowOffset), [attachedOffset, attachedOffset])
     XCTAssertEqual(layers.map(\.shadowRadius), [2, 20])
     XCTAssertEqual(layers.map(\.shadowOpacity), [0.16, 0.14])
 
@@ -36,7 +37,8 @@ final class CockpitDeckShadowTests: XCTestCase {
     XCTAssertFalse(shadow.hasShadow)
     XCTAssertTrue(panel.deckShadow === shadow)
     XCTAssertEqual(panel.childWindows?.count, 1)
-    XCTAssertEqual(layers.map(\.shadowOffset), [CGSize(width: 1, height: -2), CGSize(width: 10, height: -16)])
+    let detachedOffset = CGSize(width: 13, height: -9.44)
+    XCTAssertEqual(layers.map(\.shadowOffset), [detachedOffset, detachedOffset])
     XCTAssertEqual(layers.map(\.shadowRadius), [3, 32])
     XCTAssertEqual(layers.map(\.shadowOpacity), [0.20, 0.22])
 

@@ -6,19 +6,21 @@ import QuartzCore
 /// that rect for the cast shadow without changing the Deck's placement or input.
 @MainActor final class CockpitDeckShadowPanel: NSPanel {
   private struct Component {
-    let x: CGFloat
-    let y: CGFloat
     let blur: CGFloat
     let opacity: Float
   }
 
-  private static let attachedContact = Component(x: 0.5, y: 1, blur: 2, opacity: 0.16)
-  private static let attachedAmbient = Component(x: 5, y: 8, blur: 20, opacity: 0.14)
-  private static let detachedContact = Component(x: 1, y: 2, blur: 3, opacity: 0.20)
-  private static let detachedAmbient = Component(x: 10, y: 16, blur: 32, opacity: 0.22)
+  // The frozen prototype defines one cast direction for both components.
+  private static let attachedOffset = CGSize(width: 9, height: 6.53)
+  private static let detachedOffset = CGSize(width: 13, height: 9.44)
+  private static let attachedContact = Component(blur: 2, opacity: 0.16)
+  private static let attachedAmbient = Component(blur: 20, opacity: 0.14)
+  private static let detachedContact = Component(blur: 3, opacity: 0.20)
+  private static let detachedAmbient = Component(blur: 32, opacity: 0.22)
   private static let attached = [attachedContact, attachedAmbient]
   private static let detached = [detachedContact, detachedAmbient]
-  private static let padding: CGFloat = (attached + detached).map { 3 * $0.blur + max(abs($0.x), abs($0.y)) }.max() ?? 0
+  private static let padding: CGFloat = 3 * ((attached + detached).map(\.blur).max() ?? 0)
+    + max(abs(attachedOffset.width), abs(attachedOffset.height), abs(detachedOffset.width), abs(detachedOffset.height))
 
   private let composite = CALayer()
   private let outsideHull = CAShapeLayer()
@@ -63,6 +65,7 @@ import QuartzCore
     let outside = CGMutablePath()
     outside.addRect(bounds)
     outside.addPath(outline)
+    let offset = detached ? Self.detachedOffset : Self.attachedOffset
 
     CATransaction.begin()
     CATransaction.setDisableActions(true)
@@ -73,7 +76,7 @@ import QuartzCore
       lobe.frame = bounds
       lobe.shadowPath = outline
       // The design offsets use a downward-positive Y axis.
-      lobe.shadowOffset = CGSize(width: component.x, height: -component.y)
+      lobe.shadowOffset = CGSize(width: offset.width, height: -offset.height)
       lobe.shadowRadius = component.blur
       lobe.shadowOpacity = component.opacity
     }
