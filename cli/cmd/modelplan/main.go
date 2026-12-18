@@ -62,6 +62,7 @@ const usage = `modelplan — ModelPlan thin client (read-only, anonymous)
                                        with your own measured speed per effort when there is some
   modelplan models [--dev openai]      models with ★ effort, ability and cost
   modelplan publication --json         verified public models, lineups and speed tiers; no personal data
+  modelplan agent-quota --json          agent-facing quota facts from the app engine
   modelplan quota                      your own usage windows: this machine's logs, and Codex's own
                                        account reading (--refresh-account asks it now; at most every
                                        5 min in the background; MODELPLAN_CODEX_ACCOUNT=off to skip)
@@ -378,7 +379,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 
 	open := store.Open
-	if cmd == "windows" || cmd == "detect" || cmd == "consent" || cmd == "connect" || cmd == "disconnect" || (cmd == "desktop" && *readOnly) || (cmd == "publication" && c.offline) {
+	if cmd == "agent-quota" || cmd == "windows" || cmd == "detect" || cmd == "consent" || cmd == "connect" || cmd == "disconnect" || (cmd == "desktop" && *readOnly) || (cmd == "publication" && c.offline) {
 		open = store.Locate // creates nothing
 	}
 	st, err := open()
@@ -453,6 +454,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			}
 		}
 		return 0
+
+	case "agent-quota":
+		return agentQuotaCmd(stdout)
 
 	case "quota":
 		if !*quiet {

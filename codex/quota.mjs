@@ -1,13 +1,10 @@
-// The user's own Codex quota, read on this machine only: `modelplan quota --json` when the CLI
-// is installed, otherwise the Skill's standard-library reader. Both read the latest rate-limit
-// snapshot Codex writes to its session logs; neither opens credentials or calls an account API.
+// Agent-facing quota comes from the read-only engine snapshot.
 import { execFile, execFileSync } from 'node:child_process';
 import { accessSync, constants, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const READER = fileURLToPath(new URL('./skills/model-plan/scripts/quota.py', import.meta.url));
 const run = (cmd, args) => new Promise((resolve, reject) =>
   execFile(cmd, args, { timeout: 8000, maxBuffer: 1 << 20, windowsHide: true }, (error, stdout) => error ? reject(error) : resolve(stdout)));
 
@@ -98,25 +95,18 @@ export async function readAdvice({ exec = run, cli = findCli() } = {}) {
   try { return pickAdvice(JSON.parse(out)); } catch { return { status: 'unavailable', reason: 'advice_invalid', events: [] }; }
 }
 
-// The CLI first, then the Skill's standard-library reader. `reader` names the one that answered.
-// PRIV-04: the CLI is the consent authority. When it is installed but fails, times out or answers
-// with something unreadable, the user's reader choices cannot be applied, so nothing else reads:
-// the Python reader runs only when there is no CLI at all, and then applies its own fail-closed
-// gate (no consent store, no MODELPLAN_READERS / MODELPLAN_HISTORY off).
+// The engine owns the agent summary. An unavailable engine must remain unavailable,
+// including when an older CLI does not support this command.
 export async function readQuota({ exec = run, cli = findCli() } = {}) {
-  const tried = cli ? [] : ['modelplan missing'];
+  const unavailable = { schemaVersion: 1, status: 'unavailable', reason: 'engine_unavailable', rows: [] };
+  let summary = unavailable, reader = null;
   if (cli) {
-    try { return { ...pickCodex(JSON.parse(await exec(cli, ['quota', '--json']))), reader: 'cli' }; }
-    catch (e) {
-      if (!missing(e)) return { status: 'unavailable', reader: null, others: [], reason: 'modelplan failed; the fallback reader does not run without it', account: null };
-      tried.push(cli + ' missing');
-    }
+    try {
+      const report = JSON.parse(await exec(cli, ['agent-quota', '--json']));
+      if (report?.schemaVersion === 1 && ['ok', 'unavailable'].includes(report.status) && Array.isArray(report.rows)) { summary = report; reader = 'cli'; }
+    } catch { /* fail closed */ }
   }
-  for (const [reader, cmd, args] of [['python', 'python3', [READER]], ['python', 'python', [READER]]]) {
-    try { return { ...pickCodex(JSON.parse(await exec(cmd, args))), reader }; }
-    catch (e) { tried.push(cmd + (missing(e) ? ' missing' : ' failed')); }
-  }
-  return { status: 'unavailable', reader: null, others: [], reason: 'no local reader: ' + tried.join(', ') + ' (install Python 3 or the modelplan CLI)', account: null };
+  return { status: summary.status, reason: summary.reason ?? null, reader, account: null, others: [], summary };
 }
 
 // The user's measured speed per Codex configuration (output tok/s, first token, turn time and

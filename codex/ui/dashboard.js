@@ -133,6 +133,18 @@ function renderNow(q){const t=w(),h=q?.account?.harness,at=sessionConfig();
 function renderQuota(){const t=w(),q=data.quota,a=q?.account,hints=data.advice?.events??[];
  const off=data.setup?.cli?setupItems(t,data.setup):data.advice?.status==='unavailable'?'<li data-severity="off">'+esc(t.hintsOff+(data.advice.reason?(lang==='zh'?'：':': ')+(t.hintReason[data.advice.reason]??data.advice.reason):''))+'</li>':'';
  $('quotaHints').innerHTML=hints.map(e=>'<li data-severity="'+esc(e.severity)+'">'+esc(e.text?.[lang]??e.text?.en)+'</li>').join('')+off;$('quotaHints').hidden=!hints.length&&!off;$('quotaScope').textContent=t.quotaScope+(q?.account?.via==='codex-account'?' · '+t.reader.account:q?.reader?' · '+t.reader[q.reader]:'');
+ if(q?.summary){
+  if(data.setup?.automaticHints!==false)$('quotaScope').textContent+=' · '+(lang==='zh'?'自动提示会与编码代理共享额度摘要':'Automatic hints share a quota summary with the coding agent.');
+  $('nowThread').innerHTML='';
+  $('quotaAdvice').textContent='';$('quotaAdvice').removeAttribute('data-headroom');
+  $('quota').innerHTML=q.summary.status==='unavailable'?'<div class="quota-empty">'+esc(t.quotaNone+' ('+q.summary.reason+')')+'</div>':q.summary.rows.map(row=>
+   '<div class="q-other">'+esc((row.name?.[lang]??row.id)+' · '+row.state)+(row.reason?.text?.[lang]?' · '+esc(row.reason.text[lang]):'')+'</div>'+
+   row.accounts.map(account=>'<div class="q-other">'+esc((account.plan?.name?.[lang]??account.plan?.id??'')+' · '+account.route+' · '+account.valueState+(account.quotaDisplay?.[0]?.state?' · '+account.quotaDisplay[0].state:''))+'</div>'+account.windows.map(window=>{
+    const remaining=finite(window.remainingPercent)?window.remainingPercent:null;
+    return '<div class="q-row"'+(!window.current?' data-old':'')+'><span class="k">'+esc(window.label?.[lang]??window.role)+'</span><i><b style="width:'+(remaining===null?0:100-remaining)+'%"></b></i><span>'+(remaining===null?'—':esc(remaining+'% '+(lang==='zh'?'剩余':'left')))+'</span><span class="r">'+esc(window.resetsAt?dateTime(window.resetsAt):'')+'</span></div>';
+   }).join('')).join('')).join('');
+  return;
+ }
  if(!a){$('nowThread').innerHTML='';$('quota').innerHTML='<div class="quota-empty">'+esc(t.quotaNone)+(q?.reason?' ('+esc(q.reason)+')':'')+'</div>'+otherPlans(t,q);$('quotaAdvice').textContent='';$('quotaAdvice').removeAttribute('data-headroom');return;}
  const ago=m=>t.observedAgo.replace('%s',dur(m));renderNow(q);const thread='';
  const unseen=['five_hour','weekly'].filter(k=>!a.windows.some(x=>x.kind===k&&!x.limit)).map(k=>'<div class="q-row" data-pace="unseen"><span class="k">'+esc(t.kinds[k])+'</span><span class="u">'+esc(t.unseen)+'</span></div>').join('');
