@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
-import { nameHTML } from './label.js';
+import { observedModelName } from '../../../shared/runtime/model-display.js';
+import { usageSourceBindings } from './usage-data.js';
+import { modelNameHTML, nameHTML } from './label.js';
 import type { WireCockpitData, WireCockpitUsageProject, WireCockpitUsageSession } from '../../../generated/wire.js';
 import type { Appearance } from '../../bridge.js';
 import type { CockpitRange } from '../../range.js';
@@ -77,6 +79,7 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
     if (running && appearance.locale === 'en' && minutes >= 0 && minutes < 60) return minutes + ' min';
     return Number.isFinite(minutes) && minutes >= 0 ? teDuration(appearance.locale, minutes) : '';
   };
+  const modelNames = sessionList.map(session => session.model ? labels.get(session.model)?.name ?? '' : '');
   const sessions = sessionList.map(session => {
     const row = members.get(session.subscriptionRef!)!;
     const local = recent.get(session.sessionRef);
@@ -90,10 +93,11 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
       projectName(session.projectKind, session.projectLabel, session.projectState === 'hidden');
     const elapsed = duration(running ? session.firstObservedAt : session.lastObservedAt, running);
     const published = session.model && labels.get(session.model);
-    const name = (published && published.name) || session.model || '';
+    const observed = observedModelName(published ? published.name : null, session.modelDisplay);
     const mark = effortMark(session.effort);
     const recommended = published && session.effort && session.effort === published.recommended;
-    const model = nameHTML(name) + (mark === '—' ? '' :
+    const model = (observed.kind === 'published' ? modelNameHTML(observed.name, modelNames) :
+      nameHTML(observed.kind === 'unlisted' ? observed.name + words.unlistedModel : words.unknownModel)) + (mark === '—' || !published ? '' :
       ` <span>${recommended ? '<i class="star">★</i>' : ''}${mark}</span>`);
     return `<div class="te-where-session" role="row"><span role="rowheader">${nameHTML(title, 'b')}
       <small class="te-where-tool">${selected ? '' : brand(row)}${nameHTML(tool)}</small></span>
@@ -125,6 +129,13 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
     }
     sessionNotice = countUnknown ? words.sessionsMayBeUnlisted : omitted === 0 ? '' :
       (omitted === 1 ? words.oneSessionNotListed : words.sessionsNotListed).replace('{n}', String(omitted));
+  }
+  if (!sessions && !sessionNotice && currentDay && !legacyCapped && !selection?.sessionCount) {
+    const { cost, owner } = usageSourceBindings(data, rows);
+    if (cost?.models?.[windowKey[range]]?.some(entry => {
+      const ref = owner(entry.source);
+      return ref && (!selected || selected.id === ref) && entry.pricedTokens + entry.unpricedTokens > 0;
+    })) sessionNotice = words.noLinkedSessions;
   }
   const otherProjects = scopedRanking ? !!selection?.otherProjects : !legacyCapped && !!usage?.otherProjects.count;
   const listedSubtotal = partial && projects.length > 0;

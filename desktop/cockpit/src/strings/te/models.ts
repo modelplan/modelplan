@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 export const teModelWords = {
   en: {
-    noScores: 'No published scores',
+    noScores: 'No published scores', noModels: 'No models used in this range', provisional: ' (provisional)',
     ladder: "Effort ladder", wireframe: "3D effort ladder", costAxis: "Cost →", ability: "Ability ↑",
     speed: "Speed ↗", noSpeed: "No published speed · showing flat view",
     partialSpeed: "Some tiers lack published speed · showing flat view", empty: "No published tiers for models used in this range",
@@ -24,7 +24,7 @@ export const teModelWords = {
     },
   },
   'zh-CN': {
-    noScores: '没有评分',
+    noScores: '没有评分', noModels: '范围内未使用型号', provisional: '（暂定）',
     ladder: "档位梯子图", wireframe: "立体档位梯子图", costAxis: "成本 →", ability: "能力 ↑",
     speed: "速度 ↗", noSpeed: "没有已发布的速度，先看平面",
     partialSpeed: "部分档位没有已发布的速度，先看平面", empty: "这个范围内用过的型号没有已发布的档位",
