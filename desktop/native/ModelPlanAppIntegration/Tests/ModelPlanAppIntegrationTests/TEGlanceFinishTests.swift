@@ -35,15 +35,21 @@ import ModelPlanTEShell
             for (x, y) in [(100, 0), (0, 75), (100, 25)] {
                 XCTAssertEqual(try red(actual, x, y), try red(reference, x, y), accuracy: 2.0 / 255, "\(finish)")
             }
-            for (alert, expand) in [((220, 37), (304, 37)), ((257, 24), (341, 24))] {
+            // The wells end at y=38. The sample at y=39 measures the cast shadow on the hull.
+            let samples: [((Int, Int), (Int, Int), CGFloat)] = [
+                ((220, 37), (304, 37), 0.08),
+                ((257, 24), (341, 24), 0.08),
+                ((220, 39), (304, 39), 0.03),
+            ]
+            for (alert, expand, minimumShade) in samples {
                 func relativeShade(_ sample: (Int, Int)) throws -> CGFloat {
                     let (x, y) = sample
                     return 1 - (try red(actual, x, y) / red(reference, x, y))
                 }
                 let alertShade = try relativeShade(alert)
                 let expandShade = try relativeShade(expand)
-                XCTAssertGreaterThan(alertShade, 0.08, "\(finish)")
-                XCTAssertGreaterThan(expandShade, 0.08, "\(finish)")
+                XCTAssertGreaterThan(alertShade, minimumShade, "\(finish), \(alert)")
+                XCTAssertGreaterThan(expandShade, minimumShade, "\(finish), \(expand)")
                 XCTAssertEqual(alertShade, expandShade, accuracy: 0.06, "\(finish)")
             }
         }

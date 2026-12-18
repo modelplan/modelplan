@@ -53,7 +53,7 @@ import AppKit
     uniforms["uCompactPlate"] = [Double(request.reflectionHeight)]
     let displayCount = request.cells.count + (request.glass == nil ? 0 : 1)
     let keys = request.keys.prefix(max(0, TEShellUniforms.partSlots - displayCount))
-    let key = try profile("uBP", in: template) { $0[2] == 5 }
+    let key = try profile("uBP", in: template) { $0[2] == 2 }
     let pit = try profile("uWP", in: template) { $0[2] == 12 && $0[0] == key[0] + 2 }
     let rim = CGFloat(pit[0] - key[0])
     uniforms["uNB"] = [Double(keys.count)]
