@@ -5400,15 +5400,18 @@ public struct WireCockpitUsageWindow: Codable, Sendable {
 }
 
 public struct WireConsentFacts: Codable, Sendable {
+    public let `readerRoutes`: [WireReaderRouteFact]?
     public let `consentTextVersion`: Int
     public let `scopes`: [WireConsentScope]
     public let `firstRunUsage`: WireFirstRunUsage?
     private enum CodingKeys: String, CodingKey {
+        case `readerRoutes`
         case `consentTextVersion`
         case `scopes`
         case `firstRunUsage`
     }
-    public init(`consentTextVersion`: Int, `scopes`: [WireConsentScope], `firstRunUsage`: WireFirstRunUsage? = nil) throws {
+    public init(`readerRoutes`: [WireReaderRouteFact]? = nil, `consentTextVersion`: Int, `scopes`: [WireConsentScope], `firstRunUsage`: WireFirstRunUsage? = nil) throws {
+        self.`readerRoutes` = `readerRoutes`
         self.`consentTextVersion` = `consentTextVersion`
         self.`scopes` = `scopes`
         self.`firstRunUsage` = `firstRunUsage`
@@ -5416,6 +5419,7 @@ public struct WireConsentFacts: Codable, Sendable {
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.`readerRoutes` = try? c.decodeIfPresent([WireReaderRouteFact].self, forKey: .`readerRoutes`)
         self.`consentTextVersion` = try c.decode(Int.self, forKey: .`consentTextVersion`)
         self.`scopes` = try c.decode([WireConsentScope].self, forKey: .`scopes`)
         self.`firstRunUsage` = try? c.decodeIfPresent(WireFirstRunUsage.self, forKey: .`firstRunUsage`)
@@ -5424,6 +5428,7 @@ public struct WireConsentFacts: Codable, Sendable {
     public func encode(to encoder: Encoder) throws {
         try validate()
         var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(`readerRoutes`, forKey: .`readerRoutes`)
         try c.encode(`consentTextVersion`, forKey: .`consentTextVersion`)
         try c.encode(`scopes`, forKey: .`scopes`)
         try c.encodeIfPresent(`firstRunUsage`, forKey: .`firstRunUsage`)
@@ -7218,6 +7223,55 @@ public struct WireReaderKeyResult: Codable, Sendable {
     private func validate() throws {
         guard `schemaVersion` >= 1 else { throw WireDecodeError.invalidBound }
         guard `schemaVersion` <= 1 else { throw WireDecodeError.invalidBound }
+    }
+}
+
+public struct WireReaderRouteFact: Codable, Sendable {
+    public let `route`: String
+    public let `scope`: String
+    public let `consent`: String
+    public let `presence`: String
+    public let `admitted`: Bool
+    public let `reason`: String
+    private enum CodingKeys: String, CodingKey {
+        case `route`
+        case `scope`
+        case `consent`
+        case `presence`
+        case `admitted`
+        case `reason`
+    }
+    public init(`route`: String, `scope`: String, `consent`: String, `presence`: String, `admitted`: Bool, `reason`: String) throws {
+        self.`route` = `route`
+        self.`scope` = `scope`
+        self.`consent` = `consent`
+        self.`presence` = `presence`
+        self.`admitted` = `admitted`
+        self.`reason` = `reason`
+        try validate()
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.`route` = try c.decode(String.self, forKey: .`route`)
+        self.`scope` = try c.decode(String.self, forKey: .`scope`)
+        self.`consent` = try c.decode(String.self, forKey: .`consent`)
+        self.`presence` = try c.decode(String.self, forKey: .`presence`)
+        self.`admitted` = try c.decode(Bool.self, forKey: .`admitted`)
+        self.`reason` = try c.decode(String.self, forKey: .`reason`)
+        try validate()
+    }
+    public func encode(to encoder: Encoder) throws {
+        try validate()
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(`route`, forKey: .`route`)
+        try c.encode(`scope`, forKey: .`scope`)
+        try c.encode(`consent`, forKey: .`consent`)
+        try c.encode(`presence`, forKey: .`presence`)
+        try c.encode(`admitted`, forKey: .`admitted`)
+        try c.encode(`reason`, forKey: .`reason`)
+    }
+    private func validate() throws {
+        try WireValidation.identity(`scope`)
     }
 }
 

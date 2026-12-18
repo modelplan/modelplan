@@ -44,7 +44,8 @@ type ReaderDiagnostic struct {
 	// ZCodeLogin (b8-owner-61): which branch decided ZCode's sign-in route in this projection, a
 	// fixed name (Paths.ZCodeLoginRoute: "selected", "selected_unresolved", "login_file_missing:<file>",
 	// "login_dir_not_local", "login_stamp_unkeyed", "provider_key_route", ...). GLM (zai) only.
-	ZCodeLogin string `json:"zcodeLogin,omitempty"`
+	ZCodeLogin string                  `json:"zcodeLogin,omitempty"`
+	Routes     []ReaderRouteDiagnostic `json:"routes,omitempty"`
 }
 
 // readingLostState: the reader read this subscription under the current consent, but the report
@@ -284,6 +285,7 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 		var zaiSource string
 		if id == "zai" {
 			row.ZCodeLogin = p.ZCodeLoginRoute
+			row.Routes = ZCodeRouteDiagnostics(p)
 			zaiSource = zaiSelectedSource(p)
 		}
 		// Legacy explicit connections are existing consent, even without a new record.

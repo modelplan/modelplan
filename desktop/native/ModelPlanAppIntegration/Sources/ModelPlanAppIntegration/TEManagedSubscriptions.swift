@@ -11,7 +11,7 @@ import ModelPlanWire
         let last: String, age: String, reason: String, reasonLabel: String, activeRoute: String?, localLocation: String?
         let metered: Bool
         let attached: Bool, dismissed: Bool, hidden: Bool, canChangeVisibility: Bool, isDeclared: Bool
-        let routes: [String], actions: [String]
+        let routes: [String], actions: [String], routeFacts: [String]
         var panelID: String {
             guard isDeclared else { return id }
             // A declared member can contain a percent-encoded user key. Only the
@@ -24,6 +24,7 @@ import ModelPlanWire
                 "last": last, "age": age, "reason": reason, "reasonLabel": reasonLabel, "metered": metered,
                 "attached": attached, "dismissed": dismissed, "routes": routes, "actions": actions]
             if !isDeclared { result["tool"] = tool }
+            if !routeFacts.isEmpty { result["routeFacts"] = routeFacts }
             if let activeRoute { result["activeRoute"] = activeRoute }
             if let localLocation { result["localLocation"] = localLocation }
             return result
@@ -177,7 +178,7 @@ import ModelPlanWire
                            age: observed.map { CommunityObservationAge.cardText(observedAt: $0, now: Date(), english: language == .english) } ?? "",
                            reason: cause, reasonLabel: label, activeRoute: activeRoute, localLocation: localLocation, metered: found?.payAsYouGo == true,
                            attached: attached, dismissed: isDismissed, hidden: isHidden, canChangeVisibility: canChangeVisibility,
-                           isDeclared: declared, routes: routes, actions: actions)
+                           isDeclared: declared, routes: routes, actions: actions, routeFacts: (controller.facts?.readerRoutes ?? []).filter { $0.scope.hasPrefix(toolID + ".") }.map { SettingsScopeConsentView.routeDiagnosticLine($0).value(language) })
             }
         }.prefix(64))
     }

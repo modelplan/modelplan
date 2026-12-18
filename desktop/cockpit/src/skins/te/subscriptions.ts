@@ -13,7 +13,7 @@ type Route = typeof routes[number];
 type Action = typeof actions[number];
 type Tool = {
   id: string; name: string; plan: string; last: string; location: string; attached: boolean;
-  localLocation?: string;
+  localLocation?: string; routeFacts?: string[];
   status: typeof states[number]; routes: Route[]; actions: Action[];
   activeRoute?: Route; reason?: string; reasonLabel?: string; age?: string; metered?: boolean;
   tool?: string; dismissed?: boolean;
@@ -37,6 +37,7 @@ export function validSubscriptions(value: Record<string, unknown>) {
       (tool.dismissed === undefined || typeof tool.dismissed === 'boolean') &&
       bounded(tool.last, 64) && bounded(tool.location, 512) && oneOf(tool.status, states) && typeof tool.attached === 'boolean' &&
       (tool.localLocation === undefined || bounded(tool.localLocation, 512)) &&
+      (tool.routeFacts === undefined || Array.isArray(tool.routeFacts) && tool.routeFacts.length <= 4 && tool.routeFacts.every((fact: unknown) => bounded(fact, 256))) &&
       (tool.activeRoute === undefined || oneOf(tool.activeRoute, routes)) &&
       (tool.reason === undefined || bounded(tool.reason, 64)) && (tool.reasonLabel === undefined || bounded(tool.reasonLabel, 180)) &&
       (tool.age === undefined || bounded(tool.age, 64)) && (tool.metered === undefined || typeof tool.metered === 'boolean') &&
@@ -121,6 +122,7 @@ export function subscriptionPanel(post: (message: string) => void) {
         const disclosure = selected ? `<div class="te-sub-disclosure" id="te-sub-${html(tool.id)}"><dl>
           ${definition(words.reads, routeDetails(tool, currentRoute))}${definition(words.keeps, words.storage)}
           ${definition(words.last, tool.last || words.dash)}
+          ${(tool.routeFacts ?? []).map(fact => definition(words.reads, fact)).join('')}
           ${pending?.id === tool.id && pending.action === 'history' ? definition(words.historySource,
             (tool.tool ?? tool.id) === 'zai' ? words.historyDetails + ' (~/.zcode/cli/db/db.sqlite)' : words.historyDetails) : ''}</dl>
           <div class="te-sub-disclosure-actions">${tool.actions.filter(action => action === 'history' || action === 'revoke' || action === 'remove' || action === 'dismiss' ||

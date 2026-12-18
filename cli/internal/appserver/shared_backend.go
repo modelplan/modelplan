@@ -419,6 +419,11 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 		}
 	}
 	facts := wire.ConsentFacts{TextVersion: consent.TextVersion, Scopes: []wire.ConsentScope{}}
+	if !changed && detected["zai"] {
+		for _, route := range quota.ZCodeRouteDiagnostics(p) {
+			facts.ReaderRoutes = append(facts.ReaderRoutes, wire.ReaderRouteFact{Route: route.Route, Scope: route.Scope, Consent: route.Consent, Presence: route.Presence, Admitted: route.Admitted, Reason: route.Reason})
+		}
+	}
 	scopes := []string{}
 	diagnostics := []wire.ScopeDiag{}
 	state := admission.State()
