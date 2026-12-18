@@ -10,7 +10,9 @@
 // description's "info:" part); device evidence moved to the build gate. There is no stale-base check (owner 2026-11-07): a PR need not contain the latest main, because the queue's own CI on
 // the group commit (QUEUE_WORKFLOWS) tests "PR + latest main".
 
-import { bindGroup, bindPr, parseVisualChange, visualAccepted, visualState } from "./visual.mjs";
+import { bindGroup, bindPr, parseVisualChange, reportOnlyVisual, skinSplit, visualAccepted, visualState } from "./visual.mjs";
+import ciChecks from "../ci-ok/checks.json" with { type: "json" };
+import { HOSTED_RETRY_WORKFLOWS, HOSTED_WAIT, hostedRetryStop } from "./hosted-retry.mjs";
 import referenceMap from "./reference-map.json" with { type: "json" };
 import reviewRouting from "./review-routing.json" with { type: "json" };
 import { PORT_CITATION_LIMIT, symbolsDeclared } from "./port-refs.mjs";
@@ -50,6 +52,7 @@ export const QUEUE_WORKFLOWS = Object.freeze([
   ".github/workflows/u7-credential-agent.yml", ".github/workflows/u7-helper-producer.yml",
   ".github/workflows/verification-pointer-helper.yml",
 ]);
+export const RETRY_WORKFLOWS = Object.freeze([...QUEUE_WORKFLOWS, ...HOSTED_RETRY_WORKFLOWS]);
 const SHA = /^[0-9a-f]{40}$/;
 
 export const PENDING = "pending";
@@ -288,7 +291,51 @@ export function ledgerUiOnlyWith(table, paths) {
   return paths.filter((x) => !TEST_RE.test(x)).every((p) => ui.test(p) && !hard.test(p));
 }
 const ledgerUiOnly = (paths) => ledgerUiOnlyWith(reviewRouting, paths);
+// D870 (owner 12-15): vars.LOCAL_REVIEW_SCOPE decides which PRs also need a local Sol verdict at the exact head, besides the connector:
+// "product" (the default, also for unknown values) asks for Sol on every PR needing a review.
+// "sensitive" asks for Sol only for sensitive changes. "off" selects the connector for every head.
+// The 2026-12-17 scope ruling limits "minimal" to product source in the existing consent, privacy and credential areas.
+// A function default of null (no scope) is the pre-D870 behaviour; the workflows pass the parsed variable.
+// reviewNeeds: the one table behind LOCAL_REVIEW_SCOPE. scope x (needs a review, sensitivity, exemption). "both": a clean
+// connector result and a local Sol merge at the exact head. "connector": the connector alone. "legacy": the pre-D870 routes.
+export function reviewNeeds({ scope, sensitive = false, minimal = false, needsReview = true, exempt = false } = {}) {
+  if (scope === "off") return "connector";
+  if (scope === "minimal") return minimal && needsReview && !exempt ? "both" : "connector";
+  if (!scope || exempt || !needsReview) return "legacy";
+  if (scope === "product") return "both";
+  return scope === "sensitive" && sensitive ? "both" : "legacy";
+}
+export const parseLocalScope = (v, codexOn = true) => v || codexOn ? (reviewRouting.localScopes.includes(v) ? v : "product") : null;
+const LOCAL_EXEMPT = new RegExp(reviewRouting.localExempt, "i");
 const ROUTING_AREAS = reviewRouting.areas.map((a) => ({ area: a.area, re: new RegExp(a.re, "i") }));
+// The post-merge audit also covers workflows that supply required results. A
+// routine test leg in one of those workflows keeps its ordinary review routing.
+const GATE_PATH = ROUTING_AREAS.find(({ area }) => area === "gates-ci").re;
+const AUDIT_ONLY_GATE_PATHS = [
+  /^\.github\/workflows\/(dependency-wake|mac-tail|runner-smoke|train)[^/]*$/i,
+  /^scripts\/(ci-pool|train)\/|^scripts\/(dependency-wake|workflow-policy|route-selectors|mac-ci-routing|check-source-policy|check-pr-body|check-font-pack|check-porthole-pack|check-visual-pack|check-i18n-pairs)\.mjs$/i,
+  /^scripts\/(mac-ci-routing|step-timeout-baseline|i18n-pairs-allow)\.json$|^scripts\/(pr_open_gate_lint|third-party-notices)\.py$/i,
+  /^desktop\/native\/tools\/ci\/[^/]+$|^source-policy\.json$/i,
+];
+const REQUIRED_CHECK_PATHS = new Set([
+  ...QUEUE_WORKFLOWS,
+  ...Object.keys(ciChecks.workflows),
+  "scripts/changelog.mjs", // repo-checks runs its validation mode.
+  // repo-checks runs these from its detached PR-head checkout.
+  "desktop/native/tools/distribution/check_cli_pin_consistency.py",
+  "desktop/native/tools/distribution/test_cli_pin_consistency.py",
+  // Other required workflows: scripts whose result can leave a wrong change green or ship a wrong artifact.
+  "scripts/pin-cli.mjs", "scripts/pin-codexbar.mjs", "scripts/data-sync.mjs", "scripts/package-skill.mjs", "scripts/visual-pack-format.mjs",
+  "scripts/test-transport-fuzz.sh", "scripts/test-consent-engine.py", "desktop/native/tools/package-neutral.sh",
+  "desktop/native/tools/app-smoke/check-app-smoke.py", "desktop/native/tools/distribution/fetch_credential_artifact.py",
+  "desktop/native/tools/distribution/release.py", "desktop/native/tools/distribution/check_release_names.py",
+  "desktop/native/tools/perf/perf_report.py", // its exit status decides a required train leg
+  "tools/u10/package_candidate.py",
+  "desktop/native/tools/perf/reader_perf.py", // enforces the nightly reader and engine budgets
+]);
+export function auditGatePath(path) {
+  return !TEST_RE.test(path) && (GATE_PATH.test(path) || AUDIT_ONLY_GATE_PATHS.some((pattern) => pattern.test(path)) || REQUIRED_CHECK_PATHS.has(path));
+}
 export const NORMAL = "normal";
 export const IMPORTANT = "important";
 // paths: prPaths(files); labels: REST label objects or names; override: tierOverride(items) (only review-routing.json
@@ -321,15 +368,39 @@ export function reviewClass({ paths = [], labels = [], override = null, ledger =
 // explicit label or REVIEW-TIER request and an unreadable file list stay IMPORTANT (Sol required). With the mode on, a head
 // D482 calls NORMAL (a desktop.yml edit) whose diff changes CI trust (sensitiveReview kind "ci") becomes IMPORTANT too.
 // Without codexDecides nothing changes.
-export function prReview({ paths = [], labels = [], override = null, ledger = false, fileCount = paths.length, renamed = false, files = null, codexDecides = false, fallback = false } = {}) {
+export function prReview({ paths = [], labels = [], override = null, ledger = false, fileCount = paths.length, renamed = false, files = null, codexDecides = false, fallback = false, localScope = null } = {}) {
   const route = reviewClass({ paths, labels, override, ledger, fileCount, renamed });
   const base = prTier(paths, override, ledger);
   const tier = route.cls === IMPORTANT ? Math.max(reviewRouting.importantMinTier, base) : base;
+  // D663 (owner 2026-12-09, supersedes D482/D566 and macrev2-1254 for this case only): at the Codex fallback (the CODEX-FALLBACK
+  // marker for this head: Codex has no quota or did not answer) a (ghglm) verdict counts for EVERY head, sensitive heads, explicit
+  // labels (review:gpt, review:codex) and REVIEW-TIER included. Sol stays eligible and its verdict still counts. The tier keeps
+  // the importantMinTier floor. Outside the fallback nothing changes. codexDecided marks it for D567 (stale advisory GLM verdicts).
+  const d663 = (why) => ({ tier: Math.max(reviewRouting.importantMinTier, base), cls: NORMAL, why: `D663: Codex fallback, GLM counts (${why})`, codexDecided: true });
+  // D870 (owner 12-15): ONE function (reviewNeeds) answers, for every entry path (label, REVIEW-TIER, ledger, rename, file count, path
+  // class, CI-trust diff, sensitive path), which results the head needs. "both": a clean connector result and a local Sol merge at the
+  // exact head (localOnly: only local Sol lanes count, nothing carries; connectorWaived after the connector's own timeout, the local
+  // verdict then decides alone). "connector": only the connector can admit until its timeout, when D663 applies.
+  // "legacy": the pre-D870 routes below. localScope null (a caller that passes none) is always legacy.
+  if (localScope) {
+    const s = sensitiveReview({ files: files ?? [] });
+    const minimal = localScope === "minimal" && minimalReview(files);
+    const need = reviewNeeds({ scope: localScope, sensitive: s.sensitive, minimal, needsReview: minimal || route.cls === IMPORTANT || base >= 1 || s.sensitive, exempt: !files?.length || paths.every((p) => LOCAL_EXEMPT.test(p)) });
+    const floor = Math.max(reviewRouting.importantMinTier, base);
+    if (need === "connector") return fallback
+      ? { ...d663(route.why), connectorFallback: true }
+      : { tier: floor, cls: IMPORTANT, why: `D901: connector decides (${route.why})`, codexDecided: true, connectorOnly: true };
+    if (need === "both") {
+      const why = minimal ? "credential or privacy policy source" : s.sensitive ? s.why : route.why;
+      return { tier: floor, cls: IMPORTANT, why: `D870: local Sol decides (${why})`, codexDecided: true, localOnly: true, connectorWaived: !!fallback };
+    }
+  }
+  if (codexDecides && fallback && route.cls === IMPORTANT) return d663(route.why);
   if (codexDecides && Array.isArray(files)) {
     const s = files.length ? sensitiveReview({ files }) : null;
-    if (route.cls === NORMAL && s?.sensitive && s.kind === "ci") return { tier: Math.max(reviewRouting.importantMinTier, base), cls: IMPORTANT, why: `D566: ${s.why}` };
+    if (route.cls === NORMAL && s?.sensitive && s.kind === "ci") return fallback ? d663(s.why) : { tier: Math.max(reviewRouting.importantMinTier, base), cls: IMPORTANT, why: `D566: ${s.why}` };
     if (route.cls === IMPORTANT && s && !s.sensitive && !EXPLICIT_IMPORTANT.test(route.why))
-      return { tier, cls: fallback ? NORMAL : IMPORTANT, why: `D566: Codex decides (${route.why})`, codexDecided: true };
+      return { tier, cls: IMPORTANT, why: `D566: Codex decides (${route.why})`, codexDecided: true };
   }
   return { tier, cls: route.cls, why: route.why };
 }
@@ -350,8 +421,33 @@ const SENSITIVE_AREAS = new Set(["consent", "privacy", "credentials"]);
 const SENSITIVE_PATH = [
   { area: "credentials", re: /(^|\/)(auth|oauth|login|keychain|credentials?|tokens?)([\/_.-]|$)|[_.-]tokens?([_.-]|\.[a-z]+$)|-pin[^/]*$/i, not: /\.(css|md|svg|png)$/i },
   { area: "privacy/consent", re: /allow[-_ ]?list|^docs\/readers?\/.*privacy|privacy.*readers?|readers?.*privacy/i },
+  // Owner 12-15 (D866): merge gate and reviewer code decides every other PR's review, so only a Sol verdict admits a change to it.
+  { area: "merge-gate", re: /^scripts\/(merge-gates|pr-review|auto-merge|ci-ok)\/|^scripts\/(merge-gates-wake|rerun-once)\.mjs$|^\.github\/workflows\/(merge-gates|pr-review|review-label|codex-review|codex-loop|rerun-once|auto-merge-on-approval|ci-ok)[^/]*$/i },
+  // D870 sensitive scope: reader transport and the stamped wire seam (the Go/Swift envelope definitions).
+  { area: "reader-seam", re: /^cli\/internal\/readers\/[^/]*transport[^/]*\.go$|^cli\/internal\/appserver\/wire\/[^/]*\.go$/i },
   { area: "ci-trust", re: /(^|\/)trusted-mac\.yml$|runner[-_ ]?groups?/i, not: /\.md$/i },
 ];
+// Select product source from the credential, consent and privacy patterns already used by sensitiveReview.
+const MINIMAL_SOURCE = /^(cli\/|clients\/swift\/|desktop\/(native|cockpit)\/|reader\/|codex\/|claude-code\/).+\.(go|swift|[mc]?[jt]sx?)$/i;
+const MINIMAL_EXCLUDES = [
+  /(^|\/)(docs?|scripts|tools|verification|testdata|fixtures?|strings|locales|l10n|i18n|prototype|study)([\/._-]|$)/i,
+  /[-_]pin[^/]*$|(^|\/)(Package\.swift|[^/]+\.(generated|bundle)\.[^/]+)$/i,
+  /(^|\/)(ui|design)-tokens\.[^/]+$/i,
+  /^desktop\/cockpit\/src\/skins\/[^/]+\/overlays\/|(?:View|Presentation|Preview|Text|Copy|Layout|BuildSigning|Marks)\.swift$/i,
+  /^cli\/internal\/readers\/[^/]*transport[^/]*\.go$|^cli\/internal\/appserver\/wire\/(?!redact\.go$)/i,
+];
+const MINIMAL_AREAS = [
+  ...ROUTING_AREAS.filter(({ area }) => SENSITIVE_AREAS.has(area)),
+  ...SENSITIVE_PATH.filter(({ area }) => SENSITIVE_AREAS.has(area) || area === "privacy/consent"),
+];
+function minimalReview(files) {
+  return !!files?.length && files.length < FILE_LIST_LIMIT && prPaths(files).some((path) =>
+    MINIMAL_SOURCE.test(path) && !TEST_RE.test(path) && !LOCAL_EXEMPT.test(path) && !MINIMAL_EXCLUDES.some((re) => re.test(path)) &&
+    MINIMAL_AREAS.some(({ re, not }) => re.test(path) && !not?.test(path)));
+}
+export const connectorReviewScope = (scope, files) =>
+  scope === "off" || scope === "minimal" && reviewNeeds({ scope, minimal: minimalReview(files) }) === "connector";
+
 const CI_FILE = /^\.github\/(workflows|actions)\/|^scripts\/(merge-gates|pr-review|mac-compile)\//;
 const CI_TRUST_LINE = /\bpermissions\s*:|^\s*[a-z][a-z-]*\s*:\s*['"]?(read|write|none)['"]?\s*(#.*)?$|\benvironments?\s*:|\bid-token\b|\bsecrets\b|\bGH_TOKEN\b|runner[-_ ]?groups?|self-hosted|runs-on\s*:[^\n]*\bgroup\b|^\s*group\s*:|trusted-mac/i;
 // D567: at the Codex fallback an earlier advisory (ghglm) verdict (posted while the head was IMPORTANT) never becomes binding: the
@@ -361,6 +457,12 @@ export function withoutStaleGlm(items, head) {
   const i = items.findLastIndex((x) => fallbackMarked([x], head));
   if (i < 0) return items;
   return items.filter((x, j) => j > i || !/^VERDICT: (?:merge|block) @ [0-9a-f]{40}\b \(ghglm\)/im.test(String(x.body ?? "")));
+}
+// In connector-only scope, a fallback asks for a fresh verdict. A dispatched run can
+// start preparing before the marker is written, so all existing verdicts are advisory then.
+export function withoutPreFallbackVerdicts(items, head) {
+  const marker = items.findIndex((item) => fallbackMarked([item], head));
+  return items.filter((item, index) => (marker >= 0 && index > marker) || verdicts([item], head, []).size === 0);
 }
 export function sensitiveReview({ files = [] } = {}) {
   if (!files.length) return { sensitive: true, why: "no file list" };
@@ -382,7 +484,10 @@ export function sensitiveReview({ files = [] } = {}) {
 // macrevb-1311-2); (ghglm), by D395, on every
 // tier-1/2 head of a NORMAL PR (cls) and never on an IMPORTANT one (D482: a Sol verdict is required there, whatever
 // REVIEW_GLM_TIERS says). Without a class (cls null: a caller that has none) glmTiers (D366/D469) decides as before.
-export function eligibleLanes(tier, glmTiers = DEFAULT_GLM_TIERS, cls = null) {
+// localOnly (prReview, D870): the local Sol verdict is required, so only a local Sol lane counts.
+export function eligibleLanes(tier, glmTiers = DEFAULT_GLM_TIERS, cls = null, only = false) {
+  if (only === "connector") return [];
+  if (only) return SOL_LANES.filter((l) => l !== "(ghsol)");   // D870: only a local Sol lane (macrev2, macrevb, macrevd); not hosted Sol, Terra or GLM
   // (ghglm) decides only tiers 1 and 2: tier 0 needs no verdict, so a GLM verdict never counts there.
   const glm = (tier === 1 || tier === 2) && (cls === NORMAL || (cls !== IMPORTANT && glmTiers.includes(tier)));
   return [...SOL_LANES, ...(tier === 2 || cls === IMPORTANT ? [] : TERRA_LANES), ...(glm ? [GLM_LANE] : [])];
@@ -658,7 +763,10 @@ export function evidenceState(pr, items, head, tiers = new Map(), { designTouchi
 // naming at least one app allowed for the touched area (scripts/merge-gates/reference-map.json), or "Reference: none (<reason>)". D243 step 3 (owner 2026-11-13): advisory only. A
 // missing or malformed line is reported in the status description ("info:"), drafts too, and never fails.
 const REFERENCE_MAP = referenceMap;
-const REFERENCE_GROUPS = REFERENCE_MAP.groups.map((g) => ({ ...g, re: g.paths.map((p) => new RegExp(p, "i")) }));
+const REFERENCE_GROUPS = REFERENCE_MAP.groups.map((g) => {
+  const paths = g.portGate ? [...g.paths, ...REFERENCE_MAP.routeShared] : g.paths;
+  return { ...g, re: paths.map((p) => new RegExp(p, "i")) };
+});
 const NONE_MIN = REFERENCE_MAP.noneReasonMinLength;
 export const REFERENCE_APPS = Object.freeze({ codexbar: "CodexBar", pulse: "Pulse", tokenmonitor: "TokenMonitor", ccusage: "ccusage", tokei: "Tokei", stats: "Stats", maccy: "Maccy", zcode: "ZCode", openusage: "OpenUsage" });
 const REFERENCE_LINE = /^\s*\*{0,2}Reference(?::\*{0,2}|\*{0,2}:)\s*/i;
@@ -808,8 +916,8 @@ export const portTouch = (paths) => referenceGroups(paths).some((g) => g.portGat
 // matches nothing is a new adapter: its tool needs an entry first. A shared file changed for one tool is attributed with a body line
 // "Tool: <tool>/<aspect>".
 const rx = (list) => (list ?? []).map((p) => new RegExp(p, "i"));
-const TOOL_SCOPE = rx(REFERENCE_MAP.toolScope);
-const TOOL_SHARED = rx(REFERENCE_MAP.shared);
+const TOOL_SCOPE = rx([...REFERENCE_MAP.toolScope, ...REFERENCE_MAP.routeShared]);
+const TOOL_SHARED = rx([...REFERENCE_MAP.shared, ...REFERENCE_MAP.routeShared]);
 const TOOL_ASPECTS = (REFERENCE_MAP.tools ?? []).flatMap((t) => Object.entries(t.aspects).map(([aspect, a]) => ({ tool: t.tool, aspect, re: rx(a.paths), primary: a.primary, secondary: a.secondary ?? null })));
 const TOOL_EXEMPT = /(_test\.go|\.md)$|\/testdata\//;
 export const NEW_ADAPTER = "new adapter: add the tool's entry to reference-map.json tools first (see integration-standard.md section 3a)";
@@ -970,29 +1078,45 @@ import { TRAIN, builtInTrainMode, runWithoutTrainLegs, trainBuiltRuns, trainJobI
 // runs: Actions workflow runs whose head_sha is the commit. A head sha is not unique to us: a fork can open a PR
 // with the same head and produce its own runs, which the head_sha listing returns too. So only runs that
 // `scope` accepts count (prRunScope / queueRunScope below), and of those only the newest run per workflow, so a
-// superseded or re-triggered run never blocks. A run GitHub rejected at parse time (startup_failure) has no
-// jobs and is caught here too, and so is a cancelled run (a job past its timeout cancels the whole run): when
-// it is the newest run for the head, the head fails rather than waiting. statuses: commit statuses at the
-// commit other than our own context.
+// superseded or re-triggered run never blocks. A cancelled duplicate yields to a run of the same workflow,
+// head and event that finished or is still running. A lone cancellation or startup_failure still reaches CI.
+// statuses: commit statuses at the commit other than our own context.
 const OK_CONCLUSIONS = new Set(["success", "skipped", "neutral"]);
 export function latestRuns(runs, scope = () => true) {
-  const by = new Map();
+  const workflows = new Map();
+  const newer = (run, prev) => !prev || run.id > prev.id
+    || (run.id === prev.id && (run.run_attempt ?? 1) > (prev.run_attempt ?? 1));
   for (const r of runs) {
-    if (SELF_WORKFLOWS.includes(r.path) || String(r.path ?? "").split("@")[0] === CI_OK_WORKFLOW || !scope(r)) continue;
+    const path = String(r.path ?? "").split("@")[0];
+    // Both gates run their main-branch rules and share the report-only workflow list.
+    if (Object.hasOwn(ciChecks.ignore, path) || !scope(r)) continue;
     // action_required: GitHub holds the run for approval (a bot-opened or fork PR) and never executes it, so it
     // proves nothing and must not displace a real run; with no executed run the workflow stays "waiting to start".
     if (r.status === "completed" && r.conclusion === "action_required") continue;
-    const prev = by.get(r.workflow_id);
-    if (!prev || r.id > prev.id) by.set(r.workflow_id, r);
+    const workflow = r.workflow_id ?? path;
+    if (!workflows.has(workflow)) workflows.set(workflow, new Map());
+    const byId = workflows.get(workflow);
+    if (newer(r, byId.get(r.id))) byId.set(r.id, r);
   }
-  return [...by.values()];
+  return [...workflows.values()].map((byId) => {
+    const latest = [...byId.values()].reduce((prev, r) => newer(r, prev) ? r : prev);
+    if (latest.status !== "completed" || latest.conclusion !== "cancelled") return latest;
+    // Keep the newest run's event authoritative when recovering from a duplicate cancellation.
+    let replacement;
+    for (const r of byId.values()) {
+      if (r.head_sha !== latest.head_sha || r.event !== latest.event) continue;
+      if (r.status !== "in_progress" && (r.status !== "completed" || r.conclusion === "cancelled")) continue;
+      if (newer(r, replacement)) replacement = r;
+    }
+    return replacement ?? latest;
+  });
 }
 
 // A PR head's runs: made in this repository (never a fork's run for the same sha) and owned by this PR. A
 // same-repository run lists its PRs; one that lists none (a manual run on the branch) must be on the PR's branch.
 export function prRunScope(pr) {
   const repo = pr.base.repo.full_name;
-  return (r) => r.head_repository?.full_name === repo
+  return (r) => r.head_sha === pr.head.sha && r.head_repository?.full_name === repo
     && (r.pull_requests?.length ? r.pull_requests.some((p) => p.number === pr.number) : r.head_branch === pr.head.ref);
 }
 
@@ -1006,24 +1130,35 @@ export function queueRunScope(repo) {
 // macOS legs; they are only reported (`info`). A run without jobs is judged whole, as before.
 // WP7 (macrevc-1480-1): a required workflow that failed on its FIRST attempt is retried once by rerun-once.yml. For RERUN_GRACE_MS after the run
 // finished the gate stays pending instead of publishing the terminal failure that would remove the PR from the queue before the retry starts; the
-// retry's own completion re-evaluates. Past the grace (no retry came) the failure is published as before. Cancelled runs are never retried.
+// retry's own completion re-evaluates. Confirmed capacity misses have their own backoff and do not spend the real-failure retry.
 export const RERUN_GRACE_MS = 10 * 60 * 1000;
-export const rerunPending = (r, now = Date.now()) => r.run_attempt === 1 && r.status === "completed" && r.conclusion === "failure"
-  && QUEUE_WORKFLOWS.includes(r.path) && now - Date.parse(r.updated_at ?? "") < RERUN_GRACE_MS && now >= Date.parse(r.updated_at ?? "");
+export const rerunPending = (r, now = Date.now()) => (r.run_attempt === 1 || r.firstRealAttempt === true) && !r.hostedCapacityOnly && r.status === "completed" && r.conclusion === "failure"
+  && RETRY_WORKFLOWS.includes(r.path) && now - Date.parse(r.updated_at ?? "") < RERUN_GRACE_MS && now >= Date.parse(r.updated_at ?? "");
 // D587 WP1 (queue-mac.mjs): with train = true, every run is judged by its jobs with the train legs (macOS, GUI and their defer
 // waiters) set aside, a non-green run whose jobs were not read is pending, and a required run that ran no job at all fails.
 export function ciState(runs, statuses = [], { required = [ANCHOR_WORKFLOW], scope, hosted = false, train = false, now = Date.now() } = {}) {
   const latest = latestRuns(runs, scope);
   const failed = [], waiting = [], aside = [];
+  let retryGrace = false, hostedWait = false;
   for (const r of latest) {
     if (train && required.includes(r.path) && r.status === "completed" && ["skipped", "neutral"].includes(r.conclusion)) {
       failed.push(`${r.name} ${r.conclusion} (a required queue run that ran no job)`);
       continue;
     }
     const v = train ? runWithoutTrainLegs(r) : hosted ? runWithoutHostedLegs(r) : null;
+    if (r.hostedCapacityOnly && (!v || v.failed.length)) {
+      const stop = hostedRetryStop(r, now);
+      if (stop) failed.push(`hosted Mac infrastructure: ${r.name} had no runner (${stop})`);
+      else {
+        hostedWait = true;
+        waiting.push(r.name);
+      }
+      continue;
+    }
     // Train mode keeps the WP7 retry window for a run whose own Linux jobs failed on attempt 1 (rerun-once.yml retries them).
-    if (train && v?.failed.length && rerunPending(r, now)) {
-      waiting.push(`${r.name} (failed on attempt 1; one automatic retry pending)`);
+    if ((!v || (train && v.failed.length)) && rerunPending(r, now)) {
+      retryGrace = true;
+      waiting.push(`${r.name} (failed on attempt ${r.run_attempt}; one automatic retry pending)`);
       continue;
     }
     if (v) {
@@ -1034,7 +1169,6 @@ export function ciState(runs, statuses = [], { required = [ANCHOR_WORKFLOW], sco
     }
     if (r.status !== "completed") waiting.push(r.name);
     else if (r.conclusion === "cancelled") failed.push(`${r.name} cancelled upstream (timed out or stopped; re-run it)`);
-    else if (rerunPending(r, now)) waiting.push(`${r.name} (failed on attempt 1; one automatic retry pending)`);
     else if (!OK_CONCLUSIONS.has(r.conclusion)) failed.push(`${r.name} ${r.conclusion}`);
   }
   for (const s of statuses) {
@@ -1046,14 +1180,9 @@ export function ciState(runs, statuses = [], { required = [ANCHOR_WORKFLOW], sco
   if (failed.length) return { state: FAILURE, why: `failed: ${failed.join(", ")}`, info };
   const missing = required.filter((p) => !latest.some((r) => r.path === p));
   if (missing.length) return { state: PENDING, why: `waiting for ${missing.join(", ")} to start`, info };
-  if (waiting.length) return { state: PENDING, why: `running: ${waiting.join(", ")}`, info };
+  if (hostedWait) return { state: PENDING, why: `${HOSTED_WAIT}: ${waiting.join(", ")}`, info, checksInProgress: true };
+  if (waiting.length) return { state: PENDING, why: `running: ${waiting.join(", ")}`, info, checksInProgress: !retryGrace };
   return { state: SUCCESS, why: "checks green", info };
-}
-
-// A finished cancelled run re-evaluates its PR only while its head is still the PR head; a run cancelled because
-// a newer push replaced it is skipped, since the newer head's own runs re-evaluate (#767).
-export function cancelledRunSuperseded(run, prHead) {
-  return run.conclusion === "cancelled" && run.head_sha !== prHead;
 }
 
 // ---- Data-sync admission ----
@@ -1078,7 +1207,7 @@ export function dataSyncRunId(pr) {
 }
 
 // Returns null when the PR is an admitted data-sync PR, else the first reason it is not.
-export function dataSyncProblem({ pr, files, items, sync, glmTiers = DEFAULT_GLM_TIERS }) {
+export function dataSyncProblem({ pr, files, items, sync, glmTiers = DEFAULT_GLM_TIERS, requireVerdict = true }) {
   const repo = pr.base?.repo?.full_name;
   if (!isBot(pr.user)) return "author is not the github-actions bot";
   if (repo !== REPO || pr.head?.repo?.full_name !== REPO) return `head and base must both be ${REPO}`;
@@ -1100,6 +1229,7 @@ export function dataSyncProblem({ pr, files, items, sync, glmTiers = DEFAULT_GLM
   // The commit sits directly on the main commit the run checked out (this also rules out a tag or branch that merely
   // shares the name "main").
   if (commit.parents[0].sha !== run.head_sha) return "head commit is not on the commit the data-sync run checked out";
+  if (!requireVerdict) return null;
   // The assigned reviewer (REVIEWER:) is the only lane whose merge counts here too. A shadow lane never admits, and
   // (ghglm) only on a tier it may decide.
   if (gptLabelled(pr)) glmTiers = [];
@@ -1115,6 +1245,9 @@ export function dataSyncProblem({ pr, files, items, sync, glmTiers = DEFAULT_GLM
 }
 
 // ---- One PR head ----
+export const highRiskLabel = (labels = []) =>
+  labels.some((l) => String(l?.name ?? l).toLowerCase() === "high-risk");
+
 // pr: REST pull request; items: feed(); files: REST PR files; runs/statuses: CI at the head;
 // verifiedEdge(old, new): carry proof; proveMainMerges(old, new): auto-carry proof (autoCarry); conf: parsed design-paths.conf; members: a train's member PRs;
 // tiers: parseTiers(); sync: dataSyncRunId's run and head commit (see dataSyncProblem).
@@ -1126,8 +1259,10 @@ export function dataSyncProblem({ pr, files, items, sync, glmTiers = DEFAULT_GLM
 // vars.CODEX_REVIEW_MODE is not "on". WP4b: on a NORMAL tier-1/2 head a pass counts as a (codex) merge and a block (an open
 // P0/P1 finding) as a (codex) block, beside the workflow lanes; on an IMPORTANT head (D520 risk paths) it is advice only.
 // Resolving a finding thread is not an Actions event: it takes effect at the next evaluation of the PR.
-export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, guiMapError = null, ownerGui = null, visual = null, decisionTests = false, portRefs = null, codex = null }) {
+export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, guiMapError = null, ownerGui = null, visual = null, decisionTests = false, portRefs = null, codex = null, codexAutoReview = false, localScope = null, codexDecides = !!codex }) {
   const head = pr.head.sha;
+  const connectorScope = connectorReviewScope(localScope, files);
+  const highRisk = !connectorScope && codexAutoReview && highRiskLabel(pr.labels);
   const gpt = gptLabelled(pr);
   if (gpt) glmTiers = [];
   const res = (state, why, extra = {}) => ({ state, why, head, ...extra });
@@ -1138,7 +1273,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   // Narrow exception: a data-sync PR from the github-actions bot (dataSyncProblem); the gates below still apply.
   let dataSync = false;
   if (!isTrusted(pr.user) || pr.head.repo?.full_name !== pr.base.repo.full_name) {
-    const problem = dataSyncRunId(pr) ? dataSyncProblem({ pr, files, items, sync, glmTiers }) : "not data-sync";
+    const problem = dataSyncRunId(pr) ? dataSyncProblem({ pr, files, items, sync, glmTiers, requireVerdict: !connectorScope }) : "not data-sync";
     if (problem) return res(FAILURE, dataSyncRunId(pr) ? `data-sync PR not admitted: ${problem}` : "not a trusted same-repository PR; coordinator decides");
     dataSync = true;
   }
@@ -1148,15 +1283,19 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   // D482: the tier is the trusted override or the path tier; a ledger PR (R13) at least ledgerMinTier (1) and IMPORTANT; an
   // IMPORTANT PR at least importantMinTier (1). On a NORMAL PR the (ghglm) verdict decides tiers 1 and 2 like a GPT lane; on an
   // IMPORTANT one only Sol does.
-  const rv = prReview({ paths, labels: pr.labels, override, ledger: ledgerPr(pr), fileCount: files.length, renamed: hasRename(files), files, codexDecides: !!codex, fallback: !!codex && fallbackMarked(items, head) });
+  const fallback = (codexDecides || !!localScope) && fallbackMarked(items, head);
+  const rv = prReview({ paths, labels: pr.labels, override, ledger: ledgerPr(pr), fileCount: files.length, renamed: hasRename(files), files, codexDecides, fallback, localScope: dataSync && !connectorScope ? null : localScope });
   const tier = rv.tier, route = { cls: rv.cls, why: rv.why };
-  if (rv.codexDecided && rv.cls === NORMAL) items = withoutStaleGlm(items, head);   // D567
-  const chain = carryChain(carryEdges(items), head, verifiedEdge);
+  const lo = !!rv.localOnly, only = rv.connectorOnly ? "connector" : lo ? "local" : false;
+  const exact = lo || rv.connectorOnly || rv.connectorFallback;   // D870: the local Sol verdict (and a clean connector result) are required at THIS head: nothing carries
+  if (rv.connectorFallback) items = withoutPreFallbackVerdicts(items, head);
+  else if (rv.codexDecided && rv.cls === NORMAL) items = withoutStaleGlm(items, head);   // D567
+  const chain = exact ? [] : carryChain(carryEdges(items), head, verifiedEdge);
   // labelled PR, GPT out of quota: the marked GLM verdict counts, on tiers 1 and 2 only (macrevb-1237-2: tier 0 stays advisory, so a
   // labelled tier-0 GLM block never vetoes)
-  const fbGlm = gpt && tier !== 0 ? gptFallbackVerdict(items, head) : null;
-  const glmAdvice = !eligibleLanes(tier, glmTiers, route.cls).includes(GLM_LANE) && fbGlm === null;
-  const auto = chain.length ? null : autoCarry(items, head, proveMainMerges, (lane) => glmAdvice && lane === GLM_LANE);
+  const fbGlm = !rv.connectorOnly && gpt && tier !== 0 ? gptFallbackVerdict(items, head) : null;
+  const glmAdvice = !eligibleLanes(tier, glmTiers, route.cls, only).includes(GLM_LANE) && fbGlm === null;
+  const auto = chain.length || exact ? null : autoCarry(items, head, proveMainMerges, (lane) => glmAdvice && lane === GLM_LANE);
   const carried = auto ? [auto.from] : chain;
   const fb = { until: glmFallbackUntil, now, used: [] };
 
@@ -1168,16 +1307,16 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   if (fbGlm) allLanes.set(GLM_LANE, fbGlm);
   // WP4b: the Codex review is read from Codex's own records at THIS head (never carried, never from a comment line).
   allLanes.delete(CODEX_LANE);
-  const codexCounts = !!codex && (route.cls === NORMAL || !!rv.codexDecided) && (tier === 1 || tier === 2) && !dataSync;
+  const codexCounts = !!codex && (codexDecides || lo || connectorScope) && (highRisk || (!dataSync || connectorScope) && (route.cls === NORMAL || !!rv.codexDecided) && (tier === 1 || tier === 2));
   if (codex && (codex.state === "pass" || codex.state === "block")) allLanes.set(CODEX_LANE, codex.state === "pass" ? "merge" : "block");
   // D395 stateless landing (coordinator design, 2026-11-25): landing never depends on who was assigned (REVIEWER: lines are dispatch
   // hints only), which removes the whole class of reassignment races. An IMPORTANT tier-1/2 head lands only on an exact-head (or
   // verified carried) merge from ANY Sol lane, or (ghglm) inside a D366 fallback (glmTiers) / the review:gpt marked fallback; a NORMAL
   // head on a (ghglm) merge or any GPT (Sol or Terra) merge. A block from ANY of these lanes, Terra included, or an unnamed one blocks.
-  const glmCounts = eligibleLanes(tier, glmTiers, route.cls).includes(GLM_LANE) || fbGlm !== null;
+  const glmCounts = eligibleLanes(tier, glmTiers, route.cls, only).includes(GLM_LANE) || fbGlm !== null;
   // D482: Terra admits only tier 1 of a NORMAL PR (owner D149: Terra is advice on tier 2; coordinator lanes.sh lane_admits).
-  const eligible = [...eligibleLanes(tier, glmTiers, route.cls).filter((l) => l !== GLM_LANE), ...(glmCounts ? [GLM_LANE] : []), ...(codexCounts ? [CODEX_LANE] : [])];
-  const blockers = [...new Set([...SOL_LANES, ...TERRA_LANES, ...(glmCounts ? [GLM_LANE] : []), ...(codexCounts ? [CODEX_LANE] : []), "(unnamed)"])];
+  const eligible = [...eligibleLanes(tier, glmTiers, route.cls, only).filter((l) => l !== GLM_LANE), ...(glmCounts ? [GLM_LANE] : []), ...(codexCounts ? [CODEX_LANE] : [])];
+  const blockers = [...SOL_LANES, ...TERRA_LANES, ...(glmCounts ? [GLM_LANE] : []), ...(codexCounts || rv.connectorOnly ? [CODEX_LANE] : []), "(unnamed)"];
   const assigned = reviewerLane(items, gpt);
   const sticky = assigned && eligible.includes(assigned) ? assigned : null;   // reported only
   const lanes = new Map([...allLanes].filter(([l]) => blockers.includes(l)));
@@ -1215,8 +1354,20 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
 
   const missing = [];
   const merged = (names) => names.some((n) => lanes.get(n) === "merge");
-  if (tier === 2 && !merged(eligible)) missing.push(`VERDICT ${eligible.join(" or ")} merge`);
-  if (tier === 1 && !dataSync && !merged(eligible)) missing.push(`VERDICT ${[...eligible.filter((l) => !SOL_LANES.includes(l)), ...SOL_LANES].join(" or ")} merge`);
+  if (rv.connectorOnly) {
+    if (!merged([CODEX_LANE])) missing.push("clean Codex review at the exact head");
+  } else if (lo && !highRisk && (tier === 1 || tier === 2)) {
+    // D870: both results at the exact head. Connector: clean (or its own timeout passed, so the local verdict alone decides); local: a local Sol merge.
+    const local = eligibleLanes(tier, glmTiers, route.cls, "local");
+    if (!merged(local)) missing.push(`VERDICT ${local.join(" or ")} merge at the exact head`);
+    if (!rv.connectorWaived && lanes.get(CODEX_LANE) !== "merge") missing.push("clean Codex review at the exact head");
+  } else if (highRisk) {
+    if (verdicts(items, head, []).get("(macrevb)") !== "merge") missing.push("macrevb VERDICT merge at the exact head");
+    if (codex?.state !== "pass") missing.push("clean Codex review at the exact head");
+  } else if ((tier === 2 || tier === 1 && (!dataSync || connectorScope)) && !merged(eligible)) {
+    const choices = tier === 1 ? [...eligible.filter((l) => !SOL_LANES.includes(l)), ...SOL_LANES] : eligible;
+    missing.push(`VERDICT ${choices.join(" or ")} merge`);
+  }
   // A PR opened with the workflow token starts no pull_request run, so data-sync.yml dispatches ci.yml and
   // repo-checks.yml on the branch; prRunScope accepts those same-repository runs on the PR's branch. Both are
   // required before an admitted PR can pass.
@@ -1231,9 +1382,12 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   // D489: the full-cockpit visual diff of the head's U11 cockpit run, judged against the live Visual-change line and a trusted
   // VISUAL-ACCEPT at this head (visual.mjs). extra.visual feeds the merge-group check.
   const declared = parseVisualChange(pr.body);
-  extra.visual = { declared: declared.areas, present: declared.present, accepted: visualAccepted(items, head) };
-  const vis = visualState(visual, bindPr(head, extra.visual, visual?.expectedBase ?? null));
+  // D681: ordinary PRs only report; a content/skin split PR (extra.visual.strict) must show zero pixel change.
+  extra.visual = { declared: declared.areas, present: declared.present, accepted: visualAccepted(items, head), strict: skinSplit(pr) };
+  const judged = visualState(visual, bindPr(head, extra.visual, visual?.expectedBase ?? null));
+  const vis = extra.visual.strict ? judged : reportOnlyVisual(judged);
   if (vis?.note && vis.state !== FAILURE) notes.push(vis.note);
+  if (vis?.report) notes.push(vis.report);
   if (vis?.state === FAILURE) return res(FAILURE, say(vis.why), extra);
   if (vis && extra.visual.accepted && vis.outside.length) notes.push("VISUAL-ACCEPT");
   const guiClasses = dataSync ? [] : requiredGuiClasses(paths, guiMaps, { truncated: files.length >= FILE_LIST_LIMIT });
@@ -1244,15 +1398,15 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   // 140-character cut drops other notes before it.
   if (gui?.state === FAILURE) notes.unshift(gui.why);
   if (guiMapError) notes.unshift(guiMapError);
+  if ((codexCounts || rv.connectorFallback) && codex?.state === "incomplete") return res(PENDING, say(codex.why), extra);
   if (missing.length) return res(PENDING, say(`tier ${tier}: needs ${missing.join(", ")}`), extra);
-  if (ci.state === PENDING) return res(PENDING, say(ci.why), extra);
-  // Owner D374: the review no longer waits for the Mac compile, so the merge gate does. A native head (or one whose file
-  // list was cut off) needs the mac-compile status at THIS head (statuses are per commit); a pending or failed one is
-  // already held back by ciState above. A data-sync PR never touches desktop/native.
-  if (!dataSync && (needsCompile(paths) || files.length >= FILE_LIST_LIMIT) && !(statuses ?? []).some((s) => s.context === COMPILE_CONTEXT && s.state === "success"))
+  // D374: a native head (or one whose file list was cut off) needs mac-compile at this head. ciState already
+  // judges a recorded status. A missing status must still block group admission when other checks are running.
+  if (!dataSync && (needsCompile(paths) || files.length >= FILE_LIST_LIMIT) && !(statuses ?? []).some((s) => s.context === COMPILE_CONTEXT))
     return res(PENDING, say("waiting for mac-compile at this head"), extra);
   // D489 R11: a report for another base than the current merge ref's waits for a U11 re-run.
   if (vis?.state === PENDING) return res(PENDING, say(vis.why), extra);
+  if (ci.state === PENDING) return res(PENDING, say(ci.why), { ...extra, checksInProgress: ci.checksInProgress });
   return res(SUCCESS, say(`tier ${tier}: gates pass${chain.length ? ` (carried ${chain.length})` : ""}`), extra);
 }
 
@@ -1301,8 +1455,10 @@ export function groupTimeout(queueRuns, queueCheckRuns, repo = REPO, now = Date.
   for (const c of queueCheckRuns) {
     const run = suites.get(c.check_suite?.id);
     if (!run) continue;
-    covered.add(run);
     const j = freshJob.get(c.id);
+    // A completed rerun shares its suite with previous attempts. Only its Jobs response can identify its checks.
+    if (!j && run.run_attempt > 1 && run.status === "completed") continue;
+    covered.add(run);
     if (j) { seenJobs.add(j.id); if (j.status !== "completed") judge(j.name ?? c.name, j.status, jobSince(j), j.id); continue; }
     if (c.status !== "completed") judge(c.name, c.status, t(c.started_at), c.id);
   }
@@ -1326,17 +1482,33 @@ export function groupTimeout(queueRuns, queueCheckRuns, repo = REPO, now = Date.
 const OK_CHECK = new Set(["success", "skipped", "neutral"]);
 // D314: with hosted = true, the check runs of hosted macOS legs (hosted.mjs; check-run id = job id) are skipped.
 // D587 WP1: with train = true, the check runs of the train legs (queue-mac.mjs) are skipped instead.
-export function queueCheckState(queueRuns, queueCheckRuns, repo = REPO, { hosted = false, train = false } = {}) {
+export function queueCheckState(queueRuns, queueCheckRuns, repo = REPO, { hosted = false, train = false, completedOnly = false, now = Date.now() } = {}) {
   const counted = latestRuns(queueRuns, queueRunScope(repo));
-  const suites = new Set(counted.map((r) => r.check_suite_id).filter((x) => x != null));
+  // A finished run can still expose a failed job while CI is pending. Leave active attempts and retry windows
+  // to the workflow judge so their old checks cannot pre-empt a retry.
+  const suites = new Map();
+  const failed = [], waiting = [], unreadable = [];
+  for (const r of counted) {
+    const jobsRead = Array.isArray(r.jobs);
+    const rerun = r.run_attempt > 1;
+    // Without current IDs, the shared suite cannot identify checks belonging to this attempt.
+    if (!jobsRead && (r.jobsUnreadable || rerun && r.status === "completed")) {
+      unreadable.push(r.name ?? r.path);
+      continue;
+    }
+    if (r.check_suite_id == null || rerun && !jobsRead ||
+        completedOnly && (r.status !== "completed" || rerunPending(r, now) || r.hostedCapacityOnly || (train || hosted) && !jobsRead)) continue;
+    suites.set(r.check_suite_id, rerun ? new Set(r.jobs.map((job) => job.id)) : null);
+  }
   const skip = train ? trainJobIds(counted) : hosted ? hostedJobIds(counted) : new Set();
-  const failed = [], waiting = [];
   for (const c of queueCheckRuns) {
-    if (!suites.has(c.check_suite?.id) || skip.has(c.id)) continue;
+    const jobs = suites.get(c.check_suite?.id);
+    if (jobs === undefined || jobs !== null && !jobs.has(c.id) || skip.has(c.id)) continue;
     if (c.status !== "completed") waiting.push(c.name);
     else if (!OK_CHECK.has(c.conclusion)) failed.push(`${c.name} ${c.conclusion}`);
   }
   if (failed.length) return { state: FAILURE, why: `failed: ${failed.join(", ")}` };
+  if (unreadable.length) return { state: PENDING, why: `jobs not read: ${unreadable.join(", ")}` };
   if (waiting.length) return { state: PENDING, why: `jobs not finished: ${waiting.join(", ")}` };
   return { state: SUCCESS, why: "jobs green" };
 }
@@ -1601,7 +1773,7 @@ export function macCoversState(queueRuns, { groupSha = null, repo = REPO } = {})
   for (const r of latestRuns(queueRuns, queueRunScope(repo))) {
     const workflow = String(r.path ?? "").split("@")[0];
     if (!MAC_TAIL_WORKFLOWS.includes(workflow)) continue;
-    if (r.jobsUnreadable) return { state: PENDING, why: `${r.name}: jobs not read` };
+    if (r.jobsUnreadable && !Array.isArray(r.jobs)) return { state: PENDING, why: `${r.name}: jobs not read` };
     if (!macCovered(r.jobs)) continue;
     const s = macCoverState(r.macCover, { workflow, groupSha, runId: r.id, repo });
     if (s.state !== SUCCESS) return s;
@@ -1621,7 +1793,10 @@ export function queueCommitState({ queueRuns, queueStatuses = [], queueCheckRuns
   const trainMode = queueMac === TRAIN;
   const train = trainMode && macExempt === true;
   let ci = ciState(queueRuns, queueStatuses, { required: QUEUE_WORKFLOWS, scope: queueRunScope(repo), hosted, train, now });
-  if (ci.state === SUCCESS) ci = queueCheckState(queueRuns, queueCheckRuns, repo, { hosted, train });
+  if (ci.state !== FAILURE) {
+    const checks = queueCheckState(queueRuns, queueCheckRuns, repo, { hosted, train, completedOnly: ci.state === PENDING, now });
+    if (ci.state === SUCCESS || checks.state === FAILURE) ci = checks;
+  }
   if (!trainMode) {
     // Any producer of this commit that ran in train mode (desktop's marker step, or a mac-tail skipped by the train guard) means its
     // macOS legs never ran here: after a rollback the commit needs fresh legacy evidence (macrevb-1541-2).
@@ -1637,7 +1812,7 @@ export function queueCommitState({ queueRuns, queueStatuses = [], queueCheckRuns
     if (fired) return { state: FAILURE, why: `timed out (${fired}); ${ci.why}` };
     // a required workflow that never started at all: bounded by the queued cap from the group's first run
     const starts = queueRuns.filter(queueRunScope(repo)).map((r) => Date.parse(r.created_at)).filter(Number.isFinite);
-    if (/^waiting for /.test(ci.why) && starts.length && now - Math.min(...starts) > QUEUED_WAIT_MS) return { state: FAILURE, why: `timed out (queued cap: ${ci.why} for ${mins(now - Math.min(...starts))} min, cap ${mins(QUEUED_WAIT_MS)} min)` };
+    if (/^waiting for .* to start$/.test(ci.why) && starts.length && now - Math.min(...starts) > QUEUED_WAIT_MS) return { state: FAILURE, why: `timed out (queued cap: ${ci.why} for ${mins(now - Math.min(...starts))} min, cap ${mins(QUEUED_WAIT_MS)} min)` };
   }
   return ci;
 }
@@ -1655,17 +1830,23 @@ export function queueCommitState({ queueRuns, queueStatuses = [], queueCheckRuns
 export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheckRuns = [], desktopJobs = null, guiCover = null, groupSha = null, desktopRunId = null, repo = REPO, now = Date.now(), visual = null, visualRequired = false, members = [], queueMac = "legacy" }) {
   if (!steps.length) return { state: FAILURE, why: "no PR found in the merge group" };
   const macExempt = steps.every((s) => s.prResult?.hostedExempt === true);
+  let pendingPr;
   for (const s of steps) {
     const n = `#${s.pr}`;
     if (!s.mergeProof.ok) return { state: FAILURE, why: `${n}: ${s.mergeProof.why}` };
-    if (s.prResult.state !== SUCCESS) return { state: s.prResult.state === PENDING ? FAILURE : s.prResult.state, why: `${n}: ${s.prResult.why}` };
+    if (s.prResult.state === SUCCESS) continue;
+    const why = `${n}: ${s.prResult.why}`;
+    if (s.prResult.state !== PENDING || !s.prResult.checksInProgress) return { state: FAILURE, why };
+    pendingPr ??= { state: PENDING, why };
   }
   const decls = (upto) => steps.slice(0, upto + 1).map((s) => ({ decl: s.prResult.visual }));
   const memberState = (m, i) => {
     const ci = queueCommitState({ ...m, groupSha: m.sha ?? null, repo, now, queueMac, macExempt });
     if (ci.state !== SUCCESS) return ci;
     const at = steps.findIndex((s) => s.sha && s.sha === m.sha);
-    const vis = visualState(m.visual ?? null, bindGroup(m.sha ?? null, decls(at >= 0 ? at : i)), { required: !!m.visualRequired });
+    const upto = decls(at >= 0 ? at : i);
+    const judged = visualState(m.visual ?? null, bindGroup(m.sha ?? null, upto), { required: !!m.visualRequired });
+    const vis = upto.some((d) => d.decl?.strict) ? judged : reportOnlyVisual(judged);
     return vis?.state === FAILURE ? { state: FAILURE, why: vis.why } : ci;
   };
   const legs = [
@@ -1673,14 +1854,17 @@ export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheck
     ...members.map((m, i) => ({ name: `group member #${m.pr}`, ...memberState(m, i) })),
   ];
   const ci = legs.find((l) => l.state === FAILURE) ?? legs.find((l) => l.state !== SUCCESS);
-  if (ci) return { state: ci.state, why: `${ci.name} ${ci.why}` };
+  if (ci?.state === FAILURE) return { state: FAILURE, why: `${ci.name} ${ci.why}` };
+  if (ci) return pendingPr ?? { state: PENDING, why: `${ci.name} ${ci.why}` };
   // D489: the group commit's visual diff against the queue base may change only the areas its PRs declare (union), unless
   // one of them carries a trusted VISUAL-ACCEPT at its head.
   // The report must name this group commit and the run's merge_group.base_sha (visual.mjs bindGroup).
   // visualRequired: the group changes a watched path against merge_group.base_sha (evaluate.mjs), so it needs that report.
-  const vis = visualState(visual, bindGroup(groupSha, steps.map((s) => ({ decl: s.prResult.visual }))), { required: visualRequired });
+  // D681: report-only unless a PR of the group is a content/skin split (its decl.strict).
+  const judged = visualState(visual, bindGroup(groupSha, steps.map((s) => ({ decl: s.prResult.visual }))), { required: visualRequired });
+  const vis = steps.some((s) => s.prResult.visual?.strict) ? judged : reportOnlyVisual(judged);
   if (vis?.state === FAILURE) return { state: FAILURE, why: `group ${vis.why}` };
-  return { state: SUCCESS, why: `group of ${steps.length}: gates pass` };
+  return pendingPr ?? { state: SUCCESS, why: `group of ${steps.length}: gates pass` };
 }
 
 // macrevb-1445-2: evaluations of one queue commit can overlap. Each workflow_run event has its own concurrency key (the

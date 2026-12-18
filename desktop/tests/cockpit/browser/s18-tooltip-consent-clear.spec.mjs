@@ -23,7 +23,7 @@ test('S18 a consent clear removes an open quota tooltip before it is acknowledge
  expect(await receive(send('load',{appearance:{...appearance,locale:'en'},shell}))).toBe(true);
  expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
  expect(await receive(send('display',{data}))).toBe(true);
- await page.locator('.eng-cols > .ec[data-col]').first().locator('.qcell[data-row="first"]').hover();
+ await page.locator('[data-role=subscription-column][data-col]').first().locator('[data-role=quota-cell][data-row="first"]').hover();
  const tip=page.locator('.hc-card');// the shared hover card carries the name (D474 §7.1)
  await expect(tip).toBeVisible({timeout:2000});await expect(tip).toContainText(NAME);
  // The pointer stays on the cell: only the clear may take the tooltip away.

@@ -19,6 +19,10 @@ import ModelPlanResources
     init(store: EngineStore, cockpit: EngineCockpitCoordinator) { self.store=store; self.cockpit=cockpit }
     func consume(_ event: EngineClientEvent) async {
         await store.consume(event)
+        // A readers-off query may be refused before it supplies a display. Use the accepted rows summary.
+        let summary = store.snapshot.rows?.projection.rowsSummary
+        let text = summary?.state == .readersOff ? summary?.text : nil
+        cockpit.readersOffText = text.map { ["en": $0.en, "zh": $0.zh] }
         await cockpit.consume(event)
     }
 }
@@ -33,6 +37,8 @@ import ModelPlanResources
     static var verificationClosePresenter: ((CockpitPluginClosePrompt) -> Bool)?
     #if MODELPLAN_TEST_ONLY_SPI
     public static var verificationPage: ((CockpitWindowController) -> Void)?
+    /// F01: each Glance page the factory makes, for the entry journeys that read its web view.
+    static var verificationGlancePage: ((TEGlancePage) -> Void)?
     static var verificationPageFactory: EngineCockpitCoordinator.PageFactory?
     static var verificationConsoleNotice: (@MainActor (CockpitUnavailableNotice) -> Void)?
     static var verificationNoticeGrace: Duration?
@@ -43,6 +49,8 @@ import ModelPlanResources
     public static var verificationCockpitTrace: ((String) -> Void)?
     /// False measures the open without a prewarmed page, as before CKP-SHELL-20.
     static var verificationPrewarm = true
+    /// D709 report fixtures use the archived Rocket page in the pinned official bundle.
+    static var verificationFrozenRocket = false
     /// SPI test apps can ask for the resource plugin (with a synthetic reader); every other test app leaves it out.
     static var verificationResourcePlugin = false
     /// The resource journey's synthetic reader (the installed app reads this Mac with SystemResourceReader).
@@ -98,8 +106,8 @@ import ModelPlanResources
                 #if MODELPLAN_TEST_ONLY_SPI
                 if let verificationNotice {
                     return SharedEngineCockpitConsole(owner:owner,composition:composition,isForeground:{ true },activate:{},requestNotice:verificationNotice,
-                                                     noticeGrace:CommunityCockpitApplicationFactory.verificationNoticeGrace ?? SharedEngineCockpitConsole.defaultNoticeGrace,
-                                                     slowDeadline:CommunityCockpitApplicationFactory.verificationNoticeGrace ?? SharedEngineCockpitConsole.defaultSlowDeadline,
+                                                     noticeGrace:CommunityCockpitApplicationFactory.verificationNoticeGrace ?? CockpitConsoleRecovery.defaultNoticeGrace,
+                                                     slowDeadline:CommunityCockpitApplicationFactory.verificationNoticeGrace ?? CockpitConsoleRecovery.defaultSlowDeadline,
                                                      now:CommunityCockpitApplicationFactory.verificationConsoleNow ?? { CockpitMonotonicClock.nowMs() },
                                                      schedule:CommunityCockpitApplicationFactory.verificationConsoleSchedule ?? { CockpitScheduling.task($0, $1) })
                 }
@@ -109,10 +117,24 @@ import ModelPlanResources
                 #endif
                 return SharedEngineCockpitConsole(owner:owner,composition:composition)
             },activateSettings:activateSettings)
+        // The package selects the Deck independently of the old Settings skin. Its mark uses the same decision.
+        application.usesPackagedTEDeck = owner.usesTE
         // CKP-SHELL-50 / MENU-52: the page reads and requests the same app-owned range as the menu bar, before its load.
         owner.coordinator?.rangeState = application.cockpitRange
+        application.selectTEDeckScope = { [weak owner] scope in
+            switch scope {
+            case .all: owner?.coordinator?.selectScope("all")
+            case .subscription(let key): owner?.coordinator?.selectScope(key)
+            }
+        }
         // D466: the cockpit page follows the app's shared news clock (and its first looks go back into it).
         if let coordinator = owner.coordinator {
+            application.teHelpPageReady = { [weak coordinator] in coordinator?.presentedPageRendered == true }
+            let onRenderVerified = coordinator.onRenderVerified
+            coordinator.onRenderVerified = { [weak application] in
+                onRenderVerified?()
+                application?.presentPendingTEHelp()
+            }
             let composition = application.composition
             application.cockpitNews = CockpitNewsBridge(coordinator: coordinator, provider: composition.contentProvider,
                 events: { if case .available(let events) = composition.rowEvents { return events } else { return [] } },
@@ -120,10 +142,20 @@ import ModelPlanResources
             application.cockpitNews?.onLooked = { [weak composition] in composition?.dock.newsLooksChanged() }
             // b8-owner-55 (D549): the empty cockpit names what the engine detected, even before any subscription exists.
             application.cockpitDetection = CockpitDetectionBridge(coordinator: coordinator, controller: application.scopeConsentEntry.controller)
+            // Sol G1 (D695): a Deck that finishes opening late closes a Glance on its display.
+            // D695 (F01): the Glance panel's content host shows the page's Glance form, fed by this coordinator.
+            owner.bindGlance(coordinator)
+            application.teGlanceContent = TEGlancePageContent(owner: owner, coordinator: coordinator)
+            let openedForGlance = coordinator.onOpened
+            coordinator.onOpened = { [weak application] in
+                openedForGlance?()
+                application?.teDeckBecameVisible()
+            }
         }
         owner.systemSignals = { [weak application] in application?.cockpitSystemSignals }
         owner.presence = application.dockPresence
         application.currentCockpitPage = { [weak owner] in owner?.currentPage }
+        owner.deckTape = { [weak application] date in application?.composition.dock.setTETapePreview(date) }
         owner.anchor = { [weak application] in application?.cockpitAnchor }
         owner.statusScreen = { [weak application] in application?.cockpitStatusScreen }
         owner.openPoint = { [weak application] in application?.cockpitOpenPoint }
@@ -142,10 +174,75 @@ import ModelPlanResources
                 owner.startPrewarm(applied: { [weak application] in application?.composition.latestSettings })
             }
         }
-        owner.settings = { [weak application] in Task { await application?.presentSettings() } }
-        owner.settingsSubscriptions = { [weak application] in Task { await application?.presentSettings(paneID: "subscriptions") } }
+        if owner.usesTE && makeSettingsSurface == nil {
+            application.settingsHost.makeTEWindow = { [weak owner] in
+                guard let owner else { return nil }
+                owner.prepare()
+                await owner.awaitPreparedBundle()
+                guard let bundle = owner.verifiedBundle, bundle.edition == "official" else { return nil }
+                return TEAuxiliaryPanel(bundle: bundle)
+            }
+            application.settingsHost.openTEPublicLink = { [weak application] in application?.openPublicURL($0) }
+        }
+        owner.checkTEUpdates = { [weak application] in application?.updateService?.checkNow() }
+        owner.canCheckTEUpdates = { [weak application] in application?.updateService != nil }
+        owner.hasSubscriptions = { [weak application] in
+            guard let application else { return false }
+            if application.hasReadings { return true }
+            let consent = application.scopeConsentEntry.controller
+            return consent.settingsTools.contains { consent.isToolReading($0.tool) }
+        }
+        application.settingsHost.checkTEUpdates = owner.checkTEUpdates
+        owner.settings = { [weak application] in application?.settingsHost.action() }
+        owner.settingsSubscriptions = { [weak application] in
+            Task { await application?.settingsHost.present(paneID: "subscriptions", origin: .userInitiated) }
+        }
         owner.settingsUpdate = { [weak application] in Task { await application?.presentSettings(paneID: "about") } }
         owner.settingsRow = { [weak application] key in Task { await application?.presentSettingsRow(key) } }
+        owner.deckConsent = { [weak application, weak owner] tool, sources in
+            guard let application, let owner, let page = owner.currentPage, let window = page.window,
+                  page.isInFront, window.attachedSheet == nil else { return }
+            let controller = application.scopeConsentEntry.controller
+            guard let confirmation = controller.requestDeckQuota(forTool: tool, disclosedSources: sources) else { return }
+            let english = owner.appearance.locale == .en
+            let name = SettingsConnectionTool(rawValue: tool)?.title ?? tool
+            let paths = sources.sorted().map { source in
+                source == "runtime"
+                    ? (english ? "Local runtime interface" : "本机运行时接口")
+                    : (english ? "The tool’s status-line readings" : "该工具的状态栏读数")
+            }
+            let locations = paths.joined(separator: " · ")
+            let alert = NSAlert()
+            alert.icon = NSApplication.shared.applicationIconImage
+            alert.messageText = english ? "Allow ModelPlan to read \(name) quota?" : "允许读取 \(name) 的额度？"
+            alert.informativeText = english
+                ? "ModelPlan found \(name) sign-in on this Mac.\n\nReads: \(locations)\nKeeps: quota windows, remaining amounts and reset times with identifying details removed\nNever: uploads data or changes \(name) settings"
+                : "刚在这台 Mac 上找到 \(name) 的登录。\n\n要读：\(locations)\n保存：窗口、余量、重置时间，去掉身份信息\n不做：不上传，不改 \(name) 的设置"
+            alert.addButton(withTitle: english ? "Allow Reading" : "允许读取").keyEquivalent = ""
+            alert.addButton(withTitle: english ? "Later" : "以后再说").keyEquivalent = "\u{1b}"
+            alert.window.defaultButtonCell = nil
+            Task { @MainActor [weak owner, weak page, weak window] in
+                guard let page, let window, owner?.currentPage === page, page.isInFront,
+                      window.attachedSheet == nil else {
+                    controller.cancelConfirmation(id: confirmation.id)
+                    return
+                }
+                let reply = await alert.beginSheetModal(for: window)
+                guard reply == .alertFirstButtonReturn, owner?.currentPage === page, window.isVisible,
+                      page.stillDisclosesDeckQuota(forTool: tool, sources: sources) else {
+                    controller.cancelConfirmation(id: confirmation.id)
+                    return
+                }
+                await controller.confirm(confirmation.id)
+            }
+        }
+        owner.finishTETour = { [weak application] in
+            Task { @MainActor in
+                _ = try? await application?.settingsHost.application.editor.commit(TESurfaceEdit.tourSeen(true))
+            }
+        }
+        owner.retryReadings = { [weak application] in application?.refreshRows() }
+        owner.feedback = { [weak application] in application?.openFeedback() }
         owner.refreshMember = { [weak application] key in application?.refreshFromCockpit(key) }
         owner.currentSize = { [weak application] in application?.composition.latestSettings?.snapshot.preferences.size }
         owner.setSize = { [weak application] size in Task { await application?.setWidgetSize(size) } }
@@ -184,7 +281,7 @@ import ModelPlanResources
             if let presenter = verificationClosePresenter { closer.presenter = presenter }
             bridge.closer = closer
             application.cockpitPlugins = bridge
-            // D371 B4e: a subscription card's footer row ("在驾驶舱查看 <name> ›") opens the cockpit on that subscription:
+            // D371 B4e: a subscription card's footer row ("在完整面板查看 <name> ›") opens the cockpit on that subscription:
             // select its scope, then show the cockpit (an already open one only switches).
             application.composition.dock.subscriptionCockpitRequested = { [weak owner, weak application] dockID in
                 owner?.coordinator?.selectScope(dockID)
@@ -247,7 +344,15 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     /// b8-owner-55 (D549): Settings › Subscriptions at a row or section (`supported`, `detected` or a detected tool).
     var settingsRow: ((String) -> Void)?
     /// Owner D277 (CKP-ENG-27): the engine table's Refresh; a member key, or `all`.
+    var retryReadings: (() -> Void)?
     var refreshMember: ((String) -> Void)?
+    var checkTEUpdates: (() -> Void)?
+    var canCheckTEUpdates: (() -> Bool)?
+    var hasSubscriptions: () -> Bool = { false }
+    var finishTETour: (() -> Void)?
+    var deckConsent: ((String, Set<String>) -> Void)?
+    var feedback: (() -> Void)?
+    var deckTape: ((Date?) -> Void)?
     /// Right-click menu hooks, set by the factory beside `settings`.
     var setSize: ((SettingsSize) -> Void)?
     var currentSize: (() -> SettingsSize?)?
@@ -262,10 +367,10 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     /// The cockpit's own right-click menu: Settings…, Reset Position, Quota Gauges Size, Help.
     func makeContextMenu(page: CockpitWindowController?) -> NSMenu {
         let menu = CockpitContextMenu(language: appearance.locale == .en ? .english : .chinese, size: currentSize?(),
-            actions: .init(settings: { [weak self] in self?.settings?() },
+            actions: .init(settings: { [weak self, weak page] in if page?.deckInputOwned != true { self?.settings?() } },
                            resetPosition: { [weak page] in page?.resetPosition() },
                            help: { [weak page] in page?.showHelpMap() },
-                           setSize: { [weak self] in self?.setSize?($0) }))
+                           setSize: { [weak self, weak page] in if page?.deckInputOwned != true { self?.setSize?($0) } }))
         contextMenu = menu
         return menu.menu
     }
@@ -274,7 +379,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     var pageFailure: ((CockpitWindowFailure) -> Void)?
     var anchor: (() -> CGRect?)?
     var statusScreen: (() -> CGRect?)?
-    /// Build 14c (G3-79): where the latest open was clicked; only a detached open uses it (G3-128: attached is always
+    /// Build 14c (G3-79): where the latest open was clicked; only a detached open uses it (D627: attached goes to
     /// the menu bar icon's display).
     var openPoint: (() -> CGPoint?)?
     /// D204 (G3-94): the widget ignition's frame on screen; its press is not an outside click.
@@ -282,8 +387,36 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     var widgetFrame: (() -> CGRect?)?
     var verifiedBundle: VerifiedCockpitBundle?
     let shell = CockpitShellSession()
-    var appearance=CockpitAppearance(theme:.night,locale:.en,profile:.full)
-    init(bundle: URL,settingsStore: SettingsStore) { self.bundle=bundle;self.settingsStore=settingsStore }
+    var appearance: CockpitAppearance
+    private let ownerDeckSkin: CockpitAppearance.Skin?
+    private(set) var teFeel = TESurfacePreferences()
+    var usesTE: Bool { ownerDeckSkin != nil }
+    private let teStartup = Date()
+    private var teStartupWindow: Bool { usesTE && teFeel.selfTest && (0..<5).contains(Date().timeIntervalSince(teStartup)) }
+
+    func deckSkin(_ preferences: SettingsPreferences) -> CockpitAppearance.Skin {
+        guard usesTE else { return preferences.skin == .grey ? .grey : .graphite }
+        switch preferences.te.appearance {
+        case .day: return .teSilver
+        case .night: return .teBlack
+        case .system: return .teSystem
+        }
+    }
+    init(bundle: URL, settingsStore: SettingsStore) {
+        self.bundle = bundle; self.settingsStore = settingsStore
+        let app = Bundle(url: bundle)
+        let ownerTest = app?.object(forInfoDictionaryKey: CommunityConsentBundleIdentity.ownerTestKey) as? Bool == true
+        // D770: the official beta channel package (package-neutral.sh --beta-cockpit) opens the entry with the same TE
+        // deck as the owner test build. A stable package keeps the entry closed, so it never reaches this page.
+        let betaCockpit = app?.object(forInfoDictionaryKey: "ModelPlanCockpitEntryEnabled") as? Bool == true
+            && app?.object(forInfoDictionaryKey: "ModelPlanUpdateChannel") as? String == "beta"
+        var skin: CockpitAppearance.Skin? = ownerTest || betaCockpit ? .teSystem : nil
+        #if MODELPLAN_TEST_ONLY_SPI
+        if CommunityCockpitApplicationFactory.verificationFrozenRocket { skin = nil }
+        #endif
+        ownerDeckSkin = skin
+        appearance = .init(theme: .night, locale: .en, profile: .full, skin: skin ?? .graphite)
+    }
     /// G3-42: hashing the helper and every bundle file took the main thread on each click. The app's identity and
     /// bundle are checked once per launch, away from the click; every served file is still checked again as it loads.
     /// WP-17 (CKP-SHELL-54): a click or the prewarm before this finishes waits for it (`awaitPreparedBundle`) instead of
@@ -349,6 +482,10 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         Task { @MainActor [weak self] in
             await self?.awaitPreparedBundle()
             self?.coordinator?.prewarmEnabled = true
+            // A click waits for the same bundle check and may have made its page first. That page is kept after a close
+            // like every later one (D397); without this its first close threw the Deck away.
+            self?.currentPage?.keepClearedPageAfterClose = true
+            self?.coordinator?.prewarmGlance()
         }
     }
     func adoptAppearance(_ snapshot: SettingsSnapshot, applied: SettingsApplication?) {
@@ -358,16 +495,18 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         case .night:theme = .night
         case .system:theme=NSApplication.shared.effectiveAppearance.bestMatch(from:[.aqua,.darkAqua]) == .darkAqua ? .night:.day
         }
+        teFeel = snapshot.preferences.te
         appearance = .init(theme:CockpitDayPolicy.resolve(theme),locale:snapshot.preferences.language == .english ? .en:.zhCN,profile:.full,
             redBelow:snapshot.preferences.redBelow,yellowBelow:snapshot.preferences.effectiveYellowBelow,showProjectNames:snapshot.preferences.showProjectNames,showUsedPercent:snapshot.preferences.percentageMode == .used,showAllModels:snapshot.preferences.showAllModels,
-            size:CockpitSize(snapshot.preferences.cockpitSize),memberOrder:snapshot.preferences.subscriptions.order,hiddenMembers:snapshot.preferences.subscriptions.hiddenIDs.sorted(),skin:snapshot.preferences.skin == .grey ? .grey:.graphite)
+            size:CockpitSize(snapshot.preferences.cockpitSize),memberOrder:snapshot.preferences.subscriptions.order,hiddenMembers:snapshot.preferences.subscriptions.hiddenIDs.sorted(),skin:deckSkin(snapshot.preferences),teContrast:teFeel.contrast,teKeySounds:teFeel.keySounds,teSelfTest:teStartupWindow,teMotionOff:snapshot.preferences.motion == .off,teTour:usesTE && snapshot.preferences.onboarding.completed && teFeel.tourSeen != true,teCanUpdate:canCheckTEUpdates?() == true)
         if let applied { appearance=cockpitAppearance(applied) }
     }
     func cockpitAppearance(_ value: SettingsApplication) -> CockpitAppearance {
         let e=value.effective
+        teFeel = value.snapshot.preferences.te
         return .init(theme:appearance.theme,locale:e.language == .english ? .en:.zhCN,profile:.full,
             reduceMotion:e.reduceMotion,reduceTransparency:e.reduceTransparency,redBelow:e.redBelow,yellowBelow:e.yellowBelow,showProjectNames:e.showProjectNames,showUsedPercent:e.showUsedPercent,showAllModels:e.showAllModels,
-            size:CockpitSize(e.cockpitSize),memberOrder:value.snapshot.preferences.subscriptions.order,hiddenMembers:value.snapshot.preferences.subscriptions.hiddenIDs.sorted(),skin:e.skin == .grey ? .grey:.graphite)
+            size:CockpitSize(e.cockpitSize),memberOrder:value.snapshot.preferences.subscriptions.order,hiddenMembers:value.snapshot.preferences.subscriptions.hiddenIDs.sorted(),skin:deckSkin(value.snapshot.preferences),teContrast:teFeel.contrast,teKeySounds:teFeel.keySounds,teSelfTest:teStartupWindow,teMotionOff:value.snapshot.preferences.motion == .off,teTour:usesTE && value.snapshot.preferences.onboarding.completed && teFeel.tourSeen != true,teCanUpdate:canCheckTEUpdates?() == true)
     }
     func makePage(context: CockpitEngineContext, executable: URL) throws -> CockpitWindowController {
         guard executable.standardizedFileURL == bundle.appendingPathComponent("Contents/Helpers/modelplan").standardizedFileURL
@@ -376,11 +515,58 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         verifiedBundle=verified
         return makePage(context:context,verified:verified)
     }
+    /// Reads macOS light or dark; tests replace it.
+    var systemIsDark: @MainActor () -> Bool = { TEAppearanceRule.systemIsDark(NSApplication.shared.effectiveAppearance) }
+    /// The theme of the Glance page: its plate's finish, by the one rule (`TEAppearanceRule`) from the TE appearance setting.
+    func glanceTheme() -> CockpitAppearance.Theme {
+        TEAppearanceRule.glanceTheme(teFeel.appearance, systemIsDark: systemIsDark())
+    }
+    /// The coordinator builds the Glance page here and asks for its theme at every send.
+    func bindGlance(_ coordinator: EngineCockpitCoordinator) {
+        coordinator.makeGlancePage = { [weak self] context in
+            guard let self else { throw CockpitBridgeError.unavailable }
+            return try self.makeGlancePage(context: context)
+        }
+        coordinator.glanceTheme = { [weak self] in self?.glanceTheme() ?? .night }
+    }
+    /// D695 (F01): the Glance form of the same verified page for the native Glance panel.
+    func makeGlancePage(context: CockpitEngineContext) throws -> TEGlancePage {
+        guard let verified = verifiedBundle else { throw CockpitBridgeError.unavailable }
+        let page = TEGlancePage(bundle: verified, context: context, appearance: appearance.withTheme(glanceTheme()))
+        #if MODELPLAN_TEST_ONLY_SPI
+        CommunityCockpitApplicationFactory.verificationGlancePage?(page)
+        #endif
+        return page
+    }
+    /// The shell of a TE page (P2-26): no preference or launch argument chooses it. Where the deck cannot be drawn the
+    /// window keeps the web shell, and the log says why, once per reason.
+    private func nativeDeck(_ appearance: CockpitAppearance, bundle: VerifiedCockpitBundle) -> NativeDeckMount? {
+        do {
+            let deck = try makeDeck(appearance, bundle)
+            deck.input.hapticsEnabled = { [weak self] in self?.teFeel.haptics == true }
+            return deck
+        } catch {
+            let reason = CockpitFailureLog.errorName(error)
+            if nativeDeckRefusals.insert(reason).inserted {
+                recordDeckRefusal("native-deck unavailable reason=\(reason) shell=web")
+            }
+            return nil
+        }
+    }
+    private(set) var nativeDeckRefusals = Set<String>()
+    /// Tests replace these to take a part away and to read the log.
+    var recordDeckRefusal: @MainActor (String) -> Void = { CockpitFailureLog.record($0) }
+    var makeDeck: @MainActor (CockpitAppearance, VerifiedCockpitBundle) throws -> NativeDeckMount = {
+        guard StaticDockPreviewHost.hasTEFont else { throw NativeDeckResources.Failure.font }
+        return try NativeDeckMount(appearance: $0, bundle: $1)
+    }
     func makePage(context: CockpitEngineContext, verified: VerifiedCockpitBundle) -> CockpitWindowController {
         let page=CockpitWindowController(bundle:verified,context:context,appearance:appearance,
             shellSession:shell,anchor:{ [weak self] in self?.anchor?() },
             statusScreen:{ [weak self] in self?.statusScreen?() },openPoint:{ [weak self] in self?.openPoint?() },
             systemSignals:systemSignals?())
+        page.hasSubscriptions = hasSubscriptions
+        page.makeNativeDeck = { [weak self] in self?.nativeDeck($0, bundle: verified) }
         page.keepClearedPageAfterClose = coordinator?.prewarmEnabled == true
         page.ignitionFrame = { [weak self] in self?.ignitionFrame?() }
         page.widgetFrame = { [weak self] in self?.widgetFrame?() }
@@ -397,6 +583,64 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         CommunityCockpitApplicationFactory.verificationPage?(page)
         #endif
         return page
+    }
+}
+
+/// D695 / F01: the native Glance panel's content: the cockpit page's Glance form (`TEGlancePage`), fed by the Deck's
+/// coordinator. Its entry actions go to the entry state machine; its Alerts keys reach the same app actions as the Deck's.
+@MainActor final class TEGlancePageContent: TEGlanceContent {
+    private weak var owner: CockpitConsoleOwner?
+    private weak var coordinator: EngineCockpitCoordinator?
+    var route: ((TEEntry) -> Void)?
+    var onViewChanged: (() -> Void)?
+    func finishDidChange() { coordinator?.refreshGlanceTheme() }
+    init(owner: CockpitConsoleOwner, coordinator: EngineCockpitCoordinator) {
+        self.owner = owner
+        self.coordinator = coordinator
+        coordinator.onGlancePageChanged = { [weak self] _ in self?.onViewChanged?() }
+        coordinator.onGlanceIntent = { [weak self] intent in self?.handle(intent) }
+    }
+    var enabled: Bool {
+        get { coordinator?.glanceEnabled ?? false }
+        set { coordinator?.glanceEnabled = newValue }
+    }
+    var view: NSView? { coordinator?.glancePage?.view }
+    var takesEscape: Bool { coordinator?.glancePage?.takesEscape == true }
+    /// Counts shows and hides, so a show that waited for the bundle check never presents a Glance closed meanwhile.
+    private var shows = 0
+    func willShow(offersDeck: Bool, ready: @escaping @MainActor () -> Void) {
+        guard let coordinator else { ready(); return }
+        shows += 1
+        // WP-17: a Glance opened during the launch check of the bundle waits for it, off the main thread.
+        if coordinator.glancePage == nil, let owner, owner.verifiedBundle == nil {
+            let show = shows
+            Task { @MainActor [weak self, weak owner] in
+                await owner?.awaitPreparedBundle()
+                guard let self, self.shows == show else { return }
+                self.coordinator?.showGlance(offersDeck: offersDeck, drawn: ready)
+            }
+            return
+        }
+        coordinator.showGlance(offersDeck: offersDeck, drawn: ready)
+    }
+    func didHide() { shows += 1; coordinator?.hideGlance() }
+    func handle(_ intent: CockpitIntent) {
+        switch intent {
+        case .glanceToDeck: route?(.glanceToDeck)
+        case .glanceOpenMember(let key): route?(.glanceOpenMember(key))
+        case .glanceEscape: route?(.glanceEscape)
+        case .glanceDismiss: route?(.glanceDismiss)
+        // macrevb-1756-1: the Deck opens on this tool's consent disclosure, whatever it showed before, where the grant works.
+        case .glanceConsent(let tool):
+            coordinator?.requestConsentReview(tool)
+            route?(.menuOpenDeck)
+        case .retryReadings: owner?.retryReadings?()
+        case .openSettingsSubscriptions: owner?.settingsSubscriptions?()
+        case .openSettingsRow(let key): owner?.settingsRow?(key)
+        case .chooseSetup, .openSettings: owner?.settings?()
+        // Glance draws none of the Deck's other controls; anything else is ignored.
+        default: break
+        }
     }
 }
 
@@ -480,37 +724,6 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
 /// Both menu and Dock actions are retained by EngineDockMenuApplication.showConsole.
 /// Rendering comes only from the same client's ordered typed response, never
 /// from retagging the Store's cached cockpit DTO with a newer context.
-enum CockpitRecoveryAction: Equatable { case settings, dockReadings, cancel }
-struct CockpitUnavailableNotice {
-    let history: Bool
-    /// G3-95: only a bundle that cannot be admitted or read is a reinstall problem. Every other cause is a state
-    /// that can pass (engine, page, query), so the copy asks for a retry and the settings check instead.
-    let bundleProblem: Bool
-    /// b8-owner-63: the engine did not answer within the long deadline (a busy Mac, an engine still starting or
-    /// restarting). The copy names that cause and never sends the user to tool authorization.
-    let slow: Bool
-    let actions: [CockpitRecoveryAction] = [.settings, .dockReadings, .cancel]
-    init(history: Bool, bundleProblem: Bool = false, slow: Bool = false) { self.history = history; self.bundleProblem = bundleProblem; self.slow = slow && !bundleProblem }
-    /// b8-owner-63: causes that mean the engine is slow, starting or restarting, not that the cockpit failed: an open that
-    /// waits for the engine's first context, and a read that timed out or lost its connection. They wait the long
-    /// deadline (the page stays open and says it is busy; the read is retried) before any notice.
-    static func isSlow(path: String) -> Bool {
-        ["open.noDelivery", "query.deadlineExceeded", "query.interrupted", "query.notReady", "query.localBusy"].contains(path)
-    }
-    private static let bundleErrors: Set<String> = ["unavailable", "invalidManifest", "unsafePath", "unsafeRoot", "unsafeInventory", "unsafeOpen", "unsafeRegular", "integrity", "limit"]
-    /// True when a page could not be created because the bundle or its pins failed (the path ends in the error's case name).
-    static func isBundleProblem(path: String) -> Bool {
-        // An admitted bundle that later could not serve a file, or a page that speaks another contract than this host:
-        // both are an install problem (recovery contract: the repair state).
-        if path == "page.bundleResource" || path == "page.unsupportedPageContract" { return true }
-        guard path.hasPrefix("open.pageCreation.") else { return false }
-        return bundleErrors.contains(String(path.dropFirst("open.pageCreation.".count)))
-    }
-}
-
-/// One pending console callback; `cancel()` drops it.
-struct CockpitConsoleTimer { let cancel: () -> Void }
-
 @MainActor final class SharedEngineCockpitConsole: EngineRowsConsoleSurface {
     let owner: CockpitConsoleOwner
     let composition: EngineDockMenuComposition
@@ -523,99 +736,56 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
     private let isForeground: @MainActor () -> Bool
     private let activate: @MainActor () -> Void
     private let requestNotice: (@MainActor (CockpitUnavailableNotice) -> Void)?
-    /// G3-66: how long a failed open may still recover before the notice appears.
-    static let defaultNoticeGrace: Duration = .seconds(4)
     private let noticeGrace: Duration
-    /// b8-owner-63: how long a slow engine (see `CockpitUnavailableNotice.isSlow`) may take before the notice. Under a
-    /// busy Mac the engine's first context or the first read can take tens of seconds; the page stays open meanwhile.
-    static let defaultSlowDeadline: Duration = .seconds(60)
     private let slowDeadline: Duration
-    /// Counts successful page opens; a notice is dropped when one happened after the failure it was raised for.
-    private var openCount = 0
-    /// True when the latest thing that happened was a page open, false when it was a failure. A grace period only ends
-    /// as a recovery if the page opened and nothing failed after it: a rebuild that opens and then fails, or whose
-    /// next page cannot be created, is not a recovery (macrevc-786-1).
-    private var lastEventWasOpen = false
-    /// The notice grace period of a failed open (G3-66); while it runs, the open may still recover.
-    private var noticeTimer: CockpitConsoleTimer?
-    /// The engine reported the cockpit feature failed: the close the coordinator makes next is that failure's, and its
-    /// notice outlives it. Any other close of a presented cockpit is the user's and retires the notice (audit A-5).
-    private var failureClosesPage = false
-    /// A dead page is being rebuilt: the coordinator's close that follows keeps the presentation.
-    private var rebuilding = false
-    /// Recovery contract: rebuilds of dead pages, two per rolling 10 minutes, then a 60 s cooldown and a probe. Kept
-    /// across clicks; only sustained verified health resets it.
-    private(set) var budget = CockpitRebuildBudget()
-    /// The rebuild (or cooldown probe) waiting to run.
-    private var rebuildTimer: CockpitConsoleTimer?
-    /// A repair notice (damaged bundle, other page contract) ended this click: later failures of it rebuild nothing.
-    private var repairNoticed = false
-    /// G3-95: the path that started the current grace period (named in the notice's log line) and whether the one
-    /// silent retry of a non-page failure has been spent.
-    private var noticePath = ""
-    private var retriedOpen = false
-    /// The quiet retry waiting to run, and the click it belongs to. A retry never outlives its click (hide, close, a new
-    /// click), so a reopen cannot be retried by the attempt before it.
-    private var retryTimer: CockpitConsoleTimer?
-    private var attempt = 0
-    static let openRetryDelay: Duration = .milliseconds(700)
-    /// Every console timer runs on this injected scheduler and every recovery time on this monotonic clock, so the
-    /// tests drive them without sleeping.
     private let now: @MainActor () -> UInt64
     private let schedule: CockpitArm
+    private lazy var recovery = CockpitConsoleRecovery(
+        host: .init(
+            wantsVisible: { [weak self] in self?.wantsVisible == true },
+            pageOpened: { [weak self] in self?.pageOpened == true },
+            isForeground: isForeground,
+            engineState: { [weak self] in self?.owner.coordinator?.diagnosticState ?? "no-coordinator" },
+            reopen: { [weak self] in self?.owner.coordinator?.open() },
+            invalidateBundle: { [weak self] in self?.owner.verifiedBundle = nil },
+            presentNotice: { [weak self] notice, foreground in self?.presentNotice(notice, initiatedInForeground: foreground) }
+        ), noticeGrace: noticeGrace, slowDeadline: slowDeadline, now: now, schedule: schedule)
+    var budget: CockpitRebuildBudget { recovery.budget }
+
     init(owner:CockpitConsoleOwner,composition:EngineDockMenuComposition,
          isForeground: @escaping @MainActor () -> Bool = { NSApp.isActive },
          activate: @escaping @MainActor () -> Void = { if !NSApp.isActive { NSApplication.shared.activate(ignoringOtherApps: true) } },
          requestNotice: (@MainActor (CockpitUnavailableNotice) -> Void)? = nil,
-         noticeGrace: Duration = SharedEngineCockpitConsole.defaultNoticeGrace,
-         slowDeadline: Duration = SharedEngineCockpitConsole.defaultSlowDeadline,
+         noticeGrace: Duration = CockpitConsoleRecovery.defaultNoticeGrace,
+         slowDeadline: Duration = CockpitConsoleRecovery.defaultSlowDeadline,
          now: @escaping @MainActor () -> UInt64 = { CockpitMonotonicClock.nowMs() },
          schedule: @escaping CockpitArm = { CockpitScheduling.task($0, $1) }) {
-        self.owner=owner;self.composition=composition;self.noticeGrace=noticeGrace;self.slowDeadline=max(slowDeadline,noticeGrace)
+        self.owner=owner;self.composition=composition;self.noticeGrace=noticeGrace;self.slowDeadline=slowDeadline
         self.isForeground=isForeground;self.activate=activate;self.requestNotice=requestNotice
         self.now=now;self.schedule=schedule
-        owner.coordinator?.onUnavailable = { [weak self] reason in self?.unavailable(path:reason.path) }
-        owner.pageFailure = { [weak self] failure in self?.pageFailed(failure) }
+        owner.coordinator?.onUnavailable = { [weak self] reason in self?.recovery.unavailable(path: reason.path) }
+        owner.pageFailure = { [weak self] failure in self?.recovery.pageFailed(failure) }
         let onOpened = owner.coordinator?.onOpened
         owner.coordinator?.onOpened = { [weak self] in
             self?.pageOpened = true
-            self?.openCount += 1
-            self?.lastEventWasOpen = true
-            // A successful open after a failure is the recovery: the grace period and the rebuild state end here, so a
-            // later user close (page button, outside click) is an ordinary close, not another failure to rebuild from.
-            self?.cancelRecoveryTimers(); self?.rebuilding=false
-            self?.noticePath="" // the episode is over: a later failure names its own cause
+            self?.recovery.didOpenPage()
             onOpened?()
         }
-        // Audit A-5 / recovery step 4: verified data on the presented page (a rendered receipt, not a reply merely
-        // handed to it) is the recovery: a query that failed and then rendered must not announce an unavailable cockpit.
-        // It also starts sustained health for the rebuild budget (macrevb-981-2).
         let onRenderVerified = owner.coordinator?.onRenderVerified
         owner.coordinator?.onRenderVerified = { [weak self] in
-            if let self, self.pageOpened {
-                self.budget.rendered(at: self.now())
-                if self.noticeTimer != nil, !self.rebuilding {
-                    self.lastEventWasOpen = true
-                    self.noticeTimer?.cancel(); self.noticeTimer=nil; self.retryTimer?.cancel(); self.retryTimer=nil; self.noticePath=""
-                }
-            }
+            self?.recovery.didVerifyRender()
             onRenderVerified?()
         }
+        owner.coordinator?.onNothingAllowed = { [weak self] in self?.recovery.didAnswerNothingAllowed() }
         // D88: a detach, a put back or the settled open refreshes the icon highlight and the hints.
         owner.coordinator?.onShellChanged = { [weak self] in self?.onShowingChanged?() }
         owner.coordinator?.onClosed = { [weak self] in
             guard let self else { return }
-            // #981 sampling P2: the closed page's health ends with it; the next page earns its own.
-            self.budget.pageRetired(at: self.now())
-            if self.rebuilding, self.wantsVisible {
-                // A dead page: keep the presentation; the scheduled rebuild builds the page again.
-                self.pageOpened=false
+            self.owner.deckTape?(nil)
+            if self.recovery.didClosePage() {
+                self.pageOpened = false
                 return
             }
-            // Audit A-5: a user close (the page's close key, an outside click) retires a notice still in its grace
-            // period; the close that follows an engine feature failure keeps it.
-            if self.failureClosesPage { self.failureClosesPage = false }
-            else { self.cancelRecoveryTimers(); self.rebuilding=false }
             self.wantsVisible = false
             self.onShowingChanged?()
             self.fieldPanel?.close()
@@ -649,20 +819,57 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
         let value=FieldPayload(language:owner.appearance.locale == .en ? "en":"zh",reduceMotion:owner.appearance.reduceMotion,lowPower:lowPower,models:models,mine:mine,onlyMine:onlyMine,focus:focus,asOf:asOf)
         return (try? JSONEncoder().encode(value)).flatMap { String(data:$0,encoding:.utf8) }
     }
+    /// Designer ruling (#1706 open item): knob detents reach the approved haptic below at most every 40 ms; the resting
+    /// detent always does (`TEDetentGate`).
+    private var detentGate = TEDetentGate()
+    private var detentSettle: CockpitConsoleTimer?
     func handle(_ intent:CockpitIntent) {
         guard wantsVisible else { return }
+        if case .deckDetent = intent, !admitDetent() { return }
+        dispatch(intent)
+    }
+    private func admitDetent() -> Bool {
+        detentSettle?.cancel(); detentSettle = nil
+        if detentGate.detent(atMs: now()) { return true }
+        detentSettle = CockpitConsoleTimer(cancel: schedule(TEDetentGate.minimumMs) { [weak self] in
+            guard let self else { return }
+            self.detentSettle = nil
+            if self.wantsVisible, self.detentGate.settle(atMs: self.now()) { self.dispatch(.deckDetent) }
+        })
+        return false
+    }
+    private func dispatch(_ intent:CockpitIntent) {
         switch intent {
         case .chooseSetup,.openSettings:owner.settings?()
         case .openSettingsSubscriptions:owner.settingsSubscriptions?()
         case .openSettingsUpdate:owner.settingsUpdate?()
-        case .openHistory:unavailable(path:"intent.openHistory",history:true)
+        case .openHistory:recovery.unavailable(path:"intent.openHistory",history:true)
         case .openField:openField()
         case .openFieldAt(let name):openField(focusName:name)
         case .openWebsite(let link):owner.openWebsite(link.url)
+        case .retryReadings:owner.retryReadings?()
         case .refreshMember(let key):owner.refreshMember?(key)
+        case .deckConsent(let tool, let sources):
+            owner.deckConsent?(tool, sources)
+        // A native drag already performed its feedback locally, including any late web settle.
+        case .deckDetent:
+            if owner.currentPage?.hasNativeDeck != true && !owner.appearance.reduceMotion && owner.teFeel.haptics {
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            }
+        case .deckTape(let date):
+            if [.teSystem, .teSilver, .teBlack].contains(owner.appearance.skin) { owner.deckTape?(date) }
+        case .teCheckUpdates:
+            if owner.usesTE, owner.canCheckTEUpdates?() == true { owner.checkTEUpdates?() }
+        case .teTourDone:
+            if owner.usesTE, owner.appearance.teTour { owner.finishTETour?() }
+        case .openReaderPermissions:
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
+                NSWorkspace.shared.open(url)
+            }
         case .openSettingsRow(let key):owner.settingsRow?(key)
         case .close:owner.coordinator?.requestClose()
-        case .detach,.putBack,.shutterToggle,.scopeSelect,.rangeSelect,.cautionAck,.pinnedModels,.pluginsRunning,.pluginsEdit,.pluginClose,.newsLook:
+        case .detach,.putBack,.shutterToggle,.scopeSelect,.rangeSelect,.cautionAck,.unreadAck,.pinnedModels,.pluginsRunning,.pluginsEdit,.pluginClose,.newsLook,
+             .glanceToDeck,.glanceOpenMember,.glanceEscape,.glanceDismiss,.glanceConsent:
             // The page owns shell controls; the coordinator validates and
             // consumes scope selection. An unexpected escape fails closed.
             hide()
@@ -701,7 +908,14 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
     }
     var isDetached: Bool { owner.shell.detached }
     var isInFront: Bool { owner.coordinator?.isInFront ?? true }
+    var isVisibleToUser: Bool { wantsVisible && owner.coordinator?.isVisibleToUser == true }
+    var isClosing: Bool { wantsVisible && owner.coordinator?.isClosing == true }
+    var deckFrame: CGRect? { wantsVisible ? owner.coordinator?.cockpitFrame : nil }
+    func flashEdge() { if wantsVisible { owner.coordinator?.flashEdge() } }
     func setAttached(_ attached: Bool) { owner.coordinator?.setAttached(attached) }
+    func centerCockpit(onDisplay displayFrame: CGRect?) { owner.coordinator?.centerCockpit(onDisplay: displayFrame) }
+    func bringCockpitBack() { owner.coordinator?.bringCockpitBack() }
+    func ownsWindow(_ window: NSWindow?) -> Bool { CockpitWindowController.owns(window) }
     var attachmentHintAnchor: CockpitAttachmentHintAnchor? { wantsVisible ? owner.coordinator?.attachmentHintAnchor : nil }
     var tourAnchorFrames: [String: CGRect] { wantsVisible ? owner.coordinator?.tourAnchorFrames ?? [:] : [:] }
     func refreshTourAnchors() { if wantsVisible { owner.coordinator?.refreshTourAnchors() } }
@@ -710,11 +924,18 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
         // CKP-SHELL-33 (D186): an attached status-item or ignition open starts with the launch rack.
         entrance = fromStatusItem && !owner.shell.detached ? .fromIcon : .fade
         wantsVisible=true
-        attempt += 1
-        // A new click starts its own grace period and opens at once. Recovery contract: it does not reset the rebuild
-        // budget; only sustained verified health does.
-        cancelRecoveryTimers(); rebuilding=false; retriedOpen=false; repairNoticed=false; noticePath=""; failureClosesPage=false
+        recovery.beginOpen()
         DiagnosticsLog.shared.info("cockpit", "open requested source=\(fromStatusItem ? "status-item" : "other") pending=\(showTask != nil)")
+        // D695: the click that asks for the Deck may have started its close as an outside press. Take that close back in
+        // this same turn: after the hops below it could have finished, and its end also cancels the open.
+        if owner.coordinator?.closeCanBeUndone == true {
+            showTask?.cancel(); showTask = nil
+            CockpitTimingLog.markClick()
+            composition.dock.prepareForCockpit()
+            activate()
+            owner.coordinator?.open()
+            return
+        }
         guard showTask == nil else { return }
         // G3-42: open stages in the timing log are measured from here, before the settings hop.
         CockpitTimingLog.markClick()
@@ -744,14 +965,16 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
     /// The page closes through its normal transition; an open still waiting for its page is just cancelled.
     func requestClose() {
         DiagnosticsLog.shared.info("cockpit", "close requested pageOpened=\(pageOpened)")
-        cancelRecoveryTimers(); rebuilding=false
+        recovery.cancelPresentation()
+        showTask?.cancel(); showTask = nil
         if pageOpened { owner.coordinator?.requestClose() } else { hide() }
     }
     func render() { fallback?.render() } // typed event delivery itself owns WK display.
     func hide() {
-        if wantsVisible || pageOpened { DiagnosticsLog.shared.info("cockpit", "closed pageOpened=\(pageOpened) rebuilding=\(rebuilding)") }
+        if wantsVisible || pageOpened { DiagnosticsLog.shared.info("cockpit", "closed pageOpened=\(pageOpened) rebuilding=\(recovery.rebuilding)") }
         wantsVisible = false
-        cancelRecoveryTimers(); rebuilding=false
+        owner.deckTape?(nil)
+        recovery.cancelPresentation()
         onShowingChanged?()
         showTask?.cancel()
         showTask = nil
@@ -760,146 +983,30 @@ struct CockpitConsoleTimer { let cancel: () -> Void }
         pageOpened = false
         fallback?.hide()
     }
-    private func cancelRecoveryTimers() {
-        noticeTimer?.cancel(); noticeTimer=nil; retryTimer?.cancel(); retryTimer=nil; rebuildTimer?.cancel(); rebuildTimer=nil
-    }
-    /// Recovery contract: a page that ended. Only a dead page is rebuilt, within the budget; a privacy disposal builds a
-    /// fresh page at once and says nothing; a damaged bundle or another page contract asks for repair. The generic
-    /// notice is only for a dead page whose budget is spent, which has nothing left to show.
-    private func pageFailed(_ failure: CockpitWindowFailure) {
-        let path="page."+failure.rawValue,recovery=failure.recovery
-        let initiatedInForeground=isForeground()
-        lastEventWasOpen = false
-        CockpitFailureLog.record("unavailable path=\(path) wantsVisible=\(wantsVisible) foreground=\(initiatedInForeground) pageOpened=\(pageOpened) "
-            + "sinceLaunchMs=\(CockpitFailureLog.msSinceLaunch) engine=[\(owner.coordinator?.diagnosticState ?? "no-coordinator")] "
-            + "recovery=\(recovery.rawValue) attempts=\(budget.attempts.count)")
-        guard wantsVisible, !repairNoticed else { return }
-        switch recovery {
-        case .repair:
-            // A rebuild cannot mend the bundle: say so now, and admit the bundle afresh at the next open.
-            cancelRecoveryTimers(); rebuilding=false; repairNoticed=true
-            noticePath=path
-            owner.verifiedBundle=nil
-            presentNotice(history:false,initiatedInForeground:initiatedInForeground)
-        case .privacy:
-            CockpitFailureLog.record("page-rebuild privacy delayMs=0 after=\(path)")
-            scheduleRebuild(afterMs:0,path:path)
-        case .rebuild:
-            switch budget.pageFailed(at:now()) {
-            case .rebuild(let delay,let number):
-                CockpitFailureLog.record("page-rebuild attempt=\(number) delayMs=\(delay) after=\(path)")
-                DiagnosticsLog.shared.notice("cockpit", "rebuild n=\(number) delayMs=\(delay) cause=\(path)")
-                scheduleRebuild(afterMs:delay,path:path)
-            case .cooldown(let probe):
-                // The budget is spent and the dead page left nothing on screen: the one case for the generic notice.
-                // The cooldown probe still runs while the cockpit is wanted (Cancel in the notice retires it).
-                noticeTimer?.cancel(); noticeTimer=nil; retryTimer?.cancel(); retryTimer=nil
-                if !CockpitUnavailableNotice.isBundleProblem(path:noticePath) { noticePath=path }
-                CockpitFailureLog.record("page-rebuild cooldown probeAfterMs=\(probe) after=\(path)")
-                scheduleRebuild(afterMs:probe,path:path)
-                presentNotice(history:false,initiatedInForeground:initiatedInForeground)
-            }
-        }
-    }
-    private func scheduleRebuild(afterMs delay:UInt64,path:String) {
-        rebuilding=true
-        rebuildTimer?.cancel()
-        let scheduledFor=attempt
-        rebuildTimer=CockpitConsoleTimer(cancel:schedule(delay) { [weak self] in
-            guard let self,self.attempt == scheduledFor else { return }
-            self.rebuildTimer=nil
-            guard self.wantsVisible,self.rebuilding,!self.pageOpened else { return }
-            self.rebuilding=false // the dead page has closed by now; what the new open reports is its own
-            CockpitFailureLog.record("page-rebuild open after=\(path)")
-            self.owner.coordinator?.open()
-        })
-    }
-    /// G3-66: a failed open (no page could be shown yet) is only worth a notice when it lasts. The log line is written for
-    /// every failure, with the path, the time since launch and the engine's state. An open that finds no engine context
-    /// yet is completed by the first context (the coordinator keeps it pending). A later successful open drops the
-    /// notice; a failure that outlasts the grace period is announced. Page failures go through `pageFailed`.
-    private func unavailable(path:String,history:Bool=false) {
-        // The open already being waited on reports again (a late open step): that says nothing new and must not
-        // undo a recovery already seen. Decided before any state changes, so it cannot race the open event.
-        // The coordinator closes the page right after a feature failure; that close is the failure's, not the user's.
-        if wantsVisible, path == CockpitUnavailableReason.featureFailure.path { failureClosesPage = true }
-        if noticeTimer != nil, !history {
-            // macrevc-887-2: a failure that follows a pending open (open.noDelivery, then the bundle error when the first
-            // context delivers it) is the more meaningful cause. It is named in the log and in the notice, without
-            // restarting the grace period. A bundle problem is never replaced by a milder cause.
-            // b8-owner-63: a slow cause (an engine still starting, a read that timed out) never replaces a real one; a real
-            // failure that follows a slow one replaces it and gets the short grace, not what is left of the long deadline.
-            let milder = CockpitUnavailableNotice.isSlow(path: path) && !CockpitUnavailableNotice.isSlow(path: noticePath)
-            if wantsVisible, path != noticePath, !CockpitUnavailableNotice.isBundleProblem(path: noticePath), !milder {
-                CockpitFailureLog.record("unavailable path=\(path) wantsVisible=\(wantsVisible) foreground=\(isForeground()) pageOpened=\(pageOpened) "
-                    + "sinceLaunchMs=\(CockpitFailureLog.msSinceLaunch) engine=[\(owner.coordinator?.diagnosticState ?? "no-coordinator")] attempts=\(budget.attempts.count) during-grace=true")
-                let escalates = CockpitUnavailableNotice.isSlow(path: noticePath) && !CockpitUnavailableNotice.isSlow(path: path)
-                noticePath = path
-                if escalates { armNotice(grace: noticeGrace, initiatedInForeground: isForeground()) }
-            }
-            // G3-95: a pending open that started this grace period spent no retry; a retryable failure that follows it
-            // (a context the bridge could not use, a page that could not be made) gets the one quiet retry.
-            scheduleOpenRetry(path:path)
-            return
-        }
-        lastEventWasOpen = false
-        let initiatedInForeground=isForeground()
-        // A failure in the background or after a close shows nothing, so the log is all there is.
-        CockpitFailureLog.record("unavailable path=\(path) wantsVisible=\(wantsVisible) foreground=\(initiatedInForeground) pageOpened=\(pageOpened) "
-            + "sinceLaunchMs=\(CockpitFailureLog.msSinceLaunch) engine=[\(owner.coordinator?.diagnosticState ?? "no-coordinator")] attempts=\(budget.attempts.count)")
-        guard wantsVisible else { return }
-        if !history, !CockpitUnavailableNotice.isBundleProblem(path:noticePath) { noticePath=path } // a bundle cause is never replaced by a milder one; the cause that starts the grace period; a later non-page cause replaces it above
-        if history { presentNotice(history:true,initiatedInForeground:initiatedInForeground); return }
-        scheduleOpenRetry(path:path)
-        // b8-owner-63: a slow engine gets the long deadline; the page stays open, says it is busy, and the read is retried.
-        armNotice(grace: CockpitUnavailableNotice.isSlow(path: path) ? slowDeadline : noticeGrace, initiatedInForeground: initiatedInForeground)
-    }
-    /// The notice grace timer of the current failure episode; a later arm replaces it.
-    private func armNotice(grace: Duration, initiatedInForeground: Bool) {
-        noticeTimer?.cancel()
-        let epoch=openCount
-        noticeTimer=CockpitConsoleTimer(cancel:schedule(CockpitScheduling.milliseconds(grace)) { [weak self] in
-            guard let self else { return }
-            self.noticeTimer=nil; self.retryTimer?.cancel(); self.retryTimer=nil
-            guard !(self.openCount != epoch && self.lastEventWasOpen) else { return } // a page opened and nothing failed after it: recovered
-            self.presentNotice(history:false,initiatedInForeground:initiatedInForeground)
-        })
-    }
-    /// G3-95: a failed open that nothing else retries (no client yet, a context the bridge could not use, a page that
-    /// could not be made) gets one more open after a short wait, inside the grace period. A bundle problem will not
-    /// change in 700 ms, and a no-context open is already completed by the first context.
-    private func scheduleOpenRetry(path:String) {
-        guard !retriedOpen,path.hasPrefix("open.") || path.hasPrefix("adopt."),path != CockpitUnavailableReason.noDelivery.path,
-              !CockpitUnavailableNotice.isBundleProblem(path:path) else { return }
-        retriedOpen=true
-        let scheduledFor=attempt
-        retryTimer=CockpitConsoleTimer(cancel:schedule(CockpitScheduling.milliseconds(Self.openRetryDelay)) { [weak self] in
-            guard let self,self.attempt == scheduledFor,self.wantsVisible,self.noticeTimer != nil,!self.pageOpened else { return }
-            self.retryTimer=nil
-            CockpitFailureLog.record("open-retry after=\(path)")
-            self.owner.coordinator?.open()
-        })
-    }
-    private func presentNotice(history:Bool,initiatedInForeground:Bool) {
-        let bundleProblem=CockpitUnavailableNotice.isBundleProblem(path:noticePath)
-        let slow = !history && CockpitUnavailableNotice.isSlow(path:noticePath)
-        CockpitFailureLog.record("notice-shown cause=\(history ? "history" : noticePath.isEmpty ? "unknown" : noticePath) bundleProblem=\(bundleProblem) foreground=\(initiatedInForeground) attempts=\(budget.attempts.count) retriedOpen=\(retriedOpen) slow=\(slow)")
-        let notice=CockpitUnavailableNotice(history:history,bundleProblem:bundleProblem,slow:slow)
+    private func presentNotice(_ notice: CockpitUnavailableNotice, initiatedInForeground: Bool) {
         // An injected notice sink (tests, verification) gets it at once, so its order against the recovery timers is exact.
         if let requestNotice { if initiatedInForeground { requestNotice(notice) }; return }
         Task { @MainActor [weak self] in
             guard let self,initiatedInForeground else { return }
             let english=await owner.settingsStore.snapshot().preferences.language == .english
-            let alert=NSAlert();alert.messageText=english ? "Cockpit unavailable" : "驾驶舱暂不可用"
-            // b8-owner-63: the copy names the cause it has. Nothing here is a tool-authorization failure, so none sends the
-            // user to check tool access.
-            alert.informativeText=history
-                ? (english ? "History is unavailable in this candidate. Open Settings to check connected tools." : "当前候选版尚无历史窗口，请打开设置查看已连接工具。")
-                : notice.bundleProblem
-                ? (english ? "Bundled cockpit content is missing or damaged. Reinstall this candidate." : "驾驶舱随附内容缺失或损坏，请重新安装候选版。")
-                : notice.slow
-                ? (english ? "The reading service has not answered for a minute; your Mac may be busy. The cockpit keeps trying on its own." : "读取服务一分钟没有回应，电脑可能较忙。驾驶舱会继续自动重试。")
-                : (english ? "The cockpit could not open just now. Try again in a moment." : "驾驶舱刚才没能打开，请稍后再试。")
+            let alert = NSAlert()
+            alert.icon = NSApplication.shared.applicationIconImage
+            if !notice.history {
+                alert.messageText = english ? "The Full Panel can’t open right now" : "完整面板暂时打不开"
+                alert.informativeText = notice.fullPanelMessage(english: english)
+                alert.addButton(withTitle: english ? "OK" : "好")
+                if let feedback = owner.feedback {
+                    alert.addButton(withTitle: FeedbackCopy.menuItem.value(english ? .english : .chinese))
+                    if alert.runModal() == .alertSecondButtonReturn { feedback() }
+                } else {
+                    alert.runModal()
+                }
+                return
+            }
+            alert.messageText = english ? "History unavailable" : "历史暂不可用"
+            alert.informativeText = english
+                ? "History is unavailable in this candidate. Open Settings to check connected tools."
+                : "当前候选版尚无历史窗口，请打开设置查看已连接工具。"
             for action in notice.actions {
                 switch action {
                 case .settings:alert.addButton(withTitle:english ? "Open Settings" : "打开设置")

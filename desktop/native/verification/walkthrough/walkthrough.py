@@ -9,7 +9,6 @@ runner; the owner's Macs keep the booked sequence in SKILL.md.
 import argparse
 import datetime
 import json
-import math
 import os
 from pathlib import Path
 import plistlib
@@ -23,6 +22,7 @@ import tempfile
 import time
 import zlib
 
+import dogfood_seed
 from silhouette_gaps import check_window
 
 APP_EXECUTABLE = "ModelPlan"
@@ -32,12 +32,23 @@ APP_EXECUTABLES = (APP_EXECUTABLE, "ModelPlanCommunity")
 DISPLAY_CANDIDATES = ((1920, 1200), (1920, 1080), (1680, 1050), (1600, 1200), (1440, 900), (1280, 1024))
 PARK = (0.42, 0.62)  # A screen fraction clear of the widget's edges, the menu bar and the Dock.
 TREE_TIMEOUT = 30  # The helper budgets a tree read at 20 s itself; this only catches a hung helper.
-WINDOW_ONLY_CHECKS = {"newWindow", "noNewWindow", "windowClosed", "noGaps"}  # Checks that read windows, not the tree.
-# D500: CockpitShellLayout.baseReserve (128) less bellRow (46), the flame-only strip under the body, and the page width.
-FLAME_ONLY = 82
-PAGE_WIDTH = 636
+WINDOW_ONLY_CHECKS = {"newWindow", "noNewWindow", "windowClosed", "noGaps", "finish"}
+# What a page body shows as rows or text in the accessibility tree.
+BODY_CONTENT_ROLES = {"AXStaticText", "AXHeading", "AXRow", "AXCell", "AXColumn", "AXLink", "AXButton", "AXCheckBox", "AXTextField"}
+WIDGET_KEY = "ax:dock.ignition"
+WIDGET_WINDOW = "window-of:" + WIDGET_KEY
+WIDGET_TILES = "ax^:dock.subscription."
+CARD_NAME = "ax:dock.card.text.name"
+DECK_WINDOW = "window:ModelPlan"
+SURFACE_TITLES = {
+    "settings-window": ("ModelPlan Settings", "Settings", "设置"),
+    "subscriptions-window": ("ModelPlan Subscriptions", "Subscriptions", "订阅"),
+}
 MIN_COLOURS = 24  # Coarse 12-bit colours: a blank, black or single-tone render has far fewer.
 MAX_DOMINANT = 0.97
+# An empty state's own text, measured on its own area: its antialiased glyphs give far more tones than a blank screen
+# (recorded on the black desktop: 18 colours, 0.65 dominant; an unpainted area has one).
+MIN_TEXT_COLOURS = 8
 QUIT_SECONDS = 15
 HINT_SECONDS = 15
 FRESH_SECONDS = 120  # How long a fresh profile gets to fetch public data by itself.
@@ -68,6 +79,9 @@ def nodes(tree):
 
 
 def matcher(target):
+    if isinstance(target, list):
+        alternatives = [matcher(item) for item in target]
+        return lambda node: any(test(node) for test in alternatives)
     kind, _, value = target.partition(":")
     tests = {
         "ax": lambda n: n.get("id") == value,
@@ -77,6 +91,7 @@ def matcher(target):
         "label~": lambda n: any(value in str(n.get(k) or "") for k in ("label", "title")),
         "title^": lambda n: str(n.get("title", "")).startswith(value),
         "value": lambda n: n.get("value") == value,
+        "value~": lambda n: value in str(n.get("value") or ""),
         "dom^": lambda n: str(n.get("dom", "")).startswith(value),
         "role": lambda n: n.get("role") == value,
         "subrole": lambda n: n.get("subrole") == value,
@@ -92,9 +107,15 @@ def visible(node):
 
 
 def resolve_all(tree, target):
+    if isinstance(target, dict):
+        test = matcher(target["match"])
+        return [node for parent in resolve_all(tree, target["within"]) for node, _ in walk(parent) if test(node)]
     if target == "status-item":
         bar = (tree.get("extras") or {}).get("children") or []
         return [bar[0]] if bar else []
+    if target in SURFACE_TITLES:
+        return [window for window in tree.get("windows", [])
+                if window.get("role") == "AXWindow" and window.get("title") in SURFACE_TITLES[target]]
     if target.startswith("window-of:"):
         test = matcher(target[len("window-of:"):])
         found = []
@@ -102,6 +123,10 @@ def resolve_all(tree, target):
             if window is not None and test(node) and window not in found:
                 found.append(window)
         return found
+    if target.startswith("window:"):
+        title = target[len("window:"):]
+        return [window for window in tree.get("windows", [])
+                if window.get("role") == "AXWindow" and window.get("title") == title]
     test = matcher(target)
     return [node for node, _ in nodes(tree) if test(node)]
 
@@ -116,32 +141,6 @@ def resolve(tree, target):
 
 def centre(frame):
     return frame[0] + frame[2] / 2, frame[1] + frame[3] / 2
-
-
-def unmirror_widget(tree):
-    """Put the widget's accessibility frames where the pixels are; true if they needed it.
-
-    The grip sits below the rings. Frames that report it above them are reflected inside the
-    widget window, so a pointer sent there would land on the wrong ring. The manifest records
-    this as a failed check, and the correction switches itself off once the app reports true frames.
-    """
-    for window in tree.get("windows") or []:
-        children = window.get("children") or []
-        grip = next((c for c in children if c.get("id") == "dock.grip.0"), None)
-        rings = [c for c in children if str(c.get("id", "")).startswith("dock.subscription.")]
-        if grip is None or not rings or not all(visible(c) for c in rings):
-            continue
-        if centre(grip["frame"])[1] < min(centre(r["frame"])[1] for r in rings):
-            for child in children:
-                if visible(child):
-                    child["frame"] = reflected(child["frame"], window["frame"])
-            return True
-    return False
-
-
-def reflected(frame, window):
-    top, height = window[1], window[3]
-    return [frame[0], 2 * top + height - frame[1] - frame[3], frame[2], frame[3]]
 
 
 def inside(frame, bounds, slack=1):
@@ -160,10 +159,10 @@ def visible_area(facts):
     return [x, height - y - h, w, h]
 
 
-def ring_order(tree):
-    """Rings as the eye reads them: top to bottom, then left to right."""
-    rings = [n for n in resolve_all(tree, "ax^:dock.subscription.") if visible(n)]
-    return sorted(rings, key=lambda n: (round(n["frame"][1]), round(n["frame"][0])))
+def tile_order(tree):
+    """The order the tiles are read, including when the widget is horizontal."""
+    tiles = [node for node in resolve_all(tree, WIDGET_TILES) if visible(node)]
+    return sorted(tiles, key=lambda node: (round(node["frame"][1]), round(node["frame"][0])))
 
 
 def window_ids(windows):
@@ -244,6 +243,13 @@ class Host:
     def launch(self, command, env, log):
         return subprocess.Popen(command, env=env, stdout=log, stderr=log)
 
+    def stream_log(self, command, log):
+        """Start a background log reader; a host without the tool (or a refusal) just has no log."""
+        try:
+            return subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
+        except OSError:
+            return None
+
     @staticmethod
     def sleep(seconds):
         time.sleep(seconds)
@@ -261,15 +267,20 @@ class Walkthrough:
         self.remembered = None
         self.window_baseline = set()
         self.results, self.statuses = [], {}
+        # D681: ids of steps whose failure is reported, not counted (steps.json "reportOnly"; a step blocked only by such steps joins them).
+        self.report_only = {step["id"] for step in steps if step.get("reportOnly")}
         self.after_step = {}  # step id -> callable run once that step has been walked
-        self.frames_mirrored = False
-        self.mirror_evidence = {}
+        self.launch_args = ()  # e.g. -AppleLanguages (zh-Hans) for a zh-Hans walk
+        self.finish = None
+        self.home = None
         self.crops = {}
         self.measures = {}
         self.expected_card = None
+        self.hover_tree = None
         self.facts = None
         self.ax_events = []  # slow-read events of the step being walked
         self.ax_event_count = 0
+        self.targets = {}  # the seed's target replacements for the walk's language (dogfood_seed.targets_for)
 
     def sample_slow_read(self, why):
         """The helper timed out or returned a truncated tree: sample the app and its WebContent process(es).
@@ -311,7 +322,6 @@ class Walkthrough:
             return {"windows": [], "extras": [], "truncated": True}
         if tree.get("truncated"):
             self.sample_slow_read("tree truncated at the time budget")
-        self.frames_mirrored = unmirror_widget(tree) or self.frames_mirrored
         return tree
 
     def windows(self):
@@ -325,26 +335,36 @@ class Walkthrough:
     def prove_absent(self, target, tree=None):
         tree = self.tree() if tree is None else tree
         if tree.get("truncated"):
-            raise WalkthroughError("cannot prove absent on an incomplete tree: " + target)
+            raise WalkthroughError("cannot prove absent on an incomplete tree: %s" % target)
         if resolve(tree, target) is not None:
-            raise WalkthroughError("still on screen: " + target)
+            raise WalkthroughError("still on screen: %s" % target)
+
+    def localized(self, target):
+        """A target the harness names itself (not one from steps.json, which select_steps already retargets) in the
+        walk's language: the zh-Hans app has no 'Porthole shutter' or 'Quit ModelPlan'."""
+        return self.targets.get(target, target)
 
     def need(self, target):
         node = resolve(self.tree(), target)
         if node is None:
-            raise WalkthroughError("target not on screen: " + target)
+            raise WalkthroughError("target not on screen: %s" % target)
         return node
 
     def point(self, fraction):
         return self.screen[0] * fraction[0], self.screen[1] * fraction[1]
 
     def await_target(self, target, timeout):
+        return self.await_observation(target, timeout)[1]
+
+    def await_observation(self, target, timeout, complete=False):
         deadline = self.host.now() + timeout
         while True:
-            if resolve(self.tree(), target) is not None:
-                return
+            tree = self.tree()
+            node = resolve(tree, target)
+            if node is not None and (not complete or not tree.get("truncated")):
+                return tree, node
             if self.host.now() >= deadline:
-                raise WalkthroughError("timed out waiting for " + target)
+                raise WalkthroughError("timed out waiting for %s" % target)
             self.host.sleep(0.5)
 
     # Operations named in steps.json.
@@ -353,7 +373,7 @@ class Walkthrough:
         started = self.host.now()
         self.await_target(action["target"], action.get("timeout", 15))
         if action.get("timed"):
-            self.measures["secondsTo:" + action["target"]] = round(self.host.now() - started, 2)
+            self.measures["secondsTo:%s" % action["target"]] = round(self.host.now() - started, 2)
 
     def op_awaitAbsent(self, action):
         """Wait until a target has left the screen, such as the first-run page still looking for tools."""
@@ -415,6 +435,48 @@ class Walkthrough:
         except (OSError, subprocess.SubprocessError):
             self.measures["brightDesktop"] = False
 
+    def op_freshenSessions(self, action):
+        """Write completed turns that start after the app's actual recording boundary."""
+        ledger = self.home / "Library/Caches/modelplan/observed/perf.json"
+        deadline = self.host.now() + 60
+        while True:
+            try:
+                since = json.loads(ledger.read_text(encoding="utf-8"))["since"]
+                recording_started = datetime.datetime.fromisoformat(since.replace("Z", "+00:00"))
+                break
+            except FileNotFoundError:
+                if self.host.now() >= deadline:
+                    raise WalkthroughError("recording ledger did not start before the live-session rewrite")
+                self.host.sleep(0.5)
+        self.measures["recordingSince"] = since
+        ready = recording_started.timestamp() + dogfood_seed.freshen_ready_after(self.seed)
+        now = self.host.now()
+        if ready > now:
+            self.host.sleep(ready - now)
+        now = datetime.datetime.fromtimestamp(self.host.now(), datetime.timezone.utc)
+        rollouts = dogfood_seed.freshen_sessions(self.home, self.seed, now)
+        self.measures["liveSessions"] = len(rollouts)
+        model, effort = action["model"], action["effort"]
+        completed = {dogfood_seed.stamp(now - datetime.timedelta(minutes=s["minutesAgo"]))
+                     for s in dogfood_seed.freshened_seed(self.seed)["sessions"]
+                     if s.get("live") and s["model"] == model and s.get("effort", "medium") == effort}
+        if not completed:
+            raise WalkthroughError("no seeded turn for %s at %s" % (model, effort))
+        # The engine's observer runs every 30 seconds. Wait for the written turn to become a
+        # counted session with a matching live effort before opening the Deck's first snapshot.
+        deadline = self.host.now() + 40
+        while True:
+            saved = json.loads(ledger.read_text(encoding="utf-8"))
+            counted = {s["key"] for s in saved.get("sessions", []) if s["source"] == "codex"}
+            for record in saved.get("live", []):
+                if (record["source"] == "codex" and record["model"] == model and record["effort"] == effort
+                        and record["lastAt"] in completed and record["key"] in counted):
+                    self.measures["knobSession"] = {"model": model, "effort": effort, "lastAt": record["lastAt"]}
+                    return
+            if self.host.now() >= deadline:
+                raise WalkthroughError("observer did not count the fresh %s turn with live effort %s" % (model, effort))
+            self.host.sleep(0.5)
+
     def op_park(self, _):
         self.host.helper("move", *self.point(PARK))
 
@@ -426,6 +488,12 @@ class Walkthrough:
     def op_click(self, action):
         verb = "rightclick" if action.get("button") == "right" else "click"
         self.host.helper(verb, *centre(self.need(action["target"])["frame"]))
+
+    def op_clickAlong(self, action):
+        """Click the target's row `dx` points right of its left edge, on its vertical centre. A sidebar row's accessibility
+        frame is only as wide as its label, so a short label (Chinese) has its centre under the always-on-top Widget."""
+        frame = self.need(action["target"])["frame"]
+        self.host.helper("click", frame[0] + action["dx"], frame[1] + frame[3] / 2)
 
     def op_clickFirst(self, action):
         """Click the first of several targets that is on screen; the step fails when none is."""
@@ -441,43 +509,38 @@ class Walkthrough:
         self.host.helper("move", *centre(self.need(action["target"])["frame"]), 0.5)
         self.host.sleep(action.get("seconds", 1))
 
-    def op_hoverRemembered(self, action):
-        """Point at a fraction of the frame remembered earlier, such as the edge where a collapsed widget waits."""
-        if self.remembered is None:
-            raise WalkthroughError("nothing remembered to point at")
-        frame = self.remembered
-        self.host.helper("move", frame[0] + frame[2] * action["at"][0], frame[1] + frame[3] * action["at"][1], 0.5)
-        self.host.sleep(action.get("seconds", 1))
+    def hover_tile(self, tile):
+        self.op_park(None)
+        self.op_awaitAbsent({"target": CARD_NAME, "timeout": 5})
+        self.host.helper("move", *centre(tile["frame"]), 0.5)
+        tree, card = self.await_observation(CARD_NAME, 5, complete=True)
+        self.expected_card = tile["label"]
+        return tree, card
 
-    def op_clickRing(self, action):
-        """Click a ring by reading order or by target; the card that opens should carry its name."""
-        tree = self.tree()
-        if "target" in action:
-            ring = resolve(tree, action["target"])
+    def op_hoverTile(self, action):
+        """Use the reported tile frame, the same pointer route as a real hover."""
+        tiles = tile_order(self.full_tree())
+        target = action.get("target")
+        if target:
+            tile = self.need(target)
+        elif action["index"] < len(tiles):
+            tile = tiles[action["index"]]
         else:
-            rings = ring_order(tree)
-            ring = rings[action["index"]] if len(rings) > action["index"] else None
-        if ring is None:
-            raise WalkthroughError("ring not on screen: %s" % action.get("target", action.get("index")))
-        self.expected_card = ring.get("label")
-        self.host.helper("click", *centre(ring["frame"]))
+            raise WalkthroughError("tile not on screen: %s" % action["index"])
+        self.hover_tree, _ = self.hover_tile(tile)
 
     def op_dragStrip(self, action):
-        """Drag the cockpit by the middle of its title-strip drag region (G3-43).
-
-        The region is the app's `titleDragFrame`: page x 24..240 and, from the top of the page, the strip top
-        (253 full, 65 short, from the top of the open canvas; CockpitShellLayout.stripTop) minus 3 down to plus 29. It
-        scales with the window, so the point comes from the reported window frame: page width 636 and a height of
-        939 (full open), 711 (full, shutter closed: the window drops the 228 px porthole band above the strip), 669
-        (short open) or 629 (short closed: 40 px dropped). Closed, the strip therefore sits 25 px from the window top.
-        """
-        window = self.need(action["window"])["frame"]
-        scale = window[2] / 636.0
-        height = window[3] / scale
-        strip_top = {939: 253, 711: 25, 669: 65, 629: 25}[min((939, 711, 669, 629), key=lambda h: abs(h - height))]
-        start = (window[0] + 132 * scale, window[1] + (strip_top + 13) * scale)
+        """Use the center of the TE title drag region in CockpitShellLayout (580 × 528)."""
+        frame = self.need(action["window"])["frame"]
+        start = (frame[0] + frame[2] * 100 / 580, frame[1] + frame[3] * 32 / 528)
+        if action.get("toRemembered"):
+            if self.remembered is None:
+                raise WalkthroughError("no Deck origin remembered before the drag")
+            dx, dy = self.remembered[0] - frame[0], self.remembered[1] - frame[1]
+        else:
+            dx, dy = action["by"]
         self.host.helper("down", *start)
-        self.host.helper("held", start[0] + action["by"][0], start[1] + action["by"][1], action.get("seconds", 1.0))
+        self.host.helper("held", start[0] + dx, start[1] + dy, action.get("seconds", 1.0))
         self.host.helper("up")
 
     def op_setDisplay(self, action):
@@ -502,47 +565,68 @@ class Walkthrough:
         self.measures["display"] = "%dx%d" % size
 
     def op_toggleCockpit(self, action):
-        """Bring the cockpit to the wanted state with the menu bar icon; nothing to do when it is there already."""
+        """Use the widget or the menu-bar Open Deck item, and the Deck's own Close key."""
         # The cockpit's window, as the checks measure it, not just its page: the app prewarms the next page while the
         # cockpit is closed, and a page caught mid-prewarm once passed for an open cockpit, so the Air 1470x956 step
         # never clicked the icon and found nothing to measure (build 6a084a0e). "Open" must also hold a moment later.
-        target = "window-of:label:ModelPlan Cockpit"
+        target = DECK_WINDOW
         shown = resolve(self.full_tree(), target) is not None
         if shown and action["want"] == "open":
             self.host.sleep(1.5)
             shown = resolve(self.full_tree(), target) is not None
         if shown == (action["want"] == "open"):
             return
-        self.host.helper("click", *centre(self.need("status-item")["frame"]))
         if action["want"] == "open":
+            if resolve(self.full_tree(), WIDGET_KEY):
+                self.op_click({"target": WIDGET_KEY})
+            else:
+                # A collapsed Widget must not block independently requested Deck captures.
+                menu_item = "status.openDeck"
+                self.op_click({"target": "status-item", "button": "right"})
+                self.await_target("ax:" + menu_item, 12)
+                self.op_press({"by": "id", "value": menu_item})
             self.await_target(target, action.get("timeout", 25))
             return
-        # The icon closing the cockpit is its own step (cockpit-toggle-close); here the Close button backs it up.
-        for fallback in (None, "label:Close"):
-            if fallback is not None:
-                self.host.helper("key", "escape")
-                button = resolve(self.tree(), fallback)
-                if button is None:
-                    break
-                self.host.helper("click", *centre(button["frame"]))
-            deadline = self.host.now() + action.get("timeout", 5)
-            while not self.is_absent(target) and self.host.now() < deadline:
-                self.host.sleep(0.25)
-            if self.is_absent(target):
-                return
-        raise WalkthroughError("cockpit still open")
-
-    def op_closeShutter(self, _):
-        shutter = self.need("label:Porthole shutter")
-        if str(shutter.get("value")) != "1":  # aria-pressed is true while closed.
-            self.host.helper("click", *centre(shutter["frame"]))
+        self.op_click({"target": {"within": target, "match": self.localized("label:Close")}})
+        self.op_awaitAbsent({"target": target, "timeout": action.get("timeout", 15)})
 
     def op_clickIn(self, action):
         frame = self.need(action["target"])["frame"]
-        self.host.helper("click", frame[0] + frame[2] * action["at"][0], frame[1] + frame[3] * action["at"][1])
+        verb = "rightclick" if action.get("button") == "right" else "click"
+        self.host.helper(verb, frame[0] + frame[2] * action["at"][0], frame[1] + frame[3] * action["at"][1])
+
+    def op_chooseWidgetSize(self, action):
+        """Select the exposed submenu item without crossing another item on the way there."""
+        menu, item = action["menu"], action["item"]
+        failure = None
+        for _ in range(3):
+            try:
+                self.op_clickIn({"target": action["deck"], "at": [100 / 580, 32 / 528], "button": "right"})
+                self.await_target(menu, 5)
+                self.op_hover({"target": menu})
+                self.await_target(item, 5)
+                kind, _, value = item.partition(":")
+                self.op_press({"by": "id" if kind == "ax" else "title", "value": value})
+            except WalkthroughError as error:
+                failure = error
+                self.op_key({"name": "escape"})
+                continue
+            self.op_park(None)
+            deadline = self.host.now() + 4
+            while self.host.now() < deadline:
+                tile = resolve(self.tree(), WIDGET_TILES)
+                if tile is not None and tile["frame"][2:] == action["size"]:
+                    return
+                self.host.sleep(0.3)
+        raise WalkthroughError("widget did not resize to %s%s" %
+                               (action["size"], " (" + str(failure) + ")" if failure else ""))
 
     def op_key(self, action):
         self.host.helper("key", action["name"])
+
+    def op_turnKnob(self, action):
+        self.op_hover({"target": action["target"], "seconds": 0})
+        self.host.helper("scroll", action["direction"])
 
     def op_awaitNewWindow(self, action):
         deadline = self.host.now() + action.get("timeout", 15)
@@ -554,77 +638,32 @@ class Walkthrough:
     def op_assertAbsent(self, action):
         self.prove_absent(action["target"])
 
-    def card_at(self, point):
-        self.host.helper("move", *point, 0.4)
-        self.host.sleep(1.4)
-        node = resolve(self.tree(), "ax:dock.card.text.name")
-        name = node.get("value") if node else None
-        self.host.helper("move", *self.point(PARK))
-        self.host.sleep(1.0)
-        return name
-
-    def op_ringCardMap(self, _):
-        """Which card opens at each ring, at the painted place and at the frame the app reports."""
-        raw = self.host.helper("tree", self.pid)
-        window = resolve(raw, "window-of:ax:dock.grip.0")
-        rings = [n for n in resolve_all(raw, "ax^:dock.subscription.") if visible(n)]
-        corrected = self.tree()
-        painted = {}
-        for n in rings:
-            node = resolve(corrected, "ax:" + n["id"])
-            if node is None:
-                raise WalkthroughError("ring left the screen while mapping: " + str(n.get("label")))
-            painted[n["id"]] = node["frame"]
-        result = []
-        for ring in rings:
-            result.append({"ring": ring.get("label"), "cardAtPainted": self.card_at(centre(painted[ring["id"]])),
-                           "cardAtReported": self.card_at(centre(ring["frame"])),
-                           "reportedFrame": ring["frame"], "paintedFrame": painted[ring["id"]]})
-        self.mirror_evidence["cards"] = result
-        self.mirror_evidence["window"] = window["frame"] if window else None
-        wrong = [r["ring"] for r in result if r["cardAtPainted"] != r["ring"]]
-        if wrong:
-            raise WalkthroughError("card at painted ring differs: " + ", ".join(map(str, wrong)))
-
-    def op_mirrorPixels(self, _):
-        """Only the critical ring paints red, so its reported frame should hold the red pixels."""
-        raw = self.host.helper("tree", self.pid)
-        window = resolve(raw, "window-of:ax:dock.grip.0")
-        node = resolve(raw, "ax:dock.subscription.declared:synthetic-critical#manual")
-        if window is None or node is None:
-            raise WalkthroughError("critical ring not on screen")
-        evidence = {"reportedFrame": node["frame"], "windowFrame": window["frame"]}
-        for name, frame in (("reported", node["frame"]), ("reflected", reflected(node["frame"], window["frame"]))):
-            path = self.out / "measure.png"
-            self.host.capture(path, frame)
-            evidence[name + "Red"] = self.host.helper("stats", path)["red"]
-            path.unlink(missing_ok=True)
-            evidence[name + "Hit"] = self.host.helper("hit", *centre(frame))
-        self.mirror_evidence["pixels"] = evidence
+    def op_tileCardMap(self, _):
+        tiles = tile_order(self.full_tree())
+        if not tiles:
+            raise WalkthroughError("no quota tiles on screen")
+        cards = []
+        self.measures["tileCards"] = cards
+        for tile in tiles:
+            _, name = self.hover_tile(tile)
+            card = name.get("value")
+            cards.append({"tile": tile["label"], "frame": tile["frame"], "card": card})
+            if card != tile["label"]:
+                raise WalkthroughError("card at tile %r shows %r" % (tile["label"], card))
+        self.op_park(None)
 
     def op_remember(self, action):
         self.remembered = self.need(action["target"])["frame"]
 
     def op_dragStart(self, action):
-        self.host.helper("down", *centre(self.need(action["target"])["frame"]))
+        x, y, width, height = self.need(action["target"])["frame"]
+        across, down = action.get("offset", (0.5, height / 2))
+        self.host.helper("down", x + width * across, y + down)
 
     def op_dragTo(self, action):
         self.host.helper("held", *self.point(action["point"]), action.get("seconds", 1))
 
     def op_dragEnd(self, _):
-        self.host.helper("up")
-
-    def op_openShutter(self, _):
-        shutter = self.need("label:Porthole shutter")
-        if str(shutter.get("value")) == "1":  # aria-pressed is true while closed.
-            self.host.helper("click", *centre(shutter["frame"]))
-
-    def op_faderStep(self, action):
-        fader = self.need(action["target"])
-        self.remembered = fader.get("value")
-        x, y = centre(fader["frame"])
-        self.host.helper("down", x, y)
-        self.host.helper("held", x, y - fader["frame"][3] * 0.3, 0.5)
         self.host.helper("up")
 
     def op_dismissHints(self, _):
@@ -647,9 +686,11 @@ class Walkthrough:
         record.setdefault("measures", {})["changedShareFrom:" + step] = round(share, 5)
         return share
 
-    def check(self, check, shot_dir, record):
+    def check(self, check, shot_dir, record, observed_tree=None):
         kind, value = next(iter(check.items()))
-        tree = self.tree() if kind not in WINDOW_ONLY_CHECKS else None
+        tree = None
+        if kind not in WINDOW_ONLY_CHECKS:
+            tree = self.tree() if observed_tree is None else observed_tree
         if tree is not None and tree.get("truncated"):
             # exists, opened, absent, checked, on, moved, changed, cardNamed, collapsed, allOnScreen, fits, nonblank,
             # differsFrom and matches all read the tree: an incomplete one proves none of them.
@@ -661,13 +702,50 @@ class Walkthrough:
         if kind == "exists" and resolve(tree, value) is None and not resolve_all(tree, value):
             raise WalkthroughError("missing " + value)
         if kind == "opened" and resolve(tree, value) is None:
-            raise WalkthroughError("not on screen: " + value)
+            raise WalkthroughError("not on screen: %s" % value)
+        if kind == "anyOf":
+            # One of several witnesses of the same page, for states the page draws differently (with and without data).
+            failures = []
+            for alternative in value:
+                try:
+                    self.check(alternative, shot_dir, record, observed_tree)
+                    break
+                except WalkthroughError as error:
+                    failures.append(str(error))
+            else:
+                raise WalkthroughError("none of the alternatives holds: " + "; ".join(failures))
+        if kind == "emptyBody":
+            # A page body that exposes no rows and no text (the effort map with no scored model draws a picture only).
+            # Quota rows, usage rows, a project list or any text make it another body: the Quota fallback under this
+            # page's title has rows and text, so it fails here.
+            node = resolve(tree, value)
+            if node is None:
+                raise WalkthroughError("not on screen: %s" % value)
+            content = [n for n, _ in walk(node) if n is not node and (n.get("role") in BODY_CONTENT_ROLES
+                                                                         or any(n.get(k) for k in ("value", "title", "label")))]
+            if content:
+                raise WalkthroughError("%s holds content, not an empty body: %s" % (value, ", ".join(sorted({str(n.get("role")) for n in content}))))
         if kind == "absent":
             self.prove_absent(value, tree)
         if kind == "checked" and str((resolve(tree, value) or {}).get("value")) != "0":
             raise WalkthroughError("not open: " + value)
         if kind == "on" and str((resolve(tree, value) or {}).get("value")) != "1":
-            raise WalkthroughError("not on: " + value)
+            raise WalkthroughError("not on: %s" % value)
+        if kind == "noSelection":
+            window = resolve(tree, value)
+            areas = [node for node, _ in walk(window) if node.get("role") == "AXWebArea" and visible(node)]
+            if not areas:
+                raise WalkthroughError("no visible web area for selection check: %s" % value)
+            if any(node.get("hasSelection") for area in areas for node, _ in walk(area)):
+                raise WalkthroughError("Cmd+A left a text selection in %s" % value)
+        if kind == "finish" and self.finish:
+            shot = (record.get("window") or {}).get("file")
+            if not shot:
+                raise WalkthroughError("no window capture for finish check")
+            luma = self.host.helper("stats", shot_dir / shot)["plateLuma"]
+            record.setdefault("measures", {})["plateLuma"] = luma
+            if (self.finish == "silver" and luma < 150) or (self.finish == "black" and luma > 100):
+                raise WalkthroughError("captured plate does not look %s (luma %.1f)" % (self.finish, luma))
         if kind == "moved":
             node = resolve(tree, value)
             if node is None or node["frame"] == self.remembered:
@@ -677,9 +755,9 @@ class Walkthrough:
             if node is None or node.get("value") == self.remembered:
                 raise WalkthroughError("value did not change: " + value)
         if kind == "cardNamed":
-            node = resolve(tree, "ax:dock.card.text.name")
+            node = resolve(tree, CARD_NAME)
             name = node.get("value") if node else None
-            if name != self.expected_card:
+            if not name or name != self.expected_card:
                 raise WalkthroughError("card shows %r, expected %r" % (name, self.expected_card))
         if kind == "collapsed":
             node = resolve(tree, value)
@@ -698,17 +776,22 @@ class Walkthrough:
             if node is None or not inside(node["frame"], area):
                 raise WalkthroughError("%s at %s is not inside the visible area %s" % (value, node and node["frame"], area))
             record.setdefault("measures", {})["frame:" + value] = node["frame"]
-        if kind == "bodyFits":
-            # D500 (2026-11-30): the cockpit window may run its flame-only part (page px FLAME_ONLY at the page scale) past
-            # the bottom of the visible area; the hull, the panels and the bell row stay inside it.
-            node = resolve(tree, value)
-            area = visible_area(self.facts or self.host.helper("host"))
-            if node is not None:
-                frame = node["frame"]
-                body = [frame[0], frame[1], frame[2], frame[3] - math.ceil(FLAME_ONLY * frame[2] / PAGE_WIDTH)]
-            if node is None or not inside(body, area):
-                raise WalkthroughError("%s at %s has its body (flame-only part left out) outside the visible area %s" % (value, node and node["frame"], area))
-            record.setdefault("measures", {})["frame:" + value] = node["frame"]
+        if kind in ("sameFrame", "frameSize", "leftEdge"):
+            target = value["target"] if kind == "frameSize" else value
+            frame = (resolve(tree, target) or {}).get("frame")
+            if frame is None:
+                raise WalkthroughError("missing " + target)
+            record.setdefault("measures", {})["frame:" + target] = frame
+            if kind == "sameFrame" and (self.remembered is None or any(abs(a - b) > 1 for a, b in zip(frame, self.remembered))):
+                raise WalkthroughError("frame %s differs from %s" % (frame, self.remembered))
+            if kind == "frameSize" and frame[2:] != value["size"]:
+                raise WalkthroughError("tile measures %s, expected %s" % (frame[2:], value["size"]))
+            if kind == "leftEdge" and abs(frame[0]) > 1:
+                raise WalkthroughError("the widget did not dock to the left edge: %s" % frame)
+        if kind == "valueIs":
+            node = resolve(tree, value["target"])
+            if node is None or node.get("value") != value["value"]:
+                raise WalkthroughError("expected %r at %s, got %r" % (value["value"], value["target"], node and node.get("value")))
         if kind == "newWindow" and not window_ids(self.windows()) - self.window_baseline:
             raise WalkthroughError("no new window opened")
         if kind == "noNewWindow" and window_ids(self.windows()) - self.window_baseline:
@@ -726,30 +809,60 @@ class Walkthrough:
             if gaps:
                 raise WalkthroughError("transparent hairline inside the window silhouette at row(s) %s of %s"
                                        % (", ".join("%d (%d%% wide)" % (row, round(f * 100)) for row, f in gaps[:6]), window))
-        if kind == "nonblank":
-            node = resolve(tree, value)
+        if kind == "rows":
+            node = resolve(tree, value["target"])
             if node is None:
-                raise WalkthroughError("nothing to measure: " + value)
-            path = shot_dir / "measure.png"
-            self.host.capture(path, node["frame"])
-            stats = self.host.helper("stats", path)
-            path.unlink(missing_ok=True)
+                raise WalkthroughError("page content missing: " + value["target"])
+            if len(node.get("children") or []) < value["min"]:
+                raise WalkthroughError("page %s has %d rows, expected at least %d" %
+                                       (value["target"], len(node.get("children") or []), value["min"]))
+        if kind == "nonblank":
+            # A string measures that element. {"target", "orText"} lets a page whose empty state is sparse (a black
+            # desktop, nothing recorded) pass only when the empty state's own text is on screen and drawn.
+            target, empty_text = (value, None) if isinstance(value, str) else (value["target"], value.get("orText"))
+            node = resolve(tree, target)
+            if node is None:
+                raise WalkthroughError("nothing to measure: " + target)
+            stats = self.measure(shot_dir, node["frame"])
             if stats["colours"] < MIN_COLOURS or stats["dominantShare"] > MAX_DOMINANT:
-                raise WalkthroughError("blank render: %d colours, %.2f dominant" % (stats["colours"], stats["dominantShare"]))
+                text = resolve(tree, empty_text) if empty_text else None
+                if text is None:
+                    raise WalkthroughError("blank render: %d colours, %.2f dominant" % (stats["colours"], stats["dominantShare"]))
+                ink = self.measure(shot_dir, text["frame"])
+                record.setdefault("measures", {})["emptyState:" + target] = {"colours": stats["colours"], "textColours": ink["colours"]}
+                if ink["colours"] < MIN_TEXT_COLOURS or ink["dominantShare"] > MAX_DOMINANT:
+                    raise WalkthroughError("blank render: %d colours, %.2f dominant, and the empty state's text is not drawn (%d colours, %.2f dominant)"
+                                           % (stats["colours"], stats["dominantShare"], ink["colours"], ink["dominantShare"]))
 
-    def window_holding(self, frame):
+    def measure(self, shot_dir, frame):
+        path = shot_dir / "measure.png"
+        self.host.capture(path, frame)
+        stats = self.host.helper("stats", path)
+        path.unlink(missing_ok=True)
+        return stats
+
+    def window_holding(self, frame, match_frame=False):
         """The smallest on-screen window of the app whose bounds contain the centre of `frame`."""
         cx, cy = frame[0] + frame[2] / 2, frame[1] + frame[3] / 2
         found = [win for win in self.windows() if win.get("onScreen") and win.get("bounds")
                  and win["bounds"][0] <= cx <= win["bounds"][0] + win["bounds"][2]
                  and win["bounds"][1] <= cy <= win["bounds"][1] + win["bounds"][3]]
+        if match_frame:
+            return min(found, key=lambda win: sum(abs(a - b) for a, b in zip(win["bounds"], frame)), default=None)
         return min(found, key=lambda win: win["bounds"][2] * win["bounds"][3], default=None)
 
     def run_step(self, index, step):
         name = "%02d-%s" % (index, step["id"])
         record = {"step": step["id"], "title": step["title"], "expected": step["expected"],
                   "prototype": step.get("prototype"), "file": None, "crop": None, "tree": None}
+        if "d766State" in step:
+            record["d766State"] = step["d766State"]
+        report_only = getattr(self, "report_only", set())
         blocked = [need for need in step.get("requires", []) if self.statuses.get(need) != "pass"]
+        if blocked and all(need in report_only for need in blocked):
+            report_only.add(step["id"])
+        if step["id"] in report_only:
+            record["reportOnly"] = True
         if blocked:
             record.update(status="not-run", reason="needs " + ", ".join(blocked))
             return record
@@ -757,6 +870,7 @@ class Walkthrough:
         reasons, skipped = [], None
         self.measures = {}
         self.ax_events = []
+        self.hover_tree = None
         self.window_baseline = window_ids(self.windows())
         try:
             for action in step.get("actions", []):
@@ -780,7 +894,7 @@ class Walkthrough:
         # The full tree is read only when the shot or a check needs it: a slow read must not stall the others.
         crop_or_window = step.get("shot", {}).get("crop") or step.get("shot", {}).get("window")
         needs_tree = bool(crop_or_window) or any(next(iter(c)) not in WINDOW_ONLY_CHECKS for c in step.get("checks", []))
-        tree = self.tree() if needs_tree else {}
+        tree = (self.hover_tree if self.hover_tree is not None else self.tree()) if needs_tree else {}
         if needs_tree:
             (self.out / (name + ".tree.json")).write_text(json.dumps(tree, indent=1, sort_keys=True), encoding="utf-8")
             record["tree"] = name + ".tree.json"
@@ -796,14 +910,21 @@ class Walkthrough:
         if window:
             # The app window that holds the target, captured alone with its alpha (visual comparison evidence).
             node = {"frame": self.remembered} if window == "remembered" and self.remembered else resolve(tree, window)
-            shot = node and self.window_holding(node["frame"])
+            shot = node and self.window_holding(node["frame"], match_frame=node.get("role") == "AXWindow")
             if shot is not None:
-                self.host.capture_window(self.out / (name + ".window.png"), shot["id"])
-                record["window"] = {"file": name + ".window.png", "bounds": shot["bounds"], "target": node["frame"]}
+                path = self.out / (name + ".window.png")
+                try:
+                    self.host.capture_window(path, shot["id"])
+                except (WalkthroughError, subprocess.CalledProcessError) as error:
+                    reasons.append("window capture failed: %s" % error)
+                if path.is_file() and path.stat().st_size:
+                    record["window"] = {"file": path.name, "bounds": shot["bounds"], "target": node["frame"]}
+            if "window" not in record:
+                reasons.append("missing window capture for %s" % window)
         if not reasons:
             for check in step.get("checks", []):
                 try:
-                    self.check(check, self.out, record)
+                    self.check(check, self.out, record, self.hover_tree)
                 except WalkthroughError as error:
                     reasons.append(str(error))
                 except Exception as error:
@@ -832,11 +953,15 @@ def stamp(moment):
 
 
 def declared_quota(seed, now):
+    """local.json: one five-hour window per plan, or (dogfood seed) a plan's own 'windows' list and 'resetCards'."""
     plans = seed["declared"]
-    return {"schemaVersion": 1, "plans": [{"planId": p["planId"]} for p in plans],
-            "windows": [{"planId": p["planId"], "kind": "five_hour", "remainingPercent": p["remainingPercent"], "resetMode": "rolling",
-                         "observedAt": stamp(now - datetime.timedelta(seconds=15)),
-                         "resetAt": stamp(now + datetime.timedelta(minutes=p["resetMinutes"]))} for p in plans]}
+    observed = stamp(now - datetime.timedelta(seconds=15))
+    quota = {"schemaVersion": 1, "plans": [{"planId": p["planId"]} for p in plans],
+             "windows": [w for p in plans for w in dogfood_seed.declared_windows(p, now, observed)]}
+    cards = dogfood_seed.declared_reset_cards(plans, now)
+    if cards:
+        quota["resetCards"] = cards
+    return quota
 
 
 def codex_reading(seed, now, consent):
@@ -847,12 +972,27 @@ def codex_reading(seed, now, consent):
             "admission": {"storeEpoch": consent["storeEpoch"], "generation": consent["generation"], "scope": "codex.runtime_usage"},
             "windows": [{"kind": w["kind"], "windowMinutes": w["windowMinutes"], "usedPercent": 100 - w["remainingPercent"],
                          "observedAt": observed, "resetsAt": stamp(now + datetime.timedelta(minutes=w["resetMinutes"])),
-                         "resetMode": "rolling", "limit": "main"} for w in codex["windows"]]}
+                         "resetMode": w.get("resetMode", "rolling"), "limit": "main"} for w in codex["windows"]],
+            **dogfood_seed.codex_extras(codex, now, observed)}
 
 
 def child_environment(home):
     return {"HOME": str(home), "CFFIXED_USER_HOME": str(home), "TMPDIR": str(home / "tmp") + "/",
             "PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8"}
+
+
+def seed_capture_preferences(home, finish, language):
+    """Start a capture leg with a saved finish using the app's normal Foundation preferences."""
+    style = {"silver": ("teSilver", "day"), "black": ("teBlack", "night")}[finish]
+    prefs = home / "Library/Application Support/ModelPlan/settings.json"
+    prefs.parent.mkdir(parents=True, exist_ok=True)
+    with prefs.open("x", encoding="utf-8") as stream:
+        json.dump({"schemaVersion": 1, "sparse": True, "core": {"favouriteModelIDs": []}, "settings": {
+            "skin": style[0], "theme": style[1], "language": "zh-CN" if language == "zh-Hans" else "en",
+            "followsSystemLanguage": False,
+            # The official Deck and its auxiliary panels read the nested TE appearance setting.
+            "te": {"appearance": style[1], "contrast": False, "keySounds": False, "haptics": True, "selfTest": True},
+        }}, stream)
 
 
 def consent_call(host, cli, env, arguments, body=None):
@@ -867,12 +1007,14 @@ def seed_profile(host, cli, home, seed, now):
     (home / "tmp").mkdir(parents=True, exist_ok=True)
     (home / ".codex").mkdir(exist_ok=True)
     env = child_environment(home)
+    # The tool files first: the grant only accepts a scope whose tool the detector finds (unknown_tool otherwise).
+    dogfood_seed.write_files(home, seed.get("files", []), now)
     consent_call(host, cli, env, ["init"])
     before = consent_call(host, cli, env, [])
     consent_call(host, cli, env, ["grant"], {
         "requestId": "00000000-0000-4000-8000-000000000001", "expectStoreEpoch": before["storeEpoch"],
         "expectGeneration": before["generation"], "consentTextVersion": before["consentTextVersion"],
-        "allow": ["codex.runtime_usage"], "deny": []})
+        "allow": ["codex.runtime_usage"] + list(seed.get("consent", {}).get("allow", [])), "deny": []})
     after = consent_call(host, cli, env, [])
     config = home / ".config/modelplan"
     config.mkdir(parents=True, exist_ok=True)
@@ -880,6 +1022,8 @@ def seed_profile(host, cli, home, seed, now):
     observed = home / "Library/Caches/modelplan/observed"
     observed.mkdir(parents=True, exist_ok=True)
     (observed / "codex-account.json").write_text(json.dumps(codex_reading(seed, now, after)), encoding="utf-8")
+    # Dogfood seed (seed-dogfood.json): Codex sessions and a 30-day history (imported after the sync).
+    dogfood_seed.write_sessions(home, seed, now)
     return env
 
 
@@ -932,7 +1076,7 @@ def wait_for_quit(host, process, seconds=QUIT_SECONDS):
 
 
 def await_reading(host, walkthrough, since, process=None, seconds=45):
-    """Seconds from `since` until a dock ring shows a reading, or None."""
+    """Seconds from `since` until a widget tile shows a reading, or None."""
     deadline = since + seconds
     while True:
         if resolve(walkthrough.tree(), "ax^:dock.subscription.") is not None:
@@ -945,7 +1089,7 @@ def await_reading(host, walkthrough, since, process=None, seconds=45):
 def launch_app(host, walkthrough, exe, env, log, wait_reading=True):
     """Start the app and time the first status item and, unless a first run comes first, the first reading on the widget."""
     started = host.now()
-    process = host.launch([str(exe)], env, log)
+    process = host.launch([str(exe)] + list(walkthrough.launch_args), env, log)
     walkthrough.pid = process.pid
     first_window = first_reading = None
     deadline = started + 45
@@ -963,7 +1107,8 @@ def quit_app(host, walkthrough, process):
     try:
         walkthrough.op_click({"target": "status-item", "button": "right"})
         host.sleep(1)
-        walkthrough.op_press({"by": "title", "value": "Quit ModelPlan"})
+        by, value = walkthrough.localized("title:Quit ModelPlan").split(":", 1)
+        walkthrough.op_press({"by": by, "value": value})
     except WalkthroughError:
         pass
     code = wait_for_quit(host, process)
@@ -978,7 +1123,7 @@ def quit_app(host, walkthrough, process):
 
 
 def widget_frame(walkthrough):
-    node = resolve(walkthrough.tree(), "window-of:ax:dock.grip.0")
+    node = resolve(walkthrough.tree(), WIDGET_WINDOW)
     return node["frame"] if node else None
 
 
@@ -1034,9 +1179,10 @@ def fresh_profile_probe(host, walkthrough, exe, cli, home, seed, out):
         process, _, reading = launch_app(host, walkthrough, exe, env, log)
         try:
             walkthrough.op_press({"by": "id", "value": "firstRun.login"})
-            walkthrough.op_click({"target": "ax:firstRun.done"})
-            host.sleep(2)
-            walkthrough.op_click({"target": "status-item"})
+            walkthrough.op_press({"by": "id", "value": "firstRun.done"})
+            walkthrough.op_awaitAbsent({"target": "ax:firstRun.done", "timeout": 20})
+            walkthrough.await_target(WIDGET_KEY, 20)
+            walkthrough.op_click({"target": WIDGET_KEY})
         except WalkthroughError as error:
             print("fresh profile: " + str(error), flush=True)
         started = host.now()
@@ -1048,9 +1194,9 @@ def fresh_profile_probe(host, walkthrough, exe, cli, home, seed, out):
         host.capture(out / "fresh-profile-cockpit.png")
         tree = walkthrough.tree()
         detail = {"waitedSeconds": FRESH_SECONDS, "fetchedAfterSeconds": fetched_after, "firstReadingSeconds": reading,
-                  "stateKeys": sorted(publication_state(home)), "hud": resolve(tree, "label:Published models") is not None,
-                  "cockpit": resolve(tree, "label:ModelPlan Cockpit") is not None,
-                  "unavailableAlert": resolve(tree, "value:Cockpit unavailable") is not None}
+                  "stateKeys": sorted(publication_state(home)), "hud": resolve(tree, walkthrough.localized("label:Published models")) is not None,
+                  "cockpit": resolve(tree, DECK_WINDOW) is not None,
+                  "unavailableAlert": resolve(tree, walkthrough.localized("value:Cockpit unavailable")) is not None}
         (out / "fresh-profile.tree.json").write_text(json.dumps(tree, indent=1, sort_keys=True), encoding="utf-8")
         process.terminate()
         if wait_for_quit(host, process, 5) is None:
@@ -1173,18 +1319,44 @@ def run(args, host):
     problems = check_bundle(info, args.source_sha)
     if problems:
         raise SystemExit("; ".join(problems))
-    steps = json.loads(Path(args.steps).read_text(encoding="utf-8"))["steps"]
     seed = json.loads(Path(args.seed).read_text(encoding="utf-8"))
+    walk_config = seed.get("walk", {})
+    steps = dogfood_seed.select_steps(json.loads(Path(args.steps).read_text(encoding="utf-8"))["steps"], seed, args.language)
     facts = set_display(host)
     frame = facts["screens"][0]["frame"]
     cli, exe = app / "Contents/Helpers/modelplan", app / "Contents/MacOS" / info["CFBundleExecutable"]
     walkthrough = Walkthrough(host, app, out, steps, seed, (frame[2], frame[3]))
     walkthrough.facts = facts
-    fresh = fresh_profile_probe(host, walkthrough, exe, cli, Path(str(home) + "-fresh"), seed, out)
+    walkthrough.home = home
+    walkthrough.finish = args.finish
+    walkthrough.targets = dogfood_seed.targets_for(seed, args.language)
+    if args.language != "en":
+        walkthrough.launch_args = ("-AppleLanguages", "(%s)" % args.language)
+    fresh = ({"check": "publication-fresh-profile", "status": "info", "detail": {"skipped": "walk.skipFreshProfile"}}
+             if walk_config.get("skipFreshProfile") else fresh_profile_probe(host, walkthrough, exe, cli, Path(str(home) + "-fresh"), seed, out))
     # Public data only. Without it the cockpit has no faders, no HUD and no enlarged view.
     env = seed_profile(host, cli, home, seed, datetime.datetime.now(datetime.timezone.utc))
+    if args.finish:
+        seed_capture_preferences(home, args.finish, args.language)
     synced = host.run([str(cli), "sync"], env, timeout=130)
     checks = [fresh, outcome("publication-sync", synced.returncode == 0, {"exit": synced.returncode})]
+    if seed.get("history"):
+        # A successful exit can still mean zero turns. Record what the actual bundled reader imported.
+        imported = host.run([str(cli), "history", "--import", "--first-run", "--json", "--offline"], env, timeout=180)
+        try:
+            sources = json.loads(imported.stdout).get("sources", [])
+        except ValueError:
+            sources = []
+        codex = next((row for row in sources if row["source"] == "codex"), {})
+        turns = codex.get("turns", 0)
+        checks.append(outcome("dogfood-history-import", imported.returncode == 0 and turns > 0,
+                              {"exit": imported.returncode, "status": codex.get("status"), "codexTurns": turns}))
+    if seed.get("resetEvents"):
+        # Announced and confirmed reset news on top of the real public data (info: a changed publication format skips it).
+        detail = dogfood_seed.add_reset_events(home / "Library/Caches/modelplan", seed["resetEvents"], datetime.datetime.now(datetime.timezone.utc))
+        checks.append({"check": "dogfood-reset-events", "status": "info", "detail": detail})
+    if walk_config.get("brightDesktop"):
+        walkthrough.op_brightDesktop({})  # the whole walk on a light desktop, like the owner's
     try:
         checks.extend(walk_app(host, walkthrough, exe, cli, env, out))
     except Exception as error:  # Still write the manifest: the pictures so far are the evidence.
@@ -1194,7 +1366,8 @@ def run(args, host):
     keep_crash_reports(Path.home(), crashes, out)
     # The session user name stays out of a public artifact even when it is only "runner".
     host_facts = {k: v for k, v in facts.items() if k != "sessionUser"}
-    manifest = {"schemaVersion": 1, "profile": "synthetic", "sourceSHA": info.get("ModelPlanPublicSource"),
+    manifest = {"schemaVersion": 1, "profile": walk_config.get("profile", "synthetic"), "language": args.language,
+                "finish": args.finish or "default", "sourceSHA": info.get("ModelPlanPublicSource"),
                 "artifact": args.artifact, "host": host_facts, "steps": walkthrough.results, "checks": checks}
     (out / "manifest.json").write_text(json.dumps(manifest, indent=1, sort_keys=True), encoding="utf-8")
     (out / "SUMMARY.md").write_text(summary(manifest), encoding="utf-8")
@@ -1202,16 +1375,46 @@ def run(args, host):
     shutil.rmtree(str(home) + "-fresh", ignore_errors=True)
     failed = failures(manifest)
     print("not passed: " + (", ".join(failed) or "none"), flush=True)
+    print("report-only, not passed (D681): " + (", ".join(report_only_failures(manifest)) or "none"), flush=True)
     return 1 if failed else 0
 
 
 def failures(manifest):
     """Steps that did not pass (a host that cannot walk a step skips it) and failed checks."""
-    return ([r["step"] for r in manifest["steps"] if r["status"] not in ("pass", "skipped")]
+    return ([r["step"] for r in manifest["steps"] if r["status"] not in ("pass", "skipped") and not r.get("reportOnly")]
             + [c["check"] for c in manifest["checks"] if c["status"] == "fail"])
 
 
+def report_only_failures(manifest):
+    """D681: rocket-only steps that did not pass. They are listed, never counted by failures()."""
+    return [r["step"] for r in manifest["steps"] if r["status"] not in ("pass", "skipped") and r.get("reportOnly")]
+
+
+# The first-run tour invite logs which gate input is false (D641); debug level is only kept while a stream reads it.
+TOUR_LOG_COMMAND = ["/usr/bin/log", "stream", "--style", "compact", "--level", "debug",
+                    "--predicate", 'subsystem == "org.modelplan.community" AND category == "tour"']
+
+
+def stop_stream(stream):
+    if stream is None:
+        return
+    stream.terminate()
+    try:
+        stream.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        stream.kill()
+
+
 def walk_app(host, walkthrough, exe, cli, env, out):
+    with (out / "tour.log").open("w", encoding="utf-8") as tour_log:
+        stream = host.stream_log(TOUR_LOG_COMMAND, tour_log)
+        try:
+            return walk_app_logged(host, walkthrough, exe, cli, env, out)
+        finally:
+            stop_stream(stream)
+
+
+def walk_app_logged(host, walkthrough, exe, cli, env, out):
     checks = []
     with (out / "app.log").open("w", encoding="utf-8") as log:
         # A fresh profile opens the first-run window and shows no widget until Done (#881), so the first
@@ -1226,7 +1429,6 @@ def walk_app(host, walkthrough, exe, cli, env, out):
         walkthrough.walk_steps()
         checks.append(outcome("reader-first-reading", reading.get("seconds") is not None, {"seconds": reading.get("seconds")}))
         checks.append(outcome("alive-after-walk", process.poll() is None, {"exit": process.poll()}))
-        checks.append(outcome("widget-ax-frames", not walkthrough.frames_mirrored, {"mirrored": walkthrough.frames_mirrored, **walkthrough.mirror_evidence}))
         code, report, seconds = doctor(host, cli, env)
         (out / "doctor-readers.json").write_text(json.dumps(report, indent=1, sort_keys=True), encoding="utf-8")
         checks.append(outcome("doctor-readers", code == 0 and bool(report.get("readers")),
@@ -1243,9 +1445,9 @@ def walk_app(host, walkthrough, exe, cli, env, out):
 
 
 def summary(manifest):
-    lines = ["# Test build walkthrough", "", "Source `%s`, synthetic profile." % manifest["sourceSHA"], "",
+    lines = ["# Test build walkthrough", "", "Source `%s`, %s profile, %s." % (manifest["sourceSHA"], manifest.get("profile", "synthetic"), manifest.get("language", "en")), "",
              "| Step | Status | Reason |", "|---|---|---|"]
-    lines += ["| %s | %s | %s |" % (r["step"], r["status"], (r.get("reason") or "").replace("|", "/")) for r in manifest["steps"]]
+    lines += ["| %s | %s | %s |" % (r["step"], r["status"] + (" (report-only, D681)" if r.get("reportOnly") else ""), (r.get("reason") or "").replace("|", "/")) for r in manifest["steps"]]
     lines += ["", "| Check | Status | Detail |", "|---|---|---|"]
     lines += ["| %s | %s | `%s` |" % (c["check"], c["status"], json.dumps(c["detail"], sort_keys=True)[:300]) for c in manifest["checks"]]
     return "\n".join(lines) + "\n"
@@ -1257,6 +1459,8 @@ def main():
         parser.add_argument("--" + flag, required=True)
     parser.add_argument("--source-sha")
     parser.add_argument("--artifact")
+    parser.add_argument("--language", default="en", choices=("en", "zh-Hans"))
+    parser.add_argument("--finish", choices=("silver", "black"))
     args = parser.parse_args()
     sys.exit(run(args, Host(args.helper)))
 

@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: MIT
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { admission, busyReason, guardedBuild, lastSuccesses, manifestsChanged, renewalDue, SEED_SLOTS, SEED_STEP } from "../mac-compile/seed-renew.mjs";
 import { HOSTED_NEVER_RUN, forHosted, SPI_FLAG, withTestTargets, seedPlan, APP_INTEGRATION_MAX_CLASSES, FILTER_MAX, NEVER_RUN, ownerPackage, plan, testClasses, toTsv } from "../mac-compile/plan.mjs";
 
 const files = {
@@ -192,4 +197,258 @@ test("D480: the workflow passes --hosted to the plan only when the pool is hoste
   assert.match(yml, /hosted=; \[ "\$POOL" != hosted \] \|\| hosted=--hosted/);
   assert.equal((yml.match(/--hosted/g) ?? []).length, 1, "one place, behind the pool test");
   assert.doesNotMatch(yml, /plan\.mjs --seed[^\n]*--hosted/);
+});
+
+// D709 / R11 CI-1: the PR head never decides which of its own tests the required Mac leg omits.
+
+const planScript = resolve(dirname(fileURLToPath(import.meta.url)), "../mac-compile/plan.mjs");
+const frozenPath = "desktop/tests/cockpit/rocket-frozen.json";
+const TRUSTED_AI = "desktop/native/ModelPlanAppIntegration";
+
+function planFromRepo(baseFrozen, headFrozen, extraClass) {
+  const dir = mkdtempSync(join(tmpdir(), "plan-trusted-"));
+  try {
+    const git = (...a) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { encoding: "utf8" });
+    const put = (f, text) => { mkdirSync(dirname(join(dir, f)), { recursive: true }); writeFileSync(join(dir, f), text); };
+    git("init", "-q", "-b", "main");
+    put("desktop/native/Package.swift", "");
+    put(`${TRUSTED_AI}/Package.swift`, "");
+    put(`${TRUSTED_AI}/Tests/T/SkinNeutralTests.swift`, "final class SkinNeutralTests: XCTestCase {}");
+    put(`${TRUSTED_AI}/Tests/T/RocketOnlyTests.swift`, "final class RocketOnlyTests: XCTestCase {}");
+    if (extraClass) put(`${TRUSTED_AI}/Tests/T/${extraClass}.swift`, `final class ${extraClass}: XCTestCase {}`);
+    put(frozenPath, JSON.stringify(baseFrozen));
+    git("add", "-A"); git("commit", "-qm", "base");
+    const base = git("rev-parse", "HEAD").trim();
+    put(`${TRUSTED_AI}/Tests/T/SkinNeutralTests.swift`, "final class SkinNeutralTests: XCTestCase { func testX() {} }");
+    put(`${TRUSTED_AI}/Tests/T/RocketOnlyTests.swift`, "final class RocketOnlyTests: XCTestCase { func testY() {} }");
+    if (extraClass) put(`${TRUSTED_AI}/Tests/T/${extraClass}.swift`, `final class ${extraClass}: XCTestCase { func testZ() {} }`);
+    put(frozenPath, JSON.stringify(headFrozen));
+    git("add", "-A"); git("commit", "-qm", "head");
+    const out = execFileSync("node", [planScript, base, git("rev-parse", "HEAD").trim()], { cwd: dir, encoding: "utf8" });
+    return out.split("\n").map((l) => l.split("\t")).find((c) => c[0] === TRUSTED_AI);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+test("D709: a class listed only in the PR head's rocket-frozen.json still runs in the required leg", () => {
+  const row = planFromRepo({}, { nativeGuiClasses: ["app-integration:SkinNeutralTests"] });
+  assert.equal(row[2], "filter");
+  assert.equal(row[3], "RocketOnlyTests|SkinNeutralTests");
+  assert.ok(!row[4].includes("SkinNeutralTests"), "the head's own exclusion never reaches the skip pattern");
+});
+
+test("D709: a class listed in the trusted base is skipped from the required leg", () => {
+  const frozen = { nativeGuiClasses: ["app-integration:RocketOnlyTests"], nativeGuiCases: { "app-integration:SkinNeutralTests/testX": "r" } };
+  const row = planFromRepo(frozen, {});
+  assert.equal(row[3], "SkinNeutralTests");
+  assert.ok(row[4].split("|").includes("^ModelPlanAppIntegrationTests\\.RocketOnlyTests/"));
+  assert.ok(row[4].split("|").includes("^ModelPlanAppIntegrationTests\\.SkinNeutralTests/testX$"));
+});
+
+test("D709-1: an approved class or case skips exactly that class or case, never a look-alike", () => {
+  const frozen = { nativeGuiClasses: ["app-integration:G3CardMarkAndGapTests"], nativeGuiCases: { "app-integration:SkinNeutralTests/testX": "r" } };
+  const skip = new RegExp(planFromRepo(frozen, {}, "G3CardMarkAndGapTests")[4]);
+  const id = (c, m) => `ModelPlanAppIntegrationTests.${c}/${m}`;
+  assert.ok(skip.test(id("G3CardMarkAndGapTests", "testA")), "the approved class is skipped");
+  assert.ok(!skip.test(id("TEG3CardMarkAndGapTests", "testA")), "a class that merely ends with the name still runs");
+  assert.ok(!skip.test(id("G3CardMarkAndGapTestsMore", "testA")), "a class that merely starts with the name still runs");
+  assert.ok(skip.test(id("SkinNeutralTests", "testX")), "the approved case is skipped");
+  assert.ok(!skip.test(id("OtherSkinNeutralTests", "testX")), "the same test name in a look-alike class still runs");
+  assert.ok(!skip.test(id("SkinNeutralTests", "testXY")), "a longer test name still runs");
+});
+
+test("seed renewal follows manifest changes on main, including a change that was reverted", (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "seed-main-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", ["-c", "user.name=Seed test", "-c", "user.email=seed@example.com", ...args],
+    { cwd, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" }).trim();
+  git("init", "-b", "main");
+  const engine = "clients/swift/ModelPlanEngineClient";
+  const layout = "desktop/shared/te/layout";
+  const unrelated = "clients/swift/Unrelated";
+  const commit = (file, contents = "changed") => {
+    mkdirSync(dirname(join(cwd, file)), { recursive: true });
+    writeFileSync(join(cwd, file), contents);
+    git("add", file);
+    git("commit", "-m", file);
+    return git("rev-parse", "HEAD");
+  };
+  commit(`${AI}/Package.swift`, `dependencies: [.package(path: "../../../${engine}"), .package(path: "../../shared/te/layout")]`);
+  commit(`${engine}/Package.swift`, "// Engine client");
+  commit(`${layout}/Package.swift`, "// Layout");
+  const base = commit(`${unrelated}/Package.swift`, "// Unrelated");
+  const code = commit("desktop/native/sub/Code.swift");
+  const webManifest = commit("desktop/web/Package.swift");
+  assert.equal(manifestsChanged(base, webManifest, cwd), false);
+  const lockfile = commit("desktop/native/sub/Package.resolved");
+  assert.equal(manifestsChanged(code, lockfile, cwd), true);
+  git("revert", "--no-edit", lockfile);
+  assert.equal(manifestsChanged(code, git("rev-parse", "HEAD"), cwd), true);
+  const rootManifest = commit("desktop/native/Package.swift");
+  assert.equal(manifestsChanged(`${rootManifest}^`, rootManifest, cwd), true);
+
+  const now = Date.UTC(2026, 11, 16, 8, 17);
+  for (const [file, expected] of [
+    [`${unrelated}/Package.swift`, false],
+    [`${engine}/Package.swift`, true],
+    [`${layout}/Package.swift`, true],
+    [`${layout}/Package.resolved`, true],
+  ]) {
+    const head = commit(file);
+    const last = { sha: `${head}^`, finished: now - 86_400_000 };
+    assert.equal(renewalDue({ now, last, changed: (sha) => manifestsChanged(sha, head, cwd) }), expected, file);
+  }
+});
+
+test("seed renewal waits when current and renews by seven days without changes", () => {
+  const now = Date.UTC(2026, 11, 16, 8, 17);
+  const day = 86_400_000;
+  const current = { sha: "main", finished: now - day };
+  const unchanged = () => false;
+  assert.equal(renewalDue({ now, changed: unchanged }), true);
+  assert.equal(renewalDue({ now, last: current, changed: unchanged }), false);
+  assert.equal(renewalDue({ now, last: current, changed: (sha) => sha === "main" }), true);
+  assert.equal(renewalDue({ now, last: { ...current, finished: now - 6 * day + 1 }, changed: unchanged }), false);
+  assert.equal(renewalDue({ now, last: { ...current, finished: now - 6 * day - 1 }, changed: unchanged }), true);
+  assert.equal(renewalDue({ now, last: { ...current, finished: now - 7 * day }, changed: unchanged }), true);
+});
+
+test("seed renewal defers for a waiting owner compile or an active train", async () => {
+  const run = (id, display_title = "mac-compile PR #1 @ head") => ({ id, display_title, run_attempt: 1 });
+  const read = ({ trains = [], compiles = [], jobs = [] }) => async (query, key) => {
+    if (key === "jobs") return jobs;
+    if (query.includes("train.yml") && query.endsWith("status=in_progress")) return trains;
+    if (query.includes("mac-compile.yml") && query.endsWith("status=queued")) return compiles;
+    return [];
+  };
+  assert.match(await busyReason(read({ trains: [run(3)] }), 1), /train/);
+  assert.match(await busyReason(read({ compiles: [run(2)], jobs: [{ name: "compile", status: "queued" }] }), 1), /owner compile/);
+  assert.match(await busyReason(read({ compiles: [run(2)] }), 1), /routing is pending/);
+  assert.equal(await busyReason(read({ compiles: [run(2)], jobs: [{ name: "compile", status: "completed", conclusion: "skipped" }] }), 1), null);
+  assert.equal(await busyReason(read({ compiles: [run(1), run(2, "mac-compile seed")] }), 1), null);
+  await assert.rejects(busyReason(async () => { throw new Error("Actions unavailable"); }, 1), /unavailable/);
+});
+
+test("seed history accepts a successful Mac build and ignores a skipped one", async () => {
+  const now = Date.UTC(2026, 11, 16, 8, 17);
+  const sha = "a".repeat(40);
+  const finished = now - 1000;
+  const read = async (url, key) => {
+    if (key === "workflow_runs") {
+      assert.match(url, /branch=main&status=success&/);
+      if (url.includes("event=workflow_dispatch")) return [];
+      return [
+        { id: 11, run_attempt: 1, display_title: "mac-compile seed", head_sha: "b".repeat(40) },
+        { id: 10, run_attempt: 2, display_title: "mac-compile seed", head_sha: sha },
+      ];
+    }
+    if (url === "/actions/runs/11/attempts/1/jobs") return [{ name: "compile", conclusion: "skipped" }];
+    assert.equal(url, "/actions/runs/10/attempts/2/jobs");
+    return [{ name: "compile", conclusion: "success", completed_at: new Date(finished).toISOString() }];
+  };
+  assert.deepEqual((await lastSuccesses(read, now, 12)).get(null), { sha, finished });
+});
+
+// Synthetic Actions history for two runner slots. Each entry: [slot, days ago, job conclusion, renewal step conclusion].
+const NOW = Date.UTC(2026, 11, 16, 8, 17);
+const [ONE, TWO] = SEED_SLOTS;
+function slotHistory(entries, { train = [], compiles = [], jobs: otherJobs = [] } = {}) {
+  const runs = entries.map((_, i) => ({ id: 100 + i, run_attempt: 1, display_title: "mac-compile seed", head_sha: String(i + 1).repeat(40) }));
+  return async (url, key) => {
+    if (key === "workflow_runs") {
+      if (url.includes("train.yml")) return url.endsWith("status=in_progress") ? train : [];
+      if (!url.includes("created=")) return url.endsWith("status=queued") ? compiles : [];
+      // As the API does, list a run only under its own status: a failed or unfinished job makes the run so.
+      return url.includes("event=schedule")
+        ? runs.filter((_, i) => url.includes(`&status=${entries[i][2] ?? "in_progress"}&`)) : [];
+    }
+    const id = Number(/runs\/(\d+)\//.exec(url)[1]);
+    if (id < 100) return otherJobs;
+    const [slot, days, conclusion, step = conclusion] = entries[id - 100];
+    return [{ name: `seed (${slot})`, labels: ["self-hosted", "modelplan-compile", slot], conclusion,
+      completed_at: conclusion ? new Date(NOW - days * 86_400_000).toISOString() : null,
+      steps: [{ name: SEED_STEP, conclusion: step }] }];
+  };
+}
+const slotAdmission = (read, env = {}) => admission({ read, now: NOW, changed: () => false,
+  env: { GITHUB_EVENT_NAME: "schedule", GITHUB_RUN_ID: "1", SEED_SLOTS: "true", ...env } });
+
+test("two runner slots: the stale one is renewed while the other is fresh", async () => {
+  assert.deepEqual(await slotAdmission(slotHistory([[ONE, 1, "success"], [TWO, 8, "success"]])), { reason: null, due: [TWO] });
+  assert.deepEqual(await slotAdmission(slotHistory([[ONE, 8, "success"], [TWO, 1, "success"]])), { reason: null, due: [ONE] });
+  assert.deepEqual(await slotAdmission(slotHistory([[ONE, 1, "success"], [TWO, 1, "success"]])), { reason: "the seed is current", due: [] });
+  assert.deepEqual(await slotAdmission(slotHistory([[ONE, 1, "success"]])), { reason: null, due: [TWO] });
+});
+
+test("a pending, failed, skipped or no-op renewal does not advance a slot, and the other slot's success still counts", async () => {
+  for (const [conclusion, step] of [[null, null], ["failure", "failure"], ["cancelled", "cancelled"], ["skipped", "skipped"], ["success", "skipped"]]) {
+    const read = slotHistory([[ONE, 1, "success"], [TWO, 8, "success"], [TWO, 0, conclusion, step]]);
+    assert.deepEqual((await slotAdmission(read)).due, [TWO], `${conclusion}/${step}`);
+  }
+  // Another slot's success, however new, is not evidence for this one.
+  const last = await lastSuccesses(slotHistory([[ONE, 0, "success"], [TWO, 8, "success"]]), NOW, 1, SEED_SLOTS);
+  assert.equal(last.get(TWO).finished, NOW - 8 * 86_400_000);
+  assert.equal(last.get(TWO).sha, "2".repeat(40), "each slot keeps the main SHA it was built from");
+});
+
+test("a slot's success counts inside a run whose other leg failed or is still pending", async () => {
+  for (const status of ["failure", "cancelled", "in_progress", "queued"]) {
+    const read = async (url, key) => {
+      if (key === "workflow_runs") {
+        return url.includes("event=schedule") && url.includes(`&status=${status}&`)
+          ? [{ id: 7, run_attempt: 1, display_title: "mac-compile seed", head_sha: "a".repeat(40) }] : [];
+      }
+      return [{ labels: [ONE], conclusion: "success", completed_at: new Date(NOW - 1000).toISOString(), steps: [{ name: SEED_STEP, conclusion: "success" }] },
+        { labels: [TWO], conclusion: status === "failure" ? "failure" : null, completed_at: null, steps: [] }];
+    };
+    const last = await lastSuccesses(read, NOW, 1, SEED_SLOTS);
+    assert.deepEqual([...last.keys()], [ONE], status);
+  }
+});
+
+test("retrying one failed leg keeps the other slot's success from the earlier attempt", async () => {
+  const run = { id: 7, run_attempt: 2, display_title: "mac-compile seed", head_sha: "a".repeat(40) };
+  const leg = (slot, conclusion, days = 0) => ({ labels: [slot], conclusion, steps: [{ name: SEED_STEP, conclusion }],
+    completed_at: conclusion ? new Date(NOW - days * 86_400_000).toISOString() : null });
+  for (const [status, retry, due] of [["in_progress", null, [TWO]], ["success", "success", []]]) {
+    const second = leg(TWO, retry);
+    const read = async (url, key) => {
+      if (key === "workflow_runs") return url.includes("created=") && url.includes("event=schedule") && url.includes(`&status=${status}&`) ? [run] : [];
+      if (url === "/actions/runs/7/jobs?filter=all") return [leg(ONE, "success"), leg(TWO, "failure"), second];
+      return url === "/actions/runs/7/attempts/2/jobs" ? [second] : [];
+    };
+    assert.deepEqual((await slotAdmission(read)).due, due, status);
+  }
+});
+
+test("slot renewals keep the priority of PR compiles and the main train; a dispatch renews every slot", async () => {
+  const stale = [[ONE, 8, "success"]];
+  assert.deepEqual(await slotAdmission(slotHistory(stale, { train: [{ id: 3 }] })), { reason: "the main train is active", due: [] });
+  const waiting = { compiles: [{ id: 2, run_attempt: 1, display_title: "mac-compile PR #1 @ head" }], jobs: [{ name: "compile", status: "queued" }] };
+  assert.match((await slotAdmission(slotHistory(stale, waiting))).reason, /owner compile/);
+  // The arriving PR that the selector leaves on the owner pool is what stops a running renewal, before it has a runner.
+  assert.match(await busyReason(slotHistory([], waiting), 1), /owner compile/);
+  const dispatch = { GITHUB_EVENT_NAME: "workflow_dispatch" };
+  assert.deepEqual(await slotAdmission(slotHistory([[ONE, 1, "success"]]), dispatch), { reason: null, due: SEED_SLOTS });
+  assert.deepEqual(await slotAdmission(slotHistory([]), { ...dispatch, SEED_SLOTS: "false" }), { reason: null, due: [null] });
+});
+
+test("the workflow's seed matrix, step name and per-slot concurrency match the planner", () => {
+  const yml = readFileSync(new URL("../../.github/workflows/mac-compile.yml", import.meta.url), "utf8");
+  const job = yml.slice(yml.indexOf("\n  seed:\n"), yml.indexOf("\n  compile-hosted:\n"));
+  assert.ok(job.includes(`slot: [${SEED_SLOTS.join(", ")}]`));
+  assert.ok(job.includes(`- name: ${SEED_STEP}\n`));
+  assert.ok(job.includes("group: mac-compile-seed-${{ matrix.slot }}"));
+  assert.equal(job.match(/if: contains\(fromJSON\(needs\.plan\.outputs\.seed_slots\), matrix\.slot\)/g).length, job.match(/^      - /gm).length, "a current slot runs no step");
+  assert.match(yml, /run: \$\{\{ steps\.seed\.outputs\.slots != '' && 'false' \|\| steps\.plan\.outputs\.run \}\}/);
+});
+
+test("a running seed stops for new priority work and keeps its API token out of the build", { timeout: 10_000 }, async (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "seed-stop-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const started = join(cwd, "started");
+  const script = "require('fs').writeFileSync(process.argv[1], String(process.env.GH_TOKEN)); setTimeout(() => {}, 5000);";
+  const check = async () => existsSync(started) ? "an owner compile is waiting" : null;
+  const result = await guardedBuild(process.execPath, ["-e", script, started], { ...process.env, GH_TOKEN: "fixture" }, check, 20);
+  assert.equal(result, 1);
+  assert.equal(readFileSync(started, "utf8"), "undefined");
 });

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-ModelPlan-Visuals-1.0
 // Copyright (c) 2026 ModelPlan. All rights reserved.
 import Foundation
+import ModelPlanResourceLookup
 import CryptoKit
 
 public struct T2ArtworkRecord: Decodable, Sendable {
@@ -15,8 +16,11 @@ public enum T2BundledArtwork {
     public enum Failure: Error { case missing, invalidManifest, outsideRoot, changedBytes }
     private struct Manifest: Decodable { let schemaVersion: Int; let files: [String: T2ArtworkRecord] }
     public static func rootURL() throws -> URL {
-        let packaged = (Bundle.main.resourceURL?.appendingPathComponent("ModelPlanOfficialDock_ModelPlanOfficialDock.bundle")).flatMap { Bundle(url: $0) }
-        return try rootURL(in: packaged ?? Bundle.module)
+        guard let manifest = ResourceLookup.file("ModelPlanOfficialDock", path: "Resources/artwork.json", module: .module)
+                ?? ResourceLookup.file("ModelPlanOfficialDock", path: "artwork.json", module: .module) else {
+            throw Failure.missing
+        }
+        return manifest.deletingLastPathComponent().standardizedFileURL.resolvingSymlinksInPath()
     }
     /// Resolve both supported SwiftPM resource layouts without changing the files.
     public static func rootURL(in bundle: Bundle) throws -> URL {

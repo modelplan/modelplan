@@ -28,18 +28,18 @@ async function open(page,{display=true}={}){
  if(display)expect(await receive(send('display',{data:history()}))).toBe(true);
  return {send,receive};
 }
-const header=page=>page.locator('[data-range-key][aria-checked="true"]');
-const pageKey=page=>page.locator('[data-opt="range"] b.on');
-const plans=async page=>{await page.keyboard.press('1');await page.getByRole('button',{name:'Plans',exact:true}).click();};
+const header=page=>page.locator('[data-role=range-key][data-range-key][aria-checked="true"]');
+const pageKey=page=>page.locator('[data-role=range-key][data-range-key][aria-checked="true"] .rk-label');// D667: the strip's keys are the one range
+const plans=async page=>{await page.keyboard.press('Alt+1');await page.getByRole('button',{name:'Plans',exact:true}).click();};
 
 test('G3-171 a range chosen in the header while another tab is open is the range the Subscriptions page draws',async({page})=>{
  await open(page);
- await page.locator('[data-range-key="30d"]').click();
+ await page.locator('[data-role=range-key][data-range-key="30d"]').click();
  await plans(page);
  await expect(page.locator('.sp-stats')).toHaveAttribute('data-days','30');
  await expect(pageKey(page)).toHaveText('30d');
  await expect(header(page)).toHaveAttribute('data-range-key','30d');
- await page.locator('[data-range-key="today"]').click();
+ await page.locator('[data-role=range-key][data-range-key="today"]').click();
  await expect(page.locator('.sp-stats')).toHaveAttribute('data-days','today');
  await expect(pageKey(page)).toHaveText('Today');
  await expect(header(page)).toHaveAttribute('data-range-key','today');
@@ -48,7 +48,7 @@ test('G3-171 a range chosen in the header while another tab is open is the range
 test('G3-171 a host echo of an older range never splits the header from the Subscriptions page',async({page})=>{
  const {send,receive}=await open(page);
  await plans(page);
- await page.locator('[data-range-key="30d"]').click();
+ await page.locator('[data-role=range-key][data-range-key="30d"]').click();
  const scope=await page.evaluate(()=>window.__msgs.filter(m=>m.action==='scopeSelect').at(-1)?.key??'all');
  expect(await receive(send('shell',{...shell,scope,range:'today'}))).toBe(true);
  await expect(header(page)).toHaveAttribute('data-range-key','today');
@@ -58,14 +58,14 @@ test('G3-171 a host echo of an older range never splits the header from the Subs
 
 test('G3-171 opening Subscriptions before the first reply shows a loading state, then the data in the header range',async({page})=>{
  const {send,receive}=await open(page,{display:false});
- await page.locator('[data-range-key="30d"]').click();
+ await page.locator('[data-role=range-key][data-range-key="30d"]').click();
  await plans(page);
  await expect(page.locator('.mfd-page')).toHaveAttribute('aria-busy','true');
  await expect(page.locator('.mfd-page .mp-loading')).toHaveText('Reading…');
  await expect(page.locator('.mfd-page .fr-guide')).toHaveCount(0);
  expect(await receive(send('display',{data:history()}))).toBe(true);
  await expect(page.locator('.mfd-page')).not.toHaveAttribute('aria-busy','true');
- await page.keyboard.press('1');
+ await page.keyboard.press('Alt+1');
  await expect(page.locator('.sp-stats')).toHaveAttribute('data-days','30');
  await expect(header(page)).toHaveAttribute('data-range-key','30d');
 });

@@ -16,7 +16,7 @@ async function load(page){
 }
 const visibility=(c,visible,gen={})=>c.receive(c.send('visibility',{...gen,visible,occluded:false,key:visible}));
 const gen=g=>({generation:String(g),viewRevision:String(g-38)});
-const line=page=>page.locator('.ck-eng .ec-empty');
+const line=page=>page.locator('[data-role=quota-panel] .ec-empty');
 // The grace is a CSS animation delay: pause it past the grace and read the rendered opacity there (frame speed never decides).
 const pastGrace=page=>line(page).first().evaluate(e=>{const a=e.getAnimations()[0];if(a){a.pause();a.currentTime=2000;}return Number(getComputedStyle(e).opacity);});
 
@@ -40,6 +40,21 @@ test('a clear the user watches on a page that stays visible still says cleared',
  expect(await c.receive(c.send('clear',gen(42)))).toBe(true);
  // Native re-sends the same visible state after the clear receipt; that is not a hide or a show.
  expect(await visibility(c,true,gen(42))).toBe(true);
+ await expect(line(page)).toHaveText('Readings cleared');
+ expect(await pastGrace(page)).toBe(1);
+});
+// #1557: a page that was briefly covered or minimized, or that was painted while out of view, keeps its readings. A clear the
+// user then watches withdraws them, so it says cleared, even when no new display arrived after the page came back.
+for(const shownFirst of [true,false])
+test(`a clear on ${shownFirst?'a covered then uncovered':'a newly visible'} page with retained readings says cleared`,async({page})=>{
+ const c=await load(page);
+ expect(await visibility(c,shownFirst)).toBe(true);
+ expect(await c.receive(c.send('display',{data:sample()}))).toBe(true);
+ if(shownFirst)expect(await visibility(c,false)).toBe(true);
+ expect(await visibility(c,true)).toBe(true);
+ // The readings from before are still on screen.
+ await expect(line(page)).toHaveCount(0);
+ expect(await c.receive(c.send('clear',gen(42)))).toBe(true);
  await expect(line(page)).toHaveText('Readings cleared');
  expect(await pastGrace(page)).toBe(1);
 });

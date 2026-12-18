@@ -31,10 +31,25 @@ export function usageRows(d, ui) {
   const extra = (d.listModels ?? []).filter(m => used.has(m.id) && !field.some(f => f.id === m.id));
   const ms = [...field, ...extra].map(m => withOlderLabel(m, t('mfd.olderBadge')));
   const rows = ms.map(m => ({m, tokens: used.get(m.id)?.tokens ?? null}));
+  // D541/D637: a model the history ranks as used is listed even with no ModelPlan score ("未评分") or no catalogue entry ("未收录"): its
+  // tokens count, it gets no ability bar and no ★. The row sits among the scored ones by the page range's tokens.
+  // D391: a scored model that is not in the listed set belongs to a subscription outside the scope or unticked; no model view shows it.
+  const known = new Set(d.knownIds ?? []), seen = new Set([...rows.map(r => r.m.id), ...(d.scoredIds ?? [])]);
+  const unscored = [];
+  for (const r of ranking?.top ?? []) {
+    const name = String(r.name ?? '').replace(/[^A-Za-z0-9 .\-()]/g, '').slice(0, 48).trim();
+    if (!name || seen.has(r.name) || !(r.tokens > 0)) continue;
+    seen.add(r.name);
+    unscored.push({m: {id: r.name, name, short: name, rec: '', e: [], unscored: true, unlisted: !known.has(r.name)}, tokens: r.tokens});
+  }
   // C8 (owner 11-29): the one shared order (7-day tokens, then ability, src/model-order.ts) is the order of `listModels`, the HUD
   // list's models; the rows follow it whatever range the page shows (the share column still follows the page range).
   const rank = new Map((d.listModels ?? []).map((m, i) => [m.id, i]));
   rows.sort((a, b) => (rank.get(a.m.id) ?? Infinity) - (rank.get(b.m.id) ?? Infinity));
+  for (const u of unscored) {
+    const at = rows.findIndex(r => (r.tokens ?? 0) < u.tokens);
+    rows.splice(at < 0 ? rows.length : at, 0, u);
+  }
   // b8-owner-77/78: the share's whole is the window's named-model tokens (model-card.ts cardTotal), the fader card's own denominator.
   const listed = rows.reduce((sum, r) => sum + (r.tokens ?? 0), 0), total = Math.max(listed, ranking?.tokens ?? 0);
   return {rows, total, hasUsage: rows.some(r => r.tokens != null)};
@@ -52,7 +67,9 @@ const asLabel = e => (e ? LABEL[String(e).toLowerCase()] ?? String(e) : null);
 export const currentLabel = (d, ui, m) => asLabel(currentOf(d, ui, m.id)?.effort ?? (d.models ?? []).find(x => x.id === m.id)?.current ?? m.latestEffort ?? m.current);
 // The ★-effort row of a model's effort rows [label, ability, cost, ...]: its ability index and cost per task; null when unpublished.
 const numOrNull = v => (typeof v === 'number' && Number.isFinite(v) ? v : null);
-export const starRow = m => { const r = (m.e ?? []).find(x => x[0] === m.rec) ?? null; return {ability: numOrNull(r?.[1]), cost: numOrNull(r?.[2])}; };
+// D515 + D637: no ★ published: the highest published effort supplies the numbers (the website's effortFor); `label` names it.
+const topRow = m => (m.e ?? []).filter(x => numOrNull(x[1]) != null).reduce((b, x) => !b || x[1] > b[1] || (x[1] === b[1] && (x[2] ?? Infinity) < (b[2] ?? Infinity)) ? x : b, null);
+export const starRow = m => { const r = (m.e ?? []).find(x => x[0] === m.rec) ?? (m.rec ? null : topRow(m)); return {ability: numOrNull(r?.[1]), cost: numOrNull(r?.[2]), label: r?.[0] ?? null}; };
 // $/task as the website table: cents below $10, one decimal below $100.
 const taskCost = v => '$' + (v >= 100 ? Math.round(v) : v >= 10 ? v.toFixed(1) : v.toFixed(2));
 // b8-owner-22: 列表 | 图 as a visible segmented control on the page itself (the bottom key stays as the second way); the choice is kept for the session.
@@ -76,10 +93,10 @@ function list(d, ui) {
     const cur = currentLabel(d, ui, m), colour = m.accent || accounts.find(a => a.id === (m.accounts ?? [])[0])?.colour || 'var(--lcd-muted)';
     const idle = hasUsage && tokens == null, cost = costOf(d, ui)?.[m.id], s = stars[i], share = shareText(tokens, total);
     const aPct = s.ability != null && maxA > 0 ? Math.max(3, Math.round(s.ability / maxA * 100)) : 0, cPct = costFill(s.cost > 0 ? s.cost : null, lo, hi);
-    const tip = [m.name, cur && t('mfd.mdTipNow', {e: cur}), m.rec && '★' + m.rec, s.ability != null && t('mfd.mdTipAbility', {a: s.ability.toFixed(1)}), s.cost != null && t('mfd.mdTipCost', {c: taskCost(s.cost)}),
+    const tip = [m.name, m.unscored && t(m.unlisted ? 'fad.cardUnlisted' : 'mfd.mdTipUnscored'), cur && t('mfd.mdTipNow', {e: cur}), m.rec && '★' + m.rec, !m.rec && !m.unscored && s.ability != null && t('mfd.mdTipNoStar', {e: s.label}), s.ability != null && t('mfd.mdTipAbility', {a: s.ability.toFixed(1)}), s.cost != null && t('mfd.mdTipCost', {c: taskCost(s.cost)}),
       tokens != null && [t('mfd.mdTipUse', {r: rangeWord(ui), n: tokShort(tokens)}), cost != null && costText(cost)].filter(Boolean).join(' '), share !== '—' && tokens != null && share, s.cost != null && t('mfd.mdTipLog')].filter(Boolean).join(' · ');
     const bar = (cls, p) => `<i class="${cls}" aria-hidden="true">${p > 0 ? `<b data-p="${p}"></b>` : ''}</i>`;
-    return `<button type="button" class="md-row ${idle ? 'idle' : ''} ${ui.selModel === m.id ? 'sel' : ''}" data-mfd="model:${esc(m.id)}" data-model="${esc(m.id)}" aria-label="${esc(t('mfd.mdRowAria', {m: m.name}))}" title="${esc(tip)}"><i class="chip" data-v="${esc(colour)}"></i><span class="md-n"><b>${esc(m.short || m.name)}</b>${m.running ? `<i class="md-live" title="${esc(t('mfd.mdLive'))}"></i>` : ''}</span><span class="md-e">${m.rec ? `<i class="md-star">★${esc(m.rec)}</i>` : '—'}</span><b class="md-an">${s.ability == null ? '—' : s.ability.toFixed(1)}</b>${s.ability == null ? '<i class="md-ab"></i>' : bar('md-ab', aPct)}<b class="md-cn">${s.cost == null ? '—' : taskCost(s.cost)}</b>${s.cost == null ? '<i class="md-cb"></i>' : bar('md-cb', cPct)}<span class="md-s">${esc(share)}</span></button>`;
+    return `<button type="button" class="md-row ${idle ? 'idle' : ''} ${ui.selModel === m.id ? 'sel' : ''}" ${m.unlisted ? '' : `data-mfd="model:${esc(m.id)}" `}data-model="${esc(m.id)}" aria-label="${esc(t('mfd.mdRowAria', {m: m.name}))}" title="${esc(tip)}"><i class="chip" data-v="${esc(colour)}"></i><span class="md-n"><b>${esc(m.short || m.name)}</b>${m.unlisted ? ` <i class="md-tag">${esc(t('fad.cardUnlisted'))}</i>` : ''}${m.running ? `<i class="md-live" title="${esc(t('mfd.mdLive'))}"></i>` : ''}</span><span class="md-e">${m.rec ? `<i class="md-star">★${esc(m.rec)}</i>` : '—'}</span><b class="md-an">${m.unscored ? esc(t('mfd.mdUnscored')) : s.ability == null ? '—' : s.ability.toFixed(1)}</b>${s.ability == null ? '<i class="md-ab"></i>' : bar('md-ab', aPct)}<b class="md-cn">${s.cost == null ? '—' : taskCost(s.cost)}</b>${s.cost == null ? '<i class="md-cb"></i>' : bar('md-cb', cPct)}<span class="md-s">${esc(share)}</span></button>`;
   }).join('');
   const title = hasUsage ? esc(t('mfd.mdTitleUsed', {r: rangeWord(ui), n: inUse})) + totalCost(d, ui) : esc(t('mfd.mdTitle', {r: rangeWord(ui), n: rows.length})) + totalCost(d, ui);
   return `${titleLine(title, 'list')}<div class="md-list" data-usage="${hasUsage}">${head}${body}</div>${footer(ui, rows[0].m.id)}`;

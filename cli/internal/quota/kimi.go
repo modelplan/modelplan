@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"io"
 	"math"
@@ -24,7 +23,7 @@ import (
 // Original implementation. The legacy explicit-key route is separate from the
 // consent-admitted, China-only saved-login route below; neither refreshes auth.
 var kimiHosts = map[string]string{"china": "https://api.kimi.com", "international": "https://api.kimi.ai"}
-var kimiReader = &nativeReader{Name: "Kimi Code", Regions: []string{"china", "international"}, KeyEnv: "KIMI_CODE_API_KEY", Fetch: fetchKimi, Managed: collectKimiLogin, Profiles: kimiLoginProfiles, Budget: &nativeReadBudget{Due: kimiBudgetDue, Reserve: kimiReserve, Finish: kimiFinish}, LoginFiles: kimiLoginFiles}
+var kimiReader = &nativeReader{Name: "Kimi Code", Regions: []string{"china", "international"}, KeyEnv: "KIMI_CODE_API_KEY", Fetch: fetchKimi, Managed: collectKimiLogin, Profiles: kimiLoginProfiles, BudgetPath: kimiBudgetPath, LoginFiles: kimiLoginFiles}
 
 func kimiLoginFiles(profile ReaderProfile) []string {
 	return []string{filepath.Join(profile.Root, "credentials", "kimi-code.json")}
@@ -216,34 +215,9 @@ func kimiLoginProfiles() []ReaderProfile {
 	return []ReaderProfile{{Root: root}}
 }
 
-type kimiAttempt struct {
-	SchemaVersion int       `json:"schemaVersion"`
-	Next          time.Time `json:"nextAttemptAt"`
-}
-
 func kimiBudgetPath(cache string) string {
 	return filepath.Join(cache, "observed", "kimi-attempt-v1.json")
 }
-func kimiBudgetDue(cache string, now time.Time) bool {
-	b, status := readBounded(kimiBudgetPath(cache), 4096)
-	if status == "missing" {
-		return true
-	}
-	var s kimiAttempt
-	return status == "" && json.Unmarshal(b, &s) == nil && s.SchemaVersion == 1 && !now.Before(s.Next)
-}
-func kimiFinish(cache string, next time.Time) error {
-	path := kimiBudgetPath(cache)
-	if os.MkdirAll(filepath.Dir(path), 0o700) != nil {
-		return errors.New("Kimi usage budget unavailable")
-	}
-	b, _ := json.Marshal(kimiAttempt{SchemaVersion: 1, Next: next.UTC()})
-	if writeAtomic(path, append(b, '\n')) != nil {
-		return errors.New("Kimi usage budget unavailable")
-	}
-	return nil
-}
-func kimiReserve(cache string, now time.Time) error { return kimiFinish(cache, now.Add(5*time.Minute)) }
 
 func collectKimiLogin(ctx context.Context, c *http.Client, r readerContext) readerOutcome {
 	c = accountReadClient(consent.ScopeKimiAccountUsageSavedLogin, c)

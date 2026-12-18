@@ -22,7 +22,7 @@ public struct DockPluginRing: Equatable, Sendable {
     public var animates: Bool
     public var cardRows: [DockCardRow]
     public var cardFooter: String
-    /// The card's cockpit entry label (D371 B4e: "在驾驶舱查看"; the footer row opens the plugin's big screen); empty = none.
+    /// The card's full panel entry label (D371 B4e: "在完整面板查看"; the footer row opens the plugin's big screen); empty = none.
     public var cardAction: String
     /// D371 B4e: the card header's right-hand text (the sampling cadence, "每 10 秒"); empty = none.
     public var cardSource: String

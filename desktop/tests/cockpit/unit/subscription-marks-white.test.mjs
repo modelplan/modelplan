@@ -8,7 +8,7 @@ import {readFileSync} from 'node:fs';
 
 const root=new URL('../../../cockpit/',import.meta.url);
 const css=readFileSync(new URL('web/cockpit.css',root),'utf8');
-const engine=readFileSync(new URL('src/prototype-engine.ts',root),'utf8');
+const engine=readFileSync(new URL('src/skins/rocket/prototype-engine.ts',root),'utf8');
 
 test('every subscription key shows the vendor\'s white mark or a white monogram',async()=>{
  // Every key mark image, whatever its file, is drawn as white coverage at night and as the white marks' dark ink by day.

@@ -38,6 +38,8 @@ test('CKP-MFD-24 a scoped subscription shows no plan-details link, in either lan
 // The Effort page itself needs publication data; this presses the exact links its render emits.
 test('CKP-MFD-24 the recommendation links reach native as typed pages',async({page})=>{
  await open(page);
+ // D667: the links live on the 模型 page, which has no display bar (its 列表 | 图 is in its title line); the overview's bar would cover them.
+ await page.locator('[data-mfd="page:tune"]').click();
  await page.evaluate(async()=>{const {secondaryLink,methodologyUrl,modelUrl,websiteWords}=await import('/study/rocket-r1/mfd-pages/public-helpers.js');
   const words=websiteWords('en'),host=document.createElement('span');host.className='tune-links';
   host.innerHTML=secondaryLink(methodologyUrl('effort-ladder'),words.how)+secondaryLink(modelUrl('gpt-6.1-sol'),words.compare)+'<a class="website-link" href="https://example.com/plans?seller=x">x</a>';

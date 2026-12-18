@@ -1,1 +1,0 @@
-The Resources column radar now matches the approved D548 drawing: each ring ends in a round bright head with a faint halo and a seamless afterglow fading from 100 % to 15 % (no more stripes), the rings are thinner with wider gaps, the centre arrow glyph is replaced by a small pivot dot, and the sweep line is drawn over the rings so it can be seen.

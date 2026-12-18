@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: MIT
+import { nameHTML } from '../label.js';
+import { teModelWords } from '../../../strings/te/models.js';
+import { compare } from '../overlays/comparison.js';
+import { modelMap } from '../models.js';
+import type { ModelsPage } from '../page.js';
+import { pageHeading } from '../page.js';
+import { escapeHTML as html } from '../tape.js';
+
+export function createModelsPage(): ModelsPage {
+  let wireframe = false;
+  return {
+    id: 'models',
+    get wireframe() { return wireframe; },
+    render(c, v) {
+      const words = teModelWords[v.appearance.locale];
+      // Nothing subscribed (or still reading): there is nothing to compare, so the lower half is the Quota page's own block
+      // (the empty state, or the waiting line), the upper half is blank and the title carries no legend or hint.
+      if (v.rows.length === 0) {
+        return { top: '', lower: c.pages.list[0].render(c, v)?.lower ?? '', labels: '', showsFailed: true,
+          heading: pageHeading(c, v), header: marker => marker };
+      }
+      const map = modelMap([...v.models], v.modelKey, v.preview, wireframe, v.appearance.locale);
+      const key = v.modelKey;
+      const unscored = !!key && key.model.efforts.length === 0;
+      const lower = !key ? '' : !unscored ? compare(c, key, true, map.hint) :
+        `<h2>${nameHTML(key.model.name)}</h2><p>${html(words.noScores)}</p>`;
+      return {
+        top: map.html, lower, labels: '', showsFailed: true,
+        heading: pageHeading(c, v, map.wireframe ? words.view3D : undefined),
+        header: marker => `<span class="te-map-header">${map.legend ? `<small>${map.legend}</small>` : ''}</span>${marker}`,
+      };
+    },
+    onReselect() { wireframe = !wireframe; },
+    onLeave() { wireframe = false; },
+    clear() { wireframe = false; },
+  };
+}

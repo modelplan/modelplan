@@ -1,1 +1,0 @@
-The menu-bar menu no longer shows "Couldn't read" for a detected tool that has never produced a good reading on this Mac (for example Kiro before its first read); that problem appears only in Settings. Once a tool has had a good reading in this session, a later failure still shows in the menu as before. Forgetting data clears the memory.

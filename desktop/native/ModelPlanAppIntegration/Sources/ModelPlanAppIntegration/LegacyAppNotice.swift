@@ -16,18 +16,13 @@ import ModelPlanSettings
     /// The running app's own name comes from the system, so this build carries no old product name.
     public static func message(legacyName: String?, language: SettingsLanguage) -> Message {
         let name = legacyName.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
-        switch language {
-        case .chinese:
-            let old = name.map { "旧版应用“\($0)”" } ?? "旧版 ModelPlan 应用"
-            return .init(title: "请退出并删除旧版应用",
-                         body: "\(old)仍在运行。ModelPlan 现在是一个应用，设置和记录已保留。请退出旧版、把它移到废纸篓，"
-                             + "并在“系统设置 › 通用 › 登录项”里删掉它的条目。")
-        case .english:
-            let old = name.map { "The older app “\($0)”" } ?? "An older ModelPlan app"
-            return .init(title: "Quit and delete the older app",
-                         body: "\(old) is still running. ModelPlan is now one app, and your settings and history are kept. "
-                             + "Quit the older app, move it to the Trash and remove its entry in System Settings › General › Login Items.")
-        }
+        let old = name.map { SettingsText("The older app “\($0)”", "旧版“\($0)”") }
+            ?? SettingsText("An older ModelPlan app", "旧版 ModelPlan 应用")
+        let title = SettingsText("Quit and delete the old app", "请退出并删除旧版应用")
+        let body = SettingsText(
+            "\(old.english) is still running. ModelPlan is now one app. Your settings and history are kept.\n\nQuit the older app, move it to the Trash and remove its entry in System Settings › General › Login Items.",
+            "\(old.chinese)仍在运行。ModelPlan 现在是一个应用，设置和记录都已保留。\n\n请退出旧版、移到废纸篓，并在 系统设置 › 通用 › 登录项 里删掉它。")
+        return .init(title: title.value(language), body: body.value(language))
     }
 
     /// Names of running pre-rename apps; injectable so the decision is testable without the window server.
@@ -43,6 +38,7 @@ import ModelPlanSettings
         let language = language ?? SettingsLanguage.resolve(preferredLanguages: Locale.preferredLanguages)
         let text = message(legacyName: first, language: language)
         let alert = NSAlert()
+        alert.icon = NSApplication.shared.applicationIconImage
         alert.messageText = text.title
         alert.informativeText = text.body
         alert.alertStyle = .informational

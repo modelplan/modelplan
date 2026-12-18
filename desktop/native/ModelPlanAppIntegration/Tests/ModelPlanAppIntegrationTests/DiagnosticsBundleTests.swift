@@ -117,6 +117,26 @@ final class DiagnosticsBundleTests: XCTestCase {
         return walker.compactMap { $0 as? URL }.compactMap { try? String(contentsOf: $0, encoding: .utf8) }.joined(separator: "\n")
     }
 
+    func testQuotaRefreshExportKeepsOnlyReviewedFacts() throws {
+        let raw = """
+        {"readers":[
+          {"provider":"zai","refresh":{"source":"saved-login","dispatched":true,"result":"http_403","token":"private-key"}},
+          {"provider":"zai","refresh":{"source":"detected-key","dispatched":null,"result":"timeout"}},
+          {"provider":"zai","refresh":{"source":"/home/synthetic-user","dispatched":"private-key","result":"other-secret"}}
+        ]}
+        """
+        let output = try XCTUnwrap(DiagnosticsBundleFilter.doctor(raw))
+        let document = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(output.utf8)) as? [String: Any])
+        let readers = try XCTUnwrap(document["readers"] as? [[String: Any]])
+        let first = try XCTUnwrap(readers[0]["refresh"] as? [String: Any])
+        XCTAssertEqual(first["source"] as? String, "saved-login")
+        XCTAssertEqual(first["result"] as? String, "http_403")
+        XCTAssertEqual(first["dispatched"] as? Bool, true)
+        let second = try XCTUnwrap(readers[1]["refresh"] as? [String: Any])
+        XCTAssertTrue(second["dispatched"] is NSNull)
+        XCTAssertFalse(output.contains("private-key") || output.contains("synthetic-user") || output.contains("other-secret"))
+    }
+
     func testStagedBundleHoldsTheExpectedFilesAndNoSecrets() throws {
         let staged = try folder("diagnostics-staged").appendingPathComponent("ModelPlan-diagnostics-test")
         let files = try DiagnosticsBundle.stage(try inputs(helper: try doctorHelper(),
@@ -251,6 +271,71 @@ final class DiagnosticsBundleTests: XCTestCase {
         let text = try allText(unpacked)
         XCTAssertTrue(text.contains("EXC_CRASH"), "the crash report itself is kept")
         for secret in secrets { XCTAssertFalse(text.contains(secret), "\(secret) reached the archive") }
+    }
+
+    func testMissingStagedZipLeavesExistingArchiveInPlace() throws {
+        let source = try folder(), output = try folder()
+        let destination = output.appendingPathComponent("saved.zip")
+        let saved = Data("saved diagnostics".utf8), replacement = Data("new diagnostics".utf8)
+        try saved.write(to: destination)
+
+        // Simulate the missing partial from an overlapping export after the compressor reports success.
+        XCTAssertThrowsError(try DiagnosticsBundle.zip(source, to: destination) { _, _ in })
+        guard FileManager.default.fileExists(atPath: destination.path) else {
+            return XCTFail("A failed replacement deleted the saved archive")
+        }
+        XCTAssertEqual(try Data(contentsOf: destination), saved)
+        try DiagnosticsBundle.zip(source, to: destination) { _, partial in
+            XCTAssertNotEqual(partial, destination)
+            try replacement.write(to: partial)
+            XCTAssertEqual(try Data(contentsOf: destination), saved)
+        }
+        XCTAssertEqual(try Data(contentsOf: destination), replacement)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: output.path), [destination.lastPathComponent])
+    }
+
+    func testOverlappingDiagnosticsWritesSerializeAndReplaceTheArchive() throws {
+        let source = try folder(), output = try folder()
+        let destination = output.appendingPathComponent("saved.zip")
+        let saved = Data("saved diagnostics".utf8), first = Data("first archive".utf8), second = Data("second archive".utf8)
+        try saved.write(to: destination)
+
+        let firstStaged = DispatchSemaphore(value: 0), finishFirst = DispatchSemaphore(value: 0)
+        let secondStarted = DispatchSemaphore(value: 0), secondEntered = DispatchSemaphore(value: 0)
+        let secondFinished = DispatchSemaphore(value: 0), exports = DispatchGroup()
+        let queue = DispatchQueue(label: "diagnostics-test-writers", attributes: .concurrent)
+        defer {
+            finishFirst.signal()
+            _ = exports.wait(timeout: .now() + 10)
+        }
+        queue.async(group: exports) {
+            do {
+                try DiagnosticsBundle.zip(source, to: destination) { _, partial in
+                    try first.write(to: partial)
+                    firstStaged.signal()
+                    guard finishFirst.wait(timeout: .now() + 10) == .success else { throw CocoaError(.fileWriteUnknown) }
+                }
+            } catch { XCTFail("First export failed: \(error)") }
+        }
+        guard firstStaged.wait(timeout: .now() + 5) == .success else { return XCTFail("First export never staged") }
+        queue.async(group: exports) {
+            secondStarted.signal()
+            defer { secondFinished.signal() }
+            do {
+                try DiagnosticsBundle.zip(source, to: destination) { _, partial in
+                    secondEntered.signal()
+                    XCTAssertEqual(try Data(contentsOf: destination), first)
+                    try second.write(to: partial)
+                }
+            } catch { XCTFail("Second export failed: \(error)") }
+        }
+        guard secondStarted.wait(timeout: .now() + 5) == .success else { return XCTFail("Second export never attempted") }
+        let entered = secondEntered.wait(timeout: .now() + 1)
+        XCTAssertEqual(entered, .timedOut, "The second writer must wait until the first publishes")
+        if entered == .success { _ = secondFinished.wait(timeout: .now() + 5) }
+        finishFirst.signal()
+        guard exports.wait(timeout: .now() + 10) == .success else { return XCTFail("Exports did not finish") }
+        XCTAssertEqual(try Data(contentsOf: destination), second)
     }
 
     /// macrev2-963-2: a helper that closes stdout and stays alive is stopped at the deadline; export goes on.

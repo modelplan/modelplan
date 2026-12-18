@@ -124,4 +124,9 @@ final class FeatureTourTests: XCTestCase {
         XCTAssertEqual(TourText.bubble(.portholeAndModelMap).circles.count, 2)
         XCTAssertFalse(TourText.bubble(.portholeAndModelMap).body.chinese.contains("3D"), "Before D631 the last sentence is dropped")
     }
+    func testD653TourStepThreeCallsTheViewModelFleet() {
+        let body = TourText.bubble(.portholeAndModelMap).body
+        XCTAssertTrue(body.chinese.contains("模型舰队")); XCTAssertTrue(body.english.contains("Model Fleet"))
+        XCTAssertFalse(body.chinese.contains("星图")); XCTAssertFalse(body.english.contains("Model Map"))
+    }
 }

@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: MIT
+// The product audit's invariants (D863): what must hold on every screen of the TE skin, whatever the data. The method is the prototype audit's
+// (proto-audit-1215/findings.md): render every state, assert rules instead of looking. snapshot() is the only code that runs in the page; judge() is
+// pure, so the rules are unit-tested without a browser.
+
+/** Runs in the page. Returns plain facts about the rendered deck or Glance. */
+export function snapshot() {
+  const root = document.querySelector('[data-role=te-deck]');
+  const screen = root.querySelector('[data-role=te-screen]');
+  const out = {};
+  // ids: unique, and every reference resolves in the rendered document
+  const seen = new Set(); out.dupIds = [];
+  for (const el of document.querySelectorAll('[id]')) { if (seen.has(el.id)) out.dupIds.push(el.id); else seen.add(el.id); }
+  const refs = new Set();
+  for (const el of document.querySelectorAll('*')) for (const a of el.attributes) {
+    for (const m of a.value.matchAll(/url\(\s*['"]?#([^)'"\s]+)/g)) refs.add(m[1]);
+    if ((a.name === 'href' || a.name === 'xlink:href') && a.value.length > 1 && a.value.startsWith('#')) refs.add(a.value.slice(1));
+  }
+  out.unresolved = [...refs].filter(id => !seen.has(id));
+  // text clipped at the LCD edge, or cut by an element that hides its overflow
+  const box = screen.getBoundingClientRect(), clipped = [];
+  const walker = document.createTreeWalker(screen, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const text = node.textContent.replace(/\s+/g, ' ').trim();
+    if (!text) continue;
+    const owner = node.parentElement, style = getComputedStyle(owner);
+    if (style.visibility === 'hidden' || style.display === 'none' || +style.opacity === 0) continue;
+    const range = document.createRange(); range.selectNodeContents(node);
+    // A bounded name is deliberately ellipsized only when its full text is also the hover title.
+    const boundedName = owner.classList.contains('te-name') && style.textOverflow === 'ellipsis' &&
+      style.overflowX === 'hidden' && owner.title === owner.textContent &&
+      !owner.closest('[aria-hidden="true"], [inert]');
+    const nameBox = boundedName ? owner.getBoundingClientRect() : null;
+    const rects = [...range.getClientRects()].filter(r => r.width > 0 && r.height > 0).map(r => nameBox ? {
+      left: Math.max(r.left, nameBox.left), right: Math.min(r.right, nameBox.right), top: r.top, bottom: r.bottom,
+    } : r);
+    if (!rects.length) continue;
+    let scroller = false;
+    for (let el = owner; el && el !== screen.parentElement; el = el.parentElement) {
+      const s = getComputedStyle(el);
+      if (/(auto|scroll)/.test(s.overflowY + s.overflowX) && el !== screen) scroller = true;
+    }
+    const outside = rects.some(r => r.right > box.right + 1 || r.left < box.left - 1 || (!scroller && (r.bottom > box.bottom + 1 || r.top < box.top - 1)));
+    let cut = false;
+    for (let el = owner; el && el !== screen.parentElement; el = el.parentElement) {
+      const s = getComputedStyle(el);
+      if (boundedName && el === owner) continue;
+      if (el.scrollWidth > el.clientWidth + 1 && /(hidden|clip)/.test(s.overflowX) && el.clientWidth > 0) { cut = true; break; }
+    }
+    if (outside || cut) clipped.push((outside ? 'outside: ' : 'cut: ') + text.slice(0, 48) + ' [' + owner.tagName.toLowerCase() + (owner.className && typeof owner.className === 'string' ? '.' + owner.className.split(' ')[0] : '') + ']');
+  }
+  out.clipped = [...new Set(clipped)];
+  // logos
+  out.images = [...root.querySelectorAll('img')].map(img => ({ path: new URL(img.src, location.href).pathname, loaded: img.complete && img.naturalWidth > 0 }));
+  out.backgrounds = [...root.querySelectorAll('*')].flatMap(el => [...getComputedStyle(el).backgroundImage.matchAll(/url\("?([^")]+)"?\)/g)].map(m => m[1]))
+    .filter(url => !url.startsWith('data:'));
+  // tape lanes: whose, and what each draws
+  out.lanes = [...root.querySelectorAll('.te-tape-lane')].map(lane => ({
+    label: lane.firstElementChild?.getAttribute('title') ?? '',
+    classes: [...new Set([...lane.querySelectorAll('.te-tape-track [class]')].map(e => e.getAttribute('class')))],
+  }));
+  out.readings = root.querySelectorAll('[data-reading]').length;
+  out.modelKeys = [...root.querySelectorAll('[data-role=te-model-key]')].filter(b => !b.disabled).map(b => b.title || b.getAttribute('aria-label') || '?');
+  out.usageBars = root.querySelectorAll('[data-role=te-usage-bar]').length;
+  out.gaps = root.querySelectorAll('[data-role=te-gap-reset]').length;
+  out.text = screen.innerText.replace(/\s+/g, ' ');
+  out.attrText = [...screen.querySelectorAll('[title],[aria-label],[data-tip]')].map(e => [e.title, e.getAttribute('aria-label'), e.dataset.tip].filter(Boolean).join(' ')).join(' | ');
+  // a legend only for something drawn
+  out.legend = [...screen.querySelectorAll('.te-map-header small')].map(e => e.textContent.trim()).filter(Boolean);
+  out.points = screen.querySelectorAll('[data-role=te-recommended-point],[data-role=te-preview-point],[data-role=te-frontier] *,[data-role=te-effort-map] circle,[data-role=te-effort-map] [data-model]').length;
+  return out;
+}
+
+export const INVARIANTS = [
+  ['consent-no-leak', 'no data of an unconsented subscription on any page'],
+  ['consent-no-usable-span', 'an unconsented subscription never gets a usable span, forecast or recovery'],
+  ['unreadable-no-usable-span', 'a failed read never yields a usable span'],
+  ['unreadable-no-forecast', 'a failed read never yields a forecast, recovery, peak or notice'],
+  ['unknown-reset-no-recovery', 'an unknown reset never draws a recovery'],
+  ['api-no-reset', 'a pay-as-you-go key has no reset to draw'],
+  ['no-subscription-no-data', 'with no subscription nothing shows a reading, model or usage'],
+  ['ids-unique', 'no duplicate ids'],
+  ['refs-resolve', 'every url(#id) and href="#id" resolves in the rendered DOM'],
+  ['legend-drawn', 'a legend entry only when the thing is drawn'],
+  ['no-clipped-text', 'no text clipped at the LCD edge'],
+  ['logos-library-only', 'logos only from the library, and they load'],
+  ['no-console-errors', 'no console errors or uncaught exceptions'],
+  ['no-bad-text', 'no NaN, undefined, Infinity or null on screen'],
+  ['peak-only-confirmed', 'a peak band only on a row with a confirmed peak'],
+  ['peak-drawn', 'a confirmed peak inside the range is drawn'],
+].map(([id, rule]) => ({ id, rule }));
+
+const USABLE = ['te-tape-available', 'te-tape-metered', 'te-tape-forecast'];
+const RECOVERY = ['te-tape-reset', 'te-tape-retained-reset', 'te-tape-gap', 'te-tape-peak', 'te-tape-announced', 'te-tape-glance-announced', 'te-tape-glance-confirmed', ...USABLE];
+const has = (classes, wanted) => classes.filter(c => wanted.includes(c));
+
+/**
+ * ctx: { scenario, view: {kind, page, scope, selected}, who: {failed, consent, unknownReset, api, peak, rows} (row names in the shown language),
+ *        errors, brandFiles (Set of file names), expect: {consentCanary, noData, peakDrawn} }
+ * Returns [{ invariant, detail }].
+ */
+export function judge(s, ctx) {
+  const v = [], add = (invariant, detail) => v.push({ invariant, detail });
+  const { who } = ctx;
+  const owner = lane => ctx.view.selected ?? lane.label;
+  for (const lane of s.lanes) {
+    const name = owner(lane);
+    if (who.consent.includes(name)) for (const c of has(lane.classes, RECOVERY)) add('consent-no-usable-span', name + ' draws ' + c);
+    if (who.failed.includes(name)) {
+      for (const c of has(lane.classes, USABLE)) add('unreadable-no-usable-span', name + ' draws ' + c);
+      for (const c of has(lane.classes, RECOVERY.filter(x => !USABLE.includes(x)))) add('unreadable-no-forecast', name + ' draws ' + c);
+    }
+    if (who.unknownReset.includes(name)) for (const c of has(lane.classes, ['te-tape-reset', 'te-tape-retained-reset', 'te-tape-available', 'te-tape-forecast'])) add('unknown-reset-no-recovery', name + ' draws ' + c);
+    if (who.api.includes(name)) for (const c of has(lane.classes, ['te-tape-reset', 'te-tape-retained-reset'])) add('api-no-reset', name + ' draws ' + c);
+    if (lane.classes.includes('te-tape-peak') && !who.peak.includes(name)) add('peak-only-confirmed', name + ' draws a peak with none confirmed');
+  }
+  if (ctx.expect.peakDrawn && ctx.view.kind === 'deck' && ctx.view.page === 0 && ctx.view.range !== '30d') {
+    // The expected owners come from the wire data, not from the lanes: a lane that is missing altogether is as wrong as one without its band.
+    for (const name of who.peak.filter(n => !ctx.view.selected || n === ctx.view.selected)) {
+      const lanes = s.lanes.filter(l => owner(l) === name);
+      if (!lanes.some(l => l.classes.includes('te-tape-peak'))) add('peak-drawn', name + (lanes.length ? ' has a confirmed peak inside the range and no band' : ' has a confirmed peak inside the range and no lane'));
+    }
+  }
+  if (who.unknownReset.length && s.gaps && ctx.view.scope !== 'all' && who.unknownReset.includes(ctx.view.selected)) add('unknown-reset-no-recovery', 'a recovery readout is shown for ' + ctx.view.selected);
+  if (ctx.expect.consentCanary) {
+    for (const [where, text] of [['screen', s.text], ['labels', s.attrText]]) if (text.includes(ctx.expect.consentCanary)) add('consent-no-leak', 'the canary project of an unconsented subscription is in the ' + where);
+  }
+  if (ctx.expect.noData) {
+    if (s.readings) add(ctx.expect.noData, s.readings + ' readings drawn');
+    if (s.modelKeys.length) add(ctx.expect.noData, 'model keys enabled: ' + s.modelKeys.join(', '));
+    if (s.usageBars) add(ctx.expect.noData, s.usageBars + ' usage bars drawn');
+    for (const lane of s.lanes) if (has(lane.classes, RECOVERY).length) add(ctx.expect.noData, 'lane ' + lane.label + ' draws ' + has(lane.classes, RECOVERY).join(' '));
+  }
+  for (const id of s.dupIds) add('ids-unique', 'duplicate id ' + id);
+  for (const id of s.unresolved) add('refs-resolve', 'unresolved reference #' + id);
+  if (s.legend.length && !s.points) add('legend-drawn', 'legend "' + s.legend[0] + '" with nothing drawn');
+  for (const c of s.clipped) add('no-clipped-text', c);
+  for (const img of s.images) if (!/^\/assets\/brands\/[a-z0-9-]+\.(svg|png)$/.test(img.path) || !ctx.brandFiles.has(img.path.split('/').pop()) || !img.loaded) add('logos-library-only', img.path + (img.loaded ? '' : ' did not load'));
+  // The ringed mark of the Deck and Glance headers is a library file drawn as a CSS background (D878).
+  for (const url of s.backgrounds) if (!/\/assets\/te\/logo\/ring-(silver|black)-ink-(24|32)\.svg$/.test(url)) add('logos-library-only', 'background image ' + url);
+  for (const e of ctx.errors) add('no-console-errors', e);
+  const bad = s.text.match(/\b(NaN|undefined|Infinity|null)\b/);
+  if (bad) add('no-bad-text', '"' + bad[0] + '" in: ' + s.text.slice(Math.max(0, bad.index - 30), bad.index + 30));
+  return v;
+}
+
+/** Row names of each kind, read from the wire data, in the shown language. */
+export function whoIs(data, lang) {
+  const name = row => row.name[lang === 'zh' ? 'zh' : 'en'];
+  const rows = data.projection.rows, out = { rows: rows.map(name), failed: [], consent: [], unknownReset: [], api: [], peak: [] };
+  for (const row of rows) {
+    const account = row.accounts[0];
+    const consent = row.state === 'needs_consent' || row.consent === 'denied' || row.consent === 'unset';
+    if (consent) out.consent.push(name(row));
+    else if (['failed', 'needs_keychain', 'needs_action'].includes(row.state) || (account?.lastFailure && account.lastFailure.code !== 'ok')) out.failed.push(name(row));
+    if (account && !consent && account.windows.some(w => w.remainingPercent === 0 && !w.resetsAt)) out.unknownReset.push(name(row));
+    if (account?.kind === 'api') out.api.push(name(row));
+    if ((data.details?.peaks ?? []).some(p => p.rowId === row.id && p.status === 'confirmed')) out.peak.push(name(row));
+  }
+  return out;
+}

@@ -7,7 +7,7 @@ import ModelPlanSettings
 @_spi(DockResourceChecks) @testable import ModelPlanAppIntegration
 
 @MainActor final class OfficialDockEntryJourneyTests: XCTestCase {
-    func testNormalEmptyEntryUsesStudyQuestionMarkAndOpensSettings() async throws {
+    func testNormalEmptyEntryShowsAnAccessibleTileAndOpensSettings() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("official-dock-empty-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try SettingsStore(url: root.appendingPathComponent("settings.json"))
@@ -16,11 +16,8 @@ import ModelPlanSettings
         await app.prepare(); app.allowDockPresentation()
         let dock = app.composition.dock; defer { dock.close() }
         XCTAssertNil(dock.lastAppearanceError)
-        let skin = try XCTUnwrap(dock.dockView.presentedSkinForChecks)
-        let empty = try XCTUnwrap(skin.stations.first { $0.placeholderLabel != nil })
-        // G3-136 (WP-15): the empty station is an empty ring with the rocket mark, never a "?".
-        XCTAssertEqual(empty.placeholderLabel, ""); XCTAssertEqual(empty.emptyRing, true); XCTAssertNil(empty.overflowCount)
-        XCTAssertNotNil(empty.placeholderStyle); XCTAssertNotNil(dock.dockView.emptyStationRectForChecks)
+        XCTAssertNil(dock.dockView.presentedSkinForChecks)
+        XCTAssertNotNil(dock.dockView.emptyStationRectForChecks)
         let children = try XCTUnwrap(dock.dockView.accessibilityChildren() as? [NSAccessibilityElement])
         let element = try XCTUnwrap(children.first { $0.accessibilityIdentifier() == "dock.empty" })
         XCTAssertEqual(element.accessibilityLabel(), "No subscriptions found")
@@ -48,7 +45,7 @@ import ModelPlanSettings
         await app.prepare(); app.allowDockPresentation()
         let dock = app.composition.dock; defer { dock.close() }
         let view = dock.dockView
-        XCTAssertNil(view.presentedSkinForChecks, "neutral edition has no official skin")
+        XCTAssertNil(view.presentedSkinForChecks, "the TE widget uses no Rocket render recipe")
         let rect = try XCTUnwrap(view.emptyStationRectForChecks, "neutral empty station has a hit rect")
         XCTAssertGreaterThan(rect.width, 8); XCTAssertEqual(view.emptyStationAnchor, rect)
         let children = try XCTUnwrap(view.accessibilityChildren() as? [NSAccessibilityElement])

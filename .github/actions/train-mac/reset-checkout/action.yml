@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: MIT
+name: Reset the train checkout
+description: Clear changes and scratch left by the previous check on this hosted runner.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        git reset --hard "$GITHUB_SHA"
+        git clean -ffdx

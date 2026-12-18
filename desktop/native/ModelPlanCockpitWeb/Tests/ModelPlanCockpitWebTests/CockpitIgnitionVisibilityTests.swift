@@ -27,12 +27,13 @@ import XCTest
     try manifest.write(to: root.appendingPathComponent("bundle-manifest.json"))
     return try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest))
   }
-  private func page(session: CockpitShellSession? = nil, click: CGPoint?) throws -> CockpitWindowController {
+  private func page(session: CockpitShellSession? = nil, click: CGPoint?, target: CGRect? = nil) throws -> CockpitWindowController {
     _ = NSApplication.shared
     let context = try CockpitEngineContext(sessionID: UUID(), storeEpoch: "synthetic", generation: 1)
     let icon = self.icon
     let page = CockpitWindowController(bundle: try bundle(), context: context, appearance: .init(theme: .night, locale: .en, profile: .full),
-                                       shellSession: session ?? CockpitShellSession(), anchor: { icon }, openPoint: { click })
+                                       shellSession: session ?? CockpitShellSession(), anchor: { icon },
+                                       statusScreen: { target }, openPoint: { click })
     let displays = [a, b]
     page.screens = { displays }
     return page
@@ -142,29 +143,34 @@ import XCTest
 
   // MARK: two displays
 
-  /// G3-128 (owner, build 15; supersedes D204's "display pressed on"): attached, the cockpit belongs to the status
-  /// item's display, whichever display the ignition was pressed on. No icon: the display at the origin (the menu bar's).
-  func testAttachedScreenIsTheStatusItemsDisplay() {
-    XCTAssertEqual(CockpitScreenSelection.attachedScreen(anchor: icon, screens: [a, b]), a)
-    XCTAssertEqual(CockpitScreenSelection.attachedScreen(anchor: icon, screens: [b, a]), a, "not the main (key) display")
+  /// D627 (owner 12-08, supersedes G3-128): attached, the cockpit goes to the app's target display (the clicked icon's,
+  /// else the widget's), whichever display the icon was last laid out on and whichever display is main. Without a
+  /// target (no app) the icon's display; with neither, the first listed.
+  func testAttachedScreenIsTheTargetDisplay() {
     let iconOnB = CGRect(x: 3660, y: 1415, width: 28, height: 25)
-    XCTAssertEqual(CockpitScreenSelection.attachedScreen(anchor: iconOnB, screens: [a, b]), b, "the status item moved to B: B")
-    XCTAssertEqual(CockpitScreenSelection.attachedScreen(anchor: nil, screens: [b, a]), a,
-                   "no icon: the display at the origin carries the menu bar")
+    for order in [[a, b], [b, a]] {
+      XCTAssertEqual(CockpitScreenSelection.attachedScreen(target: b.frame, anchor: icon, screens: order), b, "the widget's B, the icon on A")
+      XCTAssertEqual(CockpitScreenSelection.attachedScreen(target: a.frame, anchor: iconOnB, screens: order), a, "the widget's A, the icon on B")
+      XCTAssertEqual(CockpitScreenSelection.attachedScreen(target: b.frame, anchor: nil, screens: order), b, "icon hidden: still the target")
+      XCTAssertEqual(CockpitScreenSelection.attachedScreen(target: nil, anchor: iconOnB, screens: order), b, "no target: the icon's display")
+    }
+    XCTAssertEqual(CockpitScreenSelection.attachedScreen(target: nil, anchor: nil, screens: [b, a]), b, "nothing known: the first listed")
   }
 
-  /// G3-128 (a): the ignition pressed on B opens the attached cockpit under the status item on A, and the rack hangs
-  /// from that real icon.
-  func testAttachedOpenFromTheSecondDisplayGoesUnderTheStatusItem() throws {
-    let page = try page(click: pressOnB)
+  /// D627 (2): the ignition pressed on B (the widget's display) opens the attached cockpit on B even though the icon
+  /// is reported on A: it drops from B's menu bar right edge, where the launch tower stands, not at B's top right.
+  func testAttachedOpenFromTheWidgetOnTheSecondDisplayStaysThere() throws {
+    let page = try page(click: pressOnB, target: b.frame)
     let (usable, anchor) = try XCTUnwrap(page.environment())
-    XCTAssertEqual(usable, a.visibleFrame, "the status item's display, not the display pressed on")
-    XCTAssertEqual(anchor, icon, "under the real status item")
+    XCTAssertEqual(usable, b.visibleFrame, "the widget's display, not the icon's")
+    XCTAssertEqual(anchor, CockpitShellLayout.menuBarEdgeAnchor(screen: b), "from B's menu bar edge")
     let placement = try XCTUnwrap(page.placement())
-    XCTAssertTrue(CockpitShellLayout.bodyContained(placement.frame, in: a.visibleFrame))
-    let attached = try XCTUnwrap(CockpitShellLayout.fit(usable: a.visibleFrame, anchor: icon, shutterClosed: false, screenWidth: a.frame.width))
-    XCTAssertEqual(placement.frame, attached.frame, "the same place the icon's own click opens at")
-    XCTAssertEqual(page.rackIcon(), icon, "the rack hangs from the status item")
+    XCTAssertTrue(CockpitShellLayout.bodyContained(placement.frame, in: b.visibleFrame))
+    XCTAssertEqual(page.rackIcon(), CockpitShellLayout.menuBarEdgeAnchor(screen: b), "the launch tower hangs from that edge")
+    // The same open with the widget on A: under the real icon there.
+    let home = try self.page(click: CGPoint(x: 300, y: 300), target: a.frame)
+    XCTAssertEqual(try XCTUnwrap(home.environment()).1, icon)
+    XCTAssertEqual(home.rackIcon(), icon)
   }
 
   /// Detached: its own display (the remembered place), wherever the ignition was pressed.

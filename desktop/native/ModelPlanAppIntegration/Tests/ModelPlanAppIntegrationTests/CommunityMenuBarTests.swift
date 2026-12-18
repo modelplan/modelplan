@@ -4,8 +4,11 @@ import CryptoKit
 import XCTest
 import ModelPlanCore
 import ModelPlanDock
+import ModelPlanEngineClient
+import ModelPlanEngineStore
 import ModelPlanShell
 import ModelPlanSettings
+import ModelPlanWire
 @testable import ModelPlanCommunityHost
 @testable import ModelPlanAppIntegration
 
@@ -86,6 +89,212 @@ import ModelPlanSettings
             to: resources.appendingPathComponent(CommunityMenuBarResources.bundleName))
         XCTAssertTrue(try XCTUnwrap(CommunityMenuBarResources.templateImage(appURL: app)).isTemplate)
     }
+    func testD676TEStatusTemplateHasSixteenPointNativeRepresentations() throws {
+        let location = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: location, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: location) }
+        for pixels in [16, 32] {
+            let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels,
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                bytesPerRow: 0, bitsPerPixel: 0))
+            rep.setColor(.black, atX: pixels / 2, y: pixels / 2)
+            let bytes = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+            try bytes.write(to: location.appendingPathComponent("menubar-mark-v2-\(pixels).png"))
+        }
+        let image = try XCTUnwrap(CommunityMenuBarResources.teTemplateImage(in: location))
+        XCTAssertTrue(image.isTemplate)
+        XCTAssertEqual(image.size, CGSize(width: 16, height: 16))
+        XCTAssertEqual(Set(image.representations.map(\.pixelsWide)), [16, 32])
+    }
+
+    func testD831UnreadDotRasterAtTwoTimesScale() throws {
+        let mark = NSImage(size: NSSize(width: 16, height: 16), flipped: true) { _ in
+            NSColor.black.setFill()
+            NSBezierPath(rect: CGRect(x: 4, y: 8, width: 4, height: 4)).fill()
+            return true
+        }
+        func raster(unread: Bool) throws -> NSBitmapImageRep {
+            let image = CommunityMenuBarResources.teStatusTemplate(mark: mark, barHeight: 24, unread: unread)
+            XCTAssertEqual(image.size, NSSize(width: 20, height: 24))
+            XCTAssertTrue(image.isTemplate)
+            let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 40, pixelsHigh: 48,
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                bytesPerRow: 0, bitsPerPixel: 0))
+            let context = try XCTUnwrap(NSGraphicsContext(bitmapImageRep: rep))
+            NSGraphicsContext.saveGraphicsState()
+            defer { NSGraphicsContext.restoreGraphicsState() }
+            NSGraphicsContext.current = context
+            context.cgContext.scaleBy(x: 2, y: 2)
+            image.draw(in: CGRect(x: 0, y: 0, width: 20, height: 24))
+            return rep
+        }
+        let unlit = try raster(unread: false), lit = try raster(unread: true)
+        var changed = Set<Int>()
+        for y in 0..<48 {
+            for x in 0..<40 where unlit.colorAt(x: x, y: y) != lit.colorAt(x: x, y: y) {
+                changed.insert(y * 40 + x)
+            }
+        }
+        // Lower right of the mark (mark top at 4 pt in a 24 pt bar): x 15..19 pt, y 16..20 pt.
+        XCTAssertEqual(changed.map { $0 % 40 }.min(), 30)
+        XCTAssertEqual(changed.map { $0 % 40 }.max(), 37)
+        XCTAssertEqual(changed.map { $0 / 40 }.min(), 32)
+        XCTAssertEqual(changed.map { $0 / 40 }.max(), 39)
+    }
+
+    /// The dot is 4 pt, on half points and inside the 20 pt item. Its distance to the real mark's ink (2.5 pt at the
+    /// closest, measured from the library SVG) is a property of the artwork, shown in the picture of the change.
+    func testD831UnreadDotRectIsLowerRightOnHalfPoints() {
+        for bar in [22, 23, 24] as [CGFloat] {
+            let markTop = (bar - 16) / 2
+            let rect = CommunityMenuBarResources.teStatusDotRect(markRect: CGRect(x: 0, y: markTop, width: 16, height: 16))
+            XCTAssertEqual(rect.size, CGSize(width: 4, height: 4))
+            XCTAssertEqual(rect.minX, 15)
+            XCTAssertEqual(markTop + 16 - rect.maxY, 0, "the bottom edge is level with the mark's bottom edge")
+            XCTAssertEqual(rect.minX * 2, (rect.minX * 2).rounded())
+            XCTAssertEqual(rect.minY * 2, (rect.minY * 2).rounded(), "half points: sharp at 2x")
+            XCTAssertLessThanOrEqual(rect.maxX, CommunityMenuBarResources.teStatusWidth, "nothing leaves the 20 pt item")
+            XCTAssertLessThanOrEqual(rect.maxY, bar)
+        }
+    }
+
+    /// P2-38: the dot is a template: system-tinted like the mark, so the light and the dark menu bar need no second
+    /// asset; the dot is opaque ink, at 2x the pixels x 30..37, y 32..39, and nothing else changes.
+    func testD831UnreadDotIsOpaqueTemplateInkInLightAndDarkMenuBar() throws {
+        let mark = NSImage(size: NSSize(width: 16, height: 16), flipped: true) { _ in
+            NSColor.black.setFill()
+            NSBezierPath(rect: CGRect(x: 2, y: 8, width: 4, height: 4)).fill()
+            return true
+        }
+        func raster(_ name: NSAppearance.Name) throws -> NSBitmapImageRep {
+            let image = CommunityMenuBarResources.teStatusTemplate(mark: mark, barHeight: 24, unread: true)
+            XCTAssertTrue(image.isTemplate)
+            let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 40, pixelsHigh: 48,
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                bytesPerRow: 0, bitsPerPixel: 0))
+            try XCTUnwrap(NSAppearance(named: name)).performAsCurrentDrawingAppearance {
+                let context = NSGraphicsContext(bitmapImageRep: rep)!
+                NSGraphicsContext.saveGraphicsState()
+                defer { NSGraphicsContext.restoreGraphicsState() }
+                NSGraphicsContext.current = context
+                context.cgContext.scaleBy(x: 2, y: 2)
+                image.draw(in: CGRect(x: 0, y: 0, width: 20, height: 24))
+            }
+            return rep
+        }
+        let light = try raster(.aqua), dark = try raster(.darkAqua)
+        for y in 0..<48 {
+            for x in 0..<40 {
+                XCTAssertEqual(light.colorAt(x: x, y: y), dark.colorAt(x: x, y: y), "the template carries no appearance of its own (\(x),\(y))")
+            }
+        }
+        let centre = try XCTUnwrap(light.colorAt(x: 34, y: 36)?.usingColorSpace(.deviceRGB))
+        XCTAssertEqual(centre.alphaComponent, 1, accuracy: 0.01)
+        XCTAssertEqual(centre.redComponent, 0, accuracy: 0.01, "the dot is the mark's ink, not orange or red")
+        XCTAssertEqual(light.colorAt(x: 29, y: 36)?.alphaComponent ?? 1, 0, accuracy: 0.01, "nothing left of the dot")
+        XCTAssertEqual(light.colorAt(x: 38, y: 36)?.alphaComponent ?? 1, 0, accuracy: 0.01, "nothing right of the dot")
+    }
+
+    /// P2-38 / P2-29: the engine's set is the only source; no set, an empty set and a rows frame without the field show no dot.
+    func testD831UnreadDotFollowsTheEngineSetOnly() throws {
+        XCTAssertFalse(EngineDockMenuApplication.teStatusUnread(nil, hidden: []))
+        XCTAssertFalse(EngineDockMenuApplication.teStatusUnread(try WireUnreadState(records: []), hidden: []))
+        let record = try WireUnreadRecord(id: String(repeating: "a", count: 32), source: "quota", subscriptionRef: String(repeating: "b", count: 16),
+            windowId: "weekly", severity: .warning, expiresAt: try WireTimestamp("2026-12-15T20:00:00Z"))
+        let arrival = try WireUnreadRecord(id: String(repeating: "c", count: 32), source: "quota",
+            subscriptionRef: record.subscriptionRef, windowId: "daily", severity: .critical, expiresAt: record.expiresAt)
+        let frames = [[record], [record, arrival], [arrival], []]
+        let dots = try frames.map { EngineDockMenuApplication.teStatusUnread(try WireUnreadState(records: $0), hidden: []) }
+        XCTAssertEqual(dots, [true, true, true, false])
+        let other = try WireUnreadRecord(id: String(repeating: "d", count: 32), source: "quota",
+            subscriptionRef: String(repeating: "e", count: 16), windowId: "weekly", severity: .warning, expiresAt: record.expiresAt)
+        let both = try WireUnreadState(records: [record, other])
+        XCTAssertTrue(EngineDockMenuApplication.teStatusUnread(both, hidden: [record.subscriptionRef]), "a visible record still lights it")
+        XCTAssertFalse(EngineDockMenuApplication.teStatusUnread(both, hidden: [record.subscriptionRef, other.subscriptionRef]))
+    }
+
+    /// #2004: TE Alerts lists no hidden subscription, so its record must not light a dot that nothing there can clear.
+    func testHiddenSubscriptionDoesNotLightTheMenuBarDot() async throws {
+        let profile = FileManager.default.temporaryDirectory.appendingPathComponent("menu-unread-" + UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: profile) }
+        let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json").standardizedFileURL
+        let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: Data(contentsOf: capture))
+        let ref = try XCTUnwrap(rows.projection.unread?.records.first?.subscriptionRef)
+        let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"),
+                applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true),
+            settingsStore: try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: ["en"]),
+            createsNativePanels: false, dockEnvironment: normalEntryTestEnvironment, edition: .official,
+            makeClient: { _, store in SettingsJourneyClient(store: store, rows: rows) }, activateSettings: {})
+        addTeardownBlock { @MainActor in app.removeStatusItem(); await app.composition.stop() }
+        await app.prepare(); await app.composition.start()
+        app.usesPackagedTEDeck = true
+        app.installStatusItem()
+        let deadline = ContinuousClock.now + .seconds(5)
+        while app.composition.store.snapshot.rows == nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertNotNil(app.composition.store.snapshot.rows)
+
+        /// The status button's image at 2x, so the dot's presence shows in the pixels.
+        func image() throws -> Data {
+            app.renderMenu()
+            let image = try XCTUnwrap(app.statusButtonForTesting?.image)
+            let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(image.size.width * 2),
+                pixelsHigh: Int(image.size.height * 2), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+            NSGraphicsContext.saveGraphicsState()
+            defer { NSGraphicsContext.restoreGraphicsState() }
+            let context = try XCTUnwrap(NSGraphicsContext(bitmapImageRep: rep))
+            NSGraphicsContext.current = context
+            context.cgContext.scaleBy(x: 2, y: 2)
+            image.draw(in: CGRect(origin: .zero, size: image.size))
+            return try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+        }
+        let editor = app.settingsHost.application.editor
+        let lit = try image()
+        _ = try await editor.commit(SettingsB21Edit.visible(ref, false))
+        let hidden = try image()
+        XCTAssertNotEqual(hidden, lit, "the only unread record belongs to a hidden subscription: no dot")
+        _ = try await editor.commit(SettingsB21Edit.visible(ref, true))
+        XCTAssertEqual(try image(), lit, "shown again, its unread record lights the dot again")
+    }
+
+    func testD831TEStatusMenuOrderAndShortcuts() {
+        let menu = DockStatusMenu(labels: [:], handlers: [:])
+        menu.replace(with: EngineDockMenuApplication.teStatusMenu(language: .english, deck: {},
+            glance: nil, close: nil, quotaBarShown: false, toggleQuotaBar: nil, reset: nil,
+            settings: {}, about: {}, help: nil, feedback: {}))
+        XCTAssertEqual(menu.menu.items.map { $0.isSeparatorItem ? "—" : $0.title }, [
+            "Open Full Panel", "Open Glance", "Close", "—", "Show Quota Bar", "Reset Position", "—",
+            "Settings…", "About ModelPlan", "Help…", "Send Feedback…", "—", "Quit ModelPlan",
+        ])
+        let shortcuts = menu.menu.items.filter { !$0.keyEquivalent.isEmpty }
+        XCTAssertEqual(shortcuts.map(\.keyEquivalent), ["\r", "w", ",", "q"])
+        XCTAssertTrue(shortcuts.allSatisfy { $0.keyEquivalentModifierMask == .command })
+        XCTAssertFalse(menu.menu.items[1].isEnabled)
+        XCTAssertFalse(menu.menu.items[2].isEnabled, "Close is disabled when all TE windows are closed")
+        XCTAssertEqual(menu.menu.items[4].state, .off)
+    }
+
+    func testD695_TEStatusMenuDispatchesCommandsAndShowsUpdateFirst() {
+        let menu = DockStatusMenu(labels: [:], handlers: [:])
+        var dispatches: [String] = []
+        menu.replace(with: EngineDockMenuApplication.teStatusMenu(language: .english,
+            deck: { dispatches.append("deck") }, glance: { dispatches.append("glance") },
+            close: { dispatches.append("close") }, quotaBarShown: true,
+            toggleQuotaBar: { dispatches.append("bar") }, reset: { dispatches.append("reset") },
+            settings: { dispatches.append("settings") }, about: { dispatches.append("about") },
+            help: { dispatches.append("help") }, feedback: { dispatches.append("feedback") },
+            update: .init(title: "New Version 1.0 Available…", action: { dispatches.append("update") })))
+        XCTAssertEqual(menu.menu.items.first?.title, "New Version 1.0 Available…")
+        XCTAssertTrue(menu.menu.items[1].isSeparatorItem)
+        XCTAssertEqual(menu.menu.items[6].state, .on)
+        for (index, item) in menu.menu.items.enumerated() where !item.isSeparatorItem && item.title != "Quit ModelPlan" {
+            XCTAssertTrue(item.isEnabled)
+            menu.menu.performActionForItem(at: index)
+        }
+        XCTAssertEqual(dispatches, ["update", "deck", "glance", "close", "bar", "reset", "settings", "about", "help", "feedback"])
+    }
+
     private var now: Date { try! WireInstant("2026-10-29T00:00:30Z").date }
     private func account(_ source: String, _ values: [Double]) -> [String: Any] {
         ["source": source, "observedAt": "2026-10-29T00:00:00Z", "windows": values.enumerated().map { index, value in

@@ -45,11 +45,22 @@
     "licenseFile": "desktop/official-visuals/LICENSE.md",
     "licenseText": "LICENSES/LicenseRef-ModelPlan-Visuals-1.0.txt",
     "binaries": {
-      "desktop/official-visuals/icons/AppIcon.icns": "0351d2a735b7091d52f0ca56809603a6383a6a44358918383b256793889f654f",
+      "desktop/official-visuals/te/logo/mark-key-ink-13.svg": "0a4c176fc167ef321a6e61c778d1db6b0e6cb7d38ae12a09ec9873d12f4bfae2",
+      "desktop/official-visuals/te/logo/mark-menubar-template-16.svg": "2379081c8e011f1420dd2700d6cb90ee5b64fd5e14ebc57d2e18107f4810d0d4",
+      "desktop/official-visuals/te/logo/mp-mark-master.svg": "bf05861311429f18ea1d6d2964e3c976eb3728c91a21729e8425de25104d7511",
+      "desktop/official-visuals/te/logo/mp-ring-master.svg": "86f8225d6515bcd5d49cc1ce6e96fac006e51c231d54b44b354d028beab38001",
+      "desktop/official-visuals/te/logo/ring-black-ink-24.svg": "9c56d053c32a8e0807a1b1369a3a4424223106cc715e97e2f296fc4af5f45643",
+      "desktop/official-visuals/te/logo/ring-black-ink-32.svg": "006f70bf517fac827d6762784804ef6d2bb4b47e4ca1f1c0099814856d39dd31",
+      "desktop/official-visuals/te/logo/ring-silver-ink-24.svg": "9f3259973a0391264b692c41114946292ad3bd5498005779a6459e5372d7948e",
+      "desktop/official-visuals/te/logo/ring-silver-ink-32.svg": "6dd9f6a38d8394d7d9b8a535df44969779e85af01a6fb814cce5eb7d8ea6e4a4",
+      "desktop/official-visuals/icons/AppIcon.icns": "bb0ecd66552759e85686aad2e0b30d217af6a30c600842293d558de16a7b1a8a",
       "desktop/official-visuals/icons/previews/tray-outline-dark-1x.png": "edaf5333a3e798b21748db7017626570ad6bf3ca3d013b48856f2667bf42c034",
       "desktop/official-visuals/icons/previews/tray-outline-dark-2x.png": "df93f36900ca50ca8f0f18f256bc9bbe34a8927ba7ed31cd6a9fcce3d8772e6e",
       "desktop/official-visuals/icons/previews/tray-outline-light-1x.png": "420aa449ec8962d1b8345bd2473111294170ee4f756c38945bd4b29632e88344",
       "desktop/official-visuals/icons/previews/tray-outline-light-2x.png": "29b7c2771a57e94ec2c7a42273c8a7e8b8734ee26657aea9033c1df9e8d74fb3",
+      "desktop/official-visuals/te/menubar-mark-v2-32.png": "ca74ba291178280ad3f20e261c844c4f22dfbcac74e4618e714cfc2673c90247",
+      "desktop/official-visuals/te/menubar-mark-v2-16.png": "bce5cf2b9bbffe7136f80aecfb08ca9d296aa0ffcaac6a0f5a7746fca2af0014",
+      "desktop/official-visuals/dock/Resources/TE/widget-mark.png": "99efa870e8ad8a95aef36365379b3185c1ae37e30258e92d0d2f417557ef23d2",
       "desktop/official-visuals/icons/tray-outline.png": "4cca64d77f4a3d80e33b37398a1ef2502619f8107263d819ff86ad8ba19d1e6e",
       "desktop/official-visuals/icons/tray-outline@2x.png": "44355868b3f7a30bb828d62d1ab3a276d86bddbb2b8e4c9dc45633dcf42d3da8",
       "desktop/official-visuals/cockpit/bells/assets/bell-night-1x.png": "5df3729ce43c32762d67cb857a1db14aa7b9f15a47e522801a25010acf9f1641",
@@ -1906,7 +1917,8 @@
       "desktop/official-visuals/cockpit/hull/assets/grey/title-edge-2x.png": "4cea6a305fd607bd0b4a878fff4a10a7f6a93d5b3551202a97aca5f76de1b8a5",
       "desktop/official-visuals/cockpit/strip/assets/porthole-switch-open.png": "eb15ebdd5ff2699995f0b9884fcef4caf4cfd03b61a253b28e936de9eb18224e",
       "desktop/official-visuals/cockpit/strip/assets/porthole-switch-open@2x.png": "4a0912f8fcb11578b8dda5664802c6df7ffb072ff46e26f908c830566aafb354",
-      "desktop/official-visuals/cockpit/strip/assets/porthole-switch-open-grey@3x.png": "5628e2f7f97da2dbb06e15266e524969c9f958e1befe616319ce3d3756930db4"
+      "desktop/official-visuals/cockpit/strip/assets/porthole-switch-open-grey@3x.png": "5628e2f7f97da2dbb06e15266e524969c9f958e1befe616319ce3d3756930db4",
+      "desktop/official-visuals/runtime/porthole-3d/porthole-fleet.bin": "310ecb5d9642c5d7480d9323cf55b2028ab8a7981db34201ba3399344fe0ddc1"
     },
     "historicalMit": {
       "desktop/official-visuals/HISTORICAL-MIT.txt": "6d98a3aa9160bbfd0ee9420a2cec649267ea4c3513436c32306b922666555abe",

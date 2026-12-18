@@ -8,9 +8,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { publicState, publicLeg, attribute, plan, nextState, inert, rangeOf, verifyRange, renderIncident, parseState, REVERT_BRANCH, evidence, notReproduced, failingStep, runRed, LABEL } from "../train/red.mjs";
+import { fileURLToPath } from "node:url";
+import { publicState, publicLeg, attribute, plan, nextState, inert, rangeOf, verifyRange, renderIncident, parseState, REVERT_BRANCH, evidence, notReproduced, failingStep, runRed, assess, LABEL, RED_POLICY } from "../train/red.mjs";
 import { validPlan, carriedLines, revertBody, openRevert } from "../train/revert.mjs";
-import { POLICY } from "../train/train.mjs";
+import { POLICY, evaluateSha } from "../train/train.mjs";
 import { trainOkProblems, TRAIN_REVERT_RUN } from "../workflow-policy.mjs";
 
 const sha = (c) => c.repeat(40).slice(0, 40);
@@ -191,7 +192,7 @@ const LEG_JOBS = POLICY.legs.map((l) => ({ key: l.key, name: l.job, labels: l.ru
 let jobId = 1000;
 // fail: {legKey: step name}; a leg in skip has no job in this attempt (rerun-failed-jobs did not rerun it).
 function attemptJobs(sha, n, fail = {}, skip = []) {
-  const jobs = [{ id: ++jobId, name: POLICY.planJob, run_attempt: n, head_sha: sha, status: "completed", conclusion: "success", labels: ["ubuntu-latest"], runner_name: "GitHub Actions 1", runner_group_name: "GitHub Actions" }];
+  const jobs = skip.includes("plan") ? [] : [{ id: ++jobId, name: POLICY.planJob, run_attempt: n, head_sha: sha, status: "completed", conclusion: "success", labels: ["ubuntu-latest"], runner_name: "GitHub Actions 1", runner_group_name: "GitHub Actions" }];
   for (const l of LEG_JOBS) {
     if (skip.includes(l.key)) continue;
     const step = fail[l.key];
@@ -206,6 +207,7 @@ function world(over = {}) {
   const gh = {
     get: async (p) => {
       if (p === "/git/ref/heads/green") { if (!w.green) throw new Error("GET: HTTP 404"); return { object: { sha: w.green } }; }
+      if (p === "/git/ref/heads/main") return { object: { sha: w.main } };
       let m;
       if ((m = /^\/commits\/(\w+)\/pulls$/.exec(p))) return w.commitPulls[m[1]] ?? [];
       if ((m = /^\/issues\/(\d+)$/.exec(p))) return w.issues[m[1]];
@@ -261,8 +263,58 @@ test("macrevb-1544-4: a train that starts waiting after the first read keeps its
   assert.deepEqual(posts(w, /rerun-failed-jobs/).map(([, p]) => p), ["/actions/runs/41/rerun-failed-jobs"]);
 });
 
+test("AUD-1942: a train that starts waiting during the exact-SHA read keeps its slot", async () => {
+  const w = world({ runs: [trainRun(41, R1, 1), trainRun(42, R2, 1, "in_progress", null)] });
+  w.jobs["41#1"] = attemptJobs(R1, 1, { native: STEP });
+  const list = w.gh.all;
+  w.gh.all = async (path) => {
+    if (path.includes("&head_sha=")) w.runs.push(trainRun(43, R3, 1, "pending", null));
+    return list(path);
+  };
+  await runRed({ gh: w.gh, incidentOn: true, tools: tools([R3, R2, R1, G]), revertOn: true, readRange: () => [] });
+  assert.deepEqual(posts(w, /rerun-failed-jobs/), []);
+});
+
+test("cancelled main train: rerun all jobs on the original push run", async () => {
+  const w = world({ main: R1, runs: [trainRun(41, R1, 1, "completed", "cancelled")] });
+  await runRed({ gh: w.gh, incidentOn: true, tools: tools([R1, G]), revertOn: false });
+  assert.deepEqual(w.writes, [["POST", "/actions/runs/41/rerun", {}]]);
+});
+
+test("cancelled main train: skip when main advanced, even before its new train is listed", async () => {
+  const w = world({ main: R2, runs: [trainRun(41, R1, 1, "completed", "cancelled")] });
+  await runRed({ gh: w.gh, incidentOn: true, tools: tools([R1, G]), revertOn: false });
+  assert.deepEqual(w.writes, []);
+
+  // A cancelled older train that got a runner must not enter the failed-jobs retry path either.
+  w.jobs["41#1"] = attemptJobs(R1, 1, { native: STEP });
+  w.jobs["41#1"].find((j) => j.conclusion === "failure").conclusion = "cancelled";
+  await runRed({ gh: w.gh, incidentOn: true, tools: tools([R2, R1, G]), revertOn: false });
+  assert.deepEqual(w.writes, []);
+});
+
+test("cancelled main train: require an unchanged push attempt and an idle train group", async () => {
+  const cancelled = trainRun(41, R1, 1, "completed", "cancelled");
+  for (const [why, fresh] of [
+    ["queued train", [cancelled, trainRun(42, R2, 1, "queued", null)]],
+    ["running train", [cancelled, trainRun(42, R2, 1, "in_progress", null)]],
+    ["another attempt", [{ ...cancelled, run_attempt: 2 }]],
+    ["newer run at the same commit", [cancelled, trainRun(42, R1, 1, "completed", "success")]],
+  ]) {
+    const w = world({ main: R1, runs: [cancelled] });
+    w.onList = (n) => { if (n === 2) w.runs = fresh; };
+    await runRed({ gh: w.gh, incidentOn: true, tools: tools([R1, G]), revertOn: false });
+    assert.deepEqual(w.writes, [], why);
+  }
+  for (const runs of [[], [{ ...cancelled, event: "workflow_dispatch" }]]) {
+    const w = world({ main: R1, runs });
+    await runRed({ gh: w.gh, incidentOn: true, tools: tools([R1, G]), revertOn: false });
+    assert.deepEqual(w.writes, []);
+  }
+});
+
 // The seeded GUI regression: R1 = the culprit's merge (with an unrelated docs PR before it), failing native twice.
-function seeded({ fail1 = { native: STEP }, fail2 = { native: STEP }, skip2 = LEG_JOBS.map((l) => l.key).filter((k) => !fail1[k]) } = {}) {
+function seeded({ fail1 = { native: STEP }, fail2 = { native: STEP }, skip2 = LEG_JOBS.map((l) => l.key).filter((k) => !fail1[k] && !fail2[k]) } = {}) {
   const w = world();
   w.runs = [trainRun(41, R1, 2)];
   w.jobs["41#1"] = attemptJobs(R1, 1, fail1);
@@ -416,7 +468,7 @@ test("train-ok.yml: the revert token is named once, in the revert step, behind t
   const text = fs.readFileSync(new URL("../../.github/workflows/train-ok.yml", import.meta.url), "utf8");
   assert.deepEqual(trainOkProblems(text), []);
   assert.ok(text.includes(TRAIN_REVERT_RUN));
-  assert.ok(text.includes("\n  red:\n    needs: publish\n"));
+  assert.ok(text.includes("\n  red:\n    needs: [publish, requeue]\n"), "D648: red runs after requeue, so its own rerun sees a requeued run as changed and defers");
   assert.ok(text.includes("\n  revert:\n    needs: red\n    if: " + ex("!cancelled() && needs.red.result == 'success' && needs.red.outputs.revert != '' && vars.TRAIN_RED_INCIDENT == 'on' && vars.TRAIN_REVERT == 'on'") + "\n"));
   assert.ok(text.includes("permissions:\n      contents: read\n      actions: write\n      issues: write\n"), "red reruns and keeps the incident, nothing else");
   assert.ok(text.includes("permissions:\n      contents: read\n      actions: read\n      issues: read\n      pull-requests: read\n"), "the revert job's own token only reads");
@@ -496,4 +548,113 @@ test("CR-1796712137: TRAIN_RED_INCIDENT and TRAIN_REVERT unset: zero writes (no 
   const ifOf = (job) => text.split("\n  " + job + ":\n")[1].split("\n").find((l) => l.startsWith("    if: "));
   assert.match(ifOf("red"), /vars\.TRAIN_RED_INCIDENT == 'on'/);
   assert.match(ifOf("revert"), /vars\.TRAIN_RED_INCIDENT == 'on' && vars\.TRAIN_REVERT == 'on'/);
+});
+
+// --- the three follow-ups that had to land before TRAIN_RED_INCIDENT is turned on (wp3-followups-1544) ---------------------
+
+// macrevb-1544-1: the named checkout and the other runner preparation steps of the pinned trusted-mac.yml are not product
+// evidence. The names are the pinned file's own (train.yml pins trusted-mac.yml at one commit).
+const PINNED = (/trusted-mac\.yml@([0-9a-f]{40})/.exec(fs.readFileSync(new URL("../../.github/workflows/train.yml", import.meta.url), "utf8")) ?? [])[1];
+const SEED_CHECKOUT = "Check out main's build-seed script";
+const PREP = [SEED_CHECKOUT, "Fetch main for the trusted exclusions", "One scratch path for both packages", "Refuse the GUI Mac",
+  "Require Xcode 26.6 (17F113) on a hosted merge-queue run", "Warm the builds from this runner's seed"];
+
+test("macrevb-1544-1 (pinned workflow): named checkout and runner preparation are infrastructure; the product steps stay product", () => {
+  const verdict = { legs: [{ key: "native", id: 7, conclusion: "failure" }], failed: [{ key: "native", cls: "product", why: "failure on m" }] };
+  const job = (name) => [{ id: 7, steps: [{ number: 1, name: "Set up job", conclusion: "success" }, { number: 3, name, conclusion: "failure" }] }];
+  for (const s of PREP) assert.equal(evidence(verdict, job(s))[0].cls, "infrastructure", s);
+  for (const s of [STEP, "Build the neutral app and all native checks", "Window/input native contracts", "Measure cold start"])
+    assert.equal(evidence(verdict, job(s))[0].cls, "product", "positive control: " + s);
+  // The names are the pinned file's real step names (a rename there must be noticed here).
+  const pinned = PINNED ? spawnSync("git", ["show", PINNED + ":.github/workflows/trusted-mac.yml"], { encoding: "utf8", cwd: path.dirname(fileURLToPath(import.meta.url)) }) : null;
+  if (pinned?.status === 0) for (const s of PREP) assert.ok(pinned.stdout.includes("name: " + s), "pinned trusted-mac.yml has the step " + s);
+});
+
+test("named GUI artifact uploads do not count as product failures", () => {
+  const verdict = { legs: [{ key: "native", id: 7 }], failed: [{ key: "native", cls: "product", why: "failed on owner Mac" }] };
+  for (const name of ["Keep the GUI leg test log", "Archive offscreen Dock visual probes"]) {
+    const upload = { number: 2, name, conclusion: "failure" };
+    const appTests = { number: 1, name: "App integration tests, GUI leg (window-server classes; the rest run in native-headless)", conclusion: "success" };
+    assert.equal(evidence(verdict, [{ id: 7, steps: [appTests, upload] }])[0].cls, "infrastructure", name);
+    appTests.conclusion = "failure";
+    assert.equal(evidence(verdict, [{ id: 7, steps: [appTests, upload] }])[0].cls, "product", name);
+  }
+});
+
+test("macrevb-1544-1 end to end: the named seed checkout failing on both attempts yields no culprit and no revert plan", async () => {
+  const { w, range } = seeded({ fail1: { native: SEED_CHECKOUT }, fail2: { native: SEED_CHECKOUT } });
+  const out = await runRed({ gh: w.gh, incidentOn: true, tools: tools([R1, G]), revertOn: true, readRange: () => range });
+  assert.equal(out, null);
+  const st = parseState(Object.values(w.issues)[0].body);
+  assert.equal(st.attribution.kind, "infrastructure");
+  assert.deepEqual(st.failed.map((f) => [f.key, f.cls, f.step]), [["native", "infrastructure", SEED_CHECKOUT]]);
+});
+
+// macrevb-1544-7: rerun-failed-jobs reruns only the failed leg; the legs and the plan job that passed in attempt 1 have no
+// job in attempt 2. A successful retry is a pass (publisher and reporter), a leg that never passed keeps the hold.
+const evalAt = (w, run) => evaluateSha({ gh: w.gh, git: { tree: () => "t" }, sha: run.head_sha, run, policy: RED_POLICY, cache: new Map() });
+function retryWorld({ fail1, fail2 = {}, skip2 }) {
+  const w = world();
+  w.runs = [trainRun(41, R1, 2, "completed", "success")];
+  w.jobs["41#1"] = attemptJobs(R1, 1, fail1);
+  w.jobs["41#2"] = attemptJobs(R1, 2, fail2, skip2 ?? ["plan", ...LEG_JOBS.map((l) => l.key).filter((k) => !fail1[k])]);
+  return w;
+}
+
+test("macrevb-1544-7: a failed-jobs-only retry that succeeds is a pass for the publisher and opens no incident", async () => {
+  const w = retryWorld({ fail1: { native: STEP } });
+  assert.deepEqual(w.jobs["41#2"].map((j) => j.name), [LEG_JOBS.find((l) => l.key === "native").name], "attempt 2 holds only the rerun leg");
+  const e = await evalAt(w, w.runs[0]);
+  assert.equal(e.state, "pass", JSON.stringify(e.train.failed) + JSON.stringify(e.train.reasons));
+  assert.deepEqual(e.train.legs.map((l) => [l.key, l.conclusion]), RED_POLICY.legs.map((l) => [l.key, "success"]));
+  // The reporter: the same SHA is green by the train's own judgement, so there is nothing to attribute or report.
+  const out = await runRed({ gh: w.gh, incidentOn: true, tools: tools([R1, G]), revertOn: true, readRange: () => [] });
+  assert.equal(out, null);
+  assert.equal(Object.keys(w.issues).length, 0, "no incident");
+  assert.equal(posts(w, /rerun-failed-jobs|issues/).length, 0);
+});
+
+test("macrevb-1544-7 negative controls: a leg that never passed, or failed again, keeps the hold", async () => {
+  // perf failed in attempt 1 and was not rerun: it has no success in any attempt.
+  const never = retryWorld({ fail1: { native: STEP, perf: "Measure cold start" }, skip2: ["plan", ...LEG_JOBS.map((l) => l.key).filter((k) => k !== "native" && k !== "perf")] });
+  never.jobs["41#2"] = never.jobs["41#2"].filter((j) => !/perf/.test(j.name));
+  const a = await evalAt(never, never.runs[0]);
+  assert.equal(a.state, "fail");
+  assert.deepEqual(a.train.failed.map((f) => [f.key, f.cls]), [["perf", "missing"]]);
+  // A leg with no job in any attempt.
+  const none = retryWorld({ fail1: { native: STEP } });
+  none.jobs["41#1"] = none.jobs["41#1"].filter((j) => !/transport/.test(j.name));
+  const b = await evalAt(none, none.runs[0]);
+  assert.equal(b.state, "fail");
+  assert.deepEqual(b.train.failed.map((f) => f.key), ["transport"]);
+  // The retry fails again: still red, product.
+  const again = retryWorld({ fail1: { native: STEP }, fail2: { native: STEP } });
+  const c = await evalAt(again, again.runs[0]);
+  assert.deepEqual([c.state, c.train.failed.map((f) => f.cls)], ["fail", ["product"]]);
+  // A success from an earlier attempt at ANOTHER commit is never carried.
+  const other = retryWorld({ fail1: { native: STEP } });
+  other.jobs["41#1"] = other.jobs["41#1"].map((j) => ({ ...j, head_sha: R2 }));
+  assert.equal((await evalAt(other, other.runs[0])).state, "fail");
+  // assess() on a red attempt 2 does not report the carried legs as failures either.
+  const run2 = trainRun(41, R1, 2);
+  const w = retryWorld({ fail1: { native: STEP }, fail2: { native: STEP } });
+  const as = await assess({ gh: w.gh, green: G, red: R1, run: run2, readRange: () => [] });
+  assert.deepEqual(as.failed.map((f) => f.key), ["native"]);
+});
+
+// macrevb-1544-8: the rerun is requested only for the newest run at the SHA.
+test("macrevb-1544-8: a newer run at the same SHA that appeared after the first read is not superseded by a rerun of the old one", async () => {
+  const w = world();
+  w.runs = [trainRun(41, R1, 1)];
+  w.jobs["41#1"] = attemptJobs(R1, 1, { native: STEP });
+  // The first listing judges run 41; before the rerun request a newer run at R1 has completed green.
+  w.onList = (n) => { if (n === 2) w.runs.push(trainRun(44, R1, 1, "completed", "success")); };
+  await runRed({ gh: w.gh, incidentOn: true, tools: tools([R2, R1, G]), revertOn: true, readRange: () => [] });
+  assert.equal(posts(w, /rerun-failed-jobs/).length, 0, "run 41 is superseded by run 44");
+  // Positive control: still the newest at its SHA, the rerun is requested once.
+  const w2 = world();
+  w2.runs = [trainRun(41, R1, 1)];
+  w2.jobs["41#1"] = attemptJobs(R1, 1, { native: STEP });
+  await runRed({ gh: w2.gh, incidentOn: true, tools: tools([R2, R1, G]), revertOn: true, readRange: () => [] });
+  assert.deepEqual(posts(w2, /rerun-failed-jobs/).map(([, p]) => p), ["/actions/runs/41/rerun-failed-jobs"]);
 });

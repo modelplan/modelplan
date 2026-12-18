@@ -14,6 +14,10 @@ import {bullet, sentenceHtml} from './alerts.js';
 // steps would date a bucket a day off (audit F 6). The series are indexed by local calendar day (prototype-history.ts).
 const daysBefore = (ms, back) => { const x = new Date(ms); return new Date(x.getFullYear(), x.getMonth(), x.getDate() - back, x.getHours(), x.getMinutes(), x.getSeconds(), x.getMilliseconds()).getTime(); };
 
+// D667 (owner 2026-12-09): the red and amber quota lines no longer stand at the top of the big screen; they belong to the
+// ALERT lamp, which opens the full list (the 提醒 page) while they are unread. The slot keeps only the list-only lines (reset
+// news, peaks, lower-effort advice, unreadable and kept readings, banked resets about to expire), and stays the same height.
+const lampLine = x => (x.level === 'red' || x.level === 'amber') && (x.topic === undefined || x.topic === 'quota');
 function alertItems(d) {
   let a = statusItems(d.alerts);
   // Three or more subscriptions that cannot be read merge into one grey line (V1-FINAL §8.1). A retained (stale) reading is
@@ -28,8 +32,9 @@ const alertRow = (x, more = '') => `<li class="al-${x.level}${x.settings ? ' al-
 // D536 R1: the overview's alert slot has a fixed height whatever the alert count, so the chart under it never moves: two lines
 // ("No alerts" when empty, the "+N ▸" button at the end of line 2); one line on a short cockpit (V1-FINAL §13).
 export function alertSlot(d, {short = false} = {}) {
-  const a = alertItems(d), lines = short ? 1 : 2, shown = a.slice(0, lines), rest = a.length - shown.length;
-  const body = a.length ? shown.map((x, i) => alertRow(x, rest > 0 && i === shown.length - 1 ? `<button class="ov-more" data-mfd="alerts">${t('mfd.moreAlerts', {n: rest})}</button>` : '')).join('') : `<li class="ov-none">${t('mfd.noAlerts')}</li>`;
+  const a = alertItems({...d, alerts: (d.alerts || []).filter(x => !lampLine(x))}), lines = short ? 1 : 2, shown = a.slice(0, lines), rest = a.length - shown.length;
+  // D667: an empty slot is blank (the lamp says whether anything is unread), never "No alerts" beside a lit lamp.
+  const body = a.length ? shown.map((x, i) => alertRow(x, rest > 0 && i === shown.length - 1 ? `<button class="ov-more" data-mfd="alerts">${t('mfd.moreAlerts', {n: rest})}</button>` : '')).join('') : `<li class="ov-none" aria-hidden="true"></li>`;
   return `<ul class="mfd-alerts ov-alerts${short ? ' short' : ''}" data-slot="alerts">${body}</ul>`;
 }
 
@@ -92,12 +97,20 @@ function totals(d, ui, list, costs) {
   return `<div class="ov-top"><span class="lbl">${esc(label)}</span><b class="ov-total">${esc(tokens != null ? tok(tokens) : usd(money))}</b>${tokens != null ? `<span class="ov-unit">${t('mfd.ovToken')}</span>` : '<span class="ov-pad"></span>'}${money != null && tokens != null ? `<span class="ov-usd">${usd(money)}</span>` : '<span class="ov-pad"></span>'}<span class="sp"></span>${per}</div>`;
 }
 
-// Equal width buckets, no interpolation. `list` holds ≈cost series (US dollars per day, or per hour for Today); a null day
-// has no record and draws nothing, a recorded zero draws the 3 px base. Gaps consume display pixels, never data height.
+// Equal width buckets, no interpolation. `list` holds the ≈cost series (US dollars per day, or per hour for Today) with the tokens behind
+// them. D656: under 全部 (no subscription scope) the bars plot tokens (priced + unpriced), the same unit as the headline, so a subscription
+// whose use is nearly free still shows; ≈$ stays in the hover. A subscription scope plots ≈$. A null day has no record and draws
+// nothing, a recorded zero draws the 3 px base. Gaps consume display pixels, never data height.
 export function overviewBars(d,ui,list){
- const {w:W,h:H}=fill(ui,'ov',{w:260,h:110}),hourly=ui.days===24,instants=d.cost?.hourly?.[0]?.instants,n=hourly?(instants?.length||24):ui.days;
+ const {w:W,h:H}=fill(ui,'ov',{w:260,h:110}),hourly=ui.days===24,instants=d.cost?.hourly?.[0]?.instants,n=hourly?(instants?.length||24):ui.days,byTokens=!ui.scope,fmt=byTokens?tok:usd;
  const palette=chartPalette(d.accounts.filter(a=>list.some(x=>x.a.id===a.id))),byId=new Map(palette.map(x=>[x.id,x]));
- const ser=list.map(x=>({a:x.a,fill:byId.get(x.a.id).fill,v:hourly?(d.cost?.hourly?.find(h=>h.accountId===x.a.id)?.values||Array(24).fill(null)).map((v,i)=>instants?.[i]!=null&&instants[i]<startOfDay(d.now)?null:v):x.daily.values.slice(-n)}));
+  const today=(a,i)=>instants?.[i]!=null&&instants[i]<startOfDay(d.now)?null:a;
+ const hourRow=x=>d.cost?.hourly?.find(h=>h.accountId===x.a.id);
+ // v: what is drawn (tokens under 全部, else ≈$); u: the ≈$ of the same bucket, for the hover.
+ const usdOf=x=>hourly?(hourRow(x)?.values||Array(24).fill(null)).map(today):x.daily?x.daily.values.slice(-n):Array(n).fill(null);
+ // A05: with no cost section the bars plot the admitted token history itself (x.tokens, the daily token series); the hover then has no ≈$.
+ const tokOf=x=>x.tokens?x.tokens.values.slice(-n).map(v=>v==null?null:v):hourly?(hourRow(x)?.tokens||Array(24).fill(null)).map(today):x.daily.values.slice(-n).map((v,i,all)=>{const at=x.daily.values.length-all.length+i;return v==null?null:(x.daily.priced?.[at]??(v>0?1:0))+(x.daily.unpriced?.[at]??0);});
+ const ser=list.map(x=>({a:x.a,fill:byId.get(x.a.id).fill,u:usdOf(x),v:byTokens?tokOf(x):usdOf(x)}));
  const total=Array.from({length:n},(_,i)=>ser.reduce((s,x)=>s+(x.v[i]||0),0));
  // D536 R3: top 12 (the max label), a 13 px axis band under the base; every slot is a day (or an hour) across the whole width.
  const max=Math.max(...(ui.stack?total:ser.flatMap(x=>x.v.map(v=>v||0))),0),top=12,base=Math.max(top+12,H-13);
@@ -116,7 +129,8 @@ export function overviewBars(d,ui,list){
  let body='';
  for(let i=0;i<n;i++){
   const at=instants?.[i], stamp=hourly?(at!=null?new Date(at).toLocaleTimeString(ui.lang,{hour:'2-digit',minute:'2-digit',hour12:false,timeZoneName:'shortOffset'}):`${String(i).padStart(2,'0')}:00`):md(daysBefore(d.now,n-1-i),ui);
-  const per=ser.filter(x=>x.v[i]!=null),lines=[`${stamp} · ${per.length?usd(total[i]):t('mfd.noRecord')}`,...per.map(x=>`${x.a.short} ${usd(x.v[i])}`)];
+  const per=ser.filter(x=>x.v[i]!=null),both=x=>byTokens&&x.u[i]>0?`${tok(x.v[i])} · ${usd(x.u[i])}`:fmt(x.v[i]),usdTotal=ser.reduce((s,x)=>s+(x.u[i]||0),0),
+   lines=[`${stamp} · ${per.length?byTokens&&usdTotal>0?`${tok(total[i])} · ${usd(usdTotal)}`:fmt(total[i]):t('mfd.noRecord')}`,...per.map(x=>`${x.a.short} ${both(x)}`)];
   let y=base;
   const active=ser.filter(x=>(x.v[i]||0)>0),last=active.at(-1);
   const rects=ser.map((x,j)=>{const value=x.v[i];if(!(value>0))return '';const bh=value*scale;
@@ -134,8 +148,8 @@ export function overviewBars(d,ui,list){
  // The one dashed line carries the highest value (no other scale). Axis labels: clamped to the chart edges, today's in ink.
  const ticks=[...labelled].sort((p,q)=>p[0]-q[0]).map(([i,label])=>{const cx=(i+.5)*pitch,half=textWidth(label)/2,edge=cx-half<0?'start':cx+half>W?'end':'middle';
   return `<text class="ov-ax${i===curIdx?' cur':''}" x="${edge==='start'?0:edge==='end'?W:cx}" y="${H-2}" text-anchor="${edge}">${esc(label)}</text>${!hourly&&n>7?`<path class="ov-tick" d="M${cx} ${base}v3"/>`:''}`;}).join('');
- return `<svg class="ov-chart" data-mode="${ui.stack?'stack':'split'}" data-buckets="${n}" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${t(hourly?'mfd.ovHourAria':'mfd.ovChartAria',{d:n})}">
- ${max>0?`<path class="ov-grid" d="M0 ${top}H${W}"/><text class="ov-max" x="${W}" y="${top-3}" text-anchor="end">${esc(usd(max))}</text>`:''}<path class="ov-base" d="M0 ${base+.5}H${W}"/>${body}${ticks}</svg>`;
+ return `<svg class="ov-chart" data-mode="${ui.stack?'stack':'split'}" data-buckets="${n}" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" data-unit="${byTokens?'tokens':'usd'}" aria-label="${t(hourly?(byTokens?'mfd.ovHourAriaTok':'mfd.ovHourAria'):(byTokens?'mfd.ovChartAriaTok':'mfd.ovChartAria'),{d:n})}">
+ ${max>0?`<path class="ov-grid" d="M0 ${top}H${W}"/><text class="ov-max" x="${W}" y="${top-3}" text-anchor="end">${esc(fmt(max))}</text>`:''}<path class="ov-base" d="M0 ${base+.5}H${W}"/>${body}${ticks}</svg>`;
 }
 const importNote=(imp,v)=>imp>0&&imp<v?` · ${t('mfd.importedPart',{v:tok(imp)})}`:imp>0&&imp>=v?` · ${t('mfd.importedDay')}`:'';
 
@@ -243,8 +257,14 @@ export const overview = {
     // no public price and so is not counted.
     const c = rangeCost(costs, ui), share = c?.unpricedShare;
     const instants = d.cost?.hourly?.[0]?.instants, ids = new Set(costs.map(x => x.a.id));
-    const bars = c?.usd != null && (ui.days !== 24 || (d.cost.hourly || []).some(h => ids.has(h.accountId) && h.values.some((v, i) => v != null && !(instants?.[i] < startOfDay(d.now)))));
-    const chart = (ui.chart === 'grid' ? `<div class="mfd-fill" data-fill="ov">${heatmap(d, ui)}</div>` : bars ? `<div class="mfd-fill" data-fill="ov">${overviewBars(d, ui, costs)}</div>` : box(`<p class="ov-noprice">${t('mfd.ovNoPrice')}</p>`))
+    // D656: under 全部 the bars plot tokens, so priced use is not needed; a scope plots ≈$ and still needs a price.
+    const byTokens = !ui.scope, key = byTokens ? 'tokens' : 'values';
+    // A05: under 全部 without a recorded cost section the admitted token history is plotted on its own (the totals row's
+    // fallback); a day range only, as the Today chart needs hourly rows. A scope still plots ≈$ and needs a price.
+    const fromTokens = byTokens && !c?.recorded && ui.days !== 24 && list.some(x => x.daily.values.slice(-ui.days).some(v => v > 0));
+    const plot = fromTokens ? list.map(x => ({a: x.a, tokens: x.daily})) : costs;
+    const bars = fromTokens || (byTokens ? c?.tokens > 0 : c?.usd != null) && (ui.days !== 24 || (d.cost.hourly || []).some(h => ids.has(h.accountId) && (h[key] || []).some((v, i) => v != null && !(instants?.[i] < startOfDay(d.now)))));
+    const chart = (ui.chart === 'grid' ? `<div class="mfd-fill" data-fill="ov">${heatmap(d, ui)}</div>` : bars ? `<div class="mfd-fill" data-fill="ov">${overviewBars(d, ui, plot)}</div>` : box(`<p class="ov-noprice">${t('mfd.ovNoPrice')}</p>`))
       + (share > 0 ? `<p class="ov-note">${t('mfd.ovUnpriced', {p: share < .01 ? '<1' : Math.round(share * 100)})}</p>` : '');
     return `${alerts}${row}${chart}`;
   },

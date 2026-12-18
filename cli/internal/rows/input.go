@@ -25,8 +25,9 @@ type Input struct {
 	Sources        []SourceState    `json:"-"`
 	Admissions     []Admission      `json:"-"`
 	// Union of keys from local.json plans, windows and resetCards, not array positions.
-	DeclaredPlanIDs []string        `json:"-"`
-	KeychainBlocks  []KeychainBlock `json:"-"`
+	DeclaredPlanIDs   []string          `json:"-"`
+	DeclaredPlanNames map[string]string `json:"-"` // explicit labels by declaration ID
+	KeychainBlocks    []KeychainBlock   `json:"-"`
 	// Proven membership can outlive ZCode's windows, account identity, and detection.
 	ZaiSubscriptionEstablished bool `json:"-"`
 	// Established (b8-owner-61, after Pulse AppSettings+Accounts.shownAccounts): per tool, the last
@@ -122,7 +123,9 @@ type FailureInput struct {
 type AccountInput struct {
 	ResetCards *ResetCards
 	// Route is the reviewed read path; never infer it from provider text.
-	Route           Route
+	Route Route
+	// SourceDetail labels a finer lane of Route (display only, never identity).
+	SourceDetail    SourceDetail
 	ToolID          string
 	DeclaredPlanID  string
 	ProfileKey      string
@@ -133,12 +136,20 @@ type AccountInput struct {
 	Estimated       bool
 	Credits         *CreditsInput
 	Windows         []WindowInput
+	// ExpiredQuotaReading records a displayable quota reading withdrawn by the adapter at its deadline.
+	ExpiredQuotaReading bool
 }
 
 type CreditsInput struct {
 	Balance  *float64
 	Unit     string
 	Currency string
+	// Peak/PeakSince: the watched since-top-up mark (D543/D544), projected as Credits.Baseline.
+	Peak      *float64
+	PeakSince *time.Time
+	// ObservedAt is when the balance was read; KeepUntil is the producer's retention ceiling for it (Q1).
+	ObservedAt *time.Time
+	KeepUntil  *time.Time
 }
 
 // WindowInput keys/roles/plans may contain raw provider values. The projection
@@ -159,7 +170,10 @@ type WindowInput struct {
 	RemainingPercent *float64
 	ResetsAt         *time.Time
 	ObservedAt       *time.Time
-	Forecast         *WindowForecast
+	// KeepUntil is the producer's retention ceiling for this window's own observation (quota.QuotaWindowKeep
+	// after it); nil when the producer keeps no ceiling. The projection takes the earlier of it and ResetsAt.
+	KeepUntil *time.Time
+	Forecast  *WindowForecast
 }
 
 // SourceState preserves distinct emitting channels so exhaustive mapping tests

@@ -25,7 +25,9 @@ type Stamp struct {
 type View struct {
 	QuotaReport               quota.Report
 	PublicModels              []digest.Model
-	PublicSpeedTiers          []digest.SpeedTier // the same publication's speed tiers (API price multipliers, WP-06)
+	PublicCheckedAt           time.Time                 // from the publication that supplied the models and prices
+	PublicMultipliers         []digest.MultiplierWindow // the same publication's multiplier windows (DeepSeek off-peak, D543)
+	PublicSpeedTiers          []digest.SpeedTier        // the same publication's speed tiers (API price multipliers, WP-06)
 	Stamp                     Stamp
 	Projection                rows.Projection
 	ActivityObserved          bool // this view uses the engine activity observer for adapted tools
@@ -49,6 +51,9 @@ type CredentialNeed struct {
 	Provider    string
 	Scope       string
 	Interactive bool
+
+	// The engine records the refresh trigger on the operation before opening it.
+	manualRefresh bool
 }
 
 // Backend is U3's seam to the shared U2 consent/read-state implementation. Get
@@ -140,6 +145,18 @@ func SessionID(ctx context.Context) string {
 	return session
 }
 
+type boundViewKey struct{}
+
+// BoundView is backend.Get for a query whose reply carries quota rows. Inside a server request the
+// reminders of that same view are captured with it and go out with the reply, whatever a refresh
+// changes while the rest of the reply is built (AUD-06). Outside a server request it is Get alone.
+func BoundView(ctx context.Context, backend Backend) (View, error) {
+	if read, ok := ctx.Value(boundViewKey{}).(func(context.Context) (View, error)); ok {
+		return read(ctx)
+	}
+	return backend.Get(ctx)
+}
+
 // ResetEventsEnabled reports the capability negotiated by the current session.
 // CapabilityResetEvents names the opt-in for public reset event projections.
 const CapabilityResetEvents = "resetEvents"
@@ -171,6 +188,38 @@ const CapabilityCockpitDetailsV1 = "cockpitDetailsV1"
 
 const CapabilityAccountTodayV1 = "accountTodayV1"
 
+// CapabilityAPIAccountsV1 (D544) opts in to rows.Account.Kind "api" and rows.Credits.Baseline.
+const CapabilityAPIAccountsV1 = "apiAccountsV1"
+
+type apiAccountsContextKey struct{}
+
+// CapabilityWindowDeadlinesV1 (Q1) opts in to the display deadlines: rows.Window.DisplayUntil/DisplayEnds/
+// NextChangeAt, rows.Credits.ObservedAt/DisplayUntil and rows.Account.NextChangeAt.
+const CapabilityWindowDeadlinesV1 = "windowDeadlinesV1"
+
+type windowDeadlinesContextKey struct{}
+
+func WindowDeadlinesEnabled(ctx context.Context) bool {
+	enabled, _ := ctx.Value(windowDeadlinesContextKey{}).(bool)
+	return enabled
+}
+
+// CapabilityQuotaDisplayV1 (Q2) opts in to the one display object of a quota row: rows.Account.QuotaDisplay, and
+// rows.Row.QuotaDisplay for a row without an account.
+const CapabilityQuotaDisplayV1 = "quotaDisplayV1"
+
+type quotaDisplayContextKey struct{}
+
+func QuotaDisplayEnabled(ctx context.Context) bool {
+	enabled, _ := ctx.Value(quotaDisplayContextKey{}).(bool)
+	return enabled
+}
+
+func APIAccountsEnabled(ctx context.Context) bool {
+	enabled, _ := ctx.Value(apiAccountsContextKey{}).(bool)
+	return enabled
+}
+
 type accountTodayContextKey struct{}
 
 func AccountTodayEnabled(ctx context.Context) bool {
@@ -186,7 +235,7 @@ func CockpitDetailsEnabled(ctx context.Context) bool {
 }
 
 // CapabilityCockpitModelsV1 opts in to every published model's public data in the cockpit
-// details, for the launch field and the frontier. The three-model publication field is unchanged.
+// details, for the Model Map and the frontier. The three-model publication field is unchanged.
 const CapabilityCockpitModelsV1 = "cockpitModelsV1"
 
 type cockpitModelsContextKey struct{}

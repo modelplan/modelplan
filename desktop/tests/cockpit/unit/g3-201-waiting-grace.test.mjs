@@ -7,11 +7,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const read=p=>readFileSync(new URL(p,import.meta.url),'utf8');
-const css=read('../../../cockpit/web/cockpit.css'),view=read('../../../cockpit/src/view.ts');
+const css=read('../../../cockpit/web/cockpit.css'),view=read('../../../cockpit/src/skins/rocket/view.ts');
 
 test('the grace starts when the page is shown, and the stylesheet never runs its own clock',()=>{
- assert.match(view,/root\.dataset\.engineWait=key==='empty'\?'':key;const now=key==='cleared'&&painted;painted=key==='empty';armWait\(now\)/);
- assert.match(view,/visible\(value\)\{(?:root\.dataset\.visible=String\(value\);)?plugins\.setVisible\(value\);if\(value!==pageShown\)\{pageShown=value;painted=false;(?:\/\*[^*]*\*\/)?(?:if\(root\.dataset\.engineWait==='cleared'\)\{root\.dataset\.engineWait='waiting';frame\.engine\.replaceChildren\(waitLine\('waiting'\)\);\})?armWait\(\);\}/);
+ assert.match(view,/root\.dataset\.engineWait=key==='empty'\?'':key;armWait\(key==='cleared'\)/);
+ assert.match(view,/visible\(value\)\{(?:root\.dataset\.visible=String\(value\);)?plugins\.setVisible\(value\);if\(value!==pageShown\)\{pageShown=value;(?:\/\*[^*]*\*\/)?(?:if\(root\.dataset\.engineWait==='cleared'\)\{root\.dataset\.engineWait='waiting';frame\.engine\.replaceChildren\(waitLine\('waiting'\)\);\})?armWait\(\);\}/);
  assert.doesNotMatch(view,/set(?:Timeout|Interval)\(|requestAnimationFrame\(/);
  assert.match(view,/const stopWait=\(\)=>\{delete root\.dataset\.waitShown;\};/);
  assert.match(view,/pageShown&&root\.dataset\.engineWait\)\{void root\.offsetWidth;root\.dataset\.waitShown=now\?'now':'true';\}/);

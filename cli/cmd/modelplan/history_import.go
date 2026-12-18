@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -17,7 +18,30 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/speed"
 	"github.com/modelplan/modelplan/cli/internal/store"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
+
+func historyRepairCmd(stdout, stderr io.Writer, apply bool) int {
+	st, err := store.Locate()
+	if err == nil {
+		home, _ := os.UserHomeDir()
+		print := json.NewEncoder(stdout).Encode
+		if apply {
+			_, err = speed.ApplyUsageRepair(st.Dir, home, func(report speed.UsageRepairReport) error { return print(report) })
+		} else {
+			var report speed.UsageRepairReport
+			report, err = speed.DryRunUsageRepair(st.Dir, home)
+			if err == nil {
+				err = print(report)
+			}
+		}
+		if err == nil {
+			return 0
+		}
+	}
+	fmt.Fprintln(stderr, "Usage repair verification unavailable.")
+	return exitErr
+}
 
 // historyImportCmd runs `history --import` and `history --remove-imported`: the engine behind the
 // first-run import and Settings > Data & Privacy. Interrupting (Ctrl-C) cancels without writing.
@@ -124,19 +148,9 @@ func automaticImport(only map[string]bool) func(string) bool {
 func owedHistoryTools(cache string) map[string]bool {
 	owed := map[string]bool{}
 	for _, source := range speed.OwedSources(cache, consent.Capture()) {
-		owed[consentToolOf(source)] = true
+		owed[toolid.Canonical(source)] = true
 	}
 	return owed
-}
-
-func consentToolOf(source string) string {
-	switch source {
-	case "claude-code":
-		return "claude"
-	case "zcode":
-		return "zai"
-	}
-	return source
 }
 
 // importEngine adapts the importer to the app-server's history/import_* methods.
@@ -167,7 +181,7 @@ func (e importEngine) RunOwed(ctx context.Context, days int, progress func(done,
 	owed := owedHistoryTools(e.st.Dir)
 	var sources []string
 	for _, source := range []string{"claude-code", "codex", "zcode"} {
-		if owed[consentToolOf(source)] {
+		if owed[toolid.Canonical(source)] {
 			sources = append(sources, source)
 		}
 	}

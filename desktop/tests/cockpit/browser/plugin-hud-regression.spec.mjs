@@ -17,7 +17,7 @@ for (const plugin of ['resources']) test(`${plugin} followed by a HUD model show
  await expect(page.locator(`.mfd-screen .pl-screen[data-plugin="${plugin}"]`)).toBeVisible();
  await page.locator('.hud .hp').first().click();
  await expect(page.locator('.mfd-screen .pl-screen')).toHaveCount(0);
- await expect(page.locator('.mfd-page.pg-tune')).toBeVisible();
+ await expect(page.locator('[data-role=screen-page][data-page-id=tune]')).toBeVisible();
 });
 
 test('Resources followed by a fader card shows its effort view',async({page})=>{
@@ -32,7 +32,7 @@ test('Resources followed by a fader card shows its effort view',async({page})=>{
  await page.locator('.eng-keys .pl-key[data-plugin="resources"]').click();
  await page.locator('.fd-ch:not(.empty) .fd-strip').first().click();
  await expect(page.locator('.mfd-screen .pl-screen')).toHaveCount(0);
- await expect(page.locator('.mfd-page.pg-compare')).toBeVisible();
+ await expect(page.locator('[data-role=screen-page][data-page-id=compare]')).toBeVisible();
 });
 
 test('Resources followed by an effort-scale key shows its effort view',async({page})=>{
@@ -48,7 +48,7 @@ test('Resources followed by an effort-scale key shows its effort view',async({pa
  await page.locator('.eng-keys .pl-key[data-plugin="resources"]').click();
  await page.locator('.fd-scale .sc-l[data-level="Low"]').first().click();
  await expect(page.locator('.mfd-screen .pl-screen')).toHaveCount(0);
- await expect(page.locator('.mfd-page.pg-compare')).toBeVisible();
+ await expect(page.locator('[data-role=screen-page][data-page-id=compare]')).toBeVisible();
 });
 
 test('Resources over a selected fader: re-click reveals the existing comparison without a trial',async({page})=>{
@@ -84,6 +84,6 @@ test('Resources followed by ALERT reveals Alerts',async({page})=>{
  expect(await receive(send('plugins',{plugins:{version:1,entries:[{id:'resources',enabled:true,pinned:false}],settings:{}}}))).toBe(true);
  expect(await receive(send('display',{data:build13Profile()}))).toBe(true);
  await page.locator('.eng-keys .pl-key[data-plugin="resources"]').click();
- await page.locator('[data-caution]').click();
+ await page.locator('[data-role=alert-control]').click();
  await expect(page.locator('.pl-screen')).toHaveCount(0);await expect(page.locator('.pg-alerts')).toBeVisible();
 });

@@ -132,11 +132,9 @@ test("LBL-2.2-09 relative times only; no calendar dates for resets or expiries",
 });
 
 test("LBL-2.2-10 one name per concept across surfaces", todo("LBL-2.2-10"), () => {
-  for (const p of pairs) {
-    if (/Cockpit/i.test(p.en)) assert.match(p.zh, /驾驶舱/, `${p.at}`);
-    if (p.zh.includes("驾驶舱")) assert.match(p.en, /Cockpit/i, `${p.at}`);
-    if (/Widget/i.test(p.en)) assert.match(p.en, /Quota Gauges/, `${p.at}`);
-  }
+  const mismatches = pairs.filter(({ en, zh }) =>
+    /full panel/i.test(en) !== zh.includes("完整面板") || (/widget/i.test(en) && !en.includes("Quota Bar")));
+  assert.deepEqual(mismatches, []);
 });
 
 test("LBL-2.2-11 reset count wording (D428: 额外重置次数 / banked resets); never 重置卡 / reset cards", todo("LBL-2.2-11"), () => {
@@ -154,7 +152,7 @@ test("LBL-2.2-12 quota is what is left (额度 · 剩余 / Quota · left)", todo
 });
 
 test("LBL-2.2-13 user-visible surface and part names (glossary)", todo("LBL-2.2-13"), () => {
-  const glossary = [["额度仪表", "Quota Gauges"], ["驾驶舱", "Cockpit"], ["舷窗", "Porthole"], ["公共屏", "Main screen"],
+  const glossary = [["额度条", "Quota Bar"], ["完整面板", "Full Panel"], ["舷窗", "Porthole"], ["公共屏", "Main screen"],
     ["档位推杆", "Effort sliders"], ["告警灯", "Alert lamp"], ["启动键", "Launch button"], ["细条", "Sliver"]];
   const missing = glossary.filter(([z]) => !zh.some((s) => s.includes(z)));
   assert.deepEqual(missing, []);
@@ -166,7 +164,10 @@ test("LBL-2.2-14 public reset wording, full and narrow", todo("LBL-2.2-14"), () 
 });
 
 const internalWords = ["source scope", "read here", "observation", "fixture", "envelope", "观测", "未报告单位", "读数可用", "在设置检查读取权限", "正在显示保留的旧读数在允许时刷新"];
-const internalHits = (list) => list.flatMap((p) => internalWords.filter((w) => p.en.toLowerCase().includes(w) || p.zh.includes(w)).map((w) => `${w} (${p.at})`));
+// Owner-approved product terms that contain an internal word: D544 (2026-12-03, confirm item 01-api-accounts-0) approved
+// "观测基准" (observed baseline) as the API ring's denominator name. Only that exact term is exempt; a bare "观测" still fails.
+const approvedTerms = ["观测基准"];
+const internalHits = (list) => list.flatMap((p) => { const zhText = approvedTerms.reduce((s, t) => s.split(t).join(""), p.zh); return internalWords.filter((w) => p.en.toLowerCase().includes(w) || zhText.includes(w)).map((w) => `${w} (${p.at})`); });
 test("LBL-2.2-15 avoid internal words in UI", todo("LBL-2.2-15"), () => {
   assert.deepEqual(internalHits(pairs), []);
 });
@@ -205,9 +206,9 @@ test("LBL-2.2-18 language setting offers Chinese and English", todo("LBL-2.2-18"
 test("LBL-2.2-19 default UI language on first launch", { todo: notCatalog("LBL-2.2-19", "M6") }, () => {});
 test("LBL-2.2-20 each surface renders in one language with glossary terms", { todo: notCatalog("LBL-2.2-20", "M6") }, () => {});
 
-test("LBL-2.2-21 额度仪表 / Quota Gauges everywhere user-visible", todo("LBL-2.2-21"), () => {
+test("LBL-2.2-21 额度条 / Quota Bar everywhere user-visible", todo("LBL-2.2-21"), () => {
   for (const p of pairs) {
-    if (p.zh.includes("挂件")) assert.match(p.zh, /额度仪表/, `${p.at}: 挂件 without 额度仪表`);
-    if (/Widget/i.test(p.en)) assert.match(p.en, /Quota Gauges/, `${p.at}: widget name not canonical`);
+    if (p.zh.includes("挂件")) assert.match(p.zh, /额度条/, `${p.at}: 挂件 without 额度条`);
+    if (/Widget/i.test(p.en)) assert.match(p.en, /Quota Bar/, `${p.at}: widget name not canonical`);
   }
 });
