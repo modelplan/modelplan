@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 import { readFileSync } from 'node:fs';
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
-import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
+import { appearance, pageId, rawCommands, sampleWithDetails, shell } from '../fixture.mjs';
+import { quotaTimeline } from '../quota-display-fixture.mjs';
 
 const snapshot = JSON.parse(readFileSync(new URL('../../../../schema/app-cli/captures/rows-quota-display.json', import.meta.url)));
 const captured = snapshot.result.data.projection.rows[0].accounts[0];
@@ -16,7 +17,7 @@ for (const locale of ['en', 'zh-CN']) {
       window.webkit = { messageHandlers: { cockpit: { postMessage() {} } } };
     });
     await page.goto('/?skin=te&pageId=' + pageId + '&form=deck');
-    const send = commands();
+    const send = rawCommands();
     const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
     expect(await receive('load', { appearance: { ...appearance, locale, theme: 'night' }, shell })).toBe(true);
     expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
@@ -43,6 +44,7 @@ for (const locale of ['en', 'zh-CN']) {
     });
     for (const window of codexAccount.windows) window.displayUntil = codexDeadline;
     codex.state = 'stale';
+    claudeAccount.quotaDisplay = quotaTimeline(claude, claudeAccount, [], +now);
     expect(await receive('display', { data })).toBe(true);
     const headline = page.locator('.te-quota-conclusion');
     const zh = locale === 'zh-CN';
@@ -81,7 +83,7 @@ test('D791 D887 TE Deck explains rebuilt quota expiry alone and beside a current
     window.webkit = { messageHandlers: { cockpit: { postMessage() {} } } };
   });
   await page.goto('/?skin=te&pageId=' + pageId + '&form=deck');
-  const send = commands();
+  const send = rawCommands();
   const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
   expect(await receive('load', { appearance, shell })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
@@ -94,11 +96,11 @@ test('D791 D887 TE Deck explains rebuilt quota expiry alone and beside a current
   const until = new Date(at + 60_000).toISOString();
   Object.assign(current, { state: 'fresh', expiresAt: null });
   const [account] = current.accounts;
-  delete account.quotaDisplay;
   Object.assign(account, { observedAt, freshUntil: until, valueState: 'current' });
   for (const window of account.windows) {
     Object.assign(window, { current: true, validUntil: until, resetsAt: until });
   }
+  account.quotaDisplay = quotaTimeline(current, account, [], at);
 
   const headline = page.locator('.te-quota-conclusion');
   data.projection.rows = [current];
