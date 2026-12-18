@@ -22,9 +22,9 @@ export function shortWindow(c: TE, window: QuotaWindow): string {
 
 export function paintExpand(c: TE) {
   const expand = c.get('te-expand');
-  const outward = '<svg width="9" height="9" viewBox="0 0 9 9" fill="none" stroke="currentColor" aria-hidden="true"><path d="M2 7l5-5M3.5 2H7v3.5"/></svg>';
-  expand.innerHTML = c.offersDeck ? icon(7) + c.text('toDeck') : c.text('expand') + outward;
-  expand.setAttribute('aria-label', c.offersDeck ? c.text('toDeck') + ' (⌘↩)' : c.text('expandLabel'));
+  // Prototype compact key: the mark first, then 展开 / Expand in both states; the Deck-open state only swaps the mark.
+  expand.innerHTML = icon(c.offersDeck ? 7 : 8) + c.text('expand');
+  expand.setAttribute('aria-label', c.text('expandLabel'));
 }
 
 export function glanceRowHTML(c: TE, row: QuotaRow, summary: string, now: number, usage: QuotaUsage | undefined) {
@@ -46,7 +46,19 @@ export function glanceRowHTML(c: TE, row: QuotaRow, summary: string, now: number
 }
 
 type EventKind = 'restore' | 'overage' | 'forecast' | 'reset' | 'announced' | 'confirmed';
-type QuotaEvent = { row: QuotaRow; at: number; kind: EventKind; window?: QuotaWindow };
+export type QuotaEvent = { row: QuotaRow; at: number; kind: EventKind; window?: QuotaWindow };
+
+const eventPriority = ({ kind }: QuotaEvent) => kind === 'announced' ? 2 : kind === 'forecast' ? 1 : 0;
+
+export function firstQuotaEvent(ordered: readonly QuotaEvent[]) {
+  const first = ordered[0];
+  if (!first) return undefined;
+  return ordered.find(event => event.at - first.at <= HOUR / 4 && eventPriority(event) === 0) ??
+    ordered.find(event => event.at - first.at <= HOUR / 4 && eventPriority(event) === 1) ?? first;
+}
+
+export const tapeEventMark = (kind: EventKind) => kind === 'forecast' ? '····' : kind === 'announced' ? '◇' : kind === 'confirmed' ? '◆' : '│';
+export const isTapeEstimate = (event: QuotaEvent) => eventPriority(event) !== 0;
 
 function appliesReset(event: WireResetEvent, row: QuotaRow, now: number) {
   return event.kind !== 'reset_credit' && event.rowId === row.row.id && Date.parse(event.expiresAt) > now &&
@@ -66,12 +78,8 @@ export function glanceResetDeadline(c: TE) {
 
 const GLANCE_TAPE_RANGE = '7d';
 
-function nextEventLine(c: TE, rows: readonly QuotaRow[], selected: QuotaRow | undefined, now: number) {
-  const locale = c.appearance.locale, words = teGlanceConclusion[locale], end = now + tapeSpan(GLANCE_TAPE_RANGE);
-  const scope = selected ? [selected] : rows;
-  if (scope.length && scope.every(row => row.failed)) {
-    return html(hasRetainedQuota(scope) ? teQuotaWords[locale].failedAll : c.text('cannotRead'));
-  }
+export function quotaEvents(c: TE, scope: readonly QuotaRow[], now: number) {
+  const end = now + tapeSpan('30d');
   const events: QuotaEvent[] = [];
   const add = (row: QuotaRow, at: number, kind: EventKind, window?: QuotaWindow) => {
     if (at > now && at <= end) events.push({ row, at, kind, window });
@@ -97,7 +105,11 @@ function nextEventLine(c: TE, rows: readonly QuotaRow[], selected: QuotaRow | un
     }
     for (const window of windows) {
       const overage = window.full && window.remaining === 0 && !blocked.length;
-      add(row, window.reset, overage ? 'overage' : 'reset', window);
+      const long = (window.wire.durationSeconds ?? 0) >= 24 * HOUR / 1000;
+      if (c.glance || overage || long || window.runOut !== null) {
+        if (blocked.includes(window) && events.some(event => event.row === row && event.at === window.reset && event.kind === 'restore')) continue;
+        add(row, window.reset, overage ? 'overage' : 'reset', window);
+      }
     }
     for (const event of resetEvents) {
       if (!appliesReset(event, row, now)) continue;
@@ -105,18 +117,21 @@ function nextEventLine(c: TE, rows: readonly QuotaRow[], selected: QuotaRow | un
       if (at !== null) add(row, at, event.status === 'confirmed' ? 'confirmed' : 'announced');
     }
   }
+  return { ordered: events.sort((a, b) => a.at - b.at), allBlocked };
+}
+
+function nextEventLine(c: TE, rows: readonly QuotaRow[], selected: QuotaRow | undefined, now: number) {
+  const locale = c.appearance.locale, words = teGlanceConclusion[locale];
+  const scope = selected ? [selected] : rows;
+  if (scope.length && scope.every(row => row.failed)) return html(hasRetainedQuota(scope) ? teQuotaWords[locale].failedAll : c.text('cannotRead'));
+  const { ordered, allBlocked } = quotaEvents(c, scope, now);
   const stamp = (event: QuotaEvent) => tapeEventTime(locale, event.at, now, event.kind === 'forecast').text;
-  const ordered = events.sort((a, b) => a.at - b.at);
   if (allBlocked) {
     const restore = ordered.find(event => event.kind === 'restore');
     return restore ? nameHTML(words.earliest(c.local(restore.row.row.name), stamp(restore))) : html(words.unavailable);
   }
-  if (!ordered.length) {
-    return html(words.none(teTapeWords[locale].sevenDays, false));
-  }
-  const priority = (event: QuotaEvent) => event.kind === 'announced' ? 2 : event.kind === 'forecast' ? 1 : 0;
-  const event = ordered.filter(candidate => candidate.at - ordered[0].at <= HOUR / 4)
-    .sort((a, b) => priority(a) - priority(b))[0];
+  const event = firstQuotaEvent(ordered.filter(item => item.at <= now + tapeSpan(GLANCE_TAPE_RANGE)));
+  if (!event) return html(words.none(teTapeWords[locale].sevenDays, false));
   const time = stamp(event), window = event.window ? c.local(event.window.wire.label) : '';
   const page = Math.floor(rows.indexOf(event.row) / PAGE_SIZE);
   const pageNote = !selected && page !== c.page ? words.page(page + 1) : '';
@@ -125,8 +140,8 @@ function nextEventLine(c: TE, rows: readonly QuotaRow[], selected: QuotaRow | un
   const detail = (windowEvent ? words[kind](window, time) : words[kind](time)) + pageNote;
   const short = windowEvent ? ` data-compact="${html(words[kind]('', time) + pageNote)}" title="${html(detail)}"` : '';
   const name = selected ? '' : c.local(event.row.row.name);
-  const mark = event.kind === 'forecast' ? '····' : event.kind === 'announced' ? '◇' : event.kind === 'confirmed' ? '◆' : '│';
-  return `<i aria-hidden="true">${mark}</i>${name ? nameHTML(name, 'b') + ' ' : ''}<span data-estimate="${priority(event) > 0}"${short}>${html(detail)}</span>`;
+  const mark = tapeEventMark(event.kind);
+  return `<i aria-hidden="true">${mark}</i>${name ? nameHTML(name, 'b') + ' ' : ''}<span data-estimate="${isTapeEstimate(event)}"${short}>${html(detail)}</span>`;
 }
 
 /** D757: the compact screen has one next event and a read-only strip for the open bank. */

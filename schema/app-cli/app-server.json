@@ -148,6 +148,9 @@
           ],
           "type": "string"
         },
+        "widgetRefill": {
+          "$ref": "#/$defs/WidgetRefill"
+        },
         "windows": {
           "items": {
             "$ref": "#/$defs/Window"
@@ -7300,6 +7303,24 @@
       },
       "required": [
         "records"
+      ],
+      "type": "object"
+    },
+    "WidgetRefill": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "windowId": {
+          "maxLength": 160,
+          "type": "string"
+        }
+      },
+      "required": [
+        "windowId",
+        "at"
       ],
       "type": "object"
     },

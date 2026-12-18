@@ -2005,6 +2005,16 @@ test("D857: only the pinned, protected-main fallback job can select the non-GUI 
     Object.values(FALLBACK_LEGS).filter((leg) => leg !== "u11-native").sort());
 });
 
+test("main train checks fallback evidence for any non-successful hosted dependency", { skip: !HAVE_YAML }, () => {
+  const text = fs.readFileSync(new URL("../../.github/workflows/train.yml", import.meta.url), "utf8");
+  const selector = parseWorkflowYaml(text).doc.jobs["select-fallback"];
+  assert.ok(selector.needs.includes("plan"));
+  const hostedResults = selector.needs.filter((job) => job !== "plan")
+    .map((job) => `needs.${job}.result != 'success'`).join(" || ");
+  assert.equal(selector.if.replace(/\s+/g, " "),
+    "${{ always() && github.ref_protected && needs.plan.result == 'success' && (" + hostedResults + ") }}");
+});
+
 test("D857: the pinned fallback preserves each hosted workload and admits its source before checkout", { skip: !HAVE_YAML }, () => {
   const read = (path) => parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/" + path, import.meta.url), "utf8")).doc;
   const trusted = read("trusted-mac.yml");

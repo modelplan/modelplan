@@ -16,10 +16,17 @@ import { escapeHTML as html } from './tape.js';
 
 const icons = ['M1 2h12v2H1zm0 4h9v2H1zm0 4h6v2H1z', 'M1 8h3v5H1zm5-3h3v8H6zm5-4h3v12h-3z',
   'M2 7h4l5-5m-5 5l5 5m-2-10h3v3m-3 7h3V9', 'M2 11l3-5 3 3 4-7M2 11h.5m3-5h.5m3 3h.5m4-7h.5',
-  'M2 3l5 5 5-5M2 11h10', 'M3 5l4 4 4-4', '',
-  // 7: 到完整面板 (a window with its title bar), 8: 展开 (a window with a small one inside); prototype IC_* (D22).
-  'M1.5 2.5h11v9h-11zM1.5 5h11', 'M1.5 2.5h11v9h-11zM3.5 4.5h4v3h-4z'];
-export const icon = (index: number) => index === 6 ?
+  'M2 3l5 5 5-5M2 11h10', 'M3 5l4 4 4-4', ''];
+// Prototype compact keys: an outlined window (14 pt, 1.2 stroke) with a filled part. 7: the Deck is open elsewhere, the title bar;
+// 8: 展开 / Expand, a small window inside.
+const windowMarks: Record<number, string> = {
+  7: '<rect x="1" y="2" width="12" height="2.6" fill="currentColor"/>',
+  8: '<rect x="2.8" y="3.8" width="5" height="4" fill="currentColor"/>',
+};
+export const icon = (index: number) => windowMarks[index] ?
+  `<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+    <rect x="1" y="2" width="12" height="10" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/>${windowMarks[index]}
+  </svg>` : index === 6 ?
   `<svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true">
     <rect x="4" y="2" width="8" height="12" rx="1" fill="currentColor"/>
     <path d="M8 4.6v4.6M8 11v.6" stroke="var(--te-alert-ink)" stroke-width="1.6" stroke-linecap="round"/>
@@ -59,7 +66,7 @@ export function buildControls(c: TE) {
   c.root.innerHTML = `<div class="te-chassis" aria-hidden="true"></div><div class="te-face" aria-hidden="true"></div>
     <i class="te-brand" data-grid aria-hidden="true"></i>
     <svg class="te-wordmark" width="120" height="24" aria-label="ModelPlan"><text data-role="wordmark" x="0" y="20">ModelPlan</text></svg>
-    <div class="te-range" data-grid role="group"><i class="te-range-thumb" aria-hidden="true"></i>${COCKPIT_RANGES.map(key => c.button('te-range-key', key)).join('')}</div>
+    <div class="te-range" data-grid role="group">${rangeInk()}<i class="te-range-thumb" aria-hidden="true"><i class="te-range-lit">${rangeInk()}</i></i>${COCKPIT_RANGES.map(key => c.button('te-range-key', key)).join('')}<i class="te-range-ghost" aria-hidden="true"></i></div>
     ${c.button('te-close', 'close')}${c.button('te-all', 'all')}
     ${c.glance ? '' : Array.from({length: PAGE_SIZE}, (_, index) => c.button('te-subscription', String(index), 'te-sub')).join('')}
     ${c.button('te-next', 'next')}${c.button('te-alert', 'alerts')}
@@ -126,6 +133,9 @@ export function synchronizeActivityLamps(c: TE) {
 
 /** Writes a key's content only when it changed. A press held across a repaint ends on the node it began on; replacing the children takes its click away. */
 const written = new WeakMap<Element, string>();
+/** P2-60 (TE-D26-129): the lever's printed ink is two copies of the labels, one outside the thumb and one clipped to it. */
+const rangeInk = () => '<i class="te-range-ink" aria-hidden="true">' + COCKPIT_RANGES.map(() => '<span></span>').join('') + '</i>';
+
 export function writeKey(element: Element, html: string, text = false) {
   const next = (text ? 'text:' : 'html:') + html;
   if (written.get(element) === next) return;
@@ -151,13 +161,14 @@ export function paintNav(c: TE, selected: QuotaRow | undefined, maxPage: number)
 
 export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: boolean, visible: QuotaRow[], visiblePending: ReturnType<typeof pendingTools>) {
   // D24 syncRangeSwitch: CSS gives the thumb one pitch per selected stop.
-  c.root.querySelector<HTMLElement>('.te-range-thumb')!.style.setProperty('--te-range-index', String(COCKPIT_RANGES.indexOf(c.range)));
+  c.root.querySelector<HTMLElement>('.te-range')!.style.setProperty('--te-range-index', String(COCKPIT_RANGES.indexOf(c.range)));
   c.buttons('te-range-key').forEach((button, index) => {
     const value = COCKPIT_RANGES[index];
     const label = teRangeNames[c.appearance.locale][value];
     writeKey(button, print(c, button, { text: c.appearance.locale === 'en' && value !== 'today' ? value : label }).text, true);
     button.setAttribute('aria-label', label);
     button.setAttribute('aria-pressed', String(value === c.range));
+    for (const ink of c.root.querySelectorAll('.te-range-ink')) ink.children[index].textContent = button.textContent;
   });
   c.subKeys.forEach((button, index) => {
     const row = detectionList ? undefined : visible[index];
