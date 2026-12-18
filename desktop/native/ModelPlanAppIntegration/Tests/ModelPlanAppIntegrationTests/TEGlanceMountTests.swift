@@ -16,6 +16,9 @@ import ModelPlanWire
         private(set) var isShowing = false
         var onShowingChanged: (() -> Void)?
         func show() { shows += 1; isShowing = true }
+        /// P2-50: what each open was told about Glance's place (nil: not from Glance).
+        private(set) var glanceFrames: [CGRect?] = []
+        func growFromGlance(_ frame: CGRect?) { glanceFrames.append(frame) }
         func render() {}
         func hide() { isShowing = false }
         func requestClose() { isShowing = false }
@@ -116,9 +119,12 @@ import ModelPlanWire
         XCTAssertTrue(app.handleStatusClick(try click(.leftMouseUp, on: button)))
         content.ready?()
         await waitFor(.open, glance)
+        let glanceFrame = try XCTUnwrap(glance.placement?.frame)
         content.route?(.glanceToDeck)
         XCTAssertEqual(glance.phase, .hidden, "Glance hands off to the Deck")
         XCTAssertEqual(console.shows, 1, "the Deck opens")
+        // P2-50 rule 3: the Deck is told Glance's own place, so it grows there and does not read a remembered one.
+        XCTAssertEqual(console.glanceFrames.last ?? nil, glanceFrame, "the open from Glance carries Glance's frame")
         XCTAssertEqual(content.hides, 3)
     }
 

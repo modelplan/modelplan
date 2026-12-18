@@ -28,21 +28,29 @@ import ModelPlanShellInterface
   let shutterScale: () -> CGFloat?
   let placementOverride: () -> (usable: CGRect, anchor: CGRect)?
 
-  var arrangement: String {
-    screens().map { NSStringFromRect($0.frame) }.sorted().joined(separator: ";")
+  /// P2-50: the display an entry was made on (D627): the app's target, else the display of the click point, else the
+  /// menu bar icon's. Rules 1 and 2 are decided on it.
+  func clickDisplay() -> CockpitScreen? {
+    let displays = screens()
+    if let target = statusScreen(), let screen = displays.first(where: { $0.frame == target }) { return screen }
+    return CockpitScreenSelection.openScreen(point: openPoint(), anchor: anchor(), screens: displays)
   }
-  /// D635: a reopen pulls a mostly off-screen detached window back (centred on the display that holds most of it). A drag
-  /// may leave a window half out; only the next open corrects it.
-  func pullBackMostlyOffScreenOrigin() {
-    guard shellSession.detached, let origin = shellSession.origin(for: arrangement),
-          let fit = currentLayout() ?? placement()?.fit,
-          let pulled = CockpitScreenSelection.reopenOrigin(origin: origin, size: fit.frame.size, screens: screens(), handle: fit.scaledTitleDragFrame)
-    else { return }
-    shellSession.remember(pulled, arrangement: arrangement)
+  /// P2-50: the record key of a display, and of the display that holds most of a placed frame.
+  func recordKey(of display: CockpitScreen) -> String { CockpitDeckPlacement.key(for: display.frame) }
+  func recordKey(placed frame: CGRect) -> String? {
+    CockpitScreenSelection.overlapping(frame, in: screens()).map { recordKey(of: $0) }
   }
-  /// Where a detached cockpit was: the origin remembered for this arrangement, else the laid-out window's own.
+  /// P2-50: the key of the record a detached layout reads: the display of the open being laid out, else the display the
+  /// window is on, else the clicked one. (Before P2-50 one origin was kept per whole display arrangement.)
+  func recordKey() -> String? {
+    let displays = screens()
+    if let opening = shellSession.openingDisplay, let screen = displays.first(where: { $0.frame == opening }) { return recordKey(of: screen) }
+    if let frame = windowFrame(), !frame.isEmpty, let key = recordKey(placed: frame) { return key }
+    return clickDisplay().map { recordKey(of: $0) }
+  }
+  /// Where a detached cockpit was: the origin remembered for its display, else the laid-out window's own.
   private var detachedOrigin: CGPoint? {
-    if let remembered = shellSession.origin(for: arrangement) { return remembered }
+    if let key = recordKey(), let remembered = shellSession.origin(for: key) { return remembered }
     guard let frame = windowFrame(), !frame.isEmpty else { return nil }
     return frame.origin
   }
@@ -139,10 +147,16 @@ import ModelPlanShellInterface
     guard let (usable, icon) = environment(),
           let fit = CockpitShellLayout.fit(usable: usable, anchor: icon, shutterClosed: shellSession.shutterClosed, size: size(), screenWidth: screenWidth(usable),
                                            basis: sizeBasis(), keepingScale: keepingScale, usesTE: usesTE()) else { return nil }
-    guard shellSession.detached else { return (fit, fit.frame) }
+    guard shellSession.detached else { return (fit, grownFrame(for: fit) ?? fit.frame) }
     if placementOverride() != nil { return (fit, fit.clamping(origin: detachedOrigin ?? fit.frame.origin, usable: usable)) }
     let replayed = detachedOrigin.flatMap { CockpitScreenSelection.replayFrame(origin: $0, size: fit.frame.size, screens: screens(), bottomOverhang: fit.hullBottomInset, handle: fit.scaledTitleDragFrame) }
     return (fit, replayed ?? fit.frame)
+  }
+
+  /// P2-50 rule 3: while the panel sits where Glance grew it, an attached layout keeps that place (same top edge).
+  private func grownFrame(for fit: CockpitShellLayout) -> CGRect? {
+    guard placementOverride() == nil, let glance = shellSession.glanceGrown else { return nil }
+    return CockpitDeckPlacement.grownFrame(from: glance, size: fit.frame.size, displays: screens())
   }
 
   /// Apply the frame in the order the web page, porthole and title hit area expect.
