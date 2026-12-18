@@ -406,7 +406,7 @@ test('Codex review #1716: the Glance strip lets an exhausted hard limit win over
   await expect(lane.locator('.te-tape-available').first()).toBeVisible();
 });
 
-test('Glance keeps ordinary resets on the strip and reports a healthy account', async ({ page }) => {
+test('D757: Glance announces a known five-hour reset without a run-out forecast', async ({ page }) => {
   const { receive } = await open(page);
   const data = readings();
   const row = data.projection.rows[0];
@@ -430,6 +430,24 @@ test('Glance keeps ordinary resets on the strip and reports a healthy account', 
   expect(await receive('display', { data })).toBe(true);
   await expect(markers).toHaveCount(2);
   await expect(conclusion).toHaveAccessibleName('No known change in 7 days');
+
+  const reset = session.resetsAt;
+  const clock = await page.evaluate(at => new Date(at).toLocaleTimeString('en', {
+    hour: '2-digit', minute: '2-digit', hour12: false,
+  }), reset);
+  const announcement = {
+    version: 1, id: 'published-five-hour-reset', rowId: 'codex', provider: 'openai', status: 'announced',
+    publishedAt: '2026-11-04T11:00:00Z', expiresAt: '2026-11-05T11:00:00Z',
+    schedule: { from: reset, through: reset, precision: 'deadline' },
+    source: { kind: 'publication', publicationId: '0123456789abcdef01234567' },
+  };
+  data.details.resetEvents = [announcement];
+  expect(await receive('display', { data })).toBe(true);
+  await expect(conclusion).toHaveAccessibleName(`Codex announced reset ${clock} (unconfirmed)`);
+
+  data.details.resetEvents = [{ ...announcement, status: 'confirmed' }];
+  expect(await receive('display', { data })).toBe(true);
+  await expect(conclusion).toHaveAccessibleName(`Codex extra reset ${clock} (confirmed)`);
 });
 
 test('D757: the Glance conclusion waits for all currently exhausted windows', async ({ page }) => {
