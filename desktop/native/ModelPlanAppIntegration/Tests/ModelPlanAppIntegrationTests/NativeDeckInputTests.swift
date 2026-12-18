@@ -58,7 +58,7 @@ import XCTest
         }
     }
 
-    func testFocusReturnSurvivesDroppedActionDuringClose() throws {
+    func testFocusReturnSurvivesLaterRepaintDuringClose() throws {
         try withFocusDeck { deck, window in
             deck.apply(focusFrame("key-all"))
             deck.setInputSuspended(true)
