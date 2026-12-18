@@ -23,6 +23,12 @@ test('F-01: all representations of a calendar range count the same tokens and do
     assert.ok(Math.abs(history.usage[scope].costUsd - usd) < 1e-9);
   }
   assert.equal(history.cost.hourly.find(row => row.at.includes('T02:')).estimatedUsd, 0.6);
+  const weeklySessions = new Map(history.usage.recent7d.sessions.map(session => [session.sessionRef, session]));
+  for (const session of history.usage.today.sessions) {
+    assert.deepEqual(weeklySessions.get(session.sessionRef), {
+      ...session, share: session.tokens.total / history.usage.recent7d.tokens.total,
+    });
+  }
   assertChartOrder(today.map(row => ({ id: row.source, pos: today.indexOf(row) })),
     ['codex', 'claude', 'cursor', 'gemini'], 'synthetic day source order');
 });

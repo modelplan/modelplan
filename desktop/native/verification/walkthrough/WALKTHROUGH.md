@@ -218,6 +218,9 @@ profile. The browser adapter imports the same seed. The reference clock is
 fixed in the browser and relative to launch in the package. The package
 adapter writes Codex readings and rollouts, local declarations, and the
 synthetic reset announcement and saved visibility. Its declared plans exercise account count and
-ordering. Provider-specific failures and pay-as-you-go, live refresh, the
-forecast with an unknown reset, and multi-provider history still require
-native seeding and evidence before this profile can certify the answer sheet.
+ordering. The Where case writes four Codex rollouts for one Workshop project
+from the shared 20K-token ledger. The browser case distributes those same
+observations across four providers. Provider-specific failures and pay-as-you-go,
+live refresh, the forecast with an unknown reset, and multi-provider history
+still require native seeding and evidence before this profile can certify the
+answer sheet.

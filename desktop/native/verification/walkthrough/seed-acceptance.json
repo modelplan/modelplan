@@ -54,7 +54,11 @@
     {"day": 0, "hour": 10, "account": 3, "model": "model-b", "priced": 1500000},
     {"day": 0, "hour": 11, "account": 0, "model": "model-a", "priced": 2000000}
   ],
-  "whereTokens": [8000, 6000, 4000, 2000],
+  "where": {
+    "sessionTokens": [8000, 6000, 4000, 2000],
+    "firstObservedMinutesAgo": 119,
+    "lastObservedMinutesAgo": 5
+  },
   "notice": {
     "id": "synthetic-reset",
     "rowId": "codex",

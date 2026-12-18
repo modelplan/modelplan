@@ -57,6 +57,23 @@ class AcceptanceSeedTests(unittest.TestCase):
         self.assertEqual(metered["usedPercent"], 100)
         self.assertTrue(metered["overageAllowed"])
 
+    def test_where_rollouts_keep_the_four_observations_and_project_span(self):
+        seed = w.acceptance_seed.load_scenario(self.source, "where")
+        with tempfile.TemporaryDirectory() as home:
+            paths = d.write_sessions(home, seed, self.now)
+            rollouts = [[json.loads(line) for line in path.read_text().splitlines()] for path in paths]
+        self.assertEqual(len(set(paths)), 4)
+        tokens = [next(line["payload"]["info"]["total_token_usage"]["input_tokens"]
+                       for line in rollout if line["payload"].get("type") == "token_count")
+                  for rollout in rollouts]
+        self.assertEqual(tokens, [8000, 6000, 4000, 2000])
+        self.assertEqual(sum(tokens), 20000)
+        self.assertEqual({Path(rollout[0]["payload"]["cwd"]).name for rollout in rollouts}, {"Workshop"})
+        first = min(datetime.datetime.fromisoformat(rollout[0]["timestamp"]) for rollout in rollouts)
+        last = max(datetime.datetime.fromisoformat(rollout[-1]["timestamp"]) for rollout in rollouts)
+        self.assertEqual(last - first, datetime.timedelta(minutes=114))
+        self.assertEqual(last, self.now - datetime.timedelta(minutes=5))
+
     def test_packaged_profiles_derive_count_and_codex_history_from_shared_source(self):
         normal = w.acceptance_seed.load_scenario(self.source, "normal")
         self.assertEqual(len(normal["declared"]), 3)
