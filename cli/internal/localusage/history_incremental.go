@@ -270,10 +270,19 @@ func historyCaptureAllowed(tool string, a HistoryAccess, stamp *consent.CaptureS
 // ReadHistoryCache opens ModelPlan's sanitised cache only. It does not discover
 // tools, stat their logs, read credentials, invoke commands or make requests.
 func ReadHistoryCache(cache, tool string, a HistoryAccess, now time.Time) HistoryResult {
+	return readHistoryCacheInLocation(cache, tool, a, now, time.UTC)
+}
+
+// ReadCockpitHistoryCache projects the admitted cache on local calendar days.
+func ReadCockpitHistoryCache(cache, tool string, a HistoryAccess, now time.Time) HistoryResult {
+	return readHistoryCacheInLocation(cache, tool, a, now, time.Local)
+}
+
+func readHistoryCacheInLocation(cache, tool string, a HistoryAccess, now time.Time, loc *time.Location) HistoryResult {
 	if tool == antigravityTool {
-		return ReadAntigravityCache(cache, a, now).HistoryResult
+		return readAntigravityCacheInLocation(cache, a, now, loc).HistoryResult
 	}
-	r := HistoryResult{Confidence: "exact", Tool: tool, Measurement: "local-usage", Timezone: "UTC", Beta: true, Freshness: "unknown", Rows: []HistoryRow{}, Unallocated: []HistoryRow{}}
+	r := HistoryResult{Confidence: "exact", Tool: tool, Measurement: "local-usage", Timezone: loc.String(), Beta: true, Freshness: "unknown", Rows: []HistoryRow{}, Unallocated: []HistoryRow{}}
 	if blocked := historyAdmission(tool, a); blocked != "" {
 		r.Availability = blocked
 		r.NextStep = historyNext(tool, blocked)
@@ -301,7 +310,7 @@ func ReadHistoryCache(cache, tool string, a HistoryAccess, now time.Time) Histor
 		}
 		day := ""
 		if !entry.At.IsZero() {
-			day = entry.At.UTC().Format("2006-01-02")
+			day = entry.At.In(loc).Format("2006-01-02")
 			if entry.At.After(r.ObservedAt) {
 				r.ObservedAt = entry.At
 			}

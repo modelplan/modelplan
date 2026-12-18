@@ -808,3 +808,36 @@ func TestAntigravityPublishedLabels(t *testing.T) {
 		}
 	}
 }
+
+func TestAntigravityCockpitLocalDayBoundary(t *testing.T) {
+	agAccess(t)
+	oldLocal := time.Local
+	time.Local = time.FixedZone("fixture", -5*3600)
+	t.Cleanup(func() { time.Local = oldLocal })
+	now := time.Date(2026, 11, 4, 6, 0, 0, 0, time.UTC)
+	at := now.Add(-4 * time.Hour) // UTC November 4 but locally November 3.
+	home, _ := os.UserHomeDir()
+	cache := t.TempDir()
+	path := filepath.Join(home, ".gemini", "antigravity", "conversations", "fixture.db")
+	agWriteDB(t, path, agDB{gens: map[int64][]byte{1: agGenBlob("Gemini 3 Pro", &agFix{input: 12, totalOut: 3, visibleOut: 3}, uint64(at.Unix()), nil, nil)}})
+	if err := consent.Change(consent.Path(), func(s *consent.State) error {
+		s.Scopes[consent.ScopeAntigravityLocalHistory] = consent.Record{Allowed: true, ConsentTextVersion: consent.TextVersion}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	original := ProductionHistory(home, cache, antigravityTool, false, now)
+	if len(original.Rows) != 1 || original.Rows[0].Day != "2026-11-04" {
+		t.Fatalf("UTC reader contract: %+v", original)
+	}
+	_, access := ProductionHistoryAccess(home, antigravityTool, false)
+	local := ReadCockpitHistoryCache(cache, antigravityTool, access, now)
+	if len(local.Rows) != 1 || local.Rows[0].Day != "2026-11-03" || local.Rows[0].Total == nil || *local.Rows[0].Total != 15 {
+		t.Fatalf("local day projection: %+v", local)
+	}
+	time.Local = time.FixedZone("another-fixture", 3*3600)
+	changed := ReadCockpitHistoryCache(cache, antigravityTool, access, now)
+	if len(changed.Rows) != 0 || changed.Availability != "stale" {
+		t.Fatal("old timezone cache relabelled as new local day")
+	}
+}

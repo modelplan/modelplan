@@ -8,7 +8,7 @@ import { teUsageWords } from '../../strings/te/usage.js';
 import { effortMark } from './dot.js';
 import { PAGE_SIZE, publishedModelLookup, type ModelKey, type QuotaRow } from './quota.js';
 import { escapeHTML as html } from './tape.js';
-import { providerHistoryNotice, quotaUsageView, type QuotaUsage, usageNumber, usageSourceBindings } from './usage-data.js';
+import { localCountWindows, localCountUnit, providerHistoryNotice, quotaUsageView, type QuotaUsage, usageNumber, usageSourceBindings } from './usage-data.js';
 
 type Locale = keyof typeof teUsageWords;
 type UsageCount = { tokens: number; priced: number; usd: number };
@@ -145,6 +145,13 @@ export function subscriptionUsageTotals(data: WireCockpitData | undefined, rows:
   const { history, cost } = bindings;
   // Without a counted day the fallback buckets are not known to belong to the day shown.
   if (!currentDay) return values;
+  const localWindows = localCountWindows(data, rows, undefined, range);
+  for (const {source, window} of localWindows) {
+    const ref = source.subscriptionRef;
+    if (!ref || values.has(ref) || window.tokens === null || localWindows.filter(entry => entry.source.subscriptionRef === ref).length !== 1) continue;
+    const unit = window.measure === 'reader-total' ? 'total' : window.measure === 'input-output' ? 'input-output' : 'output';
+    values.set(ref, {tokens: window.tokens, unit, usd: null, localObserved: true});
+  }
   // Older packaged engines send source buckets without per-subscription totals. Keep the verified fallback for
   // those replies. A newer engine's explicit missing state is authoritative, even if it also sends buckets.
   const reported = new Set(history?.subscriptions.filter(binding => binding.usage).map(binding => binding.subscriptionRef));
@@ -222,9 +229,29 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
       <div role="cell">${reading}</div><div class="te-usage-price" role="cell">${price ? `<b>${html(price)}</b>${rangeText}` : ''}</div></div>`;
   };
   const single = [...models].filter(([, value]) => value.tokens > 0).sort((a, b) => b[1].tokens - a[1].tokens);
+  const localEntries = currentDay ? localCountWindows(data, rows, selected, range) : [];
+  const countRefs = new Set(localEntries.flatMap(entry => entry.source.subscriptionRef ? [entry.source.subscriptionRef] : []));
   const entries = selected ? single.map(([id, value]) =>
     line(selected.id + ':' + id, names.get(id)?.name ?? id, selected, value, total.tokens > 0 ? Math.min(100, 100 * value.tokens / total.tokens) : null, id)) :
-    visible.map(row => line(row.id, locale === 'en' ? row.row.name.en : row.row.name.zh, row, totals.get(row.id), null));
+    visible.filter(row => totals.has(row.id) || !countRefs.has(row.id)).map(row => line(row.id, locale === 'en' ? row.row.name.en : row.row.name.zh, row, totals.get(row.id), null));
+
+  for (const {source, window} of localEntries) {
+    // Keep unlike count measures and ledger cost totals separate. An unbound source
+    // appears only in All; no synthetic quota row or session is needed.
+    const ref = source.subscriptionRef ?? source.source;
+    const row = rows.find(candidate => candidate.id === ref);
+    if (row && !selected && !visible.some(candidate => candidate.id === ref)) continue;
+    const entriesToShow = selected || !row ? window.models : [{model: '', tokens: window.tokens ?? 0}];
+    for (const entry of entriesToShow) {
+      const name = entry.model ? names.get(entry.model)?.name ?? entry.model : row ? row.row.name[locale === 'en' ? 'en' : 'zh'] : source.source;
+      const key = ref + (selected && entry.model ? ':' + entry.model : '');
+      const [digits, suffix] = usageNumber(entry.tokens);
+      entries.push(`<div class="te-usage-row" role="row"><div class="te-usage-name" role="rowheader">${nameHTML(name, 'b')}</div>
+        <div role="cell"></div><div role="cell"><span class="te-value" data-reading="${html('usage:' + range + ':' + key)}" ${retained ? '' : `data-reading-value="${entry.tokens}"`}>
+        <span class="te-reading-clip"><b><span data-role="reading-number">${digits}<sup>${suffix}</sup></span></b></span></span>
+        <small class="te-usage-caption">${html(localCountUnit(window.measure, locale))} · ${html(source.availability === 'partial' ? words.historyPartial : words.localObserved)}</small></div><div role="cell"></div></div>`);
+    }
+  }
 
   const maximum = Math.max(1, ...bars.map(bar => bar.tokens));
   const chartTools = new Set(rows
@@ -266,6 +293,6 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
     lower: `<section class="te-usage-chart" data-role="te-usage-chart" data-peak="${hasPeak}">
       <h2>${words[range]}<small>${allTotalPrefix + totalLabel}${staleLabel}${retainedLabel}</small></h2>
       ${totals.size ? `<div class="te-usage-bars">${chart}</div>
-      ${hasPeak ? `<small class="te-usage-peak">${words.peak}</small>` : ''}` : `<p class="te-muted">${providerHistoryNotice(data, selected, locale) ?? (range === 'today' && !currentDay ? words.noToday : words.empty)}</p>`}</section>`,
+      ${hasPeak ? `<small class="te-usage-peak">${words.peak}</small>` : ''}` : `<p class="te-muted">${localEntries.length ? words.localObserved : providerHistoryNotice(data, selected, locale) ?? (range === 'today' && !currentDay ? words.noToday : words.empty)}</p>`}</section>`,
   };
 }

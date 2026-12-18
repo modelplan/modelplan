@@ -3,6 +3,7 @@
 package toolid
 
 import (
+	"github.com/modelplan/modelplan/cli/internal/historysource"
 	"slices"
 	"strings"
 )
@@ -10,15 +11,12 @@ import (
 // ZCodeSource is the key stored by the ZCode history ledger.
 const ZCodeSource = "zcode"
 
-var aliases = map[string]struct {
-	tool   string
-	ledger bool
-}{
-	"codex":       {"codex", true},
-	"claude-code": {"claude", true},
-	"opencode":    {"opencodego", true},
-	ZCodeSource:   {"zai", true},
-	"glm":         {"zai", false},
+var aliases = map[string]string{
+	"codex":       "codex",
+	"claude-code": "claude",
+	"opencode":    "opencodego",
+	ZCodeSource:   "zai",
+	"glm":         "zai",
 }
 
 // Canonical resolves an engine source or tool ID. Unknown names pass through
@@ -30,24 +28,22 @@ func Canonical(source string) string {
 		source = strings.TrimPrefix(source, "codexbar:")
 	}
 	if alias, ok := aliases[source]; ok {
-		return alias.tool
+		return alias
 	}
 	return source
 }
 
 // LedgerTool resolves an exact stored ledger source. Unknown sources return empty.
 func LedgerTool(source string) string {
-	if alias := aliases[source]; alias.ledger {
-		return alias.tool
-	}
-	return ""
+	owner, _ := historysource.LedgerIdentity(source)
+	return owner
 }
 
 // LedgerSource returns the stored ledger source for a canonical tool ID, or empty.
 func LedgerSource(tool string) string {
-	for source, alias := range aliases {
-		if alias.ledger && alias.tool == tool {
-			return source
+	for _, spec := range historysource.All() {
+		if spec.Storage == "ledger" && spec.Owner == tool {
+			return spec.ID
 		}
 	}
 	return ""
@@ -56,9 +52,9 @@ func LedgerSource(tool string) string {
 // LedgerSources returns the exact source names recognized by the history ledgers.
 func LedgerSources() []string {
 	var sources []string
-	for source, alias := range aliases {
-		if alias.ledger {
-			sources = append(sources, source)
+	for _, spec := range historysource.All() {
+		if spec.Storage == "ledger" {
+			sources = append(sources, spec.ID)
 		}
 	}
 	slices.Sort(sources)
@@ -67,8 +63,6 @@ func LedgerSources() []string {
 
 // LocalHistoryScope returns the consent scope for an exact ledger source, or empty.
 func LocalHistoryScope(source string) string {
-	if tool := LedgerTool(source); tool != "" {
-		return tool + ".local_history"
-	}
-	return ""
+	_, scope := historysource.LedgerIdentity(source)
+	return scope
 }

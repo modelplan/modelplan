@@ -219,7 +219,7 @@ func TestCockpitProviderHistoryRequiresIndependentConsent(t *testing.T) {
 		t.Fatal(err)
 	}
 	groups := map[string][]wire.CockpitAccount{"synthetic": {{Tool: "antigravity"}}}
-	statuses := cockpitProviderHistory(t.TempDir(), groups, []string{consent.ScopeAntigravityRuntimeUsage}, consent.Capture(), time.Now())
+	statuses := cockpitProviderHistory(t.TempDir(), groups, []string{consent.ScopeAntigravityRuntimeUsage}, consent.Capture(), time.Now(), false)
 	if len(statuses) != 1 || statuses[0].Tool != "antigravity" || statuses[0].Availability != "consent_required" {
 		t.Fatalf("history status: %+v", statuses)
 	}
