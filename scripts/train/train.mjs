@@ -28,7 +28,7 @@ import { client } from "../merge-gates/github.mjs";
 import { HOSTED_MAC_LEGS, HOSTED_RUNNER_GROUP, unassignedGroup } from "../merge-gates/hosted.mjs";
 import { FALLBACK_LEGS, fallbackName, hostedMatch, isCapacityMiss, readCapacity, stem } from "./fallback.mjs";
 import { SHARED_MAC_LEGS, sharedMacJobs } from "./shared-mac.mjs";
-import { AFFECTED_FAMILIES, selectedScope } from "./scope-policy.mjs";
+import { selectedScope } from "./scope-policy.mjs";
 export { stem };
 
 const POLICY_TEXT = readFileSync(new URL("./policy.json", import.meta.url), "utf8");
@@ -98,7 +98,8 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
   const plan = current.find((j) => j.name === policy.planJob) ?? carry((j) => j.name === policy.planJob);
   // Successful named steps on the exact plan job bind the scope to this run/attempt, including a carried plan.
   // Never infer scope from missing jobs or the current repository variable (it may have changed since the run).
-  const scope = selectedScope(plan, sha);
+  const selection = selectedScope(plan, sha);
+  const scope = selection?.scope;
   if (scope === "uncertain") {
     v.state = "scoped-fail";
     v.reasons.push("ambiguous or wrong-SHA scope selection; green unchanged");
@@ -110,7 +111,7 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
   }
   if (scope) {
     v.scope = scope;
-    const required = scope === "affected" ? new Set(AFFECTED_FAMILIES) : new Set();
+    const required = new Set(selection.families);
     legs = allLegs({ ...policy, hostedMain: true }).filter((leg) => required.has(leg.key));
     const cheap = ["hosted-repo-checks / result", ...(scope === "affected" ? ["hosted-ci / result"] : [])];
     for (const name of cheap) {
