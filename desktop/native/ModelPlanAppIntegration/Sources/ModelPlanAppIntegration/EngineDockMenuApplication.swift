@@ -2082,7 +2082,8 @@ struct StatusNoticePresentation {
         liveStatusMenu = menu
         if let status { component.attach(to: status) }
         if let button = status?.button {
-            let unread = !cleared && Self.teStatusUnread(composition.store.snapshot.rows?.projection.unread)
+            let unread = !cleared && Self.teStatusUnread(composition.store.snapshot.rows?.projection.unread,
+                hidden: composition.latestSettings?.snapshot.preferences.subscriptions.hiddenIDs ?? [])
             configureStatusImage(button, te: usesTEMenuBar, unread: unread)
             button.contentTintColor = nil
         }
@@ -2128,8 +2129,11 @@ struct StatusNoticePresentation {
     static func statusAccessibilityLabel(title: String) -> String { title.isEmpty ? "ModelPlan" : "ModelPlan \(title)" }
     private var statusUsesTEImage = false
     private var statusTEImageHasUnread = false
-    /// P2-38 / D667: the menu-bar dot reflects the engine's unread set on each rows delivery.
-    static func teStatusUnread(_ unread: WireUnreadState?) -> Bool { !(unread?.records.isEmpty ?? true) }
+    /// P2-38 / D667: the menu-bar dot reflects the engine's unread set on each rows delivery. A hidden subscription has
+    /// no row in TE Alerts, so nothing could acknowledge its record (#2004): it does not light the dot.
+    static func teStatusUnread(_ unread: WireUnreadState?, hidden: Set<String>) -> Bool {
+        unread?.records.contains { !hidden.contains($0.subscriptionRef) } ?? false
+    }
 
     private func configureStatusImage(_ button: NSStatusBarButton, te: Bool, unread: Bool) {
         let height = NSStatusBar.system.thickness
