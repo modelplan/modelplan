@@ -130,6 +130,7 @@ const usage = `modelplan — ModelPlan thin client (read-only, anonymous)
   modelplan doctor                     show base URL, cache and publication state
   modelplan doctor shapes [--tool T] [--out DIR] [--yes]  debug: structure-only samples of reader inputs, folder + zip
   modelplan doctor readers [--refresh] sanitised native-reader verification; cache only by default
+  modelplan doctor usage [--json] [--show-ids]  check admitted local usage readers (30 days; offline)
   modelplan doctor models              model ids recorded locally that the catalog does not list yet
   modelplan doctor --share             sanitised cache source/status report; no readers or network
   modelplan diagnostics --share        copy-safe versions, enabled scopes and recent error codes
@@ -236,7 +237,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	// A private copy of OpenCode's database left by a process that exited before its cleanup (macrevb-1388-9).
-	detect.RemoveStaleOpenCodeDBCopies(time.Now())
+	if len(args) == 0 || args[0] != "doctor" {
+		detect.RemoveStaleOpenCodeDBCopies(time.Now())
+	}
 	if len(args) > 0 && args[0] == "app-server" {
 		return appServerCmd(args[1:], stdin, stdout, stderr)
 	}
@@ -285,6 +288,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	removeImported := fs.Bool("remove-imported", false, "history: delete the imported history")
 	readOnly := fs.Bool("read-only", false, "desktop: read what is on disk without writing, refreshing or starting anything")
 	withHistory := fs.Bool("history", false, "desktop: include the 7/30-day performance history and rankings in the snapshot")
+	showIDs := fs.Bool("show-ids", false, "doctor usage: explicitly show unpublished model IDs")
 	refreshReaders := fs.Bool("refresh", false, "doctor readers: explicitly refresh admitted readers within request budgets")
 	share := fs.Bool("share", false, "doctor: print a sanitised share report")
 	shapeTool := fs.String("tool", "", "doctor shapes: tool to sample (codex, claude, gemini, grok, antigravity, kiro, opencode, zcode, or all)")
@@ -313,6 +317,20 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return exitUsage
 		}
 		c.offline = true
+	}
+	if cmd == "doctor" && fs.NArg() > 0 && fs.Arg(0) == "usage" {
+		if fs.NArg() != 1 || *share || *refreshReaders {
+			fmt.Fprintln(stderr, "usage: modelplan doctor usage [--json] [--show-ids]")
+			return exitUsage
+		}
+		return doctorUsage(stdout, stderr, c, *showIDs)
+	}
+	if cmd == "doctor" {
+		detect.RemoveStaleOpenCodeDBCopies(time.Now())
+	}
+	if *showIDs {
+		fmt.Fprintln(stderr, "--show-ids requires doctor usage")
+		return exitUsage
 	}
 	if cmd == "doctor" && fs.NArg() > 0 && fs.Arg(0) == "shapes" {
 		if fs.NArg() != 1 || *share || *refreshReaders {

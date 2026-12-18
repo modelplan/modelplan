@@ -8,7 +8,7 @@ import { judge, snapshot, whoIs, providerWithData } from './invariants.mjs';
 export const FINISHES = ['silver', 'black'], LANGS = ['zh', 'en'], RANGES = ['today', '7d', '30d'];
 export const ALL_SCENARIOS = Object.keys(SCENARIOS);
 export const FAST = { finishes: ['silver'], langs: ['zh'], ranges: ['today'], scopes: ['all', 0],
-  scenarios: ['normal', 'pending-consent', 'mixed-consent', 'read-failed', 'exhausted-unknown-reset', 'api-key', 'zcode-peak', 'no-subscription', 'provider-zcode-unbound', 'provider-kimi-quota-only'] };
+  scenarios: ['normal', 'pending-consent', 'mixed-consent', 'read-failed', 'exhausted-unknown-reset', 'api-key', 'zcode-peak', 'no-subscription', 'provider-zcode-unbound', 'provider-kimi-quota-only', 'provider-zcode-production-quota-only', 'provider-zcode-imported', 'provider-antigravity-ten-days', 'provider-codex-comparison'] };
 export const FULL = { finishes: FINISHES, langs: LANGS, ranges: RANGES, scopes: ['all', 0, 1], scenarios: ALL_SCENARIOS };
 
 export const brandFilesOf = official => new Set(readdirSync(official + '/assets/brands'));
@@ -16,6 +16,7 @@ export const brandFilesOf = official => new Set(readdirSync(official + '/assets/
 const expectations = (scenario, canary) => ({
   provider: SCENARIOS[scenario].provider,
   variant: SCENARIOS[scenario].variant,
+  readerModel: SCENARIOS[scenario].readerModel,
   consentCanary: canary ? 'CANARY-PROJ' : null,
   noData: scenario === 'pending-consent' ? 'consent-no-leak' : scenario === 'no-subscription' ? 'no-subscription-no-data' : null,
   peakDrawn: scenario === 'zcode-peak',
@@ -48,13 +49,15 @@ export async function auditScenario(browser, base, scenario, finish, lang, cfg, 
     const press = async locator => { await locator.click({ force: true, timeout: 3000 }); await page.waitForTimeout(120); };
     await record(page, opened, { kind: 'deck', page: 0, range: 'today', scope: 'all', selected: null });
     let activeRange = 'today';
+    const historic = ['provider-zcode-imported', 'provider-antigravity-ten-days'].includes(scenario);
+    const ranges = historic ? RANGES : cfg.ranges;
     for (const scope of cfg.scopes) {
       let selected = null;
       if (scope === 'all') await press(deck.locator('[data-role=te-all]'));
       else {
         const key = deck.locator('[data-role=te-subscription]').nth(scope);
         if (!(await key.isVisible()) || !(await key.isEnabled())) {
-          if (scope === 0 && SCENARIOS[scenario].provider) {
+          if (scope === 0 && SCENARIOS[scenario].provider && scenario !== 'provider-qwen-local-counts') {
             violations.push({ invariant: 'provider-data-visible', detail: 'Quota: subscription key missing or disabled',
               scenario, finish, lang, view: { kind: 'deck', page: 0, range: 'today', scope } });
           }
@@ -66,7 +69,7 @@ export async function auditScenario(browser, base, scenario, finish, lang, cfg, 
       for (let pageIndex = 0; pageIndex < 4; pageIndex++) {
         await press(deck.locator('[data-role=te-page-key]').nth(pageIndex));
         for (const [r, range] of RANGES.entries()) {
-          if (!cfg.ranges.includes(range)) continue;
+          if (!ranges.includes(range)) continue;
           const key = deck.locator('[data-role=te-range-key]').nth(r);
           // Models uses whichever range the previous page left active.
           if (!(await key.isVisible())) {
@@ -76,6 +79,11 @@ export async function auditScenario(browser, base, scenario, finish, lang, cfg, 
           await press(key);
           activeRange = range;
           await record(page, opened, { kind: 'deck', page: pageIndex, range, scope, selected });
+        }
+        if (scenario === 'provider-codex-comparison' && pageIndex === 3 && scope === 'all') {
+          await press(deck.locator('[data-role=te-model-key]').last());
+          await press(deck.locator('[data-act="extra:5"]'));
+          await record(page, opened, { kind: 'deck', page: 3, range: activeRange, scope, selected, beyondCap: true });
         }
       }
     }

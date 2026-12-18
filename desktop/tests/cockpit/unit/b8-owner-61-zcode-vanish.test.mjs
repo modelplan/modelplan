@@ -63,6 +63,12 @@ for (const [id, scenario] of Object.entries(PROVIDER_SCENARIOS)) {
     try {
       setSeenSubscriptions([]);
       const members = cockpitMembers(wire);
+      if (id === 'provider-qwen-local-counts') {
+        assert.equal(row.id, 'qwen');
+        assert.deepEqual(row.accounts, []);
+        assert.deepEqual(members, [], 'history-only adapter cannot invent a quota member');
+        return;
+      }
       assert.deepEqual(members.map(member => [member.row.id, member.key]),
         [[scenario.provider.id, row.accounts[0].subscriptionRef]]);
       assert.ok(seenMember(members[0]));
