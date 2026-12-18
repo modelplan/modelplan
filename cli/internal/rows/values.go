@@ -170,7 +170,7 @@ func buildAccounts(in Input, c *candidate) []Account {
 func role(kind string) (Role, Text) {
 	switch kind {
 	case "session", "five_hour":
-		return RoleSession, Text{EN: "Session", ZH: "会话"}
+		return RoleSession, Text{EN: "5 hours", ZH: "5 小时"}
 	case "daily":
 		return RoleDaily, Text{EN: "Daily", ZH: "每日"}
 	case "weekly":

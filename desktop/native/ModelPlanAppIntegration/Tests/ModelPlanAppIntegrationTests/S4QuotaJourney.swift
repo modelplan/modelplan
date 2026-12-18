@@ -800,7 +800,7 @@ actor S4RowsClient: EngineClient {
             account["plan"]=["id":"codex","name":["en":"Standard plan","zh":"标准方案"]]
             account["valueState"]="current";account["observedAt"]="2026-01-01T00:00:00Z";account["freshUntil"]="2099-01-01T00:00:00Z"
             account["credits"]=["balance":12.5,"unit":unit]
-            window["id"]="quota";window["role"]="session";window["label"]=["en":"Session quota","zh":"会话额度"]
+            window["id"]="quota";window["role"]="session";window["label"]=["en":"5 hours","zh":"5 小时"]
             window["limitKey"]="main";window["poolKey"]="main";window["current"]=true;window["remainingPercent"]=50
             window["resetsAt"]="2099-01-01T00:00:00Z";window["validUntil"]="2099-01-01T00:00:00Z";account["windows"]=[window]
             return account

@@ -20,7 +20,8 @@ export const teEdgeWords = {
     busy: '正在读取额度…', busyNote: '读取服务重启时会自动重试' },
 } as const;
 
-export function teWindowPeriod(locale: keyof typeof teCopy, seconds: number | null): string {
+export function teWindowPeriod(locale: keyof typeof teCopy, seconds: number | null, label?: string): string {
+  if (seconds === 18_000 && label === (locale === 'zh-CN' ? '5 小时' : '5 hours')) return '';
   if (!seconds || seconds < 0) return '';
   const units = [['day', 86400, '天'], ['hour', 3600, '小时'], ['minute', 60, '分钟'], ['second', 1, '秒']] as const;
   const [unit, size, chinese] = units.find(([, size]) => seconds % size === 0) ?? units[3];
@@ -37,7 +38,7 @@ export function teGapSpan(locale: keyof typeof teCopy, milliseconds: number): st
   return locale === 'zh-CN' ? `${count} 小时` : `${count} ${count === 1 ? 'hour' : 'hours'}`;
 }
 
-/** The window as a word inside an English sentence (Q5/Q23): 5-hour, weekly. Chinese keeps the label (5时, 周). */
+/** The window as a word inside an English sentence (Q5/Q23): 5-hour, weekly. Chinese keeps the label. */
 export function teWindowWord(locale: keyof typeof teCopy, window: { role: string; durationSeconds: number | null; label: { en: string; zh: string } }): string {
   if (locale === 'zh-CN') return window.label.zh;
   if (window.durationSeconds === 18_000) return '5-hour';
