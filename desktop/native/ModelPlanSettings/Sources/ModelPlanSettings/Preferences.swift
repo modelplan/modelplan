@@ -90,6 +90,8 @@ public struct ShortcutChord: Codable, Equatable, Sendable {
     }
 }
 
+public enum TERunLamp: String, Codable, CaseIterable, Sendable { case breathing, steady }
+
 public struct TESurfacePreferences: Codable, Equatable, Sendable {
     public init() {}
 
@@ -98,6 +100,9 @@ public struct TESurfacePreferences: Codable, Equatable, Sendable {
     public var keySounds = false
     public var haptics = true
     public var selfTest = true
+    public var runLamp: TERunLamp?
+    public var tourSeen: Bool?
+    public var dismissedSubscriptions: [String]?
 }
 
 /// App-owned choices only: no CLI snapshots, credentials, raw errors or inferred login/authorization state.
@@ -204,7 +209,10 @@ public struct SettingsPreferences: Codable, Sendable {
     }
     public func validate() throws {
         func validID(_ id: String) -> Bool { !id.isEmpty && id.utf8.count <= 256 && !id.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) }
-        guard dockAlongFraction.isFinite, (0...1).contains(dockAlongFraction), dockDisplayID.map(validID) ?? true,
+        let dismissed = te.dismissedSubscriptions ?? []
+        guard dismissed.count <= 64, Set(dismissed).count == dismissed.count,
+              dismissed.allSatisfy({ $0.range(of: "^[a-z0-9][a-z0-9#_.:-]{0,127}$", options: .regularExpression) != nil }),
+              dockAlongFraction.isFinite, (0...1).contains(dockAlongFraction), dockDisplayID.map(validID) ?? true,
               (Self.redBelowChoices + [16]).contains(redBelow), yellowBelowChoices.contains(yellowBelow), [100, 150, 300].contains(revealMilliseconds),
               [150, 200, 250].contains(beatMilliseconds),
               openShortcut.isValid || openShortcut.isUnassigned, dockShortcut.isValid || dockShortcut.isUnassigned,
@@ -232,13 +240,18 @@ enum SettingsSparseFile {
     /// Keys written even when they equal the default. The language default changed once (Chinese to English, #873),
     /// and a missing `language` key is read as the old default, so the choice is always stored explicitly.
     static let alwaysWritten: Set<String> = ["language", "followsSystemLanguage"]
+    static let channelKey = "updateChannel"
     /// The encoded preferences without the keys that equal a default-constructed value (except `alwaysWritten`).
-    static func sparse(_ preferences: SettingsPreferences) throws -> [String: Any] {
+    /// `defaults` is this build's default-constructed value; tests pass another build's defaults.
+    static func sparse(_ preferences: SettingsPreferences, defaults base: SettingsPreferences = SettingsPreferences()) throws -> [String: Any] {
         guard let values = try JSONSerialization.jsonObject(with: JSONEncoder().encode(preferences)) as? [String: Any],
-              let defaults = try JSONSerialization.jsonObject(with: JSONEncoder().encode(SettingsPreferences())) as? [String: Any]
+              let defaults = try JSONSerialization.jsonObject(with: JSONEncoder().encode(base)) as? [String: Any]
         else { throw SettingsError.invalidPreference }
         return values.filter { key, value in
             guard !alwaysWritten.contains(key), let base = defaults[key] else { return true }
+            // SWIFT-01: the update channel's default is the build's packaged channel, so a beta enrollment left out
+            // on a beta build would read as stable on the next stable build. Anything but stable is always written.
+            if key == channelKey, value as? String != UpdateChannel.stable.rawValue { return true }
             return !(value as AnyObject).isEqual(base)
         }
     }
@@ -289,7 +302,7 @@ public actor SettingsStore {
                 onboardingDefinition: OnboardingDefinition = .task65) throws {
         let location = try FoundationPreferenceLocation(applicationSupport: applicationSupport, product: product)
         let opened = try FoundationPreferenceFile.open(location, rowIDMap: rowIDMap, defaultLanguage: defaultLanguage,
-                                                   defaultOpenAtLogin: defaultOpenAtLogin)
+                                                   defaultOpenAtLogin: defaultOpenAtLogin, onboarding: onboardingDefinition)
         self.url = location.target; self.onboardingDefinition = onboardingDefinition
         self.current = opened.document.settings; self.foundationBacking = opened
         if let preferredLanguages, current.followsSystemLanguage {
@@ -300,7 +313,8 @@ public actor SettingsStore {
     public func foundationStatus() -> FoundationPreferenceStatus? {
         guard let backing = foundationBacking else { return nil }
         return .init(path: backing.status.path, createdByMigration: backing.status.createdByMigration,
-            readOnlyRecovery: backing.writeBlocked, selection: backing.status.selection, issues: backing.status.issues)
+            readOnlyRecovery: backing.writeBlocked, selection: backing.status.selection, issues: backing.status.issues,
+            recovery: backing.status.recovery)
     }
     public func coreSnapshot() -> FoundationCorePreferences? { foundationBacking?.document.core }
     @discardableResult public func updateCore(_ core: FoundationCorePreferences, expectedRevision: UInt64? = nil) throws -> SettingsSnapshot {

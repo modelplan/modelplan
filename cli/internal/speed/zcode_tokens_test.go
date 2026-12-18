@@ -37,7 +37,7 @@ func TestReadZCodeCountsCompletedOnly(t *testing.T) {
 	for _, r := range []struct{ id, status string }{{"ok", "completed"}, {"bad", "failed"}, {"run", "running"}} {
 		exec(t, db, `INSERT INTO model_usage VALUES (?, 's', 'glm-5.3', ?, 1000, 2000, 9000, 40, 7000, 500)`, r.id, r.status)
 	}
-	rows, err := readZCode(db, 0, nil)
+	rows, err := readZCode(zcodeTitles)(db, 0, nil)
 	if err != nil || len(rows) != 3 {
 		t.Fatalf("%v %+v", err, rows)
 	}
@@ -60,7 +60,7 @@ func TestD507ZCodeComputedTotalDoesNotBecomeOutput(t *testing.T) {
 	exec(t, db, `INSERT INTO model_usage VALUES ('recorded-output', 's', 'glm-5', 'completed', 1000, 2000, 100, 20, 30, 10, 150),
 		('total-only', 's', 'glm-5', 'completed', 1000, 2000, 0, 0, 0, 0, 123),
 		('short-total', 's', 'glm-5', 'completed', 1000, 2000, 100, 10, 30, 10, 80)`)
-	rows, err := readZCode(db, 0, nil)
+	rows, err := readZCode(zcodeTitles)(db, 0, nil)
 	if err != nil || len(rows) != 3 {
 		t.Fatalf("read ZCode usage: %v, %+v", err, rows)
 	}

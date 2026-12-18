@@ -60,8 +60,9 @@ func waitAutomaticFloor(t *testing.T, s *RefreshScheduler, key string, after tim
 	for time.Now().Before(deadline) {
 		s.mu.Lock()
 		until := s.autoNext[key]
+		_, pending := s.pending[key]
 		s.mu.Unlock()
-		if until.After(after) {
+		if !pending && until.After(after) {
 			return
 		}
 		time.Sleep(time.Millisecond)
@@ -178,7 +179,7 @@ func TestAutomaticRefreshSyntheticClockProviders(t *testing.T) {
 				t.Fatalf("read %d bypassed failure budget", n)
 			case <-time.After(10 * time.Millisecond):
 			}
-			clock.set(start.Add(40 * time.Minute))
+			clock.set(start.Add(40*time.Minute + 30*time.Second))
 			signalAutomatic(s)
 			select {
 			case n := <-calls:

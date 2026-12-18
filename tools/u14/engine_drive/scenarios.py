@@ -279,6 +279,13 @@ def run(scenario, h, old=None):
         with h.engine('drive-replay') as engine:
             engine.initialize()
             initialized = h.state()
+            # Startup's retry can lose a bounded race with a detached reader still finishing its work; the engine's own
+            # watcher then retries within its first backoff (1 s). Allow that, but never a cleanup that stays owed.
+            # Load-dependent: a loaded hosted runner stretched this scenario to ~7 s (vs ~0.2 s), so 5 s was too tight.
+            deadline = time.monotonic() + 15
+            while initialized['requests'][pending_key].get('pendingForget') and time.monotonic() < deadline:
+                time.sleep(0.25)
+                initialized = h.state()
             require(not initialized['requests'][pending_key].get('pendingForget'), 'startup-cleanup-not-retried')
             require(initialized['generation'] == current['generation'], 'startup-cleanup-changed-generation')
             before_replay = h.store.read_bytes()

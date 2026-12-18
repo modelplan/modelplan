@@ -57,14 +57,7 @@ func (s *RefreshScheduler) RequestMember(ctx context.Context, member wire.Refres
 		return wire.MemberRefreshResult{}, Stamp{}, ProtocolError{wire.CodeConsentChanged}
 	}
 	refused := deferredMember(wire.MemberRefreshNotGranted, nil)
-	if member.AccountLocator == "" && member.SubscriptionRef == "" {
-		return refused, stamp, nil
-	}
-	matches, routeMembers := matchingMemberCount(view, member)
-	if matches != 1 {
-		return refused, stamp, nil
-	}
-	scope := liveMemberScope(member.RowID, member.Route, admission.State(), admission.Mode(), view.Scopes)
+	paths, scope := resolveMemberRefresh(s.paths(admission, ticket), view, member, admission)
 	if scope == "" {
 		return refused, stamp, nil
 	}
@@ -75,13 +68,6 @@ func (s *RefreshScheduler) RequestMember(ctx context.Context, member wire.Refres
 		return deferredMember(wire.MemberRefreshBudget, nil), stamp, nil
 	}
 	definition, _ := consent.Definition(scope)
-	if !quota.MemberProfilesAreScoped(definition.Tool) && routeMembers != 1 {
-		return refused, stamp, nil
-	}
-	paths, ok := quota.NarrowMemberPaths(s.paths(admission, ticket), definition.Tool, member.AccountLocator, member.SubscriptionRef)
-	if !ok {
-		return refused, stamp, nil
-	}
 	now := s.now()
 	plan, err := s.plan(paths, scope, now)
 	if err != nil || !plan.BudgetKnown {
@@ -90,12 +76,13 @@ func (s *RefreshScheduler) RequestMember(ctx context.Context, member wire.Refres
 	if !plan.Admitted || plan.PolicyPending {
 		return refused, stamp, nil
 	}
-	if at := plan.Deadline(true); at.After(now) {
-		reason := wire.MemberRefreshReason(quota.MemberBudgetReason(paths, scope, at))
-		return deferredMember(reason, &at), stamp, nil
-	}
 	key := definition.Tool
 	s.mu.Lock()
+	if !s.resetPacing(stamp) {
+		s.mu.Unlock()
+		return wire.MemberRefreshResult{}, stamp, ProtocolError{wire.CodeConsentChanged}
+	}
+	s.userActed(key, stamp)
 	started := false
 	defer func() {
 		s.mu.Unlock()
@@ -104,7 +91,7 @@ func (s *RefreshScheduler) RequestMember(ctx context.Context, member wire.Refres
 		}
 	}()
 	if until, busy := s.pending[key]; busy &&
-		!(plan.ManualAt != nil && s.deferredAutomatic(scope, key, now)) {
+		!(unifiedReader(key) && s.deferredAutomatic(scope, key, now)) && !s.heldAutomatic(scope, key, now) {
 		if until.After(now) {
 			at := until.UTC()
 			return deferredMember(wire.MemberRefreshBudget, &at), stamp, nil
@@ -112,11 +99,15 @@ func (s *RefreshScheduler) RequestMember(ctx context.Context, member wire.Refres
 			return deferredMember(wire.MemberRefreshBudget, nil), stamp, nil
 		}
 	}
-	manualBackoff := plan.ManualAt != nil && (plan.ManualAt.Before(plan.At) || s.autoReason[key] == wire.MemberRefreshBackoff)
-	if until := s.autoNext[key]; until.After(now) && !manualBackoff {
-		at := until.UTC()
-
-		reason := s.autoReason[key]
+	at, reason := s.pacingDeadlineForPlan(key, true, plan)
+	if providerAt := plan.Deadline(true); providerAt.After(at) {
+		at = providerAt
+		if at.After(now) {
+			reason = wire.MemberRefreshReason(quota.MemberBudgetReason(paths, scope, at))
+		}
+	}
+	if at.After(now) {
+		at = at.UTC()
 		if reason == "" {
 			reason = wire.MemberRefreshBudget
 		}
@@ -131,6 +122,47 @@ func (s *RefreshScheduler) RequestMember(ctx context.Context, member wire.Refres
 	s.signal()
 	started = true
 	return wire.MemberRefreshResult{Outcome: wire.MemberRefreshStarted}, stamp, nil
+}
+
+func resolveMemberRefresh(paths quota.Paths, view View, member wire.RefreshMember, admission consent.Admission) (quota.Paths, string) {
+	if member.RowID == "zai" && member.Route == rows.RouteUnknown {
+		// The established ZCode card can keep its slot while its quota route
+		// is unresolved. Retry the selected provider through its live scope.
+		for _, row := range view.Projection.Rows {
+			if row.ID != member.RowID || len(row.Accounts) != 1 {
+				continue
+			}
+			a := row.Accounts[0]
+			if a.Route == member.Route && a.ValueState == rows.ValueStateNone && len(a.Windows) == 0 &&
+				memberRefMatches(a.SubscriptionRef, member.SubscriptionRef) && memberRefMatches(a.AccountLocator, member.AccountLocator) {
+				scope := quota.SelectedZaiAccountScope(paths)
+				d, _ := consent.Definition(scope)
+				return paths, liveMemberScope(member.RowID, rows.Route(d.Route), admission.State(), admission.Mode(), view.Scopes)
+			}
+		}
+		return paths, ""
+	}
+	if member.AccountLocator == "" && member.SubscriptionRef == "" {
+		return paths, ""
+	}
+	matches, routeMembers := matchingMemberCount(view, member)
+	scope := liveMemberScope(member.RowID, member.Route, admission.State(), admission.Mode(), view.Scopes)
+	d, ok := consent.Definition(scope)
+	if !ok || matches != 1 || (!quota.MemberProfilesAreScoped(d.Tool) && routeMembers != 1) {
+		return paths, ""
+	}
+	narrowed, ok := quota.NarrowMemberPaths(paths, d.Tool, member.AccountLocator, member.SubscriptionRef)
+	if !ok {
+		return paths, ""
+	}
+	return narrowed, scope
+}
+
+func memberRefMatches(ref *string, requested string) bool {
+	if ref == nil {
+		return requested == ""
+	}
+	return *ref == requested
 }
 
 // matchingMemberCount never treats a nil or positional identity as a member.

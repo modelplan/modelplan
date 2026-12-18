@@ -182,7 +182,7 @@ import ModelPlanWire
         // The pin switch sits in the sub-row, off by default, in the same switch column.
         let pin = try XCTUnwrap(find(plugins, "settings.cockpitPlugins.resources.pinned", NSButton.self))
         XCTAssertEqual(pin.state, .off, "pinning is off by default")
-        XCTAssertEqual(pin.title, "固定到驾驶舱第 1 页")
+        XCTAssertEqual(pin.title, "固定到完整面板第 1 页")
         XCTAssertEqual(rect(pin, in: column).minX, rect(try XCTUnwrap(find(plugins, "settings.cockpitPlugins.resources.enabled", NSView.self)), in: column).minX, accuracy: 1)
         // D376: the resource sampling note starts at the sub-row's 38 pt indent, under the options line.
         let sampling = try XCTUnwrap(find(plugins, "settings.cockpitPlugins.resources.samplingNote", NSTextField.self))

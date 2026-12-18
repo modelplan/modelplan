@@ -13,6 +13,9 @@ Parameters are an empty object. The typed `CockpitData` result contains:
   Each has `subscriptionRef` and `accounts`; each member has the stable row `tool`
   ID and its existing `Account` display DTO. Equal known refs alone form a group.
   Unbound/unknown accounts stay on their rows; no shared plan is inferred.
+- `calculatedOn` (with details or history): the device's local calendar day that
+  "today" and every range were counted on. A kept reply shown on another day, or
+  one without the field, is not today's.
 
 The page renders these display values and does no account-to-subscription
 interpretation. This endpoint does not export the broad personal snapshot,
@@ -24,7 +27,8 @@ Admission obtains the current permitted scope set from the shared backend.
 Display reading and the post-read check must agree on the same scope set and
 `(storeEpoch, generation)`. The reply retains its original scope set and stamp
 for the server's final publication/write fence. A moved epoch or generation
-returns `consent_changed` with no data. An unavailable/empty admission is rejected;
+returns `consent_changed` with no data. An unavailable/empty admission is rejected
+(`consent_rejected`), which the app shows as its normal empty cockpit;
 the ordinary rows method continues to report setup and consent summary states.
 Context appears once in the response envelope, not repeated inside display DTOs.
 

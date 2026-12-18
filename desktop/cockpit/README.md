@@ -2,11 +2,11 @@
 # Cockpit web bundle — U11 interface only
 
 A standalone local web surface for the Go `cockpit/query` display contract.
-Native WKWebView construction, scheme serving, registration and final-package
-proof belong to the native integration lane. This bundle is not reached from the
-production app constructor yet. No porthole imagery is displayed and no live 3D
-code is included. Published U12 PNGs may be carried with the verified public
-runtime pack; this view does not bind or render them.
+The official macOS app draws the TE Deck and its hardware controls in AppKit
+and Metal. This bundle supplies the LCD content in a WKWebView. The same
+bundle supplies the complete TE web shell if the Mac or app package cannot
+draw the native Deck. The standalone web build and browser tests exercise
+the web surface directly.
 
 ## Build and test
 
@@ -39,6 +39,55 @@ it; `npm run check` rejects drift. The reachable schema is also the production
 runtime validator. Unknown fields, unsupported generator keywords, invalid enum
 values, malformed timestamps, duplicate keys, unsafe numbers and invalid
 identities fail closed. The renderer uses verified subscription references from the Go DTO; otherwise it uses session-only row-and-route keys. Colliding fallback keys receive ordered `#1`, `#2`, … suffixes and are retired on replacement rather than treated as durable identities. The renderer does not calculate recommendations.
+
+## TE prototype fidelity harness (D815)
+
+Checks the TE skin against the D26 prototype automatically. It reuses the D766 part map and scene fixtures (`tools/te-proto-diff-parts.json`, `tools/te-proto-diff-scenes.mjs`) and lives in `desktop/tests/cockpit/fidelity/`. It is opt-in: not part of `npm test`, not a required check.
+
+The prototype is an unreleased design, so its snapshot HTML is gitignored (only `snapshot/source.json`, with the sha256, is tracked). One command re-snapshots it; then re-extract the tokens:
+
+```
+npm run fidelity:snapshot --prefix desktop/cockpit [-- <d26-proto.html>]   # default: $TE_PROTO_HTML or the exchange copy
+/home/dev/.local/bin/heavy --exclusive npm run fidelity:tokens --prefix desktop/cockpit
+```
+
+- **Tokens** (the measured part of the parameter table `desktop/shared/te/params/params.json`; see `desktop/shared/te/params/README.md`): per finish (silver, black) the box, colours, radii, shadows and press/release durations and curves of every mapped part, plus the thresholds and timings that live in code (press hold, knob px per detent and hysteresis, hold-compare delay, time-slider snap and return). `npm run test:fidelity` measures the built skin and fails on a difference that is not in `known-mismatches.json`, on a listed one whose prototype or skin value changed (each entry records both exact values), and on a listed one that is gone. The list changes only by seeding (`FIDELITY_SEED_KNOWN=1`), which is refused unless the list is missing or belongs to another prototype snapshot. `FIDELITY_STRICT=1` fails on any difference. The skin does not import the tokens yet.
+- **Fixtures** (`fixtures.mjs`): normal, pending consent, read failed, stale, warning, exhausted, multi-page; the default run has a scenario for each (rest state compared, then the first plan selected), and stale is listed as a prototype gap; each names the prototype's `D14.set({scen})` hook and the skin test-host scene. A fixture the prototype cannot show (stale) is reported as a prototype gap.
+- **Scenarios** (`scenarios.mjs`): press + release, press + pointercancel, right-click, page turn, knob drag across two detents + hold-compare + release, time-slider drag to half a detent + release. Both sides run the same script; the state trace records lit lamps, pressed keys, the effort detent, the small-LCD text and the time-slider position. Frames are taken at 0/40/80/160 ms of virtual time (Playwright clock for timers, hand-stepped Web Animations for CSS transitions and the skin's `after()` timers) and pixel-diffed per interacting part.
+- **Report**: `npm run fidelity:run --prefix desktop/cockpit` writes `.tmp/te-fidelity/report.md` and `report.html` with every difference and the frame images. The opt-in workflow `te-fidelity-report.yml` (dispatch only) runs it when given a `prototype_url`.
+
+All browser work goes through `/home/dev/.local/bin/heavy --exclusive` (D811/D812).
+
+## TE prototype diff (D766)
+
+`tools/te-proto-diff.mjs` renders the same named states in the D24 prototype page (`d14-proto.html`) and in the built TE cockpit (Playwright WebKit, silver and black, one language, default zh) and writes `.tmp/te-proto-diff/report.md` (+ `report.json`, images under `states/`):
+
+- boxes and computed styles (colour, border, shadow, radius, font, opacity, outline) of every part in `tools/te-proto-diff-parts.json`, matched by selector on each side (the prototype has no stable ids, so each part names its prototype selector and its `data-role` on the build side);
+- the same styles under hover, press, focus (keys, knob, time slider) and for the selected key of each state;
+- a pixel diff per state and per interaction crop, with a diff image. Fixtures differ between the two sides (vendors, numbers), so pixel shares are context; the box and style tables are the contract;
+- a verdict: `ZERO-DIFF`, `EXPLAINED` (every difference has a reason in `tools/te-proto-diff-explained.json`: a decision row or audit item) or `DIFFERENT`.
+
+```
+node tools/te-proto-diff.mjs [--proto <d14-proto.html>] [--lang zh|en] [--themes silver,black] [--states quota-4plans,...] [--out <dir>] [--strict] [--no-build] [--dsf 1|2] [--trace]
+```
+
+The prototype page comes from `--proto` or `$TE_PROTO_HTML` (default: the exchange copy on the dev box); without it the tool exits 3 with a SKIP line. `--strict` exits 1 on `DIFFERENT`. A loaded dev box needs several minutes for the full set; `--states` and `--themes` narrow it.
+
+To add a part, add an entry to `te-proto-diff-parts.json` (`proto` and `impl` selectors, `states`, optional `interact` and `selected`). To add a state, add it to `STATES` in the tool. An unexplained difference is either a build defect to fix or a decision to record in `te-proto-diff-explained.json`; never delete a part to silence it.
+
+Lanes: it is an opt-in preflight step, `node scripts/preflight.mjs --te-proto-diff` (or `TE_PROTO_DIFF=1`; `=strict` also fails on `DIFFERENT`), run it on a TE visual PR and quote the verdict in the PR body. The report is written to `<git-common-dir>/preflight/te-proto-diff/`.
+
+## Product audit (D863)
+
+Renders the real TE web LCD in every state and asserts rules, instead of looking: `desktop/tests/cockpit/audit/`. Method: the prototype audit that found 22 defects (finish x language x scenario x view, then invariants per state). It reuses the D766 scenes and the D815 fixtures; there is no second fixture system.
+
+- Matrix: silver/black x zh/en x scenarios (normal, pending consent, mixed consent, read failed, stale, exhausted with known and with unknown reset, no subscription, API key, ZCode peak) x views (the four pages x Today/7d/30d x All and selected subscriptions, and Glance). The native widget (S/M/L, hover card) is not a web surface; its leg comes after P2-23 mounts the skin natively.
+- Invariants: `audit/invariants.mjs` (`INVARIANTS`). `snapshot()` reads the page, `judge()` is pure and unit-tested (`unit/te-audit-invariants.test.mjs`).
+- Known bugs: `audit/known-bugs.json` marks a violation as expected, with a reference. The suite stays green; when a bug is fixed its entry must be deleted (a full run fails on an entry that no longer reproduces).
+- Per PR: `browser/te-audit-fast.spec.mjs` (silver, zh, eight scenarios) runs inside the WebKit shard with the rest of `browser/`. A new violation fails it.
+- Nightly: `node audit/nightly.mjs` (cron 11:00Z on the Linux box, no GitHub-hosted minutes) skips when main has no UI-path change, otherwise runs `run.mjs --full` under `heavy` and writes `nightly-sweep/<date>.md`, with the `D815 fidelity summary against `d26-final-v2.html` when that file is present.
+- By hand: `heavy node desktop/tests/cockpit/audit/run.mjs [--fast|--full] [--scenarios a,b] [--out dir]`.
+
 
 ## Native consumer contract
 

@@ -31,8 +31,8 @@ import ModelPlanEngineClient
         let folder = try XCTUnwrap(status).path.deletingLastPathComponent()
         try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
         addTeardownBlock { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
-        try invoke("Show Quota Gauges", on: app)
-        let feedback = "Could not change Show Quota Gauges. Check Settings and try again."
+        try invoke("Show Quota Bar", on: app)
+        let feedback = "Could not change Show Quota Bar. Check Settings and try again."
         for _ in 0..<250 {
             if app.liveStatusMenu?.items.contains(where: { $0.title == feedback }) == true { break }
             try await Task.sleep(for: .milliseconds(20))
@@ -96,49 +96,36 @@ import ModelPlanEngineClient
         XCTAssertNil(dock.focusedDockHelpAnchorID)
     }
 
-    func testS10NormalEntryRegistersThePaintedGripAsADragTarget() async throws {
-        let app = try await application()
+    func testS10NormalEntryRegistersThePaintedTEBodyAsADragTarget() async throws {
+        let app = try await application(cockpitEnabled: true)
         defer { app.composition.dock.close() }
         app.allowDockPresentation()
         let view = app.composition.dock.dockView
         let regions = try XCTUnwrap(view.registeredDragRegions(excluding: []))
-        let grip = try XCTUnwrap(regions.grips.first, "The painted grip needs an explicit event target")
-        let point = CGPoint(x: grip.boundingBox.midX, y: grip.boundingBox.midY)
-        XCTAssertTrue(view.isPainted(atLocal: point))
-        XCTAssertTrue(view.backgroundDragDelegate?.backgroundCanDrag(local: point) == true)
-        let key = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
-            timestamp: 0, windowNumber: 0, context: nil, characters: "\t",
-            charactersIgnoringModifiers: "\t", isARepeat: false, keyCode: 48))
-        view.keyDown(with: key)
-        XCTAssertEqual(view.focusedGripIndex, 0)
-        // R64 D-5: the outline hugs the painted art inside the larger hit target.
-        let art = try XCTUnwrap(view.registeredGripArtRects.first)
-        XCTAssertEqual(view.emphasizedGripFrameForChecks, art)
-        // G3-11: the prototype's warm ring and glow (rocket.css:53), plus its gold keyboard outline (rocket.css:30).
-        func rgba(_ colour: CGColor?) -> [Int] { (colour?.components ?? []).map { Int(($0 * 255).rounded()) } }
-        XCTAssertEqual(rgba(view.gripRingInkForChecks), [0xdf, 0x60, 0x4c, 0x99])
-        XCTAssertEqual(rgba(view.gripGlowInkForChecks), [0xdf, 0x60, 0x4c, 0x55])
-        XCTAssertEqual(rgba(view.gripFocusInkForChecks), [0xd4, 0xb9, 0x94, 0xff])
-        XCTAssertTrue(grip.boundingBox.contains(art))
-        // Side edge: the hit box is the prototype's 44 x 30 (.dk-cap), scaled with the dock (rocket.css:44-46).
-        if let stationDiameter = view.presentedSkinForChecks?.stations.first?.diameter, view.bounds.width < view.bounds.height {
-            let unit = stationDiameter / 52
-            XCTAssertEqual(grip.boundingBox.height, 30 * unit, accuracy: 1)
-            XCTAssertLessThanOrEqual(grip.boundingBox.width, 44 * unit + 1)
-            XCTAssertGreaterThan(grip.boundingBox.width, 30 * unit)
-            XCTAssertEqual(art.width, 12 * unit, accuracy: 0.5); XCTAssertEqual(art.height, 24 * unit, accuracy: 0.5)
-        }
-        _ = view.resignFirstResponder()
-        XCTAssertNil(view.emphasizedGripFrameForChecks)
-        XCTAssertNil(view.gripFocusInkForChecks)
+        let drag = try XCTUnwrap(view.backgroundDragDelegate)
+        let layout = TEWidgetLayout(side: view.bounds.width, count: 0)
+        let tile = try XCTUnwrap(layout.tiles.first)
+        let gap = CGPoint(x: layout.topKey.midX, y: (layout.topKey.maxY + tile.minY) / 2)
+        XCTAssertTrue(view.isPainted(atLocal: gap))
+        XCTAssertTrue(regions.contains(gap))
+        XCTAssertTrue(drag.backgroundCanDrag(local: gap))
+        let grip = CGPoint(x: layout.grip.midX, y: layout.grip.midY)
+        XCTAssertEqual(view.registeredGripArtRects, [layout.grip])
+        XCTAssertTrue(regions.contains(grip))
+        XCTAssertTrue(drag.backgroundCanDrag(local: grip))
+        let nodes = try XCTUnwrap(view.accessibilityChildren() as? [NSAccessibilityElement])
+        XCTAssertTrue(nodes.contains { $0.accessibilityIdentifier() == "dock.grip.0" })
+        XCTAssertFalse(drag.backgroundCanDrag(local: CGPoint(x: tile.midX, y: tile.midY)))
+        XCTAssertFalse(drag.backgroundCanDrag(local: CGPoint(x: layout.topKey.midX, y: layout.topKey.midY)))
+        XCTAssertFalse(drag.backgroundCanDrag(local: CGPoint(x: -1, y: gap.y)))
     }
 
     /// G3-12 (owner: Help missing or inactive). Help is chosen from the menu bar while the
     /// widget is turned off from the status menu. Help must show the widget again and then present
     /// the map over it, instead of reporting "Help unavailable".
     func testG312HelpShowsAHiddenWidgetThenPresentsTheMap() async throws {
-        for (language, title, failure) in [("en", "Help…", "Help unavailable. Try again when the Quota Gauges are visible."),
-                                           ("zh-CN", "说明…", "说明暂不可用，请在额度仪表可见时重试。")] {
+        for (language, title, failure) in [("en", "Help…", "Help unavailable. Try again when the Quota Bar are visible."),
+                                           ("zh-CN", "说明…", "说明暂不可用，请在额度条可见时重试。")] {
             let app = try await application(language: language)
             defer { app.composition.dock.close() }
             app.allowDockPresentation()
@@ -146,7 +133,7 @@ import ModelPlanEngineClient
             for _ in 0..<250 where dock.edgePresentation?.state != .expanded { try await Task.sleep(for: .milliseconds(20)) }
             XCTAssertEqual(dock.edgePresentation?.state, .expanded, "precondition: first show, " + language)
             // Turn the widget off from the status menu's checkable item (G3-18 path, owner 11-06).
-            try await chooseShowQuotaWidget(app, checked: true, title: language == "en" ? "Show Quota Gauges" : "显示额度仪表")
+            try await chooseShowQuotaWidget(app, checked: true, title: language == "en" ? "Show Quota Bar" : "显示额度条")
             let editor = app.settingsHost.application.editor
             XCTAssertFalse(dock.interactionEnvironment().active, "precondition: the widget is hidden, " + language)
             // The map can only be drawn over a shown, painted, expanded widget. Without native
@@ -171,7 +158,7 @@ import ModelPlanEngineClient
         }
     }
     func testHelpMenuRequestsExistingMapAndReportsFailureInBothLanguages() async throws {
-        for (language, title, failure) in [("en", "Help…", "Help unavailable. Try again when the Quota Gauges are visible."), ("zh-CN", "说明…", "说明暂不可用，请在额度仪表可见时重试。")] {
+        for (language, title, failure) in [("en", "Help…", "Help unavailable. Try again when the Quota Bar are visible."), ("zh-CN", "说明…", "说明暂不可用，请在额度条可见时重试。")] {
             let app = try await application(language: language)
             defer { app.composition.dock.close() }
             var requests = 0, succeeds = true

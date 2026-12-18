@@ -20,15 +20,16 @@ func zaiAccountScope(scope string) bool {
 // Z.ai has two account scopes but one selected native provider. Scope-specific refreshes
 // must use the selected route, not merely the shared provider ID.
 func zaiScopeMatches(p Paths, scope string) bool {
-	if !zaiAccountScope(scope) {
-		return true
+	return !zaiAccountScope(scope) || scope == SelectedZaiAccountScope(p)
+}
+
+// SelectedZaiAccountScope identifies the planned route. The planner and reader
+// still check live consent, availability and the shared attempt budget.
+func SelectedZaiAccountScope(p Paths) string {
+	if zcodeLoginRoute(p, "zai") {
+		return consent.ScopeZaiAccountUsageSavedLogin
 	}
-	grant, ok := p.ReaderAccessGrant("zai")
-	login := ok && grant.ConfigSource != nil && grant.ConfigSource.Tool == zcodeLoginTool
-	if scope == consent.ScopeZaiAccountUsageSavedLogin {
-		return login
-	}
-	return !login
+	return consent.ScopeZaiAccountUsageAPIKey
 }
 
 // ExecuteScopeRefresh narrows existing production collectors, never duplicates
@@ -37,6 +38,9 @@ func ExecuteScopeRefresh(ctx context.Context, p Paths, scope string, now time.Ti
 	definition, known := consent.Definition(scope)
 	if !known {
 		return errors.New("scope unavailable")
+	}
+	if adapter := readerAdapters[definition.Tool]; adapter != nil && definition.Class != consent.Local && scope != adapter.ConsentScope() {
+		return errors.New("reader scope does not match selected adapter")
 	}
 	admission := admissionFor(p)
 	if !admission.State().AllowsScope(scope, admission.Mode()) || !consent.CurrentFence(admission.Fence()) {

@@ -4,7 +4,7 @@ from pathlib import Path
 
 from contracts import digest
 from candidate import regular_bytes
-from engine_process import EngineFailure, EngineProcess, EngineTimeout
+from engine_process import DIAGNOSTICS, EngineFailure, EngineProcess, EngineTimeout, rows_state
 from shape_home import safe_relative
 
 
@@ -12,9 +12,9 @@ class RowsUnsettled(EngineFailure):
     """Consent kept changing for the whole wait; no frame was rejected."""
 
 
-def require(condition, code):
+def require(condition, code, expected=True, received=False):
     if not condition:
-        raise EngineFailure(code)
+        raise EngineFailure(code, expected, received)
 
 
 def verify_baseline(home, baseline, mutable=()):
@@ -66,9 +66,17 @@ def plain_smoke(binary, home):
     engine.environment['MODELPLAN_CODEX_ACCOUNT'] = 'off'
     with engine:
         hello = engine.initialize()
+        data = hello['data']
+        capabilities = data.get('capabilities') if isinstance(data, dict) else None
+        require(isinstance(capabilities, list) and all(isinstance(cap, str) for cap in capabilities),
+                'malformed-initialize-capabilities', 'initialize capabilities array', 'missing or invalid capabilities')
         require({'consent', 'rows', 'diagnostics', 'history', 'refresh', 'publication', 'plugin_install'} <=
-                set(hello['data']['capabilities']), 'production-handlers-not-linked')
-        require(hello['storeEpoch'] not in ('unavailable', ''), 'production-epoch-missing')
+                set(capabilities), 'production-handlers-not-linked')
+        version = data.get('serverVersion')
+        require(isinstance(version, str) and 0 < len(version) <= 500, 'malformed-initialize-version',
+                'nonempty server version', 'missing or invalid server version')
+        require(isinstance(hello.get('storeEpoch'), str) and hello['storeEpoch'] not in ('unavailable', ''),
+                'production-epoch-missing')
         projection = row_projection(engine.request('rows/subscribe'))
         report = cli(binary, home, ['detect', '--json'])
         expected = {tool['providerId'] for tool in report['tools'] if tool['detected']} | set(state(home)['tools'])
@@ -84,7 +92,7 @@ def plain_smoke(binary, home):
         require('U14-SYNTHETIC-CANARY' not in str(engine.messages), 'token-reflected')
         engine.shutdown()
         return {'outcome': 'pass', 'emptyState': summary['state'], 'rowIds': sorted(expected),
-                'capabilities': hello['data']['capabilities'], 'serverVersion': hello['data']['serverVersion'], 'wireMessages': engine.messages,
+                'capabilities': capabilities, 'serverVersion': version, 'wireMessages': engine.messages,
                 'proofScope': 'ordinary production constructor', 'stderrBytes': engine.stderr_bytes, 'cleanup': 'exited'}
 
 # These are fixture-owned files, never a consent/budget/credential store.
@@ -135,14 +143,14 @@ def fresh_rows(engine, seconds=3):
         if result.get('error', {}).get('code') not in (-32013, -32023):
             return row_projection(result)
         if time.monotonic() >= deadline:
-            raise RowsUnsettled('rows-publication-did-not-stabilize')
+            raise RowsUnsettled('rows-publication-did-not-stabilize', 'stable rows reply',
+                                result['error']['code'])
         time.sleep(.01)
 
 
 def await_pending(engine, projection, seconds):
-    # The pending fault churns consent on two of three view builds, so one request can land
-    # on the stable build. Only "no answer yet" is retried: a frame the validator rejected
-    # is a protocol or privacy failure and must end the scenario.
+    # A changing view can delay a pending snapshot. A frame rejected by the
+    # validator is a protocol or privacy failure and must end the scenario.
     import time
     deadline = time.monotonic() + seconds
     while projection['rowsSummary']['state'] != 'pending' and time.monotonic() < deadline:
@@ -207,10 +215,15 @@ def zero_rows(binary, home, mode):
 
 
 def empty_states(binary, home, fault_binary):
+    import os
     from shape_home import build_home
-    from contracts import ROOT, load_json
+    from contracts import ROOT, load_json, write_private
     observations, messages, bindings = [], [], []
     for empty in ('readers_off', 'pending', 'no_consent', 'empty'):
+        trace = DIAGNOSTICS.get()
+        if trace is not None:
+            trace.case, trace.operation = empty, None
+            trace.messages.clear()
         case = Path(home) / empty
         build_home(load_json(ROOT / 'examples/synthetic-shape.json'), case)
         if empty == 'pending':
@@ -218,7 +231,12 @@ def empty_states(binary, home, fault_binary):
         if empty == 'no_consent':
             cli(binary, case, ['consent', 'init', '--json'])
             tighten(binary, case, deny=['codex.local_history', 'codex.runtime_usage', 'claude.local_history'])
-        engine = EngineProcess(fault_binary if empty == 'pending' else binary, case, 'u14-empty-' + empty)
+        # Automatic refresh also calls Get to plan due providers. Keep the
+        # two fault attempts in the session's view rebuild while retaining
+        # the consent watcher and publication checks.
+        pending = empty == 'pending'
+        engine = EngineProcess(fault_binary if pending else binary, case, 'u14-empty-' + empty,
+                               arguments=('--offline',) if pending else ())
         if empty == 'readers_off':
             engine.environment['MODELPLAN_READERS'] = 'off'
         if empty in ('pending', 'empty'):
@@ -229,8 +247,14 @@ def empty_states(binary, home, fault_binary):
             engine.environment['MODELPLAN_NATIVE'] = 'off'
             engine.environment['MODELPLAN_CODEX_ACCOUNT'] = 'off'
         with engine:
-            fixture_hello(engine)
-            # Consent churn can outlast a short wait on a loaded machine.
+            hello = fixture_hello(engine)
+            if empty == 'pending':
+                write_private(case / '.u14-pending-armed', b'')
+                # Invalidate any cached view with a metadata-only change. The next
+                # real build then exercises both fenced attempts and the fallback.
+                store = case / '.config/modelplan/consent.json'
+                info = store.stat()
+                os.utime(store, ns=(info.st_atime_ns, info.st_mtime_ns - 1_000_000_000))
             patience = 20 if empty == 'pending' else 3
             projection = fresh_rows(engine, patience)
             if empty == 'pending':
@@ -240,18 +264,48 @@ def empty_states(binary, home, fault_binary):
             # A true empty / no_dock_rows is covered by the rows unit tests (an allowed tool with
             # no reader).
             expected = 'pending' if empty == 'empty' else empty
-            require(projection['rowsSummary']['state'] == expected, 'wrong-empty-summary-' + empty)
+            summary = projection['rowsSummary']
+            require(summary['state'] == expected, 'wrong-empty-summary-' + empty,
+                    expected, rows_state(summary['state']))
             if empty == 'empty':
-                require(projection['rowsSummary']['text']['en'].startswith('Reading ') and not projection['rowsSummary'].get('nextStep'), 'wrong-reading-summary')
-            require(bool(projection['rowsSummary']['text']['en']) and bool(projection['rowsSummary']['text']['zh']), 'empty-summary-without-text')
+                reading = summary['text']['en'].startswith('Reading ')
+                next_step = bool(summary.get('nextStep'))
+                require(reading and not next_step, 'wrong-reading-summary',
+                        {'readingText': True, 'hasNextStep': False},
+                        {'readingText': reading, 'hasNextStep': next_step})
+            languages = [language for language in ('en', 'zh') if summary['text'][language]]
+            require(languages == ['en', 'zh'], 'empty-summary-without-text', ['en', 'zh'], languages)
             if empty in ('readers_off', 'pending'):
-                require(all(not row['accounts'] for row in projection['rows']), 'private-values-in-off-or-pending-state')
+                has_values = any(row['accounts'] for row in projection['rows'])
+                require(not has_values, 'private-values-in-off-or-pending-state', False, has_values)
             observations.append(empty)
             bindings.append({'state': empty, 'binaryRole': 'fixture' if empty == 'pending' else 'plain'})
+            if pending:
+                generation = hello['consentGeneration'] + 2
+                # Keep the session open past the fallback. Refresh the consent view,
+                # then verify that another subscribe can publish at the same fence.
+                for method in ('consent/get', 'rows/subscribe'):
+                    reply = engine.request(method)
+                    require('result' in reply, 'pending-followup-request-refused',
+                            'success', reply.get('error', {}).get('code'))
+                    observed = reply['result']['consentGeneration']
+                    require(observed == generation, 'wrong-pending-followup-generation',
+                            generation, observed)
             engine.shutdown()
+            if pending:
+                current = state(case)
+                require(current['generation'] == generation, 'wrong-pending-generation',
+                        generation, current['generation'])
+                changes = [m['params']['consentGeneration'] for m in engine.messages
+                           if m.get('method') == 'consent/changed']
+                require(changes == [generation], 'wrong-pending-consent-notifications', [generation], changes)
+                fallback = any(m.get('method') == 'engine/health' and
+                               m['params']['consentGeneration'] == generation and
+                               m['params']['data']['code'] == 'consent_changed' for m in engine.messages)
+                require(fallback, 'pending-fault-did-not-exercise-fallback')
             messages.extend(engine.messages)
     return {'outcome': 'pass', 'states': observations, 'cases': bindings, 'wireMessages': messages,
-            'proofScope': 'production U2; repeated-revoke fault only for pending', 'cleanup': 'exited'}
+            'proofScope': 'production U2; two scoped denies exercise the pending fallback', 'cleanup': 'exited'}
 
 
 def _await_completed(home):
@@ -494,14 +548,12 @@ def _wait_scheduler_capture(engine, home, scope, path, capture_ready, error_code
     path = Path(home) / path
     deadline = time.monotonic() + 45
     transitions = []
-    all_fixed = []
     while time.monotonic() < deadline:
         reply = engine.request('diagnostics/get')
         if 'error' not in reply:
             decisions = reply['result']['data'].get('refreshDecisions')
             require(isinstance(decisions, list), 'scheduler-decisions-unavailable')
             relevant = [item for item in decisions if item.get('scope') == scope]
-            all_fixed = [item['scope'] + '/' + item['outcome'] + '/' + item['reason'] for item in decisions]
             transitions = [{'outcome': item['outcome'], 'reason': item['reason']} for item in relevant]
             terminal = [item for item in relevant if item['outcome'] in ('succeeded', 'failed')]
             if terminal and path.exists():
@@ -512,8 +564,9 @@ def _wait_scheduler_capture(engine, home, scope, path, capture_ready, error_code
                 # Keep observing until the required terminal outcome and capture
                 # agree, or the bounded operation deadline expires.
         time.sleep(.5)
-    fixed = ','.join(item['outcome'] + '/' + item['reason'] for item in transitions[-10:])
-    require(False, error_code + (':' + fixed if fixed else ':no_scheduler_outcome:' + ','.join(all_fixed[-20:])))
+    outcomes = [item['outcome'] for item in transitions[-5:]
+                if item['outcome'] in ('started', 'deferred', 'succeeded', 'failed')]
+    require(False, error_code, 'terminal scheduler outcome with committed capture', outcomes)
 
 
 def _wait_native_capture(engine, home, status):

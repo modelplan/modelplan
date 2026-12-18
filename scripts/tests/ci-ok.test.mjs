@@ -11,7 +11,7 @@ import { CHECKS, FAILURE, FINAL_JOB, PENDING, REUSE_STEP, SUCCESS, SELF_WORKFLOW
 import { finalVerdict } from "../ci-ok/final.mjs";
 import { ENFORCE_AFTER_GROUPS, compareVerdicts, readiness } from "../ci-ok/compare.mjs";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 
 const root = new URL("../..", import.meta.url).pathname;
@@ -59,12 +59,15 @@ test("every pull_request or merge_group workflow is classed once; unknown runs f
 test("every queue workflow is required by exactly one check, and only gate machinery is ignored", () => {
   const both = [...requiredQueue("linux"), ...requiredQueue("mac")].sort();
   assert.deepEqual(both, [...R.QUEUE_WORKFLOWS].sort());
-  // The gate's own machinery, plus one named exception: the D709 report-only Rocket run.
-  const REPORT_ONLY = ".github/workflows/rocket-widget-report.yml";
-  assert.deepEqual(Object.keys(TABLE.ignore).sort(), [SELF_WORKFLOW, ...R.SELF_WORKFLOWS, REPORT_ONLY].sort());
+  // The gate's own machinery, plus the named report-only runs: the D709 Rocket run and the D815 opt-in TE fidelity report.
+  const REPORT_ONLY = ".github/workflows/rocket-widget-report.yml", FIDELITY_REPORT = ".github/workflows/te-fidelity-report.yml";
+  assert.deepEqual(Object.keys(TABLE.ignore).sort(), [SELF_WORKFLOW, ...R.SELF_WORKFLOWS, REPORT_ONLY, FIDELITY_REPORT].sort());
   assert.match(TABLE.ignore[REPORT_ONLY], /D709/);
-  assert.equal(classOf(REPORT_ONLY), null);
-  assert.ok(!R.QUEUE_WORKFLOWS.includes(REPORT_ONLY));
+  assert.match(TABLE.ignore[FIDELITY_REPORT], /D815/);
+  for (const report of [REPORT_ONLY, FIDELITY_REPORT]) {
+    assert.equal(classOf(report), null);
+    assert.ok(!R.QUEUE_WORKFLOWS.includes(report));
+  }
   assert.deepEqual(Object.values(CHECKS).sort(), ["linux", "mac"]);
 });
 
@@ -99,9 +102,10 @@ test("a job never holds a runner while waiting for other checks: single pass, ca
   }
 });
 
-test("the workflow_run list is the merge-gates list without its probe, plus mac-compile (it publishes the status mac-ok needs)", () => {
+test("ci-ok watches the shared completion triggers plus mac-compile for mac-ok", () => {
   const list = (file) => [...(/workflows:\n((?:\s+- .+\n)+)/.exec(readFileSync(join(wfDir, file), "utf8"))?.[1] ?? "").matchAll(/- (.+)/g)].map((m) => m[1]);
-  assert.deepEqual(list("ci-ok.yml"), list("merge-gates.yml").filter((n) => n !== "merge-gates probe").concat("mac-compile"));
+  const requiredGateOnly = ["merge-gates probe", "mac-compile runner smoke", "macOS updater compile"];
+  assert.deepEqual(list("ci-ok.yml"), list("merge-gates.yml").filter((n) => !requiredGateOnly.includes(n)).concat("mac-compile"));
 });
 
 test("the old gate never waits for or reads a ci-ok run", () => {
@@ -360,7 +364,8 @@ const routes = JSON.parse(readFileSync(${JSON.stringify(join(dir, "routes.json")
 const store = ${JSON.stringify(store ?? null)};
 const load = () => JSON.parse(readFileSync(store, "utf8"));
 globalThis.fetch = async (url, opts = {}) => {
-  const key = new URL(url).pathname.replace("/repos/${REPO}", "");
+  const request = new URL(url);
+  const key = request.pathname.replace("/repos/${REPO}", "");
   if (opts.method === "POST" || opts.method === "PATCH") {
     const body = JSON.parse(opts.body);
     appendFileSync(${JSON.stringify(posts)}, JSON.stringify({ method: opts.method, path: key, body, key: process.env.CI_OK_SHA }) + "\\n");
@@ -371,7 +376,8 @@ globalThis.fetch = async (url, opts = {}) => {
   }
   const own = /^\\/commits\\/([0-9a-f]{40})\\/check-runs$/.exec(key);
   if (store && own) return new Response(JSON.stringify({ check_runs: load().filter((c) => c.head_sha === own[1]) }), { status: 200, headers: { "content-type": "application/json" } });
-  const r = routes[key] ?? { status: 200, body: { workflow_runs: [], check_runs: [], statuses: [], jobs: [] } };
+  const eventKey = key + "?event=" + request.searchParams.get("event");
+  const r = routes[eventKey] ?? routes[key] ?? { status: 200, body: { workflow_runs: [], check_runs: [], statuses: [], jobs: [] } };
   return new Response(JSON.stringify(r.body ?? {}), { status: r.status ?? 200, headers: { "content-type": "application/json" } });
 };
 `);
@@ -900,8 +906,8 @@ test("Astra r1 finding 4: a reuse claim without a PR-head run is a failure, neve
   assert.match(v.why, /no pull_request run/);
 });
 
-// A superseded run (cancel-in-progress) must not leave a failed "result" behind, and the readers judge the newest run per workflow / check name.
-test("a cancelled, superseded run before a green newest run never blocks; a genuinely failed or cancelled newest run still does", () => {
+// A superseded run (cancel-in-progress) must not leave a failed "result" behind.
+test("a superseded cancellation never blocks; a newest failure or cancellation without a sibling still does", () => {
   const P = R.ANCHOR_WORKFLOW;
   const prRun = (id, conclusion) => ({ ...qrun(P, { conclusion }), id, workflow_id: P });
   const scope = () => true;
@@ -909,7 +915,45 @@ test("a cancelled, superseded run before a green newest run never blocks; a genu
   assert.equal(state([prRun(1, "cancelled"), prRun(2, "cancelled"), prRun(3, "success")]).state, R.SUCCESS);
   assert.equal(state([prRun(3, "success"), prRun(1, "cancelled")]).state, R.SUCCESS, "order of the list does not matter");
   assert.equal(state([prRun(1, "success"), prRun(2, "failure")]).state, R.FAILURE);
-  assert.equal(state([prRun(1, "success"), prRun(2, "cancelled")]).state, R.FAILURE, "a cancelled newest run is a real stop");
+  const otherEvent = { ...prRun(1, "success"), event: "workflow_dispatch" };
+  assert.equal(state([otherEvent, prRun(2, "cancelled")]).state, R.FAILURE, "a success from a different event cannot cover a cancellation");
   const run = (id, conclusion) => ({ ...prRun(id, conclusion), run_attempt: 2 });
   assert.equal(judgeProducerRun(run(9, "cancelled"), [job("checks", "cancelled"), job(FINAL_JOB, "skipped")], TABLE.producers[P]).state, FAILURE, "a newest cancelled run with a skipped result is red in linux-ok");
+});
+
+test("CI duplicate cancellation #1965: ci-ok reads reuse and GUI evidence from the selected runs", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ci-ok-duplicates-"));
+  try {
+    git(dir, "init", "-q", "-b", "main");
+    git(dir, "config", "user.email", "t@example.com");
+    git(dir, "config", "user.name", "Test");
+    git(dir, "remote", "add", "origin", ".");
+    const tree = git(dir, "mktree");
+    const commitTree = (msg, ...parents) => git(dir, "commit-tree", tree, "-m", msg, ...parents.flatMap((p) => ["-p", p]));
+    const base = commitTree("main"), head = commitTree("PR head", base), group = commitTree("group", base, head);
+    git(dir, "update-ref", "refs/heads/main", base);
+    git(dir, "update-ref", "refs/remotes/origin/main", base);
+    const runs = R.QUEUE_WORKFLOWS.map((path) => ({ ...qrun(path, { sha: group }), head_branch: `gh-readonly-queue/main/pr-7-${base}` }));
+    const cockpit = ".github/workflows/u11-cockpit.yml";
+    const desktop = desktopRun(runs);
+    const cancelledDesktop = { ...desktop, id: 901, conclusion: "cancelled" };
+    const headRun = { ...qrun(cockpit, { sha: head }), event: "pull_request", pull_requests: [{ base: { ref: "main" } }] };
+    const cancelledHead = { ...headRun, id: 902, conclusion: "cancelled" };
+    const reuse = [job("queue-scope", "success", [REUSE_STEP]), job("webkit", "skipped"), job("visual", "skipped"), job(FINAL_JOB)];
+    const routes = {
+      "/git/matching-refs/heads/gh-readonly-queue/main/": { body: [{ object: { sha: group } }] },
+      "/actions/runs": { body: { workflow_runs: [...runs, cancelledDesktop] } },
+      "/actions/runs?event=pull_request": { body: { workflow_runs: [headRun, cancelledHead] } },
+      [`/actions/runs/${headRun.id}/jobs`]: { body: { jobs: [job("queue-scope"), job("webkit"), job("visual"), job(FINAL_JOB)] } },
+      ...Object.fromEntries(runs.map((r) => [`/actions/runs/${r.id}/jobs`, {
+        body: { jobs: r === desktop ? notNeeded() : producerJobs(r, { [cockpit]: reuse }) },
+      }])),
+    };
+    for (const name of ["linux-ok", "mac-ok"]) {
+      const result = runCiOk(name, "workflow_dispatch", { inputs: { group_sha: group } }, routes, { repoDir: dir });
+      assert.match(result.published[0]?.body.output.summary ?? "", new RegExp(`^${name} success`), result.out);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

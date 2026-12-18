@@ -60,15 +60,13 @@ const confirmedLifetime = 24 * time.Hour
 // client can show it awaiting confirmation; a confirmation replaces it sooner.
 const awaitingLifetime = 24 * time.Hour
 
-// pendingExpiry is when an unconfirmed announcement leaves the wire: awaitingLifetime past the end of its
-// window, and a date-only window ends with that whole day (a date makes no midnight), the one deadline the
-// cockpit's pendingBound and the widget card use (MP-04).
-func pendingExpiry(s *Schedule) time.Time {
-	end := s.Through
+// scheduleEnd is the end of the announced window. A date-only marker
+// denotes the entire final calendar day.
+func scheduleEnd(s *Schedule) time.Time {
 	if s.Precision == "date" {
-		end = end.Add(24 * time.Hour)
+		return s.Through.AddDate(0, 0, 1)
 	}
-	return end.Add(awaitingLifetime)
+	return s.Through
 }
 
 // absentRetention is how long a memo entry outlives its record's absence
@@ -382,13 +380,14 @@ func projectRoutes(d *digest.Digest, projection rows.Projection, now time.Time, 
 				continue
 			}
 			if r.Schedule.Through.Before(r.Schedule.From) ||
-				(r.Schedule.Through.Equal(r.Schedule.From) && r.Schedule.Precision != "deadline" && r.Schedule.Precision != "approximate") {
+				(r.Schedule.Precision == "window" && r.Schedule.Through.Equal(r.Schedule.From)) {
 				continue
 			}
-			if !r.Schedule.Through.After(r.PublishedAt) {
+			end := scheduleEnd(r.Schedule)
+			if !end.After(r.PublishedAt) {
 				continue
 			}
-			expiry = pendingExpiry(r.Schedule)
+			expiry = end.Add(awaitingLifetime)
 		}
 		if !expiry.After(r.PublishedAt) {
 			continue

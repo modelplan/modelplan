@@ -137,7 +137,7 @@ public struct TourBubble: Equatable, Sendable {
 }
 
 public enum TourText {
-    public static let inviteTitle = SettingsText("The Quota Gauges are here", "额度仪表在这里")
+    public static let inviteTitle = SettingsText("The Quota Bar are here", "额度条在这里")
     public static let inviteBody = SettingsText("Each circle is a subscription; the number is what is left. Take half a minute to meet 4 hidden controls?",
                                                 "每个圆圈是一个订阅，数字是剩余额度。花半分钟认识 4 个藏起来的操作？")
     public static let startTour = SettingsText("Start tour ›", "开始导览 ›"), skipInvite = SettingsText("Skip", "跳过")
@@ -152,8 +152,8 @@ public enum TourText {
         switch step {
         case .launchButton:
             return .init(step: step, count: n,
-                title: c.gaugesOff ? SettingsText("Click the menu bar icon to open the cockpit", "点菜单栏图标打开驾驶舱")
-                                   : SettingsText("The red Launch button opens the cockpit", "红色启动键打开驾驶舱"),
+                title: c.gaugesOff ? SettingsText("Click the menu bar icon to open the full panel", "点菜单栏图标打开完整面板")
+                                   : SettingsText("The red Launch button opens the full panel", "红色启动键打开完整面板"),
                 body: c.gaugesOff ? SettingsText("Try it. Right-click the icon for the menu.", "按一下试试。右键图标是菜单。")
                                   : SettingsText("Try it. The ModelPlan menu bar icon opens it too; right-click the icon for the menu.",
                                                  "按一下试试。菜单栏的 ModelPlan 图标也能打开；右键图标是菜单。"),
@@ -162,7 +162,7 @@ public enum TourText {
                                      : [.init(anchor: .launchButton, dashed: false), .init(anchor: .menuBarIcon, dashed: true)])
         case .attachOrFloat:
             return .init(step: step, count: n,
-                title: SettingsText("The cockpit is attached to the menu bar", "驾驶舱贴在菜单栏"),
+                title: SettingsText("The full panel is attached to the menu bar", "完整面板贴在菜单栏"),
                 body: c.floating
                     ? SettingsText("Press ↙ or drag it back to the menu bar icon to attach it again.", "按 ↙ 或拖回菜单栏图标即可贴回菜单栏。")
                     : SettingsText("Click elsewhere and it closes. Drag the title strip or press ↗ to float it as a window; press ↙ to attach it again.",

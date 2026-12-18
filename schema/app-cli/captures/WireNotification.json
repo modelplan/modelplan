@@ -74,6 +74,18 @@
             }
           }
         ],
+        "unread": {
+          "records": [
+            {
+              "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "source": "codex",
+              "subscriptionRef": "0123456789abcdef",
+              "windowId": "five_hour:18000:main:main",
+              "severity": "critical",
+              "expiresAt": "2026-10-29T12:01:00Z"
+            }
+          ]
+        },
         "forecasts": [
           {
             "source": "synthetic",
@@ -182,7 +194,9 @@
                   "unit": "synthetic",
                   "currency": "USD",
                   "baseline": 42.5,
-                  "baselineSince": "2026-10-29T12:00:00.123456789Z"
+                  "baselineSince": "2026-10-29T12:00:00.123456789Z",
+                  "observedAt": "2026-10-29T12:00:00.123456789Z",
+                  "displayUntil": "2026-10-29T12:00:00.123456789Z"
                 },
                 "valueState": "current",
                 "observedAt": "2026-10-29T12:00:00.123456789Z",
@@ -213,7 +227,37 @@
                     "resetsAt": "2026-10-29T12:00:00.123456789Z",
                     "observedAt": "2026-10-29T12:00:00.123456789Z",
                     "current": false,
-                    "validUntil": "2026-10-29T12:00:00.123456789Z"
+                    "validUntil": "2026-10-29T12:00:00.123456789Z",
+                    "displayUntil": "2026-10-29T12:00:00.123456789Z",
+                    "displayEnds": "reset",
+                    "nextChangeAt": "2026-10-29T12:00:00.123456789Z"
+                  }
+                ],
+                "nextChangeAt": "2026-10-29T12:00:00.123456789Z",
+                "quotaDisplay": [
+                  {
+                    "from": "2026-10-29T12:00:00Z",
+                    "state": "runs_out",
+                    "available": true,
+                    "payAsYouGo": false,
+                    "readingUsable": true,
+                    "order": "00812500000000040.00",
+                    "limitingWindowId": "weekly",
+                    "tightestWindowId": "weekly",
+                    "cells": [
+                      {},
+                      {
+                        "windowId": "weekly",
+                        "scoped": true
+                      }
+                    ],
+                    "windows": [
+                      {
+                        "id": "weekly",
+                        "state": "runs_out",
+                        "runsOutAt": "2026-10-29T12:00:00Z"
+                      }
+                    ]
                   }
                 ]
               }
@@ -246,7 +290,33 @@
                   }
                 }
               }
-            }
+            },
+            "quotaDisplay": [
+              {
+                "from": "2026-10-29T12:00:00Z",
+                "state": "runs_out",
+                "available": true,
+                "payAsYouGo": false,
+                "readingUsable": true,
+                "order": "00812500000000040.00",
+                "limitingWindowId": "weekly",
+                "tightestWindowId": "weekly",
+                "cells": [
+                  {},
+                  {
+                    "windowId": "weekly",
+                    "scoped": true
+                  }
+                ],
+                "windows": [
+                  {
+                    "id": "weekly",
+                    "state": "runs_out",
+                    "runsOutAt": "2026-10-29T12:00:00Z"
+                  }
+                ]
+              }
+            ]
           }
         ],
         "rowsSummary": {

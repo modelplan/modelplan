@@ -251,7 +251,7 @@ func TestCopilotReportedModels(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			shortReportedTimeout(t)
 			var calls bytes.Buffer
-			raw, models, err := copilotRPC(strings.NewReader(frames(tc.models)), &calls, true)
+			raw, models, err := copilotRPC(context.Background(), strings.NewReader(frames(tc.models)), &calls, true)
 			if err != nil || len(raw) == 0 {
 				t.Fatalf("quota read affected: %v", err)
 			}
