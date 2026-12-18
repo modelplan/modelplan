@@ -1,0 +1,112 @@
+// SPDX-License-Identifier: MIT
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, appendFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+
+const repo = fileURLToPath(new URL('../', import.meta.url));
+const references = {
+  CodexBar: 'steipete/CodexBar', Pulse: 'qunqin24/Pulse', TokenMonitor: 'Javis603/token-monitor',
+  ccusage: 'ccusage/ccusage', Tokei: 'cclank/tokei', ZCode: 'zai-org/ZCode', OpenUsage: 'robinebers/openusage',
+};
+// The expectations are counts from upstream tests and hand oracles at reviewed commits.
+// When a test changes upstream, review the corresponding oracle alongside any drift.
+const pulseParsing = 'Tests/PulseTests/SessionLogReadersParsingTests.swift';
+export const cases = [
+  {provider:'claude',app:'ccusage',pkg:'speed',files:['rust/adapters/claude/src/load/tests.rs'],rustLiteral:'keeps_most_complete_duplicate_usage_entry',extension:'jsonl',
+    expected:{sessions:1,models:['claude-opus-4-6'],tokens:{input:100,output:250}}},
+  {provider:'droid',app:'Pulse',pkg:'localusage',files:[pulseParsing],swiftRaw:'droidThinkingWithoutCacheIsPartial',extension:'json',
+    expected:{sessions:2,models:['m'],tokens:{input:200,output:40}}},
+  {provider:'gemini',app:'Pulse',pkg:'localusage',files:[pulseParsing],literal:'geminiSessionShape',extension:'json',
+    expected:{sessions:1,models:['gemini-2.5-pro'],tokens:{output:50,cacheRead:60}}},
+  {provider:'qwen',app:'Pulse',pkg:'localusage',files:[pulseParsing],literal:'qwenMetadata',extension:'jsonl',
+    expected:{sessions:1,models:['qwen3-coder'],tokens:{output:25,cacheRead:30}}},
+  {provider:'amp',app:'Pulse',pkg:'localusage',files:[pulseParsing],literal:'ampReconciliation',extension:'json',
+    expected:{sessions:1,models:['gpt-5'],tokens:{input:150,output:15}}},
+  {provider:'antigravity', app:'ccusage', pkg:'localusage', files:['rust/adapters/antigravity/src/loader/tests.rs'],
+    expected:{sessions:1,models:['gemini-2.5-pro'],tokens:{input:4,output:6}}},
+  {provider:'codex', app:'ccusage', pkg:'speed', files:['rust/crates/ccusage/tests/fixtures/codex/issue_1970.jsonl'],
+    expected:{sessions:1,models:['gpt-5'],tokens:{total:1010}}},
+  {provider:'codex', app:'CodexBar', pkg:'speed', files:['parent','child'].map(name=>`Tests/CodexBarTests/Fixtures/CostUsage/Issue2037/archived-fork-33ce-3869/codex-home/archived_sessions/${name}.jsonl`),
+    expected:{sessions:2,models:['fixture-model'],tokens:{total:15352834}}},
+  {provider:'copilot', app:'ccusage', pkg:'localusage', files:['rust/adapters/copilot/tests/fixtures/session-state/session-receipts/events.jsonl'],
+    expected:{sessions:1,models:['claude-sonnet-4.6','gpt-5.4'],tokens:{input:250,output:180,cacheRead:1600,cacheWrite:150}}},
+];
+// Shipped tool catalogue (cli/internal/rows/catalogue.go).
+const providers = ['claude','codex','cursor','copilot','gemini','grok','kimi','zai','qwen','opencodego','kiro','amp','droid','antigravity','minimax','deepseek'];
+function command(file,args,options={}) {
+  return execFileSync(file,args,{encoding:'utf8',stdio:['ignore','pipe','inherit'],...options}).trim();
+}
+export function compare(expected, actual) {
+  // Compare only the token buckets that the reference actually expects.
+  const normalized = {sessions:actual.sessions,models:[...actual.models].sort(),tokens:Object.fromEntries(Object.keys(expected.tokens).map(key=>[key,actual.tokens[key]??null]))};
+  return {status:JSON.stringify(normalized)===JSON.stringify({...expected,models:[...expected.models].sort()})?'MATCH':'DIFF',actual:normalized};
+}
+export function issueBody(diffs) {
+  return ['Weekly reader fixture differences',...diffs.map(d=>`\nProvider: ${d.provider}\nReference app: ${d.app}\nUpstream commit: ${d.commit}\nReference output: ${JSON.stringify(d.expected)}\nModelPlan output: ${JSON.stringify(d.actual)}`)].join('\n');
+}
+export function runFixture(c,paths,output) {
+  command('go',['test',`./internal/${c.pkg}`,'-run','^TestWeeklyReaderFixture$','-count=1'],{cwd:join(repo,'cli'),env:{...process.env,WEEKLY_READER_PROVIDER:c.provider,WEEKLY_READER_FILES:JSON.stringify(paths),WEEKLY_READER_OUTPUT:output}});
+  const actual=JSON.parse(readFileSync(output,'utf8'));
+  // Only bounded model identifiers and numeric counters may leave the workspace.
+  actual.models=actual.models.map(id=>/^[A-Za-z0-9][A-Za-z0-9._:+/@-]{0,159}$/.test(id)?id:'unknown');
+  return compare(c.expected,actual);
+}
+function main() {
+  const dryRun=process.argv.includes('--dry-run');
+  const supplied=process.argv.find(a=>a.startsWith('--references='))?.slice(13);
+  const workspace=mkdtempSync(join(process.env.RUNNER_TEMP||tmpdir(),'weekly-reader-'));
+  const clones={}; const commits={}; const diffs=[]; const results=[];
+  try {
+    for (const [app,slug] of Object.entries(references)) {
+      const path=supplied?resolve(supplied,slug.split('/')[1]):join(workspace,app);
+      if (!supplied) command('git',['clone','--depth','1',`https://github.com/${slug}.git`,path]);
+      clones[app]=path; commits[app]=command('git',['-C',path,'rev-parse','HEAD']);
+    }
+    for (const c of cases) {
+      const paths=c.files.map(path=>join(clones[c.app],path));
+      if (!paths.every(existsSync)) {results.push({...c,status:'SKIP'});continue;}
+      let fixtures=paths;
+      if (c.literal) {
+        // Swift's multiline literal is the exact JSON passed to the reference reader.
+        const source=readFileSync(paths[0],'utf8').split(`func ${c.literal}()`)[1];
+        const literal=source?.match(/try Self\.write\(\s*"""\s*\n([\s\S]*?)\n\s*"""/);
+        if (!literal) throw new Error(`Reference fixture shape changed: ${c.app} ${c.provider}`);
+        const path=join(workspace,`${c.provider}.${c.extension}`);
+        writeFileSync(path,literal[1].split('\n').map(line=>line.trimStart()).join('\n')+'\n');
+        fixtures=[path];
+      }
+      if (c.rustLiteral || c.swiftRaw) {
+        const name=c.rustLiteral||c.swiftRaw;
+        const source=readFileSync(paths[0],'utf8').split(`${c.rustLiteral?'fn':'func'} ${name}()`)[1];
+        const test=source?.split(c.rustLiteral?'#[test]':'@Test(')[0];
+        const literals=[...(test||'').matchAll(/#"(\{[^\n]*\})"#/g)].map(m=>m[1]);
+        if(!literals.length) throw new Error(`Reference fixture shape changed: ${c.app} ${c.provider}`);
+        fixtures=[];
+        for(const [index,body] of (c.extension==='jsonl'?[literals.join('\n')]:literals).entries()) {
+          const path=join(workspace,`${c.provider}-${index}.${c.extension}`);
+          writeFileSync(path,body+'\n');fixtures.push(path);
+        }
+      }
+      const result=runFixture(c,fixtures,join(workspace,'output.json'));
+      results.push({...c,...result});
+      if (result.status==='DIFF') diffs.push({...c,...result,commit:commits[c.app]});
+    }
+    const summary=['## Weekly reader fixture comparison','',...providers.map(provider=>{
+      const checks=results.filter(r=>r.provider===provider);
+      const status=checks.some(r=>r.status==='DIFF')?'DIFF':checks.some(r=>r.status==='MATCH')?'MATCH':'SKIP';
+      return `- ${provider}: ${status}${checks.length?' ('+checks.map(c=>`${c.app} ${c.status}`).join(', ')+')':' (no mapped reference fixture)'}`;
+    })].join('\n');
+    console.log(summary);
+    if(process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY,summary+'\n');
+    if (!diffs.length) return;
+    const body=issueBody(diffs);
+    if(dryRun) {console.log(body);return;}
+    const title='Weekly reader fixture differences';
+    const issues=JSON.parse(command('gh',['issue','list','--state','open','--label','ready:ao','--search',`${title} in:title`,'--json','number,title'],{cwd:repo}));
+    const existing=issues.find(issue=>issue.title===title);
+    command('gh',existing?['issue','edit',String(existing.number),'--body',body]:['issue','create','--title',title,'--label','ready:ao','--body',body],{cwd:repo});
+  } finally {rmSync(workspace,{recursive:true,force:true});}
+}
+if(process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)) main();
