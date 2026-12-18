@@ -242,7 +242,12 @@ shutter.onkeydown=e=>{const target=e.key==='ArrowRight'||e.key==='End'?true:e.ke
  // A website link never navigates the page: native opens the typed page it names, on a real press only.
  root.addEventListener('click',e=>{const link=(e.target as Element).closest?.<HTMLAnchorElement>('a.website-link');if(!link)return;e.preventDefault();const target=websiteAction(link.href);if(e.isTrusted&&target)action('openWebsite',target);});
  const stop=()=>frame.lamp.classList.remove('state-pulse');
- const displayedState=()=>[frame.engine.innerHTML,frame.hud.innerHTML,frame.mfd.innerHTML].join('\0');
+ const displayedState=()=>{
+  // The engine's hover facts and their mirrored accessible label include relative reading ages.
+  // A change in that description alone should leave the lamp idle.
+  const engine=frame.engine.innerHTML.replace(/ data-hc-facts="[^"]*" data-hc-basis="[^"]*" aria-label="[^"]*"/g,'');
+  return [engine,frame.hud.innerHTML,frame.mfd.innerHTML].join('\0');
+ };
  const pulse=()=>{stop();if(!active||nativeShell?.profile==='closed'||reduceMotion||matchMedia('(prefers-reduced-motion: reduce)').matches)return;void frame.lamp.offsetWidth;frame.lamp.classList.add('state-pulse');};
  // Plugin columns (D121/D124, D293): one host per page; the engine table lays its columns out through it.
  const plugins=mountPluginHost(root,reportPlugins);
