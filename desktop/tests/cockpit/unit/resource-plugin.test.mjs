@@ -8,8 +8,8 @@ import {PluginRegistry,PLUGIN_INKS,screenShortText,placeholderPlugin} from '../.
 import {calendarPlugin} from '../../../cockpit/.tmp/compiled/src/calendar-plugin.js';
 import {builtinPlugins} from '../../../cockpit/.tmp/compiled/src/plugin-builtins.js';
 import {resourcePlugin,RESOURCE_INK,RESOURCE_WINDOW_MS,resourceLevels,radarLayout,formatRate,resourceSeries} from '../../../cockpit/.tmp/compiled/src/resource-plugin.js';
-import {tables} from '../../../cockpit/study/rocket-r1/i18n.js';
-import '../../../cockpit/study/rocket-r1/strings/plugins.js';
+import {tables} from '../../../cockpit/shared/runtime/i18n.js';
+import '../../../cockpit/shared/runtime/strings/plugins.js';
 import {readFileSync} from 'node:fs';
 
 const GB=1024**3;

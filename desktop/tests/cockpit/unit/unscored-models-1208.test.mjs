@@ -12,9 +12,9 @@ import {usageRows,tune as page} from '../../../cockpit/study/rocket-r1/mfd-pages
 import {faderModel,marksView,stripAria} from '../../../cockpit/study/rocket-r1/fader-view.js';
 import {frontierSvg} from '../../../cockpit/study/rocket-r1/mfd-pages/frontier.js';
 import {comparison} from '../../../cockpit/study/rocket-r1/mfd-pages/views.js';
-import {setLanguage,t} from '../../../cockpit/study/rocket-r1/i18n.js';
-import '../../../cockpit/study/rocket-r1/strings/mfd.js';
-import '../../../cockpit/study/rocket-r1/strings/host.js';
+import {setLanguage,t} from '../../../cockpit/shared/runtime/i18n.js';
+import '../../../cockpit/shared/runtime/strings/mfd.js';
+import '../../../cockpit/shared/runtime/strings/host.js';
 import '../../../cockpit/study/rocket-r1/strings/faders.js';
 
 globalThis.document??={documentElement:{}};
