@@ -8,6 +8,7 @@
     "ccusage": "fa4fdc22",
     "ZCode": "a4b44451"
   },
+  "_notReadersDoc": "readbudget and readinglease manage shared quota attempt reservations and settlement; neither implements a provider reader.",
   "notReaders": {
     "quota": [
       "codexbar",
@@ -17,8 +18,10 @@
       "manualkey",
       "production",
       "quota",
+      "readbudget",
       "readerattempt",
       "readerstate",
+      "readinglease",
       "reportedmodels",
       "sources"
     ],

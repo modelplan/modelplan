@@ -1,0 +1,17 @@
+{
+  "run": 50096110645,
+  "failedJobs": [
+    {
+      "name": "hosted-mac-checks",
+      "conclusion": "failure",
+      "steps": [],
+      "unfinished": true
+    },
+    {
+      "name": "hosted-mac-evidence",
+      "conclusion": "cancelled",
+      "steps": [],
+      "unstarted": true
+    }
+  ]
+}

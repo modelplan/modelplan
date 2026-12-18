@@ -22,7 +22,7 @@ runs:
       shell: bash
       run: |
         set -o pipefail
-        swift test --package-path clients/swift/ModelPlanEngineStoreCore --scratch-path .tmp/swift-build --jobs 2 2>&1 | tee .tmp/sequences.log
+        swift test --package-path clients/swift/ModelPlanEngineStoreCore --scratch-path .tmp/swift-build --jobs 2 2>&1 | node "$GITHUB_WORKSPACE/scripts/train/test-evidence.mjs" sequences | tee .tmp/sequences.log
     - name: Source policy
       env:
         TMPDIR: ${{ github.workspace }}/.tmp/tmp

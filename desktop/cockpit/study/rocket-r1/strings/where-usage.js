@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // 去向 on D470 `history.usage` (master spec S13, §2.3, §6.1, §7.1, §7.2): its own table, so parallel work on
 // strings/mfd.js never collides with it.
-import {register} from '../i18n.js';
+import {register} from '../../../shared/runtime/i18n.js';
 register('mfd', {
   wuIndependent: ['line', '独立对话', 'Independent chats'],
   wuHome: ['line', '主目录', 'Home folder'],

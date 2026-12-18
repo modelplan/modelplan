@@ -48,13 +48,16 @@ import ModelPlanWire
 
     private var language: SettingsLanguage { editor.snapshot?.preferences.language ?? .fallback }
     private func scopes(_ tool: String) -> [WireConsentScope] {
-        entry.controller.facts?.scopes.filter { $0.tool == tool && !$0.retired } ?? []
+        entry.controller.facts?.scopes.filter { $0.tool == tool } ?? []
     }
     private func admittedScopes(_ tool: String) -> [WireConsentScope] {
         scopes(tool).filter { entry.controller.isReading($0.scope) }
     }
     private func toolTitle(_ tool: String) -> String {
-        ProviderDescriptor.lookup(tool).map { $0.consentName } ?? SettingsConnectionTool(rawValue: tool)?.title ?? tool
+        let names = ["codex": "Codex", "claude": "Claude Code", "zai": "ZCode", "antigravity": "Antigravity",
+                     "kimi": "Kimi", "gemini": "Gemini CLI", "deepseek": "DeepSeek", "opencodego": "OpenCode Go",
+                     "kiro": "Kiro", "copilot": "GitHub Copilot"]
+        return names[tool] ?? SettingsConnectionTool(rawValue: tool)?.title ?? tool
     }
     private func text(_ en: String, _ zh: String) -> String { language == .english ? en : zh }
     private static let localQuotaRoutes: [RowsRoute] = [.runtimeRpc, .statusLine, .savedLoginApi]
@@ -62,20 +65,34 @@ import ModelPlanWire
     private func quotaSourceLabel(_ source: String, for tool: String) -> String {
         let name = toolTitle(tool)
         if source == "status" { return text("\(name)’s local status line", "\(name) 的本机状态栏读数") }
-        if let p = ProviderDescriptor.lookup(tool), !p.runtimeLabelEN.isEmpty {
-            return text(p.runtimeLabelEN, p.runtimeLabelZH)
+        switch tool {
+        case "codex":
+            return text("Codex local app server (account/rateLimits/read)", "Codex 本机服务的额度接口（account/rateLimits/read）")
+        case "kiro":
+            return text("Kiro local usage endpoint (_kiro/account/getUsage)", "Kiro 本机服务的用量接口（_kiro/account/getUsage）")
+        case "copilot":
+            return text("GitHub Copilot local quota endpoint (account.getQuota)", "GitHub Copilot 本机服务的额度接口（account.getQuota）")
+        case "antigravity":
+            return text("Antigravity language server at 127.0.0.1 or the local Antigravity CLI",
+                        "Antigravity 本机语言服务（127.0.0.1）或本机 CLI")
+        default:
+            return text("\(name)’s local runtime endpoint", "\(name) 的本机服务接口")
         }
-        return text("\(name)’s local runtime endpoint", "\(name) 的本机服务接口")
     }
 
     // Fixed reader locations. Never return a configured home, user identity, credential, or engine path.
     private func localSource(_ tool: String, route: RowsRoute?) -> String {
-        if route == .savedLoginApi, let p = ProviderDescriptor.lookup(tool), !p.loginSourceEN.isEmpty {
-            return text(p.loginSourceEN, p.loginSourceZH)
-        }
-        switch route {
-        case .runtimeRpc: return quotaSourceLabel("runtime", for: tool)
-        case .statusLine: return quotaSourceLabel("status", for: tool)
+        switch (tool, route) {
+        case ("codex", .savedLoginApi): return text("Quota token in ~/.codex/auth.json", "~/.codex/auth.json 里的额度令牌")
+        case ("zai", .savedLoginApi):
+            return text("~/.zcode/v2/ (settings, config and credentials); macOS Keychain if bound",
+                        "~/.zcode/v2/（设置、配置与登录文件）；绑定时会用 macOS 钥匙串")
+        case ("claude", .savedLoginApi):
+            return text("Claude login in the macOS Keychain or .credentials.json in the Claude profile",
+                        "macOS 钥匙串中的 Claude 登录，或 Claude 配置目录中的 .credentials.json")
+        case ("gemini", .savedLoginApi): return "~/.gemini/oauth_creds.json"
+        case (_, .runtimeRpc): return quotaSourceLabel("runtime", for: tool)
+        case (_, .statusLine): return quotaSourceLabel("status", for: tool)
         default: return text("See the native consent details for this tool’s reading locations",
                              "在原生授权说明里查看这家的读取位置")
         }
@@ -89,7 +106,7 @@ import ModelPlanWire
         let tools = controller.settingsTools
         let catalogue = Dictionary(grouping: tools, by: \.tool)
         var seen = Set<String>()
-        let toolIDs = (members.map(\.tool) + tools.map(\.tool)).filter {
+        let toolIDs = (members.map(\.tool) + tools.map(\.tool) + (controller.facts?.scopes.filter { $0.state != .unset || $0.cleanupPending }.map(\.tool) ?? [])).filter {
             !$0.isEmpty && seen.insert($0).inserted
         }
         let dismissed = Set(editor.snapshot?.preferences.te.dismissedSubscriptions ?? [])
@@ -107,7 +124,7 @@ import ModelPlanWire
                 let rowID = found?.id ?? toolID
                 let dismissalKey = found?.isUnstable == false ? rowID : toolID
                 let reading = found.map { $0.source == .fresh || $0.source == .stale } ?? mayRead
-                let attached = found != nil || reading || tool?.detected == true
+                let attached = found != nil || reading || tool?.detected == true || scopes(toolID).contains { $0.state != .unset || $0.cleanupPending }
                 let key = entry.readerKeys != nil && providers.contains(toolID)
                 let local = tool?.detected == true && tool?.routes.contains(where: Self.localQuotaRoutes.contains) == true
                 var routes: [String] = []
@@ -134,6 +151,7 @@ import ModelPlanWire
                     if !admitted.isEmpty { actions.append("revoke") }
                     if attached && accounts.count <= 1 && scopes(toolID).count == 1 { actions.append("remove") }
                 }
+                if !scopes(toolID).isEmpty { actions.append("paths") }
                 if status == "signed-out" {
                     if controller.onRetryTool != nil { actions.append("retry") }
                 } else if status == "failed" {
@@ -243,9 +261,10 @@ import ModelPlanWire
                 pending = .init(id: id, action: action, confirmation: confirmation.id)
             }
         case "revoke":
-            let admitted = admittedScopes(tool)
-            let confirmation = controller.requestToolChoice(tool, on: false) ?? admitted.first.flatMap { controller.requestRevoke($0.scope) }
+            let confirmation = controller.requestToolRevoke(tool)
             if let confirmation { pending = .init(id: id, action: action, confirmation: confirmation.id) }
+        case "paths":
+            openOriginal?(tool)
         case "remove":
             let all = scopes(tool)
             guard window.attachedSheet == nil, all.count == 1,

@@ -17,7 +17,7 @@ import (
 // inherit the user's choice, including an explicit disable; never force it off.
 func codexBarEnvironment(access string) []string {
 	env := []string{}
-	for _, value := range os.Environ() {
+	for _, value := range toolcli.Environment(os.Environ()) {
 		if !strings.HasPrefix(value, "CODEXBAR_DISABLE_KEYCHAIN_ACCESS=") || access == "browser-session" {
 			env = append(env, value)
 		}

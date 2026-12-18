@@ -93,7 +93,7 @@ export function comparisonPoints(models: ModelKey[], chosen?: ModelKey) {
   return { used, rings, named: new Set(named.map(({ key }) => key)), count: models.filter(key => !key.unused && !key.chartExcluded).length };
 }
 
-export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, preview: string | null, wantWireframe: boolean, locale: Locale) {
+export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, preview: string | null, wantWireframe: boolean, locale: Locale, emptyNotice?: string) {
   const words = teModelWords[locale];
   const peers = models.map(key => key.model.name);
   const short = (key: ModelKey) => modelName(key.model.name, undefined, locale, peers).short;
@@ -120,16 +120,16 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     hint: fallback ? words.compareHint : wireframe ? words.seeFlat : words.see3D,
   };
   // A legend or hint explains something drawn; with no point to draw (no subscription, or nothing scored) there is none (#1850).
-  if (!available.length) {
+  if (!available.length || emptyNotice) {
     const empty = !models.length ? words.noModels : models.some(key => key.model.efforts.length) ? words.noChart : words.empty;
     return { ...metadata, legend: '', hint: '',
-      html: `<p class="te-muted" data-role="te-effort-map" data-view="${view}">${empty}</p>` };
+      html: `<p class="te-muted" data-role="te-effort-map" data-view="${view}">${html(emptyNotice ?? empty)}</p>` };
   }
 
   const comparison = comparisonPoints(models, chosen);
   const flatPoints = [...comparison.rings, ...comparison.used.filter(({ key }) => key !== chosen)];
   const points = wireframe ? withSpeed : [...flatPoints.map(({ point }) => point), ...focused?.points ?? []];
-  if (!points.length) return { ...metadata, legend: '', hint: '', html: `<p class="te-muted">${words.empty}</p>` };
+  if (!points.length) return { ...metadata, legend: '', hint: '', html: `<p class="te-muted" data-role="te-effort-map" data-view="${view}">${html(emptyNotice ?? words.empty)}</p>` };
   const base = wireframe ? focused?.current?.cost : chosen && displayEffort(chosen.model).effort?.cost;
   const reference = base ?? Math.min(...points.map(point => point.cost));
   const relative = (point: Point) => Math.log2(point.cost) - Math.log2(reference);

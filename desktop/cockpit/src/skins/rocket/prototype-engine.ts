@@ -8,7 +8,7 @@ import {effectiveRedBelow,effectiveYellowBelow} from '../../threshold.js';
 import type {WireCockpitData,WireWindow,WireAccount} from '../../../generated/wire.js';
 import type {Appearance} from '../../bridge.js';
 import {INITIAL_RANGE,type CockpitRange} from '../../range.js';
-import {cockpitMembers,establishedButUnreadable} from '../../members.js';
+import {cockpitMembers,unavailableZCodeMember} from '../../members.js';
 import {memberColours} from '../../session-binding.js';
 import {bandUsage} from '../../prototype-cost.js';
 import {NEUTRAL} from '../../livery.js';
@@ -26,7 +26,7 @@ import {paintStrip,stripCard} from '../../calendar-page.js';
 import {mountHoverCards} from '../../hover-card.js';
 import {pageOfSubscription,type LayoutPage} from '../../plugin-layout.js';
 import {engineView,rowsTemplate,numInk,hiddenQualifier} from '../../../study/rocket-r1/engine-view.js';
-import {setLanguage,t} from '../../../study/rocket-r1/i18n.js';
+import {setLanguage,t} from '../../../shared/runtime/i18n.js';
 import {keyMonogram} from '../../key-monogram.js';
 const esc=(value:unknown)=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
 // Vendor marks are the bundled official-edition files under assets/brands/ (third-party marks, SOURCES.md).
@@ -141,7 +141,7 @@ export function renderPrototypeEngine(data:WireCockpitData,locale:Appearance['lo
   // G3-109: a money balance (Grok Build) has no credits/points; the reserve row shows it in its reported currency.
   const money=moneyText(account.credits,locale);
   const detail=prototypeEngineSupplement(account,data), cards=detail.resetCards?.map(c=>({count:c.count,expiresAt:c.expiresAt?Date.parse(c.expiresAt):null}))??[];
-  return {id:esc(key),name:esc(label),short:esc(keyNames.get(key)??label),plan:esc(isAPIAccount(account)?apiPlanText(locale):(account.plan.name?(locale==='en'?account.plan.name.en:account.plan.name.zh):'').trim()),updated:esc(account.observedAt&&Number.isFinite(Date.parse(account.observedAt))?updatedText(Date.parse(account.observedAt),now,locale):''),alias:esc(keyNames.get(key)??name),colour:brand?.colour??NEUTRAL,logo:brand?brand.logo:'../../neutral.png',state:cellState(account,establishedButUnreadable(row,account)?row.state:undefined),attemptAt:attemptAt(account),ageMin:(()=>{const at=account.observedAt?Date.parse(account.observedAt):NaN;return Number.isFinite(at)?Math.max(0,Math.floor((now-at)/60000)):null;})(),...rangeFields(account,data,detail,range(),now),tool:esc(shortOf(row)),usage7:null,windows,extras,forecast:forecastOf(windows),news:shown?shown.status:null,newsMarks:news.map(newsMark).join(' '),plus,plusMarks:live.filter(e=>e.status==='confirmed'&&e.kind==='reset_credit').map(newsMark).join(' '),cards,credits:detail.reserveCredits&&['credits','points'].includes(detail.reserveCredits.unit)&&finite(detail.reserveCredits.balance)!==null?{balance:detail.reserveCredits.balance,drawing:false}:money!==null?{balance:account.credits!.balance,drawing:false,money:esc(money)}:null};
+  return {id:esc(key),name:esc(label),short:esc(keyNames.get(key)??label),plan:esc(isAPIAccount(account)?apiPlanText(locale):(account.plan.name?(locale==='en'?account.plan.name.en:account.plan.name.zh):'').trim()),updated:esc(account.observedAt&&Number.isFinite(Date.parse(account.observedAt))?updatedText(Date.parse(account.observedAt),now,locale):''),alias:esc(keyNames.get(key)??name),colour:brand?.colour??NEUTRAL,logo:brand?brand.logo:'../../neutral.png',state:cellState(account,unavailableZCodeMember(row,account)?row.state:undefined),attemptAt:attemptAt(account),ageMin:(()=>{const at=account.observedAt?Date.parse(account.observedAt):NaN;return Number.isFinite(at)?Math.max(0,Math.floor((now-at)/60000)):null;})(),...rangeFields(account,data,detail,range(),now),tool:esc(shortOf(row)),usage7:null,windows,extras,forecast:forecastOf(windows),news:shown?shown.status:null,newsMarks:news.map(newsMark).join(' '),plus,plusMarks:live.filter(e=>e.status==='confirmed'&&e.kind==='reset_credit').map(newsMark).join(' '),cards,credits:detail.reserveCredits&&['credits','points'].includes(detail.reserveCredits.unit)&&finite(detail.reserveCredits.balance)!==null?{balance:detail.reserveCredits.balance,drawing:false}:money!==null?{balance:account.credits!.balance,drawing:false,money:esc(money)}:null};
  });
  // Owner D38: only red (at or below T) and forecast amber conditions wash a column or light the lamp.
  const items=cautionItems(data,now,redBelow(),yellowBelow());

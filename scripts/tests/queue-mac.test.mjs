@@ -2,7 +2,7 @@
 // D587 v3 WP1: the Linux-only merge queue behind QUEUE_MAC_MODE (scripts/merge-gates/queue-mac.mjs). Break-it canaries:
 // a red macOS-only leg passes only in train mode; a red, cancelled, skipped-run, missing or unfinished Linux job never passes;
 // a workflow-changing group gets no set-aside; renamed or relabelled jobs stay required; a train-built group fails the legacy
-// gate; a fresh train-mode group starts no macOS job and no waiter.
+// gate; train mode keeps the scoped native smoke and starts no full macOS leg or waiter.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -46,8 +46,8 @@ function qrun(path, jobs, { sha = G, pr = 7 } = {}) {
 // A scope job's recorded decision steps (macrevb-1541-1): outs = { run: true, visual: false, ... }.
 const decided = (outs) => Object.entries(outs).map(([o, v]) => ({ name: Q.SCOPE_DECISION(o, v), conclusion: "success" }));
 const qscope = (steps = []) => job("queue-scope", "success", LINUX, "completed", { steps: [{ name: R.GUI_NOT_NEEDED_STEP, conclusion: "success" }, ...decided({ run: true }), ...steps] });
-// The scope outputs a workflow's TRAIN_LINUX entries are gated by, all decided true by default.
-const outsOf = (p) => Object.fromEntries(Q.TRAIN_LINUX.filter((e) => e.workflow === p && e.gate !== "always").map((e) => [e.gate.out, true]));
+// The scope outputs a workflow's TRAIN_REQUIRED entries are gated by, all decided true by default.
+const outsOf = (p) => Object.fromEntries(Q.TRAIN_REQUIRED.filter((e) => e.workflow === p && e.gate !== "always").map((e) => [e.gate.out, true]));
 
 // One queue commit: ci.yml (Linux checks + macOS claude-code-macos + mac-tail waiter), desktop.yml (Linux native-partition/cockpit-pins + GUI and
 // macOS legs + waiters), repo-checks (Linux + notices-macos), u11-native (macOS leg on the owner non-GUI Mac), every other
@@ -58,10 +58,10 @@ function commit({ sha = G, pr = 7, over = {}, drop = [], desktopSteps = [] } = {
     const f = over[`${wf}:${j.name}`] ?? over[j.name];
     return f ? { ...j, ...f(j) } : j;
   });
-  const linuxOf = (p) => Q.TRAIN_LINUX.filter((e) => e.workflow === p).map((e) => job(e.label, "success", LINUX, "completed", e.gate === "always" ? { steps: decided(outsOf(p)) } : {}));
+  const linuxOf = (p) => Q.TRAIN_REQUIRED.filter((e) => e.workflow === p).map((e) => job(e.label, "success", LINUX, "completed", e.gate === "always" ? { steps: decided(outsOf(p)) } : {}));
   const runs = [
     qrun(CI, pick([job("queue-reuse", "success", LINUX, "completed", { steps: decided({ run: true }) }), job("checks"), job("cli"), job("codex"), job("mac-tail / defer"), job("claude-code-macos", "success", HOSTED_MAC)], "ci.yml"), { sha, pr }),
-    qrun(DESKTOP, pick([qscope(desktopSteps), job("native-partition"), job("cockpit-pins"), job("gui-scope"), job("gui-defer"),
+    qrun(DESKTOP, pick([qscope(desktopSteps), job("native-partition"), job("cockpit-pins"), job("native-smoke", "success", HOSTED_MAC), job("gui-scope"), job("gui-defer"),
       job("gui-pool"), job("native (macos-latest) / native (macos-latest)", "success", OWNER_GUI),
       job("native-headless (macos-latest) / native-headless (macos-latest)", "success", HOSTED_MAC),
       job("cockpit-spi-tests", "success", { labels: ["macos-15"], runner_group_name: "GitHub Actions" }), job("app-smoke", "success", HOSTED_MAC)], "desktop.yml"), { sha, pr }),
@@ -127,6 +127,26 @@ test("a red, cancelled, timed-out or unfinished Linux job never passes, in eithe
   assert.doesNotMatch(mixed.why, /claude-code-macos/);
 });
 
+test("native smoke gates the candidate and every earlier member, with skips tied to the candidate's scope", () => {
+  const skipped = () => ({ conclusion: "skipped", labels: [] });
+  const head = commit();
+  for (const [conclusion, state] of [["failure", R.FAILURE], ["cancelled", R.FAILURE], ["skipped", R.FAILURE], ["queued", R.PENDING], ["missing", R.PENDING], ["success", R.SUCCESS]]) {
+    const opts = conclusion === "missing" ? { drop: ["native-smoke"] } : {
+      over: { "native-smoke": () => conclusion === "queued" ? { status: "queued", conclusion: null } : { conclusion } },
+    };
+    const desktopSteps = decided({ smoke_mac: true });
+    for (const mode of ["train", "legacy"]) {
+      const verdict = group(commit({ ...opts, desktopSteps }), { mode });
+      assert.equal(verdict.state, state, `${mode} ${conclusion}: ${verdict.why}`);
+      const member = commit({ sha: M1, pr: 6, ...opts, desktopSteps });
+      assert.equal(group(head, { mode, members: [member] }).state, state, `${mode} earlier member ${conclusion}`);
+    }
+  }
+  const docs = commit({ desktopSteps: decided({ smoke_mac: false }), over: { "native-smoke": skipped } });
+  for (const verdict of both(docs)) assert.equal(verdict.state, R.SUCCESS, verdict.why);
+  for (const verdict of both(commit({ over: { "native-smoke": skipped } }))) assert.equal(verdict.state, R.PENDING, verdict.why);
+});
+
 test("a missing required workflow, a required run that ran nothing, or unreadable jobs never pass in train mode", () => {
   const c = commit();
   const noCi = { ...c, queueRuns: c.queueRuns.filter((r) => r.path !== CI) };
@@ -179,7 +199,7 @@ test("a group with a workflow-changing PR gets no set-aside (hosted.mjs rule 3)"
   const m = { ...commit({ sha: M1, pr: 6 }), pr: 6, sha: M1 };
   const steps = [{ pr: 6, sha: M1, prResult: { ...okPr, hostedExempt: false }, mergeProof: { ok: true } }, { pr: 7, sha: G, prResult: okPr, mergeProof: { ok: true } }];
   assert.equal(R.evaluateGroup({ steps, ...c, groupSha: G, repo: REPO, now: T0, queueMac: "train", members: [m] }).state, R.FAILURE);
-  // Producers start no macOS leg in train mode, so a workflow-changing PR still merges on green Linux (macOS legs skipped).
+  // The full macOS legs are skipped in train mode. The required smoke and Linux jobs still have to pass.
   const offInTrain = ["claude-code-macos", "app-smoke", "cockpit-spi-tests", "notices-macos", "native (macos-latest) / native (macos-latest)",
     "native-headless (macos-latest) / native-headless (macos-latest)", "native / u11-native (macos-15)", "mac-tail / defer", "gui-scope", "gui-defer", "gui-pool"];
   const fresh = commit({ over: Object.fromEntries(offInTrain.map((n) => [n, () => ({ status: "completed", conclusion: "skipped", labels: [] })])) });
@@ -367,27 +387,27 @@ test("every table job exists in its workflow, and no required job depends on one
   for (const wf of R.QUEUE_WORKFLOWS) assert.ok(Q.TRAIN_WORKFLOWS.includes(wf) || !/runs-on: macos|trusted-mac\.yml/.test(wfText(wf)), `${wf}: a macOS job outside the table`);
 });
 
-test("TRAIN_LINUX covers every job a merge group can start that is not a train leg, with its scope gate", () => {
+test("TRAIN_REQUIRED covers every required merge-group job with its scope gate", () => {
   const groupOnly = /github\.event_name == 'merge_group'|github\.event_name != 'merge_group' \|\|/;
   for (const wf of R.QUEUE_WORKFLOWS) {
     const jobs = jobBlocks(wfText(wf));
     const train = new Set(Q.TRAIN_LEGS.filter((l) => l.workflow === wf).map((l) => l.key));
-    const linux = new Map(Q.TRAIN_LINUX.filter((e) => e.workflow === wf).map((e) => [e.key, e]));
+    const required = new Map(Q.TRAIN_REQUIRED.filter((e) => e.workflow === wf).map((e) => [e.key, e]));
     for (const [key, lines] of jobs) {
       const cond = ifOf(lines);
       // WP3.1: a job gated only by its scope output runs on every event, so a merge group starts it too.
       const inGroup = !cond || groupOnly.test(cond) || /needs\.[a-z-]+\.outputs\.[a-z_]+ == 'true'/.test(cond) && !/github\.event_name == '(workflow_dispatch|pull_request|schedule)'/.test(cond) || /github\.event_name != 'pull_request'/.test(cond) && !/github\.event_name == '(workflow_dispatch|pull_request|schedule)'/.test(cond);
-      if (train.has(key) || !inGroup) { assert.ok(!linux.has(key), `${wf} ${key}: listed but not a group Linux job`); continue; }
-      const e = linux.get(key);
-      assert.ok(e, `${wf}: group job ${key} is in neither TRAIN_LEGS nor TRAIN_LINUX`);
+      if (train.has(key) || !inGroup) { assert.ok(!required.has(key), `${wf} ${key}: listed but not a required group job`); continue; }
+      const e = required.get(key);
+      assert.ok(e, `${wf}: group job ${key} is in neither TRAIN_LEGS nor TRAIN_REQUIRED`);
       if (e.gate === "always") assert.ok(!cond || /^    if: \$\{\{ github\.event_name == 'merge_group' \}\}$/.test(cond), `${wf} ${key}: always-run scope job`);
       else assert.ok(cond.includes(`needs.${e.gate.scope}.outputs.${e.gate.out} == 'true'`), `${wf} ${key}: gated by ${e.gate.scope}.${e.gate.out}`);
     }
-    for (const key of linux.keys()) assert.ok(jobs.has(key), `${wf}: TRAIN_LINUX job ${key} exists`);
+    for (const key of required.keys()) assert.ok(jobs.has(key), `${wf}: TRAIN_REQUIRED job ${key} exists`);
   }
 });
 
-test("producers: in train mode a merge group starts no macOS job and no waiter; pull requests and main are unchanged", () => {
+test("producers defer the full macOS legs and waiters in train mode", () => {
   const GUARD = " && vars.QUEUE_MAC_MODE != 'train' }}";
   for (const wf of Q.TRAIN_WORKFLOWS) {
     const jobs = jobBlocks(wfText(wf));
@@ -420,6 +440,7 @@ function scopeRun(commits, env = {}) {
   const body = [];
   for (const l of lines.slice(r + 1)) { if (l.trim() && !l.startsWith("          ")) break; body.push(l.slice(10)); }
   const queuePaths = /QUEUE_PATHS: (.+)$/m.exec(step)[1];
+  const macPaths = /MAC_PATHS: (.+)$/m.exec(text)[1];
   const repo = mkdtempSync(join(tmpdir(), "queue-mac-"));
   const sh = (...a) => { const x = spawnSync(a[0], a.slice(1), { cwd: repo, encoding: "utf8" }); assert.equal(x.status, 0, x.stderr); return x.stdout.trim(); };
   sh("git", "init", "-q"); sh("git", "config", "user.email", "t@example.com"); sh("git", "config", "user.name", "t");
@@ -429,12 +450,12 @@ function scopeRun(commits, env = {}) {
   let base = null;
   commits.forEach(([f, c], i) => { if (i === commits.length - 1) base = sh("git", "rev-parse", "HEAD"); commitFile(f, c); });
   const out = join(repo, "out.txt"); writeFileSync(out, "");
-  const x = spawnSync("bash", ["-e", "-c", body.join("\n")], { cwd: repo, encoding: "utf8", env: { ...process.env, BASE: base, GITHUB_OUTPUT: out, RUNNER_TEMP: repo, QUEUE_PATHS: queuePaths, ...env } });
+  const x = spawnSync("bash", ["-e", "-c", body.join("\n")], { cwd: repo, encoding: "utf8", env: { ...process.env, BASE: base, GITHUB_OUTPUT: out, RUNNER_TEMP: repo, QUEUE_PATHS: queuePaths, MAC_PATHS: macPaths, ...env } });
   assert.equal(x.status, 0, x.stderr + x.stdout);
   return Object.fromEntries(readFileSync(out, "utf8").trim().split("\n").map((l) => l.split("=")));
 }
 
-test("desktop.yml queue-scope: train mode turns every macOS and GUI selection off and keeps the Linux scope", () => {
+test("desktop.yml queue-scope defers the full macOS legs in train mode and keeps the Linux scope", () => {
   const change = [["desktop/native/a.swift", "entry 1"], ["desktop/native/b.swift", "tail"]];
   for (const mode of ["train", "TRAIN"]) {
     const t = scopeRun(change, { QUEUE_MAC_MODE: mode });
@@ -446,6 +467,24 @@ test("desktop.yml queue-scope: train mode turns every macOS and GUI selection of
   }
   const docs = scopeRun([["docs/a.txt"], ["docs/b.txt"]], { QUEUE_MAC_MODE: "train" });
   assert.deepEqual([docs.gui, docs.hosted, docs.headless, docs.run], ["false", "false", "false", "false"]);
+});
+
+test("desktop.yml runs the hosted native smoke only on merge groups whose candidate changes a Mac path", () => {
+  const job = jobBlocks(wfText(DESKTOP)).get("native-smoke");
+  assert.ok(job, "native-smoke job exists");
+  assert.deepEqual(needsOf(job), ["queue-scope"]);
+  assert.equal(ifOf(job), "    if: ${{ github.event_name == 'merge_group' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.queue-scope.outputs.smoke_mac == 'true' }}");
+  assert.ok(job.includes("    runs-on: macos-15"));
+  const code = job.join("\n");
+  assert.doesNotMatch(code, /self-hosted|continue-on-error|trusted-mac\.yml/);
+  for (const check of ["PulseAppServicesTests/test.*Presence", "CockpitScreenSelectionTests", "desktop/native/ModelPlanSettings", "ObservationSelfTests.swift", "ModelPlanDockInstrumentChecks"]) assert.ok(code.includes(check), check);
+  for (const mode of ["train", "legacy"]) {
+    const scope = { QUEUE_MAC_MODE: mode };
+    assert.equal(scopeRun([["desktop/native/路径.swift"]], scope).smoke_mac, "true");
+    assert.equal(scopeRun([["clients/swift/Client.swift"]], scope).smoke_mac, "true");
+    assert.equal(scopeRun([["desktop/native/README.md"]], scope).smoke_mac, "false");
+    assert.equal(scopeRun([["desktop/native/a.swift", "earlier entry"], ["docs/notes.txt"]], scope).smoke_mac, "false");
+  }
 });
 
 // Runs one workflow's real scope step (job `job`, step id `id`) in a scratch repo and returns its outputs and the decision steps the
@@ -506,8 +545,8 @@ test("macrevb-1541-1 replay: transport-fuzz's real scope step decides run=true o
   assert.equal(group(commit(), { members: [{ ...replay(unwatched, M1, 6), pr: 6, sha: M1 }] }).state, R.SUCCESS);
 });
 
-test("every scope job behind a TRAIN_LINUX gate records each output it decides, from its own scope step", () => {
-  for (const e of Q.TRAIN_LINUX.filter((x) => x.gate !== "always")) {
+test("every scope job behind a TRAIN_REQUIRED gate records each output it decides, from its own scope step", () => {
+  for (const e of Q.TRAIN_REQUIRED.filter((x) => x.gate !== "always")) {
     const text = wfText(e.workflow);
     const block = text.slice(text.indexOf(`\n  ${e.gate.scope}:\n`)).split(/\n  [a-z][\w-]*:\n/)[1];
     const id = new RegExp(`\\n {6}${e.gate.out}: \\$\\{\\{ steps\\.([a-z]+)\\.outputs\\.${e.gate.out} \\}\\}`).exec(block)?.[1];

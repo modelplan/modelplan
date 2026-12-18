@@ -1451,6 +1451,14 @@
           "wrongType": false,
           "strict": true,
           "nullPolicy": "forbidden"
+        },
+        {
+          "field": "providerHistory",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
         }
       ],
       "required": [
@@ -1623,6 +1631,15 @@
       "required": [
         "recent7d",
         "recent30d"
+      ]
+    },
+    {
+      "file": "WireCockpitProviderHistory.json",
+      "type": "WireCockpitProviderHistory",
+      "optional": [],
+      "required": [
+        "tool",
+        "availability"
       ]
     },
     {
@@ -2229,51 +2246,6 @@
       ]
     },
     {
-      "file": "WireCockpitUsageBinding.json",
-      "type": "WireCockpitUsageBinding",
-      "optional": [
-        {
-          "field": "subscriptionRef",
-          "omission": true,
-          "null": true,
-          "wrongType": false,
-          "strict": true,
-          "nullPolicy": "coalesced"
-        },
-        {
-          "field": "reason",
-          "omission": true,
-          "null": false,
-          "wrongType": false,
-          "strict": true,
-          "nullPolicy": "forbidden"
-        },
-        {
-          "field": "costUsd",
-          "omission": true,
-          "null": true,
-          "wrongType": false,
-          "strict": true,
-          "nullPolicy": "coalesced"
-        },
-        {
-          "field": "approximate",
-          "omission": true,
-          "null": false,
-          "wrongType": false,
-          "strict": true,
-          "nullPolicy": "forbidden"
-        }
-      ],
-      "required": [
-        "source",
-        "state",
-        "sessions",
-        "tokens",
-        "pricedTokens"
-      ]
-    },
-    {
       "file": "WireCockpitUsageOther.json",
       "type": "WireCockpitUsageOther",
       "optional": [
@@ -2511,14 +2483,6 @@
       "file": "WireCockpitUsageWindow.json",
       "type": "WireCockpitUsageWindow",
       "optional": [
-        {
-          "field": "bindings",
-          "omission": true,
-          "null": false,
-          "wrongType": false,
-          "strict": true,
-          "nullPolicy": "forbidden"
-        },
         {
           "field": "costUsd",
           "omission": true,

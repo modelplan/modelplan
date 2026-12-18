@@ -30,7 +30,7 @@ import {builtinPlugins} from './plugin-builtins.js';
 import {pluginLayout,type LayoutPage,type PluginLayout} from './plugin-layout.js';
 import {disablePlugin,emptyPluginState,enablePlugin,enabledPlugins,parsePluginState,pluginSettings,type PluginState} from './plugin-state.js';
 import {ht} from './host-text.js';
-import '../study/rocket-r1/strings/plugins.js';
+import '../shared/runtime/strings/plugins.js';
 /** Long and short forms of a `plugin.*` string-table key in one locale (`<key>Short` when it exists). */
 /** D387 / D413: what the Overview | screen switch and the bottom keys show for the one open screen. */
 export interface PluginScreenInfo {

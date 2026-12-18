@@ -42,17 +42,6 @@ func cockpitSubscriptionUsage(out *wire.CockpitHistory, coverage, costFrom map[s
 			into  *wire.CockpitRangeUsage
 		}{{0, true, &usage.Today}, {6, false, &usage.Recent7d}, {29, false, &usage.Recent30d}} {
 			*r.into = cockpitRangeUsage(out, sources, coverage, costFrom, day(r.back), day(0), midnight, now, r.today)
-			if out.Usage != nil {
-				window := &out.Usage.Recent30d
-				if r.today {
-					window = &out.Usage.Today
-				} else if r.back == 6 {
-					window = &out.Usage.Recent7d
-				}
-				if window.Bindings != nil {
-					*r.into = sessionRangeUsage(*window.Bindings, out.Subscriptions[i].SubscriptionRef, sources, coverage, costFrom, day(r.back))
-				}
-			}
 		}
 		out.Subscriptions[i].Usage = usage
 	}
@@ -137,42 +126,4 @@ func cockpitRangeUsage(out *wire.CockpitHistory, sources map[string]bool, covera
 		return wire.CockpitRangeUsage{State: cockpitUsageMeasured, Tokens: output, Unit: "output"}
 	}
 	return wire.CockpitRangeUsage{State: cockpitUsageMeasured, Unit: "total"}
-}
-
-// sessionRangeUsage uses the same uncapped attribution as the session and model pages.
-func sessionRangeUsage(bindings []wire.CockpitUsageBinding, ref string, sources map[string]bool, coverage, costFrom map[string]string, from string) wire.CockpitRangeUsage {
-	result := wire.CockpitRangeUsage{State: cockpitUsageNotReported, Unit: "total"}
-	for source := range sources {
-		if coverage[source] == "" || coverage[source] > from || costFrom[source] > from {
-			return result
-		}
-	}
-	if len(sources) > 0 {
-		result.State = cockpitUsageMeasured
-	}
-	var output int64
-	complete := true
-	for _, b := range bindings {
-		if b.SubscriptionRef == nil || *b.SubscriptionRef != ref {
-			continue
-		}
-		if coverage[b.Source] == "" || coverage[b.Source] > from || costFrom[b.Source] > from {
-			return wire.CockpitRangeUsage{State: cockpitUsageNotReported, Unit: "total"}
-		}
-		result.State = cockpitUsageMeasured
-		result.Tokens += b.Tokens.Total
-		output += b.Tokens.Output
-		complete = complete && b.Tokens.Complete
-		if b.CostUsd != nil {
-			if result.EstimatedUsd == nil {
-				zero := 0.0
-				result.EstimatedUsd = &zero
-			}
-			*result.EstimatedUsd += *b.CostUsd
-		}
-	}
-	if !complete {
-		result.Unit, result.Tokens = "output", output
-	}
-	return result
 }

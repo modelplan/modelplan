@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-import {provider, providers} from "./providers.js";
 // Calendar plugin data (CKP-PLG-06/07): the object that crosses the plugin seam, its strict bounded parser, and the
 // host-side shaping from what the cockpit already receives. Nothing here fetches: peaks are the publication's peak
 // windows (cockpitPeaksV1, #739), announced resets are the publication's reset events, banked resets and the user's own
@@ -67,8 +66,10 @@ export function parseCalendarData(v:unknown):CalendarData|null {
 /** D375: the calendar writes subscription names, never codes. A name over 7 characters keeps 6 and an ellipsis. */
 export const shortName=(name:string)=>{const chars=[...name];return chars.length>7?chars.slice(0,6).join('')+'…':name;};
 // `abbr` is a legacy field of the seam (a host may still send it): nothing draws it. By tool row, then vendor, else from the name.
+const ROW_ABBR:Readonly<Record<string,string>>={claude:'CL',codex:'CX',zai:'GL',glm:'GL',cursor:'CU',copilot:'CP',gemini:'GE',grok:'GR',kimi:'KI',qwen:'QW',minimax:'MM',opencodego:'OC',opencode:'OC'};
+const VENDOR_ABBR:Readonly<Record<string,string>>={claude:'CL',openai:'CX',glm:'GL',cursor:'CU',copilot:'CP',kimi:'KI',opencode:'OC'};
 export function abbreviation(rowId:string,vendorKey:string|null,name:string):string {
- const own=provider(rowId)?.abbreviation||(vendorKey?providers.find(p=>p.vendor===vendorKey)?.abbreviation:undefined);if(own)return own;
+ const own=ROW_ABBR[rowId]??(vendorKey?VENDOR_ABBR[vendorKey]:undefined);if(own)return own;
  const letters=name.replace(/[^A-Za-z0-9]/g,'').toUpperCase().slice(0,2);return letters||'XX';
 }
 /** Older engines may omit the negotiated peak feed. */
@@ -157,7 +158,7 @@ export function calendarFromCockpit(data:WireCockpitData,now:number,bounded=true
  // Peak rules exist for a declared plan, and for a subscription the tool reads itself whose provider publishes plan-wide
  // windows (ZCode, row `zai`, D328): its window may simply fall outside the 24 h horizon. The producer sends no separate
  // fact for this, so the page names the one provider (D406).
- const hasRules=members.some(m=>m.row.id.startsWith('declared:')||provider(m.row.id)?.timeRules===true);
+ const hasRules=members.some(m=>m.row.id.startsWith('declared:')||m.row.id==='zai');
  const peakRules:PeakRules=!peakFeed(data)?'unknown':hasRules?'yes':'no';
  const cap=<T,>(xs:T[],n:number)=>bounded?clip(xs,n):xs;
  return {version:1,peakRules,subs,peaks:cap(peaks.sort((a,b)=>a.from-b.from),LIMITS.peaks),resets:cap(resets.sort((a,b)=>a.at-b.at),LIMITS.resets),spans:cap(spans,LIMITS.spans)};

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 import Foundation
-import ModelPlanWire
 import ModelPlanSettings
 
 public enum CommunityConsentAccessClass: String, Sendable { case standard, browserSession = "browser-session", notRead = "not-read", unknown }
@@ -24,7 +23,9 @@ public struct CommunityConsentToolFacts: Sendable {
         Self.knownTool(id)
     }
     private static func knownTool(_ id: String) -> SettingsConnectionTool? {
-        return SettingsConnectionTool(rawValue: ProviderDescriptor.canonical(id))
+        let value: String
+        switch id { case "claude-code": value = "claude"; case "zcode": value = "zai"; case "opencode": value = "opencodego"; default: value = id }
+        return SettingsConnectionTool(rawValue: value)
     }
     var eligible: Bool {
         guard let tool, accessClass == .standard, detected,
@@ -34,9 +35,7 @@ public struct CommunityConsentToolFacts: Sendable {
         return Self.knownTool(String(parts[1])) == tool
     }
     var keychainEligible: Bool {
-        guard eligible, backend == "native", let descriptor = ProviderDescriptor.lookup(id),
-              descriptor.id == id, descriptor.firstRunKeychain else { return false }
-        return ([descriptor.id] + descriptor.aliases).contains { readerId == "native:" + $0 }
+        eligible && id == "claude" && backend == "native" && ["native:claude", "native:claude-code"].contains(readerId)
     }
     var mayDeny: Bool { tool != nil && accessClass == .standard && detected }
 }
@@ -109,7 +108,7 @@ public struct CommunityConsentGrantPayload: Encodable, Sendable {
               request.keychainAllow.allSatisfy({ tool in tool == .claude && allow.contains(tool)
                   && preview.tools.contains { $0.tool == tool && $0.keychainEligible } })
         else { throw SettingsConnectionFailure.unavailable }
-        self.keychain = Dictionary(uniqueKeysWithValues: request.keychainAllow.map { ($0.rawValue, .allow) })
+        self.keychain = request.keychainAllow.isEmpty ? [:] : ["claude": .allow]
         var ids: [SettingsConnectionTool: String] = [:]
         for tool in selected {
             guard let value = preview.tools.first(where: { $0.tool == tool }),

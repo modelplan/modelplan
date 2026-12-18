@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import Foundation
 import XCTest
+import ModelPlanWire
 #if canImport(Darwin)
 import Darwin
 #else
@@ -65,6 +66,39 @@ final class DiagnosticsLogTests: XCTestCase {
     }
 
     // MARK: redaction
+
+    @MainActor func testDeliveryTraceExcludesCanaries() throws {
+        let url = try folder().appendingPathComponent("ModelPlan.log")
+        let log = DiagnosticsLog()
+        log.configure(app: RotatingLogFile(url: url), engine: nil)
+        let trace = DeliveryTrace(log: log)
+        let context = EngineDeliveryContext(sessionID: "synthetic-session-canary",
+            floor: .init(storeEpoch: "synthetic-epoch-canary", generation: 3), revision: 9)
+        let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json")
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: capture)) as? [String: Any])
+        var projection = try XCTUnwrap(object["projection"] as? [String: Any])
+        var rows = try XCTUnwrap(projection["rows"] as? [[String: Any]])
+        rows[0]["name"] = ["en": "synthetic-project-canary", "zh": "synthetic-project-canary"]
+        rows[0]["vendorKey"] = "synthetic-payload-canary"
+        projection["rows"] = rows
+        object["projection"] = projection
+        let snapshot = try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: object))
+        XCTAssertEqual(snapshot.projection.rows.first?.name.en, "synthetic-project-canary")
+        XCTAssertEqual(snapshot.projection.rows.first?.vendorKey, "synthetic-payload-canary")
+        trace.intent(.running)
+        trace.observe(.connection(.ready(context)))
+        trace.observe(.response(requestID: .string("synthetic-rpc-canary"), .rows(
+            .init(envelope: try .init(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch,
+                consentGeneration: context.floor.generation, data: snapshot), delivery: context), invalidRowCount: 0)))
+
+        log.app?.flush()
+        let written = text(url)
+        XCTAssertTrue(written.contains("[delivery] stage=rowsAccepted session=1 intent=1 revision=9 sequence=7"))
+        XCTAssertTrue(written.contains("rows=\(snapshot.projection.rows.count) outcome=accepted elapsedMs="))
+        XCTAssertFalse(written.contains("synthetic-"))
+        XCTAssertFalse(written.contains("0123456789abcdef"), "the fixture's account reference must not reach the trace")
+    }
 
     /// Known secrets in every shape the app could meet: none survives, and ordinary diagnostic text is untouched.
     func testRedactionRemovesKnownSecrets() {

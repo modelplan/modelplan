@@ -192,7 +192,7 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
     button.setAttribute('aria-pressed', String(index === c.screenPage));
   });
   const peers = c.models.map(key => key.model.name);
-  const measure = document.createElement('canvas').getContext('2d');
+  const measure = globalThis.document?.createElement('canvas').getContext('2d');
   c.modelButtons.forEach((button, index) => {
     const entry = c.models[index];
     let accessibleName: string | undefined;

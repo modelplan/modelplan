@@ -1267,6 +1267,13 @@
         "projects": {
           "$ref": "#/$defs/CockpitProjectRanking"
         },
+        "providerHistory": {
+          "items": {
+            "$ref": "#/$defs/CockpitProviderHistory"
+          },
+          "maxItems": 128,
+          "type": "array"
+        },
         "recordingSince": {
           "anyOf": [
             {
@@ -1558,6 +1565,22 @@
       "required": [
         "recent7d",
         "recent30d"
+      ],
+      "type": "object"
+    },
+    "CockpitProviderHistory": {
+      "additionalProperties": false,
+      "properties": {
+        "availability": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tool",
+        "availability"
       ],
       "type": "object"
     },
@@ -2486,77 +2509,6 @@
       ],
       "type": "object"
     },
-    "CockpitUsageBinding": {
-      "additionalProperties": false,
-      "properties": {
-        "approximate": {
-          "type": "boolean"
-        },
-        "costUsd": {
-          "anyOf": [
-            {
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "pricedTokens": {
-          "minimum": 0,
-          "type": "integer"
-        },
-        "reason": {
-          "enum": [
-            "signed_out_at_read",
-            "two_accounts",
-            "before_cutoff",
-            "imported_without_session"
-          ],
-          "type": "string"
-        },
-        "sessions": {
-          "minimum": 0,
-          "type": "integer"
-        },
-        "source": {
-          "type": "string"
-        },
-        "state": {
-          "enum": [
-            "bound",
-            "unbound",
-            "ambiguous"
-          ],
-          "type": "string"
-        },
-        "subscriptionRef": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "maxLength": 16,
-          "pattern": "^[a-f0-9]{16}$"
-        },
-        "tokens": {
-          "$ref": "#/$defs/CockpitUsageTokens"
-        }
-      },
-      "required": [
-        "source",
-        "subscriptionRef",
-        "state",
-        "sessions",
-        "tokens",
-        "costUsd",
-        "pricedTokens"
-      ],
-      "type": "object"
-    },
     "CockpitUsageOther": {
       "additionalProperties": false,
       "properties": {
@@ -3053,12 +3005,6 @@
               "type": "null"
             }
           ]
-        },
-        "bindings": {
-          "items": {
-            "$ref": "#/$defs/CockpitUsageBinding"
-          },
-          "type": "array"
         },
         "costState": {
           "enum": [

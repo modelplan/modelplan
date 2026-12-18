@@ -3,6 +3,7 @@ import { modelName } from '../../../model-name.js';
 import { nameHTML } from '../label.js';
 import { teModelWords } from '../../../strings/te/models.js';
 import { compare, compareModels } from '../overlays/comparison.js';
+import { providerHistoryNotice } from '../usage-data.js';
 import { modelMap } from '../models.js';
 import type { ModelsPage } from '../page.js';
 import { pageHeading } from '../page.js';
@@ -21,7 +22,7 @@ export function createModelsPage(): ModelsPage {
         return { top: '', lower: c.pages.list[0].render(c, v)?.lower ?? '', labels: '', showsFailed: true,
           heading: pageHeading(c, v), header: marker => marker };
       }
-      const map = modelMap([...(v.chartModels ?? v.models)], v.modelKey, v.preview, wireframe, v.appearance.locale);
+      const map = modelMap([...(v.chartModels ?? v.models)], v.modelKey, v.preview, wireframe, v.appearance.locale, v.models.length ? undefined : providerHistoryNotice(v.model?.data, v.selected, v.appearance.locale));
       const key = v.modelKey;
       const unscored = !!key && key.model.efforts.length === 0;
       const other = !map.wireframe && (v.chartModels ?? v.models).find(entry => entry.model.id === c.modelComparison);

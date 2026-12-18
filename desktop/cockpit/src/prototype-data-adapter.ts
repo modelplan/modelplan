@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-import {provider, providers} from "./providers.js";
 // Preserve the producer's nulls, empty lists and zero values; join only the
 // verified subscription references already admitted by the wire projection.
 import type {WireAccount,WireWindow,WireCockpitData,WireCockpitDetails} from '../generated/wire.js';
@@ -15,7 +14,7 @@ type ResetCounts=NonNullable<PrototypeEngineSupplement['resetCards']>;
 export function accountResetCounts(account:WireAccount):ResetCounts|null {
  const f=account.resetCards;
  // Only facts the account's own ZCode reset reading produced: another source's facts (Codex, CodexBar) never stand in here.
- if(!f||!f.sources.length||!f.sources.every(x=>providers.some(p=>p.resetCardSource!==''&&p.resetCardSource===x.source))||(f.state!=='complete'&&f.state!=='partial')||f.count===null||!(f.count>0))return null;
+ if(!f||!f.sources.length||!f.sources.every(x=>x.source==='zcode-account')||(f.state!=='complete'&&f.state!=='partial')||f.count===null||!(f.count>0))return null;
  const byExpiry=new Map<string|null,number>();
  for(const item of f.items??[])byExpiry.set(item.expiresAt,(byExpiry.get(item.expiresAt)??0)+1);
  const listed=[...byExpiry.values()].reduce((n,v)=>n+v,0);

@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-import {provider, providers} from "../../providers.js";
 import { nameHTML } from './label.js';
 import { teSubscriptionWords } from '../../strings/te/subscriptions.js';
 import { brand } from './brand.js';
@@ -8,7 +7,7 @@ import { escapeHTML as html } from './tape.js';
 type Locale = keyof typeof teSubscriptionWords;
 const routes = ['local', 'key'] as const;
 const confirmations = { history: 'confirmHistory', revoke: 'confirmRevoke', remove: 'confirmRemove' } as const;
-const actions = ['allow', 'key', 'retry', 'permissions', 'update', 'history', 'revoke', 'remove', 'dismiss', 'restore'] as const;
+const actions = ['allow', 'key', 'retry', 'permissions', 'update', 'history', 'revoke', 'remove', 'paths', 'dismiss', 'restore'] as const;
 const states = ['reading', 'waiting', 'failed', 'signed-out', 'not-found'] as const;
 type Route = typeof routes[number];
 type Action = typeof actions[number];
@@ -129,8 +128,8 @@ export function subscriptionPanel(post: (message: string) => void) {
           ${definition(words.reads, routeDetails(tool, currentRoute))}${definition(words.keeps, words.storage)}
           ${definition(words.last, tool.last || words.dash)}
           ${pending?.id === tool.id && pending.action === 'history' ? definition(words.historySource,
-            words.historyDetails + (provider(tool.tool ?? tool.id)?.historyPath ? ' ('+provider(tool.tool ?? tool.id)!.historyPath+')' : '')) : ''}</dl>
-          <div class="te-sub-disclosure-actions">${tool.actions.filter(action => action === 'history' || action === 'revoke' || action === 'remove' || action === 'dismiss' ||
+            (tool.tool ?? tool.id) === 'zai' ? words.historyDetails + ' (~/.zcode/cli/db/db.sqlite)' : words.historyDetails) : ''}</dl>
+          <div class="te-sub-disclosure-actions">${tool.actions.filter(action => action === 'history' || action === 'revoke' || action === 'remove' || action === 'paths' || action === 'dismiss' ||
             (action === 'key' && primary !== 'key')).map(action => {
               if ((action === 'history' || action === 'revoke' || action === 'remove') && pending?.id === tool.id && pending.action === action) {
                 return button(words[confirmations[action]], action === 'history' ? 'confirm-history' : 'confirm', tool.id, 'te-sub-outline');

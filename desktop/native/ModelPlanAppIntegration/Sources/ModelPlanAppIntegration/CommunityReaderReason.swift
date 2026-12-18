@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 import Foundation
-import ModelPlanWire
 import ModelPlanCore
 
 /// Presentation facts supplied by the runtime owner; these values never grant reader access.
@@ -225,8 +224,16 @@ public enum CommunityReaderReason {
     }
 
     private static func providerID(_ raw: String) -> String? {
-        if raw == "readers" { return raw }
-        return ProviderDescriptor.lookup(raw)?.id
+        let value = raw.hasPrefix("native:") ? String(raw.dropFirst(7)) :
+            raw.hasPrefix("codexbar:") ? String(raw.dropFirst(9)) : raw
+        switch value {
+        case "claude-code": return "claude"
+        case "zcode": return "zai"
+        case "opencode": return "opencodego"
+        case "codex", "claude", "cursor", "gemini", "qwen", "kimi", "zai", "opencodego",
+             "kiro", "copilot", "minimax", "grok", "antigravity", "amp", "readers": return value
+        default: return nil
+        }
     }
 
 }

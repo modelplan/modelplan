@@ -9,20 +9,20 @@
 //   field yet, so they are not listed.
 // - ALR-51 (WP-11, V1-FINAL §11, §12): a subscription that cannot be read, and a retained (stale) reading, are grey:
 //   list-only, never lit, never a column wash; a grey row opens Settings › Subscriptions.
-// Every red, amber and unreadable line is the one shared sentence (study/rocket-r1/alert-sentence.js, ALR-50).
+// Every red, amber and unreadable line is the one shared sentence (shared/runtime/alert-sentence.js, ALR-50).
 import type {WireCockpitData} from '../generated/wire.js';
 import {cockpitMembers,unseenMembers} from './members.js';
 import {reserveSoon} from './reserve-expiry.js';
 import {newsLive,newsMark} from './news-clock.js';
 import {withoutConfirmedAnnouncements} from './reset-events.js';
 import {currentWindow,runOutMinutes,windowIsFull} from './prototype-data-adapter.js';
-import {adviceAction,alertSentence,isUnreadable,openSettingsAction,resetsAvailable,unreadableCauseKey,type Both} from '../study/rocket-r1/alert-sentence.js';
-import {quotaColour} from '../study/rocket-r1/quota-colour.js';
-import {tables} from '../study/rocket-r1/i18n.js';
-import {relativeMoment,dhm} from '../study/rocket-r1/mfd-pages/fmt.js';
-import '../study/rocket-r1/strings/common.js';
-import '../study/rocket-r1/strings/mfd.js';
-import '../study/rocket-r1/strings/host.js';
+import {adviceAction,alertSentence,isUnreadable,openSettingsAction,resetsAvailable,unreadableCauseKey,type Both} from '../shared/runtime/alert-sentence.js';
+import {quotaColour} from '../shared/runtime/quota-colour.js';
+import {tables} from '../shared/runtime/i18n.js';
+import {relativeMoment,dhm} from '../shared/runtime/mfd-pages/fmt.js';
+import '../shared/runtime/strings/common.js';
+import '../shared/runtime/strings/mfd.js';
+import '../shared/runtime/strings/host.js';
 
 export type CautionLevel='red'|'amber';
 /** ALR-51: red and amber light the lamp; blue (announced, not yet in effect) and grey (unreadable) are list-only. */

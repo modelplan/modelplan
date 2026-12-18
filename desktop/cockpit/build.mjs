@@ -30,19 +30,25 @@ await cp(resolve(here,'web/index.html'),resolve(output,'index.html'));
 await cp(resolve(here,'prototype'),resolve(output,'prototype'),{recursive:true});
 // Renderer code only. Visual resources are managed separately by their owner.
 const studyModules=[
-  'alert-sentence.js','chart-colours.js','colour-mode.js','empty-bays.js','engine-model.js','engine-view.js','fader-view.js','help-routing.js','i18n.js',
-  'mfd-pages/alerts.js','mfd-pages/engine-fmt.js','mfd-pages/fmt.js','mfd-pages/frontier.js','mfd-pages/overview.js','mfd-pages/plans.js',
+  'chart-colours.js','colour-mode.js','empty-bays.js','engine-model.js','engine-view.js','fader-view.js','help-routing.js',
+  'mfd-pages/alerts.js','mfd-pages/engine-fmt.js','mfd-pages/frontier.js','mfd-pages/overview.js','mfd-pages/plans.js',
   'mfd-pages/page-range.js',
   'mfd-pages/public-helpers.js','mfd-pages/scope.js','mfd-pages/share.js','mfd-pages/tune.js','mfd-pages/views.js','mfd-pages/where.js',
-  'project-attribution.js','quota-colour.js','reserve-expiry.js','session-line.js','short-label.js','strings/common.js','strings/engine.js','strings/faders.js',
-  'strings/mfd.js','strings/review49.js','strings/run-out-words.js','strings/where-usage.js','strings/host.js','strings/plugins.js','strings/calendar.js','window-time.js',
+  'project-attribution.js','session-line.js','short-label.js','strings/engine.js','strings/faders.js',
+  'strings/review49.js','strings/where-usage.js','window-time.js',
 ];
+const sharedModules=[
+  'alert-sentence.js','i18n.js','quota-colour.js','reserve-expiry.js','mfd-pages/fmt.js',
+  'strings/calendar.js','strings/plugins.js','strings/common.js','strings/mfd.js','strings/host.js','strings/run-out-words.js',
+];
+for(const name of sharedModules){
+  const target=resolve(output,'shared/runtime',name);await mkdir(dirname(target),{recursive:true});
+  await cp(resolve(here,'shared/runtime',name),target);
+}
 for(const name of studyModules){
   const target=resolve(output,'study/rocket-r1',name);await mkdir(dirname(target),{recursive:true});
   await cp(resolve(here,'study/rocket-r1',name),target);
 }
-await mkdir(resolve(output,"study/shared"),{recursive:true});
-await cp(resolve(here,"study/shared/short-label.js"),resolve(output,"study/shared/short-label.js"));
 const sheets=['tokens','theme','style','rocket','cockpit-r5','engine','mfd','faders','shell6','hull-r3'];
 let css=sheets.map(name=>`@import url('./prototype/prototype-${name}.css');`).join('\n')+'\n'+await readFile(resolve(here,'web/cockpit.css'),'utf8');
 const notices=['MIT: cockpit bridge, schema adapter and community layout.'];

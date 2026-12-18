@@ -19,976 +19,18 @@ public enum WireErrorCode {
 
 // Generated from Go supervision; key names only, never environment values.
 public enum WireChildEnvironment {
-    public static let allowedKeys: Set<String> = ["ALL_PROXY", "DEEPSEEK_API_KEY", "HOME", "HTTPS_PROXY", "HTTP_PROXY", "KIMI_CODE_API_KEY", "LANG", "LC_ALL", "LC_CTYPE", "MINIMAX_CODING_API_KEY", "MODELPLAN_CODEX_ACCOUNT", "MODELPLAN_PROFILE_ROOT", "MODELPLAN_READERS", "MODELPLAN_VERIFY_READERS", "NO_PROXY", "OPENCODE_API_KEY", "PATH", "TMPDIR", "Z_AI_API_KEY", "all_proxy", "http_proxy", "https_proxy", "no_proxy"]
-}
-
-public struct ProviderDescriptor: Decodable, Sendable {
-    public let id, en, zh, developer, vendor, logo, abbreviation, readerName, consentName: String
-    public let aliases, historySources, localHistorySources, consentScopes, configSources: [String]
-    public let bindingPolicy, credentialKind, loginPath, compactLoginPath, loginLabel, historyPath: String
-    public let timeRules, establishedPlaceholder, manualKey, autoRuntime, updateRuntime, firstRunKeychain: Bool
-    public let loginSourceEN, loginSourceZH: String
-    public let resetCardSource, runtimeLabelEN, runtimeLabelZH: String
-    public let quota, usage, sessions, projects, speed, title: Bool
-    public let scopeTitle, appName, installURL, helpURL, readDescriptionEN, readDescriptionZH: String
-    public let runtimeCLI, loginFailure, replacement, balanceOnlyLabel: String
-    public let regionKeyRepair, requiresPlan: Bool
-    public let windowNames: [String: String]
-
-    public static let all: [Self] = {
-        let json = #"""
-[
-  {
-    "id": "claude",
-    "readerName": "Claude",
-    "consentName": "Claude Code",
-    "en": "Claude Code",
-    "zh": "Claude Code",
-    "developer": "anthropic",
-    "vendor": "claude",
-    "logo": "claude",
-    "abbreviation": "CL",
-    "aliases": [
-      "claude-code"
-    ],
-    "historySources": [
-      "claude-code"
-    ],
-    "bindingPolicy": "account-at-read",
-    "firstRunKeychain": true,
-    "loginSourceEN": "Claude login in the macOS Keychain or .credentials.json in the Claude profile",
-    "loginSourceZH": "macOS 钥匙串中的 Claude 登录，或 Claude 配置目录中的 .credentials.json",
-    "manualKey": false,
-    "autoRuntime": false,
-    "updateRuntime": false,
-    "credentialKind": "keychain",
-    "loginPath": "",
-    "compactLoginPath": "",
-    "loginLabel": "claudeLogin",
-    "historyPath": "",
-    "timeRules": false,
-    "establishedPlaceholder": false,
-    "resetCardSource": "",
-    "runtimeLabelEN": "",
-    "runtimeLabelZH": "",
-    "scopeTitle": "Claude Code",
-    "appName": "Claude",
-    "installURL": "",
-    "helpURL": "",
-    "readDescriptionEN": "Reads the Claude Code sign-in saved in its credentials file or the Keychain, and its local history.",
-    "readDescriptionZH": "读取 Claude Code 保存在凭据文件或钥匙串里的登录，以及本机历史记录。",
-    "runtimeCLI": "",
-    "loginFailure": "",
-    "replacement": "",
-    "balanceOnlyLabel": "",
-    "regionKeyRepair": false,
-    "requiresPlan": false,
-    "windowNames": {},
-    "localHistorySources": [
-      "claude-code"
-    ],
-    "consentScopes": [
-      "claude.local_history",
-      "claude.account_usage.saved_login"
-    ],
-    "configSources": [],
-    "quota": true,
-    "usage": true,
-    "sessions": true,
-    "projects": true,
-    "speed": true,
-    "title": true
-  },
-  {
-    "id": "codex",
-    "readerName": "Codex",
-    "consentName": "Codex",
-    "en": "Codex",
-    "zh": "Codex",
-    "developer": "openai",
-    "vendor": "openai",
-    "logo": "openai",
-    "abbreviation": "CX",
-    "aliases": [],
-    "historySources": [
-      "codex"
-    ],
-    "bindingPolicy": "account-at-read",
-    "firstRunKeychain": false,
-    "loginSourceEN": "Quota token in ~/.codex/auth.json",
-    "loginSourceZH": "~/.codex/auth.json 里的额度令牌",
-    "manualKey": false,
-    "autoRuntime": false,
-    "updateRuntime": true,
-    "credentialKind": "runtime",
-    "loginPath": "~/.codex/auth.json",
-    "compactLoginPath": "",
-    "loginLabel": "",
-    "historyPath": "",
-    "timeRules": false,
-    "establishedPlaceholder": false,
-    "resetCardSource": "",
-    "runtimeLabelEN": "Codex local app server (account/rateLimits/read)",
-    "runtimeLabelZH": "Codex 本机服务的额度接口（account/rateLimits/read）",
-    "scopeTitle": "Codex",
-    "appName": "Codex",
-    "installURL": "https://developers.openai.com/codex/cli",
-    "helpURL": "",
-    "readDescriptionEN": "Asks Codex's own app server for usage with the sign-in Codex saved, and reads its local history.",
-    "readDescriptionZH": "通过 Codex 自带的后台服务，用它已保存的登录查询用量，并读取本机历史记录。",
-    "runtimeCLI": "",
-    "loginFailure": "",
-    "replacement": "",
-    "balanceOnlyLabel": "",
-    "regionKeyRepair": false,
-    "requiresPlan": false,
-    "windowNames": {},
-    "localHistorySources": [
-      "codex"
-    ],
-    "consentScopes": [
-      "codex.local_history",
-      "codex.runtime_usage",
-      "codex.account_usage.saved_login"
-    ],
-    "configSources": [],
-    "quota": true,
-    "usage": true,
-    "sessions": true,
-    "projects": true,
-    "speed": true,
-    "title": true
-  },
-  {
-    "id": "cursor",
-    "readerName": "Cursor",
-    "consentName": "Cursor",
-    "en": "Cursor",
-    "zh": "Cursor",
-    "developer": "",
-    "vendor": "cursor",
-    "logo": "cursor",
-    "abbreviation": "CU",
-    "aliases": [],
-    "historySources": [],
-    "bindingPolicy": "none",
-    "firstRunKeychain": false,
-    "loginSourceEN": "",
-    "loginSourceZH": "",
-    "manualKey": false,
-    "autoRuntime": false,
-    "updateRuntime": false,
-    "credentialKind": "login",
-    "loginPath": "~/Library/Application Support/Cursor/User/globalStorage/state.vscdb",
-    "compactLoginPath": "~/…/Cursor/User/globalStorage/state.vscdb",
-    "loginLabel": "",
-    "historyPath": "",
-    "timeRules": false,
-    "establishedPlaceholder": false,
-    "resetCardSource": "",
-    "runtimeLabelEN": "",
-    "runtimeLabelZH": "",
-    "scopeTitle": "Cursor",
-    "appName": "Cursor",
-    "installURL": "",
-    "helpURL": "",
-    "readDescriptionEN": "Reads the sign-in Cursor saved in its local database, and its local history.",
-    "readDescriptionZH": "读取 Cursor 本地数据库里保存的登录，以及本机历史记录。",
-    "runtimeCLI": "",
-    "loginFailure": "signed-out-app",
-    "replacement": "",
-    "balanceOnlyLabel": "",
-    "regionKeyRepair": false,
-    "requiresPlan": false,
-    "windowNames": {},
-    "localHistorySources": [
-      "cursor"
-    ],
-    "consentScopes": [
-      "cursor.local_history",
-      "cursor.account_usage.saved_login"
-    ],
-    "configSources": [],
-    "quota": true,
-    "usage": true,
-    "sessions": false,
-    "projects": false,
-    "speed": false,
-    "title": false
-  },
-  {
-    "id": "copilot",
-    "readerName": "Copilot",
-    "consentName": "GitHub Copilot",
-    "en": "GitHub Copilot",
-    "zh": "GitHub Copilot",
-    "developer": "",
-    "vendor": "copilot",
-    "logo": "copilot",
-    "abbreviation": "CP",
-    "aliases": [],
-    "historySources": [],
-    "bindingPolicy": "none",
-    "firstRunKeychain": false,
-    "loginSourceEN": "",
-    "loginSourceZH": "",
-    "manualKey": false,
-    "autoRuntime": false,
-    "updateRuntime": false,
-    "credentialKind": "runtime",
-    "loginPath": "",
-    "compactLoginPath": "",
-    "loginLabel": "",
-    "historyPath": "",
-    "timeRules": false,
-    "establishedPlaceholder": false,
-    "resetCardSource": "",
-    "runtimeLabelEN": "GitHub Copilot local quota endpoint (account.getQuota)",
-    "runtimeLabelZH": "GitHub Copilot 本机服务的额度接口（account.getQuota）",
-    "scopeTitle": "",
-    "appName": "",
-    "installURL": "",
-    "helpURL": "https://docs.github.com/copilot",
-    "readDescriptionEN": "",
-    "readDescriptionZH": "",
-    "runtimeCLI": "",
-    "loginFailure": "signed-out-editor",
-    "replacement": "",
-    "balanceOnlyLabel": "",
-    "regionKeyRepair": false,
-    "requiresPlan": false,
-    "windowNames": {},
-    "localHistorySources": [
-      "copilot"
-    ],
-    "consentScopes": [
-      "copilot.local_history",
-      "copilot.runtime_usage"
-    ],
-    "configSources": [],
-    "quota": true,
-    "usage": true,
-    "sessions": false,
-    "projects": false,
-    "speed": false,
-    "title": false
-  },
-  {
-    "id": "gemini",
-    "readerName": "Gemini",
-    "consentName": "Gemini CLI",
-    "en": "Gemini CLI",
-    "zh": "Gemini CLI",
-    "developer": "google",
-    "vendor": "",
-    "logo": "",
-    "abbreviation": "GE",
-    "aliases": [],
-    "historySources": [],
-    "bindingPolicy": "none",
-    "firstRunKeychain": false,
-    "loginSourceEN": "~/.gemini/oauth_creds.json",
-    "loginSourceZH": "~/.gemini/oauth_creds.json",
-    "manualKey": false,
-    "autoRuntime": false,
-    "updateRuntime": false,
-    "credentialKind": "login",
-    "loginPath": "~/.gemini/oauth_creds.json",
-    "compactLoginPath": "",
-    "loginLabel": "",
-    "historyPath": "",
-    "timeRules": false,
-    "establishedPlaceholder": false,
-    "resetCardSource": "",
-    "runtimeLabelEN": "",
-    "runtimeLabelZH": "",
-    "scopeTitle": "Gemini",
-    "appName": "Gemini",
-    "installURL": "",
-    "helpURL": "",
-    "readDescriptionEN": "",
-    "readDescriptionZH": "",
-    "runtimeCLI": "",
-    "loginFailure": "",
-    "replacement": "antigravity",
-    "balanceOnlyLabel": "",
-    "regionKeyRepair": false,
-    "requiresPlan": false,
-    "windowNames": {},
-    "localHistorySources": [
-      "gemini"
-    ],
-    "consentScopes": [
-      "gemini.local_history",
-      "gemini.account_usage.saved_login",
-      "gemini.account_usage.token_refresh"
-    ],
-    "configSources": [],
-    "quota": true,
-    "usage": true,
-    "sessions": false,
-    "projects": false,
-    "speed": false,
-    "title": false
-  },
-  {
-    "id": "grok",
-    "readerName": "Grok",
-    "consentName": "Grok",
-    "en": "Grok Build",
-    "zh": "Grok Build",
-    "developer": "xai",
-    "vendor": "",
-    "logo": "",
-    "abbreviation": "GR",
-    "aliases": [],
-    "historySources": [],
-    "bindingPolicy": "none",
-    "firstRunKeychain": false,
-    "loginSourceEN": "",
-    "loginSourceZH": "",
-    "manualKey": false,
-    "autoRuntime": false,
-    "updateRuntime": false,
-    "credentialKind": "login",
-    "loginPath": "~/.grok/auth.json",
-    "compactLoginPath": "",
-    "loginLabel": "",
-    "historyPath": "",
-    "timeRules": false,
-    "establishedPlaceholder": false,
-    "resetCardSource": "",
-    "runtimeLabelEN": "",
-    "runtimeLabelZH": "",
-    "scopeTitle": "",
-    "appName": "Grok",
-    "installURL": "",
-    "helpURL": "",
-    "readDescriptionEN": "Reads the sign-in Grok saved in ~/.grok, and its local history.",
-    "readDescriptionZH": "读取 Grok 保存在本机的登录，以及本机历史记录。",
-    "runtimeCLI": "",
-    "loginFailure": "",
-    "replacement": "",
-    "balanceOnlyLabel": "X Subscription",
-    "regionKeyRepair": false,
-    "requiresPlan": false,
-    "windowNames": {},
-    "localHistorySources": [
-      "grok"
-    ],
-    "consentScopes": [
-      "grok.local_history",
-      "grok.account_usage.saved_login"
-    ],
-    "configSources": [],
-    "quota": true,
-    "usage": true,
-    "sessions": false,
-    "projects": false,
-    "speed": false,
-    "title": false
-  },
-  {
-    "id": "kimi",
-    "readerName": "Kimi",
-    "consentName": "Kimi",
-    "en": "Kimi Code",
-    "zh": "Kimi Code",
-    "developer": "kimi",
-    "vendor": "kimi",
-    "logo": "kimi",
-    "abbreviation": "KI",
-    "aliases": [],
-    "historySources": [],
-    "bindingPolicy": "none",
-    "firstRunKeychain": false,
-    "loginSourceEN": "",
-    "loginSourceZH": "",
-    "manualKey": true,
-    "autoRuntime": false,
-    "updateRuntime": false,
-    "credentialKind": "login",
-    "loginPath": "~/.kimi-code/credentials/kimi-code.json",
-    "compactLoginPath": "",
-    "loginLabel": "",
-    "historyPath": "",
-    "timeRules": false,
-    "establishedPlaceholder": false,
-    "resetCardSource": "",
-    "runtimeLabelEN": "",
-    "runtimeLabelZH": "",
-    "scopeTitle": "Kimi",
-    "appName": "Kimi",
-    "installURL": "",
-    "helpURL": "",
-    "readDescriptionEN": "",
-    "readDescriptionZH": "",
-    "runtimeCLI": "",
-    "loginFailure": "",
-    "replacement": "",
-    "balanceOnlyLabel": "",
-    "regionKeyRepair": false,
-    "requiresPlan": false,
-    "windowNames": {},
-    "localHistorySources": [
-      "kimi"
-    ],
-    "consentScopes": [
-      "kimi.local_history",
-      "kimi.account_usage.saved_login",
-      "kimi.account_usage.api_key"
-    ],
-    "configSources": [],
-    "quota": true,
-    "usage": true,
-    "sessions": false,
-    "projects": false,
-    "speed": false,
-    "title": false
-  },
-  {
-    "id": "zai",
-    "readerName": "Z.ai",
-    "consentName": "ZCode",
-    "en": "ZCode / GLM",
-    "zh": "ZCode / GLM",
-    "developer": "zhipuai",
-    "vendor": "glm",
-    "logo": "zai-white",
-    "abbreviation": "GL",
-    "aliases": [
-      "glm",
-      "zcode"
-    ],
-    "historySources": [
-      "zcode"
-    ],
-    "bindingPolicy": "account-at-read",
-    "firstRunKeychain": false,
-    "loginSourceEN": "~/.zcode/v2/ (settings, config and credentials); macOS Keychain if bound",
-    "loginSourceZH": "~/.zcode/v2/（设置、配置与登录文件）；绑定时会用 macOS 钥匙串",
-    "manualKey": true,
-    "autoRuntime": false,
-    "updateRuntime": false,
-    "credentialKind": "keychain",
-    "loginPath": "",
-    "compactLoginPath": "",
-    "loginLabel": "zcodeLogin",
-    "historyPath": "~/.zcode/cli/db/db.sqlite",
-    "timeRules": true,
-    "establishedPlaceholder": true,
-    "resetCardSource": "zcode-account",
-    "runtimeLabelEN": "",
-    "runtimeLabelZH": "",
-    "scopeTitle": "ZCode",
-    "appName": "ZCode",
-    "installURL": "",
-    "helpURL": "",
-    "readDescriptionEN": "Reads the GLM Coding Plan key you saved in ZCode, and its local history.",
-    "readDescriptionZH": "读取你在 ZCode 里保存的 GLM 编程套餐密钥，以及本机历史记录。",
-    "runtimeCLI": "",
-    "loginFailure": "",
-    "replacement": "",
-    "balanceOnlyLabel": "",
-    "regionKeyRepair": true,
-    "requiresPlan": false,
-    "windowNames": {
-      "mcp": "MCP"
-    },
-    "localHistorySources": [
-      "zcode"
-    ],
-    "consentScopes": [
-      "zai.local_history",
-      "zai.account_usage.api_key",
-      "zai.account_usage.saved_login"
-    ],
-    "configSources": [
-      "claude-code",
-      "env",
-      "manual",
-      "zcode",
-      "zcode-login"
-    ],
-    "quota": true,
-    "usage": true,
-    "sessions": true,
-    "projects": true,
-    "speed": true,
-    "title": true
-  },
-  {
-    "id": "qwen",
-    "readerName": "Qwen",
-    "consentName": "Qwen",
-    "en": "Qwen",
-    "zh": "Qwen",
-    "developer": "alibaba",
-    "vendor": "",
-    "logo": "",
-    "abbreviation": "QW",
-    "aliases": [],
-    "historySources": [],
-    "bindingPolicy": "none",
-    "firstRunKeychain": false,
-    "loginSourceEN": "",
-    "loginSourceZH": "",
-    "manualKey": false,
-    "autoRuntime": false,
-    "updateRuntime": false,
-    "credentialKind": "",
-    "loginPath": "",
-    "compactLoginPath": "",
-    "loginLabel": "",
-    "historyPath": "",
-    "timeRules": false,
-    "establishedPlaceholder": false,
-    "resetCardSource": "",
-    "runtimeLabelEN": "",
-    "runtimeLabelZH": "",
-    "scopeTitle": "",
-    "appName": "",
-    "installURL": "",
-    "helpURL": "",
-    "readDescriptionEN": "",
-    "readDescriptionZH": "",
-    "runtimeCLI": "",
-    "loginFailure": "",
-    "replacement": "",
-    "balanceOnlyLabel": "",
-    "regionKeyRepair": false,
-    "requiresPlan": false,
-    "windowNames": {},
-    "localHistorySources": [
-      "qwen"
-    ],
-    "consentScopes": [
-      "qwen.local_history"
-    ],
-    "configSources": [],
-    "quota": false,
-    "usage": true,
-    "sessions": false,
-    "projects": false,
-    "speed": false,
-    "title": false
-  },
-  {
-    "id": "opencodego",
-    "readerName": "OpenCode",
-    "consentName": "OpenCode Go",
-    "en": "OpenCode Go",
-    "zh": "OpenCode Go",
-    "developer": "",
-    "vendor": "opencode",
-    "logo": "opencode",
-    "abbreviation": "OC",
-    "aliases": [
-      "opencode"
-    ],
-    "historySources": [
-      "opencode"
-    ],
-    "bindingPolicy": "none",
-    "firstRunKeychain": false,
-    "loginSourceEN": "",
-    "loginSourceZH": "",
-    "manualKey": true,
-    "autoRuntime": false,
-    "updateRuntime": false,
-    "credentialKind": "key",
-    "loginPath": "",
-    "compactLoginPath": "",
-    "loginLabel": "",
-    "historyPath": "",
-    "timeRules": false,
-    "establishedPlaceholder": false,
-    "resetCardSource": "",
-    "runtimeLabelEN": "",
-    "runtimeLabelZH": "",
-    "scopeTitle": "OpenCode",
-    "appName": "OpenCode",
-    "installURL": "",
-    "helpURL": "",
-    "readDescriptionEN": "Reads OpenCode's local history, and OpenCode Go usage with the OpenCode Go API key you set (OPENCODE_API_KEY), or the key OpenCode saved if you allow it.",
-    "readDescriptionZH": "读取 OpenCode 的本机历史记录；设置了 OpenCode Go 的接口密钥环境变量，或你允许读取 OpenCode 已保存的密钥时，也读取 OpenCode Go 额度。",
-    "runtimeCLI": "",
-    "loginFailure": "",
-    "replacement": "",
-    "balanceOnlyLabel": "",
-    "regionKeyRepair": true,
-    "requiresPlan": true,
-    "windowNames": {},
-    "localHistorySources": [
-      "opencode"
-    ],
-    "consentScopes": [
-      "opencodego.local_history",
-      "opencodego.account_usage.api_key",
-      "opencodego.account_usage.opencode_store"
-    ],
-    "configSources": [],
-    "quota": true,
-    "usage": true,
-    "sessions": true,
-    "projects": true,
-    "speed": true,
-    "title": true
-  },
-  {
-    "id": "kiro",
-    "readerName": "Kiro",
-    "consentName": "Kiro",
-    "en": "Kiro",
-    "zh": "Kiro",
-    "developer": "",
-    "vendor": "",
-    "logo": "",
-    "abbreviation": "",
-    "aliases": [],
-    "historySources": [],
-    "bindingPolicy": "none",
-    "firstRunKeychain": false,
-    "loginSourceEN": "",
-    "loginSourceZH": "",
-    "manualKey": false,
-    "autoRuntime": false,
-    "updateRuntime": false,
-    "credentialKind": "runtime",
-    "loginPath": "",
-    "compactLoginPath": "",
-    "loginLabel": "",
-    "historyPath": "",
-    "timeRules": false,
-    "establishedPlaceholder": false,
-    "resetCardSource": "",
-    "runtimeLabelEN": "Kiro local usage endpoint (_kiro/account/getUsage)",
-    "runtimeLabelZH": "Kiro 本机服务的用量接口（_kiro/account/getUsage）",
-    "scopeTitle": "",
-    "appName": "",
-    "installURL": "https://kiro.dev/cli/",
-    "helpURL": "https://kiro.dev/docs/cli/",
-    "readDescriptionEN": "Asks the Kiro CLI for usage with the sign-in Kiro saved. ModelPlan does not read or keep Kiro's credentials.",
-    "readDescriptionZH": "调用 Kiro 命令行工具查询用量，沿用它已保存的登录。ModelPlan 不读取也不保存 Kiro 的凭据。",
-    "runtimeCLI": "kiro-cli",
-    "loginFailure": "",
-    "replacement": "",
-    "balanceOnlyLabel": "",
-    "regionKeyRepair": false,
-    "requiresPlan": false,
-    "windowNames": {
-      "kiro_agentic_requests": "Agent",
-      "kiro_credits": "Credit"
-    },
-    "localHistorySources": [],
-    "consentScopes": [
-      "kiro.runtime_usage"
-    ],
-    "configSources": [],
-    "quota": true,
-    "usage": false,
-    "sessions": false,
-    "projects": false,
-    "speed": false,
-    "title": false
-  },
-  {
-    "id": "amp",
-    "readerName": "Amp",
-    "consentName": "Amp",
-    "en": "Amp",
-    "zh": "Amp",
-    "developer": "",
-    "vendor": "",
-    "logo": "",
-    "abbreviation": "",
-    "aliases": [],
-    "historySources": [],
-    "bindingPolicy": "none",
-    "firstRunKeychain": false,
-    "loginSourceEN": "",
-    "loginSourceZH": "",
-    "manualKey": false,
-    "autoRuntime": false,
-    "updateRuntime": false,
-    "credentialKind": "",
-    "loginPath": "",
-    "compactLoginPath": "",
-    "loginLabel": "",
-    "historyPath": "",
-    "timeRules": false,
-    "establishedPlaceholder": false,
-    "resetCardSource": "",
-    "runtimeLabelEN": "",
-    "runtimeLabelZH": "",
-    "scopeTitle": "",
-    "appName": "",
-    "installURL": "",
-    "helpURL": "",
-    "readDescriptionEN": "",
-    "readDescriptionZH": "",
-    "runtimeCLI": "",
-    "loginFailure": "",
-    "replacement": "",
-    "balanceOnlyLabel": "",
-    "regionKeyRepair": false,
-    "requiresPlan": false,
-    "windowNames": {},
-    "localHistorySources": [
-      "amp"
-    ],
-    "consentScopes": [
-      "amp.local_history"
-    ],
-    "configSources": [],
-    "quota": false,
-    "usage": true,
-    "sessions": false,
-    "projects": false,
-    "speed": false,
-    "title": false
-  },
-  {
-    "id": "droid",
-    "readerName": "Droid",
-    "consentName": "Droid",
-    "en": "Droid",
-    "zh": "Droid",
-    "developer": "",
-    "vendor": "",
-    "logo": "",
-    "abbreviation": "",
-    "aliases": [],
-    "historySources": [],
-    "bindingPolicy": "none",
-    "firstRunKeychain": false,
-    "loginSourceEN": "",
-    "loginSourceZH": "",
-    "manualKey": false,
-    "autoRuntime": false,
-    "updateRuntime": false,
-    "credentialKind": "",
-    "loginPath": "",
-    "compactLoginPath": "",
-    "loginLabel": "",
-    "historyPath": "",
-    "timeRules": false,
-    "establishedPlaceholder": false,
-    "resetCardSource": "",
-    "runtimeLabelEN": "",
-    "runtimeLabelZH": "",
-    "scopeTitle": "",
-    "appName": "",
-    "installURL": "",
-    "helpURL": "",
-    "readDescriptionEN": "",
-    "readDescriptionZH": "",
-    "runtimeCLI": "",
-    "loginFailure": "",
-    "replacement": "",
-    "balanceOnlyLabel": "",
-    "regionKeyRepair": false,
-    "requiresPlan": false,
-    "windowNames": {},
-    "localHistorySources": [
-      "droid"
-    ],
-    "consentScopes": [
-      "droid.local_history"
-    ],
-    "configSources": [],
-    "quota": false,
-    "usage": true,
-    "sessions": false,
-    "projects": false,
-    "speed": false,
-    "title": false
-  },
-  {
-    "id": "antigravity",
-    "readerName": "Antigravity",
-    "consentName": "Antigravity",
-    "en": "Antigravity",
-    "zh": "Antigravity",
-    "developer": "",
-    "vendor": "",
-    "logo": "",
-    "abbreviation": "",
-    "aliases": [],
-    "historySources": [],
-    "bindingPolicy": "none",
-    "firstRunKeychain": false,
-    "loginSourceEN": "",
-    "loginSourceZH": "",
-    "manualKey": false,
-    "autoRuntime": true,
-    "updateRuntime": false,
-    "credentialKind": "runtime",
-    "loginPath": "",
-    "compactLoginPath": "",
-    "loginLabel": "",
-    "historyPath": "",
-    "timeRules": false,
-    "establishedPlaceholder": false,
-    "resetCardSource": "",
-    "runtimeLabelEN": "Antigravity language server at 127.0.0.1 or the local Antigravity CLI",
-    "runtimeLabelZH": "Antigravity 本机语言服务（127.0.0.1）或本机 CLI",
-    "scopeTitle": "",
-    "appName": "Antigravity",
-    "installURL": "",
-    "helpURL": "",
-    "readDescriptionEN": "",
-    "readDescriptionZH": "",
-    "runtimeCLI": "agy CLI",
-    "loginFailure": "local-service",
-    "replacement": "",
-    "balanceOnlyLabel": "",
-    "regionKeyRepair": false,
-    "requiresPlan": false,
-    "windowNames": {
-      "claude_gpt": "C/GPT",
-      "gemini_argon": "Argon"
-    },
-    "localHistorySources": [
-      "antigravity"
-    ],
-    "consentScopes": [
-      "antigravity.runtime_usage",
-      "antigravity.local_history"
-    ],
-    "configSources": [],
-    "quota": true,
-    "usage": true,
-    "sessions": false,
-    "projects": false,
-    "speed": false,
-    "title": false
-  },
-  {
-    "id": "minimax",
-    "readerName": "MiniMax",
-    "consentName": "MiniMax",
-    "en": "MiniMax",
-    "zh": "MiniMax",
-    "developer": "minimax",
-    "vendor": "",
-    "logo": "",
-    "abbreviation": "MM",
-    "aliases": [],
-    "historySources": [],
-    "bindingPolicy": "none",
-    "firstRunKeychain": false,
-    "loginSourceEN": "",
-    "loginSourceZH": "",
-    "manualKey": true,
-    "autoRuntime": false,
-    "updateRuntime": false,
-    "credentialKind": "key",
-    "loginPath": "",
-    "compactLoginPath": "",
-    "loginLabel": "",
-    "historyPath": "",
-    "timeRules": false,
-    "establishedPlaceholder": false,
-    "resetCardSource": "",
-    "runtimeLabelEN": "",
-    "runtimeLabelZH": "",
-    "scopeTitle": "MiniMax",
-    "appName": "",
-    "installURL": "",
-    "helpURL": "",
-    "readDescriptionEN": "",
-    "readDescriptionZH": "",
-    "runtimeCLI": "",
-    "loginFailure": "",
-    "replacement": "",
-    "balanceOnlyLabel": "",
-    "regionKeyRepair": false,
-    "requiresPlan": false,
-    "windowNames": {},
-    "localHistorySources": [],
-    "consentScopes": [
-      "minimax.account_usage.api_key"
-    ],
-    "configSources": [],
-    "quota": true,
-    "usage": false,
-    "sessions": false,
-    "projects": false,
-    "speed": false,
-    "title": false
-  },
-  {
-    "id": "deepseek",
-    "readerName": "DeepSeek",
-    "consentName": "DeepSeek",
-    "en": "DeepSeek API",
-    "zh": "DeepSeek API",
-    "developer": "",
-    "vendor": "",
-    "logo": "",
-    "abbreviation": "",
-    "aliases": [],
-    "historySources": [],
-    "bindingPolicy": "none",
-    "firstRunKeychain": false,
-    "loginSourceEN": "",
-    "loginSourceZH": "",
-    "manualKey": true,
-    "autoRuntime": false,
-    "updateRuntime": false,
-    "credentialKind": "key",
-    "loginPath": "",
-    "compactLoginPath": "",
-    "loginLabel": "",
-    "historyPath": "",
-    "timeRules": false,
-    "establishedPlaceholder": false,
-    "resetCardSource": "",
-    "runtimeLabelEN": "",
-    "runtimeLabelZH": "",
-    "scopeTitle": "",
-    "appName": "",
-    "installURL": "",
-    "helpURL": "",
-    "readDescriptionEN": "",
-    "readDescriptionZH": "",
-    "runtimeCLI": "",
-    "loginFailure": "",
-    "replacement": "",
-    "balanceOnlyLabel": "",
-    "regionKeyRepair": false,
-    "requiresPlan": false,
-    "windowNames": {},
-    "localHistorySources": [],
-    "consentScopes": [
-      "deepseek.account_usage.api_key"
-    ],
-    "configSources": [],
-    "quota": true,
-    "usage": false,
-    "sessions": false,
-    "projects": false,
-    "speed": false,
-    "title": false
-  }
-]
-"""#
-        return try! JSONDecoder().decode([Self].self, from: Data(json.utf8))
-    }()
-
-    public static func canonical(_ source: String) -> String {
-        let id = source.hasPrefix("native:") ? String(source.dropFirst(7)) :
-            source.hasPrefix("codexbar:") ? String(source.dropFirst(9)) : source
-        return all.first { $0.id == id || $0.aliases.contains(id) }?.id ?? id
-    }
-
-    public static func lookup(_ source: String?) -> Self? {
-        guard let source else { return nil }
-        let id = canonical(source)
-        return all.first { $0.id == id }
+    public static let allowedKeys: Set<String> = ["ALL_PROXY", "CODEXBAR_DISABLE_KEYCHAIN_ACCESS", "DEEPSEEK_API_KEY", "HOME", "HTTPS_PROXY", "HTTP_PROXY", "KIMI_CODE_API_KEY", "LANG", "LC_ALL", "LC_CTYPE", "MINIMAX_CODING_API_KEY", "MODELPLAN_CODEXBAR", "MODELPLAN_CODEX_ACCOUNT", "MODELPLAN_EFFORT_SUGGESTION", "MODELPLAN_GEMINI", "MODELPLAN_HISTORY", "MODELPLAN_IDENTITY", "MODELPLAN_NATIVE", "MODELPLAN_PROFILE_ROOT", "MODELPLAN_QWEN", "MODELPLAN_READERS", "MODELPLAN_TASK_BRIEF", "MODELPLAN_VERIFY_READERS", "NO_PROXY", "OPENCODE_API_KEY", "PATH", "TMPDIR", "Z_AI_API_KEY", "all_proxy", "http_proxy", "https_proxy", "no_proxy"]
+    public static let restrictedValues: [String: Set<String>] = [
+        "CODEXBAR_DISABLE_KEYCHAIN_ACCESS": ["1"],
+        "MODELPLAN_CODEXBAR": ["off", "0", "false"],
+        "MODELPLAN_EFFORT_SUGGESTION": ["off"],
+    ]
+    public static func allows(key: String, value: String) -> Bool {
+        let checkedValue = key == "MODELPLAN_CODEXBAR" ? value.lowercased() : value
+        return allowedKeys.contains(key) && (restrictedValues[key]?.contains(checkedValue) ?? true)
     }
 }
+
 // This support code is emitted with the DTOs; it never stores engine state.
 public enum WireDecodeError: Error, Sendable {
     case invalidIdentity, invalidAuthorization, invalidVersion, invalidBound, invalidFrame, tokenPlacement, invalidRowEncoding
@@ -3518,59 +2560,6 @@ public struct WireCockpitBackgroundReview: Codable, Sendable {
     }
 }
 
-public enum WireCockpitBindingReason: Codable, Sendable, Equatable {
-    case `signedOutAtRead`
-    case `twoAccounts`
-    case `beforeCutoff`
-    case `importedWithoutSession`
-    case unknown(String)
-    public init(rawValue: String) {
-        switch rawValue {
-        case "signed_out_at_read": self = .`signedOutAtRead`
-        case "two_accounts": self = .`twoAccounts`
-        case "before_cutoff": self = .`beforeCutoff`
-        case "imported_without_session": self = .`importedWithoutSession`
-        default: self = .unknown(rawValue)
-        }
-    }
-    public var rawValue: String {
-        switch self {
-        case .`signedOutAtRead`: return "signed_out_at_read"
-        case .`twoAccounts`: return "two_accounts"
-        case .`beforeCutoff`: return "before_cutoff"
-        case .`importedWithoutSession`: return "imported_without_session"
-        case .unknown(let value): return value
-        }
-    }
-    public var isKnown: Bool { if case .unknown = self { return false }; return true }
-    public init(from decoder: Decoder) throws { self.init(rawValue: try decoder.singleValueContainer().decode(String.self)) }
-    public func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(rawValue) }
-}
-public enum WireCockpitBindingState: Codable, Sendable, Equatable {
-    case `bound`
-    case `unbound`
-    case `ambiguous`
-    case unknown(String)
-    public init(rawValue: String) {
-        switch rawValue {
-        case "bound": self = .`bound`
-        case "unbound": self = .`unbound`
-        case "ambiguous": self = .`ambiguous`
-        default: self = .unknown(rawValue)
-        }
-    }
-    public var rawValue: String {
-        switch self {
-        case .`bound`: return "bound"
-        case .`unbound`: return "unbound"
-        case .`ambiguous`: return "ambiguous"
-        case .unknown(let value): return value
-        }
-    }
-    public var isKnown: Bool { if case .unknown = self { return false }; return true }
-    public init(from decoder: Decoder) throws { self.init(rawValue: try decoder.singleValueContainer().decode(String.self)) }
-    public func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(rawValue) }
-}
 public struct WireCockpitComparisonModel: Codable, Sendable {
     public let `model`: String
     public let `modelDisplay`: String?
@@ -4466,6 +3455,7 @@ public struct WireCockpitHistory: Codable, Sendable {
     public let `cycles`: [WireCockpitCycleGroup]
     public let `cost`: WireCockpitCost?
     public let `usage`: WireCockpitUsage?
+    public let `providerHistory`: [WireCockpitProviderHistory]?
     private enum CodingKeys: String, CodingKey {
         case `version`
         case `sources`
@@ -4481,8 +3471,9 @@ public struct WireCockpitHistory: Codable, Sendable {
         case `cycles`
         case `cost`
         case `usage`
+        case `providerHistory`
     }
-    public init(`version`: Int, `sources`: [String], `coverage`: String, `recordingSince`: WireTimestamp? = nil, `subscriptions`: [WireCockpitSubscriptionHistory], `models`: WireCockpitEntityRanking, `tools`: WireCockpitEntityRanking, `dailyFrom`: String? = nil, `daily`: [WireCockpitSourceBucket], `hourly`: [WireCockpitSourceBucket], `projects`: WireCockpitProjectRanking, `cycles`: [WireCockpitCycleGroup], `cost`: WireCockpitCost? = nil, `usage`: WireCockpitUsage? = nil) throws {
+    public init(`version`: Int, `sources`: [String], `coverage`: String, `recordingSince`: WireTimestamp? = nil, `subscriptions`: [WireCockpitSubscriptionHistory], `models`: WireCockpitEntityRanking, `tools`: WireCockpitEntityRanking, `dailyFrom`: String? = nil, `daily`: [WireCockpitSourceBucket], `hourly`: [WireCockpitSourceBucket], `projects`: WireCockpitProjectRanking, `cycles`: [WireCockpitCycleGroup], `cost`: WireCockpitCost? = nil, `usage`: WireCockpitUsage? = nil, `providerHistory`: [WireCockpitProviderHistory]? = nil) throws {
         self.`version` = `version`
         self.`sources` = `sources`
         self.`coverage` = `coverage`
@@ -4497,6 +3488,7 @@ public struct WireCockpitHistory: Codable, Sendable {
         self.`cycles` = `cycles`
         self.`cost` = `cost`
         self.`usage` = `usage`
+        self.`providerHistory` = `providerHistory`
         try validate()
     }
     public init(from decoder: Decoder) throws {
@@ -4517,6 +3509,8 @@ public struct WireCockpitHistory: Codable, Sendable {
         self.`cost` = try c.decodeIfPresent(WireCockpitCost.self, forKey: .`cost`)
         if c.contains(.`usage`), try c.decodeNil(forKey: .`usage`) { throw WireDecodeError.invalidIdentity }
         self.`usage` = try c.decodeIfPresent(WireCockpitUsage.self, forKey: .`usage`)
+        if c.contains(.`providerHistory`), try c.decodeNil(forKey: .`providerHistory`) { throw WireDecodeError.invalidIdentity }
+        self.`providerHistory` = try c.decodeIfPresent([WireCockpitProviderHistory].self, forKey: .`providerHistory`)
         try validate()
     }
     public func encode(to encoder: Encoder) throws {
@@ -4536,6 +3530,7 @@ public struct WireCockpitHistory: Codable, Sendable {
         try c.encode(`cycles`, forKey: .`cycles`)
         try c.encodeIfPresent(`cost`, forKey: .`cost`)
         try c.encodeIfPresent(`usage`, forKey: .`usage`)
+        try c.encodeIfPresent(`providerHistory`, forKey: .`providerHistory`)
     }
     private func validate() throws {
         guard `version` >= 1 else { throw WireDecodeError.invalidBound }
@@ -4862,6 +3857,35 @@ public enum WireCockpitProjectState: Codable, Sendable, Equatable {
     public init(from decoder: Decoder) throws { self.init(rawValue: try decoder.singleValueContainer().decode(String.self)) }
     public func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(rawValue) }
 }
+public struct WireCockpitProviderHistory: Codable, Sendable {
+    public let `tool`: String
+    public let `availability`: String
+    private enum CodingKeys: String, CodingKey {
+        case `tool`
+        case `availability`
+    }
+    public init(`tool`: String, `availability`: String) throws {
+        self.`tool` = `tool`
+        self.`availability` = `availability`
+        try validate()
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.`tool` = try c.decode(String.self, forKey: .`tool`)
+        self.`availability` = try c.decode(String.self, forKey: .`availability`)
+        try validate()
+    }
+    public func encode(to encoder: Encoder) throws {
+        try validate()
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(`tool`, forKey: .`tool`)
+        try c.encode(`availability`, forKey: .`availability`)
+    }
+    private func validate() throws {
+        try WireValidation.identity(`tool`)
+    }
+}
+
 public struct WireCockpitPublication: Codable, Sendable {
     public let `contractVersion`: Int
     public let `publicationId`: String
@@ -5925,74 +4949,6 @@ public struct WireCockpitUsage: Codable, Sendable {
     }
 }
 
-public struct WireCockpitUsageBinding: Codable, Sendable {
-    public let `source`: String
-    public let `subscriptionRef`: String?
-    public let `state`: WireCockpitBindingState
-    public let `reason`: WireCockpitBindingReason?
-    public let `sessions`: Int
-    public let `tokens`: WireCockpitUsageTokens
-    public let `costUsd`: Double?
-    public let `pricedTokens`: Int64
-    public let `approximate`: Bool?
-    private enum CodingKeys: String, CodingKey {
-        case `source`
-        case `subscriptionRef`
-        case `state`
-        case `reason`
-        case `sessions`
-        case `tokens`
-        case `costUsd`
-        case `pricedTokens`
-        case `approximate`
-    }
-    public init(`source`: String, `subscriptionRef`: String? = nil, `state`: WireCockpitBindingState, `reason`: WireCockpitBindingReason? = nil, `sessions`: Int, `tokens`: WireCockpitUsageTokens, `costUsd`: Double? = nil, `pricedTokens`: Int64, `approximate`: Bool? = nil) throws {
-        self.`source` = `source`
-        self.`subscriptionRef` = `subscriptionRef`
-        self.`state` = `state`
-        self.`reason` = `reason`
-        self.`sessions` = `sessions`
-        self.`tokens` = `tokens`
-        self.`costUsd` = `costUsd`
-        self.`pricedTokens` = `pricedTokens`
-        self.`approximate` = `approximate`
-        try validate()
-    }
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.`source` = try c.decode(String.self, forKey: .`source`)
-        self.`subscriptionRef` = try c.decodeIfPresent(String.self, forKey: .`subscriptionRef`)
-        self.`state` = try c.decode(WireCockpitBindingState.self, forKey: .`state`)
-        if c.contains(.`reason`), try c.decodeNil(forKey: .`reason`) { throw WireDecodeError.invalidIdentity }
-        self.`reason` = try c.decodeIfPresent(WireCockpitBindingReason.self, forKey: .`reason`)
-        self.`sessions` = try c.decode(Int.self, forKey: .`sessions`)
-        self.`tokens` = try c.decode(WireCockpitUsageTokens.self, forKey: .`tokens`)
-        self.`costUsd` = try c.decodeIfPresent(Double.self, forKey: .`costUsd`)
-        self.`pricedTokens` = try c.decode(Int64.self, forKey: .`pricedTokens`)
-        if c.contains(.`approximate`), try c.decodeNil(forKey: .`approximate`) { throw WireDecodeError.invalidIdentity }
-        self.`approximate` = try c.decodeIfPresent(Bool.self, forKey: .`approximate`)
-        try validate()
-    }
-    public func encode(to encoder: Encoder) throws {
-        try validate()
-        var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(`source`, forKey: .`source`)
-        try c.encode(`subscriptionRef`, forKey: .`subscriptionRef`)
-        try c.encode(`state`, forKey: .`state`)
-        try c.encodeIfPresent(`reason`, forKey: .`reason`)
-        try c.encode(`sessions`, forKey: .`sessions`)
-        try c.encode(`tokens`, forKey: .`tokens`)
-        try c.encode(`costUsd`, forKey: .`costUsd`)
-        try c.encode(`pricedTokens`, forKey: .`pricedTokens`)
-        try c.encodeIfPresent(`approximate`, forKey: .`approximate`)
-    }
-    private func validate() throws {
-        if let value = `subscriptionRef` { try WireValidation.reference(value) }
-        guard `sessions` >= 0 else { throw WireDecodeError.invalidBound }
-        guard `pricedTokens` >= 0 else { throw WireDecodeError.invalidBound }
-    }
-}
-
 public struct WireCockpitUsageOther: Codable, Sendable {
     public let `count`: Int
     public let `tokens`: WireCockpitUsageTokens
@@ -6442,7 +5398,6 @@ public struct WireCockpitUsageTokens: Codable, Sendable {
 }
 
 public struct WireCockpitUsageWindow: Codable, Sendable {
-    public let `bindings`: [WireCockpitUsageBinding]?
     public let `tokens`: WireCockpitUsageTokens
     public let `costUsd`: Double?
     public let `costState`: WireCockpitCostState
@@ -6456,7 +5411,6 @@ public struct WireCockpitUsageWindow: Codable, Sendable {
     public let `subscriptionProjects`: [WireCockpitUsageProjectScope]?
     public let `unboundModels`: [WireCockpitUsageScopedModel]?
     private enum CodingKeys: String, CodingKey {
-        case `bindings`
         case `tokens`
         case `costUsd`
         case `costState`
@@ -6470,8 +5424,7 @@ public struct WireCockpitUsageWindow: Codable, Sendable {
         case `subscriptionProjects`
         case `unboundModels`
     }
-    public init(`bindings`: [WireCockpitUsageBinding]? = nil, `tokens`: WireCockpitUsageTokens, `costUsd`: Double? = nil, `costState`: WireCockpitCostState, `sessionCount`: Int, `projectCount`: Int, `projects`: [WireCockpitUsageProject], `sessions`: [WireCockpitUsageSession], `otherProjects`: WireCockpitUsageOther, `otherSessions`: WireCockpitUsageOther, `backgroundReview`: WireCockpitBackgroundReview? = nil, `subscriptionProjects`: [WireCockpitUsageProjectScope]? = nil, `unboundModels`: [WireCockpitUsageScopedModel]? = nil) throws {
-        self.`bindings` = `bindings`
+    public init(`tokens`: WireCockpitUsageTokens, `costUsd`: Double? = nil, `costState`: WireCockpitCostState, `sessionCount`: Int, `projectCount`: Int, `projects`: [WireCockpitUsageProject], `sessions`: [WireCockpitUsageSession], `otherProjects`: WireCockpitUsageOther, `otherSessions`: WireCockpitUsageOther, `backgroundReview`: WireCockpitBackgroundReview? = nil, `subscriptionProjects`: [WireCockpitUsageProjectScope]? = nil, `unboundModels`: [WireCockpitUsageScopedModel]? = nil) throws {
         self.`tokens` = `tokens`
         self.`costUsd` = `costUsd`
         self.`costState` = `costState`
@@ -6488,8 +5441,6 @@ public struct WireCockpitUsageWindow: Codable, Sendable {
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        if c.contains(.`bindings`), try c.decodeNil(forKey: .`bindings`) { throw WireDecodeError.invalidIdentity }
-        self.`bindings` = try c.decodeIfPresent([WireCockpitUsageBinding].self, forKey: .`bindings`)
         self.`tokens` = try c.decode(WireCockpitUsageTokens.self, forKey: .`tokens`)
         self.`costUsd` = try c.decodeIfPresent(Double.self, forKey: .`costUsd`)
         self.`costState` = try c.decode(WireCockpitCostState.self, forKey: .`costState`)
@@ -6509,7 +5460,6 @@ public struct WireCockpitUsageWindow: Codable, Sendable {
     public func encode(to encoder: Encoder) throws {
         try validate()
         var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encodeIfPresent(`bindings`, forKey: .`bindings`)
         try c.encode(`tokens`, forKey: .`tokens`)
         try c.encode(`costUsd`, forKey: .`costUsd`)
         try c.encode(`costState`, forKey: .`costState`)

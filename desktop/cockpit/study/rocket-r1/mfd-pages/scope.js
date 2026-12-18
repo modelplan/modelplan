@@ -1,6 +1,6 @@
 import {scopeSelection} from './public-helpers.js';
-import {t} from '../i18n.js';
-import '../strings/mfd.js';
+import {t} from '../../../shared/runtime/i18n.js';
+import '../../../shared/runtime/strings/mfd.js';
 // Scope helpers for the public-screen views (r7 P4). Pure: they read only (d = mfdData(), ui = mfdUi()).
 export const accountsIn = (d, ui) => ui.scope ? d.accounts.filter(a => a.id === ui.scope) : d.accounts;
 export const accountOf = (d, id) => d.accounts.find(a => a.id === id) || null;

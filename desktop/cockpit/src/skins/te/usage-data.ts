@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import type { WireCockpitData } from '../../../generated/wire.js';
+import { teUsageWords } from '../../strings/te/usage.js';
 import type { CockpitRange } from '../../range.js';
 import type { QuotaRow } from './quota.js';
 
@@ -21,6 +22,14 @@ export function usageSourceBindings(data: WireCockpitData | undefined, rows: rea
     return ref && members.has(ref) ? ref : null;
   };
   return { history, cost, owner };
+}
+
+export function usageModelRows({ cost }: ReturnType<typeof usageSourceBindings>, range: CockpitRange) {
+  return cost?.models[range === 'today' ? 'today' : range === '7d' ? 'recent7d' : 'recent30d'] ?? [];
+}
+
+export function subscriptionUsageModelRows(bindings: ReturnType<typeof usageSourceBindings>, range: CockpitRange, ref: string) {
+  return usageModelRows(bindings, range).filter(entry => entry.model !== 'unknown' && bindings.owner(entry.source) === ref);
 }
 
 /** Q16: under 1000 the plain count; above it K, M or B with one decimal and no trailing .0. A value that rounds to 1000K is written 1M. */
@@ -54,4 +63,20 @@ export function quotaUsageView(data: WireCockpitData | undefined, rows: readonly
     if (currentDay && usage.today.state === 'measured' && usage.today.estimatedUsd != null) todaySpend.set(row.id, usage.today.estimatedUsd);
   }
   return { values, todaySpend };
+}
+
+/** The reader's local-history status is independent of quota consent. */
+export function providerHistoryNotice(data: WireCockpitData | undefined, selected: QuotaRow | undefined, locale: keyof typeof teUsageWords): string | undefined {
+  if (!selected) return undefined;
+  const words = teUsageWords[locale];
+  const status = data?.history?.providerHistory?.find(entry => entry.tool === selected.row.id)?.availability;
+  switch (status) {
+    case 'consent_required': return words.historyConsent;
+    case 'not_detected': return words.historyMissing;
+    case 'not_supported_yet': return words.historyFormat;
+    case 'off': case 'denied': case 'privacy_blocked': return words.historyUnavailable;
+    case 'stale': return words.historyPending;
+    case 'partial': return words.historyPartial;
+    default: return undefined;
+  }
 }
