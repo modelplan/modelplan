@@ -54,6 +54,41 @@ func TestD667AnExpiredIDCannotAcknowledgeARecurringRecord(t *testing.T) {
 	requireD667Windows(t, ledger.snapshot(now.Add(time.Minute)), "weekly")
 }
 
+func TestUnreadForecastExpiresWithQuotaDisplay(t *testing.T) {
+	now := time.Date(2026, time.December, 16, 12, 0, 0, 0, time.UTC)
+	staleAt, runOut, reset := now.Add(10*time.Minute), now.Add(30*time.Minute), now.Add(time.Hour)
+	ref, remaining := "0123456789abcdef", 60.0
+	account := rows.Account{
+		SubscriptionRef: &ref,
+		ValueState:      rows.ValueStateCurrent,
+		ObservedAt:      &now,
+		Windows: []rows.Window{{
+			ID: "weekly", Current: true, ValidUntil: &reset, ResetsAt: &reset, RemainingPercent: &remaining,
+			Forecast: &rows.WindowForecast{Basis: "recent-rate", RunsOutAt: &runOut},
+		}},
+		QuotaDisplay: []rows.QuotaDisplay{
+			{State: rows.QuotaStateRunsOut, Windows: []rows.QuotaWindowDisplay{{ID: "weekly", State: rows.QuotaStateRunsOut, RunsOutAt: &runOut}}},
+			{From: &staleAt, State: rows.QuotaStateStale, Windows: []rows.QuotaWindowDisplay{{ID: "weekly", State: rows.QuotaStateStale}}},
+		},
+	}
+	projection := rows.Projection{Rows: []rows.Row{{
+		ID: "codex", Kind: rows.KindTool, State: rows.StateFresh, Consent: rows.ConsentAllowed,
+		Surfaces: []rows.Surface{rows.SurfaceDock}, Accounts: []rows.Account{account},
+	}}}
+	records := projectUnreadCandidates(projection, now)
+	if len(records) != 1 || records[0].Severity != wire.UnreadWarning || !records[0].ExpiresAt.Equal(staleAt) {
+		t.Fatalf("forecast reminder must expire with its verdict: %+v", records)
+	}
+	var ledger unreadLedger
+	ledger.update(now, records)
+	if got := ledger.snapshot(staleAt); len(got.Records) != 0 {
+		t.Fatalf("expired verdict still has an unread reminder: %+v", got)
+	}
+	if got := projectUnreadCandidates(projection, staleAt); len(got) != 0 {
+		t.Fatalf("stale verdict re-created an unread reminder: %+v", got)
+	}
+}
+
 func TestD667RowsAndCockpitShareTheSameUnreadBatch(t *testing.T) {
 	backend := newMemoryBackend()
 	now := time.Now()

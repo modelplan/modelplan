@@ -141,7 +141,7 @@ test('provider comparison keeps cache-inclusive ranking and the ninth selected m
 
 test('ZCode saved-login payload keeps the original reading and never makes a failed refresh current', async () => {
   const { engineProviders } = await import('../fidelity/fixtures.mjs');
-  const { quotaRows, glanceReadingCurrent } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+  const { quotaRows, readingCurrent } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
   const fixtures = engineProviders();
   const now = Date.parse('2026-11-04T12:00:00Z');
   const [fresh] = quotaRows(fixtures['zcode-login-fresh'].display, now);
@@ -151,8 +151,8 @@ test('ZCode saved-login payload keeps the original reading and never makes a fai
   assert.equal(retained.observed, fresh.observed);
   assert.equal(fresh.windows[0].remaining, 60);
   assert.equal(retained.windows[0].remaining, 60);
-  assert.equal(glanceReadingCurrent(fresh, now), true);
-  assert.equal(glanceReadingCurrent(retained, now + 5 * 60_000), false);
+  assert.equal(readingCurrent(fresh), true);
+  assert.equal(readingCurrent(retained), false);
 });
 
 // Run the field contracts through the actual renderers even on hosts without WebKit.
@@ -261,9 +261,13 @@ for (const [scenario, fixture] of [['provider-codex-bound', 'codex-bound'], ['pr
     const usage = usageHTML(data, rows, rows, selected, keys, now, now, 'today', 'en', blank, blank, blank).top;
     const button = { setAttribute() {}, removeAttribute() {} };
     const legends = new Map();
-    paintKeys({ appearance: { locale: 'en' }, root: { querySelector: () => ({ style: { setProperty() {} } }) },
-      buttons: () => [], subKeys: [], modelButtons: [button], models: keys, rows, modelID: keys[0].model.id,
-      range: 'today', scope: selected.id, legends, text: blank }, selected, false, rows, []);
+    const originalDocument = globalThis.document;
+    globalThis.document = { createElement: () => ({ getContext: () => null }) };
+    try {
+      paintKeys({ appearance: { locale: 'en' }, root: { querySelector: () => ({ style: { setProperty() {} } }) },
+        buttons: () => [], subKeys: [], modelButtons: [button], models: keys, rows, modelID: keys[0].model.id,
+        range: 'today', scope: selected.id, legends, text: blank }, selected, false, rows, []);
+    } finally { globalThis.document = originalDocument; }
     const violations = [];
     const finding = detail => violations.push({ invariant: 'provider-name-fits', scenario, detail, view: { kind: 'deck', page: 1, scope: 0 } });
     if (!usage.includes('title="' + modelName + '"') || !usage.includes('>' + shortModelName + '<')) finding('Usage model name');
