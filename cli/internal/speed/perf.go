@@ -126,53 +126,13 @@ type PerfSession struct {
 	SubscriptionRef string `json:"subscriptionRef,omitempty"`
 	// Unbound (ZCode, ZC-1b; ruling 1641c): the session's totals may mix accounts, so it is filed under
 	// no account for good; no later request binds it again.
-	Unbound bool         `json:"unbound,omitempty"`
-	FirstAt time.Time    `json:"firstAt"` // its first counted turn's start, to the minute
-	LastAt  time.Time    `json:"lastAt"`  // its newest sample's completion, to the minute
-	Days    []SessionDay `json:"days"`
+	Unbound       bool          `json:"unbound,omitempty"`
+	BindingReason BindingReason `json:"bindingReason,omitempty"`
+	FirstAt       time.Time     `json:"firstAt"` // its first counted turn's start, to the minute
+	LastAt        time.Time     `json:"lastAt"`  // its newest sample's completion, to the minute
+	Days          []SessionDay  `json:"days"`
 	// LastRequests: the newest request of each model (perf_session_request.go). Absent in an older ledger: nothing known.
 	LastRequests []SessionRequest `json:"lastRequests,omitempty"`
-}
-
-// bindZCodeSession (b11-owner-7, ZC-1b): ZCode's database has no account, so a session takes the
-// subscription current while it is read, and only when every request of it is on that account's
-// side of the cutoff (subscriptionSince). A session with requests on both sides of a cutoff, or
-// under two references, stays unbound and is shown under no account: its totals cannot be split.
-// A request read while no account is verified (no subscription) may be any account's, so it unbinds
-// its session (ruling 1641c). An unbound session, and its live record, never binds again.
-func (l *PerfLedger) bindZCodeSession(s *PerfSession, at time.Time, first, unattributed bool) {
-	if s.Unbound {
-		return
-	}
-	if l.subscription == "" || unattributed {
-		l.unbindZCodeSession(s)
-		return
-	}
-	earliest := s.FirstAt // to the minute: an earlier request in the cutoff's own minute counts as before it
-	if first {
-		earliest = at
-	}
-	switch {
-	case l.zcodeAllows == nil && at.Before(l.subscriptionSince):
-		l.unbindZCodeSession(s) // before the cutoff the account is unknown: a bound session now spans it
-	case s.SubscriptionRef == "":
-		if first || !earliest.Before(l.subscriptionSince) {
-			s.SubscriptionRef = l.subscription
-		}
-	case s.SubscriptionRef != l.subscription:
-		l.unbindZCodeSession(s) // a second account's request: neither account owns the session
-	}
-}
-
-// unbindZCodeSession files a session under no account for good, and its live record with it, so
-// neither its totals nor its activity reach an account.
-func (l *PerfLedger) unbindZCodeSession(s *PerfSession) {
-	s.SubscriptionRef, s.Unbound = "", true
-	for i := range l.Live {
-		if r := &l.Live[i]; r.Key == s.Key && r.Source == s.Source && sameEpoch(r.GrantEpoch, s.GrantEpoch) {
-			r.SubscriptionRef = ""
-		}
-	}
 }
 
 // SessionDay: what one configuration of a session produced on one local day.
@@ -521,11 +481,7 @@ func (l *PerfLedger) addSession(key, source string, t turn) {
 	if start.Before(s.FirstAt) {
 		s.FirstAt = start
 	}
-	if source == "zcode" {
-		l.bindZCodeSession(s, t.at, first, t.zcodeUnattributed)
-	} else if s.SubscriptionRef == "" {
-		s.SubscriptionRef = l.subscription
-	}
+	l.bindSession(s, t.at, first, t.zcodeUnattributed)
 	// The project label guard uses the tool's actual thread name regardless of display settings.
 	// An opt-in first-message title is for display only.
 	np := t.np
