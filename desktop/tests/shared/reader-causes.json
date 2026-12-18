@@ -31,8 +31,8 @@
       "rowCode": "unsupported_client",
       "reason": "causeMigrate",
       "cause": {
-        "en": "use Antigravity",
-        "zh": "请改用 Antigravity"
+        "en": "this client is no longer supported",
+        "zh": "此客户端已停止支持"
       },
       "settings": {
         "reason": {

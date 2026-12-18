@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CockpitBridge,MAX_MESSAGE_BYTES } from '../../../cockpit/.tmp/compiled/src/bridge.js';
-import { appearance,capture,commands,pageId,sessionId,source,shell } from '../fixture.mjs';
+import { appearance,capture,rawCommands as commands,pageId,sessionId,source,shell } from '../fixture.mjs';
 function fixture() {
   const events=[],calls=[];let retained=null,id=100;
   const view={clear(){retained=null;calls.push('clear');},render(data){retained=data;calls.push('render');},nextDeadline(){return null;},tick(now){calls.push(['tick',now]);},configure(){calls.push('configure');},updateAppearance(){calls.push('appearance');},shell(){calls.push('shell');},active(v){calls.push('active:'+v);},dispose(){calls.push('dispose');}};

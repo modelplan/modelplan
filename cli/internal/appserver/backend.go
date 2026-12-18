@@ -38,6 +38,7 @@ type View struct {
 	Diagnostics               []wire.ScopeDiag
 	Health                    wire.Health
 	accountTodayDeadline      time.Time // server scheduling only, outside the wire snapshot
+	quotaProjectedAt          time.Time
 }
 
 type GrantResult struct {
@@ -207,6 +208,8 @@ func WindowDeadlinesEnabled(ctx context.Context) bool {
 // CapabilityQuotaDisplayV1 (Q2) opts in to the one display object of a quota row: rows.Account.QuotaDisplay, and
 // rows.Row.QuotaDisplay for a row without an account.
 const CapabilityQuotaDisplayV1 = "quotaDisplayV1"
+
+const CapabilityWidgetRefillV1 = "widgetRefillV1"
 
 type quotaDisplayContextKey struct{}
 
