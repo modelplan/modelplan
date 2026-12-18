@@ -2338,3 +2338,19 @@ for (const finish of ['silver', 'black']) for (const locale of ['en', 'zh-CN']) 
     await expect(reason).toContainText('Codex');
   });
 }
+
+// #2145: a readable quota does not admit independently scoped Antigravity history.
+test('Antigravity unset history offers confirmation on Usage and Models', async ({ page }) => {
+  const { receive } = await open(page);
+  const fixtures = JSON.parse(readFileSync(new URL('../../shared/provider-surfaces.json', import.meta.url)));
+  const data = fixtures['antigravity-quota-only'].display;
+  expect(await receive('display', { data })).toBe(true);
+  expect(await receive('detected', { tools: [{ id: 'antigravity', name: 'Antigravity', detected: true, historyConsentPending: true }] })).toBe(true);
+  await page.getByRole('button', { name: /Antigravity/ }).first().click();
+  for (const index of [1, 3]) {
+    await page.locator('[data-role=te-page-key]').nth(index).click();
+    await expect(page.getByText('History not allowed yet')).toBeVisible();
+    await page.getByRole('button', { name: 'Allow history…' }).click();
+    expect(await page.evaluate(() => window.sent.some(m => m.action === 'historyConsent' && m.key === 'antigravity'))).toBe(true);
+  }
+});
