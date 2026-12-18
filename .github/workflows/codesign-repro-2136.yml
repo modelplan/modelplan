@@ -1,0 +1,48 @@
+name: Diagnose beta.5 archive signature (#2136)
+# Temporary diagnostic on this branch only. Do not merge.
+on:
+  push:
+    branches: [codex/codesign-repro-2136]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/codex/codesign-repro-2136'
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download and check the draft archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          archive=ModelPlan-1.0.0-beta.5-9237-arm64.zip
+          gh release download macos-v1.0.0-beta.5-b9237 --repo modelplan/modelplan --pattern "$archive"
+          echo "7cdc23e08303f6b4d30000b76629aca7945c972160b72b571bef45d70aa80d68  $archive" | shasum -a 256 -c
+          mkdir repro-2136
+          ditto -x -k "$archive" repro-2136
+      - name: Verify the extracted app and inspect Sparkle symlinks
+        run: |
+          set -uo pipefail
+          cd "$RUNNER_TEMP/repro-2136"
+          sw_vers
+          uname -m
+          failed=0
+          diagnose() {
+            printf '\n$ %s\n' "$*"
+            "$@" 2>&1
+            status=$?
+            printf 'exit status: %s\n' "$status"
+            if [ "$status" -ne 0 ]; then failed=1; fi
+          }
+          diagnose codesign --verify --deep --strict --verbose=4 ModelPlan.app
+          diagnose codesign --verify --deep --strict --verbose=4 ModelPlan.app/Contents/MacOS/ModelPlan
+          diagnose spctl --assess --type execute -vv ModelPlan.app
+          diagnose codesign -dvvv ModelPlan.app
+          diagnose codesign -dvvv ModelPlan.app/Contents/MacOS/ModelPlan
+          diagnose find ModelPlan.app/Contents/Frameworks/Sparkle.framework -type l -exec stat -f '%Sm %N -> %Y' -t '%Y-%m-%d %H:%M:%S %z' '{}' +
+          exit "$failed"
