@@ -43,7 +43,7 @@ jobs:
   native:
     name: train-native
     needs: plan
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@cbf9ebc0a2888bc1f9a414ae3ce14ad2668253f7
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@5c32724947418b59d4c0125e120d5f5cb0b4818f
     with:
       task: native
       os: macos-latest
@@ -52,7 +52,7 @@ jobs:
   native-headless:
     name: train-native-headless
     needs: plan
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@cbf9ebc0a2888bc1f9a414ae3ce14ad2668253f7
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@5c32724947418b59d4c0125e120d5f5cb0b4818f
     with:
       task: native-headless
       os: macos-latest
@@ -60,7 +60,7 @@ jobs:
   perf:
     name: train-perf
     needs: plan
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@cbf9ebc0a2888bc1f9a414ae3ce14ad2668253f7
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@5c32724947418b59d4c0125e120d5f5cb0b4818f
     with:
       task: perf
       os: macos-latest
@@ -282,7 +282,7 @@ jobs:
       fail-fast: false
       matrix:
         leg: ${{ fromJSON(needs.select-fallback.outputs.legs) }}
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@cbf9ebc0a2888bc1f9a414ae3ce14ad2668253f7
+    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@5c32724947418b59d4c0125e120d5f5cb0b4818f
     with:
       task: ${{ matrix.leg == 'u11-native' && 'u11-native' || 'train-fallback' }}
       os: macos-latest
