@@ -1104,6 +1104,10 @@ func agBlank(availability string) AntigravityResult {
 // nothing, makes no network call and reads no credential. A database that cannot be read
 // is skipped with a fixed reason; the rest still count and the result is "partial".
 func ReadAntigravityUsage(ctx context.Context, paths []string, a HistoryAccess, now time.Time) AntigravityResult {
+	return readAntigravityUsage(ctx, paths, a, now, 35)
+}
+
+func readAntigravityUsage(ctx context.Context, paths []string, a HistoryAccess, now time.Time, days int) AntigravityResult {
 	if blocked := historyAdmission(antigravityTool, a); blocked != "" {
 		return agBlank(blocked)
 	}
@@ -1127,6 +1131,9 @@ func ReadAntigravityUsage(ctx context.Context, paths []string, a HistoryAccess, 
 		reasons["limit_exceeded"]++
 	}
 	for _, p := range paths {
+		if a.StillValid != nil && !a.StillValid() {
+			return agBlank("consent_required")
+		}
 		if ctx.Err() != nil {
 			reasons["timeout"]++
 			r.FilesSkipped++
@@ -1155,7 +1162,7 @@ func ReadAntigravityUsage(ctx context.Context, paths []string, a HistoryAccess, 
 	sort.SliceStable(events, func(i, j int) bool { return events[i].ts < events[j].ts })
 	by := map[string]*HistoryRow{}
 	sessions := map[string]*AntigravitySession{}
-	cutoff := now.AddDate(0, 0, -35)
+	cutoff := now.AddDate(0, 0, -days)
 	for _, e := range events {
 		at := time.UnixMilli(e.ts).UTC()
 		if at.After(now) || at.Before(cutoff) {

@@ -204,7 +204,7 @@ func RefreshProjection(ctx context.Context, kind, root, cache string, a HistoryA
 		return r
 	}
 	p := &projectionRun{ctx: ctx, reduce: reduce, now: now}
-	hr := refreshHistory(ctx, projectionTool, root, cache, a, now, p)
+	hr := refreshHistory(ctx, projectionTool, root, cache, a, now, p, nil)
 	r := ReadProjectionCache(cache, kind, a, now)
 	if hr.Availability != r.Availability {
 		r.Availability, r.Complete, r.Freshness = hr.Availability, false, "stale"
