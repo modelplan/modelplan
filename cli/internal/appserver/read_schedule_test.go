@@ -913,6 +913,80 @@ func TestWithdrawalWithTheEngineRunningStartsAFreshStreak(t *testing.T) {
 	}
 }
 
+// Issue 1897, through the scheduler and the row builder: with nothing to show, the first automatic
+// failure is the row's cause; a kept value stays in its place with its own time.
+func TestTheFirstFailureIsShownUnlessTheRowHasAValue(t *testing.T) {
+	r := newScheduleRig(t)
+	r.result = func(time.Duration) error { return errSynthetic }
+	r.engine()
+	now := r.clock.read()
+	observed, ahead, past := now.Add(-time.Minute), now.Add(time.Hour), now.Add(-time.Second)
+	remaining := 40.0
+	window := func(percent *float64, resets time.Time) []rows.WindowInput {
+		return []rows.WindowInput{{Kind: "weekly", RemainingPercent: percent, ResetsAt: &resets, ObservedAt: &observed}}
+	}
+	for name, test := range map[string]struct {
+		account rows.AccountInput
+		kept    bool
+	}{
+		"no window and no credits":  {rows.AccountInput{}, false},
+		"window without percentage": {rows.AccountInput{Windows: window(nil, ahead)}, false},
+		"window past its reset":     {rows.AccountInput{Windows: window(&remaining, past)}, false},
+		"balance past its ceiling":  {rows.AccountInput{Credits: &rows.CreditsInput{Balance: &remaining, Unit: "credits", ObservedAt: &observed, KeepUntil: &past}}, false},
+		"window":                    {rows.AccountInput{Windows: window(&remaining, ahead)}, true},
+		"balance":                   {rows.AccountInput{Credits: &rows.CreditsInput{Balance: &remaining, Unit: "credits", ObservedAt: &observed}}, true},
+	} {
+		account := test.account
+		account.ToolID, account.ProfileKey, account.Route = "kimi", "p", rows.RouteSavedLoginAPI
+		in := rows.Input{Now: now, ConsentGeneration: 1,
+			Catalogue: []rows.CatalogueEntry{{ToolID: "kimi", Detected: true, ReaderExists: true}},
+			Consents:  []rows.ConsentRecord{{ToolID: "kimi", State: rows.ConsentAllowed, Generation: 1}},
+			Accounts:  []rows.AccountInput{account},
+			Profiles: []rows.ProfileState{{ToolID: "kimi", ProfileKey: "p", LatestAttempt: rows.AttemptResultFailed, AttemptedAt: &now,
+				ObservedAt: &observed, FreshUntil: &ahead, WithinFreshness: true, LastFailure: &rows.FailureInput{Code: "network", At: &now}}},
+		}
+		r.s.WithholdFirstFailures(&in, r.cache)
+		var row rows.Row
+		for _, built := range rows.Build(in).Rows {
+			if built.ID == "kimi" {
+				row = built
+			}
+		}
+		if len(row.Accounts) != 1 {
+			t.Fatalf("%s: accounts %+v", name, row.Accounts)
+		}
+		got := row.Accounts[0]
+		if !test.kept {
+			if got.LastFailure == nil || row.State != rows.StateFailed {
+				t.Errorf("%s: the cause is hidden: %s / %s", name, row.State, row.Reason.Code)
+			}
+		} else if got.LastFailure != nil || got.ValueState == rows.ValueStateNone || got.ObservedAt == nil || !got.ObservedAt.Equal(observed) {
+			t.Errorf("%s: the kept reading is not shown with its time: %s %+v", name, row.State, got)
+		}
+	}
+}
+
+// Reset cards are shown only from a fresh success, which is what withholding restores.
+func TestFreshResetCardsAloneAreAKeptReading(t *testing.T) {
+	r := newScheduleRig(t)
+	r.result = func(time.Duration) error { return errSynthetic }
+	r.engine()
+	now := r.clock.read()
+	observed, count := now.Add(-time.Minute), 1
+	for name, fresh := range map[string]time.Time{"fresh": now.Add(time.Hour), "stale": now.Add(-time.Second)} {
+		in := rows.Input{Now: now,
+			Accounts: []rows.AccountInput{{ToolID: "kimi", ProfileKey: "p", ResetCards: &rows.ResetCards{State: "partial", Count: &count,
+				Sources: []rows.ResetCardSource{{Source: rows.ResetCardCodexAccount, ObservedAt: observed}}}}},
+			Profiles: []rows.ProfileState{{ToolID: "kimi", ProfileKey: "p", LatestAttempt: rows.AttemptResultFailed, ObservedAt: &observed,
+				FreshUntil: &fresh, LastFailure: &rows.FailureInput{Code: "network", At: &now}}},
+		}
+		r.s.WithholdFirstFailures(&in, r.cache)
+		if withheld := in.Profiles[0].LastFailure == nil; withheld != (name == "fresh") {
+			t.Errorf("%s: failure withheld = %v", name, withheld)
+		}
+	}
+}
+
 // A kept account with a timestamp but no value to show is no reading to put in the failure's place.
 func TestATimestampWithoutValuesShowsTheFirstFailure(t *testing.T) {
 	r := newScheduleRig(t)
@@ -1076,6 +1150,62 @@ func TestABusyEngineStillTakesASystemSignal(t *testing.T) {
 	defer s.mu.Unlock()
 	if !s.networkLostAt.IsZero() {
 		t.Fatal("the return did not arrive")
+	}
+}
+
+func TestReconnectClearsAutomaticNetworkHoldInWireOrder(t *testing.T) {
+	s := NewRefreshScheduler(context.Background(), RefreshConfig{})
+	defer s.Close()
+
+	lossEntered := make(chan struct{})
+	releaseLoss := make(chan struct{})
+	returnApplied := make(chan struct{})
+	handler := s.SignalHandler()
+	handle := handler.Handle
+	handler.Handle = func(ctx context.Context, raw json.RawMessage, stamp Stamp) (Reply, error) {
+		signal, err := params[wire.SystemSignal](raw)
+		if err != nil {
+			return Reply{}, err
+		}
+		if signal.Kind == wire.SignalNetworkLost {
+			close(lossEntered)
+			select {
+			case <-releaseLoss:
+			case <-ctx.Done():
+				return Reply{}, ctx.Err()
+			}
+		}
+		reply, err := handle(ctx, raw, stamp)
+		if signal.Kind == wire.SignalNetworkReturned {
+			close(returnApplied)
+		}
+		return reply, err
+	}
+	c := startClient(t, Config{Backend: newMemoryBackend(), Handlers: map[string]Handler{"system/signal": handler}})
+	c.initialize(t)
+	c.send(t, 2, "system/signal", wire.SystemSignal{Kind: wire.SignalNetworkLost})
+	select {
+	case <-lossEntered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("loss handler did not start")
+	}
+	c.send(t, 3, "system/signal", wire.SystemSignal{Kind: wire.SignalNetworkReturned})
+	// Give an independently dispatched return a chance to apply before the loss.
+	select {
+	case <-returnApplied:
+	case <-time.After(time.Second):
+	}
+	close(releaseLoss)
+	for _, id := range []int{2, 3} {
+		if reply := c.response(t, id); reply["error"] != nil {
+			t.Fatalf("system signal %d refused: %s", id, reply["error"])
+		}
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if until := s.automaticHold(testScope, s.now()); !until.IsZero() {
+		t.Fatalf("automatic remote reads remain on hold after reconnect until %v", until)
 	}
 }
 
