@@ -1,1 +1,0 @@
-With project labels turned off, ModelPlan no longer reads ZCode session titles from ZCode's database, and the ZCode price backfill and history import no longer read session folders or projects at all.
