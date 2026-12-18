@@ -5654,6 +5654,7 @@ public enum WireCredentialOutcome: Codable, Sendable, Equatable {
     case `interactionRequired`
     case `timeout`
     case `error`
+    case `loginExpired`
     case unknown(String)
     public init(rawValue: String) {
         switch rawValue {
@@ -5664,6 +5665,7 @@ public enum WireCredentialOutcome: Codable, Sendable, Equatable {
         case "interaction_required": self = .`interactionRequired`
         case "timeout": self = .`timeout`
         case "error": self = .`error`
+        case "login_expired": self = .`loginExpired`
         default: self = .unknown(rawValue)
         }
     }
@@ -5676,6 +5678,7 @@ public enum WireCredentialOutcome: Codable, Sendable, Equatable {
         case .`interactionRequired`: return "interaction_required"
         case .`timeout`: return "timeout"
         case .`error`: return "error"
+        case .`loginExpired`: return "login_expired"
         case .unknown(let value): return value
         }
     }

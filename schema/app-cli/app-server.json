@@ -3414,7 +3414,8 @@
             "not_found",
             "interaction_required",
             "timeout",
-            "error"
+            "error",
+            "login_expired"
           ],
           "type": "string"
         }
