@@ -117,12 +117,14 @@ test('S-08 failed subscriptions can be hidden and restored', async ({ page }) =>
   const show = tool => page.evaluate(snapshot => window.modelPlanTEPanel.receive(snapshot),
     { ...settings, subscriptionTools: [tool] });
   expect(await show(cursor)).toBe(true);
-  await page.locator('.te-sub-manage-row button').first().click();
+  const row = page.locator('[data-sub-row="cursor"]');
+  await row.locator('.te-sub-summary').click();
   await page.getByRole('button', { name: '隐藏', exact: true }).click();
   expect(await page.evaluate(() => window.sent)).toContainEqual({ action: 'manage', key: 'cursor', value: 'dismiss' });
   expect(await show({ ...cursor, dismissed: true, actions: ['restore'] })).toBe(true);
-  await page.getByText('已隐藏的订阅').click();
-  await page.getByRole('button', { name: '恢复', exact: true }).click();
+  await expect(row).toHaveAttribute('data-hidden', 'true');
+  await expect(row).toContainText('隐藏 · 不读');
+  await row.getByRole('button', { name: '显示 Cursor' }).click();
   expect(await page.evaluate(() => window.sent)).toContainEqual({ action: 'manage', key: 'cursor', value: 'restore' });
 });
 
@@ -149,6 +151,7 @@ test('Q-25 retained numbers acquire the stale hint at ten minutes', async ({ pag
     const account = data.projection.rows[0].accounts[0];
     account.observedAt = new Date(now - 599_000).toISOString();
     account.valueState = 'retained';
+    for (const window of account.windows) window.observedAt = account.observedAt;
   });
   const codex = page.locator('.te-quota-home-row').filter({ hasText: 'Codex' });
   await expect(codex).not.toHaveClass(/\bstale\b/);

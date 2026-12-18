@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { readFileSync } from 'node:fs';
 import { origin } from './port.mjs';
+import { withQuotaDisplay } from './quota-display-fixture.mjs';
 export const pageId='00000000-0000-4000-8000-000000000001';
 export const sessionId='00000000-0000-4000-8000-000000000002';
 export const source={origin,isMainFrame:true};
@@ -16,7 +17,12 @@ export function withoutDeadlines(value) {
   return value;
 }
 export const capture=()=>JSON.parse(readFileSync(new URL('../../../schema/app-cli/captures/WireCockpitData.json',import.meta.url)));
+// A hand-made display gets the quotaDisplay Go would send for it. rawCommands sends every payload as it is (transport tests).
 export function commands() {
+  const send=rawCommands();
+  return (type,extra={})=>send(type,type==='display'&&extra.data?.projection?{...extra,data:withQuotaDisplay(extra.data)}:extra);
+}
+export function rawCommands() {
   let sequence=0;
   return (type,extra={})=>JSON.stringify({version:2,pageId,sessionId,requestId:`00000000-0000-4000-8000-${String(++sequence).padStart(12,'0')}`,sequence:String(sequence),storeEpoch:'epoch-z',generation:'41',viewRevision:'3',type,...extra});
 }
@@ -44,7 +50,7 @@ export function sample() {
     row.accounts.forEach(account=>{
       account.plan.name={en:'Synthetic plan',zh:'模拟方案'};
       account.observedAt='2026-10-29T12:00:00Z';
-      account.windows.forEach(window=>{window.remainingPercent=75;window.limitKey='main';window.poolKey='main';delete window.modelScope;window.label={en:'Session',zh:'会话'};});
+      account.windows.forEach(window=>{window.observedAt=null;/* scenarios move the account's clock; the capture's own window time would stay behind */window.remainingPercent=75;window.limitKey='main';window.poolKey='main';delete window.modelScope;window.label={en:'Session',zh:'会话'};});
     });
   });
   for(const group of value.subscriptions)for(const member of group.accounts)member.account.plan.name={en:'Synthetic plan',zh:'模拟方案'};

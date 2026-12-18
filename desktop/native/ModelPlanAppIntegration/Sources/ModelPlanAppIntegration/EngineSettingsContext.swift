@@ -19,7 +19,10 @@ import ModelPlanSettings
         for key in [SettingKey.percentagePin, .menuDisplay] {
             context.unavailableControls.removeValue(forKey: key)
         }
-        if identityMatches { context.about.cliVersion = CommunityConsentBundleIdentity.version }
+        if identityMatches {
+            context.about.cliVersion = CommunityConsentBundleIdentity.version
+            context.about.cliExecutablePath = executable.path
+        }
         base = context
     }
     func make(engineReady: Bool) -> SettingsPageContext {

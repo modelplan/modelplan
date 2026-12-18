@@ -150,8 +150,10 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
   } else if (action === 'alerts') {
     if (c.alerts) {
       if (c.openedAlertIDs?.length) c.actions.acknowledgeUnread(c.openedAlertIDs);
-    } else if (!c.glance) {
-      c.alertsOpener = button ?? c.get<HTMLButtonElement>('te-alert');
+      if (c.openedUpdateReminder) c.actions.action('teAcknowledgeUpdate', c.openedUpdateReminder);
+    } else {
+      c.openedUpdateReminder = c.appearance.teUpdateReminder;
+      if (!c.glance) c.alertsOpener = button ?? c.get<HTMLButtonElement>('te-alert');
     }
     c.alerts = !c.alerts; c.preview = null; c.more = false;
   }
