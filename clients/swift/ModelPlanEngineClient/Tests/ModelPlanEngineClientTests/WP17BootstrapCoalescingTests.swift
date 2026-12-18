@@ -20,15 +20,6 @@ private actor BootstrapRetryGate {
     func release() { released = true }
 }
 
-/// Names the step an error leaves from and whether the test's own task was cancelled, then rethrows it unchanged. XCTest
-/// prints only the error, with a source line that can belong to another task.
-private func step(_ name: String, file: StaticString = #filePath, line: UInt = #line, _ body: () async throws -> Void) async throws {
-    do { try await body() } catch {
-        XCTFail("step '\(name)' ended with \(error); test task cancelled: \(Task.isCancelled)", file: file, line: line)
-        throw error
-    }
-}
-
 /// WP-17 (cold start): `EngineDockMenuComposition.start()` asks for the rows and the consent facts right after
 /// `start()`, while the session's own bootstrap has already asked for both. Each duplicate was a second request and a
 /// second ordered delivery to wait for. Now a caller with no deadline of its own is answered by the bootstrap request.
@@ -106,7 +97,22 @@ extension RealBinaryTests {
             await client.stop()
         }
 
-        let context = try await client.start()
+        // XCTest can attribute a thrown error to a different task's source line. Record both sides of the exchange.
+        func step<T: Sendable>(_ name: String, file: StaticString = #filePath, line: UInt = #line,
+                               _ body: () async throws -> T) async throws -> T {
+            do { return try await body() } catch {
+                let cancelled = Task.isCancelled
+                let traceURL = home.appendingPathComponent("rows-startup-trace")
+                let trace = (try? String(contentsOf: traceURL, encoding: .utf8)) ?? "(no events recorded)"
+                let coalesced = await client.coalescedRequests
+                let rows = await probe.rowCount()
+                XCTFail("step '\(name)' ended with \(error) (test task cancelled: \(cancelled), coalesced: \(coalesced), rows delivered: \(rows))\n\(trace)",
+                        file: file, line: line)
+                throw error
+            }
+        }
+
+        let context = try await step("start") { try await client.start() }
         let first = Task { try await client.subscribeRows(timeout: nil) }
         try await step("bootstrap timeout") {
             try await eventually { await client.coalescedRequests == 1 }

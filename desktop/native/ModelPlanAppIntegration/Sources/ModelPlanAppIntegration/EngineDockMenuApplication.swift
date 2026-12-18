@@ -7,6 +7,7 @@ import ModelPlanEngineClient
 import ModelPlanDock
 import ModelPlanEngineStore
 import ModelPlanSettings
+import ModelPlanWire
 import os
 #if MODELPLAN_U6_DRIVE
 import ModelPlanMenuVerification
@@ -577,6 +578,7 @@ struct StatusNoticePresentation {
         context.about = about
         context.readerDiagnostics = readers
         settings.update(context: context)
+        composition.traceProjectionInstalled(.settings)
     }
     /// Owner D277 (CKP-ENG-27): the cockpit's Refresh is the widget ring's per-member re-read; `all` asks for every
     /// stable member. Unknown keys and unstable members change nothing (activateMember guards both).
@@ -894,8 +896,16 @@ struct StatusNoticePresentation {
         if launchOpen != nil, lifecyclePaused { launchOpen = nil; statusClickAnchor = nil; refreshStatusTooltip(); return }
         // b9-owner-81: a detached cockpit that is open but not in front (covered, another app active) comes to the front
         // like the widget's red ignition does; only a click on one already in front closes it.
-        if let console, console.isShowing, console.isDetached, !console.isInFront { showConsole(fromStatusItem: true); return }
-        if let console, console.isShowing { console.requestClose(); refreshStatusTooltip() } else { showConsole(fromStatusItem: true) }
+        let clearing = currentCockpitPage?()?.isClearingAfterClose == true
+        if let console, console.isShowing {
+            let reveal = clearing ? console.isClosing : console.isDetached && !console.isInFront
+            if reveal {
+                showConsole(fromStatusItem: true)
+            } else {
+                console.requestClose()
+                refreshStatusTooltip()
+            }
+        } else { showConsole(fromStatusItem: true) }
     }
     /// OS accessibility changes are presentation facts, never saved user choices.
     func updateSystemAccessibility(_ observed: SettingsEnvironment) {
@@ -1187,6 +1197,7 @@ struct StatusNoticePresentation {
         settings.update(context: context)
     }
     func performShortcut(_ action: ShortcutAction) {
+        guard teStatusInputOwner == nil, NSApp?.keyWindow?.sheetParent == nil, NSApp?.modalWindow == nil else { return }
         // WP-17: the open-cockpit shortcut keeps its open during the launch pause like every other open entry.
         guard !terminating, !lifecyclePaused || (action == .openCockpit && inLaunchPause) else { return }
         switch action {
@@ -1320,6 +1331,7 @@ struct StatusNoticePresentation {
         let client = composition.client
         Task { @MainActor [weak self] in
             guard let self, !self.earlyStopped, !self.earlyOSPaused, self.lifecycleController == nil else { return }
+            self.composition.store.deliveryTrace.intent(.running)
             _ = try? await client.start()
         }
     }
@@ -1364,6 +1376,7 @@ struct StatusNoticePresentation {
     private func stopEarlyEngine() {
         guard earlyStartRequested, !earlyStopped, lifecycleController == nil else { return }
         earlyStopped = true
+        composition.store.deliveryTrace.intent(.withdrawn)
         DiagnosticsLog.shared.info("lifecycle", "early engine stopped by an OS pause before the lifecycle")
         let client = composition.client
         earlyStop = Task { await client.stop() }
@@ -1661,7 +1674,10 @@ struct StatusNoticePresentation {
                     // Sol G3: the clicked copy anchors only this click's Glance; any later entry (the context menu,
                     // ⌘↩ in the Deck) reads AppKit's current rect, so a mark moved since then is never missed.
                     teMarkRect = press?.rect
-                    teEntry.handle(.markClick, display: teDisplay(at: press?.point), point: press?.point)
+                    let cancelsReopen = currentCockpitPage?()?.isClearingAfterClose == true &&
+                        console?.isClosing == false && !teEntry.glance.isOpen
+                    teEntry.handle(cancelsReopen ? .deckClose : .markClick,
+                                   display: teDisplay(at: press?.point), point: press?.point)
                     teMarkRect = nil
                 }
                 else {
@@ -1705,6 +1721,8 @@ struct StatusNoticePresentation {
     /// The TE skin has a Glance; any other skin has none (and an open one goes away at once).
     private func syncTEGlance() {
         let wanted = usesTEMenuBar && !terminating
+        // A settings change reaches here through `menuDidChange`: an open Glance takes the new finish at once.
+        if wanted { (teGlance as? TEGlanceWindow)?.refreshFinish() }
         guard wanted != (teGlance != nil) else { return }
         syncingTEGlance = true
         defer { syncingTEGlance = false }
@@ -1715,12 +1733,10 @@ struct StatusNoticePresentation {
     private func makeTEGlance() -> TEGlanceWindow {
         var environment = TEGlanceWindow.Environment()
         environment.reduceMotion = { [weak self] in self?.composition.latestSettings?.effective.reduceMotion ?? false }
+        // P2 (Glance finish): the same rule as the Deck and the widget, from `te.appearance` (the settings skin is not read).
         environment.finish = { [weak self] in
-            switch self?.composition.latestSettings?.effective.skin.rawValue {
-            case "teBlack": return .black
-            case "teSilver": return .silver
-            default: return NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .black : .silver
-            }
+            TEAppearanceRule.glanceFinish(self?.composition.latestSettings?.snapshot.preferences,
+                                          systemIsDark: TEAppearanceRule.systemIsDark(NSApp.effectiveAppearance))
         }
         environment.anchor = { [weak self] origin, display in self?.teGlanceAnchor(origin: origin, display: display) }
         environment.visibleFrame = { display in
@@ -1826,6 +1842,12 @@ struct StatusNoticePresentation {
 
     /// G3-122: a render that arrived while the status menu was open.
     private(set) var statusRenderHeld = false
+    private var teStatusInputOwner: CockpitWindowController? {
+        guard console?.isShowing == true, let page = currentCockpitPage?(),
+              page.deckInputOwned, !page.closeCanBeUndone else { return nil }
+        return page
+    }
+
     static func teStatusMenu(language: SettingsLanguage, deck: (() -> Void)?, glance: (() -> Void)?,
                              close: (() -> Void)?, quotaBarShown: Bool, toggleQuotaBar: (() -> Void)?,
                              reset: (() -> Void)?, settings: (() -> Void)?, about: @escaping () -> Void,
@@ -1900,10 +1922,8 @@ struct StatusNoticePresentation {
         let helpError = helpMapUnavailable ? SettingsText("Help unavailable. Try again when the Quota Bar are visible.", "说明暂不可用，请在额度条可见时重试。").value(language) : nil
         let normalDetail = helpError ?? showFeedbackText(language) ?? (lifecyclePaused ? (canRetry ? EngineRowsText.waitingForFresh : EngineRowsText.paused).value(language) : composition.menuPresentation.detail)
         let detail = setupActive ? FirstRunCopy.menuTip.value(language) : normalDetail
-        if composition.provider.dockContent.status == .cleared {
-            teHasUnread = false
-            LivePrivateMenus.scrub(menu)
-        }
+        let cleared = composition.provider.dockContent.status == .cleared
+        if cleared { LivePrivateMenus.scrub(menu) }
         let english = language == .english
         func label(_ en: String, _ zh: String) -> String { english ? en : zh }
         let available = !lifecyclePaused
@@ -2036,23 +2056,25 @@ struct StatusNoticePresentation {
             statusRangeSelector = nil
             menuItems = Self.teStatusMenu(language: language,
                 deck: available && cockpitEntryEnabled ? { [weak self] in
-                    guard let self else { return }
+                    guard let self, self.teStatusInputOwner == nil else { return }
                     self.teEntry.handle(.menuOpenDeck, display: self.teStatusDisplay)
                 } : nil,
                 glance: available && teGlance != nil ? { [weak self] in
-                    guard let self else { return }
+                    guard let self, self.teStatusInputOwner == nil else { return }
                     self.teEntry.handle(.menuOpenGlance, display: self.teStatusDisplay)
                 } : nil,
                 close: teEntry.canHandle(.menuClose) ? { [weak self] in
-                    self?.teEntry.handle(.menuClose)
-                    self?.refreshStatusTooltip()
+                    guard let self else { return }
+                    if let owner = self.teStatusInputOwner { owner.closeThroughInputOwner(); return }
+                    self.teEntry.handle(.menuClose)
+                    self.refreshStatusTooltip()
                 } : nil,
                 quotaBarShown: widgetShown,
                 toggleQuotaBar: showAvailability == .ready ? { [weak self] in
                     Task { @MainActor [weak self] in await self?.setDockShown(!widgetShown) }
                 } : nil,
-                reset: available ? { [weak self] in self?.resetPositions(restoreDockDefaults: true) } : nil,
-                settings: settingsAvailable ? { [weak self] in self?.settingsHost.action() } : nil,
+                reset: available ? { [weak self] in if self?.teStatusInputOwner == nil { self?.resetPositions(restoreDockDefaults: true) } } : nil,
+                settings: settingsAvailable ? { [weak self] in if self?.teStatusInputOwner == nil { self?.settingsHost.action() } } : nil,
                 about: { [weak self] in self?.showAbout() },
                 help: available && cockpitEntryEnabled ? { [weak self] in self?.showTEHelp() } : nil,
                 feedback: { [weak self] in self?.openFeedback() },
@@ -2063,11 +2085,14 @@ struct StatusNoticePresentation {
         liveStatusMenu = menu
         if let status { component.attach(to: status) }
         if let button = status?.button {
-            configureStatusImage(button, te: usesTEMenuBar)
+            let unread = !cleared && Self.teStatusUnread(composition.store.snapshot.rows?.projection.unread,
+                hidden: composition.latestSettings?.snapshot.preferences.subscriptions.hiddenIDs ?? [])
+            configureStatusImage(button, te: usesTEMenuBar, unread: unread)
             button.contentTintColor = nil
         }
         if let status, let button = status.button {
             applyStatusContent(to: button, item: status, detail: detail)
+            composition.traceProjectionInstalled(.menu)
             // MENU-06: place the dot after the title is set, against the icon, not the text end.
             if usesTEMenuBar { noticeIndicator.removeFromSuperview() }
             else { noticeIndicator.attach(to: button) }
@@ -2108,20 +2133,19 @@ struct StatusNoticePresentation {
     static func statusAccessibilityLabel(title: String) -> String { title.isEmpty ? "ModelPlan" : "ModelPlan \(title)" }
     private var statusUsesTEImage = false
     private var statusTEImageHasUnread = false
-    private var teHasUnread = false
-    func setTEStatusUnread(_ unread: Bool) {
-        guard teHasUnread != unread, !terminating else { return }
-        teHasUnread = unread
-        if usesTEMenuBar { renderMenu() }
+    /// P2-38 / D667: the menu-bar dot reflects the engine's unread set on each rows delivery. A hidden subscription has
+    /// no row in TE Alerts, so nothing could acknowledge its record (#2004): it does not light the dot.
+    static func teStatusUnread(_ unread: WireUnreadState?, hidden: Set<String>) -> Bool {
+        unread?.records.contains { !hidden.contains($0.subscriptionRef) } ?? false
     }
 
-    private func configureStatusImage(_ button: NSStatusBarButton, te: Bool) {
+    private func configureStatusImage(_ button: NSStatusBarButton, te: Bool, unread: Bool) {
         let height = NSStatusBar.system.thickness
         if te, let mark = teStatusImage ?? CommunityMenuBarResources.statusImage() {
-            if !statusUsesTEImage || statusTEImageHasUnread != teHasUnread || button.image?.size.height != height {
-                button.image = CommunityMenuBarResources.teStatusTemplate(mark: mark, barHeight: height, unread: teHasUnread)
+            if !statusUsesTEImage || statusTEImageHasUnread != unread || button.image?.size.height != height {
+                button.image = CommunityMenuBarResources.teStatusTemplate(mark: mark, barHeight: height, unread: unread)
                 button.imageScaling = .scaleNone
-                statusTEImageHasUnread = teHasUnread
+                statusTEImageHasUnread = unread
             }
         } else {
             Self.configureStatusButton(button, image: CommunityMenuBarResources.statusImage(),
@@ -2264,6 +2288,7 @@ struct StatusNoticePresentation {
     private var teHelpPending = false
 
     private func showTEHelp() {
+        guard teStatusInputOwner == nil else { return }
         teHelpPending = true
         teEntry.handle(.menuOpenDeck, display: teStatusDisplay)
         presentPendingTEHelp()
@@ -2512,6 +2537,7 @@ struct StatusNoticePresentation {
     /// Everything quit does before the process may exit (checks call it directly and then reopen the same store).
     func prepareForTermination(surfacesRetired: Bool = false) async {
         terminating = true
+        composition.store.deliveryTrace.intent(.terminating)
         if !surfacesRetired { retireApplicationSurfaces() }
         // A hidden station already shown as hidden on its first account stays bound to that account across quit.
         await settings.editor.finishAnonymousHideTakeover()

@@ -65,6 +65,7 @@ test("rules: a queue commit with a deferred run needs the verified cover; unread
   assert.equal(R.macCoversState([qrun({ macCover: null })], { groupSha: SHA1, repo: REPO }).state, R.FAILURE, "claim without a cover");
   assert.equal(R.macCoversState([qrun({ jobs: ranJobs })], { groupSha: SHA1, repo: REPO }).state, R.SUCCESS, "ran its own legs: nothing to verify");
   assert.equal(R.macCoversState([qrun({ jobs: undefined, jobsUnreadable: true })], { groupSha: SHA1, repo: REPO }).state, R.PENDING);
+  assert.equal(R.macCoversState([qrun({ jobsUnreadable: true, macCover: cover })], { groupSha: SHA1, repo: REPO }).state, R.SUCCESS, "the later cover read restored the job list");
   assert.equal(R.macCoversState([qrun({ path: ".github/workflows/ci-other.yml", macCover: null })], { groupSha: SHA1, repo: REPO }).state, R.SUCCESS, "other workflows are not judged here");
   const q = R.queueCommitState({ queueRuns: [qrun({ macCover: null })], queueCheckRuns: [], groupSha: SHA1, repo: REPO });
   assert.notEqual(q.state, R.SUCCESS);
@@ -238,6 +239,7 @@ function scopeRun(commits) {
   const body = [];
   for (const l of lines.slice(r + 1)) { if (l.trim() && !l.startsWith("          ")) break; body.push(l.slice(10)); }
   const queuePaths = /QUEUE_PATHS: (.+)$/m.exec(step)[1];
+  const macPaths = /MAC_PATHS: (.+)$/m.exec(text)[1];
   const repo = mkdtempSync(join(tmpdir(), "queue-scope-"));
   const sh = (...a) => { const x = spawnSync(a[0], a.slice(1), { cwd: repo, encoding: "utf8" }); assert.equal(x.status, 0, x.stderr); return x.stdout.trim(); };
   sh("git", "init", "-q"); sh("git", "config", "user.email", "t@example.com"); sh("git", "config", "user.name", "t");
@@ -247,7 +249,7 @@ function scopeRun(commits) {
   let base = null;
   commits.forEach(([f, c], i) => { if (i === commits.length - 1) base = sh("git", "rev-parse", "HEAD"); commit(f, c); });
   const out = join(repo, "out.txt"); writeFileSync(out, "");
-  const x = spawnSync("bash", ["-e", "-c", body.join("\n")], { cwd: repo, encoding: "utf8", env: { ...process.env, BASE: base, GITHUB_OUTPUT: out, RUNNER_TEMP: repo, QUEUE_PATHS: queuePaths } });
+  const x = spawnSync("bash", ["-e", "-c", body.join("\n")], { cwd: repo, encoding: "utf8", env: { ...process.env, BASE: base, GITHUB_OUTPUT: out, RUNNER_TEMP: repo, QUEUE_PATHS: queuePaths, MAC_PATHS: macPaths } });
   assert.equal(x.status, 0, x.stderr + x.stdout);
   return Object.fromEntries(readFileSync(out, "utf8").trim().split("\n").map((l) => l.split("=")));
 }

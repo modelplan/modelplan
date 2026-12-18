@@ -112,6 +112,7 @@ func askCopilotModels(ctx context.Context, bin string) (json.RawMessage, []strin
 	if toolcli.Start(cmd) != nil {
 		return nil, nil, codeError("runtime_missing", copilotNext("not_detected"))
 	}
+	markReadingDispatched(ctx)
 	defer func() { _ = in.Close(); _ = out.Close(); _ = toolcli.Finish(cmd) }()
 	raw, models, err := copilotRPC(ctx, out, in, true)
 	if err == nil && len(raw) > 0 {

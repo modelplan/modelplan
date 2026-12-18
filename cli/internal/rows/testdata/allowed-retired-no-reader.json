@@ -35,7 +35,28 @@
         },
         "accounts": [],
         "expiresAt": null,
-        "stateAfterExpiry": null
+        "stateAfterExpiry": null,
+        "quotaDisplay": [
+          {
+            "state": "failed",
+            "available": false,
+            "payAsYouGo": false,
+            "readingUsable": false,
+            "order": "000000000000000000.00",
+            "cells": [
+              {},
+              {}
+            ],
+            "windows": [],
+            "availabilityNotice": {
+              "priority": 2,
+              "heading": {
+                "en": "Quota availability is unknown",
+                "zh": "暂不清楚哪些订阅可用"
+              }
+            }
+          }
+        ]
       }
     ],
     "rowsSummary": {

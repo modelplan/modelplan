@@ -214,9 +214,13 @@ func (s *Server) viewWithUnread(ctx context.Context) (View, *wire.UnreadState, e
 	}
 	now := time.Now()
 	if s.updateUnreadLocked(v, now) {
-		// Rows and reminders move together. Health and consent wait for the refresh, which compares
-		// them with the held view to announce a change.
-		s.view.Projection, s.viewToken = v.Projection, nil
+		// A subscription can publish before the refresh. Install the full capture with
+		// its reminders and retain the last refreshed view for notification comparisons.
+		if s.viewBeforeQuery == nil {
+			previous := s.view
+			s.viewBeforeQuery = &previous
+		}
+		s.view, s.viewToken = v, nil
 		s.sequence++
 		s.rowsPending = s.subscribed
 		s.scheduleRefresh()
@@ -284,7 +288,7 @@ func (s *Server) dispatchUnreadAcknowledgement(r wire.Request) {
 			changed = s.unread.acknowledge(time.Now(), p.IDs)
 			if changed {
 				s.sequence++
-				s.rowsPending = s.subscribed
+				s.rowsPending, s.unreadAcknowledged = s.subscribed, s.subscribed
 			}
 			return nil
 		})

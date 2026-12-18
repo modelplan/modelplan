@@ -79,6 +79,13 @@
         "plan": {
           "$ref": "#/$defs/Plan"
         },
+        "quotaDisplay": {
+          "items": {
+            "$ref": "#/$defs/QuotaDisplay"
+          },
+          "maxItems": 24,
+          "type": "array"
+        },
         "refreshNotBefore": {
           "anyOf": [
             {
@@ -393,6 +400,13 @@
     "CockpitComparisonScope": {
       "additionalProperties": false,
       "properties": {
+        "liveModels": {
+          "items": {
+            "$ref": "#/$defs/CockpitComparisonModel"
+          },
+          "maxItems": 32,
+          "type": "array"
+        },
         "models": {
           "items": {
             "$ref": "#/$defs/CockpitComparisonModel"
@@ -897,6 +911,9 @@
             }
           ]
         },
+        "abilityRatio": {
+          "type": "number"
+        },
         "abilityRelative": {
           "anyOf": [
             {
@@ -1002,6 +1019,13 @@
     "CockpitEffortComparisons": {
       "additionalProperties": false,
       "properties": {
+        "fallbackLadders": {
+          "items": {
+            "$ref": "#/$defs/CockpitEffortLadder"
+          },
+          "maxItems": 256,
+          "type": "array"
+        },
         "ladders": {
           "items": {
             "$ref": "#/$defs/CockpitEffortLadder"
@@ -1052,9 +1076,11 @@
     "CockpitEffortLadder": {
       "additionalProperties": false,
       "properties": {
+        "baseline": {
+          "$ref": "#/$defs/CockpitLadderBaseline"
+        },
         "current": {
           "maxLength": 64,
-          "minLength": 1,
           "type": "string"
         },
         "efforts": {
@@ -1238,6 +1264,13 @@
         "projects": {
           "$ref": "#/$defs/CockpitProjectRanking"
         },
+        "providerHistory": {
+          "items": {
+            "$ref": "#/$defs/CockpitProviderHistory"
+          },
+          "maxItems": 128,
+          "type": "array"
+        },
         "recordingSince": {
           "anyOf": [
             {
@@ -1370,6 +1403,24 @@
         "generationTps",
         "observedRequests",
         "eligibleRequests"
+      ],
+      "type": "object"
+    },
+    "CockpitLadderBaseline": {
+      "additionalProperties": false,
+      "properties": {
+        "basis": {
+          "type": "string"
+        },
+        "effort": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "effort",
+        "basis"
       ],
       "type": "object"
     },
@@ -1511,6 +1562,22 @@
       "required": [
         "recent7d",
         "recent30d"
+      ],
+      "type": "object"
+    },
+    "CockpitProviderHistory": {
+      "additionalProperties": false,
+      "properties": {
+        "availability": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tool",
+        "availability"
       ],
       "type": "object"
     },
@@ -3018,6 +3085,16 @@
         "consentTextVersion": {
           "type": "integer"
         },
+        "firstRunUsage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FirstRunUsage"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "scopes": {
           "items": {
             "$ref": "#/$defs/ConsentScope"
@@ -3670,6 +3747,43 @@
       ],
       "type": "object"
     },
+    "FirstRunUsage": {
+      "additionalProperties": false,
+      "properties": {
+        "afterDone": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Text"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "quota": {
+          "$ref": "#/$defs/Text"
+        },
+        "title": {
+          "$ref": "#/$defs/Text"
+        },
+        "toolHistory": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Text"
+          },
+          "type": "object"
+        },
+        "usage": {
+          "$ref": "#/$defs/Text"
+        }
+      },
+      "required": [
+        "title",
+        "quota",
+        "usage",
+        "toolHistory"
+      ],
+      "type": "object"
+    },
     "Health": {
       "additionalProperties": false,
       "properties": {
@@ -4081,6 +4195,13 @@
         },
         "sessionId": {
           "type": "string"
+        },
+        "signals": {
+          "items": {
+            "$ref": "#/$defs/SystemSignal"
+          },
+          "maxItems": 4,
+          "type": "array"
         }
       },
       "required": [
@@ -4920,6 +5041,137 @@
         "ability",
         "cost",
         "time"
+      ],
+      "type": "object"
+    },
+    "QuotaAvailabilityNotice": {
+      "additionalProperties": false,
+      "properties": {
+        "detail": {
+          "$ref": "#/$defs/Text"
+        },
+        "heading": {
+          "$ref": "#/$defs/Text"
+        },
+        "priority": {
+          "type": "integer"
+        },
+        "showWithAvailable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "priority",
+        "heading"
+      ],
+      "type": "object"
+    },
+    "QuotaCell": {
+      "additionalProperties": false,
+      "properties": {
+        "scoped": {
+          "type": "boolean"
+        },
+        "windowId": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "QuotaDisplay": {
+      "additionalProperties": false,
+      "properties": {
+        "availabilityNotice": {
+          "$ref": "#/$defs/QuotaAvailabilityNotice"
+        },
+        "available": {
+          "type": "boolean"
+        },
+        "cells": {
+          "items": {
+            "$ref": "#/$defs/QuotaCell"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "from": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "limitingWindowId": {
+          "type": "string"
+        },
+        "order": {
+          "maxLength": 24,
+          "type": "string"
+        },
+        "payAsYouGo": {
+          "type": "boolean"
+        },
+        "readingUsable": {
+          "type": "boolean"
+        },
+        "state": {
+          "enum": [
+            "consent",
+            "failed",
+            "stale",
+            "used_up",
+            "runs_out",
+            "normal",
+            "none"
+          ],
+          "type": "string"
+        },
+        "tightestWindowId": {
+          "type": "string"
+        },
+        "windows": {
+          "items": {
+            "$ref": "#/$defs/QuotaWindowDisplay"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "state",
+        "available",
+        "payAsYouGo",
+        "readingUsable",
+        "order",
+        "cells",
+        "windows"
+      ],
+      "type": "object"
+    },
+    "QuotaWindowDisplay": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "runsOutAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "consent",
+            "failed",
+            "stale",
+            "used_up",
+            "runs_out",
+            "normal",
+            "none"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "state"
       ],
       "type": "object"
     },
@@ -5839,6 +6091,30 @@
               "const": "2.0"
             },
             "method": {
+              "const": "system/signal"
+            },
+            "params": {
+              "$ref": "#/$defs/SystemSignal"
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "id",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/RequestID"
+            },
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "method": {
               "const": "unread/acknowledge"
             },
             "params": {
@@ -6267,6 +6543,13 @@
         "order": {
           "type": "integer"
         },
+        "quotaDisplay": {
+          "items": {
+            "$ref": "#/$defs/QuotaDisplay"
+          },
+          "maxItems": 24,
+          "type": "array"
+        },
         "reason": {
           "$ref": "#/$defs/Reason"
         },
@@ -6594,6 +6877,27 @@
         "code",
         "lastRead",
         "nextDueAt"
+      ],
+      "type": "object"
+    },
+    "SystemSignal": {
+      "additionalProperties": false,
+      "properties": {
+        "agoMs": {
+          "type": "integer"
+        },
+        "kind": {
+          "enum": [
+            "wake",
+            "network_lost",
+            "network_returned"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "agoMs"
       ],
       "type": "object"
     },

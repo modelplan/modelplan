@@ -1,1 +1,0 @@
-The Deck's Close key, Command-W and the Glance's Esc and Command-W now close the window while the engine restarts; before, a Close pressed on the restart waiting state could fade the page and leave the window open.

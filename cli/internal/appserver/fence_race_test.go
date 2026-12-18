@@ -50,8 +50,9 @@ func (b *flipAfterAdmission) Publish(ctx context.Context, stamp Stamp, write fun
 // rawLines reads the server's stdout as the host does: only newline-terminated frames are
 // delivered, and any unterminated tail at end of stream is reported.
 type rawLines struct {
-	lines chan []byte
-	tail  chan []byte
+	lines          chan []byte
+	tail           chan []byte
+	consentChanges []json.RawMessage
 }
 
 func readRawLines(r io.Reader) *rawLines {
@@ -83,6 +84,9 @@ func (l *rawLines) response(t *testing.T, id int) map[string]json.RawMessage {
 			var m map[string]json.RawMessage
 			if err := json.Unmarshal(line, &m); err != nil {
 				t.Fatalf("malformed frame %q: %v", line, err)
+			}
+			if string(m["method"]) == `"consent/changed"` {
+				l.consentChanges = append(l.consentChanges, m["params"])
 			}
 			if string(m["id"]) == fmt.Sprint(id) {
 				return m
@@ -142,10 +146,22 @@ func TestFenceFlipBetweenAdmissionAndWriteKeepsSessionAndWritesNoPartialFrame(t 
 		t.Fatalf("a frame whose fence moved was not answered with consent_changed: %s", m["result"])
 	}
 
-	// The session is still open: a later request is answered on the same stream.
-	send(3, "consent/get", wire.Empty{})
-	if m := lines.response(t, 3); m["error"] != nil {
+	send(3, "rows/subscribe", wire.Empty{})
+	m = lines.response(t, 3)
+	var reply wire.Envelope[wire.RowsSnapshot]
+	if err := json.Unmarshal(m["result"], &reply); err != nil || reply.ConsentGeneration != 2 {
+		t.Fatalf("first retry did not subscribe at generation 2: %s, %s", m["result"], m["error"])
+	}
+	send(4, "consent/get", wire.Empty{})
+	if m := lines.response(t, 4); m["error"] != nil {
 		t.Fatalf("consent/get after the race: %s", m["error"])
+	}
+	if len(lines.consentChanges) != 1 {
+		t.Fatalf("one real consent change produced %d notifications", len(lines.consentChanges))
+	}
+	var change wire.Envelope[wire.ConsentFacts]
+	if err := json.Unmarshal(lines.consentChanges[0], &change); err != nil || change.ConsentGeneration != 2 {
+		t.Fatalf("consent notification did not announce generation 2: %s", lines.consentChanges[0])
 	}
 	select {
 	case err := <-served:

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { nameHTML } from './label.js';
 import type { WireCockpitData } from '../../../generated/wire.js';
 import { estCostText } from '../../prototype-cost.js';
 import type { CockpitRange } from '../../range.js';
@@ -7,7 +8,7 @@ import { teUsageWords } from '../../strings/te/usage.js';
 import { effortMark } from './dot.js';
 import { PAGE_SIZE, publishedModelLookup, type ModelKey, type QuotaRow } from './quota.js';
 import { escapeHTML as html } from './tape.js';
-import { quotaUsageView, type QuotaUsage, usageNumber, usageSourceBindings } from './usage-data.js';
+import { providerHistoryNotice, quotaUsageView, type QuotaUsage, usageNumber, usageSourceBindings } from './usage-data.js';
 
 type Locale = keyof typeof teUsageWords;
 type UsageCount = { tokens: number; priced: number; usd: number };
@@ -22,6 +23,9 @@ const add = (a: UsageCount, b: UsageCount) => {
 function localDay(now: Date, offset: number) {
   return new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
 }
+
+/** Q16: the whole percent; above zero but under half a percent is "<1%". Shares are not forced to add up to 100. */
+export const shareText = (share: number) => share > 0 && share < 0.5 ? '&lt;1%' : Math.round(share) + '%';
 
 export function sameLocalDay(first: Date, second: Date) {
   return localDay(first, 0).getTime() === localDay(second, 0).getTime();
@@ -39,7 +43,7 @@ function dayKey(day: Date) {
   return [day.getFullYear(), String(day.getMonth() + 1).padStart(2, '0'), String(day.getDate()).padStart(2, '0')].join('-');
 }
 
-function usageSlots(now: Date, range: CockpitRange, locale: Locale, retained: boolean) {
+export function usageSlots(now: Date, range: CockpitRange, locale: Locale, retained: boolean) {
   const words = teUsageWords[locale], hour = now.getHours();
   if (range === 'today') {
     return Array.from({ length: 24 }, (_, index): Slot => ({
@@ -61,8 +65,11 @@ function usageSlots(now: Date, range: CockpitRange, locale: Locale, retained: bo
     const week = 4 - index;
     const start = localDay(now, -Math.min(29, 7 * week + 6));
     const end = localDay(now, -7 * week);
-    const lastLabel = retained ? end.toLocaleDateString(locale, { month: 'short', day: 'numeric' }) : words.lastWeek;
-    return { label: week ? words.weeksAgo.replace('{n}', String(week)) : lastLabel,
+    // Q11: five columns counted back from today, the last one the 7 days that include today, the first only 2 days (30 = 4 x 7 + 2).
+    // Each says its own dates, so a short first column is not mistaken for little use.
+    const monthDay = (date: Date) => (date.getMonth() + 1) + '/' + date.getDate();
+    const label = start.getMonth() === end.getMonth() ? monthDay(start) + '–' + end.getDate() : monthDay(start) + '–' + monthDay(end);
+    return { label,
       name: start.toLocaleDateString(locale) + ' – ' + end.toLocaleDateString(locale),
       startsAt: start.getTime(), endsAt: localDay(now, 1 - 7 * week).getTime(), current: index === 4 && !retained, future: false };
   });
@@ -164,7 +171,7 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   const { cost } = bindings;
   const currentDay = sameLocalDay(now, delivery);
   // Model totals have no per-day breakdown. Retain their original chart and share denominator until a fresh delivery.
-  const retained = !!selected && !!cost && range !== 'today' && !currentDay && Number.isFinite(deliveredAt);
+  const retained = range !== 'today' && !currentDay && Number.isFinite(deliveredAt);
   const rangeDay = retained ? delivery : now;
   const slots = usageSlots(rangeDay, range, locale, retained);
   const { bars, totals, trends, trendSize, recordTrend, owner } = collectUsage(bindings, range, instant, rangeDay, slots, currentDay);
@@ -199,17 +206,18 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   const line = (key: string, name: string, row: QuotaRow, value: UsageCount | undefined, share: number | null, modelID?: string) => {
     const price = value && usagePrice(value);
     const [digits, suffix] = value ? usageNumber(value.tokens) : ['', ''];
-    const reading = value ? `<span class="te-value" data-reading="${html('usage:' + range + ':' + key)}">
+    const reading = value ? `<span class="te-value" data-reading="${html('usage:' + range + ':' + key)}"
+      ${!row.stale && !row.failed && !retained ? `data-reading-value="${value.tokens}" data-reading-unit="${cost ? 'total' : 'output'}:${suffix}"` : ''}>
       <span class="te-reading-clip"><b><span data-role="reading-number">${digits}<sup>${suffix}</sup></span></b></span>
       ${share === null ? '' : shareBar(share)}</span>
-      <span class="te-usage-caption">${rangeText}${share === null ? '' : `<small>${words.share}${Math.round(share)}%</small>`}</span>` :
+      <span class="te-usage-caption">${rangeText}${share === null ? '' : `<small>${words.share}${shareText(share)}</small>`}</span>` :
       `<span class="te-muted">${row.consent ? words.waiting : words.noRecord}</span>`;
     const effort = modelID && efforts.get(modelID);
     const detail = selected ? effort && effort.current ?
       `<small data-role="te-usage-effort">${effort.current === effort.model.recommended ? '<i class="star">★</i>' : ''}${effortMark(effort.current)}</small>` : '' :
-      `<small>${html(observe(row) || (locale === 'en' ? row.account?.plan.name?.en : row.account?.plan.name?.zh) || '')}</small>`;
+      nameHTML(observe(row) || (locale === 'en' ? row.account?.plan.name?.en : row.account?.plan.name?.zh) || '', 'small');
     return `<div class="te-usage-row${row.stale ? ' stale' : ''}" role="row">
-      <div class="te-usage-name" role="rowheader">${brand(row)}<b>${html(name)}</b>${detail}</div>
+      <div class="te-usage-name" role="rowheader">${brand(row)}${nameHTML(name, 'b')}${detail}</div>
       <div role="cell">${trendHTML(modelID ?? key)}</div>
       <div role="cell">${reading}</div><div class="te-usage-price" role="cell">${price ? `<b>${html(price)}</b>${rangeText}` : ''}</div></div>`;
   };
@@ -227,12 +235,16 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
     .filter(([from, to]) => from < to);
   const overlapsPeak = (slot: Slot) => peaks.some(([from, to]) => from < slot.endsAt && to > slot.startsAt);
   const hasPeak = slots.some(overlapsPeak);
+  const shownRange = range === '7d' ? 'recent7d' : 'recent30d';
+  const reported = bindings.history?.subscriptions.filter(subscription => rows.some(row => row.id === subscription.subscriptionRef));
+  const measuredRange = range !== 'today' && !!reported?.length &&
+    reported.every(subscription => subscription.usage?.[shownRange]?.state === 'measured');
   const chart = slots.map((slot, index) => {
     const bar = bars[index], height = Math.round(bar.tokens * (hasPeak ? 52 : 66) / maximum);
     const peak = overlapsPeak(slot);
     return `<div class="te-usage-slot" data-peak="${peak}">
       <div data-role="te-usage-bar" data-current="${slot.current}" data-future="${slot.future}"
-        data-height="${height}" title="${html(slot.name + ' · ' + (bar.tokens ? amount(bar) + ' ' + (cost ? words.tokens : words.output) : words.empty))}"></div>
+        data-height="${height}" title="${html(slot.name + ' · ' + (bar.tokens || measuredRange ? amount(bar) + ' ' + (cost ? words.tokens : words.output) : words.empty))}"></div>
       <span>${html(slot.label)}</span></div>`;
   }).join('');
   const price = usagePrice(total);
@@ -254,6 +266,6 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
     lower: `<section class="te-usage-chart" data-role="te-usage-chart" data-peak="${hasPeak}">
       <h2>${words[range]}<small>${allTotalPrefix + totalLabel}${staleLabel}${retainedLabel}</small></h2>
       ${totals.size ? `<div class="te-usage-bars">${chart}</div>
-      ${hasPeak ? `<small class="te-usage-peak">${words.peak}</small>` : ''}` : `<p class="te-muted">${words.empty}</p>`}</section>`,
+      ${hasPeak ? `<small class="te-usage-peak">${words.peak}</small>` : ''}` : `<p class="te-muted">${providerHistoryNotice(data, selected, locale) ?? (range === 'today' && !currentDay ? words.noToday : words.empty)}</p>`}</section>`,
   };
 }

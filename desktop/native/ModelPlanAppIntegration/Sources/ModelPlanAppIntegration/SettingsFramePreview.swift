@@ -11,15 +11,30 @@ import ModelPlanTEWindowLayout
     private let window: NSWindow
     private let presence: PulseDockPresence
     private var closeObserver: NSObjectProtocol?
+    /// The preferences this window was built from. Language and finish are fixed at build time, so the host rebuilds a
+    /// preview whose inputs no longer match the saved preferences and the system appearance.
+    private let inputs: Inputs
+    struct Inputs: Equatable { let dark: Bool, english: Bool }
 
-    init(editor: SettingsEditor, presence: PulseDockPresence) throws {
+    static func inputs(for editor: SettingsEditor) -> Inputs {
+        let preferences = editor.snapshot?.preferences ?? SettingsPreferences()
+        let dark = preferences.te.appearance == .night || (preferences.te.appearance == .system && editor.environment.darkAppearance)
+        return Inputs(dark: dark, english: preferences.language == .english)
+    }
+
+    func isCurrent(for editor: SettingsEditor) -> Bool { inputs == Self.inputs(for: editor) }
+
+    /// Where the window is now; a rebuilt preview takes over this place.
+    var frame: CGRect { window.frame }
+
+    init(editor: SettingsEditor, presence: PulseDockPresence, replacing previousFrame: CGRect? = nil) throws {
         guard let url = TEWindowLayoutResource.url,
               let surface = try TELayout.decode(Data(contentsOf: url)).surfaces.first(where: { $0.id == "settings" }) else {
             throw CocoaError(.fileReadCorruptFile)
         }
-        let preferences = editor.snapshot?.preferences ?? SettingsPreferences()
-        let dark = preferences.te.appearance == .night || (preferences.te.appearance == .system && editor.environment.darkAppearance)
-        let english = preferences.language == .english
+        let inputs = Self.inputs(for: editor)
+        self.inputs = inputs
+        let dark = inputs.dark, english = inputs.english
         let sections = ["section-general": "general", "section-appearance": "appearance", "section-widget": "dock",
                         "section-notify": "notifications", "section-subs": "subscriptions", "section-models": "models",
                         "section-privacy": "privacy", "section-diag": "diagnostics", "section-about": "about"]
@@ -32,6 +47,12 @@ import ModelPlanTEWindowLayout
         let titleHeight = surface.parts.first { $0.id == "titlebar" }?.rect.h ?? 0
         frame.setBodyHeight(475 - titleHeight, reduceMotion: true)
         window.center()
+        // The previous window's place, as long as its title bar can still be reached; a display that is gone keeps the centre.
+        let titleBar = CGRect(x: 0, y: window.frame.height - titleHeight, width: window.frame.width, height: titleHeight)
+        if let previousFrame, let placed = CockpitScreenSelection.replayFrame(origin: previousFrame.origin, size: window.frame.size,
+                                                                              screens: CockpitScreenSelection.system(), handle: titleBar) {
+            window.setFrameOrigin(placed.origin)
+        }
         self.presence = presence
         closeObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification,
                                                                object: window, queue: .main) { [weak self, weak window] _ in

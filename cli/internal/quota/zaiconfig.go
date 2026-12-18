@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // ZaiConfigSource is a CLIJIT-authorised selected profile, never an automatic
@@ -186,7 +188,7 @@ func zaiConfiguredKeyCode(source ZaiConfigSource) (region, key, state, code stri
 			}
 			key = auth[source.OpenCodeProvider].Key
 		}
-	case "zcode":
+	case toolid.ZCodeSource:
 		region, key, state, code = zcodeProviderKey(b)
 		if state != "" {
 			return "", "", state, code
@@ -257,7 +259,9 @@ func fetchZaiConfigKey(ctx context.Context, c *http.Client, now time.Time) (code
 		authorization = key
 	}
 	e := fetchZaiAuthorization(ctx, &client, region, key, authorization, now)
-	if e.Status != "ok" {
+	if e.Status == "ok" {
+		e.Region = region
+	} else {
 		// Existing parser messages can contain provider text; never propagate it.
 		state = "upstream_changed"
 		if strings.Contains(e.Error, "rejected") {

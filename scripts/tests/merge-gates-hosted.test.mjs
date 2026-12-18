@@ -8,8 +8,7 @@ import { join } from "node:path";
 import * as R from "../merge-gates/rules.mjs";
 import * as Hs from "../merge-gates/hosted.mjs";
 import * as P from "../merge-gates/post-merge.mjs";
-import { parseWorkflowYaml } from "../workflow-policy.mjs";
-import { workflowProblems } from "../workflow-policy.mjs";
+import { parseWorkflowYaml, topConjuncts, workflowProblems } from "../workflow-policy.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
 const conf = R.parseDesignConf(readFileSync(join(root, "scripts/merge-gates/design-paths.conf"), "utf8"));
@@ -499,17 +498,7 @@ test("D890 merge group and train: the macOS leg is not set aside there (queueCom
 });
 
 // ---- D890: every job that can start on a macOS runner for a pull_request skips it, or is on the closed list ----
-function topTerms(expr) {
-  const e = expr.replace(/^\s*if:\s*/, "").replace(/^\$\{\{\s*/, "").replace(/\s*\}\}\s*$/, "");
-  const terms = []; let depth = 0, from = 0;
-  for (let k = 0; k < e.length; k++) {
-    if (e[k] === "(") depth++; else if (e[k] === ")") depth--;
-    else if (!depth && e.startsWith("&&", k)) { terms.push(e.slice(from, k).trim()); from = k + 2; k++; }
-  }
-  terms.push(e.slice(from).trim());
-  return terms;
-}
-const skipsPr = (ifLine) => topTerms(ifLine).some((x) => x === Hs.PR_SKIP || x === "github.event_name == 'workflow_dispatch'" || x === "github.event_name == 'merge_group'");
+const skipsPr = (ifLine) => (topConjuncts(ifLine) ?? []).some((x) => x === Hs.PR_SKIP || x === "github.event_name == 'workflow_dispatch'" || x === "github.event_name == 'merge_group'");
 
 // ---- The scan: every job of a workflow with a pull_request trigger ----
 // Read from the parsed YAML (scripts/workflow-policy.mjs parseWorkflowYaml). A job passes only if a pull_request cannot start it on a Mac:
@@ -586,6 +575,15 @@ test("D890 fixtures: a Mac literal, an unlisted expression or matrix axis fails;
   assert.equal(skipsPr("    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}"), false);
   assert.equal(skipsPr("    if: ${{ !cancelled() && " + Hs.PR_SKIP + " && " + Hs.PUSH_SKIP + " }}"), true);
 });
+test("AUD-1942: a Mac job with a top-level pull request alternative is listed", (t) => {
+  if (noYaml()) return t.skip("PyYAML is not installed here (repo-checks requires it)");
+  const workflow = ".github/workflows/a.yml";
+  const scan = (cond) => unlistedPrJobs(new Map([[workflow,
+    `on: pull_request\njobs:\n  mac:\n    if: \${{ ${cond} }}\n    runs-on: macos-15\n`]]), [], []);
+  assert.deepEqual(scan(`${Hs.PR_SKIP} && !cancelled() || github.event_name == 'pull_request'`), [`${workflow}:mac`]);
+  assert.deepEqual(scan(`${Hs.PR_SKIP} && (!cancelled() || failure())`), []);
+});
+
 test("D890: transport-linux and sequences-linux have exactly the known if:, which a pull_request always passes", () => {
   const known = "${{ !cancelled() && !failure() && (github.event_name != 'merge_group' || needs.queue-scope.outputs.run == 'true') }}";
   for (const [file, key] of [[U4B, "transport-linux"], [U6, "sequences-linux"]]) {

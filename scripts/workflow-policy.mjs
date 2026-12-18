@@ -103,16 +103,37 @@ export function mergeGatesProblems(text) {
 // GitHub-hosted runner, with top-level permissions: {}, a credential-less checkout of main, and the author token named
 // once, only in the step that runs scripts/auto-merge/arm.mjs.
 // Text-only reader of a job's own `if:` (no YAML parser): the key line at 4-space indent plus every deeper-indented
-// continuation line, so a folded or literal block (`if: >-`) or a plain multi-line scalar is read whole. Comments, steps
-// and other keys end the value; a blank line stays inside a block scalar.
+// continuation line. Strip YAML comments from plain scalars and preserve folded or literal block content.
 export function jobIfText(lines) {
-  const out = [];
-  let on = false;
-  for (const l of lines) {
-    if (/^ {4}if:/.test(l)) { on = true; out.push(l); continue; }
-    if (!on) continue;
-    if (l.trim() === "" || /^ {5,}\S/.test(l)) { if (!/^\s*#/.test(l)) out.push(l); continue; }
-    on = false;
+  const withoutComment = (line) => line.replace(/[ \t]+#.*$/, "");
+  const headers = lines.flatMap((line, i) => /^ {4}(?:if|"if"|'if')\s*:(?:\s|$)/.test(line) ? [i] : []);
+  if (!headers.length) return "";
+  if (headers.length !== 1 || !lines[headers[0]].startsWith("    if:")) return null;
+  const start = headers[0];
+  const header = withoutComment(lines[start]);
+  const value = header.slice(7).trim();
+  const block = /^[>|](?:[1-9][+-]?|[+-][1-9]?)?$/.test(value);
+  if (!block && (!value || /^[-?:,\[\]{}#&*!|>'"%@`]/.test(value))) return null;
+  const out = [header];
+  const explicit = block && /[1-9]/.exec(value);
+  let indent = explicit ? 4 + Number(explicit[0]) : null;
+  for (const line of lines.slice(start + 1)) {
+    if (line.trim() === "") {
+      if (block) out.push(line);
+      continue;
+    }
+    const width = /^ */.exec(line)[0].length;
+    if (!block && /^\s*#/.test(line)) continue;
+    if (width <= 4) break;
+    if (line[width] === "\t") return null;
+    if (block) {
+      indent ??= width;
+      if (width < indent) {
+        if (line[width] === "#") break;
+        return null;
+      }
+    }
+    out.push(block ? line : withoutComment(line));
   }
   return out.join("\n");
 }
@@ -128,14 +149,18 @@ export function autoMergeProblems(text) {
   // The job condition is the main-ref guard: only main's definition, in this repository, with the switch set, after a
   // successful non-queue gate run, and a manual run only by the owner account.
   // Read the parsed job-level if: of the token-bearing job, never the job text (a comment or step name could hold the needles).
-  let cond;
+  let cond = "";
   const parsed = parseWorkflowYaml(text);
   if (parsed.error) problems.push("auto-merge-on-approval.yml requires a valid parsed YAML document");
-  if (parsed.unavailable || parsed.error) {
+  else if (parsed.unavailable) {
     // Same scope as the parsed branch: only the token-bearing job's own job-level if:, never another job's condition.
     const bearing = jobBlocks(text).filter((j) => j.lines.some((l) => !/^\s*#/.test(l) && l.includes("secrets.")));
     if (bearing.length !== 1) problems.push("auto-merge-on-approval.yml has exactly one token-bearing job");
     cond = bearing.length === 1 ? jobIfText(bearing[0].lines) : "";
+    if (cond === null) {
+      problems.push("auto-merge-on-approval.yml cannot read the job condition without PyYAML");
+      cond = "";
+    }
   }
   else {
     const jobs = parsed.doc?.jobs && typeof parsed.doc.jobs === "object" && !Array.isArray(parsed.doc.jobs) ? Object.values(parsed.doc.jobs) : [];
@@ -264,7 +289,7 @@ const PR_REVIEW_ENV_LINE = /^\s*(?:-\s*)?environment\s*:\s*["']?pr-review["']?\s
 // The top-level && conjuncts of a job condition ("if: ..." text, a folded block joined), or null when it has a top-level ||
 // or cannot be split (unbalanced parentheses or quotes): such a condition never counts as requiring anything.
 export function topConjuncts(cond) {
-  let s = String(cond ?? "").replace(/^if:\s*/, "").replace(/^[>|][-+]?\s*/, "").trim();
+  let s = String(cond ?? "").trim().replace(/^if:\s*/, "").replace(/^[>|](?:[1-9][+-]?|[+-][1-9]?)?\s+/, "").trim();
   const wrapped = /^\$\{\{([\s\S]*)\}\}$/.exec(s);
   if (wrapped) s = wrapped[1].trim();
   if (s.includes("${{")) return null;
@@ -324,16 +349,9 @@ export function codexLoopProblems(text) {
   const on = jobs.filter((j) => j.name === CODEX_LOOP_ON_JOB);
   if (on.length !== 1) return [`codex-loop.yml has exactly one ${CODEX_LOOP_ON_JOB} job`];
   const j = on[0];
-  const ifOf = (job) => {
-    const i = job.lines.findIndex((l) => /^ {4}if:/.test(l));
-    if (i < 0) return "";
-    const out = [job.lines[i]];
-    for (const l of job.lines.slice(i + 1)) { if (/^ {0,4}\S/.test(l)) break; out.push(l); }
-    return out.map((l) => l.trim()).join(" ");
-  };
-  const has = (job, term) => (topConjuncts(ifOf(job)) ?? []).includes(term);
+  const has = (job, term) => (topConjuncts(jobIfText(job.lines)) ?? []).includes(term);
   if (!has(j, "vars.CODEX_LOOP_MODE == 'on'")) problems.push(`the ${CODEX_LOOP_ON_JOB} job runs only when vars.CODEX_LOOP_MODE == 'on' (a top-level conjunct)`);
-  if (!requiresMainGate(ifOf(j))) problems.push(`the ${CODEX_LOOP_ON_JOB} job requires the main-only gate (${MAIN_GATE})`);
+  if (!requiresMainGate(jobIfText(j.lines))) problems.push(`the ${CODEX_LOOP_ON_JOB} job requires the main-only gate (${MAIN_GATE})`);
   if (!j.lines.includes("    environment: pr-review")) problems.push(`the ${CODEX_LOOP_ON_JOB} job uses the pr-review environment`);
   const worker = jobs.find((x) => x.name === "worker");
   if (!worker || !has(worker, "vars.CODEX_LOOP_MODE == 'shadow'")) problems.push("the shadow worker runs only when vars.CODEX_LOOP_MODE == 'shadow'");
@@ -415,24 +433,17 @@ export function reviewerCredentialProblems(text, path = "") {
     }).map(([k]) => k).sort().join(",");
     if (want !== envJobs.map((j) => j.name).sort().join(",")) problems.add(plain);
   }
-  // The job's if: with its continuation lines (a folded >- block), joined; a disabled job (if: ${{ false }}) never runs.
-  const ifText = (j) => {
-    const i = j.lines.findIndex((l) => /^ {4}if:/.test(l));
-    if (i < 0) return "";
-    const out = [j.lines[i]];
-    for (const l of j.lines.slice(i + 1)) { if (/^ {0,4}\S/.test(l)) break; out.push(l); }
-    return out.map((l) => l.trim()).join(" ");
-  };
   // macrevb-1478-1: the gate must be REQUIRED, not merely mentioned: both of its comparisons are top-level conjuncts of the job's
   // condition (no top-level ||), or the job is disabled (${{ false }}). A job that inherits the gate from the job it needs must not
   // run when that job was skipped: no status function (always(), failure(), cancelled(), success() widening) in its own condition.
-  const gated = (j) => requiresMainGate(ifText(j));
   // GitHub matches status-function names case-insensitively (always(), Always(), ALWAYS()), so this does too.
   const STATUS_FN = /\b(?:always|failure|cancelled|success)\s*\(/i;
   for (const j of envJobs) {
     const need = /^ {4}needs: ([\w-]+)\s*$/.exec(j.lines.find((l) => /^ {4}needs:/.test(l)) ?? "")?.[1];
     const parent = need ? jobBlocks(text).find((x) => x.name === need) : null;
-    if (!gated(j) && !(parent && gated(parent) && !STATUS_FN.test(ifText(j)))) problems.add(`job ${j.name} uses the pr-review environment without requiring the main-only gate (${MAIN_GATE})`);
+    const condition = jobIfText(j.lines);
+    const inheritsGate = parent && condition !== null && requiresMainGate(jobIfText(parent.lines)) && !STATUS_FN.test(condition);
+    if (!requiresMainGate(condition) && !inheritsGate) problems.add(`job ${j.name} uses the pr-review environment without requiring the main-only gate (${MAIN_GATE})`);
   }
   const checkouts = (text.match(/uses: actions\/checkout@/g) ?? []).length;
   if (checkouts !== (text.match(/^\s+ref: main$/gm) ?? []).length || /^\s+ref: (?!main$)/m.test(text)) problems.add("a workflow naming the pr-review environment checks out main only");
@@ -516,8 +527,8 @@ function reviewerAppProblems(text, steps) {
 }
 
 // The Mac compile check (owner 2026-11-15). Only mac-compile.yml may name the compile runners, with exactly this line,
-// in one job whose condition is exactly MAC_COMPILE_IF. It may start only from workflow_run (after the trigger
-// workflow) or workflow_dispatch, which both run main's definition: a pull_request run would execute the PR's own
+// in one job whose condition is exactly MAC_COMPILE_IF. The PR trigger follow-up, owner dispatch on main and the
+// main nightly use the trusted workflow: a pull_request run would execute the PR's own
 // copy, so a fork could drop the condition. Read-only token except one statuses: write job that checks nothing
 // out, no secrets, no persisted checkout credentials. The trigger workflow runs on pull_request with no permissions,
 // no checkout and no actions. The enforced boundary is the modelplan-compile runner group, restricted to
@@ -526,8 +537,16 @@ export const MAC_COMPILE_PATH = ".github/workflows/mac-compile.yml";
 export const REVIEW_LABEL_PATH = ".github/workflows/review-label.yml";
 export const MAC_COMPILE_TRIGGER_PATH = ".github/workflows/mac-compile-trigger.yml";
 export const MAC_COMPILE_ROUTE = "runs-on: [self-hosted, macOS, ARM64, modelplan-compile]";
-export const MAC_COMPILE_GATE = "github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.pull_requests[0].number) || (github.event_name == 'workflow_dispatch' && github.actor_id == '11829005'))";
-export const MAC_COMPILE_IF = `if: \${{ needs.plan.outputs.run == 'true' && needs.plan.outputs.pool == 'owner' && ${MAC_COMPILE_GATE} }}`;
+const MAC_COMPILE_MAIN = "github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main'";
+const MAC_COMPILE_PR_EVENTS = "(github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.pull_requests[0].number) || (github.event_name == 'workflow_dispatch' && github.actor_id == '11829005')";
+export const MAC_COMPILE_GATE = `${MAC_COMPILE_MAIN} && (${MAC_COMPILE_PR_EVENTS})`;
+const MAC_COMPILE_NIGHTLY = "(github.event_name == 'schedule' && github.workflow_ref == 'modelplan/modelplan/.github/workflows/mac-compile.yml@refs/heads/main' && github.event.schedule == '17 8 * * *')";
+export const MAC_COMPILE_IF = `if: \${{ needs.plan.outputs.run == 'true' && needs.plan.outputs.pool == 'owner' && ${MAC_COMPILE_MAIN} && (${MAC_COMPILE_PR_EVENTS} || ${MAC_COMPILE_NIGHTLY}) }}`;
+// Per-runner seed renewal: one more job on the compile runners, pinned to a literal matrix of slot labels, started only
+// by the nightly schedule or an owner dispatch (never by a PR event).
+export const MAC_COMPILE_SEED_ROUTE = 'runs-on: [self-hosted, macOS, ARM64, modelplan-compile, "${{ matrix.slot }}"]';
+export const MAC_COMPILE_SEED_MATRIX = "slot: [modelplan-compile-slot-1, modelplan-compile-slot-2]";
+export const MAC_COMPILE_SEED_IF = `if: \${{ needs.plan.outputs.seed_slots != '' && needs.plan.outputs.seed_slots != '[]' && needs.plan.outputs.plan != '' && ${MAC_COMPILE_MAIN} && ((github.event_name == 'workflow_dispatch' && github.actor_id == '11829005') || ${MAC_COMPILE_NIGHTLY}) }}`;
 // D486 (owner 2026-11-28): the hosted overflow pool. One job, compile-hosted, on exactly this GitHub-hosted route, under
 // the same gate with pool hosted, read-only like the owner job. The plan job sets pool (owner for every workflow_run).
 export const MAC_COMPILE_HOSTED_ROUTE = "runs-on: macos-15";
@@ -575,7 +594,10 @@ const onKeys = (text) => {
 };
 const significant = (block) => (block ?? "").split("\n").filter((l) => l.trim() && !/^\s*#/.test(l)).join("\n");
 
-const GATES_APP_SECRET_LINES_MC = /^\s+(?:app-id: \$\{\{ secrets\.GATES_APP_ID \}\}|private-key: \$\{\{ secrets\.GATES_APP_PRIVATE_KEY \}\})\s*$/;
+const hasSecretExpression = (value) => {
+  const start = value.indexOf("${{");
+  return start !== -1 && /\bsecrets\b/i.test(value.slice(start));
+};
 
 // Step-ownership rules on the parsed document (reviewer 1507-2; same approach as mergeGatesProblems): the App token is minted by
 // exactly one pinned step of the report job with exactly the two secrets, consumed only as that job's status step GH_TOKEN, and no
@@ -587,6 +609,7 @@ export function macCompileAppProblems(doc) {
   const isMint = (st) => typeof st?.uses === "string" && /^actions\/create-github-app-token@/i.test(st.uses);
   const TOKEN = "${{ steps.gates_app.outputs.token || github.token }}";
   const mints = [];
+  let secretScan = doc;
   for (const [name, job] of Object.entries(jobsObj)) for (const st of stepsOf(job)) if (isMint(st)) mints.push([name, job, st]);
   if (mints.length !== 1 || mints[0][0] !== "report") problems.push("mac-compile.yml mints the gates App token only in the report job, the statuses: write job");
   else {
@@ -595,29 +618,30 @@ export function macCompileAppProblems(doc) {
     if (!GATES_APP_ACTION.test(st.uses)) problems.push("mac-compile.yml must pin actions/create-github-app-token to a full commit SHA");
     const w = st.with ?? {};
     if (st.id !== "gates_app" || Object.keys(w).length !== 2 || Object.entries(GATES_APP_SECRETS).some(([k, v]) => w[k] !== v)) problems.push("the mac-compile App-token step must be id gates_app with exactly the two gates App secrets");
+    if (GATES_APP_ACTION.test(st.uses)) {
+      const withInputs = Object.fromEntries(Object.entries(w).filter(([key, value]) => GATES_APP_SECRETS[key] !== value));
+      const steps = job.steps.map((step) => step === st ? { ...step, with: withInputs } : step);
+      secretScan = { ...doc, jobs: { ...jobsObj, report: { ...job, steps } } };
+    }
   }
   for (const [name, job] of Object.entries(jobsObj)) if (name !== "report" && job && typeof job === "object" && Object.hasOwn(job, "environment")) problems.push("only the mac-compile report job may use an environment");
   for (const [name, job] of Object.entries(jobsObj)) {
     if (job && typeof job === "object" && Object.hasOwn(job, "secrets")) problems.push("mac-compile.yml may not use secrets");
     for (const st of stepsOf(job)) {
-      const own = isMint(st) && name === "report";
-      const rest = own ? { ...st, with: undefined } : st;
-      const hasSecret = strings(rest).some((v) => { const i = v.indexOf("${{"); return i !== -1 && /\bsecrets\b/i.test(v.slice(i)); });
-      if (hasSecret) problems.push("mac-compile.yml may not use secrets");
       const hits = strings(st).filter((v) => /gates_app\.outputs/.test(v));
       const ok = name === "report" && typeof st.run === "string" && st.env?.GH_TOKEN === TOKEN && hits.length === 1 && !/\$\{\{/.test(st.run);
       if (hits.length && !ok) problems.push("the minted gates App token may be read only as the report step's GH_TOKEN");
     }
   }
-  const topStrings = strings({ ...doc, jobs: undefined });
-  if (topStrings.some((v) => /\bsecrets\b/i.test(v.slice(Math.max(v.indexOf("${{"), 0))) && v.includes("${{"))) problems.push("mac-compile.yml may not use secrets");
+  if (strings(secretScan).some(hasSecretExpression)) problems.push("mac-compile.yml may not use secrets");
   return [...new Set(problems)];
 }
 
 export function macCompileProblems(text) {
   const problems = [];
   const keys = onKeys(text);
-  if (keys.join(",") !== "workflow_run,workflow_dispatch") problems.push("mac-compile.yml may start only from workflow_run and workflow_dispatch");
+  if (keys.join(",") !== "workflow_run,schedule,workflow_dispatch") problems.push("mac-compile.yml may start only from workflow_run, the nightly schedule and workflow_dispatch");
+  if (!/^  schedule:\n    - cron: "17 8 \* \* \*"\n  workflow_dispatch:$/m.test(topLevelBlock(text, "on") ?? "")) problems.push("mac-compile.yml must use its canonical nightly cron");
   if (!/^ {4}workflows: \[mac-compile trigger\]$/m.test(topLevelBlock(text, "on") ?? "")) problems.push("mac-compile.yml's workflow_run must follow only the mac-compile trigger workflow");
   if (significant(topLevelBlock(text, "permissions")) !== "permissions:\n  contents: read") problems.push("mac-compile.yml needs top-level permissions: contents: read");
   // The only secrets: the report job's pinned App-token action inputs (environment merge-gates, main only). With a parsed
@@ -626,14 +650,40 @@ export function macCompileProblems(text) {
   const useParsed = !parsed.error && !parsed.unavailable && parsed.doc;
   if (parsed.error) problems.push("mac-compile.yml requires a valid parsed YAML document");
   if (useParsed) problems.push(...macCompileAppProblems(parsed.doc));
-  else if (text.split("\n").some((l) => !/^\s*#/.test(l) && !GATES_APP_SECRET_LINES_MC.test(l) && /\bsecrets(?:\.|\s*\[)/.test(l))) problems.push("mac-compile.yml may not use secrets");
   const checkouts = (text.match(/uses: actions\/checkout@/g) ?? []).length;
   if (checkouts !== (text.match(/^\s+persist-credentials: false$/gm) ?? []).length) problems.push("every mac-compile.yml checkout must set persist-credentials: false");
   const jobs = jobBlocks(text);
   const writes = text.split("\n").filter((l) => !/^\s*#/.test(l) && /:\s*write\b/.test(l));
   const writer = jobs.filter((j) => j.lines.some((l) => /:\s*write\b/.test(l)));
   const appUseLine = /^\s*(?:-\s+)?uses:\s*actions\/create-github-app-token@/;
-  if (!useParsed) {
+  if (parsed.unavailable) {
+    // Local fallback accepts only the canonical input block, under the pinned report step.
+    const report = jobs.find((job) => job.name === "report");
+    const steps = stepBlocks(report?.lines ?? []);
+    const mint = steps.find((step) => step[0] === "      - id: gates_app" && step.some((l) =>
+      /^ {8}uses: actions\/create-github-app-token@[0-9a-f]{40}(?:\s+#.*)?\s*$/.test(l)));
+    const withLine = mint?.indexOf("        with:") ?? -1;
+    const allowedInputs = Object.entries(GATES_APP_SECRETS).map(([key, value]) => `          ${key}: ${value}`);
+    const inputs = [];
+    if (withLine >= 0) for (const line of mint.slice(withLine + 1)) {
+      if (!line.trim() || /^\s*#/.test(line)) continue;
+      if (!/^ {9,}\S/.test(line)) break;
+      inputs.push(line);
+    }
+    const canonicalInputs = inputs.length === allowedInputs.length && allowedInputs.every((input, i) => inputs[i] === input);
+    const mintSource = mint ? "\n" + mint.join("\n") : "";
+    let secretScan = text;
+    const mintOffset = text.indexOf(mintSource);
+    if (canonicalInputs && mintOffset >= 0 && mintOffset === text.lastIndexOf(mintSource)) {
+      secretScan = text.replace(mintSource, () => "\n" + mint.map((line) => allowedInputs.includes(line) ? "" : line).join("\n"));
+    } else {
+      problems.push("mac-compile.yml cannot verify the pinned App-token inputs without PyYAML");
+    }
+    // Scan through line boundaries. Keep the whole suffix after the first expression opener:
+    // a closing brace in a quoted expression or an indented comment in scalar content is ambiguous here.
+    const live = decodedVariant(secretScan.replace(/^#.*$/gm, ""));
+    if (/\$\{\{[\s\S]*secrets/i.test(live) || /(?:^|[\s{,])["']?secrets["']?\s*:/i.test(live))
+      problems.push("mac-compile.yml may not use secrets");
     const appJobs = jobs.filter((j) => j.lines.some((l) => appUseLine.test(l)));
     if (appJobs.length !== 1 || appJobs[0].name !== "report" || writer.length !== 1 || writer[0] !== appJobs[0]) problems.push("mac-compile.yml mints the gates App token only in the report job, the statuses: write job");
     else {
@@ -650,8 +700,15 @@ export function macCompileProblems(text) {
   const routed = jobs.filter((j) => j.lines.some((l) => l.trim() === MAC_COMPILE_ROUTE));
   if (routed.length !== 1 || text.split("\n").filter((l) => l.trim() === MAC_COMPILE_ROUTE).length !== 1) problems.push("mac-compile.yml has exactly one compile-runner job");
   else if (routed[0].lines.filter((l) => /^    if:/.test(l)).join("\n") !== "    " + MAC_COMPILE_IF) problems.push("the compile-runner job's condition must be exactly MAC_COMPILE_IF");
+  const seed = jobs.find((j) => j.name === "seed");
+  if (seed) {
+    const lines = seed.lines.map((l) => l.trim());
+    if (seed.lines.filter((l) => /^    runs-on:/.test(l)).map((l) => l.trim()).join("\n") !== MAC_COMPILE_SEED_ROUTE || !lines.includes(MAC_COMPILE_SEED_MATRIX))
+      problems.push("the seed job runs exactly on its literal slot matrix");
+    if (seed.lines.filter((l) => /^    if:/.test(l)).join("\n") !== "    " + MAC_COMPILE_SEED_IF) problems.push("the seed job's condition must be exactly MAC_COMPILE_SEED_IF");
+  }
   const hosted = jobs.filter((j) => j.name === "compile-hosted");
-  const otherMac = jobs.filter((j) => j.name !== "compile-hosted" && j.lines.some((l) => /^    runs-on:.*macos/i.test(l) && l.trim() !== MAC_COMPILE_ROUTE));
+  const otherMac = jobs.filter((j) => !["compile-hosted", "seed"].includes(j.name) && j.lines.some((l) => /^    runs-on:.*macos/i.test(l) && l.trim() !== MAC_COMPILE_ROUTE));
   if (hosted.length !== 1 || otherMac.length) problems.push("mac-compile.yml has exactly one hosted compile job, compile-hosted");
   else {
     const h = hosted[0].lines;
@@ -1134,7 +1191,7 @@ export function workflowProblems(text, path = "") {
       "if: ${{ " + TRAIN_FALLBACK_IF + " }}", "if: ${{ " + TRAIN_U11_IF + " }}"].includes(raw.trim())) return;
     if (path === PR_REVIEW_PATH && raw.trim() === PR_REVIEW_ROUTE) return;
     if (path === MERGE_GATES_PATH && raw.trim() === MERGE_GATES_ROUTE) return;
-    if (path === MAC_COMPILE_PATH && raw.trim() === MAC_COMPILE_ROUTE) return;
+    if (path === MAC_COMPILE_PATH && [MAC_COMPILE_ROUTE, MAC_COMPILE_SEED_ROUTE].includes(raw.trim())) return;
     if (path === RUNNER_SMOKE_PATH && raw.trim() === RUNNER_SMOKE_ROUTE) return;
     lineProblems(raw, problems, path);
   };

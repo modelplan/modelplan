@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
+import { nameHTML } from '../label.js';
 import { teModelWords } from '../../../strings/te/models.js';
 import { compare } from '../overlays/comparison.js';
+import { providerHistoryNotice } from '../usage-data.js';
 import { modelMap } from '../models.js';
 import type { ModelsPage } from '../page.js';
 import { pageHeading } from '../page.js';
@@ -19,16 +21,15 @@ export function createModelsPage(): ModelsPage {
         return { top: '', lower: c.pages.list[0].render(c, v)?.lower ?? '', labels: '', showsFailed: true,
           heading: pageHeading(c, v), header: marker => marker };
       }
-      const map = modelMap([...v.models], v.modelKey, v.preview, wireframe, v.appearance.locale);
+      const map = modelMap([...v.models], v.modelKey, v.preview, wireframe, v.appearance.locale, v.models.length ? undefined : providerHistoryNotice(v.model?.data, v.selected, v.appearance.locale));
       const key = v.modelKey;
       const unscored = !!key && key.model.efforts.length === 0;
-      const lower = !key ? '' : !unscored ? compare(c, key, true) :
-        `<h2>${html(key.model.name)}</h2><p>${html(words.noScores)}</p>`;
-      const hint = unscored || !map.hint ? '' : `${map.fallback ? '<span aria-hidden="true"> · </span>' : ''}<small>${map.hint}</small>`;
+      const lower = !key ? '' : !unscored ? compare(c, key, true, map.hint) :
+        `<h2>${nameHTML(key.model.name)}</h2><p>${html(words.noScores)}</p>`;
       return {
         top: map.html, lower, labels: '', showsFailed: true,
         heading: pageHeading(c, v, map.wireframe ? words.view3D : undefined),
-        header: marker => `<span class="te-map-header">${map.legend ? `<small>${map.legend}</small>` : ''}${hint}</span>${marker}`,
+        header: marker => `<span class="te-map-header">${map.legend ? `<small>${map.legend}</small>` : ''}</span>${marker}`,
       };
     },
     onReselect() { wireframe = !wireframe; },

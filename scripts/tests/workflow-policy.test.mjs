@@ -4,17 +4,59 @@ import test from "node:test";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import { fileURLToPath } from "node:url";
 import { reviewerCredentialProblems, TRAIN_MAC_CLAUSE, TRAIN_CONCURRENCY, TRAIN_ON, MERGE_GATES_PATH, MERGE_GATES_ROUTE, mergeGatesProblems, ALLOWED_ROUTES, GUI_LEND_GUARD, MAC_COMPILE_HOSTED_IF, MAC_COMPILE_IF, MAC_COMPILE_PATH, MAC_COMPILE_ROUTE, MAC_COMPILE_TRIGGER_PATH, NONGUI_JOBS, RUNNER_SMOKE_IF, RUNNER_SMOKE_PATH, RUNNER_SMOKE_ROUTE, runnerSmokeProblems, TRUSTED_MAC_ROUTE, draftGuardProblems, guiGuardProblems, isWorkflowFile, macCompileProblems, macCompileTriggerProblems, macConcurrencyProblems, macPathGateProblems, nonPrFilterProblems, parseWorkflowYaml, prCancelProblems, runnerSmokeNameLeakProblems, workflowProblems, macCompileAppProblems } from "../workflow-policy.mjs";
 import { stepRunHash, stepTimeoutProblems, stepsNeedingTimeout } from "../workflow-policy.mjs";
+import { AUTO_MERGE_PATH, GATES_APP_SECRETS, jobIfText } from "../workflow-policy.mjs";
 import { MACOS_RELEASE_PATH, RELEASE_ENVIRONMENTS, macosReleaseProblems, DESKTOP_PATH, desktopOwnerTestProblems } from "../workflow-policy.mjs";
 import { trainOkProblems } from "../workflow-policy.mjs";
 import { TRAIN_FALLBACK_IF, TRAIN_FALLBACK_ROUTE, TRUSTED_MAC_PATH, trainFallbackProblems, trustedMacCaptureProblems, trustedMacPinProblems } from "../workflow-policy.mjs";
+import { compileResult } from "../mac-compile/result.mjs";
+import { compileRunProblem, GATES_APP_BOT } from "../pr-review/sol.mjs";
 import { spawnSync } from "node:child_process";
 import { FALLBACK_LEGS } from "../train/fallback.mjs";
+import { SHARED_MAC_LEGS } from "../train/shared-mac.mjs";
 
 // PyYAML is optional locally and on hosted images; repo-checks installs it and sets MODELPLAN_REQUIRE_YAML=1, where an
 // unavailable parser is itself a failure. The structural (parsed) assertions run only when it is present.
 const HAVE_YAML = !parseWorkflowYaml("a: 1").unavailable;
+
+test("train perf retries a reset during npm ci once and fails closed otherwise", { skip: !HAVE_YAML }, (t) => {
+  const workflow = parseWorkflowYaml(fs.readFileSync(new URL(TRUSTED_MAC_PATH, new URL("../../", import.meta.url)), "utf8"));
+  const step = workflow.doc.jobs.perf.steps.find((item) => item.name === "Build the official cockpit and its pins");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "train-perf-install-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir, "perf-isolated"));
+  fs.writeFileSync(path.join(dir, "npm"), String.raw`#!/bin/bash
+printf '%s\n' "$*" >> "$CALLS"
+if [ "$1" = ci ] && [ ! -f "$CALLS.first" ]; then
+  touch "$CALLS.first"
+  echo "npm error code $FIRST_ERROR" >&2
+  exit 1
+fi
+if [ "$1" = ci ] && [ -n "$SECOND_ERROR" ]; then
+  echo "npm error code $SECOND_ERROR" >&2
+  exit 17
+fi
+`, { mode: 0o755 });
+  fs.writeFileSync(path.join(dir, "python3"), '#!/bin/bash\nprintf "%s\\n" "$*" >> "$CALLS"\n', { mode: 0o755 });
+  const install = "ci --prefix desktop/cockpit --ignore-scripts";
+  const build = ["run build --prefix desktop/cockpit", "run build:official --prefix desktop/cockpit",
+    "desktop/native/ModelPlanCockpitWeb/check-bundle-pins.py"];
+  for (const { first, second, status, expected } of [
+    { first: "ECONNRESET", second: "", status: 0, expected: [install, install, ...build] },
+    { first: "ECONNRESET", second: "ECONNRESET", status: 17, expected: [install, install] },
+    { first: "EUSAGE", second: "", status: 1, expected: [install] },
+  ]) {
+    const calls = path.join(dir, `calls-${first}-${second}`);
+    const result = spawnSync("bash", ["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step.run], {
+      cwd: dir, encoding: "utf8",
+      env: { PATH: `${dir}:${process.env.PATH}`, RUNNER_TEMP: dir, CALLS: calls, FIRST_ERROR: first, SECOND_ERROR: second },
+    });
+    assert.equal(result.status, status, result.stdout + result.stderr);
+    assert.deepEqual(fs.readFileSync(calls, "utf8").trim().split("\n"), expected);
+  }
+});
 
 test("trusted Mac route is confined to the reviewed reusable workflow path", () => {
   const text = `jobs:\n  check:\n    ${TRUSTED_MAC_ROUTE}\n`;
@@ -81,6 +123,33 @@ test("both workflow extensions are checked", () => {
   assert.ok(isWorkflowFile(".github/workflows/ci.yaml"));
   assert.ok(!isWorkflowFile(".github/workflows/nested/ci.yml"));
   assert.ok(!isWorkflowFile(".github/workflows/README.md"));
+});
+
+test("composite action run steps have a shell and use runner schema keys", { skip: !HAVE_YAML }, () => {
+  // https://github.com/actions/runner/blob/main/src/Runner.Worker/action_yaml.json#L120-L138
+  const runKeys = new Set(["name", "id", "if", "run", "env", "continue-on-error", "working-directory", "shell"]);
+  const root = fileURLToPath(new URL("../../", import.meta.url));
+  const files = spawnSync("git", ["ls-files", "-z", "--", ":(glob)**/action.yml", ":(glob)**/action.yaml"], {
+    cwd: root, encoding: "utf8",
+  });
+  assert.equal(files.status, 0, files.error?.message ?? files.stderr);
+  const problems = [];
+  for (const file of files.stdout.split("\0").filter(Boolean)) {
+    const parsed = parseWorkflowYaml(fs.readFileSync(path.join(root, file), "utf8"));
+    assert.ok(parsed.doc, `${file}: ${parsed.error ?? "expected action metadata"}`);
+    const { runs } = parsed.doc;
+    if (runs?.using?.toLowerCase() !== "composite") continue;
+    assert.ok(Array.isArray(runs.steps), `${file}: expected composite steps`);
+    for (const [index, step] of runs.steps.entries()) {
+      if (!Object.hasOwn(step, "run")) continue;
+      const label = `${file}: step ${index + 1}${step.name ? ` (${step.name})` : ""}`;
+      if (typeof step.shell !== "string" || !step.shell.trim()) problems.push(`${label}: missing or empty shell`);
+      for (const key of Object.keys(step)) {
+        if (!runKeys.has(key)) problems.push(`${label}: unexpected key ${key}`);
+      }
+    }
+  }
+  assert.deepEqual(problems, []);
 });
 
 test("macOS workflows on pull_request/push cancel superseded PR heads but never main or release runs", () => {
@@ -434,8 +503,20 @@ test("D169: desktop.yml starts GUI legs only on dispatch, in the merge queue and
   const queue = job("queue-scope");
   assert.ok(queue.indexOf('echo "gui=true"') > 0 && queue.indexOf('echo "gui=true"') < queue.indexOf("rev-list --parents"));
   assert.match(queue, /gui: \$\{\{ steps\.scope\.outputs\.gui \}\}/);
-  // The nightly runs only the GUI legs: every other job skips the schedule.
-  for (const name of ["native-partition", "cockpit-pins", "cockpit-spi-tests", "app-smoke", "native-headless"])
+  // The nightly also runs the WP-17 budget check in the hosted Linux partition job.
+  const partition = job("native-partition");
+  assert.doesNotMatch(partition, /github\.event_name != 'schedule'/);
+  assert.match(partition, /runs-on: ubuntu-latest/);
+  assert.match(partition, /Check the Linux reader and engine budgets\n        if: github\.event_name == 'schedule'/);
+  const macReader = fs.readFileSync(new URL("../../.github/workflows/reader-perf-macos.yml", import.meta.url), "utf8");
+  assert.match(macReader, /schedule:\n    - cron: "23 9 \* \* \*"/);
+  assert.match(macReader, /workflow_dispatch:/);
+  assert.match(macReader, /runs-on: macos-15/);
+  assert.match(macReader, /timeout-minutes: 50/);
+  assert.match(macReader, /persist-credentials: false/);
+  assert.match(macReader, /reader_perf\.py --dir/);
+  assert.doesNotMatch(macReader, /--report-only|secrets\./);
+  for (const name of ["cockpit-pins", "cockpit-spi-tests", "app-smoke", "native-headless"])
     assert.match(job(name), /github\.event_name != 'schedule'/, name);
 
   // Execute the selection step against stubs.
@@ -489,7 +570,8 @@ test("D169: desktop.yml starts GUI legs only on dispatch, in the merge queue and
     assert.equal(night(runs(self, ok5), { JOBS_5: jobs(["native (macos-latest) / native-headless (macos-latest)", "success"]) }), "run=true classes=full", "a non-GUI task is not a GUI pass");
     // An older GUI pass still counts when a newer skipped success sits next to it.
     assert.equal(night(runs(self, ok5, { id: 6, status: "completed", conclusion: "success" }), { JOBS_5: guiSkipped, JOBS_6: guiPassed }), "run=false classes=full");
-    assert.equal(night(runs(self, { id: 5, status: "completed", conclusion: "failure" })), "run=true classes=full", "a failed nightly is retried");
+    assert.equal(night(runs(self, a), { JOBS_4: guiPassed }), "run=false classes=full", "a Linux budget failure does not invalidate a passed GUI leg");
+    assert.equal(night(runs(self, a), { JOBS_4: guiSkipped }), "run=true classes=full", "an unsuccessful GUI leg is retried");
     // glm-866-2: an earlier nightly still queued or running at the same head already holds the GUI Mac for it.
     for (const status of ["queued", "in_progress", "waiting"])
       assert.equal(night(runs(self, { id: 5, status, conclusion: null })), "run=false classes=full", status);
@@ -571,7 +653,7 @@ test("D481: a pr+sha dispatch is the PR GUI leg: exact head on its own branch, m
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("the compile runner is confined to mac-compile.yml, started only through workflow_run/dispatch (main's definition)", () => {
+test("the compile runner is confined to main's mac-compile.yml trigger, dispatch and nightly", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/mac-compile.yml", import.meta.url), "utf8");
   assert.deepEqual(workflowProblems(text, MAC_COMPILE_PATH), []);
   // the gate names the checks that keep fork, stale and non-owner runs off the Macs
@@ -584,13 +666,18 @@ test("the compile runner is confined to mac-compile.yml, started only through wo
     [MAC_COMPILE_IF, MAC_COMPILE_IF.replace(" && github.event.workflow_run.head_repository.full_name == github.repository", "")], // forks admitted
     [MAC_COMPILE_IF, MAC_COMPILE_IF.replace(" && github.ref == 'refs/heads/main'", "")],                                         // a branch's copy
     ["on:\n  workflow_run:\n", "on:\n  pull_request:\n  workflow_run:\n"],                                                       // the PR's own copy
+    ['    - cron: "17 8 * * *"', '    - cron: "17 18 * * *"'], // a different schedule
+    [MAC_COMPILE_IF, MAC_COMPILE_IF.replace(" && github.event.schedule == '17 8 * * *'", "")], // any schedule
     ["    workflows: [mac-compile trigger]\n", "    workflows: [ci]\n"],                                                         // another workflow
     ["permissions:\n  contents: read\n#", "permissions:\n  contents: write\n#"],                                                 // write token
     ["      statuses: write\n", "      statuses: write\n      pull-requests: write\n"],                                         // more write scopes
     ["      statuses: write\n    steps:\n", "      statuses: write\n    steps:\n      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683\n        with:\n          persist-credentials: false\n"], // writer runs code
-    ["    permissions:\n      contents: read\n    steps:\n      - name: Check out main's", "    permissions:\n      contents: read\n      statuses: write\n    steps:\n      - name: Check out main's"], // Mac job writes
+    ["      actions: read\n    steps:\n      - uses: actions/setup-node@", "      actions: read\n      statuses: write\n    steps:\n      - uses: actions/setup-node@"], // Mac job writes
     ["          path: pr\n          persist-credentials: false\n", "          path: pr\n"],                                         // persisted credentials
     ["          PR: ${{ needs.plan.outputs.pr }}\n", "          PR: ${{ needs.plan.outputs.pr }}\n          T: ${{ secrets.X }}\n"], // a secret
+    ["slot: [modelplan-compile-slot-1, modelplan-compile-slot-2]", "slot: [modelplan-mac-gui]"],                                    // another runner
+    ['modelplan-compile, "${{ matrix.slot }}"]', '"${{ matrix.slot }}"]'],                                                        // outside the compile pool
+    ["needs.plan.outputs.plan != '' && github.repository", "true && github.repository"],                                          // seed gate changed
     ["  compile:\n", "  compile2:\n    needs: plan\n    " + MAC_COMPILE_IF + "\n    " + MAC_COMPILE_ROUTE + "\n    steps: []\n  compile:\n"], // a second Mac job
   ];
   for (const [from, to] of bad) {
@@ -623,13 +710,63 @@ test("compile-report-403: the report job mints the gates App token in the merge-
   const tok = "GH_TOKEN: ${{ steps.gates_app.outputs.token || github.token }}";
   const byOwnership = [
     text.replace("  compile:\n    needs: plan\n", "  compile:\n    needs: plan\n    env: { T: ${{steps.gates_app.outputs.token}} }\n"),
-    text.replace("          PR: ${{ needs.plan.outputs.pr }}\n", "          PR: ${{ needs.plan.outputs.pr }}\n          K: ${{secrets.GATES_APP_PRIVATE_KEY}}\n"),
+    text.replace("          SHA: ${{ needs.plan.outputs.sha }}\n", "          SHA: ${{ needs.plan.outputs.sha }}\n          K: ${{secrets.GATES_APP_PRIVATE_KEY}}\n"),
     text.replace("          private-key: ${{ secrets.GATES_APP_PRIVATE_KEY }}\n", "          private-key: ${{ secrets.GATES_APP_PRIVATE_KEY }}\n          owner: x\n"),
     text.replace("      - id: gates_app\n", "      - id: other\n"),
-    text.replace("          PR: ${{ needs.plan.outputs.pr }}\n", "          PR: ${{ needs.plan.outputs.pr }}\n          K: ${{ secrets['GATES_APP_PRIVATE_KEY'] }}\n"),
+    text.replace("          SHA: ${{ needs.plan.outputs.sha }}\n", "          SHA: ${{ needs.plan.outputs.sha }}\n          K: ${{ secrets['GATES_APP_PRIVATE_KEY'] }}\n"),
   ];
   for (const v of byOwnership) assert.ok(macCompileProblems(v).length > 0 && workflowProblems(v, MAC_COMPILE_PATH).length > 0, v.slice(0, 60));
   if (HAVE_YAML) assert.deepEqual(macCompileAppProblems(parseWorkflowYaml(text).doc), []);
+});
+
+test("#1525: the gates App input exemption belongs to the parsed step with mapping", () => {
+  const report = {
+    environment: "merge-gates",
+    steps: [{ id: "gates_app", uses: `actions/create-github-app-token@${"a".repeat(40)}`, with: GATES_APP_SECRETS }],
+  };
+  assert.deepEqual(macCompileAppProblems({ jobs: { report } }), []);
+  const displayName = { ...report, name: GATES_APP_SECRETS["app-id"] };
+  assert.ok(macCompileAppProblems({ jobs: { report: displayName } }).includes("mac-compile.yml may not use secrets"));
+});
+
+test("macrevb-1904-1: source policy checks multiline secret expressions outside the pinned step", () => {
+  const canonical = fs.readFileSync(new URL("../../" + MAC_COMPILE_PATH, import.meta.url), "utf8");
+  assert.deepEqual(workflowProblems(canonical, MAC_COMPILE_PATH), []);
+  const fixture = canonical.replace(
+    /actions\/create-github-app-token@[0-9a-f]{40}/,
+    "actions/create-github-app-token@" + "a".repeat(40),
+  );
+  const slot = "  compile:\n";
+  for (const value of [
+    "${{\n        secrets.SYNTHETIC_TEST }}",
+    ">-\n      ${{\n      secrets [ 'SYNTHETIC_TEST' ]\n      }}",
+    "|-\n      ${{\n      SECRETS.SYNTHETIC_TEST\n      }}",
+    '"${{\n      secrets.SYNTHETIC_TEST }}"',
+  ]) {
+    const candidate = fixture.replace(slot, "  compile:\n    name: " + value + "\n");
+    if (HAVE_YAML) assert.ok(parseWorkflowYaml(candidate).doc);
+    assert.ok(workflowProblems(candidate, MAC_COMPILE_PATH).includes("mac-compile.yml may not use secrets"), value);
+  }
+});
+
+test("macrevb-1904-2: source policy excludes a block-scalar header comment from the job guard", () => {
+  const canonical = fs.readFileSync(new URL("../../" + AUTO_MERGE_PATH, import.meta.url), "utf8");
+  const harmless = canonical.replace("    if: >-\n", "    if: >- # synthetic note\n");
+  assert.notEqual(harmless, canonical);
+  assert.deepEqual(workflowProblems(harmless, AUTO_MERGE_PATH), []);
+  const required = canonical.match(/github\.event\.workflow_run\.event != '[^']+'/)[0];
+  const candidate = canonical.replace(required, "true").replace("    if: >-\n", "    if: >- # " + required + "\n");
+  if (HAVE_YAML) assert.ok(parseWorkflowYaml(candidate).doc);
+  assert.ok(workflowProblems(candidate, AUTO_MERGE_PATH).some((p) => p.includes("job condition must keep " + required)));
+});
+
+test("#1519: the job if text fallback ignores plain scalar comments and keeps block content", () => {
+  const followingKey = "    steps:";
+  assert.equal(jobIfText(["    if: inputs.ready && # note", "      inputs.enabled # another note", followingKey]),
+    "    if: inputs.ready &&\n      inputs.enabled");
+  const block = ["    if: >- # folded", "      inputs.ready &&", "      # block content", "", "      inputs.enabled # also content"];
+  assert.equal(jobIfText([...block, followingKey]), ["    if: >-", ...block.slice(1)].join("\n"));
+  assert.equal(jobIfText(["    if: inputs.ref == 'topic#1' # note", followingKey]), "    if: inputs.ref == 'topic#1'");
 });
 
 // D578: a cold seed build outruns the 70 minute PR cap, so only seed runs of the owner job get 180.
@@ -640,28 +777,36 @@ test("D578: the owner compile job caps seed runs at 180 minutes and PR compiles 
   assert.ok(limits.includes("75"));
 });
 
-// D486 (owner 2026-11-28): the hosted overflow pool of mac-compile.yml.
+// D486 (owner 2026-11-28): the hosted compile pool of mac-compile.yml.
 test("D486: compile-hosted runs the owner job's steps on macos-15 with no seed, gated like the owner job, one status job for both", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/mac-compile.yml", import.meta.url), "utf8");
   const job = (name) => new RegExp(`^  ${name}:\\n((?:(?:    .*)?\\n)+)`, "m").exec(text)?.[1] ?? "";
   const owner = job("compile"), hosted = job("compile-hosted");
   assert.ok(owner.includes("    " + MAC_COMPILE_IF + "\n") && hosted.includes("    " + MAC_COMPILE_HOSTED_IF + "\n"));
-  assert.equal(MAC_COMPILE_HOSTED_IF, MAC_COMPILE_IF.replace("pool == 'owner'", "pool == 'hosted'"), "same gate, other pool");
+  assert.equal(MAC_COMPILE_HOSTED_IF, MAC_COMPILE_IF.replace("pool == 'owner'", "pool == 'hosted'")
+    .replace(/ \|\| \(github\.event_name == 'schedule'[^)]*\)/, ""), "same PR gate, other pool, with the nightly excluded");
   assert.match(owner, /\n    runs-on: \[self-hosted, macOS, ARM64, modelplan-compile\]\n(?:    #.*\n)*    timeout-minutes: \$\{\{ needs\.plan\.outputs\.seed == 'true' && 180 \|\| 70 \}\}\n/, "owner cap 70 for PR compiles (above the 49.5-minute #1289 compile), 180 for a cold seed build (D578)");
   assert.match(hosted, /\n    runs-on: macos-15\n(?:    #.*\n)*    timeout-minutes: 75\n/, "hosted cold build cap 75");
-  // The steps are the owner job's, except that the hosted one reads no seed and writes none.
-  const steps = (j) => j.slice(j.indexOf("    steps:\n")).split("\n").filter((l) => !/^\s*#/.test(l));
-  const diff = (a, b) => a.filter((l, i) => l !== b[i]);
-  const o = steps(owner), h = steps(hosted);
-  assert.equal(o.length, h.length);
-  assert.deepEqual(diff(o, h).map((l) => l.trim()), ["SEED_WRITE: ${{ needs.plan.outputs.seed == 'true' && '1' || '0' }}", "export SEED_ROOT=$HOME/mac-compile-seed/${RUNNER_NAME:-runner}"]);
-  assert.deepEqual(diff(h, o).map((l) => l.trim()), ['SEED_WRITE: "0"', "export SEED_ROOT="]);
+  // The two jobs compile the same plan and exact SHA. Only the owner job has a seed guard and on-disk seed.
+  for (const block of [owner, hosted]) {
+    assert.match(block, /swift --version/);
+    assert.match(block, /run\.sh" "\$RUNNER_TEMP\/mac-compile-plan\.tsv" "\$root" "\$SHA"/);
+    assert.match(block, /git rev-parse HEAD\)" = "\$SHA"/);
+  }
+  assert.match(owner, /seed-renew\.mjs" build bash/);
+  assert.match(owner, /export SEED_ROOT=\$HOME\/mac-compile-seed/);
+  assert.match(hosted, /SEED_WRITE: "0"/);
+  assert.match(hosted, /export SEED_ROOT=\n/);
   assert.doesNotMatch(hosted, /mac-compile-seed|secrets\.|write/);
-  // The pool input, validated in the plan job; a seed is owner-only; workflow_run is always owner.
+  // The pool input, validated in the plan job; a seed is owner-only; dispatch chooses owner or hosted.
   assert.match(text, /\n      pool:\n        description: .*\n        type: choice\n        options: \[owner, hosted\]\n        default: owner\n/);
   assert.match(text, /\n          POOL: \$\{\{ github\.event_name == 'workflow_dispatch' && inputs\.pool \|\| 'owner' \}\}\n/);
-  // A hosted run has its own concurrency group, so it never cancels the owner run it overflows.
-  assert.match(text, /group: mac-compile-.*inputs\.pool == 'hosted' && format\('\{0\}-hosted', inputs\.pr\) \|\| inputs\.pr/);
+  const group = /^  group: mac-compile-.*$/m.exec(text)[0];
+  // Per-slot seeds take a unique run group (their jobs serialise by slot); the single seed job keeps the 'seed' group.
+  assert.match(group, /inputs\.seed && \(vars\.MAC_CI_SEED_SLOTS == 'on' && github\.run_id \|\| 'seed'\) \|\| .*format\('head-\{0\}', inputs\.sha\)/);
+  assert.match(group, /workflow_run\.head_sha/);
+  assert.doesNotMatch(group, /inputs\.pool/);
+  assert.match(text, /^  cancel-in-progress: false$/m);
   // The run title does not depend on the pool (the gate and pr-review-sol.yml bind either run alike).
   assert.doesNotMatch(/^run-name: .*$/m.exec(text)[0], /pool/);
   const report = job("report");
@@ -680,126 +825,160 @@ test("D486: compile-hosted runs the owner job's steps on macos-15 with no seed, 
   }
 });
 
-// The report step with a stub gh (D486, macrev2-1234-1). The stub serves the head's combined status from $STATUS
-// (shared by every report process, as GitHub's is), the mac-compile run list from $RUNS, applies the -q filter with jq,
-// and logs each post. A status read takes its snapshot at once and, when $HOLD is set, answers only once $HOLD exists:
-// that is the window in which the other pool posts.
-const REPORT_GH = `#!/bin/bash
-shift; url=$1; shift; q=.; st=; tu=
-while [ $# -gt 0 ]; do case $1 in -q) q=$2; shift 2;; -f) case $2 in state=*) st=\${2#state=};; target_url=*) tu=\${2#target_url=};; esac; shift 2;; *) shift;; esac; done
-case $url in
-  */commits/*/status) [ -z "\${READ_FAIL:-}" ] || exit 1; snap=$(cat "$STATUS" 2>/dev/null || echo '{"statuses":[]}'); : > "$STATUS.read.$POOL"
-    if [ -n "\${HOLD:-}" ]; then while [ ! -e "$HOLD" ]; do sleep 0.02; done; fi; jq -r "$q" <<<"$snap";;
-  */actions/workflows/*/runs*) [ -z "\${RUNS_FAIL:-}" ] || exit 1; jq -r "$q" "$RUNS";;
-  */statuses/*) printf '{"statuses":[{"context":"mac-compile","state":"%s","target_url":"%s"}]}' "$st" "$tu" > "$STATUS"; echo "$POOL $st" >> "$STATUS.log";;
-  *) exit 1;;
-esac
-`;
-function reportHarness() {
+test("D486: report posts every success; a failure only with no success and no other unfinished or passed run for the head", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/mac-compile.yml", import.meta.url), "utf8");
   const sh = /^  report:\n(?:    .*\n)*?        run: \|\n((?:          .*\n|\n)+)/m.exec(text)[1].replace(/^          /gm, "");
-  assert.doesNotMatch(sh, /\$\{\{/, "no expression is interpolated into the script");
-  const dir = fs.mkdtempSync("/tmp/d486-report-");
-  fs.writeFileSync(`${dir}/gh`, REPORT_GH, { mode: 0o755 });
-  const sha = "d".repeat(40);
-  // run ids: owner 101, hosted 202, both for PR #9 at sha
-  const runs = (owner, hosted) => fs.writeFileSync(`${dir}/runs.json`, JSON.stringify({ workflow_runs: [
-    { id: 101, display_title: `mac-compile ${sha}`, ...owner }, { id: 202, display_title: `mac-compile PR #9 @ ${sha}`, ...hosted },
-    { id: 303, display_title: `mac-compile ${"e".repeat(40)}`, status: "in_progress", conclusion: null }] }));
-  const env = (pool, result, extra = {}) => ({ PATH: `${dir}:${process.env.PATH}`, REPO: "o/r", SHA: sha, PR: "9", RUN_ID: pool === "owner" ? "101" : "202",
-    URL: `run-${pool}`, POOL: pool, RESULT: result, STATUS: `${dir}/status.json`, RUNS: `${dir}/runs.json`, ...extra });
-  const reset = () => { for (const f of fs.readdirSync(dir)) if (f.startsWith("status")) fs.rmSync(`${dir}/${f}`); };
-  const final = () => fs.existsSync(`${dir}/status.json`) ? JSON.parse(fs.readFileSync(`${dir}/status.json`, "utf8")).statuses[0] : null;
-  const posts = () => fs.existsSync(`${dir}/status.json.log`) ? fs.readFileSync(`${dir}/status.json.log`, "utf8").trim().split("\n") : [];
-  return { sh, dir, runs, env, reset, final, posts };
-}
-
-test("D486: report posts every success; a failure only with no success and no other unfinished or passed run for the head", () => {
-  const h = reportHarness();
-  const go = (pool, result, { cur, owner = { status: "completed", conclusion: "failure" }, hosted = { status: "completed", conclusion: "failure" }, ...extra } = {}) => {
-    h.reset(); h.runs(owner, hosted);
-    if (cur) fs.writeFileSync(`${h.dir}/status.json`, JSON.stringify({ statuses: [{ context: "mac-compile", state: cur, target_url: "earlier" }] }));
-    const r = spawnSync("bash", ["-c", h.sh], { env: h.env(pool, result, extra) });
-    assert.equal(r.status, 0, r.stderr.toString());
-    return h.posts()[0]?.split(" ")[1] ?? "none";
-  };
+  assert.doesNotMatch(sh, /\$\{\{/);
+  const dir = fs.mkdtempSync("/tmp/mac-compile-report-");
+  fs.writeFileSync(`${dir}/gh`, `#!/bin/bash
+case "$*" in
+  *"/commits/"*"/statuses?"*)
+    case "$CURRENT" in
+      "") ;;
+      unread) echo 'status API unavailable' >&2; exit 1;;
+      partial) echo "https://github.com/o/r/actions/runs/11"; echo 'status API unavailable' >&2; exit 1;;
+      403-then-success) printf '%s\\n' "https://github.com/o/r/actions/runs/"{10,11};;
+      *) echo "https://github.com/o/r/actions/runs/10";;
+    esac
+    ;;
+  *"/actions/runs/10"|*"/actions/runs/11")
+    event=workflow_dispatch
+    title=$CURRENT
+    case "$CURRENT:$*" in
+      *"/11") event=workflow_run; title="mac-compile $SHA";;
+      404:*) echo 'gh: Not Found (HTTP 404)' >&2; exit 1;;
+      403:*|403-then-success:*) echo 'gh: Forbidden (HTTP 403)' >&2; exit 1;;
+      malformed:*) echo '<invalid>'; exit 0;;
+    esac
+    jq -n --arg event "$event" --arg title "$title" '{repository:{full_name:"o/r"},path:".github/workflows/mac-compile.yml",head_branch:"main",
+      status:"completed",conclusion:"success",event:$event,display_title:$title}';;
+  *"/statuses/"*) printf '%s\\n' "$@" > "$POST";;
+  *) exit 1;;
+esac
+`, { mode: 0o755 });
   try {
-    assert.equal(go("hosted", "success"), "success");
-    assert.equal(go("hosted", "failure"), "failure", "the other run finished with a failure: post");
-    assert.equal(go("owner", "cancelled"), "failure", "a job past its time cap (70/75 minutes) is a failure");
-    assert.equal(go("hosted", "skipped"), "success");
-    assert.equal(go("hosted", "success", { cur: "success" }), "success", "success always posts");
-    assert.equal(go("hosted", "success", { cur: "failure" }), "success", "a success replaces the other pool's failure");
-    assert.equal(go("hosted", "failure", { cur: "success" }), "none", "the other pool's success stays");
-    assert.equal(go("hosted", "failure", { cur: "failure" }), "failure");
-    assert.equal(go("hosted", "failure", { owner: { status: "queued", conclusion: null } }), "none", "the owner run still decides");
-    assert.equal(go("hosted", "failure", { owner: { status: "in_progress", conclusion: null } }), "none");
-    assert.equal(go("owner", "failure", { hosted: { status: "completed", conclusion: "success" } }), "none", "the other run passed");
-    assert.equal(go("owner", "failure", { hosted: { status: "completed", conclusion: "cancelled" } }), "failure");
-    assert.equal(go("owner", "failure", { owner: { status: "in_progress", conclusion: null } }), "failure", "its own run (still running) does not count");
-    assert.equal(go("hosted", "failure", { READ_FAIL: "1" }), "failure", "a failed status read posts the failure");
-    assert.equal(go("hosted", "failure", { RUNS_FAIL: "1" }), "failure", "a failed run list posts the failure");
-  } finally { fs.rmSync(h.dir, { recursive: true, force: true }); }
-});
-
-// macrev2-1234-1 acceptance: both report steps read the empty status before either writes, in both write orders; once the
-// success has posted, the status stays success and points to the successful run.
-test("D486: concurrent reports of the two pools never leave a failure over the other pool's success", async () => {
-  const h = reportHarness();
-  const { spawn } = await import("node:child_process");
-  const run = (pool, result, extra = {}) => new Promise((ok) => {
-    const c = spawn("bash", ["-c", h.sh], { env: h.env(pool, result, extra) });
-    let err = ""; c.stderr.on("data", (d) => (err += d)); c.on("close", (code) => ok({ code, err }));
-  });
-  const until = async (f) => { for (let i = 0; i < 500 && !fs.existsSync(f); i++) await new Promise((ok) => setTimeout(ok, 10)); assert.ok(fs.existsSync(f), f); };
-  const unfinished = { status: "in_progress", conclusion: null };
-  try {
-    for (const [ok, bad] of [["hosted", "owner"], ["owner", "hosted"]]) {
-      // order 1: the failing pool reads the empty status, the passing pool posts, then the failing pool goes on
-      h.reset(); h.runs(unfinished, unfinished);
-      const hold = `${h.dir}/status.hold`;
-      const failing = run(bad, "failure", { HOLD: hold });
-      await until(`${h.dir}/status.json.read.${bad}`);
-      const passing = await run(ok, "success");
-      assert.equal(passing.code, 0, passing.err);
-      fs.writeFileSync(hold, "");
-      assert.equal((await failing).code, 0);
-      assert.deepEqual(h.final(), { context: "mac-compile", state: "success", target_url: `run-${ok}` }, `order 1, ${ok} passes: ${h.posts()}`);
-      // order 2: the failing pool runs its whole report first, then the passing pool posts
-      h.reset(); h.runs(unfinished, unfinished);
-      assert.equal((await run(bad, "failure")).code, 0);
-      assert.equal((await run(ok, "success")).code, 0);
-      assert.deepEqual(h.final(), { context: "mac-compile", state: "success", target_url: `run-${ok}` }, `order 2, ${ok} passes: ${h.posts()}`);
-      assert.deepEqual(h.posts(), [`${ok} success`], "the failure posted nothing");
+    const statusWarning = /::warning::Could not list prior mac-compile statuses/;
+    const runWarning = /::warning::Could not verify prior mac-compile run 10/;
+    for (const [result, current, state, warning] of [
+      ["success", "", "success"], ["skipped", "", "success"], ["failure", "", "failure"],
+      ["cancelled", "", "failure"], ["failure", "mac-compile PR #9", "failure"],
+      ["failure", `mac-compile PR #9 @ ${"d".repeat(40)}`, ""],
+      ["failure", "unread", "failure", statusWarning], ["failure", "partial", "", statusWarning],
+      // macrev2-1947-6: a deleted earlier run cannot prevent reporting a new failure.
+      ["failure", "404", "failure", runWarning], ["failure", "403", "failure", runWarning],
+      ["failure", "malformed", "failure", runWarning], ["failure", "403-then-success", "", runWarning],
+    ]) {
+      const post = `${dir}/post`; fs.rmSync(post, { force: true });
+      const r = spawnSync("bash", ["-c", sh], { encoding: "utf8",
+        env: { PATH: `${dir}:${process.env.PATH}`, REPO: "o/r", SHA: "d".repeat(40),
+          URL: "run-hosted", PR: "9", POOL: "hosted", RESULT: result, CURRENT: current, POST: post } });
+      assert.equal(r.status, 0, `result ${result}, previous run ${current}: ${r.stderr}`);
+      const args = fs.existsSync(post) ? fs.readFileSync(post, "utf8") : "";
+      assert.equal(/^state=(.*)$/m.exec(args)?.[1] ?? "", state, `result ${result}, previous run ${current}`);
+      if (warning) assert.match(r.stderr, warning);
     }
-    // both pools fail: the later report sees the earlier run finished and posts the failure
-    h.reset(); h.runs({ status: "completed", conclusion: "failure" }, unfinished);
-    assert.equal((await run("hosted", "failure")).code, 0);
-    assert.equal(h.final().state, "failure");
-  } finally { fs.rmSync(h.dir, { recursive: true, force: true }); }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-// The plan step's pool handling, run with stub gh/jq inputs.
+test("D486: concurrent reports of the two pools never leave a failure over the other pool's success", () => {
+  const text = fs.readFileSync(new URL("../../.github/workflows/mac-compile.yml", import.meta.url), "utf8");
+  // For runs identified by SHA, the same workflow lock now covers plan, compile and report in both pools.
+  const group = /^  group: mac-compile-.*$/m.exec(text)[0];
+  assert.match(group, /format\('head-\{0\}', inputs\.sha\)/);
+  assert.match(group, /format\('head-\{0\}', github\.event\.workflow_run\.head_sha\)/);
+  assert.doesNotMatch(group, /inputs\.pool/);
+  assert.match(text, /^  cancel-in-progress: false$/m);
+  assert.match(text, /needs\.plan\.outputs\.already_done != 'true'/);
+});
+
+test("1947: only a dispatch naming the head can compile and give Sol proof", async () => {
+  const text = fs.readFileSync(new URL("../../.github/workflows/mac-compile.yml", import.meta.url), "utf8");
+  const sh = /      - id: pr\n(?:        .*\n)*?        run: \|\n((?:          .*\n|\n)+)/.exec(text)[1].replace(/^          /gm, "");
+  const dir = fs.mkdtempSync("/tmp/mac-compile-proof-");
+  const sha = "c".repeat(40);
+  fs.writeFileSync(`${dir}/gh`, `#!/bin/bash
+case "$*" in
+  *pulls/9) echo '{"state":"open","base":{"ref":"main"},"head":{"sha":"${sha}","repo":{"full_name":"o/r"}},"user":{"id":11829005},"draft":false}';;
+  *statuses*) echo '[]';;
+  *) exit 1;;
+esac
+`, { mode: 0o755 });
+  try {
+    for (const routes of [["workflow_dispatch", "workflow_run"], ["workflow_run", "workflow_dispatch"]]) {
+      const admitted = [];
+      for (const event of routes) {
+        const out = `${dir}/out`; fs.writeFileSync(out, "");
+        const result = spawnSync("bash", ["-c", sh], { env: { PATH: `${dir}:${process.env.PATH}`,
+          GITHUB_OUTPUT: out, REPO: "o/r", EVENT: event, PR: "9", SEED: "false", POOL: "owner",
+          SHA_INPUT: "", RUN_HEAD: sha, ATTEMPT: "1", OVERFLOW: "false" } });
+        if (result.status === 0 && /^sha=/m.test(fs.readFileSync(out, "utf8"))) admitted.push(event);
+      }
+      assert.deepEqual(admitted, ["workflow_run"], routes.join(" then "));
+    }
+    const base = { repository: { full_name: "o/r" }, path: ".github/workflows/mac-compile.yml",
+      head_branch: "main", status: "completed", conclusion: "success", run_attempt: 1 };
+    const runs = {
+      10: { ...base, event: "workflow_dispatch", display_title: "mac-compile PR #9" },
+      11: { ...base, event: "workflow_run", display_title: `mac-compile ${sha}` },
+    };
+    const status = (id, state = "success") => ({ context: "mac-compile", state, creator: GATES_APP_BOT,
+      target_url: `https://github.com/o/r/actions/runs/${id}` });
+    const result = (history, options) => compileResult({
+      all: async (path) => {
+        if (path === "/actions/runs/11/attempts/1/jobs") return [{
+          id: 21, name: "compile", status: "completed", conclusion: "failure", runner_id: 1,
+        }];
+        if (path === "/check-runs/21/annotations") return [];
+        assert.equal(path, `/commits/${sha}/statuses`);
+        return history;
+      },
+      get: async (path) => path.endsWith("/attempts/1") ? { ...base, event: "workflow_run",
+        display_title: `mac-compile ${sha}` } : runs[path.split("/").at(-1)],
+    }, "o/r", sha, 9, options);
+    assert.equal(await result([status(10)]), null, "old SHA-less success cannot suppress the exact run");
+    assert.deepEqual(await result([status(10), status(11)]), status(11), "older exact success still counts");
+    assert.equal(compileRunProblem(runs[11], "o/r", sha, 9), null, "Sol accepts the exact run");
+    assert.notEqual(compileRunProblem(runs[10], "o/r", sha, 9), null);
+    assert.deepEqual(await result([status(11, "failure")]), status(11, "failure"));
+    assert.equal(await result([status(11, "failure")], { retryFailure: true }), null);
+    runs[11] = { ...runs[11], status: "in_progress", conclusion: null, run_attempt: 2 };
+    assert.deepEqual(await result([status(11)], { retryFailure: true, ignoreActive: true }), status(11),
+      "a fresh attempt of the same run cannot erase its previous success");
+    assert.equal((await result([status(11)])).state, "pending", "Sol waits for a genuinely active attempt");
+    runs[11] = { ...runs[11], status: "completed", conclusion: "failure" };
+    assert.deepEqual(await result([status(11, "failure"), status(11)]), status(11), "the completed older attempt still proves success");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("D486: the plan job accepts pool owner or hosted only, and builds a seed on the owner pool only", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/mac-compile.yml", import.meta.url), "utf8");
-  const sh = /      - id: pr\n(?:        .*\n)*?        run: \|\n((?:          .*\n|\n)+?)      # main's plan script/.exec(text)[1].replace(/^          /gm, "");
-  const dir = fs.mkdtempSync("/tmp/d486-plan-");
+  const sh = /      - id: pr\n(?:        .*\n)*?        run: \|\n((?:          .*\n|\n)+)/.exec(text)[1].replace(/^          /gm, "");
+  const dir = fs.mkdtempSync("/tmp/mac-compile-plan-");
   const sha = "c".repeat(40);
-  fs.writeFileSync(`${dir}/gh`, `#!/bin/bash\ncase "$*" in *commits/main*) echo ${sha};; *pulls/*) printf '%s' '{"state":"open","base":{"ref":"main"},"head":{"sha":"${sha}","repo":{"full_name":"o/r"}},"user":{"id":11829005},"draft":false}';; esac\n`, { mode: 0o755 });
+  fs.writeFileSync(`${dir}/gh`, `#!/bin/bash
+case "$*" in
+  *pulls/9) printf '{"state":"open","base":{"ref":"main"},"head":{"sha":"${sha}","repo":{"full_name":"o/r"}},"user":{"id":11829005},"draft":%s}\\n' "\${DRAFT:-false}";;
+  *) exit 1;;
+esac
+`, { mode: 0o755 });
   const go = (env) => {
     const out = `${dir}/out`; fs.writeFileSync(out, "");
-    const r = spawnSync("bash", ["-c", sh], { env: { PATH: `${dir}:${process.env.PATH}`, GITHUB_OUTPUT: out, REPO: "o/r", EVENT: "workflow_dispatch", PR: "9", SEED: "false", SHA_INPUT: "", POOL: "owner", ...env } });
+    const r = spawnSync("bash", ["-c", sh], { env: { PATH: `${dir}:${process.env.PATH}`, GITHUB_OUTPUT: out,
+      REPO: "o/r", EVENT: "workflow_dispatch", PR: "9", SEED: "false", GITHUB_SHA: sha, SHA_INPUT: sha, POOL: "owner",
+      OVERFLOW: "false", ...env } });
     return { status: r.status, out: fs.readFileSync(out, "utf8") };
   };
   try {
-    assert.match(go({}).out, /^pool=owner$/m);
+    assert.match(go({ POOL: "owner" }).out, /^pool=owner$/m);
     assert.match(go({ POOL: "hosted" }).out, /^pool=hosted$/m);
-    assert.match(go({ POOL: "" }).out, /^pool=owner$/m, "workflow_run passes owner; empty is owner");
+    const overflow = { OVERFLOW: "true", POOL: "hosted", SHA_INPUT: sha };
+    assert.equal(go(overflow).status, 0);
+    assert.notEqual(go({ ...overflow, DRAFT: "true" }).status, 0);
+    assert.notEqual(go({ ...overflow, SHA_INPUT: "" }).status, 0);
+    assert.equal(go({ POOL: "hosted", DRAFT: "true" }).status, 0, "explicit owner dispatch can still compile a draft");
     assert.notEqual(go({ POOL: "elsewhere" }).status, 0);
-    assert.match(go({ SEED: "true", PR: "" }).out, /^seed=true$/m);
-    const hostedSeed = go({ SEED: "true", PR: "", POOL: "hosted" });
-    assert.notEqual(hostedSeed.status, 0, "no hosted seed");
-    assert.doesNotMatch(hostedSeed.out, /seed=true/);
+    assert.notEqual(go({ SEED: "true", PR: "", POOL: "hosted" }).status, 0);
+    assert.match(go({ SEED: "true", PR: "" }).out, /^pool=owner\npr=0\nsha=.*\nseed=true$/m);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -1080,7 +1259,7 @@ test("D254 pr-scope reads NUL-separated paths: tab, quote, newline and unicode n
   const text = fs.readFileSync(new URL("../../.github/workflows/desktop.yml", import.meta.url), "utf8");
   const block = text.slice(text.indexOf("\n  pr-scope:\n"));
   const sh = /run: \|\n((?:          .*\n|\n)+)/.exec(block.slice(block.indexOf("- id: scope")))[1].replace(/^          /gm, "");
-  const macPaths = /MAC_PATHS: (.*)\n/.exec(block)[1];
+  const macPaths = /MAC_PATHS: (.*)\n/.exec(text)[1];
   assert.doesNotMatch(text, /tr '\\0' '\\n'/, "no NUL-to-newline conversion of a path list");
   assert.match(text, /gui_test_selection\.py select --nul --changed/, "the GUI selector splits the NUL list itself");
   assert.doesNotMatch(sh, /name-only(?![^\n]*-z)/, "every name-only list is NUL-separated");
@@ -1211,7 +1390,7 @@ test("D488: desktop.yml gui-defer gates the queue's GUI legs and declares the co
   assert.ok(text.indexOf("\n  gui-defer:") > text.indexOf("\n  gui-scope:") && text.indexOf("\n  gui-defer:") < text.indexOf("\n  native:"));
   // The pinned reusable workflow is still the only GUI route.
   const pins = new Set([...text.matchAll(/uses: modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@([0-9a-f]{40})/g)].map((m) => m[1]));
-  assert.deepEqual([...pins], ["cbf9ebc0a2888bc1f9a414ae3ce14ad2668253f7"]);
+  assert.deepEqual([...pins], ["5c32724947418b59d4c0125e120d5f5cb0b4818f"]);
   // Evaluate the GUI jobs' `if` for the queue's cases with a tiny evaluator over the expression's own terms.
   const cond = /\n    if: \$\{\{ (.*) \}\}\n/.exec(job("native"))[1];
   const queueTerm = "(github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true'))";
@@ -1871,6 +2050,16 @@ test("D857: only the pinned, protected-main fallback job can select the non-GUI 
     Object.values(FALLBACK_LEGS).filter((leg) => leg !== "u11-native").sort());
 });
 
+test("main train checks fallback evidence for any non-successful hosted dependency", { skip: !HAVE_YAML }, () => {
+  const text = fs.readFileSync(new URL("../../.github/workflows/train.yml", import.meta.url), "utf8");
+  const selector = parseWorkflowYaml(text).doc.jobs["select-fallback"];
+  assert.ok(selector.needs.includes("plan"));
+  const hostedResults = selector.needs.filter((job) => job !== "plan")
+    .map((job) => `needs.${job}.result != 'success'`).join(" || ");
+  assert.equal(selector.if.replace(/\s+/g, " "),
+    "${{ always() && github.ref_protected && needs.plan.result == 'success' && (" + hostedResults + ") }}");
+});
+
 test("D857: the pinned fallback preserves each hosted workload and admits its source before checkout", { skip: !HAVE_YAML }, () => {
   const read = (path) => parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/" + path, import.meta.url), "utf8")).doc;
   const trusted = read("trusted-mac.yml");
@@ -1895,7 +2084,7 @@ test("D857: the pinned fallback preserves each hosted workload and admits its so
   assert.deepEqual(caller.needs, "select-fallback");
   for (const [key, task] of Object.entries(FALLBACK_LEGS)) {
     const [workflow, job] = key.split(":");
-    assert.ok(plan["select-fallback"].needs.includes("hosted-" + workflow));
+    assert.ok(plan["select-fallback"].needs.includes(SHARED_MAC_LEGS[key]?.job ?? "hosted-" + workflow));
     const hosted = read(workflow + ".yml").jobs[job];
     if (task === "u11-native") {
       assert.equal(hosted.with.os, "macos-15");

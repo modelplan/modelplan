@@ -17,16 +17,25 @@ const dayRateLook = 24 * time.Hour
 // A boundary between nearby samples is interpolated in percentage points only.
 // Endpoint observations define the average; unobserved interior drops are unknown.
 func (w Window) LastDayRunout(now time.Time) *int {
+	rise := w.sampledRise(now, dayRateLook)
+	if rise < recentMinRise {
+		return nil
+	}
+	return projectedRunout(&w, rise/dayRateLook.Hours(), now)
+}
+
+// sampledRise measures usage over a fully covered lookback in the current cycle.
+func (w Window) sampledRise(now time.Time, lookback time.Duration) float64 {
 	if os.Getenv("MODELPLAN_HISTORY") == "off" || w.UsedPercent == nil || w.ResetsAt == nil ||
 		w.ElapsedPercent == nil || w.ResetsInMinutes == nil || w.ResetMode == "rolling" ||
 		w.ObservedAt.IsZero() || w.ObservedAt.After(now) || now.Sub(w.ObservedAt) > recentFresh ||
 		!w.ResetsAt.After(now) || *w.UsedPercent >= 100 {
-		return nil
+		return 0
 	}
 	samples := append([]Sample(nil), w.recent...)
 	samples = append(samples, Sample{At: w.ObservedAt, Used: *w.UsedPercent, ResetsAt: w.ResetsAt})
 	sort.SliceStable(samples, func(i, j int) bool { return samples[i].At.Before(samples[j].At) })
-	boundary := w.ObservedAt.Add(-dayRateLook)
+	boundary := w.ObservedAt.Add(-lookback)
 	var before, after, previous *Sample
 	for i := range samples {
 		sample := &samples[i]
@@ -34,14 +43,14 @@ func (w Window) LastDayRunout(now time.Time) *int {
 			continue
 		}
 		if math.IsNaN(sample.Used) || math.IsInf(sample.Used, 0) || sample.Used < 0 {
-			return nil
+			return 0
 		}
 		if !sample.At.After(boundary) {
 			before, previous = sample, sample
 			continue
 		}
 		if before == nil || sample.Used < previous.Used {
-			return nil
+			return 0
 		}
 		if after == nil {
 			after = sample
@@ -49,26 +58,23 @@ func (w Window) LastDayRunout(now time.Time) *int {
 		previous = sample
 	}
 	if before == nil || after == nil || boundary.Sub(before.At) > time.Hour {
-		return nil
+		return 0
 	}
 	used := before.Used
 	if !before.At.Equal(boundary) {
 		span := after.At.Sub(before.At)
 		if span <= 0 || span > time.Hour || after.Used < used {
-			return nil
+			return 0
 		}
 		used += (after.Used - used) * float64(boundary.Sub(before.At)) / float64(span)
 	}
-	rise := *w.UsedPercent - used
-	if rise < recentMinRise {
-		return nil
-	}
-	return projectedRunout(&w, rise/dayRateLook.Hours(), now)
+	return *w.UsedPercent - used
 }
 
 // RunOutForecast is the window's outlook for a consumer that needs a stable moment rather
 // than a countdown: it is derived from the reading, so it does not move with the clock. A
-// recent rate wins over the cycle average, the same order evalWindow uses for its pace.
+// trusted recent run-out takes precedence for current-pace views. The cycle average
+// can still supply a deadline when the pace label is inside its five-point margin.
 // Both rates come from the account's own percent readings, which the provider counts for the whole
 // account, so use on another machine is already in them; this machine's token log never enters.
 func (w Window) RunOutForecast() *rows.WindowForecast {
@@ -78,22 +84,36 @@ func (w Window) RunOutForecast() *rows.WindowForecast {
 		return nil
 	}
 	out := &rows.WindowForecast{Pace: w.Pace, Basis: "none"}
-	if w.Pace == "exhausted" || w.Pace == "full" || w.UsedPercent == nil || w.ObservedAt.IsZero() {
+	if w.Pace == "exhausted" || w.Pace == "full" {
 		return out
+	}
+	if w.UsedPercent == nil || w.ObservedAt.IsZero() {
+		return nil
+	}
+	recent := w.recentRateExact
+	if recent == 0 && w.RecentPercentPerHour != nil {
+		// An already evaluated report can carry only the displayed rate.
+		recent = *w.RecentPercentPerHour
 	}
 	left := 100 - *w.UsedPercent
 	var minutes float64
-	switch {
-	case w.RunsOutInMinutes != nil && w.RecentPercentPerHour != nil && *w.RecentPercentPerHour > 0:
-		out.Basis, minutes = "recent-rate", left / *w.RecentPercentPerHour * 60
-	case w.Pace == "tight" && w.ResetsAt != nil && w.ProjectedPercent != nil && *w.ProjectedPercent > 100 && *w.UsedPercent > 0:
-		elapsed := float64(w.WindowMinutes) - w.ResetsAt.Sub(w.ObservedAt).Minutes()
-		if elapsed <= 0 {
+	if w.RunsOutInMinutes != nil && recent > 0 {
+		out.Basis, minutes = "recent-rate", left/recent*60
+	} else {
+		// Project the time from the reading's age within the cycle. The public
+		// report's projected percentage is evaluated against the current clock.
+		if w.ProjectedPercent == nil || w.ResetsAt == nil {
+			return nil
+		}
+		length := float64(w.WindowMinutes)
+		elapsed := length - w.ResetsAt.Sub(w.ObservedAt).Minutes()
+		if elapsed <= 0 || (elapsed < length/10 && *w.UsedPercent < 50) {
+			return nil
+		}
+		if *w.UsedPercent <= 0 || *w.UsedPercent <= 100*elapsed/length {
 			return out
 		}
 		out.Basis, minutes = "cycle-average", left*elapsed / *w.UsedPercent
-	default:
-		return out
 	}
 	at := w.ObservedAt.Add(time.Duration(minutes * float64(time.Minute)))
 	if w.ResetsAt != nil && !at.Before(*w.ResetsAt) {

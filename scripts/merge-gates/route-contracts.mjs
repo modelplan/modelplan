@@ -56,7 +56,19 @@ function runTest({ name, subtest, package: pkg }) {
   console.log(`PASS go ${args.join(" ")}`);
 }
 
-function main(args) {
+// The replay finds its cases by glob and passes without a deleted one, so every registered input has to be checked here.
+function checkRouteInputs({ id, inputs }) {
+  for (const path of inputs) {
+    if (!path.startsWith("cli/") || path.split("/").includes("..") || !existsSync(new URL(`../../${path}`, import.meta.url))) {
+      throw new Error(`${id}: missing replay input ${path}`);
+    }
+  }
+}
+
+// --inputs-only checks the affected routes' registered inputs without running Go (local preflight).
+function main(argv) {
+  const inputsOnly = argv[0] === "--inputs-only";
+  const args = inputsOnly ? argv.slice(1) : argv;
   let changed = args;
   if (args[0] === "--base") {
     if (!args[1] || args.length !== 2 || args[1].startsWith("-")) throw new Error("Supply a Git base revision.");
@@ -69,11 +81,8 @@ function main(args) {
     existsSync(new URL("../../cli/internal/quota/testdata/zcode-differential/reference.json", import.meta.url));
   if (!routes.length) console.log("No affected reader route contracts.");
   for (const route of routes) {
-    for (const path of route.inputs) {
-      if (!path.startsWith("cli/") || path.split("/").includes("..") || !existsSync(new URL(`../../${path}`, import.meta.url))) {
-        throw new Error(`${route.id}: missing replay input ${path}`);
-      }
-    }
+    checkRouteInputs(route);
+    if (inputsOnly) continue;
     console.log(`Reader route ${route.id}`);
     runTest(route.test);
     // The differential pilot lands independently of the registry. Its fixtures are also checked when present.

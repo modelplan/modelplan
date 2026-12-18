@@ -341,7 +341,12 @@ import ModelPlanWire
             arrangedSubviews.last?.setAccessibilityIdentifier("scope.firstRun.pickOne")
         }
         // The three former small-print paragraphs in one (FR-9-11).
-        label(FirstRunCopy.smallPrint, secondary: true)
+        let smallPrint = FirstRunCopy.smallPrint
+        if let afterDone = controller.facts?.firstRunUsage?.afterDone {
+            label(SettingsText(afterDone.en + " " + smallPrint.english, afterDone.zh + " · " + smallPrint.chinese), secondary: true)
+        } else {
+            label(smallPrint, secondary: true)
+        }
         arrangedSubviews.last?.setAccessibilityIdentifier("scope.firstRun.import")
         updateScanTimer()
     }
@@ -426,6 +431,9 @@ import ModelPlanWire
         }
         // D90 / FR-9-05: first run keeps its single consent; a detected key-only tool says where a key can be added later.
         if ReaderKeyProvider(rawValue: id) != nil, tool.detected { line(Self.firstRunKeyLine, id: prefix + "keylater." + id) }
+        if let history = controller.facts?.firstRunUsage?.toolHistory[id] {
+            line(SettingsText(history.en, history.zh), id: prefix + "history." + id)
+        }
         // D87 slice 8: what the tool still needs, from the same table as the Subscriptions rows (the card replaced toolRow here).
         // The Keychain prompt is already said by the row's own keychain line above: say it once.
         let saidKeychain = tool.promptsKeychain && tool.detected && tool.block != .unsupportedLogin && !tool.scopes.isEmpty
@@ -965,6 +973,7 @@ import ModelPlanWire
             switch confirmation.intent.mutation {
             case .allow: label(.init("Confirm the selected reading paths?", "确认授权所选读取路径？"))
             case .revoke: label(.init("Revoke this specific reading permission?", "撤销这一项读取授权？"))
+            case .revokeTool: label(.init("Revoke reading permission for the entire tool?", "撤销此工具的全部读取授权？"))
             case .forget: label(.init("Forget this saved decision and request cleanup?", "忘记这一项已保存的决定并请求清理？"))
             case .choose: label(.init("Save these reading choices?", "保存这些读取选择？"))
             }
