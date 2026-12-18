@@ -80,7 +80,8 @@ import ModelPlanSettings
         _ = NSApplication.shared
         let app = try await makeApp()
         // The production host uses the TE top key. Exercise the legacy button with the app's wired ignition action.
-        let dock = StaticDockPreviewHost(createsNativePanels: false, nativeEnvironment: normalEntryTestEnvironment)
+        let dock = StaticDockPreviewHost(currentDate: app.composition.currentDate, createsNativePanels: false,
+                                         nativeEnvironment: normalEntryTestEnvironment)
         defer { dock.close() }
         dock.pressIgnition = try XCTUnwrap(app.composition.dock.pressIgnition)
         dock.setPresentationAllowed(true)
