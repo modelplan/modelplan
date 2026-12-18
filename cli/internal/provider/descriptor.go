@@ -3,21 +3,25 @@
 package provider
 
 import (
+	"slices"
+
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/localusage"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 type Descriptor struct {
 	toolid.Descriptor
-	ConsentScopes []string `json:"consentScopes"`
-	ConfigSources []string `json:"configSources"`
-	Quota         bool     `json:"quota"`
-	Usage         bool     `json:"usage"`
-	Sessions      bool     `json:"sessions"`
-	Projects      bool     `json:"projects"`
-	Speed         bool     `json:"speed"`
-	Title         bool     `json:"title"`
+	LocalHistorySources []string `json:"localHistorySources"`
+	ConsentScopes       []string `json:"consentScopes"`
+	ConfigSources       []string `json:"configSources"`
+	Quota               bool     `json:"quota"`
+	Usage               bool     `json:"usage"`
+	Sessions            bool     `json:"sessions"`
+	Projects            bool     `json:"projects"`
+	Speed               bool     `json:"speed"`
+	Title               bool     `json:"title"`
 }
 
 // Descriptors combines the provider catalogue with the engine's existing
@@ -25,8 +29,13 @@ type Descriptor struct {
 // not grants or evidence of a current reading.
 func Descriptors() []Descriptor {
 	var out []Descriptor
+	countSources := localusage.HistoryProviders()
 	for _, d := range toolid.Descriptors() {
 		p := Descriptor{Descriptor: d, ConsentScopes: []string{}, ConfigSources: quota.ProviderConfigSources(d.ID)}
+		p.LocalHistorySources = slices.Clone(d.HistorySources)
+		if slices.Contains(countSources, d.ID) {
+			p.LocalHistorySources = append(p.LocalHistorySources, d.ID)
+		}
 		for _, scope := range consent.Definitions() {
 			if scope.Tool != d.ID {
 				continue

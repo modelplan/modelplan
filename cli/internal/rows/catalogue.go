@@ -275,9 +275,11 @@ func windowLabel(r Role, key string, scope *ModelScope, name string) Text {
 	}
 	switch key {
 	case "kiro_credits":
-		return Text{EN: "Credit", ZH: "积分"}
+		label, _ := toolid.WindowName(key)
+		return Text{EN: label, ZH: "积分"}
 	case "kiro_agentic_requests":
-		return Text{EN: "Agent", ZH: "智能体"}
+		label, _ := toolid.WindowName(key)
+		return Text{EN: label, ZH: "智能体"}
 	}
 	if key == "other" {
 		return Text{EN: "Other limit", ZH: "其他限额"}

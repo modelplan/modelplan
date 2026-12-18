@@ -826,7 +826,7 @@ public enum EngineDeadlineFacts {
     /// program, "agy", as Pulse does (UsageRoute.swift: `antigravityCLI` -> "agy"), in both languages.
     static func sourceName(_ account: RowsAccount, tool: String, english: Bool) -> String {
         if account.sourceDetail == .cli {
-            return tool == "antigravity" ? "agy CLI" : (english ? "Tool CLI" : "工具命令行")
+            return ProviderDescriptor.lookup(tool).flatMap { $0.autoRuntime && !$0.runtimeCLI.isEmpty ? $0.runtimeCLI : nil } ?? (english ? "Tool CLI" : "工具命令行")
         }
         return sourceName(account.route, english: english)
     }

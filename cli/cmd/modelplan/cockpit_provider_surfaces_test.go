@@ -240,6 +240,9 @@ func TestProviderSurfaceDescriptors(t *testing.T) {
 		if !ok || toolid.Canonical(fixture.Source) != d.ID {
 			t.Errorf("provider surface %s has no canonical descriptor", fixture.ID)
 		}
+		if d.Usage && len(d.LocalHistorySources) == 0 {
+			t.Errorf("%s has usage capability without a history source", fixture.ID)
+		}
 		for _, source := range d.HistorySources {
 			if !d.Sessions || !d.Usage || !slices.Contains(d.ConsentScopes, toolid.LocalHistoryScope(source)) {
 				t.Errorf("%s does not declare its ledger capabilities and scope", fixture.ID)

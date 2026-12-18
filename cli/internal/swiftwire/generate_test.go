@@ -248,7 +248,7 @@ func TestEnumCaseAcceptsDottedScopeIDs(t *testing.T) {
 
 func TestProviderDescriptorCapture(t *testing.T) {
 	root := "../../.."
-	got, err := ProviderDescriptors(root)
+	got, err := ProviderDescriptors()
 	if err != nil {
 		t.Fatal(err)
 	}

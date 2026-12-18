@@ -10,24 +10,27 @@ import (
 )
 
 // ProviderDescriptors serializes the engine's descriptor inventory.
-func ProviderDescriptors(_ string) ([]byte, error) {
+func ProviderDescriptors() ([]byte, error) {
 	data, err := json.MarshalIndent(provider.Descriptors(), "", "  ")
 	return append(data, '\n'), err
 }
 
-func writeProvidersSwift(b *bytes.Buffer, root string) error {
-	data, err := ProviderDescriptors(root)
+func writeProvidersSwift(b *bytes.Buffer) error {
+	data, err := ProviderDescriptors()
 	if err != nil {
 		return err
 	}
 	fmt.Fprint(b, `public struct ProviderDescriptor: Decodable, Sendable {
     public let id, en, zh, developer, vendor, logo, abbreviation, readerName, consentName: String
-    public let aliases, historySources, consentScopes, configSources: [String]
+    public let aliases, historySources, localHistorySources, consentScopes, configSources: [String]
     public let bindingPolicy, credentialKind, loginPath, compactLoginPath, loginLabel, historyPath: String
     public let timeRules, establishedPlaceholder, manualKey, autoRuntime, updateRuntime, firstRunKeychain: Bool
     public let loginSourceEN, loginSourceZH: String
     public let resetCardSource, runtimeLabelEN, runtimeLabelZH: String
     public let quota, usage, sessions, projects, speed, title: Bool
+    public let scopeTitle, appName, installURL, helpURL, readDescriptionEN, readDescriptionZH: String
+    public let runtimeCLI, loginFailure, replacement, balanceOnlyLabel: String
+    public let regionKeyRepair, requiresPlan: Bool
     public let windowNames: [String: String]
 
     public static let all: [Self] = {

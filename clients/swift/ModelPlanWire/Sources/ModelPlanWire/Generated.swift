@@ -24,12 +24,15 @@ public enum WireChildEnvironment {
 
 public struct ProviderDescriptor: Decodable, Sendable {
     public let id, en, zh, developer, vendor, logo, abbreviation, readerName, consentName: String
-    public let aliases, historySources, consentScopes, configSources: [String]
+    public let aliases, historySources, localHistorySources, consentScopes, configSources: [String]
     public let bindingPolicy, credentialKind, loginPath, compactLoginPath, loginLabel, historyPath: String
     public let timeRules, establishedPlaceholder, manualKey, autoRuntime, updateRuntime, firstRunKeychain: Bool
     public let loginSourceEN, loginSourceZH: String
     public let resetCardSource, runtimeLabelEN, runtimeLabelZH: String
     public let quota, usage, sessions, projects, speed, title: Bool
+    public let scopeTitle, appName, installURL, helpURL, readDescriptionEN, readDescriptionZH: String
+    public let runtimeCLI, loginFailure, replacement, balanceOnlyLabel: String
+    public let regionKeyRepair, requiresPlan: Bool
     public let windowNames: [String: String]
 
     public static let all: [Self] = {
@@ -68,7 +71,22 @@ public struct ProviderDescriptor: Decodable, Sendable {
     "resetCardSource": "",
     "runtimeLabelEN": "",
     "runtimeLabelZH": "",
+    "scopeTitle": "Claude Code",
+    "appName": "Claude",
+    "installURL": "",
+    "helpURL": "",
+    "readDescriptionEN": "Reads the Claude Code sign-in saved in its credentials file or the Keychain, and its local history.",
+    "readDescriptionZH": "读取 Claude Code 保存在凭据文件或钥匙串里的登录，以及本机历史记录。",
+    "runtimeCLI": "",
+    "loginFailure": "",
+    "replacement": "",
+    "balanceOnlyLabel": "",
+    "regionKeyRepair": false,
+    "requiresPlan": false,
     "windowNames": {},
+    "localHistorySources": [
+      "claude-code"
+    ],
     "consentScopes": [
       "claude.local_history",
       "claude.account_usage.saved_login"
@@ -112,7 +130,22 @@ public struct ProviderDescriptor: Decodable, Sendable {
     "resetCardSource": "",
     "runtimeLabelEN": "Codex local app server (account/rateLimits/read)",
     "runtimeLabelZH": "Codex 本机服务的额度接口（account/rateLimits/read）",
+    "scopeTitle": "Codex",
+    "appName": "Codex",
+    "installURL": "https://developers.openai.com/codex/cli",
+    "helpURL": "",
+    "readDescriptionEN": "Asks Codex's own app server for usage with the sign-in Codex saved, and reads its local history.",
+    "readDescriptionZH": "通过 Codex 自带的后台服务，用它已保存的登录查询用量，并读取本机历史记录。",
+    "runtimeCLI": "",
+    "loginFailure": "",
+    "replacement": "",
+    "balanceOnlyLabel": "",
+    "regionKeyRepair": false,
+    "requiresPlan": false,
     "windowNames": {},
+    "localHistorySources": [
+      "codex"
+    ],
     "consentScopes": [
       "codex.local_history",
       "codex.runtime_usage",
@@ -155,7 +188,22 @@ public struct ProviderDescriptor: Decodable, Sendable {
     "resetCardSource": "",
     "runtimeLabelEN": "",
     "runtimeLabelZH": "",
+    "scopeTitle": "Cursor",
+    "appName": "Cursor",
+    "installURL": "",
+    "helpURL": "",
+    "readDescriptionEN": "Reads the sign-in Cursor saved in its local database, and its local history.",
+    "readDescriptionZH": "读取 Cursor 本地数据库里保存的登录，以及本机历史记录。",
+    "runtimeCLI": "",
+    "loginFailure": "signed-out-app",
+    "replacement": "",
+    "balanceOnlyLabel": "",
+    "regionKeyRepair": false,
+    "requiresPlan": false,
     "windowNames": {},
+    "localHistorySources": [
+      "cursor"
+    ],
     "consentScopes": [
       "cursor.local_history",
       "cursor.account_usage.saved_login"
@@ -197,7 +245,22 @@ public struct ProviderDescriptor: Decodable, Sendable {
     "resetCardSource": "",
     "runtimeLabelEN": "GitHub Copilot local quota endpoint (account.getQuota)",
     "runtimeLabelZH": "GitHub Copilot 本机服务的额度接口（account.getQuota）",
+    "scopeTitle": "",
+    "appName": "",
+    "installURL": "",
+    "helpURL": "https://docs.github.com/copilot",
+    "readDescriptionEN": "",
+    "readDescriptionZH": "",
+    "runtimeCLI": "",
+    "loginFailure": "signed-out-editor",
+    "replacement": "",
+    "balanceOnlyLabel": "",
+    "regionKeyRepair": false,
+    "requiresPlan": false,
     "windowNames": {},
+    "localHistorySources": [
+      "copilot"
+    ],
     "consentScopes": [
       "copilot.local_history",
       "copilot.runtime_usage"
@@ -213,7 +276,7 @@ public struct ProviderDescriptor: Decodable, Sendable {
   {
     "id": "gemini",
     "readerName": "Gemini",
-    "consentName": "Gemini",
+    "consentName": "Gemini CLI",
     "en": "Gemini CLI",
     "zh": "Gemini CLI",
     "developer": "google",
@@ -239,7 +302,22 @@ public struct ProviderDescriptor: Decodable, Sendable {
     "resetCardSource": "",
     "runtimeLabelEN": "",
     "runtimeLabelZH": "",
+    "scopeTitle": "Gemini",
+    "appName": "Gemini",
+    "installURL": "",
+    "helpURL": "",
+    "readDescriptionEN": "",
+    "readDescriptionZH": "",
+    "runtimeCLI": "",
+    "loginFailure": "",
+    "replacement": "antigravity",
+    "balanceOnlyLabel": "",
+    "regionKeyRepair": false,
+    "requiresPlan": false,
     "windowNames": {},
+    "localHistorySources": [
+      "gemini"
+    ],
     "consentScopes": [
       "gemini.local_history",
       "gemini.account_usage.saved_login",
@@ -282,7 +360,22 @@ public struct ProviderDescriptor: Decodable, Sendable {
     "resetCardSource": "",
     "runtimeLabelEN": "",
     "runtimeLabelZH": "",
+    "scopeTitle": "",
+    "appName": "Grok",
+    "installURL": "",
+    "helpURL": "",
+    "readDescriptionEN": "Reads the sign-in Grok saved in ~/.grok, and its local history.",
+    "readDescriptionZH": "读取 Grok 保存在本机的登录，以及本机历史记录。",
+    "runtimeCLI": "",
+    "loginFailure": "",
+    "replacement": "",
+    "balanceOnlyLabel": "X Subscription",
+    "regionKeyRepair": false,
+    "requiresPlan": false,
     "windowNames": {},
+    "localHistorySources": [
+      "grok"
+    ],
     "consentScopes": [
       "grok.local_history",
       "grok.account_usage.saved_login"
@@ -324,7 +417,22 @@ public struct ProviderDescriptor: Decodable, Sendable {
     "resetCardSource": "",
     "runtimeLabelEN": "",
     "runtimeLabelZH": "",
+    "scopeTitle": "Kimi",
+    "appName": "Kimi",
+    "installURL": "",
+    "helpURL": "",
+    "readDescriptionEN": "",
+    "readDescriptionZH": "",
+    "runtimeCLI": "",
+    "loginFailure": "",
+    "replacement": "",
+    "balanceOnlyLabel": "",
+    "regionKeyRepair": false,
+    "requiresPlan": false,
     "windowNames": {},
+    "localHistorySources": [
+      "kimi"
+    ],
     "consentScopes": [
       "kimi.local_history",
       "kimi.account_usage.saved_login",
@@ -372,9 +480,24 @@ public struct ProviderDescriptor: Decodable, Sendable {
     "resetCardSource": "zcode-account",
     "runtimeLabelEN": "",
     "runtimeLabelZH": "",
+    "scopeTitle": "ZCode",
+    "appName": "ZCode",
+    "installURL": "",
+    "helpURL": "",
+    "readDescriptionEN": "Reads the GLM Coding Plan key you saved in ZCode, and its local history.",
+    "readDescriptionZH": "读取你在 ZCode 里保存的 GLM 编程套餐密钥，以及本机历史记录。",
+    "runtimeCLI": "",
+    "loginFailure": "",
+    "replacement": "",
+    "balanceOnlyLabel": "",
+    "regionKeyRepair": true,
+    "requiresPlan": false,
     "windowNames": {
       "mcp": "MCP"
     },
+    "localHistorySources": [
+      "zcode"
+    ],
     "consentScopes": [
       "zai.local_history",
       "zai.account_usage.api_key",
@@ -423,7 +546,22 @@ public struct ProviderDescriptor: Decodable, Sendable {
     "resetCardSource": "",
     "runtimeLabelEN": "",
     "runtimeLabelZH": "",
+    "scopeTitle": "",
+    "appName": "",
+    "installURL": "",
+    "helpURL": "",
+    "readDescriptionEN": "",
+    "readDescriptionZH": "",
+    "runtimeCLI": "",
+    "loginFailure": "",
+    "replacement": "",
+    "balanceOnlyLabel": "",
+    "regionKeyRepair": false,
+    "requiresPlan": false,
     "windowNames": {},
+    "localHistorySources": [
+      "qwen"
+    ],
     "consentScopes": [
       "qwen.local_history"
     ],
@@ -438,7 +576,7 @@ public struct ProviderDescriptor: Decodable, Sendable {
   {
     "id": "opencodego",
     "readerName": "OpenCode",
-    "consentName": "OpenCode",
+    "consentName": "OpenCode Go",
     "en": "OpenCode Go",
     "zh": "OpenCode Go",
     "developer": "",
@@ -468,7 +606,22 @@ public struct ProviderDescriptor: Decodable, Sendable {
     "resetCardSource": "",
     "runtimeLabelEN": "",
     "runtimeLabelZH": "",
+    "scopeTitle": "OpenCode",
+    "appName": "OpenCode",
+    "installURL": "",
+    "helpURL": "",
+    "readDescriptionEN": "Reads OpenCode's local history, and OpenCode Go usage with the OpenCode Go API key you set (OPENCODE_API_KEY), or the key OpenCode saved if you allow it.",
+    "readDescriptionZH": "读取 OpenCode 的本机历史记录；设置了 OpenCode Go 的接口密钥环境变量，或你允许读取 OpenCode 已保存的密钥时，也读取 OpenCode Go 额度。",
+    "runtimeCLI": "",
+    "loginFailure": "",
+    "replacement": "",
+    "balanceOnlyLabel": "",
+    "regionKeyRepair": true,
+    "requiresPlan": true,
     "windowNames": {},
+    "localHistorySources": [
+      "opencode"
+    ],
     "consentScopes": [
       "opencodego.local_history",
       "opencodego.account_usage.api_key",
@@ -511,10 +664,23 @@ public struct ProviderDescriptor: Decodable, Sendable {
     "resetCardSource": "",
     "runtimeLabelEN": "Kiro local usage endpoint (_kiro/account/getUsage)",
     "runtimeLabelZH": "Kiro 本机服务的用量接口（_kiro/account/getUsage）",
+    "scopeTitle": "",
+    "appName": "",
+    "installURL": "https://kiro.dev/cli/",
+    "helpURL": "https://kiro.dev/docs/cli/",
+    "readDescriptionEN": "Asks the Kiro CLI for usage with the sign-in Kiro saved. ModelPlan does not read or keep Kiro's credentials.",
+    "readDescriptionZH": "调用 Kiro 命令行工具查询用量，沿用它已保存的登录。ModelPlan 不读取也不保存 Kiro 的凭据。",
+    "runtimeCLI": "kiro-cli",
+    "loginFailure": "",
+    "replacement": "",
+    "balanceOnlyLabel": "",
+    "regionKeyRepair": false,
+    "requiresPlan": false,
     "windowNames": {
       "kiro_agentic_requests": "Agent",
       "kiro_credits": "Credit"
     },
+    "localHistorySources": [],
     "consentScopes": [
       "kiro.runtime_usage"
     ],
@@ -555,7 +721,22 @@ public struct ProviderDescriptor: Decodable, Sendable {
     "resetCardSource": "",
     "runtimeLabelEN": "",
     "runtimeLabelZH": "",
+    "scopeTitle": "",
+    "appName": "",
+    "installURL": "",
+    "helpURL": "",
+    "readDescriptionEN": "",
+    "readDescriptionZH": "",
+    "runtimeCLI": "",
+    "loginFailure": "",
+    "replacement": "",
+    "balanceOnlyLabel": "",
+    "regionKeyRepair": false,
+    "requiresPlan": false,
     "windowNames": {},
+    "localHistorySources": [
+      "amp"
+    ],
     "consentScopes": [
       "amp.local_history"
     ],
@@ -596,7 +777,22 @@ public struct ProviderDescriptor: Decodable, Sendable {
     "resetCardSource": "",
     "runtimeLabelEN": "",
     "runtimeLabelZH": "",
+    "scopeTitle": "",
+    "appName": "",
+    "installURL": "",
+    "helpURL": "",
+    "readDescriptionEN": "",
+    "readDescriptionZH": "",
+    "runtimeCLI": "",
+    "loginFailure": "",
+    "replacement": "",
+    "balanceOnlyLabel": "",
+    "regionKeyRepair": false,
+    "requiresPlan": false,
     "windowNames": {},
+    "localHistorySources": [
+      "droid"
+    ],
     "consentScopes": [
       "droid.local_history"
     ],
@@ -637,10 +833,25 @@ public struct ProviderDescriptor: Decodable, Sendable {
     "resetCardSource": "",
     "runtimeLabelEN": "Antigravity language server at 127.0.0.1 or the local Antigravity CLI",
     "runtimeLabelZH": "Antigravity 本机语言服务（127.0.0.1）或本机 CLI",
+    "scopeTitle": "",
+    "appName": "Antigravity",
+    "installURL": "",
+    "helpURL": "",
+    "readDescriptionEN": "",
+    "readDescriptionZH": "",
+    "runtimeCLI": "agy CLI",
+    "loginFailure": "local-service",
+    "replacement": "",
+    "balanceOnlyLabel": "",
+    "regionKeyRepair": false,
+    "requiresPlan": false,
     "windowNames": {
       "claude_gpt": "C/GPT",
       "gemini_argon": "Argon"
     },
+    "localHistorySources": [
+      "antigravity"
+    ],
     "consentScopes": [
       "antigravity.runtime_usage",
       "antigravity.local_history"
@@ -682,7 +893,20 @@ public struct ProviderDescriptor: Decodable, Sendable {
     "resetCardSource": "",
     "runtimeLabelEN": "",
     "runtimeLabelZH": "",
+    "scopeTitle": "MiniMax",
+    "appName": "",
+    "installURL": "",
+    "helpURL": "",
+    "readDescriptionEN": "",
+    "readDescriptionZH": "",
+    "runtimeCLI": "",
+    "loginFailure": "",
+    "replacement": "",
+    "balanceOnlyLabel": "",
+    "regionKeyRepair": false,
+    "requiresPlan": false,
     "windowNames": {},
+    "localHistorySources": [],
     "consentScopes": [
       "minimax.account_usage.api_key"
     ],
@@ -723,7 +947,20 @@ public struct ProviderDescriptor: Decodable, Sendable {
     "resetCardSource": "",
     "runtimeLabelEN": "",
     "runtimeLabelZH": "",
+    "scopeTitle": "",
+    "appName": "",
+    "installURL": "",
+    "helpURL": "",
+    "readDescriptionEN": "",
+    "readDescriptionZH": "",
+    "runtimeCLI": "",
+    "loginFailure": "",
+    "replacement": "",
+    "balanceOnlyLabel": "",
+    "regionKeyRepair": false,
+    "requiresPlan": false,
     "windowNames": {},
+    "localHistorySources": [],
     "consentScopes": [
       "deepseek.account_usage.api_key"
     ],

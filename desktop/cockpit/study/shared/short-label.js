@@ -14,6 +14,7 @@ const MODELS = {
   'Claude Fable 5.1': ['Fable 5.1', 'Fable5.1', 'Fable'],
   'Claude Haiku 4.5': ['Haiku 4.5', 'Haiku4.5', 'Haiku'],
   'Claude Haiku 5.5': ['Haiku 5.5', 'Haiku5.5', 'Haiku'],
+  'GLM-5.3': ['GLM-5.3', 'GLM'],
   'GLM-5.3-Flash': ['GLM Flash', 'GLM-F'],
   'GPT-5.6 Terra': ['Terra 5.6', 'Terra5.6', 'Terra'],
   'GPT-5.6 Sol': ['Sol 5.6', 'Sol5.6'],
@@ -28,17 +29,13 @@ const MODELS = {
 // is not cut off on the 56 px LCD. The vendor prefix goes and the version stays: "GPT-6.2 Terra" -> "Terra 6.2",
 // "Claude Opus 6" -> "Opus 6". Anything else keeps its full text.
 function generic(name) {
-  if (/^[A-Z]+-[0-9]+(?:\.[0-9]+)?$/.test(name)) return [name, name.split('-')[0]];
   const gpt = /^GPT-(\d+(?:\.\d+)?)\s+([A-Za-z]+)$/.exec(name), claude = /^Claude\s+([A-Za-z]+)\s+(\d+(?:\.\d+)?)$/.exec(name);
   const m = gpt ? [gpt[2], gpt[1]] : claude ? [claude[1], claude[2]] : null;
   return m ? [`${m[0]} ${m[1]}`, `${m[0]}${m[1]}`, m[0]] : null;
 }
-/** @param {string} name
- * @param {'model'|'tool'} kind
- * @param {(label:string)=>boolean} fits
- */
+const TOOLS = {'Claude Code': ['CLAUDE'], Codex: ['CODEX'], OpenCode: ['OPENCODE']};
 export function shortLabel(name, kind = 'model', fits = label => kind !== 'tool' || label.length <= 8) {
-  const table = kind === 'tool' ? {} : MODELS;
+  const table = kind === 'tool' ? TOOLS : MODELS;
   const fallback = kind === 'tool' ? 'TOOL' : 'Model';
   const unknown = kind === 'tool' ? String(name || fallback).split(/\s+/)[0].toUpperCase() : String(name || fallback);
   return [...(table[name] || (kind === 'model' && generic(String(name || ''))) || [unknown]), fallback].find(fits) || fallback;
