@@ -17,7 +17,7 @@ test('TE uses the opening engine IDs and waits for the engine to change the lamp
   const [account] = row.accounts;
   const expiresAt = '2026-11-04T13:00:00Z';
   const weekly = { ...account.windows[0], id: 'week', role: 'weekly', current: true, full: false,
-    remainingPercent: 95, resetsAt: expiresAt, validUntil: expiresAt };
+    remainingPercent: 45, resetsAt: expiresAt, validUntil: expiresAt };
   const daily = { ...weekly, id: 'daily', role: 'daily' };
   Object.assign(row, { state: 'fresh', consent: 'allowed', expiresAt: null });
   Object.assign(account, { valueState: 'current', observedAt: '2026-11-04T12:25:00Z',

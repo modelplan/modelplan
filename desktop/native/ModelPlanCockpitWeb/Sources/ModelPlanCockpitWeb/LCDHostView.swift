@@ -11,6 +11,7 @@ import WebKit
   var nextPointer: () -> Int { get set }
   var ownsDeckInput: Bool { get }
   func routeKey(_ event: NSEvent) -> Bool
+  func routeScroll(_ event: NSEvent)
   func setInputSuspended(_ suspended: Bool)
   func pointerPressed()
   func clear()

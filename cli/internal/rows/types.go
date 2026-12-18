@@ -129,7 +129,16 @@ type Account struct {
 	// the snapshot, each later one from its From on (quota_display.go).
 	QuotaDisplay []QuotaDisplay `json:"quotaDisplay,omitempty" null:"forbidden" schema:"maxItems=24"`
 
+	WidgetRefill *WidgetRefill `json:"widgetRefill,omitempty" null:"forbidden"`
+
 	expiredQuotaReading bool `json:"-"` // The builder discarded a quota value at its display deadline.
+}
+
+// WidgetRefill identifies a confirmed new reading for one quota window. Consumers
+// use the same observation timestamp at most once, on an already displayed window.
+type WidgetRefill struct {
+	WindowID string    `json:"windowId" schema:"maxLength=160"`
+	At       time.Time `json:"at"`
 }
 
 // AccountToday contains only observed values; omission means unknown.
@@ -251,7 +260,7 @@ type QuotaDisplay struct {
 	ReadingUsable bool `json:"readingUsable"`
 	// Order sorts available subscriptions: ascending by text, the one that lasts longest first, pay-as-you-go last.
 	Order string `json:"order" schema:"maxLength=24"`
-	// LimitingWindowID is the plan-wide window that stops the user first; TightestWindowID is the tighter of the two cells.
+	// LimitingWindowID is the displayed plan-wide window after the D661 hold. TightestWindowID is the tighter of the two cells.
 	LimitingWindowID string `json:"limitingWindowId,omitempty" null:"forbidden"`
 	TightestWindowID string `json:"tightestWindowId,omitempty" null:"forbidden"`
 	// Cells (D794) are the overview's short and long cell, always two.
