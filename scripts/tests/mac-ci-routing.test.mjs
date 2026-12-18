@@ -56,6 +56,8 @@ test("#2130: pooled callers retain hosted fallbacks and bind native-headless sel
   for (const [workflow, job] of expected.slice(1)) {
     const caller = code(jobLines(workflow, job));
     const picker = code(jobLines(workflow, "nongui-pool"));
+    assert.match(picker, /^\s+needs: queue-scope$/m);
+    assert.match(picker, /!cancelled\(\) && !failure\(\) && \(needs\.queue-scope\.outputs\.run == 'true' \|\| needs\.queue-scope\.result == 'skipped'\)/);
     assert.match(picker, /github\.event_name == 'push'.*github\.event_name == 'workflow_dispatch'/);
     assert.doesNotMatch(picker, /merge_group/);
     assert.match(picker, /github\.event_name != 'pull_request'/);
