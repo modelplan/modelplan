@@ -994,7 +994,7 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 	// macrev2-1493-1: only its own grant (codex.account_usage.saved_login, an extension of the
 	// runtime scope, never inherited from an older runtime-only allow) opens this route; the passive
 	// mode never allows a credential scope.
-	if state.AllowsScope(consent.ScopeCodexAccountUsageSavedLogin, mode) {
+	if routePermitted("codex.oauth", state, mode) {
 		octx, ocancel := context.WithTimeout(readers.WithLiveAdmission(ctx, func() bool {
 			if !consent.CurrentFence(state.Fence()) {
 				return false
