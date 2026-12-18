@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {engineModel,levelOf,widthClass,WIDE_MIN,plentyHint} from '../../../cockpit/study/rocket-r1/engine-model.js';
 import {engineView} from '../../../cockpit/study/rocket-r1/engine-view.js';
-import {setLanguage} from '../../../cockpit/study/rocket-r1/i18n.js';
+import {setLanguage} from '../../../cockpit/shared/runtime/i18n.js';
 import {countdown,ago,estimateAt} from '../../../cockpit/study/rocket-r1/mfd-pages/engine-fmt.js';
 
 globalThis.document??={documentElement:{}};

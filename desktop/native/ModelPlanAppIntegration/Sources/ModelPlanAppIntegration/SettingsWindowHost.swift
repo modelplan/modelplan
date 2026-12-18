@@ -202,7 +202,8 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
                     }
                     management.openOriginal = { [weak self] tool in
                         Task { await self?.present(paneID: "subscriptions", origin: .userInitiated,
-                                                   teSubscriptionsAllowed: false, subscriptionFocus: tool) }
+                                                   teSubscriptionsAllowed: false, subscriptionFocus: tool)
+                            self?.scopeConsentEntry?.view.setPathDetailsExpanded(true) }
                     }
                     management.checkForUpdates = { [weak self] in self?.checkTEUpdates?() }
                     teSubscriptions = management

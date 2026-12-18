@@ -1,5 +1,5 @@
 // Accepted task 49 cockpit details; separate from concurrent art and field-label work.
-import {register} from '../i18n.js';
+import {register} from '../../../shared/runtime/i18n.js';
 register('rev49', {
   point: ['aria','{m} · {e}\n能力 {a} · 参考成本 {c}\n{s}','{m} · {e}\nAbility {a} · reference cost {c}\n{s}'],
   current: ['aria','当前','current'], recommended: ['aria','★ 推荐','★ recommended'], trial: ['aria','试档（不改会话）','trial (no session changes)'], published: ['aria','已发布配置','published configuration'],

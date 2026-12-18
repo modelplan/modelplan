@@ -6,7 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {alertSentence,isUnreadable,unreadableCause,unreadableCauseKey} from '../../../cockpit/study/rocket-r1/alert-sentence.js';
+import {alertSentence,isUnreadable,unreadableCause,unreadableCauseKey} from '../../../cockpit/shared/runtime/alert-sentence.js';
 import {otherModelShort} from '../../../cockpit/study/rocket-r1/engine-model.js';
 
 const fixture=JSON.parse(readFileSync(new URL('../../shared/reader-causes.json',import.meta.url),'utf8'));
