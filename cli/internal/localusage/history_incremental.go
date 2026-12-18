@@ -32,6 +32,7 @@ type HistoryAccess struct {
 	Privacy, ProfileRef string
 	Key                 []byte
 	kimiProfiles        []kimiHistoryProfile
+	agLabels            map[string]string
 }
 type HistoryRow struct {
 	Calls           *int64   `json:"calls,omitempty"`
