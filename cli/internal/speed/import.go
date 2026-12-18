@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // CodexImportDirs are the Codex stores the import reads under CODEX_HOME; diagnostics detect the same list.
@@ -86,7 +87,7 @@ var importSources = []string{"claude-code", "codex", "zcode"}
 // ImportsHistoryScope reports whether the importer has a reader for this scope.
 func ImportsHistoryScope(scope string) bool {
 	for _, source := range importSources {
-		if sourceScope(source) == scope {
+		if toolid.LocalHistoryScope(source) == scope {
 			return true
 		}
 	}
@@ -164,7 +165,7 @@ type GrantMark struct {
 // recordedMark: the mark of source's recorded allow in force, or nil (undecided, refused or off).
 func recordedMark(a consent.Admission, source string) *GrantMark {
 	state := a.State()
-	r, decided := state.Scopes[sourceScope(source)]
+	r, decided := state.Scopes[toolid.LocalHistoryScope(source)]
 	epoch := currentEpoch(a, source)
 	if !decided || !r.Allowed || epoch == nil {
 		return nil
@@ -653,13 +654,7 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 }
 
 func consentTool(source string) string {
-	switch source {
-	case "claude-code":
-		return "claude"
-	case "zcode":
-		return "zai"
-	}
-	return source
+	return sourceTool(source)
 }
 
 // missing: the parts of [from, cutoff) a source has not covered. Spans stay contiguous.
