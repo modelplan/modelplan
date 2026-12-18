@@ -14,6 +14,8 @@ const RETAINED_AVAILABILITY_MS = 60 * 60_000;
 export interface QuotaWindow {
   wire: WireWindow;
   remaining: number | null;
+  /** The display timeline may retain one window while another is current. */
+  stale?: boolean;
   reset: number;
   runOut: number | null;
   /** The engine's run-out time also when the reset is unknown: the Full Panel writes no warning then, but the gap list still needs it. */
@@ -71,23 +73,29 @@ function quotaRow(data: WireCockpitData, id: string, row: WireRow, account: Wire
     (failure !== undefined && failure !== 'ok'));
   const retained = account?.valueState === 'retained';
   const legacyStale = retained ? row.reason.code === 'estimated' || !Number.isFinite(observed) || now < observed || now - observed >= STALE_MS :
-    row.state === 'stale' || (Number.isFinite(observed) && now - observed >= STALE_MS);
+    row.reason.code === 'estimated' || (Number.isFinite(observed) && now - observed >= STALE_MS);
   const stale = failed || (display ? display.state === 'stale' : legacyStale);
+  const admitted = row.state === 'fresh' || row.state === 'stale';
   const windows = !account || consent ? [] : account.windows.map(wire => {
     const reset = time(wire.resetsAt);
-    const current = !failed && row.state === 'fresh' &&
-      !(time(row.expiresAt) <= now) && !(time(account.freshUntil) <= now) && currentWindow(account, wire, now);
-    const remaining = (retained && beforeDisplayDeadline(wire, now)) || current ? wire.remainingPercent : null;
     const verdict = display?.windows.find(window => window.id === wire.id);
+    // The aggregate may be stale because another account is retained. Only the account's
+    // own timeline decides which values are displayed and whether they are current.
+    const current = !failed && admitted && (!display || verdict?.state === 'normal' || verdict?.state === 'used_up' || verdict?.state === 'runs_out') &&
+      !(time(account.freshUntil) <= now) && currentWindow(account, wire, now);
+    const shown = display ? !!verdict && verdict.state !== 'none' && verdict.state !== 'consent' &&
+      (retained || account.valueState === 'current' && !failed && admitted) && beforeDisplayDeadline(wire, now) :
+      (retained && beforeDisplayDeadline(wire, now)) || current;
+    const remaining = shown ? wire.remainingPercent : null;
     const unknownReset = !wire.resetsAt;
     const minutes = (display && !unknownReset) || stale || !current ? null :
       runOutMinutes(data, row.id, account, wire, now, unknownReset);
     const forecastAt = minutes === null ? null : now + minutes * 60_000;
     // The gap list and Glance can use a forecast even when the Deck has no reset to compare against.
-    const runOut = unknownReset && !glance ? null :
+    const runOut = !current || (unknownReset && !glance) ? null :
       verdict?.state === 'runs_out' ? time(verdict.runsOutAt) : forecastAt;
-    return { wire, remaining, reset, runOut, forecastAt: unknownReset ? forecastAt : runOut,
-      full: current && windowIsFull(data, row.id, account, wire, now), pace: stale ? null : forecastPace(data, row.id, account, wire, now) };
+    return { wire, remaining, stale: verdict?.state === 'stale', reset, runOut, forecastAt: unknownReset ? forecastAt : runOut,
+      full: current && windowIsFull(data, row.id, account, wire, now), pace: stale || !current ? null : forecastPace(data, row.id, account, wire, now) };
   });
   const workingUntil = !account || consent || failed ? null : accountWorkingUntil({
     ...account,
@@ -152,8 +160,10 @@ export function canUseQuotaReading(row: QuotaRow, now: number): boolean {
 }
 
 export function glanceReadingCurrent(row: QuotaRow, now: number): boolean {
-  return row.row.state === 'fresh' && !row.stale && !row.failed && !row.consent &&
-    row.account?.valueState === 'current' && !(time(row.row.expiresAt) <= now) && !(time(row.account.freshUntil) <= now);
+  return !row.stale && !row.failed && !row.consent &&
+    (row.row.state === 'fresh' || row.row.state === 'stale') &&
+    (!row.display || row.display.state === 'normal' || row.display.state === 'used_up' || row.display.state === 'runs_out') &&
+    row.account?.valueState === 'current' && !(time(row.account.freshUntil) <= now);
 }
 
 export function quotaDeadline(rows: QuotaRow[], now: number): number | null {
