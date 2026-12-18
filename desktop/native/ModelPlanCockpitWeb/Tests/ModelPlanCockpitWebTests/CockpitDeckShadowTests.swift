@@ -13,6 +13,7 @@ final class CockpitDeckShadowTests: XCTestCase {
     panel.isReleasedWhenClosed = false
     defer { panel.close() }
     panel.hasShadow = true
+    XCTAssertTrue(panel.hasShadow)
     let hull = CGRect(x: 14, y: 12, width: 190, height: 130)
     panel.updateDeckShadow(hull: hull, radius: 15, detached: false)
 
@@ -25,25 +26,30 @@ final class CockpitDeckShadowTests: XCTestCase {
     XCTAssertFalse(shadow.hasShadow)
     XCTAssertFalse(shadow.canBecomeKey)
     let layers = try XCTUnwrap(shadow.contentView?.layer?.sublayers)
-    XCTAssertEqual(layers.count, 1)
-    let layer = try XCTUnwrap(layers.first)
-    let attachedPath = try XCTUnwrap(layer.shadowPath)
-    XCTAssertEqual(shadow.convertToScreen(attachedPath.boundingBoxOfPath), panel.convertToScreen(hull))
-    XCTAssertEqual(layer.shadowOffset, CGSize(width: 9, height: -6.53))
-    XCTAssertEqual(layer.shadowRadius, 11)
-    XCTAssertEqual(layer.shadowOpacity, 0.18)
-
-    panel.updateDeckShadow(hull: hull, radius: 15, detached: true)
-    panel.hasShadow = true
-    XCTAssertFalse(panel.hasShadow)
-    XCTAssertFalse(shadow.hasShadow)
-    XCTAssertTrue(panel.deckShadow === shadow)
-    XCTAssertEqual(panel.childWindows?.count, 1)
-    XCTAssertEqual(shadow.contentView?.layer?.sublayers?.count, 1)
-    XCTAssertTrue(shadow.contentView?.layer?.sublayers?.first === layer)
-    XCTAssertEqual(layer.shadowOffset, CGSize(width: 13, height: -9.44))
-    XCTAssertEqual(layer.shadowRadius, 15)
-    XCTAssertEqual(layer.shadowOpacity, 0.26)
+    XCTAssertEqual(layers.count, 2)
+    let visibleHull = panel.convertToScreen(hull)
+    for detached in [false, true, false] {
+      panel.updateDeckShadow(hull: hull, radius: 15, detached: detached)
+      panel.hasShadow = true
+      XCTAssertFalse(panel.hasShadow)
+      XCTAssertFalse(shadow.hasShadow)
+      XCTAssertTrue(panel.deckShadow === shadow)
+      XCTAssertEqual(panel.childWindows?.count, 1)
+      let casts = try XCTUnwrap(shadow.contentView?.layer?.sublayers)
+      XCTAssertEqual(casts.count, 2)
+      let expected: [(CGSize, CGFloat, Float)] = detached
+        ? [(CGSize(width: 1, height: -2), 1.5, 0.20), (CGSize(width: 10, height: -16), 16, 0.22)]
+        : [(CGSize(width: 0.5, height: -1), 1, 0.16), (CGSize(width: 5, height: -8), 10, 0.14)]
+      for (index, cast) in casts.enumerated() where index < expected.count && index < layers.count {
+        XCTAssertTrue(cast === layers[index])
+        XCTAssertEqual(cast.shadowOffset, expected[index].0)
+        XCTAssertEqual(cast.shadowRadius, expected[index].1)
+        XCTAssertEqual(cast.shadowOpacity, expected[index].2)
+        let path = try XCTUnwrap(cast.shadowPath)
+        XCTAssertEqual(shadow.convertToScreen(path.boundingBoxOfPath), visibleHull)
+      }
+      XCTAssertEqual(shadow.frame, visibleHull.insetBy(dx: -80, dy: -80))
+    }
 
     panel.alphaValue = 0.4
     panel.level = .floating

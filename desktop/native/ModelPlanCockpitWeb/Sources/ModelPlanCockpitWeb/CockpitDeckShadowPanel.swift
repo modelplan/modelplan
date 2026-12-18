@@ -11,15 +11,23 @@ import QuartzCore
     let opacity: Float
   }
 
-  // The frozen prototype uses one Gaussian with sigma equal to half its CSS blur.
-  private static let attached = Shadow(offset: CGSize(width: 9, height: 6.53), sigma: 11, opacity: 0.18)
-  private static let detached = Shadow(offset: CGSize(width: 13, height: 9.44), sigma: 15, opacity: 0.26)
-  private static let padding = 4 * max(attached.sigma, detached.sigma)
-    + max(abs(attached.offset.width), abs(attached.offset.height), abs(detached.offset.width), abs(detached.offset.height))
+  // Both casts share the hull outline and fall away from the upper-left lamp.
+  // The Gaussian sigma is half the CSS blur in the decided shadow values.
+  private static let attached = [
+    Shadow(offset: CGSize(width: 0.5, height: 1), sigma: 1, opacity: 0.16),
+    Shadow(offset: CGSize(width: 5, height: 8), sigma: 10, opacity: 0.14),
+  ]
+  private static let detached = [
+    Shadow(offset: CGSize(width: 1, height: 2), sigma: 1.5, opacity: 0.20),
+    Shadow(offset: CGSize(width: 10, height: 16), sigma: 16, opacity: 0.22),
+  ]
+  private static let padding = (attached + detached).map { shadow in
+    4 * shadow.sigma + max(abs(shadow.offset.width), abs(shadow.offset.height))
+  }.max() ?? 0
 
   private let composite = CALayer()
   private let outsideHull = CAShapeLayer()
-  private let cast = CALayer()
+  private let casts = [CALayer(), CALayer()]
 
   init(hull: CGRect, radius: CGFloat, detached: Bool) {
     super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -37,8 +45,10 @@ import QuartzCore
     outsideHull.fillRule = .evenOdd
     outsideHull.fillColor = NSColor.black.cgColor
     composite.mask = outsideHull
-    cast.shadowColor = NSColor.black.cgColor
-    composite.addSublayer(cast)
+    for cast in casts {
+      cast.shadowColor = NSColor.black.cgColor
+      composite.addSublayer(cast)
+    }
     update(hull: hull, radius: radius, detached: detached)
   }
 
@@ -58,19 +68,21 @@ import QuartzCore
     let outside = CGMutablePath()
     outside.addRect(bounds)
     outside.addPath(outline)
-    let shadow = detached ? Self.detached : Self.attached
+    let shadows = detached ? Self.detached : Self.attached
 
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     composite.frame = bounds
     outsideHull.frame = bounds
     outsideHull.path = outside
-    cast.frame = bounds
-    cast.shadowPath = outline
-    // The design offsets use a downward-positive Y axis.
-    cast.shadowOffset = CGSize(width: shadow.offset.width, height: -shadow.offset.height)
-    cast.shadowRadius = shadow.sigma
-    cast.shadowOpacity = shadow.opacity
+    for (cast, shadow) in zip(casts, shadows) {
+      cast.frame = bounds
+      cast.shadowPath = outline
+      // The design offsets use a downward-positive Y axis.
+      cast.shadowOffset = CGSize(width: shadow.offset.width, height: -shadow.offset.height)
+      cast.shadowRadius = shadow.sigma
+      cast.shadowOpacity = shadow.opacity
+    }
     CATransaction.commit()
   }
 }

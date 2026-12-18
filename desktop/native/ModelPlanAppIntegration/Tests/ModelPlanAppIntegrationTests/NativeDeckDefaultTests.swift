@@ -141,6 +141,8 @@ import XCTest
             XCTAssertTrue(page.hasNativeDeck)
             XCTAssertEqual(window.childWindows?.count, 1)
             XCTAssertFalse(window.hasShadow)
+            window.hasShadow = true
+            XCTAssertFalse(window.hasShadow, "the custom Deck shadow excludes the system window shadow")
             XCTAssertFalse(shadow.hasShadow)
             XCTAssertTrue(shadow.ignoresMouseEvents)
 
@@ -149,10 +151,14 @@ import XCTest
             let deck = try XCTUnwrap(window.contentView?.subviews.compactMap { $0 as? NativeDeckMount }.first)
             deck.place(in: CGRect(x: 14, y: 12, width: 290, height: 264), scale: 0.5)
             page.windowDidResize(Notification(name: NSWindow.didResizeNotification, object: window))
-            let path = try XCTUnwrap(shadow.contentView?.layer?.sublayers?.first?.shadowPath)
+            let casts = try XCTUnwrap(shadow.contentView?.layer?.sublayers)
+            XCTAssertEqual(casts.count, 2)
             let visibleHull = window.convertToScreen(deck.convert(deck.bounds, to: nil))
             XCTAssertNotEqual(visibleHull, window.frame)
-            XCTAssertEqual(shadow.convertToScreen(path.boundingBoxOfPath), visibleHull)
+            for cast in casts {
+                let path = try XCTUnwrap(cast.shadowPath)
+                XCTAssertEqual(shadow.convertToScreen(path.boundingBoxOfPath), visibleHull)
+            }
         }
     }
 
