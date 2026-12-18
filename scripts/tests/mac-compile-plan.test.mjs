@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { busyReason, guardedBuild, lastSuccess, manifestsChanged, renewalDue } from "../mac-compile/seed-renew.mjs";
+import { admission, busyReason, guardedBuild, lastSuccesses, manifestsChanged, renewalDue, SEED_SLOTS, SEED_STEP } from "../mac-compile/seed-renew.mjs";
 import { HOSTED_NEVER_RUN, forHosted, SPI_FLAG, withTestTargets, seedPlan, APP_INTEGRATION_MAX_CLASSES, FILTER_MAX, NEVER_RUN, ownerPackage, plan, testClasses, toTsv } from "../mac-compile/plan.mjs";
 
 const files = {
@@ -334,7 +334,7 @@ test("seed history accepts a successful Mac build and ignores a skipped one", as
   const finished = now - 1000;
   const read = async (url, key) => {
     if (key === "workflow_runs") {
-      assert.match(url, /branch=main&status=success/);
+      assert.match(url, /branch=main&status=success&/);
       if (url.includes("event=workflow_dispatch")) return [];
       return [
         { id: 11, run_attempt: 1, display_title: "mac-compile seed", head_sha: "b".repeat(40) },
@@ -345,7 +345,101 @@ test("seed history accepts a successful Mac build and ignores a skipped one", as
     assert.equal(url, "/actions/runs/10/attempts/2/jobs");
     return [{ name: "compile", conclusion: "success", completed_at: new Date(finished).toISOString() }];
   };
-  assert.deepEqual(await lastSuccess(read, now, 12), { sha, finished });
+  assert.deepEqual((await lastSuccesses(read, now, 12)).get(null), { sha, finished });
+});
+
+// Synthetic Actions history for two runner slots. Each entry: [slot, days ago, job conclusion, renewal step conclusion].
+const NOW = Date.UTC(2026, 11, 16, 8, 17);
+const [ONE, TWO] = SEED_SLOTS;
+function slotHistory(entries, { train = [], compiles = [], jobs: otherJobs = [] } = {}) {
+  const runs = entries.map((_, i) => ({ id: 100 + i, run_attempt: 1, display_title: "mac-compile seed", head_sha: String(i + 1).repeat(40) }));
+  return async (url, key) => {
+    if (key === "workflow_runs") {
+      if (url.includes("train.yml")) return url.endsWith("status=in_progress") ? train : [];
+      if (!url.includes("created=")) return url.endsWith("status=queued") ? compiles : [];
+      // As the API does, list a run only under its own status: a failed or unfinished job makes the run so.
+      return url.includes("event=schedule")
+        ? runs.filter((_, i) => url.includes(`&status=${entries[i][2] ?? "in_progress"}&`)) : [];
+    }
+    const id = Number(/runs\/(\d+)\//.exec(url)[1]);
+    if (id < 100) return otherJobs;
+    const [slot, days, conclusion, step = conclusion] = entries[id - 100];
+    return [{ name: `seed (${slot})`, labels: ["self-hosted", "modelplan-compile", slot], conclusion,
+      completed_at: conclusion ? new Date(NOW - days * 86_400_000).toISOString() : null,
+      steps: [{ name: SEED_STEP, conclusion: step }] }];
+  };
+}
+const slotAdmission = (read, env = {}) => admission({ read, now: NOW, changed: () => false,
+  env: { GITHUB_EVENT_NAME: "schedule", GITHUB_RUN_ID: "1", SEED_SLOTS: "true", ...env } });
+
+test("two runner slots: the stale one is renewed while the other is fresh", async () => {
+  assert.deepEqual(await slotAdmission(slotHistory([[ONE, 1, "success"], [TWO, 8, "success"]])), { reason: null, due: [TWO] });
+  assert.deepEqual(await slotAdmission(slotHistory([[ONE, 8, "success"], [TWO, 1, "success"]])), { reason: null, due: [ONE] });
+  assert.deepEqual(await slotAdmission(slotHistory([[ONE, 1, "success"], [TWO, 1, "success"]])), { reason: "the seed is current", due: [] });
+  assert.deepEqual(await slotAdmission(slotHistory([[ONE, 1, "success"]])), { reason: null, due: [TWO] });
+});
+
+test("a pending, failed, skipped or no-op renewal does not advance a slot, and the other slot's success still counts", async () => {
+  for (const [conclusion, step] of [[null, null], ["failure", "failure"], ["cancelled", "cancelled"], ["skipped", "skipped"], ["success", "skipped"]]) {
+    const read = slotHistory([[ONE, 1, "success"], [TWO, 8, "success"], [TWO, 0, conclusion, step]]);
+    assert.deepEqual((await slotAdmission(read)).due, [TWO], `${conclusion}/${step}`);
+  }
+  // Another slot's success, however new, is not evidence for this one.
+  const last = await lastSuccesses(slotHistory([[ONE, 0, "success"], [TWO, 8, "success"]]), NOW, 1, SEED_SLOTS);
+  assert.equal(last.get(TWO).finished, NOW - 8 * 86_400_000);
+  assert.equal(last.get(TWO).sha, "2".repeat(40), "each slot keeps the main SHA it was built from");
+});
+
+test("a slot's success counts inside a run whose other leg failed or is still pending", async () => {
+  for (const status of ["failure", "cancelled", "in_progress", "queued"]) {
+    const read = async (url, key) => {
+      if (key === "workflow_runs") {
+        return url.includes("event=schedule") && url.includes(`&status=${status}&`)
+          ? [{ id: 7, run_attempt: 1, display_title: "mac-compile seed", head_sha: "a".repeat(40) }] : [];
+      }
+      return [{ labels: [ONE], conclusion: "success", completed_at: new Date(NOW - 1000).toISOString(), steps: [{ name: SEED_STEP, conclusion: "success" }] },
+        { labels: [TWO], conclusion: status === "failure" ? "failure" : null, completed_at: null, steps: [] }];
+    };
+    const last = await lastSuccesses(read, NOW, 1, SEED_SLOTS);
+    assert.deepEqual([...last.keys()], [ONE], status);
+  }
+});
+
+test("retrying one failed leg keeps the other slot's success from the earlier attempt", async () => {
+  const run = { id: 7, run_attempt: 2, display_title: "mac-compile seed", head_sha: "a".repeat(40) };
+  const leg = (slot, conclusion, days = 0) => ({ labels: [slot], conclusion, steps: [{ name: SEED_STEP, conclusion }],
+    completed_at: conclusion ? new Date(NOW - days * 86_400_000).toISOString() : null });
+  for (const [status, retry, due] of [["in_progress", null, [TWO]], ["success", "success", []]]) {
+    const second = leg(TWO, retry);
+    const read = async (url, key) => {
+      if (key === "workflow_runs") return url.includes("created=") && url.includes("event=schedule") && url.includes(`&status=${status}&`) ? [run] : [];
+      if (url === "/actions/runs/7/jobs?filter=all") return [leg(ONE, "success"), leg(TWO, "failure"), second];
+      return url === "/actions/runs/7/attempts/2/jobs" ? [second] : [];
+    };
+    assert.deepEqual((await slotAdmission(read)).due, due, status);
+  }
+});
+
+test("slot renewals keep the priority of PR compiles and the main train; a dispatch renews every slot", async () => {
+  const stale = [[ONE, 8, "success"]];
+  assert.deepEqual(await slotAdmission(slotHistory(stale, { train: [{ id: 3 }] })), { reason: "the main train is active", due: [] });
+  const waiting = { compiles: [{ id: 2, run_attempt: 1, display_title: "mac-compile PR #1 @ head" }], jobs: [{ name: "compile", status: "queued" }] };
+  assert.match((await slotAdmission(slotHistory(stale, waiting))).reason, /owner compile/);
+  // The arriving PR that the selector leaves on the owner pool is what stops a running renewal, before it has a runner.
+  assert.match(await busyReason(slotHistory([], waiting), 1), /owner compile/);
+  const dispatch = { GITHUB_EVENT_NAME: "workflow_dispatch" };
+  assert.deepEqual(await slotAdmission(slotHistory([[ONE, 1, "success"]]), dispatch), { reason: null, due: SEED_SLOTS });
+  assert.deepEqual(await slotAdmission(slotHistory([]), { ...dispatch, SEED_SLOTS: "false" }), { reason: null, due: [null] });
+});
+
+test("the workflow's seed matrix, step name and per-slot concurrency match the planner", () => {
+  const yml = readFileSync(new URL("../../.github/workflows/mac-compile.yml", import.meta.url), "utf8");
+  const job = yml.slice(yml.indexOf("\n  seed:\n"), yml.indexOf("\n  compile-hosted:\n"));
+  assert.ok(job.includes(`slot: [${SEED_SLOTS.join(", ")}]`));
+  assert.ok(job.includes(`- name: ${SEED_STEP}\n`));
+  assert.ok(job.includes("group: mac-compile-seed-${{ matrix.slot }}"));
+  assert.equal(job.match(/if: contains\(fromJSON\(needs\.plan\.outputs\.seed_slots\), matrix\.slot\)/g).length, job.match(/^      - /gm).length, "a current slot runs no step");
+  assert.match(yml, /run: \$\{\{ steps\.seed\.outputs\.slots != '' && 'false' \|\| steps\.plan\.outputs\.run \}\}/);
 });
 
 test("a running seed stops for new priority work and keeps its API token out of the build", { timeout: 10_000 }, async (t) => {

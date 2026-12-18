@@ -63,7 +63,7 @@ func TestWeeklyRuleOnMadeUpWeeks(t *testing.T) {
 			return total
 		}), "near@102 user-near@102 out@108"},
 		// 1.5% an hour: 28.6% (twice the even share of day 1) is crossed in hour 20 of day 1.
-		{"flat 1.5 per hour", curve(func(h int) float64 { return 1.5 * float64(h) }), "fast@20 user-pace@20 near@57 user-near@57 out@67"},
+		{"flat 1.5 per hour", curve(func(h int) float64 { return 1.5 * float64(h) }), "fast@20 user-pace@20 out@67"},
 		// One day of 35% and then quiet: told once on that day.
 		{"one heavy day", curve(func(h int) float64 { return 35 * float64(min(h, 24)) / 24 }), "fast@20 user-pace@20"},
 	} {
@@ -124,8 +124,8 @@ func TestWeeklyNearlyOutNeedsMoreThanADayToTheReset(t *testing.T) {
 	}
 }
 
-// Each of the two weekly notices goes out once per window cycle and thread; a new cycle (an early
-// reset included) tells again; marks survive a reload.
+// The first weekly pace notice goes out once per cycle and thread. A new cycle
+// (including an early reset) tells again, and marks survive a reload.
 func TestWeeklyNoticesOncePerCycleAndThread(t *testing.T) {
 	cache := t.TempDir()
 	s := Load(cache)
@@ -147,8 +147,8 @@ func TestWeeklyNoticesOncePerCycleAndThread(t *testing.T) {
 	if got := kinds(s.QuotaNotices("one", &b, now)); got != "" {
 		t.Fatalf("same cycle after reload: %q", got)
 	}
-	c := weekAt(90, 100*time.Hour) // nearly out is its own notice
-	if got := kinds(s.QuotaNotices("one", &c, now)); got != "near:weekly+runout" {
+	c := weekAt(90, 100*time.Hour)
+	if got := kinds(s.QuotaNotices("one", &c, now)); got != "" {
 		t.Fatalf("nearly out after too fast: %q", got)
 	}
 	// An early reset: the window starts again with a later reset time.

@@ -75,16 +75,16 @@ func (m QuotaMark) current() QuotaMark {
 }
 
 // QuotaNotice is a fresh local fact. Kind is "out" (used up now), "runout" (the 5-hour window
-// runs out well before its reset at the recent rate), "fast" (the weekly window's used share is
-// at least twice the even share of the days begun) or "near" (the weekly window has little left
+// runs out well before its reset at the recent rate), "fast" (the weekly window is far ahead
+// of its even share or running out early at a sustained recent pace) or "near" (it has little left
 // and more than a day to go).
 type QuotaNotice struct {
 	Kind     string
 	Window   string // five_hour | weekly
 	ResetsIn int    // minutes to the reset
-	// RunsOutIn: minutes until the window is used up (the recent rate for runout, the average
-	// pace so far for fast and near; nil when nothing is used yet).
-	RunsOutIn *int
+	// RunsOutIn: minutes until the window is used up, based on the recent or cycle-average pace.
+	RunsOutIn  *int
+	RecentPace bool
 	// Weekly facts (Kind fast or near): the share used, the days begun of the window's days,
 	// and the even share of those days.
 	Used, EvenShare      float64
@@ -98,8 +98,7 @@ type QuotaNotice struct {
 const cycleJitter = 30 * time.Minute
 
 // Runout is when the 5-hour window runs out at the recent rate, only when half is used and that
-// is at least an hour before its reset. The weekly window has no run-out rule of its own: it is
-// judged by WeeklyFacts (too fast against the even share of the days begun, or nearly out).
+// is at least an hour before its reset. Weekly notices use WeeklyFacts.
 func Runout(w *quota.Window, now time.Time) (*int, string) {
 	if w.Kind != "five_hour" {
 		return nil, ""
@@ -134,11 +133,7 @@ func noticeKey(a *quota.Account, w *quota.Window) string {
 	return strings.Join([]string{a.Source, a.Plan, w.Kind, w.Limit}, "|")
 }
 
-// QuotaNotices emits, per window cycle and thread, at most one line per window, and only when
-// the window cannot last to its reset: one when the recent rate (the last day for the weekly
-// window, the last few dozen minutes for the 5-hour one) uses it up before the reset, whatever
-// is left, and one when it is already used up. A window that lasts, or whose pace is unknown,
-// gets nothing.
+// QuotaNotices emits at most one pace notice and one used-up notice per window cycle and thread.
 func (s *State) QuotaNotices(thread string, a *quota.Account, now time.Time) []QuotaNotice {
 	return s.quotaNotices(thread, a, now)
 }
@@ -225,14 +220,13 @@ func (s *State) quotaNotices(thread string, a *quota.Account, now time.Time) []Q
 			if runout != nil && !mark.Pace {
 				n.Kind, n.RunsOutIn, mark.Pace = "runout", runout, true
 			}
-		default:
+		case !mark.Fast && !mark.Near:
 			if f, ok := w.WeeklyFacts(now); ok {
-				fast, near := f.TooFast(), f.NearlyOut()
 				switch {
-				case fast && !mark.Fast:
+				case f.RecentRunout != nil || f.TooFast():
 					n.Kind, mark.Fast = "fast", true
-					mark.Near = mark.Near || near // one line says both
-				case near && !mark.Near:
+					mark.Near = f.NearlyOut() // one line states the facts for both
+				case f.NearlyOut():
 					n.Kind, mark.Near = "near", true
 				}
 				if n.Kind != "" {
@@ -291,7 +285,7 @@ func (s *State) QuotaResend(thread string, a *quota.Account, now time.Time) []Qu
 			n.Kind = "out"
 		case mark.Pace && runout != nil:
 			n.Kind, n.RunsOutIn = "runout", runout
-		case mark.Fast && weekly && f.TooFast():
+		case mark.Fast && weekly && (f.RecentRunout != nil || f.TooFast()):
 			n.Kind = "fast"
 			n.weekly(f)
 		case mark.Near && weekly && f.NearlyOut():
@@ -308,4 +302,7 @@ func (s *State) QuotaResend(thread string, a *quota.Account, now time.Time) []Qu
 // weekly fills the notice's weekly facts.
 func (n *QuotaNotice) weekly(f quota.WeeklyFacts) {
 	n.Used, n.EvenShare, n.DaysBegun, n.DaysTotal, n.RunsOutIn = f.Used, f.EvenShare, f.DaysBegun, f.DaysTotal, f.RunsOutIn
+	if f.RecentRunout != nil {
+		n.RecentPace, n.RunsOutIn = true, f.RecentRunout
+	}
 }
