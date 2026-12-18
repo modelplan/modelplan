@@ -414,3 +414,30 @@ test("non-GUI selector counts active jobs across workflows", async (t) => {
   assert.equal(result.pool, "hosted");
   assert.ok(fetch.mock.callCount() > 1);
 });
+
+const lendableMacLabel = "modelplan-mac-nongui";
+const exclusiveMacLabel = "fixture-exclusive-headless";
+const headlessRunner = (status, busy, ...labels) => ({
+  status, busy, labels: ["self-hosted", ...labels].map((name) => ({ name })),
+});
+
+for (const [family, ordinaryRunners] of [
+  ["U4b transport", []],
+  ["U6 sequences", [headlessRunner("online", true, lendableMacLabel)]],
+  ["claude-code-macos", [headlessRunner("offline", false, lendableMacLabel)]],
+  ["PR native-headless", [headlessRunner("online", false, lendableMacLabel)]],
+]) {
+  test(`#2130: ${family} selects an owner Mac only through a non-GUI lane`, () => {
+    // D94 loans the non-GUI label to a GUI runner. Even if an ordinary runner is
+    // also idle, the shared label lets GitHub assign the job to either runner.
+    const lentGui = headlessRunner("online", false, L, lendableMacLabel);
+    const ordinary = headlessRunner("online", false, lendableMacLabel, exclusiveMacLabel);
+    const select = (label, runners) => decide({ label, capacity: 1, ownRunId: 99, runners }).pool;
+
+    assert.equal(select(exclusiveMacLabel, [ordinary, lentGui]), "owner", "an exclusive idle runner can take the job");
+    assert.equal(select(exclusiveMacLabel, [headlessRunner("online", true, exclusiveMacLabel), lentGui]), "hosted",
+      "a busy exclusive lane falls back to hosted");
+    assert.equal(select(lendableMacLabel, [...ordinaryRunners, lentGui]), "hosted",
+      "the shared label can assign this job to the lent GUI runner");
+  });
+}
