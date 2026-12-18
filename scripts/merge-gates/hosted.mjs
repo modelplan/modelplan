@@ -55,8 +55,8 @@ export const HOSTED_WORKFLOWS = Object.freeze([...new Set(HOSTED_MAC_LEGS.map((l
 // any other workflow line that names the self-hosted route or its variable value):
 //  - u11-native: D587 WP5 made it a plain table leg (no pull_request run, whatever MAC_CI_NONGUI says), so no PR head
 //    reaches an owner Mac; merge groups and main keep it.
-//  - transport and sequences (u4b, u6): D512 routes their macOS leg to hosted macos-15 on every event (the caller passes
-//    os: macos-15, so the pinned trusted-mac.yml never picks the owner Macs). They are TRAIN_OWN_LEGS, not table rows: the main
+//  - transport and sequences (u4b, u6): merge groups keep hosted macos-15. Admitted branch dispatches and standalone
+//    pushes select the non-GUI owner pool when free. They are TRAIN_OWN_LEGS, not table rows: the main
 //    train runs them as named steps on a shared Mac. D890 (owner 2026-12-15):
 //    their macOS leg no longer starts on a pull_request (PR_SKIP on the caller's if:), because the hosted queue made it
 //    wait 70 to 106 min (p90) and in 556 PR runs since 12-03 no Mac failure came from the tests themselves. A PR run is judged

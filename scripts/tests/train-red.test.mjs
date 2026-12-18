@@ -13,6 +13,7 @@ import { publicState, publicLeg, attribute, plan, nextState, inert, rangeOf, ver
 import { validPlan, carriedLines, revertBody, openRevert } from "../train/revert.mjs";
 import { SHARED_MAC_LEGS } from "../train/shared-mac.mjs";
 import { POLICY, evaluateSha } from "../train/train.mjs";
+import { client } from "../merge-gates/github.mjs";
 import { trainOkProblems, TRAIN_REVERT_RUN } from "../workflow-policy.mjs";
 
 const sha = (c) => c.repeat(40).slice(0, 40);
@@ -524,7 +525,7 @@ test("CR-1796709538: TRAIN_RED_INCIDENT off (the default) writes nothing: no rer
   assert.equal(await runRed({ gh: w.gh, tools: tools([R2, R1, G]), revertOn: true, readRange: () => range }), null);
   assert.deepEqual(w.writes, []);
   const text = fs.readFileSync(new URL("../../.github/workflows/train-ok.yml", import.meta.url), "utf8");
-  assert.ok(text.includes("if: " + ex("!cancelled() && needs.publish.result == 'success' && vars.TRAIN_RED_INCIDENT == 'on'") + "\n"));
+  assert.ok(text.includes("if: " + ex("!cancelled() && needs.publish.result == 'success' && vars.TRAIN_RED_INCIDENT == 'on' && (github.event_name != 'workflow_dispatch' || inputs.candidate_sha == '')") + "\n"));
   assert.ok(text.includes("vars.TRAIN_RED_INCIDENT == 'on' && vars.TRAIN_REVERT == 'on'"));
   assert.ok(text.includes("TRAIN_RED_INCIDENT: " + ex("vars.TRAIN_RED_INCIDENT")));
 });
@@ -670,7 +671,7 @@ for (const [fixture, kind, keys] of [
   ["shared-engine-drive", "infrastructure", ["u14-engine-drive:engine-drive"]],
   ["shared-interrupted", "infrastructure", Object.keys(SHARED_MAC_LEGS)],
 ]) {
-  test(`first unattended red replay: ${fixture}`, async () => {
+  test(`first unattended red replay: ${fixture}`, async (t) => {
     const { run, failedJobs } = JSON.parse(fs.readFileSync(new URL(`./fixtures/train-red-${fixture}.json`, import.meta.url)));
     const { w, range } = seeded();
     const failures = new Map(failedJobs.map((j) => [j.name, j]));
@@ -694,6 +695,25 @@ for (const [fixture, kind, keys] of [
       return retry ? result.filter((j) => failures.has(j.name)) : result;
     };
     w.jobs = { [`${run}#1`]: jobs(1), [`${run}#2`]: jobs(2, true) };
+    const sharedRetry = w.jobs[`${run}#2`].find((job) => job.name === "hosted-mac-checks");
+    const engineDriveNote = { title: "main train test failure", message: "engine-drive | DriverTests.test_run" };
+    if (fixture === "shared-engine-drive") {
+      const annotations = `/check-runs/${sharedRetry.id}/annotations`;
+      const endpoint = `https://api.github.com/repos/modelplan/modelplan${annotations}`;
+      const first = Array.from({ length: 100 }, (_, i) => ({ title: "main train test failure", message: `transport | ClientTests.test_${i}` }));
+      const second = `${endpoint}?per_page=100&page=2`;
+      t.mock.method(globalThis, "fetch", async (url) => {
+        if (url === endpoint || url === `${endpoint}?per_page=100`) {
+          return Response.json(first, { headers: { link: `<${second}>; rel="next"` } });
+        }
+        assert.equal(url, second);
+        return Response.json([engineDriveNote]);
+      });
+      const api = client({ repo: "modelplan/modelplan" });
+      const get = w.gh.get;
+      w.gh.get = (path) => path === annotations ? api.get(path) : get(path);
+      w.gh.pages = api.pages;
+    }
     const messages = [];
     const pass = (revertOn) => runRed({ gh: w.gh, incidentOn: true, revertOn, dryRun: true, tools: tools([R1, G]),
       readRange: () => range, say: (message) => messages.push(message) });
@@ -715,6 +735,10 @@ for (const [fixture, kind, keys] of [
       const { state, revert } = incidents[0];
       assert.equal(incidents[0].wouldWriteIncident, "create");
       assert.deepEqual(state.failed.map((f) => f.key).sort(), [...keys].sort());
+      if (fixture === "shared-engine-drive") {
+        assert.deepEqual(state.failed[0], { key: keys[0], cls: "infrastructure", step: "engine-drive", outcome: "test failure", tests: ["DriverTests.test_run"] });
+        assert.match(renderIncident(state, "modelplan/modelplan"), /engine-drive \| DriverTests\.test_run/);
+      }
       assert.equal(state.attribution.kind, kind);
       assert.deepEqual(state.attribution.culprit, kind === "culprit" ? { sha: R1, pr: 12 } : null);
       assert.equal(Boolean(revert), revertOn && kind === "culprit");
@@ -728,6 +752,13 @@ for (const [fixture, kind, keys] of [
       await runRed({ gh: w.gh, incidentOn: true, revertOn: true, dryRun: true, tools: tools([R1, G]),
         readRange: () => invalidRange, say: (m) => messages.push(m) });
       assert.equal(messages.find((m) => m.wouldWriteIncident).revert, null);
+      assert.deepEqual(w.writes, []);
+    }
+    if (fixture === "shared-engine-drive") {
+      w.gh.pages = async () => ({ items: [engineDriveNote], complete: false });
+      messages.length = 0;
+      await assert.rejects(pass(true), /incomplete train annotation listing/);
+      assert.equal(messages.some((m) => m.wouldWriteIncident), false);
       assert.deepEqual(w.writes, []);
     }
   });

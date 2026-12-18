@@ -4,8 +4,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {faderModel,cardText,effortLine,stripAria,lcdView,CARD_LINE} from '../../../cockpit/study/rocket-r1/fader-view.js';
-import {approxCost,tokShort} from '../../../cockpit/study/rocket-r1/mfd-pages/fmt.js';
-import {setLanguage} from '../../../cockpit/study/rocket-r1/i18n.js';
+import {approxCost,tokShort} from '../../../cockpit/shared/runtime/mfd-pages/fmt.js';
+import {setLanguage} from '../../../cockpit/shared/runtime/i18n.js';
 import {assertChartOrder} from '../chart-order.mjs';
 import {cardUsage,currentEffort,CURRENT_WINDOW_MS} from '../../../cockpit/.tmp/compiled/src/model-card.js';
 
