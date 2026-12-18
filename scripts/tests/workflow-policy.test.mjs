@@ -471,6 +471,14 @@ test("D169: desktop.yml starts GUI legs only on dispatch, in the merge queue and
   assert.doesNotMatch(partition, /github\.event_name != 'schedule'/);
   assert.match(partition, /runs-on: ubuntu-latest/);
   assert.match(partition, /Check the Linux reader and engine budgets\n        if: github\.event_name == 'schedule'/);
+  const macReader = fs.readFileSync(new URL("../../.github/workflows/reader-perf-macos.yml", import.meta.url), "utf8");
+  assert.match(macReader, /schedule:\n    - cron: "23 9 \* \* \*"/);
+  assert.match(macReader, /workflow_dispatch:/);
+  assert.match(macReader, /runs-on: macos-15/);
+  assert.match(macReader, /timeout-minutes: 50/);
+  assert.match(macReader, /persist-credentials: false/);
+  assert.match(macReader, /reader_perf\.py --dir/);
+  assert.doesNotMatch(macReader, /--report-only|secrets\./);
   for (const name of ["cockpit-pins", "cockpit-spi-tests", "app-smoke", "native-headless"])
     assert.match(job(name), /github\.event_name != 'schedule'/, name);
 

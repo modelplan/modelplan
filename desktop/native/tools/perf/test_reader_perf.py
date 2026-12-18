@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
+import tempfile
+from contextlib import redirect_stdout
 from unittest.mock import MagicMock, patch
 
 import reader_perf
@@ -76,3 +78,58 @@ class ReaderPerfTests(unittest.TestCase):
                 self.assertEqual(samples, exit_after_sample)
                 proc.stdin.close.assert_called_once()
                 proc.wait.assert_called_once_with(timeout=5)
+
+    def test_mac_ps_usage(self):
+        self.assertEqual(reader_perf.parse_mac_usage("  2:03.50  102400\n"), (123500, 100))
+        self.assertEqual(reader_perf.parse_mac_usage("1:02:03.50 1024"), (3723500, 1))
+
+    def test_package_comparison_exit_status_and_output(self):
+        values = {key: limit for key, (_, limit) in reader_perf.PACKAGE_LIMITS.items()}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "measurements.json"
+            argv = ["reader_perf.py", "--dir", directory, "--packaged", str(source)]
+            for key in values:
+                for value, status, expected in ((values[key], "within", 0),
+                                                (values[key] + 1, "over", 1),
+                                                (None, "missing", 1)):
+                    with self.subTest(key=key, status=status):
+                        current = dict(values)
+                        if value is None:
+                            del current[key]
+                        else:
+                            current[key] = value
+                        source.write_text(json.dumps(current))
+                        with patch("sys.argv", argv), redirect_stdout(io.StringIO()) as output:
+                            self.assertEqual(reader_perf.main(), expected)
+                        result = json.loads((root / "packaged-reader-perf-summary.json").read_text())
+                        label = reader_perf.PACKAGE_LIMITS[key][0]
+                        check = next(c for c in result["budgetCheck"] if c["measurement"] == label)
+                        self.assertEqual(check["status"], status)
+                        self.assertIn(f"| {status} |", output.getvalue())
+                        if status == "missing":
+                            with patch("sys.argv", argv + ["--report-only"]), redirect_stdout(io.StringIO()):
+                                self.assertEqual(reader_perf.main(), 1)
+
+    def test_missing_supplied_baseline_is_reported(self):
+        values = {key: limit for key, (_, limit) in reader_perf.PACKAGE_LIMITS.items()}
+        checks, _ = reader_perf.compare_package(values, {})
+        self.assertTrue(all(c["status"] == "missing" for c in checks))
+
+    def test_package_invalid_values_are_missing(self):
+        for invalid in (True, -1, float("nan"), float("inf"), "12"):
+            with self.subTest(invalid=invalid):
+                checks, _ = reader_perf.compare_package({"idleRssMiB": invalid})
+                self.assertTrue(all(c["status"] == "missing" for c in checks))
+
+    def test_mac_fixture_budget_scales_idle_cpu_only(self):
+        current = {"requestsPerHour": {tool: [12] * 24 for tool in reader_perf.TOOLS},
+                   "automaticViews": 288, "manualRefreshMs": {"p90": 500},
+                   "firstCodexReadingMs": {"p90": 2000}, "idleCpuMs": 45000,
+                   "idleRssMiB": 96}
+        checks, _ = reader_perf.summarize(current, None, reader_perf.MAC_IDLE_SECONDS)
+        self.assertTrue(all(c["status"] == "within" for c in checks))
+        current["idleCpuMs"] += 1
+        checks, _ = reader_perf.summarize(current, None, reader_perf.MAC_IDLE_SECONDS)
+        self.assertEqual([c["measurement"] for c in checks if c["status"] == "over"],
+                         ["Idle engine CPU (ms per 1800 s)"])
