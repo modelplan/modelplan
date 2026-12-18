@@ -21,6 +21,43 @@ import { SHARED_MAC_LEGS } from "../train/shared-mac.mjs";
 // unavailable parser is itself a failure. The structural (parsed) assertions run only when it is present.
 const HAVE_YAML = !parseWorkflowYaml("a: 1").unavailable;
 
+test("train perf retries a reset during npm ci once and fails closed otherwise", { skip: !HAVE_YAML }, (t) => {
+  const workflow = parseWorkflowYaml(fs.readFileSync(new URL(TRUSTED_MAC_PATH, new URL("../../", import.meta.url)), "utf8"));
+  const step = workflow.doc.jobs.perf.steps.find((item) => item.name === "Build the official cockpit and its pins");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "train-perf-install-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir, "perf-isolated"));
+  fs.writeFileSync(path.join(dir, "npm"), String.raw`#!/bin/bash
+printf '%s\n' "$*" >> "$CALLS"
+if [ "$1" = ci ] && [ ! -f "$CALLS.first" ]; then
+  touch "$CALLS.first"
+  echo "npm error code $FIRST_ERROR" >&2
+  exit 1
+fi
+if [ "$1" = ci ] && [ -n "$SECOND_ERROR" ]; then
+  echo "npm error code $SECOND_ERROR" >&2
+  exit 17
+fi
+`, { mode: 0o755 });
+  fs.writeFileSync(path.join(dir, "python3"), '#!/bin/bash\nprintf "%s\\n" "$*" >> "$CALLS"\n', { mode: 0o755 });
+  const install = "ci --prefix desktop/cockpit --ignore-scripts";
+  const build = ["run build --prefix desktop/cockpit", "run build:official --prefix desktop/cockpit",
+    "desktop/native/ModelPlanCockpitWeb/check-bundle-pins.py"];
+  for (const { first, second, status, expected } of [
+    { first: "ECONNRESET", second: "", status: 0, expected: [install, install, ...build] },
+    { first: "ECONNRESET", second: "ECONNRESET", status: 17, expected: [install, install] },
+    { first: "EUSAGE", second: "", status: 1, expected: [install] },
+  ]) {
+    const calls = path.join(dir, `calls-${first}-${second}`);
+    const result = spawnSync("bash", ["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step.run], {
+      cwd: dir, encoding: "utf8",
+      env: { PATH: `${dir}:${process.env.PATH}`, RUNNER_TEMP: dir, CALLS: calls, FIRST_ERROR: first, SECOND_ERROR: second },
+    });
+    assert.equal(result.status, status, result.stdout + result.stderr);
+    assert.deepEqual(fs.readFileSync(calls, "utf8").trim().split("\n"), expected);
+  }
+});
+
 test("trusted Mac route is confined to the reviewed reusable workflow path", () => {
   const text = `jobs:\n  check:\n    ${TRUSTED_MAC_ROUTE}\n`;
   assert.deepEqual(workflowProblems(text, ".github/workflows/trusted-mac.yml"), []);
@@ -471,6 +508,14 @@ test("D169: desktop.yml starts GUI legs only on dispatch, in the merge queue and
   assert.doesNotMatch(partition, /github\.event_name != 'schedule'/);
   assert.match(partition, /runs-on: ubuntu-latest/);
   assert.match(partition, /Check the Linux reader and engine budgets\n        if: github\.event_name == 'schedule'/);
+  const macReader = fs.readFileSync(new URL("../../.github/workflows/reader-perf-macos.yml", import.meta.url), "utf8");
+  assert.match(macReader, /schedule:\n    - cron: "23 9 \* \* \*"/);
+  assert.match(macReader, /workflow_dispatch:/);
+  assert.match(macReader, /runs-on: macos-15/);
+  assert.match(macReader, /timeout-minutes: 50/);
+  assert.match(macReader, /persist-credentials: false/);
+  assert.match(macReader, /reader_perf\.py --dir/);
+  assert.doesNotMatch(macReader, /--report-only|secrets\./);
   for (const name of ["cockpit-pins", "cockpit-spi-tests", "app-smoke", "native-headless"])
     assert.match(job(name), /github\.event_name != 'schedule'/, name);
 
@@ -1214,7 +1259,7 @@ test("D254 pr-scope reads NUL-separated paths: tab, quote, newline and unicode n
   const text = fs.readFileSync(new URL("../../.github/workflows/desktop.yml", import.meta.url), "utf8");
   const block = text.slice(text.indexOf("\n  pr-scope:\n"));
   const sh = /run: \|\n((?:          .*\n|\n)+)/.exec(block.slice(block.indexOf("- id: scope")))[1].replace(/^          /gm, "");
-  const macPaths = /MAC_PATHS: (.*)\n/.exec(block)[1];
+  const macPaths = /MAC_PATHS: (.*)\n/.exec(text)[1];
   assert.doesNotMatch(text, /tr '\\0' '\\n'/, "no NUL-to-newline conversion of a path list");
   assert.match(text, /gui_test_selection\.py select --nul --changed/, "the GUI selector splits the NUL list itself");
   assert.doesNotMatch(sh, /name-only(?![^\n]*-z)/, "every name-only list is NUL-separated");
@@ -1345,7 +1390,7 @@ test("D488: desktop.yml gui-defer gates the queue's GUI legs and declares the co
   assert.ok(text.indexOf("\n  gui-defer:") > text.indexOf("\n  gui-scope:") && text.indexOf("\n  gui-defer:") < text.indexOf("\n  native:"));
   // The pinned reusable workflow is still the only GUI route.
   const pins = new Set([...text.matchAll(/uses: modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@([0-9a-f]{40})/g)].map((m) => m[1]));
-  assert.deepEqual([...pins], ["cbf9ebc0a2888bc1f9a414ae3ce14ad2668253f7"]);
+  assert.deepEqual([...pins], ["5c32724947418b59d4c0125e120d5f5cb0b4818f"]);
   // Evaluate the GUI jobs' `if` for the queue's cases with a tiny evaluator over the expression's own terms.
   const cond = /\n    if: \$\{\{ (.*) \}\}\n/.exec(job("native"))[1];
   const queueTerm = "(github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true'))";
@@ -1782,6 +1827,8 @@ test("D594: only the sign job of macos-release.yml names the macos-release envir
 test("D648: in train-ok.yml only red and requeue hold actions: write; requeue holds no secret, runs only requeue.mjs, behind TRAIN_REQUEUE", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/train-ok.yml", import.meta.url), "utf8");
   assert.deepEqual(trainOkProblems(text), []);
+  const requeueCommand = "        run: node scripts/train/requeue.mjs\n";
+  const appendRequeueStep = (step) => text.replace(requeueCommand, requeueCommand + step);
   const bad = [
     ["publish gains actions: write", text.replace("      checks: write\n      actions: read\n", "      checks: write\n      actions: write\n")],
     ["requeue names a secret", text.replace("          GITHUB_TOKEN: ${{ github.token }}\n        run: node scripts/train/requeue.mjs", "          GITHUB_TOKEN: ${{ secrets.TRAIN_REVERT_TOKEN }}\n        run: node scripts/train/requeue.mjs")],
@@ -1791,8 +1838,8 @@ test("D648: in train-ok.yml only red and requeue hold actions: write; requeue ho
     ["SOL-1628-1: publish inherits workflow-level actions: write", text.replace("    permissions:\n      contents: read\n      checks: write\n      actions: read\n", "").replace("permissions:\n  contents: read\nconcurrency", "permissions:\n  contents: read\n  actions: write\nconcurrency")],
     ["SOL-1628-1: revert inherits workflow-level write-all", text.replace("permissions:\n  contents: read\nconcurrency", "permissions: write-all\nconcurrency").replace("    permissions:\n      contents: read\n      actions: read\n      issues: read\n      pull-requests: read\n", "")],
     ["SOL-1628-1: requeue switch only in a comment", text.replace(" && vars.TRAIN_REQUEUE != 'off'", "").replace("    runs-on: ubuntu-latest\n    timeout-minutes: 5\n", "    # vars.TRAIN_REQUEUE != 'off'\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n")],
-    ["SOL-1628-2: requeue gains a second shell step ('- run:')", text.replace("      - name: Requeue never-acquired hosted legs\n", "      - run: node scripts/train/red.mjs\n      - name: Requeue never-acquired hosted legs\n")],
-    ["SOL-1628-2: requeue gains a second shell step ('name:' then 'run:')", text.replace("      - name: Requeue never-acquired hosted legs\n", "      - name: Extra\n        run: node scripts/train/red.mjs\n      - name: Requeue never-acquired hosted legs\n")],
+    ["SOL-1628-2: requeue gains a second shell step ('- run:')", appendRequeueStep("      - run: node scripts/train/red.mjs\n")],
+    ["SOL-1628-2: requeue gains a second shell step ('name:' then 'run:')", appendRequeueStep("      - name: Extra\n        run: node scripts/train/red.mjs\n")],
     ["SOL-1628-2: red gains a second shell step", text.replace("      - name: Rerun once, attribute, keep the incident\n", "      - run: echo extra\n      - name: Rerun once, attribute, keep the incident\n")],
     ["requeue in an environment", text.replace("  requeue:\n    needs: publish\n", "  requeue:\n    needs: publish\n    environment: merge-gates\n")],
   ];

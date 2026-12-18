@@ -1691,7 +1691,7 @@ test("queue-scope sees every changed path, whatever Git would quote", () => {
   const desktop = readFileSync(join(root, ".github/workflows/desktop.yml"), "utf8");
   const paths = /^\s+QUEUE_PATHS: (.+)$/m.exec(desktop)[1];
   // The shipped comparison function (D508: fail closed), then a call to it.
-  const command = /\n {10}paths_changed\(\) \{[\s\S]*?\n {10}\}/.exec(desktop)[0] + '\nqueue_paths_changed() { paths_changed "$BASE"; }\nqueue_paths_changed';
+  const command = /\n {10}paths_changed\(\) \{[\s\S]*?\n {10}\}/.exec(desktop)[0] + '\npaths_changed "$BASE" "$QUEUE_PATHS"';
   const scoped = (name) => {
     const dir = mkdtempSync(join(tmpdir(), "queue-scope-"));
     try {
@@ -1732,7 +1732,7 @@ test("shipped files: design rules parse, gate workflows pass the workflow policy
   const scope = new RegExp(/^\s+QUEUE_PATHS: (.+)$/m.exec(desktop)[1]);
   for (const p of prPathList) assert.match(p.replace(/\*\*$/, "x"), scope, `queue-scope misses ${p}`);
   assert.doesNotMatch("docs/mac-ci.md", scope);
-  assert.match(/^  native-headless:\n(?:.*\n){1,3}/m.exec(desktop)[0], /needs: (queue-scope|\[queue-scope, pr-scope(, gui-defer)?\])/);
+  assert.match(/^  native-headless:\n(?:.*\n){1,3}/m.exec(desktop)[0], /needs: \[queue-scope, pr-scope, gui-defer, nongui-pool\]/);
   // D112: every other queue workflow is Linux-only and decides with its own pull_request path list.
   // D508: the workflows that gained a queue run for their hosted macOS legs may name a Mac; the D112 five stay Linux-only.
   // repo-checks has no path filter at all (it runs in full on every push, so in every group).
@@ -3309,7 +3309,7 @@ const deferred = [djob("queue-scope", "success"), djob("gui-scope", "success"),
 test("D524: native-headless waits for gui-defer and skips only on an explicit own=false in the queue", () => {
   const desktop = readFileSync(join(root, ".github/workflows/desktop.yml"), "utf8");
   const job = desktop.split("\n  native-headless:\n")[1].split("\n  runner-probe:\n")[0];
-  assert.match(job, /needs: \[queue-scope, pr-scope, gui-defer\]/);
+  assert.match(job, /needs: \[queue-scope, pr-scope, gui-defer, nongui-pool\]/);
   const cond = /if: \$\{\{ (.*) \}\}\n/.exec(job)[1];
   // Evaluate the queue clause for each gui-defer outcome: only result=success with own=false may skip.
   const clause = /\(github\.event_name != 'merge_group' \|\| \(needs\.gui-defer\.result != 'success' \|\| needs\.gui-defer\.outputs\.own != 'false'\)\)/;
@@ -4243,7 +4243,7 @@ test("D566 gate: Codex decides a non-sensitive IMPORTANT head; credentials, priv
       assert.equal(outcome(scope, head, wait, [fb, glm]), S_, `${at}: fresh D663 verdict`);
       assert.equal(outcome(scope, head, wait, [comment(C.fallbackBody("timeout", OLD)), glm]), P_, `${at}: older fallback marker`);
       assert.equal(outcome(scope, head, block, local()), R.FAILURE, `${at}: connector blocks`);
-      assert.equal(outcome(scope, head, pass, [comment(v("block", H, "macrevb"))]), S_, `${at}: local block is advisory before fallback`);
+      assert.equal(outcome(scope, head, pass, [comment(v("block", H, "macrevb"))]), R.FAILURE, `${at}: exact-head local block holds before fallback`);
     }
     if (need === "both") {
       // The connector's timeout waives only the connector; a moved head drops the local verdict; a block from either stops it.
@@ -4321,6 +4321,33 @@ test("D900 D901 D870 D663: consent and gate changes need an exact-head connector
       assert.equal(decide(wait, [earlier, marker]), R.PENDING);
       assert.equal(decide(wait, [marker, comment(v("merge", H, "ghglm"))]), R.SUCCESS);
     });
+  }
+});
+
+test("D901: an exact-head local block holds a connector-only PR after a clean Codex review", () => {
+  const files = [file("scripts/merge-gates/rules.mjs", { patch: "@@ -1 +1 @@\n-old\n+new" })];
+  const reviewAt = (sha) => C.codexReview({ head: H, strictSummary: true, comments: [cxState(sha)], reviewComments: [], threads: [] });
+  const pass = reviewAt(H);
+  for (const localScope of ["minimal", "off"]) {
+    const decide = (comments = [], codex = pass) => R.evaluatePr({
+      pr: pr({ body: PORTED_BODY }), files, items: R.feed(comments), runs: greenCi, statuses: [compileOk],
+      conf, portRefs: PORTED_REFS, localScope, codex, verifiedEdge: () => true,
+    });
+    assert.equal(decide().state, R.SUCCESS);
+    for (const lane of ["macrev2", "macrevb", "ghsol", "macrevc", "gh-terra", ""]) {
+      const result = decide([comment(v("block", H, lane))]);
+      assert.equal(result.state, R.FAILURE, `${localScope}: ${lane || "unnamed"} block after the clean review`);
+      assert.ok(result.why.startsWith(`VERDICT block (${lane || "unnamed"})`), result.why);
+    }
+    const glm = decide([comment(v("block", H, "ghglm"))]);
+    assert.equal(glm.state, R.SUCCESS);
+    assert.ok(glm.notes.includes("(ghglm) block"));
+    const stale = decide([comment(v("block", OLD, "macrev2")), comment(`VERDICT-CARRY: ${OLD} -> ${H}`)]);
+    assert.equal(stale.state, R.SUCCESS);
+    assert.deepEqual(stale.carried, []);
+    const localMerge = decide([comment(v("merge", H, "macrev2"))], reviewAt(OLD));
+    assert.equal(localMerge.state, R.PENDING);
+    assert.match(localMerge.why, /clean Codex review at the exact head/);
   }
 });
 

@@ -2,11 +2,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { createServer, connect } from "node:net";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { ROUTE_CAP, localRouteContracts, GO_TEST_FLAGS, WEBKIT_CAP, NOTICE_INPUTS, NOTICE_GO_FAILURE, stepSkip, prBodyFile, prFormatReport, freePort, goAffectedDirs, goPackageLines, importedPaths, relatedWebkitSpecs, runGrouped, selectChecks, teProtoDiffMode, withSnapshot, runBodyCheck } from "../preflight.mjs";
 import { routeContracts } from "../merge-gates/route-contracts.mjs";
@@ -431,4 +431,59 @@ test("more than three changed routes run three here and count the rest for CI", 
   assert.deepEqual(steps.map(({ kind }) => kind), ["run", "run", "run", "note"]);
   assert.match(steps[3].note, /CI will run 2 affected/);
   assert.deepEqual(routeSteps(["docs/readers/zai.md"]), []);
+});
+
+// A throwaway repository holding preflight, its gates, the registry and every registered input. `go` is a stand-in that
+// passes whichever test is asked for, as the real replay does while another case of the route is left.
+function routeRepo(t) {
+  const dir = mkdtempSync(join(tmpdir(), "preflight-inputs-"));
+  const bin = mkdtempSync(join(tmpdir(), "fakego-"));
+  t.after(() => { for (const d of [dir, bin]) rmSync(d, { recursive: true, force: true }); });
+  const source = fileURLToPath(new URL("../../", import.meta.url));
+  const copy = (path) => { mkdirSync(dirname(join(dir, path)), { recursive: true }); cpSync(join(source, path), join(dir, path), { recursive: true }); };
+  for (const path of ["scripts/preflight.mjs", "scripts/merge-gates", "scripts/ci-ok", "cli/internal/quota/routes.registry.json", "cli/go.mod",
+    ...new Set(routeContracts.flatMap(({ inputs }) => inputs))]) copy(path);
+  for (const stub of ["scripts/check-source-policy.mjs", "scripts/changelog.mjs", "scripts/third-party-notices.py"]) writeFileSync(join(dir, stub), "");
+  writeFileSync(join(bin, "go"), `#!/usr/bin/env node
+const a = process.argv.slice(2);
+if (a[0] === "test") console.log(JSON.stringify({ Action: "pass", Test: a[a.indexOf("-run") + 1].replace(/[\\\\^$]/g, "") }));
+`);
+  chmodSync(join(bin, "go"), 0o755);
+  const env = { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}` };
+  delete env.PR_BODY_FILE;
+  const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd: dir, encoding: "utf8" });
+  git("init", "-q");
+  git("add", "-A");
+  git("commit", "-qm", "base");
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  const preflight = () => spawnSync(process.execPath, ["scripts/preflight.mjs"], { cwd: dir, env, encoding: "utf8" });
+  return { dir, git, preflight };
+}
+
+const replayFixture = (route) => route.inputs.find((path) => path.includes("/testdata/replay/"));
+const replayRoute = routeContracts.find((route) => route.inputs.filter((path) => path.includes("/testdata/replay/")).length > 1);
+
+for (const [how, change] of [
+  ["deleted", (git, path) => git("rm", "-q", path)],
+  ["renamed", (git, path) => git("mv", path, `${path}.moved`)],
+]) {
+  test(`preflight fails when a registered route fixture is ${how}, though the replay still passes`, (t) => {
+    const { git, preflight } = routeRepo(t);
+    const path = replayFixture(replayRoute);
+    change(git, path);
+    git("commit", "-qm", how);
+    const r = preflight();
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stdout, /FAIL  reader route inputs:/);
+    assert.ok(r.stdout.includes(`${replayRoute.id}: missing replay input ${path}`), r.stdout);
+  });
+}
+
+test("preflight passes a changed registered route fixture", (t) => {
+  const { dir, git, preflight } = routeRepo(t);
+  writeFileSync(join(dir, replayFixture(replayRoute)), "\n", { flag: "a" });
+  git("commit", "-qam", "edit");
+  const r = preflight();
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /PASS  reader route inputs:/);
 });

@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/modelplan/modelplan/cli/internal/publication"
 	"io"
 	"os"
 	"path/filepath"
@@ -264,7 +265,7 @@ func nativeAdd(a *Totals, b Totals) {
 	sum(&a.ThoughtsTokens, b.ThoughtsTokens)
 	sum(&a.TotalTokens, b.TotalTokens)
 }
-func nativeParse(line []byte, a NativeAccess, now time.Time) (string, nativeSummary, bool) {
+func nativeParse(line []byte, a NativeAccess, now time.Time, published map[string]bool) (string, nativeSummary, bool) {
 	var raw struct {
 		Version int               `json:"version"`
 		Session string            `json:"sessionId"`
@@ -284,7 +285,7 @@ func nativeParse(line []byte, a NativeAccess, now time.Time) (string, nativeSumm
 	summary := nativeSummary{At: at, Models: map[string]Totals{}}
 	for id, counts := range raw.Models {
 		// Local identifier grammar excludes URLs, resource/account selectors and paths.
-		if len(id) > 96 || strings.ContainsAny(id, "/:@") || !modelID.MatchString(id) {
+		if !published[id] && (len(id) > 96 || strings.ContainsAny(id, "/:@") || !modelID.MatchString(id)) {
 			return "", nativeSummary{}, false
 		}
 		summary.Models[id] = clean(counts)
@@ -300,6 +301,7 @@ func RefreshNative(ctx context.Context, root, cache string, a NativeAccess, now 
 	if nativeAdmission(a) != "" || cache == "" {
 		return ReadNativeCache(cache, a, now)
 	}
+	published := publication.CachedModelIDs(cache, "qwen")
 	lockPath := filepath.Join(cache, "observed", "qwen-usage.lock")
 	_ = os.MkdirAll(filepath.Dir(lockPath), 0700)
 	if fi, err := os.Stat(lockPath); err == nil && time.Since(fi.ModTime()) > time.Minute {
@@ -390,7 +392,7 @@ func RefreshNative(ctx context.Context, root, cache string, a NativeAccess, now 
 					break
 				}
 				s.Offset += int64(len(line))
-				if ref, summary, valid := nativeParse(line, a, now); valid {
+				if ref, summary, valid := nativeParse(line, a, now, published); valid {
 					if ref != "" {
 						if _, exists := s.Summaries[ref]; !exists && len(s.Summaries) >= 20000 {
 							s.Offset -= int64(len(line))

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {dhm,relativeMoment} from '../../../cockpit/study/rocket-r1/mfd-pages/fmt.js';
+import {dhm,relativeMoment} from '../../../cockpit/shared/runtime/mfd-pages/fmt.js';
 
 test('prototype compact duration rounds with its exact m/h/d forms',()=>{
  for(const [minutes,text] of [[0,'0m'],[1.6,'2m'],[59.6,'60m'],[60,'1h00'],[138,'2h18'],[1440,'1d0h'],[3060,'2d3h']])assert.equal(dhm(minutes),text);

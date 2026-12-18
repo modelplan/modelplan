@@ -57,9 +57,12 @@ test('#2095 a subscription without session-ranked models uses its Usage models f
 
 test('#2095 session-ranked models take precedence and live-only models remain available', () => {
   const data = fixture();
-  const ranked = { scope: row.id, models: [], liveModels: [{ model: 'glm-5.3-flash' }] };
-  data.details.effortComparisons.recent30d.push(ranked);
+  const comparisons = data.details.effortComparisons;
+  const ranked = { scope: row.id, models: [], liveModels: [{ model: 'glm-5.3-flash', current: { effort: 'max' } }] };
+  comparisons.ladders.push({ model: 'glm-5.3-flash', current: 'max', efforts: ['max'], targets: [] });
+  comparisons.recent30d.push(ranked);
   assert.deepEqual(keys(data).map(key => key.model.id), ['glm-5.4', 'glm', 'glm-5.3-flash']);
+  assert.deepEqual(keys(data).map(key => key.current), [null, null, 'max']);
   ranked.models.push({ model: 'glm' });
   assert.deepEqual(keys(data).map(key => key.model.id), ['glm', 'glm-5.3-flash']);
 });
@@ -83,6 +86,8 @@ test('#2095 Destination explains imported and unbound ZCode history without list
 
 test('#2095 Models distinguishes an empty range from used models without published tiers', () => {
   assert.match(modelMap([], undefined, null, false, 'en').html, /No models used in this range/);
+  assert.match(modelMap([], undefined, null, false, 'en', 'Local history <unavailable>').html,
+    /Local history &lt;unavailable&gt;/);
   const unlisted = { model: published('unlisted', 'Unlisted', []), current: null, base: null };
   assert.match(modelMap([unlisted], unlisted, null, false, 'en').html, /No published tiers/);
   const unscored = { ...unlisted, model: published('glm', 'GLM-5.3', [{ ...tier, cost: null }]) };

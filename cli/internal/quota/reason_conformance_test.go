@@ -328,7 +328,7 @@ func TestReaderReasonRuntimeConformance(t *testing.T) {
 		"copilot": func(t *testing.T, text string) {
 			bin, _ := fakeCopilot(t)
 			t.Setenv("MODELPLAN_COPILOT", bin)
-			t.Setenv("MODELPLAN_TEST_COPILOT_ERROR_MESSAGE", text)
+			testenv.SetToolFixture(t, "MODELPLAN_TEST_COPILOT_ERROR_MESSAGE", text)
 		},
 		"antigravity": func(t *testing.T, text string) {
 			previous := antigravityCommand

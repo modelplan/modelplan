@@ -2,13 +2,14 @@
 package appserver
 
 import (
-	"github.com/modelplan/modelplan/cli/internal/localday"
 	"math"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/localday"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/speed"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // nextAccountTodayDeadline returns the earliest time a cached today value can
@@ -46,7 +47,6 @@ func attachAccountToday(projection *rows.Projection, accounts []quota.Account, p
 	if !perf.OK || !perf.Recording {
 		return
 	}
-	tools := map[string]string{"codex": "codex", "claude-code": "claude", "zcode": "zai", "opencode": "opencodego"}
 	targetFor := func(tool, ref string) *rows.Account {
 		var target *rows.Account
 		matches := 0
@@ -69,7 +69,7 @@ func attachAccountToday(projection *rows.Projection, accounts []quota.Account, p
 		return target
 	}
 	for _, total := range CockpitTodayTotals(accounts, perf) {
-		tool := tools[total.Source]
+		tool := toolid.LedgerTool(total.Source)
 		if tool == "" {
 			continue
 		}
@@ -94,7 +94,7 @@ func attachAccountToday(projection *rows.Projection, accounts []quota.Account, p
 	unknown := map[string]bool{}
 	counts := map[string]map[string]int{}
 	for _, session := range perf.LiveSessions() {
-		if tools[session.Source] == "" || session.Status != "running" {
+		if toolid.LedgerTool(session.Source) == "" || session.Status != "running" {
 			continue
 		}
 		if session.SubscriptionRef == nil || !cockpitSubscriptionRef.MatchString(*session.SubscriptionRef) {
@@ -111,7 +111,7 @@ func attachAccountToday(projection *rows.Projection, accounts []quota.Account, p
 			continue
 		}
 		for ref, count := range byRef {
-			target := targetFor(tools[source], ref)
+			target := targetFor(toolid.LedgerTool(source), ref)
 			if target == nil {
 				continue
 			}

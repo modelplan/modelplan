@@ -9,8 +9,8 @@ import {comparison,configShare} from '../../../cockpit/study/rocket-r1/mfd-pages
 import {faderModel,cardText,lcdView} from '../../../cockpit/study/rocket-r1/fader-view.js';
 import {usageRows} from '../../../cockpit/study/rocket-r1/mfd-pages/tune.js';
 import {orderModels,starAbility} from '../../../cockpit/.tmp/compiled/src/model-order.js';
-import {setLanguage} from '../../../cockpit/study/rocket-r1/i18n.js';
-import '../../../cockpit/study/rocket-r1/strings/mfd.js';
+import {setLanguage} from '../../../cockpit/shared/runtime/i18n.js';
+import '../../../cockpit/shared/runtime/strings/mfd.js';
 import {publicationFaders,historyUsage} from '../../../cockpit/.tmp/compiled/src/publication-faders.js';
 import {frontierOf,fleetOf} from '../../../cockpit/.tmp/compiled/src/hud-fleet.js';
 import {shortLabel} from '../../../cockpit/study/rocket-r1/short-label.js';

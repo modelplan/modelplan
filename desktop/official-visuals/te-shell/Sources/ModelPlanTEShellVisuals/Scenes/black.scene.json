@@ -4,6 +4,12 @@
  "theme": "black",
  "source": "d26-final-v2.html (D845)",
  "prototypeSHA256": "acc5cb54ca9edd9ff310b9d557589f1a9cec8267aa61298c72feb7378e8f548e",
+ "hull": {
+  "source": "aluminium hull study, finish best",
+  "pageSHA256": "2dbf2447d2642eef1a068bf72232ae7df24121f287e7417a928dac7fe8434bd7",
+  "finishesSHA256": "370649d52b21adf60cb630764b563b5f3d13961ddb09f1743f8691078a781aef",
+  "deckSHA256": "47f2e3656747a82c2cfdea94b0bd0b4f11b01f54886ee7d1829e2e98aab963b5"
+ },
  "browser": "26.0",
  "size": [
   580,
@@ -225,7 +231,7 @@
    0.43
   ],
   "uChamfer": [
-   0.22
+   0.36
   ],
   "uCol": [
    0.13725490868091583,
@@ -288,7 +294,7 @@
    2
   ],
   "uFinish820": [
-   0.26,
+   0.16,
    0.08,
    0.21
   ],
@@ -313,6 +319,12 @@
   "uLcdEdge": [
    1
   ],
+  "uMetal": [
+   0.41,
+   39,
+   1.45,
+   0.87
+  ],
   "uMxFlush": [
    1
   ],
@@ -333,7 +345,7 @@
    1
   ],
   "uPlateGrain": [
-   0.014
+   0.009215686274509804
   ],
   "uPlateLift": [
    0
@@ -351,9 +363,9 @@
    15
   ],
   "uPlateTop": [
-   0.16470588235294117,
-   0.17254901960784313,
-   0.1843137254901961
+   0.1607843137254902,
+   0.1607843137254902,
+   0.16470588235294117
   ],
   "uRec": [
    1
@@ -362,31 +374,31 @@
    0.7727272727272727
   ],
   "uRecLamp": [
-   -230,
-   -350,
-   455
+   -167.8,
+   -560,
+   616
   ],
   "uRecPlate": [
-   0.13725490196078433,
    0.1450980392156863,
-   0.1568627450980392
+   0.1450980392156863,
+   0.14901960784313725
   ],
   "uRigK": [
-   0.3
+   0.76
   ],
   "uSheen": [
-   0
+   0.65
   ],
   "uSheenAt": [
-   210,
-   190
+   150,
+   105
   ],
   "uSheenDir": [
    1,
-   -0.62
+   -0.75
   ],
   "uSheenW": [
-   150
+   0.057
   ],
   "uThumb": [
    270,
@@ -784,6 +796,73 @@
   "cap.shoulderDark": 0.012,
   "cap.grain": 0.006,
   "cap.shoulder": 1.48,
-  "cap.press": 0.032
+  "cap.press": 0.032,
+  "hull.crossFall": 0.48,
+  "hull.stripAt": 0.418,
+  "hull.stripCross": 1.6,
+  "hull.grain.coarse": 0.38,
+  "hull.grain.tilt": 3.24,
+  "hull.grain.base": 0.67,
+  "hull.grain.lobe": 0.91,
+  "hull.grain.glint": 0.76,
+  "hull.grain.glintMean": 0.095,
+  "hull.edge.reach": 2.4,
+  "hull.edge.lit": 0.115,
+  "hull.edge.shade": 0.052,
+  "mill.catch0": 0.04,
+  "mill.catch1": 0.98,
+  "mill.ridgeShare": 0.52,
+  "mill.flankBase": 0.54,
+  "mill.flankLit": 0.39,
+  "mill.ridgeBase": 0.68,
+  "mill.ridgeLit": 0.56,
+  "mill.ridgeLift": 0.036,
+  "lcd.mill.widthScale": 0.75,
+  "lcd.mill.width": 0.18,
+  "lcd.mill.gain": 0.83,
+  "pocket.mill.width": 0.54,
+  "pocket.mill.gain": 0.29,
+  "pocket.night.bedMax": 0.43,
+  "pocket.hull.disabledMix": 0.6,
+  "knob.hull.lathe": 0.059,
+  "knob.hull.facing": 0.032,
+  "knob.hull.grooveFreq": 7.2,
+  "knob.hull.groove": 0.005,
+  "knob.mill.width": 1.2,
+  "hull.cut.litFrom": 0,
+  "hull.cut.litTo": 0.5,
+  "hull.cut.litWidth": 1.15,
+  "hull.cut.litGainDark": 0.68,
+  "hull.cut.fadeAbove": 0.92,
+  "hull.cut.fadeStrength": 0.76,
+  "hull.cut.fadeRun": 1,
+  "shadow.projection.pixelCoverage": 0.5,
+  "shadow.projection.penumbra": 2,
+  "shadow.key.thumbHeight": -0.3,
+  "shadow.key.ringHeight": 2.4,
+  "shadow.key.lowHeight": 0.45,
+  "shadow.key.capHeight": 4,
+  "shadow.key.maxTravel": 16.45,
+  "shadow.key.contactInside": -0.5,
+  "shadow.key.contactOutside": 7,
+  "shadow.key.contactGain": 0.16,
+  "shadow.key.contactFalloff": 0.9,
+  "shadow.key.ringFadeFrom": 37,
+  "shadow.key.ringFadeTo": 39,
+  "shadow.glass.height": 2.4,
+  "shadow.glass.gain": 0.19,
+  "shadow.slider.thumbHeight": 1.3,
+  "shadow.slider.lipHeight": 1.6,
+  "shadow.slider.contactGain": 16,
+  "shadow.slider.contactFrom": 0.16,
+  "shadow.slider.contactTo": 1,
+  "shadow.slider.projectedGain": 23,
+  "shadow.knob.capHeight": 4.4,
+  "shadow.knob.pressTravel": 2,
+  "shadow.knob.fadeFrom": 28.85,
+  "shadow.knob.fadeTo": 29.45,
+  "shadow.knob.blackGain": 0.29,
+  "shadow.knob.silverGain": 0.23,
+  "shadow.knob.seatGain": 0.1
  }
 }

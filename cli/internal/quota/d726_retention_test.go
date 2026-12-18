@@ -17,6 +17,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/rows"
+	"github.com/modelplan/modelplan/cli/internal/testenv"
 )
 
 func TestD726_CopilotSwitchErasesRetainedGeneration(t *testing.T) {
@@ -29,7 +30,7 @@ func TestD726_CopilotSwitchErasesRetainedGeneration(t *testing.T) {
 	if got := collectCopilot(first, nil, cache, now); got.Status != "ok" {
 		t.Fatal(got)
 	}
-	t.Setenv("MODELPLAN_TEST_COPILOT_ERROR_MESSAGE", "synthetic failure")
+	testenv.SetToolFixture(t, "MODELPLAN_TEST_COPILOT_ERROR_MESSAGE", "synthetic failure")
 	at := now.Add(NativeEvery)
 	if got := collectCopilot(second, nil, cache, at); len(got.Windows) != 0 {
 		t.Fatalf("new generation borrowed the previous reading: %+v", got)
@@ -307,7 +308,7 @@ func TestD726CodexLoginSwitchDoesNotCarryWallet(t *testing.T) {
 func TestD726CodexAbsentAuthStillFencesWalletByVerifiedSubscription(t *testing.T) {
 	isolateHome(t)
 	cache := t.TempDir()
-	t.Setenv("MODELPLAN_TEST_CODEX_EMAIL", "account-a@example.com")
+	testenv.SetToolFixture(t, "MODELPLAN_TEST_CODEX_EMAIL", "account-a@example.com")
 	good, _ := fakeCodex(t, acctResponse)
 	if err := RefreshCodexAccount(context.Background(), cache, good, acctNow); err != nil {
 		t.Fatal(err)
@@ -321,7 +322,7 @@ func TestD726CodexAbsentAuthStillFencesWalletByVerifiedSubscription(t *testing.T
 	if saved := loadAccount(cache); saved.LoginGeneration != codexLoginAbsent || saved.Usage == nil {
 		t.Fatalf("fixture did not exercise an unbound local login generation: %+v", saved)
 	}
-	t.Setenv("MODELPLAN_TEST_CODEX_EMAIL", "account-b@example.com")
+	testenv.SetToolFixture(t, "MODELPLAN_TEST_CODEX_EMAIL", "account-b@example.com")
 	accountB, _ := fakeCodex(t, acctResponse)
 	if err := RefreshCodexAccount(context.Background(), cache, accountB, acctNow.Add(24*time.Hour)); err != nil {
 		t.Fatal(err)
@@ -459,7 +460,7 @@ func TestD726KiroSwitchDoesNotBorrowPreviousAccount(t *testing.T) {
 func TestD726CopilotSwitchDoesNotBorrowPreviousAccount(t *testing.T) {
 	_ = lcCopilot(t)
 	verifyRuntimeReplacement(t, "copilot", func() {
-		t.Setenv("MODELPLAN_TEST_COPILOT_QUOTA", `{"quotaSnapshots":{"chat":{"entitlementRequests":-1}}}`)
+		testenv.SetToolFixture(t, "MODELPLAN_TEST_COPILOT_QUOTA", `{"quotaSnapshots":{"chat":{"entitlementRequests":-1}}}`)
 	})
 }
 

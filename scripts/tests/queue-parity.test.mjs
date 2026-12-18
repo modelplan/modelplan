@@ -38,6 +38,8 @@ export const ALLOW = Object.freeze({
   "train.yml:hosted-u11-native": TRAIN_WHY,
   "train.yml:hosted-u14-engine-drive": TRAIN_WHY,
   "train.yml:hosted-u4-swift-wire": TRAIN_WHY,
+  "u4b-engine-client.yml:nongui-pool": "#2130: selects the runner for standalone pushes; the queue still runs transport on hosted macOS",
+  "u6-engine-store-core.yml:nongui-pool": "#2130: selects the runner for standalone pushes; the queue still runs sequences on hosted macOS",
   "dependency-wake.yml:wake": "posts an unblock comment on dependent PRs after a merge; it is not a check and cannot turn main red",
 });
 
@@ -187,6 +189,15 @@ export function parityProblems(file, text) {
 }
 
 const dir = join(root, ".github/workflows");
+test("#2130: omitting standalone pool selection keeps both merge queue checks eligible", () => {
+  for (const [file, task] of [["u4b-engine-client.yml", "transport"], ["u6-engine-store-core.yml", "sequences"]]) {
+    const all = jobs(readFileSync(join(root, ".github/workflows", file), "utf8"));
+    assert.equal(canRun(all, "nongui-pool", "merge_group"), false);
+    assert.notEqual(canRun(all, task, "merge_group"), false, `${task} can still run when its queue tail owns it`);
+    assert.match(all.get(task).text, /outputs\.attempt == github\.run_attempt && 'macos-latest' \|\| 'macos-15'/);
+  }
+});
+
 test("every job that runs on a push to main also runs in the merge queue (D508)", () => {
   const problems = readdirSync(dir).filter((f) => f.endsWith(".yml")).flatMap((f) => parityProblems(f, readFileSync(join(dir, f), "utf8")));
   assert.deepEqual(problems, []);
@@ -259,7 +270,14 @@ test("scope steps: watched diff runs, unwatched diff skips, an unreadable base f
     sh(repo, "git", "update-ref", "refs/remotes/origin/main", base);   // D547: desktop.yml judges the window from the merge base with main
     const script = scopeScript(text);
     // WP3.1: the Linux scope jobs read EVENT (merge_group here; the pull_request cases follow below). Other scope steps ignore it.
-    const run = (b, event = "merge_group") => { const out = join(repo, "out.txt"); writeFileSync(out, ""); const r = spawnSync("bash", ["-e", "-c", script], { cwd: repo, encoding: "utf8", env: { ...process.env, BASE: b, EVENT: event, GITHUB_OUTPUT: out, QUEUE_PATHS: qp, VISUAL_PATHS: /^\s+VISUAL_PATHS: (.+)$/m.exec(text)?.[1] ?? qp, RUNNER_TEMP: repo } }); return { status: r.status, out: readFileSync(out, "utf8") }; };
+    const run = (b, event = "merge_group") => {
+      const out = join(repo, "out.txt");
+      writeFileSync(out, "");
+      const env = { ...process.env, BASE: b, EVENT: event, GITHUB_OUTPUT: out, RUNNER_TEMP: repo, QUEUE_PATHS: qp,
+        MAC_PATHS: /^  MAC_PATHS: (.+)$/m.exec(text)?.[1], VISUAL_PATHS: /^\s+VISUAL_PATHS: (.+)$/m.exec(text)?.[1] ?? qp };
+      const r = spawnSync("bash", ["-e", "-c", script], { cwd: repo, encoding: "utf8", env });
+      return { status: r.status, out: readFileSync(out, "utf8") };
+    };
     const commit = (file) => { mkdirSync(join(repo, file, ".."), { recursive: true }); writeFileSync(join(repo, file), String(Math.random())); sh(repo, "git", "add", "-A"); sh(repo, "git", "commit", "-qm", file); };
     commit("docs/unwatched-note.txt");
     const unwatched = run(base);

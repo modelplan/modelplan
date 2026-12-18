@@ -12,6 +12,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/speed"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // This observer lives in the existing app-server, not in the UI or an extra child. It runs every
@@ -77,10 +78,8 @@ func appActivityClock(cache string, elapsed func() time.Time, inventory *loginde
 			}
 			tool := v.Source
 			switch tool {
-			case "claude-code":
-				tool = "claude"
-			case "zcode":
-				tool = "zai"
+			case "claude-code", toolid.ZCodeSource:
+				tool = toolid.LedgerTool(tool)
 			}
 			out = append(out, rows.ActivityInput{ToolID: tool, SubscriptionRef: v.SubscriptionRef, SessionRef: v.SessionRef, BindingVerified: true, Phase: rows.ActivityPhase(v.Phase), RecordAt: v.RecordAt, ExpiresAt: v.ExpiresAt})
 		}

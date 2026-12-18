@@ -38,6 +38,14 @@ func main() {
 		filepath.Join(*root, "clients/swift/ModelPlanWire/Sources/ModelPlanWire/Generated.swift"): generated,
 		filepath.Join(*root, "schema/app-cli/child-environment.json"):                             environment,
 	}
+	providerFiles, err := swiftwire.ProviderOutputs(*root)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	for path, data := range providerFiles {
+		outputs[filepath.Join(*root, path)] = data
+	}
 	for name, data := range files {
 		path := filepath.Join(*root, "schema/app-cli/captures", name)
 		if name == "CaptureTypes.swift" {
