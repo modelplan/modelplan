@@ -868,8 +868,8 @@ actor EntrySyntheticClient: EngineClient {
     func testNormalOpenCardUpdatesReportedResetExpiryWithoutNewRows() async throws {
         let captureDirectory = ProcessInfo.processInfo.environment["MODELPLAN_546_CARD_CAPTURE_DIR"].map { URL(fileURLWithPath: $0) }
         for (language, labels) in [
-            ("en", ["exp in 12m", "exp in 9m", "expired"]),
-            ("zh", ["12 分钟后到期", "9 分钟后到期", "已到期"]),
+            ("en", ["exp. 12m", "exp. 9m", "expired"]),
+            ("zh", ["12 分钟到期", "9 分钟到期", "已到期"]),
         ] {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("reset-expiry-" + UUID().uuidString)
             addTeardownBlock { try? FileManager.default.removeItem(at: root) }
@@ -974,8 +974,9 @@ actor EntrySyntheticClient: EngineClient {
         }
         XCTAssertTrue(text(dock.card).contains { $0.hasPrefix("By ") && $0.hasSuffix("17:00") }, "b8-owner-73: \"By Tomorrow 17:00\", the day in words")
         // card.js:79-81: the count leads the one reserve line, its earliest expiry on the right.
-        XCTAssertTrue(text(dock.card).contains { $0.hasPrefix("Banked resets 2") })
-        XCTAssertTrue(text(dock.card).contains("exp in 30h"))
+        XCTAssertTrue(text(dock.card).contains("reserve"))
+        XCTAssertTrue(text(dock.card).contains("2"))
+        XCTAssertTrue(text(dock.card).contains("exp. 1d 6h"))
         // The verified title and state are readable in the TE card's neutral palette.
         func fields(_ root: NSView) -> [NSTextField] { ((root as? NSTextField).map { [$0] } ?? []) + root.subviews.flatMap(fields) }
         let noticeFields = fields(dock.card).filter { $0.accessibilityIdentifier().hasPrefix("dock.card.text.row.reset-event:") }
@@ -1010,8 +1011,9 @@ actor EntrySyntheticClient: EngineClient {
         XCTAssertEqual(opened.count, 1)
         _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.language(.chinese))
         XCTAssertTrue(text(dock.card).contains { $0.hasSuffix("17:00 前") }, "b8-owner-73: \"明天 17:00 前\", the day in words")
-        XCTAssertTrue(text(dock.card).contains { $0.hasPrefix("额外重置 2") })
-        XCTAssertTrue(text(dock.card).contains("1天6时后到期"))
+        XCTAssertTrue(text(dock.card).contains("储备"))
+        XCTAssertTrue(text(dock.card).contains("2 次"))
+        XCTAssertTrue(text(dock.card).contains("1天6时到期"))
         let chinese = try XCTUnwrap(dock.cardContent(for: id, at: wall))
         XCTAssertEqual(chinese.links.map(\.url.absoluteString), [aihotURL, officialURL, originalURL, publicationURL])
         XCTAssertEqual(chinese.links.map(\.label), ["AIHot ↗", "官方来源 ↗", "原文 ↗", "来源 ↗"])

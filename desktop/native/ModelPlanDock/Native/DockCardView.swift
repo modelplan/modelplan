@@ -836,7 +836,7 @@ import CryptoKit
                     text.addAttribute(.foregroundColor, value: accent, range: star)
                     model.attributedStringValue = text
                 }
-                model.setAccessibilityLabel(primaryModel.label + " · " + primaryModel.value)
+                model.setAccessibilityLabel(primaryModel.value)
             }
             y += 15
         }

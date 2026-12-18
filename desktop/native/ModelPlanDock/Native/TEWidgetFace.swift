@@ -189,14 +189,7 @@ import AppKit
             NSBezierPath(ovalIn: lamp).fill()
             NSGraphicsContext.restoreGraphicsState()
         }
-        let restore: String?
-        if !used {
-            restore = nil
-        } else if chinese {
-            restore = TEWidgetTime.after(until: recoveryAt, now: now, chinese: true, compact: true)
-        } else {
-            restore = TEWidgetTime.duration(until: recoveryAt, now: now, chinese: false, compact: true)
-        }
+        let restore = used ? Self.restoreText(until: recoveryAt, now: now, chinese: chinese) : nil
         let value = row.readout == "--" ? "—" : accessibilityReadout(row)
         let readout = readoutRect(in: tile)
         switch state {
@@ -209,7 +202,7 @@ import AppKit
             label("?", at: CGRect(x: badgeX, y: readout.minY, width: badgeWidth, height: readout.height),
                   size: type, ink: plate, weight: .semibold)
             return
-        case .waiting:
+        case .waiting, .consent:
             label("—", at: readout, size: type, ink: muted, weight: .semibold)
         case .ready where runsOut:
             if showsPercentages {
@@ -222,14 +215,15 @@ import AppKit
                 let compactReadout = CGRect(x: readout.minX, y: markBox.maxY - 1, width: readout.width, height: numeralSize + 4)
                 drawValue("0%", at: compactReadout, size: numeralSize, unitSize: side > 56 ? 12 : 11, ink: ink)
             }
-        case .ready, .consent, .stale, .retainedFailure:
+        case .ready, .stale, .retainedFailure:
             if showsPercentages {
                 let unitSize: CGFloat = side > 56 ? 12 : side > 48 ? 11 : 9
-                if let restore, let unit = restore.firstIndex(where: { !$0.isNumber }) {
-                    drawValue(String(restore[..<unit]), suffix: String(restore[unit...]),
+                if let restore {
+                    drawValue(restore.value, suffix: restore.unit,
                               at: readout, size: type, unitSize: unitSize, ink: ink)
                 } else {
-                    drawValue(value, at: readout, size: value.count > 4 ? type - 5 : type,
+                    let displayed = used ? "—" : value
+                    drawValue(displayed, at: readout, size: displayed.count > 4 ? type - 5 : type,
                               unitSize: max(unitSize, 11), ink: ink)
                 }
             }
@@ -241,19 +235,18 @@ import AppKit
             if let reset = TEWidgetOverage.resetText(until: row.selectedResetAt, now: now, chinese: chinese, compact: true) {
                 label(reset, at: caption.offsetBy(dx: 0, dy: 9), size: 8, ink: muted, weight: .medium)
             }
-        } else if side > 48 {
+        } else {
             let caption: String
             switch state {
-            case .consent: caption = chinese ? "待同意" : "Consent"
+            case .consent: caption = chinese ? "待同意" : "ask"
             case .waiting, .failed: caption = ""
-            case .stale: caption = chinese ? "旧" : "Stale"
-            case .retainedFailure:
-                caption = retainedFailureReadAt[row.subscriptionID].map { TEWidgetTime.lastRead($0, now: now, chinese: chinese) } ?? ""
-            case .ready: caption = windowCaption(row, used: used, large: side > 56)
+            case .stale: caption = chinese ? "旧" : "old"
+            case .retainedFailure: caption = ""
+            case .ready: caption = windowCaption(row, used: used)
             }
-            let x = markBox.maxX + 2
-            label(caption, at: CGRect(x: x, y: markBox.minY + 4, width: tile.maxX - x - 3, height: 12),
-                  size: 9, ink: captionInk, weight: .medium, alignment: .left)
+            let x = markBox.maxX
+            label(caption, at: CGRect(x: x, y: markBox.minY, width: tile.maxX - x, height: 14),
+                  size: 11, ink: captionInk, weight: .medium, alignment: .right)
         }
         let slots = 12, step = (side - 8) / 12
         let fraction = row.remainingPercent.map { max(0, min(1, $0 / 100)) } ?? 0
@@ -294,24 +287,30 @@ import AppKit
         return CGRect(x: tile.minX + 4, y: tile.minY + markSide + 4, width: side - 7, height: type + 6)
     }
 
-    private func windowCaption(_ row: DockInstrumentReading, used: Bool, large: Bool) -> String {
+    private func windowCaption(_ row: DockInstrumentReading, used: Bool) -> String {
+        if used { return chinese ? "恢复" : "back" }
         let period: String
         switch row.selectedWindowPeriod {
-        case .week: period = chinese ? "周" : "Wk"
+        case .week: period = chinese ? "周" : "wk"
         case .fiveHour: period = chinese ? "5时" : "5h"
         case .month: period = chinese ? "月" : "Mo"
         case .day: period = chinese ? "日" : "Day"
         default: period = row.windowTag ?? row.selectedWindowLabel ?? ""
         }
-        if used {
-            let reset = chinese ? "恢复" : "Reset"
-            return large && !period.isEmpty ? period + " " + reset : reset
+        return chinese && !period.isEmpty ? "\(period)余" : period
+    }
+
+    private static func restoreText(until reset: Date?, now: Date, chinese: Bool) -> (value: String, unit: String)? {
+        guard let seconds = reset?.timeIntervalSince(now), seconds.isFinite, seconds > 0 else { return nil }
+        if seconds <= 59 * 60 {
+            return (String(format: "%.0f", ceil(seconds / 60)), chinese ? "分" : "m")
         }
-        guard !period.isEmpty else { return "" }
-        if large, let time = TEWidgetTime.duration(until: row.selectedResetAt, now: now, chinese: chinese, compact: true) {
-            return period + " " + time
+        if seconds <= 100 * 3600 {
+            return (String(format: "%.0f", ceil(seconds / 3600)), chinese ? "时" : "h")
         }
-        return chinese ? "\(period)余" : "\(period) left"
+        let days = ceil(seconds / 8640) / 10
+        let value = String(format: days.rounded() == days ? "%.0f" : "%.1f", days)
+        return (value, chinese ? "天" : "d")
     }
 
     private func typeface(_ size: CGFloat, _ weight: NSFont.Weight) -> NSFont {

@@ -165,8 +165,8 @@ private actor D65Engine: EngineClient {
     /// The normal-entry TE card states exhaustion and the reset in both languages.
     func testD65CardSaysTheWindowIsUsedUpAndWhenItResets() async throws {
         for (language, conclusion, recovery) in [
-            (SettingsLanguage.english, "Used up", "in 3h 18m"),
-            (.chinese, "额度用完", "3时18分后"),
+            (SettingsLanguage.english, "Used up, back in 3h 18m", "this one is certain"),
+            (.chinese, "5时额已用完，3时18分后恢复", "这是确定的"),
         ] {
             let (app, view) = try await launch(language: language)
             let ids = Dictionary(uniqueKeysWithValues: view.presentedReadingsForChecks.map { ($0.value.name, $0.key) })

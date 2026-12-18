@@ -2838,13 +2838,14 @@ struct DockHelpInteraction: Equatable {
         let stale = age || row.cardReadingState == .stale || row.cardReadingState == .errorLastGood
         let loading = row.cardReadingState == .loading
         let failed = row.cardReadingState == .error || row.cardReadingState == .errorLastGood
+        let awaitingConsent = model?.subscriptions.contains { $0.id == input.id && $0.source == .denied } == true
         let tape = !stale && !loading && !failed && input.dataState == .fresh ? teTapePreview.flatMap { $0 > now ? $0 : nil } : nil
         let at = tape ?? now
         var shown = tape.map { TEWidgetTimeline.preview(input, now: now, at: $0) } ?? input
         for index in shown.windows.indices where shown.windows[index].isGeneral {
             switch shown.windows[index].period {
             case .fiveHour: shown.windows[index].label = english ? "5h" : "5时"
-            case .week: shown.windows[index].label = english ? "Wk" : "周"
+            case .week: shown.windows[index].label = english ? "Week" : "周"
             default: break
             }
         }
@@ -2867,7 +2868,15 @@ struct DockHelpInteraction: Equatable {
         }
         let conclusion: String
         let reason: String
-        if loading {
+        let exhausted = shown.windows.filter {
+            $0.isGeneral && !shown.fullWindowIDs.contains($0.id)
+                && DockInstrumentProjection.admittedRemaining($0, in: shown, now: at) == 0
+        }
+        let exhaustedName = exhausted.count == 1 ? "\(exhausted[0].label)额" : "额度"
+        if awaitingConsent {
+            conclusion = english ? "Waiting for consent" : "等你同意"
+            reason = english ? "Click to see what would be read" : "点这一格打开完整面板看要读什么"
+        } else if loading {
             conclusion = WidgetCardText.reading.value(preferences.language)
             reason = ""
         } else if failed {
@@ -2875,29 +2884,51 @@ struct DockHelpInteraction: Equatable {
                 ? row.cardObservedAt(selectedWindowID: live.selectedWindowID) : nil
             conclusion = TEWidgetTime.cannotRead(lastReadAt: observed, now: now, chinese: !english)
             reason = [row.reason, row.nextStep].filter { !$0.isEmpty }.joined(separator: " · ")
-        } else if stale {
-            conclusion = english ? "Last reading" : "上次读数"
-            reason = row.cardUpdatedText(at: now, language: preferences.language, selectedWindowID: live.selectedWindowID)
         } else if overage {
             conclusion = english ? "Available: \(shown.name) (PAYG)" : "现在能用：\(shown.name)（按量）"
             reason = TEWidgetOverage.detail(until: paidWindow?.resetsAt, now: at, chinese: !english)
-        } else if usedUp {
-            conclusion = english ? "Used up" : "额度用完"
-            reason = TEWidgetTime.after(until: reset, now: at, chinese: !english) ?? ""
-        } else if let estimate = TEWidgetTime.earlyRunOut(until: runOut, now: at, chinese: !english) {
-            conclusion = estimate
-            reason = english ? "Estimate at the recent pace" : "按近期速度估算"
-        } else if reading.remainingPercent != nil {
-            conclusion = english ? "Quota available" : "当前额度可用"
+        } else if usedUp && !stale {
+            if let duration = TEWidgetTime.duration(until: reset, now: at, chinese: !english) {
+                conclusion = english ? "Used up, back in \(duration)" : "\(exhaustedName)已用完，\(duration)后恢复"
+                reason = english ? "this one is certain" : "这是确定的"
+            } else {
+                conclusion = english ? "Used up, reset time unknown" : "\(exhaustedName)已用完，恢复时间未知"
+                reason = ""
+            }
+        } else if let runOut {
+            let early = reset.map { $0.timeIntervalSince(runOut) } ?? 0
+            if early > 0, early.isFinite, early < Double(Int.max / 3600) {
+                let hours = early / 3600
+                let amount = max(1, Int((hours >= 36 ? hours / 24 : hours).rounded()))
+                let unit = hours >= 36 ? (english ? (amount == 1 ? "day" : "days") : "天") : (english ? "h" : "小时")
+                let basis = shown.windows.first {
+                    $0.isGeneral && $0.runOutAt == runOut && $0.resetsAt == reset
+                        && !shown.fullWindowIDs.contains($0.id)
+                        && (DockInstrumentProjection.admittedRemaining($0, in: shown, now: at) ?? 0) > 0
+                }
+                let quota = basis.map { "\($0.label)额" } ?? "额度"
+                conclusion = english ? "Out ~\(amount) \(unit) early" : "! \(quota)预计早用完约 \(amount) \(unit)"
+            } else {
+                conclusion = TEWidgetTime.earlyRunOut(until: runOut, now: at, chinese: !english) ?? ""
+            }
+            reason = english ? "estimate, current pace · below" : "按当前速度估算 · 依据见下"
+        } else if stale {
+            conclusion = english ? "Last reading" : "上次读数"
+            reason = ""
+        } else if reading.remainingPercent != nil, let reset, reset > at {
+            conclusion = english ? "Lasts to the reset" : "照现在的速度撑得到恢复"
             reason = window.map {
                 let label: String
                 switch $0.period {
-                case .fiveHour: label = english ? "5-hour quota" : "5时额"
-                case .week: label = english ? "Weekly quota" : "周额"
+                case .fiveHour: label = english ? "5-hour" : "5时额"
+                case .week: label = english ? "weekly" : "周额"
                 default: label = $0.label
                 }
-                return english ? "Tightest: \(label)" : "最紧的是\(label)"
+                return english ? "tightest: \(label)" : "最紧的是\(label)"
             } ?? ""
+        } else if reading.remainingPercent != nil {
+            conclusion = english ? "Quota available" : "当前额度可用"
+            reason = ""
         } else {
             conclusion = english ? "No quota reading" : "还没有额度读数"
             reason = row.reason
@@ -2938,7 +2969,7 @@ struct DockHelpInteraction: Equatable {
             footer.append(band)
         }
         if !loading, !failed, let model = tePrimaryModel?(shown.id, now) {
-            footer.append(.init(id: "te.primaryModel", kind: .statistic, label: english ? "Main model" : "主力型号", value: model))
+            footer.append(.init(id: "te.primaryModel", kind: .statistic, label: "", value: model))
         }
         let readAgain = WidgetCardText.readAgain.value(preferences.language)
         let action = failed && row.actionLabel.isEmpty ? readAgain : row.actionLabel
@@ -2946,8 +2977,9 @@ struct DockHelpInteraction: Equatable {
             DockCardRow(id: "te.conclusion", kind: .event, label: "", value: conclusion)
         ] + (reason.isEmpty ? [] : [.init(id: "te.basis", kind: .footnote, label: "", value: reason)])
         let content = try DockCardProjection.content(input: shown, selectedWindowID: reading.selectedWindowID,
-            revision: application?.snapshot.revision ?? 0, plan: row.plan,
-            sourceAndAge: loading ? WidgetCardText.reading.value(preferences.language)
+            revision: application?.snapshot.revision ?? 0,
+            plan: stale && !failed ? Self.teStalePlan(row.cardObservedAt(selectedWindowID: live.selectedWindowID), now: now, english: english) : row.plan,
+            sourceAndAge: stale && !failed ? "" : loading && !awaitingConsent ? WidgetCardText.reading.value(preferences.language)
                 : row.cardUpdatedText(at: now, language: preferences.language, selectedWindowID: live.selectedWindowID),
             windowDetails: details,
             leadingRows: leading,
@@ -2958,6 +2990,16 @@ struct DockHelpInteraction: Equatable {
             redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow, teOverageCopy: !stale && !loading && !failed,
             teTimeMarkers: true, at: at)
         return loading ? Self.withCardWindowPlaceholders(content) : content
+    }
+    private static func teStalePlan(_ observed: Date?, now: Date, english: Bool) -> String {
+        guard let observed, observed <= now else { return "" }
+        let age = now.timeIntervalSince(observed)
+        if age < 3600 {
+            let minutes = max(1, Int(age / 60))
+            return english ? "\(minutes)m ago" : "\(minutes) 分钟前"
+        }
+        let last = TEWidgetTime.lastRead(observed, now: now, chinese: !english)
+        return english ? "last \(last)" : "上次 \(last)"
     }
     /// G3-136 (owner 11-18): why the widget is an empty ring, from the composition ("Still reading", "<tool> · Reading
     /// permission needed", "No subscriptions yet"). Nil leaves the empty ring without a reason card.

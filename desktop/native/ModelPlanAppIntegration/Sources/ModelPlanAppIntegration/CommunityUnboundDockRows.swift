@@ -175,8 +175,9 @@ public struct DockContentRow: Sendable {
             let seconds = expiry.timeIntervalSince(now)
             if seconds.isFinite, seconds < Double(Int.max) {
                 if seconds <= 0 { expiryText = english ? "expired" : "已到期" }
-                else if usesTETime && !english {
-                    expiryText = TEWidgetTime.after(until: expiry, now: now, chinese: true).map { $0 + "到期" } ?? ""
+                else if usesTETime {
+                    expiryText = TEWidgetTime.duration(until: expiry, now: now, chinese: !english)
+                        .map { english ? "exp. \($0)" : "\($0)到期" } ?? ""
                 }
                 else {
                     let duration = Self.expiryDuration(Int(ceil(seconds / 60)))
@@ -192,8 +193,10 @@ public struct DockContentRow: Sendable {
         // Master spec §5.1 / C7 (D474): within 48 h the expiry clause is amber (the row tone colours only the clause, which
         // leads the detail); never a dot, never the ring.
         let soon = count != nil && ReserveExpiry.soon(resetCountExpiry, now: now)
-        let reserve = DockCardRow(id: "reserve", kind: .reserve, label: english ? "Reserve" : "储备",
-            value: Self.reserveText(resets: count?.value, credits: credits?.value, creditsClass: credits?.hint ?? "", creditsLabel: credits?.label ?? "", english: english),
+        let resetCount = count?.value.drop(while: { $0 == "↺" })
+        let figures = usesTETime && credits == nil ? resetCount.map { english ? String($0) : "\($0) 次" } : nil
+        let reserve = DockCardRow(id: "reserve", kind: .reserve, label: english ? (usesTETime ? "reserve" : "Reserve") : "储备",
+            value: figures ?? Self.reserveText(resets: count?.value, credits: credits?.value, creditsClass: credits?.hint ?? "", creditsLabel: credits?.label ?? "", english: english),
             detail: notes.joined(separator: " · "), tone: soon ? .warning : .unknown)
         var placed = false
         return additionalRows.flatMap { row -> [DockCardRow] in
