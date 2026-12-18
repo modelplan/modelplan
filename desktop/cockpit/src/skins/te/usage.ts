@@ -9,7 +9,7 @@ import { teUsageWords } from '../../strings/te/usage.js';
 import { effortMark } from './dot.js';
 import { PAGE_SIZE, publishedModelLookup, type ModelKey, type QuotaRow } from './quota.js';
 import { escapeHTML as html } from './tape.js';
-import { quotaUsageView, type QuotaUsage, usageNumber, usageSourceBindings } from './usage-data.js';
+import { providerHistoryNotice, quotaUsageView, type QuotaUsage, usageNumber, usageSourceBindings } from './usage-data.js';
 
 type Locale = keyof typeof teUsageWords;
 type UsageCount = { tokens: number; priced: number; usd: number };
@@ -314,6 +314,6 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
     lower: `<section class="te-usage-chart" data-role="te-usage-chart" data-peak="${hasPeak}">
       <h2>${words[range]}<small>${allTotalPrefix + totalLabel}${staleLabel}${retainedLabel}</small></h2>
       ${totals.size ? `<div class="te-usage-bars">${chart}</div>
-      ${hasPeak ? `<small class="te-usage-peak">${words.peak}</small>` : ''}` : `<p class="te-muted">${range === 'today' && !currentDay ? words.noToday : words.empty}</p>`}</section>`,
+      ${hasPeak ? `<small class="te-usage-peak">${words.peak}</small>` : ''}` : `<p class="te-muted">${providerHistoryNotice(data, selected, locale) ?? (range === 'today' && !currentDay ? words.noToday : words.empty)}</p>`}</section>`,
   };
 }
