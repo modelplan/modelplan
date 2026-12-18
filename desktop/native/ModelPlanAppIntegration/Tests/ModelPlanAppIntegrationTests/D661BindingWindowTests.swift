@@ -56,6 +56,17 @@ final class D661BindingWindowTests: XCTestCase {
         XCTAssertNil(try DockInstrumentProjection.evaluate(i, now: base).windowTag)
     }
 
+    func testD661ExplicitPinWinsOverTheEngineWindow() throws {
+        let week = window("week", .week, 40, reset: day, duration: 7 * day)
+        let five = window("5h", .fiveHour, 80, reset: hour, duration: 5 * hour)
+        var provided = input([week, five])
+        provided.engineBindingWindowID = "5h"
+        var dial = provided.forWidgetDial()
+        XCTAssertEqual(try DockInstrumentProjection.evaluate(dial, now: base).selectedWindowID, "5h")
+        dial.selectedWindowID = "week"
+        XCTAssertEqual(try DockInstrumentProjection.evaluate(dial, now: base).selectedWindowID, "week")
+    }
+
     /// D661-1: used up is a different state from forecast, so it wins inside the 10-point gap. Fails on the old runsOutFirst comparison.
     func testD661_aUsedUpWindowBeatsAHeldForecastWindow() throws {
         let memory = DockWindowSelectionMemory()
