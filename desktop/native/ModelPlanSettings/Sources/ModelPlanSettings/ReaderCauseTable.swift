@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 import Foundation
-import ModelPlanWire
 
 /// What a cause's next step is. Only the card's existing "Settings" entry button is a real control today, so a
 /// step that points there is `.openSettings`; every other step is plain guidance text and renders no control
@@ -36,7 +35,7 @@ public enum ReaderCauseTable {
         }
     }
 
-    private static func isGLM(_ tool: String?) -> Bool { ProviderDescriptor.lookup(tool?.lowercased())?.establishedPlaceholder == true }
+    private static func isGLM(_ tool: String?) -> Bool { ["zai", "zcode", "glm"].contains((tool ?? "").lowercased()) }
 
     public static func entry(code rawCode: String, tool: String? = nil, toolName: String? = nil) -> ReaderCauseEntry? {
         let name = toolName.flatMap { $0.isEmpty ? nil : $0 }
@@ -48,14 +47,14 @@ public enum ReaderCauseTable {
                          action: .init("Check connected tools in Settings", "在设置检查已连接工具"), target: .openSettings)
         case "runtime_missing":
             // Kiro's reader needs the kiro-cli command itself, not Node.js (same text as its row, ReaderRowFix).
-            if ProviderDescriptor.lookup(tool?.lowercased())?.runtimeCLI.isEmpty == false && ProviderDescriptor.lookup(tool?.lowercased())?.autoRuntime != true {
+            if (tool ?? "").lowercased() == "kiro" {
                 // The same cause covers a configured kiro-cli path that cannot start, so reinstalling is not the only fix.
                 return .init(reason: .init("kiro-cli was not found or could not start", "没有找到 Kiro 命令行工具，或它无法启动"),
                              action: .init("Install kiro-cli, or check the kiro-cli path you configured, then refresh", "安装 Kiro 命令行工具，或检查你配置的 Kiro 命令行工具路径，然后刷新"), target: .guidance)
             }
             // G3 owner report 2026-11-26: Antigravity's reader needs no Node.js. It reads the running Antigravity app's own
             // language server (as CodexBar's AntigravityStatusProbe does), so this cause means the app is not open or its service was not found.
-            if ProviderDescriptor.lookup(tool?.lowercased())?.autoRuntime == true {
+            if (tool ?? "").lowercased() == "antigravity" {
                 return .init(reason: .init("Antigravity is not running, or its local service was not found", "没有检测到运行中的 Antigravity"),
                              action: .init("Open or restart Antigravity, then refresh", "打开或重启 Antigravity 后刷新"), target: .guidance)
             }
@@ -68,7 +67,7 @@ public enum ReaderCauseTable {
             return .init(reason: .init(name.map { "\($0)'s background service returned an error" } ?? "The tool's background service returned an error",
                                        name.map { "\($0) 后台服务出错" } ?? "工具后台服务出错"),
                          action: .init("It retries on its own; reopen the tool if it keeps failing", "会自动重试；若持续失败请重新打开该工具"), target: .guidance)
-        case "schema_changed" where ProviderDescriptor.lookup(tool?.lowercased())?.updateRuntime == true:
+        case "schema_changed" where (tool ?? "").lowercased() == "codex":
             // Owner bad case 2026-11-28: Codex could not decode the usage answer, so its CLI is older than the plan.
             return codexOutdated
         case "http_5xx":
@@ -80,15 +79,15 @@ public enum ReaderCauseTable {
         case "closed":
             return .init(reason: .init("The tool's background service closed unexpectedly", "工具后台服务意外退出"),
                          action: .init("It retries on its own; reopen the tool if it keeps failing", "会自动重试；若持续失败请重新打开该工具"), target: .guidance)
-        case "unsupported_login" where ProviderDescriptor.lookup(tool?.lowercased())?.loginFailure == "signed-out-editor":
+        case "unsupported_login" where (tool ?? "").lowercased() == "copilot":
             // G8: Copilot reports a signed-out tool as unsupported_login. It has no app of its own: sign in where it runs.
             return .init(reason: .init("Not signed in", "未登录"),
                          action: .init(name.map { "Sign in to \($0) in your editor or terminal" } ?? "Sign in where the tool runs",
                                        name.map { "在编辑器或终端中登录 \($0)" } ?? "在工具运行的地方登录"), target: .guidance)
-        case "unsupported_login" where ProviderDescriptor.lookup(tool?.lowercased())?.loginFailure == "signed-out-app":
+        case "unsupported_login" where (tool ?? "").lowercased() == "cursor":
             // G8: Cursor reports a signed-out tool as unsupported_login; it reads as signed out everywhere.
             return entry(code: "not_signed_in", tool: tool, toolName: toolName)
-        case "unsupported_login" where ProviderDescriptor.lookup(tool?.lowercased())?.loginFailure == "local-service":
+        case "unsupported_login" where (tool ?? "").lowercased() == "antigravity":
             // G8 (owner 50): the running app's local service (its descriptor or listener) could not be verified. Not a sign-in.
             return .init(reason: .init("Antigravity's local service could not be verified", "无法确认 Antigravity 的本地服务"),
                          action: .init("Quit and reopen Antigravity, then refresh", "退出并重新打开 Antigravity 后刷新"), target: .guidance)
@@ -96,14 +95,14 @@ public enum ReaderCauseTable {
             // G8 (owner 50): a sign-in the reader cannot use (an API key, another endpoint), not a signed-out tool.
             return .init(reason: .init("This sign-in type is not supported for reading", "暂不支持读取此登录类型"),
                          action: .init("Use a supported sign-in, then refresh", "改用受支持的登录方式后刷新"), target: .guidance)
-        case "unsupported_client" where ProviderDescriptor.lookup(tool?.lowercased())?.replacement.isEmpty == false:
+        case "unsupported_client" where (tool ?? "").lowercased() == "gemini":
             // G8 (owner 50): Google's June 2026 consumer-tier Gemini CLI shutdown (CodexBar GeminiConsumerTierMigration).
             return .init(reason: geminiRetired,
                          action: .init("Use Antigravity instead; it is read on its own row", "请改用 Antigravity，它会在自己的一行里读取"), target: .guidance)
         case "unsupported_client":
             return .init(reason: .init("The provider no longer serves this tool for this account", "服务商已停止为此账户提供这个工具"),
                          action: .init("Use the provider's replacement tool", "改用服务商的替代工具"), target: .guidance)
-        case "option_rejected" where ProviderDescriptor.lookup(tool?.lowercased())?.runtimeCLI.isEmpty == false && ProviderDescriptor.lookup(tool?.lowercased())?.autoRuntime != true:
+        case "option_rejected" where (tool ?? "").lowercased() == "kiro":
             // A24: this kiro-cli rejected the --agent-engine option; repeating the same call cannot help.
             return .init(reason: .init("This kiro-cli does not accept an option ModelPlan uses", "这个版本的 Kiro 命令行工具不接受 ModelPlan 使用的选项"),
                          action: .init("Update kiro-cli, then refresh", "更新 Kiro 命令行工具后刷新"), target: .guidance)
@@ -151,7 +150,7 @@ public enum ReaderCauseTable {
         case "usage_not_reported":
             // D228: a current reading that has a balance but no usage percentage. Grok's X Subscription
             // billing reports only the prepaid balance, so its card says that in one line instead of "--" rows.
-            let reason: SettingsText = ProviderDescriptor.lookup(tool?.lowercased())?.balanceOnlyLabel.isEmpty == false
+            let reason: SettingsText = (tool ?? "").lowercased() == "grok"
                 ? .init("The X Subscription reports no usage percentage; only the balance is shown", "X 订阅不提供用量百分比，只显示余额")
                 : .init(name.map { "\($0) reports no usage percentage; only the balance is shown" } ?? "No usage percentage is reported; only the balance is shown",
                         name.map { "\($0) 不提供用量百分比，只显示余额" } ?? "不提供用量百分比，只显示余额")

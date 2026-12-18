@@ -38,7 +38,7 @@ import {tune} from '../../../study/rocket-r1/mfd-pages/tune.js';
 import {where} from '../../../study/rocket-r1/mfd-pages/where.js';
 import {rangeKey} from '../../../study/rocket-r1/mfd-pages/scope.js';
 import {alertsPage} from '../../../study/rocket-r1/mfd-pages/alerts.js';
-import {shortLabel} from '../../../study/shared/short-label.js';
+import {shortLabel} from '../../../study/rocket-r1/short-label.js';
 import {effortName} from '../../../study/rocket-r1/session-line.js';
 import {compareSpeedTiers} from '../../speed-tiers.js';
 import {comparison,compareKeys,compareView,type CompareArgs} from '../../../study/rocket-r1/mfd-pages/views.js';

@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-import {provider, providers} from "./providers.js";
 // One maker colour table for the cockpit (D131, COL-2.1-18). The colours come from livery-table.ts, a generated copy of
 // the website's shared table; nothing else in the app names a maker colour. Colour never identifies a maker alone: every
 // mark that uses it keeps its logo and name.
@@ -7,15 +6,14 @@ import {MAKERS,TOOLS,type Shade} from './livery-table.js';
 import {UI_TOKEN} from './ui-tokens.js';
 
 /** The cockpit's vendor keys (CLI rows) and the shared table's maker ids that carry their colour. */
-const makerOf:Readonly<Record<string,string>>=Object.fromEntries(providers.filter(p=>p.vendor&&p.developer).map(p=>[p.vendor,p.developer]));
+const makerOf:Readonly<Record<string,string>>={openai:'openai',claude:'anthropic',anthropic:'anthropic',glm:'zhipuai',zhipu:'zhipuai',zhipuai:'zhipuai',kimi:'kimi',google:'google',xai:'xai',meta:'meta',deepseek:'deepseek',alibaba:'alibaba',xiaomi:'xiaomi',minimax:'minimax'};
 export const NEUTRAL=UI_TOKEN.ink2;
 /** Two colour-only marks closer than this (CIEDE2000) are told apart by the later one's alternate shade. */
 export const COLLISION_DELTA_E=15;
 
 export function shadeOf(vendorKey:string|null|undefined):Shade|null {
  if(!vendorKey)return null;
- const maker=makerOf[vendorKey]??(vendorKey==="zhipu"?"zhipuai":vendorKey);
- if(Object.hasOwn(MAKERS,maker))return MAKERS[maker]??null;
+ if(Object.hasOwn(makerOf,vendorKey))return MAKERS[makerOf[vendorKey]!]??null;
  return Object.hasOwn(TOOLS,vendorKey)?TOOLS[vendorKey]!:null;
 }
 /** The brand colour as is (marks that also show the logo and name). Unknown vendors stay neutral. */

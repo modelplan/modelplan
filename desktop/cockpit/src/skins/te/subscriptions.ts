@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-import {provider, providers} from "../../providers.js";
 import { nameHTML } from './label.js';
 import { teSubscriptionWords } from '../../strings/te/subscriptions.js';
 import { brand } from './brand.js';
@@ -123,7 +122,7 @@ export function subscriptionPanel(post: (message: string) => void) {
           ${definition(words.reads, routeDetails(tool, currentRoute))}${definition(words.keeps, words.storage)}
           ${definition(words.last, tool.last || words.dash)}
           ${pending?.id === tool.id && pending.action === 'history' ? definition(words.historySource,
-            words.historyDetails + (provider(tool.tool ?? tool.id)?.historyPath ? ' ('+provider(tool.tool ?? tool.id)!.historyPath+')' : '')) : ''}</dl>
+            (tool.tool ?? tool.id) === 'zai' ? words.historyDetails + ' (~/.zcode/cli/db/db.sqlite)' : words.historyDetails) : ''}</dl>
           <div class="te-sub-disclosure-actions">${tool.actions.filter(action => action === 'history' || action === 'revoke' || action === 'remove' || action === 'dismiss' ||
             (action === 'key' && primary !== 'key')).map(action => {
               if ((action === 'history' || action === 'revoke' || action === 'remove') && pending?.id === tool.id && pending.action === action) {

@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-import {provider} from "../../providers.js";
 import { nameHTML } from './label.js';
 import type { WireCockpitData, WireCockpitUsageProject, WireCockpitUsageSession } from '../../../generated/wire.js';
 import type { Appearance } from '../../bridge.js';
@@ -130,7 +129,7 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
   const unbound = usage?.bindings?.filter(binding => binding.subscriptionRef === null) ?? [];
   if (unbound.length) {
     const n = unbound.reduce((sum, binding) => sum + binding.sessions, 0);
-    const reason = unbound.some(binding => provider(binding.source)?.establishedPlaceholder === true) ? words.unboundZCode : words.unboundHistory;
+    const reason = unbound.some(binding => binding.source === 'zcode') ? words.unboundZCode : words.unboundHistory;
     const reasons = [...new Set(unbound.map(binding => words.bindingReasons[binding.reason as keyof typeof words.bindingReasons]).filter(Boolean))];
     const notice = [reason, (n === 1 ? words.unboundOne : words.unboundCount).replace('{n}', String(n)), ...reasons].join(' · ');
     sessionNotice = [sessionNotice, notice].filter(Boolean).join(' · ');

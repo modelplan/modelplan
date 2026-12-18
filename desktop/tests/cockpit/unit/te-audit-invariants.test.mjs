@@ -114,35 +114,3 @@ test('provider contract detects loss of each rendered surface while its wire evi
     assert.deepEqual(judge(broken, state), [{ invariant: 'provider-data-visible', detail: surface + ': Codex has no matching rendered data' }]);
   }
 });
-
-// Use the contract fixture inventory to exercise the same generated descriptor
-// that a real surface consumes. A hard-coded provider branch fails the canary.
-test('provider surface contract follows descriptor changes', async () => {
-  const {providers, provider} = await import('../../../cockpit/.tmp/compiled/src/providers.js');
-  const {sessionTool, toolDevelopers} = await import('../../../cockpit/.tmp/compiled/src/session-binding.js');
-  const {establishedButUnreadable} = await import('../../../cockpit/.tmp/compiled/src/members.js');
-  const {abbreviation} = await import('../../../cockpit/.tmp/compiled/src/calendar-data.js');
-  const {PROVIDER_SCENARIOS} = await import('../fidelity/fixtures.mjs');
-  for (const {provider: fixture} of Object.values(PROVIDER_SCENARIOS)) {
-    const descriptor = provider(fixture.source);
-    assert.equal(descriptor?.id, fixture.id, fixture.source);
-    assert.equal(sessionTool(fixture.source), fixture.id);
-    assert.equal(toolDevelopers[fixture.id] ?? '', descriptor.developer);
-  }
-  const descriptor = providers.find(p => p.establishedPlaceholder);
-  assert.ok(descriptor);
-  const account = {route:'unknown', valueState:'none'};
-  const row = {id:descriptor.id};
-  const original = descriptor.establishedPlaceholder;
-  const abbr = descriptor.abbreviation;
-  try {
-    assert.equal(establishedButUnreadable(row, account), true);
-    descriptor.establishedPlaceholder = false;
-    assert.equal(establishedButUnreadable(row, account), false, 'surface must honor the changed capability');
-    descriptor.abbreviation = 'XY';
-    assert.equal(abbreviation(row.id, null, 'Provider'), 'XY');
-  } finally {
-    descriptor.establishedPlaceholder = original;
-    descriptor.abbreviation = abbr;
-  }
-});

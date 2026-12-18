@@ -10,7 +10,7 @@ import {engineModel} from '../../../cockpit/study/rocket-r1/engine-model.js';
 import {engineView} from '../../../cockpit/study/rocket-r1/engine-view.js';
 import {setLanguage} from '../../../cockpit/study/rocket-r1/i18n.js';
 import {dhm,approxCost} from '../../../cockpit/study/rocket-r1/mfd-pages/fmt.js';
-import {cockpitMembers,setHiddenMembers,establishedButUnreadable} from '../../../cockpit/.tmp/compiled/src/members.js';
+import {cockpitMembers,setHiddenMembers,unavailableZCodeMember} from '../../../cockpit/.tmp/compiled/src/members.js';
 import {sessionMember} from '../../../cockpit/.tmp/compiled/src/session-binding.js';
 import {accountLabel,accountState,footerState} from '../../../cockpit/.tmp/compiled/src/account-line.js';
 
@@ -176,7 +176,7 @@ test('an established ZCode column renders unavailable without adopting a session
   const members=cockpitMembers({projection:{rows:[row]},subscriptions:[]});
   assert.equal(members.length,1);
   assert.equal(members[0].key,'zai#unknown');
-  assert.ok(establishedButUnreadable(row,account));
+  assert.ok(unavailableZCodeMember(row,account));
   assert.equal(accountState(account,row.state),'error');
   assert.equal(sessionMember(members,{source:'zcode',subscriptionRef:null}),null);
   assert.equal(sessionMember(members,{source:'zcode',subscriptionRef:'previous-account'}),null);

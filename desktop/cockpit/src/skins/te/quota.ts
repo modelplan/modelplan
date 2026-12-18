@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import type { WireAccount, WireCockpitData, WireCockpitEffortLadder, WireCockpitPublicationModel, WireCockpitUsageScopedModel,
   WireQuotaDisplay, WireRow, WireWindow } from '../../../generated/wire.js';
-import { cockpitMembers, hasHiddenMembers, memberOrder, establishedButUnreadable } from '../../members.js';
+import { cockpitMembers, hasHiddenMembers, memberOrder, unavailableZCodeMember } from '../../members.js';
 import { beforeDisplayDeadline, currentWindow, forecastPace, runOutMinutes, scopedWindow, windowIsFull, withoutExpiredCredits } from '../../prototype-data-adapter.js';
 import type { CockpitRange } from '../../range.js';
 import { accountWorkingUntil } from '../../session-activity.js';
@@ -47,7 +47,7 @@ export function quotaRows(data: WireCockpitData, now: number, managedSubscriptio
     if (consent || row.state === 'unsupported') return false;
     const hasReading = account?.valueState === 'current' || account?.valueState === 'retained';
     if (row.state === 'off') return row.reason.code === 'ok' && hasReading;
-    return !failed || hasReading || (account !== undefined && establishedButUnreadable(row, account));
+    return !failed || hasReading || (account !== undefined && unavailableZCodeMember(row, account));
   });
   const consentRows = data.projection.rows.filter(row => needsConsent(row) && !rows.some(member => member.row === row));
   const order = memberOrder();

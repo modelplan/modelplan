@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-import {provider, providers} from "./providers.js";
 import type { WireCockpitData,WireRow,WireAccount } from '../generated/wire.js';
 
 // Verified refs identify one subscription. Fallback identities are session-only:
@@ -13,8 +12,8 @@ export const dockRows=(data:WireCockpitData):readonly WireRow[]=>data.projection
 /** The engine's unavailable ZCode station: an established subscription (read before on this Mac, proven by the engine)
  *  with no reading now. It carries no numbers, a failure code, and the last verified subscriptionRef when one is known
  *  (b8-owner-61; Pulse AppSettings+Accounts.shownAccounts keeps an enabled account's slot). */
-export function establishedButUnreadable(row:WireRow,account:WireAccount):boolean{
- return provider(row.id)?.establishedPlaceholder===true&&account.route==='unknown'&&account.valueState==='none';
+export function unavailableZCodeMember(row:WireRow,account:WireAccount):boolean{
+ return row.id==='zai'&&account.route==='unknown'&&account.valueState==='none';
 }
 // D244 (owner 2026-11-13): one saved order for the widget, the cockpit and Settings (Settings › Subscriptions).
 // Members the saved order names come first, in that order; the rest keep the emitted order after them — the same
@@ -57,7 +56,7 @@ export function seenMember({key,row,account}:{key:string;row:WireRow;account:Wir
   // The first Go verdict describes the snapshot, including a reading already withdrawn at rebuild.
   const expiredReading = account.quotaDisplay?.[0]?.availabilityNotice?.showWithAvailable === true;
   return seenSubscriptions === null || seenSubscriptions.has(key) || goodReading(account) ||
-    expiredReading || establishedButUnreadable(row, account);
+    expiredReading || unavailableZCodeMember(row, account);
 }
 /** Members kept out by decision 3 (never read on this Mac): the alert list still gives them their grey line. */
 export function unseenMembers(data:WireCockpitData):{key:string;row:WireRow;account:WireAccount;unstable:boolean}[]{

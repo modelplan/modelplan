@@ -70,7 +70,13 @@ public struct SubscriptionRowModel: Equatable, Sendable {
     /// titles and `CanonicalTool` aliases); anything else is taken as a tool id already. Lowercased.
     public static func toolID(vendor: String) -> String {
         let key = vendor.lowercased()
-        return ProviderDescriptor.lookup(key)?.id ?? ProviderDescriptor.all.first { $0.vendor == key }?.id ?? key
+        switch key {
+        case "openai": return "codex"
+        case "glm", "zcode": return "zai"
+        case "opencode": return "opencodego"
+        case "claude-code": return "claude"
+        default: return key
+        }
     }
 
     /// Codes that describe consent or timing, not a prerequisite: first run asks for consent itself.
@@ -103,7 +109,7 @@ public struct SubscriptionRowModel: Equatable, Sendable {
                 return (SettingsText("Not signed in to \(name). Sign in first.", "尚未登录 \(name)，请先登录。"), true)
             case .unsupportedLogin:
                 // G3-155: ZCode's QR-code sign-in is readable behind its own opt-in (D369); "no readable sign-in", never "unsupported".
-                if ProviderDescriptor.lookup(tool.tool)?.establishedPlaceholder == true {
+                if tool.tool == "zai" {
                     return (SettingsText("No readable GLM sign-in found in ZCode.", "没有在 ZCode 里找到可读取的 GLM 登录。"), true)
                 }
                 return (SettingsText("This sign-in type cannot be read yet.", "这种登录方式暂不支持读取。"), true)

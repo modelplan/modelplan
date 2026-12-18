@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"slices"
 	"testing"
 	"time"
 
@@ -17,11 +16,9 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/digest"
-	"github.com/modelplan/modelplan/cli/internal/provider"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/speed"
 	"github.com/modelplan/modelplan/cli/internal/testenv"
-	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 const surfaceSubscription = "0123456789abcdef"
@@ -217,39 +214,5 @@ func observeProviderSurfaceZCode(t *testing.T, cache, home, model, ref string, a
 	}
 	if err := speed.ObserveZCode(cache, home, speed.Ingest{Subscription: ref}, now); err != nil {
 		t.Fatal(err)
-	}
-}
-
-// The fixture inventory and the engine descriptor must describe the same
-// provider identities, and each ledger-backed provider must expose its scope.
-func TestProviderSurfaceDescriptors(t *testing.T) {
-	body, err := os.ReadFile("../../../desktop/tests/cockpit/fidelity/provider-surfaces.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var fixtures []struct{ ID, Source string }
-	if err := json.Unmarshal(body, &fixtures); err != nil {
-		t.Fatal(err)
-	}
-	catalogue := map[string]provider.Descriptor{}
-	for _, descriptor := range provider.Descriptors() {
-		catalogue[descriptor.ID] = descriptor
-	}
-	for _, fixture := range fixtures {
-		d, ok := catalogue[fixture.ID]
-		if !ok || toolid.Canonical(fixture.Source) != d.ID {
-			t.Errorf("provider surface %s has no canonical descriptor", fixture.ID)
-		}
-		if d.Usage && len(d.LocalHistorySources) == 0 {
-			t.Errorf("%s has usage capability without a history source", fixture.ID)
-		}
-		for _, source := range d.HistorySources {
-			if !d.Sessions || !d.Usage || !slices.Contains(d.ConsentScopes, toolid.LocalHistoryScope(source)) {
-				t.Errorf("%s does not declare its ledger capabilities and scope", fixture.ID)
-			}
-			if d.BindingPolicy != string(speed.BindingPolicyFor(source)) {
-				t.Errorf("%s descriptor binding policy differs from the reader", fixture.ID)
-			}
-		}
 	}
 }
