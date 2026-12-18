@@ -1017,10 +1017,30 @@ export function portProblem(pr, paths, refs = null) {
 }
 
 // ---- One body verdict (owner 2026-12-03: one source of truth for PR-body rules) ----
-// The part of the gate that reads only the PR body against the changed files. evaluatePr and scripts/check-pr-body.mjs both call
+// The coordinator adds this label after admitting the new workflow ref to the Mac runner group.
+function macPinPending(pr, files) {
+  if ((pr.labels ?? []).some((l) => (typeof l === "string" ? l : l?.name) === "mac-pin-allowed")) return null;
+  const pins = (lines) => lines.flatMap((line) => [...line.matchAll(/trusted-mac\.yml@([0-9a-f]{40})\b/g)].map((m) => m[1]));
+  const newPins = new Set();
+  const removed = new Set();
+  for (const f of files) {
+    if (!touchesWorkflows(prPaths([f])) || typeof f.patch !== "string") continue;
+    const lines = f.patch.split("\n");
+    const before = pins(lines.filter((l) => l.startsWith("-") && !l.startsWith("--- ")));
+    const after = pins(lines.filter((l) => l.startsWith("+") && !l.startsWith("+++ ")));
+    if (before.join(",") === after.join(",")) continue;
+    for (const sha of after) newPins.add(sha);
+    if (after.length < before.length) for (const sha of before) removed.add(sha);
+  }
+  if (!newPins.size && !removed.size) return null;
+  const refs = [...newPins, ...[...removed].map((sha) => `pin removed ${sha}`)].join(", ");
+  return `Ask the coordinator for mac-pin-allowed: ${refs}`;
+}
+
+// The part of the gate that reads the PR body and labels against the changed files. evaluatePr and scripts/check-pr-body.mjs both call
 // it, so the local check and modelplan-gates cannot disagree. Returns {fail, fails, pending, advisory}: fail (the first of the port
 // gate, then D493) is what the gate stops on; fails lists every independent failure so the local checker can print them all; and
-// pending (unverified citations) are what the gate acts on; advisory lists what it only reports in "info:" (Reference outside the
+// pending (unverified citations or Mac pin approval) is what the gate acts on; advisory lists what it only reports in "info:" (Reference outside the
 // port gate, a Scenarios line it cannot read). files: the PR files with their patch; decisionTests/dataSync as evaluatePr.
 export function bodyVerdict(pr, files, { portRefs = null, decisionTests = false, dataSync = false } = {}) {
   const paths = prPaths(files);
@@ -1032,7 +1052,7 @@ export function bodyVerdict(pr, files, { portRefs = null, decisionTests = false,
   const scen = parseScenarios(pr.body ?? "");
   if (scen.malformed) advisory.push(scen.malformed);
   const fails = [port?.fail, decision].filter(Boolean);
-  return { fail: fails[0] ?? null, fails, pending: port?.pending ?? null, advisory };
+  return { fail: fails[0] ?? null, fails, pending: macPinPending(pr, files) ?? port?.pending ?? null, advisory };
 }
 
 // ---- Trains ----

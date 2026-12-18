@@ -13,6 +13,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 import { bodyVerdict, portCitations, portTouch, prPaths } from "./merge-gates/rules.mjs";
+import { touchesWorkflows } from "./merge-gates/hosted.mjs";
 import { isTestFile } from "./merge-gates/decision-tests.mjs";
 import { decisionTestsIntroduction, isAncestor } from "./merge-gates/git.mjs";
 import { resolveCitations } from "./merge-gates/port-refs.mjs";
@@ -37,6 +38,7 @@ export const FIXES = [
   [/new adapter:/, "Add the tool's entry to scripts/merge-gates/reference-map.json (tools) first; see docs/readers/integration-standard.md section 3a."],
   [/distinct citations/, "Cite fewer files in Reference: and Ported from:."],
   [/cited reference not found/, "Fix the sha or path of the cited file; it must exist in the app's repository at that sha."],
+  [/mac-pin-allowed/, "Ask the coordinator to admit the new ref to the Mac runner group and apply the mac-pin-allowed label."],
   [/reference citations not verified/, "The gate could not resolve the citations (GitHub unreachable?). Re-run with --online and a GITHUB_TOKEN."],
   [/Scenarios line must be/, "Write 'Scenarios: none' or spec scenario IDs such as 'Scenarios: G3-12, S1-04' (letters, a dash, two or three digits); a free-text note goes in brackets after an ID."],
   [/D493: .* test removed\/retitled/, "Add 'Supersedes: D<n> by D<m>' to the body for the removed decision test, or put the test title back."],
@@ -44,7 +46,7 @@ export const FIXES = [
 ];
 export const fixFor = (problem) => FIXES.find(([re]) => re.test(problem))?.[1] ?? "See docs/readers/integration-standard.md section 3 and .github/PULL_REQUEST_TEMPLATE.md.";
 
-// Changed files of base...HEAD in the shape the gate reads (filename, previous_filename, status, patch for test files).
+// Changed files of base...HEAD in the shape the gate reads (filename, previous_filename, status, patch for test and workflow files).
 export function changedFiles(base, git = (args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 1 << 28 })) {
   const out = git(["diff", "--name-status", "-M", "-z", `${base}...HEAD`]).split("\0").filter(Boolean);
   const files = [];
@@ -53,7 +55,7 @@ export function changedFiles(base, git = (args) => execFileSync("git", args, { e
     if (/^[RC]/.test(status)) { files.push({ status: "renamed", previous_filename: out[i], filename: out[i + 1] }); i += 2; }
     else { files.push({ status: status === "A" ? "added" : status === "D" ? "removed" : "modified", filename: out[i++] }); }
   }
-  for (const f of files) if (isTestFile(f.filename)) {
+  for (const f of files) if (isTestFile(f.filename) || touchesWorkflows(prPaths([f]))) {
     const diff = git(["diff", "-M", `${base}...HEAD`, "--", ...(f.previous_filename ? [f.previous_filename] : []), f.filename]);
     const at = diff.indexOf("\n@@");
     f.patch = at < 0 ? "" : diff.slice(at + 1);

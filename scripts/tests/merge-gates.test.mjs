@@ -61,6 +61,32 @@ const marker = (r, kind) => {
 };
 const v = (verdict, sha = H, lane = "macrev") => `Review\n\nVERDICT: ${verdict} @ ${sha}${lane ? ` (${lane})` : ""}`;
 
+test("trusted Mac pin changes wait for coordinator approval", () => {
+  const caller = ".github/workflows/desktop.yml";
+  const pin = (sha) => `    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@${sha}`;
+  const moved = file(caller, { patch: `@@ -1 +1 @@\n-${pin(OLD)}\n+${pin(H)}` });
+  const approved = pr({ labels: [{ name: "mac-pin-allowed" }] });
+  const verdict = (files, p = pr()) => evalPr({ files, p, comments: [comment(v("merge", H, "macrev2"))] });
+  const pending = verdict([moved]);
+  assert.equal(pending.state, R.PENDING);
+  assert.match(pending.why, new RegExp(H));
+  assert.match(pending.why, /ask the coordinator.*mac-pin-allowed/i);
+  assert.equal(verdict([moved], approved).state, R.SUCCESS);
+  assert.equal(verdict([file(".github/workflows/trusted-mac.yml", { patch: "@@ -1 +1 @@\n-name: Old\n+name: New" })]).state, R.SUCCESS);
+  const removed = file(caller, { patch: `@@ -1 +0,0 @@\n-${pin(OLD)}` });
+  assert.equal(verdict([removed]).state, R.PENDING);
+  assert.equal(verdict([removed], approved).state, R.SUCCESS);
+  const second = file(".github/workflows/ci.yml", { patch: `@@ -1 +1 @@\n-${pin(OLD)}\n+${pin(OLDER)}` });
+  const both = verdict([moved, second]);
+  assert.equal(both.state, R.PENDING);
+  assert.match(both.why, new RegExp(H));
+  assert.match(both.why, new RegExp(OLDER));
+  assert.equal(verdict([moved, second], approved).state, R.SUCCESS);
+  assert.equal(R.bodyVerdict({ labels: ["mac-pin-allowed"] }, [moved]).pending, null);
+  assert.equal(R.bodyVerdict({}, [file(caller, { patch: `@@ -1 +1 @@\n-${pin(H)}\n+${pin(H)} # unchanged pin` })]).pending, null);
+  assert.match(R.bodyVerdict({}, [moved]).pending, new RegExp(H));
+});
+
 test("trust needs the login and the numeric id; deleted authors and drafts never count", () => {
   assert.ok(R.isTrusted(ME));
   assert.ok(!R.isTrusted({ login: "guanbear", id: 1 }));
