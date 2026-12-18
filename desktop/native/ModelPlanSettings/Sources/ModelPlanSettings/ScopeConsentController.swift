@@ -380,7 +380,7 @@ public struct FirstRunReading: Sendable, Equatable {
     /// decision yet and on by the compiled policy (defaultCheck). Browser sessions always ask first.
     public func isOnByDefault(_ id: String) -> Bool {
         guard let scope = facts?.scopes.first(where: { $0.scope == id }) else { return false }
-        return scope.state == .unset && scope.defaultCheck && scope.route.isKnown && scope.route != .knownUnknown &&
+        return id != "antigravity.local_history" && scope.state == .unset && scope.defaultCheck && scope.route.isKnown && scope.route != .knownUnknown &&
             scope.route != .browserSession && !scope.retired && scope.disabledReason == nil
     }
     /// Whether ModelPlan reads this path now: explicitly allowed or on by default.
@@ -619,7 +619,7 @@ public struct FirstRunReading: Sendable, Equatable {
     /// The usage tab and the 7/30-day views come only from that path, and a tool row that shows On gives no other way
     /// to grant it, so Settings offers it on the row. A path the user refused is not offered again.
     public func undecidedHistoryScope(forTool tool: String) -> WireConsentScope? {
-        guard canMutate, isToolReading(tool) else { return nil }
+        guard canMutate, isToolReading(tool) || tool == "antigravity" else { return nil }
         return facts?.scopes.first { $0.tool == tool && ($0.route == .localLog || $0.route == .localSqlite) && $0.state == .unset
             && $0.detected && !$0.retired && $0.disabledReason == nil && !$0.cleanupPending }
     }

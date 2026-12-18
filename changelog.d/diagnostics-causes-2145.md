@@ -1,0 +1,1 @@
+Make Antigravity history permission reachable from Usage and Models, show undecided history permission in Settings, and report expired Claude sign-ins and Kiro subscriptions with actionable reader states.

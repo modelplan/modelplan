@@ -236,6 +236,27 @@ import ModelPlanResources
                 await controller.confirm(confirmation.id)
             }
         }
+        owner.historyConsent = { [weak application, weak owner] tool in
+            guard let application, let owner, let page = owner.currentPage, let window = page.window,
+                  page.isInFront, window.attachedSheet == nil, tool == "antigravity" else { return }
+            let controller = application.scopeConsentEntry.controller
+            guard case .idle = controller.phase, let confirmation = controller.requestAllowHistory(forTool: tool) else { return }
+            let english = owner.appearance.locale == .en
+            let alert = NSAlert()
+            alert.messageText = english ? "Allow Antigravity local history?" : "允许读取 Antigravity 本机历史？"
+            alert.informativeText = english
+                ? "Read local conversation usage and model totals. Permission applies only to Antigravity local history."
+                : "读取本机对话用量和模型总数。此权限仅适用于 Antigravity 本机历史。"
+            alert.addButton(withTitle: english ? "Allow Reading" : "允许读取")
+            alert.addButton(withTitle: english ? "Later" : "以后再说").keyEquivalent = "\u{1b}"
+            Task { @MainActor [weak owner, weak page, weak window] in
+                defer { controller.cancelConfirmation(id: confirmation.id) }
+                guard let page, let window, owner?.currentPage === page, page.isInFront, window.attachedSheet == nil else { return }
+                let reply = await alert.beginSheetModal(for: window)
+                guard reply == .alertFirstButtonReturn, owner?.currentPage === page, window.isVisible else { return }
+                await controller.confirm(confirmation.id)
+            }
+        }
         owner.finishTETour = { [weak application] in
             Task { @MainActor in
                 _ = try? await application?.settingsHost.application.editor.commit(TESurfaceEdit.tourSeen(true))
@@ -350,6 +371,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     var canCheckTEUpdates: (() -> Bool)?
     var hasSubscriptions: () -> Bool = { false }
     var finishTETour: (() -> Void)?
+    var historyConsent: ((String) -> Void)?
     var deckConsent: ((String, Set<String>) -> Void)?
     var feedback: (() -> Void)?
     var deckTape: ((Date?) -> Void)?
@@ -849,6 +871,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         case .openWebsite(let link):owner.openWebsite(link.url)
         case .retryReadings:owner.retryReadings?()
         case .refreshMember(let key):owner.refreshMember?(key)
+        case .historyConsent(let tool): owner.historyConsent?(tool)
         case .deckConsent(let tool, let sources):
             owner.deckConsent?(tool, sources)
         // A native drag already performed its feedback locally, including any late web settle.
