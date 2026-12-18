@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/app-cli/app-server.json (Go wire DTOs). DO NOT EDIT.
-// Schema SHA-256: 103be7e3f79adad0be4974b36959d4debf2d4a412da5de22dc1dde29e740446b
+// Schema SHA-256: b605c3833fc2e3f9877576419e01bd727efb77884abcc9eae61e00cc5768e6cb
 import type { Schema } from '../src/schema.js';
 
 export type WireAccount = {
@@ -476,6 +476,16 @@ export type WireCockpitUsage = {
   readonly "today": WireCockpitUsageWindow;
 };
 
+export type WireCockpitUsageBinding = {
+  readonly "costUsd": number | null;
+  readonly "reason"?: "signed_out_at_read" | "two_accounts" | "before_cutoff" | "imported_without_session";
+  readonly "sessions": number;
+  readonly "source": string;
+  readonly "state": "bound" | "unbound" | "ambiguous";
+  readonly "subscriptionRef": string | null;
+  readonly "tokens": WireCockpitUsageTokens;
+};
+
 export type WireCockpitUsageOther = {
   readonly "costState": "priced" | "partial" | "unpriced";
   readonly "costUsd": number | null;
@@ -559,6 +569,7 @@ export type WireCockpitUsageTokens = {
 
 export type WireCockpitUsageWindow = {
   readonly "backgroundReview": WireCockpitBackgroundReview | null;
+  readonly "bindings"?: ReadonlyArray<WireCockpitUsageBinding>;
   readonly "costState": "priced" | "partial" | "unpriced";
   readonly "costUsd": number | null;
   readonly "otherProjects": WireCockpitUsageOther;
@@ -3227,6 +3238,69 @@ export const definitions: Readonly<Record<string, Schema>> = {
     ],
     "type": "object"
   },
+  "CockpitUsageBinding": {
+    "additionalProperties": false,
+    "properties": {
+      "costUsd": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "reason": {
+        "enum": [
+          "signed_out_at_read",
+          "two_accounts",
+          "before_cutoff",
+          "imported_without_session"
+        ],
+        "type": "string"
+      },
+      "sessions": {
+        "minimum": 0,
+        "type": "integer"
+      },
+      "source": {
+        "type": "string"
+      },
+      "state": {
+        "enum": [
+          "bound",
+          "unbound",
+          "ambiguous"
+        ],
+        "type": "string"
+      },
+      "subscriptionRef": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "maxLength": 16,
+        "pattern": "^[a-f0-9]{16}$"
+      },
+      "tokens": {
+        "$ref": "#/$defs/CockpitUsageTokens"
+      }
+    },
+    "required": [
+      "source",
+      "subscriptionRef",
+      "state",
+      "sessions",
+      "tokens",
+      "costUsd"
+    ],
+    "type": "object"
+  },
   "CockpitUsageOther": {
     "additionalProperties": false,
     "properties": {
@@ -3723,6 +3797,12 @@ export const definitions: Readonly<Record<string, Schema>> = {
             "type": "null"
           }
         ]
+      },
+      "bindings": {
+        "items": {
+          "$ref": "#/$defs/CockpitUsageBinding"
+        },
+        "type": "array"
       },
       "costState": {
         "enum": [

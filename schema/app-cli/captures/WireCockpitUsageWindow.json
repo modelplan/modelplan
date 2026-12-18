@@ -1,4 +1,22 @@
 {
+  "bindings": [
+    {
+      "source": "zcode",
+      "subscriptionRef": null,
+      "state": "unbound",
+      "reason": "signed_out_at_read",
+      "sessions": 1,
+      "tokens": {
+        "total": 300,
+        "input": 0,
+        "output": 300,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "complete": true
+      },
+      "costUsd": null
+    }
+  ],
   "tokens": {
     "total": 1,
     "input": 1,

@@ -129,38 +129,7 @@ func BuildPerfHistory(perf *speed.PerfView, accounts []quota.Account, allowed ma
 	h.Coverage = "local-history"
 	rankings := perf.HistoryRankings(allowed)
 	h.Models, h.Tools = rankings.Models, rankings.Tools
-	bindings := SourceBindings(accounts, now)
-	byRef := map[string]*PerfSubscriptionHistory{}
-	var refs []string
-	for _, w := range perf.HistoryWindows() {
-		if !allowed[w.Source] {
-			continue
-		}
-		// A source with no counted row in either window is left out, not zero-filled.
-		if w.Recent30d.ObservedRequests == 0 && w.Recent30d.MixedConfigTurnsExcluded == 0 {
-			continue
-		}
-		ref, ok := bindings[w.Source]
-		if !ok {
-			continue
-		}
-		s := byRef[ref]
-		if s == nil {
-			s = &PerfSubscriptionHistory{SubscriptionRef: ref}
-			byRef[ref] = s
-			refs = append(refs, ref)
-		}
-		s.Sources = append(s.Sources, PerfSourceHistory{Source: w.Source, BindingBasis: BindingSourceWideCurrent, Recent7d: windowSums(w.Recent7d), Recent30d: windowSums(w.Recent30d)})
-	}
-	sort.Strings(refs)
-	if len(refs) > 128 {
-		refs = refs[:128]
-	}
-	for _, ref := range refs {
-		s := byRef[ref]
-		sort.Slice(s.Sources, func(i, j int) bool { return s.Sources[i].Source < s.Sources[j].Source })
-		h.Subscriptions = append(h.Subscriptions, *s)
-	}
+	h.Subscriptions = sessionHistories(perf, accounts, allowed, now)
 	return h
 }
 
@@ -183,4 +152,88 @@ func cacheHitRatio(read, input *int64) *float64 {
 	}
 	v := math.Round(float64(*read)/float64(*read+*input)*10000) / 10000
 	return &v
+}
+
+// sessionHistories uses only the observed days of sessions for each verified account.
+// Timing availability is independent: a source-wide timing sample cannot be assigned to a session.
+func sessionHistories(perf *speed.PerfView, accounts []quota.Account, allowed map[string]bool, now time.Time) []PerfSubscriptionHistory {
+	verified := map[string]bool{}
+	for _, account := range accounts {
+		b := account.Subscription
+		if b != nil && b.Status == "verified" && subscriptionRef.MatchString(b.Ref) {
+			verified[b.Ref] = true
+		}
+	}
+	rows := map[string][]speed.PerfRow{}
+	for _, session := range perf.Ledger.Sessions {
+		if !allowed[session.Source] || !verified[session.SubscriptionRef] || session.Unbound {
+			continue
+		}
+		for _, d := range session.Days {
+			if d.Day > now.Local().Format(time.DateOnly) {
+				continue
+			}
+			r := speed.PerfRow{Source: session.Source, Day: d.Day, ObservedRequests: d.ObservedRequests, ObservedOutputTokens: d.ObservedOutputTokens}
+			if d.Kinds != nil {
+				r.TokenKinds = *d.Kinds
+			}
+			rows[session.SubscriptionRef] = append(rows[session.SubscriptionRef], r)
+		}
+	}
+	out := []PerfSubscriptionHistory{}
+	for ref, rs := range rows {
+		entry := PerfSubscriptionHistory{SubscriptionRef: ref, Sources: []PerfSourceHistory{}}
+		local := speed.PerfView{OK: true, Now: now, Ledger: speed.PerfLedger{Rows: rs}}
+		for _, source := range local.HistoryWindows() {
+			if source.Recent30d.ObservedRequests == 0 {
+				continue
+			}
+			entry.Sources = append(entry.Sources, PerfSourceHistory{Source: source.Source, BindingBasis: "session-binding", Recent7d: windowSums(source.Recent7d), Recent30d: windowSums(source.Recent30d)})
+		}
+		if len(entry.Sources) > 0 {
+			out = append(out, entry)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].SubscriptionRef < out[j].SubscriptionRef })
+	// Include a current source only as coverage metadata when observations exist.
+	// Its source-wide counts never become subscription history.
+	observed := map[string]bool{}
+	for _, window := range perf.HistoryWindows() {
+		observed[window.Source] = window.Recent30d.ObservedRequests > 0
+	}
+	for source, ref := range SourceBindings(accounts, now) {
+		if !allowed[source] || !observed[source] {
+			continue
+		}
+		index := -1
+		for i := range out {
+			if out[i].SubscriptionRef == ref {
+				index = i
+				break
+			}
+		}
+		if index < 0 {
+			index = len(out)
+			out = append(out, PerfSubscriptionHistory{SubscriptionRef: ref, Sources: []PerfSourceHistory{}})
+		}
+		found := false
+		for _, entry := range out[index].Sources {
+			if entry.Source == source {
+				found = true
+				break
+			}
+		}
+		if !found {
+			out[index].Sources = append(out[index].Sources, PerfSourceHistory{Source: source, BindingBasis: "session-binding"})
+		}
+	}
+	for i := range out {
+		sort.Slice(out[i].Sources, func(a, b int) bool { return out[i].Sources[a].Source < out[i].Sources[b].Source })
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].SubscriptionRef < out[j].SubscriptionRef })
+	if len(out) > 128 {
+		out = out[:128]
+	}
+
+	return out
 }

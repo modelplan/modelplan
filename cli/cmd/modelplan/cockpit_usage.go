@@ -20,6 +20,12 @@ func cockpitUsage(perf speed.PerfView, allowed map[string]bool, groups map[strin
 		pricer = newPublicationPricer(models, tiers, windows...)
 	}
 	view := perf
+	view.Ledger.Rows = nil
+	for _, r := range perf.Ledger.Rows {
+		if allowed[r.Source] {
+			view.Ledger.Rows = append(view.Ledger.Rows, r)
+		}
+	}
 	view.Ledger.Sessions = nil
 	for _, s := range perf.Ledger.Sessions {
 		if allowed[s.Source] {
@@ -39,6 +45,21 @@ func cockpitUsage(perf speed.PerfView, allowed map[string]bool, groups map[strin
 			Projects: []wire.CockpitUsageProject{}, Sessions: []wire.CockpitUsageSession{},
 			OtherProjects: usageOther(w.OtherProjects), OtherSessions: usageOther(w.OtherSessions)}
 		out.CostUsd, out.CostState = usageCost(w.Cost)
+		bindings := make([]wire.CockpitUsageBinding, 0, len(w.Bindings))
+		for _, b := range w.Bindings {
+			entry := wire.CockpitUsageBinding{Source: b.Source, State: "bound", Reason: wire.CockpitBindingReason(b.Reason), Sessions: b.Sessions, Tokens: usageTokens(b.Tokens), CostUsd: b.Cost.USD}
+			if b.SubscriptionRef != "" {
+				ref := b.SubscriptionRef
+				entry.SubscriptionRef = &ref
+			} else {
+				entry.State = "unbound"
+				if b.Reason == speed.TwoAccounts {
+					entry.State = "ambiguous"
+				}
+			}
+			bindings = append(bindings, entry)
+		}
+		out.Bindings = &bindings
 		for _, r := range w.ProjectRows {
 			out.Projects = append(out.Projects, usageProject(r, labels, models))
 		}

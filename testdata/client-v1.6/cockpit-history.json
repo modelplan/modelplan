@@ -11,75 +11,26 @@
    "sources": [
     {
      "source": "codex",
-     "bindingBasis": "source-wide-current-binding",
+     "bindingBasis": "session-binding",
      "recent7d": {
-      "inputTokens": 1100500,
-      "outputTokens": 110500,
-      "cacheReadTokens": 2000000,
-      "cacheWriteTokens": 0,
-      "cacheHitRatio": 0.6451,
-      "generationTps": 242.9,
-      "observedRequests": 46,
-      "eligibleRequests": 46
+      "inputTokens": null,
+      "outputTokens": 0,
+      "cacheReadTokens": null,
+      "cacheWriteTokens": null,
+      "cacheHitRatio": null,
+      "generationTps": null,
+      "observedRequests": 0,
+      "eligibleRequests": 0
      },
      "recent30d": {
-      "inputTokens": 1100500,
-      "outputTokens": 110500,
-      "cacheReadTokens": 2000000,
-      "cacheWriteTokens": 0,
-      "cacheHitRatio": 0.6451,
-      "generationTps": 242.9,
-      "observedRequests": 46,
-      "eligibleRequests": 46
-     }
-    }
-   ],
-   "usage": {
-    "today": {
-     "state": "measured",
-     "tokens": 3101000,
-     "unit": "total",
-     "estimatedUsd": 3.2
-    },
-    "recent7d": {
-     "state": "measured",
-     "tokens": 3211000,
-     "unit": "total",
-     "estimatedUsd": 4.4
-    },
-    "recent30d": {
-     "state": "measured",
-     "tokens": 3211000,
-     "unit": "total",
-     "estimatedUsd": 4.4
-    }
-   }
-  },
-  {
-   "subscriptionRef": "fedcba9876543210",
-   "sources": [
-    {
-     "source": "claude-code",
-     "bindingBasis": "source-wide-current-binding",
-     "recent7d": {
-      "inputTokens": 10000,
-      "outputTokens": 50000,
-      "cacheReadTokens": 1000000,
-      "cacheWriteTokens": 100000,
-      "cacheHitRatio": 0.9901,
-      "generationTps": 250,
-      "observedRequests": 12,
-      "eligibleRequests": 12
-     },
-     "recent30d": {
-      "inputTokens": 10000,
-      "outputTokens": 50000,
-      "cacheReadTokens": 1000000,
-      "cacheWriteTokens": 100000,
-      "cacheHitRatio": 0.9901,
-      "generationTps": 250,
-      "observedRequests": 12,
-      "eligibleRequests": 12
+      "inputTokens": null,
+      "outputTokens": 0,
+      "cacheReadTokens": null,
+      "cacheWriteTokens": null,
+      "cacheHitRatio": null,
+      "generationTps": null,
+      "observedRequests": 0,
+      "eligibleRequests": 0
      }
     }
    ],
@@ -91,15 +42,59 @@
     },
     "recent7d": {
      "state": "measured",
-     "tokens": 1160000,
-     "unit": "total",
-     "estimatedUsd": 1.74
+     "tokens": 0,
+     "unit": "total"
     },
     "recent30d": {
      "state": "measured",
-     "tokens": 1160000,
-     "unit": "total",
-     "estimatedUsd": 1.74
+     "tokens": 0,
+     "unit": "total"
+    }
+   }
+  },
+  {
+   "subscriptionRef": "fedcba9876543210",
+   "sources": [
+    {
+     "source": "claude-code",
+     "bindingBasis": "session-binding",
+     "recent7d": {
+      "inputTokens": null,
+      "outputTokens": 0,
+      "cacheReadTokens": null,
+      "cacheWriteTokens": null,
+      "cacheHitRatio": null,
+      "generationTps": null,
+      "observedRequests": 0,
+      "eligibleRequests": 0
+     },
+     "recent30d": {
+      "inputTokens": null,
+      "outputTokens": 0,
+      "cacheReadTokens": null,
+      "cacheWriteTokens": null,
+      "cacheHitRatio": null,
+      "generationTps": null,
+      "observedRequests": 0,
+      "eligibleRequests": 0
+     }
+    }
+   ],
+   "usage": {
+    "today": {
+     "state": "measured",
+     "tokens": 0,
+     "unit": "total"
+    },
+    "recent7d": {
+     "state": "measured",
+     "tokens": 0,
+     "unit": "total"
+    },
+    "recent30d": {
+     "state": "measured",
+     "tokens": 0,
+     "unit": "total"
     }
    }
   }
@@ -505,6 +500,24 @@
  "usage": {
   "measure": "total-tokens",
   "today": {
+   "bindings": [
+    {
+     "source": "codex",
+     "subscriptionRef": null,
+     "state": "unbound",
+     "reason": "imported_without_session",
+     "sessions": 0,
+     "tokens": {
+      "total": 3101000,
+      "input": 1000500,
+      "output": 100500,
+      "cacheRead": 2000000,
+      "cacheWrite": 0,
+      "complete": true
+     },
+     "costUsd": 3.1999999999999997
+    }
+   ],
    "tokens": {
     "total": 0,
     "input": 0,
@@ -548,9 +561,58 @@
     "costState": "unpriced"
    },
    "backgroundReview": null,
-   "subscriptionProjects": []
+   "subscriptionProjects": [],
+   "unboundModels": [
+    {
+     "model": "sol-6.1",
+     "tokens": 3100000,
+     "effort": null,
+     "lastObservedAt": "2026-11-05T00:00:00Z"
+    },
+    {
+     "model": "unknown",
+     "modelDisplay": "local-llama",
+     "tokens": 1000,
+     "effort": null,
+     "lastObservedAt": "2026-11-05T00:00:00Z"
+    }
+   ]
   },
   "recent7d": {
+   "bindings": [
+    {
+     "source": "claude-code",
+     "subscriptionRef": null,
+     "state": "unbound",
+     "reason": "imported_without_session",
+     "sessions": 0,
+     "tokens": {
+      "total": 1160000,
+      "input": 10000,
+      "output": 50000,
+      "cacheRead": 1000000,
+      "cacheWrite": 100000,
+      "complete": true
+     },
+     "costUsd": 1.74
+    },
+    {
+     "source": "codex",
+     "subscriptionRef": null,
+     "state": "unbound",
+     "reason": "imported_without_session",
+     "sessions": 0,
+     "tokens": {
+      "total": 3211000,
+      "input": 1100500,
+      "output": 110500,
+      "cacheRead": 2000000,
+      "cacheWrite": 0,
+      "complete": true
+     },
+     "costUsd": 4.3999999999999995
+    }
+   ],
    "tokens": {
     "total": 0,
     "input": 0,
@@ -594,9 +656,70 @@
     "costState": "unpriced"
    },
    "backgroundReview": null,
-   "subscriptionProjects": []
+   "subscriptionProjects": [],
+   "unboundModels": [
+    {
+     "model": "sol-6.1",
+     "tokens": 3100000,
+     "effort": null,
+     "lastObservedAt": "2026-11-05T00:00:00Z"
+    },
+    {
+     "model": "opus",
+     "tokens": 1160000,
+     "effort": null,
+     "lastObservedAt": "2026-11-03T00:00:00Z"
+    },
+    {
+     "model": "astra-6.2",
+     "tokens": 110000,
+     "effort": null,
+     "lastObservedAt": "2026-11-04T00:00:00Z"
+    },
+    {
+     "model": "unknown",
+     "modelDisplay": "local-llama",
+     "tokens": 1000,
+     "effort": null,
+     "lastObservedAt": "2026-11-05T00:00:00Z"
+    }
+   ]
   },
   "recent30d": {
+   "bindings": [
+    {
+     "source": "claude-code",
+     "subscriptionRef": null,
+     "state": "unbound",
+     "reason": "imported_without_session",
+     "sessions": 0,
+     "tokens": {
+      "total": 1160000,
+      "input": 10000,
+      "output": 50000,
+      "cacheRead": 1000000,
+      "cacheWrite": 100000,
+      "complete": true
+     },
+     "costUsd": 1.74
+    },
+    {
+     "source": "codex",
+     "subscriptionRef": null,
+     "state": "unbound",
+     "reason": "imported_without_session",
+     "sessions": 0,
+     "tokens": {
+      "total": 3211000,
+      "input": 1100500,
+      "output": 110500,
+      "cacheRead": 2000000,
+      "cacheWrite": 0,
+      "complete": true
+     },
+     "costUsd": 4.3999999999999995
+    }
+   ],
    "tokens": {
     "total": 0,
     "input": 0,
@@ -640,7 +763,34 @@
     "costState": "unpriced"
    },
    "backgroundReview": null,
-   "subscriptionProjects": []
+   "subscriptionProjects": [],
+   "unboundModels": [
+    {
+     "model": "sol-6.1",
+     "tokens": 3100000,
+     "effort": null,
+     "lastObservedAt": "2026-11-05T00:00:00Z"
+    },
+    {
+     "model": "opus",
+     "tokens": 1160000,
+     "effort": null,
+     "lastObservedAt": "2026-11-03T00:00:00Z"
+    },
+    {
+     "model": "astra-6.2",
+     "tokens": 110000,
+     "effort": null,
+     "lastObservedAt": "2026-11-04T00:00:00Z"
+    },
+    {
+     "model": "unknown",
+     "modelDisplay": "local-llama",
+     "tokens": 1000,
+     "effort": null,
+     "lastObservedAt": "2026-11-05T00:00:00Z"
+    }
+   ]
   }
  }
 }
