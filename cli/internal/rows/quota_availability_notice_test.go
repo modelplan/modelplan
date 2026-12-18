@@ -65,6 +65,11 @@ func TestD791_QuotaAvailabilityNotice(t *testing.T) {
 		{"expired retained reading", func(a *Account) {
 			a.ObservedAt, a.ValueState = expiryTestAt(-RetainedAvailability-time.Millisecond), ValueStateRetained
 		}, "Readings are out of date"},
+		{"expired retained API balance", func(a *Account) {
+			a.ObservedAt, a.ValueState = expiryTestAt(-RetainedAvailability-time.Millisecond), ValueStateRetained
+			a.Kind, a.Windows = AccountKindAPI, nil
+			a.Credits = &Credits{Balance: ptr(5.0)}
+		}, "Readings are out of date"},
 		{"last read reported no quota", func(a *Account) {
 			a.ValueState, a.Windows, a.ObservedAt = ValueStateNone, nil, expiryTestAt(-2*time.Hour)
 		}, "Quota availability is unknown"},
@@ -84,6 +89,37 @@ func TestD791_QuotaAvailabilityNotice(t *testing.T) {
 			}
 			if notice.ShowWithAvailable && (notice.Detail == nil || notice.Detail.EN != "Updates after the next successful read." || notice.Detail.ZH != "下次成功读取后更新" || notice.Heading.ZH != "读数已过期") {
 				t.Fatalf("expired notice has no next-read detail: %+v", notice)
+			}
+		})
+	}
+}
+
+func TestD791_QuotaScopedReadingDoesNotExpirePlanAvailability(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		scope *ModelScope
+		pool  string
+	}{
+		{name: "named model", scope: &ModelScope{Models: []string{"sonnet"}}, pool: "main"},
+		{name: "named pool", pool: "models"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			row, account := expiryTestAccount()
+			account.ValueState = ValueStateRetained
+			account.ObservedAt = expiryTestAt(-RetainedAvailability)
+			account.Windows = account.Windows[:1]
+			w := &account.Windows[0]
+			w.ObservedAt, w.Current = account.ObservedAt, false
+			w.ModelScope, w.PoolKey = c.scope, c.pool
+
+			for _, age := range []time.Duration{RetainedAvailability, RetainedAvailability + time.Millisecond} {
+				display := decideQuota(row, account, account.ObservedAt.Add(age))
+				if display.Available || display.State != QuotaStateStale || len(display.Windows) != 1 || display.Windows[0].ID != w.ID {
+					t.Fatalf("at age %s: want an unavailable account with its stale scoped reading still displayed, got %+v", age, display)
+				}
+				if notice := display.AvailabilityNotice; notice == nil || notice.Heading.EN != "Quota availability is unknown" || notice.ShowWithAvailable {
+					t.Fatalf("at age %s: want the unknown availability notice that yields to available subscriptions, got %+v", age, notice)
+				}
 			}
 		})
 	}
