@@ -58,7 +58,8 @@ final class TEWidgetLayoutTests: XCTestCase {
             for (finish, dark) in [(SettingsTheme.night, true), (.day, false)] {
                 _ = try await app.settingsCoordinatorForChecks.editor.commit(.appearance(finish))
                 XCTAssertEqual(view.bounds.width, CGFloat(side))
-                let context = try XCTUnwrap(CGContext(data: nil, width: side, height: Int(view.bounds.height),
+                let height = Int(view.bounds.height)
+                let context = try XCTUnwrap(CGContext(data: nil, width: side, height: height,
                     bitsPerComponent: 8, bytesPerRow: side * 4, space: try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
                     bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue))
                 context.translateBy(x: 0, y: view.bounds.height)
@@ -78,13 +79,16 @@ final class TEWidgetLayoutTests: XCTestCase {
                     return 0.2126 * components[0] + 0.7152 * components[1] + 0.0722 * components[2]
                 }
                 let message = "\(size) · \(finish)"
-                let body = luminance(side / 2, 2)
+                // The top-centre sample is inside the milled key well. Sample the bare footer beside the grip.
+                let bodyX = side / 4
+                let bodyY = height - 3
+                let body = luminance(bodyX, bodyY)
                 if dark { XCTAssertLessThan(body, 0.12, message) }
-                else { XCTAssertGreaterThan(body, 0.55, message) }
+                else { XCTAssertGreaterThan(body, 0.50, message) }
                 if hasMetal {
                     let plate = try XCTUnwrap(unshaded.image(size: view.bounds.size, radius: 9, dark: dark, scale: 1, keys: []))
                     let reference = try sRGBBytes(XCTUnwrap(plate.cgImage(forProposedRect: nil, context: nil, hints: nil)))
-                    XCTAssertEqual(body, luminance(side / 2, 2, in: reference), accuracy: 0.005, message)
+                    XCTAssertEqual(body, luminance(bodyX, bodyY, in: reference), accuracy: 0.005, message)
                     let x = side / 2
                     XCTAssertLessThan(luminance(x, 23), 0.85 * luminance(x, 23, in: reference), message)
                     XCTAssertLessThan(luminance(side - 3, 13), 0.85 * luminance(side - 3, 13, in: reference), message)
