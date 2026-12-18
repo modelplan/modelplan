@@ -728,7 +728,8 @@ test("D648 requeue: the rerun attempt carries the passed jobs, so train-ok judge
 test("D648: train-ok.yml requeues before red, behind its own switch, with the workflow token only", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/train-ok.yml", import.meta.url), "utf8");
   const job = text.split("\n  requeue:\n")[1].split(/\n  [a-z-]+:\n/)[0];
-  assert.match(job, /^    needs: publish\n    if: \$\{\{ !cancelled\(\) && needs\.publish\.result == 'success' && vars\.TRAIN_REQUEUE != 'off' \}\}\n/);
+  assert.match(job, /    if: .* && vars\.TRAIN_REQUEUE != 'off' \}\}\n/);
+  assert.match(text, /\n  publish:\n    needs: requeue\n    if: .*needs\.requeue\.outputs\.pending != 'true'/);
   assert.match(job, /\n    permissions:\n      contents: read\n      actions: write\n      checks: read\n/);
   assert.doesNotMatch(job, /secrets\.|environment:/);
   assert.match(text, /\n  red:\n    needs: \[publish, requeue\]\n/, "red's own rerun reads the run after requeue acted");

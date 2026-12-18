@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT
+import { appendFileSync } from "node:fs";
+import { client } from "./github.mjs";
 import { onHostedMac } from "./hosted.mjs";
 
 export const NOT_ACQUIRED = "The job was not acquired by Runner of type hosted even after multiple attempts";
@@ -8,11 +10,14 @@ export const HOSTED_ATTEMPTS = 6;
 export const HOSTED_BUDGET_MS = 4 * 60 * 60 * 1000;
 const OK = new Set(["success", "skipped", "neutral"]);
 
-export const unstarted = (job) => job?.status === "completed" && job.conclusion === "cancelled"
+const unassigned = (job) => job?.status === "completed"
   && !job.runner_id && !job.runner_name && Array.isArray(job.steps) && job.steps.length === 0 && onHostedMac(job);
 
-export async function capacityNotes(gh, jobs) {
-  const candidates = new Set(jobs.filter(unstarted).map((job) => job.id));
+export const unstarted = (job) => unassigned(job) && job.conclusion === "cancelled";
+const trainUnstarted = (job) => unassigned(job) && ["cancelled", "failure"].includes(job.conclusion);
+
+export async function capacityNotes(gh, jobs, eligible = unstarted) {
+  const candidates = new Set(jobs.filter(eligible).map((job) => job.id));
   const confirmed = await Promise.all([...candidates].map(async (id) => {
     const notes = await gh.get("/check-runs/" + id + "/annotations");
     return (notes ?? []).some((a) => a.message === NOT_ACQUIRED) ? id : null;
@@ -20,7 +25,7 @@ export async function capacityNotes(gh, jobs) {
   return new Set(confirmed.filter((id) => id !== null));
 }
 
-export const isCapacityMiss = (job, notes) => !job?.invalid && unstarted(job) && notes.has(job.id);
+export const isCapacityMiss = (job, notes, eligible = unstarted) => !job?.invalid && eligible(job) && notes.has(job.id);
 
 // The failed-jobs endpoint retries the entire failed set. Only use the capacity budget
 // when every job it would retry is a confirmed acquisition miss.
@@ -80,4 +85,65 @@ export async function readHostedRetry(gh, run, now = Date.now(), issuesGh = gh) 
   } else if (run.conclusion === "failure" && run.run_attempt > 1) {
     run.firstRealAttempt = await firstRealAttempt(gh, run);
   }
+}
+
+// The publisher runs this before judging a train. Restrict retries to the latest
+// main train and never occupy its concurrency slot ahead of a newer push.
+const trainRuns = async (gh) => (await gh.all("/actions/workflows/train.yml/runs?branch=main", "workflow_runs", 100))
+  .filter((r) => r.path?.split("@")[0] === ".github/workflows/train.yml" && r.head_branch === "main"
+    && ["push", "workflow_dispatch"].includes(r.event)).sort((a, b) => b.id - a.id);
+
+export async function retryTrainAcquisition({ gh, say = () => {} }) {
+  const done = { pending: false, capacityCancelled: false };
+  const runs = await trainRuns(gh);
+  const run = runs[0];
+  if (!run || !canHaveCapacityMiss(run) || runs.some((r) => r.status !== "completed")
+      || !Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1) return done;
+
+  const attempts = [];
+  for (let n = 1; n <= run.run_attempt; n++) {
+    attempts.push(await gh.runJobs({ ...run, run_attempt: n }, 1000, { historical: true }));
+  }
+  // Partial reruns leave the untouched jobs in earlier attempts. Group by the
+  // full job name (including reusable workflow and matrix names), across IDs.
+  const byName = new Map();
+  for (const job of attempts.flat()) {
+    if (job.run_id !== run.id || job.head_sha !== run.head_sha || !job.name || !Number.isSafeInteger(job.id)) throw new Error("invalid train job history");
+    const history = byName.get(job.name) ?? new Map();
+    history.set(job.id, job);
+    byName.set(job.name, history);
+  }
+  const latest = [...byName.values()].map((history) => [...history.values()].at(-1));
+  const notes = await capacityNotes(gh, attempts.flat(), trainUnstarted);
+  const misses = latest.filter((j) => isCapacityMiss(j, notes, trainUnstarted));
+  // Suppress the ordinary cancelled-train full rerun after a capacity miss.
+  // The publisher still reports the final attempt using its normal verdict.
+  done.capacityCancelled = run.conclusion === "cancelled" && notes.size > 0;
+  const eligible = misses.filter((j) => byName.get(j.name).size === 1);
+  if (!eligible.length) return done;
+
+  const current = attempts.at(-1);
+  const bad = current.filter((j) => j.status !== "completed" || !OK.has(j.conclusion));
+  const ids = new Set(eligible.map((j) => j.id));
+  // A single failed-jobs request is safe only if its entire failed set consists
+  // of eligible misses. Otherwise request one specific job and let the next
+  // completed event reconsider the other jobs against the new attempt history.
+  const batch = bad.length === eligible.length && bad.every((j) => ids.has(j.id));
+  const jobs = batch ? bad : eligible.slice(0, 1);
+  const fresh = await trainRuns(gh);
+  if (fresh[0]?.id !== run.id || fresh[0].run_attempt !== run.run_attempt || fresh.some((r) => r.status !== "completed")
+      || (await gh.get("/git/ref/heads/main"))?.object?.sha !== run.head_sha) return done;
+  const path = batch ? `/actions/runs/${run.id}/rerun-failed-jobs` : `/actions/jobs/${jobs[0].id}/rerun`;
+  await gh.post(path, {}, { retry: false });
+  say({ autoRetry: "train acquisition miss", run: run.id, attempt: run.run_attempt, jobs: jobs.map((j) => j.id) });
+  return { ...done, pending: true };
+}
+
+if (import.meta.url === "file://" + process.argv[1]) {
+  const env = process.env;
+  if (env.GITHUB_REPOSITORY !== "modelplan/modelplan" || env.GITHUB_REF !== "refs/heads/main"
+      || env.GITHUB_WORKFLOW_REF !== "modelplan/modelplan/.github/workflows/train-ok.yml@refs/heads/main") throw new Error("main train publisher only");
+  const gh = client({ token: env.GITHUB_TOKEN, repo: env.GITHUB_REPOSITORY });
+  const result = await retryTrainAcquisition({ gh, say: (record) => console.log(JSON.stringify(record)) });
+  appendFileSync(env.GITHUB_OUTPUT, `pending=${result.pending}\ncapacity-cancelled=${result.capacityCancelled}\n`);
 }

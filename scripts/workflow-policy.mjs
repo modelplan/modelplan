@@ -187,7 +187,7 @@ export function autoMergeProblems(text) {
 // in the one step that runs scripts/train/revert.mjs, in a job bound to the train-revert environment.
 export const TRAIN_OK_PATH = ".github/workflows/train-ok.yml";
 export const TRAIN_REVERT_RUN = "run: node scripts/train/revert.mjs";
-export const TRAIN_REQUEUE_RUN = "run: node scripts/train/requeue.mjs";
+export const TRAIN_REQUEUE_RUN = "run: node scripts/merge-gates/hosted-retry.mjs";
 export function trainOkProblems(text) {
   const problems = [];
   const keys = onKeys(text);
@@ -206,14 +206,14 @@ export function trainOkProblems(text) {
   else if (!holders[0].job.lines.includes("    environment: train-revert") || !holders[0].job.lines.some((l) => l.includes("vars.TRAIN_REVERT == 'on'")))
     problems.push("the revert job is bound to the train-revert environment and the TRAIN_REVERT switch");
   // D648: the workflow token may rerun train jobs (actions: write) only in red (WP3, behind TRAIN_RED_INCIDENT) and requeue
-  // (never-acquired hosted legs, scripts/train/requeue.mjs); requeue holds no secret and no environment.
+  // (never-acquired hosted legs, scripts/merge-gates/hosted-retry.mjs); requeue holds no secret and no environment.
   const writers = jobs.filter((j) => j.lines.some((l) => /^\s+actions: write\s*$/.test(l))).map((j) => j.name);
   if (writers.some((n) => !["red", "requeue"].includes(n))) problems.push("only the red and requeue jobs of train-ok.yml may hold actions: write");
   const requeue = jobs.find((j) => j.name === "requeue");
   if (requeue) {
     const body = requeue.lines.join("\n");
     if (/secrets\.|^\s+environment:/m.test(body)) problems.push("the requeue job holds no secret and no environment");
-    if (requeue.lines.filter((l) => /^\s+run:/.test(l)).map((l) => l.trim()).join("\n") !== TRAIN_REQUEUE_RUN) problems.push("the requeue job only runs scripts/train/requeue.mjs");
+    if (requeue.lines.filter((l) => /^\s+run:/.test(l)).map((l) => l.trim()).join("\n") !== TRAIN_REQUEUE_RUN) problems.push("the requeue job only runs scripts/merge-gates/hosted-retry.mjs");
   }
   // SOL-1628-1: the same rules on the parsed document (inherited and shorthand permissions, the real job condition; a comment
   // counts for nothing). Without PyYAML the text rules above and below still apply.
@@ -227,7 +227,7 @@ export function trainOkProblems(text) {
       if (actionsWrite && !["red", "requeue"].includes(name)) problems.push("only the red and requeue jobs of train-ok.yml may hold actions: write (effective permissions of " + name + ")");
     }
     // SOL-1628-2: the two Actions-write jobs run exactly their one approved command: every run: step, count and text.
-    for (const [name, cmd] of [["red", "node scripts/train/red.mjs"], ["requeue", "node scripts/train/requeue.mjs"]]) {
+    for (const [name, cmd] of [["red", "node scripts/train/red.mjs"], ["requeue", "node scripts/merge-gates/hosted-retry.mjs"]]) {
       const job = parsed.doc.jobs?.[name];
       if (!job) continue;
       const runs = (Array.isArray(job.steps) ? job.steps : []).filter((s) => s && typeof s === "object" && "run" in s).map((s) => String(s.run).trim());
