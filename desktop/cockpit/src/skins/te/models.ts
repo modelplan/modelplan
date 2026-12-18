@@ -426,14 +426,14 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     }
     const name = layout ? label(layout.x, layout.y, html(caption), 'class="model-name" aria-label="' + html(key.model.name) + '" ' + anchorHTML(layout)) : '';
     const detail = key.model.name + ' · ' + (key.unused ? words.unused : words.used) + ' · ' + words.ability + ' ' + point.ability + ' · ' + words.costAxis + ' ×' + number(point.cost / reference) + ' · ' + words.speed + ' ' + (point.speed === null ? '—' : number(point.speed * 60));
-    return `<g class="secondary" data-role="te-model-point" data-act="chart-model:${models.indexOf(key)}" tabindex="0" role="button" aria-label="${html(detail)}"><title>${html(detail)}</title><circle class="${key.unused ? 'unused-model' : 'used-model'}" cx="${number(x)}" cy="${number(y)}" r="3.5"/>${name}</g>`;
+    return `<g class="secondary" data-role="te-model-point" data-act="chart-model:${models.indexOf(key)}" tabindex="0" role="button" aria-label="${html(detail)}"><g><title>${html(detail)}</title><circle class="${key.unused ? 'unused-model' : 'used-model'}" cx="${number(x)}" cy="${number(y)}" r="3.5"/></g>${name}</g>`;
   }).join('');
   const selectedReference = focused?.points.find(point => point.effort === displayEffort(chosen!.model).effort?.effort);
   const cross = !wireframe && selectedReference ? path([[30, at(selectedReference)[1]], [400, at(selectedReference)[1]]], 'class="frontier" data-role="te-selected-cross"') : '';
   if (frontierPositions.length) {
     // The label sits on the line, at the best-value end first (D26 map19).
     const candidates = [...frontierPositions].reverse().flatMap(([x, y]): Candidate[] => [[x - 6, y - 8, 'end'], [x + 6, y + 14, 'start'], [x - 6, y + 14, 'end']]);
-    const layout = placeBox(words.frontier, candidates, false);
+    const layout = placeBox(words.frontier, candidates, false) ?? placeBox(words.frontier, [[395, 24, 'end'], [395, 40, 'end'], [395, 56, 'end']], false, 'clear');
     frontier = `<g data-role="te-frontier">${path(frontierPositions, 'class="frontier"')}${layout ?
       label(layout.x, layout.y, words.frontier, anchorHTML(layout) + ' data-role="te-frontier-label"') : ''}</g>`;
   }
