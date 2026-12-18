@@ -97,7 +97,7 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 			t.Setenv("MODELPLAN_BASE", "http://127.0.0.1:1")
 			t.Setenv("MODELPLAN_AIHOT_BASE", "http://127.0.0.1:1")
 			t.Setenv("MODELPLAN_READERS", "automatic")
-			t.Setenv("MODELPLAN_VERIFY_READERS", "")
+			t.Setenv(consent.VerifyReadersEnv, tc.Reader)
 			t.Setenv("PATH", strings.Join([]string{home, "/usr/bin", "/bin"}, string(os.PathListSeparator)))
 			cache := filepath.Join(home, "cache")
 			t.Setenv("MODELPLAN_CACHE", cache)
@@ -142,11 +142,25 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 			if tc.Fixture == "claude-statusline" {
 				grant.Deny = []string{consent.ScopeClaudeAccountUsageSavedLogin}
 			}
+			if tc.Fixture == "claude-file" {
+				denied := false
+				for _, scope := range facts.Data.Scopes {
+					if scope.Scope == tc.Scope && scope.State == "denied" {
+						denied = true
+					}
+				}
+				if !denied {
+					t.Fatal("file journey must begin with saved-login access refused")
+				}
+			}
 			if tc.Fixture == "claude-keychain" {
 				grant.Keychain = map[string]wire.KeychainChoice{tc.Scope: wire.KeychainAllow}
 			}
-			if reply := p.call("consent/grant", grant); reply["error"] != nil {
-				t.Fatalf("grant: %s", reply["error"])
+			var receipt wire.Envelope[wire.ConsentReceipt]
+			reply := p.call("consent/grant", grant)
+			if err := json.Unmarshal(reply["result"], &receipt); err != nil || !receipt.Data.Committed ||
+				receipt.ConsentGeneration <= facts.ConsentGeneration {
+				t.Fatalf("grant did not commit a new consent generation: %s", reply)
 			}
 			if tc.Fixture == "claude-statusline" {
 				cmd := exec.Command(binary, "statusline", "--offline", "--record-only")

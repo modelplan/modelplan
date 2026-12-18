@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/testenv"
 )
 
@@ -27,12 +28,39 @@ func init() {
 		}
 		testenv.WriteJourneyScript("claude", "echo 2.1.0")
 		if route == "claude-file" {
+			seedJourneyClaudeRefusal()
 			credential := fmt.Sprintf(`{"claudeAiOauth":{"accessToken":"synthetic-d726-claude","scopes":["user:profile"],"subscriptionType":"max","expiresAt":%d}}`, time.Now().Add(time.Hour).UnixMilli())
 			if err := os.WriteFile(filepath.Join(root, ".credentials.json"), []byte(credential), 0600); err != nil {
 				panic("write Claude fixture credential")
 			}
 		}
 		nativeClient = &http.Client{Transport: journeyClaudeTransport{}, Timeout: nativeTimeout}
+	}
+}
+
+// The file reader can run by default. Start with a prior refusal so that
+// the journey proves the native grant enables a new reading.
+func seedJourneyClaudeRefusal() {
+	file := consent.Path()
+	rel, err := filepath.Rel(testenv.JourneyHome(), file)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		panic("journey consent file is outside the fixture home")
+	}
+	state, err := consent.EnsureStore(file)
+	if err != nil {
+		panic("open journey consent store")
+	}
+	scope := consent.ScopeClaudeAccountUsageSavedLogin
+	if _, decided := state.Scopes[scope]; decided {
+		return
+	}
+	receipt, err := consent.ApplyGrant(file, consent.Grant{
+		RequestID: "d726-file-prior-refusal", ExpectStoreEpoch: state.StoreEpoch,
+		ExpectGeneration: state.Generation, ConsentTextVersion: consent.TextVersion,
+		Deny: []string{scope},
+	}, consent.GrantHooks{Cleanup: func(string, bool) error { return nil }}) // The fresh profile has no readings.
+	if err != nil || !receipt.Committed || len(receipt.CleanupPending) > 0 {
+		panic("seed journey consent refusal")
 	}
 }
 

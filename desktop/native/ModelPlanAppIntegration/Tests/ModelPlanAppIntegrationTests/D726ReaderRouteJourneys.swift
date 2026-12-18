@@ -81,7 +81,7 @@ private actor JourneyCredentialAgent: CredentialAgent {
         let environment = ["HOME": root.path, "TMPDIR": root.path, "PATH": root.path + ":/usr/bin:/bin", "LANG": "C"]
         let launcher = try script("app-cli", in: root, """
             #!/bin/sh
-            export MODELPLAN_TEST_READER_JOURNEY=\(route.id)
+            export MODELPLAN_TEST_READER_JOURNEY=\(quote(route.id)) MODELPLAN_VERIFY_READERS=\(quote(route.tool))
             export MODELPLAN_BASE=http://127.0.0.1:1 MODELPLAN_AIHOT_BASE=http://127.0.0.1:1
             exec \(quote(executable)) "$@"
             """)
@@ -101,7 +101,13 @@ private actor JourneyCredentialAgent: CredentialAgent {
                     $0.tool == route.tool && $0.scopes.contains(route.scope)
                 }
             }
+            if route.id == "claude-file" {
+                XCTAssertEqual(controller.facts?.scopes.first { $0.scope == route.scope }?.state, .denied)
+            }
             _ = try application.scopeConsentEntry.makeFirstRunView(language: .english)
+            if route.tool == "claude", route.id != "claude-keychain" {
+                controller.chooseKeychainLater()
+            }
             for tool in controller.firstRunTools {
                 controller.chooseFirstRunTool(tool.tool, chosen: tool.tool == route.tool)
             }
