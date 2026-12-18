@@ -62,6 +62,13 @@ const agMaxScan = 20000
 // databases were left out. It lists the store, so call it only after the
 // antigravity.local_history scope is granted.
 func AntigravityDatabases(home string) []string {
+	return antigravityDatabases(home, nil)
+}
+
+func antigravityDatabases(home string, stillValid func() bool) []string {
+	if !historyDiscoveryAllowed(stillValid) {
+		return nil
+	}
 	if agListHook != nil {
 		agListHook(home)
 	}
@@ -72,11 +79,17 @@ func AntigravityDatabases(home string) []string {
 	var found []candidate
 	scanned := 0
 	for _, root := range antigravityRoots {
+		if !historyDiscoveryAllowed(stillValid) {
+			return nil
+		}
 		dir := filepath.Join(home, filepath.FromSlash(root), "conversations")
 		if safePath(dir, true) != nil {
 			continue
 		}
-		_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		walkErr := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+			if !historyDiscoveryAllowed(stillValid) {
+				return errHistoryDiscoveryRevoked
+			}
 			if err != nil || scanned >= agMaxScan {
 				return filepath.SkipDir
 			}
@@ -94,6 +107,9 @@ func AntigravityDatabases(home string) []string {
 			}
 			return nil
 		})
+		if errors.Is(walkErr, errHistoryDiscoveryRevoked) {
+			return nil
+		}
 	}
 	sort.Slice(found, func(i, j int) bool {
 		if !found[i].mod.Equal(found[j].mod) {
@@ -1171,6 +1187,10 @@ func agBlank(availability string) AntigravityResult {
 // nothing, makes no network call and reads no credential. A database that cannot be read
 // is skipped with a fixed reason; the rest still count and the result is "partial".
 func ReadAntigravityUsage(ctx context.Context, paths []string, a HistoryAccess, now time.Time) AntigravityResult {
+	return readAntigravityUsage(ctx, paths, a, now, 35)
+}
+
+func readAntigravityUsage(ctx context.Context, paths []string, a HistoryAccess, now time.Time, days int) AntigravityResult {
 	if blocked := historyAdmission(antigravityTool, a); blocked != "" {
 		return agBlank(blocked)
 	}
@@ -1194,6 +1214,9 @@ func ReadAntigravityUsage(ctx context.Context, paths []string, a HistoryAccess, 
 		reasons["limit_exceeded"]++
 	}
 	for _, p := range paths {
+		if a.StillValid != nil && !a.StillValid() {
+			return agBlank("consent_required")
+		}
 		if ctx.Err() != nil {
 			reasons["timeout"]++
 			r.FilesSkipped++
@@ -1222,7 +1245,7 @@ func ReadAntigravityUsage(ctx context.Context, paths []string, a HistoryAccess, 
 	sort.SliceStable(events, func(i, j int) bool { return events[i].ts < events[j].ts })
 	by := map[string]*HistoryRow{}
 	sessions := map[string]*AntigravitySession{}
-	cutoff := now.AddDate(0, 0, -35)
+	cutoff := now.AddDate(0, 0, -days)
 	for _, e := range events {
 		at := time.UnixMilli(e.ts).UTC()
 		if at.After(now) || at.Before(cutoff) {
@@ -1408,7 +1431,7 @@ func refreshAntigravity(ctx context.Context, home, cache string, a HistoryAccess
 	}
 	historyAttempts.Store(attemptKey, now)
 	a.agLabels = agLoadPublishedLabels(cache)
-	res := ReadAntigravityUsage(ctx, AntigravityDatabases(home), a, now)
+	res := ReadAntigravityUsage(ctx, antigravityDatabases(home, a.StillValid), a, now)
 	if ctx.Err() != nil || res.Availability == "consent_required" || res.Availability == "off" || res.Availability == "privacy_blocked" || res.Availability == "denied" && res.FilesSkipped == 0 {
 		return ReadAntigravityCache(cache, a, now)
 	}

@@ -973,6 +973,7 @@ import ModelPlanWire
             switch confirmation.intent.mutation {
             case .allow: label(.init("Confirm the selected reading paths?", "确认授权所选读取路径？"))
             case .revoke: label(.init("Revoke this specific reading permission?", "撤销这一项读取授权？"))
+            case .revokeTool: label(.init("Revoke reading permission for the entire tool?", "撤销此工具的全部读取授权？"))
             case .forget: label(.init("Forget this saved decision and request cleanup?", "忘记这一项已保存的决定并请求清理？"))
             case .choose: label(.init("Save these reading choices?", "保存这些读取选择？"))
             }
