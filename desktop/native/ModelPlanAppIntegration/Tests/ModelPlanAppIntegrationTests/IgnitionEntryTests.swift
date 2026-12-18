@@ -79,11 +79,17 @@ import ModelPlanSettings
     func testAttachedIgnitionRaisesCockpitBehindAnotherApp() async throws {
         _ = NSApplication.shared
         let app = try await makeApp()
-        pressIgnition(app)
+        // The production host uses the TE top key. Exercise the legacy button with the app's wired ignition action.
+        let dock = StaticDockPreviewHost(createsNativePanels: false, nativeEnvironment: normalEntryTestEnvironment)
+        defer { dock.close() }
+        dock.pressIgnition = try XCTUnwrap(app.composition.dock.pressIgnition)
+        dock.setPresentationAllowed(true)
+        let ignition = NSSelectorFromString("ignitionPressed")
+        XCTAssertTrue(NSApp.sendAction(ignition, to: dock, from: nil))
         let console = try XCTUnwrap(console)
         console.behindOtherWindows = true
 
-        pressIgnition(app)
+        XCTAssertTrue(NSApp.sendAction(ignition, to: dock, from: nil))
 
         XCTAssertEqual(console.opens, [true, true])
         XCTAssertEqual(console.closes, 0)
