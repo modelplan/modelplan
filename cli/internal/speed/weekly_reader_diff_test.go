@@ -3,11 +3,17 @@ package speed
 
 import (
 	"bufio"
+	"database/sql"
 	"encoding/json"
-	"github.com/modelplan/modelplan/cli/internal/toolid"
 	"os"
+	"path/filepath"
+	"regexp"
 	"sort"
+	"strconv"
+	"strings"
 	"testing"
+
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // The weekly job invokes the same accounting decoder and fork reconciliation
@@ -23,6 +29,10 @@ func TestWeeklyReaderFixture(t *testing.T) {
 	source := toolid.LedgerSource(os.Getenv("WEEKLY_READER_PROVIDER"))
 	if source == "" {
 		t.Fatal("unknown usage provider")
+	}
+	if source == "zcode" || source == "opencode" {
+		weeklyDatabaseFixture(t, source, paths[0])
+		return
 	}
 	ledger := accountingLedger{Files: map[string]usageFile{}}
 	for _, path := range paths {
@@ -64,6 +74,103 @@ func TestWeeklyReaderFixture(t *testing.T) {
 	}
 	sort.Strings(ids)
 	out, err := json.Marshal(map[string]any{"sessions": sessions, "models": ids, "tokens": map[string]int64{"total": total, "input": input, "output": output}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(os.Getenv("WEEKLY_READER_OUTPUT"), out, 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The upstream database fixtures are generated from literals in the reference
+// tests. Extract their data fields and reconstruct only the native input schema;
+// do not run the reference checkout's code in our issue-writing job.
+func weeklyDatabaseFixture(t *testing.T, source, fixture string) {
+	t.Helper()
+	b, err := os.ReadFile(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(b)
+	capture := func(pattern string) []string {
+		match := regexp.MustCompile(pattern).FindStringSubmatch(text)
+		if len(match) == 0 {
+			t.Fatal("reference database fixture shape changed")
+		}
+		return match[1:]
+	}
+	number := func(raw string) int64 {
+		n, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "fixture.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	exec := func(statement string, args ...any) {
+		if _, err := db.Exec(statement, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var rows []dbRow
+	switch source {
+	case "zcode":
+		// This is the current-schema completed-row fixture in ccusage's loader test.
+		capture(`(?s)CREATE TABLE model_usage \(.*?provider_id TEXT, status TEXT, input_tokens INTEGER, output_tokens INTEGER,\s*cache_creation_input_tokens INTEGER, cache_read_input_tokens INTEGER,\s*computed_total_tokens INTEGER\s*\)`)
+		values := capture(`(?s)VALUES \(\?1, 'session-1', ([0-9]+), '([A-Za-z0-9.-]+)',\s*'([A-Za-z0-9:-]+)', \?2, ([0-9]+), ([0-9]+), ([0-9]+), ([0-9]+), ([0-9]+)\)`)
+		exec(`CREATE TABLE model_usage (id TEXT PRIMARY KEY, session_id TEXT, started_at INTEGER, model_id TEXT, provider_id TEXT, status TEXT, input_tokens INTEGER, output_tokens INTEGER, cache_creation_input_tokens INTEGER, cache_read_input_tokens INTEGER, computed_total_tokens INTEGER)`)
+		exec(`CREATE TABLE session (id TEXT PRIMARY KEY, directory TEXT, version TEXT)`)
+		exec(`INSERT INTO session VALUES ('session-1','/project','0.16.3')`)
+		for _, status := range []string{"completed", "running"} {
+			exec(`INSERT INTO model_usage VALUES (?, 'session-1', ?, ?, ?, ?, ?, ?, ?, ?, ?)`, status, number(values[0]), values[1], values[2], status, number(values[3]), number(values[4]), number(values[5]), number(values[6]), number(values[7]))
+		}
+		rows, err = readZCodeRows(db, "1=1", zcodeSessionID)
+		// An unsupported upstream schema is an observed zero-session reader result.
+		if err != nil && !strings.Contains(err.Error(), "no such column") {
+			t.Fatal(err)
+		}
+	case "opencode":
+		// Tokei's v2-only session fixture, using the data from the current Python test.
+		model := capture(`def v2_assistant\(self, created, input_tokens, model="([A-Za-z0-9.-]+)"`)[0]
+		input := number(capture(`self.v2_assistant\(created, ([0-9]+)\)`)[0])
+		counts := capture(`"tokens": \{"input": input_tokens, "output": ([0-9]+), "reasoning": ([0-9]+),\s*"cache": \{"read": ([0-9]+), "write": ([0-9]+)\}`)
+		capture(`CREATE TABLE session_message \(id TEXT PRIMARY KEY, session_id TEXT, type TEXT, "\s*"seq INTEGER, time_created INTEGER, time_updated INTEGER, data TEXT\)`)
+		exec(`CREATE TABLE session (id TEXT PRIMARY KEY, directory TEXT)`)
+		exec(`CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, data TEXT)`)
+		exec(`CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, time_updated INTEGER, data TEXT)`)
+		exec(`INSERT INTO session VALUES ('ses-1','/work/tokei')`)
+		created := int64(1786909042666)
+		data, _ := json.Marshal(map[string]any{"type": "assistant", "model": map[string]string{"id": model, "providerID": "anthropic"}, "tokens": map[string]any{"input": input, "output": number(counts[0]), "reasoning": number(counts[1]), "cache": map[string]int64{"read": number(counts[2]), "write": number(counts[3])}}, "time": map[string]int64{"created": created}})
+		exec(`INSERT INTO session_message VALUES ('msg-1','ses-1','user',0,?,?, '{}')`, created, created)
+		exec(`INSERT INTO session_message VALUES ('msg-2','ses-1','assistant',1,?,?,?)`, created, created, string(data))
+		rows, err = queryOpenCode(db, "1=1")
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	sessions := map[string]bool{}
+	models := map[string]bool{}
+	var total int64
+	for _, row := range rows {
+		if row.end <= 0 {
+			continue
+		}
+		sessions[row.session] = true
+		models[row.model] = true
+		if row.TotalTokens != nil {
+			total += *row.TotalTokens
+		}
+	}
+	ids := []string{}
+	for id := range models {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	out, err := json.Marshal(map[string]any{"sessions": len(sessions), "models": ids, "tokens": map[string]int64{"total": total}})
 	if err != nil {
 		t.Fatal(err)
 	}

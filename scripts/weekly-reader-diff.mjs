@@ -14,6 +14,14 @@ const references = {
 // When a test changes upstream, review the corresponding oracle alongside any drift.
 const pulseParsing = 'Tests/PulseTests/SessionLogReadersParsingTests.swift';
 export const cases = [
+  {provider:'zai',app:'ccusage',pkg:'speed',files:['rust/adapters/zcode/src/loader.rs'],
+    expected:{sessions:1,models:['GLM-5.3'],tokens:{total:110}}},
+  {provider:'opencodego',app:'Tokei',pkg:'speed',files:['tests/test_opencode_sqlite.py'],
+    expected:{sessions:1,models:['claude-sonnet-4.6'],tokens:{total:122}}},
+  {provider:'kimi',app:'ccusage',pkg:'localusage',files:['rust/adapters/kimi/src/loader.rs'],rustLiteral:'loads_kimi_code_usage_record_format',extension:'jsonl',
+    expected:{sessions:1,models:['kimi-for-coding'],tokens:{input:3064,output:76,cacheRead:14848,cacheWrite:0}}},
+  {provider:'grok',app:'CodexBar',pkg:'localusage',files:['Tests/CodexBarTests/GrokLocalSessionScannerTests.swift'],grokTurns:true,
+    expected:{sessions:1,models:['grok-fixture-primary','grok-fixture-secondary'],tokens:{total:5000}}},
   {provider:'claude',app:'ccusage',pkg:'speed',files:['rust/adapters/claude/src/load/tests.rs'],rustLiteral:'keeps_most_complete_duplicate_usage_entry',extension:'jsonl',
     expected:{sessions:1,models:['claude-opus-4-6'],tokens:{input:100,output:250}}},
   {provider:'droid',app:'Pulse',pkg:'localusage',files:[pulseParsing],swiftRaw:'droidThinkingWithoutCacheIsPartial',extension:'json',
@@ -47,11 +55,21 @@ export function issueBody(diffs) {
   return ['Weekly reader fixture differences',...diffs.map(d=>`\nProvider: ${d.provider}\nReference app: ${d.app}\nUpstream commit: ${d.commit}\nReference output: ${JSON.stringify(d.expected)}\nModelPlan output: ${JSON.stringify(d.actual)}`)].join('\n');
 }
 export function runFixture(c,paths,output) {
-  command('go',['test',`./internal/${c.pkg}`,'-run','^TestWeeklyReaderFixture$','-count=1'],{cwd:join(repo,'cli'),env:{...process.env,WEEKLY_READER_PROVIDER:c.provider,WEEKLY_READER_FILES:JSON.stringify(paths),WEEKLY_READER_OUTPUT:output}});
+  const { GH_TOKEN, GITHUB_TOKEN, ...fixtureEnv } = process.env;
+  command('go',['test',`./internal/${c.pkg}`,'-run','^TestWeeklyReaderFixture$','-count=1'],{cwd:join(repo,'cli'),env:{...fixtureEnv,WEEKLY_READER_PROVIDER:c.provider,WEEKLY_READER_FILES:JSON.stringify(paths),WEEKLY_READER_OUTPUT:output}});
   const actual=JSON.parse(readFileSync(output,'utf8'));
   // Only bounded model identifiers and numeric counters may leave the workspace.
-  actual.models=actual.models.map(id=>/^[A-Za-z0-9][A-Za-z0-9._:+/@-]{0,159}$/.test(id)?id:'unknown');
+  actual.models=actual.models.map(id=>/^[A-Za-z0-9][A-Za-z0-9._:+/@\[\]-]{0,159}$/.test(id)?id:'unknown');
   return compare(c.expected,actual);
+}
+export function publishDiffs(diffs, dryRun, log = console.log) {
+  if (!diffs.length) return;
+    const body=issueBody(diffs);
+    if(dryRun) {log(body);return;}
+    const title='Weekly reader fixture differences';
+    const issues=JSON.parse(command('gh',['issue','list','--state','open','--label','ready:ao','--search',`${title} in:title`,'--json','number,title'],{cwd:repo}));
+    const existing=issues.find(issue=>issue.title===title);
+    command('gh',existing?['issue','edit',String(existing.number),'--body',body]:['issue','create','--title',title,'--label','ready:ao','--body',body],{cwd:repo});
 }
 function main() {
   const dryRun=process.argv.includes('--dry-run');
@@ -89,24 +107,29 @@ function main() {
           writeFileSync(path,body+'\n');fixtures.push(path);
         }
       }
+      if(c.grokTurns) {
+        const source=readFileSync(paths[0],'utf8').split('func `usage file turns count tokens the signals file has compacted away`')[1];
+        const test=source?.split('@Test')[0];
+        const timestamp = test?.match(/let now = Date\(timeIntervalSince1970: ([0-9_]+)\)/)?.[1];
+        if (!timestamp) throw new Error('Reference Grok fixture timestamp changed');
+        const endedAt = new Date(Number(timestamp.replaceAll('_',''))*1000).toISOString().replace('Z','176+00:00');
+        const turns=[...(test||'').matchAll(/\(now, ([0-9]+), "([A-Za-z0-9._-]+)"\)/g)].map((m,index)=>({turnNumber:index+1,endedAt,totalTokens:Number(m[1]),costUsdTicks:10000000000,primaryModelId:m[2],modelUsage:{[m[2]]:{totalTokens:Number(m[1]),costUsdTicks:10000000000}}}));
+        if(!turns.length) throw new Error('Reference Grok fixture shape changed');
+        const path=join(workspace,'grok.json');
+        writeFileSync(path,JSON.stringify({sessionId:'session-a',turns}));fixtures=[path];
+      }
       const result=runFixture(c,fixtures,join(workspace,'output.json'));
       results.push({...c,...result});
       if (result.status==='DIFF') diffs.push({...c,...result,commit:commits[c.app]});
     }
-    const summary=['## Weekly reader fixture comparison','',...providers.map(provider=>{
+    const summary=['## Weekly reader fixture comparison','',...Object.entries(commits).map(([app,sha])=>`- ${app}: ${sha}`),'',...providers.map(provider=>{
       const checks=results.filter(r=>r.provider===provider);
       const status=checks.some(r=>r.status==='DIFF')?'DIFF':checks.some(r=>r.status==='MATCH')?'MATCH':'SKIP';
       return `- ${provider}: ${status}${checks.length?' ('+checks.map(c=>`${c.app} ${c.status}`).join(', ')+')':' (no mapped reference fixture)'}`;
     })].join('\n');
     console.log(summary);
     if(process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY,summary+'\n');
-    if (!diffs.length) return;
-    const body=issueBody(diffs);
-    if(dryRun) {console.log(body);return;}
-    const title='Weekly reader fixture differences';
-    const issues=JSON.parse(command('gh',['issue','list','--state','open','--label','ready:ao','--search',`${title} in:title`,'--json','number,title'],{cwd:repo}));
-    const existing=issues.find(issue=>issue.title===title);
-    command('gh',existing?['issue','edit',String(existing.number),'--body',body]:['issue','create','--title',title,'--label','ready:ao','--body',body],{cwd:repo});
+    publishDiffs(diffs, dryRun);
   } finally {rmSync(workspace,{recursive:true,force:true});}
 }
 if(process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)) main();
