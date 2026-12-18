@@ -498,6 +498,57 @@ func TestAntigravityDatabasesDiscoveryNeverFollowsSymlinks(t *testing.T) {
 	}
 }
 
+func TestAntigravityACPProductionDiscovery(t *testing.T) {
+	agAccess(t)
+	home := os.Getenv("HOME")
+	custom := filepath.Join(home, "custom, sessions")
+	t.Setenv("MODELPLAN_ANTIGRAVITY_FOLDERS", strings.Join([]string{custom, filepath.Join(custom, "slot", "conversations"), "relative"}, string(os.PathListSeparator)))
+	t.Setenv("ORCA_USER_DATA_PATH", filepath.Join(home, "relocated-orca"))
+	t.Setenv("T3CODE_HOME", filepath.Join(home, "relocated-t3"))
+	profile := strings.Repeat("a", 64)
+	roots := []string{
+		"Library/Application Support/orca/agy-sessions/one/conversations",
+		"AppData/Roaming/orca/agy-sessions/two/conversations",
+		".config/orca/agy-sessions/three/conversations",
+		".t3/userdata/providers/antigravity/" + profile + "/antigravity-acp/conversations",
+		".t3/dev/providers/antigravity/" + profile + "/antigravity-acp/conversations",
+		"relocated-t3/userdata/providers/antigravity/" + profile + "/antigravity-acp/conversations",
+		"relocated-orca/agy-sessions/four/conversations",
+		"custom, sessions/slot/conversations",
+	}
+	for i, root := range roots {
+		agWriteDB(t, filepath.Join(home, filepath.FromSlash(root), fmt.Sprintf("session-%d.db", i)), agDB{gens: map[int64][]byte{
+			1: agGenBlob("Gemini 3 Pro", &agFix{input: 10, message: fmt.Sprintf("message-%d", i)}, agBase(), nil, nil),
+		}})
+	}
+	// A profile alias must not escape the known roots.
+	if err := os.Symlink(filepath.Join(home, "custom, sessions", "slot"), filepath.Join(home, ".config", "orca", "agy-sessions", "link")); err != nil {
+		t.Fatal(err)
+	}
+	cache := t.TempDir()
+	listed := 0
+	agListHook = func(string) { listed++ }
+	t.Cleanup(func() { agListHook = nil })
+	if r := ProductionHistory(home, cache, antigravityTool, false, testNow); len(r.Rows) != 0 || listed != 0 {
+		t.Fatalf("read before grant: %+v", r)
+	}
+	agGrant(t, true)
+	if got := AntigravityDatabases(t.TempDir()); len(got) != 0 {
+		t.Fatalf("isolated home inherited ACP overrides: %v", got)
+	}
+	checks := 0
+	if got := antigravityDatabases(home, func() bool { checks++; return checks < 4 }); len(got) != 0 {
+		t.Fatalf("revoked discovery returned paths: %v", got)
+	}
+	if got := AntigravityDatabases(home); len(got) != len(roots) {
+		t.Fatalf("discovered %d databases, want %d: %v", len(got), len(roots), got)
+	}
+	r := ProductionHistory(home, cache, antigravityTool, false, testNow)
+	if r.Availability != "ok" || len(r.Rows) != 1 || n64(r.Rows[0].Input) != int64(10*len(roots)) {
+		t.Fatalf("ACP-only production history: %+v", r)
+	}
+}
+
 func agGrant(t *testing.T, allowed bool) {
 	t.Helper()
 	if err := consent.Change(consent.Path(), func(s *consent.State) error {
