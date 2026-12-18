@@ -12,8 +12,8 @@ const ctx = (over = {}) => ({ scenario: 's', view: { kind: 'deck', page: 0, rang
 const ids = list => [...new Set(list.map(v => v.invariant))];
 
 test('D863: a clean state breaks no invariant', () => assert.deepEqual(judge(clean(), ctx()), []));
-test('D863: sixteen invariants are declared and each has a rule text', () => {
-  assert.equal(INVARIANTS.length, 16);
+test('D863: each invariant has a unique ID and rule text', () => {
+  assert.equal(new Set(INVARIANTS.map(i => i.id)).size, INVARIANTS.length);
   assert.ok(INVARIANTS.every(i => i.id && i.rule));
 });
 test('D863: unreadable, consent-less and unknown-reset rows may not draw usable spans or recoveries', () => {
@@ -77,6 +77,9 @@ test('D863: a known bug is expected while it reproduces and flips when it stops,
   assert.deepEqual(one.flipped, []);
   assert.deepEqual(classify([v], new Set(['s1']), { full: true, known }).flipped.map(e => e.id), ['K2']);
   assert.equal(classify([{ ...v, scenario: 's2' }], new Set(['s2']), { known }).unexpected.length, 1);
+  const scoped = [{ ...known[0], scopes: [0] }];
+  assert.equal(classify([{ ...v, view: { ...v.view, scope: 0 } }], new Set(['s1']), { known: scoped }).unexpected.length, 0);
+  assert.equal(classify([{ ...v, view: { ...v.view, scope: 'all' } }], new Set(['s1']), { known: scoped }).unexpected.length, 1);
   assert.deepEqual(classify([], new Set(['s1']), { full: true, known }).flipped.map(e => e.id), ['K1', 'K2']);
 });
 test('D863: every known bug names an invariant that exists and an issue to flip it with', () => {
@@ -87,4 +90,26 @@ test('D863: every known bug names an invariant that exists and an issue to flip 
 test('D863: every audited scenario names its scene and a label', () => {
   for (const [id, s] of Object.entries(SCENARIOS)) assert.ok(s.scene && s.label, id);
   for (const id of ['normal', 'pending-consent', 'read-failed', 'stale', 'exhausted-known-reset', 'exhausted-unknown-reset', 'no-subscription', 'api-key', 'zcode-peak']) assert.ok(SCENARIOS[id], id);
+});
+
+test('provider contract detects loss of each rendered surface while its wire evidence stays present', () => {
+  const provider = { id: 'codex', name: 'Codex', model: 'gpt', modelName: 'GPT' };
+  const withData = { ref: 'member', quota: true, usage: 100, bound: true };
+  const facts = { quota: ['member:week'], usage: [['usage:today:member:gpt', 100]],
+    sessions: ['member'], projects: 1, chart: ['GPT · Medium'], keys: ['GPT'], cards: [{ member: 'member', quota: 1, usage: true }] };
+  for (const [kind, page, field, otherData, surface] of [
+    ['deck', 0, 'quota', ['other:week'], 'Quota'],
+    ['deck', 1, 'usage', [['usage:today:other:gpt', 100]], 'Usage'],
+    ['deck', 2, 'sessions', ['other'], 'Destination sessions'],
+    ['deck', 2, 'projects', 0, 'Destination projects'],
+    ['deck', 3, 'chart', ['Claude · Medium'], 'Models chart'],
+    ['deck', 3, 'keys', ['Claude'], 'Model keys'],
+    ['glance', 0, 'cards', [{ member: 'other', quota: 1 }], 'Widget card'],
+    ['glance', 0, 'cards', [{ member: 'member', quota: 1, usage: false }], 'Widget card usage'],
+  ]) {
+    const state = ctx({ view: { kind, page, range: 'today', scope: 0 }, who: who({ withData }), expect: { provider, variant: 'bound' } });
+    assert.deepEqual(judge({ ...clean(), provider: facts }, state), []);
+    const broken = { ...clean(), provider: { ...facts, [field]: otherData } };
+    assert.deepEqual(judge(broken, state), [{ invariant: 'provider-data-visible', detail: surface + ': Codex has no matching rendered data' }]);
+  }
 });
