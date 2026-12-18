@@ -158,15 +158,17 @@ export interface BandUsage {
 export function bandUsage(data:WireCockpitData,ref:string|null,range:CockpitRangeKey,now:number):BandUsage {
  const none:BandUsage={tokens:null,from:null,shared:null,unpricedShare:null,kinds:null};
  const h=data.history,sub=ref===null?undefined:h?.subscriptions.find(x=>x.subscriptionRef===ref);
- if(!h||!sub||sub.sources.length===0)return none;
+ if(!h||ref===null)return none;
  const window=h.usage?.[range==='today'?'today':range==='7d'?'recent7d':'recent30d'];
  if(window?.bindings){
+  if(range==='today'&&data.calculatedOn!==dayKey(now))return none;
   const bound=window.bindings.filter(b=>b.subscriptionRef===ref);
   if(!bound.length)return none;
   const complete=bound.every(b=>b.tokens.complete);
   const tokens=bound.reduce((sum,b)=>sum+(complete?b.tokens.total:b.tokens.output),0);
   return {...none,tokens,from:'history'};
  }
+ if(!sub||sub.sources.length===0)return none;
  const verified=new Set(data.subscriptions.map(s=>s.subscriptionRef)),servers=new Map<string,Set<string>>();
  for(const s of h.subscriptions)if(verified.has(s.subscriptionRef))for(const x of s.sources){const set=servers.get(x.source)??new Set<string>();set.add(s.subscriptionRef);servers.set(x.source,set);}
  const mine=sub.sources.map(x=>x.source),exclusive=mine.length>0&&mine.every(s=>(servers.get(s)?.size??0)===1);
