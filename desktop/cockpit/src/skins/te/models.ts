@@ -3,7 +3,7 @@ import { modelName } from '../../model-name.js';
 import { fitName } from './label.js';
 import { teModelWords } from '../../strings/te/models.js';
 import { effortMark } from './dot.js';
-import type { ModelKey } from './quota.js';
+import { unusedEffort, type ModelKey } from './quota.js';
 import { escapeHTML as html } from './tape.js';
 
 type Locale = keyof typeof teModelWords;
@@ -79,7 +79,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   const short = (key: ModelKey) => modelName(key.model.name, undefined, locale, peers).short;
   const ladders = models.map(key => {
     const points = modelPoints(key);
-    const current = points.find(point => point.effort === key.current);
+    const current = points.find(point => point.effort === (key.current ?? unusedEffort(key)));
     const tip = current?.speed != null ? current : undefined;
     return { key, points, current, tip };
   });
@@ -187,14 +187,14 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   const axisWords = [...occupied];
   for (const point of points) {
     const [x, y] = at(point);
-    const radius = focused?.points.includes(point) && (point.effort === chosen?.current || point.effort === preview) ? 7 : 5;
+    const radius = focused?.points.includes(point) && (point.effort === (chosen?.current ?? unusedEffort(chosen)) || point.effort === preview) ? 7 : 5;
     occupied.push({ left: x - radius, right: x + radius, top: y - radius, bottom: y + radius });
   }
   // The signed 3D view (D26 map3d19) sets a small rocket on the top of each model's pole, at its current tier.
-  for (const { tip } of seriesData) {
+  for (const { key, tip } of seriesData) {
     if (!tip) continue;
     const [x, y] = at(tip);
-    occupied.push({ left: x - 7, right: x + 7, top: y - 18, bottom: y - 2 });
+    if (!unusedEffort(key)) occupied.push({ left: x - 7, right: x + 7, top: y - 18, bottom: y - 2 });
     const [floorX, floorY] = at(tip, 0);
     occupied.push({ left: floorX - 6, right: floorX + 6, top: floorY - 3, bottom: floorY + 3 });
   }
@@ -209,7 +209,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     const ascent = tight ? metrics.ascent : 11;
     const descent = tight ? metrics.descent : 4;
     const focus = key === chosen;
-    const radius = focus && (point.effort === key.current || point.effort === preview) ? 7 : 5;
+    const radius = focus && (point.effort === (key.current ?? unusedEffort(key)) || point.effort === preview) ? 7 : 5;
     const own = tracks.get(key) ?? [];
     const foreign = [...tracks].filter(([other]) => other !== key).flatMap(([, trace]) => trace);
     if (name && !focus && (own.every(([start, end]) => distance(start, end) < .15) ||
@@ -279,8 +279,10 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     return { x: chosenPlace.x, y: chosenPlace.y, anchor: chosenPlace.anchor, ...(freePlace ? {} : { forced: true as const }) };
   }
   // 3D: each model names itself beside the top of its pole with its current tier (D26 map3d19, focus first).
-  const tierSuffix = (key: ModelKey) => wireframe ?
-    ' ' + (key.current === key.model.recommended ? '★' : '') + effortMark(key.current) : '';
+  const tierSuffix = (key: ModelKey) => {
+    const effort = unusedEffort(key) ?? (wireframe ? key.current : null);
+    return effort ? ' ' + (effort === key.model.recommended ? '★' : '') + effortMark(effort) : '';
+  };
   // Leave room on either side of a marker for the label gap.
   const labelWidth = (409 - 32) / 2 - 12;
   const labels = new Map(seriesData.map(({ key }) => [
@@ -315,9 +317,11 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   // Ruling 1216 A4: the selected model's name is always on the flat chart. The line's tail first, then every other point from the back,
   // and when nothing is free a place that crosses a line but touches no text is taken (a grey line's name then gives way, because the place is reserved).
   let selectedName: Annotation | undefined;
-  let selectedLabel = chosen ? short(chosen) : '';
+  let selectedLabel = chosen ? short(chosen) + tierSuffix(chosen) : '';
   const selectedShown = selectedSeries?.shown;
   if (!wireframe && chosen && selectedShown?.length) {
+    const fallbackPoint = selectedShown.find(point => point.effort === unusedEffort(chosen));
+    if (fallbackPoint) selectedName = place(selectedLabel, fallbackPoint, chosen, true);
     for (let index = selectedShown.length - 1; index >= 0 && !selectedName; index--) selectedName = place(selectedLabel, selectedShown[index], chosen, true);
     if (!selectedName) {
       const forcedPlaces = [...selectedShown].reverse().flatMap((point): Candidate[] => {
@@ -354,16 +358,17 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
       const annotation = layout ? leaderHTML(layout) +
         label(layout.x, layout.y, caption, anchorHTML(layout) + ' data-role="te-tier-label"') : '';
       // 3D keeps the tier points of the selected model only; its current tier is the pole, not a ring.
-      if (wireframe && !focus) return '';
-      const ring = wireframe ? previewed : current || previewed;
+      const unused = point.effort === unusedEffort(key);
+      if (wireframe && !focus && !unused) return '';
+      const ring = wireframe ? previewed || unused : current || previewed || unused;
       return `<g><title>${html(detail)}</title>
         <circle cx="${number(x)}" cy="${number(y)}" r="${ring ? (wireframe ? 7 : 6.5) : wireframe ? 2.2 : 2.7}"
-          class="${current && !wireframe ? 'current' : previewed ? 'preview' : ''}"${previewed ? ' data-role="te-preview-point"' : ''}/>
+          class="${current && !wireframe ? 'current' : previewed ? 'preview' : unused ? 'unused' : ''}"${previewed ? ' data-role="te-preview-point"' : ''}/>
         ${recommended ? '<g data-role="te-recommended-point">' : ''}${annotation}${recommended ? '</g>' : ''}</g>`;
     }).join('');
     const printed = !wireframe && focus ? selectedLabel : labels.get(key)!;
     const full = key.model.name + tierSuffix(key);
-    const position = wireframe ? names.get(key) : focus ? selectedName : place(printed, shown[shown.length - 1], key, true);
+    const position = wireframe ? names.get(key) : focus ? selectedName : place(printed, shown.find(point => point.effort === unusedEffort(key)) ?? shown[shown.length - 1], key, true);
     const name = position ? leaderHTML(position) + label(position.x, position.y, html(printed) +
       (printed === full ? '' : `<title>${html(full)}</title>`),
       'class="model-name"' + (printed === full ? '' : ` aria-label="${html(full)}"`) +
@@ -372,7 +377,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     const [floorX, floorY] = tip ? at(tip, 0) : [0, 0];
     const pole = tip ? `<polyline class="te-pole" points="${number(floorX)},${number(floorY)} ${number(tipX)},${number(tipY)}"/>
       <ellipse class="te-floor" cx="${number(floorX)}" cy="${number(floorY)}" rx="6" ry="2.2"/>` : '';
-    const rocket = tip ? `<g class="te-rocket" data-role="te-rocket" transform="translate(${number(tipX)} ${number(tipY - 9)}) scale(.9)" aria-hidden="true">
+    const rocket = tip && !unusedEffort(key) ? `<g class="te-rocket" data-role="te-rocket" transform="translate(${number(tipX)} ${number(tipY - 9)}) scale(.9)" aria-hidden="true">
       <path d="M0-8.2C2.8-6.2 4.05-2.7 4.05 1.25V5.9H-4.05V1.25C-4.05-2.7-2.8-6.2 0-8.2Z"/>
       <path d="M-4.05 1.5-6.25 4.8V7L-4.05 6.1M4.05 1.5 6.25 4.8V7L4.05 6.1"/></g>` : '';
     return `<g class="${focus ? 'focus' : 'secondary'}">${pole}${path(shown.map(point => at(point)))}${nodes}${rocket}${name}</g>`;
@@ -386,5 +391,5 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   }
 
   return { ...metadata, html: `<svg data-role="te-effort-map" data-view="${view}" class="te-effort-map" viewBox="0 0 413 192"
-    role="img" aria-label="${html(words.chartName(wireframe ? words.wireframe : words.ladder, chosen?.model.name ?? '', preview ?? chosen?.current ?? '', chosen?.model.recommended ?? ''))}">${grid}${axes}${frontier}${series}</svg>` };
+    role="img" aria-label="${html(words.chartName(wireframe ? words.wireframe : words.ladder, chosen?.model.name ?? '', preview ?? chosen?.current ?? unusedEffort(chosen) ?? '', chosen?.model.recommended ?? ''))}">${grid}${axes}${frontier}${series}</svg>` };
 }

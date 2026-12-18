@@ -158,7 +158,7 @@ test('D791: with no known current effort the knob turns from the recommended one
   const keys = page.locator('[data-role=te-model-key]');
   expect(await keys.evaluateAll(nodes => nodes.slice(0, 3).map(node => node.title)))
     .toEqual([...comparisons.recent30d[0].models.map(entry => models.find(model => model.id === entry.model).name), models[2].name]);
-  await expect(keys.first().locator('b')).toHaveText('—');
+  await expect(keys.first().locator('b')).toHaveText('★M');
   const { name } = models.find(model => model.id === comparisons.recent30d[0].models[0].model);
   const shortName = { 'GPT-6 Luna': 'Luna 6', 'GPT-6.2 Sol': 'Sol 6.2' }[name];
 
@@ -265,6 +265,14 @@ test('P1 published detents work without a recommendation in All, a subscription,
   await openOwnerModels(page, data);
   const dial = page.getByRole('button', { name: 'Effort preview' });
   const keys = page.locator('[data-role=te-detent-key]');
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  await expect(page.locator('[data-role=te-model-key]').first().locator('b')).toHaveText('');
+  await expect(page.locator('[data-role=te-dot]')).toHaveAttribute('aria-label', models[0].name);
+  await expect(page.locator('[data-role=te-dot] circle.on, [data-role=te-dot] circle.star')).toHaveCount(0);
+  await expect(page.locator('.te-effort-map .focus circle.unused')).toHaveCount(1);
+  await expect(page.locator('.te-effort-map .focus .model-name')).toContainText('H');
+  await expect(page.locator('.te-effort-map .focus')).not.toContainText('★');
+  await expect(page.locator('.te-compare-head')).toContainText('H Luna 6');
   for (const scope of ['All', 'subscription']) {
     if (scope === 'subscription') await page.locator('[data-role=te-subscription]').first().click();
     await expect(dial).toBeEnabled();

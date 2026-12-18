@@ -4,6 +4,7 @@ import type { WireAccount, WireCockpitData, WireCockpitEffortLadder, WireCockpit
 import { cockpitMembers, hasHiddenMembers, memberOrder, unavailableZCodeMember } from '../../members.js';
 import { forecastPace, runOutMinutes, scopedWindow, withoutExpiredCredits } from '../../prototype-data-adapter.js';
 import type { CockpitRange } from '../../range.js';
+import { displayEffort } from '../../display-effort.js';
 import { modelName } from '../../model-name.js';
 import { accountWorkingUntil } from '../../session-activity.js';
 
@@ -137,6 +138,16 @@ export interface ModelKey {
   ladder?: WireCockpitEffortLadder;
 }
 
+/** A fallback is a chart/compare reference only, never an observed or recommended tier. */
+export function unusedEffort(key: ModelKey | undefined): string | null {
+  if (!key || key.current || key.model.recommended || key.model.efforts.some(level => level.star)) return null;
+  return displayEffort(key.model).effort?.effort ?? null;
+}
+
+export function indicatedEffort(key: ModelKey | undefined): string | null {
+  return key?.current ?? key?.model.efforts.find(level => level.effort === key.model.recommended || level.star)?.effort ?? null;
+}
+
 export function publishedModelLookup(details: WireCockpitData['details']) {
   const publication = [...details?.publishedModels ?? [], ...details?.publication?.models ?? []];
   // A model with only ranking metadata has no published effort levels.
@@ -153,8 +164,10 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
   const visibleAll = all && hasHiddenMembers(data);
   const fallbackKey = (model: ModelKey['model']): ModelKey => {
     const recommended = model.efforts.find(level => level.effort === model.recommended)?.effort ?? null;
+    const fallback = unusedEffort({ model, current: null, base: null });
     const publishedLadder = publicationMatches ? comparisons?.fallbackLadders?.find(candidate =>
-      candidate.model === model.id && !candidate.current && (candidate.baseline?.effort ?? null) === recommended) : undefined;
+      candidate.model === model.id && !candidate.current && ((candidate.baseline?.effort ?? null) === recommended ||
+        (!!fallback && candidate.baseline?.effort === fallback))) : undefined;
     const ladder = publishedLadder ?? ((visibleAll || !recommended) && model.efforts.length ?
       { model: model.id, current: '', efforts: model.efforts.map(level => level.effort), targets: [] } : undefined);
     const base = (publishedLadder?.baseline || visibleAll) && recommended && ladder?.efforts.includes(recommended) ? recommended : null;
