@@ -2,6 +2,7 @@
 // Read-only admission proposal. The active lander's mutation path is deliberately independent.
 import { decide, parseSwitch, requiredChecks } from './decide.mjs';
 import { LIST, ONE, errorCode } from './arm.mjs';
+import { FINAL_JOB, producerSpec } from '../ci-ok/judge.mjs';
 import { client } from '../merge-gates/github.mjs';
 import { QUEUE_WORKFLOWS, queuePrOf, TRUSTED } from '../merge-gates/rules.mjs';
 import { failingStep, SETUP_STEPS } from '../train/red.mjs';
@@ -166,8 +167,10 @@ export async function queueEvidence(gh, pr, repo) {
     if (removal.reason !== 'failed_checks') continue;
     for (const r of runs) {
       if (r.status !== 'completed' || r.conclusion !== 'failure' || !QUEUE_WORKFLOWS.includes(r.path)) continue;
+      const producer = producerSpec(r.path);
       for (const job of await gh.runJobs(r)) {
-        if (job.conclusion !== 'failure') continue;
+        // A producer's final job reports upstream status without independent product-failure evidence.
+        if (job.conclusion !== 'failure' || (producer && job.name === FINAL_JOB)) continue;
         const step = failingStep(job);
         if (step && !SETUP_STEPS.some(re => re.test(step))) failures.push({ head: pr.headRefOid, group, workflow: r.path, job: job.name, step });
       }

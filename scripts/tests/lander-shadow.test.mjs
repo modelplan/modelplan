@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { admission, repeatedFailure, report, runShadow, shadowRecord } from '../auto-merge/shadow.mjs';
+import { admission, queueEvidence, repeatedFailure, report, runShadow, shadowRecord } from '../auto-merge/shadow.mjs';
 import { QUEUE_WORKFLOWS } from '../merge-gates/rules.mjs';
 const head = 'a'.repeat(40);
 const mainSha = 'b'.repeat(40);
@@ -122,7 +122,6 @@ test('only an observed complete push diff can excuse a path-filtered missing run
 });
 
 test('queue removals name combined commits, which must bind to the exact PR head', async () => {
-  const { queueEvidence } = await import('../auto-merge/shadow.mjs');
   const groups = ['b', 'c', 'd'].map(x => x.repeat(40));
   const old = 'e'.repeat(40);
   const candidate = { ...pr, timelineItems: { nodes: [...groups, old].map(oid => ({ reason: 'failed_checks', beforeCommit: { oid } })) } };
@@ -135,4 +134,26 @@ test('queue removals name combined commits, which must bind to the exact PR head
   assert.equal(evidence.failures.length, 3);
   assert.equal(evidence.pr.timelineItems.nodes.filter(r => r.beforeCommit.oid === head).length, 3);
   assert.equal(admission(evidence.pr, { ...ctx, failures: evidence.failures }).failure.step, 'native-partition');
+});
+
+test('aggregate result jobs cannot supply repeated product-failure evidence', async () => {
+  const groups = ['b', 'c'].map(value => value.repeat(40));
+  const candidate = { ...pr, timelineItems: { nodes: groups.map(oid => ({ reason: 'failed_checks', beforeCommit: { oid } })) } };
+  const workflow = '.github/workflows/u11a-aggregate.yml';
+  const gh = {
+    get: async () => ({ parents: [{ sha: 'f'.repeat(40) }, { sha: head }] }),
+    pages: async path => ({ complete: true, items: [{
+      event: 'merge_group', head_repository: { full_name: repo }, head_branch: `gh-readonly-queue/main/pr-${pr.number}-${'f'.repeat(40)}`,
+      head_sha: path.split('=')[1], status: 'completed', conclusion: 'failure', path: workflow,
+    }] }),
+  };
+  const job = (name, step) => ({ name, conclusion: 'failure', steps: [{ name: step, conclusion: 'failure' }] });
+  const result = job('result', 'Every expected job ended as expected');
+  const capture = step => queueEvidence({ ...gh, runJobs: async () => [result, job('synthetic-samples', step)] }, candidate, repo);
+
+  const setup = await capture('Set up job');
+  assert.deepEqual(setup.failures, []);
+  const product = await capture('Run synthetic samples');
+  assert.deepEqual(product.failures, groups.map(group => ({ head, group, workflow, job: 'synthetic-samples', step: 'Run synthetic samples' })));
+  assert.equal(repeatedFailure(product.failures, head)?.job, 'synthetic-samples');
 });
