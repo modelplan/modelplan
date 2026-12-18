@@ -16,8 +16,8 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
-// The weekly job invokes the same accounting decoder and fork reconciliation
-// as history import, with fixture paths supplied through an out-of-tree checkout.
+// The weekly job uses the production accounting decoder and reducer, with
+// fixture paths supplied through an out-of-tree checkout.
 func TestWeeklyReaderFixture(t *testing.T) {
 	if os.Getenv("WEEKLY_READER_FILES") == "" {
 		t.Skip("weekly fixture checkout required")
@@ -34,7 +34,24 @@ func TestWeeklyReaderFixture(t *testing.T) {
 		weeklyDatabaseFixture(t, source, paths[0])
 		return
 	}
-	ledger := accountingLedger{Files: map[string]usageFile{}}
+	out, err := json.Marshal(weeklyLogFixture(t, source, paths))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(os.Getenv("WEEKLY_READER_OUTPUT"), out, 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type weeklyLogUsage struct {
+	Sessions int              `json:"sessions"`
+	Models   []string         `json:"models"`
+	Tokens   map[string]int64 `json:"tokens"`
+}
+
+func weeklyLogFixture(t *testing.T, source string, paths []string) weeklyLogUsage {
+	t.Helper()
+	ledger := accountingLedger{Version: 1, Files: map[string]usageFile{}}
 	for _, path := range paths {
 		f, err := os.Open(path)
 		if err != nil {
@@ -53,19 +70,25 @@ func TestWeeklyReaderFixture(t *testing.T) {
 		p.finish()
 		ledger.Files[path] = usageFile{Source: source, Session: usageHash(p.session), Parent: p.parent, Started: p.started, Records: p.records}
 	}
+	cache := t.TempDir()
+	if err := os.MkdirAll(filepath.Dir(accountingPath(cache)), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveAccounting(cache, ledger); err != nil {
+		t.Fatal(err)
+	}
+	_, sources, sessions := accountingRowsBySession(cache)
+	if sources == nil {
+		t.Fatal("could not read fixture accounting ledger")
+	}
 	models := map[string]bool{}
-	sessions := 0
-	var total, input, output int64
-	for _, f := range ledger.Files {
-		records := withoutForkReplay(f, ledger)
-		if len(records) > 0 {
-			sessions++
-		}
+	tokens := map[string]int64{"total": 0, "input": 0, "output": 0}
+	for _, records := range sessions {
 		for _, r := range records {
 			models[r.Model] = true
-			total += r.usageBuckets.Sum()
-			input += r.Input
-			output += r.Output
+			tokens["total"] += r.Buckets.Sum()
+			tokens["input"] += r.Buckets.Input
+			tokens["output"] += r.Buckets.Output
 		}
 	}
 	ids := []string{}
@@ -73,12 +96,19 @@ func TestWeeklyReaderFixture(t *testing.T) {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
-	out, err := json.Marshal(map[string]any{"sessions": sessions, "models": ids, "tokens": map[string]int64{"total": total, "input": input, "output": output}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(os.Getenv("WEEKLY_READER_OUTPUT"), out, 0600); err != nil {
-		t.Fatal(err)
+	return weeklyLogUsage{Sessions: len(sessions), Models: ids, Tokens: tokens}
+}
+
+func TestWeeklyReaderFixtureDeduplicatesResponses(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "history.jsonl")
+	writeLines(t, path,
+		`{"type":"assistant","timestamp":"2026-11-04T12:00:00Z","sessionId":"fixture-session","requestId":"fixture-request","message":{"id":"msg_fixture","model":"fixture-model","usage":{"input_tokens":10,"output_tokens":25}}}`,
+		`{"type":"assistant","timestamp":"2026-11-04T12:00:01Z","sessionId":"fixture-session","requestId":"fixture-request","message":{"id":"msg_fixture","model":"fixture-model","usage":{"input_tokens":100,"output_tokens":250}}}`,
+	)
+	got := weeklyLogFixture(t, "claude-code", []string{path})
+	if got.Sessions != 1 || len(got.Models) != 1 || got.Models[0] != "fixture-model" ||
+		got.Tokens["input"] != 100 || got.Tokens["output"] != 250 || got.Tokens["total"] != 350 {
+		t.Fatalf("weekly summary = %+v", got)
 	}
 }
 
