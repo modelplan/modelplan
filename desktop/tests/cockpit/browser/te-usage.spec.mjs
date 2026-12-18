@@ -645,10 +645,36 @@ test('Usage rows and model keys use family and version while retaining the full 
     const label = rows.getByTitle(full, { exact: true });
     await expect(label).toHaveText(short);
     await expect(label).toHaveAttribute('aria-label', full);
+    const rowHeader = rows.getByRole('rowheader').filter({ has: page.getByTitle(full, { exact: true }) });
+    await expect(rowHeader).toHaveAccessibleName(new RegExp(full.replace('.', '\\.')));
     const key = page.locator('[data-role=te-model-key]').and(page.getByTitle(full, { exact: true }));
     await expect(key).toContainText(short);
     await expect(key).toHaveAttribute('aria-label', new RegExp(full));
   }
+});
+
+test('Usage ellipsizes a long model name within the signed grid and exposes its full name', async ({ page }) => {
+  const fullName = 'GLM-5.3-Flash';
+  const data = usageSample();
+  data.details.publication.models[0].name = fullName;
+  await openUsage(page, data);
+  await page.getByRole('button', { name: 'Usage', exact: true }).click();
+  await page.getByRole('button', { name: '1 · Codex' }).click();
+
+  const rows = page.locator('[data-role=te-usage-rows]');
+  const rowHeader = rows.getByRole('rowheader', { name: fullName });
+  const label = rowHeader.getByTitle(fullName, { exact: true });
+  await expect(rowHeader).toHaveAccessibleName(fullName);
+  await expect(label).toHaveText(fullName);
+  await expect(label).toHaveCSS('text-overflow', 'ellipsis');
+  const widths = await label.evaluate(node => ({
+    column: node.closest('.te-usage-row').firstElementChild.offsetWidth,
+    available: node.clientWidth,
+    text: node.scrollWidth,
+  }));
+  expect(widths.column).toBe(88);
+  expect(widths.available).toBe(84);
+  expect(widths.text).toBeGreaterThan(widths.available);
 });
 
 test('Long Usage heading stays clear of the daily column in English and Chinese', async ({ page }) => {
