@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
-// D587 v3 WP1 (owner 2026-12-06, "d508 可以推翻"): the Linux-only merge queue behind the repository variable QUEUE_MAC_MODE.
+// D587 v3 WP1 (owner 2026-12-06, "d508 可以推翻"): defer the full macOS legs behind the repository variable QUEUE_MAC_MODE.
 //
 //   unset, unknown, "legacy" -> today's contract (D508: every macOS and GUI leg runs in the queue and gates the group).
-//   "train"                  -> merge groups run no macOS or GUI leg and start no defer waiter; the gate judges a group by
-//                               its Linux jobs (plus review, merge proof and the D489 visual report, unchanged). The macOS
+//   "train"                  -> merge groups run the scoped hosted native smoke and Linux jobs without defer waiters
+//                               (plus review, merge proof and the D489 visual report, unchanged). The full macOS
 //                               legs and the GUI share run after the merge in the main train (train.yml); with MAIN_TRAIN
 //                               off, the macOS legs run on every main push. post-merge-hosted.yml files post-merge-red.
 // Rollback: QUEUE_MAC_MODE=legacy. A group built in train mode is then failed by the legacy gate (TRAIN_MARKER_STEP), so it
@@ -93,7 +93,7 @@ export function isTrainLeg(workflowPath, job) {
 
 const OK = new Set(["success", "skipped", "neutral"]);
 
-// D587 WP1 (macrevb-1541-1): the Linux jobs a merge-group run of each queue workflow must show before a train-mode verdict judges
+// D587 WP1 (macrevb-1541-1): the required jobs a merge-group run of each queue workflow must show before a train-mode verdict judges
 // it by its jobs. "always": the scope job itself, which runs in every group and must be present and green. {scope, out}: a job
 // whose merge_group condition is `needs.<scope>.outputs.<out> == 'true'`: it must be listed, and it may be skipped only when its
 // scope job succeeded and recorded that output false (step SCOPE_DECISION(out, false), macrevb-1541-1). A skip under a recorded
@@ -104,9 +104,11 @@ const ALWAYS = "always";
 const gated = (scope, out = "run") => ({ scope, out });
 const exact = (name) => new RegExp(`^${name.replace(/[()]/g, (c) => `\\${c}`)}(?: \\/ .+)?$`);
 const L = (workflow, entries) => entries.map(([key, gate, name = key]) => ({ workflow, key, gate, label: name, name: exact(name) }));
-export const TRAIN_LINUX = Object.freeze([
+const DESKTOP_SCOPE = L(DESKTOP, [["queue-scope", ALWAYS], ["native-smoke", gated("queue-scope", "smoke_mac")]]);
+export const TRAIN_REQUIRED = Object.freeze([
   ...L(".github/workflows/ci.yml", [["queue-reuse", ALWAYS], ["cli", gated("queue-reuse")], ["codex", gated("queue-reuse")], ["checks", gated("queue-reuse")]]),
-  ...L(DESKTOP, [["queue-scope", ALWAYS], ["native-partition", gated("queue-scope")], ["cockpit-pins", gated("queue-scope")]]),
+  ...DESKTOP_SCOPE,
+  ...L(DESKTOP, [["native-partition", gated("queue-scope")], ["cockpit-pins", gated("queue-scope")]]),
   ...L(".github/workflows/u11-cockpit.yml", [["queue-scope", ALWAYS], ["webkit-shard", gated("queue-scope")], ["webkit", gated("queue-scope")], ["visual", gated("queue-scope", "visual")]]),
   ...L(".github/workflows/official-visuals.yml", [["queue-scope", ALWAYS], ["integrity", gated("queue-scope")]]),
   ...L(".github/workflows/u11a-aggregate.yml", [["queue-scope", ALWAYS], ["synthetic-samples", gated("queue-scope")]]),
@@ -132,13 +134,12 @@ export function scopeDecision(scopeJobs, out) {
   return t && f ? "conflict" : t ? true : f ? false : null;
 }
 
-// The Linux evidence problems of one run judged by its jobs: {missing: [...] (pending), unexpected: [...] (failure)}.
-export function linuxEvidence(path, jobs) {
-  const entries = TRAIN_LINUX.filter((e) => e.workflow === path);
+// Evidence problems of jobs that are required: {missing: [...] (pending), unexpected: [...] (failure)}.
+function requiredEvidence(entries, jobs) {
   const missing = [], unexpected = [];
   const found = new Map();
   for (const e of entries) {
-    const J = jobs.filter((j) => e.name.test(String(j.name ?? "")) && !isTrainLeg(path, j));
+    const J = jobs.filter((j) => e.name.test(String(j.name ?? "")) && !isTrainLeg(e.workflow, j));
     if (!J.length) { missing.push(`${e.key} not listed`); continue; }
     const ran = J.some((j) => !(j.status === "completed" && j.conclusion === "skipped"));
     found.set(e.key, { jobs: J, ran, ok: J.every((j) => j.status === "completed" && OK.has(j.conclusion)) });
@@ -157,12 +158,19 @@ export function linuxEvidence(path, jobs) {
   }
   return { missing, unexpected };
 }
+
+// Whole-workflow verdicts already catch red jobs. Check the smoke's scope evidence too whenever the new producer is visible.
+export function nativeSmokeEvidence(jobs = []) {
+  const scope = jobs.filter((j) => j.name === "queue-scope");
+  if (!jobs.some((j) => j.name === "native-smoke") && scopeDecision(scope, "smoke_mac") === null) return null;
+  return requiredEvidence(DESKTOP_SCOPE, jobs);
+}
 // One queue run judged by its jobs with the train legs set aside. Same shape as hosted.mjs runWithoutHostedLegs:
 // {state, failed, waiting, hosted (the set-aside legs that are not green)} or null = judge the whole run as before.
 export function runWithoutTrainLegs(run) {
   if (!run || run.conclusion === "startup_failure") return null;
   const jobs = run.jobs;
-  // Every run is decided by its jobs, a green one too (a skipped Linux job under a recorded run=true leaves the run green,
+  // Every run is decided by its jobs, a green one too (an unexpectedly skipped required job can leave the run green,
   // macrevb-1541-1): readQueueJobs loads them all, and a list that could not be read keeps the commit pending.
   if (!Array.isArray(jobs)) return { state: "pending", failed: [], waiting: [`${run.name ?? run.path}: jobs not read`], hosted: [] };
   if (!jobs.length) return null; // no job at all (cancelled before any started): judged whole, so it fails
@@ -180,8 +188,9 @@ export function runWithoutTrainLegs(run) {
   }
   // An unfinished run with no unfinished set-aside leg is still running something not yet listed: wait for it.
   if (run.status !== "completed" && !asidePending) return null;
-  // macrevb-1541-1: every expected Linux job of the workflow is listed, and a skip is a consistent scope decision.
-  const ev = linuxEvidence(String(run.path ?? "").split("@")[0], jobs);
+  // macrevb-1541-1: every required job of the workflow is listed, and a skip is a consistent scope decision.
+  const path = String(run.path ?? "").split("@")[0];
+  const ev = requiredEvidence(TRAIN_REQUIRED.filter((e) => e.workflow === path), jobs);
   failed.push(...ev.unexpected.map((x) => `${x} (unexpected skip)`));
   waiting.push(...ev.missing);
   return { state: failed.length ? "failure" : waiting.length ? "pending" : "success", failed, waiting, hosted };
