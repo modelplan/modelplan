@@ -127,9 +127,19 @@ test('§7.1 the shared hover card: 400 ms, title / facts / basis, Esc, same text
 
 test('§7.1 keyboard focus on a cell shows the same card; the card never covers the HUD',async({page})=>{
  await open(page,{data:many(3)});
- await cols(page).first().locator('[data-role=quota-cell][data-row="first"]').focus();
- await expect(page.locator('.hc-card')).toBeVisible({timeout:1500});
- const [c,h]=await Promise.all([page.locator('.hc-card').boundingBox(),page.locator('.hud').boundingBox()]);
+ const cell=cols(page).first().locator('[data-role=quota-cell][data-row="first"]');
+ await cell.focus();
+ await expect(cell).toBeFocused();
+ const card=page.locator('.hc-card');
+ // Headless WebKit can leave the visibility transition at time zero after programmatic focus.
+ // This case checks the focus result and placement, so let the pending reveal finish explicitly.
+ await card.evaluate(el=>{
+  for(const animation of el.getAnimations()){
+   if(animation.transitionProperty==='visibility')animation.finish();
+  }
+ });
+ await expect(card).toBeVisible({timeout:1500});
+ const [c,h]=await Promise.all([card.boundingBox(),page.locator('.hud').boundingBox()]);
  if(h)expect(c.y>=h.y+h.height||c.y+c.height<=h.y||c.x>=h.x+h.width||c.x+c.width<=h.x).toBe(true);
 });
 
