@@ -13,6 +13,7 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/speed"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // BindingSourceWideCurrent names the only binding basis the local ledgers support: the totals
@@ -29,7 +30,7 @@ var subscriptionRef = regexp.MustCompile(`^[a-f0-9]{16}$`)
 // Go subscription's usage until rows record their provider.
 func LedgerSource(accountSource string) string {
 	if accountSource == "native:zai" {
-		return "zcode"
+		return toolid.LedgerSource(toolid.Canonical(accountSource))
 	}
 	return accountSource
 }

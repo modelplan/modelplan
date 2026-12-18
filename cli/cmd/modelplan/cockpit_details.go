@@ -21,6 +21,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/modelid"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/speed"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 var cockpitSubscriptionRef = regexp.MustCompile(`^[a-f0-9]{16}$`)
@@ -200,9 +201,11 @@ func (s sharedCockpit) cockpitDetails(ctx context.Context, view appserver.View, 
 	for _, scope := range admission.Scopes {
 		allowed[scope] = true
 	}
-	sourceScope := map[string]string{"codex": "codex.local_history", "claude-code": "claude.local_history", "opencode": "opencodego.local_history", "zcode": "zai.local_history"}
+	sourceScope := map[string]string{}
 	any := false
-	for _, scope := range sourceScope {
+	for _, source := range toolid.LedgerSources() {
+		scope := toolid.LocalHistoryScope(source)
+		sourceScope[source] = scope
 		any = any || allowed[scope]
 	}
 	if !any {
