@@ -13,6 +13,10 @@ const TRAIN = "/actions/workflows/train.yml/runs";
 const ACTIVE = ["queued", "in_progress", "pending", "waiting", "requested"];
 const SEED_TITLE = "mac-compile seed";
 const SHA = /^[0-9a-f]{40}$/;
+// Each eligible compile runner carries exactly one of these labels; mac-compile.yml's seed matrix lists the same ones.
+export const SEED_SLOTS = ["modelplan-compile-slot-1", "modelplan-compile-slot-2"];
+// A leg for a current slot succeeds without building, so only this step proves a renewal.
+export const SEED_STEP = "Renew this runner's seed";
 
 export function renewalDue({ now, last, changed }) {
   // Renew before the next nightly opportunity would pass the weekly deadline.
@@ -104,30 +108,47 @@ export async function busyReason(read, ownRun, signal) {
   return null;
 }
 
-export async function lastSuccess(read, now, ownRun) {
+// The newest renewal per slot. Without slots the pool has one record, under null: the single seed job named compile.
+// Per slot, unsuccessful and unfinished runs are read too: one slot's success stands while the other slot's job is pending
+// or failed. One listing per status keeps each under the reader's 1,000-run limit (PR dispatches share these events).
+export async function lastSuccesses(read, now, ownRun, slots = [null]) {
   // A successful seed job may have started before the weekly window (the job itself can take three hours).
   const created = encodeURIComponent(`>=${new Date(now - 8 * DAY).toISOString()}`);
   const signal = AbortSignal.timeout(60_000);
-  const lists = await Promise.all(["schedule", "workflow_dispatch"].map((event) =>
-    read(`${COMPILE}?branch=main&status=success&event=${event}&created=${created}`, "workflow_runs", signal)));
-  let last;
-  for (const run of lists.flat()) {
+  const statuses = slots[0] === null ? ["success"] : ["success", "failure", "cancelled", "timed_out", ...ACTIVE];
+  const lists = await Promise.all(["schedule", "workflow_dispatch"].flatMap((event) => statuses.map((status) =>
+    read(`${COMPILE}?branch=main&status=${status}&event=${event}&created=${created}`, "workflow_runs", signal))));
+  const last = new Map();
+  // A run that changes status between two listings can appear in both.
+  for (const run of new Map(lists.flat().map((run) => [run.id, run])).values()) {
     if (run.display_title !== SEED_TITLE || String(run.id) === String(ownRun) || !SHA.test(run.head_sha)) continue;
-    const job = (await jobsFor(read, run, signal)).find((job) => job.name === "compile" && job.conclusion === "success");
-    const finished = Date.parse(job?.completed_at);
-    if (Number.isFinite(finished) && (!last || finished > last.finished)) last = { sha: run.head_sha, finished };
+    // Retrying one failed leg starts a new attempt; the other slot's success may then be listed only under an older one.
+    const jobs = slots[0] === null ? await jobsFor(read, run, signal)
+      : await read(`/actions/runs/${run.id}/jobs?filter=all`, "jobs", signal);
+    for (const slot of slots) {
+      for (const job of jobs) {
+        const renewed = slot === null ? job.name === "compile"
+          : job.labels?.includes(slot) && job.steps?.some((step) => step.name === SEED_STEP && step.conclusion === "success");
+        const finished = Date.parse(job.completed_at);
+        if (!renewed || job.conclusion !== "success" || !Number.isFinite(finished)) continue;
+        if (!last.has(slot) || finished > last.get(slot).finished) last.set(slot, { sha: run.head_sha, finished });
+      }
+    }
   }
   return last;
 }
 
-async function admission({ read, env }) {
-  const now = Date.now();
+// -> { reason, due }: why nothing may be renewed (or null), and the slots to renew.
+export async function admission({ read, env, now = Date.now(), changed = (base) => manifestsChanged(base, env.GITHUB_SHA) }) {
+  let due = env.SEED_SLOTS === "true" ? SEED_SLOTS : [null];
   if (env.GITHUB_EVENT_NAME === "schedule") {
-    if (!nightlyWindow(now)) return "outside the 08:00–13:00 UTC window";
-    const last = await lastSuccess(read, now, env.GITHUB_RUN_ID);
-    if (!renewalDue({ now, last, changed: (base) => manifestsChanged(base, env.GITHUB_SHA) })) return "the seed is current";
+    if (!nightlyWindow(now)) return { reason: "outside the 08:00–13:00 UTC window", due: [] };
+    const last = await lastSuccesses(read, now, env.GITHUB_RUN_ID, due);
+    due = due.filter((slot) => renewalDue({ now, last: last.get(slot), changed }));
+    if (!due.length) return { reason: "the seed is current", due };
   }
-  return busyReason(read, env.GITHUB_RUN_ID, AbortSignal.timeout(15_000));
+  const reason = await busyReason(read, env.GITHUB_RUN_ID, AbortSignal.timeout(15_000));
+  return { reason, due: reason ? [] : due };
 }
 
 // The runner owns this foreground process. A separate process group lets us stop the whole build, including SwiftPM
@@ -181,9 +202,13 @@ export async function guardedBuild(command, args, env, check, pollMs = POLL_MS) 
 async function main([mode, ...args], env) {
   const read = actionsReader(env);
   if (mode === "plan") {
-    const reason = await admission({ read, env }).catch((error) => `could not verify seed admission: ${error.message}`);
+    const { reason, due } = await admission({ read, env })
+      .catch((error) => ({ reason: `could not verify seed admission: ${error.message}`, due: [] }));
     if (reason) console.log(`Seed skipped: ${reason}`);
-    appendFileSync(env.GITHUB_OUTPUT, `run=${!reason}\n`);
+    // An empty slots output means the single pool-wide seed job; "[]" means no slot job runs.
+    const slots = env.SEED_SLOTS === "true" ? JSON.stringify(due) : "";
+    if (slots && !reason) console.log(`Seed slots to renew: ${due.join(", ")}`);
+    appendFileSync(env.GITHUB_OUTPUT, `run=${!reason}\nslots=${slots}\n`);
     return 0;
   }
   if (mode !== "build" || !args.length) throw new Error("usage: seed-renew.mjs plan | build <command> [args]");

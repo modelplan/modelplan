@@ -15,7 +15,10 @@ import { pathToFileURL } from "node:url";
 // null (no runner token or unreadable) or the repository's runners ({status, busy, labels: [{name}]}).
 function pick({ label, ownerValue = "owner", capacity = label === "modelplan-mac-gui" ? 1 : 2, force = "", fallbackMinutes = 15, now = Date.now(), jobs = [], runners = null, ownRunId = "" }) {
   if (force === "hosted" || force === ownerValue) return { pool: force, reason: "forced by MAC_CI_GUI_POOL / the dispatch input" };
-  const mine = jobs.filter((j) => (j.labels ?? []).includes(label) && String(j.run_id) !== String(ownRunId));
+  // A per-runner seed renewal stops for owner PR work (seed-renew.mjs), so queued or running it takes no capacity:
+  // counting it would send the PR to hosted, and no owner compile would then exist for the seed to yield to.
+  const mine = jobs.filter((j) => (j.labels ?? []).includes(label) && String(j.run_id) !== String(ownRunId) &&
+    !(j.labels ?? []).some((l) => l.startsWith("modelplan-compile-slot-")));
   const queued = mine.filter((j) => j.status === "queued");
   const running = mine.filter((j) => j.status === "in_progress");
   const stale = queued.filter((j) => now - Date.parse(j.created_at) > fallbackMinutes * 60000);
