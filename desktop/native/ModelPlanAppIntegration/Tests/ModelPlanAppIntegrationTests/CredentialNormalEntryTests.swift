@@ -5,6 +5,7 @@ import Security
 import LocalAuthentication
 import ModelPlanCredentialAgent
 import ModelPlanEngineClient
+import ModelPlanSettings
 @testable import ModelPlanAppIntegration
 
 private struct SyntheticKeychain: ItemMatching {
@@ -69,6 +70,9 @@ private struct SyntheticKeychain: ItemMatching {
         try script.write(to: peer, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: peer.path)
         let settings = try EngineRowsEntry.makeSettingsStore(applicationSupport: root)
+        try FileManager.default.createDirectory(at: settings.directory, withIntermediateDirectories: true)
+        try CockpitPluginPreferences().bridgeJSON().write(
+            to: settings.directory.appendingPathComponent(CockpitPluginStore.fileName), options: .atomic)
         let app = EngineRowsEntry.make(configuration: .init(executableURL: peer, applicationVersion: "synthetic",
             allowedEnvironment: ["HOME": root.path, "PATH": "/usr/bin:/bin"], offline: true),
             settingsStore: settings, createsNativePanels: false, cockpitEntryEnabled: false,
