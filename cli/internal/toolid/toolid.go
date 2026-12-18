@@ -3,9 +3,10 @@
 package toolid
 
 import (
-	"github.com/modelplan/modelplan/cli/internal/historysource"
 	"slices"
 	"strings"
+
+	"github.com/modelplan/modelplan/cli/internal/historysource"
 )
 
 // ZCodeSource is the key stored by the ZCode history ledger.
@@ -71,7 +72,7 @@ func LocalHistoryScope(source string) string {
 func Aliases(tool string) []string {
 	result := []string{}
 	for source, alias := range aliases {
-		if alias.tool == tool && source != tool {
+		if alias == tool && source != tool {
 			result = append(result, source)
 		}
 	}
