@@ -38,6 +38,9 @@ jobs:
       checks: read
     outputs:
       scope: ${{ steps.scope.outputs.scope }}
+      families: ${{ steps.scope.outputs.families }}
+      mac_checks: ${{ steps.scope.outputs.mac_checks }}
+      mac_evidence: ${{ steps.scope.outputs.mac_evidence }}
     steps:
       - name: Record the train commit
         env:
@@ -70,6 +73,9 @@ jobs:
       - name: 'Scope selection: affected'
         if: ${{ steps.scope.outputs.scope == 'affected' }}
         run: echo 'Affected train; separate scoped result; green unchanged'
+      - name: 'Scope families: ${{ steps.scope.outputs.families }}'
+        if: ${{ steps.scope.outputs.scope == 'affected' }}
+        run: echo 'Recorded the affected train families'
   shadow-scope:
     needs: plan
     if: ${{ needs.plan.outputs.scope != 'inert' && needs.plan.outputs.scope != 'affected' }}
@@ -95,7 +101,7 @@ jobs:
   native:
     name: train-native
     needs: plan
-    if: ${{ needs.plan.outputs.scope != 'inert' && needs.plan.outputs.scope != 'affected' }}
+    if: ${{ needs.plan.outputs.scope != 'inert' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',native,')) }}
     uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@5c32724947418b59d4c0125e120d5f5cb0b4818f
     with:
       task: native
@@ -105,7 +111,7 @@ jobs:
   native-headless:
     name: train-native-headless
     needs: plan
-    if: ${{ needs.plan.outputs.scope != 'inert' }}
+    if: ${{ needs.plan.outputs.scope != 'inert' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',native-headless,')) }}
     uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@5c32724947418b59d4c0125e120d5f5cb0b4818f
     with:
       task: native-headless
@@ -114,7 +120,7 @@ jobs:
   perf:
     name: train-perf
     needs: plan
-    if: ${{ needs.plan.outputs.scope != 'inert' && needs.plan.outputs.scope != 'affected' }}
+    if: ${{ needs.plan.outputs.scope != 'inert' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',perf,')) }}
     uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@5c32724947418b59d4c0125e120d5f5cb0b4818f
     with:
       task: perf
@@ -135,7 +141,7 @@ jobs:
   hosted-desktop:
     name: hosted-desktop
     needs: plan
-    if: ${{ needs.plan.outputs.scope != 'inert' }}
+    if: ${{ needs.plan.outputs.scope != 'inert' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',desktop:app-smoke,')) }}
     permissions:
       contents: read
       actions: read
@@ -146,7 +152,7 @@ jobs:
   hosted-macos-distribution:
     name: hosted-macos-distribution
     needs: plan
-    if: ${{ needs.plan.outputs.scope != 'inert' && needs.plan.outputs.scope != 'affected' }}
+    if: ${{ needs.plan.outputs.scope != 'inert' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',macos-distribution:neutral-build,')) }}
     permissions:
       contents: read
       actions: read
@@ -157,7 +163,7 @@ jobs:
   hosted-official-dock:
     name: hosted-official-dock
     needs: plan
-    if: ${{ needs.plan.outputs.scope != 'inert' && needs.plan.outputs.scope != 'affected' }}
+    if: ${{ needs.plan.outputs.scope != 'inert' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',official-dock:geometry,')) }}
     permissions:
       contents: read
       actions: read
@@ -178,7 +184,7 @@ jobs:
   hosted-u10-candidate:
     name: hosted-u10-candidate
     needs: plan
-    if: ${{ needs.plan.outputs.scope != 'inert' && needs.plan.outputs.scope != 'affected' }}
+    if: ${{ needs.plan.outputs.scope != 'inert' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',u10-candidate:candidate,')) }}
     permissions:
       contents: read
       actions: read
@@ -189,7 +195,7 @@ jobs:
   hosted-u11-native:
     name: hosted-u11-native
     needs: plan
-    if: ${{ needs.plan.outputs.scope != 'inert' && needs.plan.outputs.scope != 'affected' }}
+    if: ${{ needs.plan.outputs.scope != 'inert' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',u11-native:native,')) }}
     permissions:
       contents: read
       actions: read
@@ -200,7 +206,7 @@ jobs:
   hosted-u14-engine-drive:
     name: hosted-u14-engine-drive
     needs: plan
-    if: ${{ needs.plan.outputs.scope != 'inert' && needs.plan.outputs.scope != 'affected' }}
+    if: ${{ needs.plan.outputs.scope != 'inert' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',u14-engine-drive:engine-drive,')) }}
     permissions:
       contents: read
       actions: read
@@ -211,7 +217,7 @@ jobs:
   hosted-u4-swift-wire:
     name: hosted-u4-swift-wire
     needs: plan
-    if: ${{ needs.plan.outputs.scope != 'inert' && needs.plan.outputs.scope != 'affected' }}
+    if: ${{ needs.plan.outputs.scope != 'inert' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',u4-swift-wire:swift-decoder,')) }}
     permissions:
       contents: read
       actions: read
@@ -223,7 +229,7 @@ jobs:
   # failure. A failed composite still makes its job fail.
   hosted-mac-checks:
     needs: plan
-    if: ${{ needs.plan.outputs.scope != 'inert' }}
+    if: ${{ needs.plan.outputs.scope != 'inert' && (needs.plan.outputs.scope != 'affected' || needs.plan.outputs.mac_checks == 'true') }}
     runs-on: macos-15
     timeout-minutes: 190
     steps:
@@ -234,51 +240,51 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       - name: sequences
-        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' && needs.plan.outputs.scope != 'affected' }}
+        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',sequences,')) }}
         timeout-minutes: 30
         uses: ./.github/actions/train-mac/sequences
       - name: transport
-        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' && needs.plan.outputs.scope != 'affected' }}
+        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',transport,')) }}
         timeout-minutes: 30
         uses: ./.github/actions/train-mac/transport
       - name: pointer-helper
-        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' && needs.plan.outputs.scope != 'affected' }}
+        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',verification-pointer-helper:pointer-helper,')) }}
         timeout-minutes: 10
         uses: ./.github/actions/train-mac/pointer-helper
       - name: engine-drive
-        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' && needs.plan.outputs.scope != 'affected' }}
+        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',u14-engine-drive:engine-drive,')) }}
         timeout-minutes: 20
         uses: ./.github/actions/train-mac/engine-drive
       - name: fake-contract
-        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' && needs.plan.outputs.scope != 'affected' }}
+        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',u7-credential-agent:fake-contract,')) }}
         timeout-minutes: 10
         uses: ./.github/actions/train-mac/fake-contract
       - name: swift-decoder
-        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' && needs.plan.outputs.scope != 'affected' }}
+        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',u4-swift-wire:swift-decoder,')) }}
         timeout-minutes: 15
         uses: ./.github/actions/train-mac/swift-decoder
       - name: universal-helper
-        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' && needs.plan.outputs.scope != 'affected' }}
+        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',u7-helper-producer:universal-helper,')) }}
         timeout-minutes: 15
         uses: ./.github/actions/train-mac/universal-helper
         env:
           PYTHONDONTWRITEBYTECODE: '1'
       - name: dock-contracts
-        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' && needs.plan.outputs.scope != 'affected' }}
+        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',dock-host-port:contracts,')) }}
         timeout-minutes: 20
         uses: ./.github/actions/train-mac/dock-contracts
       - name: claude-code-macos
-        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' }}
+        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',ci:claude-code-macos,')) }}
         timeout-minutes: 15
         uses: ./.github/actions/train-mac/claude-code-macos
       - name: notices-macos
-        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' && needs.plan.outputs.scope != 'affected' }}
+        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',repo-checks:notices-macos,')) }}
         timeout-minutes: 10
         uses: ./.github/actions/train-mac/notices-macos
 
   hosted-mac-evidence:
     needs: [plan, hosted-u10-candidate]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.scope != 'inert' && needs.plan.outputs.scope != 'affected' }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.scope != 'inert' && (needs.plan.outputs.scope != 'affected' || needs.plan.outputs.mac_evidence == 'true') }}
     runs-on: macos-latest
     timeout-minutes: 90
     permissions:
@@ -292,14 +298,14 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       - name: u10-candidate
-        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' && needs.hosted-u10-candidate.result == 'success' }}
+        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' && needs.hosted-u10-candidate.result == 'success' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',u10-candidate:candidate,')) }}
         timeout-minutes: 35
         uses: ./.github/actions/train-mac/u10-candidate
         env:
           MACOSX_DEPLOYMENT_TARGET: '14.0'
           PYTHONDONTWRITEBYTECODE: '1'
       - name: u14-macos-skeleton
-        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' }}
+        if: ${{ !cancelled() && steps.checkout.conclusion == 'success' && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, ',u14-macos:macos-skeleton,')) }}
         timeout-minutes: 45
         uses: ./.github/actions/train-mac/u14-macos-skeleton
         env:
@@ -337,6 +343,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           TRAIN_EXECUTION_SCOPE: ${{ needs.plan.outputs.scope }}
+          TRAIN_EXECUTION_FAMILIES: ${{ needs.plan.outputs.families }}
         run: node scripts/train/fallback.mjs
 
   fallback:

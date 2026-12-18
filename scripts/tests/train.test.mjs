@@ -16,6 +16,7 @@ import { parseWorkflowYaml } from "../workflow-policy.mjs";
 import { evidence, RED_POLICY } from "../train/red.mjs";
 import { SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE, SHARED_MAC_LEGS, stem } from "../train/shared-mac.mjs";
 import { reconcileTrain } from "../merge-gates/post-merge.mjs";
+import { familyTokens, NATIVE_SMOKE } from "../train/scope-policy.mjs";
 
 const sha = (c) => c.repeat(40).slice(0, 40);
 const A = sha("a"), B = sha("b"), C = sha("c"), D = sha("d"), G0 = sha("0");
@@ -120,7 +121,9 @@ test("#1952: both shared Mac jobs report the first failed check and run all late
     const mac = records.find((j) => j.name === job);
     const gate = "${{ !cancelled() && steps.checkout.conclusion == 'success'";
     for (const step of checks) {
-      const condition = step.name === "u10-candidate" ? gate + " && needs.hosted-u10-candidate.result == 'success' }}" : gate + (job === SHARED_MAC_CHECKS && step.name !== "claude-code-macos" ? " && needs.plan.outputs.scope != 'affected'" : "") + " }}";
+      const key = members.find(([, member]) => member.step === step.name)[0];
+      const dependency = step.name === "u10-candidate" ? " && needs.hosted-u10-candidate.result == 'success'" : "";
+      const condition = gate + dependency + " && (needs.plan.outputs.scope != 'affected' || contains(needs.plan.outputs.families, '," + key + ",')) }}";
       assert.equal(step.if, condition, step.name + " explicitly runs after earlier failures");
       assert.ok(step["timeout-minutes"] > 0, step.name);
       assert.equal(step["continue-on-error"], undefined);
@@ -136,7 +139,7 @@ test("#1952: both shared Mac jobs report the first failed check and run all late
     assert.deepEqual(reconcileTrain([], [{ run: r, jobs: records }]).map((row) => row.step), [checks[0].name]);
   }
   assert.deepEqual(plan[SHARED_MAC_EVIDENCE].needs, ["plan", "hosted-u10-candidate"]);
-  assert.equal(plan[SHARED_MAC_EVIDENCE].if, "${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.scope != 'inert' && needs.plan.outputs.scope != 'affected' }}");
+  assert.equal(plan[SHARED_MAC_EVIDENCE].if, "${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.scope != 'inert' && (needs.plan.outputs.scope != 'affected' || needs.plan.outputs.mac_evidence == 'true') }}");
   for (const [key, limit] of [["u10-candidate", 35], ["u14-macos-skeleton", 45]]) {
     const step = plan[SHARED_MAC_EVIDENCE].steps.find((s) => s.name === key);
     assert.equal(step["timeout-minutes"], limit);
@@ -953,10 +956,13 @@ test("D857 macrevb-1832-1: train-ok publishes success with a paginated, same-att
 test("scoped jobs never earn full green, and selected evidence must pass at the exact SHA", async () => {
   const { classifyOutcome, dailyRates } = await import("../train/outcomes.mjs");
   const r = run(A, { created_at: "2026-12-18T12:00:00Z" });
-  const marker = (scope) => ({ name: "Scope selection: " + scope, status: "completed", conclusion: "success" });
+  const step = (name) => ({ name, status: "completed", conclusion: "success" });
+  const families = [...NATIVE_SMOKE, "ci:claude-code-macos", "perf"];
   const cheap = (name) => ({ name, head_sha: A, run_attempt: 1, status: "completed", conclusion: "success" });
   const repo = cheap("hosted-repo-checks / result"), ci = cheap("hosted-ci / result");
-  const marked = (scope) => jobs(r).map((job) => job.name === "plan" ? { ...job, steps: [marker(scope)] } : job);
+  const marked = (scope) => jobs(r).map((job) => job.name === "plan" ? { ...job, steps: [
+    step("Scope selection: " + scope), ...(scope === "affected" ? [step("Scope families: " + familyTokens(families))] : []),
+  ] } : job);
   const verdict = (items, run = r, carried = []) => trainVerdict({ run, jobs: items, sha: A, carried });
   const inert = [marked("inert")[0], repo];
   assert.equal(verdict(inert).state, "scoped-pass");
@@ -964,6 +970,13 @@ test("scoped jobs never earn full green, and selected evidence must pass at the 
   assert.equal(verdict([marked("inert")[0]]).state, "scoped-fail");
   const affected = [...marked("affected"), repo, ci];
   assert.equal(verdict(affected).state, "scoped-pass", "even when every full leg passed it cannot earn full green");
+  assert.equal(verdict(affected.filter((job) => job.name !== "train-perf / perf (macos-latest)")).state, "scoped-fail");
+  for (const bad of [[], ["unmapped-family"], [...families, "perf"]]) {
+    const changed = affected.map((job) => job.name === "plan" ? { ...job, steps: [
+      step("Scope selection: affected"), step("Scope families: " + familyTokens(bad)),
+    ] } : job);
+    assert.equal(verdict(changed).state, "scoped-fail");
+  }
   assert.equal(verdict(affected.filter((job) => job.name !== "hosted-desktop / app-smoke")).state, "scoped-fail");
   assert.equal(verdict(affected.map((job) => job.name === repo.name ? { ...job, head_sha: B } : job)).state, "scoped-fail");
   assert.equal(verdict([], { ...r, run_attempt: 2 }, inert).state, "scoped-pass", "carried plan retains its scope");
