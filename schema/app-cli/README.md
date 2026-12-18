@@ -370,7 +370,9 @@ languages. It reads the current view and starts no reader; the parameters are
 display preferences only. A client draws the rows and decides nothing. It asks
 again at `nextChangeAt`, on `rows/changed` and when a preference changes. The
 reply may have no scope: before the first consent the rows say what is waiting.
-While there is no engine to ask, the client draws `WireOfflineSurfaces`.
+The time strip is in `days` and in each row's
+`lane`: instants, not positions, so the strip moves without a new query. While
+there is no engine to ask, the client draws `WireOfflineSurfaces`.
 Scenes: `surfaces/scenes.json`, written by `go test ./internal/surfaces -args
 -update-surfaces`.
 

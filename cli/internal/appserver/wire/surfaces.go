@@ -51,6 +51,9 @@ type Surface struct {
 	// Rows is the first view, RestRows the view behind "+N" (empty while everything fits).
 	Rows     []SurfaceRow `json:"rows" schema:"maxItems=8"`
 	RestRows []SurfaceRow `json:"restRows" schema:"maxItems=8"`
+	// Days label the Glance's time strip, left to right. The strip runs from now to seven days later; every instant on it
+	// is at (at - now) / 7 days of its width. Empty on the widget.
+	Days []SurfaceDay `json:"days" schema:"maxItems=8"`
 }
 
 // SurfaceRow is one Glance row or one widget tile.
@@ -82,6 +85,26 @@ type SurfaceRow struct {
 	RunningUntil *time.Time `json:"runningUntil,omitempty" null:"forbidden"`
 	Peak         bool       `json:"peak"`
 	Spoken       rows.Text  `json:"spoken"`
+	// Lane is this subscription on the Glance's time strip; absent on the widget, "+N", "add" and a tool without a member.
+	Lane *SurfaceLane `json:"lane,omitempty" null:"forbidden"`
+}
+
+// SurfaceDay is one day label. Without At it stands at the left edge, the moment now.
+type SurfaceDay struct {
+	At    *time.Time `json:"at,omitempty" null:"forbidden"`
+	Label rows.Text  `json:"label"`
+}
+
+// SurfaceLane is when the subscription can be used in the next seven days, and when its longer windows reset.
+type SurfaceLane struct {
+	// Bands follow each other from now on without a gap; the last one has no end and runs to the right edge.
+	Bands  []SurfaceBand `json:"bands"`
+	Resets []time.Time   `json:"resets"`
+}
+
+type SurfaceBand struct {
+	Usable bool       `json:"usable"`
+	Until  *time.Time `json:"until,omitempty" null:"forbidden"`
 }
 
 type SurfaceBar struct {
