@@ -84,6 +84,7 @@ import ModelPlanWire
   /// macrevb-1104-8: a screen request the page holds and has not delivered yet.
   var heldPluginScreen: String? { get }
   func display(_ data: WireCockpitData, ticket: CockpitQueryTicket)
+  func display(_ data: WireCockpitData, ticket: CockpitQueryTicket, trace: DeliveryTrace.DisplayReceipt?)
   func clearPrivateViews(adopting: CockpitEngineContext?) async
   func discard()
   /// b8-owner-63: the engine is slow to answer this page's read (a busy Mac). The page says so in its waiting line; no alert.
@@ -93,6 +94,9 @@ import ModelPlanWire
   func reviewConsent(_ tool: String) -> Bool
 }
 public extension CockpitPageSurface {
+  func display(_ data: WireCockpitData, ticket: CockpitQueryTicket, trace: DeliveryTrace.DisplayReceipt?) {
+    display(data, ticket: ticket)
+  }
   func setEngineBusy(_ busy: Bool) {}
   func setReadersOffText(_ text: [String: String]?) {}
   func reviewConsent(_ tool: String) -> Bool { false }
@@ -307,6 +311,8 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   private var request: Task<Void, Never>?
   private var requestToken: UUID?
   private var requestTicket: CockpitQueryTicket?
+  private var requestTrace: (mark: DeliveryTrace.QueryMark, surface: DeliveryTraceEvent.Surface)?
+  public var deliveryTrace: DeliveryTrace?
   private var refreshAgain = false
   /// True from open() until the shown page closes. A prewarmed page is not presented.
   public private(set) var presented = false
@@ -323,6 +329,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     let id = UUID()
     let delivery: EngineDeliveryContext
     let data: WireCockpitData
+    let trace: DeliveryTrace.QueryMark?
   }
   private var lastReply: ReadingReply? {
     didSet { cachedReplyBytes = nil; if lastReply == nil { openingReply = nil; openingFreshPending = false; openingShown = false } }
@@ -618,7 +625,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
       if CockpitMemberScopes.isIndexedFallback(selectedScope) || !scopeMembers.contains(selectedScope) { selectedScope = "all" }
     }
     glanceReplyID = reply.id
-    page.display(reply.data, ticket: ticket)
+    page.display(reply.data, ticket: ticket, trace: deliveryTrace?.displayReceipt(reply.trace, surface: .glance))
     page.updateScope("all")
     return true
   }
@@ -840,7 +847,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     CockpitTimingLog.record("open display=last clickMs=\(CockpitTimingLog.sinceClick())")
     trace("display.last")
     deckReplyID = last.id
-    page.display(last.data, ticket: ticket)
+    page.display(last.data, ticket: ticket, trace: deliveryTrace?.displayReceipt(last.trace, surface: .deck))
     page.updateScope(selectedScope)
     return true
   }
@@ -1037,6 +1044,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     request = nil
     requestToken = nil
     requestTicket = nil
+    requestTrace = nil
     refreshAgain = false
   }
   public func refresh() {
@@ -1053,6 +1061,10 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     let token = UUID()
     requestToken = token
     requestTicket = ticket
+    let surface: DeliveryTraceEvent.Surface = page?.queryTicket == nil ? .glance : .deck
+    if let mark = deliveryTrace?.queryStarted(for: delivery, surface: surface) {
+      requestTrace = (mark, surface)
+    }
     trace("query.start")
     if presented, busyTimer == nil { armBusy() }
     request = Task { @MainActor [weak self] in
@@ -1081,6 +1093,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
       self.request = nil
       self.requestToken = nil
       self.requestTicket = nil
+      self.requestTrace = nil
       if self.refreshAgain {
         self.refreshAgain = false
         self.refresh()
@@ -1154,7 +1167,8 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
         reply.envelope.storeEpoch == delivery.floor.storeEpoch,
         reply.envelope.consentGeneration == delivery.floor.generation
       {
-        let reading = ReadingReply(delivery: delivery, data: reply.envelope.data)
+        if let requestTrace { deliveryTrace?.queryAccepted(requestTrace.mark, surface: requestTrace.surface) }
+        let reading = ReadingReply(delivery: delivery, data: reply.envelope.data, trace: requestTrace?.mark)
         lastReply = reading; readRetryAttempt = 0
         engineRestarting = false
         if presented { endBusy() }
@@ -1168,7 +1182,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
           scopeMembers=CockpitMemberScopes.keys(reply.envelope.data)
           if CockpitMemberScopes.isIndexedFallback(selectedScope) || !scopeMembers.contains(selectedScope) { selectedScope="all"; indexedGlanceScope = nil }
           deckReplyID = reading.id
-          page?.display(reply.envelope.data, ticket: ticket)
+          page?.display(reply.envelope.data, ticket: ticket, trace: deliveryTrace?.displayReceipt(reading.trace, surface: .deck))
           page?.updateScope(selectedScope)
           onDisplayed?()
         }
