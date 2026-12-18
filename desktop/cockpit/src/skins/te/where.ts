@@ -127,7 +127,7 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
     sessionNotice = countUnknown ? words.sessionsMayBeUnlisted : omitted === 0 ? '' :
       (omitted === 1 ? words.oneSessionNotListed : words.sessionsNotListed).replace('{n}', String(omitted));
   }
-  if (currentDay && !sessions && sessionCount === 0) {
+  if (currentDay && !legacyCapped && !sessions && sessionCount === 0) {
     const bindings = usageSourceBindings(data, rows);
     const zcodeOwner = bindings.owner('zcode');
     if (zcodeOwner && belongs(zcodeOwner) && (!pagedAll || visibleRefs.has(zcodeOwner)) && usageModelRows(bindings, range)

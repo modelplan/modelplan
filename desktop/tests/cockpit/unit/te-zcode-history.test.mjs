@@ -84,6 +84,15 @@ test('#2095 Destination explains imported and unbound ZCode history without list
   assert.doesNotMatch(where(data).top, /ZCode history/);
 });
 
+test('#2095 Destination preserves the session cap notice for older snapshots', () => {
+  const data = fixture(), usage = data.history.usage.recent30d;
+  delete usage.subscriptionProjects;
+  usage.otherSessions.count = 1;
+  const { top } = where(data);
+  assert.match(top, /More sessions fall outside this list/);
+  assert.doesNotMatch(top, /ZCode history can’t be linked to an account/);
+});
+
 test('#2095 Models distinguishes an empty range from used models without published tiers', () => {
   assert.match(modelMap([], undefined, null, false, 'en').html, /No models used in this range/);
   assert.match(modelMap([], undefined, null, false, 'en', 'Local history <unavailable>').html,
