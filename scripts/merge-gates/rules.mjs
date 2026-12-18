@@ -1398,6 +1398,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   // 140-character cut drops other notes before it.
   if (gui?.state === FAILURE) notes.unshift(gui.why);
   if (guiMapError) notes.unshift(guiMapError);
+  if ((codexCounts || rv.connectorFallback) && codex?.state === "incomplete") return res(PENDING, say(codex.why), extra);
   if (missing.length) return res(PENDING, say(`tier ${tier}: needs ${missing.join(", ")}`), extra);
   // D374: a native head (or one whose file list was cut off) needs mac-compile at this head. ciState already
   // judges a recorded status. A missing status must still block group admission when other checks are running.

@@ -1,0 +1,26 @@
+{
+  "command": [
+    "consent",
+    "--json"
+  ],
+  "syntheticHomeOnly": true,
+  "ownerHomeDenied": true,
+  "networkDenied": true,
+  "allReadersOff": true,
+  "capturePlatform": "linux_arm64",
+  "sourceRelease": "https://github.com/modelplan/modelplan/releases/tag/v0.5.92",
+  "sourceCommit": "4941dfbbe41c6053957b7705508223d54b5d325f",
+  "sourceArchiveSHA256": "3a920e480c25aab5fdbcca1c2641bf0e85dbf0c01120f1de0b53e93baa1ec573",
+  "rawSourceHelperSHA256": "d70f48737cae8e8e63799cef3924a725ea28b39e5696e6626c89ccd745a74215",
+  "outputSHA256": "4189d3aab1b0ee2d71b5363e7c521890b7d746f1cb1775b7bc0a3de8dbcd490f",
+  "bytes": 3602,
+  "exit": 0,
+  "isolation": {
+    "filesystem": "Bubblewrap (--unshare-all) bound only an isolated synthetic home and the verified executable. The environment was cleared with PATH empty and readers, history and CodexBar off.",
+    "network": "Bubblewrap's private network namespace had no interface. An outbound connect probe in the same sandbox failed before each capture.",
+    "outsideDirectoryReadDenied": true,
+    "networkSocketDenied": true
+  },
+  "purpose": "Complete released CLI contract fixture from synthetic metadata.",
+  "cliVersion": "0.5.92"
+}

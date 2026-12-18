@@ -125,7 +125,8 @@ func readZCodeRows(db *sql.DB, predicate string, fields zcodeFields, args ...any
 			continue
 		}
 		r.timed = true
-		r.priceProvider = zcodePriceProvider(recordedProvider.String)
+		r.providerID = recordedProvider.String
+		r.priceProvider = zcodePriceProvider(r.providerID)
 		r.TokenKinds = zcodeKinds(nullCount(input), nullCount(read), nullCount(write))
 		if reported.Valid && reported.Int64 > 0 {
 			// ccusage 941de4c1: a residual in the recorded total never
@@ -174,19 +175,24 @@ func ZCodeStorefrontForURL(raw string) string {
 	return ""
 }
 
-func zcodeRequestStorefront(priceProvider, modelID string) string {
-	if priceProvider == "" {
-		if providerID, _, qualified := strings.Cut(modelID, "/"); qualified {
-			priceProvider = zcodePriceProvider(providerID)
+// A recorded provider takes precedence over the model prefix. Only requests
+// with neither can use the configuration cutoff for attribution.
+func zcodeRequestStorefront(providerID, modelID string) string {
+	if providerID == "" {
+		if prefix, _, qualified := strings.Cut(modelID, "/"); qualified {
+			providerID = prefix
 		}
 	}
-	switch priceProvider {
+	if providerID == "" {
+		return ""
+	}
+	switch zcodePriceProvider(providerID) {
 	case "zai":
 		return "global"
 	case "zhipuai":
 		return "bigmodel-cn"
 	}
-	return ""
+	return "other"
 }
 
 // zcodeKinds: ZCode's input_tokens includes the cache counters, so the cache is taken out of
