@@ -4243,7 +4243,7 @@ test("D566 gate: Codex decides a non-sensitive IMPORTANT head; credentials, priv
       assert.equal(outcome(scope, head, wait, [fb, glm]), S_, `${at}: fresh D663 verdict`);
       assert.equal(outcome(scope, head, wait, [comment(C.fallbackBody("timeout", OLD)), glm]), P_, `${at}: older fallback marker`);
       assert.equal(outcome(scope, head, block, local()), R.FAILURE, `${at}: connector blocks`);
-      assert.equal(outcome(scope, head, pass, [comment(v("block", H, "macrevb"))]), S_, `${at}: local block is advisory before fallback`);
+      assert.equal(outcome(scope, head, pass, [comment(v("block", H, "macrevb"))]), R.FAILURE, `${at}: exact-head local block holds before fallback`);
     }
     if (need === "both") {
       // The connector's timeout waives only the connector; a moved head drops the local verdict; a block from either stops it.
@@ -4321,6 +4321,33 @@ test("D900 D901 D870 D663: consent and gate changes need an exact-head connector
       assert.equal(decide(wait, [earlier, marker]), R.PENDING);
       assert.equal(decide(wait, [marker, comment(v("merge", H, "ghglm"))]), R.SUCCESS);
     });
+  }
+});
+
+test("D901: an exact-head local block holds a connector-only PR after a clean Codex review", () => {
+  const files = [file("scripts/merge-gates/rules.mjs", { patch: "@@ -1 +1 @@\n-old\n+new" })];
+  const reviewAt = (sha) => C.codexReview({ head: H, strictSummary: true, comments: [cxState(sha)], reviewComments: [], threads: [] });
+  const pass = reviewAt(H);
+  for (const localScope of ["minimal", "off"]) {
+    const decide = (comments = [], codex = pass) => R.evaluatePr({
+      pr: pr({ body: PORTED_BODY }), files, items: R.feed(comments), runs: greenCi, statuses: [compileOk],
+      conf, portRefs: PORTED_REFS, localScope, codex, verifiedEdge: () => true,
+    });
+    assert.equal(decide().state, R.SUCCESS);
+    for (const lane of ["macrev2", "macrevb", "ghsol", "macrevc", "gh-terra", ""]) {
+      const result = decide([comment(v("block", H, lane))]);
+      assert.equal(result.state, R.FAILURE, `${localScope}: ${lane || "unnamed"} block after the clean review`);
+      assert.ok(result.why.startsWith(`VERDICT block (${lane || "unnamed"})`), result.why);
+    }
+    const glm = decide([comment(v("block", H, "ghglm"))]);
+    assert.equal(glm.state, R.SUCCESS);
+    assert.ok(glm.notes.includes("(ghglm) block"));
+    const stale = decide([comment(v("block", OLD, "macrev2")), comment(`VERDICT-CARRY: ${OLD} -> ${H}`)]);
+    assert.equal(stale.state, R.SUCCESS);
+    assert.deepEqual(stale.carried, []);
+    const localMerge = decide([comment(v("merge", H, "macrev2"))], reviewAt(OLD));
+    assert.equal(localMerge.state, R.PENDING);
+    assert.match(localMerge.why, /clean Codex review at the exact head/);
   }
 });
 
