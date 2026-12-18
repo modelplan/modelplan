@@ -259,7 +259,8 @@ for (const [scenario, fixture] of [['provider-codex-bound', 'codex-bound'], ['pr
     assert.ok(keys.length > 0);
     const blank = () => '';
     const usage = usageHTML(data, rows, rows, selected, keys, now, now, 'today', 'en', blank, blank, blank).top;
-    const button = { setAttribute() {}, removeAttribute() {} };
+    const attributes = new Map();
+    const button = { setAttribute(name, value) { attributes.set(name, value); }, removeAttribute(name) { attributes.delete(name); } };
     const legends = new Map();
     paintKeys({ appearance: { locale: 'en' }, root: { querySelector: () => ({ style: { setProperty() {} } }) },
       buttons: () => [], subKeys: [], modelButtons: [button], models: keys, rows, modelID: keys[0].model.id,
@@ -268,8 +269,79 @@ for (const [scenario, fixture] of [['provider-codex-bound', 'codex-bound'], ['pr
     const finding = detail => violations.push({ invariant: 'provider-name-fits', scenario, detail, view: { kind: 'deck', page: 1, scope: 0 } });
     if (!usage.includes('title="' + modelName + '"') || !usage.includes('>' + shortModelName + '<')) finding('Usage model name');
     if (button.title !== modelName || legends.get(button)?.text?.replace(/\s+/g, ' ') !== shortModelName) finding('Model key name');
+    assert.ok(usage.includes('aria-label="' + modelName + '"'));
+    assert.equal(attributes.get('aria-label'), modelName);
+    const { whereHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/where.js');
+    const where = whereHTML(data, rows, rows, selected, 'today', { locale: 'en', showProjectNames: true }, now, now, blank).top;
+    assert.ok(where.includes('title="' + modelName + '" aria-label="' + modelName + '">' + shortModelName + '<'));
     const result = classify(violations, new Set([scenario]), { full: true });
     assert.deepEqual(result.unexpected, []);
     assert.deepEqual(result.flipped, [], 'remove retired short-name defects');
   });
 }
+
+// The short form never discards the GPT version or shortens a family-less name.
+test('compact GPT model names retain family and version', async () => {
+  const { compactModelName } = await import('../../../cockpit/.tmp/compiled/src/skins/te/label.js');
+  for (const [full, compact] of [
+    ['GPT-6.1 Terra', 'Terra 6.1'], ['GPT-6.2 Sol', 'Sol 6.2'], ['GPT-6.3 Astra', 'Astra 6.3'],
+    ['GPT-6 Luna', 'Luna 6'], ['GPT-5.5', 'GPT-5.5'], ['GLM-5.3-Flash', 'GLM-5.3-Flash'],
+  ]) assert.equal(compactModelName(full), compact);
+});
+
+// Both sessions count toward the source-wide model totals. Only the explicitly
+// bound session may appear under the verified account in Destination.
+test('mixed ZCode reader sessions retain usage without attributing the unbound session', async () => {
+  const { engineProviders } = await import('../fidelity/fixtures.mjs');
+  const { quotaRows, modelKeys } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+  const { usageHTML, subscriptionUsageTotals } = await import('../../../cockpit/.tmp/compiled/src/skins/te/usage.js');
+  const { whereHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/where.js');
+  const { modelMap } = await import('../../../cockpit/.tmp/compiled/src/skins/te/models.js');
+  const data = engineProviders()['zcode-mixed'].display;
+  const now = Date.parse('2026-11-04T12:00:00Z');
+  const rows = quotaRows(data, now), selected = rows[0];
+  const blank = () => '';
+  for (const range of ['today', '7d', '30d']) {
+    const keys = modelKeys(data, rows, range, now, false);
+    assert.ok(keys.some(key => key.model.id === 'glm-5.4'));
+    const originalDocument = globalThis.document;
+    globalThis.document = { createElement: () => ({ getContext: () => null }) };
+    try {
+      assert.ok(modelMap(keys, keys[0], null, false, 'en').html.includes('GLM-5.4 · '));
+    } finally { globalThis.document = originalDocument; }
+    const usage = usageHTML(data, rows, rows, selected, keys, now, now, range, 'en', blank, blank, blank).top;
+    assert.ok(usage.includes(`usage:${range}:${selected.id}:glm-5.4`));
+    assert.ok(usage.includes('data-reading-value="18600"'));
+    assert.equal(subscriptionUsageTotals(data, rows, range, now, 'en', true).get(selected.id)?.tokens, 18600);
+    const destination = whereHTML(data, rows, rows, selected, range, { locale: 'en', showProjectNames: true }, now, now, blank).top;
+    assert.ok(destination.includes(`where:${range}:1234567890abcdef`));
+    assert.ok(!destination.includes('1234567890abcdee'));
+    assert.equal((destination.match(/data-reading-owner=/g) ?? []).length, 1);
+  }
+});
+
+// Missing and provisional recommendations come from the publication producer.
+// A missing recommendation cannot gain a star; a provisional tier retains its
+// flag and remains visible within its own model's ladder.
+test('comparison roster preserves missing and provisional recommendations', async () => {
+  const { engineProviders } = await import('../fidelity/fixtures.mjs');
+  const { quotaRows, modelKeys } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+  const { modelMap } = await import('../../../cockpit/.tmp/compiled/src/skins/te/models.js');
+  const data = engineProviders()['codex-comparison'].display;
+  const now = Date.parse('2026-11-04T12:00:00Z');
+  const keys = modelKeys(data, quotaRows(data, now), 'today', now, true);
+  const missing = keys.find(key => key.model.id === 'gpt-contract-05');
+  const provisional = keys.find(key => key.model.id === 'gpt-contract-06');
+  assert.ok(missing && provisional);
+  assert.equal(missing.model.recommended, '');
+  assert.ok(missing.model.efforts.every(effort => !effort.star));
+  const star = provisional.model.efforts.find(effort => effort.star);
+  assert.equal(star?.effort, provisional.model.recommended);
+  assert.equal(star.provisional, true);
+  const originalDocument = globalThis.document;
+  globalThis.document = { createElement: () => ({ getContext: () => null }) };
+  try {
+    assert.ok(!modelMap(keys, missing, null, false, 'en').html.includes('data-role="te-recommended-point"'));
+    assert.ok(modelMap([provisional], provisional, null, false, 'en').html.includes('data-role="te-recommended-point"'));
+  } finally { globalThis.document = originalDocument; }
+});
