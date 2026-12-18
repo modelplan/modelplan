@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import type { WireCockpitData } from '../../../generated/wire.js';
+import { teUsageWords } from '../../strings/te/usage.js';
 import type { CockpitRange } from '../../range.js';
 import type { QuotaRow } from './quota.js';
 
@@ -54,4 +55,20 @@ export function quotaUsageView(data: WireCockpitData | undefined, rows: readonly
     if (currentDay && usage.today.state === 'measured' && usage.today.estimatedUsd != null) todaySpend.set(row.id, usage.today.estimatedUsd);
   }
   return { values, todaySpend };
+}
+
+/** The reader's local-history status is independent of quota consent. */
+export function providerHistoryNotice(data: WireCockpitData | undefined, selected: QuotaRow | undefined, locale: keyof typeof teUsageWords): string | undefined {
+  if (!selected) return undefined;
+  const words = teUsageWords[locale];
+  const status = data?.history?.providerHistory?.find(entry => entry.tool === selected.row.id)?.availability;
+  switch (status) {
+    case 'consent_required': return words.historyConsent;
+    case 'not_detected': return words.historyMissing;
+    case 'not_supported_yet': return words.historyFormat;
+    case 'off': case 'denied': case 'privacy_blocked': return words.historyUnavailable;
+    case 'stale': return words.historyPending;
+    case 'partial': return words.historyPartial;
+    default: return undefined;
+  }
 }

@@ -158,7 +158,7 @@ test('ZCode saved-login payload keeps the original reading and never makes a fai
 // Run the field contracts through the actual renderers even on hosts without WebKit.
 for (const [scenario, fixture, variant, model] of [
   ['provider-zcode-imported', 'zcode-imported', 'imported', 'glm-5.4'],
-  ['provider-antigravity-ten-days', 'antigravity-ten-days', 'older-session', 'gemini-4-hydrogen'],
+  ['provider-antigravity-ten-days', 'antigravity-ten-days', 'older-session', 'gemini-4-hydrogen-tiered-high'],
 ]) {
   test('historic provider fields: ' + fixture, async () => {
     const { engineProviders } = await import('../fidelity/fixtures.mjs');

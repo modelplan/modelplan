@@ -45,7 +45,6 @@
   {"id": "qwen-local-count-destination", "invariant": "provider-field-regression", "scenario": "provider-qwen-local-counts", "views": ["deck:2"], "contains": "Local-count Destination attribution notice", "ref": "modelplan/modelplan#2099"},
   {"id": "qwen-local-count-models", "invariant": "provider-field-regression", "scenario": "provider-qwen-local-counts", "views": ["deck:3"], "contains": "Local-count Models chart", "ref": "modelplan/modelplan#2099"},
   {"id": "qwen-local-count-keys", "invariant": "provider-field-regression", "scenario": "provider-qwen-local-counts", "views": ["deck:3"], "contains": "Local-count Model keys", "ref": "modelplan/modelplan#2099"},
-  {"id": "antigravity-reader-model", "invariant": "provider-field-regression", "scenario": "provider-antigravity-ten-days", "views": ["deck:1"], "contains": "Antigravity reader model attribution", "ref": "modelplan/modelplan#2112"},
   {"id": "codex-astra-usage-compact-name", "invariant": "provider-name-fits", "scenario": "provider-codex-astra", "views": ["deck:1"], "contains": "Usage model name", "ref": "modelplan/modelplan#2093", "scopes": [0]},
   {"id": "codex-astra-key-compact-name", "invariant": "provider-name-fits", "scenario": "provider-codex-astra", "views": ["deck:1"], "contains": "Model key name", "ref": "modelplan/modelplan#2093", "scopes": [0]},
   {"id": "codex-sol-usage-compact-name", "invariant": "provider-name-fits", "scenario": "provider-codex-sol", "views": ["deck:1"], "contains": "Usage model name", "ref": "modelplan/modelplan#2093", "scopes": [0]},

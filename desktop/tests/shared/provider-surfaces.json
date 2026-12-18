@@ -386,8 +386,8 @@
           "source": "client",
           "models": [
             {
-              "id": "gemini-4-hydrogen",
-              "name": "Gemini 4 Hydrogen",
+              "id": "gemini-4-hydrogen-tiered-high",
+              "name": "Gemini 4 Hydrogen (High)",
               "developerId": "google",
               "recommended": "high",
               "efforts": [
@@ -869,7 +869,7 @@
         }
       ]
     },
-    "readerModel": "Antigravity"
+    "readerModel": "gemini-4-hydrogen-tiered-high"
   },
   "claude-code-bound": {
     "display": {

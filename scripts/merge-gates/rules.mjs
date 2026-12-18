@@ -1074,7 +1074,7 @@ export function trainScenarioGap(pr, members) {
 // ---- CI at one commit (merge-when.sh) ----
 // (An import may sit anywhere at module top level; it is here, next to its only users, to keep the file's head stable.)
 import { HOSTED_MAC_LEGS, hostedInfo, hostedJobIds, runWithoutHostedLegs, touchesWorkflows } from "./hosted.mjs";
-import { TRAIN, builtInTrainMode, runWithoutTrainLegs, trainBuiltRuns, trainJobIds, TRAIN_MARKER_STEP } from "./queue-mac.mjs";
+import { TRAIN, builtInTrainMode, nativeSmokeEvidence, runWithoutTrainLegs, trainBuiltRuns, trainJobIds, TRAIN_MARKER_STEP } from "./queue-mac.mjs";
 // runs: Actions workflow runs whose head_sha is the commit. A head sha is not unique to us: a fork can open a PR
 // with the same head and produce its own runs, which the head_sha listing returns too. So only runs that
 // `scope` accepts count (prRunScope / queueRunScope below), and of those only the newest run per workflow, so a
@@ -1783,10 +1783,10 @@ export function macCoversState(queueRuns, { groupSha = null, repo = REPO } = {})
 
 // D508 (supersedes D314 for groups): hosted macOS legs run in the queue and gate it, so nothing is post-merge only.
 // PRs still set them aside (hosted legs never start on a pull request).
-// D587 WP1 (queue-mac.mjs): queueMac = "train" (repository variable QUEUE_MAC_MODE) takes every macOS and GUI leg off the group:
+// D587 WP1 (queue-mac.mjs): queueMac = "train" (repository variable QUEUE_MAC_MODE) defers the full macOS and GUI legs:
 // with macExempt (no PR of the group changes a workflow) each run is judged by its jobs with the train legs set aside, those
 // legs never time the group out, and no GUI leg or macOS cover is read or judged. Without macExempt every job that ran is
-// judged (hosted.mjs rule 3); the candidate's own producers start no macOS leg in train mode anyway. Every Linux job, commit
+// judged (hosted.mjs rule 3). The hosted native smoke remains required in both modes when in scope. Every Linux job, commit
 // status, the required-workflow list and both timeouts stay as before. In legacy mode a commit built in train mode fails.
 export function queueCommitState({ queueRuns, queueStatuses = [], queueCheckRuns = [], desktopJobs = null, guiCover = null, groupSha = null, desktopRunId = null, repo = REPO, now = Date.now(), queueMac = "legacy", macExempt = false }) {
   const hosted = false;
@@ -1796,6 +1796,11 @@ export function queueCommitState({ queueRuns, queueStatuses = [], queueCheckRuns
   if (ci.state !== FAILURE) {
     const checks = queueCheckState(queueRuns, queueCheckRuns, repo, { hosted, train, completedOnly: ci.state === PENDING, now });
     if (ci.state === SUCCESS || checks.state === FAILURE) ci = checks;
+  }
+  if (!train && ci.state === SUCCESS && Array.isArray(desktopJobs)) {
+    const smoke = nativeSmokeEvidence(desktopJobs);
+    if (smoke?.unexpected.length) ci = { state: FAILURE, why: smoke.unexpected.join(", ") };
+    else if (smoke?.missing.length) ci = { state: PENDING, why: smoke.missing.join(", ") };
   }
   if (!trainMode) {
     // Any producer of this commit that ran in train mode (desktop's marker step, or a mac-tail skipped by the train guard) means its
