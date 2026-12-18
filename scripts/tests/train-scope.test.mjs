@@ -17,6 +17,9 @@ const plan = (...paths) => planScope({ ...base, paths });
 
 test('enumerated documentation and one family', () => {
   assert.equal(plan('README.md', 'docs/install-beta.md').scope, 'inert');
+  assert.equal(plan('cli/README.md').scope, 'inert');
+  assert.equal(plan('cli/internal/README.md').scope, 'full');
+  assert.equal(plan('cli/README.md', 'cli/cmd/modelplan/cockpit_comparison.go').scope, 'full');
   const affected = plan('claude-code/hooks/example.sh');
   assert.equal(affected.scope, 'affected');
   assert.deepEqual(affected.families, ['ci:claude-code-macos', 'desktop:app-smoke', 'desktop:cockpit-spi-tests', 'native-headless']);

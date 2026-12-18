@@ -7,7 +7,7 @@ import { allLegs, GITHUB_ACTIONS_APP_ID, parseExternal, POLICY, trustedPublisher
 import { AFFECTED_FAMILIES } from './scope-policy.mjs';
 
 const SHA = /^[a-f0-9]{40}$/;
-const DOCS = new Set(['README.md', 'README.zh-CN.md', 'docs/install-beta.md', 'docs/mac-beta-install.md', 'docs/mac-beta-install.zh-CN.md']);
+const DOCS = new Set(['README.md', 'README.zh-CN.md', 'cli/README.md', 'docs/install-beta.md', 'docs/mac-beta-install.md', 'docs/mac-beta-install.zh-CN.md']);
 // Workflow and local action inputs of the train, including nested callers and proof publication.
 export const TRAIN_GITHUB_PATHS = new Set([
   ...['ci', 'desktop', 'mac-compile', 'mac-tail', 'macos-distribution', 'nongui-pool', 'official-dock',
