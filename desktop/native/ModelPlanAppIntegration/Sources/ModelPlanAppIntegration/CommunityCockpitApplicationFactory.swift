@@ -3,6 +3,7 @@ import AppKit
 import Foundation
 import ModelPlanCockpitWeb
 import ModelPlanEngineClient
+import ModelPlanCredentialAgent
 import ModelPlanEngineStore
 import ModelPlanSettings
 import ModelPlanWire
@@ -67,6 +68,7 @@ import ModelPlanResources
                             makeConsole: (@MainActor (EngineDockMenuComposition) -> any EngineRowsConsoleSurface)? = nil,
                             installsResourcePlugin: Bool = false,
                             resourceReader: (() -> ResourceReader)? = nil,
+                            credentialReader: (any FixedItemReading)? = nil,
                             activateSettings: @escaping @MainActor () -> Void = { NSApplication.shared.activate() }) -> EngineDockMenuApplication {
         // Preserve the existing injected-client/console seam used by its callers.
         if let makeClient {
@@ -93,7 +95,9 @@ import ModelPlanResources
                 #if MODELPLAN_TEST_ONLY_SPI
                 coordinator.verificationTrace = { CommunityCockpitApplicationFactory.verificationCockpitTrace?($0) }
                 #endif
-                let client=ProcessEngineClient(configuration:configuration,consumer:CockpitStoreFanout(store:store,cockpit:coordinator))
+                let client = ProcessEngineClient(configuration: configuration, makeCredentialAgent: { isCurrent in
+                    credentialReader.map { NativeCredentialAgent(reader: $0, isCurrent: isCurrent) }
+                }, consumer: CockpitStoreFanout(store: store, cockpit: coordinator))
                 coordinator.bind(client:client) // borrowed; hiding cockpit must not stop Dock/Settings.
                 coordinator.currentDate = deadlineNow
                 coordinator.scopeMemory = FileCockpitScopeMemory(url: settingsStore.directory.appendingPathComponent("cockpit-scope.json"))
