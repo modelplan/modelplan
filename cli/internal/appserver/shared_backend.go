@@ -935,16 +935,17 @@ func (b *SharedBackend) watchChanges(ctx context.Context) {
 }
 
 type watchState struct {
-	last           []fileStamp
-	fence          consent.Fence
-	codexStamps    []localFileStamp
-	nextCodexCheck time.Time
-	fallbackWoken  bool      // a wake was signalled for fallbackAt
-	fallbackAt     time.Time // the fallback deadline last signalled
-	fallbackNext   time.Time
-	cleanupPending bool
-	files          nativeFileWatch
-	consentWatched bool
+	last             []fileStamp
+	fence            consent.Fence
+	codexStamps      []localFileStamp
+	nextCodexCheck   time.Time
+	fallbackWoken    bool      // a wake was signalled for fallbackAt
+	fallbackAt       time.Time // the fallback deadline last signalled
+	fallbackNext     time.Time
+	cleanupPending   bool
+	regrantedPending map[string]bool
+	files            nativeFileWatch
+	consentWatched   bool
 }
 
 // Watch the named files and their parent directories so atomic replacement is
@@ -980,7 +981,28 @@ func (b *SharedBackend) pollWatch(w *watchState, now time.Time) {
 	paths := b.watchPaths(admission, ticket)
 	b.retryPendingCleanup(admission, now)
 	w.cleanupPending = admission.AnyCleanupPending()
-	tool, decided := admission.State().Tools["codex"]
+	state := admission.State()
+	if b.config.Granted != nil && (w.cleanupPending || len(w.regrantedPending) != 0) {
+		// A grant-triggered owed history import may have checked while reads
+		// were suspended. Wake it again when its tool's cleanup releases it.
+		pending := map[string]bool{}
+		resumed := false
+		for id, record := range state.Tools {
+			if !record.Allowed {
+				continue
+			}
+			if admission.CleanupPending(id) {
+				pending[id] = true
+			} else if w.regrantedPending[id] {
+				resumed = true
+			}
+		}
+		w.regrantedPending = pending
+		if resumed {
+			b.config.Granted()
+		}
+	}
+	tool, decided := state.Tools["codex"]
 	localAllowed := admission.Allows("codex", consent.Local) && !admission.CleanupPending("codex") && (!decided || tool.Allowed && tool.ConsentTextVersion == consent.TextVersion)
 	if !localAllowed || paths.CodexHome == "" {
 		w.codexStamps = nil
