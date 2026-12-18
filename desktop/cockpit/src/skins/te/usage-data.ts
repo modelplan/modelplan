@@ -23,22 +23,26 @@ export function usageSourceBindings(data: WireCockpitData | undefined, rows: rea
   return { history, cost, owner };
 }
 
+/** Q16: under 1000 the plain count; above it K, M or B with one decimal and no trailing .0. A value that rounds to 1000K is written 1M. */
 export function usageNumber(tokens: number) {
-  for (const [size, unit] of [[1e9, 'B'], [1e6, 'M'], [1e3, 'K']] as const) {
-    if (tokens >= size) return [String(Math.round(tokens * 10 / size) / 10), unit] as const;
-  }
-  return [String(tokens), ''] as const;
+  const units = [[1e3, 'K'], [1e6, 'M'], [1e9, 'B']] as const;
+  if (tokens < 1e3) return [String(tokens), ''] as const;
+  let index = tokens >= 1e9 ? 2 : tokens >= 1e6 ? 1 : 0;
+  let value = Math.round(tokens * 10 / units[index][0]) / 10;
+  if (value >= 1000 && index < 2) { index += 1; value = Math.round(tokens * 10 / units[index][0]) / 10; }
+  return [String(value), units[index][1]] as const;
 }
 
 export type QuotaUsage = { tokens: number; unit: 'total' | 'output'; usd: number | null };
 
 // D794: Go sums each subscription's usage per range and says whether it was measured; the page only displays it.
 // (Cell placement and scoped-window replacement stay in the web until the architecture refactor moves them to Go.)
-export function quotaUsageView(data: WireCockpitData | undefined, rows: readonly QuotaRow[], currentDay: boolean, range: CockpitRange) {
+export function quotaUsageView(data: WireCockpitData | undefined, rows: readonly QuotaRow[], currentDay: boolean, range: CockpitRange, keepOldDays = false) {
   const values = new Map<string, QuotaUsage>();
   const todaySpend = new Map<string, number>();
-  // The engine computes all three ranges against the same local day.
-  if (!currentDay) return { values, todaySpend };
+  // The engine computes all three ranges against the same local day. After local midnight the day's own figures are gone at once
+  // (Q20); the Full Panel's 7 and 30 day columns may keep the last delivery, which the page labels "as of" its date.
+  if (!currentDay && !(keepOldDays && range !== 'today')) return { values, todaySpend };
   const history = data?.history?.coverage === 'local-history' ? data.history : null;
   const verified = new Set(data?.subscriptions.map(sub => sub.subscriptionRef));
   for (const row of rows) {
@@ -47,7 +51,7 @@ export function quotaUsageView(data: WireCockpitData | undefined, rows: readonly
     if (!usage) continue;
     const selected = range === 'today' ? usage.today : range === '7d' ? usage.recent7d : usage.recent30d;
     if (selected.state === 'measured') values.set(row.id, { tokens: selected.tokens, unit: selected.unit as QuotaUsage['unit'], usd: selected.estimatedUsd ?? null });
-    if (usage.today.state === 'measured' && usage.today.estimatedUsd != null) todaySpend.set(row.id, usage.today.estimatedUsd);
+    if (currentDay && usage.today.state === 'measured' && usage.today.estimatedUsd != null) todaySpend.set(row.id, usage.today.estimatedUsd);
   }
   return { values, todaySpend };
 }

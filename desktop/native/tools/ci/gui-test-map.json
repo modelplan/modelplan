@@ -131,6 +131,7 @@
       ],
       "classes": {
         "app-integration": [
+          "CommunityCockpitEntryTests",
           "FindQuotaWidgetWindowTests",
           "HostVerifiedWindowAdapterTests",
           "ProductionApplicationFactoryTests",
@@ -138,6 +139,7 @@
           "ProductionEditionTests",
           "QuotaWidgetCardPrototypeTests",
           "ResourceDockBridgeTests",
+          "SettingsFrameWindowServerTests",
           "ShowQuotaWidgetRequestTests",
           "WP15WidgetRingCardGUITests",
           "ZaiMarkSwitchTests"
@@ -286,6 +288,7 @@
           "SettingsPluginsRefreshTests",
           "StatusHelpMenuTests",
           "StatusItemLaunchTests",
+          "TEGlanceFinishTests",
           "TEGlanceMountTests",
           "TEGlanceWindowTests",
           "V05CardJourneyTests",
@@ -372,10 +375,13 @@
           "DockRingCarryOrderTests",
           "EngineLifecycleNormalEntryTests",
           "G1SettingsJourneys",
+          "NativeDeckDefaultTests",
+          "NativeDeckMountTests",
           "NativeShellBatchTests",
           "NightOnlyCockpitTests",
           "NormalEntryActivityTests",
           "SettingsPluginsRefreshTests",
+          "TEGlanceFinishTests",
           "TEGlanceMountTests"
         ]
       }
@@ -424,6 +430,7 @@
           "NormalEntryActivityTests",
           "ProductionApplicationFactoryTests",
           "ProductionDockFactoryTests",
+          "SettingsFrameWindowServerTests",
           "ZaiMarkSwitchTests"
         ]
       }
@@ -443,6 +450,7 @@
           "EngineLifecycleNormalEntryTests",
           "EngineRowsEntryTests",
           "P1ExactPlacementTests",
+          "SettingsFrameWindowServerTests",
           "WP15WidgetRingCardGUITests",
           "WP17LaunchOpenTests"
         ]
@@ -484,11 +492,12 @@
     {
       "area": "te-glance",
       "paths": [
-        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{TEGlanceWindow,TEGlanceGeometry}.swift",
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{TEGlanceWindow,TEGlanceGeometry,TEAppearanceRule}.swift",
         "desktop/native/ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/TEGlancePage.swift"
       ],
       "classes": {
         "app-integration": [
+          "TEGlanceFinishTests",
           "TEGlanceMountTests",
           "TEGlanceWindowTests"
         ]

@@ -7,18 +7,26 @@
 //   env: LABEL (runner label of the owner pool), OWNER_VALUE (output value for the owner pool), CAPACITY (runners
 //   with that label; default 1 for GUI, 2 for compile), FORCE (owner value or hosted: a forced pool, e.g. MAC_CI_GUI_POOL), FALLBACK_MINUTES
 //   (default 15), GITHUB_TOKEN (actions: read),
-//   GITHUB_REPOSITORY, OWN_RUN_ID, GITHUB_OUTPUT. Never fails the job: any doubt keeps the owner pool (the previous default).
+//   GITHUB_REPOSITORY, OWN_RUN_ID, GITHUB_OUTPUT. A pool discovery failure selects hosted.
 import { appendFileSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
-// -> { pool, reason }. jobs: Actions jobs of queued/in-progress runs ({status, labels, created_at, run_id}); runners:
+const COMPILE_LABEL = "modelplan-compile";
+const QUEUE_STATUSES = ["queued", "pending", "waiting", "requested"];
+
+// -> { pool, reason }. jobs: Actions jobs of active runs ({status, labels, created_at, started_at, run_id}); runners:
 // null (no runner token or unreadable) or the repository's runners ({status, busy, labels: [{name}]}).
 function pick({ label, ownerValue = "owner", capacity = label === "modelplan-mac-gui" ? 1 : 2, force = "", fallbackMinutes = 15, now = Date.now(), jobs = [], runners = null, ownRunId = "" }) {
   if (force === "hosted" || force === ownerValue) return { pool: force, reason: "forced by MAC_CI_GUI_POOL / the dispatch input" };
-  const mine = jobs.filter((j) => (j.labels ?? []).includes(label) && String(j.run_id) !== String(ownRunId));
-  const queued = mine.filter((j) => j.status === "queued");
+  // A per-runner seed renewal stops for owner PR work (seed-renew.mjs), so queued or running it takes no capacity:
+  // counting it would send the PR to hosted, and no owner compile would then exist for the seed to yield to.
+  const mine = jobs.filter((j) => (j.labels ?? []).includes(label) && String(j.run_id) !== String(ownRunId) &&
+    !(j.labels ?? []).some((l) => l.startsWith("modelplan-compile-slot-")));
+  const compile = label === COMPILE_LABEL;
+  // The compile overflow watcher treats these pre-run states as waiting for a runner, too.
+  const queued = mine.filter((j) => compile ? QUEUE_STATUSES.includes(j.status) : j.status === "queued");
   const running = mine.filter((j) => j.status === "in_progress");
-  const stale = queued.filter((j) => now - Date.parse(j.created_at) > fallbackMinutes * 60000);
+  const stale = queued.filter((j) => now - Date.parse(compile ? (j.created_at ?? j.started_at) : j.created_at) > fallbackMinutes * 60000);
   if (stale.length) return { pool: "hosted", down: true, reason: `${stale.length} job(s) waited over ${fallbackMinutes} min for ${label}: the pool is saturated or offline` };
   const known = (runners ?? []).filter((r) => (r.labels ?? []).some((l) => l.name === label));
   if (known.length) {
@@ -121,7 +129,7 @@ export async function readJobs(repo, token, { workflow, completedSince = null } 
   const base = `https://api.github.com/repos/${repo}/actions`;
   const runs = new Map();
   const list = workflow ? `${base}/workflows/${workflow}/runs` : `${base}/runs`;
-  for (const status of ["queued", "in_progress", "pending", "waiting", "requested"]) {
+  for (const status of ["in_progress", ...QUEUE_STATUSES]) {
     const active = await readAll(`${list}?status=${status}`, "workflow_runs", token);
     for (const run of active) runs.set(run.id, run);
   }
@@ -164,11 +172,11 @@ export async function main(env) {
     if (forced) result = decide(opts);
     else if (!canUseOwner) result = { pool: "hosted", reason: "owner GUI admission is unavailable" };
     else {
-      const jobs = await readJobs(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN, { workflow: label === "modelplan-compile" ? "mac-compile.yml" : "desktop.yml" });
+      const jobs = await readJobs(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN, { workflow: label === COMPILE_LABEL ? "mac-compile.yml" : "desktop.yml" });
       result = decide({ ...opts, jobs });
     }
   } catch (e) {
-    result = { pool: ownerValue, reason: `selector error, keeping the owner pool: ${String(e.message).slice(0, 160)}` };
+    result = { pool: "hosted", reason: `pool discovery failed, selecting hosted: ${String(e.message).slice(0, 160)}` };
   }
   let manifest = null, partitionAligned = true;
   if (env.GUI_CLASSES !== undefined) {

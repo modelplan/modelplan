@@ -99,7 +99,7 @@ class PerfReportTests(unittest.TestCase):
         self.assertIn("budgets enforced", text)
         self.assertIn("Over budget:", text)
         self.assertIn("- PERF OVER BUDGET: detached animation ms median = 454.5 > budget 400", text)
-        self.assertIn("3D porthole (D644): 12 fps cap while open", text)
+        self.assertNotIn("porthole", text)
 
     def test_over_budget_lines_name_each_metric(self):
         lines = perf_report.over_budget(perf_report.build(self.directory(), cores=10))
@@ -134,6 +134,60 @@ class PerfReportTests(unittest.TestCase):
         self.assertEqual(subprocess.run([sys.executable, os.path.join(HERE, "perf_report.py"), "--dir", bad], capture_output=True, text=True).returncode, 1)
         self.assertTrue(os.path.exists(os.path.join(bad, "perf-summary.json")))
 
+
+    def test_D714_te_numbers_are_optional_and_listed_as_not_measured_when_absent(self):
+        result = perf_report.build(self.directory(), cores=10)
+        self.assertEqual(result["problems"], [])
+        text = perf_report.markdown(result)
+        self.assertIn("TE: Glance open, animation complete (ms)", text)
+        self.assertIn("TE: Deck open and idle, CPU %", text)
+        self.assertFalse([c for c in result["budgetCheck"] if c["name"].startswith("TE ")])
+
+    def test_D714_te_numbers_are_summarized_and_held_to_their_budgets(self):
+        d = self.directory()
+        with open(os.path.join(d, "te-motion.txt"), "w") as handle:
+            handle.write("".join(f"glance-open {190 + i}\nglance-close {300}\nwidget-redraw 1.5\n" for i in range(10)))
+        with open(os.path.join(d, "te-deck-idle-cpu.txt"), "w") as handle:
+            handle.write(cpu(60, [(1, 0.5, "app"), (2, 0.4, "webcontent")]))
+        result = perf_report.build(d, cores=10)
+        self.assertEqual(result["problems"], [])
+        status = {(c["name"], c["statistic"]): c["status"] for c in result["budgetCheck"]}
+        self.assertEqual(status[("TE Glance open, animation complete (ms)", "median")], "within")
+        self.assertEqual(status[("TE Glance close, gone (ms)", "p90")], "over")
+        self.assertEqual(status[("TE widget redraw (ms per redraw)", "median")], "within")
+        self.assertEqual(status[("TE Deck idle CPU %", "mean")], "within")
+        text = perf_report.markdown(result)
+        self.assertIn("| Glance open, animation complete (ms) | 10 |", text)
+        self.assertNotIn("TE: Glance open, animation complete (ms)", text)
+        self.assertIn("TE: Deck open, animation complete (ms)", text)
+
+    def test_D714_every_measurement_is_one_row_of_one_table_before_the_budget_table(self):
+        idle_row = "TE Deck idle CPU (% of one core, per second)"
+        for motion, idle in ((False, False), (True, False), (False, True), (True, True)):
+            with self.subTest(motion=motion, idle=idle):
+                d = self.directory()
+                if motion:
+                    with open(os.path.join(d, "te-motion.txt"), "w") as handle:
+                        handle.write("".join(f"{key} {3 + i / 10}\n" for key in perf_report.TE_MOTION for i in range(10)))
+                if idle:
+                    with open(os.path.join(d, "te-deck-idle-cpu.txt"), "w") as handle:
+                        handle.write(cpu(60, [(1, 0.5, "app"), (2, 0.4, "webcontent")]))
+                lines = perf_report.markdown(perf_report.build(d, cores=10)).split("\n")
+                for label in [label for label, _ in perf_report.TE_MOTION.values()]:
+                    self.assertEqual(sum(line.startswith(f"| {label} |") for line in lines), int(motion), label)
+                self.assertEqual(sum(line.startswith(f"| {idle_row} |") for line in lines), int(idle))
+                # One table: every line from its header to the blank line is a row, and the budget table's header comes right after.
+                start, budget = lines.index("| measurement | n | median | p90 | min | max |"), lines.index("| budget | statistic | measured | budget | |")
+                self.assertEqual(lines[budget - 1], "")
+                table = lines[start:budget - 1]
+                self.assertTrue(all(line.startswith("| ") or line.startswith("|---") for line in table), table)
+                self.assertEqual(len(table), len(set(table)))
+
+    def test_D714_too_few_te_samples_is_a_measurement_problem(self):
+        d = self.directory()
+        with open(os.path.join(d, "te-motion.txt"), "w") as handle:
+            handle.write("glance-open 190\n")
+        self.assertIn("TE glance-open: n=1 < 10", perf_report.build(d, cores=10)["problems"])
 
 if __name__ == "__main__":
     unittest.main()

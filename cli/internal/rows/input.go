@@ -136,6 +136,8 @@ type AccountInput struct {
 	Estimated       bool
 	Credits         *CreditsInput
 	Windows         []WindowInput
+	// ExpiredQuotaReading records a displayable quota reading withdrawn by the adapter at its deadline.
+	ExpiredQuotaReading bool
 }
 
 type CreditsInput struct {
@@ -145,6 +147,9 @@ type CreditsInput struct {
 	// Peak/PeakSince: the watched since-top-up mark (D543/D544), projected as Credits.Baseline.
 	Peak      *float64
 	PeakSince *time.Time
+	// ObservedAt is when the balance was read; KeepUntil is the producer's retention ceiling for it (Q1).
+	ObservedAt *time.Time
+	KeepUntil  *time.Time
 }
 
 // WindowInput keys/roles/plans may contain raw provider values. The projection
@@ -165,7 +170,10 @@ type WindowInput struct {
 	RemainingPercent *float64
 	ResetsAt         *time.Time
 	ObservedAt       *time.Time
-	Forecast         *WindowForecast
+	// KeepUntil is the producer's retention ceiling for this window's own observation (quota.QuotaWindowKeep
+	// after it); nil when the producer keeps no ceiling. The projection takes the earlier of it and ResetsAt.
+	KeepUntil *time.Time
+	Forecast  *WindowForecast
 }
 
 // SourceState preserves distinct emitting channels so exhaustive mapping tests

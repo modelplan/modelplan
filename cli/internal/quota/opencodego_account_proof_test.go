@@ -257,7 +257,7 @@ func TestGoKeySwitchDuringTheSample(t *testing.T) {
 }
 
 func TestGoKeySwitchDuringTheRequestPublishesNothing(t *testing.T) {
-	for _, code := range []int{http.StatusOK, http.StatusInternalServerError} {
+	for _, code := range []int{http.StatusOK, http.StatusInternalServerError, http.StatusTooManyRequests} {
 		t.Run(http.StatusText(code), func(t *testing.T) {
 			f := newGoProofFixture(t, "")
 			f.read(t, 0)
@@ -271,6 +271,18 @@ func TestGoKeySwitchDuringTheRequestPublishesNothing(t *testing.T) {
 			switchGoStoreKey(t, goStoreDB(), fakeGoKey)
 			if f.shown(time.Hour) {
 				t.Fatal("the discarded reading came back with the first key")
+			}
+			at := f.now.Add(time.Hour)
+			attempt, err := readReaderAttempt(f.p.Cache, "opencodego")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if code == http.StatusTooManyRequests {
+				if attempt.ServerUntil == nil || !attempt.ServerUntil.After(at) {
+					t.Fatal("discarding a rate-limited reading dropped the server wait")
+				}
+			} else if !readingReleased(f.p.Cache, "opencodego", at) {
+				t.Fatal("a discarded reading left an ordinary reservation")
 			}
 		})
 	}

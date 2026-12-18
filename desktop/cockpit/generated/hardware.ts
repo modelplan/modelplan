@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/te-hardware/v1/hardware.schema.json. Do not edit.
-// Schema SHA-256: 40041483de049c0b20b6a57ee5f4c19a4da8fee3dfd4677702ec9a46f020fb2d
+// Schema SHA-256: a5ffe609f6e0be039a834bd3877b4c765600e20dc96ca4ff1d194785253613f3
+import type { Schema } from "../src/schema.js";
 
 export type HardwareTier = "L" | "M" | "H" | "XH" | "MAX";
 
@@ -96,7 +97,12 @@ export interface HardwareFocusChanged {
   readonly partId?: string;
 }
 
-export type HardwareInputEvent = HardwareCommit | HardwareCancel | HardwareKnobStep | HardwareKnobDrag | HardwareKnobScroll | HardwareKnobHold | HardwareKnobPreviewExit | HardwareKnobEndStop | HardwareSlider | HardwareKey | HardwareFocusChanged;
+export interface HardwareLockedKeyHint {
+  readonly kind: "lockedKeyHint";
+  readonly partId: string;
+}
+
+export type HardwareInputEvent = HardwareCommit | HardwareCancel | HardwareKnobStep | HardwareKnobDrag | HardwareKnobScroll | HardwareKnobHold | HardwareKnobPreviewExit | HardwareKnobEndStop | HardwareSlider | HardwareKey | HardwareFocusChanged | HardwareLockedKeyHint;
 
 export interface HardwareFocusExit {
   readonly kind: "focusExit";
@@ -122,10 +128,38 @@ export interface HardwareDisabledPart {
   readonly reason: string;
 }
 
+export interface HardwareLegend {
+  readonly partId: string;
+  readonly text?: string;
+  readonly detail?: string;
+  readonly icon?: string;
+  readonly recommended?: boolean;
+  readonly dimmed?: boolean;
+}
+
 export interface HardwareInput {
   readonly context: string;
   readonly viewRevision: number;
   readonly event: HardwareInputEvent;
+}
+
+export interface HardwareTourRect {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface HardwareTour {
+  readonly step: number;
+  readonly rect: HardwareTourRect;
+  readonly lockReason: string;
+  readonly lockedParts: ReadonlyArray<string>;
+}
+
+export interface HardwareInputLock {
+  readonly reason: string;
+  readonly allowedParts?: ReadonlyArray<string>;
 }
 
 export interface HardwareFrame {
@@ -133,9 +167,735 @@ export interface HardwareFrame {
   readonly viewRevision: number;
   readonly lamps: ReadonlyArray<HardwareLamp>;
   readonly disabled: ReadonlyArray<HardwareDisabledPart>;
+  readonly legends?: ReadonlyArray<HardwareLegend>;
   readonly currentTier?: HardwareTier;
   readonly previewTier?: HardwareTier;
+  readonly recommendedTier?: HardwareTier;
   readonly sliderPosition?: number;
   readonly a11ySummary: string;
   readonly focus?: HardwareFocus;
+  readonly inputLock?: HardwareInputLock;
+  readonly tour?: HardwareTour;
 }
+
+export const definitions: Readonly<Record<string, Schema>> = {
+  "HardwareTier": {
+    "type": "string",
+    "enum": [
+      "L",
+      "M",
+      "H",
+      "XH",
+      "MAX"
+    ]
+  },
+  "HardwareCancelReason": {
+    "type": "string",
+    "enum": [
+      "pointerCancel",
+      "lostCapture",
+      "windowResignedKey",
+      "formChanged",
+      "systemSleep",
+      "controlRemoved",
+      "controlDisabled",
+      "escape",
+      "slidOff",
+      "travelled",
+      "releasedOutside",
+      "disabled",
+      "objectChanged",
+      "wrongButton",
+      "superseded"
+    ]
+  },
+  "HardwareDragMode": {
+    "type": "string",
+    "enum": [
+      "rim",
+      "capCentre"
+    ]
+  },
+  "HardwareDragPhase": {
+    "type": "string",
+    "enum": [
+      "began",
+      "changed",
+      "ended",
+      "cancelled"
+    ]
+  },
+  "HardwareScrollSource": {
+    "type": "string",
+    "enum": [
+      "wheel",
+      "trackpad"
+    ]
+  },
+  "HardwareHoldPhase": {
+    "type": "string",
+    "enum": [
+      "started",
+      "ended"
+    ]
+  },
+  "HardwareStepDirection": {
+    "type": "string",
+    "enum": [
+      "increase",
+      "decrease"
+    ]
+  },
+  "HardwareSliderPhase": {
+    "type": "string",
+    "enum": [
+      "detentCrossed",
+      "committed"
+    ]
+  },
+  "HardwareModifier": {
+    "type": "string",
+    "enum": [
+      "meta",
+      "shift",
+      "control",
+      "alt"
+    ]
+  },
+  "HardwareFocusDirection": {
+    "type": "string",
+    "enum": [
+      "next",
+      "prev"
+    ]
+  },
+  "HardwareLampState": {
+    "type": "string",
+    "enum": [
+      "off",
+      "white",
+      "orange"
+    ]
+  },
+  "HardwareCommit": {
+    "type": "object",
+    "required": [
+      "kind",
+      "partId",
+      "pointerGen"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "kind": {
+        "const": "commit"
+      },
+      "partId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "pointerGen": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      }
+    }
+  },
+  "HardwareCancel": {
+    "type": "object",
+    "required": [
+      "kind",
+      "partId",
+      "pointerGen",
+      "reason"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "kind": {
+        "const": "cancel"
+      },
+      "partId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "pointerGen": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "reason": {
+        "$ref": "#/$defs/HardwareCancelReason"
+      }
+    }
+  },
+  "HardwareKnobStep": {
+    "type": "object",
+    "required": [
+      "kind",
+      "partId",
+      "tier"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "kind": {
+        "const": "knobStep"
+      },
+      "partId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "tier": {
+        "$ref": "#/$defs/HardwareTier"
+      }
+    }
+  },
+  "HardwareKnobDrag": {
+    "type": "object",
+    "required": [
+      "kind",
+      "partId",
+      "pointerGen",
+      "mode",
+      "phase"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "kind": {
+        "const": "knobDrag"
+      },
+      "partId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "pointerGen": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "mode": {
+        "$ref": "#/$defs/HardwareDragMode"
+      },
+      "phase": {
+        "$ref": "#/$defs/HardwareDragPhase"
+      },
+      "tier": {
+        "$ref": "#/$defs/HardwareTier"
+      }
+    }
+  },
+  "HardwareKnobScroll": {
+    "type": "object",
+    "required": [
+      "kind",
+      "partId",
+      "source",
+      "tier"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "kind": {
+        "const": "knobScroll"
+      },
+      "partId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "source": {
+        "$ref": "#/$defs/HardwareScrollSource"
+      },
+      "tier": {
+        "$ref": "#/$defs/HardwareTier"
+      }
+    }
+  },
+  "HardwareKnobHold": {
+    "type": "object",
+    "required": [
+      "kind",
+      "partId",
+      "phase"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "kind": {
+        "const": "knobHold"
+      },
+      "partId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "phase": {
+        "$ref": "#/$defs/HardwareHoldPhase"
+      }
+    }
+  },
+  "HardwareKnobPreviewExit": {
+    "type": "object",
+    "required": [
+      "kind",
+      "partId"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "kind": {
+        "const": "knobPreviewExit"
+      },
+      "partId": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  },
+  "HardwareKnobEndStop": {
+    "type": "object",
+    "required": [
+      "kind",
+      "partId",
+      "direction"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "kind": {
+        "const": "knobEndStop"
+      },
+      "partId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "direction": {
+        "$ref": "#/$defs/HardwareStepDirection"
+      }
+    }
+  },
+  "HardwareSlider": {
+    "type": "object",
+    "required": [
+      "kind",
+      "partId",
+      "phase",
+      "position"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "kind": {
+        "const": "slider"
+      },
+      "partId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "phase": {
+        "$ref": "#/$defs/HardwareSliderPhase"
+      },
+      "position": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 2,
+        "description": "Zero-based range detent: today, seven days, thirty days."
+      }
+    }
+  },
+  "HardwareKey": {
+    "type": "object",
+    "required": [
+      "kind",
+      "key",
+      "code",
+      "modifiers",
+      "isRepeat"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "kind": {
+        "const": "key"
+      },
+      "key": {
+        "type": "string",
+        "minLength": 1
+      },
+      "code": {
+        "type": "string"
+      },
+      "modifiers": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/HardwareModifier"
+        }
+      },
+      "isRepeat": {
+        "type": "boolean"
+      }
+    }
+  },
+  "HardwareFocusChanged": {
+    "type": "object",
+    "required": [
+      "kind"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "kind": {
+        "const": "focusChanged"
+      },
+      "partId": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  },
+  "HardwareLockedKeyHint": {
+    "type": "object",
+    "required": [
+      "kind",
+      "partId"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "kind": {
+        "const": "lockedKeyHint"
+      },
+      "partId": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  },
+  "HardwareInputEvent": {
+    "oneOf": [
+      {
+        "$ref": "#/$defs/HardwareCommit"
+      },
+      {
+        "$ref": "#/$defs/HardwareCancel"
+      },
+      {
+        "$ref": "#/$defs/HardwareKnobStep"
+      },
+      {
+        "$ref": "#/$defs/HardwareKnobDrag"
+      },
+      {
+        "$ref": "#/$defs/HardwareKnobScroll"
+      },
+      {
+        "$ref": "#/$defs/HardwareKnobHold"
+      },
+      {
+        "$ref": "#/$defs/HardwareKnobPreviewExit"
+      },
+      {
+        "$ref": "#/$defs/HardwareKnobEndStop"
+      },
+      {
+        "$ref": "#/$defs/HardwareSlider"
+      },
+      {
+        "$ref": "#/$defs/HardwareKey"
+      },
+      {
+        "$ref": "#/$defs/HardwareFocusChanged"
+      },
+      {
+        "$ref": "#/$defs/HardwareLockedKeyHint"
+      }
+    ]
+  },
+  "HardwareFocusExit": {
+    "type": "object",
+    "required": [
+      "kind",
+      "partId",
+      "direction"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "kind": {
+        "const": "focusExit"
+      },
+      "partId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "direction": {
+        "$ref": "#/$defs/HardwareFocusDirection"
+      }
+    }
+  },
+  "HardwareFocusRequest": {
+    "type": "object",
+    "required": [
+      "kind",
+      "partId"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "kind": {
+        "const": "focusRequest"
+      },
+      "partId": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  },
+  "HardwareFocus": {
+    "oneOf": [
+      {
+        "$ref": "#/$defs/HardwareFocusExit"
+      },
+      {
+        "$ref": "#/$defs/HardwareFocusRequest"
+      }
+    ]
+  },
+  "HardwareLamp": {
+    "type": "object",
+    "required": [
+      "partId",
+      "state"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "partId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "state": {
+        "$ref": "#/$defs/HardwareLampState"
+      },
+      "breathing": {
+        "type": "boolean"
+      }
+    }
+  },
+  "HardwareDisabledPart": {
+    "type": "object",
+    "required": [
+      "partId",
+      "reason"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "partId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "reason": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  },
+  "HardwareLegend": {
+    "type": "object",
+    "required": [
+      "partId"
+    ],
+    "additionalProperties": false,
+    "description": "What is printed on one part, in the app language. A part without an entry is blank.",
+    "properties": {
+      "partId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "text": {
+        "type": "string",
+        "minLength": 1,
+        "description": "The main words. A line feed is where the page breaks a model name."
+      },
+      "detail": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Model key: its tier, or a dash when it is not known. More key: the count. Subscription key: the initials of a brand without artwork."
+      },
+      "icon": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Subscription key: antigravity, claude, copilot, cursor, deepseek, gemini, kimi, minimax, openai, opencode, qwen or zai. Other keys: alert, close, models, next, quota, usage or where."
+      },
+      "recommended": {
+        "type": "boolean",
+        "description": "The star stands before the detail."
+      },
+      "dimmed": {
+        "type": "boolean",
+        "description": "The brand of an exhausted subscription, or the number of an empty slot, is faded."
+      }
+    }
+  },
+  "HardwareInput": {
+    "type": "object",
+    "required": [
+      "context",
+      "viewRevision",
+      "event"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "context": {
+        "type": "string",
+        "minLength": 1
+      },
+      "viewRevision": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "event": {
+        "$ref": "#/$defs/HardwareInputEvent"
+      }
+    }
+  },
+  "HardwareTourRect": {
+    "type": "object",
+    "required": [
+      "x",
+      "y",
+      "width",
+      "height"
+    ],
+    "additionalProperties": false,
+    "description": "Highlight in deck points, measured from the upper-left of the hull.",
+    "properties": {
+      "x": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "y": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "width": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "height": {
+        "type": "integer",
+        "minimum": 1
+      }
+    }
+  },
+  "HardwareTour": {
+    "type": "object",
+    "required": [
+      "step",
+      "rect",
+      "lockReason",
+      "lockedParts"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "step": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 5,
+        "description": "One-based tour step."
+      },
+      "rect": {
+        "$ref": "#/$defs/HardwareTourRect"
+      },
+      "lockReason": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Localized explanation for controls locked during this step."
+      },
+      "lockedParts": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": "Part IDs locked during this step."
+      }
+    }
+  },
+  "HardwareInputLock": {
+    "type": "object",
+    "required": [
+      "reason"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "reason": {
+        "type": "string",
+        "minLength": 1
+      },
+      "allowedParts": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  },
+  "HardwareFrame": {
+    "type": "object",
+    "required": [
+      "context",
+      "viewRevision",
+      "lamps",
+      "disabled",
+      "a11ySummary"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "context": {
+        "type": "string",
+        "minLength": 1
+      },
+      "viewRevision": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "lamps": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/HardwareLamp"
+        }
+      },
+      "disabled": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/HardwareDisabledPart"
+        }
+      },
+      "legends": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/HardwareLegend"
+        }
+      },
+      "currentTier": {
+        "$ref": "#/$defs/HardwareTier"
+      },
+      "previewTier": {
+        "$ref": "#/$defs/HardwareTier"
+      },
+      "recommendedTier": {
+        "$ref": "#/$defs/HardwareTier",
+        "description": "Where the star stands on the knob's scale."
+      },
+      "sliderPosition": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 2,
+        "description": "Zero-based range detent: today, seven days, thirty days."
+      },
+      "a11ySummary": {
+        "type": "string"
+      },
+      "focus": {
+        "$ref": "#/$defs/HardwareFocus"
+      },
+      "inputLock": {
+        "$ref": "#/$defs/HardwareInputLock",
+        "description": "The page overlay owns input; only allowedParts can still handle hull actions."
+      },
+      "tour": {
+        "$ref": "#/$defs/HardwareTour",
+        "description": "Present while the tour is open. Disabled parts still describe the underlying controls."
+      }
+    }
+  }
+};

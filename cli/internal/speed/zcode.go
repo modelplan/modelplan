@@ -2,11 +2,14 @@ package speed
 
 import (
 	"database/sql"
+	"net/url"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // ZCode (Z.ai's coding agent, github.com/zai-org/ZCode) records one row per model call in
@@ -99,8 +102,15 @@ func readZCodeRows(db *sql.DB, predicate string, fields zcodeFields, args ...any
 	if hasColumns(db, "model_usage", "provider_id") {
 		provider = "mu.provider_id"
 	}
+	// Newer databases also record when the turn began, which can precede the first model call.
+	// Older schemas provide only the request's own start.
+	turnStart := "0"
+	if fields >= zcodeFolders && hasColumns(db, "model_usage", "turn_id") && hasColumns(db, "turn_usage", "session_id", "turn_id", "started_at") {
+		turnStart = `COALESCE((SELECT MIN(tu.started_at) FROM turn_usage tu
+			WHERE tu.session_id = mu.session_id AND tu.turn_id = mu.turn_id AND tu.started_at > 0), 0)`
+	}
 	q := `SELECT mu.rowid, CAST(mu.id AS TEXT), ` + session + `, COALESCE(mu.model_id, ''),
-		COALESCE(mu.started_at, 0), ` + end + `, COALESCE(mu.output_tokens, 0), ` + dir + `, ` + pid + `, ` + title + `, ` + strings.Join(timing, ",") + `, ` + strings.Join(kinds, ",") + `, ` + provider + `
+		COALESCE(mu.started_at, 0), ` + end + `, COALESCE(mu.output_tokens, 0), ` + dir + `, ` + pid + `, ` + title + `, ` + strings.Join(timing, ",") + `, ` + strings.Join(kinds, ",") + `, ` + provider + ", " + turnStart + `
 		FROM model_usage mu` + join + ` WHERE ` + predicate + ` ORDER BY mu.rowid LIMIT ` + itoa64(dbBatch)
 	rows, err := db.Query(q, args...)
 	if err != nil {
@@ -113,11 +123,12 @@ func readZCodeRows(db *sql.DB, predicate string, fields zcodeFields, args ...any
 		var id string
 		var recordedProvider sql.NullString
 		var input, read, write, reported sql.NullInt64
-		if rows.Scan(&r.rowid, &id, &r.session, &r.model, &r.start, &r.end, &r.out, &r.cwd, &r.np.ID, &r.np.Title, &r.firstAt, &r.ttftMs, &r.durMs, &input, &read, &write, &reported, &recordedProvider) != nil {
+		if rows.Scan(&r.rowid, &id, &r.session, &r.model, &r.start, &r.end, &r.out, &r.cwd, &r.np.ID, &r.np.Title, &r.firstAt, &r.ttftMs, &r.durMs, &input, &read, &write, &reported, &recordedProvider, &r.turnStart) != nil {
 			continue
 		}
 		r.timed = true
-		r.priceProvider = zcodePriceProvider(recordedProvider.String)
+		r.providerID = recordedProvider.String
+		r.priceProvider = zcodePriceProvider(r.providerID)
 		r.TokenKinds = zcodeKinds(nullCount(input), nullCount(read), nullCount(write))
 		if reported.Valid && reported.Int64 > 0 {
 			// ccusage 941de4c1: a residual in the recorded total never
@@ -148,6 +159,42 @@ func zcodePriceProvider(id string) string {
 	default:
 		return ""
 	}
+}
+
+// ZCodeStorefrontForURL maps ZCode's configured or recorded request endpoint to a storefront.
+func ZCodeStorefrontForURL(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return ""
+	}
+	host := strings.ToLower(u.Hostname())
+	switch {
+	case host == "open.bigmodel.cn" || strings.HasSuffix(host, ".bigmodel.cn"):
+		return "bigmodel-cn"
+	case host == "api.z.ai" || strings.HasSuffix(host, ".z.ai"):
+		return "global"
+	}
+	return ""
+}
+
+// A recorded provider takes precedence over the model prefix. Only requests
+// with neither can use the configuration cutoff for attribution.
+func zcodeRequestStorefront(providerID, modelID string) string {
+	if providerID == "" {
+		if prefix, _, qualified := strings.Cut(modelID, "/"); qualified {
+			providerID = prefix
+		}
+	}
+	if providerID == "" {
+		return ""
+	}
+	switch zcodePriceProvider(providerID) {
+	case "zai":
+		return "global"
+	case "zhipuai":
+		return "bigmodel-cn"
+	}
+	return "other"
 }
 
 // zcodeKinds: ZCode's input_tokens includes the cache counters, so the cache is taken out of
@@ -192,7 +239,7 @@ func ObserveZCode(cache, home string, in Ingest, now time.Time) error {
 func (l *PerfLedger) backfillZCodeEndpoints(path string, now time.Time) bool {
 	key := "zcode:" + fileKey(path)
 	cursor := l.Stores[key]
-	scope := sourceScope("zcode")
+	scope := toolid.LocalHistoryScope("zcode")
 	allowed, _, _, _ := l.admission.ScopeGrant(scope)
 	if !allowed || l.admission.CleanupPending(scope) || l.admission.CleanupPending("zai") || cursor.ZCodeSessionEndpoints || cursor.RowID == 0 || cursor.Anchor == "" ||
 		cursor.More || cursor.Unread || cursor.ResetRow != 0 || l.cleared.Newer {
@@ -336,7 +383,10 @@ func (l *PerfLedger) backfillSessionEndpoints(epoch *GrantEpoch, dayKey, model s
 
 // A backfill can extend a partially priced day, provided the reconstructed
 // day also contains the endpoint evidence already recorded for it.
+// The local hour is not compared: a slot saved before it was kept has none, and one saved in another time zone
+// names another.
 func zcodeSlotsCover(recovered, current []CostSlot) bool {
+	recovered, current = hourlessSlots(recovered), hourlessSlots(current)
 	for _, old := range current {
 		if !slices.ContainsFunc(recovered, func(s CostSlot) bool {
 			return s.At == old.At && s.Provider == old.Provider && s.Input >= old.Input &&

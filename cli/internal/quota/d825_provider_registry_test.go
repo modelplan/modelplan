@@ -2,6 +2,7 @@
 package quota
 
 import (
+	"encoding/json"
 	"os"
 	"strings"
 	"testing"
@@ -148,8 +149,8 @@ func TestD825_P1_CompiledProvidersAgreeWithTheRegistryBothWays(t *testing.T) {
 			t.Errorf("%s names adapter %q but no compiled provider declares it", id, d.Adapter)
 		}
 	}
-	if len(provided) != 5 {
-		t.Errorf("want the 5 routes of Claude, Copilot and Antigravity, got %d", len(provided))
+	if len(provided) != 6 {
+		t.Errorf("want the 6 routes of Claude, Copilot, Antigravity and Kiro, got %d", len(provided))
 	}
 }
 
@@ -231,5 +232,40 @@ func TestD825_P1_RegistryAcceptsOnlyAdapterOwnedRegistryRoutes(t *testing.T) {
 	other := newProviderRegistry(declaredRoutes)
 	if err := other.Register(synthProvider{"copilot", []contract.Route{{ID: "antigravity.hub", Permission: consent.ScopeAntigravityRuntimeUsage, Priority: 1, BudgetGroup: "g"}}}); err == nil {
 		t.Error("a route under another vendor's id prefix registered")
+	}
+}
+
+// The fidelity scenario table is also the source for the browser audit matrix.
+func TestProviderRegistryHasCockpitSurfaceFixtures(t *testing.T) {
+	body, err := os.ReadFile("../../../desktop/tests/cockpit/fidelity/provider-surfaces.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixtures []struct {
+		ID, Source, VendorKey, Name, Model, ModelName string
+	}
+	if err := json.Unmarshal(body, &fixtures); err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]bool{}
+	for _, f := range fixtures {
+		if f.ID == "" || f.Source == "" || f.VendorKey == "" || f.Name == "" || f.Model == "" || f.ModelName == "" {
+			t.Errorf("incomplete cockpit surface fixture: %+v", f)
+		}
+		if ids[f.ID] {
+			t.Errorf("duplicate cockpit surface fixture for %q", f.ID)
+		}
+		ids[f.ID] = true
+	}
+	reg := loadRouteRegistry(t)
+	for _, selection := range reg.Selections {
+		if !ids[selection.Provider] {
+			t.Errorf("provider %q needs a cockpit surface fixture in fidelity/provider-surfaces.json", selection.Provider)
+		}
+	}
+	for _, route := range reg.Routes {
+		if route.Adapter != "" && !ids[route.Adapter] {
+			t.Errorf("adapter %q for %s needs a cockpit surface fixture", route.Adapter, route.ID)
+		}
 	}
 }

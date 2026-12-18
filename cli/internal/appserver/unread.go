@@ -89,6 +89,22 @@ func (l *unreadLedger) snapshot(now time.Time) wire.UnreadState {
 	return state
 }
 
+// pending is what is left of a captured snapshot: the records that were neither acknowledged nor
+// expired since. A condition withdrawn since stays, because the rows captured with it still show it.
+func (l *unreadLedger) pending(captured *wire.UnreadState, now time.Time) *wire.UnreadState {
+	if captured == nil {
+		return nil
+	}
+	state := wire.UnreadState{Records: make([]wire.UnreadRecord, 0, len(captured.Records))}
+	for _, record := range captured.Records {
+		entry := l.entries[unreadKey{record.Source, record.SubscriptionRef, record.WindowID, record.Severity}]
+		if now.Before(record.ExpiresAt) && !(entry.acknowledged && entry.record.ID == record.ID) {
+			state.Records = append(state.Records, record)
+		}
+	}
+	return &state
+}
+
 func compareUnreadRecords(a, b wire.UnreadRecord) int {
 	if c := strings.Compare(a.Source, b.Source); c != 0 {
 		return c
@@ -177,6 +193,41 @@ func (s *Server) updateUnreadLocked(view View, now time.Time) bool {
 	return !reflect.DeepEqual(before, s.unread.snapshot(now))
 }
 
+// viewWithUnread reads the view a query answers from, together with the reminders of exactly that
+// view. refreshMu orders it with every other view read, so the ledger never goes back to an older view.
+// A reminder that this view changes is due to the subscriber as well, like an acknowledgement.
+func (s *Server) viewWithUnread(ctx context.Context) (View, *wire.UnreadState, error) {
+	if !s.clientCapabilities[CapabilityUnreadRecordsV1] {
+		v, err := s.backend.Get(ctx)
+		return v, nil, err
+	}
+	s.refreshMu.Lock()
+	defer s.refreshMu.Unlock()
+	v, err := s.backend.Get(ctx)
+	if err != nil {
+		return View{}, nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if v.Stamp != s.view.Stamp {
+		return View{}, nil, ProtocolError{wire.CodeConsentChanged}
+	}
+	now := time.Now()
+	if s.updateUnreadLocked(v, now) {
+		// A subscription can publish before the refresh. Install the full capture with
+		// its reminders and retain the last refreshed view for notification comparisons.
+		if s.viewBeforeQuery == nil {
+			previous := s.view
+			s.viewBeforeQuery = &previous
+		}
+		s.view, s.viewToken = v, nil
+		s.sequence++
+		s.rowsPending = s.subscribed
+		s.scheduleRefresh()
+	}
+	return v, s.unreadSnapshotLocked(now), nil
+}
+
 func (s *Server) unreadSnapshotLocked(now time.Time) *wire.UnreadState {
 	if !s.clientCapabilities[CapabilityUnreadRecordsV1] {
 		return nil
@@ -237,7 +288,7 @@ func (s *Server) dispatchUnreadAcknowledgement(r wire.Request) {
 			changed = s.unread.acknowledge(time.Now(), p.IDs)
 			if changed {
 				s.sequence++
-				s.rowsPending = s.subscribed
+				s.rowsPending, s.unreadAcknowledged = s.subscribed, s.subscribed
 			}
 			return nil
 		})

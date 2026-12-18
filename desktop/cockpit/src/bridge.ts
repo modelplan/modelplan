@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import {withinIdBound} from './caution-ack.js';
-import { definitions, type WireCockpitData } from '../generated/wire.js';
+import { definitions, type WireCockpitData, type WireText } from '../generated/wire.js';
+import { definitions as hardwareDefinitions, type HardwareFrame, type HardwareInput } from '../generated/hardware.js';
 import {websiteFields} from './website-link.js';
 import { conforms, exact, parseMessage, record } from './schema.js';
 import { cockpitMembers } from './members.js';
@@ -19,7 +20,7 @@ export type LiveAppearance = Appearance;
 export type Skin = 'graphite'|'grey';
 const validSkin=(value:unknown):boolean=>value===undefined||value==='graphite'||value==='grey';
 /** CKP-SHELL-50: `range` is the app's time range, sent with every shell (absent only from an older host: 7d). */
-export interface ShellState { readonly profile:'open'|'closed'; readonly attached:boolean; readonly forcedClosed:boolean; readonly tier:'tall'; readonly scope:string; readonly scopeRevision?:number; readonly range?:CockpitRange; readonly refreshing?:boolean; readonly busy?:boolean; readonly updateAvailable?:boolean }
+export interface ShellState { readonly profile:'open'|'closed'; readonly attached:boolean; readonly forcedClosed:boolean; readonly tier:'tall'; readonly scope:string; readonly scopeRevision?:number; readonly range?:CockpitRange; readonly refreshing?:boolean; readonly busy?:boolean; readonly updateAvailable?:boolean; readonly readersOffText?:WireText }
 export type PageAction = 'chooseSetup'|'openSettings'|'openSettingsSubscriptions'|'openSettingsRow'|'openSettingsUpdate'|'openHistory'|'close'|'detach'|'putBack'|'shutterToggle'|'scopeSelect'|'rangeSelect'|'openField'|'openWebsite'|'retryReadings'|'refreshMember'|'deckConsent'|'deckDetent'|'deckTape'|'teTourDone'|'teCheckUpdates'|'openReaderPermissions'|'glanceToDeck'|'glanceOpenMember'|'glanceEscape'|'glanceDismiss'|'glanceConsent';
 export interface Header extends Context { readonly version:2; readonly pageId:string; readonly requestId:string; readonly sequence:string }
 export type HostMessage = Header & (
@@ -35,6 +36,9 @@ export type HostMessage = Header & (
   {readonly type:'consentReview'; readonly tool:string} |
   {readonly type:'display'; readonly data:WireCockpitData} |
   {readonly type:'visibility'; readonly visible:boolean; readonly occluded:boolean; readonly key:boolean} |
+  /** P2-22 (TE native mode): one te-hardware v1 input, with the window state it was made in. No receipt of its own: every later
+   *  `hardwareFrame` names in `through` the last input the page took. */
+  {readonly type:'hardware'; readonly visible:boolean; readonly occluded:boolean; readonly key:boolean; readonly input:HardwareInput} |
   {readonly type:'tick'; readonly nowUnixMs:string; readonly reason:'deadline'|'show'|'wake'|'unlock'|'clockChange'} |
   {readonly type:'clear'} | {readonly type:'unload'} |
   /** Plugin columns (D293): the host's saved plugin choices (CockpitPluginPreferences). */
@@ -71,12 +75,14 @@ export interface CockpitView {
   fieldClosed?():void;
   /** D695 (TE Glance form): whether the Deck is open elsewhere (the top key then reads 到完整面板). */
   glance?(offersDeck:boolean):void;
+  /** P2-22: present only while the native shell draws the machine (te-hardware v1, skins/te/hardware.ts). */
+  readonly hardware?:{view(context:string,viewRevision:number):void;receive(input:HardwareInput):boolean}|undefined;
   /** #1756 (TE Deck): show the consent disclosure of this tool, replacing the current page or subscription. */
   consentReview?(tool:string):void;
   render(data:WireCockpitData,now:number):void;
   clear():void;
   nextDeadline():number|null;
-  tick(now:number):void;
+  tick(now:number, reason?: Extract<HostMessage, {type:'tick'}>['reason']):void;
   /** Review 11-24 #11: ends an expired history hold at once; every accepted host message calls it first, so no redraw or reveal shows held history past its end. */
   expire?(now:number):void;
   active(active:boolean,now?:number):void;
@@ -142,11 +148,13 @@ function message(raw:string,quarantined?:(data:unknown)=>boolean,refused?:(data:
   // D244: the saved member order is member keys only, at most 256, no repeats.
   const validOrder=(v:unknown):boolean=>Array.isArray(v)&&v.length>0&&v.length<=256&&v.every(k=>k!=='all'&&validScope(k))&&new Set(v).size===v.length;
   const shellFields = ['profile','attached','forcedClosed','tier','scope'];
-  const optionalShellFields = ['range','refreshing','busy','updateAvailable','scopeRevision'];
+  const optionalShellFields = ['range','refreshing','busy','updateAvailable','scopeRevision','readersOffText'];
   const validShell = (v:unknown):boolean => record(v) && exact(v, [...shellFields, ...optionalShellFields.filter(key => Object.hasOwn(v,key))]) &&
     (v.range===undefined || isCockpitRange(v.range)) &&
     (v.refreshing===undefined || typeof v.refreshing==='boolean') &&
     (v.busy===undefined || typeof v.busy==='boolean') &&
+    (v.readersOffText===undefined || (record(v.readersOffText) && exact(v.readersOffText,['en','zh']) &&
+      [v.readersOffText.en,v.readersOffText.zh].every(text=>typeof text==='string' && text.length>0 && text.length<=256))) &&
     (v.updateAvailable===undefined || typeof v.updateAvailable==='boolean') &&
     (v.scopeRevision===undefined || (typeof v.scopeRevision==='number' && Number.isSafeInteger(v.scopeRevision) && v.scopeRevision>0)) &&
     (v.profile==='open' || v.profile==='closed') && typeof v.attached==='boolean' &&
@@ -162,6 +170,7 @@ function message(raw:string,quarantined?:(data:unknown)=>boolean,refused?:(data:
     case 'select': if(!keys(['model'])||(m.model!==null&&!identity(m.model))) return no('select.fields'); break;
     case 'display': if(!keys(['data']))return no('display.keys');if(quarantined?.(m.data))return no('display.quarantined');if(!validData(m.data)){refused?.(m.data);return null;} break;
     case 'visibility': if(!keys(['visible','occluded','key'])||[m.visible,m.occluded,m.key].some(v=>typeof v!=='boolean')) return no('visibility.fields'); break;
+    case 'hardware': if(!keys(['visible','occluded','key','input'])||[m.visible,m.occluded,m.key].some(v=>typeof v!=='boolean')||!conforms(m.input,{$ref:'#/$defs/HardwareInput'},hardwareDefinitions)) return no('hardware.fields'); break;
     case 'tick': if(!keys(['nowUnixMs','reason'])||!timestamp(m.nowUnixMs)||!['deadline','show','wake','unlock','clockChange'].includes(m.reason as string)) return no('tick.fields'); break;
     case 'clear': case 'unload': if(!keys()) return no('clear.keys'); break;
     case 'plugins': if(!keys(['plugins'])||!parsePluginState(m.plugins)) return no('plugins.fields'); break;
@@ -187,6 +196,8 @@ export class CockpitBridge {
   private cleared=false;
   private loadRequestId:string|null=null;
   private outputSequence=0n;
+  /** P2-22: the last hardware input this page took, applied or refused. */
+  private hardwareThrough='0';
   private loaded=false;
   private ended=false;
   private visible=false;
@@ -230,9 +241,15 @@ export class CockpitBridge {
   ready():void {
     if(this.ended||this.domReady) return;
     this.domReady=true;
-    if(this.loaded&&this.loadRequestId) {this.emit('ready',this.loadRequestId,{appearanceVersion:2,capabilities:['appearanceUpdates','shellState','shellActions']});this.loadRequestId=null;}
+    if(this.loaded&&this.loadRequestId) {this.emit('ready',this.loadRequestId,{appearanceVersion:2,capabilities:['appearanceUpdates','shellState','shellActions']});this.loadRequestId=null;this.hardwareView();}
     this.syncActive();
   }
+  /** P2-22: the view hardware inputs must name and frames carry; CockpitBridgeState.hardwareView builds the same string. */
+  private hardwareView():void {
+    const c=this.context;if(c)this.view.hardware?.view(`${this.pageId}/${c.sessionId}/${c.generation}/${c.storeEpoch}`,Number(c.viewRevision));
+  }
+  /** P2-22: posts a frame of the native mode. The host shows it only if `through` covers every input it has sent. */
+  hardwareFrame(frame:HardwareFrame):void {if(!this.ended)this.emit('hardwareFrame',this.requestId(),{through:this.hardwareThrough,frame});}
   documentHidden(hidden:boolean):void {if(this.ended)return;this.hidden=hidden; this.syncActive();}
   clear(raw:string,source:BridgeSource):boolean {
     // No unvalidated convenience path: clear is the same bounded host message.
@@ -258,7 +275,7 @@ export class CockpitBridge {
       this.hiddenMembers=new Set(m.hiddenMembers??[]);
       try {this.view.restoreAcked?.(validAcked(m.ackedCautions)?m.ackedCautions:[]);this.view.restorePins?.(validAcked(m.pinnedModels)?m.pinnedModels:[]);this.view.configure(m.appearance,threshold(m.redBelow),m.showUsedPercent===true,m.showAllModels===true,m.memberOrder??[],m.hiddenMembers??[],effectiveYellowBelow(m.yellowBelow,effectiveRedBelow(m.redBelow)));this.view.shell(m.shell);this.view.skin?.(m.skin==='grey'?'grey':'graphite');} catch {this.unload();return this.no('load.view');}
       this.shellState=m.shell;this.syncActive();
-      if(this.domReady) {this.emit('ready',m.requestId,{appearanceVersion:2,capabilities:['appearanceUpdates','shellState','shellActions']});this.loadRequestId=null;}
+      if(this.domReady) {this.emit('ready',m.requestId,{appearanceVersion:2,capabilities:['appearanceUpdates','shellState','shellActions']});this.loadRequestId=null;this.hardwareView();}
       return true;
     }
     if(!this.context) return this.no('recv.noContext');
@@ -276,7 +293,7 @@ export class CockpitBridge {
       this.context={sessionId:m.sessionId,storeEpoch:m.storeEpoch,generation:m.generation,viewRevision:m.viewRevision};
       this.sequence=BigInt(m.sequence);
       if(this.retiredSessions.size>128||this.retiredEpochs.size>128) {this.unload();return this.no('clear.retired');}
-      this.emit('cleared',m.requestId); return true;
+      this.emit('cleared',m.requestId);this.hardwareView(); return true;
     }
     if(!same(m,this.context)) return this.no('recv.context');
     // An expired history hold ends in the response to any accepted message that is not itself a new display or tick. It runs
@@ -290,7 +307,7 @@ export class CockpitBridge {
         this.hiddenMembers=new Set(m.hiddenMembers??[]);this.scopeMembers=new Set([...this.allScopeMembers].filter(id=>!this.hiddenMembers.has(id)));
         this.sequence=BigInt(m.sequence);this.reportDeadline(m.requestId);return true;
       case 'shell': {
-        const shell:ShellState={profile:m.profile,attached:m.attached,forcedClosed:m.forcedClosed,tier:m.tier,scope:m.scope,...(m.range!==undefined?{range:m.range}:{}),...(m.refreshing!==undefined?{refreshing:m.refreshing}:{}),...(m.busy!==undefined?{busy:m.busy}:{}),...(m.updateAvailable!==undefined?{updateAvailable:m.updateAvailable}:{}),...(m.scopeRevision!==undefined?{scopeRevision:m.scopeRevision}:{})};
+        const shell:ShellState={profile:m.profile,attached:m.attached,forcedClosed:m.forcedClosed,tier:m.tier,scope:m.scope,...(m.range!==undefined?{range:m.range}:{}),...(m.refreshing!==undefined?{refreshing:m.refreshing}:{}),...(m.busy!==undefined?{busy:m.busy}:{}),...(m.updateAvailable!==undefined?{updateAvailable:m.updateAvailable}:{}),...(m.scopeRevision!==undefined?{scopeRevision:m.scopeRevision}:{}),...(m.readersOffText!==undefined?{readersOffText:m.readersOffText}:{})};
         try {this.view.shell(shell);} catch {return this.no('shell.view');}
         this.shellState=shell;this.sequence=BigInt(m.sequence);return true;
       }
@@ -326,15 +343,19 @@ export class CockpitBridge {
       case 'tick':
         if(!this.isVisible())return this.no(this.hidden?'tick.documentHidden':'tick.notVisible');
         if(!this.hasDisplay||this.cleared)return this.no('tick.noDisplay');
-        try {this.view.tick(Number(m.nowUnixMs));} catch {return this.no('tick.view');}
+        try {this.view.tick(Number(m.nowUnixMs), m.reason);} catch {return this.no('tick.view');}
         this.sequence=BigInt(m.sequence);this.reportDeadline(m.requestId);return true;
+      case 'hardware':
+        if(!this.view.hardware)return this.no('hardware.off');
+        // Consumed before it is applied: an input that is refused or fails half way can never be applied again.
+        this.sequence=BigInt(m.sequence);
+        // A visibility message that is replaced while it waits moves behind this input, which would then reach an inactive
+        // page and do nothing. So the input brings the state itself, and `through` moves only after it is in force.
+        if(m.visible!==this.visible||m.occluded!==this.occluded||m.key!==this.key)this.setVisibility(m);
+        this.hardwareThrough=m.sequence;
+        try {return this.view.hardware.receive(m.input)||this.no('hardware.refused');} catch {return this.no('hardware.view');}
       case 'visibility':
-        this.visible=m.visible;this.occluded=m.occluded;this.key=m.key;this.sequence=BigInt(m.sequence);
-        // The host already folds window visibility, miniaturisation and occlusion into this message. A prewarmed page's
-        // own visibilitychange event arrives later and can still report hidden, which made the show tick fail (G3-66).
-        // A host-visible window is therefore not a hidden document; the page's real event still follows and corrects it.
-        if(m.visible&&!m.occluded)this.hidden=false;
-        this.syncActive();return true;
+        this.sequence=BigInt(m.sequence);this.setVisibility(m);return true;
       case 'unload': this.sequence=BigInt(m.sequence);this.unload();return true;
       case 'plugins':
         // A host that sends its plugin state also accepts the page's plugin edits (pluginsEdit).
@@ -370,6 +391,14 @@ export class CockpitBridge {
   /** G3-56: the lamp was pressed; the host keeps the acknowledged identities across restarts. */
   private pendingAck:string[]|null=null;
   private pendingPins:string[]|null=null;
+  private setVisibility(state:{readonly visible:boolean;readonly occluded:boolean;readonly key:boolean}):void {
+    this.visible=state.visible;this.occluded=state.occluded;this.key=state.key;
+    // The host already folds window visibility, miniaturisation and occlusion into this message. A prewarmed page's
+    // own visibilitychange event arrives later and can still report hidden, which made the show tick fail (G3-66).
+    // A host-visible window is therefore not a hidden document; the page's real event still follows and corrects it.
+    if(state.visible&&!state.occluded)this.hidden=false;
+    this.syncActive();
+  }
   private syncActive():void {
     this.view.active(this.isActive(),this.clock());this.view.visible?.(this.isVisible());
     if(this.pendingAck&&this.isActive()) {const ids=this.pendingAck;this.pendingAck=null;this.emit('action',this.requestId(),{action:'cautionAck',ids});}
@@ -387,9 +416,10 @@ export class CockpitBridge {
     if(!this.isActive()) {this.pendingAck=ids;return false;}
     this.pendingAck=null;this.emit('action',this.requestId(),{action:'cautionAck',ids});return true;
   }
-  reportReminderUnread(unread: boolean): boolean {
-    if (!this.isVisible() || this.cleared) return false;
-    this.emit('action', this.requestId(), { action: 'teReminderUnread', key: unread ? 'yes' : 'no' });
+  acknowledgeUnread(ids: string[]): boolean {
+    if (!this.isActive() || !this.hasDisplay || this.cleared || !ids.length || ids.length > 128 ||
+        new Set(ids).size !== ids.length || ids.some(id => id.length !== 32 || !/^[a-f0-9]{32}$/.test(id))) return false;
+    this.emit('action', this.requestId(), { action: 'unreadAck', ids });
     return true;
   }
   /** b8-owner-55: the tools the host last named as detected (`detected`); `openSettingsRow` may name only these. */

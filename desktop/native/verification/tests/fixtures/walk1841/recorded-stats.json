@@ -1,0 +1,86 @@
+{
+ "en-quota": {
+  "table": {
+   "colours": 33,
+   "dominantShare": 0.7767
+  }
+ },
+ "en-usage": {
+  "table": {
+   "colours": 34,
+   "dominantShare": 0.7872
+  }
+ },
+ "en-models": {
+  "table": {
+   "colours": 46,
+   "dominantShare": 0.7719
+  }
+ },
+ "en-where": {
+  "table": {
+   "colours": 29,
+   "dominantShare": 0.8266
+  },
+  "text": {
+   "colours": 18,
+   "dominantShare": 0.6332
+  }
+ },
+ "enblack-quota": {
+  "table": {
+   "colours": 32,
+   "dominantShare": 0.9296
+  }
+ },
+ "enblack-usage": {
+  "table": {
+   "colours": 33,
+   "dominantShare": 0.9426
+  }
+ },
+ "enblack-models": {
+  "table": {
+   "colours": 45,
+   "dominantShare": 0.92
+  }
+ },
+ "enblack-where": {
+  "table": {
+   "colours": 30,
+   "dominantShare": 0.9807
+  },
+  "text": {
+   "colours": 18,
+   "dominantShare": 0.6486
+  }
+ },
+ "syn-quota": {
+  "table": {
+   "colours": 33,
+   "dominantShare": 0.7403
+  }
+ },
+ "syn-usage": {
+  "table": {
+   "colours": 32,
+   "dominantShare": 0.7701
+  }
+ },
+ "syn-models": {
+  "table": {
+   "colours": 29,
+   "dominantShare": 0.8202
+  }
+ },
+ "syn-where": {
+  "table": {
+   "colours": 29,
+   "dominantShare": 0.8266
+  },
+  "text": {
+   "colours": 18,
+   "dominantShare": 0.6332
+  }
+ }
+}

@@ -17,24 +17,27 @@
 //      attribution is recomputed from GitHub on every pass. With TRAIN_REVERT=on a proved culprit without a recorded
 //      revert PR is emitted as a revert plan on every pass (macrevb-1544-5); scripts/train/revert.mjs re-verifies it and is
 //      idempotent: it finds and records an existing revert PR (by its branch) instead of opening another.
-//   5. A rerun can replace the pending train of a newer commit (one concurrency group): when no train is queued or
-//      running and main's head has none, one train is dispatched on main.
+//   5. A rerun can replace the pending train of a newer commit (one concurrency group). If the train at the tip of
+//      main was cancelled and the group is idle, rerun its original push to preserve the event and actor for Mac admission.
 //   Switches (CR-1796709538): TRAIN_RED_INCIDENT=on runs this pass at all (unset: nothing, today's behaviour);
-//   TRAIN_REVERT=on additionally emits revert plans. Both stay off until macrevb-1544-1 and -7 (follow-ups) land.
+//   TRAIN_REVERT=on additionally emits revert plans. The three pre-activation follow-ups have landed: macrevb-1544-1 (named
+//   checkout and runner preparation steps are infrastructure), -7 (a failed-jobs-only retry that succeeds carries the earlier
+//   attempts' passing legs: the SHA passes, no incident) and -8 (the rerun is requested only for the newest run at the SHA).
+//   The switches themselves stay off until the owner turns them on: TRAIN_RED_INCIDENT first, TRAIN_REVERT after its token.
 //   node scripts/train/red.mjs [--dry-run]   GITHUB_TOKEN (actions: write, issues: write), GITHUB_REPOSITORY,
 //                                            TRAIN_RED_INCIDENT, TRAIN_REVERT, GITHUB_OUTPUT (revert=<plan json>)
 import { appendFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { client } from "../merge-gates/github.mjs";
-import { POLICY, evaluateSha, latestPerSha, readGreen, gitTools, judgeTrain } from "./train.mjs";
+import { POLICY, evaluateSha, latestPerSha, readGreen, gitTools, judgeTrain, earlierAttemptJobs } from "./train.mjs";
 
 export const LABEL = "train-red";
 export const INERT = Object.freeze([/^docs\//, /^[^/]+\.md$/]);
 const STATE_RE = /<!-- train-red-state (.*?) -->/s;
 const BS = String.fromCharCode(92);
 export const REVERT_BRANCH = (pr, sha) => "train-revert/pr-" + pr + "-" + sha.slice(0, 12);
-// The owner legs only (the hosted legs have their own push runs and owners).
-export const RED_POLICY = Object.freeze({ ...POLICY, hostedMain: false });
+// Owner legs and the shared Mac checks. Independently routed hosted jobs have their own report.
+export const RED_POLICY = Object.freeze({ ...POLICY, hostedMain: false, sharedMain: true });
 export const WORKFLOW_API = "/actions/workflows/" + POLICY.workflow.split("/").pop();
 
 export const inert = (path) => INERT.some((re) => re.test(path));
@@ -45,8 +48,14 @@ export const isTrainRevert = (c) => String(c.branch ?? "").startsWith("train-rev
 // GitHub's own steps, every action step ("Run owner/action@ref"), the owner-Mac admission and Xcode selection steps and
 // any step named "Infrastructure..." (trusted-mac.yml) count as setup. A job without a recorded failed step has no
 // product evidence either.
+// macrevb-1544-1: also the named steps of the pinned trusted-mac.yml that prepare the runner before any product test: the
+// named checkout of main's build-seed script (an action step with a name of its own is not "Run owner/action@ref"), the
+// fetch of main, the scratch path, the GUI-Mac refusal, the hosted Xcode requirement and the seed warm-up.
+// The named GUI artifact uploads are also action steps. Their transport errors cannot prove a product failure.
 export const SETUP_STEPS = Object.freeze([/^Set up job$/, /^Complete job$/, /^Post /, /^Run [\w.-]+\/[\w./-]+@/, /^Run actions\//,
-  /^Infrastructure\b/i, /owner Macs only/i, /^Select Xcode\b/, /^Record OS\b/]);
+  /^Infrastructure\b/i, /owner Macs only/i, /^Select Xcode\b/, /^Record OS\b/,
+  /^Check out\b/i, /^Checkout\b/i, /^Fetch main\b/, /^One scratch path\b/, /^Refuse the GUI Mac\b/, /^Require Xcode\b/, /^Warm the builds\b/,
+  /^Keep the GUI leg test log$/, /^Archive offscreen Dock visual probes$/]);
 export function failingStep(job) {
   const steps = Array.isArray(job?.steps) ? [...job.steps].sort((a, b) => (a.number ?? 0) - (b.number ?? 0)) : [];
   return steps.find((s) => s.conclusion === "failure")?.name ?? null;
@@ -59,6 +68,9 @@ export function evidence(verdict, jobs, earlier = null) {
   for (const f of verdict.failed) {
     if (f.cls === "missing" && earlier && earlier.legs.some((l) => l.key === f.key && l.conclusion === "success") && !earlier.failed.some((e) => e.key === f.key)) continue;
     if (f.cls !== "product") { out.push({ ...f, cls: f.cls === "not-acquired" ? "infrastructure" : f.cls, step: null }); continue; }
+    // The Jobs API has one outcome for the whole composite, including checkout,
+    // setup and uploads. Name the check, but require finer evidence for a revert.
+    if (f.shared) { out.push({ ...f, cls: "infrastructure" }); continue; }
     const row = verdict.legs.find((l) => l.key === f.key);
     const step = failingStep((jobs ?? []).find((j) => row?.id != null && j.id === row.id));
     if (!step) out.push({ ...f, cls: "infrastructure", step: null, why: f.why + "; no failed step recorded" });
@@ -224,7 +236,7 @@ export async function verifyRange(gh, range) {
 export async function judgeAttempt(gh, run, sha, n) {
   const jobs = await gh.all("/actions/runs/" + run.id + "/attempts/" + n + "/jobs", "jobs", 1000);
   const attempt = { ...run, run_attempt: n };
-  const verdict = await judgeTrain(gh, { run: attempt, jobs, sha, policy: RED_POLICY });
+  const verdict = await judgeTrain(gh, { run: attempt, jobs, sha, policy: RED_POLICY, carried: await earlierAttemptJobs(gh, attempt) });
   return { verdict, jobs };
 }
 // Everything an attribution of the train run at red rests on, read fresh from GitHub and git.
@@ -245,17 +257,18 @@ export async function latestRunAt(gh, sha) {
 
 // One pass. Returns the revert plan to hand to the revert job (or null).
 export async function runRed({ gh, tools, incidentOn = false, revertOn, dryRun = false, readRange = rangeOf, now = () => new Date().toISOString(), repo = "modelplan/modelplan", say = () => {} }) {
-  // CR-1796709538: TRAIN_RED_INCIDENT (default off) gates every write of this pass: reruns, incidents, closes, dispatches.
+  // CR-1796709538: TRAIN_RED_INCIDENT (default off) gates every write of this pass: reruns, incidents and closes.
   if (!incidentOn) { say({ off: "TRAIN_RED_INCIDENT is not on: no rerun, no incident" }); return null; }
   const green = await readGreen(gh);
   if (!green) { say({ green: null, note: "no green yet: nothing to attribute" }); return null; }
   const runs = latestPerSha(await gh.all(WORKFLOW_API + "/runs?branch=main", "workflow_runs", 100));
+  const commits = tools.firstParent("HEAD", POLICY.window);
   const records = [];
   const cache = new Map();
-  for (const sha of tools.firstParent("HEAD", POLICY.window)) {
+  for (const sha of commits) {
     if (sha === green) break;
     const run = runs.get(sha);
-    if (!run) continue;
+    if (!run || (run.status === "completed" && run.conclusion === "cancelled")) continue;
     records.push(run.status === "completed" ? await evaluateSha({ gh, git: tools, sha, run, policy: RED_POLICY, cache })
       : { sha, train: { state: "pending", run: run.id, status: run.status } });
   }
@@ -266,13 +279,14 @@ export async function runRed({ gh, tools, incidentOn = false, revertOn, dryRun =
   if (dryRun) return null;
   let reran = false;
   if (p.rerun) {
-    // macrevb-1544-4: the waiting slot is read again just before the request; a train that started waiting since the
-    // first read keeps it, and the rerun follows on a later pass. The run itself must still be the judged attempt.
+    // Check the exact SHA first, then read the branch-wide waiting slot immediately before the write.
+    const exact = await latestRunAt(gh, p.rerunSha);
     const fresh = await gh.all(WORKFLOW_API + "/runs?branch=main", "workflow_runs", 100);
+    const newest = latestPerSha(fresh).get(p.rerunSha) ?? exact;
+    const sameAttempt = (r) => r?.id === p.rerun && r.status === "completed" && r.run_attempt === p.rerunAttempt;
     const waiting = fresh.filter((r) => WAITING.has(r.status));
-    const self = fresh.find((r) => r.id === p.rerun) ?? null;
     if (waiting.length) say({ deferred: p.rerun, why: "train " + waiting.map((r) => r.id).join(", ") + " is waiting in the concurrency group" });
-    else if (self && (self.status !== "completed" || self.run_attempt !== p.rerunAttempt)) say({ deferred: p.rerun, why: "run " + p.rerun + " changed since it was judged" });
+    else if (!sameAttempt(exact) || !sameAttempt(newest)) say({ deferred: p.rerun, why: "run " + p.rerun + " is no longer the newest completed run at " + p.rerunSha.slice(0, 12) });
     else { await gh.post("/actions/runs/" + p.rerun + "/rerun-failed-jobs", {}); reran = true; say({ reran: p.rerun }); }
   }
   let out = null;
@@ -296,13 +310,18 @@ export async function runRed({ gh, tools, incidentOn = false, revertOn, dryRun =
     await gh.post("/issues/" + c.number + "/comments", { body: c.why + ". Closing." });
     await gh.patch("/issues/" + c.number, { state: "closed", state_reason: "completed" });
   }
-  // A rerun may have replaced the pending train of a newer commit: make sure main's head gets one. Not while this pass
-  // has just queued a rerun (a dispatch would replace it).
-  const head = tools.firstParent("HEAD", 1)[0];
+  // Cancellation recovery reruns the whole push, including when no job started. A rerun already queued by this pass
+  // owns the pending slot. Check the live main ref last because the checkout can lag even when no newer run is listed.
+  const head = commits[0];
   const headRun = runs.get(head);
-  if (!reran && (!headRun || (headRun.status === "completed" && headRun.conclusion === "cancelled"))) {
-    const busy = (await gh.all(WORKFLOW_API + "/runs?branch=main", "workflow_runs", 100)).filter((r) => r.status !== "completed");
-    if (!busy.length) { await gh.post(WORKFLOW_API + "/dispatches", { ref: "main" }); say({ dispatched: "main", head }); }
+  if (!reran && headRun?.event === "push" && headRun.status === "completed" && headRun.conclusion === "cancelled") {
+    const fresh = await gh.all(WORKFLOW_API + "/runs?branch=main", "workflow_runs", 100);
+    const newest = latestPerSha(fresh).get(head);
+    if (newest?.id === headRun.id && newest.run_attempt === headRun.run_attempt && newest.conclusion === "cancelled" &&
+        fresh.every((r) => r.status === "completed") && (await gh.get("/git/ref/heads/main"))?.object?.sha === head) {
+      await gh.post("/actions/runs/" + headRun.id + "/rerun", {});
+      say({ reran: headRun.id, head });
+    }
   }
   return out;
 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-import { teEdgeWords, teTapeWeekdayWidth, teTapeWords } from '../../strings/te/quota.js';
+import { escapeHTML, nameHTML } from './label.js';
+import { teEdgeWords, teEventMonthDay, teTapeWeekdayWidth, teTapeWords } from '../../strings/te/quota.js';
 import { effectiveAt } from '../../calendar-data.js';
 import { withoutConfirmedAnnouncements } from '../../reset-events.js';
 import type { CockpitRange } from '../../range.js';
@@ -8,10 +9,23 @@ import { canUseQuotaReading, glanceReadingCurrent, planWide, type QuotaRow, type
 
 export const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
+
+/** D759: round forecasts down. Compare local calendar days so DST cannot move the weekday cutoff. */
+export function tapeEventTime(locale: 'en' | 'zh-CN', at: number, now: number, estimated = false) {
+  if (estimated) at = Math.floor(at / (HOUR / 4)) * (HOUR / 4);
+  const date = new Date(at);
+  const clock = date.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const localDay = (d: Date) => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+  const days = (localDay(date) - localDay(new Date(now))) / DAY;
+  if (days === 0) return { text: clock, dated: false };
+  const day = Math.abs(days) <= 6 ? date.toLocaleDateString(locale, { weekday: 'short' }) :
+    teEventMonthDay[locale](date);
+  return { text: day + ' ' + clock, dated: true };
+}
+
 export const tapeSpan = (range: CockpitRange) => range === 'today' ? DAY : range === '7d' ? 7 * DAY : 30 * DAY;
 export const tapeStep = (range: CockpitRange) => range === 'today' ? HOUR : range === '7d' ? 3 * HOUR : DAY;
-export const escapeHTML = (value: unknown) => String(value ?? '').replace(/[&<>"']/g, char =>
-  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char] ?? char);
+export { escapeHTML } from './label.js';
 
 function unavailable(window: QuotaWindow, at: number, now: number): boolean {
   return !window.full && (at < recovery(window, now)) && (window.remaining === 0 || (window.runOut !== null && at >= window.runOut));
@@ -74,7 +88,7 @@ function monthTrack(windows: QuotaWindow[], markerWindow: QuotaWindow | undefine
       stroke-dasharray="2 2" pointer-events="all" data-tip="${escapeHTML(unavailableTip)}"/>`;
   };
   const mark = (at: number, measured: boolean) => `<line class="te-tape-reset" x1="${x(at)}" x2="${x(at)}" y1="8" y2="10.5"
-      data-tip="${escapeHTML(resetTip(at, measured))}"/>`;
+      data-tip="${escapeHTML(resetTip(at, measured))}"${measured ? ` data-tape-event="${at}"` : ''}/>`;
   let bits = band(now, end, metered);
   if (markerWindow && !metered) {
     let availableFrom = now;
@@ -102,36 +116,44 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
   const review = (key: keyof typeof teTapeWords.en) => teTapeWords[locale][key];
   const span = tapeSpan(range), end = now + span, month = range === '30d' && !compactMark;
   const x = (at: number) => (Math.max(0, Math.min(1, (at - now) / span)) * 100).toFixed(3) + '%';
-  const stamp = (at: number) => new Date(at).toLocaleString(locale, { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
-  const tick = (at: number) => `<span data-role="tape-day" data-tape-left="${x(at)}">${escapeHTML(new Date(at)
-    .toLocaleDateString(locale, compactMark && range === '30d' ? { month: 'numeric', day: 'numeric' } :
-      { weekday: compactMark ? 'short' : teTapeWeekdayWidth[locale] }))}</span>`;
-  const firstTick = new Date(now);
-  // D24 bandHeader19 labels the middle of each following local day.
-  firstTick.setHours(range === '7d' ? 36 : 24, 0, 0, 0);
-  const ticks = [`<span data-role="tape-day" data-tape-left="0%">${compactMark ? review("now") : range === 'today' ? review("today") :
-    range === '7d' ? review("sevenDays") : locale === 'en' ? '30d' : review("thirtyDays")}</span>`];
+  const eventStamp = (at: number) => tapeEventTime(locale, at, now).text;
+  const tick = (at: number, label: string) =>
+    `<span data-role="tape-day" data-tape-left="${x(at)}">${escapeHTML(label)}</span>`;
+  const weekday = (date: Date) => date.toLocaleDateString(locale, { weekday: compactMark ? 'short' : teTapeWeekdayWidth[locale] });
+  const date = new Date(now);
+  date.setHours(0, 0, 0, 0);
+  const lastTick = compactMark ? end : end - span * 14 / 338;
+  const ticks: string[] = [];
   if (range === 'today') {
-    for (let i = 1; i < 4; i++) ticks.push(`<span data-role="tape-day" data-tape-left="${25 * i}%">${escapeHTML(new Date(now + i * 6 * HOUR)
-      .toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hour12: false }))}</span>`);
+    while (date.getTime() < now) date.setHours(date.getHours() + 6);
+    for (; date.getTime() <= lastTick; date.setHours(date.getHours() + 6)) {
+      const label = date.getHours() === 0 ? weekday(date) :
+        date.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+      ticks.push(tick(date.getTime(), label));
+    }
   } else if (month) {
-    // D24 bandHeader19 uses four seven-day ticks at 168, 336, 504 and 672 hours.
-    for (let week = 1; week <= 4; week++) {
-      const date = new Date(now);
-      date.setDate(date.getDate() + week * 7);
-      ticks.push(`<span data-role="tape-day" data-tape-left="${x(now + week * 7 * DAY)}">${date.getMonth() + 1}/${date.getDate()}</span>`);
+    ticks.push(tick(now, locale === 'en' ? '30d' : review('thirtyDays')));
+    date.setDate(date.getDate() + (8 - date.getDay()) % 7);
+    if (date.getTime() <= now) date.setDate(date.getDate() + 7);
+    for (; date.getTime() <= lastTick; date.setDate(date.getDate() + 7)) {
+      const day = String(date.getDate()).padStart(2, '0');
+      ticks.push(tick(date.getTime(), `${date.getMonth() + 1}/${day}`));
     }
   } else {
-    for (const date = firstTick; date.getTime() < end; date.setDate(date.getDate() + 1)) ticks.push(tick(date.getTime()));
+    ticks.push(tick(now, compactMark ? review('now') : review('sevenDays')));
+    date.setHours(compactMark ? 36 : 24);
+    for (; date.getTime() < lastTick; date.setDate(date.getDate() + 1)) ticks.push(tick(date.getTime(), weekday(date)));
   }
   const item = (kind: string, title: string, from: number, to?: number) =>
-    `<span class="te-tape-${kind}" data-tip="${escapeHTML(title)}" data-tape-left="${x(from)}"${to === undefined ? '' : ` data-tape-right="${100 - parseFloat(x(to))}%"`}></span>`;
+    `<span class="te-tape-${kind}" data-tip="${escapeHTML(title)}" data-tape-left="${x(from)}"${
+      to === undefined ? (kind === 'reset' && !compactMark ? ` data-tape-event="${from}"` : '') :
+        ` data-tape-right="${100 - parseFloat(x(to))}%"`}></span>`;
   const announcements = withoutConfirmedAnnouncements(data.details?.resetEvents ?? []);
   const selectedWindows = compactMark ? selected?.windows.slice(0, 3) :
     selected?.windows.filter(window => !month || (window.wire.durationSeconds ?? Infinity) >= DAY / 1000);
   const lanes = (selected && selectedWindows ? selectedWindows.map(window => ({ row: selected, label: local(window.wire.label), windows: [window] })) :
     rows.map(row => ({ row, label: local(row.row.name), windows: row.windows.filter(planWide) })));
-  if (month && selected && !selected.windows.length) lanes.push({ row: selected, label: local(selected.row.name), windows: [] });
+  if (month && selected && !selectedWindows?.length) lanes.push({ row: selected, label: local(selected.row.name), windows: [] });
   const html = lanes.map(({ row, label, windows }, index) => {
     const usable = !row.failed && !row.consent && windows.some(window => window.remaining !== null);
     const compactCurrent = !compactMark || glanceReadingCurrent(row, now);
@@ -157,11 +179,12 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
     }).join('');
     const resets = !month && usable ? [...new Set(windows.filter(window => window.remaining !== null).map(window => window.reset))]
       .filter(at => at > now && at < end).map(at => item(compactMark && !compactCurrent ? 'retained-reset' : 'reset',
-        label + ' · ' + review("tapeRecovery") + ' ' + stamp(at), at)).join('') : '';
+        label + ' · ' + review("tapeRecovery") + ' ' + eventStamp(at), at)).join('') : '';
     const peaks = month || !row.account || row.consent || !compactCurrent ? '' : (data.details?.peaks ?? []).filter(peak => peak.rowId === row.row.id && peak.status === 'confirmed')
       .map(peak => [Date.parse(peak.startsAt), peak.endsAt ? Date.parse(peak.endsAt) : end])
       .filter(([from, to]) => from < end && to > now && from < to)
-      .map(([from, to]) => item('peak', label + ' · ' + review("tapePeak") + ' ' + stamp(from), from, to)).join('');
+      .map(([from, to]) => item('peak', label + ' · ' + review("tapePeak") + ' ' + new Date(from).toLocaleString(locale,
+        { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false }), from, to)).join('');
     const notices = !row.account || row.consent || !compactCurrent || row.account.kind === 'api' ? [] :
       announcements.filter(event => event.rowId === row.row.id && Date.parse(event.expiresAt) > now &&
         (!compactMark || event.kind !== 'reset_credit') &&
@@ -175,21 +198,21 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
       event.status === 'announced' && event.kind === 'direct_reset' && event.schedule?.precision === 'deadline').map(({ at }) => at)) : Infinity;
     const monthBands = month ? monthTrack(windows, monthlyWindow, metered && canUseQuotaReading(row, now), now, end, earlyReset,
       label + ' · ' + review('tapeAvailable'), label + ' · ' + review(monthlyWindow ? 'tapeUnavailable' : 'tapeNoReading'),
-      (at, measured) => label + ' · ' + review(measured ? 'tapeRecovery' : 'tapeProjectedRecovery') + ' ' + stamp(at)) : '';
+      (at, measured) => label + ' · ' + review(measured ? 'tapeRecovery' : 'tapeProjectedRecovery') + ' ' + eventStamp(at)) : '';
     const showNotices = !selected || (month ? monthlyWindow?.wire.role === 'weekly' : index === 0);
     const marks = showNotices ? notices.map(({ event, at }) => {
       const official = event.source.links?.find(link => link.type === 'official')?.url;
       const source = event.confirmedAtBasis === 'observed' ? review('tapeObserved') : official ? review('tapeOfficial') : review('tapePublication');
-      const detail = label + ' · ' + stamp(at) + ' · ' + review('tapeReset') + ' · ' + source + (official ? ' · ' + official : '');
+      const detail = label + ' · ' + eventStamp(at) + ' · ' + review('tapeReset') + ' · ' + source + (official ? ' · ' + official : '');
       if (compactMark) return item(event.status === 'confirmed' ? 'glance-confirmed' : 'glance-announced', detail, at);
       const diamond = month ? '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1l5 5-5 5-5-5z"/></svg>' : '';
       return `<button type="button" class="te-tape-announced" data-act="tape-note" data-tip="${escapeHTML(detail)}"
-        aria-label="${escapeHTML(detail)}" data-tape-left="${x(at)}">${diamond}</button>`;
+        aria-label="${escapeHTML(detail)}" data-tape-left="${x(at)}" data-tape-event="${at}">${diamond}</button>`;
     }).join('') : '';
     const gapBand = gap?.row === row && (!selected || windows.includes(gap.window)) ?
       item('gap', label + ' · ' + teEdgeWords[locale].gap, now, gap.window.reset) : '';
     const laneName = compactMark && !selected ? compactMark(row) : escapeHTML(label);
-    return `<div class="te-tape-lane" data-role="tape-lane"${compactMark ? ` role="group" aria-label="${escapeHTML(label)}"` : ''}><span title="${escapeHTML(label)}">${laneName}</span>
+    return `<div class="te-tape-lane" data-role="tape-lane"${compactMark ? ` role="group" aria-label="${escapeHTML(label)}"` : ''}>${compactMark ? `<span title="${escapeHTML(label)}">${laneName}</span>` : nameHTML(label)}
       <div class="te-tape-track">${monthBands}${bands}${peaks}${gapBand}${resets}${marks}</div></div>`;
   }).join('');
   if (!html) return '';

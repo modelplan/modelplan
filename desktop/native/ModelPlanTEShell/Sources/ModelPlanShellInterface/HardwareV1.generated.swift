@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/te-hardware/v1/hardware.schema.json. Do not edit.
-// Schema SHA-256: 40041483de049c0b20b6a57ee5f4c19a4da8fee3dfd4677702ec9a46f020fb2d
+// Schema SHA-256: a5ffe609f6e0be039a834bd3877b4c765600e20dc96ca4ff1d194785253613f3
 
 import Foundation
 
@@ -241,6 +241,16 @@ public struct HardwareFocusChanged: Codable, Equatable, Sendable {
   }
 }
 
+public struct HardwareLockedKeyHint: Codable, Equatable, Sendable {
+  public let partId: String
+
+  public init(
+    partId: String
+  ) {
+    self.partId = partId
+  }
+}
+
 public enum HardwareInputEvent: Codable, Equatable, Sendable {
   case commit(HardwareCommit)
   case cancel(HardwareCancel)
@@ -253,9 +263,10 @@ public enum HardwareInputEvent: Codable, Equatable, Sendable {
   case slider(HardwareSlider)
   case key(HardwareKey)
   case focusChanged(HardwareFocusChanged)
+  case lockedKeyHint(HardwareLockedKeyHint)
 
   private enum CodingKeys: String, CodingKey { case kind }
-  private enum Kind: String, Codable { case commit, cancel, knobStep, knobDrag, knobScroll, knobHold, knobPreviewExit, knobEndStop, slider, key, focusChanged }
+  private enum Kind: String, Codable { case commit, cancel, knobStep, knobDrag, knobScroll, knobHold, knobPreviewExit, knobEndStop, slider, key, focusChanged, lockedKeyHint }
 
   public init(from decoder: Decoder) throws {
     let fields = try decoder.container(keyedBy: CodingKeys.self)
@@ -271,6 +282,7 @@ public enum HardwareInputEvent: Codable, Equatable, Sendable {
     case .slider: self = .slider(try HardwareSlider(from: decoder))
     case .key: self = .key(try HardwareKey(from: decoder))
     case .focusChanged: self = .focusChanged(try HardwareFocusChanged(from: decoder))
+    case .lockedKeyHint: self = .lockedKeyHint(try HardwareLockedKeyHint(from: decoder))
     }
   }
 
@@ -309,6 +321,9 @@ public enum HardwareInputEvent: Codable, Equatable, Sendable {
       try payload.encode(to: encoder)
     case let .focusChanged(payload):
       try fields.encode(Kind.focusChanged, forKey: .kind)
+      try payload.encode(to: encoder)
+    case let .lockedKeyHint(payload):
+      try fields.encode(Kind.lockedKeyHint, forKey: .kind)
       try payload.encode(to: encoder)
     }
   }
@@ -394,6 +409,31 @@ public struct HardwareDisabledPart: Codable, Equatable, Sendable {
   }
 }
 
+public struct HardwareLegend: Codable, Equatable, Sendable {
+  public let partId: String
+  public let text: String?
+  public let detail: String?
+  public let icon: String?
+  public let recommended: Bool?
+  public let dimmed: Bool?
+
+  public init(
+    partId: String,
+    text: String? = nil,
+    detail: String? = nil,
+    icon: String? = nil,
+    recommended: Bool? = nil,
+    dimmed: Bool? = nil
+  ) {
+    self.partId = partId
+    self.text = text
+    self.detail = detail
+    self.icon = icon
+    self.recommended = recommended
+    self.dimmed = dimmed
+  }
+}
+
 public struct HardwareInput: Codable, Equatable, Sendable {
   public let context: String
   public let viewRevision: Int
@@ -410,36 +450,99 @@ public struct HardwareInput: Codable, Equatable, Sendable {
   }
 }
 
+public struct HardwareTourRect: Codable, Equatable, Sendable {
+  public let x: Int
+  public let y: Int
+  public let width: Int
+  public let height: Int
+
+  public init(
+    x: Int,
+    y: Int,
+    width: Int,
+    height: Int
+  ) {
+    self.x = x
+    self.y = y
+    self.width = width
+    self.height = height
+  }
+}
+
+public struct HardwareTour: Codable, Equatable, Sendable {
+  public let step: Int
+  public let rect: HardwareTourRect
+  public let lockReason: String
+  public let lockedParts: [String]
+
+  public init(
+    step: Int,
+    rect: HardwareTourRect,
+    lockReason: String,
+    lockedParts: [String]
+  ) {
+    self.step = step
+    self.rect = rect
+    self.lockReason = lockReason
+    self.lockedParts = lockedParts
+  }
+}
+
+public struct HardwareInputLock: Codable, Equatable, Sendable {
+  public let reason: String
+  public let allowedParts: [String]?
+
+  public init(
+    reason: String,
+    allowedParts: [String]? = nil
+  ) {
+    self.reason = reason
+    self.allowedParts = allowedParts
+  }
+}
+
 public struct HardwareFrame: Codable, Equatable, Sendable {
   public let context: String
   public let viewRevision: Int
   public let lamps: [HardwareLamp]
   public let disabled: [HardwareDisabledPart]
+  public let legends: [HardwareLegend]?
   public let currentTier: HardwareTier?
   public let previewTier: HardwareTier?
+  public let recommendedTier: HardwareTier?
   public let sliderPosition: Int?
   public let a11ySummary: String
   public let focus: HardwareFocus?
+  public let inputLock: HardwareInputLock?
+  public let tour: HardwareTour?
 
   public init(
     context: String,
     viewRevision: Int,
     lamps: [HardwareLamp],
     disabled: [HardwareDisabledPart],
+    legends: [HardwareLegend]? = nil,
     currentTier: HardwareTier? = nil,
     previewTier: HardwareTier? = nil,
+    recommendedTier: HardwareTier? = nil,
     sliderPosition: Int? = nil,
     a11ySummary: String,
-    focus: HardwareFocus? = nil
+    focus: HardwareFocus? = nil,
+    inputLock: HardwareInputLock? = nil,
+    tour: HardwareTour? = nil
   ) {
     self.context = context
     self.viewRevision = viewRevision
     self.lamps = lamps
     self.disabled = disabled
+    self.legends = legends
     self.currentTier = currentTier
     self.previewTier = previewTier
+    self.recommendedTier = recommendedTier
     self.sliderPosition = sliderPosition
     self.a11ySummary = a11ySummary
     self.focus = focus
+    self.inputLock = inputLock
+    self.tour = tour
   }
 }

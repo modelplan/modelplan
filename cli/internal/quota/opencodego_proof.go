@@ -15,8 +15,7 @@ import (
 
 const openCodeGoProofPurpose = "opencodego"
 
-// openCodeGoKeyChanged marks a read during which the stored key changed, or could not be read again: the whole
-// result is void and nothing of it, or of the reading before it, is published.
+// openCodeGoKeyChanged is the diagnostic for a discarded read whose stored key changed or could not be read again.
 const openCodeGoKeyChanged = "key_changed"
 
 // openCodeGoReadingBound: the cached reading e belongs to the key selected now. Callers checked its admission.

@@ -87,7 +87,19 @@ import WebKit
   /// A clear is waiting for the page's receipt.
   var clearPending: Bool { clearWaiter != nil }
   /// Drops every queued call; the call in flight finishes first, and its completion changes nothing.
-  func invalidate() { ordered.invalidate() }
+  func invalidate() {
+    ordered.invalidate()
+    if !host.ending() { hardwareLink?.queueDropped() }
+  }
+
+  private var hardwareLink: CockpitHardwareLink?
+  /// P2-22: te-hardware v1 over this queue. Made on first use, so a page that draws its own machine has none.
+  var hardware: CockpitHardwareLink {
+    if let hardwareLink { return hardwareLink }
+    let link = CockpitHardwareLink(bridge: bridge, delivery: self)
+    hardwareLink = link
+    return link
+  }
 
   /// Sends the clear and waits until `finishClear` ends the wait (the page's receipt, or its disposal). The page
   /// accepting the call is not the clear: a clear that is refused, cannot reach the page, or gets no receipt within
@@ -138,6 +150,7 @@ import WebKit
         self.bridge.viewRevision == revision && (isCurrent?() ?? true)
     }, completed: { [weak self] result in
       guard let self else { return }
+      defer { self.hardwareLink?.deliveryAdvanced() }
       switch result {
       case .accepted: self.deliveryRefusals = 0; onAccepted?(); self.resyncAfterBacklog()
       case .missing: self.host.report(clear ? .clearRejected : .pageAPIUnavailable, #function, #line) // macrevb-981-3: a clear that cannot reach the bridge is a privacy disposal

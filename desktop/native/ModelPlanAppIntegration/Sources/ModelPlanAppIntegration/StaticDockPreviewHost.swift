@@ -239,6 +239,7 @@ struct DockHelpInteraction: Equatable {
     public var pluginCloseTitle: ((String) -> String?)?
     /// D371 B4e: a subscription card's footer row opens the cockpit on that subscription (the ring's ID). Nil opens the cockpit.
     public var subscriptionCockpitRequested: ((String) -> Void)?
+    var teWidgetEntryRequested: ((String?, CGPoint) -> Bool)?
     public var showConsole: (() -> Void)?
     /// D204 (G3-94): the ignition's own press, with the screen point it came from. Nil falls back to `showConsole`.
     public var pressIgnition: ((CGPoint) -> Void)?
@@ -1128,6 +1129,7 @@ struct DockHelpInteraction: Equatable {
         cardFonts[size] = value
         return value
     }
+    static var hasTEFont: Bool { teFontName != nil }
     private static let teFontName: String? = {
         let key = "font-dm-sans"
         guard let store = cardResourceStore(zaiMarkEnabled: false), let url = try? store.checkedURL(key),
@@ -1166,11 +1168,7 @@ struct DockHelpInteraction: Equatable {
     }()
 
     private static func teWidgetIsDark(_ appearance: SettingsTheme, in view: DockInstrumentView) -> Bool {
-        switch appearance {
-        case .day: return false
-        case .night: return true
-        case .system: return view.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        }
+        TEAppearanceRule.isDark(appearance, systemIsDark: TEAppearanceRule.systemIsDark(view.effectiveAppearance))
     }
     private static var cardStores: [Bool: DockArtworkStore] = [:]
     static func cardResourceStore(zaiMarkEnabled: Bool) -> DockArtworkStore? {
@@ -1769,6 +1767,13 @@ struct DockHelpInteraction: Equatable {
             let failed = Set(next.presentationRows.values.filter {
                 $0.cardReadingState == .error || $0.cardReadingState == .errorLastGood
             }.map { $0.input.id })
+            let retainedFailureReadAt = Dictionary(uniqueKeysWithValues: samples.compactMap { row -> (String, Date)? in
+                guard row.remainingPercent != nil, let presentation = next.presentationRows[row.subscriptionID],
+                      presentation.cardReadingState == .errorLastGood,
+                      let observed = presentation.cardObservedAt(selectedWindowID: row.selectedWindowID)
+                else { return nil }
+                return (row.subscriptionID, observed)
+            })
             let waiting = Set(next.presentationRows.values.filter { $0.cardReadingState == .loading }.map { $0.input.id })
             let consent = Set(next.subscriptions.filter { $0.source == .denied }.map(\.id))
             let layout = TEWidgetLayout(side: side, count: samples.count, horizontal: horizontal)
@@ -1789,7 +1794,8 @@ struct DockHelpInteraction: Equatable {
                                    failedIDs: failed, consentIDs: consent, waitingIDs: waiting, now: displayTime,
                                    deckOpen: teWindowOpen, showsPercentages: oriented.showPercentages,
                                    reduceMotion: (application?.effective.reduceMotion ?? false) || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
-                                   tapeTime: tape, hoveredID: cardID, font: Self.teWidgetFont, notices: presentationNotices)
+                                   tapeTime: tape, hoveredID: cardID, font: Self.teWidgetFont, notices: presentationNotices,
+                                   retainedFailureReadAt: retainedFailureReadAt)
             var result = StaticDockGeometry(hoverRects: layout.tiles, consoleButton: layout.topKey)
             let scales = sliverParameters.sizeScales
             let scale = oriented.size == .small ? scales.small : oriented.size == .large ? scales.large : scales.medium
@@ -2032,12 +2038,16 @@ struct DockHelpInteraction: Equatable {
     }
     var tePrimaryModel: ((String, Date) -> String?)?
     func activateTETile(_ id: String) -> Bool {
-        guard usesTEWidget, cockpitEntryEnabled else { return false }
-        guard permitted, !retired, !retiring,
-              interactionView.interactionAnchor(id) != nil || interactionController?.presentation?.overflowIDs.contains(id) == true,
-              model?.inputs.contains(where: { $0.id == id }) == true else { return true }
+        let anchor = interactionView.interactionAnchor(id)
+        guard usesTEWidget, cockpitEntryEnabled, permitted, !retired, !retiring,
+              anchor != nil || interactionController?.presentation?.overflowIDs.contains(id) == true,
+              model?.inputs.contains(where: { $0.id == id }) == true else { return false }
+        let frame = anchor.flatMap { anchor in
+            interactionView.window.map { $0.convertToScreen(interactionView.convert(anchor, to: nil)) }
+        } ?? widgetScreenFrame
+        let point = frame.map { CGPoint(x: $0.midX, y: $0.midY) } ?? NSEvent.mouseLocation
+        guard teWidgetEntryRequested?(id, point) == true else { return false }
         closeHeldCardEverywhere()
-        if let enter = subscriptionCockpitRequested { enter(id) } else { openConsole() }
         return true
     }
     private func nativeEdge(_ value: SettingsDockEdge) -> DockEdge {
@@ -2699,17 +2709,17 @@ struct DockHelpInteraction: Equatable {
         // them, then `newsLooksChanged`).
         publishAttention()
     }
-    /// D204 (G3-94): the ignition toggles an attached cockpit and brings a detached one to the front (the app decides).
+    /// The TE top key opens All through D695. D204 governs the legacy ignition.
     @objc private func ignitionPressed() {
         guard cockpitEntryEnabled, permitted, !retired else { return }
+        let point = ignitionScreenFrame.map { CGPoint(x: $0.midX, y: $0.midY) } ?? NSEvent.mouseLocation
         if usesTEWidget {
-            closeHeldCardEverywhere()
-            if let enter = subscriptionCockpitRequested { enter("all") } else { openConsole() }
+            if !retiring, teWidgetEntryRequested?(nil, point) == true { closeHeldCardEverywhere() }
             return
         }
         guard let pressIgnition else { openConsole(); return }
         // b8-owner-20: the widget's display at the press: the ignition's own frame on screen, the pointer only without one.
-        closeHeldCardEverywhere(); pressIgnition(ignitionScreenFrame.map { CGPoint(x: $0.midX, y: $0.midY) } ?? NSEvent.mouseLocation)
+        closeHeldCardEverywhere(); pressIgnition(point)
     }
     @objc private func openConsole() {
         guard cockpitEntryEnabled, permitted, !retired, let showConsole else { return }
@@ -2861,8 +2871,10 @@ struct DockHelpInteraction: Equatable {
             conclusion = WidgetCardText.reading.value(preferences.language)
             reason = ""
         } else if failed {
-            conclusion = row.reason.isEmpty ? (english ? "Could not read" : "读不到") : row.reason
-            reason = row.nextStep
+            let observed = row.cardReadingState == .errorLastGood && live.remainingPercent != nil
+                ? row.cardObservedAt(selectedWindowID: live.selectedWindowID) : nil
+            conclusion = TEWidgetTime.cannotRead(lastReadAt: observed, now: now, chinese: !english)
+            reason = [row.reason, row.nextStep].filter { !$0.isEmpty }.joined(separator: " · ")
         } else if stale {
             conclusion = english ? "Last reading" : "上次读数"
             reason = row.cardUpdatedText(at: now, language: preferences.language, selectedWindowID: live.selectedWindowID)

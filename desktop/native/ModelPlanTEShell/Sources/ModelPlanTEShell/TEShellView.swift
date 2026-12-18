@@ -13,11 +13,14 @@ public final class TEShellView: MTKView, MTKViewDelegate {
   private let animator: TEShellAnimator
   private var frameState = TEShellAnimator.Frame.rest
   private var ticker: Timer?
+  private let brandMarks: [String: NSImage]?
   private let brandMark = NSImageView(frame: .zero)
 
   public init(scene: TEShellScene, device: MTLDevice? = MTLCreateSystemDefaultDevice(),
-              layout: TELayout.Surface? = nil, clock: TEControlClock = TESystemClock()) throws {
+              layout: TELayout.Surface? = nil, clock: TEControlClock = TESystemClock(),
+              brandMarks: [String: NSImage]? = nil) throws {
     self.scene = scene
+    self.brandMarks = brandMarks
     surface = layout
     animator = TEShellAnimator(clock: clock)
     // On screen the drawable is BGRA; still a non-sRGB format, so the shader's sRGB-encoded values pass through as is.
@@ -37,6 +40,7 @@ public final class TEShellView: MTKView, MTKViewDelegate {
       brandMark.setAccessibilityElement(false)
       addSubview(brandMark)
       loadBrandMark()
+      guard brandMark.image != nil else { throw CocoaError(.fileNoSuchFile) }
     }
   }
 
@@ -56,7 +60,12 @@ public final class TEShellView: MTKView, MTKViewDelegate {
 
   private func loadBrandMark() {
     guard let rect = markRect, let points = Int(exactly: rect.w) else { return }
-    brandMark.image = TEShellVisuals.ringMarkURL(finish: scene.theme, points: points).flatMap { NSImage(contentsOf: $0) }
+    brandMark.image = brandMarks?[scene.theme] ?? Self.brandMark(scene.theme, points: points)
+  }
+
+  /// The ring mark beside the wordmark; nil when its file is missing or unreadable.
+  public static func brandMark(_ theme: String, points: Int, main: Bundle = .main) -> NSImage? {
+    TEShellVisuals.ringMarkURL(finish: theme, points: points, main: main).flatMap { NSImage(contentsOf: $0) }
   }
 
   public override func layout() {
@@ -85,10 +94,10 @@ public final class TEShellView: MTKView, MTKViewDelegate {
   }
 
   public func apply(hardware: HardwareFrame, pressed: [String: TEPressKind], knobAngle: Double?,
-                    leverPosition: Double?, focus: String?, reduceMotion: Bool) {
+                    leverPosition: Double?, focus: String?, reduceMotion: Bool, blankKeys: Set<String> = []) {
     animator.reduceMotion = reduceMotion
     animator.setControls(pressed: pressed, knobAngle: knobAngle, leverPosition: leverPosition, focus: focus)
-    animator.setHardwareLamps(hardware.lamps, disabled: Set(hardware.disabled.map(\.partId)))
+    animator.setHardwareLamps(hardware.lamps, disabled: Set(hardware.disabled.map(\.partId)), blank: blankKeys)
     sampleFrame()
   }
 
@@ -117,11 +126,26 @@ public final class TEShellView: MTKView, MTKViewDelegate {
 
   public func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) { needsDisplay = true }
 
+  /// Re-grab from the last presentation. A detached view has only its sampled frame.
+  private var presentation: (time: Double, angle: Double)?
+  public var displayedKnobAngle: Double? { presentation?.angle ?? frameState.knobAngle }
+  public private(set) var drawCount = 0
   public func draw(in view: MTKView) {
     guard let pass = currentRenderPassDescriptor, let drawable = currentDrawable,
           let cb = renderer.queue.makeCommandBuffer() else { return }
     let dpr = Double(drawableSize.width) / scene.canvasPoints.width
-    try? renderer.encode(scene, dpr: dpr, into: pass, commandBuffer: cb, frame: frameState, layout: surface)
+    do { try renderer.encode(scene, dpr: dpr, into: pass, commandBuffer: cb, frame: frameState, layout: surface) }
+    catch { assertionFailure(String(describing: error)); return }
+    drawCount += 1
+    let angle = frameState.knobAngle ?? 0
+    drawable.addPresentedHandler { [weak self] shown in
+      let time = shown.presentedTime
+      guard time > 0 else { return }
+      Task { @MainActor [weak self] in
+        guard let self, time > (self.presentation?.time ?? 0) else { return }
+        self.presentation = (time, angle)
+      }
+    }
     cb.present(drawable)
     cb.commit()
   }

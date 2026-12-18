@@ -267,23 +267,23 @@ var readOpenCodeGoStoredKey = openCodeGoStoredKey
 // fetchOpenCodeGoFromStore (D529): the stored key, read only while the store scope is live, held in memory for the
 // one pinned request, which is dispatched only while the scope is still live. It returns the key for the keyed
 // reference and the reading's proof only (never stored). The key is sampled again after the request: when it is not
-// the same one, the result belongs to neither and is void (openCodeGoKeyChanged).
-func fetchOpenCodeGoFromStore(ctx context.Context, c *http.Client, fence consent.Fence, region string, now time.Time) (codexbarEntry, string) {
+// the same one, the result belongs to neither. Only the outcome is returned for request settlement.
+func fetchOpenCodeGoFromStore(ctx context.Context, c *http.Client, fence consent.Fence, region string, now time.Time) (codexbarEntry, string, bool) {
 	live := openCodeGoStoreLive(fence)
 	withdrawn := codexbarEntry{Status: "error", ErrorCode: "consent_required", Error: "consent_required", ObservedAt: now.UTC()}
 	if !live() {
-		return withdrawn, ""
+		return withdrawn, "", false
 	}
 	key := readOpenCodeGoStoredKey(live)
 	if !live() {
-		return withdrawn, ""
+		return withdrawn, "", false
 	}
 	e := fetchOpenCodeGoScoped(readers.WithLiveAdmission(ctx, live), consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, c, region, key, now)
 	if e.Status != "ok" && !live() {
-		return withdrawn, ""
+		return withdrawn, "", false
 	}
 	if key != "" && live() && readOpenCodeGoStoredKey(live) != key {
-		return codexbarEntry{Status: "error", ErrorCode: openCodeGoKeyChanged, Error: openCodeGoKeyChanged, ObservedAt: now.UTC()}, ""
+		return codexbarEntry{Status: e.Status, ErrorCode: e.ErrorCode}, "", true
 	}
-	return e, key
+	return e, key, false
 }

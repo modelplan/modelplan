@@ -26,7 +26,14 @@ export function snapshot() {
     const owner = node.parentElement, style = getComputedStyle(owner);
     if (style.visibility === 'hidden' || style.display === 'none' || +style.opacity === 0) continue;
     const range = document.createRange(); range.selectNodeContents(node);
-    const rects = [...range.getClientRects()].filter(r => r.width > 0 && r.height > 0);
+    // A bounded name is deliberately ellipsized only when its full text is also the hover title.
+    const boundedName = owner.classList.contains('te-name') && style.textOverflow === 'ellipsis' &&
+      style.overflowX === 'hidden' && owner.title === owner.textContent &&
+      !owner.closest('[aria-hidden="true"], [inert]');
+    const nameBox = boundedName ? owner.getBoundingClientRect() : null;
+    const rects = [...range.getClientRects()].filter(r => r.width > 0 && r.height > 0).map(r => nameBox ? {
+      left: Math.max(r.left, nameBox.left), right: Math.min(r.right, nameBox.right), top: r.top, bottom: r.bottom,
+    } : r);
     if (!rects.length) continue;
     let scroller = false;
     for (let el = owner; el && el !== screen.parentElement; el = el.parentElement) {
@@ -37,6 +44,7 @@ export function snapshot() {
     let cut = false;
     for (let el = owner; el && el !== screen.parentElement; el = el.parentElement) {
       const s = getComputedStyle(el);
+      if (boundedName && el === owner) continue;
       if (el.scrollWidth > el.clientWidth + 1 && /(hidden|clip)/.test(s.overflowX) && el.clientWidth > 0) { cut = true; break; }
     }
     if (outside || cut) clipped.push((outside ? 'outside: ' : 'cut: ') + text.slice(0, 48) + ' [' + owner.tagName.toLowerCase() + (owner.className && typeof owner.className === 'string' ? '.' + owner.className.split(' ')[0] : '') + ']');
@@ -53,6 +61,34 @@ export function snapshot() {
   }));
   out.readings = root.querySelectorAll('[data-reading]').length;
   out.modelKeys = [...root.querySelectorAll('[data-role=te-model-key]')].filter(b => !b.disabled).map(b => b.title || b.getAttribute('aria-label') || '?');
+  const shown = (selector, inElement = root) => [...inElement.querySelectorAll(selector)]
+    .filter(el => el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().height > 0 &&
+      getComputedStyle(el).visibility === 'visible' && !el.closest('[aria-hidden="true"], [inert]'));
+  const readings = (selector, inElement = screen) => shown(selector, inElement)
+    .filter(el => el.textContent.trim() && Number.isFinite(Number(el.dataset.readingValue)) && el.hasAttribute('data-reading-value'));
+  out.provider = {
+    quota: readings('[data-role=quota-value]').map(el => el.dataset.reading),
+    usage: readings('[data-role=te-usage-rows] [data-reading]').map(el => [el.dataset.reading, Number(el.dataset.readingValue)]),
+    sessions: readings('[data-role=te-where-sessions] [data-reading]').map(el => el.dataset.readingOwner),
+    projects: shown('[data-role=te-where-projects] li', screen).filter(el => el.querySelector('strong')?.textContent.trim()).length,
+    whereNotice: shown('[data-role=te-where-sessions] p', screen).map(el => el.textContent.trim()),
+    chart: shown('svg[data-role=te-effort-map] circle', screen).map(el => el.parentElement.querySelector('title')?.textContent ?? ''),
+    keys: shown('[data-role=te-model-key]:enabled').filter(el => el.innerText.trim()).map(el => el.title),
+    cards: shown('[data-role=glance-row-open]', screen).map(el => ({
+      member: el.dataset.member,
+      quota: readings('[data-role=quota-value]', el).length,
+      usage: shown('[data-role=glance-usage] b', el).some(amount => Number(amount.textContent) > 0),
+    })),
+  };
+  out.providerNames = [
+    ...shown('[data-role=te-usage-rows] .te-usage-name b[title]', screen)
+      .map(el => ({ surface: 'Usage', full: el.title, painted: el.textContent.trim(), clipped: el.scrollWidth > el.clientWidth + 1 })),
+    ...shown('[data-role=te-model-key]:enabled[title]').map(el => {
+      const lines = shown('.te-model-window > span:first-child, .te-model-bottom > span', el);
+      return { surface: 'Model key', full: el.title, painted: lines.map(line => line.textContent.trim()).join(' ').trim(),
+        clipped: lines.some(line => line.scrollWidth > line.clientWidth + 1) };
+    }),
+  ];
   out.usageBars = root.querySelectorAll('[data-role=te-usage-bar]').length;
   out.gaps = root.querySelectorAll('[data-role=te-gap-reset]').length;
   out.text = screen.innerText.replace(/\s+/g, ' ');
@@ -80,6 +116,8 @@ export const INVARIANTS = [
   ['no-bad-text', 'no NaN, undefined, Infinity or null on screen'],
   ['peak-only-confirmed', 'a peak band only on a row with a confirmed peak'],
   ['peak-drawn', 'a confirmed peak inside the range is drawn'],
+  ['provider-name-fits', 'the compact model name fits while the full name remains available'],
+  ['provider-data-visible', 'a provider with a reading or measured usage has evidence on every applicable surface'],
 ].map(([id, rule]) => ({ id, rule }));
 
 const USABLE = ['te-tape-available', 'te-tape-metered', 'te-tape-forecast'];
@@ -107,8 +145,15 @@ export function judge(s, ctx) {
     if (lane.classes.includes('te-tape-peak') && !who.peak.includes(name)) add('peak-only-confirmed', name + ' draws a peak with none confirmed');
   }
   if (ctx.expect.peakDrawn && ctx.view.kind === 'deck' && ctx.view.page === 0 && ctx.view.range !== '30d') {
-    const lane = s.lanes.find(l => who.peak.includes(owner(l)));
-    if (lane && !lane.classes.includes('te-tape-peak')) add('peak-drawn', owner(lane) + ' has a confirmed peak inside the range and no band');
+    // The expected owners come from the wire data, not from the lanes: a lane that is missing altogether is as wrong as one without its band.
+    for (const name of who.peak.filter(n => !ctx.view.selected || n === ctx.view.selected)) {
+      const lanes = s.lanes.filter(l => owner(l) === name);
+      if (!lanes.some(l => l.classes.includes('te-tape-peak'))) add('peak-drawn', name + (lanes.length ? ' has a confirmed peak inside the range and no band' : ' has a confirmed peak inside the range and no lane'));
+    }
+  }
+  if (ctx.expect.provider) checkProvider(s.provider, ctx, add);
+  if (ctx.scenario === 'provider-codex-bound' && ctx.view.page === 1 && ctx.view.scope !== 'all') {
+    for (const detail of providerNameViolations(s.providerNames, ctx.expect.provider)) add('provider-name-fits', detail);
   }
   if (who.unknownReset.length && s.gaps && ctx.view.scope !== 'all' && who.unknownReset.includes(ctx.view.selected)) add('unknown-reset-no-recovery', 'a recovery readout is shown for ' + ctx.view.selected);
   if (ctx.expect.consentCanary) {
@@ -125,7 +170,8 @@ export function judge(s, ctx) {
   if (s.legend.length && !s.points) add('legend-drawn', 'legend "' + s.legend[0] + '" with nothing drawn');
   for (const c of s.clipped) add('no-clipped-text', c);
   for (const img of s.images) if (!/^\/assets\/brands\/[a-z0-9-]+\.(svg|png)$/.test(img.path) || !ctx.brandFiles.has(img.path.split('/').pop()) || !img.loaded) add('logos-library-only', img.path + (img.loaded ? '' : ' did not load'));
-  for (const url of s.backgrounds) add('logos-library-only', 'background image ' + url);
+  // The ringed mark of the Deck and Glance headers is a library file drawn as a CSS background (D878).
+  for (const url of s.backgrounds) if (!/\/assets\/te\/logo\/ring-(silver|black)-ink-(24|32)\.svg$/.test(url)) add('logos-library-only', 'background image ' + url);
   for (const e of ctx.errors) add('no-console-errors', e);
   const bad = s.text.match(/\b(NaN|undefined|Infinity|null)\b/);
   if (bad) add('no-bad-text', '"' + bad[0] + '" in: ' + s.text.slice(Math.max(0, bad.index - 30), bad.index + 30));
@@ -146,4 +192,75 @@ export function whoIs(data, lang) {
     if ((data.details?.peaks ?? []).some(p => p.rowId === row.id && p.status === 'confirmed')) out.peak.push(name(row));
   }
   return out;
+}
+
+const windowKey = { today: 'today', '7d': 'recent7d', '30d': 'recent30d' };
+
+// Follow the verified source-wide binding used by Usage. The fixture supplies the
+// expected source independently so a missing binding is itself a test failure.
+export function providerWithData(data, provider, range) {
+  const row = data.projection.rows.find(row => row.id === provider.id);
+  const account = row?.accounts[0];
+  const ref = account?.subscriptionRef;
+  const history = data.history;
+  const owners = (history?.subscriptions ?? []).filter(sub =>
+    data.subscriptions.some(verified => verified.subscriptionRef === sub.subscriptionRef) &&
+    sub.sources.some(source => source.source === provider.source));
+  const totals = history?.cost?.models[windowKey[range]] ?? [];
+  const usage = owners.length === 1 && owners[0].subscriptionRef === ref ?
+    totals.filter(entry => entry.source === provider.source && entry.model === provider.model)
+      .reduce((sum, entry) => sum + entry.pricedTokens + entry.unpricedTokens, 0) : 0;
+  const sessions = history?.usage?.[windowKey[range]]?.sessions ?? [];
+  return { ref, quota: account?.windows.some(window => Number.isFinite(window.remainingPercent)),
+    usage, bound: sessions.some(session => session.source === provider.source && session.subscriptionRef === ref && session.tokens.total > 0) };
+}
+
+function checkProvider(facts, { expect: { provider, variant }, view, who: { withData } }, add) {
+  const { ref, quota, usage, bound } = withData;
+  const missing = surface => add('provider-data-visible', surface + ': ' + provider.name + ' has no matching rendered data');
+  if (!ref || !quota) return missing('Wire quota');
+  if (variant !== 'quota-only' && !usage) return missing('Wire usage');
+  if (variant === 'bound' && !bound) return missing('Wire session');
+  if (variant !== 'bound' && bound) return missing('Wire privacy (unexpected account attribution)');
+  const { kind, page, range, scope } = view;
+  if (kind === 'glance') {
+    const card = facts.cards.find(card => card.member === ref);
+    if (!card?.quota) missing('Widget card');
+    else if (usage && !card.usage) missing('Widget card usage');
+    return;
+  }
+  if (page === 0 && !facts.quota.some(key => key.startsWith(ref + ':'))) missing('Quota');
+  if (variant === 'quota-only') {
+    if (page === 1 && facts.usage.length) missing('Usage (unexpected usage on quota-only input)');
+    if (page === 2 && (facts.sessions.length || facts.projects)) missing('Destination (unexpected history on quota-only input)');
+    if (page === 3 && (facts.chart.length || facts.keys.length)) missing('Models (unexpected model data on quota-only input)');
+    return;
+  }
+  if (page === 1) {
+    const key = 'usage:' + range + ':' + ref + (scope === 'all' ? '' : ':' + provider.model);
+    if (!facts.usage.some(([id, tokens]) => id === key && tokens === usage)) missing('Usage');
+  }
+  if (page === 2 && bound) {
+    if (!facts.sessions.includes(ref)) missing('Destination sessions');
+    if (!facts.projects) missing('Destination projects');
+  }
+  if (page === 2 && variant === 'unbound') {
+    // Unbound sessions must never be displayed as a verified account's activity.
+    if (facts.sessions.includes(ref)) missing('Destination privacy (unexpected account attribution)');
+    if (provider.source === 'zcode' && !facts.whereNotice.some(text => /unattributed|can.t be linked to an account|无法归到账号/i.test(text))) {
+      missing('Destination attribution notice');
+    }
+  }
+  // Models has no range keys. Audit it with the current range and scope, and
+  // check the keys here too so a chart from a different model cannot mask a drop.
+  if (page === 3) {
+    if (!facts.chart.some(label => label.startsWith(provider.modelName + ' · '))) missing('Models chart');
+    if (!facts.keys.includes(provider.modelName)) missing('Model keys');
+  }
+}
+
+export function providerNameViolations(names, { modelName, shortModelName }) {
+  return ['Usage', 'Model key'].filter(surface => !names.some(name =>
+    name.surface === surface && name.full === modelName && name.painted === shortModelName && !name.clipped))
+    .map(surface => surface === 'Usage' ? 'Usage model name' : 'Model key name');
 }

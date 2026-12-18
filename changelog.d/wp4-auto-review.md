@@ -1,1 +1,0 @@
-Add an opt-in merge review rule that accepts a clean Codex connector review of the current commit, requires both Codex and macrevb review for high-risk pull requests, and resolves outdated Codex threads after a clean re-review.
