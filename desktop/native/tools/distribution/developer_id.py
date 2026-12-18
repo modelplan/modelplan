@@ -8,8 +8,8 @@ from main only (macrevb-1550-1: a tag would choose the very workflow code that c
   keychain   import the Developer ID identity into a temporary keychain (the .p12 never stays on disk)
   sign       sign nested code inside-out, then the app, with hardened runtime and a secure timestamp; re-pin the
              credential helper to its signed bytes after proving its code is the approved helper's code
-  notarize   notarytool (App Store Connect API key), staple, then codesign/stapler/spctl verification; write the
-             archive and a build receipt that says what was actually proven
+  notarize   notarytool (App Store Connect API key), staple, then codesign/stapler/spctl verification; write and
+             verify the final archive before writing the build receipt
   cleanup    always: restore the keychain search list, delete the temporary keychain and every key file
 
 Ported from CodexBar (.github/scripts/setup-signing.sh, Scripts/sign-and-notarize.sh, .github/workflows/release.yml)
@@ -607,6 +607,14 @@ def notarize_app(app, output, env, root, run, pin_file=CREDENTIAL_PIN_FILE, upda
     # D617: the owner test package has its own name so it can never be mistaken for, or fed as, a release archive.
     archive = output / ('ModelPlan-owner-test-arm64.zip' if owner_test else 'ModelPlan-arm64.zip')
     run(['ditto', '-c', '-k', '--sequesterRsrc', '--keepParent', app, archive])
+    with tempfile.TemporaryDirectory(prefix='modelplan-final-zip-', dir=root) as extracted:
+        run(['ditto', '-x', '-k', archive, extracted])
+        extracted_app = Path(extracted) / app.name
+        extracted_main = extracted_app / 'Contents/MacOS' / info['CFBundleExecutable']
+        verify = ['codesign', '--verify', '--deep', '--strict', '--verbose=4']
+        run(verify + [extracted_app])
+        run(verify + [extracted_main])
+        run(['spctl', '--assess', '--type', 'execute', extracted_app])
     build = {
         'edition': 'official', 'bundleIdentifier': APP_ID,
         'version': info.get('CFBundleShortVersionString'), 'build': info.get('CFBundleVersion'),

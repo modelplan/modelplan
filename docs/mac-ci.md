@@ -380,6 +380,72 @@ and remain comparable. The budget check uses the exact count in each of the 24 h
 the exact backend view count for the day. Latency uses generous p90 ceilings to absorb runner contention.
 `--report-only` prints over-budget results without a failing exit status.
 
+### Packaged Mac reader and engine budgets
+
+The nightly `reader-perf-macos.yml` workflow (also manually dispatchable) on hosted macOS 15 runs the same scheduler fixture and offline
+app-server probe with a 30-minute idle window. Its 50-minute job timeout includes building and measuring.
+It checks the existing exact scheduler counts, 500 ms manual fixture refresh p90, 2,000 ms engine
+startup p90, 96 MiB engine peak RSS, and 45,000 ms accumulated engine CPU over 1,800 seconds
+(the Linux 1,500 ms per minute budget scaled to 30 minutes). The job publishes both reports with the
+tested commit. The engine measurement excludes native shell and WebKit usage.
+
+The following table records the outstanding packaged-app comparison for #2101. Before means the last
+commit before the common reader scheduler, and after means the beta.5-or-later packaged candidate.
+Both package source commits and package hashes are **open** until the packages used for measurement
+are identified. The ceilings in `PACKAGE_LIMITS` in the existing `reader_perf.py` reporter are prospective
+budgets, using the established scheduler cadence, cockpit CPU ceiling and latency limits with
+headroom for native refresh and the process tree.
+
+| Measurement | Before value / commit | After value / commit | Package budget | Hosted CI evidence |
+|---|---|---|---:|---|
+| Antigravity automatic requests/hour | Open / open | Open / open | ≤ 12 | Synthetic scheduler dispatch |
+| Claude automatic requests/hour | Open / open | Open / open | ≤ 12 | Synthetic scheduler dispatch |
+| Codex automatic requests/hour | Open / open | Open / open | ≤ 12 | Synthetic scheduler dispatch |
+| Copilot automatic requests/hour | Open / open | Open / open | ≤ 12 | Synthetic scheduler dispatch |
+| Kiro automatic requests/hour | Open / open | Open / open | ≤ 12 | Synthetic scheduler dispatch |
+| Z.AI automatic requests/hour | Open / open | Open / open | ≤ 12 | Synthetic scheduler dispatch |
+| Mean idle CPU (% of one core, 30 min) | Open / open | Open / open | ≤ 10 | Offline engine accumulated CPU |
+| Peak sampled idle RSS (MiB, 30 min) | Open / open | Open / open | ≤ 512 | Offline engine sampled RSS |
+| Manual Codex refresh p90 (ms) | Open / open | Open / open | ≤ 5,000 | Synthetic scheduler dispatch to response |
+| Engine start to current Codex quota p90 (ms) | Open / open | Open / open | ≤ 2,000 | Offline process launch to fixture-backed subscription |
+
+For the packaged comparison, use the same Mac, account scopes, app settings and workload on both
+packages. Record the source commit, package hash, macOS version and architecture for each. Hosted CI
+has synthetic local data and no real account or stable signing identity for Keychain access. Use
+consented accounts and record only counts, durations and resource usage, never credentials or payloads.
+
+- Count automatic account-reader requests per tool during 24 complete one-hour intervals with no
+  manual refresh; record the maximum hourly count for each tool. Use redacted dispatch counters or
+  request metadata from the reader routes, including retries, with the same counting method on each
+  revision. A tool without a working consented route stays open.
+- After startup settles, leave the app idle with the same cockpit state for 30 minutes. Sample the
+  app, engine and associated WebKit/helper processes once per second using Activity Monitor or process
+  sampling. Sum CPU time deltas across the tree (including exited helpers), divide by elapsed wall time
+  and multiply by 100, and take the maximum of summed resident memory across samples in MiB.
+  This measures native work that the offline engine process cannot capture.
+- Perform ten manual Codex refreshes via the native UI with the same supported route and account,
+  respecting the existing reader cooldown. Time each from the refresh action to its resulting current
+  quota reading in the UI; use nearest-rank p90. Keychain handoff and provider latency require the
+  installed signed app and account.
+- Restart the package ten times with the same local Codex fixture and no existing engine. Time from
+  engine process launch to the first matching current quota projection in the native client; use
+  nearest-rank p90. The hosted probe measures the corresponding engine-only endpoint.
+
+Record the resulting values as a JSON object using these keys (all values are numbers; omit unknowns):
+`requestsPerHour.antigravity`, `requestsPerHour.claude`, `requestsPerHour.codex`,
+`requestsPerHour.copilot`, `requestsPerHour.kiro`, `requestsPerHour.zai`, `idleCpuPercent`,
+`idleRssMiB`, `manualRefreshMs`, `firstCodexReadingMs`. Run the same reporter against those values:
+
+```sh
+python3 -B desktop/native/tools/perf/reader_perf.py --dir results \
+  --packaged after.json --baseline-packaged before.json \
+  --meta "sha=AFTER_COMMIT" "baselineSha=BEFORE_COMMIT"
+```
+
+The package report has a row for every budget, including missing values. Missing current values and missing values in a supplied baseline fail
+even with `--report-only`. The hosted job reports these package rows as missing and enforces its
+fixture and engine rows. Package measurements remain open until collected and compared.
+
 ## Nightly GUI run (D169, D193)
 
 The scheduled GUI run on `main` goes to the GUI Macs (`modelplan-mac-gui`) like the merge queue, not to hosted
