@@ -194,6 +194,7 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
   const measure = document.createElement('canvas').getContext('2d');
   c.modelButtons.forEach((button, index) => {
     const entry = c.models[index];
+    let accessibleName: string | undefined;
     button.disabled = index === 3 ? c.models.length <= 3 : !entry;
     button.setAttribute('aria-pressed', String(index === 3 ? c.more : !!entry && entry.model.id === c.modelID));
     if (index === 3) {
@@ -210,6 +211,8 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
       // A family and version share the first line when they fit. Longer names retain the two-line key layout.
       const parts = short.match(/^(.*) (\d+(?:\.\d+)*)$/) ?? short.match(/^(.*[- ])([A-Za-z][A-Za-z-]*)$/);
       const legend = parts && measure && measure.measureText(short).width > 50 ? parts[1].trimEnd() + '\n' + parts[2] : short;
+      if (legend !== entry.model.name)
+        accessibleName = entry.model.name + ' ' + (entry.current === entry.model.recommended ? '★' : '') + effortMark(entry.current);
       const { text, detail, recommended } = print<TELegend>(c, button, { text: legend, detail: effortMark(entry.current),
         ...(entry.current === entry.model.recommended ? { recommended: true } : {}) });
       const [name, rest = ''] = text!.split('\n');
@@ -227,7 +230,7 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
       button.setAttribute('aria-label', index === 3 ? c.text('moreModels') : `${tePageNames[c.appearance.locale][3]} ${index + 1}`);
       button.title = waiting ? words.locked : words.noMoreModels;
     } else {
-      if (entry && index !== 3) button.setAttribute('aria-label', entry.model.name + ' ' + (entry.current === entry.model.recommended ? '★' : '') + effortMark(entry.current));
+      if (accessibleName) button.setAttribute('aria-label', accessibleName);
       else button.removeAttribute('aria-label');
       button.title = index === 3 ? c.text('moreModels') : entry?.model.name ?? '';
     }
