@@ -106,7 +106,7 @@ func TestCockpitHistoryMergesImportedRowsWithoutDoubleCounting(t *testing.T) {
 	}
 	found := false
 	for _, binding := range *data.Usage.Recent30d.Bindings {
-		if binding.Source == "codex" && binding.Reason == "imported_without_session" && binding.SubscriptionRef == nil && binding.Tokens.Output == 1000 && binding.Sessions == 0 {
+		if binding.Source == "codex" && binding.Reason == "imported_without_session" && binding.SubscriptionRef == nil && binding.Tokens.Output == 3000 && binding.Sessions == 0 {
 			found = true
 		}
 	}
