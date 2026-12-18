@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // ZaiConfigSource is a CLIJIT-authorised selected profile, never an automatic
@@ -186,7 +188,7 @@ func zaiConfiguredKeyCode(source ZaiConfigSource) (region, key, state, code stri
 			}
 			key = auth[source.OpenCodeProvider].Key
 		}
-	case "zcode":
+	case toolid.ZCodeSource:
 		region, key, state, code = zcodeProviderKey(b)
 		if state != "" {
 			return "", "", state, code
