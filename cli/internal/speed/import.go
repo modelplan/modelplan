@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"github.com/modelplan/modelplan/cli/internal/idlework"
 	"io"
 	"io/fs"
 	"os"
@@ -19,6 +18,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/idlework"
 	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
@@ -426,9 +426,10 @@ type importJob struct {
 	status string
 	// epoch: the grant the run was admitted under; live reads the grant in force now (nil: no
 	// live check). withdrawn: the grant changed mid-run, so nothing of this source is written.
-	epoch     *GrantEpoch
-	live      func() consent.Admission
-	withdrawn bool
+	epoch         *GrantEpoch
+	live          func() consent.Admission
+	walkAdmission func() error
+	withdrawn     bool
 	// unreadable: the source's database was absent, inaccessible or had no recognisable usage table, so
 	// nothing was scanned: the span is not recorded as covered and stays owed (AUD-06).
 	unreadable bool
@@ -915,6 +916,9 @@ func (j *importJob) walk(ctx context.Context, since time.Time) ([]string, bool) 
 	var out []string
 	visited, complete := 0, true
 	for _, dir := range j.dirs {
+		if j.walkAdmission != nil && j.walkAdmission() != nil {
+			return nil, false
+		}
 		var ok bool
 		out, visited, ok = j.walkDir(ctx, filepath.Join(j.root.Dir, dir), since, out, visited)
 		complete = complete && ok
@@ -930,7 +934,7 @@ func (j *importJob) walkDir(ctx context.Context, root string, since time.Time, o
 	}
 	complete := true
 	_ = importWalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if visited++; visited > maxImportFiles || ctx.Err() != nil {
+		if visited++; visited > maxImportFiles || ctx.Err() != nil || (j.walkAdmission != nil && j.walkAdmission() != nil) {
 			complete = false
 			return fs.SkipAll
 		}
@@ -957,7 +961,8 @@ func (j *importJob) walkDir(ctx context.Context, root string, since time.Time, o
 			if j.source != "claude-code" {
 				return nil
 			}
-			if j.live != nil && !sameEpoch(currentEpoch(j.live(), j.source), j.epoch) {
+			if (j.walkAdmission != nil && j.walkAdmission() != nil) ||
+				(j.live != nil && !sameEpoch(currentEpoch(j.live(), j.source), j.epoch)) {
 				complete = false
 				return fs.SkipAll
 			}
@@ -974,6 +979,9 @@ func (j *importJob) walkDir(ctx context.Context, root string, since time.Time, o
 // readWhole streams one log line by line through a parser and returns its finished turns. A line
 // that is too long or does not parse is skipped by the parser; an unfinished last turn is dropped.
 func readWhole(admitted func() error, path string, p parser) ([]turn, error) {
+	if err := admitted(); err != nil {
+		return nil, err
+	}
 	fh, err := importOpen(path)
 	if err != nil {
 		return nil, err
@@ -1009,6 +1017,8 @@ func readWhole(admitted func() error, path string, p parser) ([]turn, error) {
 		}
 		if b != nil {
 			p.line(off, off+size, b)
+		} else if accounting, ok := p.(*accountingParser); ok && accounting.diagnostic != nil {
+			accounting.diagnostic.invalid = true
 		}
 		off += size
 	}
@@ -1368,4 +1378,133 @@ func lockWait(cache, name string) (func(), bool) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	return nil, false
+}
+
+// CheckUsage uses the same log discovery and accounting parsers as history
+// import, and the same database readers as live observation. No ledger is saved.
+func CheckUsage(ctx context.Context, source, home, codexHome string, now time.Time, admission consent.Admission) (int, []string, string) {
+	_, _, allowed := sourceAdmitted(admission, source)
+	if Off() || !allowed {
+		return 0, nil, "SKIP"
+	}
+	_, _, live := sourceAdmitted(consent.Capture(), source)
+	if !live || !consent.CurrentFence(admission.Fence()) {
+		return 0, nil, "SKIP"
+	}
+	admitted := func() error {
+		if !consent.CurrentFence(admission.Fence()) {
+			return errGrantWithdrawn
+		}
+		return ctx.Err()
+	}
+	cutoff := now.AddDate(0, 0, -30)
+	sessions, models := map[string]bool{}, map[string]bool{}
+	add := func(session, model string, at time.Time) {
+		if at.Before(cutoff) || at.After(now) {
+			return
+		}
+		if session != "" {
+			sessions[session] = true
+		}
+		if model != "" && model != "unknown" {
+			models[model] = true
+		}
+	}
+	switch source {
+	case "claude-code", "codex":
+		root := os.Getenv("CLAUDE_CONFIG_DIR")
+		if root == "" {
+			root = filepath.Join(home, ".claude")
+		}
+		job := importJob{source: source, root: &ImportRoot{Dir: root}, dirs: []string{"projects"}, walkAdmission: admitted}
+		if source == "codex" {
+			job.root.Dir, job.dirs, job.prefix = codexHome, CodexImportDirs, "rollout-"
+		}
+		files, complete := job.walk(ctx, cutoff)
+		if !complete {
+			if errors.Is(admitted(), errGrantWithdrawn) {
+				return 0, nil, "SKIP"
+			}
+			return 0, nil, "FAIL"
+		}
+		for _, path := range files {
+			if err := admitted(); err != nil {
+				return 0, nil, "SKIP"
+			}
+			p := newAccountingParser(source, fileKey(path))
+			p.diagnostic = &usageDiagnostic{}
+			if _, err := readWhole(admitted, path, p); err != nil {
+				if errors.Is(err, errGrantWithdrawn) {
+					return 0, nil, "SKIP"
+				}
+				return 0, nil, "FAIL"
+			}
+			if p.diagnostic.invalid {
+				return 0, nil, "FAIL"
+			}
+			session := p.session
+			if session == "" {
+				session = fileKey(path)
+			}
+			for i, record := range p.records {
+				recorded := session
+				if source == "claude-code" {
+					recorded = p.diagnostic.claudeSessions[i]
+				}
+				add(recorded, record.Model, record.At)
+			}
+		}
+	case "opencode", "zcode":
+		path := ZCodeDB(home)
+		read := readZCode(zcodeSessionID)
+		lastRowQuery := "SELECT COALESCE(MAX(rowid), 0) FROM model_usage"
+		if source == "opencode" {
+			path, read = OpenCodeDB(home), readOpenCode
+			lastRowQuery = "SELECT COALESCE(MAX(rowid), 0) FROM session_message WHERE type IN ('assistant', 'compaction')"
+		}
+		if err := admitted(); err != nil {
+			return 0, nil, "SKIP"
+		}
+		if _, err := os.Stat(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return 0, nil, "FAIL"
+		}
+		db, err := openRO(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return 0, nil, "SKIP"
+		}
+		if err != nil {
+			return 0, nil, "FAIL"
+		}
+		defer db.Close()
+		if err := admitted(); err != nil {
+			return 0, nil, "SKIP"
+		}
+		var last, after int64
+		if err := db.QueryRowContext(ctx, lastRowQuery).Scan(&last); err != nil {
+			return 0, nil, "FAIL"
+		}
+		for after < last {
+			if err := admitted(); err != nil {
+				return 0, nil, "SKIP"
+			}
+			rows, err := read(db, after, nil)
+			if err != nil || len(rows) == 0 {
+				return 0, nil, "FAIL"
+			}
+			for _, r := range rows {
+				after = max(after, r.rowid)
+				if r.rowid <= last && r.end > 0 {
+					add(r.session, r.model, time.UnixMilli(r.start))
+				}
+			}
+		}
+	}
+	if err := admitted(); err != nil {
+		return 0, nil, "SKIP"
+	}
+	ids := make([]string, 0, len(models))
+	for id := range models {
+		ids = append(ids, id)
+	}
+	return len(sessions), ids, ""
 }
