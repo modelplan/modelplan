@@ -55,3 +55,9 @@ export function quotaUsageView(data: WireCockpitData | undefined, rows: readonly
   }
   return { values, todaySpend };
 }
+
+// DeepSeek's current integration provides the wallet without usage history.
+// Other tools can have absent or incomplete history without being quota-only.
+export function quotaOnlyUsage(row: QuotaRow): boolean {
+  return row.row.kind === 'tool' && row.row.id === 'deepseek';
+}

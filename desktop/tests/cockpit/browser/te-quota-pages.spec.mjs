@@ -46,12 +46,16 @@ test('Q-16 Enter opens the detected subscription disclosure', async ({ page }) =
     id, name, detected: true, quotaSources: ['runtime'], quotaLocations: ['saved-login'],
   })) });
   await page.keyboard.press('Enter');
+  await expect(page.locator('[data-role=consent-title]')).toContainText('Codex');
   const actions = await page.evaluate(() => window.sent.filter(item => item.action).map(item => [item.action, item.key]));
-  expect(actions).toContainEqual(['openSettingsRow', 'codex']);
-  expect(actions.map(([action]) => action)).not.toContain('deckConsent');
+  expect(actions).toEqual([]);
+  await page.keyboard.press('Escape');
   await receive('seen', { ids: [] });
   await page.evaluate(() => { window.sent = []; });
   await page.keyboard.press('Enter');
+  await expect(page.locator('[data-role=consent-title]')).toContainText('Codex');
+  expect(await page.evaluate(() => window.sent.filter(item => item.action))).toEqual([]);
+  await page.getByRole('button', { name: '订阅管理', exact: true }).click();
   expect(await page.evaluate(() => window.sent.filter(item => item.action).map(item => [item.action, item.key])))
     .toEqual([['openSettingsRow', 'codex']]);
 });
@@ -149,6 +153,7 @@ test('Q-25 retained numbers acquire the stale hint at ten minutes', async ({ pag
     const account = data.projection.rows[0].accounts[0];
     account.observedAt = new Date(now - 599_000).toISOString();
     account.valueState = 'retained';
+    for (const window of account.windows) window.observedAt = account.observedAt;
   });
   const codex = page.locator('.te-quota-home-row').filter({ hasText: 'Codex' });
   await expect(codex).not.toHaveClass(/\bstale\b/);
