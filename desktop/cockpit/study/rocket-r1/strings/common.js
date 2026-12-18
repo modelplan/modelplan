@@ -36,7 +36,7 @@ register('alert', {
   causeUnsupported: ['alert', '不支持此登录方式', 'sign-in type not supported'],
   causeRestart: ['alert', '需要重启', 'restart needed'],
   causeRetired: ['alert', '已停止支持', 'no longer supported'],
-  causeMigrate: ['alert', '请改用 Antigravity', 'use Antigravity'],
+  causeMigrate: ['alert', '此客户端已停止支持', 'this client is no longer supported'],
   causeIncompatible: ['alert', '版本不兼容', 'incompatible version'],
   causeUpdate: ['alert', '需要更新', 'update needed'],
   causeNetwork: ['alert', '网络问题', 'network problem'],
