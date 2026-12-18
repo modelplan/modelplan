@@ -206,12 +206,19 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
     }
     // Current engines omit unreadable models from the scoped ranking. The cost feed aggregates all
     // unpublished tokens under its unnamed id. Subtract the named scoped rows before showing the remainder.
-    const unnamed = usageModelRows(bindings, range)
-      .filter(entry => !names.has(entry.model) && bindings.owner(entry.source) === selected?.id)
-      .reduce((sum, entry) => sum + entry.pricedTokens + entry.unpricedTokens, 0);
+    const unnamedRows = usageModelRows(bindings, range)
+      .filter(entry => !names.has(entry.model) && bindings.owner(entry.source) === selected?.id);
+    const unnamed = unnamedRows.reduce((sum, entry) => sum + entry.pricedTokens + entry.unpricedTokens, 0);
     const named = [...counts].filter(([id]) => id.startsWith('unlisted:')).reduce((sum, [, count]) => sum + count.tokens, 0);
-    const unreadable = Math.max(counts.get('unknown')?.tokens ?? 0, unnamed - named);
-    if (unreadable > 0) counts.set('unknown', { ...zero(), tokens: unreadable });
+    if (unnamedRows.length) {
+      // A conflicting scoped breakdown cannot identify the source-wide aggregate.
+      if (named > unnamed) {
+        for (const id of counts.keys()) if (id.startsWith('unlisted:')) counts.delete(id);
+      }
+      const unreadable = named > unnamed ? unnamed : unnamed - named;
+      counts.delete('unknown');
+      if (unreadable > 0) counts.set('unknown', { ...zero(), tokens: unreadable });
+    }
     for (const [id, count] of models) {
       if (names.has(id)) counts.set(id, count);
     }

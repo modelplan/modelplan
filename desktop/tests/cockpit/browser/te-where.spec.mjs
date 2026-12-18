@@ -889,4 +889,11 @@ test('Unpublished models retain their names and tokens on Where and Usage', asyn
     await expect(row.locator('.star')).toHaveCount(0);
   }
   await expect(usage.getByText('unknown', { exact: true })).toHaveCount(0);
+
+  // Main's verified source-wide aggregate wins when the scoped breakdown cannot fit into it.
+  data.history.cost.models.today[0].unpricedTokens = 1000;
+  data.history.cost.hourly[0].unpricedTokens = 1000;
+  expect(await receive('display', { data })).toBe(true);
+  await expect(usage.getByRole('row').filter({ hasText: 'Unknown model' })).toContainText('1K');
+  await expect(usage.getByRole('row').filter({ hasText: 'Aurora · Unlisted' })).toHaveCount(0);
 });
