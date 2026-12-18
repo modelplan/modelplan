@@ -274,8 +274,12 @@ func readHistoryWindow(home string, now time.Time, tool historyTool, cutoff time
 		r.Status = "off"
 		return r
 	}
-	files, err := discover(tool.home(home), &r.Coverage, tool)
+	files, incomplete, err := discover(tool.home(home), &r.Coverage, tool, stillValid)
 	if err != nil {
+		if errors.Is(err, errHistoryDiscoveryRevoked) {
+			r.Status = "off"
+			return r
+		}
 		r.Status, r.Reason = "unavailable", "history-root-unavailable-or-unsafe"
 		return r
 	}
@@ -437,7 +441,7 @@ func readHistoryWindow(home string, now time.Time, tool historyTool, cutoff time
 	if len(r.Rows) == 0 {
 		r.Status, r.Reason = "empty", "no-supported-local-usage"
 	}
-	if r.Coverage.Truncated || r.Coverage.FilesSkipped > 0 {
+	if incomplete || r.Coverage.Truncated || r.Coverage.FilesSkipped > 0 {
 		r.Status, r.Reason = "partial", "bounded-or-unreadable-history"
 	}
 	return r
@@ -521,14 +525,23 @@ func parseRecords(b []byte, jsonl bool) ([]record, error) {
 
 // Discovery traverses only known project/chats layouts, never oauth_creds.json,
 // settings, telemetry, Antigravity or arbitrary descendants. Symlinks are refused.
-func discover(root string, c *Coverage, tool historyTool) ([]candidate, error) {
+func discover(root string, c *Coverage, tool historyTool, stillValid func() bool) ([]candidate, bool, error) {
+	if !historyDiscoveryAllowed(stillValid) {
+		return nil, false, errHistoryDiscoveryRevoked
+	}
 	if err := safePath(root, true); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	budget := maxEntries
 	list := func(path string) ([]os.DirEntry, error) {
+		if !historyDiscoveryAllowed(stillValid) {
+			return nil, errHistoryDiscoveryRevoked
+		}
 		if err := safePath(path, true); err != nil {
 			return nil, err
+		}
+		if !historyDiscoveryAllowed(stillValid) {
+			return nil, errHistoryDiscoveryRevoked
 		}
 		d, err := os.Open(path)
 		if err != nil {
@@ -537,6 +550,9 @@ func discover(root string, c *Coverage, tool historyTool) ([]candidate, error) {
 		defer d.Close()
 		entries := []os.DirEntry{}
 		for budget > 0 {
+			if !historyDiscoveryAllowed(stillValid) {
+				return nil, errHistoryDiscoveryRevoked
+			}
 			batch, e := d.ReadDir(min(256, budget))
 			budget -= len(batch)
 			entries = append(entries, batch...)
@@ -551,10 +567,15 @@ func discover(root string, c *Coverage, tool historyTool) ([]candidate, error) {
 		return entries, nil
 	}
 	out := []candidate{}
+	incomplete := false
 	for _, sub := range tool.bases {
 		base := filepath.Join(root, sub)
 		dirs, err := list(base)
 		if err != nil {
+			if errors.Is(err, errHistoryDiscoveryRevoked) {
+				return nil, false, err
+			}
+			incomplete = incomplete || !os.IsNotExist(err)
 			continue
 		}
 		for _, project := range dirs {
@@ -563,12 +584,19 @@ func discover(root string, c *Coverage, tool historyTool) ([]candidate, error) {
 			}
 			entries, err := list(filepath.Join(base, project.Name(), "chats"))
 			if err != nil {
+				if errors.Is(err, errHistoryDiscoveryRevoked) {
+					return nil, false, err
+				}
+				incomplete = incomplete || !os.IsNotExist(err)
 				continue
 			}
 			for _, entry := range entries {
 				name := entry.Name()
 				if !tool.filename(name) {
 					continue
+				}
+				if !historyDiscoveryAllowed(stillValid) {
+					return nil, false, errHistoryDiscoveryRevoked
 				}
 				c.FilesSeen++
 				fi, err := entry.Info()
@@ -580,7 +608,7 @@ func discover(root string, c *Coverage, tool historyTool) ([]candidate, error) {
 			}
 		}
 	}
-	return out, nil
+	return out, incomplete, nil
 }
 
 func safePath(path string, dir bool) error {

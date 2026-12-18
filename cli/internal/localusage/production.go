@@ -359,7 +359,7 @@ func CheckUsage(ctx context.Context, home, tool string, now time.Time, admission
 	if !access.Allowed || access.Privacy == consent.Off || os.Getenv("MODELPLAN_HISTORY") == "off" {
 		return 0, nil, "SKIP"
 	}
-	if !HistoryToolRootLive(tool, root) {
+	if !historyDiscoveryAllowed(access.StillValid) || !HistoryToolRootLive(tool, root) {
 		return 0, nil, "SKIP"
 	}
 	if blocked := historyAdmission(tool, access); blocked != "" {
@@ -390,7 +390,7 @@ func CheckUsage(ctx context.Context, home, tool string, now time.Time, admission
 			}
 		}
 	} else if tool == antigravityTool {
-		result := readAntigravityUsage(ctx, AntigravityDatabases(root), access, now, 30)
+		result := readAntigravityUsage(ctx, antigravityDatabases(root, access.StillValid), access, now, 30)
 		status = result.Availability
 		for _, session := range result.Sessions {
 			if !session.ObservedAt.Before(cutoff) {

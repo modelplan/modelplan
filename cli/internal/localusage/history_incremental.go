@@ -558,10 +558,22 @@ func historySourcePath(tool, root, rel string) string {
 	return filepath.Join(root, "invalid", rel)
 }
 
-func historyDiscover(root, tool string) ([]string, bool, error) {
+var errHistoryDiscoveryRevoked = errors.New("history discovery no longer admitted")
+
+func historyDiscoveryAllowed(stillValid func() bool) bool {
+	return stillValid == nil || stillValid()
+}
+
+func historyDiscover(root, tool string, stillValid func() bool) ([]string, bool, error) {
 	if tool == "copilot" && filepath.Base(root) == "session-state" {
-		files, limited, err := historyDiscoverOne(root, tool)
-		otel, otelLimited, otelErr := historyDiscoverOne(filepath.Join(root, "..", "otel"), "copilot-otel")
+		files, limited, err := historyDiscoverOne(root, tool, stillValid)
+		if errors.Is(err, errHistoryDiscoveryRevoked) {
+			return nil, false, err
+		}
+		otel, otelLimited, otelErr := historyDiscoverOne(filepath.Join(root, "..", "otel"), "copilot-otel", stillValid)
+		if errors.Is(otelErr, errHistoryDiscoveryRevoked) {
+			return nil, false, otelErr
+		}
 		for _, rel := range otel {
 			files = append(files, "../otel/"+filepath.ToSlash(rel))
 		}
@@ -573,13 +585,16 @@ func historyDiscover(root, tool string) ([]string, bool, error) {
 	}
 	roots := historyRoots(tool, root)
 	if len(roots) == 1 {
-		return historyDiscoverOne(root, tool)
+		return historyDiscoverOne(root, tool, stillValid)
 	}
 	var all []string
 	limited, readable := false, 0
 	var firstErr error
 	for i, r := range roots {
-		files, lim, err := historyDiscoverOne(r, tool)
+		files, lim, err := historyDiscoverOne(r, tool, stillValid)
+		if errors.Is(err, errHistoryDiscoveryRevoked) {
+			return nil, false, err
+		}
 		if os.IsNotExist(err) {
 			if firstErr == nil {
 				firstErr = err
@@ -604,7 +619,10 @@ func historyDiscover(root, tool string) ([]string, bool, error) {
 	return all, limited, nil
 }
 
-func historyDiscoverOne(root, tool string) ([]string, bool, error) {
+func historyDiscoverOne(root, tool string, stillValid func() bool) ([]string, bool, error) {
+	if !historyDiscoveryAllowed(stillValid) {
+		return nil, false, errHistoryDiscoveryRevoked
+	}
 	if err := safePath(root, true); err != nil {
 		return nil, false, err
 	}
@@ -622,12 +640,18 @@ func historyDiscoverOne(root, tool string) ([]string, bool, error) {
 			limited = true
 			return nil
 		}
+		if !historyDiscoveryAllowed(stillValid) {
+			return errHistoryDiscoveryRevoked
+		}
 		dir, err := os.Open(filepath.Join(root, rel))
 		if err != nil {
 			return err
 		}
 		defer dir.Close()
 		for budget > 0 {
+			if !historyDiscoveryAllowed(stillValid) {
+				return errHistoryDiscoveryRevoked
+			}
 			entries, err := dir.ReadDir(min(256, budget))
 			budget -= len(entries)
 			for _, entry := range entries {
@@ -639,6 +663,9 @@ func historyDiscoverOne(root, tool string) ([]string, bool, error) {
 				if entry.IsDir() {
 					if historyDescend(tool, next, depth) && name != "subagents" && name != "subagent" && !strings.HasPrefix(name, ".") {
 						if err := walk(next, depth+1); err != nil {
+							if errors.Is(err, errHistoryDiscoveryRevoked) {
+								return err
+							}
 							limited = true
 						}
 						if len(files) >= maxFiles {
@@ -666,6 +693,9 @@ func historyDiscoverOne(root, tool string) ([]string, bool, error) {
 		return nil
 	}
 	err := walk("", 0)
+	if errors.Is(err, errHistoryDiscoveryRevoked) {
+		return nil, false, err
+	}
 	sort.Strings(files)
 	return files, limited, err
 }
@@ -821,7 +851,10 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 			kimiFiles[e.File] = append(kimiFiles[e.File], ref)
 		}
 	}
-	files, limited, err := historyDiscover(root, tool)
+	files, limited, err := historyDiscover(root, tool, a.StillValid)
+	if errors.Is(err, errHistoryDiscoveryRevoked) {
+		return ReadHistoryCache(cache, tool, a, now)
+	}
 	// The projection reads newest-first within a bounded window. Anything it
 	// leaves unread this pass is summarized by the newest modification time it
 	// could hide (projection.unread), never by dropping the whole pass.

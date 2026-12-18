@@ -59,6 +59,13 @@ const agMaxScan = 20000
 // databases were left out. It lists the store, so call it only after the
 // antigravity.local_history scope is granted.
 func AntigravityDatabases(home string) []string {
+	return antigravityDatabases(home, nil)
+}
+
+func antigravityDatabases(home string, stillValid func() bool) []string {
+	if !historyDiscoveryAllowed(stillValid) {
+		return nil
+	}
 	if agListHook != nil {
 		agListHook(home)
 	}
@@ -69,11 +76,17 @@ func AntigravityDatabases(home string) []string {
 	var found []candidate
 	scanned := 0
 	for _, root := range antigravityRoots {
+		if !historyDiscoveryAllowed(stillValid) {
+			return nil
+		}
 		dir := filepath.Join(home, filepath.FromSlash(root), "conversations")
 		if safePath(dir, true) != nil {
 			continue
 		}
-		_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		walkErr := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+			if !historyDiscoveryAllowed(stillValid) {
+				return errHistoryDiscoveryRevoked
+			}
 			if err != nil || scanned >= agMaxScan {
 				return filepath.SkipDir
 			}
@@ -91,6 +104,9 @@ func AntigravityDatabases(home string) []string {
 			}
 			return nil
 		})
+		if errors.Is(walkErr, errHistoryDiscoveryRevoked) {
+			return nil
+		}
 	}
 	sort.Slice(found, func(i, j int) bool {
 		if !found[i].mod.Equal(found[j].mod) {
@@ -1346,7 +1362,7 @@ func refreshAntigravity(ctx context.Context, home, cache string, a HistoryAccess
 		return ReadAntigravityCache(cache, a, now)
 	}
 	historyAttempts.Store(attemptKey, now)
-	res := ReadAntigravityUsage(ctx, AntigravityDatabases(home), a, now)
+	res := ReadAntigravityUsage(ctx, antigravityDatabases(home, a.StillValid), a, now)
 	if ctx.Err() != nil || res.Availability == "consent_required" || res.Availability == "off" || res.Availability == "privacy_blocked" || res.Availability == "denied" && res.FilesSkipped == 0 {
 		return ReadAntigravityCache(cache, a, now)
 	}
