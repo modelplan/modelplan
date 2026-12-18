@@ -267,7 +267,7 @@ for (const theme of ['day', 'night']) {
     // Must-check §2: nothing is cut off. The window column reads 5h, never "5 ho…".
     expect(await page.locator('.te-glance-row .te-window-name').allInnerTexts()).toEqual(['5h', '5h', '5h', '5h']);
     expect(await page.locator('.te-glance-row .te-window-name').evaluateAll(nodes => nodes.every(node => node.scrollWidth <= node.clientWidth))).toBe(true);
-    await expect(page.locator('[data-role=glance-conclusion]')).toHaveAccessibleName(/^Codex .* resets /);
+    await expect(page.locator('[data-role=glance-conclusion]')).toHaveAccessibleName(/^Gemini CLI back within quota /);
     const tape = page.locator('[data-role=quota-tape]');
     await expect(tape.locator('[data-role=tape-lane]')).toHaveCount(4);
     await expect(tape.locator('.te-tape-now')).toBeVisible();
@@ -357,7 +357,7 @@ test('D695: Chinese Glance fits 展开 and 5时 without cutting (silver and blac
     expect(await page.locator('.te-glance-row .te-window-name').allInnerTexts()).toEqual(['5时', '5时', '5时', '5时']);
     const line = page.locator('[data-role=glance-conclusion]');
     expect(await line.evaluate(node => node.scrollWidth <= node.clientWidth && node.getBoundingClientRect().height <= 24)).toBe(true);
-    await expect(line).toHaveAccessibleName(/^Codex .+ 重置$/);
+    await expect(line).toHaveAccessibleName(/^Gemini CLI .+ 回到额度内（现在按量）$/);
     await expect(page.locator('.te-glance-row').nth(3).locator('.te-value > small')).toHaveText('超额按量 · 1时后恢复');
     await page.screenshot({ path: testInfo.outputPath(`te-glance-${theme === 'day' ? 'silver' : 'black'}-zh-to-deck-1x.png`), scale: 'css' });
   }
@@ -421,18 +421,33 @@ test('D757: Glance announces a known five-hour reset without a run-out forecast'
 
   const markers = page.locator('[data-role=tape-lane][aria-label=Codex] .te-tape-reset');
   const conclusion = page.locator('[data-role=glance-conclusion]');
-  const clock = await page.evaluate(at => new Date(at).toLocaleTimeString('en', {
-    hour: '2-digit', minute: '2-digit', hour12: false,
-  }), session.resetsAt);
   expect(await receive('display', { data })).toBe(true);
   await expect(markers).toHaveCount(1);
   await expect(markers.first()).toBeVisible();
-  await expect(conclusion).toHaveAccessibleName(`Codex 5 hours resets ${clock}`);
+  await expect(conclusion).toHaveAccessibleName('No known change in 7 days');
 
   account.windows.push(week);
   expect(await receive('display', { data })).toBe(true);
   await expect(markers).toHaveCount(2);
-  await expect(conclusion).toHaveAccessibleName(`Codex 5 hours resets ${clock}`);
+  await expect(conclusion).toHaveAccessibleName('No known change in 7 days');
+
+  const reset = session.resetsAt;
+  const clock = await page.evaluate(at => new Date(at).toLocaleTimeString('en', {
+    hour: '2-digit', minute: '2-digit', hour12: false,
+  }), reset);
+  const announcement = {
+    version: 1, id: 'published-five-hour-reset', rowId: 'codex', provider: 'openai', status: 'announced',
+    publishedAt: '2026-11-04T11:00:00Z', expiresAt: '2026-11-05T11:00:00Z',
+    schedule: { from: reset, through: reset, precision: 'deadline' },
+    source: { kind: 'publication', publicationId: '0123456789abcdef01234567' },
+  };
+  data.details.resetEvents = [announcement];
+  expect(await receive('display', { data })).toBe(true);
+  await expect(conclusion).toHaveAccessibleName(`Codex announced reset ${clock} (unconfirmed)`);
+
+  data.details.resetEvents = [{ ...announcement, status: 'confirmed' }];
+  expect(await receive('display', { data })).toBe(true);
+  await expect(conclusion).toHaveAccessibleName(`Codex extra reset ${clock} (confirmed)`);
 });
 
 test('D757: the Glance conclusion waits for all currently exhausted windows', async ({ page }) => {
@@ -483,18 +498,18 @@ test('Glance recovery follows overlapping hard-limit forecasts and preserves gap
   await expectRecovery(first);
   week.resetsAt = null;
   await expectRecovery(first);
+  // D26 §7.4 (P2-28): a run-out with no known reset is not trusted, so it cannot keep the subscription blocked.
   forecast.runsOutAt = '2026-11-04T12:30:00Z';
-  expect(await receive('display', { data })).toBe(true);
-  await expect(conclusion).toHaveText('Nothing available now · return time unknown');
+  await expectRecovery(first);
 });
 
-test('Glance announces an admitted run-out forecast with an unknown reset', async ({ page }) => {
+test('P2-28: Glance announces a run-out only before a known reset', async ({ page }) => {
   const { receive } = await open(page);
   const data = readings();
   const row = data.projection.rows[0];
   const account = row.accounts[0];
   const week = account.windows[1];
-  week.resetsAt = null;
+  week.resetsAt = '2026-11-04T15:00:00Z';
   data.projection.rows = [row];
   const runsOutAt = '2026-11-04T12:30:00Z';
   data.details.forecasts = [{ source: row.id, subscriptionRef: account.subscriptionRef, windowId: week.id,
@@ -505,9 +520,13 @@ test('Glance announces an admitted run-out forecast with an unknown reset', asyn
   }), runsOutAt);
   const conclusion = page.locator('[data-role=glance-conclusion]');
   await expect(conclusion.locator('[data-estimate=true]')).toContainText(`runs out ~${clock} (at current pace)`);
+  week.resetsAt = null;
+  expect(await receive('display', { data })).toBe(true);
+  await expect(conclusion).not.toContainText('runs out');
+  await expect(conclusion).toHaveText('No known change in 7 days');
   week.resetsAt = '2026-11-04T12:15:00Z';
   expect(await receive('display', { data })).toBe(true);
-  await expect(conclusion.locator('[data-estimate=false]')).toContainText('resets');
+  await expect(conclusion).toHaveText('No known change in 7 days');
 });
 
 test('D895 x51: Glance names the local day of a forecast and reset', async ({ browser }, testInfo) => {
@@ -527,8 +546,9 @@ test('D895 x51: Glance names the local day of a forecast and reset', async ({ br
     const conclusion = page.locator('[data-role=glance-conclusion]');
     await expect(conclusion.locator('[data-estimate=true]')).toContainText('约 周四 04:00 用完');
     data.details.forecasts = [];
+    week.remainingPercent = 0;
     expect(await receive('display', { data })).toBe(true);
-    await expect(conclusion.locator('[data-estimate=false]')).toContainText('周五 04:08 重置');
+    await expect(conclusion).toHaveText('现在都用不了 · 最早 Codex 周五 04:08 恢复');
   } finally {
     await page.close();
   }
@@ -655,6 +675,24 @@ test('b15-owner-16 (D879): the Glance shows every subscription, its conclusion a
   expect(await page.evaluate(() => window.sent.filter(message => message.action === 'glanceOpenMember').map(message => message.key))).toEqual([member]);
 });
 
+test('TS-21 the Glance strip stays read-only and seven days long after a Deck range change', async ({ page }) => {
+  const { receive } = await open(page);
+  const tape = page.locator('[data-role=quota-tape]');
+  const pin = tape.locator('.te-tape-reset').first();
+  const position = await pin.getAttribute('data-tape-left');
+  expect(parseFloat(position)).toBeCloseTo(100 / 168, 2);
+  expect(await receive('shell', { ...shell, range: '30d' })).toBe(true);
+  await expect(pin).toHaveAttribute('data-tape-left', position);
+  await expect(tape).toHaveAttribute('data-read-only', '');
+  await expect(tape).not.toHaveAttribute('tabindex', '0');
+  const box = await tape.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width, box.y + box.height / 2);
+  await page.mouse.up();
+  expect(await actions(page)).not.toContain('deckTape');
+});
+
 test('D887: TE Glance strip keeps seven days when the Deck changes range', async ({ page }) => {
   const { receive } = await open(page);
   const tape = page.locator('[data-role=quota-tape]');
@@ -667,3 +705,89 @@ test('D887: TE Glance strip keeps seven days when the Deck changes range', async
   }
   await expect(tape).toHaveAttribute('data-read-only', '');
 });
+
+test('TE-D26-156 the Deck and the Glance share one title row: 13 pt wordmark, 8 pt after the logo, baseline 4 pt above the logo box, all on the 4 pt grid', async ({ page }) => {
+  const rows = {};
+  for (const form of ['glance', 'deck']) {
+    await open(page, 'day', 'en', form);
+    rows[form] = await page.locator('[data-role=te-deck]').evaluate(root => {
+      const origin = root.getBoundingClientRect(), scale = origin.width / root.offsetWidth;
+      const box = node => {
+        const rect = node.getBoundingClientRect();
+        return { x: (rect.left - origin.left) / scale, y: (rect.top - origin.top) / scale, right: (rect.right - origin.left) / scale, bottom: (rect.bottom - origin.top) / scale };
+      };
+      const logo = box(root.querySelector('.te-brand'));
+      const mark = root.querySelector('[data-role=wordmark]');
+      const svg = box(mark.ownerSVGElement);
+      const pages = [...root.querySelectorAll('[data-role=te-page-key]')].map(node => box(node).y);
+      return { logo, size: getComputedStyle(mark).fontSize, gap: svg.x - logo.right, above: logo.bottom - (svg.y + Number(mark.getAttribute('y'))),
+        left: svg.x, top: svg.y, pages, all: box(root.querySelector('[data-role=te-all]')).y };
+    });
+  }
+  for (const row of Object.values(rows)) {
+    expect(row.size).toBe('13px');
+    expect(row.gap).toBeCloseTo(8, 1);
+    expect(row.above).toBeCloseTo(4, 1);
+    for (const edge of [row.logo.x, row.logo.y, row.logo.right, row.logo.bottom, row.left, row.top]) expect(Math.abs(edge / 4 - Math.round(edge / 4)) * 4).toBeLessThanOrEqual(0.05);
+  }
+  expect(rows.deck.all).toBeCloseTo(52, 1);
+  expect(rows.deck.pages.map(top => Math.round(top * 10) / 10)).toEqual([420, 420, 420, 420]);
+});
+
+for (const locale of ['en', 'zh-CN']) {
+  test(`Glance prioritizes a later forecast over a healthy reset (${locale})`, async ({ page }) => {
+    const { receive } = await open(page, 'day', locale);
+    const data = readings();
+    const [row, healthy] = data.projection.rows;
+    data.projection.rows = [row, healthy];
+    const [account] = row.accounts;
+    const [session, week] = account.windows;
+    session.resetsAt = '2026-11-04T16:00:00Z';
+    week.resetsAt = '2026-11-05T15:00:00Z';
+    data.details.forecasts = [{ source: row.id, subscriptionRef: account.subscriptionRef, windowId: session.id,
+      runsOutAt: '2026-11-04T14:00:00Z', pace: 'tight', basis: 'recent-rate', observedAt: account.observedAt }];
+    expect(await receive('display', { data })).toBe(true);
+    const conclusion = page.locator('[data-role=glance-conclusion]');
+    await expect(conclusion.locator('b')).toHaveText('Codex');
+    await expect(conclusion.locator('[data-estimate=true]')).toHaveAttribute('title', locale === 'en' ? /5-hour runs out/ : /5时额约/);
+    await expect(page.locator('.te-glance-row').first().locator('.te-window-name')).toHaveText(locale === 'en' ? '5h' : '5时');
+  });
+
+  test(`Glance names a used-up week alongside a healthy plan (${locale})`, async ({ page }) => {
+    const { receive } = await open(page, 'day', locale);
+    const data = readings();
+    const [row, healthy] = data.projection.rows;
+    data.projection.rows = [row, healthy];
+    const week = row.accounts[0].windows[1];
+    Object.assign(week, { remainingPercent: 0, resetsAt: '2026-11-05T15:00:00Z' });
+    expect(await receive('display', { data })).toBe(true);
+    const conclusion = page.locator('[data-role=glance-conclusion]');
+    await expect(conclusion.locator('b')).toHaveText('Codex');
+    await expect(conclusion.locator('[data-estimate=false]')).toContainText(locale === 'en' ? 'back' : '恢复');
+  });
+
+  test(`Glance shows compact reserve and reading age (${locale})`, async ({ page }) => {
+    const { receive } = await open(page, 'day', locale);
+    const data = readings();
+    const row = data.projection.rows[0], account = row.accounts[0];
+    data.projection.rows = [row];
+    account.plan.name = { en: 'Pro 200', zh: 'Pro 200' };
+    data.details.subscriptions = [{ subscriptionRef: account.subscriptionRef, credits: null, resetCounts: [], today: [], resetCards: { state: 'complete', count: 1,
+      truncated: false, sources: [], items: [{ id: '1'.padStart(64, '0'), expiresAt: '2026-11-07T12:00:00Z' }] } }];
+    expect(await receive('display', { data })).toBe(true);
+    const plan = page.locator('.te-glance-row strong small');
+    await expect(plan).toHaveText(locale === 'en' ? 'Pro 200 · res. 1' : 'Pro 200 · 储备 1');
+    account.observedAt = '2026-11-04T11:35:00Z';
+    row.state = 'failed';
+    account.valueState = 'retained';
+    account.lastFailure = { code: 'network', at: '2026-11-04T11:59:00Z' };
+    expect(await receive('display', { data })).toBe(true);
+    await expect(plan).toHaveText(locale === 'en' ? '25 min ago' : '25 分钟前');
+    account.observedAt = '2026-11-04T02:00:00Z';
+    expect(await receive('display', { data })).toBe(true);
+    const clock = await page.evaluate(at => new Date(at).toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit', hour12: false }), account.observedAt);
+    await expect(plan).toHaveText((locale === 'en' ? 'Last ' : '上次 ') + clock);
+    await open(page, 'day', locale, 'deck');
+    await expect(page.locator('.te-quota-home-labels small').first()).toHaveText(locale === 'en' ? '5h' : '5时');
+  });
+}
