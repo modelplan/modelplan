@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/testenv"
 )
 
 // Synthetic effective registry, deliberately larger than the legacy allowlist.
@@ -23,10 +24,11 @@ func fakeConfigMetadata(t *testing.T) string {
 		t.Fatal(err)
 	}
 	b, _ := json.Marshal(fixtureRegistry)
-	t.Setenv("MODELPLAN_TEST_METADATA_BINARY", bin)
-	t.Setenv("GORACE", strings.TrimSpace(os.Getenv("GORACE")+" atexit_sleep_ms=0"))
-	t.Setenv("MODELPLAN_TEST_REGISTRY", string(b))
-	return `if [ "$1" = config ]; then
+	testenv.SetToolFixture(t, "MODELPLAN_TEST_METADATA_BINARY", bin)
+	testenv.SetToolFixture(t, "GORACE", "atexit_sleep_ms=0")
+	testenv.SetToolFixture(t, "MODELPLAN_TEST_REGISTRY", string(b))
+	return `[ ! -f "$HOME/.modelplan-test-tool-env" ] || . "$HOME/.modelplan-test-tool-env"
+if [ "$1" = config ]; then
 exec "$MODELPLAN_TEST_METADATA_BINARY" -test.run=^TestHelperConfigProcess$ -- "$@"
 fi
 `
@@ -101,15 +103,15 @@ func TestHelperNormalizesCompleteRegistryAndBlocksUnsafeDefaults(t *testing.T) {
 			isolateHome(t)
 			dir := t.TempDir()
 			bin, log := filepath.Join(dir, "helper"), filepath.Join(dir, "usage-started")
-			t.Setenv("MODELPLAN_TEST_USAGE_LOG", log)
-			script := "#!/bin/sh\n" + fakeConfigMetadata(t) + `printf started > "$MODELPLAN_TEST_USAGE_LOG"
+			testenv.SetToolFixture(t, "MODELPLAN_TEST_USAGE_LOG", log)
+			script := "#!/bin/sh\n[ ! -f \"$HOME/.modelplan-test-tool-env\" ] || . \"$HOME/.modelplan-test-tool-env\"\n" + fakeConfigMetadata(t) + `printf started > "$MODELPLAN_TEST_USAGE_LOG"
 cat "$CODEXBAR_CONFIG"
 `
 			if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
 				t.Fatal(err)
 			}
 			if v.key != "" {
-				t.Setenv(v.key, v.value)
+				testenv.SetToolFixture(t, v.key, v.value)
 			}
 			out, err := runCodexBar(context.Background(), bin, "new-provider", "standard")
 			if v.key != "" {
@@ -163,10 +165,11 @@ func helperConsentChangeDuringConfigValidation(t *testing.T) (error, bool) {
 	isolateHome(t)
 	dir := t.TempDir()
 	bin, started, release, usage := filepath.Join(dir, "helper"), filepath.Join(dir, "dump-started"), filepath.Join(dir, "release"), filepath.Join(dir, "usage")
-	t.Setenv("MODELPLAN_TEST_DUMP_STARTED", started)
-	t.Setenv("MODELPLAN_TEST_DUMP_RELEASE", release)
-	t.Setenv("MODELPLAN_TEST_USAGE_LOG", usage)
+	testenv.SetToolFixture(t, "MODELPLAN_TEST_DUMP_STARTED", started)
+	testenv.SetToolFixture(t, "MODELPLAN_TEST_DUMP_RELEASE", release)
+	testenv.SetToolFixture(t, "MODELPLAN_TEST_USAGE_LOG", usage)
 	script := `#!/bin/sh
+[ ! -f "$HOME/.modelplan-test-tool-env" ] || . "$HOME/.modelplan-test-tool-env"
 if [ "$1 $2" = 'config dump' ]; then
 : > "$MODELPLAN_TEST_DUMP_STARTED"
 while [ ! -f "$MODELPLAN_TEST_DUMP_RELEASE" ]; do sleep 0.01; done
