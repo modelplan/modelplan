@@ -120,7 +120,7 @@ export const PROVIDER_SCENARIOS = Object.fromEntries(PROVIDERS.flatMap(provider 
 // Each historic case carries an expected model and count independently of what the engine emitted.
 for (const [id, source, model, modelName, variant] of [
   ['zcode-imported', 'zcode', 'glm-5.4', 'GLM-5.4', 'imported'],
-  ['antigravity-ten-days', 'antigravity', 'gemini-4-hydrogen', 'Gemini 4 Hydrogen', 'older-session'],
+  ['antigravity-ten-days', 'antigravity', 'gemini-4-hydrogen-tiered-high', 'Gemini 4 Hydrogen (High)', 'older-session'],
 ]) {
   const provider = { ...PROVIDERS.find(p => p.source === source), model, modelName };
   PROVIDER_SCENARIOS['provider-' + id] = { label: provider.name + ' historical usage', scene: 'default', provider, variant,

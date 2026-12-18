@@ -416,11 +416,15 @@ func providerAntigravityWire(t *testing.T, now time.Time) (wire.CockpitData, str
 	if result.Availability != "ok" || len(result.Rows) != 1 || result.Rows[0].Day != at.Format(time.DateOnly) || result.Rows[0].Total == nil || *result.Rows[0].Total != 9300 {
 		t.Fatalf("Antigravity reader did not expose the ten-day-old fixture: %+v", result)
 	}
+	const modelID = "gemini-4-hydrogen-tiered-high"
+	if result.Rows[0].Model != modelID {
+		t.Fatalf("Antigravity reader model = %q, want %q", result.Rows[0].Model, modelID)
+	}
 	// The cockpit must consume the actual admitted cache, not a manufactured session.
 	publication := k2Digest()
 	publication.Models = publication.Models[:1]
 	model := &publication.Models[0]
-	model.ID, model.Name, model.DeveloperID = "gemini-4-hydrogen", "Gemini 4 Hydrogen", "google"
+	model.ID, model.Name, model.DeveloperID = modelID, "Gemini 4 Hydrogen (High)", "google"
 	model.HarnessIDs = nil
 	model.Price = &digest.Price{Input: 1, Output: 2}
 	publication.PublishedAt = now.AddDate(0, 0, -1).Format(time.RFC3339)
