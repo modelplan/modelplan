@@ -39,7 +39,12 @@ private actor JourneyCredentialAgent: CredentialAgent {
 
     private struct Registry: Decodable {
         struct Entry: Decodable {
-            struct Journey: Decodable { let cases: [Fixture]? }
+            struct Journey: Decodable {
+                let cases: [Fixture]?
+                let reason: String?
+            }
+
+            let id: String
             let reader: String
             let scope: String
             let journey: Journey
@@ -56,22 +61,49 @@ private actor JourneyCredentialAgent: CredentialAgent {
         let supplementaryJourneys: [Supplementary]
     }
 
+    func testD726_NativeFixtureRegistryDecodesWithCoverageForEveryRoute() async throws {
+        let registryURL = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../cli/internal/quota/routes.registry.json").standardizedFileURL
+        let registry = try loadRegistry(at: registryURL)
+        for entry in registry.routes {
+            let hasFixtures = entry.journey.cases?.isEmpty == false
+            let hasReason = entry.journey.reason?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            XCTAssertNotEqual(hasFixtures, hasReason, entry.id)
+        }
+
+        let routes = fixtureRoutes(in: registry)
+        XCTAssertEqual(Set(routes.map(\.id)).count, routes.count, "Fixture names must be unique")
+        for route in routes {
+            XCTAssertTrue(route.scope.hasPrefix(route.tool + "."), route.id)
+            XCTAssertTrue((0...1).contains(route.remaining), route.id)
+        }
+    }
+
     func testD726_ConsentToRealReaderCardByRoute() async throws {
         guard let executable = ProcessInfo.processInfo.environment["MODELPLAN_READER_JOURNEY_CLI"], !executable.isEmpty else {
             throw XCTSkip("Use desktop/native/tools/ci/run-reader-journeys.sh to build the fixture-enabled app server")
         }
         let registryPath = try XCTUnwrap(ProcessInfo.processInfo.environment["MODELPLAN_READER_JOURNEY_REGISTRY"])
-        let registry = try JSONDecoder().decode(Registry.self, from: Data(contentsOf: URL(fileURLWithPath: registryPath)))
-        var routes = registry.routes.flatMap { entry in
-            (entry.journey.cases ?? []).map { $0.route(tool: entry.reader, scope: entry.scope) }
-        }
-        XCTAssertFalse(routes.isEmpty, "The registry must supply native journeys")
-        routes += registry.supplementaryJourneys.map { entry in
-            Fixture(fixture: entry.fixture, remainingPercent: entry.remainingPercent).route(tool: entry.reader, scope: entry.scope)
-        }
-        for route in routes {
+        let registry = try loadRegistry(at: URL(fileURLWithPath: registryPath))
+        for route in fixtureRoutes(in: registry) {
             try await replay(route, executable: executable)
         }
+    }
+
+    private func loadRegistry(at url: URL) throws -> Registry {
+        let registry = try JSONDecoder().decode(Registry.self, from: Data(contentsOf: url))
+        XCTAssertTrue(registry.routes.contains { $0.journey.cases?.isEmpty == false }, "The registry must supply native journeys")
+        return registry
+    }
+
+    private func fixtureRoutes(in registry: Registry) -> [Route] {
+        let registered = registry.routes.flatMap { entry in
+            (entry.journey.cases ?? []).map { $0.route(tool: entry.reader, scope: entry.scope) }
+        }
+        let supplementary = registry.supplementaryJourneys.map { entry in
+            Fixture(fixture: entry.fixture, remainingPercent: entry.remainingPercent).route(tool: entry.reader, scope: entry.scope)
+        }
+        return registered + supplementary
     }
 
     private func replay(_ route: Route, executable: String) async throws {
