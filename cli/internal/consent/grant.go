@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -134,6 +135,11 @@ func ApplyGrant(file string, grant Grant, hooks GrantHooks) (GrantReceipt, error
 			if s.Effective(os.Getenv("MODELPLAN_READERS")) == Off {
 				return errors.New("readers_off")
 			}
+			// Disconnect cleanup must finish under the original denial before
+			// any scope of the tool can be granted again.
+			if slices.Contains(s.Requests[ReceiptKey(s.StoreEpoch, disconnectReceiptID)].PendingForget, d.Tool) {
+				return errors.New("reader_unavailable")
+			}
 			if hooks.Admit == nil {
 				return errors.New("reader_unavailable")
 			}
@@ -184,7 +190,6 @@ func ApplyGrant(file string, grant Grant, hooks GrantHooks) (GrantReceipt, error
 				tool.Keychain, tool.DeniedSources = r.Keychain, r.DeniedSources
 			}
 			s.Tools[d.Tool] = tool
-			s.clearDisconnectCleanup(d.Tool)
 		}
 		for _, id := range cleanup {
 			s.RevokeScope(id)

@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSchemaTwoBoundary(t *testing.T) {
@@ -326,5 +327,63 @@ func TestFailureBeforeFirstSaveIsNotCommitted(t *testing.T) {
 	after, _ := os.ReadFile(file)
 	if !bytes.Equal(before, after) {
 		t.Fatal("failed first save changed store")
+	}
+}
+
+func TestRegrantWaitsForDisconnectCleanup(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "consent.json")
+	if _, err := EnsureStore(file); err != nil {
+		t.Fatal(err)
+	}
+	// Disconnect commits the denial and its cleanup obligation before erasing.
+	if err := Change(file, func(s *State) error {
+		if err := Set(s, "claude", false, "", "", time.Now()); err != nil {
+			return err
+		}
+		s.QueueDisconnectCleanup("claude")
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	state, err := Load(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant := Grant{RequestID: "regrant", ExpectStoreEpoch: state.StoreEpoch, ExpectGeneration: state.Generation, ConsentTextVersion: TextVersion, Allow: []string{ScopeClaudeLocalHistory}}
+	hooks := GrantHooks{Admit: func(ScopeDefinition) (Record, error) {
+		return Record{ReaderID: "native:claude", Backend: "native"}, nil
+	}}
+	if receipt, err := ApplyGrant(file, grant, hooks); err == nil || receipt.Committed {
+		t.Fatalf("regrant committed before disconnect cleanup: %+v, %v", receipt, err)
+	}
+	state, err = Load(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.AllowsScope(ScopeClaudeLocalHistory, Automatic) || !NewAdmission(state, Automatic).CleanupPending("claude") {
+		t.Fatal("regrant changed the denial or discarded pending cleanup")
+	}
+	erased := false
+	if err := RetryCleanup(file, func(scope string, forget bool, guard EraseGuard) error {
+		if scope != "claude" || !forget {
+			t.Fatalf("unexpected cleanup: %s, forget=%v", scope, forget)
+		}
+		if err := guard.Check(); err != nil {
+			return err
+		}
+		erased = true
+		return nil
+	}); err != nil || !erased {
+		t.Fatalf("disconnect cleanup did not run: %v", err)
+	}
+	if receipt, err := ApplyGrant(file, grant, hooks); err != nil || !receipt.Committed {
+		t.Fatalf("regrant after cleanup: %+v, %v", receipt, err)
+	}
+	state, err = Load(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !state.AllowsScope(ScopeClaudeLocalHistory, Automatic) || NewAdmission(state, Automatic).CleanupPending("claude") {
+		t.Fatal("regrant after cleanup did not restore permission")
 	}
 }
