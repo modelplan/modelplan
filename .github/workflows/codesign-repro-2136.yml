@@ -9,12 +9,16 @@ permissions:
   contents: read
 
 jobs:
-  verify:
+  download:
     if: github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/codex/codesign-repro-2136'
-    runs-on: macos-latest
-    timeout-minutes: 15
+    # Draft releases are visible only with push access. The token is
+    # explicitly supplied only to the download command.
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - name: Download and check the draft archive
+      - name: Download the draft archive
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -22,9 +26,34 @@ jobs:
           cd "$RUNNER_TEMP"
           archive=ModelPlan-1.0.0-beta.5-9237-arm64.zip
           gh release download macos-v1.0.0-beta.5-b9237 --repo modelplan/modelplan --pattern "$archive"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: beta5-9237-diagnostic-archive
+          path: ${{ runner.temp }}/ModelPlan-1.0.0-beta.5-9237-arm64.zip
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  verify:
+    needs: download
+    permissions:
+      contents: read
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: beta5-9237-diagnostic-archive
+          path: ${{ runner.temp }}/repro-input
+      - name: Check and extract the archive
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/repro-input"
+          archive=ModelPlan-1.0.0-beta.5-9237-arm64.zip
           echo "7cdc23e08303f6b4d30000b76629aca7945c972160b72b571bef45d70aa80d68  $archive" | shasum -a 256 -c
-          mkdir repro-2136
-          ditto -x -k "$archive" repro-2136
+          mkdir "$RUNNER_TEMP/repro-2136"
+          ditto -x -k "$archive" "$RUNNER_TEMP/repro-2136"
+          echo 'ditto extraction exit status: 0'
       - name: Verify the extracted app and inspect Sparkle symlinks
         run: |
           set -uo pipefail
