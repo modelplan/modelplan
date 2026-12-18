@@ -108,6 +108,8 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
     if (running && appearance.locale === 'en' && minutes >= 0 && minutes < 60) return minutes + ' min';
     return Number.isFinite(minutes) && minutes >= 0 ? teDuration(appearance.locale, minutes) : '';
   };
+  const peers = sessionList.filter(session => selected || visibleRefs.has(session.subscriptionRef!)).map(session =>
+    modelName(session.model ? labels.get(session.model)?.name : undefined, session.modelDisplay, appearance.locale).name);
   const sessions = sessionList.map(session => {
     const row = members.get(session.subscriptionRef!)!;
     const local = recent.get(session.sessionRef);
@@ -124,10 +126,10 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
       projectName(session.projectKind, session.projectLabel, session.projectState === 'hidden');
     const elapsed = duration(running ? session.firstObservedAt : session.lastObservedAt, running);
     const published = session.model && labels.get(session.model);
-    const name = modelName(published ? published.name : undefined, session.modelDisplay, appearance.locale);
+    const name = modelName(published ? published.name : undefined, session.modelDisplay, appearance.locale, peers);
     const mark = effortMark(session.effort);
     const recommended = published && session.effort && session.effort === published.recommended;
-    const model = nameHTML(name.label, 'span', name.unknown ? 'te-muted' : '') + (mark === '—' ? '' :
+    const model = nameHTML(name.label, 'span', name.unknown ? 'te-muted' : '', name.shortLabel) + (mark === '—' ? '' :
       ` <span>${recommended ? '<i class="star">★</i>' : ''}${mark}</span>`);
     return `<div class="te-where-session" role="row"><span role="rowheader">${nameHTML(title, 'b')}
       <small class="te-where-tool">${selected ? '' : brand(row)}${nameHTML(tool)}</small></span>

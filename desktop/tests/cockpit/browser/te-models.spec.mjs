@@ -693,7 +693,7 @@ test('b14-owner-17 / D771 and D772: D24 dial hit zones, wheel and effort detent 
   await page.getByRole('button', { name: 'Models', exact: true }).click();
   const dial = page.getByRole('button', { name: 'Effort preview' });
   const comparison = page.locator('.te-lower h2');
-  await expect(comparison).toContainText('Now H GPT-6 Luna');
+  await expect(comparison).toContainText('Now H Luna 6');
   const deck = await page.locator('[data-role=te-deck]').boundingBox();
   const hitZones = [
     ['L', 444.15, 479.8], ['M', 444.15, 433.8], ['H', 484, 410.8],
@@ -706,14 +706,14 @@ test('b14-owner-17 / D771 and D772: D24 dial hit zones, wheel and effort detent 
     expect([zone.width, zone.height]).toEqual([32, 30]);
   }
   await page.getByRole('button', { name: 'XH', exact: true }).click();
-  await expect(comparison).toContainText('Preview XH GPT-6 Luna', { timeout: 1500 });
+  await expect(comparison).toContainText('Preview XH Luna 6', { timeout: 1500 });
   await dial.click({ position: { x: 36, y: 58 } });
-  await expect(comparison).toContainText('Now H GPT-6 Luna');
+  await expect(comparison).toContainText('Now H Luna 6');
   await page.getByRole('button', { name: 'MAX', exact: true }).hover();
   await page.mouse.down();
-  await expect(comparison).toContainText('Now H GPT-6 Luna');
+  await expect(comparison).toContainText('Now H Luna 6');
   await page.mouse.up();
-  await expect(comparison).toContainText('Preview MAX GPT-6 Luna');
+  await expect(comparison).toContainText('Preview MAX Luna 6');
   await expect(page.locator('.te-dial-index')).toHaveCSS('transform', 'matrix(-0.5, 0.866025, -0.866025, -0.5, 0, 0)');
   await expect(page.locator('.te-dial-lamp.observed')).toHaveAttribute('data-level', 'H');
   await expect(page.locator('.te-dial-lamp.preview')).toHaveAttribute('data-level', 'MAX');
@@ -728,24 +728,24 @@ test('b14-owner-17 / D771 and D772: D24 dial hit zones, wheel and effort detent 
   await page.mouse.move(2, 2);
   await captureOwnerModels(page, receive, testInfo, 'effort');
   await page.getByRole('button', { name: 'M', exact: true }).press('Space');
-  await expect(comparison).toContainText('Preview M GPT-6 Luna');
+  await expect(comparison).toContainText('Preview M Luna 6');
   await dial.click();
-  await expect(comparison).toContainText('Now H GPT-6 Luna');
+  await expect(comparison).toContainText('Now H Luna 6');
   await page.getByRole('button', { name: 'L', exact: true }).click();
   await page.getByRole('button', { name: 'H', exact: true }).click();
-  await expect(comparison).toContainText('Now H GPT-6 Luna');
+  await expect(comparison).toContainText('Now H Luna 6');
 
   await dial.hover();
   await page.mouse.wheel(0, -1);
   await page.mouse.wheel(0, -20);
-  await expect(comparison).toContainText('Now H GPT-6 Luna');
+  await expect(comparison).toContainText('Now H Luna 6');
   // The tiny delta and half-threshold movement never advance a detent.
   await page.mouse.wheel(0, -40);
-  await expect(comparison).toContainText('Preview XH GPT-6 Luna');
+  await expect(comparison).toContainText('Preview XH Luna 6');
   await page.mouse.wheel(0, -30);
-  await expect(comparison).toContainText('Preview XH GPT-6 Luna');
+  await expect(comparison).toContainText('Preview XH Luna 6');
   await dial.press('Enter');
-  await expect(comparison).toContainText('Now H GPT-6 Luna');
+  await expect(comparison).toContainText('Now H Luna 6');
 
   const { x, y, width, height } = await dial.boundingBox();
   const center = [x + width / 2, y + height / 2];
@@ -753,14 +753,14 @@ test('b14-owner-17 / D771 and D772: D24 dial hit zones, wheel and effort detent 
   await page.mouse.down();
   await page.mouse.move(center[0], center[1] - 26);
   await page.mouse.up();
-  await expect(comparison).toContainText('Preview XH GPT-6 Luna');
+  await expect(comparison).toContainText('Preview XH Luna 6');
   await page.mouse.move(...center);
   await page.mouse.down();
-  await expect(comparison).toContainText('Now H GPT-6 Luna');
+  await expect(comparison).toContainText('Now H Luna 6');
   await page.mouse.up();
-  await expect(comparison).toContainText('Preview XH GPT-6 Luna');
+  await expect(comparison).toContainText('Preview XH Luna 6');
   await page.keyboard.press('Escape');
-  await expect(comparison).toContainText('Now H GPT-6 Luna');
+  await expect(comparison).toContainText('Now H Luna 6');
 });
 
 test('PA-03: rim direction, centre diagonal and Escape stay with the knob gesture', async ({ page }) => {
@@ -941,8 +941,8 @@ test('b14-owner-28 / D771: Where and Models retain published 30-day observations
   await page.getByRole('button', { name: '1 · Codex' }).click();
   await page.getByRole('button', { name: 'Where', exact: true }).click();
   const where = page.locator('[data-role=te-where-sessions]');
-  await expect(where).toContainText(astra.name);
-  await expect(where).toContainText(oldSol.name);
+  await expect(where.getByTitle(astra.name, { exact: true })).toHaveText('Astra 6.2');
+  await expect(where.getByTitle(oldSol.name, { exact: true })).toHaveText('Sol 6.1');
   await page.getByRole('button', { name: 'Models', exact: true }).click();
   const chart = page.locator('[data-role=te-effort-map]');
   await expect(chart.locator('title').filter({ hasText: astra.name }).first()).toBeAttached({ timeout: 1500 });
@@ -956,7 +956,7 @@ test('b14-owner-28 / D771: Where and Models retain published 30-day observations
     ({ id: node.title, pos: node.getBoundingClientRect().left }))), [luna.name, oldSol.name, sol.name], 'Model key order');
   await page.getByRole('button', { name: 'More +1' }).click();
   await page.getByRole('button', { name: astra.name }).click();
-  await expect(page.locator('.te-lower h2 .te-compare-name')).toHaveText('GPT-6.2 Astra');
+  await expect(page.locator('.te-lower h2 .te-compare-name')).toHaveText('Astra 6.2');
   await expectLocalChartLabels(chart);
   await expect(chart.locator('[data-role=te-recommended-point] [data-role=te-tier-label]')).toHaveText('★M');
   await captureOwnerModels(page, receive, testInfo, 'history');

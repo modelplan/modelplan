@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { modelName } from '../../model-name.js';
 import { teParams } from '../../../generated/te-params.js';
 import { COCKPIT_RANGES } from '../../range.js';
 import { teCommonWords, tePageNames, teRangeNames, teShellKeyWords } from '../../strings/te/common.js';
@@ -189,11 +190,12 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
     writeKey(button, icon(index) + text);
     button.setAttribute('aria-pressed', String(index === c.screenPage));
   });
+  const peers = c.models.map(key => key.model.name);
+  const measure = document.createElement('canvas').getContext('2d');
   c.modelButtons.forEach((button, index) => {
     const entry = c.models[index];
     button.disabled = index === 3 ? c.models.length <= 3 : !entry;
     button.setAttribute('aria-pressed', String(index === 3 ? c.more : !!entry && entry.model.id === c.modelID));
-    const parts = entry?.model.name.match(/^(.*?)(?:(-)| )([A-Za-z][A-Za-z-]*)$/);
     if (index === 3) {
       if (button.disabled) {
         c.legends.delete(button);
@@ -203,7 +205,12 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
         writeKey(button, `<span class="te-model-window">${text} ${detail}</span>`);
       }
     } else if (entry) {
-      const { text, detail, recommended } = print<TELegend>(c, button, { text: parts ? parts[1] + (parts[2] ?? '') + '\n' + parts[3] : entry.model.name, detail: effortMark(entry.current),
+      const short = modelName(entry.model.name, undefined, c.appearance.locale, peers).short;
+      if (measure) measure.font = '500 10px ' + getComputedStyle(button).getPropertyValue('--te-font');
+      // A family and version share the first line when they fit. Longer names retain the two-line key layout.
+      const parts = short.match(/^(.*) (\d+(?:\.\d+)*)$/) ?? short.match(/^(.*[- ])([A-Za-z][A-Za-z-]*)$/);
+      const legend = parts && measure && measure.measureText(short).width > 50 ? parts[1].trimEnd() + '\n' + parts[2] : short;
+      const { text, detail, recommended } = print<TELegend>(c, button, { text: legend, detail: effortMark(entry.current),
         ...(entry.current === entry.model.recommended ? { recommended: true } : {}) });
       const [name, rest = ''] = text!.split('\n');
       writeKey(button, `<span class="te-model-window"><span>${html(name)}</span>
@@ -220,7 +227,8 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
       button.setAttribute('aria-label', index === 3 ? c.text('moreModels') : `${tePageNames[c.appearance.locale][3]} ${index + 1}`);
       button.title = waiting ? words.locked : words.noMoreModels;
     } else {
-      button.removeAttribute('aria-label');
+      if (entry && index !== 3) button.setAttribute('aria-label', entry.model.name + ' ' + (entry.current === entry.model.recommended ? '★' : '') + effortMark(entry.current));
+      else button.removeAttribute('aria-label');
       button.title = index === 3 ? c.text('moreModels') : entry?.model.name ?? '';
     }
   });
@@ -245,6 +253,12 @@ export function paintDot(c: TE, key: ModelKey | undefined, displayedEffort: stri
   } else if (dot.getAttribute('aria-label') !== accessibleLabel) {
     dot.setAttribute('aria-label', accessibleLabel);
     dot.innerHTML = dotMatrix(key, displayedEffort, showingPreview, caption, key?.current ? baseCaption : '');
+  }
+  const name = dot.querySelector<SVGTextElement>('text.name');
+  if (key && name && caption === key.model.name) {
+    name.textContent = caption;
+    if (name.getComputedTextLength() > 58)
+      name.textContent = modelName(key.model.name, undefined, c.appearance.locale, c.models.map(entry => entry.model.name)).short;
   }
   return showingPreview;
 }

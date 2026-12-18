@@ -627,3 +627,46 @@ test('ghglm-1709-8: Usage names recorded models from the supplemental published 
   await expect(rows).toContainText('Alpha');
   await expect(rows).not.toContainText('Old Alpha');
 });
+
+test('Usage rows and model keys use family and version while retaining the full model name', async ({ page }) => {
+  const data = usageSample();
+  data.details.publication.models[0].name = 'GPT-6.1 Terra';
+  data.details.publication.models[1].name = 'GPT-6.3 Astra';
+  data.details.recentSessions = ['model-a', 'model-b'].map((model, index) => ({
+    sessionRef: '00000000000000a' + index, subscriptionRef: data.subscriptions[0].subscriptionRef,
+    source: 'codex', model, effort: 'high', projectLabel: null,
+    lastObservedAt: '2026-11-04T12:20:00Z', totalTokens: index ? 200_000 : 600_000,
+  }));
+  await openUsage(page, data);
+  await page.getByRole('button', { name: 'Usage', exact: true }).click();
+  await page.getByRole('button', { name: '1 · Codex' }).click();
+  const rows = page.locator('[data-role=te-usage-rows]');
+  for (const [full, short] of [['GPT-6.1 Terra', 'Terra 6.1'], ['GPT-6.3 Astra', 'Astra 6.3']]) {
+    const label = rows.getByTitle(full, { exact: true });
+    await expect(label).toHaveText(short);
+    await expect(label).toHaveAttribute('aria-label', full);
+    const key = page.locator('[data-role=te-model-key]').and(page.getByTitle(full, { exact: true }));
+    await expect(key).toContainText(short);
+    await expect(key).toHaveAttribute('aria-label', new RegExp(full));
+  }
+});
+
+test('Long Usage heading stays clear of the daily column in English and Chinese', async ({ page }) => {
+  const data = usageSample();
+  data.projection.rows[0].name = { en: 'ZCode / GLM', zh: 'ZCode / GLM' };
+  const receive = await openUsage(page, data);
+  await page.getByRole('button', { name: 'Usage', exact: true }).click();
+  await page.getByRole('button', { name: '1 · ZCode / GLM' }).click();
+  await page.getByRole('button', { name: '30 days', exact: true }).click();
+  for (const [locale, heading] of [['en', 'Usage · ZCode / GLM'], ['zh-CN', '用量 · ZCode / GLM']]) {
+    expect(await receive('appearance', { ...appearance, locale, reduceMotion: true })).toBe(true);
+    const title = page.locator('.te-screen > .te-top .te-screen-title > b');
+    await expect(title).toHaveAttribute('title', heading);
+    const column = page.locator('.te-screen > .te-top .te-usage-labels small').first();
+    await expect(column).toBeVisible();
+    const bounds = await title.boundingBox();
+    const daily = await column.boundingBox();
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(daily.x);
+    expect(await title.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true);
+  }
+});
