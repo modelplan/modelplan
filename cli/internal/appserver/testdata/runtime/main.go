@@ -6,15 +6,21 @@ import (
 	"bufio"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strconv"
 	"time"
 )
+
+func fixture(key string) string {
+	b, _ := os.ReadFile(filepath.Join(os.Getenv("HOME"), key))
+	return string(b)
+}
 
 func main() {
 	if len(os.Args) != 2 || os.Args[1] != "app-server" {
 		os.Exit(2)
 	}
-	log, err := os.OpenFile(os.Getenv("MODELPLAN_U3B_RUNTIME_CALLS"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	log, err := os.OpenFile(fixture("MODELPLAN_U3B_RUNTIME_CALLS"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 	if err != nil {
 		os.Exit(3)
 	}
@@ -45,11 +51,11 @@ func main() {
 		case "account/rateLimits/read":
 			// A fixed synthetic reset instant lets a test write session logs of the same meter.
 			reset := time.Now().Add(3 * time.Hour).Unix()
-			if v, err := strconv.ParseInt(os.Getenv("MODELPLAN_U3B_RUNTIME_RESETS_AT"), 10, 64); err == nil && v > 0 {
+			if v, err := strconv.ParseInt(fixture("MODELPLAN_U3B_RUNTIME_RESETS_AT"), 10, 64); err == nil && v > 0 {
 				reset = v
 			}
 			plan := "pro"
-			if v := os.Getenv("MODELPLAN_U3B_RUNTIME_PLAN"); v != "" {
+			if v := fixture("MODELPLAN_U3B_RUNTIME_PLAN"); v != "" {
 				plan = v // a plan change (G3-20 upgrade) without a new login
 			}
 			result = map[string]any{"rateLimitsByLimitId": map[string]any{"codex": map[string]any{"limitId": "codex", "planType": plan, "primary": map[string]any{"usedPercent": 12, "windowDurationMins": 300, "resetsAt": reset}}}}

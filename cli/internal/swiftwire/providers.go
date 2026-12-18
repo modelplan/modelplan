@@ -1,0 +1,205 @@
+// SPDX-License-Identifier: MIT
+package swiftwire
+
+import (
+	"encoding/json"
+	"fmt"
+	"go/format"
+	"os"
+	"path/filepath"
+	"slices"
+
+	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/localusage"
+	"github.com/modelplan/modelplan/cli/internal/providerdesc"
+	"github.com/modelplan/modelplan/cli/internal/quota"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
+)
+
+// ProviderOutputs joins static declarations only. No runtime reads or admission decisions.
+func ProviderOutputs(root string) (map[string][]byte, error) {
+	var catalogue providerdesc.Catalogue
+	catalogue.SchemaRevision = 1
+	read := func(path string, dst any) error {
+		data, err := os.ReadFile(filepath.Join(root, path))
+		if err != nil {
+			return err
+		}
+		return json.Unmarshal(data, dst)
+	}
+	if err := read("cli/internal/providerdesc/catalogue.json", &catalogue.Providers); err != nil {
+		return nil, err
+	}
+	index := map[string]*providerdesc.ProviderDescriptor{}
+	for i := range catalogue.Providers {
+		p := &catalogue.Providers[i]
+		if p.ID == "" || toolid.Canonical(p.ID) != p.ID || index[p.ID] != nil || p.EN == "" || p.ZH == "" {
+			return nil, fmt.Errorf("invalid provider %q", p.ID)
+		}
+		index[p.ID] = p
+		if p.LogoKey != "" {
+			if _, err := os.Stat(filepath.Join(root, "desktop/third-party/dock-resources/Resources/Marks", p.LogoKey+".svg")); err != nil {
+				return nil, fmt.Errorf("unknown logo %s: %w", p.LogoKey, err)
+			}
+		}
+		regions, _, _ := quota.NativeReader(p.ID)
+		p.Regions = append([]string{}, regions...)
+		p.Aliases = toolid.Aliases(p.ID)
+		p.HistorySources = []string{}
+		p.CountSources = []string{}
+		p.ConsentScopes = []string{}
+		p.RouteIDs = []string{}
+		if p.Capabilities == nil {
+			p.Capabilities = map[string]providerdesc.Capability{}
+		}
+		for _, key := range []string{"quotaWindows", "balance", "requests", "overage", "modelUsage", "sessions", "projects", "titles", "generationSpeed", "endToEndTiming", "manualKey", "regions", "savedLogin", "runtime", "statusLine", "localHistory"} {
+			if _, exists := p.Capabilities[key]; !exists {
+				p.Capabilities[key] = providerdesc.Capability{Support: providerdesc.Unsupported}
+			}
+		}
+	}
+	set := func(p *providerdesc.ProviderDescriptor, key string, support providerdesc.Support, limitation string) {
+		p.Capabilities[key] = providerdesc.Capability{Support: support, Limitation: limitation}
+	}
+	for _, source := range toolid.LedgerSources() {
+		p := index[toolid.LedgerTool(source)]
+		if p == nil {
+			return nil, fmt.Errorf("unknown ledger owner %s", source)
+		}
+		p.HistorySources = append(p.HistorySources, source)
+		for _, key := range []string{"sessions", "projects", "titles", "generationSpeed", "endToEndTiming", "modelUsage"} {
+			set(p, key, providerdesc.Partial, "recorded_fields_only")
+		}
+	}
+	for _, source := range localusage.HistoryProviders() {
+		p := index[toolid.Canonical(source)]
+		if p == nil {
+			return nil, fmt.Errorf("unknown count source %s", source)
+		}
+		p.CountSources = append(p.CountSources, source)
+		set(p, "modelUsage", providerdesc.Partial, "recorded_fields_only")
+	}
+	scopes := map[string]providerdesc.Scope{}
+	for _, d := range consent.Definitions() {
+		p := index[toolid.Canonical(d.Tool)]
+		if p == nil {
+			return nil, fmt.Errorf("unknown scope owner %s", d.ID)
+		}
+		scope := providerdesc.Scope{ID: d.ID, Owner: p.ID, Class: d.Class, Route: d.Route, DefaultCheck: d.DefaultCheck, ConditionalKeychain: d.Keychain, Requires: d.Requires}
+		if _, dup := scopes[d.ID]; dup {
+			return nil, fmt.Errorf("duplicate scope %s", d.ID)
+		}
+		scopes[d.ID] = scope
+		catalogue.Scopes = append(catalogue.Scopes, scope)
+		p.ConsentScopes = append(p.ConsentScopes, d.ID)
+		switch d.Route {
+		case "local_log":
+			set(p, "localHistory", providerdesc.Partial, "source_specific_fields")
+		case "runtime_rpc":
+			set(p, "runtime", providerdesc.Supported, "")
+		case "saved_login_api":
+			set(p, "savedLogin", providerdesc.Supported, "")
+		case "api_key_api":
+			set(p, "manualKey", providerdesc.Partial, "configured_key_sources")
+		}
+	}
+	for _, s := range catalogue.Scopes {
+		if s.Requires != "" && scopes[s.Requires].Owner != s.Owner {
+			return nil, fmt.Errorf("invalid dependency %s", s.ID)
+		}
+	}
+	var registry struct {
+		Routes []struct{ ID, Reader, Adapter, Scope, ConfigSource string }
+	}
+	if err := read("cli/internal/quota/routes.registry.json", &registry); err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	for _, r := range registry.Routes {
+		p := index[r.Reader]
+		if p == nil || scopes[r.Scope].Owner != r.Reader || seen[r.ID] || r.ID == "" {
+			return nil, fmt.Errorf("invalid route %s", r.ID)
+		}
+		seen[r.ID] = true
+		p.RouteIDs = append(p.RouteIDs, r.ID)
+		catalogue.Routes = append(catalogue.Routes, providerdesc.Route{ID: r.ID, Owner: r.Reader, Adapter: r.Adapter, Scope: r.Scope, ConfigSource: r.ConfigSource})
+		if r.Reader == "deepseek" {
+			set(p, "balance", providerdesc.Supported, "")
+		} else if r.Scope != consent.ScopeAntigravityLocalHistory {
+			set(p, "quotaWindows", providerdesc.Supported, "")
+		}
+	}
+	for _, p := range catalogue.Providers {
+		if len(p.Regions) > 0 {
+			index[p.ID].Capabilities["regions"] = providerdesc.Capability{Support: providerdesc.Supported}
+		}
+		for key, cap := range p.Capabilities {
+			if cap.Support != providerdesc.Supported && cap.Support != providerdesc.Partial && cap.Support != providerdesc.Unsupported || cap.Support == providerdesc.Partial && cap.Limitation == "" {
+				return nil, fmt.Errorf("invalid capability %s/%s", p.ID, key)
+			}
+		}
+		if len(p.ConsentScopes) == 0 {
+			return nil, fmt.Errorf("missing scopes for %s", p.ID)
+		}
+		slices.Sort(p.RouteIDs)
+	}
+	data, err := json.MarshalIndent(catalogue, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	data = append(data, '\n')
+	goSource, err := format.Source([]byte("// SPDX-License-Identifier: MIT\n// Code generated by swiftwire. DO NOT EDIT.\npackage providerdesc\n\nimport \"encoding/json\"\n\n// All returns the static catalogue as a fresh value.\nfunc All() Catalogue {\n var c Catalogue\n if err := json.Unmarshal([]byte(catalogueJSON), &c); err != nil { panic(err) }; return c\n}\nconst catalogueJSON = `" + string(data) + "`\n"))
+	if err != nil {
+		return nil, err
+	}
+	swift := `// SPDX-License-Identifier: MIT
+// Generated by swiftwire. DO NOT EDIT.
+import Foundation
+
+public struct StaticProviderCapability: Codable, Sendable {
+    public enum Support: String, Codable, Sendable {
+        case supported, partial, unsupported
+    }
+    public let support: Support
+    public let limitation: String?
+}
+
+public struct StaticProviderDescriptor: Codable, Sendable {
+    public let id, en, zh, brandKey, logoKey: String
+    public let defaultMakers, aliases, historySources, countSources, consentScopes, routeIds, regions: [String]
+    public let capabilities: [String: StaticProviderCapability]
+}
+
+public struct StaticProviderScope: Codable, Sendable {
+    public let id, owner, className, route, requires: String
+    public let defaultCheck, conditionalKeychain: Bool
+    enum CodingKeys: String, CodingKey {
+        case id, owner, route, requires, defaultCheck, conditionalKeychain
+        case className = "class"
+    }
+}
+
+public struct StaticProviderRoute: Codable, Sendable {
+    public let id, owner, adapter, scope, configSource: String
+}
+
+public struct StaticProviderCatalogue: Codable, Sendable {
+    public let schemaRevision: Int
+    public let providers: [StaticProviderDescriptor]
+    public let scopes: [StaticProviderScope]
+    public let routes: [StaticProviderRoute]
+}
+
+public enum GeneratedProviders {
+    public static let catalogue = try! JSONDecoder().decode(StaticProviderCatalogue.self, from: Data(json.utf8))
+    public static let json = #"""
+` + string(data) + `"""#
+}
+`
+
+	return map[string][]byte{
+		"cli/internal/providerdesc/generated.go":                                     goSource,
+		"schema/app-cli/provider-descriptors.json":                                   data,
+		"clients/swift/ModelPlanWire/Sources/ModelPlanWire/GeneratedProviders.swift": []byte(swift),
+	}, nil
+}

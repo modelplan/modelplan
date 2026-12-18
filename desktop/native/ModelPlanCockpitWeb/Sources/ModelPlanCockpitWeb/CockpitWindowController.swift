@@ -586,6 +586,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   /// Recovery contract: every accepted rendered receipt, for the coordinator (verified data on screen). Separate from
   /// `onRendered`, which verification and timing hooks own.
   public var onRenderVerified: (() -> Void)?
+  private var deliveryDisplayTrace: DeliveryTrace.DisplayReceipt?
   public var onDisplayAbandoned: (() -> Void)?
   public var onClosed: (() -> Void)?
   /// A normal close can keep the same page after its private view is cleared.
@@ -1161,6 +1162,9 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     })
   }
   public func display(_ data: WireCockpitData, ticket: CockpitQueryTicket) {
+    display(data, ticket: ticket, trace: nil)
+  }
+  public func display(_ data: WireCockpitData, ticket: CockpitQueryTicket, trace: DeliveryTrace.DisplayReceipt?) {
     guard visibilityFence.isConfirmedVisible else {
       // Do not retain hidden snapshots; request fresh data after show is accepted.
       refreshAfterHiddenDisplay = true; return
@@ -1179,6 +1183,8 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       let dropped = bridge.lastNonFinitePaths
       for path in dropped.prefix(8) { CockpitFailureLog.record("display-non-finite path=\(path) count=\(dropped.count)") }
       guard let id = bridge.currentDisplayRequest else { throw CockpitBridgeError.unavailable }
+      deliveryDisplayTrace = trace
+      trace?.installed()
       if bridge.awaitsDisplayReceipt(id), renderWatchdog.currentID == nil { renderWatchdog.wait(for: id) }
       // Recovery step 3: one active display plus the latest replacement. A newer display replaces a queued older one
       // at the back of the queue, so a reply stream never fills it; host sequence order is kept (the newest message
@@ -1318,6 +1324,9 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
         default: onIntent?(intent)
         }
       case .rendered:
+        let trace = deliveryDisplayTrace
+        deliveryDisplayTrace = nil
+        trace?.rendered()
         if shown { timing(transitionTiming.openStage("page-rendered")) }
         // WP-17: a rendered receipt answers a display, so the first one is the first paint with data.
         LaunchTimingLog.shared.mark("first-rendered-with-data", detail: "shown=\(shown)")

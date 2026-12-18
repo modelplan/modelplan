@@ -3,9 +3,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {faderLampLabel,tapeLabel} from '../../../cockpit/.tmp/compiled/src/a11y-labels.js';
-import {tables} from '../../../cockpit/study/rocket-r1/i18n.js';
+import {tables} from '../../../cockpit/shared/runtime/i18n.js';
 globalThis.document??={documentElement:{}};
-await import('../../../cockpit/study/rocket-r1/strings/host.js');
+await import('../../../cockpit/shared/runtime/strings/host.js');
 const sayIn=l=>k=>tables[l][k]??k;
 const LOCALES=['en','zh-CN'];
 test('a fresh live observation never announces Stale',()=>{
