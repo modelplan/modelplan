@@ -76,6 +76,7 @@ func (b *SharedBackend) now() time.Time {
 }
 
 type SharedBackend struct {
+	quotaHolds    rows.QuotaWindowHolds
 	activityMu    sync.Mutex
 	activity      []rows.ActivityInput
 	activityStamp Stamp
@@ -219,6 +220,8 @@ func (b *SharedBackend) Get(ctx context.Context) (View, error) {
 	if result.Stamp.Epoch == "" {
 		return View{}, ProtocolError{wire.CodeInternal}
 	}
+	b.quotaHolds.Apply(&result.Projection, result.Stamp.Epoch, result.Stamp.Generation, result.quotaProjectedAt)
+	result.quotaProjectedAt = time.Time{}
 	return result, nil
 }
 
@@ -504,7 +507,7 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 	// otherwise identical backend view look changed to rows subscribers.
 	report.EvaluatedAt = time.Time{}
 	facts.FirstRunUsage = firstRunUsage(facts.Scopes)
-	return View{QuotaReport: report, PublicModels: publicModels, PublicCheckedAt: publicCheckedAt, PublicSpeedTiers: publicSpeedTiers, PublicMultipliers: publicMultipliers, Stamp: stampOf(admission.Fence()), Projection: projection, ActivityObserved: b.config.Activity != nil, ResetEvents: resetEvents, DroppedResetConfirmations: droppedResetConfirmations, Consent: facts, Scopes: scopes, Diagnostics: diagnostics, Health: health, accountTodayDeadline: todayDeadline}
+	return View{QuotaReport: report, PublicModels: publicModels, PublicCheckedAt: publicCheckedAt, PublicSpeedTiers: publicSpeedTiers, PublicMultipliers: publicMultipliers, Stamp: stampOf(admission.Fence()), Projection: projection, ActivityObserved: b.config.Activity != nil, ResetEvents: resetEvents, DroppedResetConfirmations: droppedResetConfirmations, Consent: facts, Scopes: scopes, Diagnostics: diagnostics, Health: health, accountTodayDeadline: todayDeadline, quotaProjectedAt: in.Now}
 }
 
 func (b *SharedBackend) paths(admission consent.Admission) quota.Paths {

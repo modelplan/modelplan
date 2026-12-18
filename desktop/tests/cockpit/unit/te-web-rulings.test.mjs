@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { linkCompiledStudy } from '../compiled-study-link.mjs';
+import { withQuotaDisplay } from '../quota-display-fixture.mjs';
 
 globalThis.document ??= { documentElement: {} };
 linkCompiledStudy();
@@ -35,9 +36,18 @@ function stub(locale, rows, extra = {}) {
 }
 const wire = (id, role, durationSeconds, label) => ({ id, role, durationSeconds, label, poolKey: 'main', modelScope: null });
 const win = (wireWindow, fields) => ({ wire: wireWindow, remaining: 50, reset: now + 3 * HOUR, runOut: null, full: false, pace: null, ...fields });
-const row = (id, name, windows, fields = {}) => ({
-  id, row: { id, name: { en: name, zh: name } }, windows, failed: false, consent: false, stale: false, observed: now, account: { kind: 'subscription' }, ...fields,
-});
+// The page draws Go's display object, so a stub row carries the one Go would send for it: usable while read and not waiting
+// (kept for an hour once old), available when every plan window has room or may run over, billed per use at a full 0 %.
+const display = ({ windows, failed, consent, stale, observed }) => {
+  const plan = windows.filter(window => window.remaining !== null);
+  const readingUsable = !failed && !consent && (!stale || (now - observed >= 0 && now - observed <= HOUR));
+  return { state: 'normal', readingUsable, available: readingUsable && plan.length > 0 && plan.every(window => window.full || window.remaining > 0),
+    payAsYouGo: plan.some(window => window.full && window.remaining <= 0), order: '', cells: [{}, {}], windows: [] };
+};
+const row = (id, name, windows, fields = {}) => {
+  const stub = { id, row: { id, name: { en: name, zh: name } }, windows, failed: false, consent: false, stale: false, observed: now, account: { kind: 'subscription' }, ...fields };
+  return { display: display(stub), ...stub };
+};
 const five = wire('5h', 'session', 18_000, { en: '5 hours', zh: '5时' });
 const week = wire('wk', 'weekly', 604_800, { en: 'Week', zh: '周' });
 const gapText = html => /<p class="te-tape-note te-muted">([^<]*)<\/p>/.exec(html)?.[1];
@@ -47,6 +57,30 @@ function gapPage(locale, rows, gapRow = rows[0], gapWindow = gapRow.windows[0]) 
   const c = stub(locale, rows, { gap: { row: gapRow.id, window: gapWindow.wire.id } });
   return conclusions(c, undefined, rows, now, false);
 }
+
+test('#2046: the Deck conclusion only announces a run-out inside the selected range', () => {
+  const weeks = [other('codex', 'Codex', { runOut: now + 48 * HOUR, pace: 'tight' })];
+  const fortnight = wire('fortnight', 'other', 1_209_600, { en: 'Two weeks', zh: '两周' });
+  const later = [row('codex', 'Codex', [win(fortnight, { runOut: now + 8 * 24 * HOUR, reset: now + 14 * 24 * HOUR, pace: 'tight' })])];
+  const long = wire('two-months', 'other', 60 * 86_400, { en: 'Two months', zh: '两个月' });
+  const afterThirtyDays = [row('codex', 'Codex', [win(long, { runOut: now + 31 * 24 * HOUR, reset: now + 60 * 24 * HOUR, pace: 'tight' })])];
+  const atBoundary = [other('codex', 'Codex', { runOut: now + 24 * HOUR, pace: 'tight' })];
+  const heading = (locale, range, rows) => conclusions(stub(locale, rows, { range }), undefined, rows, now, false)
+    .match(/^<h2[^>]*>(.*?)<\/h2>/)?.[1];
+
+  for (const [locale, today, weekWithoutChange, monthWithoutChange, runOut] of [
+    ['en', 'No known change today', 'No known change in 7 days', 'No known change in 30 days', /runs out/],
+    ['zh-CN', '今天没有已知变化', '近 7 天没有已知变化', '近 30 天没有已知变化', /用完/],
+  ]) {
+    assert.equal(heading(locale, 'today', weeks), today);
+    assert.match(heading(locale, '7d', weeks), runOut);
+    assert.match(heading(locale, '30d', weeks), runOut);
+    assert.equal(heading(locale, '7d', later), weekWithoutChange);
+    assert.match(heading(locale, '30d', later), runOut);
+    assert.equal(heading(locale, '30d', afterThirtyDays), monthWithoutChange);
+    assert.match(heading(locale, 'today', atBoundary), runOut);
+  }
+});
 
 test('#1932: the All view keeps the run-out headline and the expired reading detail', () => {
   const capture = JSON.parse(readFileSync(new URL('../../../../schema/app-cli/captures/rows-quota-display-rebuilt.json', import.meta.url), 'utf8')).result.data;
@@ -90,7 +124,7 @@ test('Q23: gap coverage uses the engine forecast when the reset is unknown', () 
   const capture = JSON.parse(readFileSync(new URL('../../../../schema/app-cli/captures/rows-window-deadlines.json', import.meta.url), 'utf8')).result.data.projection;
   const kimi = structuredClone(capture.rows.find(item => item.id === 'kimi')), account = kimi.accounts[0];
   const weekly = { ...account.windows.find(item => item.role === 'weekly'), remainingPercent: 10,
-    current: true, validUntil: '2099-01-01T00:00:00Z' };
+    current: true, validUntil: '2099-01-01T00:00:00Z', observedAt: null /* the capture's own window time would stay behind the moved clock */ };
   for (const key of ['resetsAt', 'displayUntil', 'displayEnds', 'nextChangeAt']) delete weekly[key];
   Object.assign(kimi, { state: 'fresh', expiresAt: '2099-01-01T00:00:00Z' });
   Object.assign(account, { valueState: 'current', subscriptionRef: 'kimi-ref', freshUntil: '2099-01-01T00:00:00Z', observedAt: new Date(now).toISOString(), windows: [weekly] });
@@ -98,7 +132,7 @@ test('Q23: gap coverage uses the engine forecast when the reset is unknown', () 
   const gapText20 = minutes => {
     const forecast = { source: 'kimi', subscriptionRef: 'kimi-ref', windowId: weekly.id, pace: 'tight', observedAt: account.observedAt,
       basis: minutes === null ? 'none' : 'recent-rate', runsOutAt: minutes === null ? null : new Date(now + minutes * 60_000).toISOString() };
-    const [read] = quotaRows({ projection: { ...capture, rows: [kimi] }, subscriptions: [], details: { forecasts: [forecast] } }, now);
+    const [read] = quotaRows(withQuotaDisplay({ projection: { ...capture, rows: [kimi] }, subscriptions: [], details: { forecasts: [forecast] } }), now);
     assert.equal(read.windows[0].pace, 'tight');
     assert.equal(read.windows[0].forecastAt, minutes === null ? null : now + minutes * 60_000);
     assert.equal(read.windows[0].runOut, null, 'the Full Panel writes no warning without a reset');
@@ -118,7 +152,7 @@ test('#2005: a full window with no reset and no forecast is not evidence for the
   Object.assign(kimi, { state: 'fresh', expiresAt: '2099-01-01T00:00:00Z' });
   Object.assign(account, { valueState: 'current', freshUntil: '2099-01-01T00:00:00Z', observedAt: new Date(now).toISOString(), windows: [weekly] });
   delete account.lastFailure;
-  const [read] = quotaRows({ projection: { ...capture, rows: [kimi] }, subscriptions: [], details: { forecasts: [] } }, now);
+  const [read] = quotaRows(withQuotaDisplay({ projection: { ...capture, rows: [kimi] }, subscriptions: [], details: { forecasts: [] } }), now);
   assert.equal(read.windows[0].full, true);
   assert.ok(Number.isNaN(read.windows[0].reset));
   assert.equal(read.windows[0].forecastAt, null);
