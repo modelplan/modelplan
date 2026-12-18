@@ -106,12 +106,27 @@ extension RealBinaryTests {
     }
 
     func testBootstrapTimeoutThenBusyRetryRecoversTheFirstRows() async throws {
+        try await checkBootstrapTimeoutThenBusyRetryRecoversTheFirstRows()
+    }
+
+    // Each invocation has its own home, subprocess, and XCTest teardown. One CI run reports all ten outcomes.
+    func testBootstrapTimeoutThenBusyRetryRecoversTheFirstRows02() async throws { try await checkBootstrapTimeoutThenBusyRetryRecoversTheFirstRows() }
+    func testBootstrapTimeoutThenBusyRetryRecoversTheFirstRows03() async throws { try await checkBootstrapTimeoutThenBusyRetryRecoversTheFirstRows() }
+    func testBootstrapTimeoutThenBusyRetryRecoversTheFirstRows04() async throws { try await checkBootstrapTimeoutThenBusyRetryRecoversTheFirstRows() }
+    func testBootstrapTimeoutThenBusyRetryRecoversTheFirstRows05() async throws { try await checkBootstrapTimeoutThenBusyRetryRecoversTheFirstRows() }
+    func testBootstrapTimeoutThenBusyRetryRecoversTheFirstRows06() async throws { try await checkBootstrapTimeoutThenBusyRetryRecoversTheFirstRows() }
+    func testBootstrapTimeoutThenBusyRetryRecoversTheFirstRows07() async throws { try await checkBootstrapTimeoutThenBusyRetryRecoversTheFirstRows() }
+    func testBootstrapTimeoutThenBusyRetryRecoversTheFirstRows08() async throws { try await checkBootstrapTimeoutThenBusyRetryRecoversTheFirstRows() }
+    func testBootstrapTimeoutThenBusyRetryRecoversTheFirstRows09() async throws { try await checkBootstrapTimeoutThenBusyRetryRecoversTheFirstRows() }
+    func testBootstrapTimeoutThenBusyRetryRecoversTheFirstRows10() async throws { try await checkBootstrapTimeoutThenBusyRetryRecoversTheFirstRows() }
+
+    private func checkBootstrapTimeoutThenBusyRetryRecoversTheFirstRows() async throws {
         let home = try home()
         let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../tests/fixtures/rows-startup-timeout.py").standardizedFileURL
         let probe = EventProbe()
         var runtime = ClientRuntime()
-        runtime.requestTimeout = .seconds(2)
+        // The fixture controls the rows deadline. Initialization uses the ordinary request deadline.
         let deadlines = StartupRowsDeadlines()
         runtime.requestDeadlineSleep = { try await deadlines.sleep(method: $0, delay: $1) }
         let client = ProcessEngineClient(configuration: configuration(script, home: home), consumer: probe, runtime: runtime)
