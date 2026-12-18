@@ -23,6 +23,14 @@ export function usageSourceBindings(data: WireCockpitData | undefined, rows: rea
   return { history, cost, owner };
 }
 
+export function usageModelRows({ cost }: ReturnType<typeof usageSourceBindings>, range: CockpitRange) {
+  return cost?.models[range === 'today' ? 'today' : range === '7d' ? 'recent7d' : 'recent30d'] ?? [];
+}
+
+export function subscriptionUsageModelRows(bindings: ReturnType<typeof usageSourceBindings>, range: CockpitRange, ref: string) {
+  return usageModelRows(bindings, range).filter(entry => entry.model !== 'unknown' && bindings.owner(entry.source) === ref);
+}
+
 /** Q16: under 1000 the plain count; above it K, M or B with one decimal and no trailing .0. A value that rounds to 1000K is written 1M. */
 export function usageNumber(tokens: number) {
   const units = [[1e3, 'K'], [1e6, 'M'], [1e9, 'B']] as const;
