@@ -1435,6 +1435,30 @@ test('ruling-1216-A5: grid and axis colours of the line chart and the 3D view', 
   expect(await stroke('polyline.axis')).toBe('rgb(90, 90, 87)');
 });
 
+test('#2051: at MAX the English comparison note starts in lower case and fits with the bar markers', async ({ page }) => {
+  const { data } = ownerModels();
+  await openOwnerModels(page, withEffortComparisons(data));
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  const dial = page.getByRole('button', { name: 'Effort preview' });
+  const badge = page.locator('.te-compare-head .te-badge');
+  await expect(dial).toBeEnabled();
+  for (let step = 0; step < 5 && await badge.textContent() !== 'Preview MAX'; step++) await dial.press('ArrowRight');
+  await expect(badge).toHaveText('Preview MAX');
+  const note = page.locator('.te-compare-head small');
+  const marks = page.locator('[data-role=comparison-now]');
+  await expect(note).toHaveText('compare only, nothing changes');
+  await expect(marks).toHaveText(['Now H', 'Now H', 'Now H']);
+  await page.evaluate(() => document.fonts.ready);
+  expect(await note.evaluate(node => {
+    const line = node.closest('h2').getBoundingClientRect(), own = node.getBoundingClientRect();
+    return node.scrollWidth <= node.clientWidth && own.left >= line.left && own.right <= line.right;
+  })).toBe(true);
+  expect(await marks.evaluateAll(nodes => nodes.every(node => {
+    const column = node.parentElement.getBoundingClientRect(), own = node.getBoundingClientRect();
+    return node.scrollWidth <= node.clientWidth + 1 && own.left >= column.left - 1 && own.right <= column.right + 1;
+  }))).toBe(true);
+});
+
 test('ruling-1216-A7-A8: English says Best value and Now, a single model has no frontier, the third page key says Where', async ({ page }) => {
   const { data, models } = ownerModels();
   const receive = await openOwnerModels(page, withEffortComparisons(data));

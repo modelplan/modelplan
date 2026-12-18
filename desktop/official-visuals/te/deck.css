@@ -635,6 +635,13 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-where-projects li strong, .te-deck .te-where-labels small:last-child { text-align:right }
 .te-deck :is(.te-top,.te-snapshot-top):has(:is([data-role=page-index],[data-snapshot-role=page-index])) .te-where-labels small:last-child { padding-right:26px }
 .te-deck .te-where-session .te-reading-clip { justify-content:flex-end }
+/* #2044: four rows stay in view under the fixed header; the count sits on the empty second line of the fourth row. */
+.te-deck .te-where-sessions { height:192px; overflow-y:auto; scroll-snap-type:y mandatory; scrollbar-width:none }
+.te-deck .te-where-sessions::-webkit-scrollbar { display:none }
+.te-deck .te-where-sessions:focus-visible { outline:1px solid var(--te-ink); outline-offset:-1px }
+.te-deck .te-where-session { scroll-snap-align:start }
+.te-deck .te-where-sessions > p { scroll-snap-align:end }
+.te-deck .te-where-more { position:absolute; right:5px; bottom:4px; margin:0; background:var(--te-glass); pointer-events:none }
 .te-deck :is(.te-top,.te-snapshot-top)[data-models=true] :is(.te-screen-title,.te-snapshot-screen-title) { height:41px }
 .te-deck :is(.te-top,.te-snapshot-top)[data-models=true] :is(.te-screen-title,.te-snapshot-screen-title) b { color:var(--te-ink); min-width:0; overflow:hidden; text-overflow:ellipsis;
   white-space:nowrap; font:700 11px/1.2 var(--te-font) }
