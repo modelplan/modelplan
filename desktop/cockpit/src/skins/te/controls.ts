@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: MIT
+import { modelName } from '../../model-name.js';
 import { teParams } from '../../../generated/te-params.js';
 import { COCKPIT_RANGES } from '../../range.js';
 import { teCommonWords, tePageNames, teRangeNames, teShellKeyWords } from '../../strings/te/common.js';
 import { teHardwareWords } from '../../strings/te/hardware.js';
 import { teModelWords } from '../../strings/te/models.js';
 import { brand, brandLegend } from './brand.js';
+import { indicatedEffort } from './quota.js';
 import { dotMatrix, effortMark } from './dot.js';
 import { pendingTools } from './overlays/consent.js';
 import type { TELegend } from './hardware.js';
 import { brandID } from './page.js';
-import { PAGE_SIZE, limiting } from './quota.js';
+import { PAGE_SIZE } from './quota.js';
 import type { ModelKey, QuotaRow } from './quota.js';
 import type { TE } from './state.js';
 import { escapeHTML as html } from './tape.js';
@@ -66,7 +68,7 @@ export function buildControls(c: TE) {
   c.root.innerHTML = `<div class="te-chassis" aria-hidden="true"></div><div class="te-face" aria-hidden="true"></div>
     <i class="te-brand" data-grid aria-hidden="true"></i>
     <svg class="te-wordmark" width="120" height="24" aria-label="ModelPlan"><text data-role="wordmark" x="0" y="20">ModelPlan</text></svg>
-    <div class="te-range" data-grid role="group"><i class="te-range-thumb" aria-hidden="true"></i>${COCKPIT_RANGES.map(key => c.button('te-range-key', key)).join('')}</div>
+    <div class="te-range" data-grid role="group">${rangeInk()}<i class="te-range-thumb" aria-hidden="true"><i class="te-range-lit">${rangeInk()}</i></i>${COCKPIT_RANGES.map(key => c.button('te-range-key', key)).join('')}<i class="te-range-ghost" aria-hidden="true"></i></div>
     ${c.button('te-close', 'close')}${c.button('te-all', 'all')}
     ${c.glance ? '' : Array.from({length: PAGE_SIZE}, (_, index) => c.button('te-subscription', String(index), 'te-sub')).join('')}
     ${c.button('te-next', 'next')}${c.button('te-alert', 'alerts')}
@@ -133,6 +135,9 @@ export function synchronizeActivityLamps(c: TE) {
 
 /** Writes a key's content only when it changed. A press held across a repaint ends on the node it began on; replacing the children takes its click away. */
 const written = new WeakMap<Element, string>();
+/** P2-60 (TE-D26-129): the lever's printed ink is two copies of the labels, one outside the thumb and one clipped to it. */
+const rangeInk = () => '<i class="te-range-ink" aria-hidden="true">' + COCKPIT_RANGES.map(() => '<span></span>').join('') + '</i>';
+
 export function writeKey(element: Element, html: string, text = false) {
   const next = (text ? 'text:' : 'html:') + html;
   if (written.get(element) === next) return;
@@ -158,13 +163,14 @@ export function paintNav(c: TE, selected: QuotaRow | undefined, maxPage: number)
 
 export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: boolean, visible: QuotaRow[], visiblePending: ReturnType<typeof pendingTools>) {
   // D24 syncRangeSwitch: CSS gives the thumb one pitch per selected stop.
-  c.root.querySelector<HTMLElement>('.te-range-thumb')!.style.setProperty('--te-range-index', String(COCKPIT_RANGES.indexOf(c.range)));
+  c.root.querySelector<HTMLElement>('.te-range')!.style.setProperty('--te-range-index', String(COCKPIT_RANGES.indexOf(c.range)));
   c.buttons('te-range-key').forEach((button, index) => {
     const value = COCKPIT_RANGES[index];
     const label = teRangeNames[c.appearance.locale][value];
     writeKey(button, print(c, button, { text: c.appearance.locale === 'en' && value !== 'today' ? value : label }).text, true);
     button.setAttribute('aria-label', label);
     button.setAttribute('aria-pressed', String(value === c.range));
+    for (const ink of c.root.querySelectorAll('.te-range-ink')) ink.children[index].textContent = button.textContent;
   });
   c.subKeys.forEach((button, index) => {
     const row = detectionList ? undefined : visible[index];
@@ -172,7 +178,7 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
     const name = row ? c.local(row.row.name) : detectedOnly?.name ?? '';
     button.disabled = !row && !detectedOnly;
     button.dataset.running = String(!!row?.workingUntil);
-    button.dataset.exhausted = String(!!row && (row.failed || limiting(row.windows)?.remaining === 0));
+    button.dataset.exhausted = String(!!row && (row.failed || row.display.state === 'used_up'));
     button.setAttribute('aria-pressed', String((!!row && row === selected) || c.scope === "consent:" + detectedOnly?.id));
     button.setAttribute('aria-label', name ? `${index + 1} · ${name}` : String(index + 1));
     const mark = row ? brandID(row) : detectedOnly?.id;
@@ -185,11 +191,13 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
     writeKey(button, icon(index) + text);
     button.setAttribute('aria-pressed', String(index === c.screenPage));
   });
+  const peers = c.models.map(key => key.model.name);
+  const measure = globalThis.document?.createElement('canvas').getContext('2d');
   c.modelButtons.forEach((button, index) => {
     const entry = c.models[index];
+    let accessibleName: string | undefined;
     button.disabled = index === 3 ? c.models.length <= 3 : !entry;
     button.setAttribute('aria-pressed', String(index === 3 ? c.more : !!entry && entry.model.id === c.modelID));
-    const parts = entry?.model.name.match(/^(.*?)(?:(-)| )([A-Za-z][A-Za-z-]*)$/);
     if (index === 3) {
       if (button.disabled) {
         c.legends.delete(button);
@@ -199,8 +207,18 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
         writeKey(button, `<span class="te-model-window">${text} ${detail}</span>`);
       }
     } else if (entry) {
-      const { text, detail, recommended } = print<TELegend>(c, button, { text: parts ? parts[1] + (parts[2] ?? '') + '\n' + parts[3] : entry.model.name, detail: effortMark(entry.current),
-        ...(entry.current === entry.model.recommended ? { recommended: true } : {}) });
+      const short = modelName(entry.model.name, undefined, c.appearance.locale, peers).short;
+      if (measure) measure.font = '500 10px ' + getComputedStyle(button).getPropertyValue('--te-font');
+      // A family and version share the first line when they fit. Longer names retain the two-line key layout.
+      const parts = short.match(/^(.*) (\d+(?:\.\d+)*)$/) ?? short.match(/^(.*[- ])([A-Za-z][A-Za-z-]*)$/);
+      const legend = parts && measure && measure.measureText(short).width > 50 ? parts[1].trimEnd() + '\n' + parts[2] : short;
+      const effort = indicatedEffort(entry);
+      const mark = effort ? effortMark(effort) : '';
+      const isStar = !!effort && effort === entry.model.recommended;
+      if (legend !== entry.model.name)
+        accessibleName = entry.model.name + (mark ? ' ' + (isStar ? '★' : '') + mark : '');
+      const { text, detail, recommended } = print<TELegend>(c, button, { text: legend, detail: mark,
+        ...(isStar ? { recommended: true } : {}) });
       const [name, rest = ''] = text!.split('\n');
       writeKey(button, `<span class="te-model-window"><span>${html(name)}</span>
         <span class="te-model-bottom"><span>${html(rest)}</span><b>${recommended ? '<i class="star">★</i>' : ''}${detail}</b></span></span>`);
@@ -216,7 +234,8 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
       button.setAttribute('aria-label', index === 3 ? c.text('moreModels') : `${tePageNames[c.appearance.locale][3]} ${index + 1}`);
       button.title = waiting ? words.locked : words.noMoreModels;
     } else {
-      button.removeAttribute('aria-label');
+      if (accessibleName) button.setAttribute('aria-label', accessibleName);
+      else button.removeAttribute('aria-label');
       button.title = index === 3 ? c.text('moreModels') : entry?.model.name ?? '';
     }
   });
@@ -227,12 +246,14 @@ export function paintDot(c: TE, key: ModelKey | undefined, displayedEffort: stri
   const showingPreview = !!c.preview && !c.holdingDial;
   const words = teModelWords[c.appearance.locale];
   // With no known current effort the display shows the recommended one, and says so where a known one shows the model's name.
-  const recommended = !!key?.base && !key.current;
-  const caption = showingPreview ? words.previewDisplay : recommended ? words.recommendedDisplay : key?.model.name ?? words.emptyModelDisplay;
+  const restingEffort = indicatedEffort(key);
+  displayedEffort = showingPreview ? displayedEffort : restingEffort;
+  const recommended = !!restingEffort && !key?.current;
+  const caption = showingPreview ? words.previewDisplay : key?.model.name ?? words.emptyModelDisplay;
   const baseCaption = showingPreview && key?.base ? `${recommended ? words.recommendedNote : words.currentDisplay} ${effortMark(key.base)}` : '';
   const label = key ? `${showingPreview ? teCommonWords[c.appearance.locale].previewBadge : ''}${key.model.name} ${
-    recommended && !showingPreview ? words.recommended : ''}${effortMark(displayedEffort)}` : words.emptyModelDisplay;
-  const accessibleLabel = baseCaption ? `${label} · ${recommended ? words.recommended + effortMark(key.base) : baseCaption}` : label;
+    recommended && !showingPreview ? words.recommended : ''}${displayedEffort ? effortMark(displayedEffort) : ''}`.trimEnd() : words.emptyModelDisplay;
+  const accessibleLabel = baseCaption ? `${label} · ${recommended ? words.recommended + effortMark(key?.base) : baseCaption}` : label;
   if (c.readingIndicator) {
     if (!dot.querySelector('.te-reading-progress')) {
       dot.removeAttribute('aria-label');
@@ -241,6 +262,12 @@ export function paintDot(c: TE, key: ModelKey | undefined, displayedEffort: stri
   } else if (dot.getAttribute('aria-label') !== accessibleLabel) {
     dot.setAttribute('aria-label', accessibleLabel);
     dot.innerHTML = dotMatrix(key, displayedEffort, showingPreview, caption, key?.current ? baseCaption : '');
+  }
+  const name = dot.querySelector<SVGTextElement>('text.name');
+  if (key && name && caption === key.model.name) {
+    name.textContent = caption;
+    if (name.getComputedTextLength() > 58)
+      name.textContent = modelName(key.model.name, undefined, c.appearance.locale, c.models.map(entry => entry.model.name)).short;
   }
   return showingPreview;
 }

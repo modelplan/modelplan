@@ -14,6 +14,7 @@ type Action = typeof actions[number];
 type Tool = {
   id: string; name: string; plan: string; last: string; location: string; attached: boolean;
   localLocation?: string;
+  readout?: string;
   status: typeof states[number]; routes: Route[]; actions: Action[];
   activeRoute?: Route; reason?: string; reasonLabel?: string; age?: string; metered?: boolean;
   tool?: string; dismissed?: boolean;
@@ -21,6 +22,8 @@ type Tool = {
 export type TESubscriptionSnapshot = {
   subscriptionTools?: Tool[];
   subscriptionFocus?: string;
+  firstRunStep?: 1 | 2 | 3;
+  firstRunHistory?: boolean;
   subscriptionPending?: { id: string; action: keyof typeof confirmations };
 };
 
@@ -36,6 +39,7 @@ export function validSubscriptions(value: Record<string, unknown>) {
       (tool.tool === undefined || typeof tool.tool === 'string' && /^[a-z][a-z0-9-]{0,63}$/.test(tool.tool)) &&
       (tool.dismissed === undefined || typeof tool.dismissed === 'boolean') &&
       bounded(tool.last, 64) && bounded(tool.location, 512) && oneOf(tool.status, states) && typeof tool.attached === 'boolean' &&
+      (tool.readout === undefined || bounded(tool.readout, 160)) &&
       (tool.localLocation === undefined || bounded(tool.localLocation, 512)) &&
       (tool.activeRoute === undefined || oneOf(tool.activeRoute, routes)) &&
       (tool.reason === undefined || bounded(tool.reason, 64)) && (tool.reasonLabel === undefined || bounded(tool.reasonLabel, 180)) &&
@@ -47,6 +51,8 @@ export function validSubscriptions(value: Record<string, unknown>) {
     if (new Set(tools.map(tool => tool.id)).size !== tools.length) return false;
   }
   if (value.subscriptionFocus !== undefined && !bounded(value.subscriptionFocus, 128)) return false;
+  if (value.firstRunStep !== undefined && value.firstRunStep !== 1 && value.firstRunStep !== 2 && value.firstRunStep !== 3) return false;
+  if (value.firstRunHistory !== undefined && typeof value.firstRunHistory !== 'boolean') return false;
   const pending = value.subscriptionPending;
   return pending === undefined || !!pending && typeof pending === 'object' &&
     'id' in pending && bounded(pending.id, 128) && 'action' in pending && oneOf(pending.action, Object.keys(confirmations));
