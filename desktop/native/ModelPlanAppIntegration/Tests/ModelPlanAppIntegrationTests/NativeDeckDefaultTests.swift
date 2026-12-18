@@ -82,6 +82,7 @@ import XCTest
         let root = try XCTUnwrap(page.window?.contentView, note)
         XCTAssertFalse(root.subviews.contains { $0 is NativeDeckMount }, note)
         XCTAssertTrue(root.subviews.contains { $0 is WKWebView }, "the page itself is in the window: " + note)
+        XCTAssertTrue(page.window?.childWindows?.isEmpty ?? true, note)
     }
 
     private func needsMetal() throws {
@@ -123,6 +124,25 @@ import XCTest
             XCTAssertEqual(resources.scene(.day).theme, "silver")
             XCTAssertEqual(resources.scene(.night).theme, "black")
             XCTAssertNotNil(TEWindowLayoutResource.url(main: try app(nested: nested)), "the Settings frame's layout")
+        }
+    }
+
+    func testNativeDeckUsesTheCustomShadowForBothFinishes() throws {
+        try needsMetal()
+        let package = try app()
+        let finishes: [(CockpitAppearance.Theme, CockpitAppearance.Skin)] = [(.day, .teSilver), (.night, .teBlack)]
+        for (theme, skin) in finishes {
+            let owner = try makeOwner()
+            owner.appearance = .init(theme: theme, locale: .en, profile: .full, skin: skin)
+            owner.makeDeck = { try NativeDeckMount(appearance: $0, bundle: $1, resources: package) }
+            let page = try built(owner)
+            let window = try XCTUnwrap(page.window)
+            let shadow = try XCTUnwrap(window.childWindows?.first)
+            XCTAssertTrue(page.hasNativeDeck)
+            XCTAssertEqual(window.childWindows?.count, 1)
+            XCTAssertFalse(window.hasShadow)
+            XCTAssertFalse(shadow.hasShadow)
+            XCTAssertTrue(shadow.ignoresMouseEvents)
         }
     }
 

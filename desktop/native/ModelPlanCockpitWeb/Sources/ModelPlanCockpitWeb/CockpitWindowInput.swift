@@ -90,6 +90,44 @@ import AppKit
 @MainActor final class CockpitPanel: NSPanel {
   override var canBecomeKey: Bool { true }
   override var canBecomeMain: Bool { true }
+  private(set) var deckShadow: CockpitDeckShadowPanel?
+  override var hasShadow: Bool {
+    get { super.hasShadow }
+    set { super.hasShadow = deckShadow == nil && newValue }
+  }
+  override var alphaValue: CGFloat {
+    didSet { deckShadow?.alphaValue = alphaValue }
+  }
+  override var level: NSWindow.Level {
+    didSet { deckShadow?.level = level }
+  }
+  override var collectionBehavior: NSWindow.CollectionBehavior {
+    didSet { deckShadow?.collectionBehavior = collectionBehavior.union(.ignoresCycle) }
+  }
+
+  func updateDeckShadow(radius: CGFloat, detached: Bool) {
+    guard !frame.isEmpty else { return }
+    if let deckShadow {
+      deckShadow.update(hull: frame, radius: radius, detached: detached)
+      return
+    }
+    hasShadow = false
+    let shadow = CockpitDeckShadowPanel(hull: frame, radius: radius, detached: detached)
+    shadow.alphaValue = alphaValue
+    shadow.level = level
+    shadow.collectionBehavior = collectionBehavior.union(.ignoresCycle)
+    deckShadow = shadow
+    addChildWindow(shadow, ordered: .below)
+  }
+
+  override func close() {
+    if let deckShadow {
+      removeChildWindow(deckShadow)
+      deckShadow.close()
+      self.deckShadow = nil
+    }
+    super.close()
+  }
   /// G3-108: while a detached close waits for the page's porthole, the window is still open-sized but its top edge is
   /// about to come down by this much. A move in that wait (a drag, a programmatic origin) is judged as the closed
   /// cockpit: AppKit's constraint otherwise pulled the open-sized window down under the menu bar, so the body moved by

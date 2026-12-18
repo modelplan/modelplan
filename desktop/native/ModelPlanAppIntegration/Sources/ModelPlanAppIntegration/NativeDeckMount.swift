@@ -12,6 +12,7 @@ import WebKit
     var layout: ShellLayout { resources.layout }
     let surface: ShellLayout.Surface
     let metal: TEShellView
+    var hullCornerRadius: CGFloat? { metal.scene.uniforms["uPlateR"]?.first.map { CGFloat($0) } }
     let lcd: LCDHostView
     let controls = TEControlLayer()
     let tourOverlay: DeckTourOverlay
