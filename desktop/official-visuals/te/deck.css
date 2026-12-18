@@ -804,8 +804,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck[data-form=glance][data-finish=black] .te-brand { background-image:url('./assets/te/logo/ring-black-ink-24.svg') }
 .te-deck[data-form=glance] .te-wordmark { left:44px; top:12px }
 .te-deck[data-form=glance] [data-role=te-alert] { left:180px; top:12px; height:24px }
-.te-deck[data-form=glance] [data-role=te-expand] { left:264px; top:12px; height:24px; display:inline-flex; justify-content:center; align-items:center; gap:4px;
-  padding:0; white-space:nowrap }
+.te-deck[data-form=glance] [data-role=te-expand] { left:264px; top:12px; height:24px; display:inline-flex; justify-content:center; align-items:center; gap:3px;
+  box-sizing:border-box; padding:0 8px; font-size:10px; white-space:nowrap }
 .te-deck[data-form=glance] [data-role=te-expand] > svg { flex:none }
 .te-deck[data-form=glance] .te-screen { left:12px; top:44px; width:328px; height:340px }
 .te-deck[data-form=glance] :is(.te-top,.te-snapshot-top) { height:232px; border-radius:4px 4px 0 0 }
