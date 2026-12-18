@@ -18,6 +18,7 @@ import ModelPlanSettings
     var isShowing: Bool { showing }
     var isDetached: Bool { detached }
     var isInFront: Bool { !behindOtherWindows }
+    var isVisibleToUser: Bool { showing }
     func requestClose() { closes += 1; showing = false; onShowingChanged?() }
     /// The page's own close (the title strip's close key, an outside click).
     func closeFromPage() { showing = false; onShowingChanged?() }
@@ -73,6 +74,42 @@ import ModelPlanSettings
         pressIgnition(app)
         XCTAssertEqual(console.closes, 1)
         XCTAssertEqual(console.opens.count, 1)
+    }
+
+    func testAttachedIgnitionRaisesCockpitBehindAnotherApp() async throws {
+        _ = NSApplication.shared
+        let app = try await makeApp()
+        pressIgnition(app)
+        let console = try XCTUnwrap(console)
+        console.behindOtherWindows = true
+
+        pressIgnition(app)
+
+        XCTAssertEqual(console.opens, [true, true])
+        XCTAssertEqual(console.closes, 0)
+        XCTAssertTrue(console.isShowing && console.isInFront)
+    }
+
+    func testTEWidgetEntriesRaiseVisibleCockpitBehindAnotherAppAndSelectScope() async throws {
+        _ = NSApplication.shared
+        let app = try await makeApp()
+        app.showConsole()
+        let console = try XCTUnwrap(console)
+        var selected: [TEDeckScope] = []
+        app.selectTEDeckScope = { selected.append($0) }
+
+        let point = CGPoint(x: 100, y: 100)
+        for subscription in ["codex#1", nil] as [String?] {
+            console.behindOtherWindows = true
+            XCTAssertTrue(console.isVisibleToUser)
+            XCTAssertTrue(app.teWidgetEntry(subscriptionID: subscription, at: point))
+            XCTAssertTrue(console.isInFront)
+        }
+
+        XCTAssertEqual(console.opens.count, 3, "each widget click brings the existing cockpit forward")
+        XCTAssertEqual(selected, [.subscription("codex#1"), .all])
+        XCTAssertTrue(app.teWidgetEntry(subscriptionID: nil, at: point))
+        XCTAssertEqual(console.opens.count, 3, "the key cockpit can select without reopening")
     }
 
     /// Closed by its own title-strip close key, the cockpit opens again on the next press.
