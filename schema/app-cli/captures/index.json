@@ -3376,6 +3376,141 @@
       ]
     },
     {
+      "file": "WireSurface.json",
+      "type": "WireSurface",
+      "optional": [],
+      "required": [
+        "state",
+        "title",
+        "range",
+        "sentence",
+        "note",
+        "rows",
+        "restRows"
+      ]
+    },
+    {
+      "file": "WireSurfaceAlias.json",
+      "type": "WireSurfaceAlias",
+      "optional": [],
+      "required": [
+        "memberId",
+        "alias"
+      ]
+    },
+    {
+      "file": "WireSurfaceBar.json",
+      "type": "WireSurfaceBar",
+      "optional": [
+        {
+          "field": "needle",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "lit"
+      ]
+    },
+    {
+      "file": "WireSurfaceRow.json",
+      "type": "WireSurfaceRow",
+      "optional": [
+        {
+          "field": "vendorKey",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "bar",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "secondBar",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "runningUntil",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "kind",
+        "memberId",
+        "rowId",
+        "markDimmed",
+        "name",
+        "plan",
+        "label",
+        "labelLong",
+        "value",
+        "unit",
+        "detail",
+        "mark",
+        "emphasis",
+        "peak",
+        "spoken"
+      ]
+    },
+    {
+      "file": "WireSurfaces.json",
+      "type": "WireSurfaces",
+      "optional": [
+        {
+          "field": "nextChangeAt",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "glance",
+        "widget"
+      ]
+    },
+    {
+      "file": "WireSurfacesQueryParams.json",
+      "type": "WireSurfacesQueryParams",
+      "optional": [
+        {
+          "field": "seen",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "order",
+        "hidden",
+        "aliases",
+        "basis",
+        "timeZone",
+        "glanceSlots"
+      ]
+    },
+    {
       "file": "WireSystemSignal.json",
       "type": "WireSystemSignal",
       "optional": [],

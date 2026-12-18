@@ -18,7 +18,7 @@ public enum EngineInvalidationReason: Sendable, Equatable {
 }
 
 public enum EngineFeature: Sendable, Equatable {
-    case rows, consent, history, cockpit, publication, pluginInstall, diagnostics, historyImport, readerKey, unread, desktopNotices
+    case rows, consent, history, cockpit, publication, pluginInstall, diagnostics, historyImport, readerKey, unread, surfaces, desktopNotices
 }
 
 /// D90: the three manual-key methods. The key travels only in the request params.
@@ -60,6 +60,7 @@ public enum EngineResponse: Sendable {
     case diagnostics(EngineReply<WireDiagnostics>)
     case readerKey(EngineReply<WireReaderKeyResult>)
     case historyImport(EngineReply<WireHistoryImportStatus>)
+    case surfaces(EngineReply<WireSurfaces>)
 }
 
 public enum EngineClientEvent: Sendable {
@@ -133,6 +134,8 @@ public protocol EngineClient: Actor {
                            timeout: Duration?) async throws -> EngineRequestCompletion
     func configureDesktopNotices(_ policy: WireDesktopNoticeSettings, in context: EngineDeliveryContext) async throws
     func cockpit(timeout: Duration?) async throws -> EngineRequestCompletion
+    /// The finished rows of the native Glance and widget (`surfacesV1`); the reply is a `.surfaces` response.
+    func surfaces(_ query: WireSurfacesQueryParams, timeout: Duration?) async throws -> EngineRequestCompletion
     func pluginInstall(_ request: WirePluginInstallParams,
                        timeout: Duration?) async throws -> EngineRequestCompletion
     func publication(timeout: Duration?) async throws -> EngineRequestCompletion
@@ -154,6 +157,10 @@ extension EngineClient {
     }
     public func acknowledgeUnread(_ request: WireUnreadAcknowledgeParams, in context: EngineDeliveryContext,
                                   timeout: Duration?) async throws -> EngineRequestCompletion {
+        throw EngineClientError.unsupportedCapability
+    }
+    /// A client without the native-forms query reports it unsupported.
+    public func surfaces(_ query: WireSurfacesQueryParams, timeout: Duration?) async throws -> EngineRequestCompletion {
         throw EngineClientError.unsupportedCapability
     }
     /// A client without the manual-key methods reports them unsupported.
