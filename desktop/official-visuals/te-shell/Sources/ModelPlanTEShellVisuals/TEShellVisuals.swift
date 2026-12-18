@@ -286,7 +286,7 @@ struct TEUniforms {
   float4 thumb;    // uThumb
   float4 cap;      // x uCapCrown, y uCapGloss, z uCapRough, w uRecKeyShadow
   float4 win;      // uWin
-  float4 misc;     // x uWinR, y uDishR, z uCompactScale (compact plate height / Deck height)
+  float4 misc;     // x uWinR, y uDishR, z uCompactPlate (reference reflection height, 0 for Deck)
   float4 alu;      // uMetal: half-angle slope width of the hull (0 draws the D26 plate), softbox gain (8-bit levels), edge cut width (pt), cut strength
   float4 col[16];  // uCol (rgb)
   float4 B[24];    // uB: raised parts x, y, w, h (CSS px)
@@ -341,7 +341,7 @@ struct Ctx { constant TEUniforms* u; constant float* k; int gCal; float2 glFrag;
 #define uWin (C.u->win)
 #define uWinR (C.u->misc.x)
 #define uDishR (C.u->misc.y)
-#define uCompactScale (C.u->misc.z)
+#define uCompactPlate (C.u->misc.z)
 #define uMetal (C.u->alu)
 #define uCol (C.u->col)
 #define uB (C.u->B)
@@ -493,6 +493,9 @@ static float2 blastSlopes(float2 cell) {
   return fract((v.xx + v.yz) * v.zy) - .5;
 }
 static float3 anodised(thread Ctx& C, float2 p, float2 world) {
+  float referenceHeight = uCompactPlate > 0. ? uCompactPlate : uDevice.y;
+  // Align the reflection to the reference's top edge while geometry stays in panel points.
+  world.y += .5 * (uDevice.y - referenceHeight) * uRecK;
   float3 L = normalize(uRecLamp - float3(world, RMS * RDECK));
   float2 H = L.xy / (1. + L.z);
   float2 axis = sun89(C);
@@ -507,7 +510,7 @@ static float3 anodised(thread Ctx& C, float2 p, float2 world) {
   float2 slopes = blastSlopes(cell) + P[187] * blastSlopes(floor(cell * .5) + 17.);
   float tilt = dot(slopes, runit(H));
   float grain = P[188] * tilt * (P[189] + P[190] * sqrt(spec)) + P[191] * (tilt * tilt - P[192]);
-  float3 base = mix3(uPlateTop, uRecPlate, clamp(p.y / uDevice.y, 0., 1.));
+  float3 base = mix3(uPlateTop, uRecPlate, clamp(p.y / referenceHeight, 0., 1.));
   return base + float3(spec * uMetal.y / 255. + grain * uPlateGrain);
 }
 // Signed bevel profile, integrated over a sample. n points to the cut face, d into the cut.
@@ -590,7 +593,6 @@ static float recTravel(thread Ctx& C, float4 pr) {
 // Shadows follow the height of the part over the plate (parallel projection at the Deck centre, all dimensions in panel points).
 // xy = projected displacement, z = half penumbra including pixel coverage.
 static float3 cast5(thread Ctx& C, float height) {
-  if (uCompactScale > 0.) height *= uCompactScale;
   return float3((RC - uRecLamp.xy) * height / uRecLamp.z,
                 .5 / uDpr + 2. * RSOFT * height / uRecLamp.z);
 }
@@ -609,15 +611,13 @@ static float keyPlateShade(thread Ctx& C, float2 world) {
     float4 b = uB[j], v = uBP[j]; if (v.x < 0.) continue;
     float2 q = world - rW(C, b.xy + b.zw * .5), h = b.zw * .5 * uRecK;
     float r = min(v.x * uRecK, min(h.x, h.y));
-    // The compact controls have no milled key pocket. Put contact shade at their footprint.
-    float scale = uCompactScale > 0. ? uCompactScale : 1.;
-    float d = rbox(q, h, r) / uRecK - (uCompactScale > 0. ? 0. : SLOT89);
-    if (d < -.5 || d > 7. * scale) continue;
+    float d = rbox(q, h, r) / uRecK - SLOT89;
+    if (d < -.5 || d > 7.) continue;
     float3 proj = cast5(C, keyZ5(C, v));
     float sd = rbox(q / uRecK - proj.xy, h / uRecK, r / uRecK);
     float projected = shade5(sd, proj.z);
     // Keep a little contact occlusion even when the cap is below the lip.
-    float root = .16 * (1. - smoothstep(0., .90 * scale, d));
+    float root = .16 * (1. - smoothstep(0., .90, d));
     if (v.z < 0.) projected *= 1. - smoothstep(37., 39., length(q) / uRecK);
     s = max(s, max(root, projected));
   }
@@ -709,23 +709,36 @@ static float4 recorderScene(thread Ctx& C, float2 p) {
       hull -= P[221] * fade * max(hull - float3(P[220]), float3(0.));
     }
   } else hull = plateLit(C, tint, slope, world, z, skyP, p) + plateSheen;
+  float cellShadow = 0.;
   for (int i = 0; i < MAXW; i++) { if (i >= uNW) break;
     float4 w = uW[i]; float4 wp = uWP[i];
     float2 cW = rW(C, w.xy + w.zw * .5); float2 h = w.zw * .5 * uRecK; float corner = min(wp.x * uRecK, min(h.x, h.y));
     float2 q = world - cW; float sd = rbox(q, h, corner);
-    if (sd > aaW) continue;
     int fm = int(wp.z); float gi = wp.w;
+    bool cell = gi > 0. && gi < 1.5;
+    if (cell && sd > 0.) {
+      float3 proj = cast5(C, 2.4);
+      float cast = rbox(q / uRecK - proj.xy, h / uRecK, 0.);
+      cellShadow = max(cellShadow, shade5(cast, proj.z));
+    }
+    if (sd > aaW) continue;
     // Outside the AA footprint keep the receiver shadow right up to the mouth.
     if (fm == 12 && sd >= .499 * aaW) continue;
-    if (gi > 0. && gi < 1.5) {
-      // widget read-out cells (not on the deck): glass edge to edge with an inset lip on the ribs
+    if (cell) {
+      // The ribs span the short edge of the widget in either orientation.
+      if (sd >= .499 * aaW) continue;
+      bool horizontal = uDevice.x > uDevice.y;
+      float across = horizontal ? q.x : q.y;
+      float span = horizontal ? h.x : h.y;
       float3 plateC = hull;
-      float3 glassC = uCol[8].xyz;
-      float ty = (h.y - abs(q.y)) / uRecK;
-      float2 normal = float2(0., sign(q.y));
+      float3 glassC = uCol[8].xyz + float3((6. / 255.) * (.5 - .5 * across / span));
+      float ty = (span - abs(across)) / uRecK;
+      float2 normal = horizontal ? float2(sign(across), 0.) : float2(0., sign(across));
       float lit = shade89(C, normal), f = smoothstep(P[111], P[112], ty);
-      float3 lip = plateC * (P[113] + P[114] * lit - P[115] * f) + float3(lit * P[116] * (1. - f));
-      float3 gasket = mix3(lip, float3(P[117]), cover89(C, ty - P[118]));
+      // A small glass reflection lifts the shaded inset; the lit lip already reflects the softbox.
+      float reflected = (1. - lit) * (uNight ? 7. : 5.) / 255.;
+      float3 lip = plateC * (P[113] + P[114] * lit - P[115] * f) + float3(lit * P[116] * (1. - f) + reflected);
+      float3 gasket = mix3(lip, float3(P[117] + reflected), cover89(C, ty - P[118]));
       col = mix3(plateC, mix3(gasket, glassC, cover89(C, ty - P[119])), cover89(C, -sd / uRecK));
     } else if (gi > 0. && gi < 3.5 && uMxFlush > 0) {
       // small LCD: flush printed black surround on the glass plane, one seam
@@ -776,7 +789,7 @@ static float4 recorderScene(thread Ctx& C, float2 p) {
       bool dark = m == 1;   // v2: grey uses the chassis wall in both finishes
       float3 face = float3(0.);
       if (dark) face = studio(C, uCol[m].xyz, P[123], P[124], float2(0.), world, RMS * RKEYTOP, true, 0., 0.);
-      float3 bed = pocket89(C, metal, face, edgeDir(q, h, corner), -sd / uRecK, dark, knob, m == 5);
+      float3 bed = pocket89(C, metal, face, edgeDir(q, h, corner), -sd / uRecK, dark, knob, m == 5 && uCompactPlate <= 0.);
       if (uNight && !knob) bed *= 1. - P[125] * max(0., cap.w) * smoothstep(P[126], SLOT89, -sd / uRecK);
       col = mix3(metal, bed, cover89(C, -sd / uRecK));
     } else if (fm == 9) {
@@ -816,10 +829,11 @@ static float4 recorderScene(thread Ctx& C, float2 p) {
   }
   if (!inWell) {
     occlusion *= 1. - uFinish820.x * keyPlateShade(C, world);
-    col = hull * occlusion;
+    // Most of the glass shade is inside its lip. The ribs receive the faint cast.
+    col = hull * occlusion * (1. - .19 * uFinish820.x * .5 * cellShadow);
   }
   // Glance and the edge widget draw their controls over this plate.
-  if (uCompactScale > 0.) return float4(clamp3(col, 0., 1.) * cover, cover);
+  if (uCompactPlate > 0.) return float4(clamp3(col, 0., 1.) * cover, cover);
   // raised parts
   for (int i = 0; i < MAXB; i++) { if (i >= uNB) break;
     float4 pr = uBP[i]; if (pr.z < 0.) continue;

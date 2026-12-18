@@ -67,8 +67,10 @@ import AppKit
             let reading = !overflow && order.indices.contains(index) ? readings[order[index]] : nil
             let runsOut = reading.map { state($0) == .ready && $0.widgetRunOutAt != nil } ?? false
             // The tile stays black even when the quota will not last until the reset: only the number band inverts.
-            plate.setFill()
-            NSBezierPath(roundedRect: tile, xRadius: 3, yRadius: 3).fill()
+            if aluminium == nil {
+                plate.setFill()
+                NSBezierPath(roundedRect: tile, xRadius: 3, yRadius: 3).fill()
+            }
             if overflow {
                 label("+\(layout.hidden)", at: tile.offsetBy(dx: 0, dy: 16), size: 16, ink: light, weight: .bold)
             } else if let reading {

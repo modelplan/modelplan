@@ -10,7 +10,7 @@ import ModelPlanTEShell
 /// Glance's finish follows the TE appearance setting by the same rule as the widget and the Deck (day silver, night
 /// black, system follows macOS), and an open Glance takes a change at once (P2 Glance finish).
 @MainActor final class TEGlanceFinishTests: XCTestCase {
-    func testBothFinishesUseTheDeckHullAndTheExpandKeyCastsLessThanAlert() throws {
+    func testBothFinishesUseTheDeckHullAndMatchingFunctionKeyPits() throws {
         guard MTLCreateSystemDefaultDevice() != nil else { throw XCTSkip("No Metal device") }
         let size = TEGlanceGeometry.size
         let bounds = CGRect(origin: .zero, size: size)
@@ -27,7 +27,7 @@ import ModelPlanTEShell
             body.draw(bounds)
             let actual = NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
             let unshaded = try XCTUnwrap(empty.image(size: size, radius: TEGlanceGeometry.cornerRadius,
-                dark: finish == .black, scale: 1, keys: []))
+                dark: finish == .black, scale: 1, keys: [], reflectionHeight: 352))
             let reference = NSBitmapImageRep(cgImage: try XCTUnwrap(unshaded.cgImage(forProposedRect: nil, context: nil, hints: nil)))
             func red(_ image: NSBitmapImageRep, _ x: Int, _ y: Int) throws -> CGFloat {
                 try XCTUnwrap(image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)).redComponent
@@ -35,10 +35,17 @@ import ModelPlanTEShell
             for (x, y) in [(100, 0), (0, 75), (100, 25)] {
                 XCTAssertEqual(try red(actual, x, y), try red(reference, x, y), accuracy: 2.0 / 255, "\(finish)")
             }
-            let lowShade = try red(reference, 300, 36) - red(actual, 300, 36)
-            let alertShade = try red(reference, 220, 36) - red(actual, 220, 36)
-            XCTAssertGreaterThan(lowShade, 0, "\(finish)")
-            XCTAssertGreaterThan(alertShade, lowShade, "\(finish)")
+            for (alert, expand) in [((220, 37), (304, 37)), ((257, 24), (341, 24))] {
+                func relativeShade(_ sample: (Int, Int)) throws -> CGFloat {
+                    let (x, y) = sample
+                    return 1 - (try red(actual, x, y) / red(reference, x, y))
+                }
+                let alertShade = try relativeShade(alert)
+                let expandShade = try relativeShade(expand)
+                XCTAssertGreaterThan(alertShade, 0.08, "\(finish)")
+                XCTAssertGreaterThan(expandShade, 0.08, "\(finish)")
+                XCTAssertEqual(alertShade, expandShade, accuracy: 0.06, "\(finish)")
+            }
         }
     }
 

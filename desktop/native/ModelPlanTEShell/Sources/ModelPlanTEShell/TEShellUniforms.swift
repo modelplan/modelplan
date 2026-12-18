@@ -35,7 +35,7 @@ enum TEShellUniforms {
     s("uKnob", 12, 0, 4); s("uThumb", 13, 0, 4)
     s("uCapCrown", 14, 0); s("uCapGloss", 14, 1); s("uCapRough", 14, 2); s("uRecKeyShadow", 14, 3)
     s("uWin", 15, 0, 4)
-    s("uWinR", 16, 0); s("uDishR", 16, 1); s("uCompactScale", 16, 2)
+    s("uWinR", 16, 0); s("uDishR", 16, 1); s("uCompactPlate", 16, 2)
     s("uMetal", 17, 0, 4)
     m["uCol"] = TEUniformSlot(slot: scalarSlots, component: 0, stride: 3, count: colorSlots)
     m["uB"] = TEUniformSlot(slot: scalarSlots + colorSlots, component: 0, stride: 4, count: partSlots)
@@ -49,7 +49,7 @@ enum TEShellUniforms {
   static let unread: Set<String> = ["uRec", "uOyn", "uLcdEdge", "uWallW", "uCapSag", "uCapPower", "uSag", "uThumbElev"]
 
   /// Uniforms the shader reads that the prototype leaves at zero, so a captured scene does not name them.
-  static let unset: Set<String> = ["uCapCrown", "uDish", "uDishR", "uRecKeyShadow", "uCompactScale"]
+  static let unset: Set<String> = ["uCapCrown", "uDish", "uDishR", "uRecKeyShadow", "uCompactPlate"]
 
   /// Packs scene uniforms (prototype name -> values) into slotCount float4s. Unknown names are an error, so a new
   /// prototype parameter can never be dropped silently.

@@ -85,12 +85,14 @@ final class TEWidgetLayoutTests: XCTestCase {
                     let plate = try XCTUnwrap(unshaded.image(size: view.bounds.size, radius: 9, dark: dark, scale: 1, keys: []))
                     let reference = try sRGBBytes(XCTUnwrap(plate.cgImage(forProposedRect: nil, context: nil, hints: nil)))
                     XCTAssertEqual(body, luminance(side / 2, 2, in: reference), accuracy: 0.005, message)
-                    let keyShade = (8..<side - 8).map { x in
-                        luminance(x, 22, in: reference) - luminance(x, 22)
-                    }.max() ?? 0
-                    // A low shadow can quantize away at 1× on black aluminium.
-                    if !dark { XCTAssertGreaterThan(keyShade, 0, message) }
-                    XCTAssertLessThan(keyShade, 0.03, message)
+                    let x = side / 2
+                    XCTAssertLessThan(luminance(x, 23), 0.85 * luminance(x, 23, in: reference), message)
+                    XCTAssertLessThan(luminance(side - 3, 13), 0.85 * luminance(side - 3, 13, in: reference), message)
+                    // Sample the first cell at its outer edge, clear of labels and glyphs.
+                    let bottom = 26 + side
+                    XCTAssertLessThan(luminance(2, bottom), luminance(2, bottom, in: reference), message)
+                    XCTAssertGreaterThan(luminance(2, 26), luminance(2, 29), message)
+                    XCTAssertGreaterThan(luminance(2, 29), luminance(2, bottom - 4), message)
                 }
                 let keycap = luminance(11, 13)
                 let rocket = (7..<19).flatMap { y in

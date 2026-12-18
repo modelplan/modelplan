@@ -41,13 +41,15 @@ import QuartzCore
 
     override func draw(_ dirtyRect: NSRect) {
         // Match the page's header and the two-point margin around its screen.
-        let keys: [TECompactPlate.KeyFootprint] = [
-            .init(CGRect(x: 180, y: 12, width: 76, height: 24), profile: .alert),
-            .init(CGRect(x: 264, y: 12, width: 76, height: 24), profile: .function),
+        let keys: [CGRect] = [
+            CGRect(x: 180, y: 12, width: 76, height: 24),
+            CGRect(x: 264, y: 12, width: 76, height: 24),
         ]
         let glass = CGRect(x: 10, y: 42, width: bounds.width - 20, height: bounds.height - 52)
+        // The signed Glance body is taller than the square frozen material reference.
         if let image = plate.image(size: bounds.size, radius: TEGlanceGeometry.cornerRadius, dark: finish == .black,
-                                   scale: window?.backingScaleFactor ?? 1, keys: keys, glass: glass) {
+                                   scale: window?.backingScaleFactor ?? 1, keys: keys, glass: glass,
+                                   reflectionHeight: 352) {
             image.draw(in: bounds, from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: nil)
         } else if let context = NSGraphicsContext.current?.cgContext {
             TEGlancePlate.draw(in: context, size: bounds.size, finish: finish)

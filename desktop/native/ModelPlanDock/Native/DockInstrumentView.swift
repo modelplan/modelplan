@@ -882,8 +882,9 @@ enum DockGripInk {
             NSColor.clear.setFill(); dirtyRect.fill(using: .copy)
             let hull = teFace.layout.body
             let topKey = teFace.layout.topKey.offsetBy(dx: -hull.minX, dy: -hull.minY)
+            let cells = teFace.layout.tiles.map { $0.offsetBy(dx: -hull.minX, dy: -hull.minY) }
             let plate = tePlate.image(size: hull.size, radius: 9, dark: teFace.dark,
-                                      scale: window?.backingScaleFactor ?? 1, keys: [.init(topKey, profile: .function)])
+                                      scale: window?.backingScaleFactor ?? 1, keys: [topKey], cells: cells)
             teFace.draw(order: orderedIDs, readings: readings, activityTime: teActivityTimeForChecks ?? Date().timeIntervalSince1970,
                         aluminium: plate)
             return

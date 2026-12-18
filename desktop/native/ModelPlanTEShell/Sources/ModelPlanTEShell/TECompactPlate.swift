@@ -3,28 +3,15 @@ import AppKit
 
 /// A Deck hull raster for an AppKit surface that draws its own controls. Geometry is in top-left panel points.
 @MainActor public final class TECompactPlate {
-  public enum Key: Int, Equatable {
-    case function = 5
-    case alert = 2
-  }
-
-  public struct KeyFootprint: Equatable {
-    let rect: CGRect
-    let profile: Key
-
-    public init(_ rect: CGRect, profile: Key) {
-      self.rect = rect
-      self.profile = profile
-    }
-  }
-
   private struct Request: Equatable {
     let size: CGSize
     let radius: CGFloat
+    let reflectionHeight: CGFloat
     let dark: Bool
     let scale: CGFloat
-    let keys: [KeyFootprint]
+    let keys: [CGRect]
     let glass: CGRect?
+    let cells: [CGRect]
   }
 
   private static let renderer = try? TEShellRenderer()
@@ -36,9 +23,10 @@ import AppKit
 
   /// Cache the last raster per view. Readout, lamp and hover redraws reuse it.
   public func image(size: CGSize, radius: CGFloat, dark: Bool, scale: CGFloat,
-                    keys: [KeyFootprint], glass: CGRect? = nil) -> NSImage? {
+                    keys: [CGRect], glass: CGRect? = nil, cells: [CGRect] = [], reflectionHeight: CGFloat? = nil) -> NSImage? {
     guard size.width > 0, size.height > 0, scale > 0 else { return nil }
-    let request = Request(size: size, radius: radius, dark: dark, scale: scale, keys: keys, glass: glass)
+    let request = Request(size: size, radius: radius, reflectionHeight: reflectionHeight ?? size.height,
+                          dark: dark, scale: scale, keys: keys, glass: glass, cells: cells)
     if previous != request {
       previous = request
       raster = try? Self.render(request)
@@ -53,31 +41,37 @@ import AppKit
     templates[request.dark] = template
     let size = [Double(request.size.width), Double(request.size.height)]
     let scale = Double(request.scale)
-    let heightScale = size[1] / template.size[1]
     var uniforms = template.uniforms
     uniforms["uCanvas"] = size
     uniforms["uDevice"] = size
     uniforms["uOrigin"] = [0, 0]
     uniforms["uPlateR"] = [Double(request.radius)]
     uniforms["uPlateRR"] = [Double(request.radius)]
-    uniforms["uCompactScale"] = [heightScale]
-    if let recorderScale = uniforms["uRecK"]?.first {
-      uniforms["uRecK"] = [recorderScale / heightScale]
-    }
-    let keys = request.keys.prefix(TEShellUniforms.partSlots)
+    uniforms["uCompactPlate"] = [Double(request.reflectionHeight)]
+    let displayCount = request.cells.count + (request.glass == nil ? 0 : 1)
+    let keys = request.keys.prefix(max(0, TEShellUniforms.partSlots - displayCount))
+    let key = try profile("uBP", in: template) { $0[2] == 5 }
+    let pit = try profile("uWP", in: template) { $0[2] == 12 && $0[0] == key[0] + 2 }
+    let rim = CGFloat(pit[0] - key[0])
     uniforms["uNB"] = [Double(keys.count)]
-    uniforms["uB"] = keys.flatMap { box($0.rect) }
-    uniforms["uBP"] = try keys.flatMap { key in
-      try profile("uBP", in: template) { $0[2] == Double(key.profile.rawValue) }
-    }
+    uniforms["uB"] = keys.flatMap(box)
+    uniforms["uBP"] = keys.flatMap { _ in key }
+
+    var wells = keys.flatMap { box($0.insetBy(dx: -rim, dy: -rim)) }
+    var profiles = keys.flatMap { _ in pit }
     if let glass = request.glass {
       uniforms["uMxFlush"] = [0]
-      uniforms["uNW"] = [1]
-      uniforms["uW"] = box(glass)
-      uniforms["uWP"] = try profile("uWP", in: template) { $0[2] == 7 && $0[3] == 4 }
-    } else {
-      uniforms["uNW"] = [0]
+      wells += box(glass)
+      profiles += try profile("uWP", in: template) { $0[2] == 7 && $0[3] == 4 }
     }
+    // Frozen prototype: square glass, two-point lip, display material, edge-to-edge cell.
+    for cell in request.cells.prefix(TEShellUniforms.partSlots - profiles.count / 4) {
+      wells += box(cell)
+      profiles += [0, 2, 7, 1]
+    }
+    uniforms["uNW"] = [Double(profiles.count / 4)]
+    uniforms["uW"] = wells
+    uniforms["uWP"] = profiles
     let scene = TEShellScene(theme: name, source: template.source, browser: template.browser, size: size,
                             pixels: size.map { Int(($0 * scale).rounded()) }, dpr: scale,
                             uniforms: uniforms, params: template.params)

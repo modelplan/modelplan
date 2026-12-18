@@ -104,9 +104,9 @@ enum TEGlancePlate {
         let path = CGPath(roundedRect: rect.insetBy(dx: 0.25, dy: 0.25), cornerWidth: TEGlanceGeometry.cornerRadius,
                           cornerHeight: TEGlanceGeometry.cornerRadius, transform: nil)
         let (top, bottom): (UInt32, UInt32) = finish == .silver ? (0xdcdddd, 0xd1d2d2) : (0x2a2c2f, 0x232528)
-        func color(_ hex: UInt32) -> CGColor {
+        func color(_ hex: UInt32, _ alpha: CGFloat = 1) -> CGColor {
             CGColor(srgbRed: CGFloat((hex >> 16) & 0xff) / 255, green: CGFloat((hex >> 8) & 0xff) / 255,
-                    blue: CGFloat(hex & 0xff) / 255, alpha: 1)
+                    blue: CGFloat(hex & 0xff) / 255, alpha: alpha)
         }
         context.saveGState()
         context.addPath(path); context.clip()
@@ -115,5 +115,13 @@ enum TEGlancePlate {
             context.drawLinearGradient(gradient, start: CGPoint(x: 0, y: size.height), end: .zero, options: [])
         }
         context.restoreGState()
+        if finish == .black {
+            context.saveGState()
+            context.addPath(path)
+            context.setStrokeColor(color(0xffffff, 0.22))
+            context.setLineWidth(0.5)
+            context.strokePath()
+            context.restoreGState()
+        }
     }
 }
