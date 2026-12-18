@@ -142,7 +142,9 @@ test('CKP-MFD-01 the public screen stays beside the faders with no expand key',a
 
 test('CKP-STRIP-15 v1 session text is rendered safely from the admitted bridge',async({page})=>{
  const data=visualFixture().data,payload='<img src=x onerror="window.g1Injected=true">';Object.assign(data.details.sessions[0],{source:payload,model:payload,effort:payload,projectLabel:payload});await open(page,data);
- const row=page.locator('[data-role=session-timeline] .t-observed').first();for(const selector of ['.t-tool','.t-model','.t-eff','.t-proj'])await expect(row.locator(selector)).toHaveText(payload);
+ const row=page.locator('[data-role=session-timeline] .t-observed').first();
+ await expect(row.locator('.t-model.t-unknown')).toHaveText('Unknown model');
+ for(const selector of ['.t-tool','.t-eff','.t-proj'])await expect(row.locator(selector)).toHaveText(payload);
  await expect(row.locator('img,svg,script')).toHaveCount(0);expect(await page.evaluate(()=>window.g1Injected)).toBeUndefined();
 });
 

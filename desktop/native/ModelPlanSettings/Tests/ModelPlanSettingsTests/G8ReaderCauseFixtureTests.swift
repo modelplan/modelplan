@@ -74,10 +74,10 @@ final class G8ReaderCauseFixtureTests: XCTestCase {
         }
     }
 
-    /// G8 acceptance 2 on the native side: the Gemini line names the replacement, never 未登录.
-    func testGeminiConsumerTierShowsTheMigrationHint() {
+    /// G8 acceptance 2 on the native side: the Gemini line describes the retired client.
+    func testGeminiConsumerTierReportsUnsupportedClient() {
         let line = AlertSentence.unreadable(subscription: .init("Gemini CLI", "Gemini CLI"), cause: "unsupported_client", tool: "gemini")
-        XCTAssertEqual(line.text.chinese, "Gemini CLI 读不到 · 请改用 Antigravity")
+        XCTAssertEqual(line.text.chinese, "Gemini CLI 读不到 · 此客户端已停止支持")
         XCTAssertFalse(line.text.chinese.contains("未登录"))
     }
 
