@@ -4,7 +4,9 @@ package quota_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -302,5 +304,83 @@ func TestD692CodexDropsLateSavedSignInBeforePublishing(t *testing.T) {
 		card.Accounts[0].SubscriptionRef == nil || len(card.Accounts[0].Windows) != 1 ||
 		card.Accounts[0].Windows[0].RemainingPercent == nil || *card.Accounts[0].Windows[0].RemainingPercent != 0 {
 		t.Fatalf("new account card = %+v, diagnosis = %+v, usage requests = %d", card, level, count.Load())
+	}
+}
+
+// The provider contract replays the saved-login route through the real reader and
+// keeps both the fresh card and the last good reading after an empty response.
+func TestProviderSurfaceZCodeLogin(t *testing.T) {
+	start := time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC)
+	cache := t.TempDir()
+	scope, authorization := quota.D692ReplayZCode(t, cache, true, start)
+	var response atomic.Value
+	response.Store(replayZCodeReading(start.Add(3*time.Hour), start.Add(7*24*time.Hour), 40))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/monitor/usage/quota/limit" || r.Header.Get("Authorization") != authorization {
+			t.Error("saved-login request did not use its selected route")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(response.Load().(string)))
+	}))
+	quota.D692ReplayHTTP(t, server, "api.z.ai")
+	captures := map[string]wire.CockpitData{}
+	for _, step := range []struct {
+		id    string
+		at    time.Time
+		state rows.ValueState
+	}{{"fresh", start, rows.ValueStateCurrent}, {"retained", start.Add(quota.NativeEvery), rows.ValueStateRetained}} {
+		if step.id == "retained" {
+			response.Store(`{"code":200,"success":true,"data":{"limits":[]}}`)
+		}
+		if err := replayScope(t, cache, scope, step.at, false); err != nil {
+			t.Fatal(err)
+		}
+		row, level, report := replayCard(t, cache, "zai", step.at)
+		if level.At == nil || !level.At.Equal(start) || len(row.Accounts) != 1 || row.Accounts[0].ValueState != step.state || row.Accounts[0].ObservedAt == nil || !row.Accounts[0].ObservedAt.Equal(start) {
+			t.Fatalf("%s discarded or relabelled the last good reading: %+v", step.id, row)
+		}
+		admission := consent.Capture()
+		paths := quota.ProductionPathsWithAdmission(cache, "1.0.0", admission)
+		in := admission.RowsInput(step.at)
+		in.Catalogue = []rows.CatalogueEntry{{ToolID: "zai", Detected: true, ReaderExists: true}}
+		for _, record := range in.Consents {
+			if record.ToolID == "zai" {
+				in.Consents = []rows.ConsentRecord{record}
+				break
+			}
+		}
+		in.ZaiSubscriptionEstablished, in.Established = report.ZaiSubscriptionEstablished, report.Established
+		quota.AppendManagedRows(&in, paths)
+		quota.AppendReportRows(&in, report, false)
+		projection := rows.Build(in)
+		if len(projection.Rows) != 1 || len(projection.Rows[0].Accounts) != 1 {
+			t.Fatal("unexpected login projection")
+		}
+		// Only random opaque identities are replaced for reproducible public fixtures.
+		ref := "0123456789abcdef"
+		account := &projection.Rows[0].Accounts[0]
+		if account.SubscriptionRef == nil {
+			t.Fatal("verified login binding missing")
+		}
+		account.SubscriptionRef = &ref
+		account.AccountLocator = nil
+		projected := wire.ProjectWithEvents(projection, nil, false, false, false, false, false, false, false, true, true, true)
+		captures[step.id] = wire.CockpitData{CalculatedOn: step.at.Format(time.DateOnly), Projection: projected, Subscriptions: []wire.CockpitSubscription{{SubscriptionRef: ref, Accounts: []wire.CockpitAccount{{Tool: "zai", Account: projected.Rows[0].Accounts[0]}}}}}
+	}
+	body, err := json.MarshalIndent(captures, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body = append(body, '\n')
+	const path = "../../../desktop/tests/shared/provider-zcode-login.json"
+	if os.Getenv("MODELPLAN_UPDATE_PROVIDER_SURFACES") == "1" {
+		if err := os.WriteFile(path, body, 0644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(got, body) {
+		t.Fatal("provider-zcode-login.json is stale; regenerate with MODELPLAN_UPDATE_PROVIDER_SURFACES=1 go test ./internal/quota -run '^TestProviderSurfaceZCodeLogin$'")
 	}
 }
