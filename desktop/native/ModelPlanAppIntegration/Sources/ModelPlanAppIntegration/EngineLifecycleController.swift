@@ -54,6 +54,7 @@ import ModelPlanWire
         let onPause: @MainActor () -> Void = announcingPause ? self.onPause : {}
         if desired { DiagnosticsLog.shared.info("lifecycle", "engine suspend") }
         if !desired, stopTask != nil { onPause(); return }
+        composition.store.deliveryTrace.intent(.withdrawn)
         generation &+= 1; desired = false; subscriptionReady = false; delivered = false; starting = false
         expected = nil; fresh = nil; startTask?.cancel(); onPause()
         let prior = stopTask, client = composition.client
@@ -62,6 +63,7 @@ import ModelPlanWire
     func resume() {
         guard !desired else { return }
         DiagnosticsLog.shared.info("lifecycle", "engine resume retry=\(manualRetry)")
+        composition.store.deliveryTrace.intent(.running)
         desired = true; generation &+= 1; let token = generation
         let useRetry = manualRetry; manualRetry = false
         subscriptionReady = false; delivered = false; expected = nil; fresh = nil; starting = true

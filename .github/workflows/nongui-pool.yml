@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: MIT
+name: Select the non-GUI Mac pool
+on:
+  workflow_call:
+    outputs:
+      pool:
+        value: ${{ jobs.pick.outputs.pool }}
+      attempt:
+        value: ${{ jobs.pick.outputs.attempt }}
+jobs:
+  pick:
+    if: ${{ github.repository == 'modelplan/modelplan' && github.actor_id == '11829005' && github.actor == 'guanbear' && github.triggering_actor == 'guanbear' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.id == 11829005 && !github.event.pull_request.draft)) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      pool: ${{ steps.pick.outputs.pool }}
+      attempt: ${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/ci-pool
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - id: pick
+        env:
+          LABEL: modelplan-mac-nongui
+          OWNER_NONGUI_RUNNER_MODE: ${{ vars.MAC_CI_RUNNER_V2 }}
+          FALLBACK_MINUTES: ${{ vars.MAC_CI_POOL_FALLBACK_MINUTES || '15' }}
+          OWN_RUN_ID: ${{ github.run_id }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/ci-pool/select.mjs

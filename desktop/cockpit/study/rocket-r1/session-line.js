@@ -3,7 +3,7 @@
 // Order: colour chip · tool · project · model + effort · elapsed · tokens · right end. The right end is "● 58 t/s"
 // while the session runs and "6m ago" when it is idle. The strip is "now": it never follows the global time range.
 // Pure text, no DOM and no state, so the page (src/prototype-tape.ts) and the unit test read the same words.
-import {dhm, tok, relativeMoment} from './mfd-pages/fmt.js';
+import {dhm, tok, relativeMoment} from '../../shared/runtime/mfd-pages/fmt.js';
 
 // The producer's word for a model outside the verified publication (cli cockpitModelID).
 export const UNKNOWN_MODEL = 'unknown';

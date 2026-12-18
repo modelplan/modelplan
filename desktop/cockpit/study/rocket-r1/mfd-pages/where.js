@@ -1,11 +1,11 @@
 // 去向 (spec 6.5): 项目 | 时间. 项目 is the r5 project ranking (7 | 30 days). 时间 lists every session today or in the
 // last 7 days: running first, then ended, filtered by the scope, scrollable. The record strip's "+N ▸" opens it
 // as a view (mfd.js openSessionsFromMore). Tokens, never money. Pure view (spec 2.6).
-import {t} from '../i18n.js';
+import {t} from '../../../shared/runtime/i18n.js';
 import '../strings/review49.js';
 import '../strings/where-usage.js';
 import {scopedProject} from '../project-attribution.js';
-import {esc, tok, dhm, stamp, chip, bolt, approxCost, when} from './fmt.js';
+import {esc, tok, dhm, stamp, chip, bolt, approxCost, when} from '../../../shared/runtime/mfd-pages/fmt.js';
 import {accountOf, modelOf, poolsIn, sessionsIn, accountsIn, rangeOf, rangeKey} from './scope.js';
 import {rangeWord} from './page-range.js';
 import {toolName} from '../session-line.js';

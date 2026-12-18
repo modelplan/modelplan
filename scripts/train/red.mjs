@@ -52,10 +52,10 @@ export const isTrainRevert = (c) => String(c.branch ?? "").startsWith("train-rev
 // named checkout of main's build-seed script (an action step with a name of its own is not "Run owner/action@ref"), the
 // fetch of main, the scratch path, the GUI-Mac refusal, the hosted Xcode requirement and the seed warm-up.
 // The named GUI artifact uploads are also action steps. Their transport errors cannot prove a product failure.
-export const SETUP_STEPS = Object.freeze([/^Set up job$/, /^Complete job$/, /^Post /, /^Run [\w.-]+\/[\w./-]+@/, /^Run actions\//,
+export const SETUP_STEPS = Object.freeze([/^Set up (?:job|runner)$/, /^Complete (?:job|runner)$/, /^Post /, /^Run [\w.-]+\/[\w./-]+@/, /^Run actions\//,
   /^Infrastructure\b/i, /owner Macs only/i, /^Select Xcode\b/, /^Record OS\b/,
   /^Check out\b/i, /^Checkout\b/i, /^Fetch main\b/, /^One scratch path\b/, /^Refuse the GUI Mac\b/, /^Require Xcode\b/, /^Warm the builds\b/,
-  /^Keep the GUI leg test log$/, /^Archive offscreen Dock visual probes$/]);
+  /^Isolate home, caches and temporary files\b/, /^Remove .*scratch\b/, /^Keep the GUI leg test log$/, /^Archive offscreen Dock visual probes$/]);
 export function failingStep(job) {
   const steps = Array.isArray(job?.steps) ? [...job.steps].sort((a, b) => (a.number ?? 0) - (b.number ?? 0)) : [];
   return steps.find((s) => s.conclusion === "failure")?.name ?? null;
@@ -276,7 +276,6 @@ export async function runRed({ gh, tools, incidentOn = false, revertOn, dryRun =
   const open = issues.map((i) => ({ ...(parseState(i.body) ?? {}), number: i.number })).filter((s) => s.fingerprint);
   const p = plan({ green, records, open, isAncestor: tools.isAncestor });
   say({ green, reds: records.filter((e) => e.train.state === "fail").map((e) => e.sha), rerun: p.rerun, wait: p.wait ?? null, incident: p.incident?.fingerprint ?? null, close: p.close });
-  if (dryRun) return null;
   let reran = false;
   if (p.rerun) {
     // Check the exact SHA first, then read the branch-wide waiting slot immediately before the write.
@@ -287,7 +286,15 @@ export async function runRed({ gh, tools, incidentOn = false, revertOn, dryRun =
     const waiting = fresh.filter((r) => WAITING.has(r.status));
     if (waiting.length) say({ deferred: p.rerun, why: "train " + waiting.map((r) => r.id).join(", ") + " is waiting in the concurrency group" });
     else if (!sameAttempt(exact) || !sameAttempt(newest)) say({ deferred: p.rerun, why: "run " + p.rerun + " is no longer the newest completed run at " + p.rerunSha.slice(0, 12) });
-    else { await gh.post("/actions/runs/" + p.rerun + "/rerun-failed-jobs", {}); reran = true; say({ reran: p.rerun }); }
+    else {
+      if (dryRun) {
+        const jobs = cache.get(p.rerun + "#" + p.rerunAttempt);
+        say({ wouldRerun: p.rerun, jobs: jobs.filter((j) => ["failure", "cancelled", "timed_out"].includes(j.conclusion)).map((j) => j.name),
+          kept: jobs.filter((j) => j.conclusion === "success").map((j) => j.name) });
+      } else await gh.post("/actions/runs/" + p.rerun + "/rerun-failed-jobs", {});
+      reran = true;
+      if (!dryRun) say({ reran: p.rerun });
+    }
   }
   let out = null;
   if (p.incident) {
@@ -298,15 +305,21 @@ export async function runRed({ gh, tools, incidentOn = false, revertOn, dryRun =
     const { state, revert } = nextState({ incident: p.incident, assessed, prev, carry, revertOn, now: now() });
     const body = renderIncident(state, repo);
     let number = prev?.number;
-    if (number) { if (issues.find((i) => i.number === number)?.body !== body) await gh.patch("/issues/" + number, { body }); }
+    const changed = !number || issues.find((i) => i.number === number)?.body !== body;
+    if (dryRun) {
+      say({ wouldWriteIncident: changed ? (number ? "update" : "create") : null, state: publicState(state), revert: revert ? revertPlan(state, number ?? null) : null });
+    } else if (number) { if (changed) await gh.patch("/issues/" + number, { body }); }
     else {
       try { await gh.post("/labels", { name: LABEL, color: "b60205", description: "The main train is red (D587 WP3); merging continues, builds are held" }); } catch { /* exists */ }
       number = (await gh.post("/issues", { title: "Main train red at " + state.red.slice(0, 12) + ": " + state.failed.map((f) => f.key).join(", "), body, labels: [LABEL] })).number;
     }
-    if (revert) out = revertPlan(state, number);
-    say({ incident: number, attribution: state.attribution.kind, revert });
+    if (!dryRun) {
+      if (revert) out = revertPlan(state, number);
+      say({ incident: number, attribution: state.attribution.kind, revert });
+    }
   }
   for (const c of p.close) {
+    if (dryRun) continue; // The initial plan already reports the closures.
     await gh.post("/issues/" + c.number + "/comments", { body: c.why + ". Closing." });
     await gh.patch("/issues/" + c.number, { state: "closed", state_reason: "completed" });
   }
@@ -319,8 +332,11 @@ export async function runRed({ gh, tools, incidentOn = false, revertOn, dryRun =
     const newest = latestPerSha(fresh).get(head);
     if (newest?.id === headRun.id && newest.run_attempt === headRun.run_attempt && newest.conclusion === "cancelled" &&
         fresh.every((r) => r.status === "completed") && (await gh.get("/git/ref/heads/main"))?.object?.sha === head) {
-      await gh.post("/actions/runs/" + headRun.id + "/rerun", {});
-      say({ reran: headRun.id, head });
+      if (dryRun) say({ wouldRerunAll: headRun.id, head });
+      else {
+        await gh.post("/actions/runs/" + headRun.id + "/rerun", {});
+        say({ reran: headRun.id, head });
+      }
     }
   }
   return out;

@@ -510,13 +510,33 @@ type accountingParser struct {
 	previous                     map[string]int64
 	records                      []usageRecord
 	occurrences                  map[string]int
+	diagnostic                   *usageDiagnostic
+}
+
+// The doctor needs decoder failures and recorded session identity, while the
+// background accounting reader continues to tolerate unrelated log records.
+type usageDiagnostic struct {
+	invalid        bool
+	claudeSessions []string
 }
 
 func newAccountingParser(source, file string) *accountingParser {
 	return &accountingParser{source: source, file: file, model: "unknown", occurrences: map[string]int{}, pending: map[string]usageRecord{}, pendingTotals: map[string]usageBuckets{}, compacted: map[string]bool{}, emitted: map[string]bool{}}
 }
-func (p *accountingParser) finish() ([]turn, int64)       { return nil, -1 }
-func (p *accountingParser) line(off, end int64, b []byte) { p.lineDoc(off, end, b, nil) }
+func (p *accountingParser) finish() ([]turn, int64) { return nil, -1 }
+func (p *accountingParser) line(off, end int64, b []byte) {
+	if p.diagnostic != nil && !json.Valid(b) {
+		p.diagnostic.invalid = p.diagnostic.invalid || len(bytes.TrimSpace(b)) != 0
+		return
+	}
+	p.lineDoc(off, end, b, nil)
+}
+
+func (p *accountingParser) invalidUsage() {
+	if p.diagnostic != nil {
+		p.diagnostic.invalid = true
+	}
+}
 
 // lineDoc is line with a Claude Code line's reduced form (claudeDoc) already made, or nil.
 func (p *accountingParser) lineDoc(_, _ int64, b, doc []byte) {
@@ -570,6 +590,7 @@ func (p *accountingParser) lineDoc(_, _ int64, b, doc []byte) {
 		b = doc
 	}
 	if b == nil || json.Unmarshal(b, &e) != nil {
+		p.invalidUsage()
 		return
 	}
 	if e.Type == "compacted" {
@@ -595,7 +616,11 @@ func (p *accountingParser) lineDoc(_, _ int64, b, doc []byte) {
 				e.SessionID = nested.SessionID
 			}
 		}
-		if e.Type != "assistant" || len(e.Message.Usage) == 0 || e.Message.Model == "<synthetic>" || e.Timestamp.IsZero() {
+		if e.Type != "assistant" || len(e.Message.Usage) == 0 || e.Message.Model == "<synthetic>" {
+			return
+		}
+		if e.Timestamp.IsZero() {
+			p.invalidUsage()
 			return
 		}
 		var u struct {
@@ -606,6 +631,7 @@ func (p *accountingParser) lineDoc(_, _ int64, b, doc []byte) {
 			Output *int64 `json:"output_tokens"`
 		}
 		if json.Unmarshal(e.Message.Usage, &u) != nil || u.Input == nil || u.Output == nil {
+			p.invalidUsage()
 			return
 		}
 		buckets := usageBuckets{Input: max(0, *u.Input), CacheRead: max(0, u.Read), CacheWrite: claudeCacheWrites(e.Message.Usage, max(0, u.Write)), Output: max(0, *u.Output)}
@@ -636,6 +662,9 @@ func (p *accountingParser) lineDoc(_, _ int64, b, doc []byte) {
 			replay = usageHash(session, "\x00", e.Message.ID)
 		}
 		p.records = append(p.records, usageRecord{Key: key, At: e.Timestamp, Model: e.Message.Model, usageBuckets: buckets, Sidechain: e.Sidechain, Replay: replay, Requestless: e.RequestID == "", Tier: storedTier(claudeTier(u.Speed))})
+		if p.diagnostic != nil {
+			p.diagnostic.claudeSessions = append(p.diagnostic.claudeSessions, session)
+		}
 		return
 	}
 	if e.Type == "session_meta" {
@@ -670,11 +699,19 @@ func (p *accountingParser) lineDoc(_, _ int64, b, doc []byte) {
 		p.model = e.Payload.Model
 		return
 	}
-	if (e.Type != "event_msg" && e.Type != "token_usage_record") || e.Timestamp.IsZero() {
+	if e.Type != "event_msg" && e.Type != "token_usage_record" {
+		return
+	}
+	responseUsage := e.Type == "token_usage_record" || e.Payload.Type == "token_usage_record"
+	countUsage := e.Payload.Type == "token_count" && e.Payload.Info != nil
+	if e.Timestamp.IsZero() {
+		if responseUsage || countUsage {
+			p.invalidUsage()
+		}
 		return
 	}
 	var u map[string]int64
-	if e.Payload.Type == "token_count" && e.Payload.Info != nil {
+	if countUsage {
 		info := e.Payload.Info
 		same := info.Total != nil && p.previous != nil && codexCumulative(info.Total) == codexCumulative(p.previous)
 		if !same {
@@ -690,13 +727,31 @@ func (p *accountingParser) lineDoc(_, _ int64, b, doc []byte) {
 		if info.Total != nil {
 			p.previous = info.Total
 		}
-	} else if e.Type == "token_usage_record" || e.Payload.Type == "token_usage_record" {
+	} else if responseUsage {
 		u = e.Payload.Usage
 	} else {
 		return
 	}
 	if u == nil {
+		p.invalidUsage()
 		return
+	}
+	if p.diagnostic != nil {
+		hasTokenKind := false
+		for _, key := range []string{
+			"input_tokens", "prompt_tokens", "input", "cached_input_tokens", "cache_read_input_tokens", "cached_tokens",
+			"cache_write_input_tokens", "cache_creation_input_tokens", "output_tokens", "completion_tokens", "output",
+			"reasoning_output_tokens", "reasoning_tokens", "total_tokens",
+		} {
+			if _, ok := u[key]; ok {
+				hasTokenKind = true
+				break
+			}
+		}
+		if !hasTokenKind {
+			p.invalidUsage()
+			return
+		}
 	}
 	buckets := codexBuckets(u)
 	if buckets.Sum() == 0 && buckets.Reasoning == 0 {
@@ -723,7 +778,11 @@ func (p *accountingParser) lineDoc(_, _ int64, b, doc []byte) {
 	record := usageRecord{Key: key, At: e.Timestamp, Model: model, usageBuckets: buckets, Response: e.Type == "token_usage_record" || e.Payload.Type == "token_usage_record", Tier: storedTier(p.tier)}
 	if e.Type == "token_usage_record" || e.Payload.Type == "token_usage_record" {
 		id := e.Payload.ResponseID
-		if id == "" || p.emitted[id] {
+		if id == "" {
+			p.invalidUsage()
+			return
+		}
+		if p.emitted[id] {
 			return
 		}
 		p.latest = id
