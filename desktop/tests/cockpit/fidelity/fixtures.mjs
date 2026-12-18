@@ -2,6 +2,7 @@
 // One fixture set for both sides (D815). Each fixture names the prototype's own scenario hook (D14.set({scen})) and the TE skin test host
 // scene plus an optional data mutation, so "pending consent", "read failed", "stale", "warning", "exhausted" and "multi-page" mean the
 // same situation on both. proto: null records that the prototype has no state for it (reported as a prototype gap, not skipped silently).
+import { readFileSync } from 'node:fs';
 import { mutators } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
 
 // The prototype's "normal" scenario has plans 2 and 4 working (running lamps); give the skin the same recent sessions.
@@ -45,3 +46,67 @@ export const FIXTURES = {
   'multi-page': { label: 'six plans, two key pages', proto: { scen: 'pages' }, skin: { scene: 'six-plans' } },
 };
 export const fixtureIds = Object.keys(FIXTURES);
+
+// The registry test consumes this same table. For ZCode and Codex the session and history
+// fields come from Go. Other cases replay the same display contract with synthetic inputs,
+// including providers for which the engine does not yet collect local sessions.
+const PROVIDERS = JSON.parse(readFileSync(new URL('./provider-surfaces.json', import.meta.url), 'utf8'));
+const engineProviders = () => JSON.parse(readFileSync(new URL('../../shared/provider-surfaces.json', import.meta.url), 'utf8'));
+const PROVIDER_REF = '0123456789abcdef';
+
+function providerFixture(data, provider, variant) {
+  const { id, source, vendorKey, name, model, modelName } = provider;
+  const [row] = data.projection.rows;
+  const [account] = row.accounts;
+  Object.assign(row, { id, vendorKey, name: { en: name, zh: name } });
+  account.subscriptionRef = PROVIDER_REF;
+  data.projection.rows = [row];
+  data.subscriptions = [{ subscriptionRef: PROVIDER_REF, accounts: [{ tool: id, account }] }];
+  const [published] = data.details.publication.models;
+  data.details.publication.models = [{ ...published, id: model, name: modelName, developerId: vendorKey }];
+  data.details.recentSessions = [];
+
+  if (variant === 'quota-only') return data;
+  if (id === 'zai' || id === 'codex') {
+    const replay = engineProviders()[source + '-' + variant];
+    if (!replay) throw new Error('Missing engine provider fixture: ' + source + '-' + variant);
+    data.history = replay.history;
+    data.details.recentSessions = replay.recentSessions;
+    data.details.effortComparisons = replay.comparisons;
+    data.details.publication = replay.publication;
+    return data;
+  }
+
+  // Derive one provider's data from the audit's existing rich scene. The values deliberately
+  // go through history.cost, history.usage and the verified subscription join independently.
+  const { history } = mutators.rich(structuredClone(data));
+  const rebind = entry => ({ ...entry, source, model });
+  const [binding] = history.subscriptions;
+  history.subscriptions = [{ ...binding, subscriptionRef: PROVIDER_REF, sources: [{ ...binding.sources[0], source }] }];
+  for (const range of ['today', 'recent7d', 'recent30d']) {
+    const block = history.usage[range];
+    const session = { ...rebind(block.sessions[0]), subscriptionRef: PROVIDER_REF, title: name + ' fixture' };
+    const project = { ...block.projects[0], model, sources: [source], subscriptionRefs: [PROVIDER_REF],
+      sessions: 1, tokens: session.tokens };
+    history.usage[range] = { ...block, tokens: session.tokens, sessionCount: 1, sessions: [session], projects: [project] };
+    history.cost.models[range] = [{ ...rebind(history.cost.models[range][0]), pricedTokens: session.tokens.total, estimatedUsd: session.tokens.total / 1_000_000 }];
+  }
+  const amount = history.usage.today.tokens.total;
+  const bucket = { source, pricedTokens: amount, unpricedTokens: 0, estimatedUsd: amount / 1_000_000 };
+  history.cost.hourly = [{ ...bucket, at: '2026-11-04T11:00:00Z' }];
+  history.cost.daily = [{ ...bucket, at: data.calculatedOn }];
+  const reading = { state: 'measured', tokens: amount, unit: 'total' };
+  history.subscriptions[0].usage = { today: reading, recent7d: reading, recent30d: reading };
+  data.history = history;
+  return data;
+}
+
+export const PROVIDER_SCENARIOS = Object.fromEntries(PROVIDERS.flatMap(provider => {
+  const variants = ['bound', 'quota-only'];
+  if (provider.id === 'zai' || provider.id === 'codex') variants.push('unbound');
+  const scenarioID = provider.id === 'zai' ? 'zcode' : provider.id;
+  return variants.map(variant => [
+    'provider-' + scenarioID + '-' + variant,
+    { label: provider.name + ' ' + variant, scene: 'default', provider, variant, mut: data => providerFixture(data, provider, variant) },
+  ]);
+}));
