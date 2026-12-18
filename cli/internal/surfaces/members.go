@@ -26,9 +26,11 @@ const (
 type Input struct {
 	Projection rows.Projection
 	Peaks      []wire.CockpitPeak
-	Params     wire.SurfacesQueryParams
-	Zone       *time.Location
-	Now        time.Time
+	// Unread are the records of the unread ledger at Now; the tucked-away strip says how many are still open.
+	Unread []wire.UnreadRecord
+	Params wire.SurfacesQueryParams
+	Zone   *time.Location
+	Now    time.Time
 }
 
 // toolState marks an allowed tool without any reading. It has no slot beside a subscription that was read (D76); on a

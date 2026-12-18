@@ -173,6 +173,9 @@ containers and failure ID retain their required-key checks.
 | SurfaceRow.Bar | forbidden | Same producer: absent when the row has no percentage (consent, failed, wallet, "+N"). |
 | SurfaceRow.SecondBar | forbidden | Same producer, `widgetRow`: absent on the Glance and when the plan has one window. |
 | SurfaceRow.RunningUntil | forbidden | Same producer, `running`: present only for verified activity of a fresh account. |
+| SurfaceRow.Lane | forbidden | [strip.go](../surfaces/strip.go), `lane`: present on every Glance row with a member; absent on the widget, "+N", "add" and a tool without a member. |
+| SurfaceBand.Until | forbidden | Same producer: absent on the last band, which runs to the right edge. |
+| SurfaceDay.At | forbidden | Same producer, `days`: absent on the first label, which stands at the moment now. |
 | SurfaceBar.Needle | forbidden | Same producer, `bar`: absent when the reset is unknown. |
 | rows.RowsSummary.NextStep | coalesced | [build.go:435](../rows/build.go#L435), `summary`; `RowsRowsSummary` absent/null both have no summary action. |
 | InitializeParams.Signals | forbidden | [types.go](../appserver/wire/types.go), client to engine only: omission means the app saw no wake or network loss before this engine started. The engine refuses an invalid signal with `invalid_params`. |

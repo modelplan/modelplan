@@ -123,6 +123,43 @@ func windowWords(w rows.Window) (short, long rows.Text) {
 	return text(fmt.Sprintf("%d天", days), fmt.Sprintf("%dd", days)), text(fmt.Sprintf("%d天", days), fmt.Sprintf("%d-day", days))
 }
 
+// widgetWords name a window on a widget tile: the Glance's names, but a week is "wk" and a month "mo" in English.
+func widgetWords(w rows.Window) rows.Text {
+	short, _ := windowWords(w)
+	if w.DurationSeconds != nil && *w.DurationSeconds > 0 {
+		days := int(math.Round(float64(*w.DurationSeconds) / 86_400))
+		switch {
+		case days == 7:
+			short.EN = "wk"
+		case days >= 28 && days <= 31:
+			short.EN = "mo"
+		}
+	}
+	return short
+}
+
+// whole is the widget's size L return time: one whole unit, rounded up so it is never earlier than true. Minutes below
+// an hour, hours below a day, then days; 59 min 30 s is 1 hour and 23 h 30 min is 1 day (the carry).
+func (b *builder) whole(to time.Time) (value, unit rows.Text) {
+	left := to.Sub(b.in.Now)
+	steps := func(step time.Duration) int { return int((left + step - 1) / step) }
+	switch {
+	case left <= 0:
+		return rows.Text{}, rows.Text{}
+	case steps(time.Minute) < 60:
+		n := steps(time.Minute)
+		b.wake(to.Add(-time.Duration(n-1) * time.Minute))
+		return same(strconv.Itoa(n)), text("分", "m")
+	case steps(time.Hour) < 24:
+		n := steps(time.Hour)
+		b.wake(to.Add(-max(time.Duration(n-1)*time.Hour, 59*time.Minute)))
+		return same(strconv.Itoa(n)), text("时", "h")
+	}
+	n := steps(24 * time.Hour)
+	b.wake(to.Add(-max(time.Duration(n-1)*24*time.Hour, 23*time.Hour)))
+	return same(strconv.Itoa(n)), text("天", "d")
+}
+
 // clock is a past instant in the user's zone: 09:20, 昨天 09:20 / yesterday 09:20, 3 天前 09:20 / 3d ago 09:20.
 func (b *builder) clock(at time.Time) rows.Text {
 	day := func(t time.Time) time.Time {
@@ -176,7 +213,8 @@ func money(c rows.Credits, short bool) string {
 	case !short:
 		return sign + strconv.FormatFloat(v, 'f', 2, 64)
 	case v < 100:
-		return sign + strconv.FormatFloat(math.Floor(v*10)/10, 'f', 1, 64)
+		// Two decimals, cut and not rounded: the tile never shows more than there is.
+		return sign + strconv.FormatFloat(math.Floor(v*100+1e-6)/100, 'f', 2, 64)
 	case v < 1000:
 		return sign + strconv.FormatFloat(math.Floor(v), 'f', 0, 64)
 	}
