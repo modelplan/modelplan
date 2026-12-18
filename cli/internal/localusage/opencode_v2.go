@@ -62,14 +62,15 @@ type openCodeMark struct {
 	Row     int64 `json:"row"`
 }
 type openCodeState struct {
-	SchemaVersion int                   `json:"schemaVersion"`
-	Admission     *consent.CaptureStamp `json:"admission,omitempty"`
-	Availability  string                `json:"availability"`
-	Reason        string                `json:"reason,omitempty"`
-	SourceRef     string                `json:"sourceRef"`
-	Identity      string                `json:"identity"`
-	Signature     string                `json:"signature"`
-	Mark          openCodeMark          `json:"mark"`
+	ModelValidationRevision string                `json:"modelValidationRevision,omitempty"`
+	SchemaVersion           int                   `json:"schemaVersion"`
+	Admission               *consent.CaptureStamp `json:"admission,omitempty"`
+	Availability            string                `json:"availability"`
+	Reason                  string                `json:"reason,omitempty"`
+	SourceRef               string                `json:"sourceRef"`
+	Identity                string                `json:"identity"`
+	Signature               string                `json:"signature"`
+	Mark                    openCodeMark          `json:"mark"`
 	// PartRow, PartUpdated: how far session_part was read (its rowid and, where it has one, time_updated). A part
 	// written past them may carry the Claude link of a message the cursor already passed.
 	PartRow     int64                    `json:"partRow,omitempty"`
@@ -182,7 +183,11 @@ func ReadOpenCodeV2Cache(cache string, a HistoryAccess, now time.Time) OpenCodeV
 	if historyAdmission(openCodeTool, a) != "" {
 		return openCodeView(openCodeState{}, a, now)
 	}
-	r := openCodeView(openCodeLoad(cache, a), a, now)
+	s := openCodeLoad(cache, a)
+	if s.Availability == "ok" && s.ModelValidationRevision != ModelValidationRevision(publication.CachedModelIDs(cache, openCodeTool)) {
+		s.Availability = "stale"
+	}
+	r := openCodeView(s, a, now)
 	path, _ := historyGatePaths(cache, openCodeTool)
 	var g historyGate
 	historyLoad(path, &g, 4096)
@@ -471,7 +476,8 @@ func openCodeRead(ctx context.Context, path string, a HistoryAccess, s *openCode
 		return err
 	}
 	source := historyHash(a.Key, "opencode-v2/source/"+a.ProfileRef, path)
-	if signature == s.Signature && source == s.SourceRef && !s.Pending {
+	revision := ModelValidationRevision(published)
+	if revision == s.ModelValidationRevision && signature == s.Signature && source == s.SourceRef && !s.Pending {
 		s.RowsRead = 0
 		s.ProjectionBytes = 0
 		return nil
@@ -490,7 +496,7 @@ func openCodeRead(ctx context.Context, path string, a HistoryAccess, s *openCode
 		return err
 	}
 	parts := openCodePartTable(ctx, tx)
-	reset := source != s.SourceRef || identity != s.Identity
+	reset := source != s.SourceRef || identity != s.Identity || revision != s.ModelValidationRevision
 	if !reset && s.Mark.Row != 0 {
 		var updated int64
 		if err := tx.QueryRowContext(ctx, `SELECT time_updated FROM session_message WHERE rowid=?`, s.Mark.Row).Scan(&updated); err != nil || updated < s.Mark.Updated {
@@ -608,6 +614,7 @@ func openCodeRead(ctx context.Context, path string, a HistoryAccess, s *openCode
 		return errors.New("file_unreadable")
 	}
 	s.SourceRef, s.Identity, s.Signature = source, identity, signature
+	s.ModelValidationRevision = revision
 	s.RowsRead = count
 	if afterSignature != signature {
 		s.Pending = true
