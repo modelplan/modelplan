@@ -49,7 +49,7 @@ struct ClientDelivery {
 
 /// App-side protocol client. UI state and Security.framework remain with its consumers.
 public actor ProcessEngineClient: EngineClient {
-    nonisolated let deliveryAuthority = DeliveryAuthority()
+    nonisolated let deliveryAuthority: DeliveryAuthority
     /// Tells this client's lines apart in the app log (the cockpit and the rows each run their own engine child).
     nonisolated let logTag = String(UUID().uuidString.prefix(8)).lowercased()
     let configuration: EngineClientConfiguration
@@ -118,13 +118,25 @@ public actor ProcessEngineClient: EngineClient {
     public init(configuration: EngineClientConfiguration, initialFloor: EngineConsentFloor? = nil,
                 credentialAgent: (any CredentialAgent)? = nil,
                 consumer: any EngineClientEventConsumer) {
+        self.deliveryAuthority = DeliveryAuthority()
         self.configuration = configuration; self.floor = initialFloor
         self.credentialAgent = credentialAgent; self.consumer = consumer
         self.runtime = ClientRuntime()
     }
+    /// Construct the agent with this client's own synchronous delivery fence, without retaining the client.
+    public init(configuration: EngineClientConfiguration, initialFloor: EngineConsentFloor? = nil,
+                makeCredentialAgent: (@escaping @Sendable (EngineDeliveryContext) -> Bool) -> (any CredentialAgent)?,
+                consumer: any EngineClientEventConsumer) {
+        let authority = DeliveryAuthority()
+        self.deliveryAuthority = authority
+        self.configuration = configuration; self.floor = initialFloor
+        self.credentialAgent = makeCredentialAgent { authority.isCurrent($0) }
+        self.consumer = consumer; self.runtime = ClientRuntime()
+    }
     init(configuration: EngineClientConfiguration, initialFloor: EngineConsentFloor? = nil,
          credentialAgent: (any CredentialAgent)? = nil, consumer: any EngineClientEventConsumer,
          runtime: ClientRuntime) {
+        self.deliveryAuthority = DeliveryAuthority()
         self.configuration = configuration; self.floor = initialFloor
         self.credentialAgent = credentialAgent; self.consumer = consumer; self.runtime = runtime
     }
