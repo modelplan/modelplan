@@ -15,6 +15,21 @@ final class SubscriptionCapabilitiesTests: XCTestCase {
     }
     private func words(_ s: CapabilityStatus) -> [String] { s.cells.map { $0.word.chinese } }
 
+    func testProviderDescriptorDeclaresSessionCapabilities() {
+        for provider in ProviderDescriptor.all {
+            for alias in provider.aliases {
+                XCTAssertEqual(ProviderDescriptor.canonical(alias), provider.id)
+            }
+            for scope in provider.consentScopes where scope.hasSuffix("local_history") {
+                let capabilities = SubscriptionCapabilities.capabilities(forScope: scope)
+                XCTAssertTrue(capabilities.contains(.history), provider.id)
+                XCTAssertEqual(capabilities.contains(.session), provider.sessions, provider.id)
+            }
+        }
+        XCTAssertEqual(ProviderDescriptor.lookup("zcode")?.bindingPolicy, "account-at-read")
+        XCTAssertEqual(ProviderDescriptor.lookup("opencode")?.bindingPolicy, "none")
+    }
+
     func testAllPartsFineSaysNothingExtra() {
         let s = status("codex", scopes: ["codex.runtime_usage", "codex.local_history", "codex.sessions"], age: 180, extra: [.session: .init(state: .fresh)])
         XCTAssertEqual(words(s), ["3m 前", "已同步", "已同步"])

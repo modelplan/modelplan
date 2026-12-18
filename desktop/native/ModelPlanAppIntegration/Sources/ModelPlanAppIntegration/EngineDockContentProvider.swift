@@ -57,15 +57,13 @@ enum EngineDockPeaks {
     /// The tool a row or peak id names: the producer's `zai` row is ZCode / GLM, which other ids spell `zcode` or `glm` (the
     /// engine's CanonicalTool), with or without a source prefix. Every other id is itself.
     static func key(_ id: String) -> String {
-        var value = id
-        for prefix in ["native:", "codexbar:"] where value.hasPrefix(prefix) { value = String(value.dropFirst(prefix.count)) }
-        return value == "zcode" || value == "glm" ? "zai" : value
+        return ProviderDescriptor.canonical(id)
     }
     /// One member's published peak windows and whether its plan has peak rules at all (a declared plan, or ZCode / GLM, whose
     /// provider-wide windows apply to a subscription the tool read itself, D328): such a card says "Off-peak" / "In peak".
     static func forMember(rowID: String, wire: [WireCockpitPeak]) -> (windows: [DockPeakWindow], hasRules: Bool) {
         let mine = wire.filter { key($0.rowId) == key(rowID) }
-        return (windows(mine), !mine.isEmpty || rowID.hasPrefix("declared:") || key(rowID) == "zai")
+        return (windows(mine), !mine.isEmpty || rowID.hasPrefix("declared:") || ProviderDescriptor.lookup(rowID)?.timeRules == true)
     }
     static func windows(_ peaks: [WireCockpitPeak]) -> [DockPeakWindow] {
         peaks.compactMap { peak in
@@ -345,7 +343,7 @@ public enum EngineDeadlineFacts {
             let goodNow = value.status == .ready && hasReading
             if goodNow { passSeen.append((member.id, member.isStable)) }
             // b8-owner-61: the engine proves that this unavailable ZCode subscription was previously read on this Mac.
-            let establishedPlaceholder = member.rowID == "zai" && member.account.route.rawValue == "unknown" &&
+            let establishedPlaceholder = ProviderDescriptor.lookup(member.rowID)?.establishedPlaceholder == true && member.account.route.rawValue == "unknown" &&
                 member.account.valueState == .none
             if teWidgetEnabled {
                 let needsConsent = row.consent == .denied || row.consent == .unset || row.state == .needsConsent ||
@@ -516,7 +514,7 @@ public enum EngineDeadlineFacts {
                 }
                 : nil
             // D41: one plain sentence and one button, whatever the Keychain outcome was.
-            let needsKeychain = row.id == "claude" && row.state == .needsKeychain
+            let needsKeychain = ProviderDescriptor.lookup(row.id)?.firstRunKeychain == true && row.state == .needsKeychain
             let cause = needsKeychain ? nil : causeLine(member, now: context.now)
             let keychainReason: String = english ? "Keychain access needed" : "需要允许读取钥匙串"
             let messageReason: String = text(message.0.text)
@@ -586,7 +584,7 @@ public enum EngineDeadlineFacts {
             let number = reading?.remainingPercent.map { " · \(Int($0.rounded()))%" } ?? ""
             // G3-218: the menu line names the cause the way the card does (ReaderCauseTable: Antigravity "not running",
             // not the engine's generic runtime sentence), from the same causeLine. Keychain rows keep the engine text.
-            let cause = row.id == "claude" && row.state == .needsKeychain ? nil : causeLine(member, now: context.now)?.reason
+            let cause = ProviderDescriptor.lookup(row.id)?.firstRunKeychain == true && row.state == .needsKeychain ? nil : causeLine(member, now: context.now)?.reason
             return member.name(english:english) + number + " · " + (cause ?? text(message(row, now: context.now).0.text))
         }
         // S9 (#1099 D322-2): a row on the Settings surface only (a free $0 Grok Build balance) has accounts but no
@@ -833,7 +831,7 @@ public enum EngineDeadlineFacts {
     /// program, "agy", as Pulse does (UsageRoute.swift: `antigravityCLI` -> "agy"), in both languages.
     static func sourceName(_ account: RowsAccount, tool: String, english: Bool) -> String {
         if account.sourceDetail == .cli {
-            return tool == "antigravity" ? "agy CLI" : (english ? "Tool CLI" : "工具命令行")
+            return ProviderDescriptor.lookup(tool).flatMap { $0.autoRuntime && !$0.runtimeCLI.isEmpty ? $0.runtimeCLI : nil } ?? (english ? "Tool CLI" : "工具命令行")
         }
         return sourceName(account.route, english: english)
     }

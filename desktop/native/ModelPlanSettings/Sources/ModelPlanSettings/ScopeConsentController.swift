@@ -267,7 +267,7 @@ public struct FirstRunReading: Sendable, Equatable {
     public func receiveAcceptedRows(_ value: WireRowsSnapshot) {
         rowsRevision &+= 1
         rowsSummary = value.projection.rowsSummary
-        claudeRowState = value.projection.rows.first { $0.id == "claude" }?.state
+        claudeRowState = value.projection.rows.first { ProviderDescriptor.lookup($0.id)?.firstRunKeychain == true }?.state
         var consents: [String: RowsConsent] = [:]
         for row in value.projection.rows where row.kind == .tool { consents[row.id] = row.consent }
         rowConsent = consents
@@ -306,7 +306,7 @@ public struct FirstRunReading: Sendable, Equatable {
     /// D41: Claude Code's saved-login path, when it is here and usable.
     private var claudeSavedLogin: WireConsentScope? {
         facts?.scopes.first {
-            $0.tool == "claude" && $0.route == .savedLoginApi && $0.detected && !$0.retired && $0.disabledReason == nil && !$0.cleanupPending
+            ProviderDescriptor.lookup($0.tool)?.firstRunKeychain == true && $0.route == .savedLoginApi && $0.detected && !$0.retired && $0.disabledReason == nil && !$0.cleanupPending
         }
     }
     /// D41: the first-run sheet asks once, unless the login reads without the Keychain or the
@@ -324,26 +324,29 @@ public struct FirstRunReading: Sendable, Equatable {
     /// key in the Keychain; the engine's row says needs-Keychain only for such a store, so a v1 store asks nothing.
     private var zcodeSavedLogin: WireConsentScope? {
         facts?.scopes.first {
-            $0.tool == "zai" && $0.route == .savedLoginApi && $0.detected && !$0.retired && $0.disabledReason == nil && !$0.cleanupPending
+            ProviderDescriptor.lookup($0.tool)?.establishedPlaceholder == true && $0.route == .savedLoginApi && $0.detected && !$0.retired && $0.disabledReason == nil && !$0.cleanupPending
         }
     }
     /// D380: the ZCode row needs the Keychain choice (unset, refused, or the prompt was not answered).
     public var needsZCodeKeychainAccess: Bool {
         guard let scope = zcodeSavedLogin, scope.state == .allowed else { return false }
-        return rowStates["zai"] == .needsKeychain
+        return rowStates[scope.tool] == .needsKeychain
     }
     /// Which tool's Keychain button a press belongs to: Claude Code (D41) or ZCode (D380).
     public func needsKeychainAccess(tool: String) -> Bool {
         switch tool {
-        case "claude": return needsKeychainAccess
-        case "zai", "zcode", "glm": return needsZCodeKeychainAccess
+        case _ where ProviderDescriptor.lookup(tool)?.firstRunKeychain == true: return needsKeychainAccess
+        case _ where ProviderDescriptor.lookup(tool)?.establishedPlaceholder == true: return needsZCodeKeychainAccess
         default: return false
         }
     }
     public func chooseKeychainLater() { keychainLater = true; changed() }
     /// D41: the button is the consent, so no second confirmation. The engine's foreground read
     /// after this grant is what makes macOS show its dialog; nothing else may trigger it.
-    public func allowKeychain() async { await allowKeychain(tool: "claude") }
+    public func allowKeychain() async {
+        guard let tool = claudeSavedLogin?.tool else { return }
+        await allowKeychain(tool: tool)
+    }
     /// D380: the same single consent for ZCode's key. The button is the consent; the engine's foreground read
     /// after this grant is the only thing that may make macOS show its dialog, and the user's own answer there
     /// ("Always Allow") is what lets later background reads work. Nothing here pre-approves or bypasses it.
@@ -353,7 +356,10 @@ public struct FirstRunReading: Sendable, Equatable {
         phase = .confirmation(value)
         await confirm(value.id)
     }
-    private func keychainScope(tool: String) -> WireConsentScope? { ["zai", "zcode", "glm"].contains(tool) ? zcodeSavedLogin : claudeSavedLogin }
+    private func keychainScope(tool: String) -> WireConsentScope? {
+        guard let descriptor = ProviderDescriptor.lookup(tool), descriptor.credentialKind == "keychain" else { return nil }
+        return descriptor.firstRunKeychain ? claudeSavedLogin : zcodeSavedLogin
+    }
     /// macrevb-1390-5: the row's Allow reading button is enabled only when the same path its press grants is there.
     public func canAllowKeychain(tool: String) -> Bool { canMutate && keychainScope(tool: tool) != nil }
     public func isAllowed(_ id: String) -> Bool { facts?.scopes.first { $0.scope == id }?.state == .allowed }
@@ -411,7 +417,7 @@ public struct FirstRunReading: Sendable, Equatable {
         guard tool != "all", let facts else { return [] }
         // D564: granting Codex runtime can also enable its default saved-login read.
         // Settings discloses both paths and offers the saved-login choice.
-        if tool == "codex", !facts.scopes.contains(where: { $0.scope == CodexSavedLogin.scope && $0.state == .denied }) {
+        if ProviderDescriptor.lookup(tool)?.consentScopes.contains(CodexSavedLogin.scope) == true, !facts.scopes.contains(where: { $0.scope == CodexSavedLogin.scope && $0.state == .denied }) {
             return []
         }
         return facts.scopes.filter { scope in
@@ -532,7 +538,7 @@ public struct FirstRunReading: Sendable, Equatable {
     /// D61: the 5h and weekly values the engine reads for this tool now; empty until a reading exists.
     public func firstRunReadings(forTool tool: String) -> [FirstRunReading] { rowReadings[tool] ?? [] }
     /// D41: the first-run page offers Allow and Later on the Claude Code row while the Keychain question is open.
-    public var firstRunKeychainChoiceOpen: Bool { asksForKeychainOnFirstRun && isFirstRunToolChosen("claude") }
+    public var firstRunKeychainChoiceOpen: Bool { asksForKeychainOnFirstRun && claudeSavedLogin.map { isFirstRunToolChosen($0.tool) } == true }
     /// G3-38 / G3-45: why a detected tool cannot be read, when the engine's rows say so.
     public func block(forTool tool: String) -> ScopeToolBlock? {
         switch rowCodes[tool] {
@@ -609,7 +615,7 @@ public struct FirstRunReading: Sendable, Equatable {
     /// allowed the tool reads credentials: the switch shows On, and its one confirmed Off refuses that path too.
     public func isToolReading(_ tool: String) -> Bool {
         guard let entry = firstRunTools.first(where: { $0.tool == tool }), entry.canRead else { return false }
-        if tool == "opencodego", isAllowed(OpenCodeStoredKey.scope) { return true }
+        if ProviderDescriptor.lookup(tool)?.consentScopes.contains(OpenCodeStoredKey.scope) == true, isAllowed(OpenCodeStoredKey.scope) { return true }
         if entry.scopes.contains(where: { isReading($0) }) { return true }
         // macrevb-1390-3: an allowed ZCode sign-in reads too (the row's Allow reading grants only that path), so the switch
         // shows On and its press sends Off, which refuses every allowed path including this one.
@@ -702,7 +708,7 @@ public struct FirstRunReading: Sendable, Equatable {
     /// D529: an OpenCode Go row that reads nothing for want of a key, while OpenCode's own store has one and that path was
     /// never decided, offers to read it. A refusal is remembered (never offered again); Settings › Data & Privacy withdraws.
     public func openCodeStoredKeyOffer(forTool tool: String) -> WireConsentScope? {
-        guard canMutate, tool == "opencodego", isToolReading(tool), rowCodes[tool] == .keyMissing else { return nil }
+        guard canMutate, ProviderDescriptor.lookup(tool)?.consentScopes.contains(OpenCodeStoredKey.scope) == true, isToolReading(tool), rowCodes[tool] == .keyMissing else { return nil }
         return facts?.scopes.first { $0.tool == tool && $0.scope == OpenCodeStoredKey.scope && $0.state == .unset
             && $0.detected && !$0.retired && $0.disabledReason == nil && !$0.cleanupPending }
     }

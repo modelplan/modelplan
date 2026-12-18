@@ -246,8 +246,8 @@ import ModelPlanWire
         value.isEnabled = enabled; buttons.append(value); return value
     }
     static func scopeTitleName(forTool tool: String) -> String? {
-        ["gemini": "Gemini", "cursor": "Cursor", "codex": "Codex", "claude": "Claude Code",
-         "zai": "ZCode", "opencode": "OpenCode", "minimax": "MiniMax", "kimi": "Kimi"][tool]
+        guard let value = ProviderDescriptor.lookup(tool)?.scopeTitle, !value.isEmpty else { return nil }
+        return value
     }
     private func scopeTitle(_ scope: WireConsentScope) -> SettingsText {
         // b8-owner-30: the tool's own name, so ZCode's history path reads "ZCode · 本地历史", not "Z.ai" (owner 12-01: the history lives in ~/.zcode for both BigModel and Z.ai accounts).
@@ -466,13 +466,13 @@ import ModelPlanWire
             optInBox.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
         }
         // D564: new installs see the default-on Codex saved sign-in on the consent page.
-        if id == "codex", controller.codexSavedLoginScope?.defaultCheck == true {
+        if ProviderDescriptor.lookup(id)?.consentScopes.contains(CodexSavedLogin.scope) == true, controller.codexSavedLoginScope?.defaultCheck == true {
             line(Self.codexSavedLoginFirstRunLine, id: prefix + "savedlogin." + id)
         }
         let right = NSStackView(); right.orientation = .vertical; right.alignment = .trailing; right.spacing = 2
         right.translatesAutoresizingMaskIntoConstraints = false
         right.widthAnchor.constraint(equalToConstant: Self.cardRightWidth).isActive = true
-        if id == "claude", controller.firstRunKeychainChoiceOpen {
+        if ProviderDescriptor.lookup(id)?.firstRunKeychain == true, controller.firstRunKeychainChoiceOpen {
             // D41: Allow is the consent (the engine's foreground read follows it); Later asks nothing now.
             let allow = button(FirstRunCopy.allow, id: prefix + "keychain.allow", enabled: controller.canMutate) { [weak self] in await self?.controller.allowKeychain() }
             let later = synchronousButton(FirstRunCopy.later, id: prefix + "keychain.later", enabled: controller.canMutate) { [weak self] in self?.controller.chooseKeychainLater() }
@@ -626,17 +626,15 @@ import ModelPlanWire
     }
     /// Display names follow the engine's row titles. Public for the cockpit's detection list (b8-owner-55).
     public static func toolName(_ tool: String) -> SettingsText {
-        let names = ["claude": "Claude Code", "codex": "Codex", "cursor": "Cursor", "copilot": "GitHub Copilot", "gemini": "Gemini CLI",
-                     "grok": "Grok Build", "kimi": "Kimi Code", "zai": "ZCode / GLM", "qwen": "Qwen", "opencodego": "OpenCode Go",
-                     "opencode": "OpenCode", "kiro": "Kiro", "amp": "Amp", "droid": "Droid", "antigravity": "Antigravity", "minimax": "MiniMax"]
-        return names[tool].map { SettingsText($0, $0) } ?? .init("Other tool", "其他工具")
+        guard let provider = ProviderDescriptor.lookup(tool) else { return .init("Other tool", "其他工具") }
+        return .init(provider.en, provider.zh)
     }
     /// G3-105: presence is what the engine detects, so say what was found. OpenCode installed is not an
     /// OpenCode Go subscription; D230: the engine reports the OpenCode Go account path as detected only when
     /// OpenCode's key store has an opencode-go entry (or OPENCODE_API_KEY is set).
     static func presenceTag(_ tool: FirstRunTool) -> SettingsText {
         guard tool.detected else { return .init("Not detected on this Mac", "本机未检测到") }
-        if tool.tool == "opencodego", !hasOpenCodeGoSubscription(tool) {
+        if ProviderDescriptor.lookup(tool.tool)?.requiresPlan == true, !hasOpenCodeGoSubscription(tool) {
             return .init("OpenCode installed · no OpenCode Go subscription found", "OpenCode 已安装 · 未找到 OpenCode Go 订阅")
         }
         return .init("Detected on this Mac", "本机已检测到")
@@ -679,29 +677,9 @@ import ModelPlanWire
     /// Keychain part follows the paths' access class (D61), not the vendor.
     static func readLine(_ tool: FirstRunTool) -> SettingsText {
         let base: SettingsText
-        switch tool.tool {
-        case "claude":
-            base = .init("Reads the Claude Code sign-in saved in its credentials file or the Keychain, and its local history.",
-                         "读取 Claude Code 保存在凭据文件或钥匙串里的登录，以及本机历史记录。")
-        case "codex":
-            base = .init("Asks Codex's own app server for usage with the sign-in Codex saved, and reads its local history.",
-                         "通过 Codex 自带的后台服务，用它已保存的登录查询用量，并读取本机历史记录。")
-        case "cursor":
-            base = .init("Reads the sign-in Cursor saved in its local database, and its local history.",
-                         "读取 Cursor 本地数据库里保存的登录，以及本机历史记录。")
-        case "grok":
-            base = .init("Reads the sign-in Grok saved in ~/.grok, and its local history.",
-                         "读取 Grok 保存在本机的登录，以及本机历史记录。")
-        case "kiro":
-            base = .init("Asks the Kiro CLI for usage with the sign-in Kiro saved. ModelPlan does not read or keep Kiro's credentials.",
-                         "调用 Kiro 命令行工具查询用量，沿用它已保存的登录。ModelPlan 不读取也不保存 Kiro 的凭据。")
-        case "opencodego":
-            base = .init("Reads OpenCode's local history, and OpenCode Go usage with the OpenCode Go API key you set (OPENCODE_API_KEY), or the key OpenCode saved if you allow it.",
-                         "读取 OpenCode 的本机历史记录；设置了 OpenCode Go 的接口密钥环境变量，或你允许读取 OpenCode 已保存的密钥时，也读取 OpenCode Go 额度。")
-        case "zai":
-            base = .init("Reads the GLM Coding Plan key you saved in ZCode, and its local history.",
-                         "读取你在 ZCode 里保存的 GLM 编程套餐密钥，以及本机历史记录。")
-        default:
+        if let p = ProviderDescriptor.lookup(tool.tool), !p.readDescriptionEN.isEmpty {
+            base = .init(p.readDescriptionEN, p.readDescriptionZH)
+        } else {
             var english: [String] = [], chinese: [String] = []
             let routes = Set(tool.routes.map(\.rawValue))
             if routes.contains("saved_login_api") { english.append("the sign-in it saved on this Mac"); chinese.append("它在本机保存的登录") }
@@ -738,13 +716,13 @@ import ModelPlanWire
             // One sentence pair with the engine rows (rows.NotSignedInText): first run, Settings and the menu agree.
             return .init("Not signed in to " + name.english + ". ModelPlan reads it after you sign in.",
                          "未登录 " + name.chinese + "。登录后会自动读取。")
-        case .unsupportedLogin where ["zai", "zcode", "glm"].contains(tool):
+        case .unsupportedLogin where ProviderDescriptor.lookup(tool)?.establishedPlaceholder == true:
             // Owner 11-22: the pasted-key route still reads the quota (the row's "Paste key…" opens the D90 field).
             return ReaderCauseTable.zcodeUnreadable.reason
         case .unsupportedLogin:
             // G3-155: ZCode's QR-code sign-in is readable behind its own opt-in (D369); this says only that no readable
             // sign-in was found, never "unsupported".
-            if tool == "zai" {
+            if ProviderDescriptor.lookup(tool)?.establishedPlaceholder == true {
                 return .init("No readable GLM sign-in found in ZCode, so nothing is read.",
                              "没有在 ZCode 里找到可读取的 GLM 登录，因此不读取。")
             }
@@ -790,7 +768,7 @@ import ModelPlanWire
             // D380: one sentence with the engine row (rows.ZCodeKeychainText), including the "Always Allow" hint.
             label(Self.zcodeKeychainLine)
             arrangedSubviews.last?.setAccessibilityIdentifier("scope.keychain.zcode.needed")
-            line([button(.init("Allow reading", "允许读取"), id: "scope.keychain.zcode.allow", enabled: controller.canMutate) { [weak self] in await self?.controller.allowKeychain(tool: "zai") }])
+            line([button(.init("Allow reading", "允许读取"), id: "scope.keychain.zcode.allow", enabled: controller.canMutate) { [weak self] in if let tool = ProviderDescriptor.all.first(where: { $0.establishedPlaceholder })?.id { await self?.controller.allowKeychain(tool: tool) } }])
         }
         if controller.codexSavedLoginNoticePending {
             // D564: one-time notice for the default-on Codex saved sign-in; either answer records a choice.
@@ -1140,29 +1118,22 @@ public struct SubscriptionRowActions {
         switch target {
         case .installNode: return URL(string: "https://nodejs.org/en/download")
         case .installTool:
-            switch tool {
-            case "kiro": return URL(string: "https://kiro.dev/cli/")
-            case "codex": return URL(string: "https://developers.openai.com/codex/cli")
-            default: return nil
-            }
+            guard let value = ProviderDescriptor.lookup(tool)?.installURL, !value.isEmpty else { return nil }
+            return URL(string: value)
         case .explain:
-            switch tool {
-            case "kiro": return URL(string: "https://kiro.dev/docs/cli/")
-            // G8 (macrevb-1407-2): Copilot has no app of its own; its sign-in lives in GitHub's Copilot docs.
-            case "copilot": return URL(string: "https://docs.github.com/copilot")
-            default: return SettingsAbout.consentHelpURL
-            }
+            guard let value = ProviderDescriptor.lookup(tool)?.helpURL, !value.isEmpty else { return SettingsAbout.consentHelpURL }
+            return URL(string: value)
         default: return nil
         }
     }
     /// The app `.openTool` opens for a tool; nil when the tool has no app (Copilot), so the fix table never offers it.
-    static func appName(for tool: String) -> String? { appNames[tool] }
-    private static let appNames = ["zai": "ZCode", "opencodego": "OpenCode", "opencode": "OpenCode", "claude": "Claude", "codex": "Codex",
-                                   "cursor": "Cursor", "kimi": "Kimi", "grok": "Grok", "gemini": "Gemini",
-                                   "antigravity": "Antigravity"]
+    static func appName(for tool: String) -> String? {
+        guard let value = ProviderDescriptor.lookup(tool)?.appName, !value.isEmpty else { return nil }
+        return value
+    }
     /// The installed app for a tool, in /Applications or ~/Applications; nil when there is none.
     static func appURL(for tool: String, exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> URL? {
-        guard let name = appNames[tool] else { return nil }
+        guard let name = appName(for: tool) else { return nil }
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         for folder in ["/Applications", home + "/Applications"] {
             let path = folder + "/" + name + ".app"

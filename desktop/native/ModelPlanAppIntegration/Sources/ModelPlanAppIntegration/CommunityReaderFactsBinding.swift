@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import Foundation
+import ModelPlanWire
 import ModelPlanCore
 
 /// Supplied by packaging only from the verified bundled helper's capabilities.
@@ -64,22 +65,7 @@ public enum CommunityReaderStatusPresentation {
         return reason + (english ? " Open Settings to check connected tools." : " 打开设置检查已连接工具。")
     }
     private static func toolName(_ id: String?, english: Bool) -> String {
-        switch id {
-        case "codex": return "Codex"
-        case "claude": return "Claude"
-        case "cursor": return "Cursor"
-        case "gemini": return "Gemini"
-        case "qwen": return "Qwen"
-        case "kimi": return "Kimi"
-        case "zai": return "Z.ai"
-        case "opencodego": return "OpenCode"
-        case "kiro": return "Kiro"
-        case "copilot": return "Copilot"
-        case "minimax": return "MiniMax"
-        case "grok": return "Grok"
-        case "antigravity": return "Antigravity"
-        case "amp": return "Amp"
-        default: return english ? "Reader" : "读取器"
-        }
+        guard let provider = ProviderDescriptor.lookup(id) else { return english ? "Reader" : "读取器" }
+        return provider.readerName
     }
 }

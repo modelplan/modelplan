@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import {provider, providers} from "../../../providers.js";
 import { nameHTML } from '../label.js';
 import { teCommonWords } from '../../../strings/te/common.js';
 import { teConsentWords } from '../../../strings/te/consent.js';
@@ -24,14 +25,6 @@ export function consentSources(c: TE, tool: string) {
   return c.detected.find(entry => entry.id === tool && entry.detected)?.quotaSources ?? [];
 }
 
-const loginFiles = new Map([
-  ['codex', '~/.codex/auth.json'],
-  ['cursor', '~/Library/Application Support/Cursor/User/globalStorage/state.vscdb'],
-  ['gemini', '~/.gemini/oauth_creds.json'],
-  ['grok', '~/.grok/auth.json'],
-  ['kimi', '~/.kimi-code/credentials/kimi-code.json'],
-]);
-
 function detectedLocations(c: TE, tool: string): QuotaLocation[] {
   const detected = c.detected.find(entry => entry.id === tool && entry.detected);
   return [...new Set([...detected?.quotaSources ?? [], ...detected?.quotaLocations ?? []])];
@@ -41,8 +34,10 @@ function sourceLabel(c: TE, tool: string, source: QuotaLocation, compact: boolea
   const words = teConsentWords[c.appearance.locale];
   if (source === 'runtime') return words.runtimeSource;
   if (source === 'status') return words.statusSource;
-  return tool === 'claude' ? words.claudeLogin : tool === 'zai' ? words.zcodeLogin :
-    compact && tool === 'cursor' ? '~/…/Cursor/User/globalStorage/state.vscdb' : loginFiles.get(tool);
+  const p=provider(tool);
+  if(p?.loginLabel==='claudeLogin')return words.claudeLogin;
+  if(p?.loginLabel==='zcodeLogin')return words.zcodeLogin;
+  return (compact&&p?.compactLoginPath)||p?.loginPath||undefined;
 }
 
 export function consentLocationsHTML(c: TE, tool: string) {

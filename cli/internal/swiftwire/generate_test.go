@@ -283,3 +283,18 @@ func TestEnumCaseAcceptsDottedScopeIDs(t *testing.T) {
 		t.Fatalf("dotted scope generated invalid Swift case %q", got)
 	}
 }
+
+func TestProviderDescriptorCapture(t *testing.T) {
+	root := "../../.."
+	got, err := ProviderDescriptors()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.ReadFile(filepath.Join(root, "schema/app-cli/provider-descriptors.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatal("provider descriptor drift: run go run ./internal/swiftwire/cmd --write")
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -16,9 +17,11 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/digest"
+	"github.com/modelplan/modelplan/cli/internal/provider"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/speed"
 	"github.com/modelplan/modelplan/cli/internal/testenv"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 const surfaceSubscription = "0123456789abcdef"
@@ -141,6 +144,18 @@ func TestProviderSurfaceWire(t *testing.T) {
 			if history.Usage == nil || len(history.Usage.Today.Sessions) != 1 || len(sessions) != 1 {
 				t.Fatal("session did not reach both cockpit producers")
 			}
+			for _, window := range []wire.CockpitUsageWindow{history.Usage.Today, history.Usage.Recent7d, history.Usage.Recent30d} {
+				if window.Bindings == nil || len(*window.Bindings) != 1 {
+					t.Fatalf("missing explicit binding for %s: %+v", tc.name, window.Bindings)
+				}
+				binding := (*window.Bindings)[0]
+				if binding.Source != tc.source || binding.Tokens.Total != 9300 || binding.Sessions != 1 {
+					t.Fatalf("binding sums: %+v", binding)
+				}
+				if tc.bound && (binding.State != "bound" || binding.SubscriptionRef == nil || *binding.SubscriptionRef != ref || binding.Reason != "") || !tc.bound && (binding.State != "unbound" || binding.SubscriptionRef != nil || binding.Reason != "signed_out_at_read") {
+					t.Fatalf("binding state: %+v", binding)
+				}
+			}
 			for _, got := range []*string{history.Usage.Today.Sessions[0].SubscriptionRef, sessions[0].SubscriptionRef} {
 				if tc.bound && (got == nil || *got != ref) || !tc.bound && got != nil {
 					t.Fatalf("wrong wire account binding for %s", tc.name)
@@ -202,5 +217,39 @@ func observeProviderSurfaceZCode(t *testing.T, cache, home, model, ref string, a
 	}
 	if err := speed.ObserveZCode(cache, home, speed.Ingest{Subscription: ref}, now); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The fixture inventory and the engine descriptor must describe the same
+// provider identities, and each ledger-backed provider must expose its scope.
+func TestProviderSurfaceDescriptors(t *testing.T) {
+	body, err := os.ReadFile("../../../desktop/tests/cockpit/fidelity/provider-surfaces.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixtures []struct{ ID, Source string }
+	if err := json.Unmarshal(body, &fixtures); err != nil {
+		t.Fatal(err)
+	}
+	catalogue := map[string]provider.Descriptor{}
+	for _, descriptor := range provider.Descriptors() {
+		catalogue[descriptor.ID] = descriptor
+	}
+	for _, fixture := range fixtures {
+		d, ok := catalogue[fixture.ID]
+		if !ok || toolid.Canonical(fixture.Source) != d.ID {
+			t.Errorf("provider surface %s has no canonical descriptor", fixture.ID)
+		}
+		if d.Usage && len(d.LocalHistorySources) == 0 {
+			t.Errorf("%s has usage capability without a history source", fixture.ID)
+		}
+		for _, source := range d.HistorySources {
+			if !d.Sessions || !d.Usage || !slices.Contains(d.ConsentScopes, toolid.LocalHistoryScope(source)) {
+				t.Errorf("%s does not declare its ledger capabilities and scope", fixture.ID)
+			}
+			if d.BindingPolicy != string(speed.BindingPolicyFor(source)) {
+				t.Errorf("%s descriptor binding policy differs from the reader", fixture.ID)
+			}
+		}
 	}
 }

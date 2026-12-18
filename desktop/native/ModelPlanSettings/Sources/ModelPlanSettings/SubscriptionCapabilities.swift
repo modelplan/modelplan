@@ -110,7 +110,7 @@ public enum SubscriptionCapabilities {
 
     /// AUD-08: the scopes the engine projects the cockpit session list from (cli/cmd/modelplan/cockpit_details.go, sourceScope).
     /// These are the tools' usage-history scopes; no scope with "session" in its name exists in production.
-    static let engineSessionScopes: Set<String> = ["codex.local_history", "claude.local_history", "opencodego.local_history", "zai.local_history"]
+    static let engineSessionScopes: Set<String> = Set(ProviderDescriptor.all.filter { $0.sessions }.flatMap { $0.consentScopes.filter { $0.hasSuffix("local_history") } })
 
     /// Which part of a tool's reading a consent scope id belongs to (the same rule as `provides`); empty for other scopes.
     public static func capabilities(forScope scope: String) -> [ReaderCapability] {
@@ -165,16 +165,16 @@ public enum SubscriptionCapabilities {
                 note(.quota, state: .init("needs permission", "需要授权"), cause: nil, code: canon, button: button)
             case .stale:
                 // An old reading: the cause stays in the line; antigravity just needs the app open.
-                let hint: SettingsText? = id == "antigravity" ? opensAutomatically : (cause ?? existingFix?.reason)
+                let hint: SettingsText? = ProviderDescriptor.lookup(id)?.autoRuntime == true ? opensAutomatically : (cause ?? existingFix?.reason)
                 note(.quota, state: .init("reading is old", "读数过期"), cause: hint, code: canon,
-                     button: id == "antigravity" ? nil : existingFix)
+                     button: ProviderDescriptor.lookup(id)?.autoRuntime == true ? nil : existingFix)
             case .ok, .off, .waiting, .unprovided, .unknown: break
             default:
-                if let canon, unparsable.contains(canon), !(id == "codex" && canon == "schema_changed"), !["zai", "zcode", "glm"].contains(id) {
+                if let canon, unparsable.contains(canon), !(ProviderDescriptor.lookup(id)?.updateRuntime == true && canon == "schema_changed"), ProviderDescriptor.lookup(id)?.establishedPlaceholder != true {
                     // A retry cannot fix a changed format; the fix is a newer ModelPlan (D531).
                     note(.quota, state: .init("can't read", "读不到"), cause: unrecognised, code: canon,
                          button: .init(reason: unrecognised, action: checkUpdate, target: .checkUpdate))
-                } else if id == "antigravity", canon == "runtime_missing" {
+                } else if ProviderDescriptor.lookup(id)?.autoRuntime == true, canon == "runtime_missing" {
                     // Nothing to press: the reader works once the app is open.
                     note(.quota, state: .init("can't read", "读不到"), cause: opensAutomatically, code: canon, button: nil)
                 } else {

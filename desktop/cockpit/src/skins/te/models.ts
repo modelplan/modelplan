@@ -117,8 +117,11 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     hint: fallback ? words.compareHint : wireframe ? words.seeFlat : words.see3D,
   };
   // A legend or hint explains something drawn; with no point to draw (no subscription, or nothing scored) there is none (#1850).
-  if (!available.length) return { ...metadata, legend: '', hint: '',
-    html: `<p class="te-muted" data-role="te-effort-map" data-view="${view}">${words.empty}</p>` };
+  if (!available.length) {
+    const empty = !models.length ? words.noModels : models.some(key => key.model.efforts.length) ? words.noChart : words.empty;
+    return { ...metadata, legend: '', hint: '',
+      html: `<p class="te-muted" data-role="te-effort-map" data-view="${view}">${empty}</p>` };
+  }
 
   const comparison = comparisonPoints(models, chosen);
   const flatPoints = [...comparison.rings, ...comparison.used.filter(({ key }) => key !== chosen)];

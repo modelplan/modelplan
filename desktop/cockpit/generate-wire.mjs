@@ -39,3 +39,10 @@ const destination=new URL('./generated/wire.ts',import.meta.url);
 if (process.argv.includes('--check')) {
   if (await readFile(destination,'utf8')!==output) throw Error('Web wire drift: npm run generate');
 } else { await mkdir(new URL('./generated/',import.meta.url),{recursive:true}); await writeFile(destination,output); }
+
+const providers = JSON.parse(await readFile(new URL('../../schema/app-cli/provider-descriptors.json', import.meta.url)));
+const descriptorOutput = '// SPDX-License-Identifier: MIT\n// Generated from engine provider descriptors. DO NOT EDIT.\nexport const providers = '+JSON.stringify(providers,null,2)+' as const;\n';
+const descriptorPath = new URL('./generated/providers.ts',import.meta.url);
+if (process.argv.includes('--check')) {
+  if (await readFile(descriptorPath,'utf8')!==descriptorOutput) throw Error('Provider descriptor drift: npm run generate');
+} else { await writeFile(descriptorPath,descriptorOutput); }

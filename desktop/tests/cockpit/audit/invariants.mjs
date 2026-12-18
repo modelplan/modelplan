@@ -71,6 +71,7 @@ export function snapshot() {
     usage: readings('[data-role=te-usage-rows] [data-reading]').map(el => [el.dataset.reading, Number(el.dataset.readingValue)]),
     sessions: readings('[data-role=te-where-sessions] [data-reading]').map(el => el.dataset.readingOwner),
     projects: shown('[data-role=te-where-projects] li', screen).filter(el => el.querySelector('strong')?.textContent.trim()).length,
+    usageNotice: shown('[data-role=te-usage-unbound]', screen).map(el => el.textContent.trim()),
     whereNotice: shown('[data-role=te-where-sessions] p', screen).map(el => el.textContent.trim()),
     chart: shown('svg[data-role=te-effort-map] circle', screen).map(el => el.parentElement.querySelector('title')?.textContent ?? ''),
     keys: shown('[data-role=te-model-key]:enabled').filter(el => el.innerText.trim()).map(el => el.title),
@@ -211,15 +212,20 @@ export function providerWithData(data, provider, range) {
     totals.filter(entry => entry.source === provider.source && entry.model === provider.model)
       .reduce((sum, entry) => sum + entry.pricedTokens + entry.unpricedTokens, 0) : 0;
   const sessions = history?.usage?.[windowKey[range]]?.sessions ?? [];
-  return { ref, quota: account?.windows.some(window => Number.isFinite(window.remainingPercent)),
-    usage, bound: sessions.some(session => session.source === provider.source && session.subscriptionRef === ref && session.tokens.total > 0) };
+  const attribution = history?.usage?.[windowKey[range]]?.bindings;
+  const unbound = attribution?.filter(b => b.source === provider.source && b.subscriptionRef === null).reduce((sum, b) => sum + b.tokens.total, 0);
+  const attributed = attribution?.filter(b => b.source === provider.source && b.subscriptionRef === ref).reduce((sum, b) => sum + b.tokens.total, 0);
+  return { ref, unbound, explicitBinding: !!attribution, quota: account?.windows.some(window => Number.isFinite(window.remainingPercent)),
+    usage: attributed ?? usage, bound: sessions.some(session => session.source === provider.source && session.subscriptionRef === ref && session.tokens.total > 0) };
 }
 
 function checkProvider(facts, { expect: { provider, variant }, view, who: { withData } }, add) {
-  const { ref, quota, usage, bound } = withData;
+  const { ref, quota, usage, bound, unbound, explicitBinding } = withData;
   const missing = surface => add('provider-data-visible', surface + ': ' + provider.name + ' has no matching rendered data');
   if (!ref || !quota) return missing('Wire quota');
-  if (variant !== 'quota-only' && !usage) return missing('Wire usage');
+  if (variant === 'unbound' && explicitBinding) {
+    if (!unbound || usage) return missing('Wire unbound usage');
+  } else if (variant !== 'quota-only' && !usage) return missing('Wire usage');
   if (variant === 'bound' && !bound) return missing('Wire session');
   if (variant !== 'bound' && bound) return missing('Wire privacy (unexpected account attribution)');
   const { kind, page, range, scope } = view;
@@ -236,7 +242,19 @@ function checkProvider(facts, { expect: { provider, variant }, view, who: { with
     if (page === 3 && (facts.chart.length || facts.keys.length)) missing('Models (unexpected model data on quota-only input)');
     return;
   }
-  if (page === 1) {
+  if (variant === 'unbound' && explicitBinding) {
+    if (page === 1) {
+      if (facts.usage.some(([id]) => id.includes(ref))) missing('Usage privacy');
+      if (scope === 'all' && !facts.usage.some(([id, tokens]) => id === 'usage:' + range + ':unbound:' + provider.source && tokens === unbound)) missing('Usage unbound');
+      if (!facts.usageNotice?.some(Boolean)) missing('Usage attribution notice');
+    }
+    if (page === 2 && scope === 'all' && (!facts.sessions.includes('unbound') || !facts.projects)) missing('Destination unbound');
+    if (page === 3 && scope !== 'all') {
+      if (facts.keys.includes(provider.modelName) || facts.chart.some(label => label.startsWith(provider.modelName + ' · '))) missing('Models privacy');
+      return;
+    }
+  }
+  if (page === 1 && !(variant === 'unbound' && explicitBinding)) {
     const key = 'usage:' + range + ':' + ref + (scope === 'all' ? '' : ':' + provider.model);
     if (!facts.usage.some(([id, tokens]) => id === key && tokens === usage)) missing('Usage');
   }

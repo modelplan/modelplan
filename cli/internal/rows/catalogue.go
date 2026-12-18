@@ -11,19 +11,6 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
-type title struct{ ID, EN, ZH, Vendor string }
-
-var titles = []title{
-	{"claude", "Claude Code", "Claude Code", "claude"}, {"codex", "Codex", "Codex", "openai"},
-	{"cursor", "Cursor", "Cursor", "cursor"}, {"copilot", "GitHub Copilot", "GitHub Copilot", "copilot"},
-	{"gemini", "Gemini CLI", "Gemini CLI", ""}, {"grok", "Grok Build", "Grok Build", ""},
-	{"kimi", "Kimi Code", "Kimi Code", "kimi"}, {"zai", "ZCode / GLM", "ZCode / GLM", "glm"},
-	{"qwen", "Qwen", "Qwen", ""}, {"opencodego", "OpenCode Go", "OpenCode Go", "opencode"},
-	{"kiro", "Kiro", "Kiro", ""}, {"amp", "Amp", "Amp", ""}, {"droid", "Droid", "Droid", ""},
-	{"antigravity", "Antigravity", "Antigravity", ""}, {"minimax", "MiniMax", "MiniMax", ""},
-	{"deepseek", "DeepSeek API", "DeepSeek API", ""},
-}
-
 // apiAccountTools are the prepaid pay-as-you-go API accounts (D543/D544): money only, no quota
 // windows or resets. Every other tool's accounts are subscriptions.
 var apiAccountTools = map[string]bool{"deepseek": true}
@@ -43,7 +30,7 @@ func declaredKey(id string) (string, bool) {
 	return key, err == nil && key != "" && declaredID(key) == id
 }
 func rowTitle(id string) (Name, *string, int) {
-	for i, t := range titles {
+	for i, t := range toolid.Descriptors() {
 		if t.ID == id {
 			var vendor *string
 			if t.Vendor != "" {
@@ -53,7 +40,7 @@ func rowTitle(id string) (Name, *string, int) {
 			return Name{EN: t.EN, ZH: t.ZH}, vendor, i
 		}
 	}
-	return Name{EN: "AI tool", ZH: "AI 工具"}, nil, len(titles)
+	return Name{EN: "AI tool", ZH: "AI 工具"}, nil, len(toolid.Descriptors())
 }
 func safeRef(ref *string, off bool) *string {
 	if off || ref == nil || !refPattern.MatchString(*ref) {
@@ -243,7 +230,6 @@ func ScopeLabel(model string) (string, bool) {
 // surfaces show in full. Antigravity's Claude/GPT and Gemini 4 Argon groups (b8-owner-1); the Gemini group is
 // the account's main pool and "Other models" stays generic.
 var namedLimits = map[string]string{"Claude/GPT": "claude_gpt", "Gemini 4 Argon": "gemini_argon"}
-var namedLimitLabels = map[string]string{"claude_gpt": "C/GPT", "gemini_argon": "Argon"}
 
 // windowLabel is the one label for a window: a single reviewed model scope names the model, the
 // MCP key names itself, an unknown limit stays generic, and anything else keeps its role label.
@@ -277,20 +263,23 @@ func windowLabel(r Role, key string, scope *ModelScope, name string) Text {
 		}
 	}
 	if key == "mcp" {
-		return Text{EN: "MCP", ZH: "MCP"}
+		label, _ := toolid.WindowName(key)
+		return Text{EN: label, ZH: label}
 	}
 	// An unreviewed model scope still names itself by its safe provider name.
 	if scope != nil && len(scope.Models) == 1 && scope.Models[0] == "unknown" && key == "other" && name != "" {
 		return Text{EN: name, ZH: name}
 	}
-	if name, ok := namedLimitLabels[key]; ok {
+	if name, ok := toolid.WindowName(key); ok && key != "kiro_credits" && key != "kiro_agentic_requests" {
 		return Text{EN: name, ZH: name}
 	}
 	switch key {
 	case "kiro_credits":
-		return Text{EN: "Credit", ZH: "积分"}
+		label, _ := toolid.WindowName(key)
+		return Text{EN: label, ZH: "积分"}
 	case "kiro_agentic_requests":
-		return Text{EN: "Agent", ZH: "智能体"}
+		label, _ := toolid.WindowName(key)
+		return Text{EN: label, ZH: "智能体"}
 	}
 	if key == "other" {
 		return Text{EN: "Other limit", ZH: "其他限额"}

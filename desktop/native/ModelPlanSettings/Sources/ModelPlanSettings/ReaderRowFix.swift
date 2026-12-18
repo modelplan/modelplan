@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import Foundation
+import ModelPlanWire
 
 /// D87 slice 6: where one fix button on a Subscriptions row leads. The Settings rows are real, wired controls,
 /// so they carry the full set; the widget card and Settings source column keep `ReaderCauseTarget`, where only
@@ -35,9 +36,9 @@ public struct RowFixEntry: Equatable, Sendable {
 }
 
 extension ReaderCauseTable {
-    private static func rowIsGLM(_ tool: String?) -> Bool { ["zai", "zcode", "glm"].contains((tool ?? "").lowercased()) }
-    private static func rowIsKiro(_ tool: String?) -> Bool { (tool ?? "").lowercased() == "kiro" }
-    private static func rowIsKeyProvider(_ tool: String?) -> Bool { rowIsGLM(tool) || ["opencodego", "opencode"].contains((tool ?? "").lowercased()) }
+    private static func rowIsGLM(_ tool: String?) -> Bool { ProviderDescriptor.lookup(tool?.lowercased())?.establishedPlaceholder == true }
+    private static func rowIsKiro(_ tool: String?) -> Bool { ProviderDescriptor.lookup(tool?.lowercased())?.runtimeCLI.isEmpty == false && ProviderDescriptor.lookup(tool?.lowercased())?.autoRuntime != true }
+    private static func rowIsKeyProvider(_ tool: String?) -> Bool { ProviderDescriptor.lookup(tool?.lowercased())?.regionKeyRepair == true }
 
     /// `keyEntryAvailable`: the app can show the manual key entry (D90). A missing key then offers "Add key"
     /// for the key-based providers, after auto-detect found nothing.
@@ -107,20 +108,20 @@ extension ReaderCauseTable {
         switch canon {
         case "not_found":
             // No path setting exists in the engine, so the hint says what to do and links to the install page.
-            let codex = (tool ?? "").lowercased() == "codex"
+            let codex = ProviderDescriptor.lookup(tool?.lowercased())?.updateRuntime == true
             let reason: SettingsText
             if codex { reason = .init("Install the Codex CLI, or make sure Codex runs from a terminal", "安装 Codex CLI，或确认 Codex 在命令行里能运行") }
             else if let name { reason = .init("Install \(name), or make sure it runs from a terminal", "安装 \(name)，或确认它在命令行里能运行") }
             else { reason = .init("Install the tool, or make sure it runs from a terminal", "安装这个工具，或确认它在命令行里能运行") }
             return .init(reason: reason, action: .init("Open install page", "打开安装页面"), target: .installTool)
-        case "runtime_missing" where (tool ?? "").lowercased() == "antigravity":
+        case "runtime_missing" where ProviderDescriptor.lookup(tool?.lowercased())?.autoRuntime == true:
             // The app is not open (no Node.js involved): the row's button opens Antigravity.
             return .init(reason: .init("Antigravity is not running, or its local service was not found", "没有检测到运行中的 Antigravity"),
                          action: .init("Open Antigravity", "打开 Antigravity"), target: .openTool)
         case "runtime_missing":
             return .init(reason: .init("Node.js is required", "需要运行环境"),
                          action: .init("Install Node.js", "安装运行环境"), target: .installNode)
-        case "schema_changed" where (tool ?? "").lowercased() == "codex":
+        case "schema_changed" where ProviderDescriptor.lookup(tool?.lowercased())?.updateRuntime == true:
             // Owner bad case 2026-11-28: the row's button opens the install page to update the Codex CLI.
             return .init(reason: codexOutdated.reason, action: codexOutdated.action, target: .installTool)
         case "parse_error", "schema_changed":
@@ -144,21 +145,21 @@ extension ReaderCauseTable {
         case "file_missing", "file_unreadable":
             return .init(reason: .init("The local sign-in data could not be read", "无法读取本地登录数据"),
                          action: .init("Open the tool and check its sign-in", "打开工具并检查登录状态"), target: .openTool)
-        case "unsupported_login" where (tool ?? "").lowercased() == "copilot":
+        case "unsupported_login" where ProviderDescriptor.lookup(tool?.lowercased())?.loginFailure == "signed-out-editor":
             // G8: Copilot reports a signed-out tool as unsupported_login. It has no app of its own to open
             // (macrevb-1407-2), so the button opens GitHub's Copilot sign-in help (SubscriptionFixLauncher).
             return .init(reason: .init("Not signed in", "未登录"), action: .init("How to sign in", "查看登录方法"), target: .explain)
-        case "unsupported_login" where (tool ?? "").lowercased() == "cursor":
+        case "unsupported_login" where ProviderDescriptor.lookup(tool?.lowercased())?.loginFailure == "signed-out-app":
             // G8: Cursor reports a signed-out tool as unsupported_login; its button opens Cursor.app.
             return rowFix(code: "not_signed_in", tool: tool, toolName: toolName, keyEntryAvailable: keyEntryAvailable)
-        case "unsupported_login" where (tool ?? "").lowercased() == "antigravity":
+        case "unsupported_login" where ProviderDescriptor.lookup(tool?.lowercased())?.loginFailure == "local-service":
             // G8 (owner 50, macrevb-1407-2 ruling): the running app's local service could not be verified. The button
             // really quits and reopens Antigravity (ToolAppRestart); when it is not running it opens it.
             return .init(reason: .init("Antigravity's local service could not be verified", "无法确认 Antigravity 的本地服务"),
                          action: .init("Restart Antigravity", "重启 Antigravity"), target: .restartTool)
-        case "unsupported_client" where (tool ?? "").lowercased() == "gemini":
+        case "unsupported_client" where ProviderDescriptor.lookup(tool?.lowercased())?.replacement.isEmpty == false:
             // G8 (owner 50): signing in again cannot help; the button opens Antigravity, which is read on its own row.
-            return .init(reason: geminiRetired, action: .init("Open Antigravity", "打开 Antigravity"), target: .openTool, appTool: "antigravity")
+            return .init(reason: geminiRetired, action: .init("Open Antigravity", "打开 Antigravity"), target: .openTool, appTool: ProviderDescriptor.lookup(tool?.lowercased())?.replacement)
         case "unsupported_client":
             return .init(reason: .init("The provider no longer serves this tool for this account", "服务商已停止为此账户提供这个工具"),
                          action: .init("Use the replacement tool", "改用替代工具"), target: .explain)
