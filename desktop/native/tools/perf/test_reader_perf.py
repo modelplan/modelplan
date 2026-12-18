@@ -2,6 +2,7 @@
 import io
 import json
 import os
+from itertools import product
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -53,8 +54,9 @@ class ReaderPerfTests(unittest.TestCase):
 
     def test_clean_exit_after_first_rows_invalidates_measurement(self):
         # Linux procfs can still report CPU and zero RSS for an exited, unreaped child.
-        for attempts, exit_after_sample in [(1, 0), (1, 1), (1, 2), (2, 0)]:
-            with self.subTest(attempts=attempts, exit_after_sample=exit_after_sample):
+        exit_cases = [(1, 0), (1, 1), (1, 2), (2, 0)]
+        for platform, (attempts, exit_after_sample) in product(("linux", "darwin"), exit_cases):
+            with self.subTest(platform=platform, attempts=attempts, exit_after_sample=exit_after_sample):
                 proc = MagicMock(pid=123, returncode=0)
                 proc.__enter__.return_value = proc
                 samples = 0
@@ -65,7 +67,12 @@ class ReaderPerfTests(unittest.TestCase):
                     return 0, 0
 
                 proc.poll.side_effect = lambda: 0 if samples >= exit_after_sample else None
+                # Keep the write end open so macOS can poll a quiet, running engine.
+                read_fd, write_fd = os.pipe()
                 with (
+                    os.fdopen(read_fd, "rb") as stdout,
+                    os.fdopen(write_fd, "wb"),
+                    patch.object(reader_perf.sys, "platform", platform),
                     patch.object(reader_perf, "REQUIRED", attempts),
                     patch.object(reader_perf, "IDLE_SECONDS", 1),
                     patch.object(reader_perf, "first_rows"),
@@ -73,6 +80,7 @@ class ReaderPerfTests(unittest.TestCase):
                     patch.object(reader_perf.time, "sleep"),
                     patch.object(reader_perf, "process_usage", side_effect=sample),
                 ):
+                    proc.stdout = stdout
                     with self.assertRaisesRegex(RuntimeError, "engine exited before stdin closed.*0"):
                         reader_perf.measure_engine(Path("engine"))
                 self.assertEqual(samples, exit_after_sample)
