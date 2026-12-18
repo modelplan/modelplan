@@ -24,12 +24,13 @@ export function executionScope(plan, variable) {
   return variable === 'on' && ['inert', 'affected'].includes(plan?.scope) ? plan.scope : 'full';
 }
 
-export function planScope({ sha, green, paths, now, greenTime, event, forcedFull = readForcedFull() }) {
+export function planScope({ sha, green, paths, now, greenTime, event, attempt = 1, forcedFull = readForcedFull() }) {
   const result = (scope, reason, families) => ({ version: 1, sha, green, scope, reason, families, paths, cheapChecks: true, eligibleForGreenAfterExactProof: scope === 'full', mode: 'shadow' });
   const full = (reason) => result('full', reason, FULL);
   if (!Array.isArray(forcedFull) || forcedFull.some((key) => !FULL.includes(key))) return full('uncertain forced-full policy');
   if (forcedFull.length) return full('replay miss requires full: ' + forcedFull.join(', '));
   if (event !== 'push') return full('dispatch or unknown event (release/build safety)');
+  if (attempt !== 1) return full('rerun or unknown attempt requires full coverage');
   if (!SHA.test(sha ?? '') || !SHA.test(green ?? '') || !Array.isArray(paths) || !paths.length) return full('uncertain or empty cumulative diff');
   const date = Date.parse(now), prior = Date.parse(greenTime);
   if (!Number.isFinite(date) || !Number.isFinite(prior) || prior > date || new Date(date).toISOString().slice(0, 10) !== new Date(prior).toISOString().slice(0, 10)) return full('daily full train due or baseline date uncertain');
@@ -66,17 +67,17 @@ export function gitDiff(green, sha, cwd) {
   return paths.sort();
 }
 
-export function planFromGit({ sha, green, now, event, cwd }) {
+export function planFromGit({ sha, green, now, event, attempt, cwd }) {
   const paths = gitDiff(green, sha, cwd);
   // Commit time is a conservative proxy for the baseline date (a stale commit forces full).
   const greenTime = SHA.test(green ?? '') ? git(['show', '-s', '--format=%cI', green], cwd)?.trim() : null;
-  return planScope({ sha, green, paths, now, greenTime, event });
+  return planScope({ sha, green, paths, now, greenTime, event, attempt });
 }
 
 if (import.meta.url === 'file://' + process.argv[1]) {
   const { GITHUB_SHA: sha, GITHUB_EVENT_NAME: event, GITHUB_RUN_ID: run, GITHUB_RUN_ATTEMPT: attempt, GITHUB_STEP_SUMMARY: summary } = process.env;
   const green = git(['rev-parse', '--verify', 'refs/remotes/origin/green^{commit}'])?.trim() ?? null;
-  const plan = { ...planFromGit({ sha, green, now: new Date().toISOString(), event }), run, attempt };
+  const plan = { ...planFromGit({ sha, green, now: new Date().toISOString(), event, attempt: Number(attempt) }), run, attempt };
   const actual = executionScope(plan, process.env.TRAIN_SCOPE_PLANNER);
   const line = JSON.stringify({ ...plan, mode: process.env.TRAIN_SCOPE_PLANNER === 'on' ? 'active' : 'shadow', executionScope: actual });
   console.log(line);

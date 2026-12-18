@@ -28,7 +28,7 @@ test("replay uses the verified base at execution time and keeps failures from su
   const runs = [
     run(1, baseline, at(15, "01")),
     run(2, skipped, at(16), { conclusion: "cancelled" }),
-    run(3, head, at(17), { run_attempt: 2 }),
+    run(3, head, at(17), { run_attempt: 3 }),
     run(4, later, at(18), { conclusion: "failure" }),
     run(5, head, at(18, "16")),
   ];
@@ -39,6 +39,8 @@ test("replay uses the verified base at execution time and keeps failures from su
       job(31, head, "train-perf / perf (macos-latest)", at(17, "06")),
       job(32, head, "train-perf / perf (macos-latest)", at(17, "07"), { run_attempt: 2, conclusion: "success" }),
       job(33, head, "hosted-ci / cancelled", at(17, "07"), { run_attempt: 2, conclusion: "cancelled" }),
+      job(34, head, "plan", at(17, "08"), { run_attempt: 3, started_at: at(17, "07"), conclusion: "success" }),
+      job(35, head, "train-perf / perf (macos-latest)", at(17, "09"), { run_attempt: 3 }),
     ]],
     [4, [job(41, later, "unmapped / build | test", at(18, "02"))]],
   ]);
@@ -63,16 +65,18 @@ test("replay uses the verified base at execution time and keeps failures from su
     api, asOf,
     ancestors: (sha) => new Map([[skipped, [baseline]], [head, [skipped, baseline]], [later, [head, skipped, baseline]]]).get(sha),
     plan(input) {
-      inputs.push([input.green, input.sha]);
-      return { green: input.green, scope: "affected", families: ["ci:claude-code-macos"] };
+      inputs.push([input.green, input.sha, input.attempt]);
+      return { green: input.green, scope: input.attempt === 1 ? "affected" : "full", families: ["ci:claude-code-macos"] };
     },
   });
-  assert.deepEqual(inputs, [[baseline, skipped], [baseline, head], [head, later]]);
+  assert.deepEqual(inputs, [[baseline, skipped, 1], [baseline, head, 1], [baseline, head, 3], [head, later, 1]]);
   const rows = replay(result);
   assert.deepEqual(rows.map(({ run, attempt, misses }) => [run, attempt, misses]), [
-    [2, 1, []], [3, 1, ["perf"]], [3, 2, []], [4, 1, []],
+    [2, 1, []], [3, 1, ["perf"]], [3, 2, []], [3, 3, []], [4, 1, []],
   ]);
-  assert.deepEqual(rows[3].unknown, ["unmapped / build | test"]);
+  assert.equal(rows[2].plan.scope, "affected", "failed-jobs-only retry carries scope");
+  assert.equal(rows[3].plan.scope, "full", "a new plan on a rerun uses that attempt");
+  assert.deepEqual(rows[4].unknown, ["unmapped / build | test"]);
   assert.equal(calls.filter((path) => path.startsWith("commits/" + baseline)).length, 1);
   assert.match(report(rows), /build \\\| test/);
 });

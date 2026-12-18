@@ -1070,6 +1070,47 @@ test("issue 2207: reservation rereads active trains immediately before rerunning
   }
 });
 
+test("candidate reservation reruns a verified scoped success for full proof at its exact SHA", async () => {
+  const { reserveCandidate } = await import("../train/requeue.mjs");
+  const candidate = run(A);
+  const newer = run(B, { status: "in_progress" });
+  const planJob = { ...jobs(candidate)[0], steps: [{ name: "Scope selection: inert", conclusion: "success" }] };
+  const cheap = { name: "hosted-repo-checks / result", head_sha: A, run_attempt: 1, status: "completed", conclusion: "success" };
+  const scopedJobs = [planJob, cheap];
+  assert.equal(trainVerdict({ run: candidate, jobs: scopedJobs, sha: A }).state, "scoped-pass");
+  const rerun = { ...candidate, run_attempt: 2 };
+  for (const [current, evidence, reservable] of [
+    [candidate, scopedJobs, true],
+    [rerun, scopedJobs, true],
+    [rerun, [...jobs(rerun), ...scopedJobs], false],
+    [candidate, [{ ...planJob, head_sha: B }, cheap], false],
+    [candidate, [planJob], false],
+  ]) {
+    const writes = [];
+    const gh = {
+      pages: async (path) => ({
+        complete: true,
+        items: path.includes("/jobs?") ? evidence : path.includes("head_sha=") ? [current] : [newer],
+      }),
+      post: async (path) => writes.push(path),
+    };
+    const reservation = await reserveCandidate({ gh, sha: A });
+    assert.equal(reservation.run, reservable ? candidate.id : null);
+    assert.deepEqual(writes, reservable ? [`/actions/runs/${candidate.id}/rerun`] : []);
+  }
+  await assert.rejects(reserveCandidate({
+    gh: { pages: async (path) => path.includes("/jobs?") ? { complete: false, items: scopedJobs } : { complete: true, items: [candidate] } },
+    sha: A,
+  }), /incomplete candidate train job listing/);
+  const git = lineGit([B, A]);
+  const check = (train, evidence) => buildCheck({
+    gh: fakeGitHub({ trainRuns: [train], jobsByRun: { [train.id]: evidence }, green: B, runsById: { 77: walkOf(A) } }),
+    git, sha: A, walkthroughRun: "77",
+  });
+  assert.equal((await check(candidate, scopedJobs)).ok, false);
+  assert.equal((await check(rerun, jobs(rerun))).ok, true);
+});
+
 test("issue 2207: candidate dispatch bypasses credential-bearing jobs", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/train-ok.yml", import.meta.url), "utf8");
   const { doc } = parseWorkflowYaml(text);

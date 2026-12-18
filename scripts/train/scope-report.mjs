@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Read-only replay and comparison of full-train job records. No publication or routing.
 import { readFileSync } from 'node:fs';
-import { allLegs, trainVerdict } from './train.mjs';
+import { allLegs, POLICY, trainVerdict } from './train.mjs';
 import { SHARED_MAC_LEGS, sharedMacJobs } from './shared-mac.mjs';
 import { FALLBACK_LEGS, fallbackName } from './fallback.mjs';
 import { planFromGit } from './scope.mjs';
@@ -38,9 +38,11 @@ export function replay({ initialGreen = null, records, cwd }) {
   const rows = [];
   let availableAt = 0;
   for (const { run, jobs, carried = [], plan: loggedPlan, attempt, recordedState } of records) {
-    const now = run.run_started_at ?? run.created_at;
     if (!Array.isArray(jobs) || !Array.isArray(carried)) throw new Error('Missing job records for run ' + run.id);
-    const plan = loggedPlan ?? planFromGit({ sha: run.head_sha, green: Date.parse(now) >= availableAt ? green : null, now, event: run.event, cwd });
+    const planJob = jobs.find((job) => job.name === POLICY.planJob) ?? carried.filter((job) => job.name === POLICY.planJob && job.head_sha === run.head_sha)
+      .sort((a, b) => b.run_attempt - a.run_attempt)[0];
+    const now = planJob?.started_at ?? run.run_started_at ?? run.created_at;
+    const plan = loggedPlan ?? planFromGit({ sha: run.head_sha, green: Date.parse(now) >= availableAt ? green : null, now, event: run.event, attempt: planJob?.run_attempt ?? run.run_attempt, cwd });
     const comparison = compare(plan, attempt === undefined ? [...jobs, ...carried] : jobs);
     const verdict = recordedState === undefined ? trainVerdict({ run, jobs, sha: run.head_sha, carried }) : null;
     rows.push({ run: run.id, ...(attempt === undefined ? {} : { attempt }), sha: run.head_sha, plan, ...comparison, state: recordedState ?? verdict.state });

@@ -99,7 +99,7 @@ export function collectReplay({ api, asOf, cwd, ancestors = gitHistory(cwd), pla
       if (!planJob && attempt > 1 && !evidence.length) continue;
       const now = planJob?.started_at ?? (run.run_attempt === 1 ? run.run_started_at : null) ?? run.created_at;
       const planned = planJob || !previousPlan
-        ? plan({ sha: run.head_sha, green: findBase(attemptRun, lineage, time(now)), now, event: run.event, cwd })
+        ? plan({ sha: run.head_sha, green: findBase(attemptRun, lineage, time(now)), now, event: run.event, attempt, cwd })
         : previousPlan;
       previousPlan = planned;
       const jobs = evidence.map((job) => time(job.completed_at) > time(end)

@@ -82,6 +82,14 @@ test('activation is exact, forced-full families and a new UTC day stay full', ()
   assert.equal(planScope({ ...base, paths: ['README.md'], event: 'workflow_dispatch' }).scope, 'full');
 });
 
+test('a new plan on an exact-SHA rerun selects full coverage', () => {
+  for (const path of ['README.md', 'claude-code/hooks/example.sh']) {
+    assert.notEqual(plan(path).scope, 'full');
+    const rerun = planScope({ ...base, paths: [path], attempt: 2 });
+    assert.equal(executionScope(rerun, 'on'), 'full');
+  }
+});
+
 
 test('workflow gates retain the full job inventory off and choose the expected job sets on', () => {
   const workflow = parseWorkflowYaml(readFileSync(new URL('../../.github/workflows/train.yml', import.meta.url), 'utf8')).doc;
