@@ -34,9 +34,8 @@ func TestPluginInstallExecutesFixtureHostAndOfflineDoesNot(t *testing.T) {
 	}
 	isolateHome(t)
 	bin := t.TempDir()
-	calls := filepath.Join(t.TempDir(), "calls")
-	t.Setenv("FIXTURE_INSTALL_CALLS", calls)
-	if err := os.WriteFile(filepath.Join(bin, "codex"), []byte("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$FIXTURE_INSTALL_CALLS\"\n"), 0700); err != nil {
+	calls := filepath.Join(bin, "calls")
+	if err := os.WriteFile(filepath.Join(bin, "codex"), []byte("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"${0%/*}/calls\"\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin)

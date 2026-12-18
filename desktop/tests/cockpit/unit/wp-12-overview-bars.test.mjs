@@ -6,9 +6,9 @@ process.env.TZ='America/Los_Angeles';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {overview,overviewBars,alertList,alertSlot} from '../../../cockpit/study/rocket-r1/mfd-pages/overview.js';
-import {setLanguage} from '../../../cockpit/study/rocket-r1/i18n.js';
+import {setLanguage} from '../../../cockpit/shared/runtime/i18n.js';
 import {overviewCost} from '../../../cockpit/.tmp/compiled/src/overview-cost.js';
-import '../../../cockpit/study/rocket-r1/strings/mfd.js';
+import '../../../cockpit/shared/runtime/strings/mfd.js';
 
 globalThis.document??={documentElement:{}};
 setLanguage('en');

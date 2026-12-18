@@ -10,6 +10,7 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/blackbox"
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/testenv"
 )
 
 func TestD730_AdapterRoutesDeclareTheAdmittedScope(t *testing.T) {
@@ -127,7 +128,7 @@ func TestD730_CopilotRecordsRetainedCardAfterRPCFailure(t *testing.T) {
 	if len(fresh.Responses) != 1 || fresh.Responses[0].Shape == nil {
 		t.Fatalf("Copilot quota shape missing: %+v", fresh)
 	}
-	t.Setenv("MODELPLAN_TEST_COPILOT_ERROR_MESSAGE", "synthetic private RPC message")
+	testenv.SetToolFixture(t, "MODELPLAN_TEST_COPILOT_ERROR_MESSAGE", "synthetic private RPC message")
 	failed := verify(d.at.Add(10*time.Minute), "stale", "rpc_error")
 	if failed.Cache != "kept_last_good" || failed.Windows == nil || *failed.Windows != 0 {
 		t.Fatalf("failed attempt confused with retained quota: %+v", failed)

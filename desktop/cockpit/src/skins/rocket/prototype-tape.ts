@@ -15,7 +15,7 @@ import {cockpitMembers} from '../../members.js';
 import {sessionMember,memberColours,NEUTRAL} from '../../session-binding.js';
 import {shortLabel} from '../../../study/rocket-r1/short-label.js';
 import {sessionLine} from '../../../study/rocket-r1/session-line.js';
-import {approxCost} from '../../../study/rocket-r1/mfd-pages/fmt.js';
+import {approxCost} from '../../../shared/runtime/mfd-pages/fmt.js';
 // The producer's label for a project that has a reference but no name the tool stores (cockpit_details.go).
 const UNNAMED='Unnamed project';
 type Locale='en'|'zh-CN';

@@ -6,10 +6,10 @@ import assert from 'node:assert/strict';
 import {engineView} from '../../../cockpit/study/rocket-r1/engine-view.js';
 import {engineModel} from '../../../cockpit/study/rocket-r1/engine-model.js';
 import {plans} from '../../../cockpit/study/rocket-r1/mfd-pages/plans.js';
-import {setLanguage,tables} from '../../../cockpit/study/rocket-r1/i18n.js';
-import '../../../cockpit/study/rocket-r1/strings/mfd.js';
+import {setLanguage,tables} from '../../../cockpit/shared/runtime/i18n.js';
+import '../../../cockpit/shared/runtime/strings/mfd.js';
 import '../../../cockpit/study/rocket-r1/strings/engine.js';
-import '../../../cockpit/study/rocket-r1/strings/plugins.js';
+import '../../../cockpit/shared/runtime/strings/plugins.js';
 
 globalThis.document??={documentElement:{}};
 const NOW=Date.UTC(2026,11,1,12);

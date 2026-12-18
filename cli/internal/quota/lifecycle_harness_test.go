@@ -20,6 +20,7 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/rows"
+	"github.com/modelplan/modelplan/cli/internal/testenv"
 )
 
 // D506 (owner, 2026-11-30): adapter stability. One table-driven lifecycle for every reader this
@@ -159,14 +160,14 @@ func lcCopilot(t *testing.T) lcDriver {
 	t.Setenv("MODELPLAN_HISTORY", "off")
 	bin, _ := fakeCopilot(t)
 	t.Setenv("MODELPLAN_COPILOT", bin)
-	t.Setenv("MODELPLAN_TEST_COPILOT_ERROR_MESSAGE", "")
+	testenv.SetToolFixture(t, "MODELPLAN_TEST_COPILOT_ERROR_MESSAGE", "")
 	productionConsent(t, "copilot", true)
 	return lcDriver{at: now, source: "native:copilot", refresh: lcRefreshNative, fault: func(f lcFault) {
 		message := ""
 		if f != "" {
 			message = "lifecycle rpc failure"
 		}
-		t.Setenv("MODELPLAN_TEST_COPILOT_ERROR_MESSAGE", message)
+		testenv.SetToolFixture(t, "MODELPLAN_TEST_COPILOT_ERROR_MESSAGE", message)
 	}}
 }
 
