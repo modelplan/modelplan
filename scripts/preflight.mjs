@@ -8,7 +8,7 @@
 // Selected by the diff alone: skill copies, GUI-map script tests, and up to 3 WebKit specs that changed or import a changed
 // module (one file at a time; "CI will run" names the other related specs; --all-webkit runs every spec). Missing WebKit skips selected specs;
 // --strict refuses the stamp. A change under desktop/cockpit/src runs the whole cockpit unit suite. The PR-body check runs main's gate code and tables.
-// Reader route contracts run locally only for routes whose own files changed (reader, fixtures, own test), up to 3; contracts
+// Every affected reader route has its registered inputs checked. Reader route contracts run locally only for routes whose own files changed (reader, fixtures, own test), up to 3; contracts
 // affected through shared files, and routes past the cap, are counted in a "CI will run" note (ci.yml runs every affected one).
 // Go runs -short tests for changed packages and vets those packages plus importers (all packages for a module change).
 import { execFileSync, spawn, spawnSync } from "node:child_process";
@@ -122,7 +122,7 @@ function routeContractChecks({ id, test }) {
 
 // Pure selection. input: changed (repo-relative paths), cockpitTests {path: [imported paths]},
 // scriptTests {path: file text}, goAvailable. Returns [{name, kind: "run"|"note", cmd?, args?, cwd?, note?}].
-export function selectChecks({ changed, cockpitTests = {}, scriptTests = {}, goAvailable = false, pythonAvailable = true, cockpitDepsInstalled = true, goExistingDirs = null, goImporters = {}, browserSpecs = {}, rocketSpecs = [], webkitAvailable = true, allWebkit = false, teProtoDiff = false, teProtoDiffOut = null }) {
+export function selectChecks({ changed, cockpitTests = {}, scriptTests = {}, goAvailable = false, pythonAvailable = true, cockpitDepsInstalled = true, goExistingDirs = null, goImporters = {}, browserSpecs = {}, rocketSpecs = [], webkitAvailable = true, allWebkit = false, teProtoDiff = false, teProtoDiffOut = null, base = null }) {
   const checks = [
     { name: "source policy", kind: "run", cmd: "node", args: ["scripts/check-source-policy.mjs"] },
     { name: "changelog fragments", kind: "run", cmd: "node", args: ["scripts/changelog.mjs", "--check"] },
@@ -197,6 +197,9 @@ export function selectChecks({ changed, cockpitTests = {}, scriptTests = {}, goA
     }
     if (rest.length) checks.push({ name: "webkit", kind: "note", note: `CI will run ${rest.length} more related spec(s): ${rest.join(", ")}` });
   }
+  // The hosted runner's input check for every affected route, the ones left to CI included. It selects from its own
+  // --no-renames diff against base, so the old path of a renamed fixture counts.
+  if (base) checks.push({ name: "reader route inputs", kind: "run", cmd: "node", args: ["scripts/merge-gates/route-contracts.mjs", "--inputs-only", "--base", base] });
   const routes = localRouteContracts(changed);
   if (routes.run.length) {
     if (goAvailable) checks.push(...routes.run.flatMap(routeContractChecks));
@@ -426,7 +429,7 @@ async function main() {
     const rocketSpecs = existsSync(frozen) ? JSON.parse(readFileSync(frozen, "utf8")).browserSpecs : [];
     const cockpitDepsInstalled = existsSync(resolve(snapModules, "typescript"));
     const { goExistingDirs, goImporters } = goInfo(snap);
-    const checks = selectChecks({ changed, cockpitTests, scriptTests, goAvailable, pythonAvailable: spawnSync("python3", ["--version"], { stdio: "ignore" }).status === 0, cockpitDepsInstalled, goExistingDirs, goImporters, browserSpecs, rocketSpecs, webkitAvailable: webkitInstalled(), allWebkit: process.argv.includes("--all-webkit"), teProtoDiff, teProtoDiffOut: teProtoDiff ? resolve(common, "preflight", "te-proto-diff") : null });
+    const checks = selectChecks({ changed, base, cockpitTests, scriptTests, goAvailable, pythonAvailable: spawnSync("python3", ["--version"], { stdio: "ignore" }).status === 0, cockpitDepsInstalled, goExistingDirs, goImporters, browserSpecs, rocketSpecs, webkitAvailable: webkitInstalled(), allWebkit: process.argv.includes("--all-webkit"), teProtoDiff, teProtoDiffOut: teProtoDiff ? resolve(common, "preflight", "te-proto-diff") : null });
     console.log(`preflight: ${changed.length} changed file(s) vs ${base.slice(0, 9)} (merge-base with origin/main), HEAD ${head.slice(0, 9)}, checked in a detached snapshot of that commit`);
     for (const c of checks) {
       if (c.kind === "note") {
