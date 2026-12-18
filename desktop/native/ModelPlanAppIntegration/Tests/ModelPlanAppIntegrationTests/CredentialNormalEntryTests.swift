@@ -74,7 +74,7 @@ private struct SyntheticKeychain: ItemMatching {
         try CockpitPluginPreferences().bridgeJSON().write(
             to: settings.directory.appendingPathComponent(CockpitPluginStore.fileName), options: .atomic)
         let app = EngineRowsEntry.make(configuration: .init(executableURL: peer, applicationVersion: "synthetic",
-            allowedEnvironment: ["HOME": root.path, "PATH": "/usr/bin:/bin"], offline: true),
+            allowedEnvironment: ["HOME": root.path, "TMPDIR": root.path, "PATH": "/usr/bin:/bin"], offline: true),
             settingsStore: settings, createsNativePanels: false, cockpitEntryEnabled: false,
             credentialReader: SecurityItemReader(matcher: SyntheticKeychain()))
         let client = app.composition.client
