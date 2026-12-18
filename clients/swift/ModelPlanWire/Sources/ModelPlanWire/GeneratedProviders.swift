@@ -2226,4 +2226,3 @@ public struct ProviderCatalogue: Codable, Equatable, Sendable {
         return try! JSONDecoder().decode(Self.self, from: Data(json.utf8))
     }()
 }
-

@@ -35,7 +35,7 @@ func Swift(data []byte) ([]byte, error) {
 		}
 		b.WriteString("}\n\n")
 	}
-	return b.Bytes(), nil
+	return append(bytes.TrimRight(b.Bytes(), "\n"), '\n'), nil
 }
 
 func swiftType(t reflect.Type) string {
