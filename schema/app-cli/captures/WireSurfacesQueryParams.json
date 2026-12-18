@@ -1,0 +1,18 @@
+{
+  "order": [
+    "0123456789abcdef"
+  ],
+  "hidden": [],
+  "seen": [
+    "0123456789abcdef"
+  ],
+  "aliases": [
+    {
+      "memberId": "0123456789abcdef",
+      "alias": "Work"
+    }
+  ],
+  "basis": "remaining",
+  "timeZone": "Asia/Shanghai",
+  "glanceSlots": 8
+}
