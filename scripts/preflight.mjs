@@ -46,7 +46,7 @@ export function stepSkip(c, output) {
 
 export function relatedWebkitSpecs(changed, browserSpecs) {
   const changedSet = new Set(changed);
-  const watched = changed.filter((f) => /^desktop\/cockpit\/(src|web|study)\//.test(f));
+  const watched = changed.filter((f) => /^desktop\/cockpit\/(src|web|study|shared)\//.test(f));
   const mentionable = watched.map((f) => basename(f)).filter((n) => n.length >= 8 && !GENERIC_NAMES.has(n));
   const out = [];
   for (const [spec, text] of Object.entries(browserSpecs)) {
@@ -139,9 +139,9 @@ export function selectChecks({ changed, cockpitTests = {}, scriptTests = {}, goA
     checks.push({ name: "cockpit livery check", kind: "run", cmd: "node", args: ["sync-livery.mjs", "--check"], cwd: cockpit });
     checks.push({ name: "cockpit compile", kind: "run", cmd: "node", args: ["node_modules/typescript/bin/tsc"], cwd: cockpit, clean: `${cockpit}/.tmp/compiled` });
     checks.push({ name: "cockpit language audit", kind: "run", cmd: "node", args: ["--test", LANGUAGE_AUDIT] });
-    // A change under src/ runs the whole suite (13 s on a hosted runner): guards such as bundle.test.mjs read every source file
+    // A change under src/ or shared/ runs the whole suite (13 s on a hosted runner): guards such as bundle.test.mjs read every source file
     // and import none, so no import graph selects them.
-    const wholeSuite = changed.some((f) => f.startsWith("desktop/cockpit/src/"));
+    const wholeSuite = changed.some((f) => f.startsWith("desktop/cockpit/src/") || f.startsWith("desktop/cockpit/shared/"));
     const related = Object.keys(cockpitTests)
       .filter((t) => t !== LANGUAGE_AUDIT)
       .filter((t) => {
@@ -152,7 +152,7 @@ export function selectChecks({ changed, cockpitTests = {}, scriptTests = {}, goA
       .sort();
     nodeTest(wholeSuite ? "cockpit unit tests (whole suite)" : "cockpit unit tests for changed files", related);
   }
-  if (changed.some((f) => f.startsWith("desktop/native/") || f.startsWith("desktop/cockpit/study/rocket-r1/strings/") || f.startsWith("scripts/check-i18n-pairs") || f === "scripts/i18n-pairs-allow.json")) {
+  if (changed.some((f) => f.startsWith("desktop/native/") || f.startsWith("desktop/cockpit/study/rocket-r1/strings/") || f.startsWith("desktop/cockpit/shared/runtime/strings/") || f.startsWith("scripts/check-i18n-pairs") || f === "scripts/i18n-pairs-allow.json")) {
     checks.push({ name: "i18n pairs", kind: "run", cmd: "node", args: ["scripts/check-i18n-pairs.mjs"] });
   }
   if (changed.some((f) => NOTICE_INPUTS.test(f))) {
@@ -179,7 +179,7 @@ export function selectChecks({ changed, cockpitTests = {}, scriptTests = {}, goA
       .sort();
     nodeTest("GUI map tests", guiTests);
   }
-  if (allWebkit || changed.some((f) => /^desktop\/cockpit\/(src|web|study)\//.test(f) || f.startsWith(BROWSER))) {
+  if (allWebkit || changed.some((f) => /^desktop\/cockpit\/(src|web|study|shared)\//.test(f) || f.startsWith(BROWSER))) {
     const related = relatedWebkitSpecs(changed, browserSpecs)
       .filter(({ spec }) => !rocketSpecs.includes(basename(spec)));
     // --all-webkit: every spec CI runs (minus the frozen rocket ones), not only the related ones.
@@ -439,10 +439,10 @@ async function main() {
       }
       if (c.clean) rmSync(resolve(snap, c.clean), { recursive: true, force: true });
       if (c.name === "cockpit compile") {
-        // Compiled modules also import the checked-in study JavaScript, which tsc does not emit.
+        // Compiled modules also import the checked-in study and shared JavaScript, which tsc does not emit.
         const compiled = resolve(snap, c.clean);
         mkdirSync(compiled, { recursive: true });
-        symlinkSync(resolve(snap, c.cwd, "study"), resolve(compiled, "study"), "dir");
+        for (const dir of ["study", "shared"]) symlinkSync(resolve(snap, c.cwd, dir), resolve(compiled, dir), "dir");
       }
       const label = `${c.name}: ${[c.cmd, ...c.args].join(" ")}`;
       const args = c.args[0] === "--test" ? ["--test", "--test-concurrency=1", ...c.args.slice(1)] : c.args; // never parallel

@@ -22,6 +22,11 @@ on:
     types: [completed]
     branches: [main]
   workflow_dispatch:
+    inputs:
+      candidate_sha:
+        description: Full main candidate SHA for the next free train window
+        type: string
+        required: false
 permissions:
   contents: read
 concurrency:
@@ -29,7 +34,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   requeue:
-    if: ${{ github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && vars.MAIN_TRAIN == 'on' && (github.event_name == 'workflow_dispatch' || ((github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') && github.event.workflow_run.head_branch == 'main')) && vars.TRAIN_REQUEUE != 'off' }}
+    if: ${{ !cancelled() && vars.TRAIN_REQUEUE != 'off' && github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && vars.MAIN_TRAIN == 'on' && ((github.event_name == 'workflow_dispatch' && (inputs.candidate_sha == '' || github.actor_id == '11829005')) || (github.event_name == 'workflow_run' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') && github.event.workflow_run.head_branch == 'main')) }}
     outputs:
       pending: ${{ steps.retry.outputs.pending }}
       capacity-cancelled: ${{ steps.retry.outputs.capacity-cancelled }}
@@ -48,14 +53,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-      - name: Requeue never-acquired hosted legs
+      - name: Requeue never-acquired legs or reserve the candidate
         id: retry
         env:
+          TRAIN_CANDIDATE_SHA: ${{ inputs.candidate_sha }}
           GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/merge-gates/hosted-retry.mjs
+        run: node scripts/train/requeue.mjs
   publish:
     needs: requeue
-    if: ${{ !cancelled() && (needs.requeue.result == 'skipped' || (needs.requeue.result == 'success' && needs.requeue.outputs.pending != 'true')) && github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && vars.MAIN_TRAIN == 'on' && (github.event_name == 'workflow_dispatch' || ((github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') && github.event.workflow_run.head_branch == 'main')) }}
+    if: ${{ !cancelled() && (needs.requeue.result == 'skipped' || (needs.requeue.result == 'success' && needs.requeue.outputs.pending != 'true')) && github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && vars.MAIN_TRAIN == 'on' && ((github.event_name == 'workflow_dispatch' && inputs.candidate_sha == '') || (github.event_name == 'workflow_run' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') && github.event.workflow_run.head_branch == 'main')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # green is publisher-only (ruleset: creation, update, deletion, non_fast_forward; bypass: the modelplan-gates App
@@ -102,7 +108,7 @@ jobs:
   red:
     needs: [publish, requeue]
     # CR-1796709538: off unless TRAIN_RED_INCIDENT is on (unset: no rerun, no incident, no revert; today's behaviour).
-    if: ${{ !cancelled() && needs.publish.result == 'success' && vars.TRAIN_RED_INCIDENT == 'on' }}
+    if: ${{ !cancelled() && needs.publish.result == 'success' && vars.TRAIN_RED_INCIDENT == 'on' && (github.event_name != 'workflow_dispatch' || inputs.candidate_sha == '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

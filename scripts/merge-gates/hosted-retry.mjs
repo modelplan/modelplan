@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: MIT
-import { appendFileSync } from "node:fs";
-import { client } from "./github.mjs";
 import { onHostedMac } from "./hosted.mjs";
 
 export const NOT_ACQUIRED = "The job was not acquired by Runner of type hosted even after multiple attempts";
@@ -93,7 +91,7 @@ const trainRuns = async (gh) => (await gh.all("/actions/workflows/train.yml/runs
   .filter((r) => r.path?.split("@")[0] === ".github/workflows/train.yml" && r.head_branch === "main"
     && ["push", "workflow_dispatch"].includes(r.event)).sort((a, b) => b.id - a.id);
 
-export async function retryTrainAcquisition({ gh, say = () => {} }) {
+export async function retryTrainAcquisition({ gh, dryRun = false, say = () => {} }) {
   const done = { pending: false, capacityCancelled: false };
   const runs = await trainRuns(gh);
   const run = runs[0];
@@ -134,16 +132,11 @@ export async function retryTrainAcquisition({ gh, say = () => {} }) {
   if (fresh[0]?.id !== run.id || fresh[0].run_attempt !== run.run_attempt || fresh.some((r) => r.status !== "completed")
       || (await gh.get("/git/ref/heads/main"))?.object?.sha !== run.head_sha) return done;
   const path = batch ? `/actions/runs/${run.id}/rerun-failed-jobs` : `/actions/jobs/${jobs[0].id}/rerun`;
+  if (dryRun) {
+    say({ wouldAutoRetry: run.id, attempt: run.run_attempt, jobs: jobs.map((j) => j.id) });
+    return done;
+  }
   await gh.post(path, {}, { retry: false });
   say({ autoRetry: "train acquisition miss", run: run.id, attempt: run.run_attempt, jobs: jobs.map((j) => j.id) });
   return { ...done, pending: true };
-}
-
-if (import.meta.url === "file://" + process.argv[1]) {
-  const env = process.env;
-  if (env.GITHUB_REPOSITORY !== "modelplan/modelplan" || env.GITHUB_REF !== "refs/heads/main"
-      || env.GITHUB_WORKFLOW_REF !== "modelplan/modelplan/.github/workflows/train-ok.yml@refs/heads/main") throw new Error("main train publisher only");
-  const gh = client({ token: env.GITHUB_TOKEN, repo: env.GITHUB_REPOSITORY });
-  const result = await retryTrainAcquisition({ gh, say: (record) => console.log(JSON.stringify(record)) });
-  appendFileSync(env.GITHUB_OUTPUT, `pending=${result.pending}\ncapacity-cancelled=${result.capacityCancelled}\n`);
 }

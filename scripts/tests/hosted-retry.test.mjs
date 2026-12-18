@@ -405,3 +405,29 @@ test("mixed train retries a second untouched miss on the next completed attempt"
   assert.deepEqual(await retryTrainAcquisition(final), { pending: false, capacityCancelled: true });
   assert.deepEqual(final.posts, []);
 });
+
+
+test("train publisher entry point selects acquisition retries or owner candidate reservations", async () => {
+  const { runTrainRequeue } = await import("../train/requeue.mjs");
+  const env = { GITHUB_REPOSITORY: REPO, GITHUB_REF: "refs/heads/main",
+    GITHUB_WORKFLOW_REF: `${REPO}/.github/workflows/train-ok.yml@refs/heads/main`, GITHUB_EVENT_NAME: "workflow_run" };
+  const automatic = trainRetryFixture([trainMiss()]);
+  assert.equal((await runTrainRequeue({ ...automatic, env })).pending, true);
+  assert.deepEqual(automatic.posts, [`/actions/runs/${automatic.run.id}/rerun-failed-jobs`]);
+  const dry = trainRetryFixture([trainMiss()]);
+  assert.equal((await runTrainRequeue({ ...dry, env, dryRun: true })).pending, false);
+  assert.deepEqual(dry.posts, []);
+
+  const candidate = { ...automatic.run, conclusion: "cancelled" };
+  const reservationEnv = { ...env, GITHUB_EVENT_NAME: "workflow_dispatch", TRAIN_CANDIDATE_SHA: candidate.head_sha,
+    GITHUB_ACTOR_ID: "11829005", GITHUB_ACTOR: "guanbear", GITHUB_TRIGGERING_ACTOR: "guanbear" };
+  const posts = [];
+  const gh = {
+    async pages(path) { return { complete: true, items: path.includes(`head_sha=${candidate.head_sha}`) ? [candidate] : [] }; },
+    async post(path) { posts.push(path); },
+  };
+  await assert.rejects(runTrainRequeue({ gh, env: { ...reservationEnv, GITHUB_TRIGGERING_ACTOR: "other" } }), /owner-only/);
+  assert.deepEqual(posts, []);
+  assert.equal((await runTrainRequeue({ gh, env: reservationEnv })).run, candidate.id);
+  assert.deepEqual(posts, [`/actions/runs/${candidate.id}/rerun`]);
+});
