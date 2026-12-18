@@ -544,6 +544,7 @@ for (const theme of ['day', 'night']) {
     await scene(page, 'normal', { theme, locale: 'zh-CN' });
     const found = await readingsByPage(page, deck => {
       const words = [], cut = [];
+      let quotaNameEllipsized = false;
       for (const node of deck.querySelectorAll('*')) {
         const box = node.getBoundingClientRect();
         if (!box.width || !box.height || getComputedStyle(node).visibility !== 'visible') continue;
@@ -569,12 +570,19 @@ for (const theme of ['day', 'night']) {
           // Up and down, a list that scrolls (auto) does not cut what is below its fold.
           if (overflowY === 'hidden' || overflowY === 'clip') clipped ||= top < edge.top - 1 || bottom > edge.bottom + 1;
         }
-        if (clipped) cut.push(node.matches('.te-usage-name > b') ? 'usage row name: ' + own : own);
+        // The signed Quota grid keeps the first value at x 118. This label has the full name on hover.
+        if (clipped && own === 'Claude Code' && node.matches('.te-quota-home-row .te-reading-name') &&
+          node.scrollWidth > node.clientWidth && style.textOverflow === 'ellipsis' && node.title === own) {
+          quotaNameEllipsized = true;
+        } else if (clipped) {
+          cut.push(node.matches('.te-usage-name > b') ? 'usage row name: ' + own : own);
+        }
       }
-      return { words: words.join(' | '), cut };
+      return { words: words.join(' | '), cut, quotaNameEllipsized };
     });
     // Product, model and plan names, units, level codes and key names stay as they are.
     const names = /ModelPlan|Claude Code|Claude|Codex|Cursor|Gemini CLI|Alpha|Bravo|Workshop|API|token|XH|MAX|Esc|Enter|\bwork\b|codex|claude|cursor|gemini/g;
+    expect(found[0].quotaNameEllipsized).toBe(true);
     for (const { words, cut } of found) {
       expect(words.replace(names, '').match(/(?<![A-Za-z])[A-Za-z]{2,}(?![A-Za-z])/g) ?? [], words).toEqual([]);
       // The Usage row name "Claude Code" is cut today (#2032); every other word must be whole.
