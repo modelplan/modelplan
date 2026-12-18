@@ -267,6 +267,38 @@ setup, the workload and uploads, that result alone cannot authorize an automatic
 revert PR (`scripts/train/revert.mjs`), unarmed, through the normal review and checks. The writer re-reads green, the
 train attempt and the attribution before any write, and finds an existing PR by its branch instead of opening another.
 
+### First unattended red
+
+Before activation, run `node --test scripts/tests/train-red.test.mjs`. With a
+read-only token, a main checkout and `TRAIN_RED_INCIDENT=on` in the local
+process environment, run `node scripts/train/red.mjs --dry-run` to inspect the
+current plan. It reports the failed job retry and retained passing jobs, or the
+incident state and conditional revert plan after the retry. It performs no
+writes, including to the workflow output. The replay fixtures cover public job
+and step outcomes from three failed trains; the repeat attempt and merge range
+are controlled test inputs.
+
+Maintainers can activate in stages:
+
+1. Leave `TRAIN_REVERT` unset. Set the repository variable `TRAIN_RED_INCIDENT`
+   to `on`. The next red completion will retry failed jobs once on the same
+   SHA when no train is waiting. A passing retry opens no incident.
+2. If the retry stays red, inspect the single `train-red` issue for the green
+   and first-red SHAs, attempt numbers, failed leg keys, classes and first
+   failing steps, merge range, attribution and explanation. Check any
+   attributed culprit against the two attempts and verified merge range.
+   Shared check failures and incomplete or setup evidence go to the fixer.
+3. After reviewing that behavior, configure the `train-revert` environment
+   for protected main and its `TRAIN_REVERT_TOKEN` secret (author token with
+   contents, pull requests and issues write access). Enable `TRAIN_REVERT`
+   only then, if automatic revert PRs are desired. The separate writer
+   rechecks the evidence and opens at most one unarmed revert PR for a proved
+   culprit, subject to ordinary review and checks.
+4. Unset `TRAIN_REVERT` to stop revert PR creation while keeping incident
+   reporting. Unset `TRAIN_RED_INCIDENT` (or set it to `off`) to stop the red
+   and revert jobs. Cancel an already running job if necessary. The normal
+   train publisher and build hold remain in effect.
+
 A newer push never cancels a running train: `main-train` only replaces the one pending run, and every called workflow's
 own group is keyed by `run_id` outside pull requests. What does end hosted legs is GitHub not starting them: a
 GitHub-hosted macOS job that gets no machine is cancelled with no runner and no step, and its check run says "The job was
