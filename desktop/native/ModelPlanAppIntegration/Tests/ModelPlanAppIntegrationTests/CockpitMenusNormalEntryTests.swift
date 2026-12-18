@@ -142,19 +142,21 @@ extension CommunityCockpitEntryTests {
     /// first is kept after a close too.
     @MainActor func testD695APageMadeBeforeThePrewarmStartsIsKeptAfterAClose() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-early-page-" + UUID().uuidString)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        // The verifier inventories every file in the bundle. Keep the writable settings beside it.
+        let bundle = root.appendingPathComponent("bundle")
+        try FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let html = Data("synthetic".utf8)
-        try html.write(to: root.appendingPathComponent("index.html"))
+        try html.write(to: bundle.appendingPathComponent("index.html"))
         let manifest = try JSONSerialization.data(withJSONObject: ["schemaVersion": 1, "edition": "community", "interfaceOnly": true,
             "files": ["index.html": VerifiedCockpitBundle.digest(html)]])
-        try manifest.write(to: root.appendingPathComponent("bundle-manifest.json"))
+        try manifest.write(to: bundle.appendingPathComponent("bundle-manifest.json"))
         let settings = try await completedOnboarding(try EngineRowsEntry.makeSettingsStore(applicationSupport: root.appendingPathComponent("support")))
-        let owner = CockpitConsoleOwner(bundle: root, settingsStore: settings)
+        let owner = CockpitConsoleOwner(bundle: bundle, settingsStore: settings)
         let coordinator = EngineCockpitCoordinator { _ in throw CockpitBridgeError.unavailable }
         owner.coordinator = coordinator
         let page = owner.makePage(context: try .init(sessionID: UUID(), storeEpoch: "synthetic", generation: 1),
-            verified: try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest)))
+            verified: try VerifiedCockpitBundle(root: bundle, manifestSHA256: VerifiedCockpitBundle.digest(manifest)))
         XCTAssertFalse(page.keepClearedPageAfterClose, "fixture: the prewarm has not started")
         owner.startPrewarm(applied: { nil })
         try await waitUntil("the prewarm starts") { coordinator.prewarmEnabled }
@@ -190,7 +192,58 @@ extension CommunityCockpitEntryTests {
         }
     }
 
+    @MainActor func testStatusMenuDockMenuAndShortcutKeepTheLastRequestDuringADeckClear() async throws {
+        try await withComposedCockpit(edition: .official) { entry, page, _ in
+            entry.installStatusItem()
+            entry.renderMenu()
+            defer { entry.removeStatusItem() }
+            let window = try XCTUnwrap(page.window)
+            let button = try XCTUnwrap(entry.statusButtonForTesting)
+            let statusWindow = try XCTUnwrap(button.window)
+            page.keepClearedPageAfterClose = true
+            @MainActor func startClear() {
+                page.updateAppearance(.init(theme: .night, locale: .en, profile: .full, reduceMotion: true, skin: .teSilver))
+                page.requestClose()
+                XCTAssertTrue(page.isClearingAfterClose)
+            }
+            @MainActor func pressStatusIcon() throws {
+                let point = CGPoint(x: button.frame.midX, y: button.frame.midY)
+                XCTAssertTrue(entry.handleStatusClick(try event(.leftMouseDown, statusWindow, at: point)))
+                XCTAssertTrue(entry.handleStatusClick(try event(.leftMouseUp, statusWindow, at: point)))
+            }
+            @MainActor func openFromMenu(_ menu: NSMenu) throws {
+                let item = try XCTUnwrap(menu.items.first { $0.title == "Open Full Panel" || $0.title == "打开完整面板" })
+                XCTAssertTrue(item.isEnabled)
+                menu.performActionForItem(at: menu.index(of: item))
+                XCTAssertFalse(page.isClosing)
+                XCTAssertFalse(window.isVisible)
+            }
+
+            startClear()
+            try openFromMenu(try XCTUnwrap(entry.statusMenuForTesting))
+            try openFromMenu(entry.composition.dock.menu())
+            try pressStatusIcon()
+            XCTAssertTrue(page.isClosing)
+            try await waitUntil("the status icon canceled the reopen") { !page.isClearingAfterClose }
+            XCTAssertFalse(window.isVisible)
+
+            entry.performShortcut(.openCockpit)
+            try await waitUntil("the shortcut opens the same Deck") { window.isVisible }
+            XCTAssertTrue(entry.currentCockpitPage?() === page)
+            startClear()
+            try openFromMenu(entry.composition.dock.menu())
+            try pressStatusIcon()
+            XCTAssertTrue(page.isClosing)
+            entry.performShortcut(.openCockpit)
+            XCTAssertFalse(page.isClosing)
+            XCTAssertFalse(window.isVisible)
+            try await waitUntil("the final shortcut reopens the Deck") { !page.isClearingAfterClose && window.isVisible }
+            XCTAssertTrue(entry.currentCockpitPage?() === page)
+        }
+    }
+
     @MainActor private func withComposedCockpit(
+        edition: ProductionEdition = .current,
         _ body: (_ entry: EngineDockMenuApplication, _ page: CockpitWindowController, _ settings: SettingsStore) async throws -> Void
     ) async throws {
         let official = Self.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
@@ -211,7 +264,7 @@ extension CommunityCockpitEntryTests {
         let settings = try await completedOnboarding(try EngineRowsEntry.makeSettingsStore(applicationSupport: root.appendingPathComponent("support"), preferredLanguages: ["en"]))
         let entry = EngineRowsEntry.make(configuration: .init(executableURL: helper, applicationVersion: "synthetic-shell-menus",
             allowedEnvironment: environment, offline: true, readOnly: true), settingsStore: settings,
-            createsNativePanels: false, bundleURL: app, cockpitEntryEnabled: true)
+            createsNativePanels: false, bundleURL: app, cockpitEntryEnabled: true, edition: edition)
         await entry.prepare()
         await entry.composition.start()
         entry.composition.dock.setPresentationAllowed(true)

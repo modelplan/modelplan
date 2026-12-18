@@ -16,6 +16,7 @@ import XCTest
   var shown = false, offersDeck = false, displays = 0, privateVisible = false, loads = 0, discarded = false
   var presents: [Bool] = []
   var scopes: [String] = []
+  var appearances: [CockpitAppearance] = []
   var news: [[CockpitNewsItem]] = []
   var renderOnDisplay = true
   private var sequence = 0
@@ -66,7 +67,7 @@ import XCTest
     ack(raw, "rendered")
     if renderOnDisplay { onRendered?() }
   }
-  func updateAppearance(_ appearance: CockpitAppearance) {}
+  func updateAppearance(_ appearance: CockpitAppearance) { appearances.append(appearance) }
   func updateScope(_ key: String) { scopes.append(key) }
   func updateRange(_ value: CockpitRange) {}
   func setNews(_ items: [CockpitNewsItem]) { news.append(items) }
@@ -143,8 +144,61 @@ final class CoordinatorGlanceTests: XCTestCase {
     await client.stop()
   }
 
+  /// The Glance page's theme is the plate's finish, not the Deck's theme (v1 pins the Deck to night): at the prewarmed load,
+  /// at a reopen after macOS switched while Glance was hidden, on a settings change, and after macOS switched while it is open.
+  /// The Deck's appearance itself is never changed.
+  @MainActor func testGlanceThemeIsTheAppsPlateFinishAtLoadReopenSettingsChangeAndSystemSwitch() async throws {
+    var glances: [GlancePageProbe] = []
+    let coordinator = EngineCockpitCoordinator { PageProbe($0) }
+    coordinator.makeGlancePage = { let page = GlancePageProbe($0); glances.append(page); return page }
+    var plate = CockpitAppearance.Theme.day
+    coordinator.glanceTheme = { plate }
+    let client = HeldClient(); coordinator.bind(client: client)
+    let deck = CockpitAppearance(theme: .night, locale: .en, profile: .full, skin: .teSilver)
+    coordinator.updateAppearance(deck)
+    coordinator.glanceEnabled = true
+    await coordinator.consume(.context(delivery()))
+    let glance = try XCTUnwrap(glances.first)
+    XCTAssertEqual(glance.appearances.map(\.theme), [.day], "the prewarmed page starts on the plate's finish: silver is day")
+    XCTAssertEqual(glance.appearances.first, deck.withTheme(.day), "only the theme differs from the Deck's appearance")
+
+    plate = .night
+    coordinator.showGlance(offersDeck: false) {}
+    XCTAssertEqual(glance.appearances.last?.theme, .night, "macOS switched while Glance was hidden: the reopen reads the plate again")
+    coordinator.showGlance(offersDeck: false) {}
+    XCTAssertEqual(glance.appearances.count, 2, "an unchanged theme is not sent again")
+
+    plate = .day
+    coordinator.updateAppearance(deck.withTheme(.night))
+    XCTAssertEqual(glance.appearances.last?.theme, .day, "a settings change reaches the open page with the plate's theme")
+    plate = .night
+    coordinator.refreshGlanceTheme()
+    XCTAssertEqual(glance.appearances.last?.theme, .night, "macOS switched while Glance is open")
+    let sent = glance.appearances.count
+    coordinator.refreshGlanceTheme()
+    XCTAssertEqual(glance.appearances.count, sent, "nothing changed, nothing sent")
+    await client.complete()
+    await coordinator.shutdown(); await client.stop()
+  }
+
+  /// Without a plate (no theme source) the Glance page gets the appearance as the Deck does.
+  @MainActor func testGlancePageKeepsTheDecksAppearanceWithoutAThemeSource() async throws {
+    var glances: [GlancePageProbe] = []
+    let coordinator = EngineCockpitCoordinator { PageProbe($0) }
+    coordinator.makeGlancePage = { let page = GlancePageProbe($0); glances.append(page); return page }
+    let client = HeldClient(); coordinator.bind(client: client)
+    let deck = CockpitAppearance(theme: .night, locale: .en, profile: .full, skin: .teSilver)
+    coordinator.updateAppearance(deck)
+    coordinator.glanceEnabled = true
+    await coordinator.consume(.context(delivery()))
+    let glance = try XCTUnwrap(glances.first)
+    coordinator.refreshGlanceTheme()
+    XCTAssertEqual(glance.appearances, [deck])
+    await coordinator.shutdown(); await client.stop()
+  }
+
   /// Readers off at one generation while only Glance shows: the refusal empties it and announces nothing.
-  @MainActor func testARefusedQueryWithNoToolAllowedEmptiesAShownGlance() async throws {
+  @MainActor func testD879RefusedQueryWithNoToolAllowedClearsGlanceAndKeepsAll() async throws {
     var glance: GlancePageProbe?, unavailable: [CockpitUnavailableReason] = []
     let coordinator = EngineCockpitCoordinator { PageProbe($0) }
     coordinator.makeGlancePage = { let page = GlancePageProbe($0); glance = page; return page }
@@ -156,14 +210,22 @@ final class CoordinatorGlanceTests: XCTestCase {
     let page = try XCTUnwrap(glance)
     coordinator.showGlance(offersDeck: true) {}
     await requests(client, 1)
-    await coordinator.consume(try reply(try fixture(), context))
+    let data = try fixture()
+    await coordinator.consume(try reply(data, context))
     await client.complete(); await coordinator.joinCurrentQueryForVerification()
     XCTAssertTrue(page.privateVisible)
+    let member = try XCTUnwrap(CockpitMemberScopes.keys(data).first { $0 != "all" })
+    coordinator.selectScope(member)
+    XCTAssertEqual(coordinator.selectedScope, member)
+    XCTAssertEqual(page.scopes.last, "all")
+    let scopeUpdatesBeforeClear = page.scopes.count
     coordinator.refresh()
     await requests(client, 2)
     try await client.fail(code: WireErrorCode.consentRejected, context)
     await coordinator.joinCurrentQueryForVerification()
     XCTAssertFalse(page.privateVisible, "no number outlives the refusal")
+    XCTAssertEqual(coordinator.selectedScope, member)
+    XCTAssertEqual(Array(page.scopes.dropFirst(scopeUpdatesBeforeClear)), ["all"])
     XCTAssertFalse(page.discarded); XCTAssertEqual(unavailable, [])
     await coordinator.shutdown()
     await client.stop()
@@ -333,7 +395,7 @@ final class CoordinatorGlanceTests: XCTestCase {
     guard case .action(let select) = try page.act("scopeSelect", key: member) else { return XCTFail("scopeSelect") }
     page.onIntent?(select)
     XCTAssertEqual(coordinator.selectedScope, member)
-    XCTAssertEqual(page.scopes.last, member, "the scope is echoed to Glance")
+    XCTAssertEqual(page.scopes.last, "all", "D879: the Deck's selection is never sent to Glance, which shows every subscription")
     XCTAssertEqual(asked.count, 5, "the scope stays in the coordinator")
     await client.complete()
     await coordinator.shutdown(); await client.stop()

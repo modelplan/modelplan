@@ -1,7 +1,9 @@
 package speed
 
 import (
+	"encoding/json"
 	"math"
+	"os"
 	"testing"
 	"time"
 
@@ -109,5 +111,95 @@ func TestSlotSavedWithoutAnHourIsStillMatched(t *testing.T) {
 	}
 	if zcodeSlotsCover(now, []CostSlot{{At: now[0].At, Input: 40}, {At: now[0].At, Hour: now[0].Hour, Input: 61}}) {
 		t.Error("a rebuilt day that holds fewer tokens is accepted")
+	}
+}
+
+// D543: the shared fixture checks the engine's hourly prices and the cockpit's chart order independently.
+func TestLegacyCostSlotsUseSavedHours(t *testing.T) {
+	raw, err := os.ReadFile("../../../testdata/cost-fixture/independent-cost.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct {
+		LegacySlotHours struct {
+			Cases []struct {
+				Name, Zone, ReadZone string
+				Slots                []struct {
+					At    time.Time
+					Input int64
+				}
+				Hours []struct {
+					RequestAt   time.Time
+					Hour        string
+					Input       int64
+					ExpectedUSD float64
+				}
+				DailyUSD float64
+			}
+		}
+	}
+	if err := json.Unmarshal(raw, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range fixture.LegacySlotHours.Cases {
+		t.Run(tc.Name, func(t *testing.T) {
+			setZone := func(name string) {
+				t.Helper()
+				loc, err := time.LoadLocation(name)
+				if err != nil {
+					t.Fatal(err)
+				}
+				time.Local = loc
+			}
+			old := time.Local
+			t.Cleanup(func() { time.Local = old })
+			setZone(tc.Zone)
+			i := func(n int64) *int64 { return &n }
+			kinds := func(input int64) TokenKinds {
+				return TokenKinds{InputTokens: i(input), CacheReadTokens: i(0), CacheWriteTokens: i(0)}
+			}
+			row := PerfRow{Day: day(tc.Hours[0].RequestAt), Source: "opencode", Model: "m"}
+			var ledger PerfLedger
+			var input int64
+			for _, h := range tc.Hours {
+				q := request{end: h.RequestAt, TokenKinds: kinds(h.Input)}
+				q.cfg.model = row.Model
+				ledger.addHourly(row.Source, q, h.RequestAt)
+				if got := ledger.Hourly[len(ledger.Hourly)-1].Hour; got != h.Hour {
+					t.Fatalf("saved hour = %q, want %q", got, h.Hour)
+				}
+				input += h.Input
+			}
+			row.TokenKinds = kinds(input)
+			for _, slot := range tc.Slots {
+				row.Slots = append(row.Slots, CostSlot{At: slot.At.Unix(), Input: slot.Input})
+			}
+			ledger.Rows = []PerfRow{row}
+			if tc.ReadZone != "" {
+				setZone(tc.ReadZone)
+			}
+			v := PerfView{OK: true, Now: tc.Hours[len(tc.Hours)-1].RequestAt.Add(time.Hour), Ledger: ledger}
+			var dailyUSD float64
+			hourly := map[string]CostRow{}
+			for _, r := range v.Costs(timedStub{}) {
+				if r.HourOnly {
+					hourly[r.Hour] = r
+				} else {
+					dailyUSD += r.USD
+				}
+			}
+			if len(hourly) != len(tc.Hours) {
+				t.Errorf("hourly costs = %+v, want %d saved hours", hourly, len(tc.Hours))
+			}
+			for _, h := range tc.Hours {
+				r := hourly[h.Hour]
+				if math.Abs(r.USD-h.ExpectedUSD) > 1e-9 || r.PricedTokens != h.Input || r.UnpricedTokens != 0 {
+					t.Errorf("hour %s: got %+v, want $%g for %d tokens", h.Hour, r, h.ExpectedUSD, h.Input)
+				}
+			}
+			if math.Abs(dailyUSD-tc.DailyUSD) > 1e-9 {
+				t.Errorf("daily cost $%g, want $%g", dailyUSD, tc.DailyUSD)
+			}
+		})
 	}
 }

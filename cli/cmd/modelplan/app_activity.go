@@ -12,6 +12,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/speed"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // This observer lives in the existing app-server, not in the UI or an extra child. It runs every
@@ -42,7 +43,7 @@ func appActivityClock(cache string, elapsed func() time.Time, inventory *loginde
 		allowed := func(scope, tool string) bool {
 			return state.AllowsScope(scope, a.Mode()) && !a.CleanupPending(scope) && !a.CleanupPending(tool)
 		}
-		claude, codex, zcode, zcodeRef := "", "", "", ""
+		claude, codex := "", ""
 		if allowed(consent.ScopeClaudeLocalHistory, "claude") {
 			claude = os.Getenv("CLAUDE_CONFIG_DIR")
 			if claude == "" {
@@ -55,36 +56,30 @@ func appActivityClock(cache string, elapsed func() time.Time, inventory *loginde
 		// ZCode's ledger has no account (b11-owner-4; Pulse@fd98328 AgentActivity.swift:888-920).
 		// Its log is opened only after ZCode's local-history consent, a verified reading of the
 		// account the selected ZCode route (provider-file key or QR-code sign-in) names now, and a
-		// Z.ai or BigModel endpoint for ZCode's main model; every ZCode turn binds to that account.
-		// Only a turn that started at or after zcodeSince is that account's (ZC-1 account switch,
-		// ZC-5 endpoint switch); an earlier one binds to nothing, not even through the ledger.
-		var zcodeSince time.Time
-		zcode, zcodeRef, zcodeSince = quota.ZCodeActivity(cache, a, now)
-		logs := logsIndex.LogsWith(claude, codex, zcode, a.Fence(), now, elapsed(), ticket)
+		// main-model endpoint that matches the verified reading's storefront.
+		zcode := quota.ZCodeActivityAttribution(cache, a, now)
+		logs := logsIndex.LogsWith(claude, codex, zcode.Root, a.Fence(), now, elapsed(), ticket)
 		bindings := []speed.ActivityBinding{}
 		if len(logs) > 0 {
 			bindings = speed.ExistingActivityBindings(cache, a)
 		}
 		// a was captured before this sample: every log open asks the consent store as it is now.
-		values := observer.ObserveAdmitted(ctx, func() bool { return consent.CurrentFence(a.Fence()) }, logs, bindings, now)
+		values := observer.ObserveAdmitted(ctx, func() bool { return consent.CurrentFence(a.Fence()) }, logs, bindings, now, zcode.Allows)
 		out := []rows.ActivityInput{}
 		for _, v := range values {
-			if v.Source == "zcode" && (v.StartedAt.IsZero() || v.StartedAt.Before(zcodeSince)) {
-				// ZC-5: a turn whose start is unknown or before the current sign-in or endpoint cutoff may be another
-				// account's or another provider's; a per-session ledger reference does not carry it.
-				v.SubscriptionRef = ""
-			} else if v.Source == "zcode" && !v.RecordAt.Before(state.Scopes[consent.ScopeZaiLocalHistory].At) {
-				v.SubscriptionRef = zcodeRef
+			if v.Source == "zcode" {
+				if v.RecordAt.Before(state.Scopes[consent.ScopeZaiLocalHistory].At) {
+					continue
+				}
+				v.SubscriptionRef = zcode.Ref
 			}
 			if v.SubscriptionRef == "" {
 				continue
 			}
 			tool := v.Source
 			switch tool {
-			case "claude-code":
-				tool = "claude"
-			case "zcode":
-				tool = "zai"
+			case "claude-code", toolid.ZCodeSource:
+				tool = toolid.LedgerTool(tool)
 			}
 			out = append(out, rows.ActivityInput{ToolID: tool, SubscriptionRef: v.SubscriptionRef, SessionRef: v.SessionRef, BindingVerified: true, Phase: rows.ActivityPhase(v.Phase), RecordAt: v.RecordAt, ExpiresAt: v.ExpiresAt})
 		}

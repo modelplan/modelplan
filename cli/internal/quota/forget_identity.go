@@ -8,20 +8,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 )
 
-// ForgetScopeIdentity removes ModelPlan's derived identity entries without
+// forgetScopeIdentityLocked removes ModelPlan's derived identity entries without
 // changing its installation key, other tools or provider budget reservations.
-func forgetScopeIdentity(cache, tool, scopeClass, scope string) error {
-	if _, status := readBounded(subscriptionsPath(cache), 256<<10); status == "missing" {
-		return nil
-	}
-	unlock, ok := lockFile(filepath.Join(cache, "observed", "subscriptions.lock"), time.Now(), 10*time.Second)
-	if !ok {
-		return errors.New("identity cleanup busy")
-	}
-	defer unlock()
+// The caller holds subscriptions.lock.
+func forgetScopeIdentityLocked(cache, tool, scopeClass, scope string) error {
 	raw, status := readBounded(subscriptionsPath(cache), 256<<10)
 	if status == "missing" {
 		return nil

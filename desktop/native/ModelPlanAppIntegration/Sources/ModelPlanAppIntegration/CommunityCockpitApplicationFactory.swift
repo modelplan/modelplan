@@ -19,6 +19,10 @@ import ModelPlanResources
     init(store: EngineStore, cockpit: EngineCockpitCoordinator) { self.store=store; self.cockpit=cockpit }
     func consume(_ event: EngineClientEvent) async {
         await store.consume(event)
+        // A readers-off query may be refused before it supplies a display. Use the accepted rows summary.
+        let summary = store.snapshot.rows?.projection.rowsSummary
+        let text = summary?.state == .readersOff ? summary?.text : nil
+        cockpit.readersOffText = text.map { ["en": $0.en, "zh": $0.zh] }
         await cockpit.consume(event)
     }
 }
@@ -125,7 +129,6 @@ import ModelPlanResources
         }
         // D466: the cockpit page follows the app's shared news clock (and its first looks go back into it).
         if let coordinator = owner.coordinator {
-            coordinator.onTEReminderUnread = { [weak application] unread in application?.setTEStatusUnread(unread) }
             application.teHelpPageReady = { [weak coordinator] in coordinator?.presentedPageRendered == true }
             let onRenderVerified = coordinator.onRenderVerified
             coordinator.onRenderVerified = { [weak application] in
@@ -141,10 +144,7 @@ import ModelPlanResources
             application.cockpitDetection = CockpitDetectionBridge(coordinator: coordinator, controller: application.scopeConsentEntry.controller)
             // Sol G1 (D695): a Deck that finishes opening late closes a Glance on its display.
             // D695 (F01): the Glance panel's content host shows the page's Glance form, fed by this coordinator.
-            coordinator.makeGlancePage = { [weak owner] context in
-                guard let owner else { throw CockpitBridgeError.unavailable }
-                return try owner.makeGlancePage(context: context)
-            }
+            owner.bindGlance(coordinator)
             application.teGlanceContent = TEGlancePageContent(owner: owner, coordinator: coordinator)
             let openedForGlance = coordinator.onOpened
             coordinator.onOpened = { [weak application] in
@@ -367,10 +367,10 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     /// The cockpit's own right-click menu: Settings…, Reset Position, Quota Gauges Size, Help.
     func makeContextMenu(page: CockpitWindowController?) -> NSMenu {
         let menu = CockpitContextMenu(language: appearance.locale == .en ? .english : .chinese, size: currentSize?(),
-            actions: .init(settings: { [weak self] in self?.settings?() },
+            actions: .init(settings: { [weak self, weak page] in if page?.deckInputOwned != true { self?.settings?() } },
                            resetPosition: { [weak page] in page?.resetPosition() },
                            help: { [weak page] in page?.showHelpMap() },
-                           setSize: { [weak self] in self?.setSize?($0) }))
+                           setSize: { [weak self, weak page] in if page?.deckInputOwned != true { self?.setSize?($0) } }))
         contextMenu = menu
         return menu.menu
     }
@@ -515,10 +515,24 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         verifiedBundle=verified
         return makePage(context:context,verified:verified)
     }
+    /// Reads macOS light or dark; tests replace it.
+    var systemIsDark: @MainActor () -> Bool = { TEAppearanceRule.systemIsDark(NSApplication.shared.effectiveAppearance) }
+    /// The theme of the Glance page: its plate's finish, by the one rule (`TEAppearanceRule`) from the TE appearance setting.
+    func glanceTheme() -> CockpitAppearance.Theme {
+        TEAppearanceRule.glanceTheme(teFeel.appearance, systemIsDark: systemIsDark())
+    }
+    /// The coordinator builds the Glance page here and asks for its theme at every send.
+    func bindGlance(_ coordinator: EngineCockpitCoordinator) {
+        coordinator.makeGlancePage = { [weak self] context in
+            guard let self else { throw CockpitBridgeError.unavailable }
+            return try self.makeGlancePage(context: context)
+        }
+        coordinator.glanceTheme = { [weak self] in self?.glanceTheme() ?? .night }
+    }
     /// D695 (F01): the Glance form of the same verified page for the native Glance panel.
     func makeGlancePage(context: CockpitEngineContext) throws -> TEGlancePage {
         guard let verified = verifiedBundle else { throw CockpitBridgeError.unavailable }
-        let page = TEGlancePage(bundle: verified, context: context, appearance: appearance)
+        let page = TEGlancePage(bundle: verified, context: context, appearance: appearance.withTheme(glanceTheme()))
         #if MODELPLAN_TEST_ONLY_SPI
         CommunityCockpitApplicationFactory.verificationGlancePage?(page)
         #endif
@@ -579,6 +593,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     private weak var coordinator: EngineCockpitCoordinator?
     var route: ((TEEntry) -> Void)?
     var onViewChanged: (() -> Void)?
+    func finishDidChange() { coordinator?.refreshGlanceTheme() }
     init(owner: CockpitConsoleOwner, coordinator: EngineCockpitCoordinator) {
         self.owner = owner
         self.coordinator = coordinator
@@ -853,7 +868,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
             }
         case .openSettingsRow(let key):owner.settingsRow?(key)
         case .close:owner.coordinator?.requestClose()
-        case .detach,.putBack,.shutterToggle,.scopeSelect,.rangeSelect,.cautionAck,.teReminderUnread,.pinnedModels,.pluginsRunning,.pluginsEdit,.pluginClose,.newsLook,
+        case .detach,.putBack,.shutterToggle,.scopeSelect,.rangeSelect,.cautionAck,.unreadAck,.pinnedModels,.pluginsRunning,.pluginsEdit,.pluginClose,.newsLook,
              .glanceToDeck,.glanceOpenMember,.glanceEscape,.glanceDismiss,.glanceConsent:
             // The page owns shell controls; the coordinator validates and
             // consumes scope selection. An unexpected escape fails closed.
@@ -914,6 +929,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         // D695: the click that asks for the Deck may have started its close as an outside press. Take that close back in
         // this same turn: after the hops below it could have finished, and its end also cancels the open.
         if owner.coordinator?.closeCanBeUndone == true {
+            showTask?.cancel(); showTask = nil
             CockpitTimingLog.markClick()
             composition.dock.prepareForCockpit()
             activate()
@@ -950,6 +966,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     func requestClose() {
         DiagnosticsLog.shared.info("cockpit", "close requested pageOpened=\(pageOpened)")
         recovery.cancelPresentation()
+        showTask?.cancel(); showTask = nil
         if pageOpened { owner.coordinator?.requestClose() } else { hide() }
     }
     func render() { fallback?.render() } // typed event delivery itself owns WK display.

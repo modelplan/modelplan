@@ -14,6 +14,8 @@ import { fileURLToPath } from "node:url";
 import { QUEUE_WORKFLOWS, ciState, FAILURE } from "../merge-gates/rules.mjs";
 import { HOSTED_MAC_LEGS, TRAIN_OWN_LEGS, TRAIN_OWN_SKIP } from "../merge-gates/hosted.mjs";
 
+import { SHARED_MAC_LEGS, stem } from "../train/shared-mac.mjs";
+
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 // "workflow-file:job" -> why it may run on a push to main and not in the queue. Keep this list short.
@@ -25,22 +27,17 @@ export const ALLOW = Object.freeze({
   "train.yml:native": TRAIN_WHY,
   "train.yml:native-headless": TRAIN_WHY,
   "train.yml:perf": TRAIN_WHY,
-  "train.yml:transport": TRAIN_WHY,
-  "train.yml:sequences": TRAIN_WHY,
+  "train.yml:hosted-mac-checks": TRAIN_WHY,
+  "train.yml:hosted-mac-evidence": TRAIN_WHY,
   "train.yml:hosted-ci": TRAIN_WHY,
   "train.yml:hosted-desktop": TRAIN_WHY,
-  "train.yml:hosted-dock-host-port": TRAIN_WHY,
   "train.yml:hosted-macos-distribution": TRAIN_WHY,
   "train.yml:hosted-official-dock": TRAIN_WHY,
   "train.yml:hosted-repo-checks": TRAIN_WHY,
   "train.yml:hosted-u10-candidate": TRAIN_WHY,
   "train.yml:hosted-u11-native": TRAIN_WHY,
   "train.yml:hosted-u14-engine-drive": TRAIN_WHY,
-  "train.yml:hosted-u14-macos": TRAIN_WHY,
   "train.yml:hosted-u4-swift-wire": TRAIN_WHY,
-  "train.yml:hosted-u7-credential-agent": TRAIN_WHY,
-  "train.yml:hosted-u7-helper-producer": TRAIN_WHY,
-  "train.yml:hosted-verification-pointer-helper": TRAIN_WHY,
   "dependency-wake.yml:wake": "posts an unblock comment on dependent PRs after a merge; it is not a check and cannot turn main red",
 });
 
@@ -262,7 +259,14 @@ test("scope steps: watched diff runs, unwatched diff skips, an unreadable base f
     sh(repo, "git", "update-ref", "refs/remotes/origin/main", base);   // D547: desktop.yml judges the window from the merge base with main
     const script = scopeScript(text);
     // WP3.1: the Linux scope jobs read EVENT (merge_group here; the pull_request cases follow below). Other scope steps ignore it.
-    const run = (b, event = "merge_group") => { const out = join(repo, "out.txt"); writeFileSync(out, ""); const r = spawnSync("bash", ["-e", "-c", script], { cwd: repo, encoding: "utf8", env: { ...process.env, BASE: b, EVENT: event, GITHUB_OUTPUT: out, QUEUE_PATHS: qp, VISUAL_PATHS: /^\s+VISUAL_PATHS: (.+)$/m.exec(text)?.[1] ?? qp, RUNNER_TEMP: repo } }); return { status: r.status, out: readFileSync(out, "utf8") }; };
+    const run = (b, event = "merge_group") => {
+      const out = join(repo, "out.txt");
+      writeFileSync(out, "");
+      const env = { ...process.env, BASE: b, EVENT: event, GITHUB_OUTPUT: out, RUNNER_TEMP: repo, QUEUE_PATHS: qp,
+        MAC_PATHS: /^  MAC_PATHS: (.+)$/m.exec(text)?.[1], VISUAL_PATHS: /^\s+VISUAL_PATHS: (.+)$/m.exec(text)?.[1] ?? qp };
+      const r = spawnSync("bash", ["-e", "-c", script], { cwd: repo, encoding: "utf8", env });
+      return { status: r.status, out: readFileSync(out, "utf8") };
+    };
     const commit = (file) => { mkdirSync(join(repo, file, ".."), { recursive: true }); writeFileSync(join(repo, file), String(Math.random())); sh(repo, "git", "add", "-A"); sh(repo, "git", "commit", "-qm", file); };
     commit("docs/unwatched-note.txt");
     const unwatched = run(base);
@@ -363,6 +367,15 @@ test("#1477: every macOS leg a push skips runs in the train, and comes back to t
   for (const leg of table) {
     const id = `${leg.workflow}:${leg.key}`;
     assert.equal(legRuns(leg, "push"), false, `${id}: the workflow's own push run skips it`);
+    const shared = SHARED_MAC_LEGS[stem(leg.workflow) + ":" + leg.key];
+    if (shared) {
+      assert.ok(jobs(train).get(shared.job).text.includes(`- name: ${shared.step}\n`), id);
+      if (leg.trainLinux) {
+        for (const event of ["push", "workflow_dispatch"]) assert.equal(legRuns(leg, event, { ref: TRAIN_REF }), false, id);
+        assert.ok(train.includes(`    uses: ./${leg.workflow}\n`), `${id}: the train calls its Linux jobs`);
+      } else assert.ok(!train.includes(`    uses: ./${leg.workflow}\n`), `${id}: the shared job runs its only check`);
+      continue;
+    }
     assert.ok(legRuns(leg, "push", { ref: TRAIN_REF }), `${id}: the train (event push) runs it`);
     assert.ok(legRuns(leg, "workflow_dispatch", { ref: TRAIN_REF }), `${id}: a dispatched train runs it`);
     assert.ok(train.includes(`    uses: ./${leg.workflow}\n`), `${id}: the train calls its workflow`);
@@ -371,10 +384,12 @@ test("#1477: every macOS leg a push skips runs in the train, and comes back to t
     const id = `${leg.workflow}:${leg.key}`;
     assert.equal(legRuns(leg, "push"), false, `${id}: the workflow's own push run skips it`);
     assert.ok(jobs(readFileSync(join(root, leg.workflow), "utf8")).get(leg.key).ifExpr.endsWith(` && ${TRAIN_OWN_SKIP} }}`), `${id}: guard`);
-    assert.match(train, new RegExp(`\\n  ${leg.key}:\\n    name: ${leg.job.split(" / ")[0]}\\n(?:    .*\\n)*?      task: ${leg.key}\\n`), `${id}: the train runs the same task`);
+    const shared = SHARED_MAC_LEGS[leg.key];
+    if (shared) assert.ok(jobs(train).get(shared.job).text.includes(`- name: ${shared.step}\n`), id);
+    else assert.match(train, new RegExp(`\\n  ${leg.key}:\\n    name: ${leg.job.split(" / ")[0]}\\n(?:    .*\\n)*?      task: ${leg.key}\\n`), `${id}: the train runs the same task`);
   }
   // D890: transport and sequences skip a pull_request, and run in a merge group and on dispatch as before.
-  for (const leg of TRAIN_OWN_LEGS.filter((l) => l.pr)) {
+  for (const leg of TRAIN_OWN_LEGS.filter((l) => SHARED_MAC_LEGS[l.key])) {
     assert.equal(legRuns(leg, "pull_request"), false, `${leg.key}: a pull request never starts the macOS leg`);
     for (const ev of ["merge_group", "workflow_dispatch"]) assert.ok(legRuns(leg, ev), `${leg.key}: ${ev} still runs it`);
   }

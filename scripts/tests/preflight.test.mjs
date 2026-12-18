@@ -2,13 +2,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { createServer, connect } from "node:net";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { GO_TEST_FLAGS, WEBKIT_CAP, NOTICE_INPUTS, NOTICE_GO_FAILURE, stepSkip, prBodyFile, prFormatReport, freePort, goAffectedDirs, goPackageLines, importedPaths, relatedWebkitSpecs, runGrouped, selectChecks, teProtoDiffMode, withSnapshot } from "../preflight.mjs";
+import { ROUTE_CAP, localRouteContracts, GO_TEST_FLAGS, WEBKIT_CAP, NOTICE_INPUTS, NOTICE_GO_FAILURE, stepSkip, prBodyFile, prFormatReport, freePort, goAffectedDirs, goPackageLines, importedPaths, relatedWebkitSpecs, runGrouped, selectChecks, teProtoDiffMode, withSnapshot, runBodyCheck } from "../preflight.mjs";
+import { routeContracts } from "../merge-gates/route-contracts.mjs";
 
 const names = (c) => c.map((x) => x.name);
 const A = "desktop/tests/cockpit/unit/host-strings.test.mjs";
@@ -28,11 +29,11 @@ test("importedPaths resolves static, dynamic and URL references", () => {
 test("cockpit changes add the language audit and tests that import or share a name with the changed file", () => {
   const cockpitTests = {
     [A]: [],
-    "desktop/tests/cockpit/unit/calendar.test.mjs": ["desktop/cockpit/src/calendar.ts"],
-    "desktop/tests/cockpit/unit/other.test.mjs": ["desktop/cockpit/src/other.ts"],
+    "desktop/tests/cockpit/unit/calendar.test.mjs": ["desktop/cockpit/study/calendar.js"],
+    "desktop/tests/cockpit/unit/other.test.mjs": ["desktop/cockpit/study/other.js"],
     "desktop/tests/cockpit/unit/credits-format.test.mjs": [],
   };
-  const c = selectChecks({ changed: ["desktop/cockpit/src/calendar.ts", "desktop/cockpit/src/credits-format.ts"], cockpitTests });
+  const c = selectChecks({ changed: ["desktop/cockpit/study/calendar.js", "desktop/cockpit/study/credits-format.js"], cockpitTests });
   const audit = c.findIndex((x) => x.name === "cockpit language audit");
   assert.deepEqual(c[audit].args, ["--test", A]);
   assert.deepEqual(c[audit + 1].args, ["--test", "desktop/tests/cockpit/unit/calendar.test.mjs", "desktop/tests/cockpit/unit/credits-format.test.mjs"]);
@@ -65,13 +66,19 @@ const real = {
   [`${U}lcd-tap-no-trial.test.mjs`]: importedPaths(`${U}lcd-tap-no-trial.test.mjs`, "import '../../../cockpit/study/rocket-r1/strings/mfd.js';\nimport node from 'node:test';"),
   [`${U}unrelated.test.mjs`]: importedPaths(`${U}unrelated.test.mjs`, "import '../../../cockpit/.tmp/compiled/src/members.js';"),
 };
-const unitArgs = (c) => c.find((x) => x.name === "cockpit unit tests for changed files")?.args.slice(1);
+const unitArgs = (c) => c.find((x) => x.name.startsWith("cockpit unit tests"))?.args.slice(1);
 
 test("compiled imports map back to TypeScript and side-effect imports count", () => {
-  const a = selectChecks({ changed: ["desktop/cockpit/src/prototype-data-adapter.ts"], cockpitTests: real });
-  assert.deepEqual(unitArgs(a), [`${U}window-freshness.test.mjs`]);
+  assert.ok(real[`${U}window-freshness.test.mjs`].includes("desktop/cockpit/src/prototype-data-adapter.ts"));
   const b = selectChecks({ changed: ["desktop/cockpit/study/rocket-r1/strings/mfd.js"], cockpitTests: real });
   assert.deepEqual(unitArgs(b), [`${U}lcd-tap-no-trial.test.mjs`]);
+});
+
+test("a change under desktop/cockpit/src runs the whole unit suite, not only the tests that import it", () => {
+  const c = selectChecks({ changed: ["desktop/cockpit/src/prototype-data-adapter.ts"], cockpitTests: { ...real, [A]: [] } });
+  // bundle.test.mjs-style guards read every source file and import nothing: only the whole suite sees them.
+  assert.deepEqual(unitArgs(c), [`${U}lcd-tap-no-trial.test.mjs`, `${U}unrelated.test.mjs`, `${U}window-freshness.test.mjs`]);
+  assert.ok(!unitArgs(c).includes(A), "the language audit already has its own step");
 });
 
 test("selected cockpit tests are preceded by a clean rebuild from this commit's TypeScript", () => {
@@ -152,6 +159,12 @@ test("cockpit changes run the related WebKit specs one file at a time after an o
   assert.ok(c.findIndex((x) => x.name === "cockpit official build") < c.findIndex((x) => x.name === "webkit spec"));
   assert.ok(c.filter((x) => x.name === "webkit spec").every((x) => x.cwd === "desktop/cockpit" && x.args.length === 5));
   assert.ok(!names(selectChecks({ changed: ["README.md"], browserSpecs: specs })).includes("webkit spec"));
+});
+
+test("--all-webkit asks for every non-frozen browser spec, unrelated ones included", () => {
+  const c = selectChecks({ changed: ["README.md"], browserSpecs: specs, rocketSpecs: ["c-hud.spec.mjs"], allWebkit: true });
+  assert.deepEqual(webkitArgs(c), ["browser/c-forecast\\.spec\\.mjs$", "browser/c-other\\.spec\\.mjs$", "browser/calendar-plugin\\.spec\\.mjs$"]);
+  assert.ok(!c.some((x) => x.name === "webkit" && x.kind === "note"));
 });
 
 test("D700: frozen rocket specs never gate local preflight", () => {
@@ -241,6 +254,18 @@ test("the snapshot is removed when a check throws", () => {
     let snapDir;
     assert.throws(() => withSnapshot(dir, a, (snap) => { snapDir = snap; throw new Error("boom"); }), /boom/);
     assert.equal(existsSync(snapDir), false);
+    assert.ok(!g("worktree", "list").includes("/preflight/snap-"));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("the PR-body gate runs main's copy of its code and tables, not the branch's own", async () => {
+  const { dir, g } = tmpRepo();
+  try {
+    const gate = (who) => { mkdirSync(join(dir, "scripts"), { recursive: true }); writeFileSync(join(dir, "scripts/check-pr-body.mjs"), `console.log("${who} " + process.argv.slice(2).join(" "));\n`); g("add", "."); g("commit", "-qm", who); };
+    gate("main"); gate("branch"); // the branch edits the gate (as a PR adding its own reference-map entry would)
+    const r = await runBodyCheck(dir, "HEAD~1", ["scripts/check-pr-body.mjs", "--body-file", "b.md"], process.env);
+    assert.equal(r.status, 0);
+    assert.equal(r.stdout.trim(), "main --body-file b.md");
     assert.ok(!g("worktree", "list").includes("/preflight/snap-"));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
@@ -366,4 +391,99 @@ test("the TE prototype diff mode comes from a flag or TE_PROTO_DIFF", () => {
   assert.equal(teProtoDiffMode([], { TE_PROTO_DIFF: "1" }), "report");
   assert.equal(teProtoDiffMode([], { TE_PROTO_DIFF: "strict" }), "strict");
   assert.equal(teProtoDiffMode([], { TE_PROTO_DIFF: "0" }), false);
+});
+
+const routeSteps = (changed, goAvailable = true) => selectChecks({ changed, goAvailable }).filter((c) => c.name.startsWith("reader route contract"));
+
+test("one changed route file runs that route's contract only", () => {
+  for (const path of ["cli/internal/quota/grok.go", "cli/internal/quota/grok_test.go"]) {
+    const steps = routeSteps([path]);
+    assert.deepEqual(steps.map(({ name, kind, mustPass }) => [name, kind, mustPass]),
+      [["reader route contract grok.saved_login", "run", "TestGrokSingleReadIncludedWalletAndReadOnlyCredential"]]);
+    assert.deepEqual(steps[0].args, ["test", "-json", "-count=1", "-run", "^TestGrokSingleReadIncludedWalletAndReadOnlyCredential$", "./internal/quota"]);
+  }
+  // A replay fixture selects its own subtest; a ZCode route adds the differential replay.
+  const zcode = routeSteps(["cli/internal/quota/testdata/replay/zcode.signin/b8-owner-6-zcode-flap.json"]);
+  assert.deepEqual(zcode.map(({ mustPass }) => mustPass), ["TestD507RouteReplays/zcode.signin", "TestD702ZCodeDifferential/zcode.signin"]);
+  assert.equal(zcode[0].args[4], "^TestD507RouteReplays$/^zcode\\.signin$");
+  assert.equal(routeSteps(["cli/internal/quota/grok.go"], false)[0].skipped, true);
+});
+
+test("a changed shared file leaves its route contracts to CI with their number", () => {
+  const all = routeContracts.length;
+  for (const path of ["cli/internal/rows/build.go", "cli/internal/quota/production.go", "cli/go.mod"]) {
+    const steps = routeSteps([path]);
+    assert.deepEqual(steps.map(({ kind, skipped }) => [kind, skipped]), [["note", undefined]], path);
+    assert.match(steps[0].note, new RegExp(`CI will run ${all} affected route contract`));
+  }
+  // The route that also changed its own file still runs here.
+  const mixed = routeSteps(["cli/internal/rows/build.go", "cli/internal/quota/grok.go"]);
+  assert.deepEqual(mixed.map(({ kind }) => kind), ["run", "note"]);
+  assert.match(mixed[1].note, new RegExp(`CI will run ${all - 1} affected`));
+});
+
+test("more than three changed routes run three here and count the rest for CI", () => {
+  const changed = ["grok", "kiro", "copilot", "gemini", "cursor"].map((n) => `cli/internal/quota/${n}.go`);
+  const { run, ci } = localRouteContracts(changed);
+  assert.equal(run.length, ROUTE_CAP);
+  assert.equal(ci, 2);
+  const steps = routeSteps(changed);
+  assert.deepEqual(steps.map(({ kind }) => kind), ["run", "run", "run", "note"]);
+  assert.match(steps[3].note, /CI will run 2 affected/);
+  assert.deepEqual(routeSteps(["docs/readers/zai.md"]), []);
+});
+
+// A throwaway repository holding preflight, its gates, the registry and every registered input. `go` is a stand-in that
+// passes whichever test is asked for, as the real replay does while another case of the route is left.
+function routeRepo(t) {
+  const dir = mkdtempSync(join(tmpdir(), "preflight-inputs-"));
+  const bin = mkdtempSync(join(tmpdir(), "fakego-"));
+  t.after(() => { for (const d of [dir, bin]) rmSync(d, { recursive: true, force: true }); });
+  const source = fileURLToPath(new URL("../../", import.meta.url));
+  const copy = (path) => { mkdirSync(dirname(join(dir, path)), { recursive: true }); cpSync(join(source, path), join(dir, path), { recursive: true }); };
+  for (const path of ["scripts/preflight.mjs", "scripts/merge-gates", "scripts/ci-ok", "cli/internal/quota/routes.registry.json", "cli/go.mod",
+    ...new Set(routeContracts.flatMap(({ inputs }) => inputs))]) copy(path);
+  for (const stub of ["scripts/check-source-policy.mjs", "scripts/changelog.mjs", "scripts/third-party-notices.py"]) writeFileSync(join(dir, stub), "");
+  writeFileSync(join(bin, "go"), `#!/usr/bin/env node
+const a = process.argv.slice(2);
+if (a[0] === "test") console.log(JSON.stringify({ Action: "pass", Test: a[a.indexOf("-run") + 1].replace(/[\\\\^$]/g, "") }));
+`);
+  chmodSync(join(bin, "go"), 0o755);
+  const env = { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}` };
+  delete env.PR_BODY_FILE;
+  const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd: dir, encoding: "utf8" });
+  git("init", "-q");
+  git("add", "-A");
+  git("commit", "-qm", "base");
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  const preflight = () => spawnSync(process.execPath, ["scripts/preflight.mjs"], { cwd: dir, env, encoding: "utf8" });
+  return { dir, git, preflight };
+}
+
+const replayFixture = (route) => route.inputs.find((path) => path.includes("/testdata/replay/"));
+const replayRoute = routeContracts.find((route) => route.inputs.filter((path) => path.includes("/testdata/replay/")).length > 1);
+
+for (const [how, change] of [
+  ["deleted", (git, path) => git("rm", "-q", path)],
+  ["renamed", (git, path) => git("mv", path, `${path}.moved`)],
+]) {
+  test(`preflight fails when a registered route fixture is ${how}, though the replay still passes`, (t) => {
+    const { git, preflight } = routeRepo(t);
+    const path = replayFixture(replayRoute);
+    change(git, path);
+    git("commit", "-qm", how);
+    const r = preflight();
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stdout, /FAIL  reader route inputs:/);
+    assert.ok(r.stdout.includes(`${replayRoute.id}: missing replay input ${path}`), r.stdout);
+  });
+}
+
+test("preflight passes a changed registered route fixture", (t) => {
+  const { dir, git, preflight } = routeRepo(t);
+  writeFileSync(join(dir, replayFixture(replayRoute)), "\n", { flag: "a" });
+  git("commit", "-qam", "edit");
+  const r = preflight();
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /PASS  reader route inputs:/);
 });

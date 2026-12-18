@@ -92,7 +92,7 @@ import ModelPlanWire
         let view = try entry.makeFirstRunView(language: .english)
         let line = try XCTUnwrap(find("scope.firstRun.import", in: view) as? NSTextField)
         XCTAssertEqual(line.stringValue, FirstRunCopy.smallPrint.english, "FR-9-11: the three small-print paragraphs are one")
-        XCTAssertTrue(line.stringValue.contains("up to 30 days"))
+        XCTAssertFalse(line.stringValue.contains("30 days"), "an older engine supplied no first-run import disclosure")
         XCTAssertNil(find("settings.historyImport.start", in: view), "no extra dialog or control on the consent page")
         entry.endFirstRunPresentation()
         let commands = Commands(); let model = HistoryImportModel(commands: commands)

@@ -16,7 +16,20 @@
           }
         }
       ],
-      "otherModels": 1
+      "otherModels": 1,
+      "liveModels": [
+        {
+          "model": "synthetic",
+          "modelDisplay": "synthetic",
+          "tokens": 1,
+          "current": {
+            "effort": "synthetic",
+            "basis": "synthetic",
+            "source": "synthetic",
+            "observedAt": "2026-10-29T12:00:00.123456789Z"
+          }
+        }
+      ]
     }
   ],
   "recent7d": [
@@ -35,7 +48,20 @@
           }
         }
       ],
-      "otherModels": 1
+      "otherModels": 1,
+      "liveModels": [
+        {
+          "model": "synthetic",
+          "modelDisplay": "synthetic",
+          "tokens": 1,
+          "current": {
+            "effort": "synthetic",
+            "basis": "synthetic",
+            "source": "synthetic",
+            "observedAt": "2026-10-29T12:00:00.123456789Z"
+          }
+        }
+      ]
     }
   ],
   "recent30d": [
@@ -54,13 +80,30 @@
           }
         }
       ],
-      "otherModels": 1
+      "otherModels": 1,
+      "liveModels": [
+        {
+          "model": "synthetic",
+          "modelDisplay": "synthetic",
+          "tokens": 1,
+          "current": {
+            "effort": "synthetic",
+            "basis": "synthetic",
+            "source": "synthetic",
+            "observedAt": "2026-10-29T12:00:00.123456789Z"
+          }
+        }
+      ]
     }
   ],
   "ladders": [
     {
       "model": "synthetic",
       "current": "synthetic",
+      "baseline": {
+        "effort": "synthetic",
+        "basis": "synthetic"
+      },
       "efforts": [
         "synthetic"
       ],
@@ -71,6 +114,37 @@
           "abilityTarget": 42.5,
           "abilityDelta": 42.5,
           "abilityRelative": 42.5,
+          "abilityRatio": 42.5,
+          "abilityPercent": 1,
+          "costCurrent": 42.5,
+          "costTarget": 42.5,
+          "costRatio": 42.5,
+          "timeCurrent": 42.5,
+          "timeTarget": 42.5,
+          "speedRatio": 42.5
+        }
+      ]
+    }
+  ],
+  "fallbackLadders": [
+    {
+      "model": "synthetic",
+      "current": "synthetic",
+      "baseline": {
+        "effort": "synthetic",
+        "basis": "synthetic"
+      },
+      "efforts": [
+        "synthetic"
+      ],
+      "targets": [
+        {
+          "effort": "synthetic",
+          "abilityBaseline": 42.5,
+          "abilityTarget": 42.5,
+          "abilityDelta": 42.5,
+          "abilityRelative": 42.5,
+          "abilityRatio": 42.5,
           "abilityPercent": 1,
           "costCurrent": 42.5,
           "costTarget": 42.5,

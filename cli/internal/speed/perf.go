@@ -57,8 +57,11 @@ type PerfLedger struct {
 	titles            bool                                                   // while observing: project labels are on, so session titles are kept
 	subscription      string                                                 // while observing: the harness account's reference
 	subscriptionSince time.Time                                              // while observing: work started earlier does not take subscription (ZC-1)
+	zcodeAllows       func(time.Time, string) bool                           // current ZCode attribution gate
 	cleared           Cleared                                                // while observing: the clear boundaries (cleared.go)
 	zsplit            bool                                                   // saved ZCode /1 usage was normalised on load: the next write keeps it
+
+	recordedDeferredLink bool // this scan must commit its omission proofs together with its cursor
 }
 
 // ShedDay: the newest local day of which a size limit removed a row of source. The day's counts cannot tell: the rows
@@ -93,6 +96,8 @@ type Ingest struct {
 	// SubscriptionSince (ZCode, b11-owner-7 ZC-1): only a request that started at or after it takes
 	// Subscription; earlier work may be another account's and stays unbound. Zero binds all.
 	SubscriptionSince time.Time
+	// ZCodeAllows tests the recorded turn's start and storefront against the verified subscription.
+	ZCodeAllows func(time.Time, string) bool
 }
 
 // PerfSession is one harness session (a Claude Code transcript, a Codex thread), known only by a
@@ -125,6 +130,8 @@ type PerfSession struct {
 	FirstAt time.Time    `json:"firstAt"` // its first counted turn's start, to the minute
 	LastAt  time.Time    `json:"lastAt"`  // its newest sample's completion, to the minute
 	Days    []SessionDay `json:"days"`
+	// LastRequests: the newest request of each model (perf_session_request.go). Absent in an older ledger: nothing known.
+	LastRequests []SessionRequest `json:"lastRequests,omitempty"`
 }
 
 // bindZCodeSession (b11-owner-7, ZC-1b): ZCode's database has no account, so a session takes the
@@ -133,11 +140,11 @@ type PerfSession struct {
 // under two references, stays unbound and is shown under no account: its totals cannot be split.
 // A request read while no account is verified (no subscription) may be any account's, so it unbinds
 // its session (ruling 1641c). An unbound session, and its live record, never binds again.
-func (l *PerfLedger) bindZCodeSession(s *PerfSession, at time.Time, first bool) {
+func (l *PerfLedger) bindZCodeSession(s *PerfSession, at time.Time, first, unattributed bool) {
 	if s.Unbound {
 		return
 	}
-	if l.subscription == "" {
+	if l.subscription == "" || unattributed {
 		l.unbindZCodeSession(s)
 		return
 	}
@@ -146,10 +153,10 @@ func (l *PerfLedger) bindZCodeSession(s *PerfSession, at time.Time, first bool) 
 		earliest = at
 	}
 	switch {
-	case at.Before(l.subscriptionSince):
+	case l.zcodeAllows == nil && at.Before(l.subscriptionSince):
 		l.unbindZCodeSession(s) // before the cutoff the account is unknown: a bound session now spans it
 	case s.SubscriptionRef == "":
-		if !earliest.Before(l.subscriptionSince) {
+		if first || !earliest.Before(l.subscriptionSince) {
 			s.SubscriptionRef = l.subscription
 		}
 	case s.SubscriptionRef != l.subscription:
@@ -311,6 +318,7 @@ func observePerf(cache string, now time.Time, in Ingest, f func(*PerfLedger) boo
 		l.Files = map[string]Cursor{}
 	}
 	l.project, l.subscription, l.subscriptionSince, l.titles = projectorInfo(cache, labels), in.Subscription, in.SubscriptionSince, labels
+	l.zcodeAllows = in.ZCodeAllows
 	l.admission = consent.Capture()
 	l.cleared = LoadCleared(cache)
 	changed := false
@@ -330,6 +338,9 @@ func observePerf(cache string, now time.Time, in Ingest, f func(*PerfLedger) boo
 	roll := rollup(l.Rows, "") // before pruning, so days perf.json lets go are kept in daily-long.json
 	b := l.prune(now)
 	if b == nil {
+		if l.recordedDeferredLink {
+			return errors.New("performance ledger is full; OpenCode deferred requests will be retried")
+		}
 		// nothing fits under the load limit: keep the old file rather than write one the loader would refuse.
 		// Normalised ZCode usage still reaches the long ledger, which is not bound by that limit.
 		if l.zsplit {
@@ -511,7 +522,7 @@ func (l *PerfLedger) addSession(key, source string, t turn) {
 		s.FirstAt = start
 	}
 	if source == "zcode" {
-		l.bindZCodeSession(s, t.at, first)
+		l.bindZCodeSession(s, t.at, first, t.zcodeUnattributed)
 	} else if s.SubscriptionRef == "" {
 		s.SubscriptionRef = l.subscription
 	}
@@ -558,6 +569,7 @@ func (l *PerfLedger) addSession(key, source string, t turn) {
 		}
 		x.ObservedRequests++
 		x.ObservedOutputTokens += q.out
+		s.noteRequest(q)
 		if e := q.end.UTC().Truncate(time.Minute); e.After(s.LastAt) {
 			s.LastAt = e
 		}
@@ -705,6 +717,7 @@ func (l *PerfLedger) prune(now time.Time) []byte {
 				days = append(days, d)
 			}
 		}
+		x.LastRequests = slices.DeleteFunc(x.LastRequests, func(r SessionRequest) bool { return day(r.At) < from })
 		if x.Days = days; len(days) > 0 {
 			sessions = append(sessions, x)
 		}

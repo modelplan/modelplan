@@ -131,6 +131,7 @@
       ],
       "classes": {
         "app-integration": [
+          "CommunityCockpitEntryTests",
           "FindQuotaWidgetWindowTests",
           "HostVerifiedWindowAdapterTests",
           "ProductionApplicationFactoryTests",
@@ -287,6 +288,7 @@
           "SettingsPluginsRefreshTests",
           "StatusHelpMenuTests",
           "StatusItemLaunchTests",
+          "TEGlanceFinishTests",
           "TEGlanceMountTests",
           "TEGlanceWindowTests",
           "V05CardJourneyTests",
@@ -379,6 +381,7 @@
           "NightOnlyCockpitTests",
           "NormalEntryActivityTests",
           "SettingsPluginsRefreshTests",
+          "TEGlanceFinishTests",
           "TEGlanceMountTests"
         ]
       }
@@ -489,11 +492,12 @@
     {
       "area": "te-glance",
       "paths": [
-        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{TEGlanceWindow,TEGlanceGeometry}.swift",
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{TEGlanceWindow,TEGlanceGeometry,TEAppearanceRule}.swift",
         "desktop/native/ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/TEGlancePage.swift"
       ],
       "classes": {
         "app-integration": [
+          "TEGlanceFinishTests",
           "TEGlanceMountTests",
           "TEGlanceWindowTests"
         ]

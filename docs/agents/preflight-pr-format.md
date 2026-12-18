@@ -1,8 +1,10 @@
 # Preflight pr-format (D664)
 
-`node scripts/preflight.mjs` checks the PR body format before you push, with the merge gate's own code (`scripts/merge-gates/*.mjs`); no rule is copied.
+`node scripts/preflight.mjs` checks the PR body format before you push, with the merge gate's own code (`scripts/merge-gates/*.mjs`) read from `origin/main`, as the gate does, so a PR's own edit to a gate table does not pass it; no rule is copied.
 
 Local `go test -short` runs only in packages with changed Go files. `go vet` also checks their importers and checks all packages when `cli/go.mod` or `cli/go.sum` changes. Local WebKit runs up to three specs that changed or import a changed module, one at a time, with changed specs first. The `CI will run` note names other related specs. GitHub Actions runs the full Go checks and WebKit suite for PRs in scope, including drafts.
+
+Preflight checks that the registered inputs of every affected route exist, with the hosted runner's own check (`route-contracts.mjs --inputs-only`, no Go needed). A reader route contract runs locally only when a file of that route changed (its reader, fixtures or own test), at most three routes, in registry order. Contracts affected through shared files, and routes past the cap, are not run here; a `CI will run` note gives their number. The `ci` workflow runs every affected contract, and `node scripts/merge-gates/route-contracts.mjs --base origin/main` runs them all by hand.
 
 ## Supplying the body draft
 
