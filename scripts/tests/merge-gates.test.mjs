@@ -1691,7 +1691,7 @@ test("queue-scope sees every changed path, whatever Git would quote", () => {
   const desktop = readFileSync(join(root, ".github/workflows/desktop.yml"), "utf8");
   const paths = /^\s+QUEUE_PATHS: (.+)$/m.exec(desktop)[1];
   // The shipped comparison function (D508: fail closed), then a call to it.
-  const command = /\n {10}paths_changed\(\) \{[\s\S]*?\n {10}\}/.exec(desktop)[0] + '\nqueue_paths_changed() { paths_changed "$BASE"; }\nqueue_paths_changed';
+  const command = /\n {10}paths_changed\(\) \{[\s\S]*?\n {10}\}/.exec(desktop)[0] + '\npaths_changed "$BASE" "$QUEUE_PATHS"';
   const scoped = (name) => {
     const dir = mkdtempSync(join(tmpdir(), "queue-scope-"));
     try {
