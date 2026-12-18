@@ -234,12 +234,12 @@ func TestDoctorReadersIdentifiersNeverReachAnyField(t *testing.T) {
 								t.Fatal("unreviewed cause", row)
 							}
 						case "routes":
-							if row["provider"] != "zai" {
+							if row["provider"] != "zai" && row["provider"] != "opencodego" {
 								t.Fatal("unexpected route facts", row)
 							}
 							for _, item := range value.([]any) {
 								fact := item.(map[string]any)
-								if len(fact) != 6 || !regexp.MustCompile(`^(pasted-key|saved-login|history)$`).MatchString(fact["route"].(string)) || !regexp.MustCompile(`^zai\.(account_usage\.(api_key|saved_login)|local_history)$`).MatchString(fact["scope"].(string)) || !regexp.MustCompile(`^(unset|granted|denied|outdated)$`).MatchString(fact["consent"].(string)) || !regexp.MustCompile(`^(present|absent|unknown)$`).MatchString(fact["presence"].(string)) || !regexp.MustCompile(`^(privacy_off|privacy_passive|cleanup_pending|consent_denied|consent_outdated|consent_required|not_detected|ready|native_off|not_selected|file_unreadable|keychain_required|history_off|last_login_expired)$`).MatchString(fact["reason"].(string)) {
+								if len(fact) != 6 || !regexp.MustCompile(`^(pasted-key|saved-login|history|api-key|stored-key)$`).MatchString(fact["route"].(string)) || !regexp.MustCompile(`^(zai|opencodego)\.(account_usage\.(api_key|saved_login|opencode_store)|local_history)$`).MatchString(fact["scope"].(string)) || !regexp.MustCompile(`^(unset|granted|denied|outdated)$`).MatchString(fact["consent"].(string)) || !regexp.MustCompile(`^(present|absent|unknown)$`).MatchString(fact["presence"].(string)) || !regexp.MustCompile(`^(privacy_off|privacy_passive|cleanup_pending|consent_denied|consent_outdated|consent_required|not_detected|ready|native_off|not_selected|file_unreadable|keychain_required|history_off|last_login_expired)$`).MatchString(fact["reason"].(string)) {
 									t.Fatal("unreviewed route diagnostic", fact)
 								}
 								if _, ok := fact["admitted"].(bool); !ok {

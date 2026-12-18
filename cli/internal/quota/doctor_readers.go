@@ -78,7 +78,8 @@ func diagnosticCause(state string) string {
 	case "reading_lost", "refresh_deferred", "not_read", "denied", "consent_required",
 		"privacy_blocked", "not_detected", "rate_limited", "login_expired", "confirmation_needed",
 		"partial", "no_key", "update_required", "catalogue_off", "not_admitted", "policy_pending",
-		"config_unavailable", "no_provider_file", "cache_unavailable", "scope_not_decided":
+		"config_unavailable", "no_provider_file", "cache_unavailable", "scope_not_decided",
+		"native_off", "privacy_off", "privacy_passive", "consent_denied", "consent_outdated":
 		return code
 	default:
 		return "other"
@@ -282,6 +283,9 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 			admitted = false
 		}
 		row := ReaderDiagnostic{Provider: id, Detected: yesNo(presence[id]), Consent: diagnosticConsent(policy, id, class), Admitted: yesNo(admitted), Last: "unknown", State: "unavailable:not_admitted", Beta: n.Managed != nil || id == "copilot" || id == "antigravity" || (id == "zai" && g.ConfigSource != nil)}
+		if id == "opencodego" {
+			row.Routes = OpenCodeGoRouteDiagnostics(p)
+		}
 		var zaiSource string
 		if id == "zai" {
 			row.ZCodeLogin = p.ZCodeLoginRoute
@@ -299,6 +303,9 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 			row.State = diagnosticBlocked(x.Blocked)
 			if row.Consent == "denied" {
 				row.State = "unavailable:denied"
+			}
+			if id == "opencodego" {
+				row.State = openCodeGoDiagnosticBlocked(p, x.Blocked, row.Routes)
 			}
 			if selectionErr != nil {
 				row.State = "unavailable:config_unavailable"

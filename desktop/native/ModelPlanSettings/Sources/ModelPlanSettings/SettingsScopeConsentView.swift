@@ -190,6 +190,8 @@ import ModelPlanWire
         switch fact.route {
         case "pasted-key": title = .init("Pasted API key", "手动输入的 API 密钥")
         case "saved-login": title = .init("ZCode saved sign-in", "ZCode 已保存的登录")
+        case "api-key": title = .init("OpenCode Go API key", "OpenCode Go API 密钥")
+        case "stored-key": title = .init("OpenCode stored key", "OpenCode 已保存的密钥")
         case "history": title = .init("Local history", "本机历史")
         default: title = .init("Reading path", "读取路径")
         }
@@ -611,6 +613,13 @@ import ModelPlanWire
             } else if !settings {
                 line(Self.firstRunKeyLine, id: prefix + "keylater." + id)
             }
+        }
+        if settings, tool.detected, controller.openCodeAPIKeyOffer(forTool: id) != nil {
+            let allow = synchronousButton(.init("Allow API key reading…", "允许读取 API 密钥…"),
+                id: prefix + "apiKey.allow." + id, enabled: controller.canMutate) { [weak self] in
+                    self?.controller.requestOpenCodeAPIKey(forTool: id)
+                }
+            column.addArrangedSubview(allow)
         }
         // D529: a row that cannot read for want of a key, while OpenCode's own store has one, offers to read it (once).
         if settings, tool.detected, controller.openCodeStoredKeyOffer(forTool: id) != nil {

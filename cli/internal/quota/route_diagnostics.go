@@ -117,3 +117,98 @@ func ZCodeRouteDiagnostics(p Paths) []ReaderRouteDiagnostic {
 	}
 	return []ReaderRouteDiagnostic{key, login, history}
 }
+
+// OpenCodeGoRouteDiagnostics projects the existing source priority and scoped
+// permission results. The store probe is the existing presence-only detector;
+// no credential values are read from OpenCode here.
+func OpenCodeGoRouteDiagnostics(p Paths) []ReaderRouteDiagnostic {
+	admission := admissionFor(p)
+	state, mode := admission.State(), admission.Mode()
+	keyScope, storeScope := consent.ScopeOpenCodeGoAccountUsageAPIKey, consent.ScopeOpenCodeGoAccountUsageOpenCodeStore
+	keyEnv := openCodeGoKeyEnv(p)
+	keyPresent := ManualKeyPresent(p.Cache, "opencodego")
+	if openCodeGoKeyScopeAllowed(state, mode) {
+		keyPresent = keyPresent || os.Getenv(keyEnv) != ""
+	} else if keyEnv == opencodegoReader.KeyEnv {
+		keyPresent = keyPresent || detect.Local().OpenCodeKeySet
+	}
+	key := routeDiagnostic(admission, "api-key", keyScope, keyPresent)
+	if !keyPresent && !openCodeGoKeyScopeAllowed(state, mode) {
+		key.Presence = "unknown"
+	}
+	store := routeDiagnostic(admission, "stored-key", storeScope, openCodeGoStorePresent())
+	if mode == consent.Passive && store.Consent != "denied" {
+		store.Admitted, store.Reason = false, "privacy_passive"
+	}
+	source := openCodeGoSource(p, keyEnv)
+	selected := false
+	if selections, err := Selections(p); err == nil {
+		for _, selection := range selections {
+			if selection.Provider == "opencodego" && selection.Backend == BackendNative && selection.Blocked == "" {
+				selected = true
+			}
+		}
+	}
+	for _, fact := range []*ReaderRouteDiagnostic{&key, &store} {
+		switch {
+		case nativeOff():
+			fact.Admitted, fact.Reason = false, "native_off"
+		case mode == consent.Off:
+			fact.Admitted, fact.Reason = false, "privacy_off"
+		case selected && fact.Presence == "present" && ((fact.Route == "api-key" && (source == openCodeGoFromManual || source == openCodeGoFromEnv)) || (fact.Route == "stored-key" && source == openCodeGoFromStore)):
+			fact.Admitted, fact.Reason = true, "ready"
+		case fact.Admitted:
+			fact.Admitted, fact.Reason = false, "not_selected"
+		}
+	}
+	// OpenCode history has its own permission. A database's metadata says only
+	// whether a potential local history source exists, never whether it has usage.
+	home, _ := os.UserHomeDir()
+	present := false
+	if home != "" && state.AllowsScope(consent.ScopeOpenCodeGoLocalHistory, mode) {
+		info, err := os.Lstat(speed.OpenCodeDB(home))
+		present = err == nil && info.Mode().IsRegular()
+	}
+	history := routeDiagnostic(admission, "history", consent.ScopeOpenCodeGoLocalHistory, present)
+	if !state.AllowsScope(consent.ScopeOpenCodeGoLocalHistory, mode) {
+		history.Presence = "unknown"
+	}
+	if history.Admitted && os.Getenv("MODELPLAN_HISTORY") == "off" {
+		history.Admitted, history.Reason = false, "history_off"
+	}
+	return []ReaderRouteDiagnostic{key, store, history}
+}
+
+func openCodeGoDiagnosticBlocked(p Paths, blocked string, routes []ReaderRouteDiagnostic) string {
+	// Selections can overwrite native-off with the generic consent veto. The
+	// actual native switch still wins, without changing admission or priority.
+	if nativeOff() {
+		return "unavailable:native_off"
+	}
+	if admissionFor(p).Mode() == consent.Off {
+		return "unavailable:privacy_off"
+	}
+	if blocked != "reader-consent-or-privacy" && blocked != "no-key" && blocked != "" {
+		return diagnosticBlocked(blocked)
+	}
+	for _, route := range routes[:2] {
+		if route.Presence == "present" && route.Reason == "consent_required" {
+			return "unavailable:consent_required"
+		}
+		if route.Presence == "present" && route.Reason == "privacy_passive" {
+			return "unavailable:privacy_passive"
+		}
+	}
+	if blocked == "reader-consent-or-privacy" || blocked == "" {
+		for _, route := range routes[:2] {
+			if route.Reason == "consent_outdated" {
+				return "unavailable:consent_outdated"
+			}
+		}
+		if routes[0].Reason == "consent_denied" && routes[1].Reason == "consent_denied" {
+			return "unavailable:consent_denied"
+		}
+		return "unavailable:consent_required"
+	}
+	return diagnosticBlocked(blocked)
+}

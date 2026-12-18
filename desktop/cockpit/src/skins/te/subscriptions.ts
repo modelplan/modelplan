@@ -6,8 +6,10 @@ import { escapeHTML as html } from './tape.js';
 
 type Locale = keyof typeof teSubscriptionWords;
 const routes = ['local', 'key'] as const;
-const confirmations = { history: 'confirmHistory', revoke: 'confirmRevoke', remove: 'confirmRemove' } as const;
-const actions = ['allow', 'key', 'retry', 'permissions', 'update', 'history', 'revoke', 'remove', 'dismiss', 'restore'] as const;
+const confirmations = { history: 'confirmHistory', revoke: 'confirmRevoke', remove: 'confirmRemove',
+  'key-consent': 'confirmKeyConsent', 'store-consent': 'confirmStoreConsent', 'store-decline': 'confirmStoreDecline' } as const;
+const confirmAction = (action: keyof typeof confirmations) => action === 'revoke' || action === 'remove' ? 'confirm' : 'confirm-' + action;
+const actions = ['allow', 'key', 'retry', 'permissions', 'update', 'history', 'revoke', 'remove', 'dismiss', 'restore', 'key-consent', 'store-consent', 'store-decline'] as const;
 const states = ['reading', 'waiting', 'failed', 'signed-out', 'not-found'] as const;
 type Route = typeof routes[number];
 type Action = typeof actions[number];
@@ -125,10 +127,10 @@ export function subscriptionPanel(post: (message: string) => void) {
           ${(tool.routeFacts ?? []).map(fact => definition(words.reads, fact)).join('')}
           ${pending?.id === tool.id && pending.action === 'history' ? definition(words.historySource,
             (tool.tool ?? tool.id) === 'zai' ? words.historyDetails + ' (~/.zcode/cli/db/db.sqlite)' : words.historyDetails) : ''}</dl>
-          <div class="te-sub-disclosure-actions">${tool.actions.filter(action => action === 'history' || action === 'revoke' || action === 'remove' || action === 'dismiss' ||
+          <div class="te-sub-disclosure-actions">${tool.actions.filter(action => Object.hasOwn(confirmations, action) || action === 'dismiss' ||
             (action === 'key' && primary !== 'key')).map(action => {
-              if ((action === 'history' || action === 'revoke' || action === 'remove') && pending?.id === tool.id && pending.action === action) {
-                return button(words[confirmations[action]], action === 'history' ? 'confirm-history' : 'confirm', tool.id, 'te-sub-outline');
+              if (Object.hasOwn(confirmations, action) && pending?.id === tool.id && pending.action === action) {
+                return button(words[confirmations[action as keyof typeof confirmations]], confirmAction(action as keyof typeof confirmations), tool.id, 'te-sub-outline');
               }
               return button(words[action], action, tool.id, 'te-sub-outline');
             }).join('')}</div></div>` : '';
@@ -179,7 +181,10 @@ export function subscriptionPanel(post: (message: string) => void) {
         return;
       case 'confirm':
       case 'confirm-history':
-        if (pending?.id === id && (action === 'confirm-history') === (pending.action === 'history')) send(id, action);
+      case 'confirm-key-consent':
+      case 'confirm-store-consent':
+      case 'confirm-store-decline':
+        if (pending?.id === id && action === confirmAction(pending.action)) send(id, action);
         return;
       default: if (tool?.actions.includes(action as Action)) send(id, action);
       }
