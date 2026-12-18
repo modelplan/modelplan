@@ -67,7 +67,8 @@ test("#2130: pooled callers retain hosted fallbacks and native-headless adds onl
     const caller = code(jobLines(workflow, job));
     const picker = code(jobLines(workflow, "nongui-pool"));
     assert.match(picker, /github\.event_name == 'push'.*github\.event_name == 'workflow_dispatch'/);
-    assert.doesNotMatch(picker, /merge_group|pull_request/);
+    assert.doesNotMatch(picker, /merge_group/);
+    assert.match(picker, /github\.event_name != 'pull_request'/);
     assert.match(caller, /outputs\.attempt == github\.run_attempt && 'macos-latest' \|\| 'macos-15'/);
   }
   const picker = code(jobLines("nongui-pool.yml", "pick"));

@@ -97,7 +97,7 @@ jobs:
       os: ubuntu-latest
 
   nongui-pool:
-    if: ${{ (github.event_name == 'push' && vars.MAIN_TRAIN != 'on') || (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/')) }}
+    if: ${{ github.event_name != 'pull_request' && ((github.event_name == 'push' && vars.MAIN_TRAIN != 'on') || (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/'))) }}
     permissions:
       contents: read
       actions: read

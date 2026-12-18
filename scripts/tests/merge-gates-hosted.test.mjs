@@ -509,8 +509,10 @@ const TRUSTED_USES = /^modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.y
 const eventsOf = (doc) => { const on = doc?.on; return typeof on === "string" ? [on] : Array.isArray(on) ? on : Object.keys(on ?? {}); };
 const LITERAL_LINUX = /^ubuntu-[\w.-]+$/;
 // Jobs with an expression or a reusable workflow that start only on Linux (or the CI pool), never on a Mac; one reason each.
-// Empty today: every job in the real workflows is a literal Linux label, a trusted-mac.yml call on ubuntu-latest, skips pull requests, or is a PR_MAC_EXCEPTIONS entry.
-const PR_LINUX_EXPRESSION_JOBS = [];
+const PR_LINUX_EXPRESSION_JOBS = [{
+  workflow: ".github/workflows/desktop.yml", key: "nongui-pool",
+  why: "the reusable selector reads Actions jobs on Ubuntu without running a Mac check",
+}];
 export function unlistedPrJobs(files, macListed = Hs.PR_MAC_EXCEPTIONS, linuxListed = PR_LINUX_EXPRESSION_JOBS) {
   const out = [];
   for (const path of [...files.keys()].sort()) {
@@ -541,7 +543,14 @@ test("D890: a job a pull_request can start on a Mac is skipped, Linux, or on a c
     assert.ok(needed.has(e.workflow + ":" + e.key), e.workflow + ":" + e.key + " no longer needs listing: drop it");
     assert.ok(e.why.length > 20, e.key + ": reason");
   }
-  for (const e of PR_LINUX_EXPRESSION_JOBS) assert.ok(!Hs.PR_MAC_EXCEPTIONS.some((m) => m.workflow === e.workflow && m.key === e.key), e.key + " is on both lists");
+  for (const e of PR_LINUX_EXPRESSION_JOBS) {
+    assert.ok(!Hs.PR_MAC_EXCEPTIONS.some((m) => m.workflow === e.workflow && m.key === e.key), e.key + " is on both lists");
+    const caller = parseWorkflowYaml(files.get(e.workflow)).doc.jobs[e.key];
+    assert.equal(caller.uses, "./.github/workflows/nongui-pool.yml");
+    const callee = parseWorkflowYaml(files.get(caller.uses.slice(2))).doc.jobs;
+    assert.ok(Object.keys(callee).length > 0);
+    for (const job of Object.values(callee)) assert.match(job["runs-on"], LITERAL_LINUX, "the selector must always run on Linux");
+  }
   for (const e of Hs.PR_MAC_EXCEPTIONS) assert.ok(!Hs.HOSTED_MAC_LEGS.some((l) => l.workflow === e.workflow && l.key === e.key), e.key + " is a table leg");
   assert.deepEqual(Hs.PR_MAC_EXCEPTIONS.map((e) => e.key), ["native-headless", "smoke", "compile"]);
   // transport and sequences skip pull requests; dispatch still runs the macOS copy.
