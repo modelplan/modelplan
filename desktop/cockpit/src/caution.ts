@@ -77,6 +77,8 @@ const nameOf=(row:{name:{en:string;zh:string}},lang:'en'|'zh-CN')=>lang==='en'?r
 const LADDER=['Low','Med','High','XHigh','Max'] as const;
 const ladderLevel=(v:unknown)=>{if(typeof v!=='string')return -1;const aliases:Readonly<Record<string,number>>={low:0,med:1,medium:1,high:2,xhigh:3,max:4};return aliases[v.toLowerCase()]??-1;};
 const finite=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v);
+/** The limits Go uses to raise an unread record (cli/internal/appserver/unread.go): critical to 25 %, warning to 50 % or a trusted run-out. */
+const unreadBacked=(severity:string,remaining:number,forecast:boolean)=>severity==='critical'?remaining<=25:severity==='warning'?remaining<=50||forecast:true;
 
 /** `trustedRunOut` (Q2): Go's trusted run-out of a window, in ms, or null. TE passes it; the frozen Rocket keeps its own join. */
 export function cautionItems(data:WireCockpitData,now:number,redBelow:number,yellowBelow?:number,engineUnread=false,trustedRunOut?:(member:string,window:string)=>number|null):CautionItem[] {
@@ -128,7 +130,8 @@ export function cautionItems(data:WireCockpitData,now:number,redBelow:number,yel
    const s=alertSentence({kind:'quota',subscription:subscription(row),...quota});
    const record=unread.get(JSON.stringify([row.id,key,w.id]));
    const unreadID=record?{unreadID:record.id}:{};
-   const severity=record?.severity ?? quotaColour(w.remainingPercent,{forecast:out!==null,red:redBelow,yellow:yellowBelow});
+   // P2-28: Go's record only counts while the reading shown still backs its severity; a run-out the display no longer trusts drops it.
+   const severity=record&&unreadBacked(record.severity,w.remainingPercent,out!==null)?record.severity:quotaColour(w.remainingPercent,{forecast:out!==null,red:redBelow,yellow:yellowBelow});
    if(severity==='normal'||severity==='none')continue;
    if(severity==='warning'){
     lamp.push({remaining:w.remainingPercent,resetAt:Number.isFinite(resetAt)?resetAt:Infinity,item:{id:JSON.stringify([key,w.id,w.resetsAt,'amber']),stable:JSON.stringify([key,w.id,'amber']),level:'amber',topic:'quota',...unreadID,who:subscription(row),at,quota,member:key,...(Number.isFinite(resetAt)?{cycle:resetAt}:{}),text:s.text,short:s.short,...detail}});
