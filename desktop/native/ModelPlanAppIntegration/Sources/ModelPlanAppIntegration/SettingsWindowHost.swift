@@ -226,13 +226,15 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
         teWindow?.close()
         if paneID == nil || paneID == "about" || paneID == "diagnostics", internalDefaults.bool(forKey: "ModelPlanInternalTEWindowFrame"),
            ProductionEdition.current == .official {
+            var previousFrame: CGRect?
             if let existing = framePreview, !existing.isCurrent(for: application.editor) {
+                previousFrame = existing.windowFrame
                 existing.hide() // The language or finish changed since it was built: show a fresh one.
                 framePreview = nil
             }
             if framePreview == nil {
                 framePreview = try? SettingsFramePreview(editor: application.editor, presence: presence,
-                                                         scopeConsent: scopeConsentEntry?.controller)
+                                                         scopeConsent: scopeConsentEntry?.controller, replacing: previousFrame)
                 framePreview?.onManageSubscriptions = { [weak self] focus in
                     Task { await self?.present(paneID: "subscriptions", origin: .userInitiated, subscriptionFocus: focus) }
                 }

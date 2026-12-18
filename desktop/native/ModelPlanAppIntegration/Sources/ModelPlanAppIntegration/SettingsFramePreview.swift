@@ -45,7 +45,11 @@ import ModelPlanTEWindowLayout
         TEWindowFrame.latinFont = StaticDockPreviewHost.teWidgetFont
     }
 
-    init(editor: SettingsEditor, presence: PulseDockPresence, scopeConsent: ScopeConsentController? = nil) throws {
+    /// Where the window is now; a rebuilt preview takes over this place.
+    var windowFrame: CGRect { window.frame }
+
+    init(editor: SettingsEditor, presence: PulseDockPresence, scopeConsent: ScopeConsentController? = nil,
+         replacing previousFrame: CGRect? = nil) throws {
         guard let url = TEWindowLayoutResource.url,
               let surface = try TELayout.decode(Data(contentsOf: url)).surfaces.first(where: { $0.id == "settings" }) else {
             throw CocoaError(.fileReadCorruptFile)
@@ -64,6 +68,12 @@ import ModelPlanTEWindowLayout
         frame.onSelectSection = { [weak self] id in self?.select(id) }
         select("section-general")
         window.center()
+        // The previous window's place, as long as its title bar can still be reached; a display that is gone keeps the centre.
+        let titleBar = CGRect(x: 0, y: window.frame.height - titleHeight, width: window.frame.width, height: titleHeight)
+        if let previousFrame, let placed = CockpitScreenSelection.replayFrame(origin: previousFrame.origin, size: window.frame.size,
+                                                                              screens: CockpitScreenSelection.system(), handle: titleBar) {
+            window.setFrameOrigin(placed.origin)
+        }
         editorObserver = editor.observeChanges { [weak self] in self?.reskinIfNeeded() }
         closeObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification,
                                                                object: window, queue: .main) { [weak self, weak window] _ in
@@ -80,6 +90,7 @@ import ModelPlanTEWindowLayout
 
     /// Appearance and language apply at once: the same window takes a new chassis, and the page is rebuilt on it.
     private func reskinIfNeeded() {
+        guard window.isVisible || window.isMiniaturized else { return }
         let finish = Self.finish(editor)
         let nowEnglish = (editor.snapshot?.preferences ?? SettingsPreferences()).language == .english
         guard finish != frame.finish || nowEnglish != english,

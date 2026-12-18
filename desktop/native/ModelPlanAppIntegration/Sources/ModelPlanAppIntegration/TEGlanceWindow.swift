@@ -45,6 +45,8 @@ import QuartzCore
     var onViewChanged: (() -> Void)? { get set }
     /// The page takes Esc first: it closes its own layers (Alerts, a preview) and then asks for `glanceEscape`.
     var takesEscape: Bool { get }
+    /// The plate's finish was read again while Glance is on screen (a setting, or macOS switching light or dark): the page takes the same finish.
+    func finishDidChange()
     /// Glance is about to grow: show and feed the page; `ready` runs once its data is on screen (or at once without any).
     func willShow(offersDeck: Bool, ready: @escaping @MainActor () -> Void)
     /// Glance went away (closed or handed to the Deck): the page forgets what it showed.
@@ -57,6 +59,7 @@ import QuartzCore
 }
 
 extension TEGlanceContent {
+    func finishDidChange() {}
     func applySettings(_ value: SettingsApplication) {}
 }
 
@@ -74,6 +77,10 @@ extension TEGlanceContent {
         /// A press on the menu-bar mark is the mark's own click (routed as `markClick`), never a click-away.
         var isMarkPress: @MainActor (NSEvent) -> Bool = { _ in false }
         var route: @MainActor (TEEntry) -> Void = { _ in }
+        /// Calls `changed` whenever macOS switches between light and dark; the returned token keeps the watch alive.
+        var observeSystemAppearance: @MainActor (@escaping @MainActor () -> Void) -> Any? = { changed in
+            NSApplication.shared.observe(\.effectiveAppearance, options: [.new]) { _, _ in Task { @MainActor in changed() } }
+        }
     }
     enum Phase: Equatable { case hidden, opening, open, closing }
 
@@ -107,6 +114,7 @@ extension TEGlanceContent {
     private var monitors: [Any] = []
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     private var drag: (start: CGPoint, dy: CGFloat, lifted: Bool)?
+    private var appearanceWatch: Any?
 
     init(environment: Environment) { self.environment = environment }
 
@@ -165,6 +173,13 @@ extension TEGlanceContent {
         page.autoresizingMask = [.width, .height]
         contentHost.addSubview(page)
         if isVisible { panel?.makeFirstResponder(page) }
+    }
+
+    /// Re-reads the finish (a setting changed, or macOS switched while it follows the system) for the Glance on screen.
+    func refreshFinish() {
+        guard phase != .hidden else { return }
+        body.finish = environment.finish()
+        content?.finishDidChange()
     }
 
     func close() {
@@ -333,6 +348,7 @@ extension TEGlanceContent {
         if let global = NSEvent.addGlobalMonitorForEvents(matching: presses, handler: { [weak self] _ in
             MainActor.assumeIsolated { if self?.isVisible == true { self?.environment.route(.glanceDismiss) } }
         }) { monitors.append(global) }
+        appearanceWatch = environment.observeSystemAppearance { [weak self] in self?.refreshFinish() }
         // A Space or display change takes Glance's place away: it closes (through the state machine).
         for (center, name) in [(NSWorkspace.shared.notificationCenter, NSWorkspace.activeSpaceDidChangeNotification),
                                (NotificationCenter.default, NSApplication.didChangeScreenParametersNotification)] {
@@ -347,6 +363,7 @@ extension TEGlanceContent {
         monitors.removeAll()
         for (center, token) in observers { center.removeObserver(token) }
         observers.removeAll()
+        appearanceWatch = nil
     }
 
     private func makePanel() -> TEGlancePanel {

@@ -181,6 +181,9 @@ func TestZCodeUnsampledStorefrontSwitch(t *testing.T) {
 			event("turn.started", "recorded-other", 18, "")
 			event("model.request.started", "recorded-other", 18, fmt.Sprintf(`,"baseURL":%q,"providerId":%q`, tc.other, tc.provider))
 			check(19, 0)
+			event("turn.started", "custom-provider", 18, "")
+			event("model.request.started", "custom-provider", 18, `,"providerId":"custom-host","modelId":"glm-5.4"`)
+			check(19, 0)
 
 			dbPath := speed.ZCodeDB(home)
 			if err := os.MkdirAll(filepath.Dir(dbPath), 0o700); err != nil {
@@ -223,12 +226,18 @@ func TestZCodeUnsampledStorefrontSwitch(t *testing.T) {
 			request("recorded-model", tc.provider+"/glm-5.4", "", 23, 105)
 			request("late-request", "glm-5.4", "", 25, 106)
 			exec(`INSERT INTO turn_usage VALUES ('late-request', 'late-request', ?)`, at(23).UnixMilli())
+			request("custom-provider", "glm-5.4", "custom-host", 25, 107)
+			request("custom-provider-pinned-model", tc.provider+"/glm-5.4", "custom-host", 25, 108)
+			request("custom-model-prefix", "custom-host/glm-5.4", "", 25, 109)
 			ingest(55) // Advance past the database reader’s 30-second scan interval.
 			ledger, ok := speed.LoadPerf(cache)
 			if !ok {
 				t.Fatal("ZCode ledger missing")
 			}
-			wantRefs := map[int64]string{101: "", 102: b11Ref, 103: b11Ref, 104: "", 105: b11Ref, 106: ""}
+			wantRefs := map[int64]string{
+				101: "", 102: b11Ref, 103: b11Ref, 104: "", 105: b11Ref, 106: "",
+				107: "", 108: "", 109: "",
+			}
 			for _, session := range ledger.Sessions {
 				if session.Source != "zcode" || len(session.Days) != 1 {
 					continue

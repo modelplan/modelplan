@@ -146,10 +146,7 @@ import ModelPlanTEWindowLayout
             application.cockpitDetection = CockpitDetectionBridge(coordinator: coordinator, controller: application.scopeConsentEntry.controller)
             // Sol G1 (D695): a Deck that finishes opening late closes a Glance on its display.
             // D695 (F01): the Glance panel's content host shows the page's Glance form, fed by this coordinator.
-            coordinator.makeGlancePage = { [weak owner] context in
-                guard let owner else { throw CockpitBridgeError.unavailable }
-                return try owner.makeGlancePage(context: context)
-            }
+            owner.bindGlance(coordinator)
             application.teGlanceContent = TEGlancePageContent(owner: owner, coordinator: coordinator)
             let openedForGlance = coordinator.onOpened
             coordinator.onOpened = { [weak application] in
@@ -541,10 +538,24 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         verifiedBundle=verified
         return makePage(context:context,verified:verified)
     }
+    /// Reads macOS light or dark; tests replace it.
+    var systemIsDark: @MainActor () -> Bool = { TEAppearanceRule.systemIsDark(NSApplication.shared.effectiveAppearance) }
+    /// The theme of the Glance page: its plate's finish, by the one rule (`TEAppearanceRule`) from the TE appearance setting.
+    func glanceTheme() -> CockpitAppearance.Theme {
+        TEAppearanceRule.glanceTheme(teFeel.appearance, systemIsDark: systemIsDark())
+    }
+    /// The coordinator builds the Glance page here and asks for its theme at every send.
+    func bindGlance(_ coordinator: EngineCockpitCoordinator) {
+        coordinator.makeGlancePage = { [weak self] context in
+            guard let self else { throw CockpitBridgeError.unavailable }
+            return try self.makeGlancePage(context: context)
+        }
+        coordinator.glanceTheme = { [weak self] in self?.glanceTheme() ?? .night }
+    }
     /// D695 (F01): the Glance form of the same verified page for the native Glance panel.
     func makeGlancePage(context: CockpitEngineContext) throws -> TEGlancePage {
         guard let verified = verifiedBundle else { throw CockpitBridgeError.unavailable }
-        let page = TEGlancePage(bundle: verified, context: context, appearance: appearance)
+        let page = TEGlancePage(bundle: verified, context: context, appearance: appearance.withTheme(glanceTheme()))
         page.bridge.teUpdateReminder = teUpdateReminder?()
         currentGlancePage = page
         #if MODELPLAN_TEST_ONLY_SPI
@@ -608,6 +619,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     private weak var coordinator: EngineCockpitCoordinator?
     var route: ((TEEntry) -> Void)?
     var onViewChanged: (() -> Void)?
+    func finishDidChange() { coordinator?.refreshGlanceTheme() }
     init(owner: CockpitConsoleOwner, coordinator: EngineCockpitCoordinator) {
         self.owner = owner
         self.coordinator = coordinator

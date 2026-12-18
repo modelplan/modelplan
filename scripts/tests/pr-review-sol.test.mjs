@@ -2318,12 +2318,45 @@ test("AUD-04: a completed but unusable Codex review keeps the request/fallback p
   // the shared evaluator cannot read a pass or block from it (findings reported, none readable)
   assert.equal(C.codexReview({ comments: [unresolved], reviewComments: [], threads: [], head: H }).state, "pending");
   const next = (comments, o = {}) => C.codexNext({ pr: pr(), comments, routine: true, ciGreen: true, now: T0, ...o });
-  assert.equal(next([unresolved, req], { codexUsable: false }).action, "fallback", "40 minutes after the request, GLM takes it");
-  assert.equal(next([unresolved], { codexUsable: false }).action, "request", "no request yet: ask once");
-  assert.equal(next([unresolved, { ...req, created_at: "2026-12-04T00:50:00Z" }], { codexUsable: false }).action, "none", "inside the wait");
-  assert.equal(next([cxDone(H), req], { codexUsable: true }).action, "none", "a usable review suppresses the fallback");
+  assert.equal(next([unresolved, req], { codex: { state: "pending" } }).action, "fallback", "40 minutes after the request, GLM takes it");
+  assert.equal(next([unresolved], { codex: { state: "pending" } }).action, "request", "no request yet: ask once");
+  assert.equal(next([unresolved, { ...req, created_at: "2026-12-04T00:50:00Z" }], { codex: { state: "pending" } }).action, "none", "inside the wait");
+  assert.equal(next([cxDone(H), req], { codex: { state: "pass" } }).action, "none", "a usable review suppresses the fallback");
   assert.equal(next([cxDone(H), req]).action, "none", "default: unchanged for callers without the evaluator result");
   assert.match(readFileSync(join(root, "scripts/pr-review/codex-request.mjs"), "utf8"), /readCodexForLoop\(\{ gh, repo, number: n, comments, head/);
+});
+
+// x182: a completed summary that still flags unresolved findings while every Codex thread is resolved gets ONE more request at the same head.
+test("x182 codexNext: one second request per head once the Codex threads are all resolved; the fallback clock then runs from it", () => {
+  const T0 = Date.parse("2026-12-04T01:00:00Z");
+  const summary = (sha = H, status = "completed") => ({ ...cxDone(sha), created_at: "2026-12-04T00:40:00Z", updated_at: "2026-12-04T00:40:00Z",
+    body: cxDone(sha).body.replace('"has_unresolved_findings":false', '"has_unresolved_findings":true').replace('"status":"completed"', `"status":"${status}"`) });
+  const req = (iso) => ({ user: ME, created_at: iso, body: C.requestBody(H) });
+  const first = req("2026-12-04T00:20:00Z"), second = req("2026-12-04T00:50:00Z");
+  const next = (comments, o = {}) => C.codexNext({ pr: pr(), comments, routine: true, ciGreen: true, now: T0, codex: { state: "pending", threadsResolved: true }, ...o });
+  assert.deepEqual(next([summary(), first]).action, "request", "the #1975 case: asked before the summary, all threads resolved");
+  assert.equal(next([summary(), first], { codex: { state: "pending", threadsResolved: false } }).action, "fallback", "a thread is open or unreadable: the old timing");
+  assert.equal(next([summary(), first], { codex: { state: "pending" } }).action, "fallback", "callers without the thread read: unchanged");
+  assert.equal(next([summary(), first, second]).action, "none", "not twice: the second request waits for Codex");
+  assert.equal(next([summary(), first, second], { now: T0 + 15 * 60000 }).action, "none", "measured from the second request, not the first");
+  assert.deepEqual(next([summary(), first, second], { now: T0 + 31 * 60000 }), { action: "fallback", reason: "timeout" });
+  assert.equal(next([summary(), first, second, comment(`CODEX-FALLBACK: timeout @ ${H}`)], { now: T0 + 3600000 }).action, "none", "the fallback still ends it");
+  assert.equal(next([summary(), req("2026-12-04T00:45:00Z")]).action, "none", "a request already follows the newest summary");
+  assert.equal(next([summary(OLD), first]).action, "fallback", "the summary is of an older head: no second request");
+  assert.equal(next([summary(H, "in_progress"), first]).action, "fallback", "a running review is not asked again");
+  assert.equal(next([cxDone(H), first], { codex: { state: "pass" } }).action, "none", "a usable review suppresses everything");
+  assert.equal(next([summary(), { ...first, user: { login: "x", id: 3 } }]).action, "request", "only the trusted account's request counts: this is the ordinary first ask");
+});
+
+test("x182 allCodexThreadsResolved: every Codex finding has a resolved thread, read completely, at least one finding", () => {
+  const f = (id, user = CXBOT) => ({ id, user, body: "![P1 Badge](https://img.shields.io/badge/P1-orange) x" });
+  const t = (id, resolved) => ({ firstCommentId: id, resolved });
+  assert.equal(C.allCodexThreadsResolved({ reviewComments: [f(1), f(2)], threads: [t(1, true), t(2, true)] }), true);
+  assert.equal(C.allCodexThreadsResolved({ reviewComments: [f(1), f(2)], threads: [t(1, true), t(2, false)] }), false, "an open thread");
+  assert.equal(C.allCodexThreadsResolved({ reviewComments: [f(1), f(2)], threads: [t(1, true)] }), false, "a missing thread");
+  assert.equal(C.allCodexThreadsResolved({ reviewComments: [f(1)], threads: null }), false, "unreadable threads");
+  assert.equal(C.allCodexThreadsResolved({ reviewComments: [], threads: [] }), false, "no finding");
+  assert.equal(C.allCodexThreadsResolved({ reviewComments: [f(1, { ...CXBOT, id: 2 })], threads: [t(1, true)] }), false, "a look-alike is no Codex finding");
 });
 
 // macrev2-1922-1: the requester and the merge gate read a Codex review through one function, so one resolver policy (the review loop's
@@ -2334,7 +2367,7 @@ test("macrev2-1922-1: requester and gate agree on the resolver policy in every l
   const finding = { id: 501, user: CXBOT, body: "![P1 Badge](https://img.shields.io/badge/P1-orange) A real defect", created_at: "2026-12-04T00:40:00Z" };
   const summary = { ...cxDone(H), created_at: "2026-12-04T00:40:00Z", updated_at: "2026-12-04T00:40:00Z",
     body: cxDone(H).body.replace('"has_unresolved_findings":false', '"has_unresolved_findings":true') };
-  const state = { comments: [], dispatched: [] };
+  const state = { comments: [], dispatched: [], reviewPages: null };
   const thread = { id: "T1", isOutdated: false, isResolved: true, resolvedBy: { login: "someone-else", databaseId: 7 }, comments: { nodes: [{ databaseId: 501 }] } };
   const repoRecord = { full_name: repo };
   const server = createServer((req, res) => {
@@ -2345,7 +2378,12 @@ test("macrev2-1922-1: requester and gate agree on the resolver policy in every l
     if (u === `/repos/${repo}/pulls/7`) return send(pr({ labels: [] }));
     if (u === `/repos/${repo}/pulls/7/files`) return send(t1n);
     if (u === `/repos/${repo}/pulls/7/reviews`) return send([]);
-    if (u === `/repos/${repo}/pulls/7/comments`) return send([finding]);
+    if (u === `/repos/${repo}/pulls/7/comments`) {
+      if (!state.reviewPages) return send([finding]);
+      const page = Number(new URL(req.url, "http://x").searchParams.get("page") ?? 1);
+      if (page < state.reviewPages.length) res.setHeader("link", `<http://127.0.0.1:${server.address().port}${u}?per_page=100&page=${page + 1}>; rel="next"`);
+      return send(state.reviewPages[page - 1]);
+    }
     if (req.method === "GET" && u === `/repos/${repo}/issues/7/comments`) return send(state.comments);
     if (u === `/repos/${repo}/actions/workflows/ci.yml/runs`) return send({ workflow_runs: [{ created_at: "2026-12-04T00:00:00Z", status: "completed", conclusion: "success", head_sha: H, head_repository: repoRecord, head_branch: "feature/x", pull_requests: [] }] });
     let b = ""; req.on("data", (d) => (b += d));
@@ -2357,7 +2395,7 @@ test("macrev2-1922-1: requester and gate agree on the resolver policy in every l
     });
   });
   await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
-  const gh = { all: async () => [finding], graphql: async () => ({ repository: { pullRequest: { reviewThreads: { totalCount: 1, pageInfo: { hasNextPage: false }, nodes: [thread] } } } }) };
+  const gh = { pages: async () => ({ items: [finding], complete: true }), graphql: async () => ({ repository: { pullRequest: { reviewThreads: { totalCount: 1, pageInfo: { hasNextPage: false }, nodes: [thread] } } } }) };
   const request = (loopMode) => new Promise((ok) => {
     const c = spawn(process.execPath, [join(root, "scripts/pr-review/codex-request.mjs")], { env: { PATH: process.env.PATH, GITHUB_REPOSITORY: repo, GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`, GH_TOKEN: "t",
       CODEX_NOW: "2026-12-04T01:30:00Z", PR_INPUT: "7", TRIGGER_SHA: H, LOCAL_REVIEW_SCOPE: "off", ...(loopMode === undefined ? {} : { CODEX_LOOP_MODE: loopMode }) } });
@@ -2365,14 +2403,40 @@ test("macrev2-1922-1: requester and gate agree on the resolver policy in every l
     c.on("close", (code) => ok({ code, log }));
   });
   try {
-    for (const [mode, gate, fallback] of [[undefined, "pending", true], ["off", "pending", true], ["shadow", "pending", true], ["on", "block", false]]) {
+    // x182: unarmed, all threads resolved and the summary still flagged: the requester asks once more (not twice) instead of dispatching at once; armed: unchanged.
+    for (const [mode, gate, asks] of [[undefined, "pending", true], ["off", "pending", true], ["shadow", "pending", true], ["on", "block", false]]) {
       state.comments = [summary, { user: ME, created_at: "2026-12-04T00:20:00Z", body: C.requestBody(H) }];
       state.dispatched = [];
       const seen = await C.readCodexForLoop({ gh, repo, number: 7, comments: state.comments, head: H, loopMode: mode });
       assert.equal(seen.state, gate, `gate, loop mode ${mode}: ${seen.why}`);
       const r = await request(mode);
       assert.equal(r.code, 0, r.log);
-      assert.deepEqual(state.dispatched, fallback ? [{ ref: "main", inputs: { pr: "7", fallback_head: H, fallback_reason: "timeout" }, return_run_details: true }] : [], `requester, loop mode ${mode}: ${r.log}`);
+      assert.deepEqual(state.dispatched, [], `requester, loop mode ${mode}: ${r.log}`);
+      const requests = () => state.comments.filter((c) => String(c.body).includes(C.requestMark(H))).length;
+      assert.equal(requests(), asks ? 2 : 1, `one second request, loop mode ${mode}`);
+      await request(mode);
+      assert.equal(requests(), asks ? 2 : 1, `never a third, loop mode ${mode}`);
+      assert.deepEqual(state.dispatched, [], `still waiting on the second request, loop mode ${mode}`);
+    }
+    // More review comments than the client reads: an open finding can sit on the unread page, so no second request is made
+    // and no timeout fallback is dispatched. The same 3,000 comments read to the end still ask again.
+    const full = Array.from({ length: 30 }, (_, p) => Array.from({ length: 100 }, (_, i) =>
+      p === 0 && i === 0 ? finding : { id: 1000 + p * 100 + i, in_reply_to_id: 501, user: CXBOT, body: "reply" }));
+    for (const [label, reviewPages, initialComments, requests] of [
+      ["complete at the limit", full, [summary], 2],
+      ["an unread page holds a finding", [...full, [{ ...finding, id: 9999 }]], [summary], 1],
+      ["incomplete without a summary", [...full, [{ ...finding, id: 9999 }]], [], 1],
+      ["incomplete with a tracked fallback run", [...full, [{ ...finding, id: 9999 }]],
+        [summary, comment(C.fallbackBody("timeout", H, "", 42))], 1],
+    ]) {
+      state.reviewPages = reviewPages;
+      state.comments = [...initialComments, { user: ME, created_at: "2026-12-04T00:20:00Z", body: C.requestBody(H) }];
+      state.dispatched = [];
+      const r = await request();
+      assert.equal(r.code, 0, r.log);
+      assert.equal(state.comments.filter((c) => String(c.body).includes(C.requestMark(H))).length, requests, `${label}: ${r.log}`);
+      assert.deepEqual(state.dispatched, [], `${label}: ${r.log}`);
+      if (requests === 1) assert.match(r.log, /Codex comment read incomplete.*Maintainer/);
     }
   } finally { server.close(); }
 });

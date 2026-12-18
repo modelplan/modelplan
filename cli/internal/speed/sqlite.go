@@ -64,6 +64,8 @@ type DBCursor struct {
 	DeferredLinks     map[string]deferredLink `json:"deferredLinks,omitempty"`
 	DeferredLinkEpoch *GrantEpoch             `json:"deferredLinkEpoch,omitempty"`
 	DeferredLinkScan  *deferredLinkScan       `json:"deferredLinkScan,omitempty"`
+	// OpenCodeLinksIndexed identifies a cursor whose scan tracked linked omissions from the start.
+	OpenCodeLinksIndexed bool `json:"openCodeLinksIndexed,omitempty"`
 }
 
 type deferredLink struct {
@@ -96,6 +98,7 @@ type dbRow struct {
 	key           string // the request's own id, or a fingerprint when it has none
 	session       string
 	model         string
+	providerID    string // ZCode's recorded request provider
 	priceProvider string // reviewed publication endpoint, when the request records it
 	turnStart     int64  // ZCode turn start, when recorded separately from the request
 	start, end    int64  // unix ms; end 0 while running
@@ -509,6 +512,9 @@ func (l *PerfLedger) scanDB(path, source, parser, anchor, postClear string, now 
 		c.File = file
 	}
 	c.Pending, c.Sig, c.Day, c.Checked, c.More = pending, sig, day(now), now.UTC().Truncate(time.Second), more
+	if source == "opencode" {
+		c.OpenCodeLinksIndexed = true
+	}
 	l.Stores[key] = c
 	return true
 }
@@ -553,7 +559,7 @@ func (l *PerfLedger) addDBRow(source, parser string, r dbRow) {
 			if r.turnStart > 0 && r.turnStart < r.start {
 				start = time.UnixMilli(r.turnStart)
 			}
-			t.zcodeUnattributed = !l.zcodeAllows(start, zcodeRequestStorefront(r.priceProvider, r.model))
+			t.zcodeUnattributed = !l.zcodeAllows(start, zcodeRequestStorefront(r.providerID, r.model))
 		}
 		l.addSession(fileKey(source+":"+r.session), source, t)
 	}
