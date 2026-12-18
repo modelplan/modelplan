@@ -277,5 +277,96 @@
     "knob.cast": 0.43
    }
   }
+ },
+ "hull": {
+  "note": "The approved aluminium finish. Its uniforms replace the captured D26 values; its params are the constants of the hull functions, read from the study shader. Geometry and every other value stay the D26 capture above. The hull.cut values (D910, softer lit edge on the outer hull), the Deck pixels and the shadows that follow the height of the part follow the later approved prototype (deckSHA256, SHA-256 47f2e3656747a82c2cfdea94b0bd0b4f11b01f54886ee7d1829e2e98aab963b5), which draws the Deck with the same uniforms.",
+  "source": "aluminium hull study, finish best",
+  "pageSHA256": "2dbf2447d2642eef1a068bf72232ae7df24121f287e7417a928dac7fe8434bd7",
+  "finishesSHA256": "370649d52b21adf60cb630764b563b5f3d13961ddb09f1743f8691078a781aef",
+  "deckSHA256": "47f2e3656747a82c2cfdea94b0bd0b4f11b01f54886ee7d1829e2e98aab963b5",
+  "browser": "26.0",
+  "uniforms": {
+   "uRecLamp": [ -167.8, -560, 616 ],
+   "uSheen": [ 0.65 ],
+   "uSheenAt": [ 150, 105 ],
+   "uSheenDir": [ 1, -0.75 ],
+   "uSheenW": [ 0.057 ]
+  },
+  "params": {
+   "hull.crossFall": 0.48,
+   "hull.stripAt": 0.418,
+   "hull.stripCross": 1.6,
+   "hull.grain.coarse": 0.38,
+   "hull.grain.tilt": 3.24,
+   "hull.grain.base": 0.67,
+   "hull.grain.lobe": 0.91,
+   "hull.grain.glint": 0.76,
+   "hull.grain.glintMean": 0.095,
+   "hull.edge.reach": 2.4,
+   "hull.edge.lit": 0.115,
+   "hull.edge.shade": 0.052,
+   "mill.catch0": 0.04,
+   "mill.catch1": 0.98,
+   "mill.ridgeShare": 0.52,
+   "mill.flankBase": 0.68,
+   "mill.flankLit": 0.44,
+   "mill.ridgeBase": 0.82,
+   "mill.ridgeLit": 0.36,
+   "mill.ridgeLift": 0.036,
+   "lcd.mill.widthScale": 0.75,
+   "lcd.mill.width": 0.18,
+   "lcd.mill.gain": 0.83,
+   "pocket.mill.width": 0.54,
+   "pocket.mill.gain": 0.29,
+   "pocket.night.bedMax": 0.43,
+   "pocket.hull.disabledMix": 0.32,
+   "knob.hull.lathe": 0.079,
+   "knob.hull.facing": 0.032,
+   "knob.hull.grooveFreq": 7.2,
+   "knob.hull.groove": 0.005,
+   "knob.mill.width": 1.2,
+   "hull.cut.litFrom": 0,
+   "hull.cut.litTo": 0.5,
+   "hull.cut.litWidth": 1.15,
+   "hull.cut.litGainDark": 0.68,
+   "hull.cut.fadeAbove": 0.92,
+   "hull.cut.fadeStrength": 0.76,
+   "hull.cut.fadeRun": 1
+  },
+  "finishes": {
+   "silver": {
+    "uniforms": {
+     "uChamfer": [ 0.245 ],
+     "uFinish820": [ 0.147, 0.16, 0.16 ],
+     "uMetal": [ 0.4, 27, 1.45, 0.87 ],
+     "uPlateGrain": [ 0.013137254901960785 ],
+     "uPlateOff": [ 0.11372549019607843 ],
+     "uPlateTop": [ 0.788235294117647, 0.788235294117647, 0.788235294117647 ],
+     "uRecPlate": [ 0.7647058823529411, 0.7647058823529411, 0.7647058823529411 ],
+     "uRigK": [ 0.71 ]
+    },
+    "params": {}
+   },
+   "black": {
+    "uniforms": {
+     "uChamfer": [ 0.36 ],
+     "uFinish820": [ 0.16, 0.08, 0.21 ],
+     "uMetal": [ 0.41, 39, 1.45, 0.87 ],
+     "uPlateGrain": [ 0.009215686274509804 ],
+     "uPlateOff": [ 0 ],
+     "uPlateTop": [ 0.1607843137254902, 0.1607843137254902, 0.16470588235294117 ],
+     "uRecPlate": [ 0.1450980392156863, 0.1450980392156863, 0.14901960784313725 ],
+     "uRigK": [ 0.76 ]
+    },
+    "params": {
+     "mill.flankBase": 0.54,
+     "mill.flankLit": 0.39,
+     "mill.ridgeBase": 0.68,
+     "mill.ridgeLit": 0.56,
+     "pocket.hull.disabledMix": 0.6,
+     "knob.hull.lathe": 0.059
+    }
+   }
+  }
  }
 }
