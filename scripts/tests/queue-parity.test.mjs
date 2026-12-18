@@ -259,7 +259,14 @@ test("scope steps: watched diff runs, unwatched diff skips, an unreadable base f
     sh(repo, "git", "update-ref", "refs/remotes/origin/main", base);   // D547: desktop.yml judges the window from the merge base with main
     const script = scopeScript(text);
     // WP3.1: the Linux scope jobs read EVENT (merge_group here; the pull_request cases follow below). Other scope steps ignore it.
-    const run = (b, event = "merge_group") => { const out = join(repo, "out.txt"); writeFileSync(out, ""); const r = spawnSync("bash", ["-e", "-c", script], { cwd: repo, encoding: "utf8", env: { ...process.env, BASE: b, EVENT: event, GITHUB_OUTPUT: out, QUEUE_PATHS: qp, VISUAL_PATHS: /^\s+VISUAL_PATHS: (.+)$/m.exec(text)?.[1] ?? qp, RUNNER_TEMP: repo } }); return { status: r.status, out: readFileSync(out, "utf8") }; };
+    const run = (b, event = "merge_group") => {
+      const out = join(repo, "out.txt");
+      writeFileSync(out, "");
+      const env = { ...process.env, BASE: b, EVENT: event, GITHUB_OUTPUT: out, RUNNER_TEMP: repo, QUEUE_PATHS: qp,
+        MAC_PATHS: /^  MAC_PATHS: (.+)$/m.exec(text)?.[1], VISUAL_PATHS: /^\s+VISUAL_PATHS: (.+)$/m.exec(text)?.[1] ?? qp };
+      const r = spawnSync("bash", ["-e", "-c", script], { cwd: repo, encoding: "utf8", env });
+      return { status: r.status, out: readFileSync(out, "utf8") };
+    };
     const commit = (file) => { mkdirSync(join(repo, file, ".."), { recursive: true }); writeFileSync(join(repo, file), String(Math.random())); sh(repo, "git", "add", "-A"); sh(repo, "git", "commit", "-qm", file); };
     commit("docs/unwatched-note.txt");
     const unwatched = run(base);
