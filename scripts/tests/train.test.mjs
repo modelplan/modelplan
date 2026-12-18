@@ -155,6 +155,21 @@ test("#1952: shared Mac checks preserve the original workloads, evidence and exp
   ].includes(s.name)).map((s) => s.run
     .replace(/^ *echo "TMPDIR=.+GITHUB_ENV"\n/m, "")
     .replace("os.environ['GITHUB_ENV']", "os.environ['GITHUB_OUTPUT']"));
+  // Reporting tees are permitted only after the unchanged test command, with an explicit
+  // Bash shell (Actions invokes it with -e -o pipefail) and the exact composite stage.
+  const withoutReporting = (steps, stage) => steps.map((s) => {
+    const pipe = ' | node "$GITHUB_WORKSPACE/scripts/train/test-evidence.mjs" ' + stage;
+    if (!s.run?.includes(pipe)) return s;
+    assert.equal(s.shell, "bash");
+    const run = s.run.split("\n").map((line) => {
+      if (!line.includes(pipe)) return line;
+      assert.match(line, /(?:swift test |go test |python3 .*unittest |node --test )/);
+      assert.ok(line.includes("2>&1" + pipe));
+      return line.includes(pipe + " | tee ") ? line.replace(pipe, "") : line.replace(" 2>&1" + pipe, "");
+    }).join("\n");
+    // The single-line original scripts were expanded only to specify pipefail.
+    return { ...s, run: !s.run.includes(pipe + " | tee ") && run.startsWith("set -o pipefail\n") && run.trimEnd().split("\n").length === 2 ? run.slice("set -o pipefail\n".length).trimEnd() : run };
+  });
   const artifacts = (steps) => steps.filter((s) => s.uses?.startsWith("actions/upload-artifact@")).map((s) => ({
     ...s, with: {
       ...s.with,
@@ -170,7 +185,7 @@ test("#1952: shared Mac checks preserve the original workloads, evidence and exp
     const action = yaml(stepConfig.uses.slice(2) + "/action.yml").runs.steps;
     assert.equal(action[0].uses, "./.github/actions/train-mac/reset-checkout", key);
     assert.equal(stepConfig["timeout-minutes"], original["timeout-minutes"] ?? 15, key);
-    assert.deepEqual(scripts(action), scripts(original.steps), key);
+    assert.deepEqual(scripts(withoutReporting(action, step)), scripts(original.steps), key);
     assert.deepEqual(artifacts(action), artifacts(original.steps), key);
   }
 });
@@ -926,4 +941,54 @@ test("D857 macrevb-1832-1: train-ok publishes success with a paginated, same-att
   assert.equal(result.records[0].train.state, "pass");
   assert.equal(result.records[0].train.legs.find((leg) => leg.key === "official-dock:geometry").id, replacement.id);
   assert.deepEqual(posted.map((check) => [check.head_sha, check.name, check.conclusion]), [[A, "train-ok", "success"]]);
+});
+
+test("issue 2207: issue-shaped outcomes keep capacity, test evidence and cancellations distinct", async () => {
+  const { classifyOutcome, dailyRates } = await import("../train/outcomes.mjs");
+  const fixture = JSON.parse(fs.readFileSync(new URL("./fixtures/train-outcomes.json", import.meta.url)));
+  const results = fixture.map(({ run, verdict, jobs, annotations, newer, expected }) => {
+    const result = classifyOutcome({ run, verdict, jobs, notes: new Map(annotations), newer });
+    assert.equal(result.outcome, expected);
+    return result;
+  });
+  assert.deepEqual(results[1].failures[0].tests, ["RealBinaryTests.testBootstrapTimeoutThenBusyRetryRecoversTheFirstRows"]);
+  assert.equal(results[1].failures[0].stage, "transport");
+  const daily = dailyRates(results);
+  assert.equal(daily[0].total, fixture.length);
+  assert.equal(daily[0].counts["acquisition miss"], 1);
+});
+
+test("issue 2207: candidate reservation selects exact older SHA in the next free pending train window", async () => {
+  const { reservationPlan } = await import("../train/requeue.mjs");
+  const candidate = run(A, { conclusion: "cancelled" });
+  const newer = run(B);
+  assert.equal(reservationPlan({ runs: [newer, candidate], sha: A }).run, candidate.id);
+  assert.equal(reservationPlan({ runs: [{ ...newer, status: "queued" }, candidate], sha: A }).run, null);
+  assert.equal(reservationPlan({ runs: [{ ...newer, status: "in_progress" }, candidate], sha: A }).run, candidate.id);
+  assert.equal(reservationPlan({ runs: [newer, candidate], sha: C }).run, null);
+  assert.equal(reservationPlan({ runs: [newer, candidate], sha: B }).run, null);
+});
+
+test("issue 2207: failed test output records only bounded test identifiers", async () => {
+  const { failedTestIds } = await import("../train/test-evidence.mjs");
+  assert.deepEqual(failedTestIds("Test Case '-[ModelPlanEngineClientTests.RealBinaryTests testBootstrapTimeoutThenBusyRetryRecoversTheFirstRows]' failed (2.0 seconds).\nTest Case '-[Suite testPassing]' passed (0.1 seconds).\n/private/path: error: failed\n--- FAIL: TestGo (0.01s)\nFAIL: test_contract (test_module.ContractTests.test_contract)\n"), ["RealBinaryTests.testBootstrapTimeoutThenBusyRetryRecoversTheFirstRows", "TestGo", "test_module.ContractTests.test_contract"]);
+});
+
+test("issue 2207: reservation rereads active trains immediately before rerunning the exact candidate", async () => {
+  const { reserveCandidate } = await import("../train/requeue.mjs");
+  const candidate = run(A, { conclusion: "cancelled" });
+  for (const race of [false, true]) {
+    const writes = [];
+    let reads = 0;
+    const gh = {
+      pages: async (path) => {
+        if (path.includes("head_sha=")) { reads++; return { complete: true, items: [candidate] }; }
+        return { complete: true, items: race && reads === 2 && path.endsWith("status=queued") ? [run(B, { status: "queued" })] : [] };
+      },
+      post: async (path) => writes.push(path),
+    };
+    const plan = await reserveCandidate({ gh, sha: A });
+    assert.equal(plan.run, race ? null : candidate.id);
+    assert.deepEqual(writes, race ? [] : [`/actions/runs/${candidate.id}/rerun`]);
+  }
 });

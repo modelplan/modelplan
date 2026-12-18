@@ -1,0 +1,252 @@
+[
+  {
+    "run": {
+      "id": 1,
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "run_attempt": 1,
+      "status": "completed",
+      "conclusion": "failure",
+      "created_at": "2026-12-18T12:00:00Z"
+    },
+    "verdict": {
+      "state": "fail",
+      "failed": [
+        {
+          "key": "u10-candidate:candidate",
+          "cls": "not-acquired"
+        }
+      ],
+      "legs": [
+        {
+          "key": "transport",
+          "id": 12
+        }
+      ]
+    },
+    "jobs": [
+      {
+        "id": 11,
+        "name": "hosted-mac-evidence",
+        "status": "completed",
+        "conclusion": "cancelled",
+        "labels": [
+          "macos-15"
+        ],
+        "steps": []
+      }
+    ],
+    "annotations": [
+      [
+        11,
+        [
+          {
+            "message": "The job was not acquired by Runner of type hosted even after multiple attempts"
+          }
+        ]
+      ]
+    ],
+    "newer": false,
+    "expected": "acquisition miss"
+  },
+  {
+    "run": {
+      "id": 2,
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "run_attempt": 1,
+      "status": "completed",
+      "conclusion": "failure",
+      "created_at": "2026-12-18T12:00:00Z"
+    },
+    "verdict": {
+      "state": "fail",
+      "failed": [
+        {
+          "key": "transport",
+          "cls": "product",
+          "shared": true,
+          "step": "transport"
+        }
+      ],
+      "legs": [
+        {
+          "key": "transport",
+          "id": 12
+        }
+      ]
+    },
+    "jobs": [
+      {
+        "id": 12,
+        "name": "hosted-mac-checks",
+        "status": "completed",
+        "conclusion": "failure",
+        "runner_name": "synthetic",
+        "steps": [
+          {
+            "name": "transport",
+            "conclusion": "failure"
+          }
+        ]
+      },
+      {
+        "id": 11,
+        "name": "hosted-mac-evidence",
+        "status": "completed",
+        "conclusion": "cancelled",
+        "labels": [
+          "macos-15"
+        ],
+        "steps": []
+      }
+    ],
+    "annotations": [
+      [
+        12,
+        [
+          {
+            "title": "main train test failure",
+            "message": "transport | RealBinaryTests.testBootstrapTimeoutThenBusyRetryRecoversTheFirstRows"
+          }
+        ]
+      ]
+    ],
+    "newer": false,
+    "expected": "test failure"
+  },
+  {
+    "run": {
+      "id": 3,
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "run_attempt": 1,
+      "status": "completed",
+      "conclusion": "failure",
+      "created_at": "2026-12-18T12:00:00Z"
+    },
+    "verdict": {
+      "state": "fail",
+      "failed": [
+        {
+          "key": "transport",
+          "cls": "infrastructure"
+        }
+      ],
+      "legs": [
+        {
+          "key": "transport",
+          "id": 12
+        }
+      ]
+    },
+    "jobs": [
+      {
+        "id": 12,
+        "name": "train-native",
+        "status": "completed",
+        "conclusion": "failure",
+        "runner_name": "synthetic",
+        "steps": [
+          {
+            "name": "Infrastructure admission for the main train",
+            "conclusion": "failure"
+          }
+        ]
+      }
+    ],
+    "annotations": [],
+    "newer": false,
+    "expected": "runner admission failure"
+  },
+  {
+    "run": {
+      "id": 4,
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "run_attempt": 1,
+      "status": "completed",
+      "conclusion": "failure",
+      "created_at": "2026-12-18T12:00:00Z"
+    },
+    "verdict": {
+      "state": "fail",
+      "failed": [
+        {
+          "key": "transport",
+          "cls": "product",
+          "shared": true,
+          "step": "transport"
+        }
+      ],
+      "legs": [
+        {
+          "key": "transport",
+          "id": 12
+        }
+      ]
+    },
+    "jobs": [
+      {
+        "id": 12,
+        "name": "hosted-mac-checks",
+        "status": "completed",
+        "conclusion": "failure",
+        "runner_name": "synthetic",
+        "steps": [
+          {
+            "name": "transport",
+            "conclusion": "failure"
+          }
+        ]
+      }
+    ],
+    "annotations": [],
+    "newer": false,
+    "expected": "incomplete evidence"
+  },
+  {
+    "run": {
+      "id": 5,
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "run_attempt": 1,
+      "status": "completed",
+      "conclusion": "cancelled",
+      "created_at": "2026-12-18T12:00:00Z"
+    },
+    "verdict": {
+      "state": "void",
+      "failed": [],
+      "legs": [
+        {
+          "key": "transport",
+          "id": 12
+        }
+      ]
+    },
+    "jobs": [],
+    "annotations": [],
+    "newer": true,
+    "expected": "superseded"
+  },
+  {
+    "run": {
+      "id": 6,
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "run_attempt": 1,
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-18T12:00:00Z"
+    },
+    "verdict": {
+      "state": "pass",
+      "failed": [],
+      "legs": [
+        {
+          "key": "transport",
+          "id": 12
+        }
+      ]
+    },
+    "jobs": [],
+    "annotations": [],
+    "newer": false,
+    "expected": "success"
+  }
+]

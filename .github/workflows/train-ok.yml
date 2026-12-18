@@ -22,6 +22,11 @@ on:
     types: [completed]
     branches: [main]
   workflow_dispatch:
+    inputs:
+      candidate_sha:
+        description: Full main candidate SHA for the next free train window
+        type: string
+        required: false
 permissions:
   contents: read
 concurrency:
@@ -96,12 +101,13 @@ jobs:
           node-version: "24"
       - name: Requeue never-acquired hosted legs
         env:
+          TRAIN_CANDIDATE_SHA: ${{ inputs.candidate_sha }}
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/train/requeue.mjs
   red:
     needs: [publish, requeue]
     # CR-1796709538: off unless TRAIN_RED_INCIDENT is on (unset: no rerun, no incident, no revert; today's behaviour).
-    if: ${{ !cancelled() && needs.publish.result == 'success' && vars.TRAIN_RED_INCIDENT == 'on' }}
+    if: ${{ !cancelled() && needs.publish.result == 'success' && vars.TRAIN_RED_INCIDENT == 'on' && (github.event_name != 'workflow_dispatch' || inputs.candidate_sha == '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

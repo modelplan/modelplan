@@ -14,7 +14,7 @@ runs:
       working-directory: cli
       shell: bash
       run: |
-        UPDATE_SWIFT_CAPTURES=1 go test -count=1 -v ./internal/swiftwire/...
+        UPDATE_SWIFT_CAPTURES=1 go test -count=1 -v ./internal/swiftwire/... 2>&1 | node "$GITHUB_WORKSPACE/scripts/train/test-evidence.mjs" swift-decoder
         go run ./internal/swiftwire/cmd --check
     - name: Generated Swift decodes actual Go encodings and mutations
       env:
@@ -23,7 +23,7 @@ runs:
       run: |
         set -o pipefail
         swift --version
-        swift test --package-path clients/swift/ModelPlanWire 2>&1 | tee "$RUNNER_TEMP/u4-swift-tests.txt"
+        swift test --package-path clients/swift/ModelPlanWire 2>&1 | node "$GITHUB_WORKSPACE/scripts/train/test-evidence.mjs" swift-decoder | tee "$RUNNER_TEMP/u4-swift-tests.txt"
     - name: Preserve synthetic decode evidence
       if: always()
       uses: actions/upload-artifact@v4

@@ -766,3 +766,32 @@ A `workflow_dispatch` with `runner_probe=true` (D547) takes the owner runner eve
 evaluator's GitHub API path works (reads one commit status with the job token) and posts no status. It is valid only from `main` (a guard step fails it otherwise) and the current evaluator ignores `pr` and `group_sha` for it (an evaluator that predates the probe would not; the rollout order is evaluator first), runs under a concurrency group of its own (its run id) and never logs the runner's name; it is how the coordinator's gates failover learns that the runner is back without deleting the variable. PR and
 group gates carry no such input, so their routing never changes. The probe's run is named `merge-gates runner probe <probe_id>` (the optional `probe_id` input is a nonce), so the failover finds its own run by name; every other run keeps the default run name. `scripts/workflow-policy.mjs`
 (`MERGE_GATES_ROUTE`) accepts exactly this runs-on line and only in `merge-gates.yml`.
+
+### Main train outcome rates and candidate windows (#2207)
+
+The read-only `Daily main train outcomes` workflow publishes the previous UTC
+calendar day's completed main train runs in its Actions summary. Each run is
+counted once, at its latest attempt at report time. Rates use completed runs as
+the denominator, including successful and superseded runs. Pending runs are
+excluded. The report gives the counts, percentage and individual run evidence.
+A witnessed test failure takes precedence over an admission failure, which takes
+precedence over incomplete evidence and a confirmed acquisition miss. Mixed
+failures remain visible. A cancellation with no started work and a newer train
+is superseded. A cancellation without that evidence is incomplete evidence.
+The report accepts the exact hosted-acquisition annotation and records only
+bounded test identifiers emitted by the composite checks. An unknown test ID
+remains unknown. Reporting has no effect on train-ok, green or revert eligibility.
+
+To reserve a candidate window, the release coordinator temporarily withholds
+new merge submissions until the waiting train starts. Dispatch
+`train-ok.yml` on `main` as the owner with `candidate_sha=<full SHA>` while
+`TRAIN_REQUEUE` is enabled. The job finds the newest original main train at
+that SHA, checks that the next pending slot is free (an active train may continue),
+rechecks it immediately
+before the request, and requests a full rerun at the original commit. Resume
+merge submissions once the candidate train is running. A successful existing
+run needs no reservation. An occupied or changed pending slot rejects the request without
+cancelling anything. GitHub does not offer an atomic reservation of the pending
+slot, so the coordinator must keep the window clear until the rerun starts.
+This does not change queue configuration, runner admission, or automatic
+never-acquired-only retry rules. The usual exact-SHA proof remains required.
