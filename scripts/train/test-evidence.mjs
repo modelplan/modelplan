@@ -30,6 +30,12 @@ export function failedTestIds(output) {
   return [...new Set(ids)];
 }
 
+export async function readJobAnnotations(gh, jobId) {
+  const { items, complete } = await gh.pages(`/check-runs/${jobId}/annotations`, null, 1000);
+  if (!complete) throw new Error("incomplete train annotation listing");
+  return items;
+}
+
 export function testIds(notes, stage) {
   return [...new Set((notes ?? []).filter((a) => a.title === "main train test failure")
     .map((a) => String(a.message).split(" | "))

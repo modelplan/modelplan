@@ -28,7 +28,7 @@
 //                                            TRAIN_RED_INCIDENT, TRAIN_REVERT, GITHUB_OUTPUT (revert=<plan json>)
 import { appendFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { testIds } from "./test-evidence.mjs";
+import { readJobAnnotations, testIds } from "./test-evidence.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { POLICY, evaluateSha, latestPerSha, readGreen, gitTools, judgeTrain, earlierAttemptJobs } from "./train.mjs";
 
@@ -246,11 +246,12 @@ export async function assess({ gh, green, red, run, readRange = rangeOf, recordT
   const cur = await judgeAttempt(gh, run, red, n);
   const before = n >= 2 ? await judgeAttempt(gh, run, red, n - 1) : null;
   const failed = evidence(cur.verdict, cur.jobs, before?.verdict ?? null);
+  const annotations = new Map();
   for (const f of failed.filter((f) => recordTests && f.shared && f.step)) {
     const row = cur.verdict.legs.find((l) => l.key === f.key);
     if (row?.id != null) {
-      const notes = await gh.get("/check-runs/" + row.id + "/annotations");
-      f.tests = testIds(notes, f.step);
+      if (!annotations.has(row.id)) annotations.set(row.id, await readJobAnnotations(gh, row.id));
+      f.tests = testIds(annotations.get(row.id), f.step);
     }
   }
   const previous = before ? evidence(before.verdict, before.jobs) : null;

@@ -8,9 +8,9 @@ import { failingStep, SETUP_STEPS } from "./red.mjs";
 import { onHostedMac, HOSTED_RUNNER_GROUP } from "../merge-gates/hosted.mjs";
 import { SHARED_MAC_LEGS } from "./shared-mac.mjs";
 import { trainRuns } from "./requeue.mjs";
+import { readJobAnnotations, testIds } from "./test-evidence.mjs";
 
 export const OUTCOMES = ["success", "acquisition miss", "runner admission failure", "test failure", "incomplete evidence", "superseded"];
-import { testIds } from "./test-evidence.mjs";
 
 export function classifyOutcome({ run, verdict, jobs, notes, newer }) {
   const failures = [];
@@ -72,9 +72,7 @@ export async function readOutcomes(gh, day) {
     const jobs = page.items;
     const notes = new Map();
     for (const job of jobs.filter((j) => j.conclusion === "failure" || unstarted(j))) {
-      const page = await gh.pages(`/check-runs/${job.id}/annotations`, null, 1000);
-      if (!page.complete) throw new Error("incomplete train annotation listing");
-      notes.set(job.id, page.items);
+      notes.set(job.id, await readJobAnnotations(gh, job.id));
     }
     const verdict = await judgeTrain(gh, { run, jobs, sha: run.head_sha, policy: POLICY, carried: await earlierAttemptJobs(gh, run) });
     records.push(classifyOutcome({ run, verdict, jobs, notes, newer: runs.some((r) => r.id > run.id && r.head_sha !== run.head_sha) }));
