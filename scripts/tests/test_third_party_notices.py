@@ -62,6 +62,16 @@ class NoticeCoverageTests(unittest.TestCase):
                     notices.coverage([], inventory, 'swift-package')
                 self.assertEqual(next(iter(inventory.values()))['revision'], 'a' * 40)
 
+    def test_codexbar_notices_match_the_pinned_release(self):
+        pin = json.loads((ROOT / 'cli/internal/quota/codexbar-pin.json').read_text())
+        entry = next(entry for entry in self.entries if entry['id'] == 'codexbar')
+        self.assertEqual((entry['version'], entry['source']), (pin['version'], pin['release']))
+
+        section = notices.section(ROOT, entry)
+        for path in ('desktop/third-party/NOTICES.md', 'cli/THIRD-PARTY-NOTICES.md'):
+            with self.subTest(path=path):
+                self.assertIn(section, (ROOT / path).read_text())
+
     def test_first_remote_swift_dependency_cannot_omit_its_lock(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
