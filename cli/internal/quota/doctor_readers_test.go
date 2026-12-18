@@ -484,3 +484,29 @@ func TestZCodeIndependentRouteDiagnostics(t *testing.T) {
 		t.Fatalf("independent presence: %+v", result.Routes)
 	}
 }
+
+// #2145: a grant for local history does not grant either quota key path.
+func TestOpenCodeGoDiagnosticScopesAndNativeOff(t *testing.T) {
+	isolateHome(t)
+	t.Setenv("MODELPLAN_READERS", "")
+	t.Setenv("MODELPLAN_NATIVE", "")
+	t.Setenv("OPENCODE_API_KEY", "synthetic-opencode-key")
+	d529Set(t, []string{consent.ScopeOpenCodeGoLocalHistory}, nil)
+	p := ProductionPaths(t.TempDir(), "1.0.0")
+	if err := SetConnection(p.ConnectionsFile, QuotaSource{Provider: "opencodego", Backend: BackendNative, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	row := diagnosticRow(t, ReaderDiagnostics(p, time.Now()), "opencodego")
+	if row.State != "unavailable:consent_required" || row.Admitted != "no" {
+		t.Fatalf("quota scope: %+v", row)
+	}
+	if len(row.Routes) != 3 || row.Routes[2].Scope != consent.ScopeOpenCodeGoLocalHistory || row.Routes[2].Consent != "granted" {
+		t.Fatalf("scope facts: %+v", row.Routes)
+	}
+	t.Setenv("MODELPLAN_NATIVE", "off")
+	p = ProductionPaths(p.Cache, "1.0.0")
+	row = diagnosticRow(t, ReaderDiagnostics(p, time.Now()), "opencodego")
+	if row.State != "unavailable:native_off" || row.Admitted != "no" {
+		t.Fatalf("native off: %+v", row)
+	}
+}
