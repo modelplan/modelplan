@@ -32,6 +32,10 @@ jobs:
     if: ${{ github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && vars.MAIN_TRAIN == 'on' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      checks: read
     outputs:
       scope: ${{ steps.scope.outputs.scope }}
     steps:
@@ -58,6 +62,7 @@ jobs:
         timeout-minutes: 1
         env:
           TRAIN_SCOPE_PLANNER: ${{ vars.TRAIN_SCOPE_PLANNER }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/train/scope.mjs
       - name: 'Scope selection: inert'
         if: ${{ steps.scope.outputs.scope == 'inert' }}
@@ -70,6 +75,10 @@ jobs:
     if: ${{ needs.plan.outputs.scope != 'inert' && needs.plan.outputs.scope != 'affected' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      checks: read
     continue-on-error: true
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -80,6 +89,8 @@ jobs:
           persist-credentials: false
       - name: Record shadow scope (observational only)
         continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/train/scope.mjs
   native:
     name: train-native

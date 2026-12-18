@@ -5,8 +5,8 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { latestCheck, parseExternal, POLICY } from "./train.mjs";
-import { planFromGit } from "./scope.mjs";
+import { latestCheck, POLICY } from "./train.mjs";
+import { fullProof, passedToday, planFromGit } from "./scope.mjs";
 import { comparisonSummary, replay, report } from "./scope-report.mjs";
 
 const SHA = /^[a-f0-9]{40}$/;
@@ -58,6 +58,10 @@ export function collectReplay({ api, asOf, cwd, ancestors = gitHistory(cwd), pla
     .sort((a, b) => time(a.created_at) - time(b.created_at) || a.id - b.id);
   const checks = new Map();
   let olderRuns;
+  const checksAt = (sha) => {
+    if (!checks.has(sha)) checks.set(sha, api("commits/" + sha + "/check-runs?check_name=train-ok&filter=all&per_page=100", "check_runs"));
+    return checks.get(sha);
+  };
 
   function findBase(run, lineage, started) {
     const find = (candidates) => {
@@ -66,13 +70,12 @@ export function collectReplay({ api, asOf, cwd, ancestors = gitHistory(cwd), pla
       for (const sha of lineage) {
         const candidatesAtHead = byHead.get(sha);
         if (!candidatesAtHead) continue;
-        if (!checks.has(sha)) checks.set(sha, api("commits/" + sha + "/check-runs?check_name=train-ok&filter=all&per_page=100", "check_runs"));
-        const check = latestCheck(checks.get(sha).filter((item) => item.head_sha === sha
+        const check = latestCheck(checksAt(sha).filter((item) => item.head_sha === sha
           && time(item.completed_at ?? item.started_at) <= started));
-        const proof = parseExternal(check?.external_id);
-        if (check?.status === "completed" && check.conclusion === "success" && proof
+        const proof = fullProof(check, sha);
+        if (proof
             && candidatesAtHead.some((item) => item.id === proof.run && proof.attempt > 0 && proof.attempt <= item.run_attempt
-              && (item.id !== run.id || proof.attempt < run.run_attempt))) return sha;
+              && (item.id !== run.id || proof.attempt < run.run_attempt))) return { sha, passedAt: check.completed_at };
       }
       return null;
     };
@@ -82,6 +85,20 @@ export function collectReplay({ api, asOf, cwd, ancestors = gitHistory(cwd), pla
     // One bounded lookback page, consulted only when in-window records lack a proof.
     olderRuns ??= api(runsPath + "&created=" + encodeURIComponent("<" + since), "workflow_runs", false).filter(isTrain);
     return find(olderRuns);
+  }
+
+  function dailyPass(lineage, baseline, now) {
+    if (passedToday(baseline?.passedAt, now)) return baseline.passedAt;
+    const day = time(now.slice(0, 10));
+    const ancestors = new Set(lineage);
+    for (const run of [...runs, ...(olderRuns ?? [])]) {
+      if (!ancestors.has(run.head_sha) || time(run.created_at) >= time(now) || !(time(run.updated_at) >= day)) continue;
+      for (const check of checksAt(run.head_sha)) {
+        const proof = fullProof(check, run.head_sha);
+        if (proof?.run === run.id && proof.attempt <= run.run_attempt && passedToday(check.completed_at, now)) return check.completed_at;
+      }
+    }
+    return null;
   }
 
   const records = [];
@@ -98,9 +115,12 @@ export function collectReplay({ api, asOf, cwd, ancestors = gitHistory(cwd), pla
       const planJob = evidence.find((job) => job.name === POLICY.planJob && job.runner_name);
       if (!planJob && attempt > 1 && !evidence.length) continue;
       const now = planJob?.started_at ?? (run.run_attempt === 1 ? run.run_started_at : null) ?? run.created_at;
-      const planned = planJob || !previousPlan
-        ? plan({ sha: run.head_sha, green: findBase(attemptRun, lineage, time(now)), now, event: run.event, attempt, cwd })
-        : previousPlan;
+      let planned = previousPlan;
+      if (planJob || !planned) {
+        const baseline = findBase(attemptRun, lineage, time(now));
+        planned = plan({ sha: run.head_sha, green: baseline?.sha ?? null, now,
+          fullPassedAt: dailyPass(lineage, baseline, now), event: run.event, attempt, cwd });
+      }
       previousPlan = planned;
       const jobs = evidence.map((job) => time(job.completed_at) > time(end)
         ? { ...job, status: "in_progress", conclusion: null, steps: [] } : job);

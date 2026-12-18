@@ -33,22 +33,24 @@ export function compare(plan, jobs) {
 // Input is chronological run records with jobs for the current and earlier attempts; an optional initial green
 // is a recorded verified baseline before the window. Superseded trains cannot advance it. A later verified
 // full train advances the replay baseline only after completion, never before its own plan.
-export function replay({ initialGreen = null, records, cwd }) {
+export function replay({ initialGreen = null, initialFullPassedAt = null, records, cwd }) {
   let green = initialGreen;
   const rows = [];
   let availableAt = 0;
+  let fullPassedAt = initialFullPassedAt;
   for (const { run, jobs, carried = [], plan: loggedPlan, attempt, recordedState } of records) {
     if (!Array.isArray(jobs) || !Array.isArray(carried)) throw new Error('Missing job records for run ' + run.id);
     const planJob = jobs.find((job) => job.name === POLICY.planJob) ?? carried.filter((job) => job.name === POLICY.planJob && job.head_sha === run.head_sha)
       .sort((a, b) => b.run_attempt - a.run_attempt)[0];
     const now = planJob?.started_at ?? run.run_started_at ?? run.created_at;
-    const plan = loggedPlan ?? planFromGit({ sha: run.head_sha, green: Date.parse(now) >= availableAt ? green : null, now, event: run.event, attempt: planJob?.run_attempt ?? run.run_attempt, cwd });
+    const plan = loggedPlan ?? planFromGit({ sha: run.head_sha, green: Date.parse(now) >= availableAt ? green : null, now, fullPassedAt, event: run.event, attempt: planJob?.run_attempt ?? run.run_attempt, cwd });
     const comparison = compare(plan, attempt === undefined ? [...jobs, ...carried] : jobs);
     const verdict = recordedState === undefined ? trainVerdict({ run, jobs, sha: run.head_sha, carried }) : null;
     rows.push({ run: run.id, ...(attempt === undefined ? {} : { attempt }), sha: run.head_sha, plan, ...comparison, state: recordedState ?? verdict.state });
     if (verdict?.state === 'pass' && [...jobs, ...carried].every((job) => job.head_sha === run.head_sha) && run.updated_at && Number.isFinite(Date.parse(run.updated_at))) {
       green = run.head_sha;
       availableAt = Date.parse(run.updated_at);
+      fullPassedAt = run.updated_at;
     }
   }
   return rows;

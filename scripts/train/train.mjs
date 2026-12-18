@@ -111,7 +111,7 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
   if (scope) {
     v.scope = scope;
     const required = scope === "affected" ? new Set(AFFECTED_FAMILIES) : new Set();
-    legs = legs.filter((leg) => required.has(leg.key));
+    legs = allLegs({ ...policy, hostedMain: true }).filter((leg) => required.has(leg.key));
     const cheap = ["hosted-repo-checks / result", ...(scope === "affected" ? ["hosted-ci / result"] : [])];
     for (const name of cheap) {
       const currentJobs = current.filter((job) => job.name === name);
