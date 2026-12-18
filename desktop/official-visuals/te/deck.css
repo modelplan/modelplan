@@ -112,7 +112,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
   -webkit-user-select:none; user-select:none; overscroll-behavior:none
 }
 .te-deck:not(.te-panel) * { -webkit-user-drag:none; cursor:default!important }
-.te-deck:not(.te-panel) :focus { outline:none; outline-width:0 }
+.te-deck:not(.te-panel) :focus { outline:none }
+#cockpit.te-deck:not([data-kbd-nav]) :focus { outline:none; outline-width:0 }
 /* P2-60 (TE-D26-020): a pointer leaves no ring; keyboard navigation draws one 1 px line inside keys and the dial,
    dark ink on a light surface and light ink on a dark one (dark keys and the screen are dark on both finishes). */
 .te-deck { --te-focus-ring:#85412f }

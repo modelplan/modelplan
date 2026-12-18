@@ -331,7 +331,7 @@ test('D697 and D698: the Models key opens the effort ladder, toggles its wirefra
   // All four used models appear at their reference tier, with only the selected model's ladder.
   await expect(map.locator('g.focus > .model-name')).toHaveText('Alpha');
   await expect(map.locator('[data-role=te-model-point] circle.used-model')).toHaveCount(3);
-  await expect(map.locator('g.secondary > polyline')).toHaveCount(0);
+  await expect(map.locator('g.secondary > polyline:not(.te-label-leader)')).toHaveCount(0);
   await expect(page.locator('[data-role=te-model-key]').first()).toContainText('Alpha');
   await key.click({ force: true });
   await expect(map).toHaveAttribute('data-view', 'wireframe');
@@ -455,7 +455,7 @@ test('D712 Models names each tier and shows one recommendation, one current ring
   await expect(map.locator('[data-role=te-recommended-point]')).toHaveText('★H');
   await expect(map.locator('circle.current')).toHaveCount(1);
   await expect(page.locator('.te-screen > .te-top > .te-screen-title')).toContainText('Some tiers lack published speed');
-  await expect(page.locator('.te-map-header')).toHaveText('Some tiers lack published speed · showing flat view');
+  await expect(page.locator('.te-map-header small:first-child')).toHaveText('Some tiers lack published speed · showing flat view');
   // The hint belongs to the compare row (D26 compare19), not to the page header.
   await expect(page.locator('.te-compare-head small')).toHaveText('Turn to compare');
   await expect(page.getByRole('heading', { name: 'Now M Alpha' })).toBeVisible();
@@ -464,7 +464,8 @@ test('D712 Models names each tier and shows one recommendation, one current ring
   expect(await receive('display', { data: withEffortComparisons(data) })).toBe(true);
   await expect(map).toHaveAttribute('data-view', 'ladder');
   await expect(page.locator('.te-screen > .te-top > .te-screen-title')).toContainText('No published speed');
-  await expect(page.locator('.te-map-header')).toHaveText('No published speed · showing flat view');
+  await expect(page.locator('.te-map-header small:first-child')).toHaveText('No published speed · showing flat view');
+  await expect(page.locator('[data-role=te-model-count]')).toHaveText('2 models');
 });
 
 test('D712 Models keeps the English heading, legend and hint aligned on one row', async ({ page }) => {
@@ -900,7 +901,7 @@ test('b14-owner-29 / D771: crowded effort and model labels never overlap', async
     // The flat view compares used reference-tier points; the 3D view retains the full ladders.
     if (view === 'ladder') {
       await expect(chart.locator('[data-role=te-model-point] circle.used-model')).toHaveCount(7);
-      await expect(chart.locator('g.secondary > polyline')).toHaveCount(0);
+      await expect(chart.locator('g.secondary > polyline:not(.te-label-leader)')).toHaveCount(0);
     }
     // Ruling 1216 A4: the selected model's name is always drawn; when no free place exists it takes the first one anyway (data-forced) and is exempt from the clearance checks.
     if (view === 'ladder') await expect(chart.locator('g.focus > .model-name')).toHaveCount(1);
@@ -1653,7 +1654,7 @@ test('model comparison: nine used and six unused cap the reference points and ke
   const receive = await openOwnerModels(page, comparisonFixture(9), 'night');
   await page.getByRole('button', { name: 'Models', exact: true }).click();
   const chart = page.locator('[data-role=te-effort-map]');
-  await expect(chart.locator('g.secondary > polyline')).toHaveCount(0);
+  await expect(chart.locator('g.secondary > polyline:not(.te-label-leader)')).toHaveCount(0);
   await expect(chart.locator('.used-model, [data-role=te-selected-used-point]')).toHaveCount(8);
   await expect(chart.locator('.unused-model')).toHaveCount(0);
   await expect(page.locator('[data-role=te-model-count]')).toHaveText('9 models');
