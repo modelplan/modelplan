@@ -524,7 +524,7 @@ test("CR-1796709538: TRAIN_RED_INCIDENT off (the default) writes nothing: no rer
   assert.equal(await runRed({ gh: w.gh, tools: tools([R2, R1, G]), revertOn: true, readRange: () => range }), null);
   assert.deepEqual(w.writes, []);
   const text = fs.readFileSync(new URL("../../.github/workflows/train-ok.yml", import.meta.url), "utf8");
-  assert.ok(text.includes("if: " + ex("!cancelled() && needs.publish.result == 'success' && vars.TRAIN_RED_INCIDENT == 'on'") + "\n"));
+  assert.ok(text.includes("if: " + ex("!cancelled() && needs.publish.result == 'success' && vars.TRAIN_RED_INCIDENT == 'on' && (github.event_name != 'workflow_dispatch' || inputs.candidate_sha == '')") + "\n"));
   assert.ok(text.includes("vars.TRAIN_RED_INCIDENT == 'on' && vars.TRAIN_REVERT == 'on'"));
   assert.ok(text.includes("TRAIN_RED_INCIDENT: " + ex("vars.TRAIN_RED_INCIDENT")));
 });

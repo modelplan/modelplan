@@ -956,6 +956,7 @@ test("issue 2207: issue-shaped outcomes keep capacity, test evidence and cancell
   const daily = dailyRates(results);
   assert.equal(daily[0].total, fixture.length);
   assert.equal(daily[0].counts["acquisition miss"], 1);
+  assert.equal(daily[0].withAcquisitionMiss, 2, "mixed failures retain their confirmed capacity miss");
 });
 
 test("issue 2207: candidate reservation selects exact older SHA in the next free pending train window", async () => {
