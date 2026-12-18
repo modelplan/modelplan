@@ -871,15 +871,17 @@ struct StatusNoticePresentation {
         // b8-owner-27: the attach item's checkmark follows a detach or put back made anywhere else.
         renderMenu()
     }
-    /// D204 v3 (G3-94): attached to the menu bar, the ignition toggles the cockpit like a menu bar popover (D627: it
-    /// opens on the widget's display, under the icon there, else from that menu bar's right edge). Detached, it always brings the cockpit to the front like a Dock icon
-    /// (covered or on another Space: moved to the current Space; minimised: restored; closed: opened at its last
+    /// D204 v3 (G3-94): the ignition toggles the attached cockpit when it is already in front (D627: it opens on
+    /// the widget's display, under the icon there, else from that menu bar's right edge). Detached, it always brings
+    /// the cockpit to the front like a Dock icon (another Space: moved here; minimised: restored; closed: opened at its last
     /// position) and never closes it; the detached cockpit closes from its own title-strip close key.
     /// G3-94 was the attached case: the ignition's mouse-down closed the cockpit as an outside click, then its action
     /// (open-only) opened it again.
     func pressIgnition(at point: CGPoint) {
         guard cockpitEntryEnabled, !terminating, !lifecyclePaused || inLaunchPause else { return }
-        if let console, console.isShowing, !console.isDetached { console.requestClose(); refreshStatusTooltip(); return }
+        if let console, console.isShowing, !console.isDetached, console.isInFront {
+            console.requestClose(); refreshStatusTooltip(); return
+        }
         statusClickAnchor = nil
         openConsole(rackEntrance: true, openPoint: point)
     }
@@ -1803,7 +1805,7 @@ struct StatusNoticePresentation {
         performers.closeDeck = { [weak self] in self?.console?.requestClose(); self?.refreshStatusTooltip() }
         return TEEntryCoordinator(glanceAvailable: teGlance != nil, performers: performers, deckFacts: { [weak self] in
             guard let self, let console = self.console, console.isShowing else { return .closed }
-            return .init(showing: true, visibleToUser: console.isVisibleToUser,
+            return .init(showing: true, visibleToUser: console.isVisibleToUser, inFront: console.isInFront,
                          display: self.teDisplay(at: console.deckFrame.map { CGPoint(x: $0.midX, y: $0.midY) }),
                          closing: console.isClosing)
         }, now: { DispatchTime.now().uptimeNanoseconds / 1_000_000 })
