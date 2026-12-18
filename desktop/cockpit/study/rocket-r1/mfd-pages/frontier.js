@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Ability against cost from public published data only (owner D39/D-B): each model's effort curve, the gold frontier,
 // ★ at the recommended effort, a white dot at the effort last seen. It plots published numbers and scores nothing.
-import {esc} from './fmt.js';
-import {t} from '../i18n.js';
+import {esc} from '../../../shared/runtime/mfd-pages/fmt.js';
+import {t} from '../../../shared/runtime/i18n.js';
 import '../strings/review49.js';
 
 const plotted = m => m.e.filter(row => row[1] != null && row[2] > 0);
