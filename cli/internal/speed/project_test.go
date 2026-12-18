@@ -227,14 +227,18 @@ func TestSessionSubscription(t *testing.T) {
 	if err := ObserveCodex(cache, []string{p}, func(string) bool { return false }, Ingest{Subscription: "1111aaaa2222bbbb"}, t0.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	// A later turn read under another account keeps the session's first subscription.
+	// A later turn read under another account makes the whole session ambiguous.
 	writeLines(t, p, cxTurnLines(100, high, 30, req{500, 20, 1})...)
 	if err := ObserveCodex(cache, []string{p}, func(string) bool { return false }, Ingest{Subscription: "3333cccc4444dddd"}, t0.Add(5*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	top := view(t, cache, t0.Add(5*time.Minute)).Ranking().Recent7d.Top
-	if len(top) != 1 || top[0].SubscriptionRef == nil || *top[0].SubscriptionRef != "1111aaaa2222bbbb" || top[0].ObservedOutputTokens != 1000 {
+	if len(top) != 1 || top[0].SubscriptionRef != nil || top[0].ObservedOutputTokens != 1000 {
 		t.Fatalf("top = %+v", top)
+	}
+	ledger, ok := LoadPerf(cache)
+	if !ok || len(ledger.Sessions) != 1 || ledger.Sessions[0].BindingReason != TwoAccounts {
+		t.Fatalf("ambiguous session: %+v", ledger.Sessions)
 	}
 }
 
