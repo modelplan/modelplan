@@ -249,6 +249,11 @@ publisher-only: creation, update, deletion and non_fast_forward rules, bypass fo
 `node scripts/train/train.mjs build-check --sha <sha> --walkthrough-run <id>` allows a test build only for a commit with
 its own passing, re-confirmed train, at or behind `green`, and a green `Test build walkthrough <sha>` run (D553).
 
+For a macOS release, record the exact candidate SHA and its own current passing train run and attempt. The
+[release runbook](../desktop/native/update/README.md#releasing) freezes landing only for selecting that SHA and dispatching
+the release workflow with `expected_sha`; once the dispatch head matches, ordinary landing resumes while evidence is
+collected. A newer `green` alone does not establish proof for the candidate.
+
 A red train (D587 WP3, `scripts/train/red.mjs`): the first red commit after `green` gets its failed legs rerun once
 on the same commit. A failure that does not reproduce is a flake and opens nothing. A failure is reproduced only when
 both attempts failed the same legs in the same step, each a product failure outside runner and toolchain setup. It is

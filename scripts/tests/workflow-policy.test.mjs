@@ -1774,6 +1774,31 @@ test("train-ok.yml may mint only the pinned gates App token (merge-gates environ
   assert.ok(reviewerCredentialProblems(text, ".github/workflows/other.yml").length > 0);
 });
 
+test("release dispatch rejects a mismatched candidate before the Mac build", { skip: !HAVE_YAML }, () => {
+  const { doc } = parseWorkflowYaml(fs.readFileSync(MACOS_RELEASE_PATH, "utf8"));
+  assert.deepEqual(doc.on.workflow_dispatch.inputs.expected_sha, {
+    description: "Full main commit SHA of the approved release candidate",
+    required: true,
+    type: "string",
+  });
+  const { candidate, build } = doc.jobs;
+  assert.equal(candidate["runs-on"], "ubuntu-latest");
+  assert.equal(candidate.if, build.if);
+  assert.equal(build.needs, "candidate");
+  assert.equal(candidate.steps.length, 1);
+  const step = candidate.steps[0];
+  assert.equal(step.env.EXPECTED_SHA, "${{ inputs.expected_sha }}");
+  const sha = "a".repeat(40);
+  for (const [expected, status] of [[sha, 0], ["b".repeat(40), 1], ["", 1], [sha.slice(0, 12), 1], [sha.toUpperCase(), 1]]) {
+    const result = spawnSync("bash", ["-e", "-c", step.run], {
+      encoding: "utf8",
+      env: { ...process.env, EXPECTED_SHA: expected, GITHUB_SHA: sha },
+    });
+    assert.equal(result.status, status, result.stdout + result.stderr);
+  }
+  assert.equal(build.steps[0].with.ref, "${{ github.sha }}");
+});
+
 test("D594: only the sign job of macos-release.yml names the macos-release environment or a secret", () => {
   const real = fs.readFileSync(MACOS_RELEASE_PATH, "utf8");
   assert.deepEqual(macosReleaseProblems(real, MACOS_RELEASE_PATH), []);
