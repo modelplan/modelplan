@@ -9,12 +9,12 @@ import ModelPlanSettings
 final class TEWidgetLayoutTests: XCTestCase {
     func testWidgetRecoveryRoundsUpInBothLanguages() throws {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
-        for (hours, english, chinese) in [(25.5, "26h", "26时"), (140, "5.9d", "5.9天")] {
-            let reset = now.addingTimeInterval(hours * 3600)
+        for (seconds, english, chinese) in [(61.0, "2m", "2分"), (25.5 * 3600, "26h", "26时"), (140 * 3600, "5.9d", "5.9天")] {
+            let reset = now.addingTimeInterval(seconds)
             let en = try XCTUnwrap(TEWidgetTime.compactRestore(until: reset, now: now, chinese: false))
             let zh = try XCTUnwrap(TEWidgetTime.compactRestore(until: reset, now: now, chinese: true))
-            XCTAssertEqual(en.value + en.unit, english)
-            XCTAssertEqual(zh.value + zh.unit, chinese)
+            XCTAssertEqual(en, english)
+            XCTAssertEqual(zh, chinese)
         }
         XCTAssertNil(TEWidgetTime.compactRestore(until: nil, now: now, chinese: false))
     }

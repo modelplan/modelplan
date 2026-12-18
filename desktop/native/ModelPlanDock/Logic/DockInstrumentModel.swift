@@ -204,17 +204,20 @@ public enum DockRestoreText {
 
 public enum TEWidgetTime {
     /// Match the engine widget's compact countdown. Round up to the next displayed unit.
-    public static func compactRestore(until reset: Date?, now: Date, chinese: Bool) -> (value: String, unit: String)? {
+    public static func compactRestore(until reset: Date?, now: Date, chinese: Bool) -> String? {
         guard let seconds = reset?.timeIntervalSince(now), seconds.isFinite, seconds > 0 else { return nil }
         if seconds <= 59 * 60 {
-            return (String(format: "%.0f", ceil(seconds / 60)), chinese ? "分" : "m")
+            let minutes = String(format: "%.0f", ceil(seconds / 60))
+            return chinese ? "\(minutes)分" : "\(minutes)m"
         }
         if seconds <= 100 * 3600 {
-            return (String(format: "%.0f", ceil(seconds / 3600)), chinese ? "时" : "h")
+            let hours = String(format: "%.0f", ceil(seconds / 3600))
+            return chinese ? "\(hours)时" : "\(hours)h"
         }
         let secondsPerTenthDay: TimeInterval = 86_400 / 10
         let days = ceil(seconds / secondsPerTenthDay) / 10
-        return (String(format: days.rounded() == days ? "%.0f" : "%.1f", days), chinese ? "天" : "d")
+        let value = String(format: days.rounded() == days ? "%.0f" : "%.1f", days)
+        return chinese ? "\(value)天" : "\(value)d"
     }
 
     public static func lastRead(_ observed: Date, now: Date, chinese: Bool) -> String {

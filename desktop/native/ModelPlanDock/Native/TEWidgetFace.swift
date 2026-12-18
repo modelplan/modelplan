@@ -219,7 +219,7 @@ import AppKit
             if showsPercentages {
                 let unitSize: CGFloat = side > 56 ? 12 : side > 48 ? 11 : 9
                 if let restore {
-                    drawValue(restore.value, suffix: restore.unit,
+                    drawValue(String(restore.dropLast()), suffix: String(restore.suffix(1)),
                               at: readout, size: type, unitSize: unitSize, ink: ink)
                 } else {
                     let displayed = used ? "—" : value
@@ -289,15 +289,15 @@ import AppKit
 
     private func windowCaption(_ row: DockInstrumentReading, used: Bool) -> String {
         if used { return chinese ? "恢复" : "back" }
-        let period: String
+        let fallback = row.windowTag ?? row.selectedWindowLabel ?? ""
+        let fallbackCaption = chinese && !fallback.isEmpty ? "\(fallback)余" : fallback
         switch row.selectedWindowPeriod {
-        case .week: period = chinese ? "周" : "wk"
-        case .fiveHour: period = chinese ? "5时" : "5h"
-        case .month: period = chinese ? "月" : "Mo"
-        case .day: period = chinese ? "日" : "Day"
-        default: period = row.windowTag ?? row.selectedWindowLabel ?? ""
+        case .week: return chinese ? "周余" : "wk"
+        case .fiveHour: return chinese ? "5时余" : "5h"
+        case .month: return chinese ? "月余" : "Mo"
+        case .day: return chinese ? "日余" : "Day"
+        default: return fallbackCaption
         }
-        return chinese && !period.isEmpty ? "\(period)余" : period
     }
 
     private func typeface(_ size: CGFloat, _ weight: NSFont.Weight) -> NSFont {
