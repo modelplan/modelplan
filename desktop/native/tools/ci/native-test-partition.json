@@ -301,6 +301,10 @@
           "leg": "gui",
           "reason": "requires a Metal device to mount the native Deck; skips only on runners without one"
         },
+        "NativeDeckDefaultTests/testNativeDeckUsesTheCustomShadowForBothFinishes": {
+          "leg": "gui",
+          "reason": "requires a Metal device to mount the native Deck in both finishes; skips only on runners without one"
+        },
         "NativeDeckMountTests/testBrandEdgesHavePartialCoverageAtBothBackingScales": {
           "leg": "gui",
           "reason": "needs the canonical official cockpit build; the hosted cockpit-spi-tests job builds it and requires this test to pass"
