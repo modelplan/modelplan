@@ -17,7 +17,11 @@ import ModelPlanResources
 @MainActor final class CockpitStoreFanout: EngineClientEventConsumer {
     let store: EngineStore
     let cockpit: EngineCockpitCoordinator
-    init(store: EngineStore, cockpit: EngineCockpitCoordinator) { self.store=store; self.cockpit=cockpit }
+    init(store: EngineStore, cockpit: EngineCockpitCoordinator) {
+        self.store = store
+        self.cockpit = cockpit
+        cockpit.deliveryTrace = store.deliveryTrace
+    }
     func consume(_ event: EngineClientEvent) async {
         await store.consume(event)
         // A readers-off query may be refused before it supplies a display. Use the accepted rows summary.
