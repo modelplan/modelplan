@@ -114,3 +114,102 @@ test('provider contract detects loss of each rendered surface while its wire evi
     assert.deepEqual(judge(broken, state), [{ invariant: 'provider-data-visible', detail: surface + ': Codex has no matching rendered data' }]);
   }
 });
+
+// Render the engine-ranked list rather than a hand-built list of display models.
+test('provider comparison keeps cache-inclusive ranking and the ninth selected model', async () => {
+  const { engineProviders } = await import('../fidelity/fixtures.mjs');
+  const { quotaRows, modelKeys } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+  const { modelMap } = await import('../../../cockpit/.tmp/compiled/src/skins/te/models.js');
+  const data = engineProviders()['codex-comparison'].display;
+  const now = Date.parse('2026-11-04T12:00:00Z');
+  const keys = modelKeys(data, quotaRows(data, now), 'today', now, true);
+  assert.deepEqual(keys.map(key => key.model.id), ['gpt-contract-09', ...Array.from({ length: 9 }, (_, i) => 'gpt-contract-0' + i)]);
+  const originalDocument = globalThis.document;
+  globalThis.document = { createElement: () => ({ getContext: () => null }) };
+  try {
+    const chart = modelMap(keys, keys[8], null, false, 'en').html;
+    const violations = [];
+    const finding = detail => violations.push({ invariant: 'provider-field-regression', detail, scenario: 'provider-codex-comparison', view: { kind: 'deck', page: 3, scope: 'all' } });
+    if ((chart.match(/class="used-model"/g) ?? []).length !== 8) finding('Comparison eight used positions');
+    if ((chart.match(/<g class="focus">/g) ?? []).length !== 1 || !chart.includes('data-role="te-selected-cross"')) finding('Comparison selected model beyond cap');
+    const result = classify(violations, new Set(['provider-codex-comparison']), { full: true });
+    assert.deepEqual(result.unexpected, []);
+    assert.deepEqual(result.flipped, [], 'remove retired comparison defects');
+  } finally { globalThis.document = originalDocument; }
+});
+
+
+test('ZCode saved-login payload keeps the original reading and never makes a failed refresh current', async () => {
+  const { engineProviders } = await import('../fidelity/fixtures.mjs');
+  const { quotaRows, glanceReadingCurrent } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+  const fixtures = engineProviders();
+  const now = Date.parse('2026-11-04T12:00:00Z');
+  const [fresh] = quotaRows(fixtures['zcode-login-fresh'].display, now);
+  const [retained] = quotaRows(fixtures['zcode-login-retained'].display, now + 5 * 60_000);
+  assert.equal(fresh.account.route, 'api_key_api'); // D692: the saved sign-in returned the Coding Plan account key.
+  assert.equal(retained.account.route, fresh.account.route);
+  assert.equal(retained.observed, fresh.observed);
+  assert.equal(fresh.windows[0].remaining, 60);
+  assert.equal(retained.windows[0].remaining, 60);
+  assert.equal(glanceReadingCurrent(fresh, now), true);
+  assert.equal(glanceReadingCurrent(retained, now + 5 * 60_000), false);
+});
+
+// Run the field contracts through the actual renderers even on hosts without WebKit.
+for (const [scenario, fixture, variant, model] of [
+  ['provider-zcode-imported', 'zcode-imported', 'imported', 'glm-5.4'],
+  ['provider-antigravity-ten-days', 'antigravity-ten-days', 'older-session', 'gemini-4-hydrogen'],
+]) {
+  test('historic provider fields: ' + fixture, async () => {
+    const { engineProviders } = await import('../fidelity/fixtures.mjs');
+    const { quotaRows, modelKeys } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+    const { usageHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/usage.js');
+    const { whereHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/where.js');
+    const { modelMap } = await import('../../../cockpit/.tmp/compiled/src/skins/te/models.js');
+    const data = engineProviders()[fixture].display;
+    const now = Date.parse('2026-11-04T12:00:00Z');
+    const rows = quotaRows(data, now), selected = rows[0];
+    const appearance = { locale: 'en', showProjectNames: true };
+    const blank = () => '';
+    const usage = (range, keys) => usageHTML(data, rows, rows, selected, keys, now, now, range, 'en', blank, blank, blank).top;
+    const before = usage('7d', []);
+    assert.ok(!before.includes('data-reading-value="9300"'));
+    const violations = [];
+    const finding = (page, detail) => violations.push({ invariant: 'provider-field-regression', scenario, detail, view: { kind: 'deck', page, scope: 0, range: '30d' } });
+    const keys = modelKeys(data, rows, '30d', now, false);
+    const renderedUsage = usage('30d', keys);
+    if (!renderedUsage.includes('usage:30d:' + selected.id + ':' + model) || !renderedUsage.includes('data-reading-value="9300"')) finding(1, 'Historic Usage model and tokens');
+    const where = whereHTML(data, rows, rows, selected, '30d', appearance, now, now, blank).top;
+    if (variant === 'older-session' && !where.includes('data-reading-owner="' + selected.id + '"')) finding(2, 'Historic Destination session');
+    if (variant === 'imported') {
+      assert.ok(!where.includes('data-reading-owner="' + selected.id + '"'), 'import has no verified session');
+      if (!/unattributed|can.t be linked to an account/i.test(where)) finding(2, 'Imported Destination attribution notice');
+    }
+    if (!keys.some(key => key.model.id === model)) finding(3, 'Historic Model keys');
+    const originalDocument = globalThis.document;
+    globalThis.document = { createElement: () => ({ getContext: () => null }) };
+    try {
+      const chart = modelMap(keys, keys[0], null, false, 'en').html;
+      const name = data.details.publication.models[0].name;
+      if (!chart.includes(name + ' · ')) finding(3, 'Historic Models chart');
+    } finally { globalThis.document = originalDocument; }
+    const result = classify(violations, new Set([scenario]), { full: true });
+    assert.deepEqual(result.unexpected, []);
+    assert.deepEqual(result.flipped, [], 'remove retired historic provider defects');
+  });
+}
+
+test('GLM five-hour period has the compact duration label', async () => {
+  const { engineProviders } = await import('../fidelity/fixtures.mjs');
+  const { quotaRows } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+  const { windowRow } = await import('../../../cockpit/.tmp/compiled/src/skins/te/pages/quota.js');
+  const now = Date.parse('2026-11-04T12:00:00Z');
+  const [row] = quotaRows(engineProviders()['zcode-quota-only'].display, now);
+  const c = { appearance: { locale: 'zh-CN' }, local: value => value.zh, tapeOffset: 0, since: () => '', text: () => '', glance: false };
+  const rendered = windowRow(c, row.windows[0], row, now);
+  const scenario = 'provider-zcode-production-quota-only';
+  const violations = rendered.includes('>5 小时<') ? [] : [{ invariant: 'provider-field-regression', scenario, detail: 'GLM five-hour window label', view: { kind: 'deck', page: 0, scope: 0 } }];
+  const result = classify(violations, new Set([scenario]), { full: true });
+  assert.deepEqual(result.unexpected, []);
+  assert.deepEqual(result.flipped, [], 'remove the retired GLM duration-label defect');
+});

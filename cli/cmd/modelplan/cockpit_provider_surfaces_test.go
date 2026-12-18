@@ -5,9 +5,12 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,7 +19,9 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/digest"
+	"github.com/modelplan/modelplan/cli/internal/localusage"
 	"github.com/modelplan/modelplan/cli/internal/quota"
+	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/speed"
 	"github.com/modelplan/modelplan/cli/internal/testenv"
 )
@@ -25,10 +30,7 @@ const surfaceSubscription = "0123456789abcdef"
 const surfaceSession = "1234567890abcdef"
 
 type providerSurfaceWire struct {
-	History        wire.CockpitHistory            `json:"history"`
-	RecentSessions []wire.CockpitRecentSession    `json:"recentSessions"`
-	Comparisons    *wire.CockpitEffortComparisons `json:"comparisons"`
-	Publication    *wire.CockpitPublication       `json:"publication"`
+	Display wire.CockpitData `json:"display"`
 }
 
 // The browser uses the cockpit producer's actual history and session JSON for these cases.
@@ -45,20 +47,29 @@ func TestProviderSurfaceWire(t *testing.T) {
 		t.Fatal(err)
 	}
 	var providers []struct {
-		Source, VendorKey, Model, ModelName string
+		ID, Source, VendorKey, Model, ModelName string
 	}
 	if err := json.Unmarshal(body, &providers); err != nil {
 		t.Fatal(err)
 	}
 	samples := map[string]providerSurfaceWire{}
+	for _, provider := range providers {
+		t.Run(provider.ID+"-quota-only", func(t *testing.T) {
+			display := providerQuotaWire(t, provider.ID, provider.Source, now)
+			samples[provider.Source+"-quota-only"] = providerSurfaceWire{Display: display}
+		})
+	}
 	for _, tc := range []struct {
 		name, source, scope string
 		bound               bool
 	}{
 		{"zcode-bound", "zcode", consent.ScopeZaiLocalHistory, true},
 		{"zcode-unbound", "zcode", consent.ScopeZaiLocalHistory, false},
+		{"zcode-imported", "zcode", consent.ScopeZaiLocalHistory, false},
 		{"codex-bound", "codex", consent.ScopeCodexLocalHistory, true},
 		{"codex-unbound", "codex", consent.ScopeCodexLocalHistory, false},
+		{"claude-code-bound", "claude-code", consent.ScopeClaudeLocalHistory, true},
+		{"opencode-bound", "opencode", consent.ScopeOpenCodeGoLocalHistory, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			publication := k2Digest()
@@ -97,31 +108,40 @@ func TestProviderSurfaceWire(t *testing.T) {
 				ref = surfaceSubscription
 			}
 			at := now.Add(-5 * time.Minute)
-			if tc.source == "zcode" {
-				writeHistoryLedger(t, cache, ledger)
-				observeProviderSurfaceZCode(t, cache, home, model.ID, ref, at, now)
-				var ok bool
-				ledger, ok = speed.LoadPerf(cache)
-				if !ok || len(ledger.Sessions) != 1 {
-					t.Fatal("expected exactly one recorded synthetic ZCode session")
-				}
-				if session := ledger.Sessions[0]; session.SubscriptionRef != ref || session.Unbound == tc.bound {
-					t.Fatal("ZCode recorded the wrong account binding")
-				}
-				// ZCode assigns random session references. Use a fixed opaque reference so the
-				// browser snapshot can be compared byte for byte across runs.
-				ledger.Sessions[0].Ref = surfaceSession
-			} else {
-				input, zero := int64(9000), int64(0)
-				kinds := speed.TokenKinds{InputTokens: &input, CacheReadTokens: &zero, CacheWriteTokens: &zero}
-				day := now.Format(time.DateOnly)
-				grant := &speed.GrantEpoch{StoreEpoch: admission.Fence().StoreEpoch}
-				ledger.Rows = []speed.PerfRow{{GrantEpoch: grant, Source: tc.source, Day: day, Model: model.ID,
-					TokenKinds: kinds, ObservedRequests: 1, ObservedOutputTokens: 300}}
-				ledger.Sessions = []speed.PerfSession{{GrantEpoch: grant, Source: tc.source, Ref: surfaceSession,
-					SubscriptionRef: ref, FirstAt: at, LastAt: at.Add(time.Minute),
-					Days: []speed.SessionDay{{Day: day, Model: model.ID, Kinds: &kinds, ObservedRequests: 1, ObservedOutputTokens: 300}}}}
+			imported := tc.name == "zcode-imported"
+			if imported {
+				ledger.Since = now.AddDate(0, 0, -2)
 			}
+			writeHistoryLedger(t, cache, ledger)
+			switch tc.source {
+			case "zcode":
+				if imported {
+					writeProviderSurfaceZCode(t, home, model.ID, now.AddDate(0, 0, -10))
+					if _, err := speed.Import(t.Context(), cache, speed.ImportOptions{Days: 30, ZCode: &speed.ImportRoot{Dir: speed.ZCodeDB(home)}, Now: now}); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					observeProviderSurfaceZCode(t, cache, home, model.ID, ref, at, now)
+				}
+			case "codex", "claude-code":
+				observeProviderSurfaceTranscript(t, cache, tc.source, model.ID, ref, at, now)
+			case "opencode":
+				observeProviderSurfaceOpenCode(t, cache, home, model.ID, ref, at, now)
+			}
+			var ok bool
+			ledger, ok = speed.LoadPerf(cache)
+			if !ok || (!imported && len(ledger.Sessions) != 1) || (imported && len(ledger.Sessions) != 0) {
+				t.Fatalf("expected exactly one recorded %s session", tc.source)
+			}
+			if !imported {
+				if session := ledger.Sessions[0]; session.SubscriptionRef != ref || (tc.source == "zcode" && session.Unbound == tc.bound) {
+					t.Fatal("reader recorded the wrong account binding")
+				}
+				// Replace generated opaque references so the checked-in wire can be reproduced.
+				ledger.Sessions[0].Ref = surfaceSession
+				ledger.Sessions[0].ProjectRef = ""
+			}
+
 			writeHistoryLedger(t, cache, ledger)
 			view := appserver.View{
 				PublicModels:    publication.Models,
@@ -138,17 +158,23 @@ func TestProviderSurfaceWire(t *testing.T) {
 			}
 			sessions := cockpitRecentSessions(ledger.Sessions, map[string]bool{tc.scope: true}, map[string]string{tc.source: tc.scope},
 				map[string]*wire.CockpitSubscriptionDetails{surfaceSubscription: {}}, false, view.PublicModels, now)
-			if history.Usage == nil || len(history.Usage.Today.Sessions) != 1 || len(sessions) != 1 {
-				t.Fatal("session did not reach both cockpit producers")
-			}
-			for _, got := range []*string{history.Usage.Today.Sessions[0].SubscriptionRef, sessions[0].SubscriptionRef} {
-				if tc.bound && (got == nil || *got != ref) || !tc.bound && got != nil {
-					t.Fatalf("wrong wire account binding for %s", tc.name)
+			if imported {
+				if history.Cost == nil || len(history.Cost.Models.Recent30d) != 1 || history.Cost.Models.Recent30d[0].Model != model.ID || len(sessions) != 0 {
+					t.Fatalf("imported model did not reach source-wide usage: %+v", history.Cost)
 				}
-			}
-			if history.Cost == nil || len(history.Cost.Models.Today) != 1 ||
-				history.Cost.Models.Today[0].Model != model.ID || len(history.Subscriptions) != 1 {
-				t.Fatal("source-wide model usage did not reach the currently verified subscription")
+			} else {
+				if history.Usage == nil || len(history.Usage.Today.Sessions) != 1 || len(sessions) != 1 {
+					t.Fatal("session did not reach both cockpit producers")
+				}
+				for _, got := range []*string{history.Usage.Today.Sessions[0].SubscriptionRef, sessions[0].SubscriptionRef} {
+					if tc.bound && (got == nil || *got != ref) || !tc.bound && got != nil {
+						t.Fatalf("wrong wire account binding for %s", tc.name)
+					}
+				}
+				if history.Cost == nil || len(history.Cost.Models.Today) != 1 ||
+					history.Cost.Models.Today[0].Model != model.ID || len(history.Subscriptions) != 1 {
+					t.Fatal("source-wide model usage did not reach the currently verified subscription")
+				}
 			}
 			perf := speed.PerfView{Ledger: ledger, OK: true, Recording: true, Now: now}
 			comparisons := cockpitComparisons(perf, publication, map[string]bool{tc.source: true}, map[string]bool{surfaceSubscription: true})
@@ -156,10 +182,19 @@ func TestProviderSurfaceWire(t *testing.T) {
 			if comparisons == nil || published == nil {
 				t.Fatal("publication or model comparisons did not reach the cockpit wire")
 			}
-			samples[tc.name] = providerSurfaceWire{History: history, RecentSessions: sessions, Comparisons: comparisons, Publication: published}
+			display := providerQuotaWire(t, rows.CanonicalTool(tc.source), tc.source, now)
+			display.History = &history
+			display.Details = providerSurfaceDetails(published, sessions, comparisons)
+			samples[tc.name] = providerSurfaceWire{Display: display}
 		})
 	}
-	if t.Failed() || len(samples) != 4 {
+	t.Run("antigravity-ten-days", func(t *testing.T) {
+		samples["antigravity-ten-days"] = providerSurfaceWire{Display: providerAntigravityWire(t, now)}
+	})
+	t.Run("codex-comparison", func(t *testing.T) {
+		samples["codex-comparison"] = providerSurfaceWire{Display: providerComparisonWire(t, now)}
+	})
+	if t.Failed() || len(samples) != len(providers)+9 {
 		return
 	}
 	body, err = json.MarshalIndent(samples, "", "  ")
@@ -180,7 +215,7 @@ func TestProviderSurfaceWire(t *testing.T) {
 	}
 }
 
-func observeProviderSurfaceZCode(t *testing.T, cache, home, model, ref string, at, now time.Time) {
+func writeProviderSurfaceZCode(t *testing.T, home, model string, at time.Time) {
 	t.Helper()
 	path := speed.ZCodeDB(home)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -200,7 +235,210 @@ func observeProviderSurfaceZCode(t *testing.T, cache, home, model, ref string, a
 		model, at.UnixMilli(), at.Add(time.Minute).UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func observeProviderSurfaceZCode(t *testing.T, cache, home, model, ref string, at, now time.Time) {
+	t.Helper()
+	writeProviderSurfaceZCode(t, home, model, at)
 	if err := speed.ObserveZCode(cache, home, speed.Ingest{Subscription: ref}, now); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// Exercise the same report-to-rows and cockpit grouping path the app server uses.
+// The reader result is synthetic, with a fixed clock and verified opaque reference.
+func providerQuotaWire(t *testing.T, id, source string, now time.Time) wire.CockpitData {
+	t.Helper()
+	observed, reset := now.Add(-5*time.Minute), now.Add(3*time.Hour)
+	remaining := 60.0
+	reportSource := "native:" + id
+	if source == "codex" || source == "claude-code" {
+		reportSource = source
+	}
+	input := rows.Input{Now: now, Catalogue: []rows.CatalogueEntry{{ToolID: id, Detected: true, ReaderExists: true}},
+		Consents: []rows.ConsentRecord{{ToolID: id, State: rows.ConsentAllowed}}}
+	accountInput := quota.Account{Source: reportSource, ObservedAt: observed,
+		Subscription: &quota.Binding{Ref: surfaceSubscription, Status: "verified", ObservedAt: observed},
+		Windows:      []quota.Window{{Kind: "five_hour", WindowMinutes: 300, RemainingPercent: &remaining, ObservedAt: observed, ResetsAt: &reset, ResetMode: "fixed"}}}
+	if id == "deepseek" {
+		accountInput.Windows = nil
+		accountInput.Credits = &quota.Credits{Balance: &remaining, Unit: "money", Currency: "USD", ObservedAt: observed}
+	}
+	quota.AppendReportRows(&input, quota.Report{Accounts: []quota.Account{accountInput}}, false)
+	display := queryCockpitData(t, rows.Build(input), []string{"cockpit", appserver.CapabilityAPIAccountsV1, appserver.CapabilityWindowDeadlinesV1, appserver.CapabilityQuotaDisplayV1})
+	if len(display.Subscriptions) != 1 || len(display.Projection.Rows) != 1 || len(display.Projection.Rows[0].Accounts) != 1 {
+		t.Fatalf("%s: quota did not reach cockpit query: %+v", id, display)
+	}
+	account := display.Projection.Rows[0].Accounts[0]
+	if id == "deepseek" {
+		if account.Credits == nil || account.Credits.Balance == nil || *account.Credits.Balance != remaining {
+			t.Fatalf("wallet lost at engine boundary: %+v", account)
+		}
+	} else if len(account.Windows) != 1 || account.Windows[0].RemainingPercent == nil || *account.Windows[0].RemainingPercent != remaining {
+		t.Fatalf("%s: quota lost at the engine boundary: %+v", id, account)
+	}
+	display.CalculatedOn = now.Format(time.DateOnly)
+	return display
+}
+
+func observeProviderSurfaceTranscript(t *testing.T, cache, source, model, ref string, at, now time.Time) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "rollout-fixture.jsonl")
+	var lines []string
+	if source == "codex" {
+		record := func(seconds int, kind, payload string) string {
+			return fmt.Sprintf(`{"timestamp":%q,"type":%q,"payload":%s}`, at.Add(time.Duration(seconds)*time.Second).Format(time.RFC3339), kind, payload)
+		}
+		lines = []string{record(0, "session_meta", `{"id":"fixture","source":"cli"}`), record(0, "event_msg", `{"type":"task_started"}`), record(0, "turn_context", fmt.Sprintf(`{"model":%q,"effort":"high"}`, model)), record(1, "event_msg", fmt.Sprintf(`{"type":"item_completed","item":{"type":"AgentMessage","id":"fixture"},"started_at_ms":%d}`, at.UnixMilli())), record(3, "event_msg", `{"type":"token_count","info":{"last_token_usage":{"input_tokens":9000,"cached_input_tokens":0,"cache_write_input_tokens":0,"output_tokens":300}}}`), record(4, "event_msg", `{"type":"task_complete","duration_ms":4000}`)}
+	} else {
+		lines = []string{fmt.Sprintf(`{"type":"user","message":{"role":"user","content":"fixture"},"uuid":"u","timestamp":%q}`, at.Format(time.RFC3339)), fmt.Sprintf(`{"type":"assistant","requestId":"fixture","effort":"high","message":{"model":%q,"role":"assistant","content":[{"type":"text","text":"fixture"}],"stop_reason":"end_turn","usage":{"input_tokens":9000,"output_tokens":300,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}},"timestamp":%q}`, model, at.Add(time.Second).Format(time.RFC3339))}
+	}
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	in := speed.Ingest{Subscription: ref}
+	var err error
+	if source == "codex" {
+		err = speed.ObserveCodex(cache, []string{path}, func(string) bool { return false }, in, now)
+	} else {
+		err = speed.ObserveClaude(cache, path, false, in, now)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func observeProviderSurfaceOpenCode(t *testing.T, cache, home, model, ref string, at, now time.Time) {
+	t.Helper()
+	t.Setenv("MODELPLAN_OPENCODE_DB", "")
+	t.Setenv("XDG_DATA_HOME", filepath.Join(home, "data"))
+	path := speed.OpenCodeDB(home)
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, type TEXT NOT NULL, data TEXT NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	payload := fmt.Sprintf(`{"id":"fixture","modelID":%q,"time":{"created":%d,"completed":%d},"tokens":{"input":9000,"output":300,"reasoning":0,"cache":{"read":0,"write":0}}}`, model, at.UnixMilli(), at.Add(time.Second).UnixMilli())
+	if _, err := db.Exec(`INSERT INTO session_message VALUES ('fixture','session','assistant',?)`, payload); err != nil {
+		t.Fatal(err)
+	}
+	if err := speed.ObserveOpenCode(cache, home, speed.Ingest{Subscription: ref}, now); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func providerSurfaceDetails(publication *wire.CockpitPublication, sessions []wire.CockpitRecentSession, comparisons *wire.CockpitEffortComparisons) *wire.CockpitDetails {
+	return &wire.CockpitDetails{Version: 1, Sources: []string{"quota-reserve", "quota-thresholds"}, Subscriptions: []wire.CockpitSubscriptionDetails{{SubscriptionRef: surfaceSubscription, ResetCounts: []wire.CockpitResetCount{}, Today: []wire.CockpitToday{}}}, Sessions: []wire.CockpitSession{}, SessionCoverage: "unavailable", ResetEvents: []rows.ResetEvent{}, Alerts: []wire.CockpitAlert{}, Publication: publication, RecentSessions: sessions, EffortComparisons: comparisons}
+}
+
+// The conversation is ten days old, outside RecentSessions but inside the 30-day history window.
+// Write only the synthetic protobuf fields the production Antigravity parser consumes.
+func providerAntigravityWire(t *testing.T, now time.Time) wire.CockpitData {
+	t.Helper()
+	testenv.IsolateHome(t)
+	t.Setenv("MODELPLAN_READERS", "automatic")
+	t.Setenv("MODELPLAN_HISTORY", "")
+	if err := consent.Change(consent.Path(), func(state *consent.State) error {
+		state.Scopes[consent.ScopeAntigravityLocalHistory] = consent.Record{Allowed: true, ConsentTextVersion: consent.TextVersion, ReaderID: "native:antigravity", Backend: "native", At: now.AddDate(0, 0, -31)}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	home, _ := os.UserHomeDir()
+	cache := t.TempDir()
+	path := filepath.Join(home, ".gemini", "antigravity", "conversations", "fixture.db")
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	field := func(out []byte, n, value uint64) []byte {
+		return binary.AppendUvarint(binary.AppendUvarint(out, n<<3), value)
+	}
+	blob := func(out []byte, n uint64, data []byte) []byte {
+		return append(binary.AppendUvarint(binary.AppendUvarint(out, n<<3|2), uint64(len(data))), data...)
+	}
+	at := now.AddDate(0, 0, -10)
+	usage := field(field(field(nil, 2, 9000), 3, 300), 10, 300)
+	chat := blob(nil, 4, usage)
+	chat = blob(chat, 9, blob(nil, 4, field(nil, 1, uint64(at.Unix()))))
+	chat = blob(chat, 19, []byte("Gemini 4 Hydrogen (High)"))
+	if _, err := db.Exec(`INSERT INTO gen_metadata VALUES (1,?)`, blob(nil, 1, chat)); err != nil {
+		t.Fatal(err)
+	}
+	result := localusage.ProductionHistory(home, cache, "antigravity", false, now)
+	if result.Availability != "ok" || len(result.Rows) != 1 || result.Rows[0].Day != at.Format(time.DateOnly) || result.Rows[0].Total == nil || *result.Rows[0].Total != 9300 {
+		t.Fatalf("Antigravity reader did not expose the ten-day-old fixture: %+v", result)
+	}
+	// The cockpit must consume the actual admitted cache, not a manufactured session.
+	publication := k2Digest()
+	publication.Models = publication.Models[:1]
+	model := &publication.Models[0]
+	model.ID, model.Name, model.DeveloperID = "gemini-4-hydrogen", "Gemini 4 Hydrogen", "google"
+	model.HarnessIDs = nil
+	model.Price = &digest.Price{Input: 1, Output: 2}
+	publication.PublishedAt = now.AddDate(0, 0, -1).Format(time.RFC3339)
+	display := providerQuotaWire(t, "antigravity", "antigravity", now)
+	view := appserver.View{PublicModels: publication.Models, PublicCheckedAt: now, QuotaReport: quota.Report{Accounts: []quota.Account{{Source: "native:antigravity", Subscription: &quota.Binding{Ref: surfaceSubscription, Status: "verified", ObservedAt: now.Add(-time.Minute)}}}}}
+	fence := consent.Capture().Fence()
+	history, err := (sharedCockpit{cache: cache}).cockpitHistory(t.Context(), view, queries.CockpitAdmission{Stamp: appserver.Stamp{Epoch: fence.StoreEpoch, Generation: fence.Generation}, Scopes: []string{consent.ScopeAntigravityLocalHistory}}, map[string][]wire.CockpitAccount{surfaceSubscription: display.Subscriptions[0].Accounts})
+	if err != nil {
+		t.Fatal(err)
+	}
+	display.History = &history
+	display.Details = providerSurfaceDetails(materializeCockpitPublication(publication, []*digest.Model{model}, false), nil, nil)
+	return display
+}
+
+// Ten observed models, with the cache-heavy model winning on total tokens rather than output.
+func providerComparisonWire(t *testing.T, now time.Time) wire.CockpitData {
+	t.Helper()
+	publication := k2Digest()
+	template := publication.Models[0]
+	publication.Models = nil
+	publication.PublishedAt = now.AddDate(0, 0, -1).Format(time.RFC3339)
+	sessions := []speed.PerfSession{}
+	roster := []*digest.Model{}
+	for i := 0; i < 10; i++ {
+		model := template
+		model.ID = fmt.Sprintf("gpt-contract-%02d", i)
+		model.Name = fmt.Sprintf("Model %02d", i)
+		model.HarnessIDs = nil
+		publication.Models = append(publication.Models, model)
+		output, input, cacheRead, cacheWrite := int64(100-i), int64(100), int64(0), int64(0)
+		if i == 9 {
+			cacheRead = 9000
+		}
+		session := k2Session(fmt.Sprintf("%016x", i+1), "codex", surfaceSubscription, model.ID, "high", now.Add(-time.Minute), input+output+cacheRead)
+		session.ProjectRef = ""
+		session.Days[0].ObservedOutputTokens = output
+		session.Days[0].Kinds = &speed.TokenKinds{InputTokens: &input, CacheReadTokens: &cacheRead, CacheWriteTokens: &cacheWrite}
+		sessions = append(sessions, session)
+	}
+	for i := range publication.Models {
+		roster = append(roster, &publication.Models[i])
+	}
+	comparisons := cockpitComparisons(k2View(now, sessions...), publication, map[string]bool{"codex": true}, map[string]bool{surfaceSubscription: true})
+	if comparisons == nil {
+		t.Fatal("missing comparisons")
+	}
+	want := []string{"gpt-contract-09", "gpt-contract-00", "gpt-contract-01", "gpt-contract-02", "gpt-contract-03", "gpt-contract-04", "gpt-contract-05", "gpt-contract-06", "gpt-contract-07", "gpt-contract-08"}
+	k2Order(t, k2Scope(t, comparisons.Today, "all"), want...)
+	k2Order(t, k2Scope(t, comparisons.Today, surfaceSubscription), want...)
+	display := providerQuotaWire(t, "codex", "codex", now)
+	display.Details = providerSurfaceDetails(materializeCockpitPublication(publication, roster[:3], true), nil, comparisons)
+	display.Details.PublishedModels = allCockpitModels(publication)
+	return display
 }
