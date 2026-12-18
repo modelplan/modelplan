@@ -108,6 +108,27 @@ test('Glance sends the displayed record IDs on the second Alerts press and waits
   await expect(alerts).toHaveAttribute('data-unread', '0');
 });
 
+test('D667: an update adds one unread item and the second Alerts press acknowledges its offer', async ({ page }) => {
+  const { receive } = await open(page);
+  const offer = '00000000-0000-4000-8000-000000000041';
+  const alerts = page.locator('[data-role=te-alert]');
+  await expect(alerts).toHaveAttribute('data-unread', '1');
+  expect(await receive('appearance', { ...appearance, teUpdateReminder: offer })).toBe(true);
+  await expect(alerts).toHaveAttribute('data-unread', '2');
+  await alerts.press('Enter');
+  await expect(page.getByText('A ModelPlan update is available')).toHaveCount(1);
+  expect(await actions(page)).toEqual([]);
+  await alerts.press('Enter');
+  expect(await page.evaluate(() => window.sent.find(item => item.action === 'teAcknowledgeUpdate')?.key)).toBe(offer);
+  expect(await page.evaluate(() => window.sent.find(item => item.action === 'unreadAck')?.ids)).toEqual([unreadID]);
+  expect(await receive('appearance', appearance)).toBe(true);
+  await expect(alerts).toHaveAttribute('data-unread', '1');
+  const read = readings();
+  read.projection.unread.records = [];
+  expect(await receive('display', { data: read })).toBe(true);
+  await expect(alerts).toHaveAttribute('data-unread', '0');
+});
+
 test('F06: Glance Alerts follows the shared news clock for a published reset', async ({ page }) => {
   const { receive } = await open(page);
   const data = readings();
@@ -483,18 +504,18 @@ test('Glance recovery follows overlapping hard-limit forecasts and preserves gap
   await expectRecovery(first);
   week.resetsAt = null;
   await expectRecovery(first);
+  // D26 §7.4 (P2-28): a run-out with no known reset is not trusted, so it cannot keep the subscription blocked.
   forecast.runsOutAt = '2026-11-04T12:30:00Z';
-  expect(await receive('display', { data })).toBe(true);
-  await expect(conclusion).toHaveText('Nothing available now · return time unknown');
+  await expectRecovery(first);
 });
 
-test('Glance announces an admitted run-out forecast with an unknown reset', async ({ page }) => {
+test('P2-28: Glance announces a run-out only before a known reset', async ({ page }) => {
   const { receive } = await open(page);
   const data = readings();
   const row = data.projection.rows[0];
   const account = row.accounts[0];
   const week = account.windows[1];
-  week.resetsAt = null;
+  week.resetsAt = '2026-11-04T15:00:00Z';
   data.projection.rows = [row];
   const runsOutAt = '2026-11-04T12:30:00Z';
   data.details.forecasts = [{ source: row.id, subscriptionRef: account.subscriptionRef, windowId: week.id,
@@ -505,6 +526,10 @@ test('Glance announces an admitted run-out forecast with an unknown reset', asyn
   }), runsOutAt);
   const conclusion = page.locator('[data-role=glance-conclusion]');
   await expect(conclusion.locator('[data-estimate=true]')).toContainText(`runs out ~${clock} (at current pace)`);
+  week.resetsAt = null;
+  expect(await receive('display', { data })).toBe(true);
+  await expect(conclusion).not.toContainText('runs out');
+  await expect(conclusion.locator('[data-estimate=false]')).toContainText('resets');
   week.resetsAt = '2026-11-04T12:15:00Z';
   expect(await receive('display', { data })).toBe(true);
   await expect(conclusion.locator('[data-estimate=false]')).toContainText('resets');

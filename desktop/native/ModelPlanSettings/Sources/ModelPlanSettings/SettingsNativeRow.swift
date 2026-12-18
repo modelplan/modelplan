@@ -184,12 +184,13 @@ import AppKit
                 : key == .updateStatus ? SettingsWords.text("Check for updates", "检查更新", language) : row.title.value(language)
             surfaceAction?.isEnabled = !saving && (key == .diagnostics || (hasHost && row.availability == .available))
                 && (key != .clearAppCache || context.capabilities.appCacheClearAvailable)
-                && (key != .updateStatus || context.capabilities.updateServiceAvailable)
+                && (key != .updateStatus || (context.capabilities.updateServiceAvailable && context.updateState != .checking))
                 && (![.exportDiagnostics, .exportDiagnosticsAbout].contains(key) || context.capabilities.diagnosticsExportAvailable)
             if key == .updateStatus {
                 let words: (String, String)
                 switch context.updateState {
                 case .unavailable: words = ("Update service unavailable", "更新服务不可用")
+                case .checking: words = ("Checking…", "正在检查…")
                 case .notChecked: words = ("Not checked", "尚未检查")
                 case .current: words = ("Up to date", "已是最新版本")
                 case .available:

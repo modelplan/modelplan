@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 export const teSubscriptionWords = {
   en: {
+    move: 'Reorder {name}', alias: 'Edit alias…', detected: 'Found on this Mac, not connected',
     title: 'Subscriptions', add: 'Add…', back: 'Back', local: 'Use local sign-in', key: 'Paste an API key',
     localName: 'Local sign-in', keyName: 'API key', addTitle: 'Add a subscription', pickOne: 'Pick a provider', connect: 'Add {name}',
     chooseRoute: 'Choose how to read', added: 'Added', countOne: '{n} subscription', countMany: '{n} subscriptions',
@@ -10,9 +11,10 @@ export const teSubscriptionWords = {
     historyDetails: 'Reads local session history on this Mac for Usage and the 7/30-day views',
     revoke: 'Revoke consent', remove: 'Remove', confirmRevoke: 'Confirm revocation', confirmRemove: 'Confirm removal',
     dismiss: 'Hide', restore: 'Restore', dismissed: 'Hidden subscriptions',
+    hiddenNotRead: 'Hidden · not read', show: 'Show', hideRow: 'Hide {name}', showRow: 'Show {name}',
     retry: 'Retry now', retryLogin: 'Retry', relogin: 'Sign in from Terminal first', permissions: 'Open System Settings', update: 'Check for updates',
     empty: 'No subscriptions yet', emptyHint: 'Use Add… above to connect one',
-    reading: 'Reading', waiting: 'Waiting for consent', failed: 'Can’t read', 'signed-out': 'Sign-in expired', 'not-found': 'No local sign-in found',
+    reading: 'Normal', waiting: 'Waiting for consent', failed: 'Can’t read', 'signed-out': 'Sign-in expired', 'not-found': 'No local sign-in found',
     fileUnreadable: 'No permission to read', network: 'Can’t reach the service', changed: 'The provider changed its interface',
     from: 'From', found: 'Found', localDetected: 'Local sign-in detected', stored: 'Stored',
     quotaEndpoint: 'Quota endpoints: windows, remaining amounts, reset times',
@@ -24,6 +26,7 @@ export const teSubscriptionWords = {
     footer: 'Reads only quota endpoints · keeps windows, amounts and reset times on this Mac · uploads nothing · changes no tool settings',
   },
   'zh-CN': {
+    move: '调整 {name} 的顺序', alias: '编辑别名…', detected: '本机找到，还没接入',
     title: '订阅', add: '接入…', back: '返回', local: '用本机登录', key: '粘贴 API 密钥',
     localName: '本机登录', keyName: 'API 密钥', addTitle: '接入新订阅', pickOne: '选一家', connect: '接入 {name}',
     chooseRoute: '选一种读法', added: '已接入', countOne: '{n} 个订阅', countMany: '{n} 个订阅',
@@ -33,9 +36,10 @@ export const teSubscriptionWords = {
     historyDetails: '读取本机的会话历史，用于用量页和 7/30 天视图',
     revoke: '撤销同意', remove: '移除', confirmRevoke: '确定撤销？再按一次', confirmRemove: '确定移除？再按一次',
     dismiss: '隐藏', restore: '恢复', dismissed: '已隐藏的订阅',
+    hiddenNotRead: '隐藏 · 不读', show: '显示', hideRow: '隐藏 {name}', showRow: '显示 {name}',
     retry: '现在重试', retryLogin: '重试', relogin: '先去终端登录', permissions: '打开系统设置', update: '检查更新',
     empty: '还没有订阅', emptyHint: '按右上「接入…」加一家',
-    reading: '读取中', waiting: '等你同意', failed: '读不到', 'signed-out': '登录过期', 'not-found': '未找到本机登录',
+    reading: '正常', waiting: '等你同意', failed: '读不到', 'signed-out': '登录过期', 'not-found': '未找到本机登录',
     fileUnreadable: '没有读取权限', network: '连不上服务', changed: '接口变了',
     from: '位置', found: '找到', localDetected: '发现本机登录', stored: '放在',
     quotaEndpoint: '额度接口：窗口、余量、重置时间',
