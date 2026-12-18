@@ -595,6 +595,19 @@ func (b *SharedBackend) grant(ctx context.Context, p wire.ConsentGrantParams, cl
 	if !b.config.Offline && receipt.Committed && !receipt.Replayed && keychain[consent.ScopeZaiAccountUsageSavedLogin] == "allow" {
 		result.Credentials = append(result.Credentials, CredentialNeed{Provider: "zai", Scope: consent.ScopeZaiAccountUsageSavedLogin, Interactive: true})
 	}
+	if receipt.Committed && !receipt.Replayed && len(grant.Allow) > 0 {
+		admission := consent.Capture()
+		for _, scope := range grant.Allow {
+			if definition, known := consent.Definition(scope); known && admission.CleanupPending(definition.Tool) {
+				deadline := b.now()
+				if scheduled := time.Unix(0, b.cleanupNext.Load()); scheduled.After(deadline) {
+					deadline = scheduled
+				}
+				log.Printf("consent cleanup pending; reader retry scheduled for %s", deadline.UTC().Format(time.RFC3339))
+				break
+			}
+		}
+	}
 	if receipt.Committed && !receipt.Replayed && b.config.Granted != nil {
 		b.config.Granted()
 	}
@@ -778,7 +791,8 @@ func (b *SharedBackend) retryPendingCleanup(admission consent.Admission, now tim
 			signalWatch(b.watchWake)
 		}()
 		_ = consent.RetryCleanup(consent.Path(), b.config.Cleanup)
-		if consent.Capture().AnyCleanupPending() {
+		current := consent.Capture()
+		if current.AnyCleanupPending() {
 			delay := 2 * time.Duration(b.cleanupDelay.Load())
 			if delay < cleanupRetryFirst {
 				delay = cleanupRetryFirst
@@ -789,7 +803,14 @@ func (b *SharedBackend) retryPendingCleanup(admission consent.Admission, now tim
 			b.cleanupDelay.Store(int64(delay))
 			deadline := b.now().Add(delay)
 			b.cleanupNext.Store(deadline.UnixNano())
-			log.Printf("consent cleanup pending; retry scheduled for %s", deadline.UTC().Format(time.RFC3339))
+			// Report the wait for a regranted reader. Ordinary denied scopes
+			// already report pending cleanup through their existing receipts.
+			for tool, record := range current.State().Tools {
+				if record.Allowed && current.CleanupPending(tool) {
+					log.Printf("consent cleanup pending; reader retry scheduled for %s", deadline.UTC().Format(time.RFC3339))
+					break
+				}
+			}
 			return
 		}
 		b.cleanupDelay.Store(0)
