@@ -18,6 +18,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/publication"
 	"github.com/modelplan/modelplan/cli/internal/speed"
 	"github.com/modelplan/modelplan/cli/internal/store"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // Which reader serves each optional quota provider. ~/.config/modelplan/connections.json (optional,
@@ -844,13 +845,8 @@ func filterCachedSourceWithWriter(path, name, tool string, history bool, legacy 
 					continue
 				}
 				id = strings.TrimPrefix(strings.TrimPrefix(id, "native:"), "codexbar:")
-				switch id {
-				case "claude-code":
-					id = "claude"
-				case "zcode":
-					id = "zai"
-				case "opencode":
-					id = "opencodego"
+				if canonical := toolid.LedgerTool(id); canonical != "" {
+					id = canonical
 				}
 			}
 			if id != tool {
@@ -934,13 +930,8 @@ func dropToolLedgerState(doc map[string]json.RawMessage, tool string, legacy map
 		}
 		for key := range stores {
 			source, _, _ := strings.Cut(key, ":")
-			switch source {
-			case "claude-code":
-				source = "claude"
-			case "zcode":
-				source = "zai"
-			case "opencode":
-				source = "opencodego"
+			if canonical := toolid.LedgerTool(source); canonical != "" {
+				source = canonical
 			}
 			if source == tool {
 				delete(stores, key)

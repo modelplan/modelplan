@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // TurnActivity is independent of token/rate eligibility. RecordAt is the original
@@ -349,7 +350,7 @@ func activityPhase(l activityLine, source string) string {
 		if strings.HasSuffix(l.Payload.Type, "_call_output") || l.Payload.Type == "tool_search_output" {
 			return "model"
 		}
-	case "zcode":
+	case toolid.ZCodeSource:
 		switch l.Event {
 		case "turn.started", "model.started", "model.request.started":
 			return "model"
