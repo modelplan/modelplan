@@ -8,7 +8,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -134,11 +133,6 @@ func ApplyGrant(file string, grant Grant, hooks GrantHooks) (GrantReceipt, error
 			}
 			if s.Effective(os.Getenv("MODELPLAN_READERS")) == Off {
 				return errors.New("readers_off")
-			}
-			// Disconnect cleanup must finish under the original denial before
-			// any scope of the tool can be granted again.
-			if slices.Contains(s.Requests[ReceiptKey(s.StoreEpoch, disconnectReceiptID)].PendingForget, d.Tool) {
-				return errors.New("reader_unavailable")
 			}
 			if hooks.Admit == nil {
 				return errors.New("reader_unavailable")
@@ -315,7 +309,7 @@ func (a Admission) ScopeFacts(detected map[string]bool) []ScopeFact {
 		if own, ok := detected[id]; ok {
 			det = det && own
 		}
-		fact := ScopeFact{Scope: id, Tool: d.Tool, Route: d.Route, Detected: det, Retired: !known, State: "unset", DefaultCheck: d.DefaultCheck, CleanupPending: a.cleanup[id]}
+		fact := ScopeFact{Scope: id, Tool: d.Tool, Route: d.Route, Detected: det, Retired: !known, State: "unset", DefaultCheck: d.DefaultCheck, CleanupPending: a.cleanup[id] || a.cleanup[d.Tool]}
 		if d.Keychain {
 			v := "unset"
 			fact.Keychain = &v
@@ -361,6 +355,10 @@ func syncScopeTool(s *State, tool string) {
 	if r, ok := s.Scopes[ScopeClaudeAccountUsageSavedLogin]; tool == "claude" && ok {
 		record.Keychain = r.Keychain
 		record.DeniedSources = cloneRecord(r).DeniedSources
+	}
+	// Preserve the original cookie-cache obligation across scoped re-grants.
+	if s.disconnectCleanupPending(tool) {
+		record.BrowserCookieCache = s.Tools[tool].BrowserCookieCache
 	}
 	s.Tools[tool] = record
 }

@@ -5,7 +5,6 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"time"
 )
 
 // EraseGuard fences one erasure at the point of deletion (macrevb-1218-5). An eraser calls it
@@ -28,8 +27,12 @@ func (g EraseGuard) Check() error {
 type Eraser func(scope string, forget bool, guard EraseGuard) error
 
 // disconnectReceiptID is reserved like owedReceiptID. Keep standalone cleanup
-// separate so a re-grant can retire it without changing older API receipts.
+// separate from scoped API receipts; it blocks reads until erasure succeeds.
 var disconnectReceiptID = strings.Repeat("~", 129) + "disconnect"
+
+func (s State) disconnectCleanupPending(tool string) bool {
+	return slices.Contains(s.disconnectPending, tool) || (s.Requests != nil && slices.Contains(s.Requests[ReceiptKey(s.StoreEpoch, disconnectReceiptID)].PendingForget, tool))
+}
 
 func (s *State) clearDisconnectCleanup(tool string) {
 	key := ReceiptKey(s.StoreEpoch, disconnectReceiptID)
@@ -58,7 +61,7 @@ func (s *State) QueueDisconnectCleanup(tool string) {
 
 // FinishDisconnectCleanup clears the standalone obligation only for the denial that
 // was just erased. Updating cleanup metadata does not invalidate other readings.
-func FinishDisconnectCleanup(file, tool string, revokedAt time.Time) error {
+func FinishDisconnectCleanup(file, tool string, fence Fence) error {
 	unlock, err := lockConsent(file)
 	if err != nil {
 		return err
@@ -68,7 +71,7 @@ func FinishDisconnectCleanup(file, tool string, revokedAt time.Time) error {
 	if err != nil {
 		return err
 	}
-	if err := state.CheckDisconnectRevocation(tool, revokedAt); err != nil {
+	if err := state.CheckDisconnectRevocation(tool, fence); err != nil {
 		return err
 	}
 	state.clearDisconnectCleanup(tool)
@@ -79,9 +82,8 @@ func FinishDisconnectCleanup(file, tool string, revokedAt time.Time) error {
 }
 
 // CheckDisconnectRevocation binds an erase to the tool denial it was asked under.
-func (s State) CheckDisconnectRevocation(tool string, revokedAt time.Time) error {
-	record, ok := s.Tools[tool]
-	if !ok || record.Allowed || !record.At.Equal(revokedAt) {
+func (s State) CheckDisconnectRevocation(tool string, fence Fence) error {
+	if s.Fence() != fence || !s.disconnectCleanupPending(tool) {
 		return ErrChanged
 	}
 	return nil
@@ -142,7 +144,7 @@ func RetryCleanup(file string, cleanup Eraser) error {
 			}
 			disconnect := current.Requests[ReceiptKey(current.StoreEpoch, disconnectReceiptID)]
 			if slices.Contains(disconnect.PendingForget, scope) {
-				return current.CheckDisconnectRevocation(scope, snapshot.Tools[scope].At)
+				return current.CheckDisconnectRevocation(scope, snapshot.Fence())
 			}
 			if slices.Contains(snapshot.Requests[ReceiptKey(snapshot.StoreEpoch, disconnectReceiptID)].PendingForget, scope) {
 				return ErrChanged

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -353,15 +354,30 @@ func TestRegrantWaitsForDisconnectCleanup(t *testing.T) {
 	hooks := GrantHooks{Admit: func(ScopeDefinition) (Record, error) {
 		return Record{ReaderID: "native:claude", Backend: "native"}, nil
 	}}
-	if receipt, err := ApplyGrant(file, grant, hooks); err == nil || receipt.Committed {
-		t.Fatalf("regrant committed before disconnect cleanup: %+v, %v", receipt, err)
+	if receipt, err := ApplyGrant(file, grant, hooks); err != nil || !receipt.Committed {
+		t.Fatalf("regrant did not commit: %+v, %v", receipt, err)
 	}
 	state, err = Load(file)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if state.AllowsScope(ScopeClaudeLocalHistory, Automatic) || !NewAdmission(state, Automatic).CleanupPending("claude") {
-		t.Fatal("regrant changed the denial or discarded pending cleanup")
+	admission := NewAdmission(state, Automatic)
+	if !state.Scopes[ScopeClaudeLocalHistory].Allowed || state.AllowsScope(ScopeClaudeLocalHistory, Automatic) || state.Allows("claude", Local, Automatic) || admission.State().AllowsScope(ScopeClaudeLocalHistory, Automatic) || admission.Allows("claude", Local) || !admission.CleanupPending("claude") {
+		t.Fatal("regrant did not preserve the committed choice and block reads during cleanup")
+	}
+	failed := false
+	if err := RetryCleanup(file, func(scope string, forget bool, guard EraseGuard) error {
+		if err := guard.Check(); err != nil {
+			t.Fatal(err)
+		}
+		failed = true
+		return errors.New("readings busy")
+	}); err != nil || !failed {
+		t.Fatalf("failed cleanup was not attempted: %v", err)
+	}
+	state, err = Load(file)
+	if err != nil || !NewAdmission(state, Automatic).CleanupPending("claude") || state.AllowsScope(ScopeClaudeLocalHistory, Automatic) {
+		t.Fatalf("failed cleanup lost its obligation or admitted a read: %v", err)
 	}
 	erased := false
 	if err := RetryCleanup(file, func(scope string, forget bool, guard EraseGuard) error {
@@ -376,9 +392,7 @@ func TestRegrantWaitsForDisconnectCleanup(t *testing.T) {
 	}); err != nil || !erased {
 		t.Fatalf("disconnect cleanup did not run: %v", err)
 	}
-	if receipt, err := ApplyGrant(file, grant, hooks); err != nil || !receipt.Committed {
-		t.Fatalf("regrant after cleanup: %+v, %v", receipt, err)
-	}
+
 	state, err = Load(file)
 	if err != nil {
 		t.Fatal(err)

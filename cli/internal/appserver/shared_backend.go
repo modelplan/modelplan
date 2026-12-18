@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/modelplan/modelplan/cli/internal/idlework"
+	"log"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -786,7 +787,9 @@ func (b *SharedBackend) retryPendingCleanup(admission consent.Admission, now tim
 				delay = cleanupRetryMax
 			}
 			b.cleanupDelay.Store(int64(delay))
-			b.cleanupNext.Store(b.now().Add(delay).UnixNano())
+			deadline := b.now().Add(delay)
+			b.cleanupNext.Store(deadline.UnixNano())
+			log.Printf("consent cleanup pending; retry scheduled for %s", deadline.UTC().Format(time.RFC3339))
 			return
 		}
 		b.cleanupDelay.Store(0)

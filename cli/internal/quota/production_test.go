@@ -639,3 +639,79 @@ func TestProductionCatalogueDoesNotGrantDisabledOrHelperRoutes(t *testing.T) {
 		})
 	}
 }
+
+func TestProductionRegrantWaitsForDisconnectCleanup(t *testing.T) {
+	at, hits := productionManagedTests["claude"](t)
+	t.Setenv("MODELPLAN_READERS", "automatic")
+	cache := t.TempDir()
+	paths := func() Paths { return ProductionPaths(cache, "1.0.0") }
+	productionConsent(t, "claude", true)
+	if err := RefreshNative(context.Background(), paths(), at); err != nil || hits() == 0 {
+		t.Fatalf("initial reading: %v, requests=%d", err, hits())
+	}
+	before := hits()
+	if err := consent.Change(consent.Path(), func(s *consent.State) error {
+		if err := consent.Set(s, "claude", false, "", "", time.Now()); err != nil {
+			return err
+		}
+		s.QueueDisconnectCleanup("claude")
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	state, err := consent.Load(consent.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant := consent.Grant{RequestID: "regrant", ExpectStoreEpoch: state.StoreEpoch, ExpectGeneration: state.Generation, ConsentTextVersion: consent.TextVersion, Allow: []string{consent.ScopeClaudeAccountUsageSavedLogin}}
+	hooks := consent.GrantHooks{Admit: func(consent.ScopeDefinition) (consent.Record, error) {
+		return consent.Record{ReaderID: "native:claude", Backend: BackendNative}, nil
+	}}
+	if receipt, err := consent.ApplyGrant(consent.Path(), grant, hooks); err != nil || !receipt.Committed {
+		t.Fatalf("regrant: %+v, %v", receipt, err)
+	}
+	next := at.Add(time.Hour)
+	assertWaiting := func() {
+		t.Helper()
+		if !consent.Capture().CleanupPending("claude") || NativeDue(paths(), next) {
+			t.Fatal("pending cleanup did not block reader admission")
+		}
+		_ = RefreshNative(context.Background(), paths(), next)
+		if hits() != before {
+			t.Fatal("reader ran during pending cleanup")
+		}
+	}
+	assertWaiting()
+	lock := filepath.Join(cache, "observed", "native.lock")
+	if err := os.WriteFile(lock, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	erase := func(tool string, forget bool, guard consent.EraseGuard) error {
+		if tool != "claude" || !forget {
+			t.Fatalf("unexpected obligation: %q, forget=%v", tool, forget)
+		}
+		return ForgetToolGuarded(paths(), tool, guard)
+	}
+	if err := consent.RetryCleanup(consent.Path(), erase); err != nil {
+		t.Fatal(err)
+	}
+	assertWaiting()
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	if err := consent.RetryCleanup(consent.Path(), erase); err != nil || consent.Capture().CleanupPending("claude") {
+		t.Fatalf("cleanup did not finish: %v", err)
+	}
+	if !NativeDue(paths(), next) {
+		t.Fatal("reader did not resume after cleanup")
+	}
+	if err := RefreshNative(context.Background(), paths(), next); err != nil || hits() <= before {
+		t.Fatalf("resumed reading: %v, requests=%d", err, hits())
+	}
+	if err := consent.RetryCleanup(consent.Path(), func(string, bool, consent.EraseGuard) error {
+		t.Fatal("completed disconnect retried after new reading")
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
