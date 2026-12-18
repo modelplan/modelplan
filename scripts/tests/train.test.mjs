@@ -950,8 +950,9 @@ test("D857 macrevb-1832-1: train-ok publishes success with a paginated, same-att
   assert.deepEqual(posted.map((check) => [check.head_sha, check.name, check.conclusion]), [[A, "train-ok", "success"]]);
 });
 
-test("scoped jobs never earn full green, and selected evidence must pass at the exact SHA", () => {
-  const r = run(A);
+test("scoped jobs never earn full green, and selected evidence must pass at the exact SHA", async () => {
+  const { classifyOutcome, dailyRates } = await import("../train/outcomes.mjs");
+  const r = run(A, { created_at: "2026-12-18T12:00:00Z" });
   const marker = (scope) => ({ name: "Scope selection: " + scope, status: "completed", conclusion: "success" });
   const cheap = (name) => ({ name, head_sha: A, run_attempt: 1, status: "completed", conclusion: "success" });
   const repo = cheap("hosted-repo-checks / result"), ci = cheap("hosted-ci / result");
@@ -967,6 +968,16 @@ test("scoped jobs never earn full green, and selected evidence must pass at the 
   assert.equal(verdict(affected.map((job) => job.name === repo.name ? { ...job, head_sha: B } : job)).state, "scoped-fail");
   assert.equal(verdict([], { ...r, run_attempt: 2 }, inert).state, "scoped-pass", "carried plan retains its scope");
   assert.equal(verdict(jobs(r)).state, "pass", "full proof unchanged");
+
+  const records = [inert, affected, [marked("inert")[0]], jobs(r)].map((items) =>
+    classifyOutcome({ run: r, verdict: verdict(items), jobs: items, notes: new Map() }));
+  assert.deepEqual(records.map(({ outcome, scope }) => [outcome, scope]), [
+    ["success", "inert"], ["success", "affected"], ["incomplete evidence", "inert"], ["success", null],
+  ]);
+  const [daily] = dailyRates(records);
+  assert.equal(daily.counts.success, 3);
+  assert.equal(daily.scopedSuccesses, 2);
+  assert.equal(daily.counts["incomplete evidence"], 1);
 });
 
 
