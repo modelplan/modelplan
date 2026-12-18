@@ -1340,11 +1340,18 @@ function runsMacos(text) {
 // gets a group of its own and cannot replace the pending main train (macrevb-1543-5); its plan job then refuses it.
 export const TRAIN_CONCURRENCY = "concurrency:\n  group: ${{ github.ref == 'refs/heads/main' && github.ref_protected && 'main-train' || format('main-train-other-{0}', github.run_id) }}\n  cancel-in-progress: false";
 export const TRAIN_ON = "on:\n  push:\n    branches: [main]\n  workflow_dispatch:";
-export function macConcurrencyProblems(text) {
+const REPO_CHECKS_PATH = ".github/workflows/repo-checks.yml";
+const REPO_CHECKS_CONCURRENCY = "concurrency:\n  group: repo-checks-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.run_id }}\n  queue: max\n  cancel-in-progress: false";
+
+export function macConcurrencyProblems(text, path = "") {
   const problems = [];
+  const conc = topLevelBlock(text, "concurrency");
+  // #2204: even pending PR runs must be allowed to record the queue-only notices skip.
+  if (path === REPO_CHECKS_PATH) {
+    return conc?.trimEnd() === REPO_CHECKS_CONCURRENCY ? [] : ["repo checks must queue PR runs without cancellation and give each non-PR run its own group"];
+  }
   const on = topLevelBlock(text, "on");
   if (!on || !/\b(pull_request|push)\b/.test(on) || !runsMacos(text)) return problems;
-  const conc = topLevelBlock(text, "concurrency");
   if (conc?.trimEnd() === TRAIN_CONCURRENCY || /main-train/.test(conc ?? "")) {
     if (conc.trimEnd() !== TRAIN_CONCURRENCY || on.trimEnd() !== TRAIN_ON) problems.push("the main-train concurrency group is only for a workflow started by a push to main or a dispatch, in exactly that form");
     return problems;
