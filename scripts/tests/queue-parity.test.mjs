@@ -22,6 +22,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const TRAIN_WHY = "D587 WP2: the main train runs the Mac and GUI suites after the merge by design (merge-pipeline-v3.md); it is not a merge check, train-ok only moves the green ref and a red train is attributed and reverted (WP3)";
 export const ALLOW = Object.freeze({
   "train.yml:plan": TRAIN_WHY,
+  "train.yml:shadow-scope": "Observational scope logging for the post-merge train; no test or queue gate depends on this job",
   "train.yml:select-fallback": TRAIN_WHY,
   "train.yml:fallback": TRAIN_WHY,
   "train.yml:native": TRAIN_WHY,
@@ -38,6 +39,8 @@ export const ALLOW = Object.freeze({
   "train.yml:hosted-u11-native": TRAIN_WHY,
   "train.yml:hosted-u14-engine-drive": TRAIN_WHY,
   "train.yml:hosted-u4-swift-wire": TRAIN_WHY,
+  "u4b-engine-client.yml:nongui-pool": "#2130: selects the runner for standalone pushes; the queue still runs transport on hosted macOS",
+  "u6-engine-store-core.yml:nongui-pool": "#2130: selects the runner for standalone pushes; the queue still runs sequences on hosted macOS",
   "dependency-wake.yml:wake": "posts an unblock comment on dependent PRs after a merge; it is not a check and cannot turn main red",
 });
 
@@ -187,6 +190,15 @@ export function parityProblems(file, text) {
 }
 
 const dir = join(root, ".github/workflows");
+test("#2130: omitting standalone pool selection keeps both merge queue checks eligible", () => {
+  for (const [file, task] of [["u4b-engine-client.yml", "transport"], ["u6-engine-store-core.yml", "sequences"]]) {
+    const all = jobs(readFileSync(join(root, ".github/workflows", file), "utf8"));
+    assert.equal(canRun(all, "nongui-pool", "merge_group"), false);
+    assert.notEqual(canRun(all, task, "merge_group"), false, `${task} can still run when its queue tail owns it`);
+    assert.match(all.get(task).text, /outputs\.attempt == github\.run_attempt && 'macos-latest' \|\| 'macos-15'/);
+  }
+});
+
 test("every job that runs on a push to main also runs in the merge queue (D508)", () => {
   const problems = readdirSync(dir).filter((f) => f.endsWith(".yml")).flatMap((f) => parityProblems(f, readFileSync(join(dir, f), "utf8")));
   assert.deepEqual(problems, []);

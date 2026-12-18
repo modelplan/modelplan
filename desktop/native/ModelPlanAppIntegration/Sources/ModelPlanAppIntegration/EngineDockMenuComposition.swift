@@ -58,6 +58,11 @@ public struct EngineMenuRefreshResult {
                           current: snapshot.delivery.map { client.isCurrent($0) } ?? false, rowsSequence: snapshot.rows?.sequence,
                           invalidRowCount: snapshot.invalidRowCount, language: adapter.language)
     }
+    func traceProjectionInstalled(_ surface: DeliveryTraceEvent.Surface) {
+        guard let delivery = pairedProjection.acceptedDelivery,
+              pairedProjection.isCurrent(pairedProjection.generation), let rows = store.snapshot.rows else { return }
+        store.deliveryTrace.projectionInstalled(surface, delivery: delivery, rowsSequence: rows.sequence)
+    }
     private lazy var pairedProjection = HostPairedProjection(store: store, source: provider, provider: adapter, client: client)
     private let deadlineWall: @MainActor () -> Date
     private let deadlineElapsed: () -> TimeInterval
@@ -106,7 +111,9 @@ public struct EngineMenuRefreshResult {
                 self.emptyClearInputs = nil
                 self.faceAwaitingReinstall = false
                 self.admittedCache.install(content, evaluatedAt: evaluatedAt)
-                self.dock.refreshDockContent(); self.menuDidChange?()
+                self.dock.refreshDockContent()
+                self.traceProjectionInstalled(.widget)
+                self.menuDidChange?()
                 self.armActivityExpiry()
             }, sourceIsCurrent: { [weak self] token in self?.pairedProjection.isCurrent(token) == true },
             installValidatedUnknown: true, presentationInterval: 60, settled: { [weak self] in

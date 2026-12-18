@@ -63,52 +63,17 @@ for (const [id, scenario] of Object.entries(PROVIDER_SCENARIOS)) {
     try {
       setSeenSubscriptions([]);
       const members = cockpitMembers(wire);
+      if (id === 'provider-qwen-local-counts') {
+        assert.equal(row.id, 'qwen');
+        assert.deepEqual(row.accounts, []);
+        assert.deepEqual(members, [], 'history-only adapter cannot invent a quota member');
+        return;
+      }
       assert.deepEqual(members.map(member => [member.row.id, member.key]),
         [[scenario.provider.id, row.accounts[0].subscriptionRef]]);
       assert.ok(seenMember(members[0]));
     } finally {
       setSeenSubscriptions(null);
-    }
-  });
-}
-
-// The engine fixture is the same one replayed by the provider browser audit.
-const { quotaRows, modelKeys } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
-const { usageHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/usage.js');
-const { whereHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/where.js');
-const { modelMap } = await import('../../../cockpit/.tmp/compiled/src/skins/te/models.js');
-globalThis.document.createElement ??= () => ({ getContext: () => null });
-for (const provider of ['zcode', 'codex']) for (const variant of ['bound', 'unbound']) {
-  test(`${provider} ${variant}: the provider fixture retains its session attribution on every page`, () => {
-    const scenario = PROVIDER_SCENARIOS[`provider-${provider}-${variant}`];
-    const wire = scenario.mut(scenes[scenario.scene]().data);
-    const instant = Date.parse('2026-11-04T12:00:00Z');
-    const rows = quotaRows(wire, instant);
-    assert.equal(rows.length, 1);
-    const [row] = rows;
-    for (const range of ['today', '7d', '30d']) {
-      const allKeys = modelKeys(wire, rows, range, instant, true);
-      const accountKeys = modelKeys(wire, rows, range, instant, false);
-      assert.ok(allKeys.some(key => key.model.id === scenario.provider.model));
-      assert.equal(accountKeys.some(key => key.model.id === scenario.provider.model), variant === 'bound');
-      assert.match(modelMap(allKeys, allKeys[0], null, false, 'en').html, /<svg/);
-      const allUsage = usageHTML(wire, rows, rows, undefined, allKeys, instant, instant, range, 'en', () => '', () => '', () => '');
-      const accountUsage = usageHTML(wire, rows, rows, row, accountKeys, instant, instant, range, 'en', () => '', () => '', () => '');
-      const allWhere = whereHTML(wire, rows, rows, undefined, range, { locale: 'en', showProjectNames: false }, instant, instant, () => '');
-      const accountWhere = whereHTML(wire, rows, rows, row, range, { locale: 'en', showProjectNames: false }, instant, instant, () => '');
-      assert.match(allUsage.top, /data-reading-value="9300"/);
-      assert.match(allWhere.top, /data-reading-value="9300"/);
-      if (variant === 'unbound') {
-        assert.match(allUsage.top, /data-role="te-usage-unbound"/);
-        assert.match(accountUsage.top, /can’t be linked to an account/);
-        assert.doesNotMatch(accountUsage.top, /data-reading-value="9300"/);
-        assert.match(allWhere.top, /data-reading-owner="unbound"/);
-        assert.match(accountWhere.top, /can’t be linked to an account/);
-        assert.doesNotMatch(accountWhere.top, /No sessions recorded|data-reading-value="9300"/);
-      } else {
-        assert.match(accountUsage.top, /data-reading-value="9300"/);
-        assert.match(accountWhere.top, /data-reading-value="9300"/);
-      }
     }
   });
 }

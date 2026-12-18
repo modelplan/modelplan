@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
-import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
-import {providerCatalogue} from '../../../cockpit/.tmp/compiled/generated/providers.js';
+import { readFile } from 'node:fs/promises';
+import test from 'node:test';
 
-test('generated TypeScript provider catalogue matches the normalized engine catalogue', () => {
-  const expected = JSON.parse(readFileSync(new URL('../../../../schema/app-cli/provider-descriptors.json', import.meta.url), 'utf8'));
-  assert.deepEqual(providerCatalogue, expected);
+test('generated TS provider catalogue matches the engine artifact', async () => {
+  const { providerCatalogue } = await import('../../../cockpit/.tmp/compiled/generated/providers.js');
+  const json = JSON.parse(await readFile(new URL('../../../../schema/app-cli/provider-descriptors.json', import.meta.url)));
+  assert.deepEqual(providerCatalogue, json);
 });

@@ -146,6 +146,11 @@ func cockpitTestAccount(t *testing.T, projection wire.RowsProjection, tool strin
 
 func queryCockpitProjection(t *testing.T, projection rows.Projection, caps []string) wire.RowsProjection {
 	t.Helper()
+	return queryCockpitData(t, projection, caps).Projection
+}
+
+func queryCockpitData(t *testing.T, projection rows.Projection, caps []string) wire.CockpitData {
+	t.Helper()
 	backend := cockpitViewBackend{view: appserver.View{
 		Stamp: appserver.Stamp{Epoch: "synthetic"}, Scopes: []string{"kimi.account_usage.saved_login", "deepseek.account_usage.api_key"}, Projection: projection,
 		Consent: wire.ConsentFacts{Scopes: []wire.ConsentScope{}}, Diagnostics: []wire.ScopeDiag{},
@@ -179,7 +184,7 @@ func queryCockpitProjection(t *testing.T, projection rows.Projection, caps []str
 	if err := json.Unmarshal(reply["result"], &envelope); err != nil {
 		t.Fatalf("cockpit query: %s (%v)", reply["error"], err)
 	}
-	return envelope.Data.Projection
+	return envelope.Data
 }
 
 // countingCockpitBackend counts the views built and answers the current consent fence on its own.

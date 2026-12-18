@@ -2,12 +2,14 @@
 
 Static TE Deck shell (aluminium plate, key holes, porcelain caps, knob, range slot, LCD inset wall) rendered with Metal,
 ported from the frozen D26 v2 prototype (`d26-final-v2.html`, D845: light89 and the section 16 LCD edge) WebGL2 material layer (`window.FRAG26`, the `recorderScene` path, the only path D26 draws). No text, no interaction: a spike to prove pixel parity before the native shell is built on it.
+The hull is the approved blasted aluminium with milled edges (`uMetal`: `blastSlopes`, `anodised`, `mill`), ported from a later study of
+the same shader. A scene with `uMetal` 0 draws the D26 plate with the D26 maths.
 
 - The material itself (MSL port and scene files) is an official visual under the reserved license in
   `desktop/official-visuals/te-shell` (`TEShellVisuals`). This MIT package is the renderer around it. The port is
   line-for-line with the GLSL; GLSL-only semantics are spelled out (`gmod`, `atan2`, `rsqrt`, vector `mix`/`clamp`).
 - `Scenes/*.scene.json` (in the official-visuals package): per theme, the exact uniform values the prototype draws the deck with (captured in WebKit by
-  `tools/capture-reference.mjs`) and `params`, the material parameter table (D833): every light, shadow and finish
+  `tools/capture-reference.mjs`; the prototype path may end in `?query` to select a finish) and `params`, the material parameter table (D833): every light, shadow and finish
   constant the shader uses, by name (`TEShellVisuals.parameterNames` is the buffer order). Run
   `node desktop/shared/te/params/generate.mjs` after changes to the shared table or the reserved scene source.
   Debug builds read `TESHELL_PARAMS=<file.json>` overrides at render time; `TEShellRenderer.parameterOverrides` does the
@@ -33,7 +35,7 @@ copy equal) and emits the same trace labels at the same time points (D843). The 
 `TECONTROL-TRACE` line.
 
 Check: `swift test` renders both themes at DPR 2 and prints the raw render (`TESHELL-RAW`); on Linux,
-`tools/compare.mjs <ref dir> <log> <out>` diffs it against the WebKit capture and reports Astra's material metrics
+`tools/compare.mjs <ref dir> <log> <out>` diffs it against the WebKit capture (`UNIFORM_PATCH` in `capture-reference.mjs` captures a pressed key or knob: the prototype's shader with `BP.w` or `uKnob.w` set) and reports Astra's material metrics
 (four-corner plate G, key edge profiles, LCD right lip, key face G) for both.
 
 The shader's lighting maths partly derives from oyn (MIT, Copyright (c) 2026 govizlora); its notice is

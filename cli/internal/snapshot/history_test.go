@@ -16,17 +16,17 @@ var perfHistoryNow = time.Date(2026, 11, 5, 12, 0, 0, 0, time.UTC)
 func perfHistoryRows(epoch string) []speed.PerfRow {
 	return []speed.PerfRow{
 		{GrantEpoch: &speed.GrantEpoch{StoreEpoch: epoch}, Day: "2026-11-04", Source: "codex", Model: "gpt-5.3",
-			TokenKinds:       speed.TokenKinds{InputTokens: ptr(int64(1000)), CacheReadTokens: ptr(int64(4000)), CacheWriteTokens: ptr(int64(500))},
-			ObservedRequests: 10, ObservedOutputTokens: 2000, EligibleRequests: 6, EligibleOutputTokens: 1200, GenMs: 20000},
+			TokenKinds:         speed.TokenKinds{InputTokens: ptr(int64(1000)), CacheReadTokens: ptr(int64(4000)), CacheWriteTokens: ptr(int64(500))},
+			ObservedRequests:   10, ObservedOutputTokens: 2000, EligibleRequests: 6, EligibleOutputTokens: 1200, GenMs: 20000},
 		{GrantEpoch: &speed.GrantEpoch{StoreEpoch: epoch}, Day: "2026-10-20", Source: "codex", Model: "gpt-5.3",
-			TokenKinds:       speed.TokenKinds{InputTokens: ptr(int64(500)), CacheReadTokens: ptr(int64(500))},
-			ObservedRequests: 5, ObservedOutputTokens: 1000, EligibleRequests: 5, EligibleOutputTokens: 1000, GenMs: 25000},
+			TokenKinds:         speed.TokenKinds{InputTokens: ptr(int64(500)), CacheReadTokens: ptr(int64(500))},
+			ObservedRequests:   5, ObservedOutputTokens: 1000, EligibleRequests: 5, EligibleOutputTokens: 1000, GenMs: 25000},
 		{GrantEpoch: &speed.GrantEpoch{StoreEpoch: epoch}, Day: "2026-11-05", Source: "claude-code", Model: "sonnet",
-			TokenKinds:       speed.TokenKinds{InputTokens: ptr(int64(200))},
-			ObservedRequests: 4, ObservedOutputTokens: 500, EligibleRequests: 4, EligibleOutputTokens: 400, GenMs: 8000},
+			TokenKinds:         speed.TokenKinds{InputTokens: ptr(int64(200))},
+			ObservedRequests:   4, ObservedOutputTokens: 500, EligibleRequests: 4, EligibleOutputTokens: 400, GenMs: 8000},
 		{GrantEpoch: &speed.GrantEpoch{StoreEpoch: epoch}, Day: "2026-11-03", Source: "claude-code", Model: "opus",
-			TokenKinds:       speed.TokenKinds{InputTokens: ptr(int64(100)), CacheReadTokens: ptr(int64(900)), CacheWriteTokens: ptr(int64(100))},
-			ObservedRequests: 3, ObservedOutputTokens: 300, EligibleRequests: 2, EligibleOutputTokens: 200, GenMs: 10000},
+			TokenKinds:         speed.TokenKinds{InputTokens: ptr(int64(100)), CacheReadTokens: ptr(int64(900)), CacheWriteTokens: ptr(int64(100))},
+			ObservedRequests:   3, ObservedOutputTokens: 300, EligibleRequests: 2, EligibleOutputTokens: 200, GenMs: 10000},
 	}
 }
 
@@ -68,8 +68,7 @@ func TestBuildPerfHistoryBindsAndDerives(t *testing.T) {
 		{Source: "codex", Subscription: &quota.Binding{Ref: refA, Status: "verified", ObservedAt: perfHistoryNow.Add(-30 * time.Minute)}},
 		{Source: "claude-code", Subscription: &quota.Binding{Ref: refB, Status: "verified", ObservedAt: perfHistoryNow.Add(-30 * time.Minute)}},
 	}
-	v := perfHistoryView(perfHistoryRows("epoch"))
-	h := BuildPerfHistory(v, accounts, map[string]bool{"codex": true, "claude-code": true}, perfHistoryNow)
+	h := BuildPerfHistory(perfHistoryView(perfHistoryRows("epoch")), accounts, map[string]bool{"codex": true, "claude-code": true}, perfHistoryNow)
 	if h.Coverage != "local-history" || h.RecordingSince == nil || !h.RecordingSince.Equal(time.Date(2026, 10, 6, 0, 0, 0, 0, time.UTC)) {
 		t.Fatalf("coverage: %+v", h)
 	}
@@ -77,14 +76,10 @@ func TestBuildPerfHistoryBindsAndDerives(t *testing.T) {
 		t.Fatalf("subscriptions: %+v", h.Subscriptions)
 	}
 	codex := h.Subscriptions[0].Sources
-	if len(codex) != 1 || codex[0].Source != "codex" || codex[0].BindingBasis != "session-binding" {
+	if len(codex) != 1 || codex[0].Source != "codex" || codex[0].BindingBasis != BindingSourceWideCurrent {
 		t.Fatalf("codex binding: %+v", codex)
 	}
-	if codex[0].Recent30d.OutputTokens != 0 {
-		t.Fatal("source-only rows were assigned to the current subscription")
-	}
-	windows := v.HistoryWindows()
-	w7, w30 := windowSums(windows[1].Recent7d), windowSums(windows[1].Recent30d)
+	w7, w30 := codex[0].Recent7d, codex[0].Recent30d
 	if *w7.InputTokens != 1000 || *w7.CacheReadTokens != 4000 || *w7.CacheWriteTokens != 500 || w7.OutputTokens != 2000 || w7.ObservedRequests != 10 || w7.EligibleRequests != 6 {
 		t.Fatalf("codex 7d sums: %+v", w7)
 	}
@@ -98,7 +93,7 @@ func TestBuildPerfHistoryBindsAndDerives(t *testing.T) {
 		t.Fatalf("codex 30d derived: %+v", w30)
 	}
 	// Unknown stays unknown in JSON: claude-code's cache sums never become zero.
-	b, err := json.Marshal(windowSums(windows[0].Recent7d))
+	b, err := json.Marshal(h.Subscriptions[1].Sources[0].Recent7d)
 	if err != nil {
 		t.Fatal(err)
 	}

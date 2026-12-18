@@ -639,25 +639,6 @@
     "usage": {
       "measure": "synthetic",
       "today": {
-        "bindings": [
-          {
-            "source": "zcode",
-            "subscriptionRef": null,
-            "state": "unbound",
-            "reason": "signed_out_at_read",
-            "sessions": 1,
-            "tokens": {
-              "total": 300,
-              "input": 0,
-              "output": 300,
-              "cacheRead": 0,
-              "cacheWrite": 0,
-              "complete": true
-            },
-            "costUsd": null,
-            "pricedTokens": 0
-          }
-        ],
         "tokens": {
           "total": 1,
           "input": 1,
@@ -811,25 +792,6 @@
         ]
       },
       "recent7d": {
-        "bindings": [
-          {
-            "source": "zcode",
-            "subscriptionRef": null,
-            "state": "unbound",
-            "reason": "signed_out_at_read",
-            "sessions": 1,
-            "tokens": {
-              "total": 300,
-              "input": 0,
-              "output": 300,
-              "cacheRead": 0,
-              "cacheWrite": 0,
-              "complete": true
-            },
-            "costUsd": null,
-            "pricedTokens": 0
-          }
-        ],
         "tokens": {
           "total": 1,
           "input": 1,
@@ -983,25 +945,6 @@
         ]
       },
       "recent30d": {
-        "bindings": [
-          {
-            "source": "zcode",
-            "subscriptionRef": null,
-            "state": "unbound",
-            "reason": "signed_out_at_read",
-            "sessions": 1,
-            "tokens": {
-              "total": 300,
-              "input": 0,
-              "output": 300,
-              "cacheRead": 0,
-              "cacheWrite": 0,
-              "complete": true
-            },
-            "costUsd": null,
-            "pricedTokens": 0
-          }
-        ],
         "tokens": {
           "total": 1,
           "input": 1,

@@ -12,6 +12,39 @@ import ModelPlanEngineStore
 @MainActor final class D544APIAccountTests: XCTestCase {
     private let now = ISO8601DateFormatter().date(from: "2026-12-03T05:20:00Z")!
 
+    /// The same engine-generated provider payloads used by the cockpit audit must
+    /// survive the native decoder, rows delivery, and the widget's card projection.
+    func testProviderContractWidgetCards() async throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../desktop/tests/shared/provider-surfaces.json").standardizedFileURL
+        let fixtures = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: [String: Any]])
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-11-04T12:00:00Z"))
+        let quotaCases = fixtures.keys.filter { $0.hasSuffix("-quota-only") }.sorted()
+        XCTAssertFalse(quotaCases.isEmpty)
+        for id in quotaCases {
+            let raw = try XCTUnwrap(fixtures[id]?["display"])
+            let wire = try WireDecoder.decode(WireCockpitData.self, from: JSONSerialization.data(withJSONObject: raw))
+            XCTAssertEqual(wire.projection.invalidRowCount, 0, id)
+            let rows = try WireRowsSnapshot(sequence: 1, projection: wire.projection)
+            let store = EngineStore(), source = EngineDockMenuProvider(store: store)
+            let provider = EngineDockContentProvider(source: source)
+            provider.language = "en"
+            let context = EngineDeliveryContext(sessionID: "synthetic", floor: .init(storeEpoch: "synthetic", generation: 1), revision: 1)
+            await store.consume(.connection(.ready(context))); await store.consume(.context(context))
+            await store.consume(.rowsChanged(.init(envelope: try .init(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch,
+                consentGeneration: 7, data: rows), delivery: context), invalidRowCount: rows.projection.invalidRowCount))
+            let content = provider.makeContent(.init(snapshot: nil, diagnostics: .init(), now: now))
+            let input = try XCTUnwrap(content.snapshot.inputs.first, id)
+            let row = try XCTUnwrap(content.snapshot.presentationRows[input.id], id)
+            let card = try DockCardProjection.content(input: input, additionalRows: row.additionalRows, at: now)
+            if id == "deepseek-quota-only" {
+                XCTAssertTrue(card.rows.contains { $0.id == "credits" && $0.value.contains("60") }, id)
+            } else {
+                XCTAssertTrue(card.rows.contains { $0.value == "60%" }, id)
+            }
+        }
+    }
+
     /// Pulse BalanceRing.window, in the remaining direction: finite positive denominators only, clamped to 0...1.
     func testBalanceRingFractionPerBasis() {
         let ring = APIBalanceRing.remainingFraction
