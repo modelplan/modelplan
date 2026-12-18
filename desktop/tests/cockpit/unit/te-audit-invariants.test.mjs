@@ -178,6 +178,7 @@ for (const [scenario, fixture, variant, model] of [
     const finding = (page, detail) => violations.push({ invariant: 'provider-field-regression', scenario, detail, view: { kind: 'deck', page, scope: 0, range: '30d' } });
     const keys = modelKeys(data, rows, '30d', now, false);
     const renderedUsage = usage('30d', keys);
+    if (variant === 'older-session' && engineProviders()[fixture].readerModel !== model) finding(1, 'Antigravity reader model attribution');
     if (!renderedUsage.includes('usage:30d:' + selected.id + ':' + model) || !renderedUsage.includes('data-reading-value="9300"')) finding(1, 'Historic Usage model and tokens');
     const where = whereHTML(data, rows, rows, selected, '30d', appearance, now, now, blank).top;
     if (variant === 'older-session' && !where.includes('data-reading-owner="' + selected.id + '"')) finding(2, 'Historic Destination session');
@@ -213,3 +214,62 @@ test('GLM five-hour period has the compact duration label', async () => {
   assert.deepEqual(result.unexpected, []);
   assert.deepEqual(result.flipped, [], 'remove the retired GLM duration-label defect');
 });
+
+
+for (const [scenario, spec] of Object.entries(SCENARIOS).filter(([, spec]) => spec.variant === 'local-counts')) {
+  test('local count reader surfaces: ' + spec.provider.id, async () => {
+    const { quotaRows, modelKeys } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+    const { usageHTML, subscriptionUsageTotals } = await import('../../../cockpit/.tmp/compiled/src/skins/te/usage.js');
+    const { whereHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/where.js');
+    const { modelMap } = await import('../../../cockpit/.tmp/compiled/src/skins/te/models.js');
+    const data = spec.mut(), now = Date.parse('2026-11-04T12:00:00Z');
+    const rows = quotaRows(data, now), selected = rows[0];
+    const keys = modelKeys(data, rows, '30d', now, !selected);
+    const blank = () => '';
+    const violations = [];
+    const finding = (kind, page, detail) => violations.push({ invariant: 'provider-field-regression', scenario, detail, view: { kind, page, scope: selected ? 0 : 'all' } });
+    const usage = usageHTML(data, rows, rows, selected, keys, now, now, '30d', 'en', blank, blank, blank).top;
+    if (!usage.includes('data-reading-value="9300"')) finding('deck', 1, 'Local-count Usage model and tokens');
+    const where = whereHTML(data, rows, rows, selected, '30d', { locale: 'en', showProjectNames: true }, now, now, blank).top;
+    if (!/unattributed|can.t be linked to an account/i.test(where)) finding('deck', 2, 'Local-count Destination attribution notice');
+    if (!keys.some(key => key.model.id === spec.provider.model)) finding('deck', 3, 'Local-count Model keys');
+    const originalDocument = globalThis.document;
+    globalThis.document = { createElement: () => ({ getContext: () => null }) };
+    try {
+      const chart = modelMap(keys, keys[0], null, false, 'en').html;
+      if (!chart.includes(spec.provider.modelName + ' · ')) finding('deck', 3, 'Local-count Models chart');
+    } finally { globalThis.document = originalDocument; }
+    if (spec.provider.id !== 'qwen' && subscriptionUsageTotals(data, rows, 'today', now, 'en', true).get(selected.id)?.tokens !== 9300) finding('glance', 0, 'Local-count Glance usage');
+    const result = classify(violations, new Set([scenario]), { full: true });
+    assert.deepEqual(result.unexpected, []);
+    assert.deepEqual(result.flipped, [], 'remove retired local-count defects');
+  });
+}
+
+for (const [scenario, fixture] of [['provider-codex-bound', 'codex-bound'], ['provider-codex-astra', 'codex-astra'], ['provider-codex-sol', 'codex-sol']]) {
+  test('GPT compact name in the actual Usage row and model key: ' + fixture, async () => {
+    const { engineProviders } = await import('../fidelity/fixtures.mjs');
+    const { quotaRows, modelKeys } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+    const { usageHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/usage.js');
+    const { paintKeys } = await import('../../../cockpit/.tmp/compiled/src/skins/te/controls.js');
+    const { modelName, shortModelName } = SCENARIOS[scenario].provider;
+    const data = engineProviders()[fixture].display, now = Date.parse('2026-11-04T12:00:00Z');
+    const rows = quotaRows(data, now), selected = rows[0];
+    const keys = modelKeys(data, rows, 'today', now, false);
+    assert.ok(keys.length > 0);
+    const blank = () => '';
+    const usage = usageHTML(data, rows, rows, selected, keys, now, now, 'today', 'en', blank, blank, blank).top;
+    const button = { setAttribute() {}, removeAttribute() {} };
+    const legends = new Map();
+    paintKeys({ appearance: { locale: 'en' }, root: { querySelector: () => ({ style: { setProperty() {} } }) },
+      buttons: () => [], subKeys: [], modelButtons: [button], models: keys, rows, modelID: keys[0].model.id,
+      range: 'today', scope: selected.id, legends, text: blank }, selected, false, rows, []);
+    const violations = [];
+    const finding = detail => violations.push({ invariant: 'provider-name-fits', scenario, detail, view: { kind: 'deck', page: 1, scope: 0 } });
+    if (!usage.includes('title="' + modelName + '"') || !usage.includes('>' + shortModelName + '<')) finding('Usage model name');
+    if (button.title !== modelName || legends.get(button)?.text?.replace(/\s+/g, ' ') !== shortModelName) finding('Model key name');
+    const result = classify(violations, new Set([scenario]), { full: true });
+    assert.deepEqual(result.unexpected, []);
+    assert.deepEqual(result.flipped, [], 'remove retired short-name defects');
+  });
+}

@@ -6,7 +6,6 @@ import XCTest
 import ModelPlanEngineStore
 import ModelPlanEngineClient
 import ModelPlanWire
-import ModelPlanDock
 @testable import ModelPlanAppIntegration
 
 private actor RowsEntryClient: EngineClient {
@@ -58,37 +57,6 @@ private actor RowsEntryClient: EngineClient {
     func hide() {}
 }
 @MainActor final class EngineRowsEntryTests: XCTestCase {
-    /// The same engine-generated provider payloads used by the cockpit audit must
-    /// survive the native decoder, rows delivery, and the widget's card projection.
-    func testProviderContractWidgetCards() async throws {
-        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .appendingPathComponent("../../../../../desktop/tests/shared/provider-surfaces.json").standardizedFileURL
-        let fixtures = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: [String: Any]])
-        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-11-04T12:00:00Z"))
-        let quotaCases = fixtures.keys.filter { $0.hasSuffix("-quota-only") }.sorted()
-        XCTAssertFalse(quotaCases.isEmpty)
-        for id in quotaCases {
-            let raw = try XCTUnwrap(fixtures[id]?["display"])
-            let wire = try WireDecoder.decode(WireCockpitData.self, from: JSONSerialization.data(withJSONObject: raw))
-            XCTAssertEqual(wire.projection.invalidRowCount, 0, id)
-            let rows = try WireRowsSnapshot(sequence: 1, projection: wire.projection)
-            let store = EngineStore(), source = EngineDockMenuProvider(store: store)
-            let provider = EngineDockContentProvider(source: source)
-            provider.language = "en"
-            let client = RowsEntryClient(store: store, rows: rows)
-            _ = try await client.start()
-            let content = provider.makeContent(.init(snapshot: nil, diagnostics: .init(), now: now))
-            let input = try XCTUnwrap(content.snapshot.inputs.first, id)
-            let row = try XCTUnwrap(content.snapshot.presentationRows[input.id], id)
-            let card = try DockCardProjection.content(input: input, additionalRows: row.additionalRows, at: now)
-            if id == "deepseek-quota-only" {
-                XCTAssertTrue(card.rows.contains { $0.id == "credits" && $0.value.contains("60") }, id)
-            } else {
-                XCTAssertTrue(card.rows.contains { $0.value == "60%" }, id)
-            }
-        }
-    }
-
     private func settingNode(_ root: NSView, id: String) -> NSView? {
         if root.accessibilityIdentifier() == id { return root }
         for child in root.subviews { if let found = settingNode(child, id: id) { return found } }

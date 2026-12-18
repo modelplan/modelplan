@@ -30,11 +30,13 @@ const surfaceSubscription = "0123456789abcdef"
 const surfaceSession = "1234567890abcdef"
 
 type providerSurfaceWire struct {
-	Display wire.CockpitData `json:"display"`
+	Display     wire.CockpitData `json:"display"`
+	ReaderModel string           `json:"readerModel,omitempty"`
 }
 
-// The browser uses the cockpit producer's actual history and session JSON for these cases.
-// Regenerate from cli with MODELPLAN_UPDATE_PROVIDER_SURFACES=1 go test ./cmd/modelplan -run '^TestProviderSurfaceWire$'.
+// The browser uses the cockpit producer's actual quota, history and session JSON.
+// Regenerate the reader inputs first with MODELPLAN_UPDATE_PROVIDER_SURFACES=1 go test ./internal/quota -run '^TestProviderSurface(ReaderQuotas|ZCodeLogin)$',
+// then MODELPLAN_UPDATE_PROVIDER_SURFACES=1 go test ./cmd/modelplan -run '^TestProviderSurfaceWire$'.
 func TestProviderSurfaceWire(t *testing.T) {
 	now := time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC)
 	oldLocal, oldNow := time.Local, cockpitHistoryNow
@@ -54,6 +56,9 @@ func TestProviderSurfaceWire(t *testing.T) {
 	}
 	samples := map[string]providerSurfaceWire{}
 	for _, provider := range providers {
+		if provider.ID == "qwen" {
+			continue
+		} // Qwen ships a local-history adapter, with no quota route.
 		t.Run(provider.ID+"-quota-only", func(t *testing.T) {
 			display := providerQuotaWire(t, provider.ID, provider.Source, now)
 			samples[provider.Source+"-quota-only"] = providerSurfaceWire{Display: display}
@@ -68,6 +73,8 @@ func TestProviderSurfaceWire(t *testing.T) {
 		{"zcode-imported", "zcode", consent.ScopeZaiLocalHistory, false},
 		{"codex-bound", "codex", consent.ScopeCodexLocalHistory, true},
 		{"codex-unbound", "codex", consent.ScopeCodexLocalHistory, false},
+		{"codex-astra", "codex", consent.ScopeCodexLocalHistory, true},
+		{"codex-sol", "codex", consent.ScopeCodexLocalHistory, true},
 		{"claude-code-bound", "claude-code", consent.ScopeClaudeLocalHistory, true},
 		{"opencode-bound", "opencode", consent.ScopeOpenCodeGoLocalHistory, true},
 	} {
@@ -85,6 +92,12 @@ func TestProviderSurfaceWire(t *testing.T) {
 			}
 			if model.ID == "" {
 				t.Fatalf("no publication fixture in %s for %s", fixturePath, tc.source)
+			}
+			switch tc.name {
+			case "codex-astra":
+				model.ID, model.Name = "gpt-6.3-astra", "GPT-6.3 Astra"
+			case "codex-sol":
+				model.ID, model.Name = "gpt-6.2-sol", "GPT-6.2 Sol"
 			}
 			model.HarnessIDs = nil
 			model.Price = &digest.Price{Input: 1, Output: 2}
@@ -189,13 +202,25 @@ func TestProviderSurfaceWire(t *testing.T) {
 		})
 	}
 	t.Run("antigravity-ten-days", func(t *testing.T) {
-		samples["antigravity-ten-days"] = providerSurfaceWire{Display: providerAntigravityWire(t, now)}
+		display, readerModel := providerAntigravityWire(t, now)
+		samples["antigravity-ten-days"] = providerSurfaceWire{Display: display, ReaderModel: readerModel}
 	})
+	for _, provider := range providers {
+		switch provider.ID {
+		case "kimi", "gemini", "cursor", "copilot", "grok", "qwen":
+			t.Run(provider.ID+"-local-counts", func(t *testing.T) {
+				samples[provider.Source+"-local-counts"] = providerSurfaceWire{Display: providerLocalCountWire(t, provider.ID, provider.Source, provider.Model, provider.ModelName, provider.VendorKey, now)}
+			})
+		}
+	}
 	t.Run("codex-comparison", func(t *testing.T) {
 		samples["codex-comparison"] = providerSurfaceWire{Display: providerComparisonWire(t, now)}
 	})
-	if t.Failed() || len(samples) != len(providers)+9 {
+	if t.Failed() {
 		return
+	}
+	if len(samples) != len(providers)+16 {
+		t.Fatalf("incomplete provider fixture set: %d entries", len(samples))
 	}
 	body, err = json.MarshalIndent(samples, "", "  ")
 	if err != nil {
@@ -246,24 +271,25 @@ func observeProviderSurfaceZCode(t *testing.T, cache, home, model, ref string, a
 }
 
 // Exercise the same report-to-rows and cockpit grouping path the app server uses.
-// The reader result is synthetic, with a fixed clock and verified opaque reference.
+// The account readings come from TestProviderSurfaceReaderQuotas, which invokes the
+// actual provider parsers. The separate quota test owns the upstream input shapes.
 func providerQuotaWire(t *testing.T, id, source string, now time.Time) wire.CockpitData {
 	t.Helper()
-	observed, reset := now.Add(-5*time.Minute), now.Add(3*time.Hour)
-	remaining := 60.0
-	reportSource := "native:" + id
-	if source == "codex" || source == "claude-code" {
-		reportSource = source
+	const path = "../../../desktop/tests/shared/provider-reader-quotas.json"
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	accounts := map[string]quota.Account{}
+	if err := json.Unmarshal(body, &accounts); err != nil {
+		t.Fatal(err)
+	}
+	accountInput, ok := accounts[id]
+	if !ok {
+		t.Fatalf("%s has no provider reader quota fixture for %s", id, source)
 	}
 	input := rows.Input{Now: now, Catalogue: []rows.CatalogueEntry{{ToolID: id, Detected: true, ReaderExists: true}},
 		Consents: []rows.ConsentRecord{{ToolID: id, State: rows.ConsentAllowed}}}
-	accountInput := quota.Account{Source: reportSource, ObservedAt: observed,
-		Subscription: &quota.Binding{Ref: surfaceSubscription, Status: "verified", ObservedAt: observed},
-		Windows:      []quota.Window{{Kind: "five_hour", WindowMinutes: 300, RemainingPercent: &remaining, ObservedAt: observed, ResetsAt: &reset, ResetMode: "fixed"}}}
-	if id == "deepseek" {
-		accountInput.Windows = nil
-		accountInput.Credits = &quota.Credits{Balance: &remaining, Unit: "money", Currency: "USD", ObservedAt: observed}
-	}
 	quota.AppendReportRows(&input, quota.Report{Accounts: []quota.Account{accountInput}}, false)
 	display := queryCockpitData(t, rows.Build(input), []string{"cockpit", appserver.CapabilityAPIAccountsV1, appserver.CapabilityWindowDeadlinesV1, appserver.CapabilityQuotaDisplayV1})
 	if len(display.Subscriptions) != 1 || len(display.Projection.Rows) != 1 || len(display.Projection.Rows[0].Accounts) != 1 {
@@ -271,11 +297,19 @@ func providerQuotaWire(t *testing.T, id, source string, now time.Time) wire.Cock
 	}
 	account := display.Projection.Rows[0].Accounts[0]
 	if id == "deepseek" {
-		if account.Credits == nil || account.Credits.Balance == nil || *account.Credits.Balance != remaining {
+		if account.Credits == nil || account.Credits.Balance == nil || *account.Credits.Balance != 60 {
 			t.Fatalf("wallet lost at engine boundary: %+v", account)
 		}
-	} else if len(account.Windows) != 1 || account.Windows[0].RemainingPercent == nil || *account.Windows[0].RemainingPercent != remaining {
-		t.Fatalf("%s: quota lost at the engine boundary: %+v", id, account)
+	} else {
+		found := false
+		for _, window := range account.Windows {
+			if window.RemainingPercent != nil && *window.RemainingPercent == 60 {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("%s: quota lost at the engine boundary: %+v", id, account)
+		}
 	}
 	display.CalculatedOn = now.Format(time.DateOnly)
 	return display
@@ -339,7 +373,7 @@ func providerSurfaceDetails(publication *wire.CockpitPublication, sessions []wir
 
 // The conversation is ten days old, outside RecentSessions but inside the 30-day history window.
 // Write only the synthetic protobuf fields the production Antigravity parser consumes.
-func providerAntigravityWire(t *testing.T, now time.Time) wire.CockpitData {
+func providerAntigravityWire(t *testing.T, now time.Time) (wire.CockpitData, string) {
 	t.Helper()
 	testenv.IsolateHome(t)
 	t.Setenv("MODELPLAN_READERS", "automatic")
@@ -399,7 +433,7 @@ func providerAntigravityWire(t *testing.T, now time.Time) wire.CockpitData {
 	}
 	display.History = &history
 	display.Details = providerSurfaceDetails(materializeCockpitPublication(publication, []*digest.Model{model}, false), nil, nil)
-	return display
+	return display, result.Rows[0].Model
 }
 
 // Ten observed models, with the cache-heavy model winning on total tokens rather than output.
@@ -440,5 +474,108 @@ func providerComparisonWire(t *testing.T, now time.Time) wire.CockpitData {
 	display := providerQuotaWire(t, "codex", "codex", now)
 	display.Details = providerSurfaceDetails(materializeCockpitPublication(publication, roster[:3], true), nil, comparisons)
 	display.Details.PublishedModels = allCockpitModels(publication)
+	return display
+}
+
+// The local count adapters do not all feed the cockpit ledger yet. Drive their
+// production read and cache, then ask the cockpit with the same admitted home
+// and cache. Expectations in the surface audit are independent of the wire.
+func providerLocalCountWire(t *testing.T, id, source, model, name, vendor string, now time.Time) wire.CockpitData {
+	t.Helper()
+	testenv.IsolateHome(t)
+	for _, key := range []string{"MODELPLAN_GEMINI_HOME", "MODELPLAN_QWEN_HOME", "MODELPLAN_GEMINI", "MODELPLAN_QWEN", "MODELPLAN_QWEN_USAGE_EXPORT", "GROK_HOME", "KIMI_DATA_DIR"} {
+		t.Setenv(key, "")
+	}
+	t.Setenv("MODELPLAN_READERS", "automatic")
+	t.Setenv("MODELPLAN_HISTORY", "")
+	scope := id + ".local_history"
+	if err := consent.Change(consent.Path(), func(state *consent.State) error {
+		state.Scopes[scope] = consent.Record{Allowed: true, ConsentTextVersion: consent.TextVersion, ReaderID: "native:" + id, Backend: "native", At: now.AddDate(0, 0, -1)}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	home, _ := os.UserHomeDir()
+	cache := t.TempDir()
+	root, _ := localusage.ProductionHistoryAccess(home, id, false)
+	at := now.Add(-5 * time.Minute)
+	timeText := at.Format(time.RFC3339)
+	var rel, body string
+	switch id {
+	case "cursor":
+		rel = "usage.jsonl"
+		body = fmt.Sprintf(`{"event":"stop","ts":%q,"conversation_id":"fixture","generation_id":"turn","model":%q,"tokens_present":true,"input_tokens":9000,"output_tokens":300,"total_tokens":9300}`, timeText, model)
+	case "kimi":
+		root = strings.Split(root, string(os.PathListSeparator))[0]
+		rel = "wd_fixture/session_1/agents/main/wire.jsonl"
+		body = fmt.Sprintf(`{"type":"usage.record","time":%d,"agentId":"main","model":%q,"usageScope":"turn","usage":{"inputOther":9000,"output":300,"inputCacheRead":0,"inputCacheCreation":0}}`, at.UnixMilli(), model)
+	case "gemini":
+		rel = "tmp/fixture/chats/session-fixture.json"
+		body = fmt.Sprintf(`{"sessionId":"fixture","messages":[{"id":"turn","type":"gemini","timestamp":%q,"model":%q,"tokens":{"input":9000,"output":300,"cached":0,"thoughts":0,"total":9300}}]}`, timeText, model)
+		if err := localusage.SetGemini(home, true); err != nil {
+			t.Fatal(err)
+		}
+	case "qwen":
+		rel = "projects/fixture/chats/fixture.jsonl"
+		body = fmt.Sprintf(`{"uuid":"turn","sessionId":"fixture","type":"assistant","timestamp":%q,"model":%q,"usageMetadata":{"promptTokenCount":9000,"candidatesTokenCount":300}}`, timeText, model)
+		if err := localusage.SetQwen(home, true); err != nil {
+			t.Fatal(err)
+		}
+	case "copilot":
+		rel = "fixture/events.jsonl"
+		body = fmt.Sprintf(`{"type":"session.start","timestamp":%q,"data":{}}`+"\n"+`{"type":"session.shutdown","timestamp":%q,"data":{"modelMetrics":{%q:{"usage":{"inputTokens":9000,"outputTokens":300}}}}}`, at.Add(-time.Minute).Format(time.RFC3339), timeText, model)
+	case "grok":
+		rel = "project/fixture/usage.json"
+		body = fmt.Sprintf(`{"turns":[{"turnNumber":1,"endedAt":%q,"modelUsage":{%q:{"inputTokens":9000,"outputTokens":300}}}]}`, timeText, model)
+	default:
+		t.Fatalf("unknown local count adapter %s", id)
+	}
+	path := filepath.Join(root, rel)
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if id == "grok" {
+		if err := os.WriteFile(filepath.Join(filepath.Dir(path), "summary.json"), []byte(fmt.Sprintf(`{"info":{},"created_at":%q,"num_messages":1}`, at.Add(-time.Minute).Format(time.RFC3339))), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	result := localusage.ProductionHistory(home, cache, id, false, now)
+	if result.Availability != "ok" || len(result.Rows) != 1 || result.Rows[0].Input == nil || *result.Rows[0].Input != 9000 || result.Rows[0].Output == nil || *result.Rows[0].Output != 300 || result.Rows[0].Model != model {
+		t.Fatalf("%s real local usage was lost: %+v", id, result)
+	}
+	publication := k2Digest()
+	publication.PublishedAt = now.AddDate(0, 0, -1).Format(time.RFC3339)
+	publication.Models = publication.Models[:1]
+	m := &publication.Models[0]
+	m.ID, m.Name, m.DeveloperID = model, name, vendor
+	m.HarnessIDs = nil
+	m.Price = &digest.Price{Input: 1, Output: 2}
+	var display wire.CockpitData
+	groups := map[string][]wire.CockpitAccount{}
+	var accounts []quota.Account
+	if id == "qwen" {
+		// A history-only adapter has no subscription quota or fabricated account.
+		input := rows.Input{Now: now, Catalogue: []rows.CatalogueEntry{{ToolID: id, Detected: true}}, Consents: []rows.ConsentRecord{{ToolID: id, State: rows.ConsentAllowed}}}
+		display = queryCockpitData(t, rows.Build(input), []string{"cockpit", appserver.CapabilityQuotaDisplayV1})
+		display.CalculatedOn = now.Format(time.DateOnly)
+	} else {
+		display = providerQuotaWire(t, id, source, now)
+		groups[surfaceSubscription] = display.Subscriptions[0].Accounts
+		accounts = []quota.Account{{Source: "native:" + id, Subscription: &quota.Binding{Ref: surfaceSubscription, Status: "verified", ObservedAt: at}}}
+	}
+	view := appserver.View{PublicModels: publication.Models, PublicCheckedAt: now, QuotaReport: quota.Report{Accounts: accounts}}
+	fence := consent.Capture().Fence()
+	history, err := (sharedCockpit{cache: cache}).cockpitHistory(t.Context(), view, queries.CockpitAdmission{Stamp: appserver.Stamp{Epoch: fence.StoreEpoch, Generation: fence.Generation}, Scopes: []string{scope}}, groups)
+	if err != nil {
+		t.Fatal(err)
+	}
+	display.History = &history
+	display.Details = providerSurfaceDetails(materializeCockpitPublication(publication, []*digest.Model{m}, false), nil, nil)
+	if id == "qwen" {
+		display.Details.Subscriptions = []wire.CockpitSubscriptionDetails{}
+	}
 	return display
 }

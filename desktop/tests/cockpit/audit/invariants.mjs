@@ -177,7 +177,7 @@ export function judge(s, ctx) {
       add('provider-field-regression', 'Comparison selected model beyond cap');
     }
   }
-  if (ctx.scenario === 'provider-codex-bound'  && ctx.view.page === 1 && ctx.view.scope !== 'all') {
+  if (ctx.expect.variant === 'bound' && ctx.expect.provider?.shortModelName && ctx.view.page === 1 && ctx.view.scope !== 'all') {
     for (const detail of providerNameViolations(s.providerNames, ctx.expect.provider)) add('provider-name-fits', detail);
   }
   if (who.unknownReset.length && s.gaps && ctx.view.scope !== 'all' && who.unknownReset.includes(ctx.view.selected)) add('unknown-reset-no-recovery', 'a recovery readout is shown for ' + ctx.view.selected);
@@ -237,14 +237,42 @@ export function providerWithData(data, provider, range) {
       .reduce((sum, entry) => sum + entry.pricedTokens + entry.unpricedTokens, 0) : 0;
   const sessions = history?.usage?.[windowKey[range]]?.sessions ?? [];
   return { ref, quota: account?.windows.some(window => Number.isFinite(window.remainingPercent)),
+    scopedOnly: !!account?.windows.length && account.windows.every(window => !!window.modelScope),
     wallet: account?.kind === 'api' && account.credits?.balance,
     usage, bound: sessions.some(session => session.source === provider.source && session.subscriptionRef === ref && session.tokens.total > 0) };
 }
 
-function checkProvider(facts, { expect: { provider, variant }, view, who: { withData } }, add) {
-  const { ref, quota, usage, bound, wallet } = withData;
+function checkProvider(facts, { expect: { provider, variant, readerModel }, view, who: { withData } }, add) {
+  const { ref, quota, usage, bound, wallet, scopedOnly } = withData;
   const missing = surface => add('provider-data-visible', surface + ': ' + provider.name + ' has no matching rendered data');
+  if (variant === 'local-counts') {
+    const { kind, page, range, scope } = view;
+    const historyOnly = provider.id === 'qwen';
+    const regression = detail => add('provider-field-regression', detail);
+    if (historyOnly && ref) missing('Quota (unexpected history-only account)');
+    if (!historyOnly && !ref) missing('Wire quota');
+    if (kind === 'glance') {
+      if (historyOnly) return;
+      const card = facts.cards.find(card => card.member === ref);
+      if (!card || (!scopedOnly && !card.quota)) missing('Widget card');
+      if (!card?.usage) regression('Local-count Glance usage');
+      return;
+    }
+    if (page === 0 && !historyOnly && (!scopedOnly || scope !== 'all') && !facts.quota.some(key => key.startsWith(ref + ':'))) missing('Quota');
+    if (page === 1 && !facts.usage.some(([id, tokens]) => tokens === 9300 && (historyOnly || id === 'usage:' + range + ':' + ref + (scope === 'all' ? '' : ':' + provider.model)))) regression('Local-count Usage model and tokens');
+    if (page === 2 && !facts.whereNotice.some(text => /unattributed|can.t be linked to an account|无法归到账号/i.test(text))) regression('Local-count Destination attribution notice');
+    if (page === 3) {
+      if (!facts.chart.some(label => label.startsWith(provider.modelName + ' · '))) regression('Local-count Models chart');
+      if (!facts.keys.includes(provider.modelName)) regression('Local-count Model keys');
+    }
+    return;
+  }
   if (!ref || (!quota && !wallet)) return missing('Wire quota');
+  if (variant === 'comparison' || variant === 'retained') {
+    if (view.kind === 'glance' && !facts.cards.some(card => card.member === ref)) missing('Widget card');
+    if (variant === 'comparison' && view.kind === 'deck' && view.page === 0 && !facts.quota.some(key => key.startsWith(ref + ':'))) missing('Quota');
+    return;
+  }
   const historic = variant === 'imported' || variant === 'older-session';
   if (historic) {
     const { kind, page, range, scope } = view;
@@ -261,6 +289,7 @@ function checkProvider(facts, { expect: { provider, variant }, view, who: { with
     }
     const regression = detail => add('provider-field-regression', detail);
     if (page === 1) {
+      if (variant === 'older-session' && readerModel !== provider.model) regression('Antigravity reader model attribution');
       const key = 'usage:30d:' + ref + (scope === 'all' ? '' : ':' + provider.model);
       if (!facts.usage.some(([id, tokens]) => id === key && tokens === 9300)) regression('Historic Usage model and tokens');
     }
@@ -281,11 +310,11 @@ function checkProvider(facts, { expect: { provider, variant }, view, who: { with
   const { kind, page, range, scope } = view;
   if (kind === 'glance') {
     const card = facts.cards.find(card => card.member === ref);
-    if (!card || (!wallet && !card.quota)) missing('Widget card');
+    if (!card || (!wallet && !scopedOnly && !card.quota)) missing('Widget card');
     else if (usage && !card.usage) missing('Widget card usage');
     return;
   }
-  if (page === 0 && (wallet ? scope === 'all' && !facts.wallet.some(text => text.includes(String(wallet))) : !facts.quota.some(key => key.startsWith(ref + ':')))) missing('Quota');
+  if (page === 0 && (wallet ? scope === 'all' && !facts.wallet.some(text => text.includes(String(wallet))) : (!scopedOnly || scope !== 'all') && !facts.quota.some(key => key.startsWith(ref + ':')))) missing('Quota');
   if (variant === 'quota-only') {
     if (page === 1 && facts.usage.length) missing('Usage (unexpected usage on quota-only input)');
     if (page === 2 && (facts.sessions.length || facts.projects)) missing('Destination (unexpected history on quota-only input)');

@@ -16,6 +16,7 @@ export const brandFilesOf = official => new Set(readdirSync(official + '/assets/
 const expectations = (scenario, canary) => ({
   provider: SCENARIOS[scenario].provider,
   variant: SCENARIOS[scenario].variant,
+  readerModel: SCENARIOS[scenario].readerModel,
   consentCanary: canary ? 'CANARY-PROJ' : null,
   noData: scenario === 'pending-consent' ? 'consent-no-leak' : scenario === 'no-subscription' ? 'no-subscription-no-data' : null,
   peakDrawn: scenario === 'zcode-peak',
@@ -56,7 +57,7 @@ export async function auditScenario(browser, base, scenario, finish, lang, cfg, 
       else {
         const key = deck.locator('[data-role=te-subscription]').nth(scope);
         if (!(await key.isVisible()) || !(await key.isEnabled())) {
-          if (scope === 0 && SCENARIOS[scenario].provider) {
+          if (scope === 0 && SCENARIOS[scenario].provider && scenario !== 'provider-qwen-local-counts') {
             violations.push({ invariant: 'provider-data-visible', detail: 'Quota: subscription key missing or disabled',
               scenario, finish, lang, view: { kind: 'deck', page: 0, range: 'today', scope } });
           }

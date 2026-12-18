@@ -47,9 +47,8 @@ export const FIXTURES = {
 };
 export const fixtureIds = Object.keys(FIXTURES);
 
-// The registry test consumes this same table. For ZCode and Codex the session and history
-// fields come from Go. Other cases replay the same display contract with synthetic inputs,
-// including providers for which the engine does not yet collect local sessions.
+// The registry test consumes this same table. The production cases replay complete Go
+// payloads; the original display-only scenarios still exercise the first-layer contract.
 const PROVIDERS = JSON.parse(readFileSync(new URL('./provider-surfaces.json', import.meta.url), 'utf8'));
 export function engineProviders() {
   const providers = JSON.parse(readFileSync(new URL('../../shared/provider-surfaces.json', import.meta.url), 'utf8'));
@@ -108,7 +107,8 @@ function providerFixture(data, provider, variant) {
 }
 
 export const PROVIDER_SCENARIOS = Object.fromEntries(PROVIDERS.flatMap(provider => {
-  const variants = ['bound', 'quota-only', 'production-quota-only'];
+  const variants = ['bound', 'quota-only'];
+  if (provider.id !== 'qwen') variants.push('production-quota-only');
   if (provider.id === 'zai' || provider.id === 'codex') variants.push('unbound');
   const scenarioID = provider.id === 'zai' ? 'zcode' : provider.id;
   return variants.map(variant => [
@@ -124,11 +124,29 @@ for (const [id, source, model, modelName, variant] of [
 ]) {
   const provider = { ...PROVIDERS.find(p => p.source === source), model, modelName };
   PROVIDER_SCENARIOS['provider-' + id] = { label: provider.name + ' historical usage', scene: 'default', provider, variant,
-    mut: () => engineProviders()[id].display };
+    readerModel: engineProviders()[id].readerModel, mut: () => engineProviders()[id].display };
 }
 
-PROVIDER_SCENARIOS['provider-codex-comparison'] = { label: 'ten measured models', scene: 'default', mut: () => engineProviders()['codex-comparison'].display };
+PROVIDER_SCENARIOS['provider-codex-comparison'] = { label: 'ten measured models', scene: 'default', provider: PROVIDERS.find(provider => provider.id === 'codex'), variant: 'comparison', mut: () => engineProviders()['codex-comparison'].display };
 
 const zcode = PROVIDERS.find(provider => provider.id === 'zai');
 PROVIDER_SCENARIOS['provider-zcode-login-fresh'] = { label: 'ZCode saved login fresh quota', scene: 'default', provider: zcode, variant: 'quota-only', mut: () => engineProviders()['zcode-login-fresh'].display };
-PROVIDER_SCENARIOS['provider-zcode-login-retained'] = { label: 'ZCode saved login retained quota', scene: 'default', mut: () => engineProviders()['zcode-login-retained'].display };
+PROVIDER_SCENARIOS['provider-zcode-login-retained'] = { label: 'ZCode saved login retained quota', scene: 'default', provider: zcode, variant: 'retained', mut: () => engineProviders()['zcode-login-retained'].display };
+
+// These count adapters have genuine reader/cache fixtures. The engine currently
+// omits their model totals from the cockpit history; the audit checks the raw
+// recorded count rather than accepting an empty wire as an empty input.
+for (const provider of PROVIDERS.filter(p => ['kimi', 'gemini', 'cursor', 'copilot', 'grok', 'qwen'].includes(p.id))) {
+  PROVIDER_SCENARIOS['provider-' + provider.id + '-local-counts'] = {
+    label: provider.name + ' local count reader', scene: 'default', provider, variant: 'local-counts',
+    mut: () => engineProviders()[provider.source + '-local-counts'].display,
+  };
+}
+
+for (const [variant, model, modelName, shortModelName] of [
+  ['astra', 'gpt-6.3-astra', 'GPT-6.3 Astra', 'Astra 6.3'],
+  ['sol', 'gpt-6.2-sol', 'GPT-6.2 Sol', 'Sol 6.2'],
+]) {
+  const provider = { ...PROVIDERS.find(p => p.id === 'codex'), model, modelName, shortModelName };
+  PROVIDER_SCENARIOS['provider-codex-' + variant] = { label: modelName, scene: 'default', provider, variant: 'bound', mut: () => engineProviders()['codex-' + variant].display };
+}
