@@ -53,6 +53,16 @@ func LedgerSource(tool string) string {
 	return ""
 }
 
+// AliasSources returns every exact source alias, including non-ledger aliases.
+func AliasSources() []string {
+	var sources []string
+	for source := range aliases {
+		sources = append(sources, source)
+	}
+	slices.Sort(sources)
+	return sources
+}
+
 // LedgerSources returns the exact source names recognized by the history ledgers.
 func LedgerSources() []string {
 	var sources []string
