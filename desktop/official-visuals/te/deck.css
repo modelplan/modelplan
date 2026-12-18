@@ -17,7 +17,7 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
   --te-range-left:188px; --te-range-top:20px; --te-range-width:244px; --te-range-height:24px;
   --te-range-radius:5px; --te-range-inset:2px; --te-range-thumb-width:80px; --te-range-thumb-height:20px;
   --te-range-type:500 11px var(--te-font);
-  --te-range-label:#5f6061; --te-range-label-selected:#f2f2ee;
+  --te-range-label:#5f6061; --te-range-label-selected:#f2f2ee; --te-range-ink:#515254; --te-range-ink-lit:#fff;
   --te-range-track-shadow:inset 0 1px 1.5px rgba(0,0,0,.25),0 0 0 .5px rgba(0,0,0,.2);
   --te-range-thumb-shadow:inset 0 -1px 0 #525355,0 .5px 1px rgba(0,0,0,.25);
   --te-range-motion:150ms var(--te-key-ease);
@@ -68,7 +68,7 @@ body:has(> .te-deck) { margin:0; background:transparent; overflow:hidden }
   font:500 11px/1.25 var(--te-font);
 }
 #cockpit.te-deck[data-finish=black] {
-  --te-range-label:#b9bbbe; --te-range-label-selected:var(--te-range-label);
+  --te-range-label:#b9bbbe; --te-range-label-selected:var(--te-range-label); --te-range-ink:#b9bbbe; --te-range-ink-lit:#b9bbbe;
   --te-range-track-shadow:inset 0 1px 1.5px rgba(0,0,0,.5),0 0 0 .5px rgba(255,255,255,.10);
   --te-range-thumb-shadow:inset 0 .5px 0 rgba(255,255,255,.12),0 .5px 1px rgba(0,0,0,.5);
   --te-plate:#2a2c2f; --te-plate-base:#232528; --te-plate-light:.06;
@@ -113,7 +113,16 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 }
 .te-deck:not(.te-panel) * { -webkit-user-drag:none; cursor:default!important }
 .te-deck:not(.te-panel) :focus { outline:none }
-#cockpit.te-deck[data-kbd-nav] button:focus-visible { outline:2px solid var(--te-accent); outline-offset:1px }
+/* P2-60 (TE-D26-020): a pointer leaves no ring; keyboard navigation draws one 1 px line inside keys and the dial,
+   dark ink on a light surface and light ink on a dark one (dark keys and the screen are dark on both finishes). */
+.te-deck { --te-focus-ring:#85412f }
+.te-deck[data-finish=black], .te-deck :is(.te-screen, .te-lower, .te-snapshot-lower, .te-sub, [data-role=te-close], [data-role=te-all],
+  [data-role=te-next], [data-role=te-alert], [data-role=te-expand]) { --te-focus-ring:#fff1de }
+.te-deck[data-finish=black] .te-pages .te-key { --te-focus-ring:#111 }
+#cockpit.te-deck[data-kbd-nav] button:focus { outline:1px solid var(--te-focus-ring); outline-offset:0 }
+#cockpit.te-deck[data-kbd-nav] .te-key:focus { outline-offset:-2px }
+#cockpit.te-deck[data-kbd-nav] .te-range .te-key:focus { outline-offset:-1px }
+#cockpit.te-deck[data-kbd-nav] .te-dial:focus { outline-offset:-3px }
 .te-deck:not(.te-panel) :is(textarea, input:not([type]), input:is([type=text], [type=search], [type=email], [type=url], [type=tel], [type=password], [type=number])) {
   -webkit-user-select:text; user-select:text; cursor:text!important
 }
@@ -229,18 +238,42 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 }
 /* D17 rsw17 track and thumb, as layered by D21 in D24. */
 .te-deck .te-range { position:absolute; left:var(--te-range-left); top:var(--te-range-top);
+  --te-range-shift:calc(var(--te-range-index,0) * var(--te-range-thumb-width));
   width:var(--te-range-width); height:var(--te-range-height); border-radius:var(--te-range-radius);
   background:var(--te-track); box-shadow:var(--te-range-track-shadow); display:flex }
 .te-deck .te-range .te-key { position:relative; flex:1; height:var(--te-range-height); padding:0;
   display:flex; align-items:center; justify-content:center; font:var(--te-range-type);
   background:none; color:var(--te-range-label); border-radius:0; box-shadow:none; transform:none }
+/* P2-60 (TE-D26-129): the real labels stay for hit-testing and assistive technology; two ink layers draw them, dark outside the thumb
+   and white (600) inside it, both clipped to the thumb's live position. */
+.te-deck .te-range .te-key { -webkit-text-fill-color:transparent }
 .te-deck .te-range .te-key[aria-pressed=true] { color:var(--te-range-label-selected) }
+.te-deck .te-range-ink { position:absolute; left:0; top:0; width:var(--te-range-width); height:var(--te-range-height); display:flex;
+  pointer-events:none; font:var(--te-range-type); color:var(--te-range-ink) }
+.te-deck .te-range-ink span { flex:1; display:flex; align-items:center; justify-content:center }
+.te-deck .te-range-lit { position:absolute; inset:0; overflow:hidden; border-radius:inherit }
+.te-deck .te-range-lit .te-range-ink { left:calc(-1 * var(--te-range-inset)); top:calc(-1 * var(--te-range-inset)); color:var(--te-range-ink-lit);
+  font-weight:600; transform:translateX(calc(var(--te-range-index,0) * -1 * var(--te-range-thumb-width))); transition:transform var(--te-range-motion) }
+.te-deck[data-reduce-motion=true] .te-range-lit .te-range-ink { transition:none }
 .te-deck .te-range-thumb { position:absolute; left:var(--te-range-inset); top:var(--te-range-inset);
   width:var(--te-range-thumb-width); height:var(--te-range-thumb-height); border-radius:var(--te-key-radius);
   background:var(--te-lever); box-shadow:var(--te-range-thumb-shadow); pointer-events:none;
-  transform:translateX(calc(var(--te-range-index,0) * var(--te-range-thumb-width)));
+  transform:translateX(var(--te-range-shift));
   transition:transform var(--te-range-motion) }
 .te-deck[data-reduce-motion=true] .te-range-thumb { transition:none }
+/* D875: the previewed moment on one fixed 0-3 stop scale, 1 x 4 at the lower edge of the slot. It shows; it is not a handle. */
+.te-deck .te-range-ghost {
+  --te-ghost-left:clamp(2.5px,calc(var(--te-range-inset) + var(--te-ghost,0) * var(--te-range-thumb-width) - .5px),240.5px);
+  position:absolute; left:var(--te-ghost-left);
+  bottom:var(--te-range-inset); width:1px; height:4px; background:var(--te-range-label); opacity:0; pointer-events:none; transition:opacity 90ms }
+.te-deck[data-finish=silver] .te-range-ghost {
+  --te-thumb-start:calc(var(--te-range-inset) + var(--te-range-shift) - var(--te-ghost-left));
+  --te-thumb-end:calc(var(--te-thumb-start) + var(--te-range-thumb-width));
+  background:linear-gradient(90deg,#515254 var(--te-thumb-start),#fff var(--te-thumb-start) var(--te-thumb-end),#515254 var(--te-thumb-end));
+}
+.te-deck[data-finish=black] .te-range-ghost[data-lever=true] { background:#fff }
+.te-deck .te-range-ghost[data-on=true] { opacity:.55 }
+.te-deck[data-reduce-motion=true] .te-range-ghost { transition:none }
 .te-deck .te-screen { position:absolute; left:104px; top:52px; width:456px; height:360px; padding:4px;
   border-radius:7px; background:var(--te-frame); color:var(--te-ink); overflow:hidden;
   font:500 11px/1.2 var(--te-font) }
@@ -395,13 +428,16 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck :is(.te-lower,.te-snapshot-lower) h2.te-run-out-conclusion small { flex:none; margin-left:0; white-space:pre }
 .te-deck .te-time { top:4px; position:relative; height:auto; min-height:31px; margin-left:-22px; padding:3px 0 3px 22px;
   border-top:1px solid var(--te-empty); touch-action:none; cursor:ew-resize }
-.te-deck .te-tape-days { position:relative; top:-.5px; height:14px; margin-left:74px; margin-right:6px; color:var(--te-muted) }
+.te-deck .te-tape-days { position:relative; top:-.5px; height:14px; margin-left:74px; color:var(--te-muted) }
 .te-deck .te-tape-days span { position:absolute; transform:translateX(-50%); white-space:nowrap }
-.te-deck .te-time:not([data-range=today]) .te-tape-days span:first-child { left:-74px!important; transform:none }
+.te-deck .te-tape-days [data-tick-start] { left:-74px!important; transform:none }
 .te-deck .te-tape-lane { display:grid; grid-template-columns:74px minmax(0,1fr); height:12px; align-items:center }
-.te-deck .te-tape-lane > span { color:var(--te-muted); white-space:nowrap; position:relative; top:-3px }
+.te-deck .te-tape-lane > span { min-width:0; margin-inline-end:5px; overflow:hidden; text-overflow:ellipsis; color:var(--te-muted); white-space:nowrap; position:relative; top:-3px }
 .te-deck .te-tape-track { height:7px; position:relative; top:-2.5px }
 .te-deck .te-tape-track > span, .te-deck .te-tape-overlay > i { position:absolute; display:block }
+.te-deck .te-tape-track > .te-tape-retained { height:7px; background:#6a6a66 }
+.te-deck .te-tape-track > .te-tape-retained-reset { width:1px; height:11px; top:-2px; background:var(--te-muted) }
+.te-deck .te-tape-track > .te-tape-metered { top:2px; height:3px; background:var(--te-ink) }
 .te-deck .te-tape-track .te-tape-available { height:7px; background:var(--te-ink) }
 .te-deck .te-tape-track .te-tape-unavailable { height:7px; border:1px dashed var(--te-rule) }
 .te-deck .te-tape-track .te-tape-peak { height:7px; background:repeating-linear-gradient(135deg,transparent 0 2px,#959592 2px 3px,transparent 3px 5px); opacity:.55 }
@@ -413,12 +449,13 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 /* D24 screen glass y=56, separator y=280.5, first lane centre y=302, x=104…442. */
 .te-deck .te-time[data-range="30d"] { top:4px; padding-top:1px; padding-right:1px }
 .te-deck .te-time[data-range="30d"] .te-tape-days { margin-right:0 }
-.te-deck .te-time[data-range="30d"] .te-tape-overlay { right:1px; bottom:4px }
+.te-deck .te-time[data-range="30d"] .te-tape-overlay { right:1px }
 .te-deck .te-time[data-range="30d"] .te-tape-now { left:-.6px; width:1.2px }
-/* D24 bandsL uses 7 pt SVG bands, 2/2 dash, and a 1.2 pt reset stroke below the band. */
+/* The monthly ruler uses the same solid and dotted marks in SVG. */
 .te-deck .te-month-track { position:absolute; inset:0; width:100%; height:var(--te-month-band-height); overflow:visible }
-.te-month-track .te-tape-available { fill:var(--te-month-band-fill) }
-.te-month-track .te-tape-unavailable { fill:none; stroke:var(--te-month-band-gap) }
+.te-month-track :is(.te-tape-available,.te-tape-metered) { fill:var(--te-month-band-fill) }
+.te-month-track .te-tape-unavailable { height:1px; fill:var(--te-month-band-gap); stroke:none }
+.te-month-track .te-tape-unavailable[data-estimate=true] { fill:none; stroke:var(--te-muted); stroke-width:.5 }
 .te-month-track .te-tape-reset, .te-time[data-range="30d"] .te-tape-announced path {
   stroke:var(--te-ink); stroke-width:var(--te-month-reset-stroke)
 }
@@ -428,21 +465,101 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-time[data-range="30d"] .te-tape-announced svg { display:block }
 .te-deck .te-tape-overlay { position:absolute; inset:15.5px 0 5.5px 96px; pointer-events:none }
 /* Time tape (designer, #1879): the line and the white bar run x 114-550; the content keeps its place. */
-.te-deck:not([data-form=glance]) .te-time { margin-left:-24px; margin-right:1px; padding-left:24px }
+.te-deck:not([data-form=glance]) .te-time { top:-1px; margin-left:-24px; margin-right:1px; padding-left:24px }
 .te-deck:not([data-form=glance]) .te-tape-days { margin-left:72px }
-.te-deck:not([data-form=glance]) .te-time:not([data-range=today]) .te-tape-days span:first-child { left:-72px!important }
-.te-deck:not([data-form=glance]) .te-tape-lane { grid-template-columns:72px minmax(0,1fr) }
-.te-deck:not([data-form=glance]) .te-time:is([data-range=today],[data-range="7d"]) .te-tape-track { top:-2px }
-.te-deck:not([data-form=glance]) .te-tape-overlay { left:98px }
+.te-deck:not([data-form=glance]) .te-tape-days [data-tick-start] { left:-72px!important }
+.te-deck:not([data-form=glance]) .te-tape-lane { grid-template-columns:72px minmax(0,1fr); height:16px }
+.te-deck:not([data-form=glance]) .te-tape-overlay { left:96px; bottom:auto; height:calc(var(--te-tape-lanes) * 16px) }
 .te-deck .te-tape-overlay .te-tape-now { left:0; width:1px; height:100%; background:var(--te-accent); pointer-events:auto }
 .te-deck .te-tape-overlay .te-tape-cursor { width:1px; height:100%; background:var(--te-ink) }
 .te-deck .te-tape-overlay .te-tape-cursor[hidden] { display:none }
-.te-deck .te-tape-cursor::before { content:''; position:absolute; top:-10px; left:-3px; width:7px; height:9px; border-radius:1px;
-  background:linear-gradient(90deg,var(--te-ink) 2px,var(--te-muted) 2px 3px,var(--te-ink) 3px 4px,var(--te-muted) 4px 5px,var(--te-ink) 5px) }
-.te-deck .te-tape-tip { position:absolute; left:0; bottom:100%; max-width:100%; background:var(--te-ink); color:var(--te-glass);
-  padding:2px 5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; z-index:2 }
-.te-deck .te-tape-preview { position:absolute; right:5px; top:3px; background:var(--te-glass); padding-left:4px }
-.te-deck .te-tape-preview button { margin:0 0 0 4px }
+.te-deck .te-tape-overlay .te-tape-cursor[data-hover=true] { background:var(--te-muted) }
+.te-deck .te-tape-tip, .te-deck .te-tape-help { position:absolute; bottom:100%; color:var(--te-muted);
+  white-space:nowrap; background:var(--te-glass) }
+.te-deck .te-tape-help { right:0 }
+/* D759: the Deck divider spans x 114–550 at y 336; the ruler still starts at x 212. */
+.te-deck:not([data-tour-step]) .te-lower .te-time[data-strip] {
+  position:absolute; top:48px; left:6px; right:6px; margin:0; padding:2.5px 0 3.5px 24px;
+  border-top:0;
+}
+.te-deck:not([data-tour-step]) .te-time[data-strip]::before {
+  content:''; position:absolute; inset:0 0 auto 0; height:1px; background:#222221;
+}
+.te-deck:not([data-tour-step]) .te-time[data-strip] .te-tape-days {
+  top:1px; margin-left:74px; height:13.5px; line-height:13px;
+}
+.te-deck:not([data-tour-step]) .te-time[data-strip] [data-tick-start] { left:-74px!important }
+.te-deck:not([data-tour-step]) .te-time[data-strip] .te-tape-lane { grid-template-columns:74px minmax(0,1fr); height:12px }
+.te-deck:not([data-tour-step]) .te-time[data-strip] .te-tape-lane > span { top:0; margin-inline-end:4px }
+.te-deck:not([data-tour-step]) .te-time[data-strip] .te-tape-track { top:0 }
+.te-deck:not([data-tour-step]) .te-time[data-strip] .te-tape-overlay { inset:13.5px 0 auto 98px; height:51px }
+.te-deck:not([data-tour-step]) .te-time[data-strip] .te-tape-overlay .te-tape-now {
+  top:3px; left:0; width:1px; height:48px;
+}
+.te-deck .te-time[data-strip] .te-tape-track > :is(.te-tape-available,.te-tape-metered) { background:#e9e9e5 }
+.te-deck .te-time[data-strip] .te-tape-track > :is(.te-tape-reset,.te-tape-retained-reset) {
+  top:-3px; width:3px; height:13px; margin-left:-1.5px; border:0; border-inline:1px solid var(--te-glass);
+  background-clip:padding-box; background-color:var(--te-ink);
+}
+.te-deck .te-time[data-strip] .te-tape-track > .te-tape-retained-reset { background-color:var(--te-muted) }
+.te-deck .te-time[data-strip] .te-tape-cursor[data-hover=false]::before {
+  content:''; position:absolute; inset:8px -1px 0;
+  background:repeating-linear-gradient(to bottom,var(--te-glass) 0 7px,transparent 7px 12px);
+  z-index:-1;
+}
+.te-deck .te-time[data-strip] .te-tape-cursor { isolation:isolate; transform:translateX(-50%) }
+.te-deck .te-time[data-strip] .te-tape-cursor[data-hover=false] { background:none }
+.te-deck .te-time[data-strip] .te-tape-cursor[data-hover=false]::after {
+  content:''; position:absolute; inset:0; background:var(--te-ink);
+}
+.te-deck .te-time[data-strip] .te-tape-track > :is(.te-tape-empty-rail,.te-tape-forecast) { top:3px }
+.te-deck .te-time[data-strip] .te-tape-peak {
+  z-index:1; background:repeating-linear-gradient(135deg,transparent 0 1.9px,var(--te-glass) 1.9px 3px); opacity:1;
+}
+.te-deck .te-time[data-strip] .te-tape-reset[data-measured=false] { stroke-dasharray:1 1 }
+.te-deck .te-time[data-strip] button.te-tape-announced { z-index:2 }
+.te-deck .te-time[data-strip] .te-tape-announced[data-confirmed=true] { background:var(--te-ink) }
+.te-deck .te-time[data-strip][data-range="30d"] .te-tape-announced { background:none }
+.te-deck .te-time[data-strip][data-range="30d"] .te-tape-announced[data-confirmed=true] path { fill:var(--te-ink) }
+.te-deck .te-quota-conclusion .te-tape-event-mark { display:inline-block; flex:none; width:12px; font-style:normal }
+.te-deck .te-tape-event-mark::before { content:attr(data-mark) }
+.te-deck .te-quota-conclusion [data-estimate=true] { color:var(--te-muted) }
+.te-deck .te-quota-conclusion button.te-tape-event-name {
+  min-width:0; max-width:45%; padding:0; margin:0; border:0; background:none; color:inherit;
+  font:inherit; vertical-align:bottom; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+}
+.te-deck .te-quota-conclusion button.te-tape-event-name:hover { text-decoration:underline }
+.te-deck .te-lower[data-tape-legend] .te-quota-conclusion { visibility:hidden }
+.te-deck .te-tape-legend {
+  position:absolute; left:30px; top:calc(var(--te-lower-y, 232px) + 8px); font:500 11px/16px var(--te-font);
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap; pointer-events:none;
+}
+.te-deck .te-tape-event-controls { position:absolute; right:6px; top:8px; display:flex; gap:4px }
+.te-deck .te-tape-event-controls button {
+  position:relative; display:grid; place-items:center; margin:0; width:16px; height:16px; padding:0;
+  color:var(--te-ink); border-color:#3c3c3a; border-radius:2px; background:transparent;
+}
+.te-deck .te-tape-event-controls button::before { content:''; position:absolute; inset:-5px -3px }
+.te-deck .te-tape-event-controls button:not(:disabled):hover { border-color:var(--te-muted) }
+.te-deck .te-tape-event-controls button:not(:disabled):active { background:var(--te-empty) }
+.te-deck .te-tape-event-controls button:disabled { color:#3c3c3a; opacity:1; cursor:default }
+.te-deck .te-tape-event-controls button i {
+  width:5px; height:6px; background:currentColor; clip-path:polygon(0 0,100% 50%,0 100%);
+}
+.te-deck .te-tape-event-controls [data-act=tape-previous] i { transform:scaleX(-1) }
+.te-deck .te-tape-event-controls .te-tape-back { width:auto; min-width:56px; padding-inline:6px; font-weight:500; white-space:nowrap }
+.te-deck:lang(zh-CN) .te-tape-event-controls .te-tape-back { padding-inline:5px }
+.te-deck .te-lower:has(.te-time[data-strip]) .te-quota-conclusion { margin-top:4px }
+.te-deck .te-lower > .te-tape-note { position:absolute; top:21px; left:30px; right:6px; margin:0; height:11px; line-height:11px }
+.te-deck .te-tape-preview { display:inline-flex; align-items:center; gap:7px; vertical-align:baseline }
+.te-deck .te-tape-plate {
+  display:inline-block; height:13px; padding:0 6px; border-radius:2px;
+  color:#000; background:var(--te-ink); font:700 11px/13px var(--te-font); white-space:nowrap;
+}
+.te-deck .te-tape-ruler-plate { position:absolute; bottom:100%; z-index:1 }
+.te-deck .te-tape-more { font-style:normal; margin-left:4px }
+.te-deck .te-time[data-empty] { cursor:default }
+.te-deck .te-tape-voice { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap }
 /* D26 compare19: a plate and the model, three 140 px columns (value, 12 cells with the accent frame on the current tier, its name, its basis). */
 /* Ruling 1216 A1/A6 (screen coordinates, origin at the glass corner, lower glass at y 232): a 1 px #222221 rule across the glass at y 233-234 under the chart;
    baselines plate and name 253 (plate 240-255), caption 276, value 304, bar y 314-319 with the accent frame at 312.5-320.5, now 333, basis 348.
@@ -543,9 +660,10 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-dot .preview .off { fill:#cfcfca }
 .te-deck .te-dot .preview .slot { stroke:#b9b9b4 }
 .te-deck .te-dot .preview circle.star { fill:#111 }
-.te-reading-progress { display:flex; gap:4px; padding:8px }
-.te-reading-progress i { width:4px; height:4px; background:#959592 }
-.te-deck[data-reduce-motion=false] .te-reading-progress i { animation:te-reading-cell 240ms step-end both }
+/* P2-60 (TE-D26-082): three 3 x 3 squares 2 apart; the first is lit at once, one more every 240 ms, all lit stays; reduced motion shows three static grey squares. */
+.te-reading-progress { display:flex; gap:2px; padding:8px }
+.te-reading-progress i { width:3px; height:3px; background:#959592 }
+.te-deck[data-reduce-motion=false] .te-reading-progress i { background:#3c3c3a; animation:te-reading-cell 1ms step-end both }
 .te-deck[data-reduce-motion=false] .te-reading-progress i:nth-child(2) { animation-delay:240ms }
 .te-deck[data-reduce-motion=false] .te-reading-progress i:nth-child(3) { animation-delay:480ms }
 @keyframes te-reading-cell { to { background:#f0f0ec } }
@@ -757,7 +875,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
   font:500 11px/14px var(--te-font); color:var(--te-print) }
 
 .te-tour-shade, .te-tour-border { position:absolute; border-radius:6px; pointer-events:none }
-.te-tour-shade { z-index:15; box-shadow:0 0 0 800px rgb(4 7 8 / .54) }
+.te-tour-shade { z-index:15; box-shadow:0 0 0 800px rgb(4 7 8 / .28) }
 .te-tour-border { z-index:17; border:1px solid var(--te-accent) }
 .te-deck[data-tour-step] .te-screen { z-index:16 }
 .te-deck[data-tour-step] :is(.te-lower,.te-snapshot-lower) > * { visibility:hidden }
@@ -831,7 +949,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck[data-form=glance] .te-glance-conclusion span[data-estimate=true] { color:var(--te-muted) }
 .te-deck[data-form=glance] .te-time[data-read-only] { position:absolute; top:28px; left:0; right:14px; margin:0; padding:0; border:0; touch-action:auto; cursor:default }
 .te-deck[data-form=glance] .te-tape-days { margin-left:44px; height:20px }
-.te-deck[data-form=glance] .te-time:not([data-range=today]) .te-tape-days span:first-child { left:-30px!important }
+.te-deck[data-form=glance] .te-tape-days [data-tick-start] { left:-30px!important }
 .te-deck[data-form=glance] .te-tape-lane { grid-template-columns:44px minmax(0,1fr) }
 .te-deck[data-form=glance] .te-tape-lane > span { overflow:hidden; text-overflow:ellipsis }
 .te-deck[data-form=glance] .te-tape-lane .te-vendor { width:10px; height:10px; margin-left:18px; vertical-align:middle }
@@ -841,8 +959,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck[data-form=glance] .te-tape-available { background:var(--te-month-band-fill,#e9e9e5) }
 .te-deck[data-form=glance] .te-tape-retained { background:var(--te-rule) }
 .te-deck[data-form=glance] .te-tape-metered { top:1px; height:3px; background:var(--te-ink) }
-.te-deck[data-form=glance] .te-tape-empty-rail { top:2px; height:1px; background:var(--te-rule) }
-.te-deck[data-form=glance] .te-tape-forecast { top:2px; height:1px;
+.te-deck .te-tape-empty-rail { top:2px; height:1px; background:var(--te-rule) }
+.te-deck .te-tape-forecast { top:2px; height:1px;
   background:repeating-linear-gradient(90deg,var(--te-muted) 0 1px,transparent 1px 3px) }
 .te-deck[data-form=glance] .te-tape-track :is(.te-tape-reset,.te-tape-retained-reset) { top:-2px; height:9px; margin-left:-1px; width:3px;
   border-left:1px solid var(--te-glass); border-right:1px solid var(--te-glass); background:var(--te-ink) }
@@ -986,3 +1104,48 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
   width:calc(2 * var(--te-home-quota-width));
 }
 .te-deck .te-home-single.stale .te-value { color:var(--te-muted) }
+
+/* P2-44 shared quota empty state. Its first row starts at the title rule. */
+.te-deck .te-top:has(.te-empty-state) { padding-inline:14px }
+.te-deck .te-top:has(.te-empty-state) .te-screen-title { margin-inline:0; padding-inline:0 }
+.te-deck .te-top:has(.te-empty-state) .te-screen-title::before { content:none }
+.te-deck[data-form=glance] .te-top:has(.te-empty-state) .te-screen-title { height:33px }
+.te-deck[data-form=glance] .te-top:has(.te-empty-state) .te-screen-title::after { left:0; right:0 }
+.te-deck .te-empty-intro { min-height:48px; display:flex; flex-direction:column; justify-content:center }
+.te-deck .te-empty-intro h2 { margin:0; font:700 14px/18px var(--te-font) }
+.te-deck .te-empty-state p { margin:0 0 8px }
+.te-deck .te-empty-state p > .te-muted { margin-inline-end:8px }
+.te-deck .te-empty-intro p { margin:0 }
+.te-deck .te-empty-actions { display:flex; flex-wrap:wrap; gap:4px 8px; margin:4px 0 14px }
+.te-deck .te-empty-start { margin-top:12px }
+.te-deck .te-empty-state button { height:18px; padding:0 8px; border:1px solid var(--te-ink);
+  background:var(--te-ink); color:var(--te-glass); font:700 11px/1 var(--te-font); cursor:pointer }
+.te-deck .te-empty-state button.te-outline { color:var(--te-ink); background:transparent }
+.te-deck .te-empty-state hr { border:0; border-top:1px solid var(--te-empty); margin:14px 0 12px }
+.te-deck .te-empty-state code { font:500 11px/14px ui-monospace,monospace; color:var(--te-ink) }
+
+/* P2-44 first run (te-windows first-1..3): the inside of the black glass; the host draws body, lamps and keys. */
+.te-panel[data-panel=first-run] { -webkit-font-smoothing:antialiased }
+.te-first .te-sub-heading { align-items:center; padding-top:1px }
+.te-first-promise { padding:16px 20px }
+.te-first-promise h2 { margin:0 0 4px; font:700 14px/18px var(--te-font) }
+.te-first-lead { margin:0 0 8px; color:var(--te-muted) }
+.te-first-last { margin:16px 0 0 }
+.te-first-kv { display:grid; grid-template-columns:56px minmax(0,1fr); align-items:center; height:40px; border-bottom:1px solid #1a1a1b }
+.te-first-kv i { font-style:normal; color:var(--te-muted) }
+.te-first-kv span { font-weight:700 }
+.te-intro-row { display:grid; grid-template-columns:minmax(0,1fr) 120px 104px; column-gap:8px; align-items:center;
+  height:48px; padding:0 12px 0 14px; border-bottom:1px solid #1a1a1b }
+.te-intro-row[data-open=true] { box-shadow:inset 3px 0 var(--te-ink) }
+.te-first-state { overflow:hidden; text-overflow:ellipsis }
+.te-first-detail { padding:4px 14px 10px 38px; border-bottom:1px solid var(--te-empty) }
+.te-first-detail p { display:grid; grid-template-columns:50px minmax(0,1fr); column-gap:6px; margin:0 0 4px; white-space:normal }
+.te-first-detail p i { font-style:normal; color:var(--te-muted) }
+.te-first-missing { display:flex; justify-content:space-between; align-items:center; min-height:28px; padding:0 14px; color:var(--te-muted) }
+.te-first-reading { display:grid; grid-template-columns:16px minmax(0,1fr) auto; column-gap:10px; align-items:center;
+  height:40px; padding:0 14px; border-bottom:1px solid #1a1a1b }
+.te-first-reading b { font:700 11px/14px var(--te-font) }
+.te-first-reading span:last-child { color:var(--te-muted) }
+.te-first-note { margin:0; padding:5px 14px; color:var(--te-muted) }
+#cockpit.te-panel[data-panel=first-run][data-chrome=host] { width:100vw; height:100vh; padding:0; background:var(--te-glass); border-radius:0; box-shadow:none }
+.te-panel[data-panel=first-run] .te-sub-manage-screen { position:static; width:100%; height:100%; box-sizing:border-box }

@@ -149,6 +149,7 @@ test('Q-25 retained numbers acquire the stale hint at ten minutes', async ({ pag
     const account = data.projection.rows[0].accounts[0];
     account.observedAt = new Date(now - 599_000).toISOString();
     account.valueState = 'retained';
+    for (const window of account.windows) window.observedAt = account.observedAt;
   });
   const codex = page.locator('.te-quota-home-row').filter({ hasText: 'Codex' });
   await expect(codex).not.toHaveClass(/\bstale\b/);
