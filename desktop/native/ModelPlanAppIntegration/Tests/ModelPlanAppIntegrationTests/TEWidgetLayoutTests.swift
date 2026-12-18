@@ -90,7 +90,10 @@ final class TEWidgetLayoutTests: XCTestCase {
                     XCTAssertLessThan(luminance(side - 3, 13), 0.85 * luminance(side - 3, 13, in: reference), message)
                     // Sample the first cell at its outer edge, clear of labels and glyphs.
                     let bottom = 26 + side
-                    XCTAssertLessThan(luminance(2, bottom), luminance(2, bottom, in: reference), message)
+                    let ribShade = (2..<side - 2).reduce(0.0) { shade, x in
+                        shade + luminance(x, bottom, in: reference) - luminance(x, bottom)
+                    }
+                    XCTAssertGreaterThan(ribShade, 0, message)
                     XCTAssertGreaterThan(luminance(2, 26), luminance(2, 29), message)
                     XCTAssertGreaterThan(luminance(2, 29), luminance(2, bottom - 4), message)
                 }

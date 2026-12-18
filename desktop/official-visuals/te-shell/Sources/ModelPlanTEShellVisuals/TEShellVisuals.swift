@@ -830,7 +830,7 @@ static float4 recorderScene(thread Ctx& C, float2 p) {
   if (!inWell) {
     occlusion *= 1. - uFinish820.x * keyPlateShade(C, world);
     // Most of the glass shade is inside its lip. The ribs receive the faint cast.
-    col = hull * occlusion * (1. - .19 * uFinish820.x * .5 * cellShadow);
+    col = hull * occlusion * (1. - .19 * uFinish820.x * cellShadow / 3.);
   }
   // Glance and the edge widget draw their controls over this plate.
   if (uCompactPlate > 0.) return float4(clamp3(col, 0., 1.) * cover, cover);

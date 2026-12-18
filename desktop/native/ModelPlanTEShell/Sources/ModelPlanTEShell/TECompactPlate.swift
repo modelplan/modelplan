@@ -3,7 +3,7 @@ import AppKit
 
 /// A Deck hull raster for an AppKit surface that draws its own controls. Geometry is in top-left panel points.
 @MainActor public final class TECompactPlate {
-  private struct Request: Equatable {
+  struct Request: Equatable {
     let size: CGSize
     let radius: CGFloat
     let reflectionHeight: CGFloat
@@ -29,13 +29,16 @@ import AppKit
                           dark: dark, scale: scale, keys: keys, glass: glass, cells: cells)
     if previous != request {
       previous = request
-      raster = try? Self.render(request)
+      if let renderer = Self.renderer, let image = try? Self.render(request, using: renderer).cgImage() {
+        raster = NSImage(cgImage: image, size: request.size)
+      } else {
+        raster = nil
+      }
     }
     return raster
   }
 
-  private static func render(_ request: Request) throws -> NSImage {
-    guard let renderer else { throw TEShellError.noMetalDevice }
+  static func render(_ request: Request, using renderer: TEShellRenderer) throws -> TEShellImage {
     let name = request.dark ? "black" : "silver"
     let template = try templates[request.dark] ?? TEShellScene.bundled(name)
     templates[request.dark] = template
@@ -75,8 +78,7 @@ import AppKit
     let scene = TEShellScene(theme: name, source: template.source, browser: template.browser, size: size,
                             pixels: size.map { Int(($0 * scale).rounded()) }, dpr: scale,
                             uniforms: uniforms, params: template.params)
-    let image = try renderer.render(scene).cgImage()
-    return NSImage(cgImage: image, size: request.size)
+    return try renderer.render(scene)
   }
 
   private static func box(_ rect: CGRect) -> [Double] {
