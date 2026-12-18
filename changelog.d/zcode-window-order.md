@@ -1,1 +1,0 @@
-Windows now list short first on every surface: for ZCode / GLM the Quota page, the time strip, Glance, the widget and the menus show 5 hours, week, MCP instead of MCP, 5 hours, week, and for every tool the plan-wide windows come before the per-model ones, ordered session, day, week, month, then other limits.
