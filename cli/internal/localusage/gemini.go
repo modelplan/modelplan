@@ -244,6 +244,14 @@ type candidate struct {
 func ReadGemini(home string, now time.Time) Report { return readHistory(home, now, geminiTool) }
 
 func readHistory(home string, now time.Time, tool historyTool) Report {
+	localNow := now.Local()
+	cutoff := localday.Start(localNow.Year(), localNow.Month(), localNow.Day()-HistoryDays+1, localNow.Location())
+	return readHistoryWindow(home, now, tool, cutoff, nil)
+}
+
+// readHistoryWindow shares the cockpit's discovery, deduplication and decoder
+// with the diagnostic, which uses a rolling window and a live consent fence.
+func readHistoryWindow(home string, now time.Time, tool historyTool, cutoff time.Time, stillValid func() bool) Report {
 	r := sourceStatus(home, now, tool)
 	if r.Status != "unknown" {
 		return r
@@ -262,6 +270,10 @@ func readHistory(home string, now time.Time, tool historyTool) Report {
 		_, _ = h.Write([]byte(kind + "\x00" + id))
 		return hex.EncodeToString(h.Sum(nil)[:16])
 	}
+	if stillValid != nil && !stillValid() {
+		r.Status = "off"
+		return r
+	}
 	files, err := discover(tool.home(home), &r.Coverage, tool)
 	if err != nil {
 		r.Status, r.Reason = "unavailable", "history-root-unavailable-or-unsafe"
@@ -276,9 +288,11 @@ func readHistory(home string, now time.Time, tool historyTool) Report {
 	observations := map[string]observation{}
 	acct := accounting{root: tool.home(home), source: tool.source}
 	readBytes := int64(0)
-	localNow := now.Local()
-	cutoff := localday.Start(localNow.Year(), localNow.Month(), localNow.Day()-HistoryDays+1, localNow.Location())
 	for i, f := range files {
+		if stillValid != nil && !stillValid() {
+			r.Status = "off"
+			return r
+		}
 		if i >= maxFiles || readBytes+f.size > maxReadBytes {
 			r.Coverage.Truncated = true
 			break
@@ -344,7 +358,7 @@ func readHistory(home string, now time.Time, tool historyTool) Report {
 		}
 		for id, m := range latest {
 			at, err := time.Parse(time.RFC3339Nano, m.Timestamp)
-			if err != nil || at.Before(cutoff) || at.After(now.Add(5*time.Minute)) {
+			if err != nil || at.Before(cutoff) || at.After(now.Add(5*time.Minute)) || (stillValid != nil && at.After(now)) {
 				continue
 			}
 			k := ref("message", id)
@@ -357,6 +371,10 @@ func readHistory(home string, now time.Time, tool historyTool) Report {
 			}
 			observations[k] = observation{m, ref("session", project+"\x00"+session), at}
 		}
+	}
+	if stillValid != nil && !stillValid() {
+		r.Status = "off"
+		return r
 	}
 	rows := map[string]*Row{}
 	sessions := map[string]*Session{}

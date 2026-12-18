@@ -50,6 +50,13 @@ func TestDoctorUsageResultStates(t *testing.T) {
 	}
 }
 
+func TestDoctorUsageShowIDsExcludesPathsAndAccounts(t *testing.T) {
+	row := usageRow("codex", 1, []string{"safe-fixture-model", "/private/project/model", `C:\private\model`, "private@example.invalid"}, "", modelid.New(nil), true)
+	if row.Unpublished != 4 || !reflect.DeepEqual(row.IDs, []string{"safe-fixture-model"}) {
+		t.Fatal("incorrect disclosure", row)
+	}
+}
+
 func TestDoctorUsageOfflineAndPrivate(t *testing.T) {
 	isolateHome(t)
 	home, _ := os.UserHomeDir()
@@ -77,7 +84,7 @@ func TestDoctorUsageOfflineAndPrivate(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		t.Fatal(err)
 	}
-	fixture := `{"messages":[{"id":"private-account","type":"gemini","timestamp":"` + now.Add(-time.Hour).Format(time.RFC3339Nano) + `","model":"unlisted-fixture-model","tokens":{"input":10,"output":2}}]}`
+	fixture := `{"sessionId":"private-name","projectHash":"private-project","messages":[{"id":"private-account","type":"gemini","timestamp":"` + now.Add(-time.Hour).Format(time.RFC3339Nano) + `","model":"unlisted-fixture-model","tokens":{"input":10,"output":2}}]}`
 	if err := os.WriteFile(path, []byte(fixture), 0600); err != nil {
 		t.Fatal(err)
 	}

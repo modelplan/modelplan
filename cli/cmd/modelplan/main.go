@@ -237,7 +237,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	// A private copy of OpenCode's database left by a process that exited before its cleanup (macrevb-1388-9).
-	detect.RemoveStaleOpenCodeDBCopies(time.Now())
+	if len(args) == 0 || args[0] != "doctor" {
+		detect.RemoveStaleOpenCodeDBCopies(time.Now())
+	}
 	if len(args) > 0 && args[0] == "app-server" {
 		return appServerCmd(args[1:], stdin, stdout, stderr)
 	}
@@ -322,6 +324,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return exitUsage
 		}
 		return doctorUsage(stdout, stderr, c, *showIDs)
+	}
+	if cmd == "doctor" {
+		detect.RemoveStaleOpenCodeDBCopies(time.Now())
 	}
 	if *showIDs {
 		fmt.Fprintln(stderr, "--show-ids requires doctor usage")

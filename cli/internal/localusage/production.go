@@ -3,6 +3,7 @@ package localusage
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"os"
@@ -150,6 +151,10 @@ func ProductionHistoryAccess(home, tool string, createKey bool) (string, History
 // ProductionHistoryAccessWithAdmission captures no second permission state.
 // StillValid and Publish are live revocation fences, including for read-only caches.
 func ProductionHistoryAccessWithAdmission(home, tool string, createKey bool, admission consent.Admission) (string, HistoryAccess) {
+	return productionHistoryAccess(home, tool, createKey, false, admission)
+}
+
+func productionHistoryAccess(home, tool string, createKey, ephemeralKey bool, admission consent.Admission) (string, HistoryAccess) {
 	state, mode := admission.State(), admission.Mode()
 	record, decided := state.Tools[tool]
 	setting, err := loadSetting(SettingsPath(home))
@@ -190,10 +195,19 @@ func ProductionHistoryAccessWithAdmission(home, tool string, createKey bool, adm
 			setting, err = loadSetting(SettingsPath(home))
 		}
 	}
-	if err != nil {
-		return root, a
+	if ephemeralKey && (errors.Is(err, os.ErrNotExist) || (err == nil && setting.Key == "")) {
+		// The diagnostic needs only temporary keyed references; production can
+		// create its own installation identity on the next ordinary refresh.
+		a.Key = make([]byte, 32)
+		if _, err := rand.Read(a.Key); err != nil {
+			return root, HistoryAccess{}
+		}
+	} else {
+		if err != nil {
+			return root, a
+		}
+		a.Key, _ = hex.DecodeString(setting.Key)
 	}
-	a.Key, _ = hex.DecodeString(setting.Key)
 	if len(a.Key) == 32 {
 		a.ProfileRef = historyHash(a.Key, "production/profile", tool+"\x00"+root)
 		if tool == "kimi" {
@@ -338,20 +352,44 @@ func ForgetProductionHistoryLocked(cache, tool string) error {
 // CheckUsage runs the production history decoder with a fresh, in-memory
 // checkpoint. The caller receives only session counts and observed model IDs.
 func CheckUsage(ctx context.Context, home, tool string, now time.Time, admission consent.Admission) (int, []string, string) {
-	if admission.CleanupPending(tool) || admission.CleanupPending(tool+".local_history") {
+	if admission.CleanupPending(tool) || admission.CleanupPending(tool+".local_history") || !consent.CurrentFence(admission.Fence()) {
 		return 0, nil, "SKIP"
 	}
-	root, access := ProductionHistoryAccessWithAdmission(home, tool, false, admission)
-	if !access.Allowed || access.Privacy == consent.Off || !HistoryToolRootLive(tool, root) {
+	root, access := productionHistoryAccess(home, tool, false, true, admission)
+	if !access.Allowed || access.Privacy == consent.Off || os.Getenv("MODELPLAN_HISTORY") == "off" {
 		return 0, nil, "SKIP"
 	}
-	if historyAdmission(tool, access) != "" {
+	if !HistoryToolRootLive(tool, root) {
+		return 0, nil, "SKIP"
+	}
+	if blocked := historyAdmission(tool, access); blocked != "" {
+		if blocked == "privacy_blocked" {
+			return 0, nil, "FAIL"
+		}
 		return 0, nil, "SKIP"
 	}
 	cutoff := now.AddDate(0, 0, -30)
 	sessions, models := map[string]bool{}, map[string]bool{}
 	status := ""
-	if tool == antigravityTool {
+	if tool == "gemini" || tool == "qwen" {
+		historyTool := geminiTool
+		if tool == "qwen" {
+			historyTool = qwenTool
+		}
+		result := readHistoryWindow(home, now, historyTool, cutoff, access.StillValid)
+		status = result.Status
+		if status == "empty" {
+			status = "ok"
+		}
+		for _, session := range result.Sessions {
+			sessions[session.Ref] = true
+		}
+		for _, row := range result.Rows {
+			if row.Model != "" && row.Model != "unknown" {
+				models[row.Model] = true
+			}
+		}
+	} else if tool == antigravityTool {
 		result := readAntigravityUsage(ctx, AntigravityDatabases(root), access, now, 30)
 		status = result.Availability
 		for _, session := range result.Sessions {
@@ -387,7 +425,11 @@ func CheckUsage(ctx context.Context, home, tool string, now time.Time, admission
 				emit(entry)
 			}
 		} else {
-			for _, entry := range state.Entries {
+			entries := state.Entries
+			if tool == "kimi" {
+				entries = kimiUnpairedEntries(entries, cutoff, now)
+			}
+			for _, entry := range entries {
 				emit(entry)
 			}
 		}

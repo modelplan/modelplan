@@ -1104,9 +1104,9 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 						session = filepath.Dir(rel)
 					case "kimi":
 						if historyKimiCode(rel) {
-							session = filepath.Dir(filepath.Dir(filepath.Dir(rel)))
+							session = filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(rel))))
 						} else {
-							session = filepath.Dir(rel)
+							session = filepath.Base(filepath.Dir(rel))
 						}
 					case "copilot":
 						if copilot != nil && copilot.Session != "" {
@@ -1128,8 +1128,8 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 			} else {
 				reader := bufio.NewReader(historyCountReader{Reader: io.LimitReader(f, min(int64(8<<20), 32<<20-s.BytesRead)), bytes: &s.BytesRead})
 				consumed := int64(0)
-				for consumed < 8<<20 && s.BytesRead < 32<<20 {
-					if ctx.Err() != nil || (checking && historyAdmission(tool, a) != "") {
+				for lines := 0; consumed < 8<<20 && s.BytesRead < 32<<20; lines++ {
+					if ctx.Err() != nil || (checking && lines%128 == 0 && historyAdmission(tool, a) != "") {
 						break
 					}
 					if projection != nil && projection.records >= projectionRecordLimit {

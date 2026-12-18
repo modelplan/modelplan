@@ -3,6 +3,7 @@ package speed
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -51,6 +52,31 @@ func TestDoctorUsageLedgerReaders(t *testing.T) {
 			}
 			if n, ids, state := check(); n != 1 || len(ids) != 1 || state != "" {
 				t.Fatalf("sessions=%d ids=%v state=%s", n, ids, state)
+			}
+			// The same production open seam must surface read failures.
+			switch source {
+			case "claude-code", "codex":
+				old := importOpen
+				importOpen = func(string) (*os.File, error) { return nil, errors.New("private-fixture-path") }
+				if _, _, state := check(); state != "FAIL" {
+					t.Error("unreadable log:", state)
+				}
+				importOpen = old
+			case "opencode", "zcode":
+				path := OpenCodeDB(home)
+				if source == "zcode" {
+					path = ZCodeDB(home)
+				}
+				// Rename the fixture database before installing a corrupt one.
+				if err := os.Rename(path, path+".fixture"); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte("malformed"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if _, _, state := check(); state != "FAIL" {
+					t.Error("unreadable database:", state)
+				}
 			}
 			t.Setenv("MODELPLAN_HISTORY", "off")
 			if _, _, state := check(); state != "SKIP" {

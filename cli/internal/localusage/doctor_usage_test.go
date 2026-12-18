@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
@@ -21,7 +22,11 @@ func TestDoctorUsageProductionReaders(t *testing.T) {
 			home, _ := os.UserHomeDir()
 			root := historyRoots(tool, productionHistoryRoot(home, tool))[0]
 			path := filepath.Join(root, fixture.rel)
-			fixtureFile(t, path, fixture.body)
+			body := fixture.body
+			if tool == "qwen" {
+				body = strings.Replace(body, `"sessionId":`, `"cwd":"fixture-project","sessionId":`, 1)
+			}
+			fixtureFile(t, path, body)
 			if tool == "grok" {
 				fixtureFile(t, filepath.Join(filepath.Dir(path), "summary.json"), `{"info":{},"created_at":"2026-10-23T09:00:00Z","num_messages":1}`)
 			}
@@ -38,9 +43,6 @@ func TestDoctorUsageProductionReaders(t *testing.T) {
 			}
 			if tool == "cursor" {
 				grantCursorHistoryFixture(t)
-			}
-			if err := setSource(home, "identity", true); err != nil {
-				t.Fatal(err)
 			}
 			if tool == "gemini" {
 				if err := SetGemini(home, true); err != nil {
