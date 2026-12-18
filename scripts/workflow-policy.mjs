@@ -1333,12 +1333,11 @@ function runsMacos(text) {
   return /macos/i.test(text);
 }
 
-// D587 WP2: the main train (train.yml) coalesces on purpose: one group, never cancelled, so GitHub keeps one pending run
-// and replaces it with the newest push. Allowed only in exactly this form and only for a workflow started by a push to main
-// or a dispatch (no pull_request, no other branch), whose replaced runs are the commits the next train covers.
-// Only main's own (protected) ref joins the coalescing group: a dispatch from any other ref, or a case variant of main,
-// gets a group of its own and cannot replace the pending main train (macrevb-1543-5); its plan job then refuses it.
-export const TRAIN_CONCURRENCY = "concurrency:\n  group: ${{ github.ref == 'refs/heads/main' && github.ref_protected && 'main-train' || format('main-train-other-{0}', github.run_id) }}\n  cancel-in-progress: false";
+// D587 WP2: serialize main trains in one group; #2199 retains pending runs up to GitHub's maximum queue size.
+// Allowed only in exactly this form and only for a workflow started by a push to main or a dispatch.
+// Only main's own (protected) ref joins the group: a dispatch from any other ref, or a case variant of main,
+// gets a group of its own and its plan job refuses it (macrevb-1543-5).
+export const TRAIN_CONCURRENCY = "concurrency:\n  group: ${{ github.ref == 'refs/heads/main' && github.ref_protected && 'main-train' || format('main-train-other-{0}', github.run_id) }}\n  queue: max\n  cancel-in-progress: false";
 export const TRAIN_ON = "on:\n  push:\n    branches: [main]\n  workflow_dispatch:";
 const REPO_CHECKS_PATH = ".github/workflows/repo-checks.yml";
 const REPO_CHECKS_CONCURRENCY = "concurrency:\n  group: repo-checks-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.run_id }}\n  queue: max\n  cancel-in-progress: false";

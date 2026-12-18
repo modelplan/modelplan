@@ -6,9 +6,8 @@
 # runners across the short checks and the U10/U14 evidence checks. The five larger hosted jobs run separately. No pull
 # request or merge-group code reaches this workflow: it runs on pushes to main and on a main dispatch only.
 #
-# Coalescing: one train at a time (concurrency main-train for main's protected ref only, never cancelled). GitHub keeps one pending run and replaces it
-# with the newest push, so a train always starts on the newest main commit and the commits it replaced acquire no
-# evidence (deliberately unlike the run_id groups workflow-policy.mjs requires elsewhere; see trainProblems there).
+# One train at a time (concurrency main-train for main's protected ref only). Retain pending runs up to
+# GitHub's maximum queue size so a newer push does not replace an earlier pending train (#2199).
 # Every called workflow's own group is keyed by run_id outside pull requests, so a newer train never cancels a running
 # train's legs. D648 requeues hosted legs GitHub never started when there is space. After two recorded misses on a
 # commit, D857 allows one attempt of the same non-GUI workload on the owner pool.
@@ -26,6 +25,7 @@ permissions:
   contents: read
 concurrency:
   group: ${{ github.ref == 'refs/heads/main' && github.ref_protected && 'main-train' || format('main-train-other-{0}', github.run_id) }}
+  queue: max
   cancel-in-progress: false
 jobs:
   plan:

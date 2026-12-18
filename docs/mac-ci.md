@@ -299,8 +299,9 @@ Maintainers can activate in stages:
    and revert jobs. Cancel an already running job if necessary. The normal
    train publisher and build hold remain in effect.
 
-A newer push never cancels a running train: `main-train` only replaces the one pending run, and every called workflow's
-own group is keyed by `run_id` outside pull requests. What does end hosted legs is GitHub not starting them: a
+A newer push never cancels a running train. `main-train` uses `queue: max` to retain pending runs up to GitHub's
+queue limit (formerly one pending run could be replaced), and every called workflow's own group is keyed by
+`run_id` outside pull requests. What does end hosted legs is GitHub not starting them: a
 GitHub-hosted macOS job that gets no machine is cancelled with no runner and no step, and its check run says "The job was
 not acquired by Runner of type hosted even after multiple attempts" (D648, 12-08: every cancelled leg of every started
 train). After publish, `train-ok.yml`'s `requeue` job (`scripts/train/requeue.mjs`) reruns the failed jobs of the
