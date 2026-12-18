@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -47,6 +48,19 @@ func ManualKeyPath(dir string) string { return filepath.Join(dir, manualKeyFileN
 
 // ManualKeyProvider reports whether provider accepts a pasted key.
 func ManualKeyProvider(provider string) bool { _, ok := manualKeyProviders[provider]; return ok }
+
+// ManualKeyRegionChoices returns the static region names accepted for a
+// provider. It reads no stored key and does not participate in admission.
+func ManualKeyRegionChoices(provider string) []string {
+	out := []string{}
+	if manualKeyProviders[provider] {
+		for region := range manualKeyRegions {
+			out = append(out, region)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
 
 func validManualKey(key string) bool {
 	if key == "" || len(key) > 4096 {

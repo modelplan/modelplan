@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"flag"
 	"fmt"
+	"github.com/modelplan/modelplan/cli/internal/providerdesc/gen"
 	"github.com/modelplan/modelplan/cli/internal/swiftwire"
 	"os"
 	"path/filepath"
@@ -44,6 +45,20 @@ func main() {
 			path = filepath.Join(*root, "clients/swift/ModelPlanWire/Tests/ModelPlanWireTests/CaptureTypes.swift")
 		}
 		outputs[path] = data
+	}
+	providers, err := gen.Generate(*root)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	providerSwift, err := gen.Swift(providers["schema/app-cli/provider-descriptors.json"])
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	providers["clients/swift/ModelPlanWire/Sources/ModelPlanWire/GeneratedProviders.swift"] = providerSwift
+	for name, content := range providers {
+		outputs[filepath.Join(*root, name)] = content
 	}
 	for path, generated := range outputs {
 		if *write {

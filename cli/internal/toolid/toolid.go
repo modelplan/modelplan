@@ -72,3 +72,16 @@ func LocalHistoryScope(source string) string {
 	}
 	return ""
 }
+
+// ID names a canonical provider in the static catalogue.
+type ID string
+
+// Aliases returns a copy of the exact engine alias inventory. Canonical and
+// LedgerTool remain the authority for resolving aliases and persisted sources.
+func Aliases() map[string]ID {
+	result := make(map[string]ID, len(aliases))
+	for source, alias := range aliases {
+		result[source] = ID(alias.tool)
+	}
+	return result
+}
