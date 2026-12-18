@@ -17,6 +17,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/speed"
 	"github.com/modelplan/modelplan/cli/internal/store"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // historyImportCmd runs `history --import` and `history --remove-imported`: the engine behind the
@@ -124,19 +125,9 @@ func automaticImport(only map[string]bool) func(string) bool {
 func owedHistoryTools(cache string) map[string]bool {
 	owed := map[string]bool{}
 	for _, source := range speed.OwedSources(cache, consent.Capture()) {
-		owed[consentToolOf(source)] = true
+		owed[toolid.Canonical(source)] = true
 	}
 	return owed
-}
-
-func consentToolOf(source string) string {
-	switch source {
-	case "claude-code":
-		return "claude"
-	case "zcode":
-		return "zai"
-	}
-	return source
 }
 
 // importEngine adapts the importer to the app-server's history/import_* methods.
@@ -167,7 +158,7 @@ func (e importEngine) RunOwed(ctx context.Context, days int, progress func(done,
 	owed := owedHistoryTools(e.st.Dir)
 	var sources []string
 	for _, source := range []string{"claude-code", "codex", "zcode"} {
-		if owed[consentToolOf(source)] {
+		if owed[toolid.Canonical(source)] {
 			sources = append(sources, source)
 		}
 	}
