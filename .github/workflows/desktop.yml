@@ -373,7 +373,7 @@ jobs:
 
   reader-journeys:
     needs: [pr-ref, pr-scope]
-    if: ${{ !cancelled() && !inputs.mac_ci_probe && !inputs.perf && !inputs.sha && (!inputs.pr || needs.pr-ref.result == 'success') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'pull_request' || needs.pr-scope.outputs.mac == 'true') && github.event_name != 'merge_group' && github.event_name != 'schedule' && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on' || startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@')) }}
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && !inputs.mac_ci_probe && !inputs.perf && !inputs.sha && (!inputs.pr || needs.pr-ref.result == 'success') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'pull_request' || needs.pr-scope.outputs.mac == 'true') }}
     runs-on: macos-15
     timeout-minutes: 25
     steps:
