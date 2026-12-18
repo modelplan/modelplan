@@ -1,17 +1,30 @@
 // SPDX-License-Identifier: MIT
 // Tee test output, emitting only bounded, structured identifiers from known failure lines.
 // Call in a pipefail pipeline so the original test exit status remains authoritative.
+import { createHash } from "node:crypto";
 import { createInterface } from "node:readline";
 
 const ID = /^[A-Za-z_][A-Za-z0-9_./:-]{0,199}$/;
+
+function nodeTestId(line) {
+  const spec = /^\s*✖ (?:(.+) \(\d+(?:\.\d+)?ms\)|([A-Za-z_][A-Za-z0-9_./:-]*))\s*$/.exec(line);
+  const tap = /^\s*not ok \d+ - (.+?)\s*$/.exec(line);
+  const name = spec?.[1] ?? spec?.[2] ?? tap?.[1];
+  // A module load failure can print its absolute filename in place of a test name.
+  if (!name || /^(?:\/|[A-Za-z]:[\\/]|file:)/.test(name) || / # (?:TODO|SKIP)\b/i.test(name)) return;
+  if (ID.test(name)) return name;
+  const stem = name.replace(/[^A-Za-z0-9_]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 180) || "test";
+  const hash = createHash("sha256").update(name).digest("hex").slice(0, 12);
+  return `node.${stem}.${hash}`;
+}
+
 export function failedTestIds(output) {
   const ids = [];
   for (const line of output.split("\n")) {
     const swift = /Test Case '-\[(?:[\w.]+\.)?(\w+) (\w+)\]' failed\b/.exec(line);
     const go = /^\s*--- FAIL: (\S+) \(/.exec(line);
     const python = /^(?:FAIL|ERROR): \w+ \(([\w.]+)\)/.exec(line);
-    const node = /^(?:not ok \d+ - |✖ )([A-Za-z_][A-Za-z0-9_./:-]*)\s*$/.exec(line);
-    const id = swift ? `${swift[1]}.${swift[2]}` : go?.[1] ?? python?.[1] ?? node?.[1];
+    const id = swift ? `${swift[1]}.${swift[2]}` : go?.[1] ?? python?.[1] ?? nodeTestId(line);
     if (ID.test(id ?? "")) ids.push(id);
   }
   return [...new Set(ids)];
