@@ -76,7 +76,7 @@ function modelPoints(key: ModelKey): Point[] {
 
 /** The range fixes the grey points and rings. Selection only reserves a name. */
 export function comparisonPoints(models: ModelKey[], chosen?: ModelKey) {
-  const eligible = models.flatMap(key => {
+  const eligible = models.filter(key => !key.chartExcluded).flatMap(key => {
     const reference = displayEffort(key.model).effort;
     const point = modelPoints(key).find(point => point.effort === reference?.effort);
     return point ? [{ key, point }] : [];
@@ -90,14 +90,14 @@ export function comparisonPoints(models: ModelKey[], chosen?: ModelKey) {
   const rings = [...frontier, ...candidates.filter(candidate => !frontier.includes(candidate))]
     .slice(0, Math.max(0, 8 - allUsed.length));
   const named = allUsed.filter(({ key }) => key !== chosen).slice(0, chosen ? 7 : 8);
-  return { used, rings, named: new Set(named.map(({ key }) => key)), count: models.filter(key => !key.unused).length };
+  return { used, rings, named: new Set(named.map(({ key }) => key)), count: models.filter(key => !key.unused && !key.chartExcluded).length };
 }
 
 export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, preview: string | null, wantWireframe: boolean, locale: Locale) {
   const words = teModelWords[locale];
   const peers = models.map(key => key.model.name);
   const short = (key: ModelKey) => modelName(key.model.name, undefined, locale, peers).short;
-  const ladders = models.filter(key => !wantWireframe || !key.unused || key === chosen).map(key => {
+  const ladders = models.filter(key => !key.chartExcluded && (!wantWireframe || !key.unused || key === chosen)).map(key => {
     const points = modelPoints(key);
     const current = points.find(point => point.effort === (key.current ?? (key.unused ? displayEffort(key.model).effort?.effort : unusedEffort(key))));
     const tip = current?.speed != null ? current : undefined;
@@ -415,7 +415,9 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     let layout: Annotation | undefined;
     if (!key.unused && comparison.named.has(key)) {
       const candidates: Candidate[] = [[x + 8, y - 7, 'start'], [x - 8, y + 14, 'end'], [x, y - 14, 'middle'],
-        [x - 8, y - 7, 'end'], [x + 8, y + 14, 'start'], [x, y + 20, 'middle']];
+        [x - 8, y - 7, 'end'], [x + 8, y + 14, 'start'], [x, y + 20, 'middle'],
+        ...[-10, -5, 0, 5, 10].flatMap((offset): Candidate[] =>
+          [[x + 10, y + offset, 'start'], [x - 10, y + offset, 'end'], [x + offset, y - 9, 'middle'], [x + offset, y + 17, 'middle']])];
       layout = place(caption, point, key, true) ?? placeBox(caption, candidates, true, 'clear');
       const graphemes = Array.from(new Intl.Segmenter(locale).segment(caption), part => part.segment);
       while (!layout && graphemes.length > 1) {
@@ -424,7 +426,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
         layout = placeBox(caption, candidates, true, 'clear');
       }
     }
-    const name = layout ? label(layout.x, layout.y, html(caption), 'class="model-name" aria-label="' + html(key.model.name) + '" ' + anchorHTML(layout)) : '';
+    const name = layout ? leaderHTML(layout) + label(layout.x, layout.y, html(caption), 'class="model-name" aria-label="' + html(key.model.name) + '" ' + (layout.forced ? 'data-forced="true" ' : '') + anchorHTML(layout)) : '';
     const detail = key.model.name + ' · ' + (key.unused ? words.unused : words.used) + ' · ' + words.ability + ' ' + point.ability + ' · ' + words.costAxis + ' ×' + number(point.cost / reference) + ' · ' + words.speed + ' ' + (point.speed === null ? '—' : number(point.speed * 60));
     return `<g class="secondary" data-role="te-model-point" data-act="chart-model:${models.indexOf(key)}" tabindex="0" role="button" aria-label="${html(detail)}"><g><title>${html(detail)}</title><circle class="${key.unused ? 'unused-model' : 'used-model'}" cx="${number(x)}" cy="${number(y)}" r="3.5"/></g>${name}</g>`;
   }).join('');

@@ -30,7 +30,7 @@ export function createModelsPage(): ModelsPage {
       return {
         top: map.html, lower, labels: '', showsFailed: true,
         heading: pageHeading(c, v, map.wireframe ? words.view3D : undefined),
-        header: marker => `<span class="te-map-header">${map.legend ? `<small>${map.legend}</small><small data-role="te-model-count">${words.modelCount(v.models.filter(key => !key.unused).length)}</small>` : ''}</span>${marker}`,
+        header: marker => `<span class="te-map-header">${map.legend ? `<small>${map.legend}</small><small data-role="te-model-count">${words.modelCount(v.models.filter(key => !key.unused && !key.chartExcluded).length)}</small>` : ''}</span>${marker}`,
       };
     },
     onReselect() { wireframe = !wireframe; },

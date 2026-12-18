@@ -54,3 +54,13 @@ test('the ninth model selection renders eight grey points with one selected line
   assert.match(rendered, /data-role="te-selected-cross"/);
   assert.match(rendered, /9 used · 0 unused shown/);
 });
+
+
+test('a used model excluded by a verified roster does not take a chart place', () => {
+  const models = fixture(5, 6);
+  models[4].chartExcluded = true;
+  const result = comparisonPoints(models, models[0]);
+  assert.equal(result.count, 4);
+  assert.deepEqual(result.used.map(({ key }) => key), models.slice(0, 4));
+  assert.equal(result.rings.length, 4);
+});

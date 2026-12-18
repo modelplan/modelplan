@@ -429,7 +429,8 @@ test('D712 Models names each tier and shows one recommendation, one current ring
   const map = page.locator('[data-role=te-effort-map]');
   await expect(map.locator('[data-role=te-tier-label]')).toHaveText(['L', 'M', '★H', 'XH', 'MAX'], { timeout: 2000 });
   await expect(map.locator('g.focus > .model-name')).toHaveText('Alpha');
-  await expect(map.locator('[data-role=te-model-point] circle.used-model')).toHaveCount(2);
+  await expect(map.locator('[data-role=te-model-point] circle.used-model')).toHaveCount(1);
+  await expect(map.locator('[data-role=te-selected-used-point]')).toHaveCount(1);
   await expect(map.locator('circle.current')).toHaveCount(1);
   await expect(map.locator('[data-role=te-recommended-point]')).toHaveCount(1);
   const starColour = await map.locator('[data-role=te-recommended-point] .star').evaluate(el => getComputedStyle(el).fill);
@@ -1040,11 +1041,16 @@ for (const missing of ['current', 'ability', 'cost']) {
     const key = page.getByRole('button', { name: 'Models', exact: true });
     const map = page.locator('[data-role=te-effort-map]');
     await key.click();
-    await expect(map.locator('g.focus, g.secondary')).toHaveCount(2);
+    const used = map.locator('[data-role=te-model-point]:has(.used-model)');
+    await expect(map.locator('g.focus')).toHaveCount(1);
+    await expect(used).toHaveCount(1);
+    await expect(map.locator('.unused-model')).toHaveCount(2);
     await key.click();
     await expect(map).toHaveAttribute('data-view', 'ladder');
-    await expect(map.locator('g.focus, g.secondary')).toHaveCount(2);
-    await expect(map.locator('g.secondary title').first()).toContainText(models[1].name);
+    await expect(map.locator('g.focus')).toHaveCount(1);
+    await expect(used).toHaveCount(1);
+    await expect(map.locator('.unused-model')).toHaveCount(2);
+    await expect(used.locator('title')).toContainText(models[1].name);
     await expect(map.locator('.te-pole, [data-role=te-rocket]')).toHaveCount(0);
   });
 }
@@ -1659,6 +1665,9 @@ test('model comparison: nine used and six unused cap the reference points and ke
   await expect(chart.locator('[data-role=te-model-point]').filter({ hasText: 'Model 8' }).locator('.model-name')).toHaveCount(0);
   expect(await receive('appearance', { ...appearance, locale: 'zh-CN', theme: 'day', reduceMotion: true })).toBe(true);
   await expect(page.locator('[data-role=te-model-count]')).toHaveText('9 个型号');
+  expect(await receive('appearance', { ...appearance, locale: 'zh-CN', theme: 'day', reduceMotion: true, showAllModels: true })).toBe(true);
+  await expect(chart.locator('.used-model')).toHaveCount(8);
+  await expect(chart.locator('.unused-model')).toHaveCount(0);
 });
 
 test('model comparison: five used and six unused fill three rings, compare on focus, and keep ring membership on selection', async ({ page }) => {

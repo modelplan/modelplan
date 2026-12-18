@@ -140,6 +140,8 @@ export interface ModelKey {
   base: string | null;
   ladder?: WireCockpitEffortLadder;
   unused?: boolean;
+  /** A verified roster excludes a previously used model from the chart. */
+  chartExcluded?: boolean;
 }
 
 /** A fallback is a chart/compare reference only, never an observed or recommended tier. */
@@ -179,16 +181,25 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
   };
   const complete = (used: ModelKey[]) => {
     if (!includeUnused) return used;
-    const carriers = rows.flatMap(row => row.account ? [{
+    const carriers = rows.flatMap(row => row.account?.subscriptionRef === row.id && verified.has(row.id) ? [{
       developer: toolDevelopers[row.row.id] ?? null,
       models: memberModelList(data, row.row.id, row.account.plan.id, row.account.subscriptionRef),
     }] : []);
     const offered = (model: WireCockpitPublicationModel) => carriers.some(carrier => carries(carrier, model.id, model.developerId));
     const usedIDs = new Set(used.map(key => key.model.id));
-    const unused = [...byID.values()].filter(model => !usedIDs.has(model.id) && offered(model))
-      .map(model => ({ ...fallbackKey(model), unused: true }))
-      .sort((a, b) => (displayEffort(b.model).effort?.ability ?? -Infinity) - (displayEffort(a.model).effort?.ability ?? -Infinity));
-    return [...used, ...unused];
+    const ability = (model: ModelKey['model']) => displayEffort(model).effort?.ability ?? -Infinity;
+    const ordered = [...byID.values()].filter(offered).sort((a, b) => ability(b) - ability(a));
+    const strongest = new Set(carriers.flatMap(carrier => {
+      const model = ordered.find(entry => carries(carrier, entry.id, entry.developerId) && displayEffort(entry).isStar);
+      return model ? [model.id] : [];
+    }));
+    const unused = ordered.filter(model => !usedIDs.has(model.id))
+      .sort((a, b) => Number(strongest.has(b.id)) - Number(strongest.has(a.id)))
+      .map(model => ({ ...fallbackKey(model), unused: true }));
+    // A legacy feed with no explicit roster cannot establish that a recorded model has been retired.
+    const rosterKnown = carriers.length > 0 && carriers.every(carrier => carrier.models !== null);
+    return [...used.map(key => rosterKnown && byID.has(key.model.id) && !offered(byID.get(key.model.id)!) ?
+      { ...key, chartExcluded: true } : key), ...unused];
   };
   // Each subscription's place on screen, for the tie order on both paths below: most used first; on equal use the key
   // showing ★ (current effort is the recommended one) first, then subscription order.
