@@ -141,6 +141,7 @@ struct DeckTierTarget {
         value.knob.scrollIdleMs = K.wheelIdleMs
         value.knob.keyRepeatMinMs = K.keyRepeatMinMs
         value.knob.abHoldMs = K.abHoldMs
+        value.knob.hapticMergeMs = K.hapticMergeMs
         value.knob.settleMs = K.snapMs
         value.knob.settleSnapDegrees = K.snapDirectDeg
         value.knob.endStopMs = K.stopMs
@@ -155,12 +156,12 @@ struct DeckTierTarget {
         value.lever.seatPt = L.seatPx
         return value
     }()
-    private func makeKeys() -> TEPressMachine {
-        let machine = TEPressMachine(params: Self.params.press, clock: clock)
+    private func makeKeys(params: TEControlParameters.Press) -> TEPressMachine {
+        let machine = TEPressMachine(params: params, clock: clock)
         machine.onRelease = { [weak feedback] id in feedback?.pressReleased(id) }
         return machine
     }
-    lazy var keys = makeKeys()
+    lazy var keys = makeKeys(params: Self.params.press)
     lazy var knob = TEKnobMachine(real: .high, params: Self.params, clock: clock)
     lazy var lever = TELeverMachine(selected: 0, params: Self.params.lever, clock: clock)
     var parts: [String: DeckPartView] = [:]
@@ -211,15 +212,37 @@ struct DeckTierTarget {
                 view.enabled = false
                 view.setAccessibilityEnabled(false)
             }
-            keys = makeKeys()
+            #if DEBUG && !MODELPLAN_E2E_JOURNEY
+            tuningPanel?.close()
+            #endif
+            keys = makeKeys(params: keys.params)
             _ = knob.resetSubject(real: knob.real, enabled: false, offered: knob.offered)
             lever = TELeverMachine(selected: deck.lastFrame?.sliderPosition ?? lever.selected,
-                                   params: Self.params.lever, clock: clock)
+                                   params: lever.params, clock: clock)
             if let frame = deck.lastFrame { deck.paint(frame) }
         } else if let frame = deck.lastFrame {
             update(frame, previous: nil)
         }
     }
+
+    #if DEBUG && !MODELPLAN_E2E_JOURNEY
+    private var tuningPanel: ModelPlanTEFeelTuningPanel?
+
+    var feelTuningDefaults: TEFeelTuningValues {
+        .init(controls: Self.params, feedback: TEFeedbackParameters())
+    }
+
+    func applyFeelTuning(_ values: TEFeelTuningValues, previewSound: Bool) {
+        keys.params = values.controls.press
+        knob.params = values.controls
+        lever.params = values.controls.lever
+        feedback.params.hapticCoalesceMs = values.feedback.hapticCoalesceMs
+        feedback.params.releaseConflictMs = values.feedback.releaseConflictMs
+        feedback.params.startBudgetMs = values.feedback.startBudgetMs
+        feedback.debugPreviewsSound = previewSound
+        refresh()
+    }
+    #endif
 
     private var timer: Timer?
     private var observers: [NSObjectProtocol] = []
@@ -430,7 +453,7 @@ struct DeckTierTarget {
         guard let next = deadlines.min() else { return }
         let tick = 1.0 / Double(max(1, deck.window?.screen?.maximumFramesPerSecond ?? 60))
         let remaining = max(0, next - clock.nowMs) / 1000
-        let moving = lever.nextDeadlineMs != nil || remaining <= max(Self.params.knob.settleMs, Self.params.knob.endStopMs) / 1000
+        let moving = lever.nextDeadlineMs != nil || remaining <= max(knob.params.knob.settleMs, knob.params.knob.endStopMs) / 1000
         let delay = moving ? min(tick, remaining) : remaining
         let nextTick = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -639,6 +662,17 @@ struct DeckTierTarget {
         // Consume key events during the fade so they cannot fall through to the LCD.
         if suspended || hasSheet { return true }
         guard let window = deck.window, deck.lastFrame != nil else { return false }
+        #if DEBUG && !MODELPLAN_E2E_JOURNEY
+        if event.type == .keyDown, event.charactersIgnoringModifiers?.lowercased() == "t",
+           event.modifierFlags.intersection([.command, .option, .shift, .control]) == [.command, .option] {
+            if !event.isARepeat {
+                let panel = tuningPanel ?? ModelPlanTEFeelTuningPanel(input: self)
+                tuningPanel = panel
+                panel.show(for: window)
+            }
+            return true
+        }
+        #endif
         let responder = window.firstResponder as? NSView
         let inLCD = responder?.isDescendant(of: deck.lcd) == true
         let target = responder as? DeckPartView

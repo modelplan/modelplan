@@ -25,3 +25,14 @@ record which one the table was read from. `fidelity:snapshot` copies it in, loca
 - `desktop/native/ModelPlanTEShell/Sources/ModelPlanTEShell/Generated/TEDesignParams.swift`: `TEDesignParams.<Section>.<Group>.<name>`, for the native shell.
 - `generated/scene-params.json`: shared Metal parameters (light89 smoothstep, WALL89, SEAL89, PRINT89, CAST89, SLOT89, DEPTH89, LIP89 and the section 16 LCD radii).
 - Both bundled Metal scenes combine those parameters with the D845 capture and finish values in `desktop/official-visuals/te-shell/deck-scene.source.json`. Edit shared values in `params.json` and Metal-only values in the reserved scene source, then run the same generator. `--check` verifies both bundled scenes.
+
+## Tune the native deck on a Mac
+
+Package a clean checkout using the normal pinned CLI and credential helper inputs to
+`desktop/native/tools/package-neutral.sh CLI_ARCHIVES OUTPUT --debug-tuning`, with
+`MODELPLAN_EDITION=official MODELPLAN_SPARKLE=0`. Open the native TE Deck and press
+Option–Command–T. Edits take effect on the running deck. Use Copy Changes to copy the
+changed values for review, or Reset to restore the current defaults. Overrides live
+for the lifetime of the deck. Enable Preview key sounds to hear the existing sample player.
+The preview uses macOS system sounds for missing samples. To feel haptics, enable Haptics in Settings and use the
+Force Touch trackpad on the deck controls.
