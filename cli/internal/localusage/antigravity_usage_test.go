@@ -3,8 +3,10 @@ package localusage
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +14,8 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/digest"
+	"github.com/modelplan/modelplan/cli/internal/store"
 )
 
 // Fixtures are handwritten protobuf blobs in fake homes, shaped like ccusage's Antigravity
@@ -722,5 +726,85 @@ func TestAntigravityDiscoveryKeepsNewestAndReportsLimit(t *testing.T) {
 	// Exactly the budget is complete.
 	if r := ReadAntigravityUsage(context.Background(), paths[:agMaxDatabases], a, testNow); r.Availability != "ok" || r.Reason != "" {
 		t.Fatalf("%+v", r)
+	}
+}
+
+func TestAntigravityPublishedModelInUsage(t *testing.T) {
+	agAccess(t)
+	home, _ := os.UserHomeDir()
+	cache := t.TempDir()
+	// Build a synthetic publication and its verified manifest in the normal cache layout.
+	hash := func(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
+	dependency := strings.Repeat("a", 64)
+	client := []byte(strings.ReplaceAll(`{"schemaVersion":1,"kind":"client","dependencies":{"models":"HASH","registry":"HASH","rules":"HASH","calendar":"HASH"},"evidence":[],"data":{"units":{"ability":"websiteAbility","cost":"usdPerReferenceTask","time":"taskTimeCrossModel"},"models":[{"id":"gemini-synthetic-published","name":"Gemini Synthetic Published","developerId":"google","recommended":"medium","harnessIds":{"antigravity":["gemini-synthetic-route"]},"efforts":[{"effort":"medium","label":"Medium","ability":1,"cost":2,"time":null}]}],"lineups":[],"resets":[],"windows":[]}}`, "HASH", dependency))
+	type component struct {
+		SchemaVersion int    `json:"schemaVersion"`
+		Hash          string `json:"hash"`
+		Bytes         int    `json:"bytes"`
+	}
+	refs := map[string]component{}
+	for _, name := range []string{"methods", "registry", "models", "plans", "rules", "news", "calendar"} {
+		refs[name] = component{1, dependency, 2}
+	}
+	refs["client"] = component{1, hash(client), len(client)}
+	core, err := json.Marshal(struct {
+		SchemaVersion     int                  `json:"schemaVersion"`
+		ComparisonVersion string               `json:"comparisonVersion"`
+		Methods           map[string]string    `json:"methods"`
+		Components        map[string]component `json:"components"`
+	}{1, "synthetic", map[string]string{"index": "unified-v03-estimator-0.1.0-internal", "recommendation": "balanced-coding-absolute-v4"}, refs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := hash(core)[:24]
+	manifest := []byte(strings.TrimSuffix(string(core), "}") + `,"publicationId":"` + id + `","publishedAt":"2026-10-24T12:00:00Z"}`)
+	t.Setenv("MODELPLAN_CACHE", cache)
+	st, err := store.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutObject(hash(client), client); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutManifest(id, manifest); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveState(store.State{PublicationID: id, ManifestHash: hash(manifest), Component: "client", ComponentHash: hash(client)}); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(home, ".gemini", "antigravity", "conversations", "fixture.db")
+	agWriteDB(t, path, agDB{gens: map[int64][]byte{1: agGenBlob("gemini-synthetic-route", &agFix{input: 4, message: "a"}, agBase(), nil, nil)}})
+	agGrant(t, true)
+	for _, readOnly := range []bool{false, true} {
+		r := ProductionHistory(home, cache, antigravityTool, readOnly, testNow)
+		if len(r.Rows) != 1 || r.Rows[0].Model != "gemini-synthetic-published" {
+			t.Fatalf("readOnly=%v: published model missing: %+v", readOnly, r.Rows)
+		}
+	}
+}
+
+func TestAntigravityPublishedLabels(t *testing.T) {
+	labels := agPublishedLabels([]digest.Model{
+		{ID: "gemini-synthetic-published", Name: "Gemini Synthetic Published", HarnessIDs: map[string][]string{"antigravity": {"gemini-synthetic-route", "shared-route"}, "other": {"foreign-alias"}}},
+		{ID: "gemini-synthetic-second", Name: "gemini-synthetic-published", HarnessIDs: map[string][]string{"antigravity": {"shared-route"}}},
+	})
+	for raw, want := range map[string]string{
+		"gemini-synthetic-published":         "gemini-synthetic-published",
+		"Gemini Synthetic Published":         "gemini-synthetic-published",
+		"gemini-synthetic-route":             "gemini-synthetic-published",
+		"gemini-synthetic-second":            "gemini-synthetic-second",
+		"shared-route":                       "",
+		"foreign-alias":                      "",
+		"gemini-synthetic-published-private": "",
+		"unknown":                            "",
+		"gemini-4-hydrogen":                  "gemini-4-hydrogen",
+		"gemini-4-hydrogen-tiered-high":      "gemini-4-hydrogen-tiered-high",
+		"gemini-4-hydrogen-tiered-xhigh":     "gemini-4-hydrogen-tiered-xhigh",
+		"Gemini 4 Hydrogen (High)":           "gemini-4-hydrogen-tiered-high",
+		"model_placeholder_m501":             "gemini-4-hydrogen",
+	} {
+		if got := agNormalizePublishedModel(raw, labels); got != want {
+			t.Errorf("%q: got %q, want %q", raw, got, want)
+		}
 	}
 }

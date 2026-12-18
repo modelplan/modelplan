@@ -32,6 +32,14 @@ type CockpitHistory struct {
 	// Usage ranks every project and session by total tokens over today, 7 and 30 days (owner decision D470).
 	// Present whenever local history is. Titles and labels cross only while project labels are on.
 	Usage *CockpitUsage `json:"usage,omitempty" null:"forbidden"`
+	// Provider status is independent of quota consent and subscription totals.
+	ProviderHistory []CockpitProviderHistory `json:"providerHistory,omitempty" null:"forbidden" schema:"maxItems=128"`
+}
+
+// CockpitProviderHistory carries only closed reader availability codes.
+type CockpitProviderHistory struct {
+	Tool         string `json:"tool"`
+	Availability string `json:"availability"`
 }
 
 // CockpitCycleGroup is one window kind of one subscription.
