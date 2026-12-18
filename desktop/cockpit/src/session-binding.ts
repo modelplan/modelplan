@@ -4,6 +4,7 @@
 // A producer-verified subscriptionRef wins, and when it names no member the session stays unbound. Without one, a session joins the single subscription of its tool when
 // there is exactly one; with two or more of the same tool it stays unbound, because nothing says which account ran it.
 import {brandColour,resolveColours,NEUTRAL} from './livery.js';
+import {providerCatalogue} from '../generated/providers.js';
 import type {WireCockpitData} from '../generated/wire.js';
 import {cockpitMembers,unavailableZCodeMember} from './members.js';
 
@@ -11,12 +12,12 @@ type Session=NonNullable<WireCockpitData['details']>['sessions'][number];
 type Member=ReturnType<typeof cockpitMembers>[number];
 
 // A session's harness (the producer's source) to the tool row that reads its quota.
-const sessionTools:Readonly<Record<string,string>>={codex:'codex','claude-code':'claude',claude:'claude',zcode:'zai',zai:'zai',glm:'zai',opencode:'opencodego',opencodego:'opencodego',gemini:'gemini',grok:'grok',kimi:'kimi',qwen:'qwen',cursor:'cursor',copilot:'copilot'};
-export const sessionTool=(source:string)=>sessionTools[source.toLowerCase()]??null;
+const sessionTools:ReadonlyMap<string,string>=new Map(providerCatalogue.providers.filter(p=>p.sessionDisplay).flatMap(p=>[p.id,...p.aliases].map(source=>[source,p.id])));
+export const sessionTool=(source:string)=>sessionTools.get(source.toLowerCase())??null;
 // A subscription's tool to the developer of the models it runs (the CLI's eligibleCockpitVendors).
-export const toolDevelopers:Readonly<Record<string,string>>={codex:'openai',claude:'anthropic',gemini:'google',grok:'xai',kimi:'kimi',zai:'zhipuai',minimax:'minimax',qwen:'alibaba'};
+export const toolDevelopers:Readonly<Record<string,string>>=Object.fromEntries(providerCatalogue.providers.flatMap(p=>p.defaultMakers.map(maker=>[p.id,maker])));
 // Identity colour and allowlisted mark per vendor key (the engine bar's palette).
-export const vendorPalette:Readonly<Record<string,{colour:string;logo:string}>>=Object.fromEntries(Object.entries({openai:'openai',claude:'claude',cursor:'cursor',copilot:'copilot',kimi:'kimi',glm:'zai-white',opencode:'opencode'}).map(([key,logo])=>[key,{colour:brandColour(key),logo}]));
+export const vendorPalette:Readonly<Record<string,{colour:string;logo:string}>>=Object.fromEntries(providerCatalogue.providers.filter(p=>p.brandKey&&p.logoKey).map(p=>[p.brandKey,{colour:brandColour(p.brandKey),logo:p.logoKey}]));
 export {NEUTRAL};
 /** The members' identity colours for one view, in member order: brand colours, with the collision rule applied (COL-2.1-18). */
 export const memberColours=(members:readonly {readonly key:string;readonly row:{readonly vendorKey:string|null}}[]):Map<string,string>=>{const colours=resolveColours(members.map(m=>m.row.vendorKey));return new Map(members.map((m,i)=>[m.key,colours[i]!]));};
