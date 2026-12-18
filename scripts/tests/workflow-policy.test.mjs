@@ -2075,7 +2075,7 @@ test("main train checks fallback evidence for any non-successful hosted dependen
   const hostedResults = selector.needs.filter((job) => job !== "plan")
     .map((job) => `needs.${job}.result != 'success'`).join(" || ");
   assert.equal(selector.if.replace(/\s+/g, " "),
-    "${{ always() && github.ref_protected && needs.plan.result == 'success' && (" + hostedResults + ") }}");
+    "${{ always() && github.ref_protected && needs.plan.result == 'success' && needs.plan.outputs.scope != 'inert' && (" + hostedResults + ") }}");
 });
 
 test("D857: the pinned fallback preserves each hosted workload and admits its source before checkout", { skip: !HAVE_YAML }, () => {

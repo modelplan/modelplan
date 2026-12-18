@@ -250,6 +250,26 @@ const trainRun = (id, s, attempt, status = "completed", conclusion = "failure") 
 const tools = (shas) => ({ firstParent: (_ref, n) => shas.slice(0, n), isAncestor, tree: () => "t" });
 const posts = (w, re) => w.writes.filter(([m, p]) => m === "POST" && re.test(p));
 
+test("a scoped product failure gets its reproduction retry and incident without a revert", async () => {
+  const status = (name) => ({ name, id: ++jobId, head_sha: R1, run_attempt: 1, status: "completed", conclusion: "success" });
+  const failure = { "native-headless": "Headless integration assertions" };
+  const first = attemptJobs(R1, 1, failure);
+  first[0].steps = [{ name: "Scope selection: affected", conclusion: "success" }];
+  first.push(...["hosted-repo-checks / result", "hosted-ci / result", "hosted-ci / claude-code-macos",
+    "hosted-desktop / cockpit-spi-tests", "hosted-desktop / app-smoke"].map(status));
+  const second = attemptJobs(R1, 2, failure).filter((job) => job.name.includes("native-headless"));
+  const w = world({ runs: [trainRun(41, R1, 1)], jobs: { "41#1": first, "41#2": second },
+    commitPulls: { [R1]: [{ number: 12, merge_commit_sha: R1, merged_at: "today", base: { ref: "main" } }] } });
+  const input = { gh: w.gh, tools: tools([R1, G]), incidentOn: true, revertOn: true,
+    readRange: () => [{ sha: R1, files: ["claude-code/hooks/example.sh"] }] };
+  assert.equal(await runRed(input), null);
+  assert.equal(posts(w, /\/rerun-failed-jobs$/).length, 1);
+  w.runs[0] = trainRun(41, R1, 2);
+  assert.equal(await runRed(input), null, "scoped evidence cannot authorize a revert");
+  assert.equal(posts(w, /^\/issues$/).length, 1);
+  assert.match(posts(w, /^\/issues$/)[0][2].body, /native-headless/);
+});
+
 test("macrevb-1544-4: a train that starts waiting after the first read keeps its slot; the rerun follows later", async () => {
   const w = world();
   w.runs = [trainRun(41, R1, 1), trainRun(42, R2, 1, "in_progress", null)];
