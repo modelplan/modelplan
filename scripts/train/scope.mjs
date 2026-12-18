@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT
-// Shadow only. The existing train evaluator remains the sole publisher of green.
+// Scope planning. The existing train evaluator remains the sole publisher of green.
 import { spawnSync } from 'node:child_process';
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 import { allLegs } from './train.mjs';
+import { AFFECTED_FAMILIES } from './scope-policy.mjs';
 
 const SHA = /^[a-f0-9]{40}$/;
 const DOCS = new Set(['README.md', 'README.zh-CN.md', 'docs/install-beta.md', 'docs/mac-beta-install.md', 'docs/mac-beta-install.zh-CN.md']);
-const SMOKE = ['desktop:app-smoke', 'native-headless'];
+const SMOKE = AFFECTED_FAMILIES.filter((key) => key !== 'ci:claude-code-macos');
 const FULL = allLegs(undefined, true).map((leg) => leg.key).sort();
 // Deliberately narrow allowlist. Anything outside known paths requires the full train.
 const FAMILIES = [
@@ -14,9 +15,20 @@ const FAMILIES = [
 ];
 const SENSITIVE = /(?:^|\/)(?:build[^/]*|release[^/]*|[^/]*(?:lock|dependency|dependencies|credential|engine|wire|pin)[^/]*|package(?:\.json|\.swift|\.resolved)|go\.(?:mod|sum))(?:\/|$)/i;
 
-export function planScope({ sha, green, paths, now, greenTime, event }) {
+export function readForcedFull() {
+  try { return JSON.parse(readFileSync(new URL('./scope-forced-full.json', import.meta.url), 'utf8')); }
+  catch { return null; }
+}
+
+export function executionScope(plan, variable) {
+  return variable === 'on' && ['inert', 'affected'].includes(plan?.scope) ? plan.scope : 'full';
+}
+
+export function planScope({ sha, green, paths, now, greenTime, event, forcedFull = readForcedFull() }) {
   const result = (scope, reason, families) => ({ version: 1, sha, green, scope, reason, families, paths, cheapChecks: true, eligibleForGreenAfterExactProof: scope === 'full', mode: 'shadow' });
   const full = (reason) => result('full', reason, FULL);
+  if (!Array.isArray(forcedFull) || forcedFull.some((key) => !FULL.includes(key))) return full('uncertain forced-full policy');
+  if (forcedFull.length) return full('replay miss requires full: ' + forcedFull.join(', '));
   if (event !== 'push') return full('dispatch or unknown event (release/build safety)');
   if (!SHA.test(sha ?? '') || !SHA.test(green ?? '') || !Array.isArray(paths) || !paths.length) return full('uncertain or empty cumulative diff');
   const date = Date.parse(now), prior = Date.parse(greenTime);
@@ -65,7 +77,9 @@ if (import.meta.url === 'file://' + process.argv[1]) {
   const { GITHUB_SHA: sha, GITHUB_EVENT_NAME: event, GITHUB_RUN_ID: run, GITHUB_RUN_ATTEMPT: attempt, GITHUB_STEP_SUMMARY: summary } = process.env;
   const green = git(['rev-parse', '--verify', 'refs/remotes/origin/green^{commit}'])?.trim() ?? null;
   const plan = { ...planFromGit({ sha, green, now: new Date().toISOString(), event }), run, attempt };
-  const line = JSON.stringify(plan);
+  const actual = executionScope(plan, process.env.TRAIN_SCOPE_PLANNER);
+  const line = JSON.stringify({ ...plan, mode: process.env.TRAIN_SCOPE_PLANNER === 'on' ? 'active' : 'shadow', executionScope: actual });
   console.log(line);
-  if (summary) appendFileSync(summary, '\n### Shadow train scope (full train still runs)\n\n```json\n' + line + '\n```\n');
+  if (summary) appendFileSync(summary, '\n### Main train scope\n\n```json\n' + line + '\n```\n');
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'scope=' + actual + '\n');
 }

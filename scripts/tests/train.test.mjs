@@ -120,7 +120,7 @@ test("#1952: both shared Mac jobs report the first failed check and run all late
     const mac = records.find((j) => j.name === job);
     const gate = "${{ !cancelled() && steps.checkout.conclusion == 'success'";
     for (const step of checks) {
-      const condition = step.name === "u10-candidate" ? gate + " && needs.hosted-u10-candidate.result == 'success' }}" : gate + " }}";
+      const condition = step.name === "u10-candidate" ? gate + " && needs.hosted-u10-candidate.result == 'success' }}" : gate + (job === SHARED_MAC_CHECKS && step.name !== "claude-code-macos" ? " && needs.plan.outputs.scope != 'affected'" : "") + " }}";
       assert.equal(step.if, condition, step.name + " explicitly runs after earlier failures");
       assert.ok(step["timeout-minutes"] > 0, step.name);
       assert.equal(step["continue-on-error"], undefined);
@@ -136,7 +136,7 @@ test("#1952: both shared Mac jobs report the first failed check and run all late
     assert.deepEqual(reconcileTrain([], [{ run: r, jobs: records }]).map((row) => row.step), [checks[0].name]);
   }
   assert.deepEqual(plan[SHARED_MAC_EVIDENCE].needs, ["plan", "hosted-u10-candidate"]);
-  assert.equal(plan[SHARED_MAC_EVIDENCE].if, "${{ !cancelled() && needs.plan.result == 'success' }}");
+  assert.equal(plan[SHARED_MAC_EVIDENCE].if, "${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.scope != 'inert' && needs.plan.outputs.scope != 'affected' }}");
   for (const [key, limit] of [["u10-candidate", 35], ["u14-macos-skeleton", 45]]) {
     const step = plan[SHARED_MAC_EVIDENCE].steps.find((s) => s.name === key);
     assert.equal(step["timeout-minutes"], limit);
@@ -228,12 +228,12 @@ test("D857: hosted-u11-native (macos-15) is the required initial U11 leg", () =>
 
 test("policy legs are exactly train.yml's trusted-mac calls, by the job names GitHub reports", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/train.yml", import.meta.url), "utf8");
-  const calls = [...text.matchAll(/\n  ([a-z0-9-]+):\n    name: (train-[a-z0-9-]+)\n    needs: plan\n    uses: modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@([0-9a-f]{40})\n    with:\n      task: ([a-z0-9-]+)\n      os: ([a-z0-9.-]+)\n/g)];
+  const calls = [...text.matchAll(/\n  ([a-z0-9-]+):\n    name: (train-[a-z0-9-]+)\n    needs: plan\n(?:    if: [^\n]+\n)?    uses: modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@([0-9a-f]{40})\n    with:\n      task: ([a-z0-9-]+)\n      os: ([a-z0-9.-]+)\n/g)];
   const named = { native: "native (macos-latest)", "native-headless": "native-headless (macos-latest)", perf: "perf (macos-latest)", transport: "transport", sequences: "sequences" };
   assert.deepEqual(calls.map((m) => m[2] + " / " + named[m[4]]).sort(), POLICY.legs.filter((l) => !SHARED_MAC_LEGS[l.key]).map((l) => l.job).sort());
   for (const m of calls) assert.equal(m[5], "macos-latest", m[1]);
   assert.equal(new Set(calls.map((m) => m[3])).size, 1, "one pin");
-  const hostedCalls = [...text.matchAll(/\n  (hosted-[a-z0-9-]+):\n    name: \1\n    needs: plan\n    permissions:\n(?:      [a-z-]+: (?:read|write)\n)+    uses: \.\/(\.github\/workflows\/[a-z0-9-]+\.yml)\n/g)];
+  const hostedCalls = [...text.matchAll(/\n  (hosted-[a-z0-9-]+):\n    name: \1\n    needs: plan\n(?:    if: [^\n]+\n)?    permissions:\n(?:      [a-z-]+: (?:read|write)\n)+    uses: \.\/(\.github\/workflows\/[a-z0-9-]+\.yml)\n/g)];
   const expectedCalls = new Set(HOSTED_MAC_LEGS.filter((l) => l.trainLinux || !SHARED_MAC_LEGS[stem(l.workflow) + ":" + l.key]).map((l) => l.workflow));
   assert.deepEqual(hostedCalls.map((m) => m[2]).sort(), [...expectedCalls].sort(), "train.yml calls each workflow with a separate hosted leg or remaining Linux checks");
   for (const m of hostedCalls) assert.equal(m[1], "hosted-" + m[2].split("/").pop().replace(/\.yml$/, ""));
@@ -403,7 +403,7 @@ function fakeGitHub({ trainRuns, jobsByRun, green, checks = {}, runsById = {}, r
     },
     get: async (path) => {
       if (path === "/git/ref/heads/green") { hooks.green?.(); if (!state.g) throw new Error("GET x: HTTP 404 Not Found"); return { object: { sha: state.g } }; }
-      if (/^\/commits\/[0-9a-f]{40}\/check-runs\?check_name=train-ok/.test(path)) { hooks.checks?.(); return { check_runs: checks[path.slice(9, 49)] ?? [] }; }
+      if (/^\/commits\/[0-9a-f]{40}\/check-runs\?check_name=train-(?:ok|scoped)/.test(path)) { hooks.checks?.(); return { check_runs: checks[path.slice(9, 49)] ?? [] }; }
       if (path === "/rules/branches/green") { hooks.rules?.(); return rules; }
       if (/^\/rulesets\/\d+$/.test(path)) { if (ruleset === "unreadable") throw new Error("GET x: HTTP 404"); return ruleset ?? { id: 28870739, enforcement: "active" }; }
       if (path === "/rules/branches/green" && rules === "unreadable") throw new Error("GET x: HTTP 403");
@@ -926,4 +926,39 @@ test("D857 macrevb-1832-1: train-ok publishes success with a paginated, same-att
   assert.equal(result.records[0].train.state, "pass");
   assert.equal(result.records[0].train.legs.find((leg) => leg.key === "official-dock:geometry").id, replacement.id);
   assert.deepEqual(posted.map((check) => [check.head_sha, check.name, check.conclusion]), [[A, "train-ok", "success"]]);
+});
+
+
+test("scoped jobs never earn full green, and selected evidence must pass at the exact SHA", () => {
+  const r = run(A);
+  const marker = (scope) => ({ name: "Scope selection: " + scope, status: "completed", conclusion: "success" });
+  const cheap = (name) => ({ name, head_sha: A, run_attempt: 1, status: "completed", conclusion: "success" });
+  const repo = cheap("hosted-repo-checks / result"), ci = cheap("hosted-ci / result");
+  const marked = (scope) => jobs(r).map((job) => job.name === "plan" ? { ...job, steps: [marker(scope)] } : job);
+  const verdict = (items, run = r, carried = []) => trainVerdict({ run, jobs: items, sha: A, carried });
+  const inert = [marked("inert")[0], repo];
+  assert.equal(verdict(inert).state, "scoped-pass");
+  assert.equal(statusFor(verdict(inert).state, "scope").state, "neutral");
+  assert.equal(verdict([marked("inert")[0]]).state, "scoped-fail");
+  const affected = [...marked("affected"), repo, ci];
+  assert.equal(verdict(affected).state, "scoped-pass", "even when every full leg passed it cannot earn full green");
+  assert.equal(verdict(affected.filter((job) => job.name !== "hosted-desktop / app-smoke")).state, "scoped-fail");
+  assert.equal(verdict(affected.map((job) => job.name === repo.name ? { ...job, head_sha: B } : job)).state, "scoped-fail");
+  assert.equal(verdict([], { ...r, run_attempt: 2 }, inert).state, "scoped-pass", "carried plan retains its scope");
+  assert.equal(verdict(jobs(r)).state, "pass", "full proof unchanged");
+});
+
+
+test("scoped publisher writes a separate result and neutral train-ok without moving green or permitting builds", async () => {
+  const r = run(A);
+  const plan = { ...jobs(r)[0], steps: [{ name: "Scope selection: inert", status: "completed", conclusion: "success" }] };
+  const cheap = { name: "hosted-repo-checks / result", head_sha: A, run_attempt: 1, status: "completed", conclusion: "success" };
+  const gh = fakeGitHub({ trainRuns: [r], jobsByRun: { [r.id]: [plan, cheap] }, green: G0 });
+  const result = await pub(gh, [A, G0]);
+  assert.equal(result.next, null);
+  assert.deepEqual(refWrites(gh), []);
+  assert.deepEqual(gh.writes.filter(([method, path]) => method === "post" && path === "/check-runs").map(([, , check]) => [check.name, check.conclusion]), [["train-scoped", "success"], ["train-ok", "neutral"]]);
+  const build = await buildCheck({ gh: fakeGitHub({ trainRuns: [r], jobsByRun: { [r.id]: [plan, cheap] }, green: A, runsById: { 77: walkOf(A) } }), git: lineGit([A, G0]), sha: A, walkthroughRun: "77" });
+  assert.equal(build.ok, false);
+  assert.match(build.problems.join(" "), /no passing train at exactly/);
 });

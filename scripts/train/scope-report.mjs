@@ -42,16 +42,26 @@ export function replay({ initialGreen = null, records, cwd }) {
   return rows;
 }
 
+// Stable machine-readable replay output for callers. The rows keep their existing shape.
+export function comparisonSummary(rows) {
+  return {
+    rows,
+    forcedFullFamilies: [...new Set(rows.flatMap((row) => row.misses))].sort(),
+    missedFamilies: rows.reduce((total, row) => total + row.misses.length, 0),
+    unclassifiedFailures: rows.reduce((total, row) => total + row.unknown.length, 0),
+  };
+}
+
 export function report(rows) {
   const cell = (value) => String(value).replaceAll('|', '\\|').replaceAll('\n', ' ');
   const lines = ['| Run | SHA | Green | Shadow scope | Full result | Missed families | Unclassified failures |', '|---|---|---|---|---|---|---|'];
   for (const row of rows) lines.push('| ' + [row.run, row.sha, row.plan.green ?? 'unknown', row.plan.scope, row.state, row.misses.join(', ') || 'none', row.unknown.join(', ') || 'none'].map(cell).join(' | ') + ' |');
-  const misses = rows.reduce((total, row) => total + row.misses.length, 0);
-  const unknown = rows.reduce((total, row) => total + row.unknown.length, 0);
+  const { missedFamilies: misses, unclassifiedFailures: unknown } = comparisonSummary(rows);
   return [...lines, '', `${rows.length} trains, ${misses} missed families, ${unknown} unclassified failures. Review the completeness of the input before interpreting the comparison.`].join('\n');
 }
 
 if (import.meta.url === 'file://' + process.argv[1]) {
   const input = JSON.parse(readFileSync(process.argv[2], 'utf8'));
-  console.log(report(replay(input)));
+  const rows = replay(input);
+  console.log(process.argv.includes('--json') ? JSON.stringify(comparisonSummary(rows), null, 2) : report(rows));
 }
