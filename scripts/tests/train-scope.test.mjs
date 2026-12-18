@@ -65,6 +65,11 @@ test('report counts failures in skipped families, including shared steps', () =>
 });
 
 
+test('a shared Mac failure outside named checks stays visible in scoped replay', () => {
+  const jobs = [{ id: 1, name: 'hosted-mac-checks', conclusion: 'failure', runner_name: 'fixture', steps: [] }];
+  assert.deepEqual(compare(plan('README.md'), jobs), { misses: [], unknown: ['hosted-mac-checks'] });
+});
+
 test('activation is exact, forced-full families and a new UTC day stay full', () => {
   const inert = plan('README.md');
   for (const value of [undefined, '', 'off', 'ON', 'true']) assert.equal(executionScope(inert, value), 'full');

@@ -5,7 +5,8 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { cachedApi, gitHistory, markdown, replay } from "../train/replay-scope.mjs";
+import { cachedApi, collectReplay, gitHistory } from "../train/replay-scope.mjs";
+import { replay, report } from "../train/scope-report.mjs";
 
 const at = (day, hour = "00") => "2026-12-" + day + "T" + hour + ":00:00Z";
 const asOf = at(18, "12");
@@ -39,7 +40,7 @@ test("replay uses the verified base at execution time and keeps failures from su
       job(32, head, "train-perf / perf (macos-latest)", at(17, "07"), { run_attempt: 2, conclusion: "success" }),
       job(33, head, "hosted-ci / cancelled", at(17, "07"), { run_attempt: 2, conclusion: "cancelled" }),
     ]],
-    [4, [job(41, later, "hosted-ci / build | test", at(18, "02"))]],
+    [4, [job(41, later, "unmapped / build | test", at(18, "02"))]],
   ]);
   const checks = new Map([
     [baseline, [check(10, baseline, at(15, "08"), 1)]],
@@ -58,48 +59,41 @@ test("replay uses the verified base at execution time and keeps failures from su
     return checks.get(path.split("/")[1]);
   };
   const inputs = [];
-  const result = await replay({
+  const result = collectReplay({
     api, asOf,
-    git: {
-      ancestors: (sha) => new Map([[skipped, [baseline]], [head, [skipped, baseline]], [later, [head, skipped, baseline]]]).get(sha),
-      changedFiles: (base) => base === baseline ? ["superseded.mjs", "current.md"] : ["later.mjs"],
-    },
+    ancestors: (sha) => new Map([[skipped, [baseline]], [head, [skipped, baseline]], [later, [head, skipped, baseline]]]).get(sha),
     plan(input) {
-      inputs.push(input);
-      return { outcome: "affected", families: ["hosted-ci"] };
+      inputs.push([input.green, input.sha]);
+      return { green: input.green, scope: "affected", families: ["ci:claude-code-macos"] };
     },
   });
-  assert.deepEqual(inputs, [
-    { base: baseline, head: skipped, changedFiles: ["superseded.mjs", "current.md"] },
-    { base: baseline, head, changedFiles: ["superseded.mjs", "current.md"] },
-    { base: head, head: later, changedFiles: ["later.mjs"] },
+  assert.deepEqual(inputs, [[baseline, skipped], [baseline, head], [head, later]]);
+  const rows = replay(result);
+  assert.deepEqual(rows.map(({ run, attempt, misses }) => [run, attempt, misses]), [
+    [2, 1, []], [3, 1, ["perf"]], [3, 2, []], [4, 1, []],
   ]);
-  assert.deepEqual(result.trains.map((row) => [row.run, row.assessment]), [[2, "no job evidence"], [3, "MISS"], [4, "no miss"]]);
-  assert.deepEqual(result.trains[1].misses.map(({ family, attempt }) => [family, attempt]), [["train-perf", 1]]);
+  assert.deepEqual(rows[3].unknown, ["unmapped / build | test"]);
   assert.equal(calls.filter((path) => path.startsWith("commits/" + baseline)).length, 1);
-  assert.match(markdown(result), /build &#124; test/);
+  assert.match(report(rows), /build \\\| test/);
 });
 
-test("unmapped failures, missing green proof and unfinished runs cannot certify zero misses", async () => {
-  const item = run(2, head, at(17), { conclusion: "failure" });
+test("a missing verified base reaches the planner and snapshot excludes later failures", () => {
+  const item = run(2, head, at(17), { status: "in_progress", conclusion: null });
   const older = run(1, baseline, at(14));
-  const plan = () => ({ outcome: "inert", families: [] });
-  const git = { ancestors: () => [baseline], changedFiles: () => ["README.md"] };
-  const collect = (proof, options = {}) => replay({
-    asOf, git, plan, ...options,
+  const result = collectReplay({
+    asOf, ancestors: () => [head, baseline],
+    plan({ green }) {
+      assert.equal(green, null);
+      return { green, scope: "full", families: [] };
+    },
     api(path, field) {
       if (field === "workflow_runs") return path.includes("..") ? [item] : [older];
-      if (field === "jobs") return [job(21, head, "unrecognised", at(17, "03"))];
-      return proof;
+      if (field === "jobs") return [job(21, head, "unrecognised", at(18, "13"), { started_at: at(18, "11") })];
+      return [];
     },
   });
-  const proof = [check(10, baseline, at(15), 1)];
-  assert.equal((await collect([])).trains[0].assessment, "no verified base");
-  assert.equal((await collect(proof)).trains[0].assessment, "unmapped failure");
-  assert.equal((await collect(proof, { plan: () => ({ outcome: "full", families: [] }) })).trains[0].assessment, "no miss");
-  item.status = "in_progress";
-  assert.equal((await collect(proof)).trains[0].assessment, "unfinished");
-  assert.equal((await collect([], { plan: undefined, git: undefined })).trains[0].assessment, "data-only");
+  assert.equal(result.records[0].jobs[0].conclusion, null);
+  assert.equal(replay(result)[0].state, "in_progress");
 });
 
 test("the Actions snapshot reuses cached pages and rejects an incomplete paginated response", (t) => {
@@ -121,7 +115,7 @@ test("the Actions snapshot reuses cached pages and rejects an incomplete paginat
   assert.throws(() => api("short", "jobs"), /Incomplete jobs/);
 });
 
-test("the Git adapter walks first parents and includes both sides of a rename", (t) => {
+test("the Git adapter walks first parents, including the target itself", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "train-scope-git-test-"));
   t.after(() => rmSync(dir, { force: true, recursive: true }));
   const git = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
@@ -139,6 +133,5 @@ test("the Git adapter walks first parents and includes both sides of a rename", 
   git("checkout", "--quiet", "main");
   git("merge", "--no-ff", "--quiet", "side", "-m", "merge");
   const tip = git("rev-parse", "HEAD");
-  assert.deepEqual(gitHistory(dir).ancestors(tip), [base]);
-  assert.deepEqual(gitHistory(dir).changedFiles(base, tip), ["new file.mjs", "old.md"]);
+  assert.deepEqual(gitHistory(dir)(tip), [tip, base]);
 });
