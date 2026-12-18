@@ -929,7 +929,7 @@ async function gateReplay(check) {
         const jobs = [eventRun.id === Number(path.split("/")[3])
           ? { name: "native", conclusion: eventRun.conclusion }
           : { name: "native (macos-15) / native (macos-15)", conclusion: "success" }];
-        return { jobs: jobs.map((job) => ({ ...job, status: "completed" })) };
+        return { jobs: [...jobs.map((job) => ({ ...job, status: "completed" })), ...smokeJobs] };
       }
       const [, kind, key, suffix] = path.split("/");
       if (kind === "commits") {
@@ -1014,6 +1014,11 @@ test("CI duplicate cancellation #1965: the PR evaluator reads strict visual evid
   });
 });
 
+const smokeJobs = [
+  { name: "queue-scope", status: "completed", conclusion: "success", steps: [] },
+  { name: "native-smoke", status: "completed", conclusion: "success" },
+];
+
 test("CI duplicate cancellation #1965: the legacy queue evaluator reads GUI evidence from the selected desktop run", async () => {
   await gateReplay(async ({ replay, posts, requests, intercept, group, refs, setRefs }) => {
     setRefs(refs.slice(0, 1));
@@ -1026,7 +1031,7 @@ test("CI duplicate cancellation #1965: the legacy queue evaluator reads GUI evid
     let steps = [{ name: R.GUI_NOT_NEEDED_STEP, conclusion: "success" }];
     intercept((path, query) => {
       if (path === "/actions/runs" && query.get("head_sha") === group) return { workflow_runs: [...runs, cancelled] };
-      if (path === jobsPath) return { jobs: [{ name: "queue-scope", status: "completed", conclusion: "success", steps }] };
+      if (path === jobsPath) return { jobs: [{ ...smokeJobs[0], steps }, smokeJobs[1]] };
     });
     const check = async (state) => {
       const result = await replay(undefined, "workflow_dispatch", { group_sha: group });
@@ -2577,8 +2582,8 @@ test("merge-group GUI leg: skipped is ok only when desktop.yml declared the GUI 
   assert.equal(R.guiLegState([job(gui, "skipped"), job("native-hosted (macos-15) / native-hosted-gui (macos-15)", "success"), job("native-owner-gui (macos-latest) / native-owner-gui (macos-latest)", "skipped")]).state, R.FAILURE, "half the hosted pair skipped");
   const ok = { state: R.SUCCESS, why: "ok" };
   const runs = R.QUEUE_WORKFLOWS.map((path, i) => qrun(path, "success", 1, "completed", { check_suite_id: 100 + i }));
-  const g = (desktopJobs) => R.evaluateGroup({ steps: [{ pr: 7, prResult: ok, mergeProof: { ok: true } }], queueRuns: runs, desktopJobs });
-  assert.equal(g([job(gui, "skipped")]).state, R.FAILURE);
+  const g = (desktopJobs) => R.evaluateGroup({ steps: [{ pr: 7, prResult: ok, mergeProof: { ok: true } }], queueRuns: runs, desktopJobs: [smokeJobs[1], ...desktopJobs] });
+  assert.equal(g([smokeJobs[0], job(gui, "skipped")]).state, R.FAILURE);
   assert.equal(g([none, job(gui, "skipped")]).state, R.SUCCESS);
 });
 
@@ -3361,7 +3366,7 @@ test("D488 gate: a deferred GUI leg passes only with a verified covering run", (
   assert.equal(leg([...deferred.slice(0, 3), djob(GUI_JOB, "success")], null).state, R.SUCCESS);
   // Through evaluateGroup.
   const runs = R.QUEUE_WORKFLOWS.map((path, i) => qrun(path, "success", 1, "completed", { check_suite_id: 100 + i }));
-  const g = (c) => R.evaluateGroup({ steps: [{ pr: 7, prResult: { state: R.SUCCESS, why: "ok" }, mergeProof: { ok: true } }], queueRuns: runs, desktopJobs: deferred, guiCover: c, groupSha: SHA1, desktopRunId: 901 });
+  const g = (c) => R.evaluateGroup({ steps: [{ pr: 7, prResult: { state: R.SUCCESS, why: "ok" }, mergeProof: { ok: true } }], queueRuns: runs, desktopJobs: [smokeJobs[1], ...deferred], guiCover: c, groupSha: SHA1, desktopRunId: 901 });
   assert.equal(g(cover).state, R.SUCCESS);
   assert.equal(g(null).state, R.FAILURE);
   assert.equal(R.parseCoverRecord(`run=902 sha=${SHA3}`).runId, 902);
@@ -3677,7 +3682,7 @@ test("merge-group gate: HEADGREEN lets the head merge the group, so every earlie
   const desktopSuite = (base) => base + R.QUEUE_WORKFLOWS.indexOf(".github/workflows/desktop.yml");
   const job = (name, conclusion, steps = []) => ({ name, conclusion, steps });
   const GUI = "native (macos-latest) / native (macos-latest)";
-  const greenGui = [job("gui-scope", "success"), job(GUI, "success")];
+  const greenGui = [...smokeJobs, job("gui-scope", "success"), job(GUI, "success")];
   const chk = (base, name, conclusion, status = "completed") => ({ name, status, conclusion, check_suite: { id: desktopSuite(base) } });
   const member = (o = {}) => ({ pr: 1394, sha: SHA1, queueRuns: memberRuns, queueCheckRuns: [], desktopJobs: greenGui, ...o });
   const ev = (members, o = {}) => R.evaluateGroup({ steps: [step(1394), step(1414)], queueRuns: headRuns, queueCheckRuns: [], desktopJobs: greenGui, groupSha: SHA3, members, now: Date.parse("2026-12-02T21:40:00Z"), ...o });
@@ -3691,8 +3696,8 @@ test("merge-group gate: HEADGREEN lets the head merge the group, so every earlie
   }
   assert.equal(ev([member({ queueRuns: memberRuns.map((r, i) => i === 0 ? { ...r, conclusion: "failure" } : r) })]).state, R.FAILURE, "a failed workflow run of the earlier entry");
   assert.equal(ev([member({ queueRuns: memberRuns.map((r, i) => i === 0 ? { ...r, conclusion: "cancelled" } : r) })]).state, R.FAILURE, "a cancelled workflow run of the earlier entry");
-  assert.equal(ev([member({ desktopJobs: [job("gui-scope", "success"), job(GUI, "failure")] })]).state, R.FAILURE, "the earlier entry's GUI leg failed");
-  assert.equal(ev([member({ desktopJobs: [job("gui-scope", "success"), job("gui-defer", "failure")] })]).state, R.FAILURE, "a failed gui-defer never passes");
+  assert.equal(ev([member({ desktopJobs: [...smokeJobs, job("gui-scope", "success"), job(GUI, "failure")] })]).state, R.FAILURE, "the earlier entry's GUI leg failed");
+  assert.equal(ev([member({ desktopJobs: [...smokeJobs, job("gui-scope", "success"), job("gui-defer", "failure")] })]).state, R.FAILURE, "a failed gui-defer never passes");
   assert.equal(ev([member({ queueRuns: memberRuns.slice(1) })]).state, R.PENDING, "an earlier entry's run has not started");
   assert.equal(ev([member({ queueCheckRuns: [chk(500, "cockpit-spi-tests", null, "in_progress")] })]).state, R.PENDING, "an earlier entry's job is unfinished");
   // Failure outranks a pending head or member.
@@ -3700,7 +3705,7 @@ test("merge-group gate: HEADGREEN lets the head merge the group, so every earlie
   assert.equal(ev([member({ queueRuns: memberRuns.slice(1) }), member({ pr: 1428, sha: SHA2, queueCheckRuns: [chk(500, "x", "failure")] })]).state, R.FAILURE, "any member failure beats another member pending");
   // An earlier entry's GUI leg may be deferred only to a verified covering run; the claim alone never passes.
   const deferred = [job("gui-scope", "success"), job("gui-defer", "success", [{ name: R.GUI_COVERED_STEP, conclusion: "success" }])];
-  assert.equal(ev([member({ desktopJobs: deferred, guiCover: null })]).state, R.FAILURE, "deferral without a recorded covering run");
+  assert.equal(ev([member({ desktopJobs: [...smokeJobs, ...deferred], guiCover: null })]).state, R.FAILURE, "deferral without a recorded covering run");
   // The head still fails alone as before.
   assert.equal(ev([member()], { queueCheckRuns: [chk(100, "cockpit-spi-tests", "failure")] }).state, R.FAILURE, "the head's own failure");
   // An earlier entry that timed out fails the group instead of waiting forever.
@@ -3716,7 +3721,7 @@ test("merge-group gate: overlapping evaluations of one group commit settle on th
   const ok = { state: R.SUCCESS, why: "ok" };
   const steps = [{ pr: 1394, prResult: ok, mergeProof: { ok: true } }, { pr: 1414, prResult: ok, mergeProof: { ok: true } }];
   const suite = (base, done = true) => R.QUEUE_WORKFLOWS.map((path, i) => qrun(path, done ? "success" : null, 1, done ? "completed" : "in_progress", { check_suite_id: base + i, created_at: "2026-12-02T21:33:00Z" }));
-  const greenGui = [{ name: "gui-scope", conclusion: "success", steps: [] }, { name: "native (macos-latest) / native (macos-latest)", conclusion: "success", steps: [] }];
+  const greenGui = [...smokeJobs, { name: "gui-scope", conclusion: "success", steps: [] }, { name: "native (macos-latest) / native (macos-latest)", conclusion: "success", steps: [] }];
   const world = { memberDone: false };   // the entry's queue runs, as GitHub reports them now
   const read = () => {
     const member = { pr: 1394, sha: SHA1, queueRuns: suite(500, world.memberDone), queueCheckRuns: [], desktopJobs: world.memberDone ? greenGui : null };

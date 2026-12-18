@@ -159,10 +159,8 @@ function requiredEvidence(entries, jobs) {
   return { missing, unexpected };
 }
 
-// Whole-workflow verdicts already catch red jobs. Check the smoke's scope evidence too whenever the new producer is visible.
+// Whole-workflow verdicts already catch red jobs. Require the smoke's scope evidence even when the producer is absent.
 export function nativeSmokeEvidence(jobs = []) {
-  const scope = jobs.filter((j) => j.name === "queue-scope");
-  if (!jobs.some((j) => j.name === "native-smoke") && scopeDecision(scope, "smoke_mac") === null) return null;
   return requiredEvidence(DESKTOP_SCOPE, jobs);
 }
 // One queue run judged by its jobs with the train legs set aside. Same shape as hosted.mjs runWithoutHostedLegs:
