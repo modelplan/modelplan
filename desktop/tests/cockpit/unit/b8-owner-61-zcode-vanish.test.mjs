@@ -11,6 +11,8 @@ import {readFileSync} from 'node:fs';
 import {linkCompiledStudy} from '../compiled-study-link.mjs';
 import {cockpitMembers,seenMember,setSeenSubscriptions} from '../../../cockpit/.tmp/compiled/src/members.js';
 import {capture} from '../fixture.mjs';
+import {PROVIDER_SCENARIOS} from '../fidelity/fixtures.mjs';
+import {scenes} from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
 
 // The compiled page code imports the plain-JS study modules next to it; link them into the build output (ignored by git).
 const out=new URL('../../../cockpit/.tmp/compiled/',import.meta.url);
@@ -53,3 +55,19 @@ test('b8-owner-61 a verified placeholder keeps the key its reading had',()=>{
  assert.ok(before&&after);
  assert.deepEqual(cockpitMembers(data(after)).map(m=>m.key),cockpitMembers(data(before)).map(m=>m.key));
 });
+
+for (const [id, scenario] of Object.entries(PROVIDER_SCENARIOS)) {
+  test(id + ' keeps its widget member with no saved visibility', () => {
+    const wire = scenario.mut(scenes[scenario.scene]().data);
+    const [row] = wire.projection.rows;
+    try {
+      setSeenSubscriptions([]);
+      const members = cockpitMembers(wire);
+      assert.deepEqual(members.map(member => [member.row.id, member.key]),
+        [[scenario.provider.id, row.accounts[0].subscriptionRef]]);
+      assert.ok(seenMember(members[0]));
+    } finally {
+      setSeenSubscriptions(null);
+    }
+  });
+}
