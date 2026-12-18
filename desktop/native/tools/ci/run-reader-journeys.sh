@@ -7,6 +7,10 @@ scratch=$(mktemp -d "${TMPDIR:-/tmp}/modelplan-reader-journeys.XXXXXXXX")
 trap 'rm -rf "$scratch"' EXIT
 
 go -C "$repo/cli" build -tags modelplan_reader_journey -o "$scratch/modelplan-journey" ./cmd/modelplan
+MODELPLAN_READER_JOURNEY_REGISTRY="$repo/cli/internal/quota/routes.registry.json" \
 MODELPLAN_READER_JOURNEY_CLI="$scratch/modelplan-journey" \
   swift test --package-path "$repo/desktop/native/ModelPlanAppIntegration" --scratch-path "$scratch/swift" \
-  --filter D726ReaderRouteJourneys
+  --jobs 2 --filter D726ReaderRouteJourneys 2>&1 | tee "$scratch/swift-test.log"
+
+grep -Fq "Test Case '-[ModelPlanAppIntegrationTests.D726ReaderRouteJourneys testD726_ConsentToRealReaderCardByRoute]' passed" "$scratch/swift-test.log" \
+  || { echo "The native reader journey test did not run and pass" >&2; exit 1; }

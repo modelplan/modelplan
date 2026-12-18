@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-//go:build modelplan_reader_journey
 
 package main
 
@@ -22,40 +21,91 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/testenv"
 )
 
+type journeyCase struct {
+	Fixture          string
+	Reader           string
+	Scope            string
+	RemainingPercent *float64
+}
+
+func readerJourneyCases(t *testing.T) []journeyCase {
+	t.Helper()
+	var registry struct {
+		Routes []struct {
+			ID, Reader, Scope string
+			Journey           struct {
+				Cases  []journeyCase
+				Reason string
+			}
+		}
+		SupplementaryJourneys []journeyCase
+	}
+	data, err := os.ReadFile("../../internal/quota/routes.registry.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &registry); err != nil {
+		t.Fatal(err)
+	}
+	if len(registry.Routes) == 0 {
+		t.Fatal("empty route registry")
+	}
+	var cases []journeyCase
+	for _, route := range registry.Routes {
+		hasCases := len(route.Journey.Cases) > 0
+		hasReason := strings.TrimSpace(route.Journey.Reason) != ""
+		if hasCases == hasReason {
+			t.Fatalf("%s must declare journey cases or a missing-coverage reason", route.ID)
+		}
+		for _, fixture := range route.Journey.Cases {
+			fixture.Reader, fixture.Scope = route.Reader, route.Scope
+			cases = append(cases, fixture)
+		}
+	}
+	if len(cases) == 0 {
+		t.Fatal("no registered routes have journeys")
+	}
+	cases = append(cases, registry.SupplementaryJourneys...)
+	seen := make(map[string]bool)
+	for _, fixture := range cases {
+		if fixture.Fixture == "" || fixture.Reader == "" || fixture.Scope == "" ||
+			fixture.RemainingPercent == nil || *fixture.RemainingPercent < 0 || *fixture.RemainingPercent > 100 || seen[fixture.Fixture] {
+			t.Fatalf("invalid or duplicate journey fixture: %+v", fixture)
+		}
+		seen[fixture.Fixture] = true
+	}
+	return cases
+}
+
 func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
+	journeyCases := readerJourneyCases(t)
+	if testing.Short() {
+		t.Skip("requires building the fixture-enabled app server")
+	}
 	binary := filepath.Join(t.TempDir(), "modelplan")
 	if output, err := exec.Command("go", "build", "-tags", "modelplan_reader_journey", "-o", binary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build journey app server: %v\n%s", err, output)
 	}
-	for _, tc := range []struct {
-		route, tool, scope string
-		want               float64
-	}{
-		{"claude-file", "claude", consent.ScopeClaudeAccountUsageSavedLogin, 60},
-		{"claude-keychain", "claude", consent.ScopeClaudeAccountUsageSavedLogin, 60},
-		{"claude-statusline", "claude", consent.ScopeClaudeLocalHistory, 55},
-		{"antigravity-hub", "antigravity", consent.ScopeAntigravityRuntimeUsage, 65},
-		{"antigravity-language-server", "antigravity", consent.ScopeAntigravityRuntimeUsage, 65},
-		{"antigravity-agy", "antigravity", consent.ScopeAntigravityRuntimeUsage, 65},
-		{"kiro-acp", "kiro", consent.ScopeKiroRuntimeUsage, 70},
-		{"copilot-sdk", "copilot", consent.ScopeCopilotRuntimeUsage, 75},
-	} {
-		t.Run(tc.route, func(t *testing.T) {
+	for _, tc := range journeyCases {
+		t.Run(tc.Fixture, func(t *testing.T) {
 			testenv.IsolateHome(t)
 			home := os.Getenv("HOME")
 			if home == "" {
 				t.Fatal("isolated home missing")
 			}
-			t.Setenv("MODELPLAN_TEST_READER_JOURNEY", tc.route)
+			t.Setenv("MODELPLAN_TEST_READER_JOURNEY", tc.Fixture)
 			t.Setenv("MODELPLAN_BASE", "http://127.0.0.1:1")
 			t.Setenv("MODELPLAN_AIHOT_BASE", "http://127.0.0.1:1")
 			t.Setenv("MODELPLAN_READERS", "automatic")
-			t.Setenv("PATH", home+string(os.PathListSeparator)+os.Getenv("PATH"))
+			t.Setenv("MODELPLAN_VERIFY_READERS", "")
+			t.Setenv("PATH", strings.Join([]string{home, "/usr/bin", "/bin"}, string(os.PathListSeparator)))
+			cache := filepath.Join(home, "cache")
+			t.Setenv("MODELPLAN_CACHE", cache)
 			for _, key := range []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CONFIG_DIR",
 				"CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"} {
 				t.Setenv(key, "")
 			}
-			st := &store.Store{Dir: filepath.Join(home, "cache")}
+			st := &store.Store{Dir: cache}
 			saveFixture(t, st, newPublicationFixture(t, journeyPublication), store.State{CheckedAt: time.Now(), Base: "http://127.0.0.1:1"})
 			if _, _, err := publication.Load(st); err != nil {
 				t.Fatalf("fixture publication: %v", err)
@@ -88,17 +138,17 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 			}
 			grant := wire.ConsentGrantParams{RequestID: "d726-journey-grant",
 				ExpectStoreEpoch: facts.StoreEpoch, ExpectGeneration: facts.ConsentGeneration, TextVersion: consent.TextVersion,
-				Allow: []string{tc.scope}, Deny: []string{}}
-			if tc.route == "claude-statusline" {
+				Allow: []string{tc.Scope}, Deny: []string{}}
+			if tc.Fixture == "claude-statusline" {
 				grant.Deny = []string{consent.ScopeClaudeAccountUsageSavedLogin}
 			}
-			if tc.route == "claude-keychain" {
-				grant.Keychain = map[string]wire.KeychainChoice{tc.scope: wire.KeychainAllow}
+			if tc.Fixture == "claude-keychain" {
+				grant.Keychain = map[string]wire.KeychainChoice{tc.Scope: wire.KeychainAllow}
 			}
 			if reply := p.call("consent/grant", grant); reply["error"] != nil {
 				t.Fatalf("grant: %s", reply["error"])
 			}
-			if tc.route == "claude-statusline" {
+			if tc.Fixture == "claude-statusline" {
 				cmd := exec.Command(binary, "statusline", "--offline", "--record-only")
 				cmd.Stdin = strings.NewReader(string(publicationJSON(t, map[string]any{
 					"session_id": "test-d726-statusline", "rate_limits": map[string]any{
@@ -109,7 +159,7 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 					t.Fatalf("statusline capture failed: %v %s", err, output)
 				}
 			}
-			refresh := p.call("refresh/request", wire.RefreshRequestParams{Scopes: []string{tc.scope}})
+			refresh := p.call("refresh/request", wire.RefreshRequestParams{Scopes: []string{tc.Scope}})
 			var lastRows []rows.Row
 			deadline := time.Now().Add(8 * time.Second)
 			found := false
@@ -121,7 +171,7 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 					t.Fatalf("rows unavailable: %s", reply)
 				}
 				for _, request := range credentialRequestsIn(p) {
-					if tc.route != "claude-keychain" || credentials[request.OperationID] {
+					if tc.Fixture != "claude-keychain" || credentials[request.OperationID] {
 						continue
 					}
 					credentials[request.OperationID] = true
@@ -133,12 +183,12 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 				}
 				lastRows = result.Data.Projection.Rows
 				for _, row := range lastRows {
-					if row.ID != tc.tool {
+					if row.ID != tc.Reader {
 						continue
 					}
 					for _, account := range row.Accounts {
 						for _, w := range account.Windows {
-							if w.RemainingPercent != nil && *w.RemainingPercent == tc.want && w.ResetsAt != nil {
+							if w.RemainingPercent != nil && *w.RemainingPercent == *tc.RemainingPercent && w.ResetsAt != nil {
 								found = true
 							}
 						}
@@ -149,7 +199,10 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 				}
 			}
 			if !found {
-				t.Fatalf("%s: no published quota and reset. Request: %s. Rows: %+v", tc.route, refresh, lastRows)
+				t.Fatalf("%s: no published quota and reset. Request: %s. Rows: %+v", tc.Fixture, refresh, lastRows)
+			}
+			if tc.Fixture == "claude-keychain" && len(credentials) == 0 {
+				t.Fatal("Keychain journey produced quota without a credential request")
 			}
 			if after := publication(); !reflect.DeepEqual(before, after) {
 				t.Fatal("local refresh changed the published ability, recommendation, tiers, resets, peaks or price")

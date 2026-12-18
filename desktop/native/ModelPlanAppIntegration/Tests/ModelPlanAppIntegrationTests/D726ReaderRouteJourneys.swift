@@ -28,20 +28,47 @@ private actor JourneyCredentialAgent: CredentialAgent {
         let remaining: Double
     }
 
+    private struct Fixture: Decodable {
+        let fixture: String
+        let remainingPercent: Double
+
+        func route(tool: String, scope: String) -> Route {
+            Route(id: fixture, tool: tool, scope: scope, remaining: remainingPercent / 100)
+        }
+    }
+
+    private struct Registry: Decodable {
+        struct Entry: Decodable {
+            struct Journey: Decodable { let cases: [Fixture]? }
+            let reader: String
+            let scope: String
+            let journey: Journey
+        }
+
+        struct Supplementary: Decodable {
+            let fixture: String
+            let reader: String
+            let scope: String
+            let remainingPercent: Double
+        }
+
+        let routes: [Entry]
+        let supplementaryJourneys: [Supplementary]
+    }
+
     func testD726_ConsentToRealReaderCardByRoute() async throws {
         guard let executable = ProcessInfo.processInfo.environment["MODELPLAN_READER_JOURNEY_CLI"], !executable.isEmpty else {
             throw XCTSkip("Use desktop/native/tools/ci/run-reader-journeys.sh to build the fixture-enabled app server")
         }
-        let routes = [
-            Route(id: "claude-file", tool: "claude", scope: "claude.account_usage.saved_login", remaining: 0.60),
-            Route(id: "claude-keychain", tool: "claude", scope: "claude.account_usage.saved_login", remaining: 0.60),
-            Route(id: "claude-statusline", tool: "claude", scope: "claude.local_history", remaining: 0.55),
-            Route(id: "antigravity-hub", tool: "antigravity", scope: "antigravity.runtime_usage", remaining: 0.65),
-            Route(id: "antigravity-language-server", tool: "antigravity", scope: "antigravity.runtime_usage", remaining: 0.65),
-            Route(id: "antigravity-agy", tool: "antigravity", scope: "antigravity.runtime_usage", remaining: 0.65),
-            Route(id: "kiro-acp", tool: "kiro", scope: "kiro.runtime_usage", remaining: 0.70),
-            Route(id: "copilot-sdk", tool: "copilot", scope: "copilot.runtime_usage", remaining: 0.75)
-        ]
+        let registryPath = try XCTUnwrap(ProcessInfo.processInfo.environment["MODELPLAN_READER_JOURNEY_REGISTRY"])
+        let registry = try JSONDecoder().decode(Registry.self, from: Data(contentsOf: URL(fileURLWithPath: registryPath)))
+        var routes = registry.routes.flatMap { entry in
+            (entry.journey.cases ?? []).map { $0.route(tool: entry.reader, scope: entry.scope) }
+        }
+        XCTAssertFalse(routes.isEmpty, "The registry must supply native journeys")
+        routes += registry.supplementaryJourneys.map { entry in
+            Fixture(fixture: entry.fixture, remainingPercent: entry.remainingPercent).route(tool: entry.reader, scope: entry.scope)
+        }
         for route in routes {
             try await replay(route, executable: executable)
         }
@@ -69,15 +96,21 @@ private actor JourneyCredentialAgent: CredentialAgent {
         await application.composition.start()
         do {
             let controller = application.scopeConsentEntry.controller
-            try await wait(route, "consent controls") { controller.canMutate && controller.facts?.scopes.contains { $0.scope == route.scope } == true }
+            try await wait(route, "consent controls") {
+                controller.canMutate && controller.firstRunTools.contains {
+                    $0.tool == route.tool && $0.scopes.contains(route.scope)
+                }
+            }
             _ = try application.scopeConsentEntry.makeFirstRunView(language: .english)
-            controller.chooseFirstRunTool(route.tool, chosen: true)
+            for tool in controller.firstRunTools {
+                controller.chooseFirstRunTool(tool.tool, chosen: tool.tool == route.tool)
+            }
             let accepted = await controller.commitFirstRunChoices()
             XCTAssertTrue(accepted, route.id + " first-run choice")
+            try await wait(route, "route grant") {
+                controller.canMutate && controller.facts?.scopes.first { $0.scope == route.scope }?.state == .allowed
+            }
             if route.id == "claude-statusline" {
-                try await wait(route, "local capture grant") {
-                    controller.canMutate && controller.facts?.scopes.first { $0.scope == route.scope }?.state == .allowed
-                }
                 let savedLogin = "claude.account_usage.saved_login"
                 if let remote = controller.requestRevoke(savedLogin) {
                     let removed = await controller.confirm(remote.id)
@@ -91,7 +124,11 @@ private actor JourneyCredentialAgent: CredentialAgent {
             try await wait(route, "rendered quota card") {
                 let member = application.composition.accountMembers.members.first { $0.rowID == route.tool }
                 guard let member, let card = try? application.composition.dock.cardContent(for: member.id) else { return false }
-                return card.rows.compactMap(\.remainingFraction).contains { abs($0 - route.remaining) < 0.0001 }
+                return card.rows.contains { row in
+                    guard row.kind == .quota || row.kind == .extraQuota,
+                          let remaining = row.remainingFraction else { return false }
+                    return abs(remaining - route.remaining) < 0.0001
+                }
             }
             if let agent {
                 let requests = await agent.count()
@@ -101,8 +138,9 @@ private actor JourneyCredentialAgent: CredentialAgent {
             let confirmation = try XCTUnwrap(controller.requestRevoke(route.scope), route.id + " revoke control")
             let revoked = await controller.confirm(confirmation.id)
             XCTAssertEqual(revoked, .sent, route.id + " revoke was submitted")
-            try await wait(route, "card removed on revocation") {
-                !application.composition.accountMembers.members.contains { $0.rowID == route.tool && !$0.account.windows.isEmpty }
+            try await wait(route, "quota windows removed on revocation") {
+                controller.facts?.scopes.first { $0.scope == route.scope }?.state == .denied
+                    && !application.composition.accountMembers.members.contains { $0.rowID == route.tool && !$0.account.windows.isEmpty }
             }
         } catch {
             await application.composition.stop()

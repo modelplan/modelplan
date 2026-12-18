@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: MIT
+name: Reader journeys
+on:
+  pull_request:
+    paths: ["cli/**", "desktop/native/**", ".github/workflows/reader-journeys.yml"]
+  push:
+    branches: [main]
+    paths: ["cli/**", "desktop/native/**", ".github/workflows/reader-journeys.yml"]
+permissions:
+  contents: read
+jobs:
+  consent-to-quota-card:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: cli/go.mod
+          cache-dependency-path: cli/go.sum
+      - name: Run the native consent-to-card journeys
+        run: desktop/native/tools/ci/run-reader-journeys.sh
