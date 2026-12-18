@@ -372,9 +372,9 @@ test("post-merge report: rows reconcile by workflow path and retired workflows d
   assert.deepEqual(names(P.carryOver([{ ...row("app-smoke", undefined), path: undefined }], [{ ...run, name: "desktop" }])), [], "legacy row without path groups by name");
 });
 
-// D587 WP5: owner Macs run the main train and merge groups only. A pull_request may start a macOS job only on a GitHub-hosted
-// runner (trusted-mac.yml routes macos-15 and, outside the owner route, native-headless to hosted) and the PR gate never waits for an owner Mac.
-test("WP5: every trusted-mac.yml caller a pull_request can start runs hosted; owner-only classes are guarded off pull_request", () => {
+// D587 WP5: owner-only classes stay off PRs. #2130 allows only the scoped native-headless
+// leg to choose an owner Mac, with the authenticated admission gate inside the pinned workflow.
+test("WP5: reachable PR jobs stay hosted except for the scoped native-headless pool route", () => {
   const OWNER_TASKS = new Set(["native", "native-owner-gui", "native-hosted-gui", "gui-probe", "probe", "perf", "u11-native"]);
   const reachable = [];
   for (const f of readdirSync(join(root, ".github/workflows")).filter((n) => n.endsWith(".yml") && n !== "trusted-mac.yml")) {
@@ -387,18 +387,19 @@ test("WP5: every trusted-mac.yml caller a pull_request can start runs hosted; ow
       const os = /^\s+os: (.+)$/m.exec(body)?.[1].trim() ?? "";
       const ifLine = lines.find((l) => /^    if:/.test(l)) ?? "";
       const guarded = ifLine.includes(Hs.PR_SKIP) && !/\|\|\s*[^()]*\}\}$/.test(ifLine.replace(/\([^()]*\)/g, ""));
-      if (OWNER_TASKS.has(task) || os.includes("matrix") || os === "macos-15" || os === "macos-latest" && task !== "native-headless")
+      if (OWNER_TASKS.has(task) || os.includes("matrix") || os.includes("macos-15") || os === "macos-latest" && task !== "native-headless")
         assert.ok(guarded || /workflow_dispatch/.test(ifLine) && !/pull_request/.test(ifLine), `${f} ${key} (${task}, ${os}) may start on pull_request`);
       else reachable.push(`${f}:${key}:${task}:${os}`);
     }
   }
-  // What a PR can start through the pinned workflow is hosted-only: Linux, hosted macos-15 (u4b transport, u6 sequences) and
-  // desktop's native-headless (hosted macos-latest on a pull_request: trusted-mac.yml's owner route needs push/dispatch on main).
+  // The Linux twins remain reachable. Native-headless retains its hosted image and is the only
+  // reachable trusted task that may request the owner Mac on a PR.
   for (const r of reachable) assert.match(r, /:(ubuntu-latest|macos-15|macos-latest)$/, r);
   // D890: u4b transport and u6 sequences no longer start on a pull_request (their Linux twins prove the same task there).
   assert.deepEqual(reachable.filter((r) => /macos-15/.test(r)), [], "no hosted macos-15 leg is left on a pull_request");
   const route = readFileSync(join(root, ".github/workflows/trusted-mac.yml"), "utf8");
-  assert.ok(route.includes("(inputs.task != 'native-headless' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))"), "native-headless is hosted on a pull_request");
+  const prOwnerRoute = /inputs.task == 'native-headless' && github.event_name == 'pull_request' && startsWith\(github.workflow_ref, 'modelplan\/modelplan\/\.github\/workflows\/desktop\.yml@'\) && inputs.fallback_attempt != '' && inputs.fallback_attempt == github.run_attempt/g;
+  assert.equal([...route.matchAll(prOwnerRoute)].length, 1, "only desktop native-headless can request the attempt-bound PR route");
 });
 
 test("WP5: a PR whose only Mac work is hosted is gate-complete without any owner-Mac job; an owner-Mac job on a PR is still required", () => {
