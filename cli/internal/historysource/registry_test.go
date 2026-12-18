@@ -15,7 +15,7 @@ import (
 )
 
 func TestHistorySourceRegistryCoverage(t *testing.T) {
-	body, err := os.ReadFile("../quota/history-sources.registry.json")
+	body, err := os.ReadFile("../quota/testdata/history-sources.registry.json")
 	if err != nil {
 		t.Fatal(err)
 	}
