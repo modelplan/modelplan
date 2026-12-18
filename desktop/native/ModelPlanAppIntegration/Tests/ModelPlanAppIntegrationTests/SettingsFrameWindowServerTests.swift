@@ -4,6 +4,7 @@ import XCTest
 import ModelPlanSettings
 import ModelPlanEngineClient
 import ModelPlanEngineStore
+import ModelPlanShell
 import ModelPlanTEShell
 import ModelPlanWire
 @testable import ModelPlanAppIntegration
@@ -174,6 +175,39 @@ import ModelPlanWire
 }
 
 extension SettingsFrameWindowServerTests {
+    func testP243SubscriptionsKeyShowsThePageAndItsButtonOpensTheManager() async throws {
+        let app = try application()
+        await app.reload()
+        try await app.editor.commit(SettingsB21Edit.language(.english))
+        let presence = PulseDockPresence(currentPolicy: { .accessory }, setPolicy: { _ in }, activate: {})
+        let before = Set(NSApplication.shared.windows.map(\.windowNumber))
+        let preview = try SettingsFramePreview(editor: app.editor, presence: presence)
+        defer { preview.hide() }
+        preview.show(paneID: "about")
+        let window = try XCTUnwrap(NSApp.windows.first { !before.contains($0.windowNumber) && $0.isVisible })
+        let frame = try XCTUnwrap(window.contentView as? TEWindowFrame)
+        var opens = 0
+        preview.onManageSubscriptions = { focus in
+            XCTAssertNil(focus, "the page button opens the manager without picking a subscription")
+            opens += 1
+        }
+
+        let key = try XCTUnwrap(frame.navigationKeys.first { $0.identifier?.rawValue == "section-subs" })
+        key.performClick(nil)
+
+        XCTAssertEqual(opens, 0, "the section key only shows the page")
+        XCTAssertEqual(frame.selectedSection, "section-subs")
+        func buttons(in view: NSView) -> [NSButton] {
+            view.subviews.flatMap { ($0 as? NSButton).map { [$0] } ?? buttons(in: $0) }
+        }
+        frame.layoutSubtreeIfNeeded()
+        let manage = try XCTUnwrap(buttons(in: frame.bodyView).first { $0.title == "Manage Subscriptions…" })
+        manage.performClick(nil)
+
+        XCTAssertEqual(opens, 1)
+        XCTAssertEqual(frame.selectedSection, "section-subs")
+    }
+
     func testPageSelectionFitsTheContentAndLinksKeyboardFocus() async throws {
         let name = "P240Pages-" + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
@@ -192,6 +226,11 @@ extension SettingsFrameWindowServerTests {
         await host.present(origin: .userInitiated)
         let window = try XCTUnwrap(NSApp.windows.first { !before.contains($0.windowNumber) && $0.isVisible })
         let frame = try XCTUnwrap(window.contentView as? TEWindowFrame)
+        for (pane, key) in [("about", "section-about"), ("diagnostics", "section-diag")] {
+            await host.present(paneID: pane, origin: .userInitiated)
+            XCTAssertTrue(window.isVisible)
+            XCTAssertEqual(frame.selectedSection, key)
+        }
         let top = window.frame.maxY
         for id in ["models", "privacy", "appearance", "widget", "notify", "subs", "general"] {
             let key = try XCTUnwrap(frame.navigationKeys.first { $0.identifier?.rawValue == "section-" + id })

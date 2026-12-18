@@ -128,6 +128,10 @@ import ModelPlanTEWindowLayout
                                           manage: { [weak self] focus in self?.onManageSubscriptions?(focus) })
         case "section-models":
             page = TEModelsSection(editor: editor, finish: frame.finish)
+        case "section-diag":
+            page = TEDiagnosticsSection(editor: editor, finish: frame.finish)
+        case "section-about":
+            page = TEAboutSection(editor: editor, finish: frame.finish)
         case "section-privacy":
             page = TEPrivacySection(editor: editor, finish: frame.finish, measureCache: { EngineAppCache.currentAppSize() })
         default:
@@ -153,7 +157,11 @@ import ModelPlanTEWindowLayout
         }
     }
 
-    func show() {
+    func show(paneID: String? = nil) {
+        if let paneID, let key = Self.sections.first(where: { $0.value == paneID })?.key {
+            frame.selectSection(key)
+            select(key)
+        }
         window.orderFront(nil)
         presence.track(window)
         presence.apply()
