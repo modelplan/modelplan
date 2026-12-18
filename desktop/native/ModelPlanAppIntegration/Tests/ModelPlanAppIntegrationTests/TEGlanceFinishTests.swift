@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: MIT
+import AppKit
+import XCTest
+import ModelPlanCockpitWeb
+import ModelPlanSettings
+@testable import ModelPlanAppIntegration
+
+/// Glance's finish follows the TE appearance setting by the same rule as the widget and the Deck (day silver, night
+/// black, system follows macOS), and an open Glance takes a change at once (P2 Glance finish).
+@MainActor final class TEGlanceFinishTests: XCTestCase {
+    private func preferences(_ appearance: SettingsTheme, skin: SettingsSkin = .graphite) -> SettingsPreferences {
+        var value = SettingsPreferences()
+        value.te.appearance = appearance
+        value.skin = skin
+        return value
+    }
+
+    func testDayIsSilverAndNightIsBlackOnLightAndDarkMacOS() {
+        for systemDark in [false, true] {
+            XCTAssertEqual(TEAppearanceRule.glanceFinish(preferences(.day), systemIsDark: systemDark), .silver,
+                           "day is silver, dark macOS \(systemDark)")
+            XCTAssertEqual(TEAppearanceRule.glanceFinish(preferences(.night), systemIsDark: systemDark), .black,
+                           "night is black, dark macOS \(systemDark)")
+        }
+    }
+    func testSystemFollowsMacOS() {
+        XCTAssertEqual(TEAppearanceRule.glanceFinish(preferences(.system), systemIsDark: false), .silver)
+        XCTAssertEqual(TEAppearanceRule.glanceFinish(preferences(.system), systemIsDark: true), .black)
+        XCTAssertEqual(TEAppearanceRule.glanceFinish(nil, systemIsDark: true), .black, "no settings yet follows macOS")
+        XCTAssertEqual(TEAppearanceRule.glanceFinish(nil, systemIsDark: false), .silver)
+    }
+    /// The signed beta.5 fault: dark macOS with the TE appearance on day drew a black Glance beside a silver Deck.
+    func testDayOnDarkMacOSIsSilverEvenWithTheSettingsSkinOnBlack() {
+        XCTAssertEqual(TEAppearanceRule.glanceFinish(preferences(.day), systemIsDark: true), .silver)
+        for skin in [SettingsSkin.teBlack, .teSilver, .teSystem, .graphite, .grey] {
+            XCTAssertEqual(TEAppearanceRule.glanceFinish(preferences(.day, skin: skin), systemIsDark: true), .silver,
+                           "the Deck ignores the settings skin \(skin); so does Glance")
+            XCTAssertEqual(TEAppearanceRule.glanceFinish(preferences(.night, skin: skin), systemIsDark: false), .black)
+        }
+    }
+    /// The widget's rule is this one: its `isDark` answers day, night and system the same way for both macOS looks.
+    func testTheWidgetAndGlanceShareOneRule() {
+        for appearance in SettingsTheme.allCases {
+            for systemDark in [false, true] {
+                let finish = TEAppearanceRule.glanceFinish(preferences(appearance), systemIsDark: systemDark)
+                XCTAssertEqual(finish == .black, TEAppearanceRule.isDark(appearance, systemIsDark: systemDark), "\(appearance) \(systemDark)")
+            }
+        }
+        XCTAssertTrue(TEAppearanceRule.systemIsDark(NSAppearance(named: .darkAqua)!))
+        XCTAssertFalse(TEAppearanceRule.systemIsDark(NSAppearance(named: .aqua)!))
+    }
+
+    // MARK: an open Glance
+
+    private final class Setting { var preferences: SettingsPreferences?; var systemDark = false }
+    private var systemChanged: (@MainActor () -> Void)?
+
+    private func openGlance(_ setting: Setting) -> TEGlanceWindow {
+        var environment = TEGlanceWindow.Environment()
+        environment.reduceMotion = { true }
+        environment.anchor = { _, _ in CGRect(x: 1200, y: 958, width: 28, height: 24) }
+        environment.visibleFrame = { _ in CGRect(x: 0, y: 0, width: 1512, height: 958) }
+        environment.finish = { TEAppearanceRule.glanceFinish(setting.preferences, systemIsDark: setting.systemDark) }
+        environment.observeSystemAppearance = { [weak self] changed in self?.systemChanged = changed; return NSObject() }
+        let glance = TEGlanceWindow(environment: environment)
+        glance.show(origin: .mark, offersDeck: false, display: nil)
+        return glance
+    }
+
+    func testAnOpenGlanceTakesAChangedAppearanceSetting() {
+        let setting = Setting()
+        setting.preferences = preferences(.day); setting.systemDark = true
+        let glance = openGlance(setting)
+        XCTAssertEqual(glance.body.finish, .silver, "opens silver: day on dark macOS")
+        setting.preferences = preferences(.night)
+        glance.refreshFinish()
+        XCTAssertEqual(glance.body.finish, .black, "the setting changed while open")
+        setting.preferences = preferences(.day)
+        glance.refreshFinish()
+        XCTAssertEqual(glance.body.finish, .silver)
+        glance.handOffToDeck()
+    }
+    func testAnOpenGlanceOnSystemFollowsMacOSSwitching() throws {
+        let setting = Setting()
+        setting.preferences = preferences(.system)
+        let glance = openGlance(setting)
+        XCTAssertEqual(glance.body.finish, .silver)
+        let changed = try XCTUnwrap(systemChanged, "an open Glance watches the system appearance")
+        setting.systemDark = true
+        changed()
+        XCTAssertEqual(glance.body.finish, .black, "macOS went dark while open")
+        setting.systemDark = false
+        changed()
+        XCTAssertEqual(glance.body.finish, .silver)
+        glance.handOffToDeck()
+    }
+    func testADayGlanceDoesNotFollowMacOSSwitching() throws {
+        let setting = Setting()
+        setting.preferences = preferences(.day)
+        let glance = openGlance(setting)
+        let changed = try XCTUnwrap(systemChanged)
+        setting.systemDark = true
+        changed()
+        XCTAssertEqual(glance.body.finish, .silver, "day stays silver whatever macOS does")
+        glance.handOffToDeck()
+    }
+    func testAHiddenGlanceReadsItsFinishWhenItOpens() {
+        let setting = Setting()
+        setting.preferences = preferences(.night)
+        let glance = openGlance(setting)
+        glance.handOffToDeck()
+        setting.preferences = preferences(.day)
+        glance.refreshFinish()
+        XCTAssertEqual(glance.body.finish, .black, "a hidden Glance is not redrawn")
+        glance.show(origin: .mark, offersDeck: false, display: nil)
+        XCTAssertEqual(glance.body.finish, .silver, "it reads the setting when it opens")
+        glance.handOffToDeck()
+    }
+
+    // MARK: the page under the plate
+
+    /// The Glance page takes its theme from the plate's finish, so its wordmark, logo and keys are the plate's silver or black.
+    func testThePageThemeIsThePlateFinishForEverySettingOnLightAndDarkMacOS() {
+        for appearance in SettingsTheme.allCases {
+            for systemDark in [false, true] {
+                let finish = TEAppearanceRule.glanceFinish(preferences(appearance), systemIsDark: systemDark)
+                XCTAssertEqual(TEAppearanceRule.glanceTheme(appearance, systemIsDark: systemDark), finish == .black ? .night : .day,
+                               "\(appearance) \(systemDark)")
+            }
+        }
+        XCTAssertEqual(TEAppearanceRule.glanceTheme(.day, systemIsDark: true), .day, "the signed beta.5 fault: day on dark macOS, black page on a silver plate")
+        XCTAssertEqual(TEAppearanceRule.glanceTheme(.night, systemIsDark: false), .night)
+    }
+
+    private func makeOwner(_ appearance: SettingsTheme) async throws -> (CockpitConsoleOwner, SettingsStore) {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-glance-finish-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: root.appendingPathComponent("settings"), preferredLanguages: ["en"])
+        try await store.update { $0.te.appearance = appearance }
+        let owner = CockpitConsoleOwner(bundle: root.appendingPathComponent("package"), settingsStore: store)
+        owner.adoptAppearance(await store.snapshot(), applied: nil)
+        return (owner, store)
+    }
+
+    /// The app's answer for the page (what the coordinator reads at every send) equals the plate's finish: day, night and
+    /// system, on a light and a dark macOS, at load and after a settings change, whatever the Deck's own theme is.
+    func testTheAppAnswersThePageWithThePlateFinishAtLoadAndAfterASettingsChange() async throws {
+        for appearance in SettingsTheme.allCases {
+            let (owner, store) = try await makeOwner(appearance)
+            for systemDark in [false, true] {
+                owner.systemIsDark = { systemDark }
+                let finish = TEAppearanceRule.glanceFinish(preferences(appearance), systemIsDark: systemDark)
+                XCTAssertEqual(owner.glanceTheme(), finish == .black ? .night : .day, "load: \(appearance) \(systemDark)")
+            }
+            for next in SettingsTheme.allCases {
+                try await store.update { $0.te.appearance = next }
+                owner.adoptAppearance(await store.snapshot(), applied: nil)
+                for systemDark in [false, true] {
+                    owner.systemIsDark = { systemDark }
+                    let finish = TEAppearanceRule.glanceFinish(preferences(next), systemIsDark: systemDark)
+                    XCTAssertEqual(owner.glanceTheme(), finish == .black ? .night : .day, "after a change to \(next): \(systemDark)")
+                }
+            }
+        }
+    }
+    /// Day on a dark Mac: the Deck's theme is pinned to night in v1 (`CockpitDayPolicy`), the Glance page is day, and only
+    /// the theme differs.
+    func testDayOnDarkMacOSGivesTheGlancePageDayWhileTheDeckThemeStaysNight() async throws {
+        let (owner, _) = try await makeOwner(.day)
+        owner.systemIsDark = { true }
+        XCTAssertEqual(owner.appearance.theme, .night, "v1 pins the Deck page to night")
+        XCTAssertEqual(owner.glanceTheme(), .day)
+        XCTAssertEqual(owner.appearance.withTheme(owner.appearance.theme), owner.appearance, "withTheme keeps every other field")
+    }
+    /// macOS switching while the setting is System is read when asked, never cached.
+    func testSystemFollowsMacOSSwitchingForThePage() async throws {
+        let (owner, _) = try await makeOwner(.system)
+        owner.systemIsDark = { false }
+        XCTAssertEqual(owner.glanceTheme(), .day)
+        owner.systemIsDark = { true }
+        XCTAssertEqual(owner.glanceTheme(), .night)
+    }
+
+    @MainActor private final class FinishContent: TEGlanceContent {
+        var view: NSView?
+        var onViewChanged: (() -> Void)?
+        var takesEscape = false
+        var route: ((TEEntry) -> Void)?
+        var enabled = true
+        var finishChanges = 0
+        func willShow(offersDeck: Bool, ready: @escaping @MainActor () -> Void) { ready() }
+        func didHide() {}
+        func finishDidChange() { finishChanges += 1 }
+    }
+    /// An open Glance tells its page each time it reads the finish again (a setting, or macOS switching), and a hidden one
+    /// tells nothing (the page reads the plate when it is shown).
+    func testAnOpenGlanceTellsItsPageWhenTheFinishIsReadAgain() throws {
+        let setting = Setting()
+        setting.preferences = preferences(.system)
+        let glance = openGlance(setting)
+        let content = FinishContent()
+        glance.content = content
+        glance.refreshFinish()
+        XCTAssertEqual(content.finishChanges, 1, "a settings change")
+        setting.systemDark = true
+        try XCTUnwrap(systemChanged)()
+        XCTAssertEqual(content.finishChanges, 2, "macOS switched while open")
+        glance.handOffToDeck()
+        glance.refreshFinish()
+        XCTAssertEqual(content.finishChanges, 2, "a hidden Glance is not redrawn")
+    }
+}

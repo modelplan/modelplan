@@ -15,6 +15,7 @@
 #   statuses: write, which runs no repository code. It reads and posts with a short-lived modelplan-gates App token
 #   (environment merge-gates, main only), falling back to github.token if minting fails.
 # Build seed: written only by a nightly or owner-dispatched seed of main on the owner pool, read-only for PR jobs.
+# With the repository variable MAC_CI_SEED_SLOTS=on the `seed` job renews each runner's own seed (docs/mac-ci.md).
 #
 # The PR trigger chooses a pool before queueing. Owner dispatches default to the owner pool.
 # An owner dispatch can override the pool. Hosted builds are cold and never use or publish a seed.
@@ -52,9 +53,10 @@ on:
         default: owner
 permissions:
   contents: read
-# Both pools share a group by head. A confirmed overflow cancellation frees its slot. Seeds use their own group.
+# Both pools share a group by head. A confirmed overflow cancellation frees its slot. Seeds use their own group; per-slot
+# seeds are grouped by job instead, so one runner's waiting renewal never holds back the other's.
 concurrency:
-  group: mac-compile-${{ github.event_name == 'schedule' && 'seed' || github.event_name == 'workflow_dispatch' && (inputs.seed && 'seed' || (inputs.pr && inputs.sha && format('head-{0}', inputs.sha))) || (github.event.workflow_run.head_sha && format('head-{0}', github.event.workflow_run.head_sha)) || github.run_id }}
+  group: mac-compile-${{ github.event_name == 'schedule' && (vars.MAC_CI_SEED_SLOTS == 'on' && github.run_id || 'seed') || github.event_name == 'workflow_dispatch' && (inputs.seed && (vars.MAC_CI_SEED_SLOTS == 'on' && github.run_id || 'seed') || (inputs.pr && inputs.sha && format('head-{0}', inputs.sha))) || (github.event.workflow_run.head_sha && format('head-{0}', github.event.workflow_run.head_sha)) || github.run_id }}
   cancel-in-progress: false
 
 jobs:
@@ -73,7 +75,9 @@ jobs:
       seed: ${{ steps.pr.outputs.seed }}
       already_done: ${{ steps.result.outputs.already_done }}
       pool: ${{ steps.pick.outputs.pool || steps.pr.outputs.pool }}
-      run: ${{ steps.plan.outputs.run }}
+      # Per-slot seeds run in the `seed` job, never in `compile`.
+      run: ${{ steps.seed.outputs.slots != '' && 'false' || steps.plan.outputs.run }}
+      seed_slots: ${{ steps.seed.outputs.slots }}
       plan: ${{ steps.plan.outputs.plan }}
     steps:
       - id: pr
@@ -132,6 +136,7 @@ jobs:
         if: steps.pr.outputs.seed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          SEED_SLOTS: ${{ vars.MAC_CI_SEED_SLOTS == 'on' }}
         run: node scripts/mac-compile/seed-renew.mjs plan
       - id: result
         if: steps.pr.outputs.seed != 'true'
@@ -227,6 +232,60 @@ jobs:
             exec node "$script/seed-renew.mjs" build bash "$script/run.sh" "$RUNNER_TEMP/mac-compile-plan.tsv" "$root" "$SHA"
           fi
           exec bash "$script/run.sh" "$RUNNER_TEMP/mac-compile-plan.tsv" "$root" "$SHA"
+
+  # One leg per compile runner, each on that runner's own slot label. A leg whose slot is current does nothing.
+  seed:
+    needs: plan
+    if: ${{ needs.plan.outputs.seed_slots != '' && needs.plan.outputs.seed_slots != '[]' && needs.plan.outputs.plan != '' && github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && github.actor_id == '11829005') || (github.event_name == 'schedule' && github.workflow_ref == 'modelplan/modelplan/.github/workflows/mac-compile.yml@refs/heads/main' && github.event.schedule == '17 8 * * *')) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        slot: [modelplan-compile-slot-1, modelplan-compile-slot-2]
+    concurrency:
+      group: mac-compile-seed-${{ matrix.slot }}
+      cancel-in-progress: false
+    runs-on: [self-hosted, macOS, ARM64, modelplan-compile, "${{ matrix.slot }}"]
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: contains(fromJSON(needs.plan.outputs.seed_slots), matrix.slot)
+        with:
+          node-version: 22
+      - name: Check out main's runner script
+        if: contains(fromJSON(needs.plan.outputs.seed_slots), matrix.slot)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          path: .mac-compile-main
+          sparse-checkout: scripts/mac-compile
+          persist-credentials: false
+      - name: Check out the build commit
+        if: contains(fromJSON(needs.plan.outputs.seed_slots), matrix.slot)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          path: pr
+          persist-credentials: false
+      - name: Renew this runner's seed
+        if: contains(fromJSON(needs.plan.outputs.seed_slots), matrix.slot)
+        working-directory: pr
+        env:
+          SHA: ${{ needs.plan.outputs.sha }}
+          PLAN: ${{ needs.plan.outputs.plan }}
+          GH_TOKEN: ${{ github.token }}
+          SEED_WRITE: "1"
+          PACKAGE_MINUTES: "45"
+        run: |
+          set -eu
+          [ "$(git rev-parse HEAD)" = "$SHA" ] || { echo "::error::checked out $(git rev-parse HEAD), expected $SHA"; exit 1; }
+          export SEED_ROOT=$HOME/mac-compile-seed/${RUNNER_NAME:-runner}
+          printf '%s\n' "$PLAN" > "$RUNNER_TEMP/mac-compile-plan.tsv"
+          swift --version
+          script="$GITHUB_WORKSPACE/.mac-compile-main/scripts/mac-compile"
+          exec node "$script/seed-renew.mjs" build bash "$script/run.sh" "$RUNNER_TEMP/mac-compile-plan.tsv" "$RUNNER_TEMP/mac-compile" "$SHA"
 
   # Same steps as the owner pool, with a cold build on GitHub-hosted macOS.
   compile-hosted:

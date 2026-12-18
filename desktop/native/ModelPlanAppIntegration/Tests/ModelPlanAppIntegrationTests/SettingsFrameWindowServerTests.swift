@@ -126,6 +126,51 @@ import ModelPlanWire
         XCTAssertEqual(second.title, "Settings")
         XCTAssertEqual((second.contentView as? TEWindowFrame)?.finish, .black)
     }
+
+    /// #2007: rebuilding the frame for new inputs keeps the place the user moved it to.
+    func testRebuiltFrameKeepsThePlaceTheUserMovedItTo() async throws {
+        let name = "P239Placement-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set(true, forKey: "ModelPlanInternalTEWindowFrame")
+        let app = try application()
+        let host = SettingsWindowHost(application: app, canPresent: { true }, environment: { .init() }, internalDefaults: defaults)
+        defer { host.suspend() }
+        await app.reload()
+        try await app.editor.commit(SettingsB21Edit.language(.chinese))
+
+        var seen = Set(NSApp.windows.map(\.windowNumber))
+        func presentNewFrame() async throws -> NSWindow {
+            await host.present(origin: .userInitiated)
+            let window = try XCTUnwrap(NSApp.windows.first { !seen.contains($0.windowNumber) && $0.isVisible })
+            seen.insert(window.windowNumber)
+            return window
+        }
+
+        let first = try await presentNewFrame()
+        let visible = try XCTUnwrap(first.screen ?? NSScreen.main).visibleFrame
+        first.setFrameOrigin(NSPoint(x: visible.minX + 20, y: visible.minY + 30))
+        let chosen = first.frame.origin
+        first.close()
+
+        await host.present(origin: .userInitiated)
+        XCTAssertTrue(first.isVisible, "unchanged inputs reopen the same window")
+        XCTAssertEqual(first.frame.origin, chosen)
+        first.close()
+
+        try await app.editor.commit(SettingsB21Edit.language(.english))
+        let second = try await presentNewFrame()
+        XCTAssertEqual(second.title, "Settings")
+        XCTAssertEqual(second.frame.origin, chosen)
+
+        // A place on no display (it was unplugged) is not carried over.
+        second.close()
+        let farRight = NSScreen.screens.map(\.frame.maxX).max() ?? 0
+        second.setFrameOrigin(NSPoint(x: farRight + 2000, y: visible.minY + 30))
+        try await app.editor.commit(TESurfaceEdit.appearance(.night))
+        let third = try await presentNewFrame()
+        XCTAssertTrue(NSScreen.screens.contains { $0.visibleFrame.intersects(third.frame) })
+    }
 }
 
 extension SettingsFrameWindowServerTests {

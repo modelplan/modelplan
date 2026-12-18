@@ -6,6 +6,166 @@ Releases of the `modelplan` CLI and the plugins in this repository. Binaries are
 
 These ship with the next CLI release; its pin PR gives them a version heading.
 
+## CLI v0.5.92 (2026-12-17)
+
+- Copilot local usage history now counts distinct service requests separately when they share a response ID, preserving their call and token totals.
+
+- The keys, knob and lever of the Deck answer a trackpad or mouse press again on a Mac that has been running for a long time.
+
+- When the first automatic quota read fails and the saved reading has nothing to show, the cause now appears at once instead of an empty row.
+
+- The quota gap panel no longer counts a window that resets before the gap ends as proof of coverage on its own, and no longer rules a subscription out for a window that resets before the gap starts.
+
+- The top key of Glance now shows its mark before the word, as in the design, and says Expand in both states: a window with a small window inside when the Full Panel is closed, a window with a title bar when the Full Panel is open elsewhere. The trailing arrow is gone.
+
+- The Glance panel now takes its silver or black finish from the TE appearance setting, the same rule as the Deck and the widget, so day on a dark-mode Mac no longer draws a black Glance beside a silver Deck; an open Glance follows a change of the setting, or of macOS with "system", at once, and its Chinese "to full panel" key keeps room at both edges.
+
+- The Glance page now takes the same silver or black finish as its plate: with the TE appearance on Day on a dark Mac, or when macOS switches between light and dark while Glance is open on System, the wordmark, logo and keys no longer stay on the other finish.
+
+- Automatic remote quota reads resume on their normal schedule after a quick network reconnect.
+
+- Recover OpenCode requests that older readers skipped in favor of Claude when Claude local history is no longer allowed and OpenCode history is still enabled.
+
+- Weekly quota notices also report when the recent pace would use up the window more than a day before reset and the last three hours were faster than the pace needed to last. The first qualifying pace warning is shared across the prompt hook and status line for each weekly cycle.
+
+- ZCode requests that name a custom provider stay separate from verified GLM subscription usage.
+
+- Windows now list short first on every surface: for ZCode / GLM the Quota page, the time strip, Glance, the widget and the menus show 5 hours, week, MCP instead of MCP, 5 hours, week, and for every tool the plan-wide windows come before the per-model ones, ordered session, day, week, month, then other limits.
+
+- The Mac app, the Claude Code and Codex plugins and the Skill now use CLI v0.5.92.
+
+## CLI v0.5.91 (2026-12-17)
+
+- After midnight or a change of time zone, the cockpit no longer shows a kept reply's usage, model ranking and current effort under Today until the new day's numbers arrive.
+
+- A usage total is shown as not reported when part of its range is no longer on this device, instead of as a complete number. An interrupted first ZCode or GLM read names its cause instead of "not read". The Codex plugin no longer drops what other ModelPlan clients on this device recorded for other sources when it repairs the shared cache.
+
+- The cockpit's quota readings and its reminders now always describe the same moment, and a reminder that ends while an update is still on its way is no longer shown.
+
+- ZCode activity lights a subscription only when the main model uses the same Z.ai or BigModel storefront.
+
+- ZCode's widget ring and cockpit running line now light while ZCode works when ZCode is signed in by QR code, not only with a configured key, and ZCode sessions now appear under the ZCode subscription's Destinations view. ZCode's activity is read from the last 2 MiB of its log, follows turns without a session id, and is attributed only while ZCode's main model points at a Z.ai or BigModel endpoint. The local usage ledgers move to schema 3, so a CLI or app engine up to v0.5.89 on the same Mac stops reading and updating them until it is upgraded. ZCode sessions recorded before this version stay outside the subscription view.
+
+- A session or project whose recorded token total is larger than the part that could be priced now shows as partly priced instead of fully priced.
+
+- After an upgrade, ZCode sessions and projects now get the same verified regional prices as the day totals instead of staying unpriced.
+
+- A new Claude sign-in now lets the next usage read go out at the five-minute floor instead of waiting out the ten-minute pace left by the earlier failure.
+
+- Reset-confirmation checks now stay at the 3-minute pace through the day after a date-only reset announcement ends, instead of slowing to 10 minutes a day early.
+
+- The TE Usage page now says "Prices may be out of date" next to its estimated cost when the price list behind it is stale, instead of showing the estimate as if it were current.
+
+- A ZCode / GLM reader that was asked to refresh but could not read now reports why in the diagnostics, instead of "not read", without overwriting a reading another refresh completed meanwhile; plain `modelplan doctor readers` also shows the time until the next retry.
+
+- The quota line the plugins put into an agent's context is now silent while a window lasts to its reset (also at 2% left) and while its pace is unknown. Only when the current pace uses a window up before the reset, or it is already used up, it states the facts: when it runs out and when it resets, with no percentage left and no advice, step, cheaper model or other plan. The lead sentence of the subagent spawn warning, the task-start brief's "do not hold back", and the level line at session start are gone. Commands you run and the status line are unchanged.
+
+- Quota notices no longer fire on every working-hours peak (D889). The weekly window is named only when its used share is at least twice the even share of the days begun since the reset, or when 15% or less is left with more than a day to go; the 5-hour window only when half is used and the recent rate runs it out at least an hour before its reset; a used-up window is still named. Each notice goes out at most once per window cycle to you and once per session to the agent, in the same objective wording (used, days begun, expected run-out time). `modelplan quota` no longer says "on track" while the pace is unknown or the window would not last at the average pace so far; it states that instead.
+
+- ZCode and GLM quota cards can retry from an unavailable reading and show why a refresh failed or is waiting. Diagnostics identify the selected source, whether the request was sent, and its result. The last usable reading for the same account stays visible through temporary failures.
+
+- An owed erase now waits a short, bounded time for the quota-history and ledger locks instead of giving up at the first contention, so a retried cleanup no longer loses to the engine's own writers.
+
+- The CLI and the Codex plugin read a client publication sent in the smaller record-packed form (schemaVersion 2) as well as the current form, so they keep working when the published data switches to it.
+
+- Fix TE model rankings for mixed sessions, clear outdated usage totals at local midnight, and count only measured subscriptions in usage shares.
+
+- Clicking the Quota Bar while the Full Panel is open now always keeps the same panel. Right after launch, with Reduce Motion on, or on a busy Mac, that click could replace the panel with a new one or leave none open.
+
+- Keep the TE perf numbers in the WP-17 report: Glance and Deck open/close, widget redraw (4 ms budget) and TE Deck idle CPU, listed as not measured until their writers land.
+
+- Keep Kiro's Credits and Agentic requests rows distinct when the CLI gives them identical, changed or missing display names.
+
+- Internal CI only: the legacy e2e journey workflow is removed, the frozen Rocket widget report no longer runs on pull requests (manual dispatch only), and the performance report no longer lists the 3D porthole items.
+
+- The Deck's Close key, Command-W and the Glance's Esc and Command-W now close the window while the engine restarts; before, a Close pressed on the restart waiting state could fade the page and leave the window open.
+
+- A usage reading thrown away because consent or the saved key changed while it was in flight no longer holds back the next read: it goes at once, once per five-minute floor.
+
+- Forget and consent cleanup now take the manual-key lock while they filter the cached readings, so a concurrent key save or remove cannot write an erased reading back.
+
+- The TE effort knob uses the engine's scoped comparison, including same-source ability changes when the published chart uses a different scale.
+
+- The TE Deck effort knob follows a turn at the rim or a vertical drag at its centre. Escape cancels an active drag or interrupts the needle as it settles after release.
+
+- The effort knob no longer locks when no session ran a model within the last day. A model's current effort is now that of its newest recorded request, whatever its age and however many sessions came after it, and a model that only has a running session gets one too. When nothing recorded tells the effort, the knob turns from the recommended effort and says so, without marking any effort as current. Withdrawing, forgetting or clearing a source removes this record with the rest of its history.
+
+- Keyboard help takes focus on the native Deck, and the controls behind open overlays stay quiet. Leaving a reminder returns focus to the Alerts key. A held knob comparison now releases when the Deck closes, even if you reopen it during the fade. A close requested while the Deck clears now cancels a pending reopen.
+
+- A Claude agent request run through OpenCode now stays in the OpenCode totals while the Claude local history is not allowed, and the hourly cost no longer charges one request to two hours in time zones with a fractional offset.
+
+- OpenCode usage previously deferred to Claude is restored after Claude history is turned off or cleared, provided the OpenCode history still allows those requests.
+
+- With project labels turned off, ModelPlan no longer reads ZCode session titles from ZCode's database, and the ZCode price backfill and history import no longer read session folders or projects at all.
+
+- The Mac app keeps a beta update enrollment when you save other settings on a beta build, so a later stable install from the beta feed keeps offering betas. A settings file that can no longer be read (damaged, or written by a newer version) no longer sends an existing installation back into first run: ModelPlan keeps the original file beside it, restores and saves the defaults, and says so once. If the settings folder cannot be opened at launch, ModelPlan now explains why and offers Retry or Quit instead of exiting without a window.
+
+- The app resumes automatically when the connected engine returns consent and current readings after a temporary startup request failure.
+
+- Fix a crash on other Macs when a packaged app lacks one of its resource bundles.
+
+- Add the sound and haptics feedback layer of the native TE shell: haptics only on knob detents, the knob end stop and the lever seat, sound off by default and silent until samples are bundled.
+
+- The Full Panel draws its machine natively by default. If an app copy cannot draw it, the panel keeps the web drawing and the diagnostics log says why.
+
+- The Full Panel says when quota readings are out of date and explains that they update after the next successful read.
+
+- After the Mac wakes, readings wait 10 seconds and then update once instead of one by one, and a network loss shorter than 10 seconds is ignored. A single failed automatic refresh no longer shows an error while the last reading is still there; a second failure in a row does. An expired sign-in, a refused permission and a refresh you start yourself still show at once.
+
+- The TE menu bar dot now follows the unread reminders the engine keeps, and goes out as soon as the engine reports them read or expired.
+
+- The TE menu bar item shows unread reminders and offers the full panel, Glance, the quota bar toggle, position reset, keyboard help, and feedback. A pending app update appears at the top of the menu.
+
+- The TE Settings window groups controls under General, Appearance, Quota Bar, Models, and Data & Privacy, with existing preferences preserved.
+
+- Use Full Panel, Glance and Quota Bar throughout the desktop interface and refresh the consent, removal, cache, diagnostics, crash recovery and legacy app dialogs in English and Chinese.
+
+- Dragging the TE Deck time strip keeps the arrow keys on the strip. Scrolling up or swiping right advances the preview time. The time strip keeps a preview for one minute, rounds free scrubs to the range's time grid, and widens when you pause at its right edge and push farther. Glance keeps a read-only seven-day strip. Deck view keys switch on press, and clockwise turns on either side of the knob preview higher efforts.
+
+- Opening the Full Panel while all readers are off, or before any tool is allowed, no longer shows "The Full Panel can't open right now". The panel stays open and empty, and fills by itself once a tool is allowed.
+
+- The Mac app, the Claude Code and Codex plugins and the Skill now use CLI v0.5.91.
+
+- The engine now states, per quota window and per balance, until when a last reading may be shown and when the next change is due (windowDeadlinesV1), so the app no longer has to judge retention itself.
+
+- A quota read stopped by a consent change before dispatch gives back its cooldowns. The quota view states the cycle-average outlook and labels short-term run-out estimates with their recent-rate basis.
+
+- Replacing a saved quota key preserves OpenCode Go's requested retry wait. A corrected key can retry after an authentication failure even if an unrelated consent change discarded the reading.
+
+- Stop the Rocket cockpit from showing yesterday's tokens and generation speed under Today after local midnight.
+
+- Rows subscriptions now keep quota rows, unread reminders, and reset events together when a cockpit query refreshes the view.
+
+- A 7-day or 30-day usage range is no longer labelled measured when the live history was size-trimmed and the imported history ends before the first retained day, so days missing from both are now shown as partial.
+
+- The CLI now follows your proxy: `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY` in either case, and on macOS the system proxy, so an app opened from Finder can reach the network through one. Automatic proxy files (PAC) are not supported yet, and `modelplan sync` and `doctor` now say so in plain words. A malformed proxy setting now fails with a clear reason instead of silently connecting directly. Saved sync errors are now fixed categories, so they can never hold a proxy address or password. Tools ModelPlan starts to read quota (Codex, Copilot, Kiro, Amp) get the same system proxy when no proxy variable is set. Child probes get no proxy export when the system uses PAC or excludes simple hostnames, which a variable cannot express.
+
+- The TE Deck keeps new alerts unread while the Alerts list is open, switches subscription banks on press, and lets the tour demonstrate controls before restoring your view. Projects rows now truncate long labels, and the Deck handles held knob comparisons, key repeats and reduced motion more consistently. Long catalogue names stay within their TE columns and offer the full text on hover.
+
+- Official beta and owner-test builds open Glance from the menu bar. The TE widget gains the D24 drag strip, ringless rocket key and sliding quota card. Deck subscription keys use a single breathing activity and selection lamp. Glance shows each subscription’s tightest quota window and usage for the Deck’s range, followed by the next quota event and a compact time strip. Click a row or press 1–4 to open its subscription in the Deck. Activity indicators stay in phase across Deck, Glance and the widget.
+
+- Fit the Quota page row names and the English extra-model reset line, shorten the Glance line for an unidentified quota source, and hide the Models legend when nothing is drawn.
+
+- The TE web screen now draws its text with the prototype's own smoothing and sizes: lighter text, an 11 pt title, a grey "used up" reading with the recovery time in white, aligned baselines, 14-box brand marks, brighter unlit bar cells, and the signed title line, soft light and time band positions.
+
+- The Models page keeps current-tier comparison markers tied to published metrics and fits the selected model name inside the flat chart, with the full name available to assistive technology.
+
+- The Full Panel keeps subscription quota visible beside exhausted model-specific limits, describes failed reads and measured-zero usage, and opens the detected subscription's disclosure from the first-run screen.
+
+- An exhausted subscription with a past or unknown reset stays unavailable on the TE quota timeline until a new reading establishes recovery.
+
+- The ringed ModelPlan logo now draws the complete upper-right orbit in Deck and Glance.
+
+- The TE web Deck keeps a key press that spans a repaint, ends a knob drag when its subscription changes, and turns a page without wiping the glass. The Models 3D view sets a rocket on each model's pole, a Models page with no subscription says so, an output figure on the Quota page reads "12.3 M output", and the Deck and Glance headers draw the ringed logo from the library.
+
+- The TE web Deck keeps a lane on the 30-day time tape for a selected subscription that has only a 5-hour window, instead of drawing nothing.
+
+- Add an opt-in merge review rule that accepts a clean Codex connector review of the current commit, requires both Codex and macrevb review for high-risk pull requests, and resolves outdated Codex threads after a clean re-review.
+
+- ZCode no longer shows "timed out" in the panel, the widget and doctor for a sign-in that was not read yet, after an interrupted read with the provider file's key.
+
+- ZCode reader diagnostics omit the retry countdown while an expired login holds automatic reads.
+
 ## CLI v0.5.89 (2026-12-13)
 
 - Restore quota widget slots for previously read subscriptions when their readings are unavailable, and keep the English consent sheet's scope names alongside the concrete read locations.

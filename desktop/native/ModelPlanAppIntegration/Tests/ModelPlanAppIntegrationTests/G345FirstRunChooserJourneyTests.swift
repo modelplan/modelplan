@@ -639,7 +639,10 @@ private actor G345Engine: EngineClient {
             XCTAssertLessThan(login.maxX, done.minX)
             XCTAssertLessThan(abs(login.midY - done.midY), 40, "login and Done share the footer row")
             // The three former small-print paragraphs are one; the session-file sentence lives in Data & Privacy.
-            XCTAssertEqual(try text("scope.firstRun.import", in: window), FirstRunCopy.smallPrint.value(locale.hasPrefix("zh") ? .chinese : .english))
+            // The engine says what happens after Done; the app adds where to change it.
+            let after = try XCTUnwrap(app.scopeConsentEntry.controller.facts?.firstRunUsage?.afterDone)
+            let smallPrint = locale.hasPrefix("zh") ? after.zh + " · " + FirstRunCopy.smallPrint.value(.chinese) : after.en + " " + FirstRunCopy.smallPrint.value(.english)
+            XCTAssertEqual(try text("scope.firstRun.import", in: window), smallPrint)
             let all = views(try XCTUnwrap(window.contentView)).compactMap { ($0 as? NSTextField)?.stringValue }
             XCTAssertFalse(all.contains { $0.contains("Local session files") || $0.contains("读取本地会话文件") })
             XCTAssertFalse(all.contains { $0.hasPrefix("Choose which tools") || $0.hasPrefix("选择要读取的工具") })

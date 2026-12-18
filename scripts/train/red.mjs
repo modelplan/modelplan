@@ -17,8 +17,8 @@
 //      attribution is recomputed from GitHub on every pass. With TRAIN_REVERT=on a proved culprit without a recorded
 //      revert PR is emitted as a revert plan on every pass (macrevb-1544-5); scripts/train/revert.mjs re-verifies it and is
 //      idempotent: it finds and records an existing revert PR (by its branch) instead of opening another.
-//   5. A rerun can replace the pending train of a newer commit (one concurrency group): when no train is queued or
-//      running and main's head has none, one train is dispatched on main.
+//   5. A rerun can replace the pending train of a newer commit (one concurrency group). If the train at the tip of
+//      main was cancelled and the group is idle, rerun its original push to preserve the event and actor for Mac admission.
 //   Switches (CR-1796709538): TRAIN_RED_INCIDENT=on runs this pass at all (unset: nothing, today's behaviour);
 //   TRAIN_REVERT=on additionally emits revert plans. The three pre-activation follow-ups have landed: macrevb-1544-1 (named
 //   checkout and runner preparation steps are infrastructure), -7 (a failed-jobs-only retry that succeeds carries the earlier
@@ -257,17 +257,18 @@ export async function latestRunAt(gh, sha) {
 
 // One pass. Returns the revert plan to hand to the revert job (or null).
 export async function runRed({ gh, tools, incidentOn = false, revertOn, dryRun = false, readRange = rangeOf, now = () => new Date().toISOString(), repo = "modelplan/modelplan", say = () => {} }) {
-  // CR-1796709538: TRAIN_RED_INCIDENT (default off) gates every write of this pass: reruns, incidents, closes, dispatches.
+  // CR-1796709538: TRAIN_RED_INCIDENT (default off) gates every write of this pass: reruns, incidents and closes.
   if (!incidentOn) { say({ off: "TRAIN_RED_INCIDENT is not on: no rerun, no incident" }); return null; }
   const green = await readGreen(gh);
   if (!green) { say({ green: null, note: "no green yet: nothing to attribute" }); return null; }
   const runs = latestPerSha(await gh.all(WORKFLOW_API + "/runs?branch=main", "workflow_runs", 100));
+  const commits = tools.firstParent("HEAD", POLICY.window);
   const records = [];
   const cache = new Map();
-  for (const sha of tools.firstParent("HEAD", POLICY.window)) {
+  for (const sha of commits) {
     if (sha === green) break;
     const run = runs.get(sha);
-    if (!run) continue;
+    if (!run || (run.status === "completed" && run.conclusion === "cancelled")) continue;
     records.push(run.status === "completed" ? await evaluateSha({ gh, git: tools, sha, run, policy: RED_POLICY, cache })
       : { sha, train: { state: "pending", run: run.id, status: run.status } });
   }
@@ -309,13 +310,18 @@ export async function runRed({ gh, tools, incidentOn = false, revertOn, dryRun =
     await gh.post("/issues/" + c.number + "/comments", { body: c.why + ". Closing." });
     await gh.patch("/issues/" + c.number, { state: "closed", state_reason: "completed" });
   }
-  // A rerun may have replaced the pending train of a newer commit: make sure main's head gets one. Not while this pass
-  // has just queued a rerun (a dispatch would replace it).
-  const head = tools.firstParent("HEAD", 1)[0];
+  // Cancellation recovery reruns the whole push, including when no job started. A rerun already queued by this pass
+  // owns the pending slot. Check the live main ref last because the checkout can lag even when no newer run is listed.
+  const head = commits[0];
   const headRun = runs.get(head);
-  if (!reran && (!headRun || (headRun.status === "completed" && headRun.conclusion === "cancelled"))) {
-    const busy = (await gh.all(WORKFLOW_API + "/runs?branch=main", "workflow_runs", 100)).filter((r) => r.status !== "completed");
-    if (!busy.length) { await gh.post(WORKFLOW_API + "/dispatches", { ref: "main" }); say({ dispatched: "main", head }); }
+  if (!reran && headRun?.event === "push" && headRun.status === "completed" && headRun.conclusion === "cancelled") {
+    const fresh = await gh.all(WORKFLOW_API + "/runs?branch=main", "workflow_runs", 100);
+    const newest = latestPerSha(fresh).get(head);
+    if (newest?.id === headRun.id && newest.run_attempt === headRun.run_attempt && newest.conclusion === "cancelled" &&
+        fresh.every((r) => r.status === "completed") && (await gh.get("/git/ref/heads/main"))?.object?.sha === head) {
+      await gh.post("/actions/runs/" + headRun.id + "/rerun", {});
+      say({ reran: headRun.id, head });
+    }
   }
   return out;
 }
