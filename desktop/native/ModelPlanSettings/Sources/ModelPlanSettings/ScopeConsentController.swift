@@ -637,22 +637,29 @@ public struct FirstRunReading: Sendable, Equatable {
     /// that is undetected at this moment (an OpenCode Go key that is absent) would otherwise resume reading
     /// against the user's Off once it is detected again. On still allows only the paths shown on the row.
     @discardableResult public func requestToolChoice(_ tool: String, on: Bool) -> ScopeConsentConfirmation? {
+        if !on { return requestToolRevoke(tool) }
         guard canMutate, let facts, let entry = firstRunTools.first(where: { $0.tool == tool && $0.canRead }) else { return nil }
-        var allow: [String] = [], deny: [String] = [], keychain: [String] = []
-        if on {
-            for id in entry.scopes {
-                guard let scope = facts.scopes.first(where: { $0.scope == id }) else { continue }
-                if scope.state != .allowed { allow.append(id) }
-            }
-            // b8-owner-36: when ZCode's sign-in is the route, switching the tool on allows that sign-in too.
-            if savedLoginFollowsTool(tool), let optIn = firstRunOptIn(forTool: tool) { savedLoginAllow(optIn, allow: &allow, keychain: &keychain) }
-        } else {
-            for scope in facts.scopes where scope.tool == tool && !scope.retired && scope.state != .denied {
-                if entry.scopes.contains(scope.scope) || scope.state == .allowed || isOnByDefault(scope.scope) { deny.append(scope.scope) }
-            }
+        var allow: [String] = [], keychain: [String] = []
+        for id in entry.scopes {
+            guard let scope = facts.scopes.first(where: { $0.scope == id }) else { continue }
+            if scope.state != .allowed { allow.append(id) }
         }
-        guard !allow.isEmpty || !deny.isEmpty else { return nil }
-        let value = ScopeConsentConfirmation(id: UUID(), intent: .init(mutation: .choose(allow: allow, deny: deny, keychain: keychain)))
+        // When ZCode's sign-in is the route, switching the tool on allows that sign-in too.
+        if savedLoginFollowsTool(tool), let optIn = firstRunOptIn(forTool: tool) { savedLoginAllow(optIn, allow: &allow, keychain: &keychain) }
+        guard !allow.isEmpty else { return nil }
+        let value = ScopeConsentConfirmation(id: UUID(), intent: .init(mutation: .choose(allow: allow, deny: [], keychain: keychain)))
+        phase = .confirmation(value); changed(); return value
+    }
+    /// Tightening uses the accepted consent facts, including saved permissions for retired paths.
+    @discardableResult public func requestToolRevoke(_ tool: String) -> ScopeConsentConfirmation? {
+        guard canMutate, let facts else { return nil }
+        let standard = Set(firstRunTools.first(where: { $0.tool == tool })?.scopes ?? [])
+        let deny = facts.scopes.filter { scope in
+            scope.tool == tool && scope.state != .denied &&
+                (scope.state == .allowed || isOnByDefault(scope.scope) || standard.contains(scope.scope))
+        }.map(\.scope)
+        guard !deny.isEmpty else { return nil }
+        let value = ScopeConsentConfirmation(id: UUID(), intent: .init(mutation: .revokeTool(scopes: deny)))
         phase = .confirmation(value); changed(); return value
     }
     public func chooseFirstRunTool(_ tool: String, chosen: Bool) {

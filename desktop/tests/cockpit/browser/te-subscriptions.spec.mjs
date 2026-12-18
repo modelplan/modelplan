@@ -349,12 +349,14 @@ test('OpenCode Go quota route permissions are individually actionable', async ({
     subscriptionFocus: 'opencodego', subscriptionTools: [{ id: 'opencodego', tool: 'opencodego', name: 'OpenCode Go',
       plan: '', status: 'waiting', attached: true, routes: ['key'], location: '', last: '',
       routeFacts: ['Local history · Permission granted', 'OpenCode stored key · Permission undecided'],
-      actions: ['key-consent', 'store-consent', 'store-decline'] }],
+      actions: ['key-consent', 'store-consent', 'store-decline', 'paths'] }],
   };
   const receive = payload => page.evaluate(value => window.modelPlanTEPanel.receive(value), payload);
   expect(await receive(snapshot)).toBe(true);
   await expect(page.getByText('Local history · Permission granted')).toBeVisible();
   await expect(page.getByText('OpenCode stored key · Permission undecided')).toBeVisible();
+  await clickControl(page, page.getByRole('button', { name: 'Reading paths and Forget…' }));
+  expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'opencodego', value: 'paths' });
   await clickControl(page, page.getByRole('button', { name: 'Read OpenCode stored key…' }));
   expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'opencodego', value: 'store-consent' });
   expect(await receive({ ...snapshot, subscriptionPending: { id: 'opencodego', action: 'store-consent' } })).toBe(true);

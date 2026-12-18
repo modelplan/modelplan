@@ -5,9 +5,9 @@
 // share line chart, the effort keys with two numbers under each, the hint row; its own bottom keys (‹ back, ⚡ fast).
 // Nothing is applied to a session: there is no Enter-to-apply.
 import {websiteWords,modelUrl,methodologyUrl,secondaryLink} from './public-helpers.js';
-import {t} from '../i18n.js';
+import {t} from '../../../shared/runtime/i18n.js';
 import '../strings/review49.js';
-import {esc, fill, bolt, tokShort} from './fmt.js';
+import {esc, fill, bolt, tokShort} from '../../../shared/runtime/mfd-pages/fmt.js';
 import {modelOf, rowOf, currentOf} from './scope.js';
 
 const POOL_TOOL = {codex: 'Codex', claude: 'Claude Code'};

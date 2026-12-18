@@ -21,6 +21,43 @@ import { SHARED_MAC_LEGS } from "../train/shared-mac.mjs";
 // unavailable parser is itself a failure. The structural (parsed) assertions run only when it is present.
 const HAVE_YAML = !parseWorkflowYaml("a: 1").unavailable;
 
+test("train perf retries a reset during npm ci once and fails closed otherwise", { skip: !HAVE_YAML }, (t) => {
+  const workflow = parseWorkflowYaml(fs.readFileSync(new URL(TRUSTED_MAC_PATH, new URL("../../", import.meta.url)), "utf8"));
+  const step = workflow.doc.jobs.perf.steps.find((item) => item.name === "Build the official cockpit and its pins");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "train-perf-install-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir, "perf-isolated"));
+  fs.writeFileSync(path.join(dir, "npm"), String.raw`#!/bin/bash
+printf '%s\n' "$*" >> "$CALLS"
+if [ "$1" = ci ] && [ ! -f "$CALLS.first" ]; then
+  touch "$CALLS.first"
+  echo "npm error code $FIRST_ERROR" >&2
+  exit 1
+fi
+if [ "$1" = ci ] && [ -n "$SECOND_ERROR" ]; then
+  echo "npm error code $SECOND_ERROR" >&2
+  exit 17
+fi
+`, { mode: 0o755 });
+  fs.writeFileSync(path.join(dir, "python3"), '#!/bin/bash\nprintf "%s\\n" "$*" >> "$CALLS"\n', { mode: 0o755 });
+  const install = "ci --prefix desktop/cockpit --ignore-scripts";
+  const build = ["run build --prefix desktop/cockpit", "run build:official --prefix desktop/cockpit",
+    "desktop/native/ModelPlanCockpitWeb/check-bundle-pins.py"];
+  for (const { first, second, status, expected } of [
+    { first: "ECONNRESET", second: "", status: 0, expected: [install, install, ...build] },
+    { first: "ECONNRESET", second: "ECONNRESET", status: 17, expected: [install, install] },
+    { first: "EUSAGE", second: "", status: 1, expected: [install] },
+  ]) {
+    const calls = path.join(dir, `calls-${first}-${second}`);
+    const result = spawnSync("bash", ["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step.run], {
+      cwd: dir, encoding: "utf8",
+      env: { PATH: `${dir}:${process.env.PATH}`, RUNNER_TEMP: dir, CALLS: calls, FIRST_ERROR: first, SECOND_ERROR: second },
+    });
+    assert.equal(result.status, status, result.stdout + result.stderr);
+    assert.deepEqual(fs.readFileSync(calls, "utf8").trim().split("\n"), expected);
+  }
+});
+
 test("trusted Mac route is confined to the reviewed reusable workflow path", () => {
   const text = `jobs:\n  check:\n    ${TRUSTED_MAC_ROUTE}\n`;
   assert.deepEqual(workflowProblems(text, ".github/workflows/trusted-mac.yml"), []);
@@ -1353,7 +1390,7 @@ test("D488: desktop.yml gui-defer gates the queue's GUI legs and declares the co
   assert.ok(text.indexOf("\n  gui-defer:") > text.indexOf("\n  gui-scope:") && text.indexOf("\n  gui-defer:") < text.indexOf("\n  native:"));
   // The pinned reusable workflow is still the only GUI route.
   const pins = new Set([...text.matchAll(/uses: modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@([0-9a-f]{40})/g)].map((m) => m[1]));
-  assert.deepEqual([...pins], ["cbf9ebc0a2888bc1f9a414ae3ce14ad2668253f7"]);
+  assert.deepEqual([...pins], ["5c32724947418b59d4c0125e120d5f5cb0b4818f"]);
   // Evaluate the GUI jobs' `if` for the queue's cases with a tiny evaluator over the expression's own terms.
   const cond = /\n    if: \$\{\{ (.*) \}\}\n/.exec(job("native"))[1];
   const queueTerm = "(github.event_name != 'merge_group' || (needs.gui-defer.result == 'success' && needs.gui-defer.outputs.own == 'true'))";

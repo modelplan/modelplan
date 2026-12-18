@@ -1,0 +1,214 @@
+[
+  {
+    "id": "claude",
+    "en": "Claude Code",
+    "zh": "Claude Code",
+    "brandKey": "claude",
+    "logoKey": "claude",
+    "defaultMakers": [
+      "anthropic"
+    ],
+    "capabilities": {
+      "statusLine": {
+        "support": "partial",
+        "limitation": "provider_specific_fields"
+      }
+    }
+  },
+  {
+    "id": "codex",
+    "en": "Codex",
+    "zh": "Codex",
+    "brandKey": "openai",
+    "logoKey": "openai",
+    "defaultMakers": [
+      "openai"
+    ],
+    "capabilities": {}
+  },
+  {
+    "id": "cursor",
+    "en": "Cursor",
+    "zh": "Cursor",
+    "brandKey": "cursor",
+    "logoKey": "cursor",
+    "defaultMakers": [],
+    "capabilities": {
+      "requests": {
+        "support": "partial",
+        "limitation": "provider_specific_fields"
+      },
+      "overage": {
+        "support": "partial",
+        "limitation": "provider_specific_fields"
+      }
+    }
+  },
+  {
+    "id": "copilot",
+    "en": "GitHub Copilot",
+    "zh": "GitHub Copilot",
+    "brandKey": "copilot",
+    "logoKey": "copilot",
+    "defaultMakers": [],
+    "capabilities": {
+      "requests": {
+        "support": "partial",
+        "limitation": "provider_specific_fields"
+      },
+      "overage": {
+        "support": "partial",
+        "limitation": "provider_specific_fields"
+      }
+    }
+  },
+  {
+    "id": "gemini",
+    "en": "Gemini CLI",
+    "zh": "Gemini CLI",
+    "brandKey": "",
+    "logoKey": "",
+    "defaultMakers": [
+      "google"
+    ],
+    "capabilities": {}
+  },
+  {
+    "id": "grok",
+    "en": "Grok Build",
+    "zh": "Grok Build",
+    "brandKey": "",
+    "logoKey": "",
+    "defaultMakers": [
+      "xai"
+    ],
+    "capabilities": {}
+  },
+  {
+    "id": "kimi",
+    "en": "Kimi Code",
+    "zh": "Kimi Code",
+    "brandKey": "kimi",
+    "logoKey": "kimi",
+    "defaultMakers": [
+      "kimi"
+    ],
+    "capabilities": {
+      "regions": {
+        "support": "partial",
+        "limitation": "provider_specific_fields"
+      }
+    }
+  },
+  {
+    "id": "zai",
+    "en": "ZCode / GLM",
+    "zh": "ZCode / GLM",
+    "brandKey": "glm",
+    "logoKey": "zai-white",
+    "defaultMakers": [
+      "zhipuai"
+    ],
+    "capabilities": {
+      "regions": {
+        "support": "partial",
+        "limitation": "provider_specific_fields"
+      }
+    }
+  },
+  {
+    "id": "qwen",
+    "en": "Qwen",
+    "zh": "Qwen",
+    "brandKey": "",
+    "logoKey": "",
+    "defaultMakers": [
+      "alibaba"
+    ],
+    "capabilities": {}
+  },
+  {
+    "id": "opencodego",
+    "en": "OpenCode Go",
+    "zh": "OpenCode Go",
+    "brandKey": "opencode",
+    "logoKey": "opencode",
+    "defaultMakers": [],
+    "capabilities": {
+      "regions": {
+        "support": "partial",
+        "limitation": "provider_specific_fields"
+      }
+    }
+  },
+  {
+    "id": "kiro",
+    "en": "Kiro",
+    "zh": "Kiro",
+    "brandKey": "",
+    "logoKey": "",
+    "defaultMakers": [],
+    "capabilities": {
+      "requests": {
+        "support": "partial",
+        "limitation": "provider_specific_fields"
+      },
+      "overage": {
+        "support": "partial",
+        "limitation": "provider_specific_fields"
+      }
+    }
+  },
+  {
+    "id": "amp",
+    "en": "Amp",
+    "zh": "Amp",
+    "brandKey": "",
+    "logoKey": "",
+    "defaultMakers": [],
+    "capabilities": {}
+  },
+  {
+    "id": "droid",
+    "en": "Droid",
+    "zh": "Droid",
+    "brandKey": "",
+    "logoKey": "",
+    "defaultMakers": [],
+    "capabilities": {}
+  },
+  {
+    "id": "antigravity",
+    "en": "Antigravity",
+    "zh": "Antigravity",
+    "brandKey": "",
+    "logoKey": "",
+    "defaultMakers": [],
+    "capabilities": {}
+  },
+  {
+    "id": "minimax",
+    "en": "MiniMax",
+    "zh": "MiniMax",
+    "brandKey": "",
+    "logoKey": "",
+    "defaultMakers": [
+      "minimax"
+    ],
+    "capabilities": {
+      "regions": {
+        "support": "partial",
+        "limitation": "provider_specific_fields"
+      }
+    }
+  },
+  {
+    "id": "deepseek",
+    "en": "DeepSeek API",
+    "zh": "DeepSeek API",
+    "brandKey": "",
+    "logoKey": "",
+    "defaultMakers": [],
+    "capabilities": {}
+  }
+]

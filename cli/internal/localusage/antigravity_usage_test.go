@@ -734,9 +734,55 @@ func TestAntigravityPublishedModelInUsage(t *testing.T) {
 	home, _ := os.UserHomeDir()
 	cache := t.TempDir()
 	// Build a synthetic publication and its verified manifest in the normal cache layout.
-	hash := func(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
 	dependency := strings.Repeat("a", 64)
 	client := []byte(strings.ReplaceAll(`{"schemaVersion":1,"kind":"client","dependencies":{"models":"HASH","registry":"HASH","rules":"HASH","calendar":"HASH"},"evidence":[],"data":{"units":{"ability":"websiteAbility","cost":"usdPerReferenceTask","time":"taskTimeCrossModel"},"models":[{"id":"gemini-synthetic-published","name":"Gemini Synthetic Published","developerId":"google","recommended":"medium","harnessIds":{"antigravity":["gemini-synthetic-route"]},"efforts":[{"effort":"medium","label":"Medium","ability":1,"cost":2,"time":null}]}],"lineups":[],"resets":[],"windows":[]}}`, "HASH", dependency))
+	writeUsagePublication(t, cache, client, dependency)
+	path := filepath.Join(home, ".gemini", "antigravity", "conversations", "fixture.db")
+	agSingleUsageFixture(t, path, "gemini-synthetic-route", agFix{input: 4, message: "a"}, agBase())
+	agGrant(t, true)
+	for _, readOnly := range []bool{false, true} {
+		r := ProductionHistory(home, cache, antigravityTool, readOnly, testNow)
+		if len(r.Rows) != 1 || r.Rows[0].Model != "gemini-synthetic-published" {
+			t.Fatalf("readOnly=%v: published model missing: %+v", readOnly, r.Rows)
+		}
+	}
+}
+
+func TestAntigravityPublishedLabels(t *testing.T) {
+	labels := agPublishedLabels([]digest.Model{
+		{ID: "gemini-synthetic-published", Name: "Gemini Synthetic Published", HarnessIDs: map[string][]string{"antigravity": {"gemini-synthetic-route", "shared-route"}, "other": {"foreign-alias"}}},
+		{ID: "gemini-synthetic-second", Name: "gemini-synthetic-published", HarnessIDs: map[string][]string{"antigravity": {"shared-route"}}},
+	})
+	for raw, want := range map[string]string{
+		"gemini-synthetic-published":         "gemini-synthetic-published",
+		"Gemini Synthetic Published":         "gemini-synthetic-published",
+		"gemini-synthetic-route":             "gemini-synthetic-published",
+		"gemini-synthetic-second":            "gemini-synthetic-second",
+		"shared-route":                       "",
+		"foreign-alias":                      "",
+		"gemini-synthetic-published-private": "",
+		"unknown":                            "",
+		"gemini-4-hydrogen":                  "gemini-4-hydrogen",
+		"gemini-4-hydrogen-tiered-high":      "gemini-4-hydrogen-tiered-high",
+		"gemini-4-hydrogen-tiered-xhigh":     "gemini-4-hydrogen-tiered-xhigh",
+		"Gemini 4 Hydrogen (High)":           "gemini-4-hydrogen-tiered-high",
+		"model_placeholder_m501":             "gemini-4-hydrogen",
+	} {
+		if got := agNormalizePublishedModel(raw, labels); got != want {
+			t.Errorf("%q: got %q, want %q", raw, got, want)
+		}
+	}
+}
+
+// Shared with the weekly comparison of ccusage generated conversation fixtures.
+func agSingleUsageFixture(t *testing.T, path, model string, usage agFix, timestamp uint64) {
+	t.Helper()
+	agWriteDB(t, path, agDB{gens: map[int64][]byte{1: agGenBlob(model, &usage, timestamp, nil, nil)}})
+}
+
+func writeUsagePublication(t *testing.T, cache string, client []byte, dependency string) {
+	t.Helper()
+	hash := func(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
 	type component struct {
 		SchemaVersion int    `json:"schemaVersion"`
 		Hash          string `json:"hash"`
@@ -771,40 +817,5 @@ func TestAntigravityPublishedModelInUsage(t *testing.T) {
 	}
 	if err := st.SaveState(store.State{PublicationID: id, ManifestHash: hash(manifest), Component: "client", ComponentHash: hash(client)}); err != nil {
 		t.Fatal(err)
-	}
-	path := filepath.Join(home, ".gemini", "antigravity", "conversations", "fixture.db")
-	agWriteDB(t, path, agDB{gens: map[int64][]byte{1: agGenBlob("gemini-synthetic-route", &agFix{input: 4, message: "a"}, agBase(), nil, nil)}})
-	agGrant(t, true)
-	for _, readOnly := range []bool{false, true} {
-		r := ProductionHistory(home, cache, antigravityTool, readOnly, testNow)
-		if len(r.Rows) != 1 || r.Rows[0].Model != "gemini-synthetic-published" {
-			t.Fatalf("readOnly=%v: published model missing: %+v", readOnly, r.Rows)
-		}
-	}
-}
-
-func TestAntigravityPublishedLabels(t *testing.T) {
-	labels := agPublishedLabels([]digest.Model{
-		{ID: "gemini-synthetic-published", Name: "Gemini Synthetic Published", HarnessIDs: map[string][]string{"antigravity": {"gemini-synthetic-route", "shared-route"}, "other": {"foreign-alias"}}},
-		{ID: "gemini-synthetic-second", Name: "gemini-synthetic-published", HarnessIDs: map[string][]string{"antigravity": {"shared-route"}}},
-	})
-	for raw, want := range map[string]string{
-		"gemini-synthetic-published":         "gemini-synthetic-published",
-		"Gemini Synthetic Published":         "gemini-synthetic-published",
-		"gemini-synthetic-route":             "gemini-synthetic-published",
-		"gemini-synthetic-second":            "gemini-synthetic-second",
-		"shared-route":                       "",
-		"foreign-alias":                      "",
-		"gemini-synthetic-published-private": "",
-		"unknown":                            "",
-		"gemini-4-hydrogen":                  "gemini-4-hydrogen",
-		"gemini-4-hydrogen-tiered-high":      "gemini-4-hydrogen-tiered-high",
-		"gemini-4-hydrogen-tiered-xhigh":     "gemini-4-hydrogen-tiered-xhigh",
-		"Gemini 4 Hydrogen (High)":           "gemini-4-hydrogen-tiered-high",
-		"model_placeholder_m501":             "gemini-4-hydrogen",
-	} {
-		if got := agNormalizePublishedModel(raw, labels); got != want {
-			t.Errorf("%q: got %q, want %q", raw, got, want)
-		}
 	}
 }
