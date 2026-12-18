@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // WP-13 shared helper: the one time range the Models and Where pages follow (V1-FINAL 8.3, 8.4) and the title line
 // "7天 · ...". The range is the app's (WP-09 / #1047, scope.js rangeOf: 'today' | '7d' | '30d'); this file only words it.
-import {t} from '../i18n.js';
-import '../strings/mfd.js';
+import {t} from '../../../shared/runtime/i18n.js';
+import '../../../shared/runtime/strings/mfd.js';
 import {rangeOf} from './scope.js';
 
 export const pageRange = rangeOf;

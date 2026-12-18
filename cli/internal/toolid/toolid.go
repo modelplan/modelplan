@@ -72,3 +72,15 @@ func LocalHistoryScope(source string) string {
 	}
 	return ""
 }
+
+// Aliases returns the exact noncanonical aliases of a canonical tool ID.
+func Aliases(tool string) []string {
+	result := []string{}
+	for source, alias := range aliases {
+		if alias.tool == tool && source != tool {
+			result = append(result, source)
+		}
+	}
+	slices.Sort(result)
+	return result
+}

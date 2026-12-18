@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Owner D277 (CKP-ENG-27): the engine table's account label and its quiet "updated" line. Pure, no strings: the caller
-// reads the copy from the string tables (study/rocket-r1/strings/host.js).
+// reads the copy from the string tables (shared/runtime/strings/host.js).
 // Reference: CodexBar (MIT) at 7447bc77: Sources/CodexBar/Menu/MenuCardView.swift (UsageMenuCardHeaderView: account,
 // plan and the "Updated" subtitle) and Sources/CodexBarCore/UsageFormatter.swift ("Updated just now" / "Updated 3m ago").
 import type {WireAccount,WireRow} from '../generated/wire.js';

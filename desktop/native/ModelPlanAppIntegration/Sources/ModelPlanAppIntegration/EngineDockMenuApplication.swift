@@ -578,6 +578,7 @@ struct StatusNoticePresentation {
         context.about = about
         context.readerDiagnostics = readers
         settings.update(context: context)
+        composition.traceProjectionInstalled(.settings)
     }
     /// Owner D277 (CKP-ENG-27): the cockpit's Refresh is the widget ring's per-member re-read; `all` asks for every
     /// stable member. Unknown keys and unstable members change nothing (activateMember guards both).
@@ -1330,6 +1331,7 @@ struct StatusNoticePresentation {
         let client = composition.client
         Task { @MainActor [weak self] in
             guard let self, !self.earlyStopped, !self.earlyOSPaused, self.lifecycleController == nil else { return }
+            self.composition.store.deliveryTrace.intent(.running)
             _ = try? await client.start()
         }
     }
@@ -1374,6 +1376,7 @@ struct StatusNoticePresentation {
     private func stopEarlyEngine() {
         guard earlyStartRequested, !earlyStopped, lifecycleController == nil else { return }
         earlyStopped = true
+        composition.store.deliveryTrace.intent(.withdrawn)
         DiagnosticsLog.shared.info("lifecycle", "early engine stopped by an OS pause before the lifecycle")
         let client = composition.client
         earlyStop = Task { await client.stop() }
@@ -2089,6 +2092,7 @@ struct StatusNoticePresentation {
         }
         if let status, let button = status.button {
             applyStatusContent(to: button, item: status, detail: detail)
+            composition.traceProjectionInstalled(.menu)
             // MENU-06: place the dot after the title is set, against the icon, not the text end.
             if usesTEMenuBar { noticeIndicator.removeFromSuperview() }
             else { noticeIndicator.attach(to: button) }
@@ -2533,6 +2537,7 @@ struct StatusNoticePresentation {
     /// Everything quit does before the process may exit (checks call it directly and then reopen the same store).
     func prepareForTermination(surfacesRetired: Bool = false) async {
         terminating = true
+        composition.store.deliveryTrace.intent(.terminating)
         if !surfacesRetired { retireApplicationSurfaces() }
         // A hidden station already shown as hidden on its first account stays bound to that account across quit.
         await settings.editor.finishAnonymousHideTakeover()
