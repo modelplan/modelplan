@@ -1267,6 +1267,13 @@
         "projects": {
           "$ref": "#/$defs/CockpitProjectRanking"
         },
+        "providerHistory": {
+          "items": {
+            "$ref": "#/$defs/CockpitProviderHistory"
+          },
+          "maxItems": 128,
+          "type": "array"
+        },
         "recordingSince": {
           "anyOf": [
             {
@@ -1558,6 +1565,22 @@
       "required": [
         "recent7d",
         "recent30d"
+      ],
+      "type": "object"
+    },
+    "CockpitProviderHistory": {
+      "additionalProperties": false,
+      "properties": {
+        "availability": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tool",
+        "availability"
       ],
       "type": "object"
     },

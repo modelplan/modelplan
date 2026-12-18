@@ -4,10 +4,10 @@
 // what helps (available resets; "去设置 ›" for an unreadable one). The rows arrive ordered red, amber, blue, grey,
 // tightest first (src/caution.ts). A row is a button: it selects its subscription, or a grey row opens Settings ›
 // Subscriptions; the deck handles the press. Pure view: no state, no listeners.
-import {t, tables} from '../i18n.js';
-import {esc} from './fmt.js';
-import {RUN_OUT} from '../strings/run-out-words.js';
-import '../strings/common.js';
+import {t, tables} from '../../../shared/runtime/i18n.js';
+import {esc} from '../../../shared/runtime/mfd-pages/fmt.js';
+import {RUN_OUT} from '../../../shared/runtime/strings/run-out-words.js';
+import '../../../shared/runtime/strings/common.js';
 
 // D474 §3.3 (CKP-MFD-55): the header "提醒 · N" counts only 提醒, amber and red (a reserve item expiring within 48 h is
 // amber and counted). Below them, uncounted: 新消息 with the one blue dot (hollow = announced, solid = confirmed), 时段

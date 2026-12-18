@@ -1451,6 +1451,14 @@
           "wrongType": false,
           "strict": true,
           "nullPolicy": "forbidden"
+        },
+        {
+          "field": "providerHistory",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
         }
       ],
       "required": [
@@ -1623,6 +1631,15 @@
       "required": [
         "recent7d",
         "recent30d"
+      ]
+    },
+    {
+      "file": "WireCockpitProviderHistory.json",
+      "type": "WireCockpitProviderHistory",
+      "optional": [],
+      "required": [
+        "tool",
+        "availability"
       ]
     },
     {

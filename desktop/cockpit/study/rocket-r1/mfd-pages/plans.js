@@ -3,8 +3,8 @@
 //   概况: header; windows (bar, %, absolute reset time, countdown); 额外重置; 点数; 高峰时段.
 //   记录: header; 重置记录 with sources (自然到期 / 官方 / 额外重置 / 修正); 周期历史 (10 cycles, stacked by model / effort / fast).
 // Pure view (spec 2.6).
-import {t,formatCredits} from '../i18n.js';
-import {esc, tok, dhm, hm, when, md, bar10, level, pctShown, pctCell, pctCaption, chip, tip, fill, relativeMoment, resetMoment, approxCost} from './fmt.js';
+import {t,formatCredits} from '../../../shared/runtime/i18n.js';
+import {esc, tok, dhm, hm, when, md, bar10, level, pctShown, pctCell, pctCaption, chip, tip, fill, relativeMoment, resetMoment, approxCost} from '../../../shared/runtime/mfd-pages/fmt.js';
 import {cellLevel, plentyHint} from '../engine-model.js';
 import {timeLeft} from '../window-time.js';
 import {accountOf, modelOf, rangeKey, rangeOf} from './scope.js';

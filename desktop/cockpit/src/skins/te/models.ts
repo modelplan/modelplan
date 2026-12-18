@@ -73,7 +73,7 @@ function modelPoints(key: ModelKey): Point[] {
   }).sort((a, b) => tiers.indexOf(a.effort) - tiers.indexOf(b.effort));
 }
 
-export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, preview: string | null, wantWireframe: boolean, locale: Locale) {
+export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, preview: string | null, wantWireframe: boolean, locale: Locale, emptyNotice?: string) {
   const words = teModelWords[locale];
   const peers = models.map(key => key.model.name);
   const short = (key: ModelKey) => modelName(key.model.name, undefined, locale, peers).short;
@@ -101,7 +101,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   };
   // A legend or hint explains something drawn; with no point to draw (no subscription, or nothing scored) there is none (#1850).
   if (!available.length) return { ...metadata, legend: '', hint: '',
-    html: `<p class="te-muted" data-role="te-effort-map" data-view="${view}">${words.empty}</p>` };
+    html: `<p class="te-muted" data-role="te-effort-map" data-view="${view}">${html(emptyNotice ?? words.empty)}</p>` };
 
   const points = wireframe ? withSpeed : available;
   const base = focused?.current?.cost;

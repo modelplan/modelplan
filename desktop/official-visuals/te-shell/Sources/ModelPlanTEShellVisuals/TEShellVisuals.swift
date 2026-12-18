@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-ModelPlan-Visuals-1.0
 // Copyright (c) 2026 ModelPlan. All rights reserved.
-// The official TE Deck shell material (D822): the Metal port of the frozen D26 v2 prototype shader (D845) and its scene
-// files (geometry uniforms and the material parameter table, D833). Portions of the lighting maths are derived from oyn
+// The official TE Deck shell material (D822): the Metal port of the frozen D26 v2 prototype shader (D845) with the
+// approved aluminium hull (uMetal), and its scene files (geometry uniforms and the material parameter table, D833). Portions of the lighting maths are derived from oyn
 // (MIT, Copyright (c) 2026 govizlora); that notice is in desktop/native/ModelPlanTEShell/LICENSE-oyn.txt and those portions keep their MIT grant.
 import Foundation
 import ModelPlanResourceLookup
@@ -47,6 +47,7 @@ public enum TEShellVisuals {
     "lcd.wall",
     "lcd.seal",
     "lcd.print",
+    // Retired: shadows follow the height of the part (cast5, shade5, keyZ5). pocket.cast keeps its index and scene value; no shader code reads it.
     "pocket.cast",
     "pocket.slot",
     "pocket.depth",
@@ -106,6 +107,7 @@ public enum TEShellVisuals {
     "travel.grey",
     "travel.model",
     "travel.other",
+    // Retired, cast.disabledWeight to cast.fade1 (seven values): the old per-key shadow length, weight and fade. Index and scene value kept; no shader code reads them.
     "cast.disabledWeight",
     "cast.ringWeight",
     "cast.pressReach",
@@ -156,6 +158,7 @@ public enum TEShellVisuals {
     "slot.floor",
     "slot.wallShade",
     "slot.wallLit",
+    // Retired, slot.contact to slot.soft1 (eight values): the old slider contact shadows. Index and scene value kept; no shader code reads them.
     "slot.contact",
     "slot.contactSide",
     "slot.contact0",
@@ -195,6 +198,7 @@ public enum TEShellVisuals {
     "knob.tickMinor",
     "knob.ringShoulder",
     "knob.seatWidth",
+    // Retired, knob.castLength to knob.seat (seven values): the old knob cap shadow and the old seat weight. Index and scene value kept; no shader code reads them.
     "knob.castLength",
     "knob.castPress",
     "knob.castFade0",
@@ -208,6 +212,73 @@ public enum TEShellVisuals {
     "cap.grain",
     "cap.shoulder",
     "cap.press",
+    "hull.crossFall",
+    "hull.stripAt",
+    "hull.stripCross",
+    "hull.grain.coarse",
+    "hull.grain.tilt",
+    "hull.grain.base",
+    "hull.grain.lobe",
+    "hull.grain.glint",
+    "hull.grain.glintMean",
+    "hull.edge.reach",
+    "hull.edge.lit",
+    "hull.edge.shade",
+    "mill.catch0",
+    "mill.catch1",
+    "mill.ridgeShare",
+    "mill.flankBase",
+    "mill.flankLit",
+    "mill.ridgeBase",
+    "mill.ridgeLit",
+    "mill.ridgeLift",
+    "lcd.mill.widthScale",
+    "lcd.mill.width",
+    "lcd.mill.gain",
+    "pocket.mill.width",
+    "pocket.mill.gain",
+    "pocket.night.bedMax",
+    "pocket.hull.disabledMix",
+    "knob.hull.lathe",
+    "knob.hull.facing",
+    "knob.hull.grooveFreq",
+    "knob.hull.groove",
+    "knob.mill.width",
+    "hull.cut.litFrom",
+    "hull.cut.litTo",
+    "hull.cut.litWidth",
+    "hull.cut.litGainDark",
+    "hull.cut.fadeAbove",
+    "hull.cut.fadeStrength",
+    "hull.cut.fadeRun",
+    "shadow.projection.pixelCoverage",
+    "shadow.projection.penumbra",
+    "shadow.key.thumbHeight",
+    "shadow.key.ringHeight",
+    "shadow.key.lowHeight",
+    "shadow.key.capHeight",
+    "shadow.key.maxTravel",
+    "shadow.key.contactInside",
+    "shadow.key.contactOutside",
+    "shadow.key.contactGain",
+    "shadow.key.contactFalloff",
+    "shadow.key.ringFadeFrom",
+    "shadow.key.ringFadeTo",
+    "shadow.glass.height",
+    "shadow.glass.gain",
+    "shadow.slider.thumbHeight",
+    "shadow.slider.lipHeight",
+    "shadow.slider.contactGain",
+    "shadow.slider.contactFrom",
+    "shadow.slider.contactTo",
+    "shadow.slider.projectedGain",
+    "shadow.knob.capHeight",
+    "shadow.knob.pressTravel",
+    "shadow.knob.fadeFrom",
+    "shadow.knob.fadeTo",
+    "shadow.knob.blackGain",
+    "shadow.knob.silverGain",
+    "shadow.knob.seatGain",
   ]
 
   /// Metal Shading Language source; compiled at run time with fast math off.
@@ -215,7 +286,8 @@ public enum TEShellVisuals {
 // SPDX-License-Identifier: LicenseRef-ModelPlan-Visuals-1.0
 // Copyright (c) 2026 ModelPlan. Portions derived from oyn remain MIT (desktop/native/ModelPlanTEShell/LICENSE-oyn.txt).
 // TE Deck shell material: Metal port of the frozen D26 v2 prototype shader (d26-final-v2.html, D845), the
-// recorderScene path with light89 and the section 16 LCD edge. Ported line by line; every light,
+// recorderScene path with light89 and the section 16 LCD edge, plus the aluminium hull that replaced the D26 plate
+// (blastSlopes, anodised, mill; uMetal.x = 0 draws the D26 plate). Ported line by line; every light,
 // shadow and material constant is a parameter (P[i], see TEShellParams.swift and the scene file's "params"), so tuning
 // never edits this file (D833). Geometry constants (knob radii, tick layout, world scale) stay in the source.
 // Lighting math originally ported from oyn (MIT, Copyright (c) 2026 govizlora, github.com/govizlora/oyn); see LICENSE-oyn.txt.
@@ -228,7 +300,7 @@ using namespace metal;
 struct TEUniforms {
   float4 canvas;   // xy uCanvas (CSS px), z uDpr, w uRecK
   float4 frame;    // xy uOrigin, zw uDevice
-  float4 plate;    // x uPlateR, y uPlateRR, z uKPF, w uNight
+  float4 plate;    // x uPlateR, y uPlateRR, z uKPF (retired, no longer read), w uNight
   float4 counts;   // x uNB, y uNW, z uFlat, w uMxFlush
   float4 modes;    // x uCalib, y uPlateOyn, z uDebugGrain, w uGrain
   float4 finish;   // xyz uFinish820 (plate shadow, glazing, key seat), w uGrainAmt
@@ -243,6 +315,7 @@ struct TEUniforms {
   float4 cap;      // x uCapCrown, y uCapGloss, z uCapRough, w uRecKeyShadow
   float4 win;      // uWin
   float4 misc;     // x uWinR, y uDishR
+  float4 alu;      // uMetal: half-angle slope width of the hull (0 draws the D26 plate), softbox gain (8-bit levels), edge cut width (pt), cut strength
   float4 col[16];  // uCol (rgb)
   float4 B[24];    // uB: raised parts x, y, w, h (CSS px)
   float4 BP[24];   // uBP: corner, height, material, stroke
@@ -296,6 +369,7 @@ struct Ctx { constant TEUniforms* u; constant float* k; int gCal; float2 glFrag;
 #define uWin (C.u->win)
 #define uWinR (C.u->misc.x)
 #define uDishR (C.u->misc.y)
+#define uMetal (C.u->alu)
 #define uCol (C.u->col)
 #define uB (C.u->B)
 #define uBP (C.u->BP)
@@ -434,10 +508,45 @@ static float cover89(thread Ctx& C, float d) { return clamp(.5 + d * uDpr, 0., 1
 #define WALL89 P[20]
 #define SEAL89 P[21]
 #define PRINT89 P[22]
-#define CAST89 P[23]
+// pocket.cast (parameter 23) is retired: shadows follow the height of the part.
 #define SLOT89 P[24]
 #define DEPTH89 P[25]
 #define LIP89 P[26]
+// Blasted and anodised aluminium hull with milled edges (uMetal.x > 0). p is the panel point (top left, y down).
+// Two local microfacet slopes, fixed in panel coordinates.
+static float2 blastSlopes(float2 cell) {
+  float3 v = fract(cell.xyx * float3(.1031, .1030, .0973));
+  v += dot(v, v.yzx + 33.33);
+  return fract((v.xx + v.yz) * v.zy) - .5;
+}
+static float3 anodised(thread Ctx& C, float2 p, float2 world) {
+  float3 L = normalize(uRecLamp - float3(world, RMS * RDECK));
+  float2 H = L.xy / (1. + L.z);
+  float2 axis = sun89(C);
+  float a = dot(axis, H), b = dot(float2(-axis.y, axis.x), H);
+  float w = uMetal.x;
+  float spec = exp(-(a * a + P[184] * b * b) / (w * w));
+  // Finite softbox: broad diffuse lobe plus the blurred return of its long side. uSheenW is a half-angle slope here, not a length.
+  float stripe = (a - P[185]) / uSheenW;
+  float soft = exp(-stripe * stripe - P[186] * b * b);
+  spec += uSheen * soft;
+  float2 cell = floor(2. * p);
+  float2 slopes = blastSlopes(cell) + P[187] * blastSlopes(floor(cell * .5) + 17.);
+  float tilt = dot(slopes, runit(H));
+  float grain = P[188] * tilt * (P[189] + P[190] * sqrt(spec)) + P[191] * (tilt * tilt - P[192]);
+  float3 base = mix3(uPlateTop, uRecPlate, clamp(p.y / uDevice.y, 0., 1.));
+  return base + float3(spec * uMetal.y / 255. + grain * uPlateGrain);
+}
+// Signed bevel profile, integrated over a sample. n points to the cut face, d into the cut.
+static float3 mill(thread Ctx& C, float3 base, float2 n, float d, float width, float gain) {
+  float front = dot(n, sun89(C));
+  float catchLight = smoothstep(P[196], P[197], front);
+  float t = clamp(.5 + (P[198] * width - d) * uDpr, 0., 1.);
+  float band = clamp(.5 + (width - d) * uDpr, 0., 1.);
+  float3 flank = base * P[199] + float3(P[200] * catchLight);
+  float3 ridge = base * P[201] + float3(P[202] * catchLight + P[203]);
+  return mix3(base, mix3(ridge, flank, t), gain * band);
+}
 // Screen module (owner-98 B): narrow milled bevel, shadowed foot, printed glass margin. Contours t = 0 / wall / +seal / +print.
 static float3 lcd89(thread Ctx& C, float3 plate, float2 outer, float t, float3 glass) {
   float u = clamp(t / WALL89, 0., 1.);
@@ -447,6 +556,7 @@ static float3 lcd89(thread Ctx& C, float3 plate, float2 outer, float t, float3 g
   float3 wall = plate * (P[30] + P[31] * l - (P[32] - P[33] * l) * fall);
   wall += float3(l * (P[34] + P[35] * lip) * (1. - fall));
   if (uNight) wall = plate * (P[36] + P[37] * l - P[38] * fall) + float3(l * P[39] * lip / 255.);
+  if (uMetal.x > 0.) wall = mill(C, wall, -outer, t, P[204] * uMetal.z + P[205], P[206] * uMetal.w);
   float3 seal = float3(P[40]) / 255.;
   float3 printC = mix(uCol[7].xyz, float3(P[41]), float3(P[42]));
   float3 inner = mix3(wall, seal, cover89(C, t - WALL89));
@@ -473,8 +583,12 @@ static float3 pocket89(thread Ctx& C, float3 plate, float3 face, float2 outward,
     lit = max(lit, band + float3(mix(P[63], P[64], smoothstep(P[65], P[66], u)) / 255.));
   }
   float3 v = mix3(shadow, lit, bounce);
+  if (uMetal.x > 0.) {
+    if (uNight) v = min(v, plate * P[209]);
+    v = mill(C, v, -outward, t, P[207], P[208] * uMetal.w);
+  }
   if (knob) v = mix3(plate, v, P[67]);
-  if (disabled) v = mix3(plate, v, P[68]);
+  if (disabled) v = mix3(plate, v, uMetal.x > 0. ? P[210] : P[68]);
   return v;
 }
 // Raised porcelain: one narrow rolled edge for every key class.
@@ -500,6 +614,19 @@ static float recTravel(thread Ctx& C, float4 pr) {
   float gain = pr.z == 1. ? P[78] : pr.z == 2. ? P[79] : pr.z == 4. ? P[80] : P[81];
   return 16.45 * gain * max(pr.w, 0.);
 }
+// Shadows follow the height of the part over the plate (parallel projection at the Deck centre, all dimensions in panel points).
+// xy = projected displacement, z = half penumbra including pixel coverage.
+static float3 cast5(thread Ctx& C, float height) {
+  return float3((RC - uRecLamp.xy) * height / uRecLamp.z,
+                P[223] / uDpr + P[224] * RSOFT * height / uRecLamp.z);
+}
+static float shade5(float sd, float blur) { return 1. - smoothstep(-blur, blur, sd); }
+static float keyZ5(thread Ctx& C, float4 pr) {
+  if (pr.x < 0.) return P[225];
+  if (pr.z < 0.) return P[226];
+  if (pr.z == 5.) return P[227];
+  return P[228] * (1. - recTravel(C, pr) / P[229]);
+}
 // b14-owner-89: one projection for ring and keys; never shade the pocket twice.
 static float keyPlateShade(thread Ctx& C, float2 world) {
   float s = 0.;
@@ -508,13 +635,14 @@ static float keyPlateShade(thread Ctx& C, float2 world) {
     float4 b = uB[j], v = uBP[j]; if (v.x < 0.) continue;
     float2 q = world - rW(C, b.xy + b.zw * .5), h = b.zw * .5 * uRecK;
     float r = min(v.x * uRecK, min(h.x, h.y));
-    float d = rbox(q, h, r) / uRecK - SLOT89; if (d < -.5 || d > 7.) continue;
-    float side = shade89(C, edgeDir(q, h, r));
-    float press = v.z < 0. ? 0. : max(v.w, 0.);
-    float weight = v.z == 5. ? P[82] : v.z < 0. ? P[83] : 1.;
-    float strength = weight * (1. - uKPF * press * smoothstep(0., P[84], d));
-    float soft = exp(-max(0., d) / (CAST89 * (P[85] + P[86] * side))) * (1. - smoothstep(P[87], P[88], d));
-    s = max(s, strength * side * soft);
+    float d = rbox(q, h, r) / uRecK - SLOT89; if (d < P[230] || d > P[231]) continue;
+    float3 proj = cast5(C, keyZ5(C, v));
+    float sd = rbox(q / uRecK - proj.xy, h / uRecK, r / uRecK);
+    float projected = shade5(sd, proj.z);
+    // Keep a little contact occlusion even when the cap is below the lip.
+    float root = P[232] * (1. - smoothstep(0., P[233], d));
+    if (v.z < 0.) projected *= 1. - smoothstep(P[234], P[235], length(q) / uRecK);
+    s = max(s, max(root, projected));
   }
   return s;
 }
@@ -585,6 +713,25 @@ static float4 recorderScene(thread Ctx& C, float2 p) {
     float facing = P[108] + P[109] * light89(C, edgeDir(lp, hW, cornerW));
     plateSheen += uChamfer * (uNight ? clamp(.5 + (.5 - ed) * uDpr, 0., 1.) : exp(-ed / P[110])) * facing;
   }
+  // The hull face, computed once for the plate and for every mouth cut into it.
+  float3 hull;
+  if (uMetal.x > 0.) {
+    hull = anodised(C, p, world);
+    float2 rimN = edgeDir(lp, hW, cornerW);
+    float depth = -dW / uRecK;
+    float roll = exp(-max(depth, 0.) / (P[193] * uMetal.z));
+    hull += float3(roll * (P[194] * light89(C, rimN) - P[195]));
+    // D910: softer lit edge on the outer hull only. The lit cut is narrower and, on the dark finish, weaker; on silver the
+    // brightest part of the lit cut is eased into the display range. Roll, shadowed cuts and inner rims keep uMetal.
+    float litCut = smoothstep(P[216], P[217], facing89(C, rimN));
+    float cutWidth = mix(uMetal.z, P[218], litCut);
+    float cutGain = uNight ? mix(uMetal.w, P[219], litCut) : uMetal.w;
+    hull = mill(C, hull, rimN, depth, cutWidth, cutGain);
+    if (!uNight) {
+      float fade = litCut * (1. - smoothstep(cutWidth, cutWidth + P[222], depth));
+      hull -= P[221] * fade * max(hull - float3(P[220]), float3(0.));
+    }
+  } else hull = plateLit(C, tint, slope, world, z, skyP, p) + plateSheen;
   for (int i = 0; i < MAXW; i++) { if (i >= uNW) break;
     float4 w = uW[i]; float4 wp = uWP[i];
     float2 cW = rW(C, w.xy + w.zw * .5); float2 h = w.zw * .5 * uRecK; float corner = min(wp.x * uRecK, min(h.x, h.y));
@@ -595,7 +742,7 @@ static float4 recorderScene(thread Ctx& C, float2 p) {
     if (fm == 12 && sd >= .499 * aaW) continue;
     if (gi > 0. && gi < 1.5) {
       // widget read-out cells (not on the deck): glass edge to edge with an inset lip on the ribs
-      float3 plateC = (plateLit(C, tint, slope, world, z, skyP, p) + plateSheen);
+      float3 plateC = hull;
       float3 glassC = uCol[8].xyz;
       float ty = (h.y - abs(q.y)) / uRecK;
       float2 normal = float2(0., sign(q.y));
@@ -605,17 +752,22 @@ static float4 recorderScene(thread Ctx& C, float2 p) {
       col = mix3(plateC, mix3(gasket, glassC, cover89(C, ty - P[119])), cover89(C, -sd / uRecK));
     } else if (gi > 0. && gi < 3.5 && uMxFlush > 0) {
       // small LCD: flush printed black surround on the glass plane, one seam
-      float3 plateC = (plateLit(C, tint, slope, world, z, skyP, p) + plateSheen);
+      float3 plateC = hull;
       float gdF = rbox(q, h - 6. * uRecK, 3. * uRecK);
       float3 scF = mix3(uCol[7].xyz, uCol[8].xyz, clamp(.5 - gdF / aaW, 0., 1.));
       float seam = 1. - smoothstep(.0, P[120] * uRecK, -sd);
       float3 c2 = mix3(scF, plateC * P[121], seam);
       col = mix3(plateC, c2, clamp(.5 - sd / aaW, 0., 1.));
     } else if (gi > 0. && uCalib >= 1) {
-      float3 plateC = plateLit(C, tint, slope, world, z, skyP, p) + plateSheen;
+      float3 plateC = hull;
       float2 outward = edgeDir(q, h, corner);
       float3 glass = uCol[8].xyz + float3(P[122] * smoothstep(-.9, .9, dot(q / h, sun89(C))));
       col = lcd89(C, plateC, outward, -sd / uRecK, glass);
+      {
+        float3 proj = cast5(C, P[236]);
+        float rim = rbox(q / uRecK - proj.xy, h / uRecK, corner / uRecK);
+        col *= 1. - P[237] * shade5(-rim, proj.z) * cover89(C, -sd / uRecK);
+      }
     } else if (gi > 0.) {
       // legacy display pocket (uCalib 0; not used by D26)
       float drop = RMS * 10.; float lip = min(.5, drop * .16); float foot = drop * .58; float inset = lip + foot;
@@ -625,7 +777,7 @@ static float4 recorderScene(thread Ctx& C, float2 p) {
         float rise = (lo + hi) * .5;
         float2 ns = -edgeDir(q, h, corner) * pocketSection(rise, drop, lip, foot).y;
         float3 wc = studio(C, tint, gloss, rough, ns, world, z - rise, true, skyP, 0.);
-        col = mix3((plateLit(C, tint, slope, world, z, skyP, p) + plateSheen), wc, clamp(.5 - sd / aaW, 0., 1.));
+        col = mix3(hull, wc, clamp(.5 - sd / aaW, 0., 1.));
       } else {
         float3 disp = float3(23., 25., 26.) / 255.;
         float sdd = sd + inset;
@@ -639,7 +791,7 @@ static float4 recorderScene(thread Ctx& C, float2 p) {
         col = base;
       }
     } else if (fm == 12) {
-      float3 metal = plateLit(C, tint, slope, world, z, skyP, p) + plateSheen;
+      float3 metal = hull;
       // Keys are the common prefix of uB and uW. The socket is the last well.
       bool knob = corner > 20. * uRecK;
       float4 cap = knob ? float4(34., 12., -1., 0.) : uBP[i];
@@ -652,7 +804,7 @@ static float4 recorderScene(thread Ctx& C, float2 p) {
       col = mix3(metal, bed, cover89(C, -sd / uRecK));
     } else if (fm == 9) {
       // range track and thumb
-      float3 metal = plateLit(C, tint, slope, world, z, skyP, p) + plateSheen;
+      float3 metal = hull;
       float depth = max(0., -sd / uRecK);
       float wall = 1. - smoothstep(P[127], P[128], depth);
       float2 wn = edgeDir(q, h, corner);
@@ -662,10 +814,12 @@ static float4 recorderScene(thread Ctx& C, float2 p) {
         float2 tq = world - rW(C, uThumb.xy + uThumb.zw * .5);
         float2 th = uThumb.zw * .5 * uRecK;
         float dist = max(0., rbox(tq, th, 3. * uRecK) / uRecK);
-        float side = shade89(C, edgeDir(tq, th, 3. * uRecK));
+        // No secondary shadow under the opposite wall.
         base = P[129] + wall * (P[130] + P[131] * facing);
-        contact = (P[132] + P[133] * side) * (1. - smoothstep(P[134], P[135], dist))
-               + (P[136] + P[137] * side) * (1. - smoothstep(P[138], P[139], dist));
+        float3 slide = cast5(C, P[238]), lip = cast5(C, P[239]);
+        float under = shade5(rbox(tq / uRecK - slide.xy, th / uRecK, 3.), slide.z);
+        float inside = shade5(-rbox(q / uRecK - lip.xy, h / uRecK, corner / uRecK), lip.z);
+        contact = P[240] * (1. - smoothstep(P[241], P[242], dist)) + P[243] * max(under, inside);
       }
       float3 res = metal - float3((base + contact * (1. - P[140] * wall)) / 255.);
       if (uNight) res = uCol[9].xyz + (metal - uRecPlate) * P[141] + float3((wall * (P[142] - P[143] * facing) - P[144] * contact * (1. - P[140] * wall)) / 255.);
@@ -679,13 +833,13 @@ static float4 recorderScene(thread Ctx& C, float2 p) {
       float3 wc = studio(C, ft, gls, rgh, ns, world, z - RMS * 3., true, fm == 11 ? 0. : 1., 0.);
       float lipS = rbox(q - ray * 2.25 * uRecLamp.z / uRecLamp.z, h, corner);
       wc *= 1. - .23 * smoothstep(-1., 1.3, lipS);
-      col = mix3((plateLit(C, tint, slope, world, z, skyP, p) + plateSheen), wc, clamp(.5 - sd / aaW, 0., 1.));
+      col = mix3(hull, wc, clamp(.5 - sd / aaW, 0., 1.));
     }
     inWell = true; break;
   }
   if (!inWell) {
     occlusion *= 1. - uFinish820.x * keyPlateShade(C, world);
-    col = (plateLit(C, tint, slope, world, z, skyP, p) + plateSheen) * occlusion;
+    col = hull * occlusion;
   }
   // raised parts
   for (int i = 0; i < MAXB; i++) { if (i >= uNB) break;
@@ -742,11 +896,19 @@ static float4 recorderScene(thread Ctx& C, float2 p) {
       else pig *= 1. - (major ? P[167] : P[168]) * line * span;
     }
     float3 cc = studio(C, pig + grainP * uPlateGrain, P[92], P[93], float2(0.), world, RMS * (RDECK + 12.), true, 0., 0.);
-    cc = shoulder89(C, cc, rad, 34. - rho, 0., P[169]);
+    if (uMetal.x > 0.) {
+      float facing = dot(rad, sun89(C));
+      float lathe = 2. * facing * facing - 1.;
+      float groove = sin(P[213] * rho) * P[214];
+      cc += float3(P[211] * lathe + P[212] * facing + groove + grainP * uPlateGrain);
+      cc = mill(C, cc, rad, 34. - rho, P[215], uMetal.w);
+    } else cc = shoulder89(C, cc, rad, 34. - rho, 0., P[169]);
     float d = max(0., rho - 23.);
     float seat = 1. - smoothstep(0., P[170], d);
-    float shadow = shade89(C, rad) * exp(-d / (P[171] - P[172] * press)) * (1. - smoothstep(P[173], P[174], d));
-    cc *= 1. - P[175] * (1. - P[176] * press) * shadow - P[177] * seat;
+    float3 proj = cast5(C, P[244] - P[245] * press);
+    float shadow = shade5(length(kq / uRecK - proj.xy) - 23., proj.z);
+    shadow *= 1. - smoothstep(P[246], P[247], rho);
+    cc *= 1. - (uNight ? P[248] : P[249]) * shadow - P[250] * seat;
     float dC = (rho - 23.) * uRecK;
     if (dC < aaW) {
       float3 cp = uCol[6].xyz;
