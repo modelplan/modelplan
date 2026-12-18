@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { linkCompiledStudy } from '../compiled-study-link.mjs';
 
 linkCompiledStudy();
-const { providerHistoryNotice } = await import('../../../cockpit/.tmp/compiled/src/skins/te/usage-data.js');
+const { localCountWindows, providerHistoryNotice } = await import('../../../cockpit/.tmp/compiled/src/skins/te/usage-data.js');
 const { usageHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/usage.js');
 const { createModelsPage } = await import('../../../cockpit/.tmp/compiled/src/skins/te/pages/models.js');
 
@@ -27,4 +27,27 @@ test('selected provider local history explains empty usage independently of quot
     assert.equal(providerHistoryNotice(data, { row: { id: 'codex' } }, 'en'), undefined);
     assert.equal(providerHistoryNotice(data, undefined, 'en'), undefined);
   }
+});
+
+test('local count windows exclude unsupported coverage, availability and measures', () => {
+  const subscriptionRef = '0123456789abcdef';
+  const row = { id: subscriptionRef, consent: false, account: { subscriptionRef } };
+  const data = { subscriptions: [{ subscriptionRef }], history: { coverage: 'local-history', localCounts: [] } };
+  const window = { measure: 'reader-total', tokens: 42, models: [] };
+  const source = { source: 'kimi', subscriptionRef, availability: 'ok', today: window };
+  const partial = { ...source, availability: 'partial' };
+  data.history.localCounts = [
+    source,
+    partial,
+    { ...source, availability: 'synthetic' },
+    { ...source, today: { ...window, measure: 'synthetic' } },
+  ];
+
+  assert.deepEqual(localCountWindows(data, [row], row, 'today'), [
+    { source, window },
+    { source: partial, window },
+  ]);
+  assert.deepEqual(localCountWindows({
+    ...data, history: { ...data.history, coverage: 'unavailable' },
+  }, [row], row, 'today'), []);
 });

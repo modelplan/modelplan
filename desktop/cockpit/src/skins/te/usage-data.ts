@@ -42,9 +42,13 @@ export function localCountWindows(data: WireCockpitData | undefined, rows: reado
   const refs = new Set(rows.filter(row => !row.consent && row.account?.subscriptionRef === row.id).map(row => row.id));
   const verified = new Set(data?.subscriptions.map(sub => sub.subscriptionRef));
   const key = range === 'today' ? 'today' : range === '7d' ? 'recent7d' : 'recent30d';
-  return (data?.history?.localCounts ?? []).filter(source => source.subscriptionRef === null ? !selected :
-    refs.has(source.subscriptionRef) && verified.has(source.subscriptionRef) && (!selected || selected.id === source.subscriptionRef))
-    .map(source => ({ source, window: source[key] })).filter(entry => entry.window.tokens !== null);
+  const sources = data?.history?.coverage === 'local-history' ? data.history.localCounts : undefined;
+  return (sources ?? []).filter(source => source.availability === 'ok' || source.availability === 'partial')
+    .filter(source => source.subscriptionRef === null ? !selected :
+      refs.has(source.subscriptionRef) && verified.has(source.subscriptionRef) && (!selected || selected.id === source.subscriptionRef))
+    .map(source => ({ source, window: source[key] }))
+    .filter(({ window }) => window.tokens !== null &&
+      (window.measure === 'reader-total' || window.measure === 'input-output' || window.measure === 'output'));
 }
 
 export function localCountUnit(measure: string, locale: keyof typeof teUsageWords) {
