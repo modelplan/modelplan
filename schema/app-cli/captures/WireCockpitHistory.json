@@ -758,5 +758,11 @@
         }
       ]
     }
-  }
+  },
+  "providerHistory": [
+    {
+      "tool": "codex",
+      "availability": "synthetic"
+    }
+  ]
 }

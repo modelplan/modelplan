@@ -72,7 +72,7 @@ function modelPoints(key: ModelKey): Point[] {
   }).sort((a, b) => tiers.indexOf(a.effort) - tiers.indexOf(b.effort));
 }
 
-export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, preview: string | null, wantWireframe: boolean, locale: Locale) {
+export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, preview: string | null, wantWireframe: boolean, locale: Locale, emptyNotice?: string) {
   const words = teModelWords[locale];
   const ladders = models.map(key => {
     const points = modelPoints(key);
@@ -98,9 +98,9 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   };
   // A legend or hint explains something drawn; with no point to draw (no subscription, or nothing scored) there is none (#1850).
   if (!available.length) {
-    const empty = !models.length ? words.noModels : models.some(key => key.model.efforts.length) ? words.noChart : words.empty;
+    const empty = emptyNotice ?? (!models.length ? words.noModels : models.some(key => key.model.efforts.length) ? words.noChart : words.empty);
     return { ...metadata, legend: '', hint: '',
-      html: `<p class="te-muted" data-role="te-effort-map" data-view="${view}">${empty}</p>` };
+      html: `<p class="te-muted" data-role="te-effort-map" data-view="${view}">${html(empty)}</p>` };
   }
 
   const points = wireframe ? withSpeed : available;

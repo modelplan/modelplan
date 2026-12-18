@@ -235,3 +235,17 @@ func TestReadCockpitOmitsHistoryWithoutNegotiation(t *testing.T) {
 		t.Fatal("client without cockpitHistoryV1 received history")
 	}
 }
+
+func TestCockpitProviderHistoryRequiresIndependentConsent(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("MODELPLAN_READERS", "automatic")
+	t.Setenv("MODELPLAN_HISTORY", "")
+	if _, err := consent.EnsureStore(consent.Path()); err != nil {
+		t.Fatal(err)
+	}
+	groups := map[string][]wire.CockpitAccount{"synthetic": {{Tool: "antigravity"}}}
+	statuses := cockpitProviderHistory(t.TempDir(), groups, []string{consent.ScopeAntigravityRuntimeUsage}, consent.Capture(), time.Now())
+	if len(statuses) != 1 || statuses[0].Tool != "antigravity" || statuses[0].Availability != "consent_required" {
+		t.Fatalf("history status: %+v", statuses)
+	}
+}
