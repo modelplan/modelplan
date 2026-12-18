@@ -11,7 +11,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ALL_SCENARIOS, FAST, FULL, auditScenario, brandFilesOf } from './matrix.mjs';
 import { INVARIANTS } from './invariants.mjs';
-import { KNOWN, classify } from './known.mjs';
+import { classify, knownFinding } from './known.mjs';
 
 const arg = (n, d) => { const i = process.argv.indexOf('--' + n); return i >= 0 ? process.argv[i + 1] : d; };
 const flag = n => process.argv.includes('--' + n);
@@ -57,11 +57,11 @@ const verdict = classify(violations, ran, { full: complete });
 const viewName = v => v.kind + ' p' + v.page + ' ' + v.range + ' ' + (v.scope === 'all' ? 'all' : 'sub' + v.scope);
 const groups = new Map();
 for (const v of violations) {
-  const key = v.invariant + ' | ' + v.scenario;
-  const g = groups.get(key) ?? { invariant: v.invariant, scenario: v.scenario, count: 0, example: v, details: new Set() };
+  const known = knownFinding(v)?.id;
+  const key = v.invariant + ' | ' + v.scenario + ' | ' + (known ?? '');
+  const g = groups.get(key) ?? { invariant: v.invariant, scenario: v.scenario, known, count: 0, example: v, details: new Set() };
   g.count++; g.details.add(v.detail); groups.set(key, g);
 }
-const entryOf = g => KNOWN.find(e => e.invariant === g.invariant && (e.scenario === '*' || e.scenario === g.scenario));
 // Open gaps: every distinct known bug still reproducing plus every distinct unexpected (invariant, scenario) pair. Release readiness G2 reads this line.
 const gaps = [...verdict.expected.values()].filter(n => n > 0).length + new Set(verdict.unexpected.map(v => v.invariant + '|' + v.scenario)).size;
 const lines = [
@@ -72,7 +72,7 @@ const lines = [
   '- Known bugs that no longer reproduce: ' + (complete ? verdict.flipped.length : 'not judged (partial run)'), '',
   '## Invariants', '', ...INVARIANTS.map(i => '- ' + i.id + ': ' + i.rule), '',
   '## Violations by invariant and scenario', '', '| invariant | scenario | states | known | example |', '| --- | --- | --- | --- | --- |',
-  ...[...groups.values()].map(g => '| ' + g.invariant + ' | ' + g.scenario + ' | ' + g.count + ' | ' + (entryOf(g)?.id ?? '**NEW**') + ' | ' + [...g.details][0].replace(/\|/g, '/') + ' (' + viewName(g.example.view) + ', ' + g.example.finish + ' ' + g.example.lang + ') |'), '',
+  ...[...groups.values()].map(g => '| ' + g.invariant + ' | ' + g.scenario + ' | ' + g.count + ' | ' + (g.known ?? '**NEW**') + ' | ' + [...g.details][0].replace(/\|/g, '/') + ' (' + viewName(g.example.view) + ', ' + g.example.finish + ' ' + g.example.lang + ') |'), '',
 ];
 if (verdict.flipped.length) lines.push('## Fixed: delete these known-bugs.json entries', '', ...verdict.flipped.map(e => '- ' + e.id + ' (' + e.invariant + ' on ' + e.scenario + '): ' + e.ref), '');
 writeFileSync(resolve(out, 'report.md'), lines.join('\n'));
