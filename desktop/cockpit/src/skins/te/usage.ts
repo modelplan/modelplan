@@ -9,7 +9,7 @@ import { teUsageWords } from '../../strings/te/usage.js';
 import { effortMark } from './dot.js';
 import { PAGE_SIZE, publishedModelLookup, type ModelKey, type QuotaRow } from './quota.js';
 import { escapeHTML as html } from './tape.js';
-import { providerHistoryNotice, quotaUsageView, type QuotaUsage, subscriptionUsageModelRows, usageNumber, usageSourceBindings } from './usage-data.js';
+import { providerHistoryNotice, quotaUsageView, type QuotaUsage, subscriptionUsageModelRows, usageModelRows, usageNumber, usageSourceBindings } from './usage-data.js';
 
 type Locale = keyof typeof teUsageWords;
 type UsageCount = { tokens: number; priced: number; usd: number };
@@ -206,7 +206,9 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
     }
     // Current engines omit unreadable models from the scoped ranking. The cost feed aggregates all
     // unpublished tokens under its unnamed id. Subtract the named scoped rows before showing the remainder.
-    const unnamed = [...models].filter(([id]) => !names.has(id)).reduce((sum, [, count]) => sum + count.tokens, 0);
+    const unnamed = usageModelRows(bindings, range)
+      .filter(entry => !names.has(entry.model) && bindings.owner(entry.source) === selected?.id)
+      .reduce((sum, entry) => sum + entry.pricedTokens + entry.unpricedTokens, 0);
     const named = [...counts].filter(([id]) => id.startsWith('unlisted:')).reduce((sum, [, count]) => sum + count.tokens, 0);
     const unreadable = Math.max(counts.get('unknown')?.tokens ?? 0, unnamed - named);
     if (unreadable > 0) counts.set('unknown', { ...zero(), tokens: unreadable });
