@@ -134,7 +134,7 @@ test("native smoke gates the candidate and every earlier member, with skips tied
     const opts = conclusion === "missing" ? { drop: ["native-smoke"] } : {
       over: { "native-smoke": () => conclusion === "queued" ? { status: "queued", conclusion: null } : { conclusion } },
     };
-    const desktopSteps = decided({ smoke: true });
+    const desktopSteps = decided({ smoke_mac: true });
     for (const mode of ["train", "legacy"]) {
       const verdict = group(commit({ ...opts, desktopSteps }), { mode });
       assert.equal(verdict.state, state, `${mode} ${conclusion}: ${verdict.why}`);
@@ -142,7 +142,7 @@ test("native smoke gates the candidate and every earlier member, with skips tied
       assert.equal(group(head, { mode, members: [member] }).state, state, `${mode} earlier member ${conclusion}`);
     }
   }
-  const docs = commit({ desktopSteps: decided({ smoke: false }), over: { "native-smoke": skipped } });
+  const docs = commit({ desktopSteps: decided({ smoke_mac: false }), over: { "native-smoke": skipped } });
   for (const verdict of both(docs)) assert.equal(verdict.state, R.SUCCESS, verdict.why);
   for (const verdict of both(commit({ over: { "native-smoke": skipped } }))) assert.equal(verdict.state, R.PENDING, verdict.why);
 });
@@ -473,17 +473,17 @@ test("desktop.yml runs the hosted native smoke only on merge groups whose candid
   const job = jobBlocks(wfText(DESKTOP)).get("native-smoke");
   assert.ok(job, "native-smoke job exists");
   assert.deepEqual(needsOf(job), ["queue-scope"]);
-  assert.equal(ifOf(job), "    if: ${{ github.event_name == 'merge_group' && needs.queue-scope.outputs.smoke == 'true' }}");
+  assert.equal(ifOf(job), "    if: ${{ github.event_name == 'merge_group' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.queue-scope.outputs.smoke_mac == 'true' }}");
   assert.ok(job.includes("    runs-on: macos-15"));
   const code = job.join("\n");
   assert.doesNotMatch(code, /self-hosted|continue-on-error|trusted-mac\.yml/);
   for (const check of ["PulseAppServicesTests/test.*Presence", "CockpitScreenSelectionTests", "desktop/native/ModelPlanSettings", "ObservationSelfTests.swift", "ModelPlanDockInstrumentChecks"]) assert.ok(code.includes(check), check);
   for (const mode of ["train", "legacy"]) {
     const scope = { QUEUE_MAC_MODE: mode };
-    assert.equal(scopeRun([["desktop/native/路径.swift"]], scope).smoke, "true");
-    assert.equal(scopeRun([["clients/swift/Client.swift"]], scope).smoke, "true");
-    assert.equal(scopeRun([["desktop/native/README.md"]], scope).smoke, "false");
-    assert.equal(scopeRun([["desktop/native/a.swift", "earlier entry"], ["docs/notes.txt"]], scope).smoke, "false");
+    assert.equal(scopeRun([["desktop/native/路径.swift"]], scope).smoke_mac, "true");
+    assert.equal(scopeRun([["clients/swift/Client.swift"]], scope).smoke_mac, "true");
+    assert.equal(scopeRun([["desktop/native/README.md"]], scope).smoke_mac, "false");
+    assert.equal(scopeRun([["desktop/native/a.swift", "earlier entry"], ["docs/notes.txt"]], scope).smoke_mac, "false");
   }
 });
 

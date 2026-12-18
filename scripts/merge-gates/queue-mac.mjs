@@ -104,7 +104,7 @@ const ALWAYS = "always";
 const gated = (scope, out = "run") => ({ scope, out });
 const exact = (name) => new RegExp(`^${name.replace(/[()]/g, (c) => `\\${c}`)}(?: \\/ .+)?$`);
 const L = (workflow, entries) => entries.map(([key, gate, name = key]) => ({ workflow, key, gate, label: name, name: exact(name) }));
-const DESKTOP_SCOPE = L(DESKTOP, [["queue-scope", ALWAYS], ["native-smoke", gated("queue-scope", "smoke")]]);
+const DESKTOP_SCOPE = L(DESKTOP, [["queue-scope", ALWAYS], ["native-smoke", gated("queue-scope", "smoke_mac")]]);
 export const TRAIN_REQUIRED = Object.freeze([
   ...L(".github/workflows/ci.yml", [["queue-reuse", ALWAYS], ["cli", gated("queue-reuse")], ["codex", gated("queue-reuse")], ["checks", gated("queue-reuse")]]),
   ...DESKTOP_SCOPE,
@@ -162,7 +162,7 @@ function requiredEvidence(entries, jobs) {
 // Whole-workflow verdicts already catch red jobs. Check the smoke's scope evidence too whenever the new producer is visible.
 export function nativeSmokeEvidence(jobs = []) {
   const scope = jobs.filter((j) => j.name === "queue-scope");
-  if (!jobs.some((j) => j.name === "native-smoke") && scopeDecision(scope, "smoke") === null) return null;
+  if (!jobs.some((j) => j.name === "native-smoke") && scopeDecision(scope, "smoke_mac") === null) return null;
   return requiredEvidence(DESKTOP_SCOPE, jobs);
 }
 // One queue run judged by its jobs with the train legs set aside. Same shape as hosted.mjs runWithoutHostedLegs:

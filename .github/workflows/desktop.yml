@@ -133,7 +133,7 @@ jobs:
       hosted: ${{ steps.scope.outputs.hosted }}
       headless: ${{ steps.scope.outputs.headless }}
       train: ${{ steps.scope.outputs.train }}
-      smoke: ${{ steps.scope.outputs.smoke }}
+      smoke_mac: ${{ steps.scope.outputs.smoke_mac }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -159,9 +159,9 @@ jobs:
           }
           # The required smoke follows this candidate's own diff, even in train mode or when the PR tree can be reused.
           if paths_changed "$BASE" "$MAC_PATHS" ':(exclude,glob)**/*.md'; then
-            echo "smoke=true" >> "$GITHUB_OUTPUT"
+            echo "smoke_mac=true" >> "$GITHUB_OUTPUT"
           else
-            echo "smoke=false" >> "$GITHUB_OUTPUT"
+            echo "smoke_mac=false" >> "$GITHUB_OUTPUT"
           fi
           # This entry's own change (the Linux jobs and the tree-reuse shortcut follow it, as before D547).
           queue_paths_changed() { paths_changed "$BASE" "$QUEUE_PATHS"; }
@@ -227,16 +227,17 @@ jobs:
       - name: "Queue scope decision: run=false"
         if: ${{ steps.scope.outputs.run == 'false' }}
         run: echo "scope decision run=false - the jobs behind it skip on this group commit"
-      - name: "Queue scope decision: smoke=true"
-        if: ${{ steps.scope.outputs.smoke == 'true' }}
+      - name: "Queue scope decision: smoke_mac=true"
+        if: ${{ steps.scope.outputs.smoke_mac == 'true' }}
         run: echo "The native smoke is required on this group commit"
-      - name: "Queue scope decision: smoke=false"
-        if: ${{ steps.scope.outputs.smoke == 'false' }}
+      - name: "Queue scope decision: smoke_mac=false"
+        if: ${{ steps.scope.outputs.smoke_mac == 'false' }}
         run: echo "This candidate changes no paths that need the native smoke"
 
   native-smoke:
     needs: queue-scope
-    if: ${{ github.event_name == 'merge_group' && needs.queue-scope.outputs.smoke == 'true' }}
+    # Keep the standard draft guard for workflow-policy.mjs, even though the event guard excludes PRs.
+    if: ${{ github.event_name == 'merge_group' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.queue-scope.outputs.smoke_mac == 'true' }}
     runs-on: macos-15
     timeout-minutes: 25
     steps:
@@ -244,17 +245,20 @@ jobs:
         with:
           persist-credentials: false
       - name: Dock presence and activation policy tests
+        timeout-minutes: 15
         shell: bash
         run: |
           swift test --package-path desktop/native --jobs 2 --filter 'PulseAppServicesTests/test.*Presence' 2>&1 | tee "$RUNNER_TEMP/native-smoke-presence.log"
           grep -Fq "Test Suite 'PulseAppServicesTests' passed" "$RUNNER_TEMP/native-smoke-presence.log"
       - name: Cockpit screen selection tests
+        timeout-minutes: 15
         shell: bash
         run: |
           swift test --package-path desktop/native/ModelPlanCockpitWeb --jobs 2 \
             -Xswiftc -DMODELPLAN_TEST_ONLY_SPI --filter CockpitScreenSelectionTests 2>&1 | tee "$RUNNER_TEMP/native-smoke-screens.log"
           grep -Fq "Test Suite 'CockpitScreenSelectionTests' passed" "$RUNNER_TEMP/native-smoke-screens.log"
       - name: Settings models and offscreen AppKit tests
+        timeout-minutes: 15
         run: swift test --package-path desktop/native/ModelPlanSettings --jobs 2
       - uses: actions/setup-node@v4
         with:
