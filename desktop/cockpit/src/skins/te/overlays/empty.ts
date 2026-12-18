@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 import { teFirstRunWords } from '../../../strings/te/first-run.js';
 import { foundTools } from '../../../first-run-guide.js';
+import { teConsentWords } from '../../../strings/te/consent.js';
 import { teCommonWords } from '../../../strings/te/common.js';
 import { teQuotaWords } from '../../../strings/te/quota.js';
 import { teEdgeWords } from '../../../strings/te/quota.js';
-import type { QuotaRow } from '../quota.js';
+import { PAGE_SIZE, type QuotaRow } from '../quota.js';
 import type { TE } from '../state.js';
 import { escapeHTML as html } from '../tape.js';
 
@@ -35,9 +36,16 @@ export function unread(c: TE, selected: QuotaRow) {
 export function emptyState(c: TE) {
   const locale = c.appearance.locale, words = teFirstRunWords[locale];
   const found = foundTools(c.detected ?? []);
-  const shown = found.slice(0, 2);
-  const connect = shown.map((tool, index) => `<button type="button" ${index === 0 ? 'data-primary' : 'class="te-outline"'} data-act="consent-review:${html(tool.id)}">${
-    html(words.emptyConnect.replace('{name}', () => tool.name))}${index === 0 ? ' ⏎' : ''}</button>`).join('');
+  const start = c.glance ? 0 : c.page * PAGE_SIZE;
+  const shown = found.slice(start, start + 2);
+  const connect = shown.map((tool, index) => {
+    const primary = index === 0;
+    const review = primary && !c.glance;
+    const label = review ? teConsentWords[locale].reviewFirst(tool.name) :
+      words.emptyConnect.replace('{name}', () => tool.name) + (primary ? ' ⏎' : '');
+    return `<button type="button" ${primary ? 'data-primary' : 'class="te-outline"'}
+      data-act="${review ? 'consent-disclosure' : 'consent-review'}:${html(tool.id)}">${html(label)}</button>`;
+  }).join('');
   const lead = found.length ? words.emptyFound.replace('{names}', () => found.map(tool => tool.name).join(words.toolSeparator)) : words.emptyNone;
   const routes = found.length ?
     `<div class="te-empty-actions">${connect}</div>

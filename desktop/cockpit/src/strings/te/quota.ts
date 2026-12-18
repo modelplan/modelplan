@@ -217,12 +217,12 @@ export const teHomeQuotaWords = {
     noUsageSource: 'Not reported', unusedRange: 'None in range', unusedRangeTitle: 'No use in this range',
     mainModel: 'Top model', shareOf: (percent: number, count: number) => `${percent}% of ${count} ${count === 1 ? 'subscription' : 'subscriptions'}`,
     seeUsage: 'See {page}',
-    reserve: 'Reserve', reserveExpires: 'Expires in {when}', windows: 'Quota windows',
+    reserve: 'Reserve', reserveUnit: '×', reserveExpires: 'Expires in {when}', windows: 'Quota windows',
   },
   'zh-CN': {
     noUsageSource: '这家不给用量', unusedRange: '范围内没用', unusedRangeTitle: '范围内没用',
     mainModel: '主力', shareOf: (percent: number, count: number) => `占 ${count} 家合计 ${percent}%`, seeUsage: '看「{page}」页',
-    reserve: '储备', reserveExpires: '{when}后到期', windows: '额度窗口',
+    reserve: '储备', reserveUnit: '次', reserveExpires: '{when}后到期', windows: '额度窗口',
   },
 } as const;
 

@@ -46,12 +46,16 @@ test('Q-16 Enter opens the detected subscription disclosure', async ({ page }) =
     id, name, detected: true, quotaSources: ['runtime'], quotaLocations: ['saved-login'],
   })) });
   await page.keyboard.press('Enter');
+  await expect(page.locator('[data-role=consent-title]')).toContainText('Codex');
   const actions = await page.evaluate(() => window.sent.filter(item => item.action).map(item => [item.action, item.key]));
-  expect(actions).toContainEqual(['openSettingsRow', 'codex']);
-  expect(actions.map(([action]) => action)).not.toContain('deckConsent');
+  expect(actions).toEqual([]);
+  await page.keyboard.press('Escape');
   await receive('seen', { ids: [] });
   await page.evaluate(() => { window.sent = []; });
   await page.keyboard.press('Enter');
+  await expect(page.locator('[data-role=consent-title]')).toContainText('Codex');
+  expect(await page.evaluate(() => window.sent.filter(item => item.action))).toEqual([]);
+  await page.getByRole('button', { name: '订阅管理', exact: true }).click();
   expect(await page.evaluate(() => window.sent.filter(item => item.action).map(item => [item.action, item.key])))
     .toEqual([['openSettingsRow', 'codex']]);
 });

@@ -4,6 +4,7 @@ import { teKeyboardCommands, teKeyboardHelpWords } from './strings/te/keyboard-h
 
 export function bindTEKeyboardHelp(root: HTMLElement, signal: AbortSignal) {
   const dialog = document.createElement('dialog');
+  dialog.className = 'te-keyboard-help';
   dialog.setAttribute('aria-labelledby', 'te-keyboard-help-title');
   function changed(open: boolean) {
     root.toggleAttribute('data-keyboard-help-open', open);
@@ -20,6 +21,21 @@ export function bindTEKeyboardHelp(root: HTMLElement, signal: AbortSignal) {
   });
   signal.addEventListener('abort', () => dialog.remove(), { once: true });
 
+  function fit() {
+    if (!dialog.open) return;
+    const glass = root.querySelector<HTMLElement>('.te-screen');
+    if (!glass) return;
+    const rect = glass.getBoundingClientRect();
+    const edge = parseFloat(getComputedStyle(glass).paddingTop) * rect.height / glass.offsetHeight + 8;
+    dialog.style.top = rect.top + rect.height / 2 + 'px';
+    dialog.style.left = rect.left + rect.width / 2 + 'px';
+    dialog.style.width = Math.max(0, rect.width - edge * 2) + 'px';
+    dialog.style.maxHeight = Math.max(0, rect.height - edge * 2) + 'px';
+    dialog.classList.remove('te-keyboard-help-columns');
+    if (dialog.scrollHeight > dialog.clientHeight) dialog.classList.add('te-keyboard-help-columns');
+  }
+  window.addEventListener('resize', fit, { signal });
+
   function open() {
     const locale = document.documentElement.lang.startsWith('zh') ? 'zh-CN' : 'en';
     const words = teKeyboardHelpWords[locale];
@@ -32,15 +48,18 @@ export function bindTEKeyboardHelp(root: HTMLElement, signal: AbortSignal) {
       key.textContent = shortcut;
       const description = document.createElement('dd');
       description.textContent = locale === 'en' ? en : chinese;
-      list.append(key, description);
+      const entry = document.createElement('div');
+      entry.append(key, description);
+      list.append(entry);
     }
     const close = document.createElement('button');
     close.type = 'button';
     close.textContent = words.close;
     close.addEventListener('click', dismiss);
     dialog.replaceChildren(heading, list, close);
-    if (!dialog.isConnected) document.body.append(dialog);
+    if (!dialog.isConnected) root.append(dialog);
     dialog.showModal();
+    fit();
     close.focus({ preventScroll: true });
     changed(true);
   }

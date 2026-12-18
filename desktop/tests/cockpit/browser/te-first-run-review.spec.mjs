@@ -49,7 +49,7 @@ test('P2-44 B empty 1 places a 48 pt first row and 18 pt action under the title 
     const intro = page.locator('.te-empty-intro');
     await expect(intro).toBeVisible();
     const row = await intro.boundingBox();
-    const button = await page.getByRole('button', { name: '接入 Codex ⏎' }).boundingBox();
+    const button = await page.getByRole('button', { name: form === 'deck' ? '先看 Codex 要读什么 ⏎' : '接入 Codex ⏎' }).boundingBox();
     expect(row.y).toBeCloseTo(y, -1);
     expect(row.height).toBe(48);
     expect(button.y - row.y - row.height).toBe(4);

@@ -45,6 +45,8 @@
     "licenseFile": "desktop/official-visuals/LICENSE.md",
     "licenseText": "LICENSES/LicenseRef-ModelPlan-Visuals-1.0.txt",
     "binaries": {
+      "desktop/official-visuals/review/deck-layout-details/quota.png": "b4dd89acaef4af7565956d42ac48e83b635cb0ddcecda8286a4cdcead45280d8",
+      "desktop/official-visuals/review/deck-layout-details/waiting-titles.png": "9fe3528a96a0b3dcfd74416ed35cc6bac211cf49e249ef3f1a2ff0c8ecc75e32",
       "desktop/official-visuals/review/p2-44-first-run/comparison.png": "d85593c8b97368b8f6013030040b35b785f3b3af47d7730220055e62b99116ce",
       "desktop/official-visuals/review/p2-46-60-tour-feedback/comparison.png": "9f309e112a9644196fff18c20c9b4529efedd598392dcb1fea54a5964dab5e87",
       "desktop/official-visuals/te/logo/mark-key-ink-13.svg": "0a4c176fc167ef321a6e61c778d1db6b0e6cb7d38ae12a09ec9873d12f4bfae2",

@@ -262,8 +262,6 @@ function singleWindows(c: TE, row: QuotaRow, now: number, reserve: Reserve) {
   const words = teHomeQuotaWords[c.appearance.locale];
   const expiry = reserve?.expiries[0];
   const deadline = expiry ? words.reserveExpires.replace('{when}', c.since((expiry - now) / 60_000)) : '';
-  const count = reserve?.count ? teReserveText(c.appearance.locale, reserve.count) : reserve ? words.reserve : '';
-  const reserveText = [count, deadline].filter(Boolean).join(' · ');
   const tightest = displayedWindow(row);
   const rank = (window: QuotaWindow) => planWide(window) && window.wire.role === 'weekly' ? 0 :
     planWide(window) && window.wire.durationSeconds === 18_000 ? 1 : 2;
@@ -275,9 +273,10 @@ function singleWindows(c: TE, row: QuotaRow, now: number, reserve: Reserve) {
       </span><span role="cell">${value(c, window, row, now, false, window === tightest)}</span>
       <small class="te-home-window-note" role="cell">${html(quotaPace(c, window, row, now))}</small></div>`;
   });
-  if (reserveText) rows.push(`<div class="te-home-window-row" role="row">
-    <span class="te-home-window-label" role="rowheader"><b class="te-home-line-one">${html(count || deadline)}</b></span>
-    <small class="te-home-window-note" role="cell">${html(count ? deadline : '')}</small></div>`);
+  if (reserve) rows.push(`<div class="te-home-window-row" role="row">
+    <span class="te-home-window-label" role="rowheader"><b class="te-home-line-one">${words.reserve}</b></span>
+    <span role="cell">${reserve.count === null ? '' : `<b class="te-home-line-one">${reserve.count}<sup>${words.reserveUnit}</sup></b>`}</span>
+    <small class="te-home-window-note" role="cell">${html(deadline)}</small></div>`);
   return rows;
 }
 

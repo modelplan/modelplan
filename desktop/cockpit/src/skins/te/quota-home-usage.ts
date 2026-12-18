@@ -8,7 +8,7 @@ import { effortMark } from './dot.js';
 import type { QuotaRow } from './quota.js';
 import type { TE } from './state.js';
 import { escapeHTML as html } from './tape.js';
-import { quotaUsageView, usageNumber } from './usage-data.js';
+import { quotaOnlyUsage, quotaUsageView, usageNumber } from './usage-data.js';
 
 export function renderHomeUsage(c: TE, currentDay: boolean, countedAt: number) {
   const all = homeUsage(c, currentDay, countedAt, c.tapeHome ?? c.range);
@@ -42,8 +42,8 @@ function homeUsage(c: TE, currentDay: boolean, countedAt: number, committedRange
     }
     // D895 B1: English breaks the sentence over two lines ("Nothing recorded" / "today yet"); Chinese is one line.
     if (newDay) return usageWords.noTodayHome.map((line, index) => '<small class="te-home-line-' + (index ? 'two' : 'one') + '">' + html(line) + '</small>').join('');
-    if (!usage) return '<small class="te-home-line-one">' + usageWords.noRecord +
-      '</small><small class="te-home-line-two">' + words.noUsageSource + '</small>';
+    if (!usage) return '<small class="te-home-line-one">' + usageWords.noRecord + '</small>' +
+      (quotaOnlyUsage(row) ? '<small class="te-home-line-two">' + words.noUsageSource + '</small>' : '');
     const [amount, suffix] = usageNumber(usage.tokens);
     const output = usage.unit === 'output';
     const unit = output ? usageWords.outputShort : usageWords.tokens;
