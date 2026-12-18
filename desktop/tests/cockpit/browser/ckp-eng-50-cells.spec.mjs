@@ -16,10 +16,12 @@ async function open(page,data,locale='en',range=null) {
  expect(await receive(send('load',{appearance:{...appearance,locale},shell:{...shell,range:range??'today'},redBelow:25}))).toBe(true);
  expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
  expect(await receive(send('display',{data}))).toBe(true);
+ return {send,receive};
 }
 // n subscriptions cloned from the visual fixture's first one, every reading current and three minutes old.
 function fixture(n) {
  const data=visualFixture().data,seed=data.projection.rows[0],detail=data.details.subscriptions[0];
+ data.calculatedOn=localKey(0);
  data.projection.rows=[];data.subscriptions=[];data.details.subscriptions=[];
  for(let i=0;i<n;i++){
   const row=structuredClone(seed),ref=(i+1).toString(16).padStart(16,'0'),a=row.accounts[0];
@@ -213,6 +215,26 @@ function withHistory(data){
   cost:{basis:'api-list-price',currency:'USD',pricesAsOf:'2026-11-18',models:{today:[],recent7d:[],recent30d:[]},hourly:[],
    daily:refs.flatMap((ref,i)=>[{at:localKey(0),source:`synthetic-${i+1}`,estimatedUsd:3,pricedTokens:12000,unpricedTokens:0},{at:localKey(3),source:`synthetic-${i+1}`,estimatedUsd:61,pricedTokens:211_988_000,unpricedTokens:0},{at:localKey(20),source:`synthetic-${i+1}`,estimatedUsd:100,pricedTokens:688_000_000,unpricedTokens:0}])}};
 }
+test('CKP-ENG-53 Today clears the retained supplement at local midnight',async({page})=>{
+ const {data}=fixture(1);
+ withHistory(data);
+ data.history.cost.daily=data.history.cost.daily.filter(bucket=>bucket.at!==data.calculatedOn);
+ const {send,receive}=await open(page,data);
+ const row=page.locator('[data-role=subscription-column][data-col]').first().locator('.qrow-t');
+ await expect(row.locator('.qtokens')).toHaveText('12k');
+ await expect(row.locator('.qaverage')).toContainText('42');
+
+ const midnight=new Date(NOW).setHours(24,0,0,0);
+ await page.clock.setFixedTime(new Date(midnight));
+ expect(await receive(send('tick',{nowUnixMs:String(midnight),reason:'deadline'}))).toBe(true);
+ await expect(row.locator('.qtokens')).toHaveCount(0);
+ await expect(row.locator('.qaverage')).toHaveCount(0);
+ await expect(row.locator('.qq')).toHaveText('No usage today');
+
+ await page.locator('[data-range-key="7d"]').click();
+ await expect(row.locator('.qtokens')).toHaveText('212M');
+ await expect(row.locator('.qcost')).toHaveText('≈$61');
+});
 for(const [range,label,tokens,cost] of [['today','Today','12k','≈$3'],['7d','7d','212M','≈$64'],['30d','30d','900M','≈$164']])
  test(`G3-156 CKP-ENG-53 the range row follows the ${range} key: label, ≈cost, tokens and speed`,async({page})=>{
   const {data,sync}=fixture(3);withHistory(data);sync();await open(page,data,'en',range);

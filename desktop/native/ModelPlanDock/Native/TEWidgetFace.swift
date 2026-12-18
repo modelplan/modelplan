@@ -9,6 +9,7 @@ import AppKit
     let topMark: NSImage?
     let peakIDs: Set<String>
     let failedIDs: Set<String>
+    let retainedFailureReadAt: [String: Date]
     let consentIDs: Set<String>
     let waitingIDs: Set<String>
     let overflowIDs: Set<String>
@@ -23,6 +24,9 @@ import AppKit
     private let light = DockInstrumentView.teWidgetLegendInk
     private let muted = NSColor(srgbRed: 149 / 255, green: 149 / 255, blue: 146 / 255, alpha: 1)
     private let accent = NSColor(srgbRed: 0.875, green: 0.376, blue: 0.298, alpha: 1)
+    /// The prototype's band number is black and its percent sign is #3a3a38.
+    static let bandNumberInk = NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
+    static let bandUnitInk = NSColor(srgbRed: 58 / 255, green: 58 / 255, blue: 56 / 255, alpha: 1)
     private var plate: NSColor { NSColor(white: dark ? 0.025 : 0.045, alpha: 1) }
 
     func draw(order: [String], readings: [String: DockInstrumentReading], activityTime: TimeInterval) {
@@ -58,7 +62,8 @@ import AppKit
             let overflow = index == layout.tiles.count - 1 && layout.hidden > 0
             let reading = !overflow && order.indices.contains(index) ? readings[order[index]] : nil
             let runsOut = reading.map { state($0) == .ready && $0.widgetRunOutAt != nil } ?? false
-            (runsOut ? light : plate).setFill()
+            // The tile stays black even when the quota will not last until the reset: only the number band inverts.
+            plate.setFill()
             NSBezierPath(roundedRect: tile, xRadius: 3, yRadius: 3).fill()
             if overflow {
                 label("+\(layout.hidden)", at: tile.offsetBy(dx: 0, dy: 16), size: 16, ink: light, weight: .bold)
@@ -84,16 +89,20 @@ import AppKit
         }
     }
 
-    private enum ReadState: Equatable { case ready, consent, waiting, failed, stale }
+    private enum ReadState: Equatable { case ready, consent, waiting, failed, retainedFailure, stale }
 
     private func state(_ row: DockInstrumentReading) -> ReadState {
         let id = row.subscriptionID
         if consentIDs.contains(id) { return .consent }
         if waitingIDs.contains(id) || row.dataState == .loading { return .waiting }
-        if failedIDs.contains(id) || row.dataState == .unavailable { return .failed }
+        if failedIDs.contains(id) || row.dataState == .unavailable {
+            return retainedFailureReadAt[id] != nil && row.remainingPercent != nil ? .retainedFailure : .failed
+        }
         if row.readoutDimmed || row.dataState == .stale { return .stale }
         return .ready
     }
+
+    func isUnreadable(_ row: DockInstrumentReading) -> Bool { state(row) == .failed }
 
     func stateDescription(_ row: DockInstrumentReading) -> String? {
         switch state(row) {
@@ -111,7 +120,9 @@ import AppKit
             return row.atOverageLimit ? TEWidgetOverage.detail(until: row.selectedResetAt, now: now, chinese: chinese) : nil
         case .consent: return chinese ? "待同意" : "Waiting for consent"
         case .waiting: return chinese ? "正在读取" : "Reading"
-        case .failed: return chinese ? "读不到" : "Could not read"
+        case .failed: return TEWidgetTime.cannotRead(lastReadAt: nil, now: now, chinese: chinese)
+        case .retainedFailure:
+            return TEWidgetTime.cannotRead(lastReadAt: retainedFailureReadAt[row.subscriptionID], now: now, chinese: chinese)
         case .stale: return chinese ? "旧读数" : "Stale reading"
         }
     }
@@ -147,15 +158,21 @@ import AppKit
         let state = state(row)
         let blocked = state == .ready && row.widgetHardLimit?.isExhausted == true
         let overage = state == .ready && row.atOverageLimit && !blocked && !runsOut
-        let used = blocked || DockRestoreText.isUsedUp(row)
+        let used = state == .ready && (blocked || DockRestoreText.isUsedUp(row))
         let recoveryAt = blocked ? row.widgetHardLimit?.restoresAt : row.selectedResetAt
-        let ink = runsOut ? plate : state == .ready ? light : muted
-        let secondaryInk = runsOut ? plate.withAlphaComponent(0.72) : muted
+        let ink = state == .ready ? light : muted
+        let secondaryInk = muted
+        // Early run-out: the number and its percent sign sit on the light band; the window label turns light on black.
+        let captionInk = runsOut ? light : muted
+        let band = TEWidgetLayout.riskBand(side: side).offsetBy(dx: tile.minX, dy: tile.minY)
+        if runsOut {
+            light.setFill()
+            band.fill()
+        }
         let markBox = CGRect(x: tile.minX + 4, y: tile.minY + 3, width: markSide, height: markSide)
         if let mark = marks[row.subscriptionID] {
-            // Maker marks are already white coverage. Difference against the light plate draws the dark mark.
-            mark.draw(in: markBox, from: .zero, operation: runsOut ? .difference : .sourceOver,
-                      fraction: used || state == .failed ? 0.45 : 1, respectFlipped: true, hints: nil)
+            mark.draw(in: markBox, from: .zero, operation: .sourceOver,
+                      fraction: used || state == .failed || state == .retainedFailure ? 0.45 : 1, respectFlipped: true, hints: nil)
         } else {
             label(String((row.alias ?? row.name).prefix(2)), at: markBox.insetBy(dx: -5, dy: 0), size: markSide - 1,
                   ink: ink, weight: .semibold)
@@ -163,10 +180,6 @@ import AppKit
         if showsActivity(row) {
             let alpha = CGFloat(reduceMotion ? 1 : TEWidgetActivityLamp.opacity(at: activityTime))
             let lamp = lampRect(in: tile)
-            if runsOut {
-                plate.setFill()
-                NSBezierPath(ovalIn: lamp.insetBy(dx: -0.75, dy: -0.75)).fill()
-            }
             NSGraphicsContext.saveGraphicsState()
             let shadow = NSShadow()
             shadow.shadowColor = light.withAlphaComponent(0.55 * alpha)
@@ -188,39 +201,28 @@ import AppKit
         let readout = readoutRect(in: tile)
         switch state {
         case .failed:
-            let showsLastReading = showsPercentages && row.remainingPercent != nil
             let badgeWidth = ceil(type * 0.8) + 4
-            let badgeX = showsLastReading ? readout.minX : floor(readout.midX - badgeWidth / 2)
+            let badgeX = floor(readout.midX - badgeWidth / 2)
             let badge = CGRect(x: badgeX, y: readout.minY + 1, width: badgeWidth, height: type + 3)
             light.setFill()
             badge.fill()
             label("?", at: CGRect(x: badgeX, y: readout.minY, width: badgeWidth, height: readout.height),
                   size: type, ink: plate, weight: .semibold)
-            if showsLastReading {
-                let valueX = badge.maxX + 2
-                label(row.readout, at: CGRect(x: valueX, y: readout.minY + 4, width: readout.maxX - valueX,
-                                              height: readout.height - 4),
-                      size: side <= 48 ? 10 : 12, ink: muted, weight: .semibold)
-            }
+            return
         case .waiting:
             label("—", at: readout, size: type, ink: muted, weight: .semibold)
         case .ready where runsOut:
-            let badgeWidth: CGFloat = 10
             if showsPercentages {
-                let number = CGRect(x: readout.minX, y: readout.minY, width: readout.width - badgeWidth, height: readout.height)
-                drawValue(value, at: number, size: value == "100%" ? type - 4 : type,
-                          unitSize: side > 56 ? 12 : 11, ink: ink, unitInk: secondaryInk)
+                drawValue(value, at: readout, size: value == "100%" ? type - 4 : type,
+                          unitSize: side > 56 ? 12 : 11, ink: Self.bandNumberInk, unitInk: Self.bandUnitInk)
             }
-            let badge = CGRect(x: readout.maxX - badgeWidth, y: readout.minY + (type - 12) / 2,
-                               width: badgeWidth, height: readout.height)
-            label("!", at: badge, size: 12, ink: ink, weight: .bold)
         case .ready where overage:
             if showsPercentages {
                 let numeralSize: CGFloat = side <= 48 ? 13 : type
                 let compactReadout = CGRect(x: readout.minX, y: markBox.maxY - 1, width: readout.width, height: numeralSize + 4)
                 drawValue("0%", at: compactReadout, size: numeralSize, unitSize: side > 56 ? 12 : 11, ink: ink)
             }
-        case .ready, .consent, .stale:
+        case .ready, .consent, .stale, .retainedFailure:
             if showsPercentages {
                 let unitSize: CGFloat = side > 56 ? 12 : side > 48 ? 11 : 9
                 if let restore, let unit = restore.firstIndex(where: { !$0.isNumber }) {
@@ -245,23 +247,25 @@ import AppKit
             case .consent: caption = chinese ? "待同意" : "Consent"
             case .waiting, .failed: caption = ""
             case .stale: caption = chinese ? "旧" : "Stale"
+            case .retainedFailure:
+                caption = retainedFailureReadAt[row.subscriptionID].map { TEWidgetTime.lastRead($0, now: now, chinese: chinese) } ?? ""
             case .ready: caption = windowCaption(row, used: used, large: side > 56)
             }
             let x = markBox.maxX + 2
             label(caption, at: CGRect(x: x, y: markBox.minY + 4, width: tile.maxX - x - 3, height: 12),
-                  size: 9, ink: secondaryInk, weight: .medium, alignment: .left)
+                  size: 9, ink: captionInk, weight: .medium, alignment: .left)
         }
         let slots = 12, step = (side - 8) / 12
         let fraction = row.remainingPercent.map { max(0, min(1, $0 / 100)) } ?? 0
         let bar = CGRect(x: tile.minX + 4, y: barY, width: side - 8, height: 3)
-        let track = runsOut ? plate.withAlphaComponent(0.22) : NSColor(white: 0.16, alpha: 1)
+        let track = NSColor(white: 0.16, alpha: 1)
         for i in 0..<slots {
             (CGFloat(i) < round(CGFloat(fraction) * 12) ? ink : track).setFill()
             CGRect(x: bar.minX + step * CGFloat(i), y: bar.minY, width: step - 1, height: bar.height).fill()
         }
         if !overage, side > 56, let other = [row.outer, row.inner].compactMap({ $0 }).first(where: { $0.windowID != row.selectedWindowID }),
            let rest = other.remainingFraction {
-            let secondaryTrack = runsOut ? track : NSColor(white: 0.24, alpha: 1)
+            let secondaryTrack = NSColor(white: 0.24, alpha: 1)
             for i in 0..<slots {
                 (Double(i) < ceil(rest * 12) ? secondaryInk : secondaryTrack).setFill()
                 CGRect(x: bar.minX + step * CGFloat(i), y: bar.maxY + 4, width: step - 1, height: 1.5).fill()
@@ -269,7 +273,7 @@ import AppKit
         }
         if peakIDs.contains(row.subscriptionID), let context = NSGraphicsContext.current?.cgContext {
             context.saveGState(); context.clip(to: bar)
-            context.setStrokeColor((runsOut ? plate : light).withAlphaComponent(0.7).cgColor); context.setLineWidth(0.5)
+            context.setStrokeColor(light.withAlphaComponent(0.7).cgColor); context.setLineWidth(0.5)
             for x in stride(from: bar.minX - 3, to: bar.maxX, by: 3) {
                 context.move(to: CGPoint(x: x, y: bar.maxY))
                 context.addLine(to: CGPoint(x: x + 3, y: bar.minY))
@@ -278,7 +282,7 @@ import AppKit
         }
         if state == .ready, let timeLeft = row.timeLeftFraction {
             let x = bar.minX + bar.width * CGFloat(timeLeft)
-            (runsOut ? plate : light).setFill()
+            light.setFill()
             CGRect(x: x - 0.75, y: bar.minY - 1, width: 1.5, height: bar.height + 2).fill()
         }
     }

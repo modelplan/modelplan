@@ -1,0 +1,69 @@
+{
+  "schemaVersion": 1,
+  "clock": "2026-11-04T12:00:00Z",
+  "quotaObservedMinutesAgo": 5,
+  "activityMinutesAgo": 2,
+  "activityMinutes": 10,
+  "accounts": [
+    {"source": "codex", "name": "Codex", "ref": "0000000000000030", "remaining": 79},
+    {"source": "claude", "name": "Claude Code", "ref": "0000000000000031", "remaining": 60, "working": true},
+    {"source": "cursor", "name": "Cursor", "ref": "0000000000000032", "remaining": 41},
+    {"source": "gemini", "name": "Gemini CLI", "ref": "0000000000000033", "remaining": 0, "payAsYouGo": true},
+    {"source": "kimi", "name": "Synthetic Five", "ref": "0000000000000034", "remaining": 70},
+    {"source": "antigravity", "name": "Synthetic Six", "ref": "0000000000000035", "remaining": 50},
+    {"source": "zcode", "name": "Synthetic Seven", "ref": "0000000000000036", "remaining": 35},
+    {"source": "copilot", "name": "Synthetic Eight", "ref": "0000000000000037", "remaining": 24},
+    {"source": "kiro", "name": "Synthetic Nine", "ref": "0000000000000038", "remaining": 11}
+  ],
+  "windows": {
+    "five": {"minutes": 300, "resetMinutes": 60},
+    "week": {"minutes": 10080, "resetMinutes": 5760},
+    "extra": {"minutes": 1440, "resetMinutes": 360, "remaining": 0}
+  },
+  "cases": {
+    "normal": {"accountCount": 4},
+    "one": {"accountCount": 1},
+    "six": {"accountCount": 6},
+    "nine": {"accountCount": 9},
+    "empty": {"accountCount": 0},
+    "readers-off": {"accountCount": 0, "readersOff": true},
+    "consent": {"accountCount": 3, "pending": true},
+    "reading": {"accountCount": 4, "refreshing": true},
+    "read-failed": {"accountCount": 4, "failure": "file_unreadable"},
+    "keychain-denied": {"accountCount": 4, "failure": "keychain_denied"},
+    "stale": {"accountCount": 4, "observedMinutesAgo": 25},
+    "pay-as-you-go": {"accountCount": 1, "remaining": 0, "overageAllowed": true},
+    "exhausted": {"accountCount": 4, "remaining": 0},
+    "refilled": {"accountCount": 4, "remaining": 100, "resetMinutes": 300, "observedMinutesAgo": 0},
+    "gap": {"accountCount": 4, "remaining": 0, "resetMinutes": 180, "geminiRemaining": 22},
+    "warning": {"accountCount": 4, "remaining": 12, "runsOutMinutes": 30},
+    "unknown-reset": {"accountCount": 4, "remaining": 12, "resetMinutes": null, "runsOutMinutes": 30},
+    "extra-reset": {"accountCount": 1, "resetCredits": {"count": 1, "expiresMinutes": 1440}},
+    "alerts": {"accountCount": 1, "weeklyRemaining": 8, "redBelow": 15, "notice": true},
+    "hidden": {"accountCount": 4, "hiddenIndex": 0},
+    "where": {"accountCount": 4, "where": true}
+  },
+  "usageLedger": [
+    {"day": -5, "hour": 9, "account": 0, "model": "model-a", "priced": 4000000},
+    {"day": -3, "hour": 9, "account": 1, "model": "model-b", "priced": 6000000},
+    {"day": -1, "hour": 9, "account": 0, "model": "model-a", "priced": 2000000},
+    {"day": 0, "hour": 2, "account": 0, "model": "model-a", "priced": 600000, "unpriced": 400000},
+    {"day": 0, "hour": 8, "account": 1, "model": "model-b", "priced": 9000000},
+    {"day": 0, "hour": 9, "account": 2, "model": "model-a", "priced": 3000000},
+    {"day": 0, "hour": 10, "account": 3, "model": "model-b", "priced": 1500000},
+    {"day": 0, "hour": 11, "account": 0, "model": "model-a", "priced": 2000000}
+  ],
+  "whereTokens": [8000, 6000, 4000, 2000],
+  "notice": {
+    "id": "synthetic-reset",
+    "rowId": "codex",
+    "provider": "openai",
+    "version": 1,
+    "source": {"kind": "publication", "publicationId": "0123456789abcdef01234567"},
+    "status": "announced",
+    "kind": "reset_credit",
+    "publishedAt": "@now-10m",
+    "expiresAt": "@now+5d",
+    "schedule": {"from": "@now+4d", "through": "@now+4d", "precision": "date"}
+  }
+}

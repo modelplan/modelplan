@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { teParams } from '../../../generated/te-params.js';
 import { COCKPIT_RANGES } from '../../range.js';
 import { teCommonWords, tePageNames, teRangeNames, teShellKeyWords } from '../../strings/te/common.js';
 import { teHardwareWords } from '../../strings/te/hardware.js';
@@ -15,10 +16,17 @@ import { escapeHTML as html } from './tape.js';
 
 const icons = ['M1 2h12v2H1zm0 4h9v2H1zm0 4h6v2H1z', 'M1 8h3v5H1zm5-3h3v8H6zm5-4h3v12h-3z',
   'M2 7h4l5-5m-5 5l5 5m-2-10h3v3m-3 7h3V9', 'M2 11l3-5 3 3 4-7M2 11h.5m3-5h.5m3 3h.5m4-7h.5',
-  'M2 3l5 5 5-5M2 11h10', 'M3 5l4 4 4-4', '',
-  // 7: 到完整面板 (a window with its title bar), 8: 展开 (a window with a small one inside); prototype IC_* (D22).
-  'M1.5 2.5h11v9h-11zM1.5 5h11', 'M1.5 2.5h11v9h-11zM3.5 4.5h4v3h-4z'];
-export const icon = (index: number) => index === 6 ?
+  'M2 3l5 5 5-5M2 11h10', 'M3 5l4 4 4-4', ''];
+// Prototype compact keys: an outlined window (14 pt, 1.2 stroke) with a filled part. 7: the Deck is open elsewhere, the title bar;
+// 8: 展开 / Expand, a small window inside.
+const windowMarks: Record<number, string> = {
+  7: '<rect x="1" y="2" width="12" height="2.6" fill="currentColor"/>',
+  8: '<rect x="2.8" y="3.8" width="5" height="4" fill="currentColor"/>',
+};
+export const icon = (index: number) => windowMarks[index] ?
+  `<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+    <rect x="1" y="2" width="12" height="10" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/>${windowMarks[index]}
+  </svg>` : index === 6 ?
   `<svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true">
     <rect x="4" y="2" width="8" height="12" rx="1" fill="currentColor"/>
     <path d="M8 4.6v4.6M8 11v.6" stroke="var(--te-alert-ink)" stroke-width="1.6" stroke-linecap="round"/>
@@ -31,13 +39,20 @@ const detents = [
   ['L', -120, 'low', 455.8, 501.1, 23],
   ['M', -60, 'medium', 455.8, 450.1, 23],
   ['H', 0, 'high', 500, 424.6, 10],
-  ['XH', 60, 'xhigh', 544.2, 450.1, 14],
-  ['MAX', 120, 'max', 544.2, 501.1, 18],
+  // D-knob review A: XH and MAX start at x 542 (left edge, clear of the lamps at 533-538); the others stay centred.
+  ['XH', 60, 'xhigh', 542, 450.1, 21.2, true],
+  ['MAX', 120, 'max', 542, 501.1, 29.7, true],
 ] as const;
 
+export function dialAngle(effort: string | null | undefined) {
+  return detents.find(([, , id]) => id === effort)?.[1] ?? 0;
+}
+
 export function buildControls(c: TE) {
-  const dialLabels = detents.map(([label, , , x, y, starOffset]) =>
-    `<text data-role="te-detent" x="${x}" y="${y}">${label}</text>
+  const { snapMs, snapEase } = teParams.knobAddendum.values;
+  c.root.style.setProperty('--te-knob-motion', snapMs + 'ms ' + snapEase);
+  const dialLabels = detents.map(([label, , effort, x, y, starOffset, start]) =>
+    `<text data-role="te-detent" data-effort="${effort}"${start ? ' class="te-detent-start"' : ''} x="${x}" y="${y}">${label}</text>
       <text class="te-recommended-star" x="${x + starOffset}" y="${y}">★</text>`
   ).join('');
   const dialLamps = detents.map(([label]) => `<i class="te-dial-lamp" data-level="${label}"></i>`).join('');
@@ -72,9 +87,9 @@ export function buildControls(c: TE) {
 /** The dial, its detent scale and the finish of the deck; returns the effort shown on the dial. */
 export function paintDial(c: TE, key: ModelKey | undefined) {
   const dial = c.get<HTMLButtonElement>('te-dial');
-  dial.disabled = !key?.ladder?.efforts.includes(key.ladder.current);
+  dial.disabled = !key?.ladder?.efforts.some(effort => detents.some(([, , tier]) => effort === tier));
   dial.setAttribute('aria-label', c.text('preview'));
-  const displayedEffort = (!c.holdingDial ? c.preview : null) ?? key?.current ?? null;
+  const displayedEffort = (!c.holdingDial ? c.preview : null) ?? key?.base ?? null;
   const detent = detents.findIndex(([label]) => label === effortMark(displayedEffort));
   const face = c.root.querySelector<HTMLElement>('.te-dial-face')!;
   face.style.setProperty('--te-detent', (dial.disabled ? 0 : detents[detent]?.[1] ?? 0) + 'deg');
@@ -85,11 +100,13 @@ export function paintDial(c: TE, key: ModelKey | undefined) {
   });
   face.querySelectorAll<HTMLElement>('.te-dial-lamp').forEach(lamp => {
     lamp.classList.toggle('observed', lamp.dataset.level === effortMark(key?.current));
+    // The previewed effort lights white; the orange lamp stays the current effort (D672).
+    lamp.classList.toggle('preview', !dial.disabled && displayedEffort !== key?.base && lamp.dataset.level === effortMark(displayedEffort));
   });
   c.buttons('te-detent-key').forEach((button, index) => {
     button.disabled = dial.disabled || !key?.ladder?.efforts.includes(detents[index][2]);
     button.setAttribute('aria-pressed', String(index === detent));
-    button.dataset.preview = String(index === detent && displayedEffort !== key?.current);
+    button.dataset.preview = String(index === detent && displayedEffort !== key?.base);
   });
   return displayedEffort;
 }
@@ -123,7 +140,7 @@ export function writeKey(element: Element, html: string, text = false) {
   if (text) element.textContent = html; else element.innerHTML = html;
 }
 
-/** Every key's print goes through here, so the native shell gets what this page shows (but for `teShellKeyWords`). */
+/** Every key's print goes through here, so the native shell gets what this page shows. */
 export function print<T extends TELegend>(c: TE, button: HTMLButtonElement, legend: T): T {
   c.legends.set(button, legend);
   return legend;
@@ -136,8 +153,7 @@ export function paintNav(c: TE, selected: QuotaRow | undefined, maxPage: number)
   all.setAttribute('aria-pressed', String(!selected));
   const pageKey = c.get<HTMLButtonElement>('te-next');
   pageKey.disabled = maxPage === 0;
-  print(c, pageKey, { text: teShellKeyWords[c.appearance.locale].next, icon: 'next' });
-  writeKey(pageKey, icon(5) + c.text('next'));
+  writeKey(pageKey, icon(5) + print(c, pageKey, { text: teShellKeyWords[c.appearance.locale].next, icon: 'next' }).text);
 }
 
 export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: boolean, visible: QuotaRow[], visiblePending: ReturnType<typeof pendingTools>) {
@@ -156,25 +172,24 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
     const name = row ? c.local(row.row.name) : detectedOnly?.name ?? '';
     button.disabled = !row && !detectedOnly;
     button.dataset.running = String(!!row?.workingUntil);
-    button.dataset.exhausted = String(!!row && limiting(row.windows)?.remaining === 0);
+    button.dataset.exhausted = String(!!row && (row.failed || limiting(row.windows)?.remaining === 0));
     button.setAttribute('aria-pressed', String((!!row && row === selected) || c.scope === "consent:" + detectedOnly?.id));
     button.setAttribute('aria-label', name ? `${index + 1} · ${name}` : String(index + 1));
     const mark = row ? brandID(row) : detectedOnly?.id;
     const { text } = print(c, button, { text: String(index + 1), ...(mark === undefined ? {} : brandLegend(mark, name)),
       ...(mark === undefined || button.dataset.exhausted === 'true' ? { dimmed: true } : {}) });
-    writeKey(button, `<b>${text}</b>${mark === undefined ? '' : brand(mark, name)}<i class="te-running-lamp" aria-hidden="true"></i>`);
+    writeKey(button, `<b>${text}</b>${mark === undefined ? '' : brand(mark, name)}${button.disabled ? '' : '<i class="te-running-lamp" aria-hidden="true"></i>'}`);
   });
   c.buttons('te-page-key').forEach((button, index) => {
-    const name = tePageNames[c.appearance.locale][index];
-    print(c, button, { text: index === 2 ? teShellKeyWords[c.appearance.locale].where : name, icon: ['quota', 'usage', 'where', 'models'][index] });
-    writeKey(button, icon(index) + name);
+    const { text } = print(c, button, { text: index === 2 ? teShellKeyWords[c.appearance.locale].where : tePageNames[c.appearance.locale][index], icon: ['quota', 'usage', 'where', 'models'][index] });
+    writeKey(button, icon(index) + text);
     button.setAttribute('aria-pressed', String(index === c.screenPage));
   });
   c.modelButtons.forEach((button, index) => {
     const entry = c.models[index];
     button.disabled = index === 3 ? c.models.length <= 3 : !entry;
     button.setAttribute('aria-pressed', String(index === 3 ? c.more : !!entry && entry.model.id === c.modelID));
-    const parts = entry?.model.name.match(/^(.*?)(?:[- ]([A-Za-z][A-Za-z-]*))$/);
+    const parts = entry?.model.name.match(/^(.*?)(?:(-)| )([A-Za-z][A-Za-z-]*)$/);
     if (index === 3) {
       if (button.disabled) {
         c.legends.delete(button);
@@ -184,7 +199,7 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
         writeKey(button, `<span class="te-model-window">${text} ${detail}</span>`);
       }
     } else if (entry) {
-      const { text, detail, recommended } = print<TELegend>(c, button, { text: parts ? parts[1] + '\n' + parts[2] : entry.model.name, detail: effortMark(entry.current),
+      const { text, detail, recommended } = print<TELegend>(c, button, { text: parts ? parts[1] + (parts[2] ?? '') + '\n' + parts[3] : entry.model.name, detail: effortMark(entry.current),
         ...(entry.current === entry.model.recommended ? { recommended: true } : {}) });
       const [name, rest = ''] = text!.split('\n');
       writeKey(button, `<span class="te-model-window"><span>${html(name)}</span>
@@ -210,14 +225,22 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
 export function paintDot(c: TE, key: ModelKey | undefined, displayedEffort: string | null) {
   const dot = c.get('te-dot');
   const showingPreview = !!c.preview && !c.holdingDial;
-  const caption = showingPreview ? teModelWords[c.appearance.locale].previewDisplay : key?.model.name ?? teModelWords[c.appearance.locale].emptyModelDisplay;
-  const currentCaption = showingPreview && key?.current ? `${teModelWords[c.appearance.locale].currentDisplay} ${effortMark(key.current)}` : '';
-  const label = key ? `${showingPreview ? teCommonWords[c.appearance.locale].previewBadge : ''}${key.model.name} ${effortMark(displayedEffort)}` :
-    teModelWords[c.appearance.locale].emptyModelDisplay;
-  const accessibleLabel = currentCaption ? `${label} · ${currentCaption}` : label;
-  if (dot.getAttribute('aria-label') !== accessibleLabel) {
+  const words = teModelWords[c.appearance.locale];
+  // With no known current effort the display shows the recommended one, and says so where a known one shows the model's name.
+  const recommended = !!key?.base && !key.current;
+  const caption = showingPreview ? words.previewDisplay : recommended ? words.recommendedDisplay : key?.model.name ?? words.emptyModelDisplay;
+  const baseCaption = showingPreview && key?.base ? `${recommended ? words.recommendedNote : words.currentDisplay} ${effortMark(key.base)}` : '';
+  const label = key ? `${showingPreview ? teCommonWords[c.appearance.locale].previewBadge : ''}${key.model.name} ${
+    recommended && !showingPreview ? words.recommended : ''}${effortMark(displayedEffort)}` : words.emptyModelDisplay;
+  const accessibleLabel = baseCaption ? `${label} · ${recommended ? words.recommended + effortMark(key.base) : baseCaption}` : label;
+  if (c.readingIndicator) {
+    if (!dot.querySelector('.te-reading-progress')) {
+      dot.removeAttribute('aria-label');
+      dot.innerHTML = '<span class="te-reading-progress" aria-hidden="true"><i></i><i></i><i></i></span>';
+    }
+  } else if (dot.getAttribute('aria-label') !== accessibleLabel) {
     dot.setAttribute('aria-label', accessibleLabel);
-    dot.innerHTML = dotMatrix(key, displayedEffort, showingPreview, caption, currentCaption);
+    dot.innerHTML = dotMatrix(key, displayedEffort, showingPreview, caption, key?.current ? baseCaption : '');
   }
   return showingPreview;
 }

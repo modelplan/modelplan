@@ -135,6 +135,8 @@ extension CommunityCockpitEntryTests {
         CommunityCockpitApplicationFactory.verificationPrewarm = false
         // Hosted U11 has no key-window guarantee. Keep the real Deck active for its worst-case running-lamp workload.
         CommunityCockpitApplicationFactory.verificationPage = { page in
+            // Exercise the web lamp budget. The native Deck breathes in Metal.
+            page.makeNativeDeck = nil
             page.verificationNoWindowVisibility = .init(visible: true, occluded: false, key: true)
         }
         defer {

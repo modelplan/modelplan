@@ -169,7 +169,7 @@ func (s Style) AdviceLine(e advise.Event) string {
 	}
 	tail := s.stepTail(st)
 	switch e.Type {
-	case advise.WindowPace:
+	case advise.WindowPace, advise.WindowNear:
 		tool := s.qt().Source[e.Source]
 		if tool == "" {
 			tool = rows.PlanDisplayLabel(e.Source, e.Plan, e.DeclaredPlanName, s.T != EN)
@@ -185,12 +185,26 @@ func (s Style) AdviceLine(e advise.Event) string {
 			if e.Limit != "" {
 				kind += " " + LimitName(e.Limit)
 			}
-			return fmt.Sprintf("%s %s quota runs out in ~%s at the last-24h rate, before the reset in %s", tool, kind, s.dur(e.RunsOutInMinutes), s.dur(e.InMinutes))
+			if e.UsedPercent != nil {
+				line := fmt.Sprintf("%s %s quota: %.0f%% used, day %d of %d begun (even share %.0f%%)", tool, kind, *e.UsedPercent, e.DaysBegun, e.DaysTotal, 100*float64(e.DaysBegun)/float64(e.DaysTotal))
+				if e.RunsOutInMinutes != nil && e.InMinutes != nil && *e.RunsOutInMinutes < *e.InMinutes {
+					line += fmt.Sprintf("; %s it runs out in ~%s", s.weeklyPaceLabel(e.RecentPace), s.dur(e.RunsOutInMinutes))
+				}
+				return line + fmt.Sprintf("; resets in %s", s.dur(e.InMinutes))
+			}
+			return fmt.Sprintf("%s %s quota runs out in ~%s at the recent rate, %s before its reset in %s", tool, kind, s.dur(e.RunsOutInMinutes), s.dur(minus(e.InMinutes, e.RunsOutInMinutes)), s.dur(e.InMinutes))
 		}
 		if e.Limit != "" {
 			kind += " " + LimitName(e.Limit)
 		}
-		return fmt.Sprintf("按最近 24 小时的速度，%s%s额度约 %s 后用完，早于 %s 后的重置", tool, kind, s.dur(e.RunsOutInMinutes), s.dur(e.InMinutes))
+		if e.UsedPercent != nil {
+			line := fmt.Sprintf("%s%s额度：已用 %.0f%%，已进入第 %d 天（共 %d 天，均匀份额 %.0f%%）", tool, kind, *e.UsedPercent, e.DaysBegun, e.DaysTotal, 100*float64(e.DaysBegun)/float64(e.DaysTotal))
+			if e.RunsOutInMinutes != nil && e.InMinutes != nil && *e.RunsOutInMinutes < *e.InMinutes {
+				line += fmt.Sprintf("；%s约 %s 后用完", s.weeklyPaceLabel(e.RecentPace), s.dur(e.RunsOutInMinutes))
+			}
+			return line + fmt.Sprintf("；%s 后重置", s.dur(e.InMinutes))
+		}
+		return fmt.Sprintf("按最近的速度，%s%s额度约 %s 后用完，比 %s 后的重置早 %s", tool, kind, s.dur(e.RunsOutInMinutes), s.dur(e.InMinutes), s.dur(minus(e.InMinutes, e.RunsOutInMinutes)))
 	case advise.WindowExhausted:
 		act := t.Wait
 		if st.Action == "use_card" {
@@ -319,7 +333,7 @@ func (s Style) AdviceLine(e advise.Event) string {
 
 // AdviceShort is the status-line hint, or "" when the quota segment already says it.
 func (s Style) AdviceShort(e advise.Event) string {
-	if e.Type == advise.WindowPace {
+	if advise.IsPaceWarning(e.Type) {
 		return s.c(warn, s.AdviceLine(e))
 	}
 	st := e.Suggest
@@ -581,4 +595,13 @@ func ladderLine(b *advise.Brief) string {
 		return b.Model + " efforts against the current one: " + steps(b.Ladder, "current") + "."
 	}
 	return b.Model + " efforts against its ★: " + steps(b.Ladder, "★") + "."
+}
+
+// minus is a - b in minutes for a countdown; nil when either is unknown.
+func minus(a, b *int) *int {
+	if a == nil || b == nil {
+		return nil
+	}
+	d := max(*a-*b, 0)
+	return &d
 }

@@ -30,7 +30,7 @@ func TestB11OwnerReportsThroughTheAppServer(t *testing.T) {
 		t.Run(route, func(t *testing.T) {
 			now := time.Now().UTC()
 			const ref = b11Ref
-			home, cache, put := b11RouteHome(t, route, now)
+			home, cache, put := b11RouteHome(t, route, "global", now)
 
 			time.Sleep(1100 * time.Millisecond) // the ledger counts only work started after the local-history grant
 			start := time.Now().UTC()
@@ -99,7 +99,7 @@ const b11Ref = "fedcba9876543210"
 
 // b11RouteHome is a home signed in to ZCode on one route, with ZCode's local history allowed, a GLM endpoint and a
 // verified reading of b11Ref at now. put writes a file as of half an hour before.
-func b11RouteHome(t *testing.T, route string, now time.Time) (home, cache string, put func(path, body string)) {
+func b11RouteHome(t *testing.T, route, region string, now time.Time) (home, cache string, put func(path, body string)) {
 	t.Helper()
 	home = setupQueryHome(t)
 	cache = filepath.Join(home, "cache")
@@ -132,7 +132,11 @@ func b11RouteHome(t *testing.T, route string, now time.Time) (home, cache string
 		allow = append(allow, consent.ScopeZaiAccountUsageSavedLogin)
 		keychain = map[string]string{consent.ScopeZaiAccountUsageSavedLogin: "allow"}
 	} else {
-		put(filepath.Join(dir, "provider_config.json"), `{"schemaVersion":1,"config":{"providerConfigRules":{"providerRules":[{"providerId":"glm-plan","templateId":"zai-api","enabled":true,"config":{"access":{"type":"zhipu-coding-plan-api-key","apiKey":"synthetic-canary"}}}]},"modelConfigRules":{"providerModelRules":[],"manualProviderModelRules":[]},"defaultModelSelection":{"providerId":"glm-plan","modelId":"glm-5"}}}`)
+		template := "zai-api"
+		if region == "bigmodel-cn" {
+			template = "bigmodel-api"
+		}
+		put(filepath.Join(dir, "provider_config.json"), fmt.Sprintf(`{"schemaVersion":1,"config":{"providerConfigRules":{"providerRules":[{"providerId":"glm-plan","templateId":%q,"enabled":true,"config":{"access":{"type":"zhipu-coding-plan-api-key","apiKey":"synthetic-canary"}}}]},"modelConfigRules":{"providerModelRules":[],"manualProviderModelRules":[]},"defaultModelSelection":{"providerId":"glm-plan","modelId":"glm-5"}}}`, template))
 	}
 	put(filepath.Join(home, ".zcode", "cli", "config.json"), `{"model":{"main":"glm/glm-5.4"},"provider":{"glm":{"options":{"baseURL":"https://api.z.ai/api/coding/paas/v4"}}}}`)
 	s, err := consent.EnsureStore(consent.Path())
@@ -165,7 +169,7 @@ func b11RouteHome(t *testing.T, route string, now time.Time) (home, cache string
 		m["refs"] = refs
 		writeObserved(t, path, m)
 	}
-	good := map[string]any{"admission": grant.Admission, "provider": "zai", "source": "api", "status": "ok", "observedAt": now, "subscriptionRef": b11Ref,
+	good := map[string]any{"admission": grant.Admission, "provider": "zai", "source": "api", "status": "ok", "observedAt": now, "subscriptionRef": b11Ref, "region": region,
 		"windows": []map[string]any{{"kind": "five_hour", "windowMinutes": 300, "usedPercent": 25.0, "resetsAt": now.Add(time.Hour), "observedAt": now}}}
 	generation := fmt.Sprintf("%x", sha256.Sum256([]byte("modelplan/consent/"+grant.Generation)))
 	if route == "zcode.signin" {

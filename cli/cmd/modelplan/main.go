@@ -511,7 +511,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		es = claimPaceWarnings(st.Dir, es, now)
 		style.Advice(stdout, es)
 		for _, e := range es {
-			if e.Type == advise.WindowPace {
+			if advise.IsPaceWarning(e.Type) {
 				state.MarkSeen([]advise.Event{e}, now)
 			}
 		}
@@ -892,21 +892,47 @@ func statuslineHint(style render.Style, st *store.Store, d *digest.Digest, repor
 	es := advise.Derive(advise.Input{Report: report, Digest: d, State: state, Now: now})
 	hint := ""
 	personalAllowed := true
+	paceByWindow := map[string][]advise.Event{}
+	if save {
+		for _, e := range es {
+			if e.Source == "claude-code" && advise.IsPaceWarning(e.Type) && e.InStatusLine(now) {
+				group := advise.PaceGroup(e.Key)
+				paceByWindow[group] = append(paceByWindow[group], e)
+			}
+		}
+	}
 	for _, e := range es {
-		if e.Source == "claude-code" && (e.Type == advise.WindowExhausted || e.Type == advise.WindowTight || e.InStatusLine(now)) {
+		if e.Source != "claude-code" {
+			continue
+		}
+		inStatusLine := e.InStatusLine(now)
+		if e.Type == advise.WindowExhausted || e.Type == advise.WindowTight || inStatusLine {
 			personalAllowed = false
 		}
-		if e.Source == "claude-code" && e.InStatusLine(now) {
-			if e.Type == advise.WindowPace && save && (e.At == nil || !history.ClaimPaceWarning(st.Dir, e.Key, *e.At, now)) {
+		if !inStatusLine {
+			continue
+		}
+		short := style.AdviceShort(e)
+		if short == "" {
+			continue
+		}
+		if save && advise.IsPaceWarning(e.Type) {
+			// Eligible kinds in this window share one line. Leave the other windows
+			// available for the next status line or hook.
+			group := advise.PaceGroup(e.Key)
+			claimed := claimPaceWarnings(st.Dir, paceByWindow[group], now)
+			delete(paceByWindow, group)
+			if len(claimed) == 0 {
 				continue
 			}
-			if hint = style.AdviceShort(e); hint != "" {
-				if save {
-					state.NoteShown(e, now)
-				}
-				break
-			}
+			e = claimed[0]
+			short = style.AdviceShort(e)
 		}
+		if save {
+			state.NoteShown(e, now)
+		}
+		hint = short
+		break
 	}
 	if save {
 		saveAdviceState(state, st.Dir, now)
@@ -1236,15 +1262,62 @@ func refreshCodexBarLater(st *store.Store, now time.Time) {
 	}
 }
 
+// claimPaceWarnings keeps the user pace notices this caller newly claimed. The hook
+// and status line share a claim, so either can show the first notice for the cycle.
 func claimPaceWarnings(cache string, events []advise.Event, now time.Time) []advise.Event {
+	keep := paceClaims(cache, events, now)
 	out := make([]advise.Event, 0, len(events))
 	for _, event := range events {
-		if event.Type == advise.WindowPace && (event.At == nil || !history.ClaimPaceWarning(cache, event.Key, *event.At, now)) {
-			continue
+		if advise.IsPaceWarning(event.Type) {
+			if !keep[event.Key] {
+				continue
+			}
+			delete(keep, event.Key)
 		}
 		out = append(out, event)
 	}
 	return out
+}
+
+// paceClaims returns the keys of the pace events this call may show: the first newly claimed
+// event per tool and window cycle. A busy or unwritable claim state shows nothing.
+func paceClaims(cache string, events []advise.Event, now time.Time) map[string]bool {
+	var keys []string
+	var resets []time.Time
+	type candidate struct {
+		index  int
+		weekly bool
+	}
+	candidates := map[string]candidate{}
+	groups := map[string]bool{}
+	for _, event := range events {
+		if !advise.IsPaceWarning(event.Type) || event.At == nil {
+			continue
+		}
+		group := advise.PaceGroup(event.Key)
+		if groups[group] {
+			continue
+		}
+		groups[group] = true
+		weekly := event.Window == "weekly"
+		candidates[event.Key] = candidate{index: len(keys), weekly: weekly}
+		keys, resets = append(keys, event.Key), append(resets, *event.At)
+		if weekly {
+			// Both keys are reserved atomically. Either may already exist from an older CLI.
+			keys, resets = append(keys, advise.OtherWeeklyPaceKey(event.Key)), append(resets, *event.At)
+		}
+	}
+	keep := map[string]bool{}
+	if len(keys) == 0 {
+		return keep
+	}
+	claimed := history.ClaimPaceWarnings(cache, keys, resets, now)
+	for key, c := range candidates {
+		if claimed[c.index] && (!c.weekly || claimed[c.index+1]) {
+			keep[key] = true
+		}
+	}
+	return keep
 }
 
 func filterSource(es []advise.Event, source string) []advise.Event {
@@ -1510,9 +1583,9 @@ func observeAgents(st *store.Store, now time.Time) []appserver.ObserveResult {
 			// b11-owner-7 (D632): ZCode's database has no account. Its new sessions bind to the ZCode
 			// subscription under the same gate as its activity (consent, the verified account the
 			// selected route names now, a GLM endpoint), whichever route read it; else they stay unbound.
-			// ZC-1: a request started before this account became current stays unbound.
+			zcode := quota.ZCodeActivityAttribution(st.Dir, consent.Capture(), now)
 			zin := in
-			_, zin.Subscription, zin.SubscriptionSince = quota.ZCodeActivity(st.Dir, consent.Capture(), now)
+			zin.Subscription, zin.SubscriptionSince, zin.ZCodeAllows = zcode.Ref, zcode.Since, zcode.Allows
 			return speed.ObserveZCode(st.Dir, home, zin, now)
 		}))
 	}
