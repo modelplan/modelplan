@@ -209,3 +209,18 @@ Models also needs the other bodies' headings absent. Quota's body under the righ
 `nonblank` with `orText` lets an empty state count as drawn when its own text is in the tree and has ink of its own
 (recorded: 30 colours, 0.98 dominant for the table on the black desktop, 18 colours for the "No projects recorded" line);
 a really empty render still fails. `tests/fixtures/walk1841` holds the recorded trees (synthetic data) the tests replay.
+
+## Beta.5 acceptance data
+
+Use `--seed desktop/native/verification/walkthrough/seed-acceptance.json` with
+`--acceptance-case CASE` and the applicable `--steps` when running an acceptance
+profile. The browser adapter imports the same seed. The reference clock is
+fixed in the browser and relative to launch in the package. The package
+adapter writes Codex readings and rollouts, local declarations, and the
+synthetic reset announcement and saved visibility. Its declared plans exercise account count and
+ordering. The Where case writes four Codex rollouts for one Workshop project
+from the shared 20K-token ledger. The browser case distributes those same
+observations across four providers. Provider-specific failures and pay-as-you-go,
+live refresh, the forecast with an unknown reset, and multi-provider history
+still require native seeding and evidence before this profile can certify the
+answer sheet.

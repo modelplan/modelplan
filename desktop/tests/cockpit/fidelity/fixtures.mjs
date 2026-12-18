@@ -2,21 +2,9 @@
 // One fixture set for both sides (D815). Each fixture names the prototype's own scenario hook (D14.set({scen})) and the TE skin test host
 // scene plus an optional data mutation, so "pending consent", "read failed", "stale", "warning", "exhausted" and "multi-page" mean the
 // same situation on both. proto: null records that the prototype has no state for it (reported as a prototype gap, not skipped silently).
-import { mutators } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
+import { acceptanceFixture } from '../acceptance-fixture.mjs';
 
-// The prototype's "normal" scenario has plans 2 and 4 working (running lamps); give the skin the same recent sessions.
-const running = (data, plans = [1, 3]) => {
-  // unique subscription refs per plan (as the te-proto-diff "rich" scene does), then recent verified activity on the running ones
-  const refs = data.projection.rows.map((_, i) => '00000000000000' + (30 + i));
-  data.subscriptions = refs.map(ref => ({ ...data.subscriptions[0], subscriptionRef: ref }));
-  data.projection.rows.forEach((row, i) => { row.accounts[0].subscriptionRef = refs[i]; });
-  // the prototype's four plans are Codex, ZCode, Antigravity and Claude (te-proto-diff-scenes sixPlans names its extra rows the same way)
-  [['codex', 'Codex'], ['zcode', 'ZCode'], ['antigravity', 'Antigravity'], ['claude', 'Claude Code']].forEach(([id, name], i) => {
-    if (data.projection.rows[i]) Object.assign(data.projection.rows[i], { id, vendorKey: id, name: { en: name, zh: name } });
-  });
-  // every plan keeps the same model sessions, so selecting any key still shows a model (as the prototype does)
-  const sessions = data.details?.recentSessions ?? [];
-  if (data.details) data.details.recentSessions = refs.flatMap((ref, i) => sessions.map(s => ({ ...s, subscriptionRef: ref, sessionRef: '00000000000000' + i + s.sessionRef.slice(-1) })));
+const withKnob = data => {
   // the prototype's GLM-5.4 has all five efforts and sits on High (star on High); give the skin's first model the same ladder
   const alpha = data.details?.publication?.models?.[0];
   if (alpha) {
@@ -25,23 +13,15 @@ const running = (data, plans = [1, 3]) => {
       .map(([effort, label, ability, cost, time]) => ({ effort, label, star: effort === 'high', ability, cost, time }));
     for (const session of data.details.recentSessions) if (session.model === alpha.id) session.effort = 'high';
   }
-  plans.forEach((plan, i) => {
-    const account = data.projection.rows[plan]?.accounts[0];
-    if (account) account.activity = [{ sessionRef: '00000000000000c' + i, subscriptionRef: account.subscriptionRef, bindingVerified: true, phase: 'model',
-      recordAt: '2026-11-04T11:58:00Z', expiresAt: '2026-11-04T12:09:00Z' }];
-  });
   return data;
 };
-const base = (...mutations) => data => mutations.reduce((d, m) => m(d), running(data));
-const window0 = (data, fn) => { const account = data.projection.rows[0].accounts[0]; for (const w of account.windows) fn(w, account); return data; };
-
 export const FIXTURES = {
-  normal: { label: 'four plans, all readable', proto: { scen: 'normal' }, skin: { scene: 'default', mut: base() } },
+  normal: { label: 'four plans, all readable', proto: { scen: 'normal' }, skin: { scene: 'default', mut: withKnob } },
   'pending-consent': { label: 'detected tools waiting for consent', proto: { scen: 'first' }, skin: { scene: 'consent' } },
-  'read-failed': { label: 'one plan cannot be read', proto: { scen: 'err' }, skin: { scene: 'default', mut: base(mutators.failed) } },
-  stale: { label: 'an old reading of one plan', proto: null, skin: { scene: 'default', mut: base(mutators.stale) } },
-  warning: { label: 'one plan runs out before its reset', proto: { scen: 'warn' }, skin: { scene: 'default', mut: base(data => window0(data, w => { w.remainingPercent = 12; })) } },
-  exhausted: { label: 'one plan is used up', proto: { scen: 'used' }, skin: { scene: 'default', mut: base(data => window0(data, w => { w.remainingPercent = 0; })) } },
+  'read-failed': { label: 'one plan cannot be read', proto: { scen: 'err' }, skin: { scene: 'default', mut: () => withKnob(acceptanceFixture('read-failed').data) } },
+  stale: { label: 'an old reading of one plan', proto: null, skin: { scene: 'default', mut: () => withKnob(acceptanceFixture('stale').data) } },
+  warning: { label: 'one plan runs out before its reset', proto: { scen: 'warn' }, skin: { scene: 'default', mut: () => withKnob(acceptanceFixture('warning').data) } },
+  exhausted: { label: 'one plan is used up', proto: { scen: 'used' }, skin: { scene: 'default', mut: () => withKnob(acceptanceFixture('exhausted').data) } },
   'multi-page': { label: 'six plans, two key pages', proto: { scen: 'pages' }, skin: { scene: 'six-plans' } },
 };
 export const fixtureIds = Object.keys(FIXTURES);
