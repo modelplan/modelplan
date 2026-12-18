@@ -8,8 +8,8 @@ import {linkCompiledStudy} from '../compiled-study-link.mjs';
 import {assertChartOrder} from '../chart-order.mjs';
 import {usageRows} from '../../../cockpit/study/rocket-r1/mfd-pages/tune.js';
 import {tune as page} from '../../../cockpit/study/rocket-r1/mfd-pages/tune.js';
-import {setLanguage} from '../../../cockpit/study/rocket-r1/i18n.js';
-import '../../../cockpit/study/rocket-r1/strings/mfd.js';
+import {setLanguage} from '../../../cockpit/shared/runtime/i18n.js';
+import '../../../cockpit/shared/runtime/strings/mfd.js';
 
 globalThis.document??={documentElement:{}};
 setLanguage('zh-CN');

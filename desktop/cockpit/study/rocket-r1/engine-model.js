@@ -4,8 +4,8 @@
 // fixtures, no DOM and no strings; engine-view.js turns the model into markup. Synthetic study.
 
 import {timeLeft, litTimeDots} from './window-time.js';
-import {reserveSoon} from './reserve-expiry.js';
-import {quotaColour} from './quota-colour.js';
+import {reserveSoon} from '../../shared/runtime/reserve-expiry.js';
+import {quotaColour} from '../../shared/runtime/quota-colour.js';
 
 export const PER = 6; // the widest page (zh); a language's own capacity (D474 §3.1: zh 6, en 5, the pseudo-long test locale 4) arrives as ui.per
 export const KINDS = ['5h', 'day', 'week', 'month']; // window kinds by length
