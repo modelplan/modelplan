@@ -5,6 +5,7 @@ import { cockpitMembers, hasHiddenMembers, memberOrder, unavailableZCodeMember }
 import { beforeDisplayDeadline, currentWindow, forecastPace, runOutMinutes, scopedWindow, windowIsFull, withoutExpiredCredits } from '../../prototype-data-adapter.js';
 import type { CockpitRange } from '../../range.js';
 import { accountWorkingUntil } from '../../session-activity.js';
+import { subscriptionUsageModelRows, usageSourceBindings } from './usage-data.js';
 
 export const PAGE_SIZE = 4;
 export const STALE_MS = 10 * 60_000;
@@ -187,14 +188,26 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
   // All's Go ranking and current evidence include hidden members. Rank from visible observations instead
   // and use the public recommendation, which is independent of the hidden evidence.
   const visibleAll = all && hasHiddenMembers(data);
-  const fallbackKey = (model: ModelKey['model']): ModelKey => {
+  const fallbackKey = (model: ModelKey['model'], fromUsage = false): ModelKey => {
     const recommended = model.efforts.find(level => level.effort === model.recommended)?.effort ?? null;
     const publishedLadder = publicationMatches ? comparisons?.fallbackLadders?.find(candidate =>
       candidate.model === model.id && !candidate.current && (candidate.baseline?.effort ?? null) === recommended) : undefined;
-    const ladder = publishedLadder ?? ((visibleAll || !recommended) && model.efforts.length ?
+    const ladder = publishedLadder ?? ((fromUsage || visibleAll || !recommended) && model.efforts.length ?
       { model: model.id, current: '', efforts: model.efforts.map(level => level.effort), targets: [] } : undefined);
     const base = (publishedLadder?.baseline || visibleAll) && recommended && ladder?.efforts.includes(recommended) ? recommended : null;
     return { model, current: null, base, ladder };
+  };
+  // Like Usage, this ranks source-wide totals for the current verified binding. They supply no session or effort evidence.
+  const withUsageModels = (liveKeys: ModelKey[]) => {
+    if (all || !currentDay || !rows[0]) return liveKeys;
+    const totals = new Map<string, number>();
+    for (const entry of subscriptionUsageModelRows(usageSourceBindings(data, rows), range, rows[0].id)) {
+      totals.set(entry.model, (totals.get(entry.model) ?? 0) + entry.pricedTokens + entry.unpricedTokens);
+    }
+    const liveByID = new Map(liveKeys.map(key => [key.model.id, key]));
+    const rankedKeys = [...totals].filter(([, tokens]) => tokens > 0).sort((a, b) => b[1] - a[1])
+      .map(([id]) => liveByID.get(id) ?? fallbackKey(byID.get(id) ?? { id, name: id, efforts: [], recommended: '' }, true));
+    return [...rankedKeys, ...liveKeys.filter(key => (totals.get(key.model.id) ?? 0) <= 0)];
   };
   if (comparisons && currentDay && !visibleAll) {
     const subscription = rows[0]?.account?.subscriptionRef;
@@ -203,7 +216,7 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
     const ranked = scopes.find(entry => entry.scope === scope);
     if (ranked) {
       // liveModels have no measured usage yet. They follow the ranking, so the knob has them from the first minute.
-      return [...ranked.models, ...ranked.liveModels ?? []].flatMap(entry => {
+      const rankedKeys = [...ranked.models, ...ranked.liveModels ?? []].flatMap(entry => {
         const model = byID.get(entry.model) ?? (entry.model === 'unknown' && entry.modelDisplay ?
           { id: 'unlisted:' + entry.modelDisplay, name: entry.modelDisplay, efforts: [], recommended: '' } : undefined);
         if (!model) return [];
@@ -213,6 +226,7 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
           undefined;
         return ladder && current ? [{ model, current, base: current, ladder }] : [fallbackKey(model)];
       });
+      return ranked.models.length ? rankedKeys : withUsageModels(rankedKeys);
     }
   }
 
@@ -293,6 +307,7 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
     }
   }
   for (const session of sessions.values()) addUsage(session.model, session.tokens, session.position);
-  return [...usages].map(([id, use]) => ({ ...fallbackKey(catalog.get(id)!), ...use })).sort((a, b) =>
+  const rankedKeys = [...usages].map(([id, use]) => ({ ...fallbackKey(catalog.get(id)!), ...use })).sort((a, b) =>
     b.tokens - a.tokens || a.position - b.position);
+  return rankedKeys.some(key => key.tokens > 0) ? rankedKeys : withUsageModels(rankedKeys);
 }

@@ -489,7 +489,7 @@ test('Signed Deck redesign: overview usage follows the range and distinguishes z
   expect(readBox.x).toBe(labelBox.x);
   await expect(cells.nth(0)).toContainText('≈$410 估算');
   await expect(cells.nth(2)).toContainText('0 token');
-  await expect(cells.nth(2)).toContainText('范围内没用');
+  await expect(cells.nth(2)).toContainText('本机未用');
   await expect(cells.nth(3)).toContainText('这家不给用量');
   await expect(cells.locator('.te-bar')).toHaveCount(0);
   await page.locator('[data-role=te-range-key][data-act=today]').press('Enter');
@@ -515,8 +515,8 @@ test('macrevb-1775-1: Go-shaped history with a covered, unused, uniquely bound r
   const cells = page.locator('[data-role=quota-home-usage]');
   await expect(cells.nth(2)).toContainText('0 token');
   const emptyLabel = cells.nth(2).locator('small');
-  await expect(emptyLabel).toHaveText('None in range');
-  await expect(emptyLabel).toHaveAttribute('title', 'No use in this range');
+  await expect(emptyLabel).toHaveText('None on this Mac');
+  await expect(emptyLabel).toHaveAttribute('title', 'No use on this Mac in this range');
   // A subscription Go does not report stays unavailable, and the page never turns it into a zero.
   await expect(cells.nth(3)).toContainText('Not reported');
   await expect(cells.nth(3)).not.toContainText('0 token');
@@ -2113,8 +2113,8 @@ test.describe('P2-58 Deck forecasts', () => {
           appearance: { ...appearance, theme, locale, reduceMotion: true }, shell: { ...shell, range: '7d' },
         });
         expect(await receive('display', { data })).toBe(true);
-        const emptyText = language === 'zh' ? '范围内没用' : 'None in range';
-        const title = language === 'zh' ? emptyText : 'No use in this range';
+        const emptyText = language === 'zh' ? '本机未用' : 'None on this Mac';
+        const title = language === 'zh' ? '本机在此范围内未用' : 'No use on this Mac in this range';
         const allUsage = page.locator('[data-role=quota-home-usage]').first();
         await expect(allUsage.locator('b')).toHaveText(language === 'zh' ? /0/ : '0 tokens');
         const emptyLabel = allUsage.locator('small');
