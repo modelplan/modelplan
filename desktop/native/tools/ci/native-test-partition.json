@@ -204,7 +204,7 @@
         },
         "D726ReaderRouteJourneys/testD726_ConsentToRealReaderCardByRoute": {
           "leg": "headless",
-          "reason": "the hosted reader-journeys workflow supplies the fixture-enabled app server and requires this test to pass"
+          "reason": "the desktop workflow's hosted reader-journeys job supplies the fixture-enabled app server and requires this test to pass"
         },
         "DockCodexRuntimeRealServerTests/testR01ExplicitLocalGrantShowsFourThenThreePercentWithSourceTime": {
           "leg": "headless",
