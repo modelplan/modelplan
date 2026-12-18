@@ -23,6 +23,8 @@ type Stamp struct {
 // View is immutable after return. The backend owns admission, reader locks,
 // publication fencing and shared budgets; the server never rebuilds permission.
 type View struct {
+	Publication               *digest.Digest             // immutable verified revision for all view projections
+	PublicationState          wire.PublicationCacheState // absent, rejected, stale or current
 	QuotaReport               quota.Report
 	PublicModels              []digest.Model
 	PublicCheckedAt           time.Time                 // from the publication that supplied the models and prices
@@ -261,6 +263,19 @@ func CockpitSessionsEnabled(ctx context.Context) bool {
 const CapabilityCockpitPeaksV1 = "cockpitPeaksV1"
 
 type cockpitPeaksContextKey struct{}
+
+// CapabilityCockpitPublicationStateV1 opts in to publication cache status.
+const CapabilityCockpitPublicationStateV1 = "cockpitPublicationStateV1"
+
+type cockpitPublicationStateContextKey struct{}
+
+func CockpitPublicationStateEnabled(ctx context.Context) bool {
+	enabled, _ := ctx.Value(cockpitPublicationStateContextKey{}).(bool)
+	return enabled
+}
+func WithCockpitPublicationStateForTest(ctx context.Context) context.Context {
+	return context.WithValue(ctx, cockpitPublicationStateContextKey{}, true)
+}
 
 const CapabilityCockpitPeakCalendarV1 = "cockpitPeakCalendarV1"
 
