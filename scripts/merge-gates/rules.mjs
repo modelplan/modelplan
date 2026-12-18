@@ -380,8 +380,8 @@ export function prReview({ paths = [], labels = [], override = null, ledger = fa
   // D870 (owner 12-15): ONE function (reviewNeeds) answers, for every entry path (label, REVIEW-TIER, ledger, rename, file count, path
   // class, CI-trust diff, sensitive path), which results the head needs. "both": a clean connector result and a local Sol merge at the
   // exact head (localOnly: only local Sol lanes count, nothing carries; connectorWaived after the connector's own timeout, the local
-  // verdict then decides alone). "connector": the connector alone decides (localScope off; before its timeout nothing else counts;
-  // after it D663 applies). "legacy": the pre-D870 routes below. localScope null (a caller that passes none) is always legacy.
+  // verdict then decides alone). "connector": only the connector can admit until its timeout, when D663 applies.
+  // "legacy": the pre-D870 routes below. localScope null (a caller that passes none) is always legacy.
   if (localScope) {
     const s = sensitiveReview({ files: files ?? [] });
     const minimal = localScope === "minimal" && minimalReview(files);
@@ -1316,7 +1316,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   const glmCounts = eligibleLanes(tier, glmTiers, route.cls, only).includes(GLM_LANE) || fbGlm !== null;
   // D482: Terra admits only tier 1 of a NORMAL PR (owner D149: Terra is advice on tier 2; coordinator lanes.sh lane_admits).
   const eligible = [...eligibleLanes(tier, glmTiers, route.cls, only).filter((l) => l !== GLM_LANE), ...(glmCounts ? [GLM_LANE] : []), ...(codexCounts ? [CODEX_LANE] : [])];
-  const blockers = rv.connectorOnly ? [CODEX_LANE] : [...new Set([...SOL_LANES, ...TERRA_LANES, ...(glmCounts ? [GLM_LANE] : []), ...(codexCounts ? [CODEX_LANE] : []), "(unnamed)"])];
+  const blockers = [...SOL_LANES, ...TERRA_LANES, ...(glmCounts ? [GLM_LANE] : []), ...(codexCounts || rv.connectorOnly ? [CODEX_LANE] : []), "(unnamed)"];
   const assigned = reviewerLane(items, gpt);
   const sticky = assigned && eligible.includes(assigned) ? assigned : null;   // reported only
   const lanes = new Map([...allLanes].filter(([l]) => blockers.includes(l)));
