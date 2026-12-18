@@ -14,6 +14,9 @@ import (
 	"database/sql"
 	"errors"
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/digest"
+	"github.com/modelplan/modelplan/cli/internal/publication"
+	"github.com/modelplan/modelplan/cli/internal/store"
 	"io/fs"
 	"net/url"
 	"os"
@@ -519,11 +522,11 @@ func agModelNameFromID(id uint64) string {
 	return agIDPrefix + strconv.FormatUint(id, 10)
 }
 
-func agModelFromID(id uint64) string {
+func agModelFromID(id uint64, labels map[string]string) string {
 	if id == 0 {
 		return ""
 	}
-	return agNormalizeModel(agModelNameFromID(id))
+	return agNormalizePublishedModel(agModelNameFromID(id), labels)
 }
 
 var agFlashFamilies = map[string]bool{"gemini-3.8-flash": true, "gemini-3.7-flash": true, "gemini-3.6-flash": true}
@@ -547,7 +550,13 @@ func agFlashEffortVariant(display string) string {
 }
 
 var agModelTable = map[string]string{
-	"gemini 3.8 flash": "gemini-3.8-flash", "gemini 3.8 flash thinking": "gemini-3.8-flash",
+	"gemini-4-hydrogen":              "gemini-4-hydrogen",
+	"gemini 4 hydrogen":              "gemini-4-hydrogen",
+	"gemini-4-hydrogen-tiered-high":  "gemini-4-hydrogen-tiered-high",
+	"gemini-4-hydrogen-tiered-xhigh": "gemini-4-hydrogen-tiered-xhigh",
+	"gemini 4 hydrogen (high)":       "gemini-4-hydrogen-tiered-high",
+	"model_placeholder_m501":         "gemini-4-hydrogen",
+	"gemini 3.8 flash":               "gemini-3.8-flash", "gemini 3.8 flash thinking": "gemini-3.8-flash",
 	"gemini 3.7 flash": "gemini-3.7-flash", "gemini 3.7 flash thinking": "gemini-3.7-flash",
 	"gemini 3.7 pro": "gemini-3.7-pro", "gemini 3.7 pro thinking": "gemini-3.7-pro",
 	"gemini 3.6 flash": "gemini-3.6-flash", "gemini 3 flash": "gemini-3.6-flash",
@@ -608,12 +617,64 @@ func agCanonicalLabel(m string) bool { return agKnownLabels[m] }
 // agNormalizeModel maps a logged model name to the provider's name through the id table and
 // display-name table of ccusage, or accepts a provider-name form. Anything else yields "":
 // the caller then falls back to the id's name or the default, never to the raw text.
-func agNormalizeModel(raw string) string {
+func agNormalizeModel(raw string) string { return agNormalizePublishedModel(raw, nil) }
+
+// The verified publication supplies reviewed literal spellings. Never admit a raw
+// label through the shared identity resolver's permissive normalization rules.
+func agPublishedLabels(models []digest.Model) map[string]string {
+	labels := map[string]string{}
+	ids := map[string]string{}
+	add := func(table map[string]string, raw, id string) {
+		key := strings.ToLower(strings.TrimSpace(raw))
+		if key == "" || key == "unknown" || len(key) > 128 {
+			return
+		}
+		if prior, exists := table[key]; exists && prior != id {
+			table[key] = ""
+			return
+		}
+		table[key] = id
+	}
+	for _, model := range models {
+		if model.ID == "" || len(model.ID) > 128 || strings.EqualFold(model.ID, "unknown") {
+			continue
+		}
+		add(ids, model.ID, model.ID)
+		add(labels, model.Name, model.ID)
+		for _, alias := range model.HarnessIDs[antigravityTool] {
+			add(labels, alias, model.ID)
+		}
+	}
+	// A published ID remains valid even when another model shares its display spelling.
+	for key, id := range ids {
+		labels[key] = id
+	}
+	return labels
+}
+
+func agLoadPublishedLabels(cache string) map[string]string {
+	if cache == "" {
+		return nil
+	}
+	d, _, err := publication.LoadShared(&store.Store{Dir: cache})
+	if err != nil {
+		return nil
+	}
+	return agPublishedLabels(d.Models)
+}
+
+func agNormalizePublishedModel(raw string, labels map[string]string) string {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" || len(trimmed) > 128 {
 		return ""
 	}
 	lower := strings.ToLower(trimmed)
+	if v := labels[lower]; v != "" {
+		return v
+	}
+	if v, ok := agModelTable[lower]; ok {
+		return v
+	}
 	if v := agFlashEffortVariant(lower); v != "" {
 		return v
 	}
@@ -631,7 +692,12 @@ func agNormalizeModel(raw string) string {
 }
 
 // agSafeModel re-validates a model label read back from the cache.
-func agSafeModel(m string) string {
+func agSafeModel(m string) string { return agSafePublishedModel(m, nil) }
+
+func agSafePublishedModel(m string, labels map[string]string) string {
+	if labels[strings.ToLower(m)] == m && m != "" {
+		return m
+	}
 	if agCanonicalLabel(m) || m == agDefaultModel {
 		return m
 	}
@@ -668,6 +734,7 @@ type agStamp struct {
 }
 
 type agContext struct {
+	labels       map[string]string
 	model        string
 	modelID      uint64
 	ts           agStamp
@@ -727,8 +794,8 @@ func agAppend(events *[]agEvent, idTS map[string]agStamp, u agUsage, c agContext
 	totalOut := agMax(u.totalOut, agSat(u.visibleOut, u.reasoning))
 	output := agMax(u.visibleOut, agSub(totalOut, u.reasoning))
 	reasoning := agMax(u.reasoning, agSub(totalOut, output))
-	idModel := agModelFromID(u.modelID)
-	rowModel := agNormalizeModel(c.model)
+	idModel := agModelFromID(u.modelID, c.labels)
+	rowModel := agNormalizePublishedModel(c.model, c.labels)
 	sameID := c.modelID == u.modelID
 	var model string
 	switch {
@@ -891,7 +958,7 @@ func agReadRows(ctx context.Context, tx *sql.Tx, query string) ([]agRow, error) 
 
 // agReadDatabase returns the usage events of one conversation database. Errors are fixed
 // reason codes; dropped counts usage records that had no timestamp at all.
-func agReadDatabase(ctx context.Context, path string) (events []agEvent, dropped int, err error) {
+func agReadDatabase(ctx context.Context, path string, labels map[string]string) (events []agEvent, dropped int, err error) {
 	if err = safePath(path, false); err != nil {
 		return nil, 0, errors.New("file_unreadable")
 	}
@@ -974,7 +1041,7 @@ func agReadDatabase(ctx context.Context, path string) (events []agEvent, dropped
 	}
 	var generationModel string
 	for i := len(gens) - 1; i >= 0; i-- {
-		if m := agRowModel(gens[i].model, gens[i].modelID); m != "" {
+		if m := agRowModel(gens[i].model, gens[i].modelID, labels); m != "" {
 			generationModel = m
 			break
 		}
@@ -1007,11 +1074,11 @@ func agReadDatabase(ctx context.Context, path string) (events []agEvent, dropped
 		}
 	}
 	for i, s := range steps {
-		model := agRowModel(s.model, s.modelID)
+		model := agRowModel(s.model, s.modelID, labels)
 		if model == "" {
 			model = generationModel
 		}
-		c := agContext{model: model, modelID: s.modelID, trajectoryTS: trajectoryTS, session: session}
+		c := agContext{labels: labels, model: model, modelID: s.modelID, trajectoryTS: trajectoryTS, session: session}
 		if s.ts > 0 {
 			c.ts, c.hasTS = agStamp{s.ts, 3}, true
 		}
@@ -1030,14 +1097,14 @@ func agReadDatabase(ctx context.Context, path string) (events []agEvent, dropped
 	}
 	var current string
 	for i, g := range gens {
-		resolved := agRowModel(g.model, g.modelID)
+		resolved := agRowModel(g.model, g.modelID, labels)
 		if resolved == "" && g.usage != nil {
-			resolved = agModelFromID(g.usage.modelID)
+			resolved = agModelFromID(g.usage.modelID, labels)
 		}
 		if resolved != "" {
 			current = resolved
 		}
-		c := agContext{model: current, modelID: g.modelID, trajectoryTS: trajectoryTS, session: session}
+		c := agContext{labels: labels, model: current, modelID: g.modelID, trajectoryTS: trajectoryTS, session: session}
 		if g.ts > 0 {
 			c.ts, c.hasTS = agStamp{g.ts, 3}, true
 		}
@@ -1073,11 +1140,11 @@ func agSeed(m map[string]agStamp, id string, ts int64) {
 }
 
 // agRowModel ports row_model: a non-blank logged model, else the one the id names.
-func agRowModel(model string, modelID uint64) string {
+func agRowModel(model string, modelID uint64, labels map[string]string) string {
 	if strings.TrimSpace(model) != "" {
 		return model
 	}
-	return agModelFromID(modelID)
+	return agModelFromID(modelID, labels)
 }
 
 // ---- public read ----
@@ -1132,7 +1199,7 @@ func ReadAntigravityUsage(ctx context.Context, paths []string, a HistoryAccess, 
 			r.FilesSkipped++
 			continue
 		}
-		ev, d, err := agReadDatabase(ctx, p)
+		ev, d, err := agReadDatabase(ctx, p, a.agLabels)
 		if err != nil {
 			reasons[agReason(err)]++
 			r.FilesSkipped++
@@ -1256,18 +1323,19 @@ func ReadAntigravityCache(cache string, a HistoryAccess, now time.Time) Antigrav
 		return agBlank(blocked)
 	}
 	r := agBlank("stale")
+	labels := agLoadPublishedLabels(cache)
 	var s agCache
 	if cache != "" && historyLoad(historyPath(cache, antigravityTool, a), &s, 8<<20) && s.SchemaVersion == 1 && len(s.Rows) <= 20000 && len(s.Sessions) <= agMaxSessions && historyCaptureAllowed(antigravityTool, a, s.Admission) {
 		cutoff := now.AddDate(0, 0, -35).Format("2006-01-02")
 		for _, row := range s.Rows {
 			if row.Day >= cutoff {
-				row.Model = agSafeModel(row.Model)
+				row.Model = agSafePublishedModel(row.Model, labels)
 				r.Rows = append(r.Rows, row)
 			}
 		}
 		for _, x := range s.Sessions {
 			if !x.ObservedAt.Before(now.AddDate(0, 0, -35)) {
-				x.Model = agSafeModel(x.Model)
+				x.Model = agSafePublishedModel(x.Model, labels)
 				r.Sessions = append(r.Sessions, x)
 			}
 		}
@@ -1339,6 +1407,7 @@ func refreshAntigravity(ctx context.Context, home, cache string, a HistoryAccess
 		return ReadAntigravityCache(cache, a, now)
 	}
 	historyAttempts.Store(attemptKey, now)
+	a.agLabels = agLoadPublishedLabels(cache)
 	res := ReadAntigravityUsage(ctx, AntigravityDatabases(home), a, now)
 	if ctx.Err() != nil || res.Availability == "consent_required" || res.Availability == "off" || res.Availability == "privacy_blocked" || res.Availability == "denied" && res.FilesSkipped == 0 {
 		return ReadAntigravityCache(cache, a, now)
