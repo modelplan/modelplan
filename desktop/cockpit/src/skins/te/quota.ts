@@ -5,6 +5,7 @@ import { cockpitMembers, hasHiddenMembers, memberOrder, unavailableZCodeMember }
 import { beforeDisplayDeadline, currentWindow, forecastPace, runOutMinutes, scopedWindow, windowIsFull, withoutExpiredCredits } from '../../prototype-data-adapter.js';
 import type { CockpitRange } from '../../range.js';
 import { accountWorkingUntil } from '../../session-activity.js';
+import { localCountWindows } from './usage-data.js';
 
 export const PAGE_SIZE = 4;
 export const STALE_MS = 10 * 60_000;
@@ -196,6 +197,20 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
     const base = (publishedLadder?.baseline || visibleAll) && recommended && ladder?.efforts.includes(recommended) ? recommended : null;
     return { model, current: null, base, ladder };
   };
+  // Count-only observations have their own measures and no effort evidence.
+  // Keep the performance ranking order, and include any additional published
+  // models without combining unlike token measures into the ranking.
+  const withLocalKeys = (keys: ModelKey[]) => {
+    if (!currentDay || (!all && !rows[0])) return keys;
+    const ids = new Set(keys.map(key => key.model.id));
+    for (const {window} of localCountWindows(data, rows, all ? undefined : rows[0], range)) {
+      for (const observation of window.models) {
+        const model = byID.get(observation.model);
+        if (model && !ids.has(model.id)) { keys.push(fallbackKey(model)); ids.add(model.id); }
+      }
+    }
+    return keys;
+  };
   if (comparisons && currentDay && !visibleAll) {
     const subscription = rows[0]?.account?.subscriptionRef;
     const scope = all ? 'all' : subscription && subscription === rows[0]?.id && verified.has(subscription) ? subscription : undefined;
@@ -203,7 +218,7 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
     const ranked = scopes.find(entry => entry.scope === scope);
     if (ranked) {
       // liveModels have no measured usage yet. They follow the ranking, so the knob has them from the first minute.
-      return [...ranked.models, ...ranked.liveModels ?? []].flatMap(entry => {
+      return withLocalKeys([...ranked.models, ...ranked.liveModels ?? []].flatMap(entry => {
         const model = byID.get(entry.model) ?? (entry.model === 'unknown' && entry.modelDisplay ?
           { id: 'unlisted:' + entry.modelDisplay, name: entry.modelDisplay, efforts: [], recommended: '' } : undefined);
         if (!model) return [];
@@ -212,7 +227,7 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
           comparisons.ladders.find(candidate => candidate.model === model.id && candidate.current === current && candidate.efforts.includes(current)) :
           undefined;
         return ladder && current ? [{ model, current, base: current, ladder }] : [fallbackKey(model)];
-      });
+      }));
     }
   }
 
@@ -293,6 +308,6 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
     }
   }
   for (const session of sessions.values()) addUsage(session.model, session.tokens, session.position);
-  return [...usages].map(([id, use]) => ({ ...fallbackKey(catalog.get(id)!), ...use })).sort((a, b) =>
-    b.tokens - a.tokens || a.position - b.position);
+  return withLocalKeys([...usages].map(([id, use]) => ({ ...fallbackKey(catalog.get(id)!), ...use })).sort((a, b) =>
+    b.tokens - a.tokens || a.position - b.position));
 }

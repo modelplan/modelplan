@@ -8,6 +8,7 @@ import { teWhereWords } from '../../strings/te/where.js';
 import { effortMark } from './dot.js';
 import { PAGE_SIZE, publishedModelLookup, STALE_MS, type QuotaRow } from './quota.js';
 import { escapeHTML as html } from './tape.js';
+import { localCountWindows } from './usage-data.js';
 import { sameLocalDay } from './usage.js';
 
 const formatTokens = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
@@ -27,7 +28,8 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
   const history = data?.history;
   const currentDay = range !== 'today' || sameLocalDay(new Date(now), new Date(deliveredAt));
   // Q20: after local midnight today's lists are empty at once and say so, until a new delivery brings today's records.
-  const noRecords = currentDay ? words.noSessions : words.noToday;
+  const localCounts = currentDay && localCountWindows(data, rows, selected, range).length > 0;
+  const noRecords = currentDay ? (localCounts ? words.localUnattributed : words.noSessions) : words.noToday;
   const usage = currentDay && history?.coverage === 'local-history' && history.usage?.measure === 'total-tokens' ?
     history.usage[windowKey[range]] : null;
   const admitted = new Set(data?.subscriptions.map(subscription => subscription.subscriptionRef));
@@ -135,7 +137,8 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
   return {
     scopeLabel: pagedAll ? words.allCount.replace('{count}', String(rows.length)) : undefined,
     top: `<div class="te-where-sessions" data-role="te-where-sessions" role="rowgroup">${sessions}
-      ${sessionNotice || !sessions ? `<p class="te-muted${sessions ? '' : ' te-where-empty'}">${html(sessionNotice || noRecords)}</p>` : ''}</div>`,
+      ${sessionNotice || !sessions ? `<p class="te-muted${sessions ? '' : ' te-where-empty'}">${html(sessionNotice || noRecords)}</p>` : ''}
+      ${localCounts && sessions ? `<p class="te-muted">${html(words.localUnattributed)}</p>` : ''}</div>`,
     lower: `<section class="te-where-projects" data-role="te-where-projects">
       <h2${listedSubtotal ? ` aria-description="${words.listed}"` : ''}>${words.projects}<small>${html(summary)}${subtotalLabel}</small></h2>
       ${projects.length ? `<ul>${projects.join('')}</ul>` : otherProjects ? '' :

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/app-cli/app-server.json (Go wire DTOs). DO NOT EDIT.
-// Schema SHA-256: 219a0974040dc25ec62a5a7c84dccd0cdcb7f73aea83b2e25a378fce761c8a50
+// Schema SHA-256: 64e9ab95619196e1bb33e0127476d9d086a3dd840a68466d9f66f824c3460b10
 import type { Schema } from '../src/schema.js';
 
 export type WireAccount = {
@@ -228,6 +228,7 @@ export type WireCockpitHistory = {
   readonly "daily": ReadonlyArray<WireCockpitSourceBucket>;
   readonly "dailyFrom": string | null;
   readonly "hourly": ReadonlyArray<WireCockpitSourceBucket>;
+  readonly "localCounts"?: ReadonlyArray<WireCockpitLocalCountSource>;
   readonly "models": WireCockpitEntityRanking;
   readonly "projects": WireCockpitProjectRanking;
   readonly "providerHistory"?: ReadonlyArray<WireCockpitProviderHistory>;
@@ -255,6 +256,26 @@ export type WireCockpitHistorySums = {
 export type WireCockpitLadderBaseline = {
   readonly "basis": string;
   readonly "effort": string;
+};
+
+export type WireCockpitLocalCountModel = {
+  readonly "model": string;
+  readonly "tokens": number;
+};
+
+export type WireCockpitLocalCountSource = {
+  readonly "availability": string;
+  readonly "recent30d": WireCockpitLocalCountWindow;
+  readonly "recent7d": WireCockpitLocalCountWindow;
+  readonly "source": string;
+  readonly "subscriptionRef": string | null;
+  readonly "today": WireCockpitLocalCountWindow;
+};
+
+export type WireCockpitLocalCountWindow = {
+  readonly "measure": string;
+  readonly "models": ReadonlyArray<WireCockpitLocalCountModel>;
+  readonly "tokens": number | null;
 };
 
 export type WireCockpitModelCost = {
@@ -2008,6 +2029,13 @@ export const definitions: Readonly<Record<string, Schema>> = {
         "maxItems": 2884,
         "type": "array"
       },
+      "localCounts": {
+        "items": {
+          "$ref": "#/$defs/CockpitLocalCountSource"
+        },
+        "maxItems": 16,
+        "type": "array"
+      },
       "models": {
         "$ref": "#/$defs/CockpitEntityRanking"
       },
@@ -2171,6 +2199,98 @@ export const definitions: Readonly<Record<string, Schema>> = {
     "required": [
       "effort",
       "basis"
+    ],
+    "type": "object"
+  },
+  "CockpitLocalCountModel": {
+    "additionalProperties": false,
+    "properties": {
+      "model": {
+        "maxLength": 128,
+        "minLength": 1,
+        "type": "string"
+      },
+      "tokens": {
+        "minimum": 0,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "model",
+      "tokens"
+    ],
+    "type": "object"
+  },
+  "CockpitLocalCountSource": {
+    "additionalProperties": false,
+    "properties": {
+      "availability": {
+        "type": "string"
+      },
+      "recent30d": {
+        "$ref": "#/$defs/CockpitLocalCountWindow"
+      },
+      "recent7d": {
+        "$ref": "#/$defs/CockpitLocalCountWindow"
+      },
+      "source": {
+        "type": "string"
+      },
+      "subscriptionRef": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "maxLength": 16,
+        "pattern": "^[a-f0-9]{16}$"
+      },
+      "today": {
+        "$ref": "#/$defs/CockpitLocalCountWindow"
+      }
+    },
+    "required": [
+      "source",
+      "subscriptionRef",
+      "availability",
+      "today",
+      "recent7d",
+      "recent30d"
+    ],
+    "type": "object"
+  },
+  "CockpitLocalCountWindow": {
+    "additionalProperties": false,
+    "properties": {
+      "measure": {
+        "type": "string"
+      },
+      "models": {
+        "items": {
+          "$ref": "#/$defs/CockpitLocalCountModel"
+        },
+        "maxItems": 64,
+        "type": "array"
+      },
+      "tokens": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "minimum": 0
+      }
+    },
+    "required": [
+      "measure",
+      "tokens",
+      "models"
     ],
     "type": "object"
   },

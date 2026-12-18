@@ -8,7 +8,7 @@ export const teUsageWords = {
     hourly: "Hourly", daily: "Daily", noRecord: "No record",
     glanceRange: (range: string) => 'Usage · ' + range,
     historyConsent: "Allow local history in Settings", historyMissing: "Local history not found", historyFormat: "Local history format is not supported", historyUnavailable: "Local history is unavailable", historyPending: "Waiting for local history", historyPartial: "Local history is incomplete",
-    tokens: "tokens", output: "output tokens", outputShort: "output", empty: "No recorded usage", noToday: "Nothing recorded today yet", noTodayHome: ["Nothing recorded", "today yet"], noModels: "No model breakdown",
+    reportedTotal: "total tokens", inputOutput: "input + output tokens", localObserved: "Observed locally", tokens: "tokens", output: "output tokens", outputShort: "output", empty: "No recorded usage", noToday: "Nothing recorded today yet", noTodayHome: ["Nothing recorded", "today yet"], noModels: "No model breakdown",
     waiting: "Waiting for consent", estimateLabel: "Est.", peak: "Hatch = peak", priceStale: "Prices may be out of date",
   },
   "zh-CN": {
@@ -19,7 +19,7 @@ export const teUsageWords = {
     hourly: "每小时", daily: "每天", noRecord: "没有记录",
     glanceRange: (range: string) => '用量 · ' + range,
     historyConsent: "请在设置中允许读取本地历史", historyMissing: "没有找到本地历史", historyFormat: "暂不支持本地历史格式", historyUnavailable: "本地历史不可用", historyPending: "正在等待本地历史", historyPartial: "本地历史不完整",
-    tokens: "token", output: "输出 token", outputShort: "输出", empty: "没有用量记录", noToday: "还没有今天的记录", noTodayHome: ["还没有今天的记录"], noModels: "没有型号明细",
+    reportedTotal: "总 token", inputOutput: "输入 + 输出 token", localObserved: "本地观测", tokens: "token", output: "输出 token", outputShort: "输出", empty: "没有用量记录", noToday: "还没有今天的记录", noTodayHome: ["还没有今天的记录"], noModels: "没有型号明细",
     waiting: "等你同意", estimateLabel: "估算", peak: "斜线 = 高峰", priceStale: "价格可能已过期",
   },
 } as const;

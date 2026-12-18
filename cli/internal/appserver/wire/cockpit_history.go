@@ -34,6 +34,33 @@ type CockpitHistory struct {
 	Usage *CockpitUsage `json:"usage,omitempty" null:"forbidden"`
 	// Provider status is independent of quota consent and subscription totals.
 	ProviderHistory []CockpitProviderHistory `json:"providerHistory,omitempty" null:"forbidden" schema:"maxItems=128"`
+	// LocalCounts contains device-wide observations from count readers. The optional
+	// subscription reference is a current source-wide display binding, never session ownership.
+	LocalCounts []CockpitLocalCountSource `json:"localCounts,omitempty" null:"forbidden" schema:"maxItems=16"`
+}
+
+// CockpitLocalCountSource keeps count-native observations outside the performance ledger.
+type CockpitLocalCountSource struct {
+	Source          string                  `json:"source"`
+	SubscriptionRef *string                 `json:"subscriptionRef" null:"coalesced" schema:"pattern=^[a-f0-9]{16}$,maxLength=16"`
+	Availability    string                  `json:"availability"`
+	Today           CockpitLocalCountWindow `json:"today"`
+	Recent7d        CockpitLocalCountWindow `json:"recent7d"`
+	Recent30d       CockpitLocalCountWindow `json:"recent30d"`
+}
+
+// A window reports observed counts, without claiming complete range coverage.
+// Measure is reader-total, input-output or output. Native buckets are not added
+// to a reported total, and unknown counters cannot become zero.
+type CockpitLocalCountWindow struct {
+	Measure string                   `json:"measure"`
+	Tokens  *int64                   `json:"tokens" null:"coalesced" schema:"minimum=0"`
+	Models  []CockpitLocalCountModel `json:"models" schema:"maxItems=64"`
+}
+
+type CockpitLocalCountModel struct {
+	Model  string `json:"model" schema:"minLength=1,maxLength=128"`
+	Tokens int64  `json:"tokens" schema:"minimum=0"`
 }
 
 // CockpitProviderHistory carries only closed reader availability codes.

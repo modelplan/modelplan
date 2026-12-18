@@ -34,7 +34,27 @@ export function usageNumber(tokens: number) {
   return [String(value), units[index][1]] as const;
 }
 
-export type QuotaUsage = { tokens: number; unit: 'total' | 'output'; usd: number | null };
+export type QuotaUsage = { tokens: number; unit: 'total' | 'output' | 'input-output'; usd: number | null; localObserved?: boolean };
+
+// Source-wide count observations use a verified current display binding only.
+// They carry no session ownership or complete-range claim.
+export function localCountWindows(data: WireCockpitData | undefined, rows: readonly QuotaRow[], selected: QuotaRow | undefined, range: CockpitRange) {
+  const refs = new Set(rows.filter(row => !row.consent && row.account?.subscriptionRef === row.id).map(row => row.id));
+  const verified = new Set(data?.subscriptions.map(sub => sub.subscriptionRef));
+  const key = range === 'today' ? 'today' : range === '7d' ? 'recent7d' : 'recent30d';
+  const sources = data?.history?.coverage === 'local-history' ? data.history.localCounts : undefined;
+  return (sources ?? []).filter(source => source.availability === 'ok' || source.availability === 'partial')
+    .filter(source => source.subscriptionRef === null ? !selected :
+      refs.has(source.subscriptionRef) && verified.has(source.subscriptionRef) && (!selected || selected.id === source.subscriptionRef))
+    .map(source => ({ source, window: source[key] }))
+    .filter(({ window }) => window.tokens !== null &&
+      (window.measure === 'reader-total' || window.measure === 'input-output' || window.measure === 'output'));
+}
+
+export function localCountUnit(measure: string, locale: keyof typeof teUsageWords) {
+  const words = teUsageWords[locale];
+  return measure === 'reader-total' ? words.reportedTotal : measure === 'input-output' ? words.inputOutput : words.output;
+}
 
 // D794: Go sums each subscription's usage per range and says whether it was measured; the page only displays it.
 // (Cell placement and scoped-window replacement stay in the web until the architecture refactor moves them to Go.)
