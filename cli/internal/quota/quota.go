@@ -821,6 +821,13 @@ func sameCycle(a, b *time.Time) bool {
 	return d < 2*time.Minute && d > -2*time.Minute
 }
 
+// ObservedCycleReset requires a reading beyond the old boundary and outside
+// the existing cycle's jitter tolerance.
+func ObservedCycleReset(previous, next *time.Time, observedAt time.Time) bool {
+	return previous != nil && next != nil && !observedAt.Before(*previous) &&
+		next.After(observedAt) && !sameCycle(previous, next)
+}
+
 // History keeps a sparse day for the full-day rate and a dense hour for bursts.
 const (
 	recentKeep  = 25 * time.Hour

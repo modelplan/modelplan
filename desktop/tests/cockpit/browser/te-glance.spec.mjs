@@ -292,10 +292,10 @@ test('D695: 展开 keeps its word but swaps its mark when the Deck is open elsew
   await expect(expand).toHaveText('Expand');
   // Prototype key: the mark first (a window with a small filled window inside), then the word, no trailing arrow.
   expect(await keyParts(expand)).toEqual({ type: '11px 4px', first: 'svg', last: 'text', marks: 1, filled: [[2.8, 3.8, 5, 4]], fits: true });
-  await expect(expand).toHaveAccessibleName('Expand to the Full Panel (⌘↩)');
+  await expect(expand).toHaveAccessibleName('Expand to the Deck (⌘↩)');
   expect(await receive('glance', { offersDeck: true })).toBe(true);
   await expect(expand).toHaveText('Expand');
-  await expect(expand).toHaveAccessibleName('Expand to the Full Panel (⌘↩)');
+  await expect(expand).toHaveAccessibleName('Expand to the Deck (⌘↩)');
   expect(await keyParts(expand)).toEqual({ type: '11px 4px', first: 'svg', last: 'text', marks: 1, filled: [[1, 2, 12, 2.6]], fits: true });
   expect(await receive('glance', { offersDeck: 'yes' })).toBe(false);
   await page.screenshot({ path: testInfo.outputPath('te-glance-silver-to-deck-1x.png'), scale: 'css' });
@@ -483,18 +483,18 @@ test('Glance recovery follows overlapping hard-limit forecasts and preserves gap
   await expectRecovery(first);
   week.resetsAt = null;
   await expectRecovery(first);
+  // D26 §7.4 (P2-28): a run-out with no known reset is not trusted, so it cannot keep the subscription blocked.
   forecast.runsOutAt = '2026-11-04T12:30:00Z';
-  expect(await receive('display', { data })).toBe(true);
-  await expect(conclusion).toHaveText('Nothing available now · return time unknown');
+  await expectRecovery(first);
 });
 
-test('Glance announces an admitted run-out forecast with an unknown reset', async ({ page }) => {
+test('P2-28: Glance announces a run-out only before a known reset', async ({ page }) => {
   const { receive } = await open(page);
   const data = readings();
   const row = data.projection.rows[0];
   const account = row.accounts[0];
   const week = account.windows[1];
-  week.resetsAt = null;
+  week.resetsAt = '2026-11-04T15:00:00Z';
   data.projection.rows = [row];
   const runsOutAt = '2026-11-04T12:30:00Z';
   data.details.forecasts = [{ source: row.id, subscriptionRef: account.subscriptionRef, windowId: week.id,
@@ -505,6 +505,10 @@ test('Glance announces an admitted run-out forecast with an unknown reset', asyn
   }), runsOutAt);
   const conclusion = page.locator('[data-role=glance-conclusion]');
   await expect(conclusion.locator('[data-estimate=true]')).toContainText(`runs out ~${clock} (at current pace)`);
+  week.resetsAt = null;
+  expect(await receive('display', { data })).toBe(true);
+  await expect(conclusion).not.toContainText('runs out');
+  await expect(conclusion.locator('[data-estimate=false]')).toContainText('resets');
   week.resetsAt = '2026-11-04T12:15:00Z';
   expect(await receive('display', { data })).toBe(true);
   await expect(conclusion.locator('[data-estimate=false]')).toContainText('resets');
@@ -628,7 +632,7 @@ test('#1756 macrevb-1756-1: Glance hands the consent disclosure for that tool to
   const first = data.projection.rows[0];
   await page.getByRole('row').filter({ hasText: first.name.en }).getByRole('button', { name: first.name.en, exact: true }).click();
   await expect(page.getByRole('button', { name: /Allow and read/ })).toHaveCount(0);
-  const handoff = page.getByRole('button', { name: /Allow in the Full Panel/ });
+  const handoff = page.getByRole('button', { name: /Allow in the Deck/ });
   await expect(handoff).toBeVisible();
   await page.keyboard.press('Enter');
   await handoff.click();
@@ -655,6 +659,24 @@ test('b15-owner-16 (D879): the Glance shows every subscription, its conclusion a
   expect(await page.evaluate(() => window.sent.filter(message => message.action === 'glanceOpenMember').map(message => message.key))).toEqual([member]);
 });
 
+test('TS-21 the Glance strip stays read-only and seven days long after a Deck range change', async ({ page }) => {
+  const { receive } = await open(page);
+  const tape = page.locator('[data-role=quota-tape]');
+  const pin = tape.locator('.te-tape-reset').first();
+  const position = await pin.getAttribute('data-tape-left');
+  expect(parseFloat(position)).toBeCloseTo(100 / 168, 2);
+  expect(await receive('shell', { ...shell, range: '30d' })).toBe(true);
+  await expect(pin).toHaveAttribute('data-tape-left', position);
+  await expect(tape).toHaveAttribute('data-read-only', '');
+  await expect(tape).not.toHaveAttribute('tabindex', '0');
+  const box = await tape.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width, box.y + box.height / 2);
+  await page.mouse.up();
+  expect(await actions(page)).not.toContain('deckTape');
+});
+
 test('D887: TE Glance strip keeps seven days when the Deck changes range', async ({ page }) => {
   const { receive } = await open(page);
   const tape = page.locator('[data-role=quota-tape]');
@@ -666,4 +688,32 @@ test('D887: TE Glance strip keeps seven days when the Deck changes range', async
     await expect(scale).toHaveText(days);
   }
   await expect(tape).toHaveAttribute('data-read-only', '');
+});
+
+test('TE-D26-156 the Deck and the Glance share one title row: 13 pt wordmark, 8 pt after the logo, baseline 4 pt above the logo box, all on the 4 pt grid', async ({ page }) => {
+  const rows = {};
+  for (const form of ['glance', 'deck']) {
+    await open(page, 'day', 'en', form);
+    rows[form] = await page.locator('[data-role=te-deck]').evaluate(root => {
+      const origin = root.getBoundingClientRect(), scale = origin.width / root.offsetWidth;
+      const box = node => {
+        const rect = node.getBoundingClientRect();
+        return { x: (rect.left - origin.left) / scale, y: (rect.top - origin.top) / scale, right: (rect.right - origin.left) / scale, bottom: (rect.bottom - origin.top) / scale };
+      };
+      const logo = box(root.querySelector('.te-brand'));
+      const mark = root.querySelector('[data-role=wordmark]');
+      const svg = box(mark.ownerSVGElement);
+      const pages = [...root.querySelectorAll('[data-role=te-page-key]')].map(node => box(node).y);
+      return { logo, size: getComputedStyle(mark).fontSize, gap: svg.x - logo.right, above: logo.bottom - (svg.y + Number(mark.getAttribute('y'))),
+        left: svg.x, top: svg.y, pages, all: box(root.querySelector('[data-role=te-all]')).y };
+    });
+  }
+  for (const row of Object.values(rows)) {
+    expect(row.size).toBe('13px');
+    expect(row.gap).toBeCloseTo(8, 1);
+    expect(row.above).toBeCloseTo(4, 1);
+    for (const edge of [row.logo.x, row.logo.y, row.logo.right, row.logo.bottom, row.left, row.top]) expect(Math.abs(edge / 4 - Math.round(edge / 4)) * 4).toBeLessThanOrEqual(0.05);
+  }
+  expect(rows.deck.all).toBeCloseTo(52, 1);
+  expect(rows.deck.pages.map(top => Math.round(top * 10) / 10)).toEqual([420, 420, 420, 420]);
 });

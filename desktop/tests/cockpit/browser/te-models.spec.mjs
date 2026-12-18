@@ -676,11 +676,12 @@ test('D766: keyboard focus shows on the effort controls and clears on pointer in
   await page.locator('[data-role=te-model-key]:enabled').last().focus();
   await page.keyboard.press('Tab');
   await expect(dial).toBeFocused();
-  await expect(dial).toHaveCSS('outline-width', '2px');
-  await expect(dial).toHaveCSS('outline-color', 'rgb(223, 96, 76)');
+  await expect(dial).toHaveCSS('outline-width', '1px');
+  await expect(dial).toHaveCSS('outline-color', 'rgb(133, 65, 47)');
+  await expect(dial).toHaveCSS('outline-offset', '-3px');
   await page.keyboard.press('Tab');
   await expect(low).toBeFocused();
-  await expect(low).toHaveCSS('outline-width', '2px');
+  await expect(low).toHaveCSS('outline-width', '1px');
   await dial.click();
   await dial.focus();
   await expect(dial).toHaveCSS('outline-width', '0px');

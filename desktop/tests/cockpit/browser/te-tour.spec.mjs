@@ -15,7 +15,7 @@ test('Q22: TE tour shows five accessible steps, no n / 5 in the title, finishes 
   expect(await receive('display', { data: sampleWithDetails() })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
   expect(await receive('appearance', { ...appearance, teTour: true })).toBe(true);
-  const guide = page.getByRole('dialog', { name: 'Full Panel tour' });
+  const guide = page.getByRole('dialog', { name: 'Deck tour' });
   await expect(guide).toBeVisible();
   await expect(guide.getByRole('heading')).toBeFocused();
   await expect(guide.getByRole('heading')).toHaveText('Number keys = pick a subscription');
@@ -34,9 +34,9 @@ test('Q22: TE tour shows five accessible steps, no n / 5 in the title, finishes 
       await expect(guide).toContainText('The key with the orange lamp is this page');
     }
     if (step === 5) {
-      await expect(guide.getByRole('heading')).toHaveText('Glance, Full Panel, Quota Bar');
-      await expect(guide).toContainText('Menu bar mark: Glance. Quota Bar tile: Full Panel on that one');
-      await expect(guide).toContainText('⌘↩ switches Glance and Full Panel. Close or ⌘W closes');
+      await expect(guide.getByRole('heading')).toHaveText('Glance, Deck, Quota Bar');
+      await expect(guide).toContainText('Menu bar mark: Glance. Quota Bar tile: Deck on that one');
+      await expect(guide).toContainText('⌘↩ switches Glance and Deck. Close or ⌘W closes');
     }
   }
   await page.keyboard.press('ArrowLeft');
@@ -167,4 +167,20 @@ test('D895 B4: tour steps 3 and 4 have no sentence-final full stop in English an
     for (const text of lines) expect(text, locale + ' step 4').not.toMatch(/[.。]$/);
     expect(lines.join(' '), locale + ' step 4 keeps the middle stop').toContain(middle);
   }
+});
+
+test('P2-46: the tour dims the deck by 28 %, step 1 has no Back, and step 5 finishes without a Skip', async ({ page }) => {
+  const guide = await openTour(page);
+  await expect(page.locator('.te-tour-shade')).toHaveCSS('box-shadow', /^rgba\(4, 7, 8, 0\.28\) 0px 0px 0px 800px$/);
+  const keys = guide.locator('.te-tour-controls button');
+  await expect(keys).toHaveText(['→ Next', 'Esc Skip']);
+  for (let step = 2; step <= 4; step++) {
+    await page.keyboard.press('ArrowRight');
+    await expect(keys).toHaveText(['→ Next', '← Back', 'Esc Skip']);
+  }
+  await page.keyboard.press('ArrowRight');
+  await expect(guide).toHaveAttribute('data-step', '5');
+  await expect(keys).toHaveText(['Enter Finish', '← Back']);
+  await page.keyboard.press('Escape');
+  await expect(guide).toHaveCount(0);
 });
