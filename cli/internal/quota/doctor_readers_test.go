@@ -429,3 +429,42 @@ func TestDoctorReadersExplicitConsentWithoutKey(t *testing.T) {
 		t.Fatal(row)
 	}
 }
+
+// #2145: a selected pasted key must not hide the absent saved login or history ledger.
+func TestZCodeIndependentRouteDiagnostics(t *testing.T) {
+	isolateHome(t)
+	t.Setenv("MODELPLAN_READERS", "")
+	t.Setenv("MODELPLAN_NATIVE", "")
+	t.Setenv("MODELPLAN_HISTORY", "")
+	home, _ := os.UserHomeDir()
+	writeZCodeDesktopLayout(t, home)
+	cache := t.TempDir()
+	if err := SetManualKey(cache, "zai", fakeZaiKey, "global"); err != nil {
+		t.Fatal(err)
+	}
+	p := ProductionPaths(cache, "1.0.0")
+	row := diagnosticRow(t, ReaderDiagnostics(p, time.Now()), "zai")
+	raw, err := json.Marshal(row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result struct {
+		Routes []struct {
+			Route, Presence, Reason string
+			Admitted                bool
+		}
+	}
+	if err := json.Unmarshal(raw, &result); err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Routes) != 3 {
+		t.Fatalf("missing route facts: %s", raw)
+	}
+	byRoute := map[string]string{}
+	for _, route := range result.Routes {
+		byRoute[route.Route] = route.Presence
+	}
+	if byRoute["pasted-key"] != "present" || byRoute["saved-login"] != "absent" || byRoute["history"] != "absent" {
+		t.Fatalf("independent presence: %+v", result.Routes)
+	}
+}
