@@ -245,8 +245,12 @@ jobs:
 
   select-fallback:
     needs: [plan, hosted-mac-checks, hosted-mac-evidence, hosted-official-dock, hosted-u11-native]
-    # A failed/cancelled hosted job can still leave a capacity record. The selector verifies the exact job and annotation.
-    if: ${{ always() && github.ref_protected && needs.plan.result == 'success' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    # Any non-successful hosted dependency warrants checking the evidence. The selector verifies the exact job and annotation.
+    # hosted-desktop / app-smoke is outside this fallback and stays on hosted runners.
+    if: >-
+      ${{ always() && github.ref_protected && needs.plan.result == 'success' &&
+      (needs.hosted-mac-checks.result != 'success' || needs.hosted-mac-evidence.result != 'success' ||
+      needs.hosted-official-dock.result != 'success' || needs.hosted-u11-native.result != 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

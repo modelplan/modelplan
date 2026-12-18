@@ -542,6 +542,11 @@ const MAC_COMPILE_PR_EVENTS = "(github.event_name == 'workflow_run' && github.ev
 export const MAC_COMPILE_GATE = `${MAC_COMPILE_MAIN} && (${MAC_COMPILE_PR_EVENTS})`;
 const MAC_COMPILE_NIGHTLY = "(github.event_name == 'schedule' && github.workflow_ref == 'modelplan/modelplan/.github/workflows/mac-compile.yml@refs/heads/main' && github.event.schedule == '17 8 * * *')";
 export const MAC_COMPILE_IF = `if: \${{ needs.plan.outputs.run == 'true' && needs.plan.outputs.pool == 'owner' && ${MAC_COMPILE_MAIN} && (${MAC_COMPILE_PR_EVENTS} || ${MAC_COMPILE_NIGHTLY}) }}`;
+// Per-runner seed renewal: one more job on the compile runners, pinned to a literal matrix of slot labels, started only
+// by the nightly schedule or an owner dispatch (never by a PR event).
+export const MAC_COMPILE_SEED_ROUTE = 'runs-on: [self-hosted, macOS, ARM64, modelplan-compile, "${{ matrix.slot }}"]';
+export const MAC_COMPILE_SEED_MATRIX = "slot: [modelplan-compile-slot-1, modelplan-compile-slot-2]";
+export const MAC_COMPILE_SEED_IF = `if: \${{ needs.plan.outputs.seed_slots != '' && needs.plan.outputs.seed_slots != '[]' && needs.plan.outputs.plan != '' && ${MAC_COMPILE_MAIN} && ((github.event_name == 'workflow_dispatch' && github.actor_id == '11829005') || ${MAC_COMPILE_NIGHTLY}) }}`;
 // D486 (owner 2026-11-28): the hosted overflow pool. One job, compile-hosted, on exactly this GitHub-hosted route, under
 // the same gate with pool hosted, read-only like the owner job. The plan job sets pool (owner for every workflow_run).
 export const MAC_COMPILE_HOSTED_ROUTE = "runs-on: macos-15";
@@ -695,8 +700,15 @@ export function macCompileProblems(text) {
   const routed = jobs.filter((j) => j.lines.some((l) => l.trim() === MAC_COMPILE_ROUTE));
   if (routed.length !== 1 || text.split("\n").filter((l) => l.trim() === MAC_COMPILE_ROUTE).length !== 1) problems.push("mac-compile.yml has exactly one compile-runner job");
   else if (routed[0].lines.filter((l) => /^    if:/.test(l)).join("\n") !== "    " + MAC_COMPILE_IF) problems.push("the compile-runner job's condition must be exactly MAC_COMPILE_IF");
+  const seed = jobs.find((j) => j.name === "seed");
+  if (seed) {
+    const lines = seed.lines.map((l) => l.trim());
+    if (seed.lines.filter((l) => /^    runs-on:/.test(l)).map((l) => l.trim()).join("\n") !== MAC_COMPILE_SEED_ROUTE || !lines.includes(MAC_COMPILE_SEED_MATRIX))
+      problems.push("the seed job runs exactly on its literal slot matrix");
+    if (seed.lines.filter((l) => /^    if:/.test(l)).join("\n") !== "    " + MAC_COMPILE_SEED_IF) problems.push("the seed job's condition must be exactly MAC_COMPILE_SEED_IF");
+  }
   const hosted = jobs.filter((j) => j.name === "compile-hosted");
-  const otherMac = jobs.filter((j) => j.name !== "compile-hosted" && j.lines.some((l) => /^    runs-on:.*macos/i.test(l) && l.trim() !== MAC_COMPILE_ROUTE));
+  const otherMac = jobs.filter((j) => !["compile-hosted", "seed"].includes(j.name) && j.lines.some((l) => /^    runs-on:.*macos/i.test(l) && l.trim() !== MAC_COMPILE_ROUTE));
   if (hosted.length !== 1 || otherMac.length) problems.push("mac-compile.yml has exactly one hosted compile job, compile-hosted");
   else {
     const h = hosted[0].lines;
@@ -1179,7 +1191,7 @@ export function workflowProblems(text, path = "") {
       "if: ${{ " + TRAIN_FALLBACK_IF + " }}", "if: ${{ " + TRAIN_U11_IF + " }}"].includes(raw.trim())) return;
     if (path === PR_REVIEW_PATH && raw.trim() === PR_REVIEW_ROUTE) return;
     if (path === MERGE_GATES_PATH && raw.trim() === MERGE_GATES_ROUTE) return;
-    if (path === MAC_COMPILE_PATH && raw.trim() === MAC_COMPILE_ROUTE) return;
+    if (path === MAC_COMPILE_PATH && [MAC_COMPILE_ROUTE, MAC_COMPILE_SEED_ROUTE].includes(raw.trim())) return;
     if (path === RUNNER_SMOKE_PATH && raw.trim() === RUNNER_SMOKE_ROUTE) return;
     lineProblems(raw, problems, path);
   };

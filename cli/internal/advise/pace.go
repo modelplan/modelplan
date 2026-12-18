@@ -14,9 +14,9 @@ import (
 func IsPaceWarning(t string) bool { return t == WindowPace || t == WindowNear }
 
 // paceEvents are the user-only warnings, by the same rule as the model's notices (D889): the
-// weekly window too fast against the even share of the days begun (WindowPace) or nearly out
-// (WindowNear), the 5-hour window only when half is used and it runs out at least an hour
-// before its reset (WindowPace). Each at most once per window cycle.
+// weekly window ahead of its even share, running out early at a sustained recent pace,
+// or nearly out. The 5-hour window warns when half is used and it runs out at least
+// an hour before reset. Each window warns at most once per cycle.
 func paceEvents(a *quota.Account, state *State, now time.Time) []Event {
 	var out []Event
 	if a.Stale {
@@ -30,7 +30,8 @@ func paceEvents(a *quota.Account, state *State, now time.Time) []Event {
 		reset := w.ResetsAt.UTC()
 		add := func(typ string, runout *int, f *quota.WeeklyFacts) {
 			key := windowKey(typ, a, w)
-			if state != nil && paceSeen(state, key, reset) {
+			if state != nil && (paceSeen(state, key, reset) ||
+				w.Kind == "weekly" && paceSeen(state, OtherWeeklyPaceKey(key), reset)) {
 				return
 			}
 			e := Event{Type: typ, Key: key, Severity: "warn", Source: a.Source,
@@ -39,6 +40,7 @@ func paceEvents(a *quota.Account, state *State, now time.Time) []Event {
 			if f != nil {
 				used := f.Used
 				e.UsedPercent, e.DaysBegun, e.DaysTotal = &used, f.DaysBegun, f.DaysTotal
+				e.RecentPace = f.RecentRunout != nil
 			}
 			out = append(out, e)
 		}
@@ -49,16 +51,26 @@ func paceEvents(a *quota.Account, state *State, now time.Time) []Event {
 			}
 		case "weekly":
 			if f, ok := w.WeeklyFacts(now); ok {
-				if f.TooFast() {
+				switch {
+				case f.RecentRunout != nil:
+					add(WindowPace, f.RecentRunout, &f)
+				case f.TooFast():
 					add(WindowPace, f.RunsOutIn, &f)
-				}
-				if f.NearlyOut() {
+				case f.NearlyOut():
 					add(WindowNear, f.RunsOutIn, &f)
 				}
 			}
 		}
 	}
 	return out
+}
+
+// OtherWeeklyPaceKey pairs the two stored warning keys for the same weekly cycle.
+func OtherWeeklyPaceKey(key string) string {
+	if strings.HasPrefix(key, WindowNear+"|") {
+		return WindowPace + "|" + PaceGroup(key)
+	}
+	return WindowNear + "|" + PaceGroup(key)
 }
 
 // PaceGroup is the key of a pace notice without its type: the tool, plan, window and reset of

@@ -27,6 +27,36 @@ test("job counts: owner while a slot is free, hosted when full", () => {
   assert.equal(decide({ ...base, jobs: [job("completed")] }).pool, "owner-mac");
 });
 
+test("per-runner seed renewals, queued or running, take no compile capacity from a PR", () => {
+  const compile = { ...base, label: "modelplan-compile" };
+  const on = (status, minutesAgo, ...labels) => ({ ...job(status, minutesAgo), labels: ["modelplan-compile", ...labels] });
+  const seed = (status, slot, minutesAgo = 1) => on(status, minutesAgo, `modelplan-compile-slot-${slot}`);
+  assert.equal(decide({ ...compile, jobs: [seed("in_progress", 1), seed("in_progress", 2)] }).pool, "owner-mac", "the seeds yield to an owner compile");
+  assert.equal(decide({ ...compile, jobs: [seed("queued", 2, 600)] }).pool, "owner-mac", "an offline slot's renewal does not push PRs to hosted");
+  // Real compile work still fills the pool.
+  assert.equal(decide({ ...compile, jobs: [seed("in_progress", 1), on("in_progress", 1), on("queued", 1)] }).pool, "hosted");
+  assert.equal(decide({ ...compile, jobs: [on("queued", 16)] }).pool, "hosted");
+});
+
+test("compile jobs waiting for a runner already reserve capacity", () => {
+  const label = "modelplan-compile";
+  const compile = (status, minutesAgo, extra) => job(status, minutesAgo, { labels: ["self-hosted", label], ...extra });
+  const running = compile("in_progress", 1);
+  for (const status of ["pending", "waiting", "requested"]) {
+    const waiting = compile(status, 1);
+    assert.equal(decide({ ...base, label, jobs: [waiting] }).pool, "owner-mac", status);
+    assert.equal(decide({ ...base, label, jobs: [running, waiting] }).pool, "hosted", status);
+    assert.equal(decide({ ...base, label, jobs: [compile(status, 16)] }).pool, "hosted", status);
+  }
+});
+
+test("a queued compile without created_at can still show that the pool is stalled", () => {
+  const label = "modelplan-compile";
+  const queued = job("queued", 16, { labels: [label] });
+  const withoutCreated = { ...queued, created_at: null, started_at: queued.created_at };
+  assert.equal(decide({ ...base, label, jobs: [withoutCreated] }).pool, "hosted");
+});
+
 test("jobs of other labels and of this run do not count", () => {
   const other = { status: "in_progress", labels: ["self-hosted", "modelplan-mac-nongui"], created_at: new Date(now).toISOString(), run_id: 2 };
   assert.equal(decide({ ...base, jobs: [other, other, other] }).pool, "owner-mac");
@@ -221,6 +251,18 @@ test("default single GUI slot routes busy to hosted and idle to owner, compile i
   assert.equal(decide({ label: compile, jobs: [owner, owner, hosted, hosted] }).pool, "hosted");
 });
 
+test("an Actions rate limit selects hosted and logs the failed read", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", async () => ({ ok: false, status: 403 }));
+  const log = t.mock.method(console, "log", () => {});
+  const result = await main({
+    LABEL: "modelplan-compile", OWN_RUN_ID: "99", GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_TOKEN: "synthetic-token",
+  });
+  assert.equal(result.pool, "hosted");
+  assert.match(result.reason, /HTTP 403/);
+  assert.match(log.mock.calls[0].arguments[0], /^pool=hosted .*HTTP 403/);
+  assert.equal(fetch.mock.callCount(), 1);
+});
+
 test("selector keeps forced hosted on discovery failure and vetoes deferral for a recent completed start", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pool-select-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -345,4 +387,30 @@ test("hosted GUI leg disabled: the owner leg is never deferred to the nightly ru
   assert.match(out, /^owner_gui=true$/m);
   assert.match(out, /^deferred=false$/m);
   assert.equal(jobsRead, false, "the deferral probe is not even run");
+});
+
+
+test("non-GUI pool defaults to one slot and counts waiting work", () => {
+  const label = "modelplan-mac-nongui";
+  const options = { label, ownRunId: 99 };
+  assert.equal(decide(options).pool, "owner");
+  assert.equal(decide({ ...options, jobs: [job("in_progress")] }).pool, "owner", "GUI work is independent");
+  for (const status of ["in_progress", "queued", "pending", "waiting", "requested"]) {
+    assert.equal(decide({ ...options, jobs: [job(status, 1, { labels: [label] })] }).pool, "hosted", status);
+  }
+});
+
+test("non-GUI selector counts active jobs across workflows", async (t) => {
+  const label = "modelplan-mac-nongui";
+  const fetch = t.mock.method(globalThis, "fetch", async (url) => {
+    const u = new URL(url);
+    assert.doesNotMatch(u.pathname, /\/workflows\//);
+    const data = u.pathname.endsWith("/jobs")
+      ? { jobs: [{ status: "in_progress", labels: [label], run_id: 123 }], total_count: 1 }
+      : { workflow_runs: u.searchParams.get("status") === "in_progress" ? [{ id: 123 }] : [], total_count: u.searchParams.get("status") === "in_progress" ? 1 : 0 };
+    return { ok: true, json: async () => data };
+  });
+  const result = await main({ LABEL: label, OWN_RUN_ID: "99", GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_TOKEN: "synthetic-token" });
+  assert.equal(result.pool, "hosted");
+  assert.ok(fetch.mock.callCount() > 1);
 });
