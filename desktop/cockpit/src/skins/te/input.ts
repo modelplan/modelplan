@@ -103,6 +103,8 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
   const disabledKey = !c.glance && (action === 'next' ? c.get<HTMLButtonElement>('te-next') :
     /^[0-3]$/.test(action) ? c.subKeys[Number(action)] : undefined);
   if (disabledKey && disabledKey.disabled) { showLockedKeyHint(c, disabledKey); return; }
+  c.modelComparisonTimer?.cancel();
+  c.modelComparison = undefined;
   if (action.startsWith('effort:')) {
     previewEffort(c, dialModel(c), action.slice('effort:'.length));
     return;
@@ -219,6 +221,10 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     c.more = c.screenPage !== 3 || !c.more;
     if (c.screenPage !== 3) c.pages.models.onLeave();
     c.screenPage = 3; c.preview = null; c.alerts = false; resetTape(c);
+  }
+  else if (action.startsWith('chart-model:')) {
+    const entry = c.models[Number(action.slice('chart-model:'.length))];
+    if (entry) { c.modelID = entry.model.id; c.more = false; c.preview = null; }
   }
   else if (/^model[0-2]$/.test(action) || action.startsWith('extra:')) {
     const entry = c.models[action.startsWith('extra:') ? 3 + Number(action.slice(6)) : Number(action.slice(5))];
@@ -465,6 +471,41 @@ export function wireInput(c: TE) {
   for (const type of ['contextmenu', 'dragstart']) {
     c.root.addEventListener(type, event => event.preventDefault(), { signal });
   }
+  const chartPoint = (target: EventTarget | null) => target instanceof Element ?
+    target.closest<SVGElement>('[data-role=te-model-point]') : null;
+  const comparePoint = (point: SVGElement) => {
+    if (!allowsAction(c, point.dataset.act)) return;
+    const key = c.models[Number(point.dataset.act?.slice('chart-model:'.length))];
+    if (!key) return;
+    c.modelComparison = key.model.id;
+    c.modelComparisonTimer?.cancel();
+    c.modelComparisonTimer = after(c, c.root, 3000, () => {
+      c.modelComparison = undefined;
+      c.refresh();
+    });
+    c.refresh();
+  };
+  c.top.addEventListener('pointerover', event => {
+    const point = chartPoint(event.target);
+    if (point && point !== chartPoint(event.relatedTarget)) comparePoint(point);
+  }, { signal });
+  c.top.addEventListener('focusin', event => {
+    const point = chartPoint(event.target);
+    if (point) comparePoint(point);
+  }, { signal });
+  c.top.addEventListener('keydown', event => {
+    const point = chartPoint(event.target);
+    if (!point) return;
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      c.act(point.dataset.act!);
+    } else if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
+      event.preventDefault();
+      const points = [...c.top.querySelectorAll<SVGElement>('[data-role=te-model-point]')];
+      const step = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 1;
+      points[(points.indexOf(point) + step + points.length) % points.length]?.focus();
+    }
+  }, { signal });
   c.root.addEventListener('click', event => {
     if (!event.isTrusted || !(event.target instanceof Element)) return;
     const button = event.target.closest<HTMLButtonElement>('[data-act]') ?? lcdRowKey(c, event.target);

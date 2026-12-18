@@ -4,6 +4,9 @@ import type { WireAccount, WireCockpitData, WireCockpitEffortLadder, WireCockpit
 import { cockpitMembers, hasHiddenMembers, memberOrder, unavailableZCodeMember } from '../../members.js';
 import { forecastPace, runOutMinutes, scopedWindow, withoutExpiredCredits } from '../../prototype-data-adapter.js';
 import type { CockpitRange } from '../../range.js';
+import { memberModelList } from '../../plan-models.js';
+import { carries } from '../../publication-faders.js';
+import { toolDevelopers } from '../../session-binding.js';
 import { displayEffort } from '../../display-effort.js';
 import { modelName } from '../../model-name.js';
 import { accountWorkingUntil } from '../../session-activity.js';
@@ -136,6 +139,7 @@ export interface ModelKey {
   /** The comparison baseline, if available. A ladder can have detents without a baseline. */
   base: string | null;
   ladder?: WireCockpitEffortLadder;
+  unused?: boolean;
 }
 
 /** A fallback is a chart/compare reference only, never an observed or recommended tier. */
@@ -154,7 +158,7 @@ export function publishedModelLookup(details: WireCockpitData['details']) {
   return new Map(publication.map(model => [model.id, model.efforts == null ? { ...model, efforts: [] } : model]));
 }
 
-export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: CockpitRange, now: number, all: boolean, currentDay = true, locale = 'en'): ModelKey[] {
+export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: CockpitRange, now: number, all: boolean, currentDay = true, locale = 'en', includeUnused = false): ModelKey[] {
   const byID = publishedModelLookup(data.details);
   const comparisons = data.details?.effortComparisons;
   const verified = new Set(data.subscriptions.map(subscription => subscription.subscriptionRef));
@@ -172,6 +176,19 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
       { model: model.id, current: '', efforts: model.efforts.map(level => level.effort), targets: [] } : undefined);
     const base = (publishedLadder?.baseline || visibleAll) && recommended && ladder?.efforts.includes(recommended) ? recommended : null;
     return { model, current: null, base, ladder };
+  };
+  const complete = (used: ModelKey[]) => {
+    if (!includeUnused) return used;
+    const carriers = rows.flatMap(row => row.account ? [{
+      developer: toolDevelopers[row.row.id] ?? null,
+      models: memberModelList(data, row.row.id, row.account.plan.id, row.account.subscriptionRef),
+    }] : []);
+    const offered = (model: WireCockpitPublicationModel) => carriers.some(carrier => carries(carrier, model.id, model.developerId));
+    const usedIDs = new Set(used.map(key => key.model.id));
+    const unused = [...byID.values()].filter(model => !usedIDs.has(model.id) && offered(model))
+      .map(model => ({ ...fallbackKey(model), unused: true }))
+      .sort((a, b) => (displayEffort(b.model).effort?.ability ?? -Infinity) - (displayEffort(a.model).effort?.ability ?? -Infinity));
+    return [...used, ...unused];
   };
   // Each subscription's place on screen, for the tie order on both paths below: most used first; on equal use the key
   // showing ★ (current effort is the recommended one) first, then subscription order.
@@ -206,7 +223,7 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
         return [{ key, tokens: entry.tokens, position: places.get(named(entry)) ?? Infinity }];
       }).sort((a, b) => b.tokens - a.tokens || star(b.key) - star(a.key) || a.position - b.position).map(entry => entry.key);
       // liveModels have no measured usage yet. They follow the ranking, so the knob has them from the first minute.
-      return [...ordered(ranked.models), ...ordered(ranked.liveModels ?? [])];
+      return complete([...ordered(ranked.models), ...ordered(ranked.liveModels ?? [])]);
     }
   }
 
@@ -286,6 +303,6 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
     }
   }
   for (const session of sessions.values()) addUsage(session.model, session.tokens, session.position);
-  return [...usages].map(([id, use]) => ({ ...fallbackKey(catalog.get(id)!), ...use })).sort((a, b) =>
-    b.tokens - a.tokens || a.position - b.position);
+  return complete([...usages].map(([id, use]) => ({ ...fallbackKey(catalog.get(id)!), ...use })).sort((a, b) =>
+    b.tokens - a.tokens || a.position - b.position));
 }

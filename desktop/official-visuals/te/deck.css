@@ -1159,3 +1159,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-first-note { margin:0; padding:5px 14px; color:var(--te-muted) }
 #cockpit.te-panel[data-panel=first-run][data-chrome=host] { width:100vw; height:100vh; padding:0; background:var(--te-glass); border-radius:0; box-shadow:none }
 .te-panel[data-panel=first-run] .te-sub-manage-screen { position:static; width:100%; height:100%; box-sizing:border-box }
+
+.te-deck .te-effort-map circle.used-model { fill:currentColor }
+.te-deck .te-effort-map circle.unused-model { opacity:.65 }
+.te-deck .te-effort-map [data-role=te-model-point] { cursor:pointer }

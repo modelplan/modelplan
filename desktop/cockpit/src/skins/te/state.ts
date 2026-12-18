@@ -62,6 +62,8 @@ export interface TE extends TapeState {
   engineBusy: boolean;
   readersOffText?: ShellState['readersOffText'];
   modelID: string;
+  modelComparison?: string;
+  modelComparisonTimer?: Animation;
   preview: string | null;
   holdingDial: boolean;
   /** Set by the knob wiring: ends a held knob gesture. */

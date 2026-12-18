@@ -249,7 +249,7 @@ export function paintDot(c: TE, key: ModelKey | undefined, displayedEffort: stri
   const restingEffort = indicatedEffort(key);
   displayedEffort = showingPreview ? displayedEffort : restingEffort;
   const recommended = !!restingEffort && !key?.current;
-  const caption = showingPreview ? words.previewDisplay : recommended ? words.recommendedDisplay : key?.model.name ?? words.emptyModelDisplay;
+  const caption = showingPreview ? words.previewDisplay : key?.model.name ?? words.emptyModelDisplay;
   const baseCaption = showingPreview && key?.base ? `${recommended ? words.recommendedNote : words.currentDisplay} ${effortMark(key.base)}` : '';
   const label = key ? `${showingPreview ? teCommonWords[c.appearance.locale].previewBadge : ''}${key.model.name} ${
     recommended && !showingPreview ? words.recommended : ''}${displayedEffort ? effortMark(displayedEffort) : ''}`.trimEnd() : words.emptyModelDisplay;
