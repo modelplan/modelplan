@@ -55,6 +55,42 @@ export function requeuePlan({ runs, jobs, notes = new Map(), policy = POLICY }) 
   return { run: newest.id, attempt: newest.run_attempt, sha: newest.head_sha, jobs: bad.map((j) => j.name) };
 }
 
+// An explicitly reserved release candidate may be older than the newest train. The normal
+// automatic retry rules remain separate. Claim the next pending slot behind an active
+// train, but never replace an existing waiting run.
+export function reservationPlan({ runs, sha, policy = POLICY }) {
+  const train = trainRuns(runs, policy);
+  if (!/^[0-9a-f]{40}$/.test(sha ?? "")) return { run: null, why: "a full candidate SHA is required" };
+  if (train.some((r) => !["completed", "in_progress"].includes(r.status))) return { run: null, why: "train window already reserved or waiting" };
+  const candidate = train.find((r) => r.head_sha === sha);
+  if (!candidate) return { run: null, why: "no main train for candidate SHA" };
+  if (candidate.status !== "completed") return { run: null, why: "candidate train is already active" };
+  if (candidate.conclusion === "success") return { run: null, why: "candidate already has a successful run" };
+  return { run: candidate.id, attempt: candidate.run_attempt, sha };
+}
+
+export async function reserveCandidate({ gh, sha, dryRun = false, say = () => {} }) {
+  if (!/^[0-9a-f]{40}$/.test(sha ?? "")) throw new Error("a full candidate SHA is required");
+  const read = async () => {
+    const queries = ["head_sha=" + sha, ...["queued", "in_progress", "waiting", "pending", "requested"].map((status) => "status=" + status)];
+    const runs = new Map();
+    for (const query of queries) {
+      const page = await gh.pages(WORKFLOW_API + "/runs?branch=main&" + query, "workflow_runs", 1000);
+      if (!page.complete) throw new Error("incomplete main train listing");
+      for (const run of page.items) runs.set(run.id, run);
+    }
+    return [...runs.values()];
+  };
+  const plan = reservationPlan({ runs: await read(), sha });
+  say({ reservation: plan });
+  if (!plan.run || dryRun) return plan;
+  const fresh = reservationPlan({ runs: await read(), sha });
+  if (fresh.run !== plan.run || fresh.attempt !== plan.attempt) return { run: null, why: "train window changed" };
+  // An explicit candidate reservation reruns the original main event at its exact SHA.
+  await gh.post("/actions/runs/" + plan.run + "/rerun", {});
+  return plan;
+}
+
 export async function runRequeue({ gh, dryRun = false, say = () => {}, policy = POLICY }) {
   const read = async () => trainRuns(await gh.all(WORKFLOW_API + "/runs?branch=main", "workflow_runs", 100), policy);
   const runs = await read();
@@ -82,6 +118,12 @@ export async function runRequeue({ gh, dryRun = false, say = () => {}, policy = 
 async function main() {
   const env = process.env;
   const gh = client({ token: env.GITHUB_TOKEN, repo: env.GITHUB_REPOSITORY || "modelplan/modelplan" });
+  if (env.TRAIN_CANDIDATE_SHA) {
+    if (env.GITHUB_EVENT_NAME !== "workflow_dispatch" || env.GITHUB_REF !== "refs/heads/main" || env.GITHUB_ACTOR_ID !== "11829005" || env.GITHUB_ACTOR !== "guanbear" || env.GITHUB_TRIGGERING_ACTOR !== "guanbear") throw new Error("candidate reservation is owner-only on main");
+    const result = await reserveCandidate({ gh, sha: env.TRAIN_CANDIDATE_SHA, dryRun: process.argv.includes("--dry-run"), say: (o) => console.log(JSON.stringify(o)) });
+    if (!result.run) throw new Error(result.why);
+    return;
+  }
   await runRequeue({ gh, dryRun: process.argv.includes("--dry-run"), say: (o) => console.log(JSON.stringify(o)) });
 }
 
