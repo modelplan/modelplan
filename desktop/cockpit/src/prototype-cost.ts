@@ -62,7 +62,12 @@ export function costView(data:WireCockpitData|null|undefined,now:number):CostVie
  const explicit=h.usage?.recent30d.bindings;
  if(explicit){
   owner.clear();
-  for(const b of explicit)if(b.subscriptionRef&&explicit.every(other=>other.source!==b.source||other.subscriptionRef===b.subscriptionRef))owner.set(b.source,b.subscriptionRef);
+  for(const b of explicit){
+   if(!b.subscriptionRef||!explicit.every(other=>other.source!==b.source||other.subscriptionRef===b.subscriptionRef))continue;
+   const sourceTotal=c.daily.filter(bucket=>bucket.source===b.source&&bucket.at>=daysAgo(now,29)&&bucket.at<=daysAgo(now,0)).reduce((sum,bucket)=>sum+bucket.pricedTokens+bucket.unpricedTokens,0);
+   const attributed=explicit.filter(binding=>binding.source===b.source).reduce((sum,binding)=>sum+binding.tokens.total,0);
+   if(sourceTotal===attributed)owner.set(b.source,b.subscriptionRef);
+  }
  }
  const from:Record<CostRange,string>={today:daysAgo(now,0),last7d:daysAgo(now,6),last30d:daysAgo(now,29)},today=from.today;
  const total={today:new Acc(),last7d:new Acc(),last30d:new Acc()},subs=new Map<string,Record<CostRange,Acc>>();

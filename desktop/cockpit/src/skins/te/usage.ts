@@ -188,11 +188,11 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
       const ref = binding.subscriptionRef;
       if (ref && !rows.some(row => row.id === ref)) continue;
       const count = ref ? totals.get(ref) ?? zero() : unbound;
-      add(count, { tokens: binding.tokens.total, priced: binding.pricedTokens, usd: binding.costUsd ?? 0 });
+      add(count, { tokens: binding.tokens.total, priced: cost ? binding.pricedTokens : 0, usd: cost ? binding.costUsd ?? 0 : 0 });
       if (ref) totals.set(ref, count);
       else {
         const source = unboundBySource.get(binding.source) ?? zero();
-        add(source, { tokens: binding.tokens.total, priced: binding.pricedTokens, usd: binding.costUsd ?? 0 });
+        add(source, { tokens: binding.tokens.total, priced: cost ? binding.pricedTokens : 0, usd: cost ? binding.costUsd ?? 0 : 0 });
         unboundBySource.set(binding.source, source);
       }
     }
