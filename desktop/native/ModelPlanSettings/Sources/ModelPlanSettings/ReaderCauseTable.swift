@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import Foundation
+import ModelPlanWire
 
 /// What a cause's next step is. Only the card's existing "Settings" entry button is a real control today, so a
 /// step that points there is `.openSettings`; every other step is plain guidance text and renders no control
@@ -35,7 +36,7 @@ public enum ReaderCauseTable {
         }
     }
 
-    private static func isGLM(_ tool: String?) -> Bool { ["zai", "zcode", "glm"].contains((tool ?? "").lowercased()) }
+    private static func isGLM(_ tool: String?) -> Bool { ProviderDescriptor.lookup(tool?.lowercased())?.establishedPlaceholder == true }
 
     public static func entry(code rawCode: String, tool: String? = nil, toolName: String? = nil) -> ReaderCauseEntry? {
         let name = toolName.flatMap { $0.isEmpty ? nil : $0 }

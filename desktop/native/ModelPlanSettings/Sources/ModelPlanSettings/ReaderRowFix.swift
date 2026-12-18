@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import Foundation
+import ModelPlanWire
 
 /// D87 slice 6: where one fix button on a Subscriptions row leads. The Settings rows are real, wired controls,
 /// so they carry the full set; the widget card and Settings source column keep `ReaderCauseTarget`, where only
@@ -35,7 +36,7 @@ public struct RowFixEntry: Equatable, Sendable {
 }
 
 extension ReaderCauseTable {
-    private static func rowIsGLM(_ tool: String?) -> Bool { ["zai", "zcode", "glm"].contains((tool ?? "").lowercased()) }
+    private static func rowIsGLM(_ tool: String?) -> Bool { ProviderDescriptor.lookup(tool?.lowercased())?.establishedPlaceholder == true }
     private static func rowIsKiro(_ tool: String?) -> Bool { (tool ?? "").lowercased() == "kiro" }
     private static func rowIsKeyProvider(_ tool: String?) -> Bool { rowIsGLM(tool) || ["opencodego", "opencode"].contains((tool ?? "").lowercased()) }
 

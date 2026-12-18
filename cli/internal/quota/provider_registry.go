@@ -44,6 +44,23 @@ var compiledRouteDecls = sync.OnceValue(func() map[string]routeDecl {
 })
 
 // declaredRoutes looks a route up in the compiled routes.registry.json.
+// ProviderConfigSources returns the config sources declared by the engine's
+// route registry, independent of current admission or credential availability.
+func ProviderConfigSources(tool string) []string {
+	sources := map[string]bool{}
+	for _, route := range compiledRouteDecls() {
+		if route.Reader == tool && route.ConfigSource != "" {
+			sources[route.ConfigSource] = true
+		}
+	}
+	result := make([]string, 0, len(sources))
+	for source := range sources {
+		result = append(result, source)
+	}
+	sort.Strings(result)
+	return result
+}
+
 func declaredRoutes(id string) (routeDecl, bool) {
 	d, ok := compiledRouteDecls()[id]
 	return d, ok

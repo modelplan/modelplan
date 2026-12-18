@@ -7,7 +7,7 @@ import {ht} from '../../host-text.js';
 import type {WireCockpitData} from '../../../generated/wire.js';
 import {FIELD_LIMIT,type FieldModel} from '../../field-model.js';
 import {chartFleetOf,frontierFleetOf,fleetOf,type HudModel,type HudOptions} from '../../hud-fleet.js';
-import {shortLabel} from '../../../study/rocket-r1/short-label.js';
+import {shortLabel} from '../../../study/shared/short-label.js';
 
 export type {HudModel,HudOptions};
 /** $/task as the Models page: cents below $10, one decimal below $100. */

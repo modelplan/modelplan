@@ -54,10 +54,7 @@ import ModelPlanWire
         scopes(tool).filter { entry.controller.isReading($0.scope) }
     }
     private func toolTitle(_ tool: String) -> String {
-        let names = ["codex": "Codex", "claude": "Claude Code", "zai": "ZCode", "antigravity": "Antigravity",
-                     "kimi": "Kimi", "gemini": "Gemini CLI", "deepseek": "DeepSeek", "opencodego": "OpenCode Go",
-                     "kiro": "Kiro", "copilot": "GitHub Copilot"]
-        return names[tool] ?? SettingsConnectionTool(rawValue: tool)?.title ?? tool
+        ProviderDescriptor.lookup(tool).map { $0.consentName } ?? SettingsConnectionTool(rawValue: tool)?.title ?? tool
     }
     private func text(_ en: String, _ zh: String) -> String { language == .english ? en : zh }
     private static let localQuotaRoutes: [RowsRoute] = [.runtimeRpc, .statusLine, .savedLoginApi]
@@ -65,34 +62,20 @@ import ModelPlanWire
     private func quotaSourceLabel(_ source: String, for tool: String) -> String {
         let name = toolTitle(tool)
         if source == "status" { return text("\(name)’s local status line", "\(name) 的本机状态栏读数") }
-        switch tool {
-        case "codex":
-            return text("Codex local app server (account/rateLimits/read)", "Codex 本机服务的额度接口（account/rateLimits/read）")
-        case "kiro":
-            return text("Kiro local usage endpoint (_kiro/account/getUsage)", "Kiro 本机服务的用量接口（_kiro/account/getUsage）")
-        case "copilot":
-            return text("GitHub Copilot local quota endpoint (account.getQuota)", "GitHub Copilot 本机服务的额度接口（account.getQuota）")
-        case "antigravity":
-            return text("Antigravity language server at 127.0.0.1 or the local Antigravity CLI",
-                        "Antigravity 本机语言服务（127.0.0.1）或本机 CLI")
-        default:
-            return text("\(name)’s local runtime endpoint", "\(name) 的本机服务接口")
+        if let p = ProviderDescriptor.lookup(tool), !p.runtimeLabelEN.isEmpty {
+            return text(p.runtimeLabelEN, p.runtimeLabelZH)
         }
+        return text("\(name)’s local runtime endpoint", "\(name) 的本机服务接口")
     }
 
     // Fixed reader locations. Never return a configured home, user identity, credential, or engine path.
     private func localSource(_ tool: String, route: RowsRoute?) -> String {
-        switch (tool, route) {
-        case ("codex", .savedLoginApi): return text("Quota token in ~/.codex/auth.json", "~/.codex/auth.json 里的额度令牌")
-        case ("zai", .savedLoginApi):
-            return text("~/.zcode/v2/ (settings, config and credentials); macOS Keychain if bound",
-                        "~/.zcode/v2/（设置、配置与登录文件）；绑定时会用 macOS 钥匙串")
-        case ("claude", .savedLoginApi):
-            return text("Claude login in the macOS Keychain or .credentials.json in the Claude profile",
-                        "macOS 钥匙串中的 Claude 登录，或 Claude 配置目录中的 .credentials.json")
-        case ("gemini", .savedLoginApi): return "~/.gemini/oauth_creds.json"
-        case (_, .runtimeRpc): return quotaSourceLabel("runtime", for: tool)
-        case (_, .statusLine): return quotaSourceLabel("status", for: tool)
+        if route == .savedLoginApi, let p = ProviderDescriptor.lookup(tool), !p.loginSourceEN.isEmpty {
+            return text(p.loginSourceEN, p.loginSourceZH)
+        }
+        switch route {
+        case .runtimeRpc: return quotaSourceLabel("runtime", for: tool)
+        case .statusLine: return quotaSourceLabel("status", for: tool)
         default: return text("See the native consent details for this tool’s reading locations",
                              "在原生授权说明里查看这家的读取位置")
         }

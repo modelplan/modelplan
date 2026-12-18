@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import Foundation
+import ModelPlanWire
 import ModelPlanSettings
 
 public enum CommunityConsentAccessClass: String, Sendable { case standard, browserSession = "browser-session", notRead = "not-read", unknown }
@@ -23,9 +24,7 @@ public struct CommunityConsentToolFacts: Sendable {
         Self.knownTool(id)
     }
     private static func knownTool(_ id: String) -> SettingsConnectionTool? {
-        let value: String
-        switch id { case "claude-code": value = "claude"; case "zcode": value = "zai"; case "opencode": value = "opencodego"; default: value = id }
-        return SettingsConnectionTool(rawValue: value)
+        return SettingsConnectionTool(rawValue: ProviderDescriptor.canonical(id))
     }
     var eligible: Bool {
         guard let tool, accessClass == .standard, detected,

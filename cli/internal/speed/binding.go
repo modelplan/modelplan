@@ -26,12 +26,11 @@ const (
 
 // BindingPolicyFor declares the account evidence each local reader can supply.
 func BindingPolicyFor(source string) BindingPolicy {
-	switch toolid.Canonical(source) {
-	case "codex", "claude", "zai":
-		return AccountAtRead
-	default:
+	policy := toolid.Provider(source).BindingPolicy
+	if policy == "" {
 		return NoAccount
 	}
+	return BindingPolicy(policy)
 }
 
 type BindingState string

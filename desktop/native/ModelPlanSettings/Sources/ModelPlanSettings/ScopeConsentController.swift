@@ -335,8 +335,8 @@ public struct FirstRunReading: Sendable, Equatable {
     /// Which tool's Keychain button a press belongs to: Claude Code (D41) or ZCode (D380).
     public func needsKeychainAccess(tool: String) -> Bool {
         switch tool {
-        case "claude": return needsKeychainAccess
-        case "zai", "zcode", "glm": return needsZCodeKeychainAccess
+        case _ where ProviderDescriptor.lookup(tool)?.firstRunKeychain == true: return needsKeychainAccess
+        case _ where ProviderDescriptor.lookup(tool)?.establishedPlaceholder == true: return needsZCodeKeychainAccess
         default: return false
         }
     }
@@ -353,7 +353,10 @@ public struct FirstRunReading: Sendable, Equatable {
         phase = .confirmation(value)
         await confirm(value.id)
     }
-    private func keychainScope(tool: String) -> WireConsentScope? { ["zai", "zcode", "glm"].contains(tool) ? zcodeSavedLogin : claudeSavedLogin }
+    private func keychainScope(tool: String) -> WireConsentScope? {
+        guard let descriptor = ProviderDescriptor.lookup(tool), descriptor.credentialKind == "keychain" else { return nil }
+        return descriptor.firstRunKeychain ? claudeSavedLogin : zcodeSavedLogin
+    }
     /// macrevb-1390-5: the row's Allow reading button is enabled only when the same path its press grants is there.
     public func canAllowKeychain(tool: String) -> Bool { canMutate && keychainScope(tool: tool) != nil }
     public func isAllowed(_ id: String) -> Bool { facts?.scopes.first { $0.scope == id }?.state == .allowed }

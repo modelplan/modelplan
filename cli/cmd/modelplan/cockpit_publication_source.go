@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 	"math"
 	"strings"
 	"time"
@@ -83,10 +84,10 @@ func publishedCockpitModel(m digest.Model) (wire.CockpitPublicationModel, bool) 
 // vendor aggregators are intentionally absent: their own account is not proof
 // of a particular model vendor's entitlement or current reading.
 func eligibleCockpitVendors(projection rows.Projection) map[string]bool {
-	vendors := map[string]string{"codex": "openai", "claude": "anthropic", "gemini": "google", "grok": "xai", "kimi": "kimi", "zai": "zhipuai", "minimax": "minimax", "qwen": "alibaba"}
+
 	out := map[string]bool{}
 	for _, row := range projection.Rows {
-		vendor := vendors[row.ID]
+		vendor := toolid.Provider(row.ID).Developer
 		if row.Kind != rows.KindTool || (row.Consent != rows.ConsentAllowed && row.Consent != rows.ConsentImplicit) || vendor == "" {
 			continue
 		}

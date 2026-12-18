@@ -626,10 +626,8 @@ import ModelPlanWire
     }
     /// Display names follow the engine's row titles. Public for the cockpit's detection list (b8-owner-55).
     public static func toolName(_ tool: String) -> SettingsText {
-        let names = ["claude": "Claude Code", "codex": "Codex", "cursor": "Cursor", "copilot": "GitHub Copilot", "gemini": "Gemini CLI",
-                     "grok": "Grok Build", "kimi": "Kimi Code", "zai": "ZCode / GLM", "qwen": "Qwen", "opencodego": "OpenCode Go",
-                     "opencode": "OpenCode", "kiro": "Kiro", "amp": "Amp", "droid": "Droid", "antigravity": "Antigravity", "minimax": "MiniMax"]
-        return names[tool].map { SettingsText($0, $0) } ?? .init("Other tool", "其他工具")
+        guard let provider = ProviderDescriptor.lookup(tool) else { return .init("Other tool", "其他工具") }
+        return .init(provider.en, provider.zh)
     }
     /// G3-105: presence is what the engine detects, so say what was found. OpenCode installed is not an
     /// OpenCode Go subscription; D230: the engine reports the OpenCode Go account path as detected only when
@@ -738,13 +736,13 @@ import ModelPlanWire
             // One sentence pair with the engine rows (rows.NotSignedInText): first run, Settings and the menu agree.
             return .init("Not signed in to " + name.english + ". ModelPlan reads it after you sign in.",
                          "未登录 " + name.chinese + "。登录后会自动读取。")
-        case .unsupportedLogin where ["zai", "zcode", "glm"].contains(tool):
+        case .unsupportedLogin where ProviderDescriptor.lookup(tool)?.establishedPlaceholder == true:
             // Owner 11-22: the pasted-key route still reads the quota (the row's "Paste key…" opens the D90 field).
             return ReaderCauseTable.zcodeUnreadable.reason
         case .unsupportedLogin:
             // G3-155: ZCode's QR-code sign-in is readable behind its own opt-in (D369); this says only that no readable
             // sign-in was found, never "unsupported".
-            if tool == "zai" {
+            if ProviderDescriptor.lookup(tool)?.establishedPlaceholder == true {
                 return .init("No readable GLM sign-in found in ZCode, so nothing is read.",
                              "没有在 ZCode 里找到可读取的 GLM 登录，因此不读取。")
             }

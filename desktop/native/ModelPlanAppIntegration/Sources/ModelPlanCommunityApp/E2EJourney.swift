@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #if DEBUG && MODELPLAN_E2E_JOURNEY
 import AppKit
+import ModelPlanWire
 import ModelPlanCore
 import ModelPlanSettings
 import ModelPlanCommunityHost
@@ -35,7 +36,7 @@ import ModelPlanAppIntegration
     private static func record(_ step: Int, _ facts: [String: Any]) {
         var value = facts; value["step"] = step
         let allowed = observedConsent?.journeyAllowedTools?.map { id -> String in
-            switch id { case "claude-code": return "claude"; case "zcode": return "zai"; case "opencode": return "opencodego"; default: return id }
+            return ProviderDescriptor.canonical(id)
         }.sorted()
         let rows = observedDock?.journeyRows ?? []
         let counts = Dictionary(uniqueKeysWithValues: (allowed ?? []).map { tool in
