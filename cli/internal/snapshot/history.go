@@ -16,11 +16,6 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
-// BindingSourceWideCurrent names the only binding basis the local ledgers support: the totals
-// describe a source's traffic while one verified account is bound to it now; they are not proof
-// of historic subscription ownership.
-const BindingSourceWideCurrent = "source-wide-current-binding"
-
 var subscriptionRef = regexp.MustCompile(`^[a-f0-9]{16}$`)
 
 // LedgerSource maps a quota account's source name to the name the local ledgers record its
@@ -81,7 +76,7 @@ type PerfHistory struct {
 	Tools          speed.EntityRanking       `json:"tools"`
 }
 
-// PerfSubscriptionHistory is one subscription's source-wide windows under the current binding.
+// PerfSubscriptionHistory is one subscription's windows from recorded session bindings.
 type PerfSubscriptionHistory struct {
 	SubscriptionRef string              `json:"subscriptionRef"`
 	Sources         []PerfSourceHistory `json:"sources"`

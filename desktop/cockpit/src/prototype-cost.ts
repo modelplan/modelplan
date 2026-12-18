@@ -94,7 +94,7 @@ export function costView(data:WireCockpitData|null|undefined,now:number):CostVie
    for(const binding of window.bindings??[]){
     const ref=binding.subscriptionRef;if(!ref||!data!.subscriptions.some(sub=>sub.subscriptionRef===ref))continue;
     const sum=subs.get(ref)??{today:new Acc(),last7d:new Acc(),last30d:new Acc()};
-    sum[r].add(binding.costUsd??0,binding.costUsd==null?0:binding.tokens.total,binding.costUsd==null?binding.tokens.total:0);
+    sum[r].add(binding.costUsd??0,binding.pricedTokens,Math.max(0,binding.tokens.total-binding.pricedTokens),binding.approximate);
     subs.set(ref,sum);
    }
   }

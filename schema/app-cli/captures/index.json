@@ -2238,13 +2238,22 @@
           "wrongType": false,
           "strict": true,
           "nullPolicy": "coalesced"
+        },
+        {
+          "field": "approximate",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
         }
       ],
       "required": [
         "source",
         "state",
         "sessions",
-        "tokens"
+        "tokens",
+        "pricedTokens"
       ]
     },
     {

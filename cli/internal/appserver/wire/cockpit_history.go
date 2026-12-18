@@ -236,6 +236,8 @@ type CockpitUsageBinding struct {
 	Sessions        int                  `json:"sessions" schema:"minimum=0"`
 	Tokens          CockpitUsageTokens   `json:"tokens"`
 	CostUsd         *float64             `json:"costUsd" null:"coalesced"`
+	PricedTokens    int64                `json:"pricedTokens" schema:"minimum=0"`
+	Approximate     bool                 `json:"approximate,omitempty" null:"forbidden"`
 }
 
 // CockpitUsageProjectScope ranks projects within one verified subscription using its full session history for this window.

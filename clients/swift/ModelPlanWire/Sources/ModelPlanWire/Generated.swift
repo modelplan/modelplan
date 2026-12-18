@@ -4932,6 +4932,8 @@ public struct WireCockpitUsageBinding: Codable, Sendable {
     public let `sessions`: Int
     public let `tokens`: WireCockpitUsageTokens
     public let `costUsd`: Double?
+    public let `pricedTokens`: Int64
+    public let `approximate`: Bool?
     private enum CodingKeys: String, CodingKey {
         case `source`
         case `subscriptionRef`
@@ -4940,8 +4942,10 @@ public struct WireCockpitUsageBinding: Codable, Sendable {
         case `sessions`
         case `tokens`
         case `costUsd`
+        case `pricedTokens`
+        case `approximate`
     }
-    public init(`source`: String, `subscriptionRef`: String? = nil, `state`: WireCockpitBindingState, `reason`: WireCockpitBindingReason? = nil, `sessions`: Int, `tokens`: WireCockpitUsageTokens, `costUsd`: Double? = nil) throws {
+    public init(`source`: String, `subscriptionRef`: String? = nil, `state`: WireCockpitBindingState, `reason`: WireCockpitBindingReason? = nil, `sessions`: Int, `tokens`: WireCockpitUsageTokens, `costUsd`: Double? = nil, `pricedTokens`: Int64, `approximate`: Bool? = nil) throws {
         self.`source` = `source`
         self.`subscriptionRef` = `subscriptionRef`
         self.`state` = `state`
@@ -4949,6 +4953,8 @@ public struct WireCockpitUsageBinding: Codable, Sendable {
         self.`sessions` = `sessions`
         self.`tokens` = `tokens`
         self.`costUsd` = `costUsd`
+        self.`pricedTokens` = `pricedTokens`
+        self.`approximate` = `approximate`
         try validate()
     }
     public init(from decoder: Decoder) throws {
@@ -4961,6 +4967,9 @@ public struct WireCockpitUsageBinding: Codable, Sendable {
         self.`sessions` = try c.decode(Int.self, forKey: .`sessions`)
         self.`tokens` = try c.decode(WireCockpitUsageTokens.self, forKey: .`tokens`)
         self.`costUsd` = try c.decodeIfPresent(Double.self, forKey: .`costUsd`)
+        self.`pricedTokens` = try c.decode(Int64.self, forKey: .`pricedTokens`)
+        if c.contains(.`approximate`), try c.decodeNil(forKey: .`approximate`) { throw WireDecodeError.invalidIdentity }
+        self.`approximate` = try c.decodeIfPresent(Bool.self, forKey: .`approximate`)
         try validate()
     }
     public func encode(to encoder: Encoder) throws {
@@ -4973,10 +4982,13 @@ public struct WireCockpitUsageBinding: Codable, Sendable {
         try c.encode(`sessions`, forKey: .`sessions`)
         try c.encode(`tokens`, forKey: .`tokens`)
         try c.encode(`costUsd`, forKey: .`costUsd`)
+        try c.encode(`pricedTokens`, forKey: .`pricedTokens`)
+        try c.encodeIfPresent(`approximate`, forKey: .`approximate`)
     }
     private func validate() throws {
         if let value = `subscriptionRef` { try WireValidation.reference(value) }
         guard `sessions` >= 0 else { throw WireDecodeError.invalidBound }
+        guard `pricedTokens` >= 0 else { throw WireDecodeError.invalidBound }
     }
 }
 

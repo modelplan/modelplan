@@ -5,8 +5,8 @@ import "testing"
 func TestApplyBinding(t *testing.T) {
 	for _, policy := range []BindingPolicy{AccountAtRead, RecordCarriesAccount, NoAccount} {
 		for _, reason := range []BindingReason{SignedOutAtRead, TwoAccounts, BeforeCutoff, ImportedWithoutSession} {
-			if ref, got := ApplyBinding(policy, "", reason, "account", false); ref != "" || got != reason {
-				t.Fatalf("%s lost sticky reason %s: %q %q", policy, reason, ref, got)
+			if got := ApplyBinding(policy, "", reason, "account", false); got != BindingOutcome("", reason) {
+				t.Fatalf("%s lost sticky reason %s: %+v", policy, reason, got)
 			}
 		}
 	}
@@ -23,10 +23,10 @@ func TestApplyBinding(t *testing.T) {
 		{AccountAtRead, "", "a", true, "", BeforeCutoff},
 		{RecordCarriesAccount, "", "a", true, "a", ""},
 		{RecordCarriesAccount, "a", "b", false, "", TwoAccounts},
-		{NoAccount, "", "a", false, "", ImportedWithoutSession},
+		{NoAccount, "", "a", false, "", SignedOutAtRead},
 	} {
-		if ref, reason := ApplyBinding(tc.policy, tc.previous, "", tc.candidate, tc.cutoff); ref != tc.ref || reason != tc.reason {
-			t.Fatalf("%+v: %q %q", tc, ref, reason)
+		if got := ApplyBinding(tc.policy, tc.previous, "", tc.candidate, tc.cutoff); got != BindingOutcome(tc.ref, tc.reason) {
+			t.Fatalf("%+v: %+v", tc, got)
 		}
 	}
 }

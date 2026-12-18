@@ -47,15 +47,10 @@ func cockpitUsage(perf speed.PerfView, allowed map[string]bool, groups map[strin
 		out.CostUsd, out.CostState = usageCost(w.Cost)
 		bindings := make([]wire.CockpitUsageBinding, 0, len(w.Bindings))
 		for _, b := range w.Bindings {
-			entry := wire.CockpitUsageBinding{Source: b.Source, State: "bound", Reason: wire.CockpitBindingReason(b.Reason), Sessions: b.Sessions, Tokens: usageTokens(b.Tokens), CostUsd: b.Cost.USD}
+			entry := wire.CockpitUsageBinding{Source: b.Source, State: wire.CockpitBindingState(speed.BindingOutcome(b.SubscriptionRef, b.Reason).State), Reason: wire.CockpitBindingReason(b.Reason), Sessions: b.Sessions, Tokens: usageTokens(b.Tokens), CostUsd: b.Cost.USD, PricedTokens: b.Cost.PricedTokens(), Approximate: b.Cost.Approximate()}
 			if b.SubscriptionRef != "" {
 				ref := b.SubscriptionRef
 				entry.SubscriptionRef = &ref
-			} else {
-				entry.State = "unbound"
-				if b.Reason == speed.TwoAccounts {
-					entry.State = "ambiguous"
-				}
 			}
 			bindings = append(bindings, entry)
 		}

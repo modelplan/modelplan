@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/app-cli/app-server.json (Go wire DTOs). DO NOT EDIT.
-// Schema SHA-256: b605c3833fc2e3f9877576419e01bd727efb77884abcc9eae61e00cc5768e6cb
+// Schema SHA-256: dfe1f905bf006bce6b7790a0313edbf7991f86cc579dd62920a3a0f0e68c1d70
 import type { Schema } from '../src/schema.js';
 
 export type WireAccount = {
@@ -477,7 +477,9 @@ export type WireCockpitUsage = {
 };
 
 export type WireCockpitUsageBinding = {
+  readonly "approximate"?: boolean;
   readonly "costUsd": number | null;
+  readonly "pricedTokens": number;
   readonly "reason"?: "signed_out_at_read" | "two_accounts" | "before_cutoff" | "imported_without_session";
   readonly "sessions": number;
   readonly "source": string;
@@ -3241,6 +3243,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
   "CockpitUsageBinding": {
     "additionalProperties": false,
     "properties": {
+      "approximate": {
+        "type": "boolean"
+      },
       "costUsd": {
         "anyOf": [
           {
@@ -3250,6 +3255,10 @@ export const definitions: Readonly<Record<string, Schema>> = {
             "type": "null"
           }
         ]
+      },
+      "pricedTokens": {
+        "minimum": 0,
+        "type": "integer"
       },
       "reason": {
         "enum": [
@@ -3297,7 +3306,8 @@ export const definitions: Readonly<Record<string, Schema>> = {
       "state",
       "sessions",
       "tokens",
-      "costUsd"
+      "costUsd",
+      "pricedTokens"
     ],
     "type": "object"
   },

@@ -83,7 +83,11 @@ func (c *Cost) add(usd float64, tokens int64, priced bool) {
 	}
 }
 
+func (c Cost) PricedTokens() int64 { return c.pricedTokens }
+func (c Cost) Approximate() bool   { return c.approximate }
+
 func (c *Cost) merge(o Cost) {
+	c.approximate = c.approximate || o.approximate
 	c.pricedTokens, c.unpricedTokens = sat(c.pricedTokens, o.pricedTokens), sat(c.unpricedTokens, o.unpricedTokens)
 	if o.USD != nil {
 		v := *o.USD
@@ -356,7 +360,8 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 		w.Bindings[i].Tokens.addDay(d)
 		if p != nil {
 			b, ok := rowBuckets(&r)
-			usd, priced, _ := p.Aggregate(r.Source, r.Model, b)
+			usd, priced, approximately := p.Aggregate(r.Source, r.Model, b)
+			w.Bindings[i].Cost.approximate = w.Bindings[i].Cost.approximate || approximately
 			w.Bindings[i].Cost.add(usd, b.Sum(), ok && priced)
 		}
 		if admitted != nil && !unnamedModel(r.Model) {
@@ -731,14 +736,16 @@ func (v PerfView) sessionCost(s PerfSession, from string, p Pricer) Cost {
 		if regional, ok := p.(ProviderPricer); ok && s.Source == "zcode" && len(d.EndpointBuckets) > 0 {
 			var accounted tokenacct.Buckets
 			for _, bucket := range d.EndpointBuckets {
-				usd, ok, _ := regional.AggregateForProvider(s.Source, d.Model, bucket.Provider, bucket.Buckets)
+				usd, ok, approximate := regional.AggregateForProvider(s.Source, d.Model, bucket.Provider, bucket.Buckets)
+				c.approximate = c.approximate || approximate
 				c.add(usd, bucket.Sum(), ok)
 				accounted.Add(bucket.Buckets)
 			}
 			b, known, reported = leaveSlots(b, known, row.TotalTokens, accounted)
 		}
 		if known {
-			usd, ok, _ := p.Aggregate(s.Source, d.Model, b)
+			usd, ok, approximate := p.Aggregate(s.Source, d.Model, b)
+			c.approximate = c.approximate || approximate
 			c.add(usd, b.Sum(), ok)
 		} else {
 			c.add(0, b.Sum(), false)

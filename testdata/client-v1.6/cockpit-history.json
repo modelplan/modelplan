@@ -13,23 +13,23 @@
      "source": "codex",
      "bindingBasis": "session-binding",
      "recent7d": {
-      "inputTokens": null,
-      "outputTokens": 0,
-      "cacheReadTokens": null,
-      "cacheWriteTokens": null,
-      "cacheHitRatio": null,
+      "inputTokens": 1100500,
+      "outputTokens": 110500,
+      "cacheReadTokens": 2000000,
+      "cacheWriteTokens": 0,
+      "cacheHitRatio": 0.6451,
       "generationTps": null,
-      "observedRequests": 0,
+      "observedRequests": 46,
       "eligibleRequests": 0
      },
      "recent30d": {
-      "inputTokens": null,
-      "outputTokens": 0,
-      "cacheReadTokens": null,
-      "cacheWriteTokens": null,
-      "cacheHitRatio": null,
+      "inputTokens": 1100500,
+      "outputTokens": 110500,
+      "cacheReadTokens": 2000000,
+      "cacheWriteTokens": 0,
+      "cacheHitRatio": 0.6451,
       "generationTps": null,
-      "observedRequests": 0,
+      "observedRequests": 46,
       "eligibleRequests": 0
      }
     }
@@ -37,18 +37,21 @@
    "usage": {
     "today": {
      "state": "measured",
-     "tokens": 0,
-     "unit": "total"
+     "tokens": 3101000,
+     "unit": "total",
+     "estimatedUsd": 3.1999999999999997
     },
     "recent7d": {
      "state": "measured",
-     "tokens": 0,
-     "unit": "total"
+     "tokens": 3211000,
+     "unit": "total",
+     "estimatedUsd": 4.3999999999999995
     },
     "recent30d": {
      "state": "measured",
-     "tokens": 0,
-     "unit": "total"
+     "tokens": 3211000,
+     "unit": "total",
+     "estimatedUsd": 4.3999999999999995
     }
    }
   },
@@ -59,23 +62,23 @@
      "source": "claude-code",
      "bindingBasis": "session-binding",
      "recent7d": {
-      "inputTokens": null,
-      "outputTokens": 0,
-      "cacheReadTokens": null,
-      "cacheWriteTokens": null,
-      "cacheHitRatio": null,
+      "inputTokens": 10000,
+      "outputTokens": 50000,
+      "cacheReadTokens": 1000000,
+      "cacheWriteTokens": 100000,
+      "cacheHitRatio": 0.9901,
       "generationTps": null,
-      "observedRequests": 0,
+      "observedRequests": 12,
       "eligibleRequests": 0
      },
      "recent30d": {
-      "inputTokens": null,
-      "outputTokens": 0,
-      "cacheReadTokens": null,
-      "cacheWriteTokens": null,
-      "cacheHitRatio": null,
+      "inputTokens": 10000,
+      "outputTokens": 50000,
+      "cacheReadTokens": 1000000,
+      "cacheWriteTokens": 100000,
+      "cacheHitRatio": 0.9901,
       "generationTps": null,
-      "observedRequests": 0,
+      "observedRequests": 12,
       "eligibleRequests": 0
      }
     }
@@ -88,13 +91,15 @@
     },
     "recent7d": {
      "state": "measured",
-     "tokens": 0,
-     "unit": "total"
+     "tokens": 1160000,
+     "unit": "total",
+     "estimatedUsd": 1.74
     },
     "recent30d": {
      "state": "measured",
-     "tokens": 0,
-     "unit": "total"
+     "tokens": 1160000,
+     "unit": "total",
+     "estimatedUsd": 1.74
     }
    }
   }
@@ -503,10 +508,9 @@
    "bindings": [
     {
      "source": "codex",
-     "subscriptionRef": null,
-     "state": "unbound",
-     "reason": "imported_without_session",
-     "sessions": 0,
+     "subscriptionRef": "0123456789abcdef",
+     "state": "bound",
+     "sessions": 2,
      "tokens": {
       "total": 3101000,
       "input": 1000500,
@@ -515,23 +519,111 @@
       "cacheWrite": 0,
       "complete": true
      },
-     "costUsd": 3.1999999999999997
+     "costUsd": 3.1999999999999997,
+     "pricedTokens": 3100000,
+     "approximate": true
     }
    ],
    "tokens": {
-    "total": 0,
-    "input": 0,
-    "output": 0,
-    "cacheRead": 0,
+    "total": 3101000,
+    "input": 1000500,
+    "output": 100500,
+    "cacheRead": 2000000,
     "cacheWrite": 0,
     "complete": true
    },
-   "costUsd": null,
-   "costState": "unpriced",
-   "sessionCount": 0,
-   "projectCount": 0,
-   "projects": [],
-   "sessions": [],
+   "costUsd": 3.2,
+   "costState": "partial",
+   "sessionCount": 2,
+   "projectCount": 1,
+   "projects": [
+    {
+     "ref": "unattributed",
+     "kind": "none",
+     "label": null,
+     "sessions": 2,
+     "sources": [
+      "codex"
+     ],
+     "subscriptionRefs": [
+      "0123456789abcdef"
+     ],
+     "firstObservedAt": "2026-11-05T00:00:00Z",
+     "lastObservedAt": "2026-11-05T00:00:00Z",
+     "running": false,
+     "tokens": {
+      "total": 3101000,
+      "input": 1000500,
+      "output": 100500,
+      "cacheRead": 2000000,
+      "cacheWrite": 0,
+      "complete": true
+     },
+     "share": 1,
+     "costUsd": 3.2,
+     "costState": "partial",
+     "model": "sol-6.1",
+     "modelApprox": false,
+     "effort": null
+    }
+   ],
+   "sessions": [
+    {
+     "sessionRef": "0000000000000001",
+     "source": "codex",
+     "subscriptionRef": "0123456789abcdef",
+     "projectRef": null,
+     "projectKind": "none",
+     "projectLabel": null,
+     "projectState": "none",
+     "title": null,
+     "firstObservedAt": "2026-11-05T00:00:00Z",
+     "lastObservedAt": "2026-11-05T00:00:00Z",
+     "running": false,
+     "tokens": {
+      "total": 3100000,
+      "input": 1000000,
+      "output": 100000,
+      "cacheRead": 2000000,
+      "cacheWrite": 0,
+      "complete": true
+     },
+     "share": 0.9997,
+     "costUsd": 3.2,
+     "costState": "priced",
+     "model": "sol-6.1",
+     "modelApprox": false,
+     "effort": null
+    },
+    {
+     "sessionRef": "0000000000000002",
+     "source": "codex",
+     "subscriptionRef": "0123456789abcdef",
+     "projectRef": null,
+     "projectKind": "none",
+     "projectLabel": null,
+     "projectState": "none",
+     "title": null,
+     "firstObservedAt": "2026-11-05T00:00:00Z",
+     "lastObservedAt": "2026-11-05T00:00:00Z",
+     "running": false,
+     "tokens": {
+      "total": 1000,
+      "input": 500,
+      "output": 500,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "complete": true
+     },
+     "share": 0.0003,
+     "costUsd": null,
+     "costState": "unpriced",
+     "model": null,
+     "modelDisplay": "local-llama",
+     "modelApprox": false,
+     "effort": null
+    }
+   ],
    "otherProjects": {
     "count": 0,
     "tokens": {
@@ -561,20 +653,34 @@
     "costState": "unpriced"
    },
    "backgroundReview": null,
-   "subscriptionProjects": [],
-   "unboundModels": [
+   "subscriptionProjects": [
     {
-     "model": "sol-6.1",
-     "tokens": 3100000,
-     "effort": null,
-     "lastObservedAt": "2026-11-05T00:00:00Z"
-    },
-    {
-     "model": "unknown",
-     "modelDisplay": "local-llama",
-     "tokens": 1000,
-     "effort": null,
-     "lastObservedAt": "2026-11-05T00:00:00Z"
+     "subscriptionRef": "0123456789abcdef",
+     "sessionCount": 2,
+     "projects": [
+      {
+       "kind": "none",
+       "label": null,
+       "tokens": 3101000,
+       "sessions": 2
+      }
+     ],
+     "otherProjects": 0,
+     "models": [
+      {
+       "model": "sol-6.1",
+       "tokens": 3100000,
+       "effort": null,
+       "lastObservedAt": "2026-11-05T00:00:00Z"
+      },
+      {
+       "model": "unknown",
+       "modelDisplay": "local-llama",
+       "tokens": 1000,
+       "effort": null,
+       "lastObservedAt": "2026-11-05T00:00:00Z"
+      }
+     ]
     }
    ]
   },
@@ -582,10 +688,9 @@
    "bindings": [
     {
      "source": "claude-code",
-     "subscriptionRef": null,
-     "state": "unbound",
-     "reason": "imported_without_session",
-     "sessions": 0,
+     "subscriptionRef": "fedcba9876543210",
+     "state": "bound",
+     "sessions": 1,
      "tokens": {
       "total": 1160000,
       "input": 10000,
@@ -594,14 +699,14 @@
       "cacheWrite": 100000,
       "complete": true
      },
-     "costUsd": 1.74
+     "costUsd": 1.74,
+     "pricedTokens": 1160000
     },
     {
      "source": "codex",
-     "subscriptionRef": null,
-     "state": "unbound",
-     "reason": "imported_without_session",
-     "sessions": 0,
+     "subscriptionRef": "0123456789abcdef",
+     "state": "bound",
+     "sessions": 3,
      "tokens": {
       "total": 3211000,
       "input": 1100500,
@@ -610,23 +715,167 @@
       "cacheWrite": 0,
       "complete": true
      },
-     "costUsd": 4.3999999999999995
+     "costUsd": 4.3999999999999995,
+     "pricedTokens": 3210000,
+     "approximate": true
     }
    ],
    "tokens": {
-    "total": 0,
-    "input": 0,
-    "output": 0,
-    "cacheRead": 0,
-    "cacheWrite": 0,
+    "total": 4371000,
+    "input": 1110500,
+    "output": 160500,
+    "cacheRead": 3000000,
+    "cacheWrite": 100000,
     "complete": true
    },
-   "costUsd": null,
-   "costState": "unpriced",
-   "sessionCount": 0,
-   "projectCount": 0,
-   "projects": [],
-   "sessions": [],
+   "costUsd": 6.14,
+   "costState": "partial",
+   "sessionCount": 4,
+   "projectCount": 1,
+   "projects": [
+    {
+     "ref": "unattributed",
+     "kind": "none",
+     "label": null,
+     "sessions": 4,
+     "sources": [
+      "claude-code",
+      "codex"
+     ],
+     "subscriptionRefs": [
+      "0123456789abcdef",
+      "fedcba9876543210"
+     ],
+     "firstObservedAt": "2026-11-03T00:00:00Z",
+     "lastObservedAt": "2026-11-05T00:00:00Z",
+     "running": false,
+     "tokens": {
+      "total": 4371000,
+      "input": 1110500,
+      "output": 160500,
+      "cacheRead": 3000000,
+      "cacheWrite": 100000,
+      "complete": true
+     },
+     "share": 1,
+     "costUsd": 6.14,
+     "costState": "partial",
+     "model": "sol-6.1",
+     "modelApprox": false,
+     "effort": null
+    }
+   ],
+   "sessions": [
+    {
+     "sessionRef": "0000000000000001",
+     "source": "codex",
+     "subscriptionRef": "0123456789abcdef",
+     "projectRef": null,
+     "projectKind": "none",
+     "projectLabel": null,
+     "projectState": "none",
+     "title": null,
+     "firstObservedAt": "2026-11-05T00:00:00Z",
+     "lastObservedAt": "2026-11-05T00:00:00Z",
+     "running": false,
+     "tokens": {
+      "total": 3100000,
+      "input": 1000000,
+      "output": 100000,
+      "cacheRead": 2000000,
+      "cacheWrite": 0,
+      "complete": true
+     },
+     "share": 0.7092,
+     "costUsd": 3.2,
+     "costState": "priced",
+     "model": "sol-6.1",
+     "modelApprox": false,
+     "effort": null
+    },
+    {
+     "sessionRef": "0000000000000004",
+     "source": "claude-code",
+     "subscriptionRef": "fedcba9876543210",
+     "projectRef": null,
+     "projectKind": "none",
+     "projectLabel": null,
+     "projectState": "none",
+     "title": null,
+     "firstObservedAt": "2026-11-03T00:00:00Z",
+     "lastObservedAt": "2026-11-03T00:00:00Z",
+     "running": false,
+     "tokens": {
+      "total": 1160000,
+      "input": 10000,
+      "output": 50000,
+      "cacheRead": 1000000,
+      "cacheWrite": 100000,
+      "complete": true
+     },
+     "share": 0.2654,
+     "costUsd": 1.74,
+     "costState": "priced",
+     "model": "opus",
+     "modelApprox": false,
+     "effort": null
+    },
+    {
+     "sessionRef": "0000000000000003",
+     "source": "codex",
+     "subscriptionRef": "0123456789abcdef",
+     "projectRef": null,
+     "projectKind": "none",
+     "projectLabel": null,
+     "projectState": "none",
+     "title": null,
+     "firstObservedAt": "2026-11-04T00:00:00Z",
+     "lastObservedAt": "2026-11-04T00:00:00Z",
+     "running": false,
+     "tokens": {
+      "total": 110000,
+      "input": 100000,
+      "output": 10000,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "complete": true
+     },
+     "share": 0.0252,
+     "costUsd": 1.2,
+     "costState": "priced",
+     "model": "astra-6.2",
+     "modelApprox": false,
+     "effort": null
+    },
+    {
+     "sessionRef": "0000000000000002",
+     "source": "codex",
+     "subscriptionRef": "0123456789abcdef",
+     "projectRef": null,
+     "projectKind": "none",
+     "projectLabel": null,
+     "projectState": "none",
+     "title": null,
+     "firstObservedAt": "2026-11-05T00:00:00Z",
+     "lastObservedAt": "2026-11-05T00:00:00Z",
+     "running": false,
+     "tokens": {
+      "total": 1000,
+      "input": 500,
+      "output": 500,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "complete": true
+     },
+     "share": 0.0002,
+     "costUsd": null,
+     "costState": "unpriced",
+     "model": null,
+     "modelDisplay": "local-llama",
+     "modelApprox": false,
+     "effort": null
+    }
+   ],
    "otherProjects": {
     "count": 0,
     "tokens": {
@@ -656,32 +905,61 @@
     "costState": "unpriced"
    },
    "backgroundReview": null,
-   "subscriptionProjects": [],
-   "unboundModels": [
+   "subscriptionProjects": [
     {
-     "model": "sol-6.1",
-     "tokens": 3100000,
-     "effort": null,
-     "lastObservedAt": "2026-11-05T00:00:00Z"
+     "subscriptionRef": "0123456789abcdef",
+     "sessionCount": 3,
+     "projects": [
+      {
+       "kind": "none",
+       "label": null,
+       "tokens": 3211000,
+       "sessions": 3
+      }
+     ],
+     "otherProjects": 0,
+     "models": [
+      {
+       "model": "sol-6.1",
+       "tokens": 3100000,
+       "effort": null,
+       "lastObservedAt": "2026-11-05T00:00:00Z"
+      },
+      {
+       "model": "astra-6.2",
+       "tokens": 110000,
+       "effort": null,
+       "lastObservedAt": "2026-11-04T00:00:00Z"
+      },
+      {
+       "model": "unknown",
+       "modelDisplay": "local-llama",
+       "tokens": 1000,
+       "effort": null,
+       "lastObservedAt": "2026-11-05T00:00:00Z"
+      }
+     ]
     },
     {
-     "model": "opus",
-     "tokens": 1160000,
-     "effort": null,
-     "lastObservedAt": "2026-11-03T00:00:00Z"
-    },
-    {
-     "model": "astra-6.2",
-     "tokens": 110000,
-     "effort": null,
-     "lastObservedAt": "2026-11-04T00:00:00Z"
-    },
-    {
-     "model": "unknown",
-     "modelDisplay": "local-llama",
-     "tokens": 1000,
-     "effort": null,
-     "lastObservedAt": "2026-11-05T00:00:00Z"
+     "subscriptionRef": "fedcba9876543210",
+     "sessionCount": 1,
+     "projects": [
+      {
+       "kind": "none",
+       "label": null,
+       "tokens": 1160000,
+       "sessions": 1
+      }
+     ],
+     "otherProjects": 0,
+     "models": [
+      {
+       "model": "opus",
+       "tokens": 1160000,
+       "effort": null,
+       "lastObservedAt": "2026-11-03T00:00:00Z"
+      }
+     ]
     }
    ]
   },
@@ -689,10 +967,9 @@
    "bindings": [
     {
      "source": "claude-code",
-     "subscriptionRef": null,
-     "state": "unbound",
-     "reason": "imported_without_session",
-     "sessions": 0,
+     "subscriptionRef": "fedcba9876543210",
+     "state": "bound",
+     "sessions": 1,
      "tokens": {
       "total": 1160000,
       "input": 10000,
@@ -701,14 +978,14 @@
       "cacheWrite": 100000,
       "complete": true
      },
-     "costUsd": 1.74
+     "costUsd": 1.74,
+     "pricedTokens": 1160000
     },
     {
      "source": "codex",
-     "subscriptionRef": null,
-     "state": "unbound",
-     "reason": "imported_without_session",
-     "sessions": 0,
+     "subscriptionRef": "0123456789abcdef",
+     "state": "bound",
+     "sessions": 3,
      "tokens": {
       "total": 3211000,
       "input": 1100500,
@@ -717,23 +994,167 @@
       "cacheWrite": 0,
       "complete": true
      },
-     "costUsd": 4.3999999999999995
+     "costUsd": 4.3999999999999995,
+     "pricedTokens": 3210000,
+     "approximate": true
     }
    ],
    "tokens": {
-    "total": 0,
-    "input": 0,
-    "output": 0,
-    "cacheRead": 0,
-    "cacheWrite": 0,
+    "total": 4371000,
+    "input": 1110500,
+    "output": 160500,
+    "cacheRead": 3000000,
+    "cacheWrite": 100000,
     "complete": true
    },
-   "costUsd": null,
-   "costState": "unpriced",
-   "sessionCount": 0,
-   "projectCount": 0,
-   "projects": [],
-   "sessions": [],
+   "costUsd": 6.14,
+   "costState": "partial",
+   "sessionCount": 4,
+   "projectCount": 1,
+   "projects": [
+    {
+     "ref": "unattributed",
+     "kind": "none",
+     "label": null,
+     "sessions": 4,
+     "sources": [
+      "claude-code",
+      "codex"
+     ],
+     "subscriptionRefs": [
+      "0123456789abcdef",
+      "fedcba9876543210"
+     ],
+     "firstObservedAt": "2026-11-03T00:00:00Z",
+     "lastObservedAt": "2026-11-05T00:00:00Z",
+     "running": false,
+     "tokens": {
+      "total": 4371000,
+      "input": 1110500,
+      "output": 160500,
+      "cacheRead": 3000000,
+      "cacheWrite": 100000,
+      "complete": true
+     },
+     "share": 1,
+     "costUsd": 6.14,
+     "costState": "partial",
+     "model": "sol-6.1",
+     "modelApprox": false,
+     "effort": null
+    }
+   ],
+   "sessions": [
+    {
+     "sessionRef": "0000000000000001",
+     "source": "codex",
+     "subscriptionRef": "0123456789abcdef",
+     "projectRef": null,
+     "projectKind": "none",
+     "projectLabel": null,
+     "projectState": "none",
+     "title": null,
+     "firstObservedAt": "2026-11-05T00:00:00Z",
+     "lastObservedAt": "2026-11-05T00:00:00Z",
+     "running": false,
+     "tokens": {
+      "total": 3100000,
+      "input": 1000000,
+      "output": 100000,
+      "cacheRead": 2000000,
+      "cacheWrite": 0,
+      "complete": true
+     },
+     "share": 0.7092,
+     "costUsd": 3.2,
+     "costState": "priced",
+     "model": "sol-6.1",
+     "modelApprox": false,
+     "effort": null
+    },
+    {
+     "sessionRef": "0000000000000004",
+     "source": "claude-code",
+     "subscriptionRef": "fedcba9876543210",
+     "projectRef": null,
+     "projectKind": "none",
+     "projectLabel": null,
+     "projectState": "none",
+     "title": null,
+     "firstObservedAt": "2026-11-03T00:00:00Z",
+     "lastObservedAt": "2026-11-03T00:00:00Z",
+     "running": false,
+     "tokens": {
+      "total": 1160000,
+      "input": 10000,
+      "output": 50000,
+      "cacheRead": 1000000,
+      "cacheWrite": 100000,
+      "complete": true
+     },
+     "share": 0.2654,
+     "costUsd": 1.74,
+     "costState": "priced",
+     "model": "opus",
+     "modelApprox": false,
+     "effort": null
+    },
+    {
+     "sessionRef": "0000000000000003",
+     "source": "codex",
+     "subscriptionRef": "0123456789abcdef",
+     "projectRef": null,
+     "projectKind": "none",
+     "projectLabel": null,
+     "projectState": "none",
+     "title": null,
+     "firstObservedAt": "2026-11-04T00:00:00Z",
+     "lastObservedAt": "2026-11-04T00:00:00Z",
+     "running": false,
+     "tokens": {
+      "total": 110000,
+      "input": 100000,
+      "output": 10000,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "complete": true
+     },
+     "share": 0.0252,
+     "costUsd": 1.2,
+     "costState": "priced",
+     "model": "astra-6.2",
+     "modelApprox": false,
+     "effort": null
+    },
+    {
+     "sessionRef": "0000000000000002",
+     "source": "codex",
+     "subscriptionRef": "0123456789abcdef",
+     "projectRef": null,
+     "projectKind": "none",
+     "projectLabel": null,
+     "projectState": "none",
+     "title": null,
+     "firstObservedAt": "2026-11-05T00:00:00Z",
+     "lastObservedAt": "2026-11-05T00:00:00Z",
+     "running": false,
+     "tokens": {
+      "total": 1000,
+      "input": 500,
+      "output": 500,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "complete": true
+     },
+     "share": 0.0002,
+     "costUsd": null,
+     "costState": "unpriced",
+     "model": null,
+     "modelDisplay": "local-llama",
+     "modelApprox": false,
+     "effort": null
+    }
+   ],
    "otherProjects": {
     "count": 0,
     "tokens": {
@@ -763,32 +1184,61 @@
     "costState": "unpriced"
    },
    "backgroundReview": null,
-   "subscriptionProjects": [],
-   "unboundModels": [
+   "subscriptionProjects": [
     {
-     "model": "sol-6.1",
-     "tokens": 3100000,
-     "effort": null,
-     "lastObservedAt": "2026-11-05T00:00:00Z"
+     "subscriptionRef": "0123456789abcdef",
+     "sessionCount": 3,
+     "projects": [
+      {
+       "kind": "none",
+       "label": null,
+       "tokens": 3211000,
+       "sessions": 3
+      }
+     ],
+     "otherProjects": 0,
+     "models": [
+      {
+       "model": "sol-6.1",
+       "tokens": 3100000,
+       "effort": null,
+       "lastObservedAt": "2026-11-05T00:00:00Z"
+      },
+      {
+       "model": "astra-6.2",
+       "tokens": 110000,
+       "effort": null,
+       "lastObservedAt": "2026-11-04T00:00:00Z"
+      },
+      {
+       "model": "unknown",
+       "modelDisplay": "local-llama",
+       "tokens": 1000,
+       "effort": null,
+       "lastObservedAt": "2026-11-05T00:00:00Z"
+      }
+     ]
     },
     {
-     "model": "opus",
-     "tokens": 1160000,
-     "effort": null,
-     "lastObservedAt": "2026-11-03T00:00:00Z"
-    },
-    {
-     "model": "astra-6.2",
-     "tokens": 110000,
-     "effort": null,
-     "lastObservedAt": "2026-11-04T00:00:00Z"
-    },
-    {
-     "model": "unknown",
-     "modelDisplay": "local-llama",
-     "tokens": 1000,
-     "effort": null,
-     "lastObservedAt": "2026-11-05T00:00:00Z"
+     "subscriptionRef": "fedcba9876543210",
+     "sessionCount": 1,
+     "projects": [
+      {
+       "kind": "none",
+       "label": null,
+       "tokens": 1160000,
+       "sessions": 1
+      }
+     ],
+     "otherProjects": 0,
+     "models": [
+      {
+       "model": "opus",
+       "tokens": 1160000,
+       "effort": null,
+       "lastObservedAt": "2026-11-03T00:00:00Z"
+      }
+     ]
     }
    ]
   }

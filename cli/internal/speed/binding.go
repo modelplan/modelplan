@@ -34,25 +34,47 @@ func BindingPolicyFor(source string) BindingPolicy {
 	}
 }
 
+type BindingState string
+
+const (
+	BindingBound     BindingState = "bound"
+	BindingUnbound   BindingState = "unbound"
+	BindingAmbiguous BindingState = "ambiguous"
+)
+
+type BindingDecision struct {
+	SubscriptionRef string
+	State           BindingState
+	Reason          BindingReason
+}
+
+// BindingOutcome interprets the stored account and reason in one place for readers.
+func BindingOutcome(ref string, reason BindingReason) BindingDecision {
+	state := BindingBound
+	if ref == "" {
+		state = BindingUnbound
+	}
+	if reason == TwoAccounts {
+		state = BindingAmbiguous
+	}
+	return BindingDecision{SubscriptionRef: ref, State: state, Reason: reason}
+}
+
 // ApplyBinding combines a session's previous evidence with the next record.
 // Once an account cannot own the complete session, subsequent reads cannot repair it.
-func ApplyBinding(policy BindingPolicy, previous string, reason BindingReason, candidate string, beforeCutoff bool) (string, BindingReason) {
-	if reason != "" {
-		return "", reason
+func ApplyBinding(policy BindingPolicy, previous string, reason BindingReason, candidate string, beforeCutoff bool) BindingDecision {
+	switch {
+	case reason != "":
+		return BindingOutcome("", reason)
+	case policy == NoAccount, candidate == "":
+		return BindingOutcome("", SignedOutAtRead)
+	case policy == AccountAtRead && beforeCutoff:
+		return BindingOutcome("", BeforeCutoff)
+	case previous != "" && previous != candidate:
+		return BindingOutcome("", TwoAccounts)
+	default:
+		return BindingOutcome(candidate, "")
 	}
-	if policy == NoAccount {
-		return "", ImportedWithoutSession
-	}
-	if candidate == "" {
-		return "", SignedOutAtRead
-	}
-	if policy == AccountAtRead && beforeCutoff {
-		return "", BeforeCutoff
-	}
-	if previous != "" && previous != candidate {
-		return "", TwoAccounts
-	}
-	return candidate, ""
 }
 
 // SessionBindingReason also describes legacy sessions which lack a stored reason.
@@ -74,9 +96,9 @@ func (l *PerfLedger) bindSession(s *PerfSession, at time.Time, first, unattribut
 	if !first && s.SubscriptionRef == "" && s.FirstAt.Before(l.subscriptionSince) {
 		cutoff = true
 	}
-	ref, reason := ApplyBinding(BindingPolicyFor(s.Source), s.SubscriptionRef, s.BindingReason, l.subscription, cutoff)
-	s.SubscriptionRef, s.BindingReason = ref, reason
-	if reason == "" {
+	decision := ApplyBinding(BindingPolicyFor(s.Source), s.SubscriptionRef, s.BindingReason, l.subscription, cutoff)
+	s.SubscriptionRef, s.BindingReason = decision.SubscriptionRef, decision.Reason
+	if decision.State == BindingBound {
 		return
 	}
 	s.Unbound = true

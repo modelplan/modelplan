@@ -232,7 +232,8 @@
                 "cacheWrite": 0,
                 "complete": true
               },
-              "costUsd": 0.0096
+              "costUsd": 0.0096,
+              "pricedTokens": 9300
             }
           ],
           "tokens": {
@@ -375,7 +376,8 @@
                 "cacheWrite": 0,
                 "complete": true
               },
-              "costUsd": 0.0096
+              "costUsd": 0.0096,
+              "pricedTokens": 9300
             }
           ],
           "tokens": {
@@ -518,7 +520,8 @@
                 "cacheWrite": 0,
                 "complete": true
               },
-              "costUsd": 0.0096
+              "costUsd": 0.0096,
+              "pricedTokens": 9300
             }
           ],
           "tokens": {
@@ -1119,7 +1122,8 @@
                 "cacheWrite": 0,
                 "complete": true
               },
-              "costUsd": 0.0096
+              "costUsd": 0.0096,
+              "pricedTokens": 9300
             }
           ],
           "tokens": {
@@ -1247,7 +1251,8 @@
                 "cacheWrite": 0,
                 "complete": true
               },
-              "costUsd": 0.0096
+              "costUsd": 0.0096,
+              "pricedTokens": 9300
             }
           ],
           "tokens": {
@@ -1375,7 +1380,8 @@
                 "cacheWrite": 0,
                 "complete": true
               },
-              "costUsd": 0.0096
+              "costUsd": 0.0096,
+              "pricedTokens": 9300
             }
           ],
           "tokens": {
@@ -1967,7 +1973,8 @@
                 "cacheWrite": 0,
                 "complete": true
               },
-              "costUsd": null
+              "costUsd": null,
+              "pricedTokens": 0
             }
           ],
           "tokens": {
@@ -2110,7 +2117,8 @@
                 "cacheWrite": 0,
                 "complete": true
               },
-              "costUsd": null
+              "costUsd": null,
+              "pricedTokens": 0
             }
           ],
           "tokens": {
@@ -2253,7 +2261,8 @@
                 "cacheWrite": 0,
                 "complete": true
               },
-              "costUsd": null
+              "costUsd": null,
+              "pricedTokens": 0
             }
           ],
           "tokens": {
@@ -2895,7 +2904,8 @@
                 "cacheWrite": 0,
                 "complete": true
               },
-              "costUsd": null
+              "costUsd": null,
+              "pricedTokens": 0
             }
           ],
           "tokens": {
@@ -3023,7 +3033,8 @@
                 "cacheWrite": 0,
                 "complete": true
               },
-              "costUsd": null
+              "costUsd": null,
+              "pricedTokens": 0
             }
           ],
           "tokens": {
@@ -3151,7 +3162,8 @@
                 "cacheWrite": 0,
                 "complete": true
               },
-              "costUsd": null
+              "costUsd": null,
+              "pricedTokens": 0
             }
           ],
           "tokens": {

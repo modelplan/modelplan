@@ -258,7 +258,8 @@
             "cacheWrite": 0,
             "complete": true
           },
-          "costUsd": null
+          "costUsd": null,
+          "pricedTokens": 0
         }
       ],
       "tokens": {
@@ -429,7 +430,8 @@
             "cacheWrite": 0,
             "complete": true
           },
-          "costUsd": null
+          "costUsd": null,
+          "pricedTokens": 0
         }
       ],
       "tokens": {
@@ -600,7 +602,8 @@
             "cacheWrite": 0,
             "complete": true
           },
-          "costUsd": null
+          "costUsd": null,
+          "pricedTokens": 0
         }
       ],
       "tokens": {

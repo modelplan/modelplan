@@ -2486,6 +2486,9 @@
     "CockpitUsageBinding": {
       "additionalProperties": false,
       "properties": {
+        "approximate": {
+          "type": "boolean"
+        },
         "costUsd": {
           "anyOf": [
             {
@@ -2495,6 +2498,10 @@
               "type": "null"
             }
           ]
+        },
+        "pricedTokens": {
+          "minimum": 0,
+          "type": "integer"
         },
         "reason": {
           "enum": [
@@ -2542,7 +2549,8 @@
         "state",
         "sessions",
         "tokens",
-        "costUsd"
+        "costUsd",
+        "pricedTokens"
       ],
       "type": "object"
     },
