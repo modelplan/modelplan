@@ -11,6 +11,7 @@ import ModelPlanWire
 /// Records what the app asks of the updater (no Sparkle).
 @MainActor private final class RecordingUpdater: AppUpdateServing {
     var onStateChange: ((SettingsUpdateState, String?) -> Void)?
+    var lastUpdateCheckDate: Date?
     var starts: [(Bool, UpdateChannel)] = []
     var applies: [(Bool, UpdateChannel)] = []
     var checks = 0
@@ -55,9 +56,10 @@ private actor IdleEngineClient: EngineClient {
         let settingsStore = try SettingsStore(url: profile.appendingPathComponent("settings.json"))
         try await settingsStore.update { $0.automaticUpdates = false; $0.updateChannel = .beta }
         let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true),
-            settingsStore: settingsStore, createsNativePanels: false,
+            settingsStore: settingsStore, createsNativePanels: false, edition: .official,
             makeClient: { _, store in IdleEngineClient(store: store) },
             makeSettingsSurface: { _ in SilentSettingsSurface() }, activateSettings: {})
+        app.usesPackagedTEDeck = true
         let updater = RecordingUpdater()
         app.updateService = updater
         XCTAssertNil(app.settingsHost.application.editor.snapshot, "cold launch: nothing loaded before prepare()")
@@ -67,8 +69,39 @@ private actor IdleEngineClient: EngineClient {
         XCTAssertEqual(updater.starts.first?.1, .beta)
         try app.settingsHost.application.editor.request(.checkForUpdates)
         XCTAssertEqual(updater.checks, 1, "Check for updates reaches the updater")
+        let editor = app.settingsHost.application.editor
+        try await editor.commit(SettingsB21Edit.language(.chinese))
+        try await editor.commit(SettingsB21Edit.automaticUpdates(true))
+        let about = TEAboutSection(editor: editor, finish: .silver)
+        about.page.frame = NSRect(x: 0, y: 0, width: 464, height: 650)
+        func notes() -> [String] {
+            about.page.layoutSubtreeIfNeeded()
+            return about.page.subviews.compactMap { ($0 as? NSTextField)?.stringValue }
+        }
+        updater.onStateChange?(.current, nil)
+        XCTAssertTrue(notes().contains("已是最新"))
+        for minute in [12, 16] {
+            updater.lastUpdateCheckDate = Calendar.current.date(bySettingHour: 10, minute: minute, second: 0, of: Date())
+            updater.onStateChange?(.current, nil)
+            XCTAssertTrue(notes().contains("已是最新 · 今天 10:\(minute) 检查过"))
+        }
         updater.onStateChange?(.available, "1.2.0")
         XCTAssertEqual(app.settingsHost.application.editor.context.updateState, .available)
         XCTAssertEqual(app.settingsHost.application.editor.context.availableUpdateVersion, "1.2.0")
+
+        XCTAssertTrue(app.teStatusHasUnread, "the update offer alone lights the shared status dot")
+        let offer = try XCTUnwrap(app.teUpdateReminder)
+        app.acknowledgeTEUpdate(offer)
+        XCTAssertFalse(app.teStatusHasUnread)
+        XCTAssertEqual(editor.context.availableUpdateVersion, "1.2.0")
+        let menu = try XCTUnwrap(app.liveStatusMenu)
+        let install = try XCTUnwrap(menu.items.firstIndex { $0.accessibilityIdentifier() == "status.installUpdate" })
+        menu.performActionForItem(at: install)
+        XCTAssertEqual(updater.checks, 2)
+
+        try await editor.commit(SettingsB21Edit.automaticUpdates(false))
+        updater.onStateChange?(.available, "1.3.0")
+        XCTAssertNil(app.teUpdateReminder)
+        XCTAssertFalse(app.teStatusHasUnread)
     }
 }

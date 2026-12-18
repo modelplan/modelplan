@@ -43,8 +43,14 @@ import XCTest
     func testAllFiveNoticeKindsReuseDedupExpiryRestorationAndHiddenNameRules() async throws {
         let store = try SettingsStore(url: file())
         try await store.update { $0.notifications.optedIn = true; $0.showProjectNames = false }
-        let snapshot = await store.snapshot(), now = Date(timeIntervalSince1970: 1_800_000_000)
+        let defaults = await store.snapshot(), now = Date(timeIntervalSince1970: 1_800_000_000)
         let consumer = SettingsNotificationConsumer(policy: .init(authorization: .authorized))
+        // Data stopped updating is off until the user turns it on (P2-41).
+        let unchosen = SettingsNotice(kind: .stale, subscriptionID: "opaque-sub", episodeID: "stale",
+                                      beganAt: now, expiresAt: now.addingTimeInterval(60))
+        XCTAssertNil(consumer.delivery(for: unchosen, snapshot: defaults, now: now))
+        try await store.update { $0.notifications.kinds.insert(.stale) }
+        let snapshot = await store.snapshot()
         var accepted = [NotificationDelivery]()
         for kind in NotificationKind.allCases {
             let notice = SettingsNotice(kind: kind, subscriptionID: "opaque-sub", episodeID: kind.rawValue,

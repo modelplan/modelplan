@@ -354,10 +354,49 @@ Captures: `rows-window-deadlines.json` / `rows-window-deadlines-legacy.json`.
 
 `quotaDisplayV1` (Q2) adds `quotaDisplay` to each account and to a row with no
 account. The first timeline entry holds at the snapshot, and later entries take
-effect at their `from` timestamp. The timeline carries the quota state, reading
+effect at their `from` timestamp. The timeline carries the quota state (in priority order `consent`, `failed`,
+`stale`, `used_up`, `runs_out`, `normal`; `none` means no reading yet), reading
 usability, availability and order, the two overview cells, and the shown
 windows. The optional `availabilityNotice` carries localized copy and a priority
 for the Deck conclusion. An expired reading can supply a notice alongside
 available subscriptions. Clients without the capability receive neither field.
 The generator captures the timeline in `rows-quota-display.json` and the
 snapshot rebuilt at its last window's deadline in `rows-quota-display-rebuilt.json`.
+
+`surfaces/query` (P2-31, P2-34; capability `surfacesV1`) returns the finished
+content of the two native forms, the Glance and the widget: rows in the shared
+order, numbers, marks, the conclusion, what VoiceOver says, all in both
+languages. It reads the current view and starts no reader; the parameters are
+display preferences only. A client draws the rows and decides nothing. It asks
+again at `nextChangeAt`, on `rows/changed` and when a preference changes. The
+reply may have no scope: before the first consent the rows say what is waiting.
+The time strip is in `days` and in each row's
+`lane`: instants, not positions, so the strip moves without a new query. While
+there is no engine to ask, the client draws `WireOfflineSurfaces`.
+Scenes: `surfaces/scenes.json`, written by `go test ./internal/surfaces -args
+-update-surfaces`.
+
+### Desktop notices (P2-41)
+
+Clients opt in with `desktopNoticesV1` and send the complete policy with
+`desktopNotices/configure`. Send the policy again after reconnecting and whenever
+notification preferences or hidden subscriptions change. Without a policy, the
+engine starts with all three delivery paths disabled. The app's defaults enable
+forecast and extra-reset expiry and leave stale-data delivery off.
+
+An extra-reset notice becomes eligible 24 hours before expiry and is sent once
+per extra reset (coordinator, CR-1886-lead).
+
+The consent-fenced `rows/changed` projection carries `desktopNotices` as the
+complete active set. Reconcile by ID, drop a notice at its `expiresAt`, and
+remove IDs absent from the set. Absent `desktopNotices` means the capability
+has no policy yet. Each notice has a subscription reference, a window or
+reset-card ID where relevant, a bilingual text template, and a target form.
+Format the accompanying numeric and timestamp values in the user's locale.
+
+The engine stores opaque episode marks before publishing notices. A new engine
+skips conditions already due at startup. Waking into a still-valid interval may
+deliver a notice once. Reaching the end of the interval cancels it. Forecast
+notices use the D889 quota rule on the admitted plan-wide window. The shared
+quota policy supplies the thresholds, and the rows display verdict supplies
+freshness. The five-hour case uses the reader's recent-rate deadline.

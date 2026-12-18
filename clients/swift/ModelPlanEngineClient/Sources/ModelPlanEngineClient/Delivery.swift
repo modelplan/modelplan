@@ -397,6 +397,8 @@ extension ProcessEngineClient {
         case "history/query": feature = .history
         case "cockpit/query": feature = .cockpit
         case "unread/acknowledge": feature = .unread
+        case "desktopNotices/configure": feature = .desktopNotices
+        case "surfaces/query": feature = .surfaces
         case "publication/get": feature = .publication
         case "plugin/install": feature = .pluginInstall
         case "readerkey/set", "readerkey/test", "readerkey/remove", "readerkey/status": feature = .readerKey
@@ -442,8 +444,12 @@ extension ProcessEngineClient {
             case "unread/acknowledge":
                 _ = try decodeEnvelope(envelope, as: WireEmpty.self)
                 result = .unreadAcknowledged
+            case "desktopNotices/configure":
+                _ = try decodeEnvelope(envelope, as: WireEmpty.self)
+                result = .desktopNoticesConfigured
             case "history/query": result = .history(EngineReply(envelope: try decodeEnvelope(envelope, as: WireHistoryPage.self).value, delivery: context))
             case "cockpit/query": result = .cockpit(EngineReply(envelope: try decodeEnvelope(envelope, as: WireCockpitData.self).value, delivery: context))
+            case "surfaces/query": result = .surfaces(EngineReply(envelope: try decodeEnvelope(envelope, as: WireSurfaces.self).value, delivery: context))
             case "publication/get": result = .publication(EngineReply(envelope: try decodeEnvelope(envelope, as: WirePublicationResult.self).value, delivery: context))
             case "plugin/install":
                 let decoded = try decodeEnvelope(envelope, as: WirePluginInstallResult.self).value
@@ -460,7 +466,7 @@ extension ProcessEngineClient {
             default: throw EngineClientError.protocolViolation
             }
             emit(.response(requestID: entry.id, result), bytes: bytes, revision: revision, request: key,
-                 data: ["rows/subscribe", "history/query", "cockpit/query", "publication/get", "plugin/install"].contains(entry.method), receipt: metadata, epoch: envelope.storeEpoch)
+                 data: ["rows/subscribe", "history/query", "cockpit/query", "surfaces/query", "publication/get", "plugin/install"].contains(entry.method), receipt: metadata, epoch: envelope.storeEpoch)
         } catch {
             if let grant = entry.grant, !entry.receiptKnown {
                 finishRequest(key, error: .mutationOutcomeUnknown(requestID: grant.requestId, expected: EngineConsentFloor(storeEpoch: grant.expectStoreEpoch, generation: grant.expectGeneration)))

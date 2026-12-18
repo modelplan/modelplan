@@ -96,7 +96,10 @@ func Generate(root string) ([]byte, error) {
 		"RefreshRequestParams":     reflect.TypeFor[wire.RefreshRequestParams](),
 		"RefreshScheduled":         reflect.TypeFor[wire.RefreshScheduled](),
 		"CancelParams":             reflect.TypeFor[wire.CancelParams](),
+		"DesktopNoticeSettings":    reflect.TypeFor[wire.DesktopNoticeSettings](),
 		"UnreadAcknowledgeParams":  reflect.TypeFor[wire.UnreadAcknowledgeParams](),
+		"SurfacesQueryParams":      reflect.TypeFor[wire.SurfacesQueryParams](),
+		"Surfaces":                 reflect.TypeFor[wire.Surfaces](),
 		"Error":                    reflect.TypeFor[wire.Failure](),
 	}
 	for name, t := range roots {
@@ -168,13 +171,16 @@ func Generate(root string) ([]byte, error) {
 	b.defs["RequestID"] = object{"anyOf": []any{object{"type": "string"}, object{"type": "integer"}}}
 	b.defs["CancelParams"].(object)["properties"].(object)["id"] = object{"$ref": "#/$defs/RequestID"}
 	b.defs["UnreadAcknowledgeParams"].(object)["properties"].(object)["ids"].(object)["items"] = object{"type": "string", "pattern": "^[a-f0-9]{32}$", "maxLength": 32}
+	b.defs["DesktopNoticeSettings"].(object)["properties"].(object)["hiddenSubscriptions"].(object)["items"] = object{"type": "string", "pattern": "^[a-f0-9]{16}$", "maxLength": 16}
 	errorProps := b.defs["Error"].(object)["properties"].(object)
 	errorProps["jsonrpc"] = object{"const": wire.JSONRPC}
 	errorProps["id"] = object{"anyOf": []any{object{"$ref": "#/$defs/RequestID"}, object{"type": "null"}}}
 
 	incoming := []any{}
 	requestMethods := map[string]string{"initialize": "InitializeParams", "shutdown": "", "rows/subscribe": "", "consent/get": "", "consent/grant": "ConsentGrantParams", "credentials/result": "CredentialResult", "diagnostics/get": "", "$/cancel": "CancelParams", "history/query": "HistoryQueryParams", "cockpit/query": "CockpitQueryParams", "publication/get": "", "refresh/request": "RefreshRequestParams", "plugin/install": "PluginInstallParams", "readerkey/set": "ReaderKeyParams", "readerkey/test": "ReaderKeyParams", "readerkey/remove": "ReaderKeyParams", "readerkey/status": "ReaderKeyParams", "history/import_start": "HistoryImportStartParams", "history/import_status": "", "history/import_cancel": "", "history/import_remove": ""}
+	requestMethods["desktopNotices/configure"] = "DesktopNoticeSettings"
 	requestMethods["unread/acknowledge"] = "UnreadAcknowledgeParams"
+	requestMethods["surfaces/query"] = "SurfacesQueryParams"
 	requestMethods["system/signal"] = "SystemSignal"
 	for _, method := range sortedKeys(requestMethods) {
 		param := requestMethods[method]
@@ -195,7 +201,7 @@ func Generate(root string) ([]byte, error) {
 	}
 	b.defs["Request"] = object{"oneOf": incoming}
 	envelopes := []any{}
-	for _, name := range []string{"InitializeResult", "RowsSnapshot", "ConsentFacts", "ConsentReceipt", "Diagnostics", "Health", "HistoryPage", "CockpitData", "PluginInstallResult", "PublicationResult", "MemberRefreshResult", "ReaderKeyResult", "HistoryImportStatus"} {
+	for _, name := range []string{"InitializeResult", "RowsSnapshot", "ConsentFacts", "ConsentReceipt", "Diagnostics", "Health", "HistoryPage", "CockpitData", "PluginInstallResult", "PublicationResult", "MemberRefreshResult", "ReaderKeyResult", "HistoryImportStatus", "Surfaces"} {
 		env := b.schema(reflect.TypeFor[wire.Envelope[wire.Empty]](), false).(object)
 		env["properties"].(object)["data"] = object{"$ref": "#/$defs/" + name}
 		b.defs[name+"Envelope"] = env

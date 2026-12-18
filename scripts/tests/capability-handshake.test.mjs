@@ -28,11 +28,13 @@ const CLIENT_ONLY = new Map([
   ["refresh", "plain capability name gating refresh/request on the client side"],
   ["history", "plain capability name gating history/query on the client side"],
   ["cockpit", "plain capability name gating cockpit/query on the client side"],
+  ["surfacesV1", "gates surfaces/query on the client side"],
   ["publication", "plain capability name gating publication/get on the client side"],
   ["plugin_install", "plain capability name gating plugin/install on the client side"],
   ["history_import_v1", "plain capability name gating the history/import_* methods on the client side"],
   ["reader_key", "plain capability name gating the readerkey/* methods on the client side"],
   ["memberRefreshV1", "client opt-in the server reads from clientCapabilities, not an advertised feature"],
+  ["desktopNoticesV1", "client opt-in echoed by a writable engine for desktopNotices/configure and the consent-fenced active notice set"],
   ["unreadRecordsV1", "client opt-in (P2-29): the server echoes it only to a client that declares it and then adds projection.unread, which feeds the menu-bar dot (P2-38)"],
 ]);
 

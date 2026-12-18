@@ -34,7 +34,7 @@ public struct SettingsStructure: Equatable, Sendable {
     public init(panes: [SettingsPaneDefinition]) throws {
         let keys = panes.flatMap { $0.groups.flatMap(\.keys) }
         // D709 retains the legacy preference on disk without requiring a settings control.
-        let requiredKeys = Set(SettingKey.allCases).subtracting([.skin, .teRunLamp])
+        let requiredKeys = Set(SettingKey.allCases).subtracting([.skin, .teRunLamp, .updateChannelSummary])
         guard !panes.isEmpty, panes.count <= 32, Set(panes.map(\.id)).count == panes.count,
               panes.allSatisfy({ pane in
                   validSettingsIdentifier(pane.id) && !pane.title.english.isEmpty && !pane.title.chinese.isEmpty &&
@@ -77,7 +77,7 @@ public struct SettingsStructure: Equatable, Sendable {
         .init(id: "models", title: .init("Models", "模型"), groups: [.init(id: "main", keys: [.showAllModels])]),
         .init(id: "privacy", title: .init("Data & Privacy", "数据与隐私"), groups: [.init(id: "main", keys: [.projectNames, .retention, .clearAppCache, .privacyStatement])]),
         .init(id: "diagnostics", title: .init("Diagnostics", "诊断"), groups: [.init(id: "main", keys: [.source, .readerDetails, .refreshHistory, .diagnostics, .exportDiagnostics])]),
-        .init(id: "about", title: .init("About", "关于"), groups: [.init(id: "main", keys: [.appVersion, .cliStatus, .consentHelp, .architecture, .updateStatus, .websiteLink, .methodologyLink, .privacyLink, .repositoryLink, .feedback, .exportDiagnosticsAbout, .licenses])]),
+        .init(id: "about", title: .init("About", "关于"), groups: [.init(id: "main", keys: [.appVersion, .cliStatus, .consentHelp, .architecture, .updateStatus, .updateChannelSummary, .websiteLink, .methodologyLink, .privacyLink, .repositoryLink, .feedback, .exportDiagnosticsAbout, .licenses])]),
         .init(id: "plugins", title: .init("Plugins", "插件"), groups: []),
     ])
     /// Historical input only; not the default. Retained for generic compatibility/regression tests.

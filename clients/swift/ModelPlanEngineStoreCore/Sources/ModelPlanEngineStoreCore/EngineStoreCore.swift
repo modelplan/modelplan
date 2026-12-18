@@ -25,6 +25,8 @@ public struct EngineStoreSnapshot: Sendable {
     public var consent: WireConsentFacts? { acceptedConsent?.envelope.data }
     public internal(set) var history: WireHistoryPage?
     public internal(set) var cockpit: WireCockpitData?
+    /// The finished Glance and widget rows; ask for them again at `nextChangeAt`, on `rows/changed` and on a preference change.
+    public internal(set) var surfaces: WireSurfaces?
     public internal(set) var publication: WirePublicationResult?
     /// The latest local-history import status the engine reported (progress, outcome, coverage).
     public internal(set) var historyImport: WireHistoryImportStatus?
@@ -97,6 +99,8 @@ public struct EngineStoreCore: Sendable {
             snapshot.refresh = reply.envelope.data
         case .memberRefresh:
             break // delivered to the request-specific observer, never retained as global state
+        case .desktopNoticesConfigured:
+            succeeded(.desktopNotices)
         case .unreadAcknowledged:
             succeeded(.unread)
         case .history(let reply):
@@ -116,6 +120,9 @@ public struct EngineStoreCore: Sendable {
             succeeded(.diagnostics)
         case .readerKey:
             succeeded(.readerKey) // delivered to the request-specific observer, never retained as global state
+        case .surfaces(let reply):
+            snapshot.surfaces = reply.envelope.data
+            succeeded(.surfaces)
         case .historyImport(let reply):
             snapshot.historyImport = reply.envelope.data
             succeeded(.historyImport)

@@ -2638,6 +2638,72 @@
       ]
     },
     {
+      "file": "WireDesktopNotice.json",
+      "type": "WireDesktopNotice",
+      "optional": [
+        {
+          "field": "windowId",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "expiresAt",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "usedPercent",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "daysBegun",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "runsOutAt",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "id",
+        "kind",
+        "subscriptionRef",
+        "textKey",
+        "text",
+        "form"
+      ]
+    },
+    {
+      "file": "WireDesktopNoticeSettings.json",
+      "type": "WireDesktopNoticeSettings",
+      "optional": [],
+      "required": [
+        "enabled",
+        "forecast",
+        "expiring",
+        "stale",
+        "hiddenSubscriptions"
+      ]
+    },
+    {
       "file": "WireDiagnostics.json",
       "type": "WireDiagnostics",
       "optional": [
@@ -3225,6 +3291,14 @@
       "type": "WireRowsProjection",
       "optional": [
         {
+          "field": "desktopNotices",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "resetEvents",
           "omission": true,
           "null": false,
@@ -3299,6 +3373,193 @@
         "jsonrpc",
         "id",
         "result"
+      ]
+    },
+    {
+      "file": "WireSurface.json",
+      "type": "WireSurface",
+      "optional": [],
+      "required": [
+        "state",
+        "title",
+        "range",
+        "sentence",
+        "note",
+        "rows",
+        "restRows",
+        "days"
+      ]
+    },
+    {
+      "file": "WireSurfaceAlias.json",
+      "type": "WireSurfaceAlias",
+      "optional": [],
+      "required": [
+        "memberId",
+        "alias"
+      ]
+    },
+    {
+      "file": "WireSurfaceBand.json",
+      "type": "WireSurfaceBand",
+      "optional": [
+        {
+          "field": "until",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "usable"
+      ]
+    },
+    {
+      "file": "WireSurfaceBar.json",
+      "type": "WireSurfaceBar",
+      "optional": [
+        {
+          "field": "needle",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "lit"
+      ]
+    },
+    {
+      "file": "WireSurfaceDay.json",
+      "type": "WireSurfaceDay",
+      "optional": [
+        {
+          "field": "at",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "label"
+      ]
+    },
+    {
+      "file": "WireSurfaceLane.json",
+      "type": "WireSurfaceLane",
+      "optional": [],
+      "required": [
+        "bands",
+        "resets"
+      ]
+    },
+    {
+      "file": "WireSurfaceRow.json",
+      "type": "WireSurfaceRow",
+      "optional": [
+        {
+          "field": "vendorKey",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "bar",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "secondBar",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "runningUntil",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "lane",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "kind",
+        "memberId",
+        "rowId",
+        "markDimmed",
+        "name",
+        "plan",
+        "label",
+        "labelLong",
+        "value",
+        "unit",
+        "detail",
+        "mark",
+        "emphasis",
+        "peak",
+        "spoken"
+      ]
+    },
+    {
+      "file": "WireSurfaces.json",
+      "type": "WireSurfaces",
+      "optional": [
+        {
+          "field": "nextChangeAt",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "glance",
+        "widget"
+      ]
+    },
+    {
+      "file": "WireSurfacesQueryParams.json",
+      "type": "WireSurfacesQueryParams",
+      "optional": [
+        {
+          "field": "seen",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "order",
+        "hidden",
+        "aliases",
+        "basis",
+        "timeZone",
+        "glanceSlots"
       ]
     },
     {
