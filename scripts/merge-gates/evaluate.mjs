@@ -117,7 +117,7 @@ async function readJobs(runs) {
 const supportsHostedRetry = (r) => RETRY_WORKFLOWS.includes(r.path);
 
 async function readHostedRetries(runs) {
-  await Promise.all(runs.filter((r) => canHaveCapacityMiss(r) && supportsHostedRetry(r) && Array.isArray(r.jobs)).map(async (r) => {
+  await Promise.all(runs.filter((r) => canHaveCapacityMiss(r) && supportsHostedRetry(r) && r.hostedCapacityOnly === undefined && Array.isArray(r.jobs)).map(async (r) => {
     try {
       await readHostedRetry(gh, r, Date.now(), issuesGh);
     } catch (e) {
@@ -125,6 +125,15 @@ async function readHostedRetries(runs) {
       log({ run: r.id, hostedRetry: String(e).slice(0, 120) });
     }
   }));
+}
+
+// Check the newest cancellations before allowing them to yield to older runs.
+async function selectRuns(runs, scope) {
+  const cancelled = latestRuns(runs, scope, { keepCancelled: true })
+    .filter((r) => r.status === "completed" && r.conclusion === "cancelled" && supportsHostedRetry(r));
+  await readJobs(cancelled);
+  await readHostedRetries(cancelled);
+  return latestRuns(runs, scope);
 }
 
 // D481: main's GUI test map (merge-gates.yml checks out desktop/native/tools/ci) plus the head's map: the same union the
@@ -308,8 +317,8 @@ async function prResult(number, { strictGui = false, expectedHead } = {}) {
     readTrainMembers(pr),
   ]);
   combined.statuses = await effectiveCompileStatuses(gh, repo, head, number, combined.statuses ?? [], () => activeCompileRuns(gh));
-  const current = latestRuns(runs.filter((r) => !isPrGuiRun(r)), prRunScope(pr));
-  await readJobs(current.filter((r) => !(r.status === "completed" && ["success", "skipped", "neutral"].includes(r.conclusion))));
+  const current = await selectRuns(runs.filter((r) => !isPrGuiRun(r)), prRunScope(pr));
+  await readJobs(current.filter((r) => !Array.isArray(r.jobs) && !(r.status === "completed" && ["success", "skipped", "neutral"].includes(r.conclusion))));
   await readHostedRetries(current);
   await readPrGuiJobs(pr, runs);
   const { maps, error: guiMapError } = strictGui ? { maps: await guiMaps(pr, files), error: null } : await advisoryMaps(() => guiMaps(pr, files));
@@ -345,7 +354,7 @@ async function readQueueCommit(sha) {
     gh.get(`/commits/${sha}/status`),
     gh.all(`/commits/${sha}/check-runs`, "check_runs", 1000),
   ]);
-  const selected = latestRuns(queueRuns, queueRunScope(repo));
+  const selected = await selectRuns(queueRuns, queueRunScope(repo));
   const desktop = selected.find((r) => String(r.path).split("@")[0] === DESKTOP_WORKFLOW);
   const desktopJobs = desktop ? await gh.runJobs(desktop) : null;
   if (desktop) desktop.jobs = desktopJobs;
