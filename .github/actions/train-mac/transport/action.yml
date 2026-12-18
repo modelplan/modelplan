@@ -39,7 +39,7 @@ runs:
         TMPDIR: ${{ github.workspace }}/.tmp
       run: |
         set -euo pipefail
-        swift test --package-path clients/swift/ModelPlanEngineClient --scratch-path .tmp/swift-build --jobs 2 2>&1 | tee .tmp/tests.log
+        swift test --package-path clients/swift/ModelPlanEngineClient --scratch-path .tmp/swift-build --jobs 2 2>&1 | node "$GITHUB_WORKSPACE/scripts/train/test-evidence.mjs" transport | tee .tmp/tests.log
     - name: Repeat credential result race regressions 20 times
       shell: bash
       env:
@@ -50,7 +50,7 @@ runs:
         set -euo pipefail
         for iteration in {1..20}; do
           echo "Credential race iteration ${iteration}/20"
-          swift test --package-path clients/swift/ModelPlanEngineClient --scratch-path .tmp/swift-build --skip-build --jobs 2 --filter 'RealBinaryTests.testReal(DuplicateCredentialRequestCannotUseOperationTwice|CredentialResultCannotBeReadmittedBeforeWriteCompletion)'
+          swift test --package-path clients/swift/ModelPlanEngineClient --scratch-path .tmp/swift-build --skip-build --jobs 2 --filter 'RealBinaryTests.testReal(DuplicateCredentialRequestCannotUseOperationTwice|CredentialResultCannotBeReadmittedBeforeWriteCompletion)' 2>&1 | node "$GITHUB_WORKSPACE/scripts/train/test-evidence.mjs" transport
         done 2>&1 | tee .tmp/credential-repeat.log
     - name: Public source policy
       shell: bash

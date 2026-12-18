@@ -160,7 +160,7 @@ import ModelPlanWire
         let app = EngineRowsEntry.make(configuration: .init(
             executableURL: Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/modelplan"),
             applicationVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "community",
-            allowedEnvironment: profile.childEnvironment(ProcessInfo.processInfo.environment.filter { WireChildEnvironment.allowedKeys.contains($0.key) }),
+            allowedEnvironment: profile.childEnvironment(ProcessInfo.processInfo.environment.filter { WireChildEnvironment.allows(key: $0.key, value: $0.value) }),
             minimumServerVersion: EngineRowsEntry.minimumAppServerVersion), settingsStore: preferences,
             // D324: the installed app is the one that samples this Mac (resource plugin, default on).
             installsResourcePlugin: true, credentialReader: SecurityItemReader())

@@ -182,7 +182,7 @@ func antigravityAgyAtLeast(v, min [3]int) bool {
 func antigravityAgyEnv(stubDir string) []string {
 	env := make([]string, 0, len(os.Environ())+3)
 	path := "/usr/bin:/bin"
-	for _, kv := range os.Environ() {
+	for _, kv := range toolcli.Environment(os.Environ()) {
 		k, v, _ := strings.Cut(kv, "=")
 		switch k {
 		case "PATH":

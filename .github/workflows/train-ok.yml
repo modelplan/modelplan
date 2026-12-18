@@ -22,6 +22,11 @@ on:
     types: [completed]
     branches: [main]
   workflow_dispatch:
+    inputs:
+      candidate_sha:
+        description: Full main candidate SHA for the next free train window
+        type: string
+        required: false
 permissions:
   contents: read
 concurrency:
@@ -29,7 +34,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   publish:
-    if: ${{ github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && vars.MAIN_TRAIN == 'on' && (github.event_name == 'workflow_dispatch' || ((github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') && github.event.workflow_run.head_branch == 'main')) }}
+    if: ${{ github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && vars.MAIN_TRAIN == 'on' && ((github.event_name == 'workflow_dispatch' && inputs.candidate_sha == '') || (github.event_name == 'workflow_run' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') && github.event.workflow_run.head_branch == 'main')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # green is publisher-only (ruleset: creation, update, deletion, non_fast_forward; bypass: the modelplan-gates App
@@ -76,9 +81,10 @@ jobs:
   # D648: a train whose only failures are hosted jobs GitHub never started (no runner, no step, "not acquired")
   # is requeued on the same run (rerun-failed-jobs: those jobs only, no minutes were used), at most to attempt 3, and only
   # while no train is waiting or running (scripts/train/requeue.mjs). Rollback: vars.TRAIN_REQUEUE = off.
+  # Candidate dispatches skip publishing and use only the requeue token.
   requeue:
     needs: publish
-    if: ${{ !cancelled() && needs.publish.result == 'success' && vars.TRAIN_REQUEUE != 'off' }}
+    if: ${{ !cancelled() && vars.TRAIN_REQUEUE != 'off' && (needs.publish.result == 'success' || (github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && vars.MAIN_TRAIN == 'on' && github.event_name == 'workflow_dispatch' && inputs.candidate_sha != '' && github.actor_id == '11829005')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -94,14 +100,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-      - name: Requeue never-acquired hosted legs
+      - name: Requeue never-acquired legs or reserve the candidate
         env:
+          TRAIN_CANDIDATE_SHA: ${{ inputs.candidate_sha }}
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/train/requeue.mjs
   red:
     needs: [publish, requeue]
     # CR-1796709538: off unless TRAIN_RED_INCIDENT is on (unset: no rerun, no incident, no revert; today's behaviour).
-    if: ${{ !cancelled() && needs.publish.result == 'success' && vars.TRAIN_RED_INCIDENT == 'on' }}
+    if: ${{ !cancelled() && needs.publish.result == 'success' && vars.TRAIN_RED_INCIDENT == 'on' && (github.event_name != 'workflow_dispatch' || inputs.candidate_sha == '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

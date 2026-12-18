@@ -7,9 +7,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {faderModel,lcdView} from '../../../cockpit/study/rocket-r1/fader-view.js';
 import {comparison} from '../../../cockpit/study/rocket-r1/mfd-pages/views.js';
-import {setLanguage} from '../../../cockpit/study/rocket-r1/i18n.js';
+import {setLanguage} from '../../../cockpit/shared/runtime/i18n.js';
 import '../../../cockpit/study/rocket-r1/strings/faders.js';
-import '../../../cockpit/study/rocket-r1/strings/mfd.js';
+import '../../../cockpit/shared/runtime/strings/mfd.js';
 
 globalThis.document??={documentElement:{}}; // setLanguage sets the page language
 const e=[['Low',42.38,0.073,0.123],['Med',52.6,0.2,0.2],['High',57.6,0.35,0.3],['XHigh',61.1,0.6,0.45],['Max',70.3,1.1,0.8]];

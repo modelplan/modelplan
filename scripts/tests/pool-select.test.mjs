@@ -414,3 +414,35 @@ test("non-GUI selector counts active jobs across workflows", async (t) => {
   assert.equal(result.pool, "hosted");
   assert.ok(fetch.mock.callCount() > 1);
 });
+
+const macPoolLabel = "modelplan-mac-nongui";
+const pooledMacFamilies = [
+  ["u4b-engine-client.yml", "transport", "push"],
+  ["u6-engine-store-core.yml", "sequences", "workflow_dispatch"],
+  ["desktop.yml", "native-headless", "pull_request"],
+];
+
+for (const [workflow, key, event] of pooledMacFamilies) {
+  test(`#2130: ${workflow} ${key} uses the non-GUI pool on ${event}`, async (t) => {
+    const fetch = t.mock.method(globalThis, "fetch", async () => ({
+      ok: true, json: async () => ({ workflow_runs: [] }),
+    }));
+    const env = { LABEL: macPoolLabel, OWNER_NONGUI_RUNNER_MODE: "hosted", EVENT_NAME: event };
+    assert.equal((await main(env)).pool, "hosted", "a disabled owner pool uses the hosted fallback");
+    assert.equal(fetch.mock.callCount(), 0, "no occupancy read when the switch disables the owner route");
+    assert.equal((await main({ ...env, OWNER_NONGUI_RUNNER_MODE: "self-hosted" })).pool, "owner");
+
+    const lentGui = { status: "online", busy: false, labels: [{ name: L }, { name: macPoolLabel }] };
+    assert.equal(decide({ label: macPoolLabel, runners: [lentGui] }).pool, "owner", "D94 allows a lent runner");
+    assert.equal(decide({ label: macPoolLabel, jobs: [job("queued", 1, { labels: [macPoolLabel] })] }).pool, "hosted");
+
+    const text = read(".github/workflows/" + workflow);
+    const picker = job_(text, "nongui-pool");
+    const caller = job_(text, key);
+    assert.ok(picker.includes("uses: ./.github/workflows/nongui-pool.yml"));
+    assert.ok(picker.includes(`github.event_name == '${event}'`));
+    assert.match(caller, /needs: .*nongui-pool/);
+    assert.match(caller, /needs\.nongui-pool\.outputs\.pool == 'owner'/);
+    assert.doesNotMatch(caller, /modelplan-mac|self-hosted/);
+  });
+}

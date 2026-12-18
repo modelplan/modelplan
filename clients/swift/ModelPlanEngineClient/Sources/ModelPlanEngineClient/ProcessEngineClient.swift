@@ -267,11 +267,10 @@ public actor ProcessEngineClient: EngineClient {
         }
     }
     func validateConfiguration() throws {
-        let allowed = WireChildEnvironment.allowedKeys
         guard configuration.executableURL.isFileURL,
               FileManager.default.isExecutableFile(atPath: configuration.executableURL.path),
               !configuration.applicationVersion.isEmpty,
-              configuration.allowedEnvironment.keys.allSatisfy(allowed.contains),
+              configuration.allowedEnvironment.allSatisfy({ WireChildEnvironment.allows(key: $0.key, value: $0.value) }),
               let home = configuration.allowedEnvironment["HOME"], !home.isEmpty,
               let temporary = configuration.allowedEnvironment["TMPDIR"], !temporary.isEmpty else { throw EngineClientError.invalidConfiguration }
     }
