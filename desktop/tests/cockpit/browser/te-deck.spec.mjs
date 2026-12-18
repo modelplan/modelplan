@@ -58,6 +58,7 @@ async function open(page, theme = 'day', load = {}, form = 'deck') {
 
 const quotaHomeDesignFixture = () => {
   const data = readings();
+  data.projection.rows[0].accounts[0].windows[2].remainingPercent = 100;
   for (const [index, row] of data.projection.rows.entries()) {
     const account = row.accounts[0];
     if (account.subscriptionRef) continue;
@@ -179,11 +180,11 @@ test.describe('Quota ranges in local time', () => {
     await expect(reading).toContainText('Not reported');
     await expect(reading).not.toContainText('est.');
     await page.locator('[data-role=te-subscription]').first().press('Enter');
-    const scopedReading = page.locator('[data-role=quota-home-single-usage] .te-home-usage-value');
+    const scopedReading = page.locator('[data-role=quota-home-single-usage][data-range="7d"] .te-home-usage-value');
     await expect(scopedReading.locator('b')).toHaveCount(0);
     await expect(scopedReading).toContainText('Not reported');
     expect(await receive('display', { data: { ...data, calculatedOn: '2026-11-04' } })).toBe(true);
-    await expect(scopedReading.locator('b')).toHaveText('851 K tokens');
+    await expect(scopedReading.locator('b')).toHaveText('691K');
     await expect(scopedReading.locator('[data-role=quota-home-as-of]')).toHaveText('As of Nov 4');
     await page.locator('[data-role=te-all]').press('Enter');
 
@@ -467,7 +468,7 @@ test('F08: Deck share counts only subscriptions with measured usage', async ({ p
   expect(await receive('display', { data })).toBe(true);
   await expect(page.locator('[data-role=quota-home-usage]').nth(1)).toContainText('Not reported');
   await page.locator('[data-role=te-subscription]').first().press('Enter');
-  const detail = page.locator('[data-role=quota-home-single-usage]');
+  const detail = page.locator('[data-role=quota-home-single-usage][data-range="7d"]');
   await expect(detail).toContainText('100% of 1 subscription');
   await expect(detail).not.toContainText('100% of 2 subscriptions');
 
@@ -483,7 +484,7 @@ test('Signed Deck redesign: overview usage follows the range and distinguishes z
   expect(await receive('display', { data })).toBe(true);
   const header = page.locator('[data-role=quota-home-usage-header]');
   const cells = page.locator('[data-role=quota-home-usage]');
-  await expect(header).toHaveText('用量 · 7天');
+  await expect(header).toHaveText('用量');
   await expect(cells.nth(0)).toContainText('3.9 B token');
   const [labelBox, readBox] = await Promise.all([header.boundingBox(), cells.nth(0).boundingBox()]);
   expect(readBox.x).toBe(labelBox.x);
@@ -493,10 +494,10 @@ test('Signed Deck redesign: overview usage follows the range and distinguishes z
   await expect(cells.nth(3)).toContainText('这家不给用量');
   await expect(cells.locator('.te-bar')).toHaveCount(0);
   await page.locator('[data-role=te-range-key][data-act=today]').press('Enter');
-  await expect(header).toHaveText('用量 · 今天');
+  await expect(header).toHaveText('用量');
   await expect(cells.nth(0)).toContainText('300 M token');
   await page.locator('[data-role=te-range-key][data-act="30d"]').press('Enter');
-  await expect(header).toHaveText('用量 · 30天');
+  await expect(header).toHaveText('用量');
   await expect(cells.nth(0)).toContainText('4 B token');
 
   const ambiguous = quotaHomeDesignFixture();
@@ -536,22 +537,22 @@ test('Signed Deck redesign: use a tighter specialty in its own quota column and 
   expect(await receive('display', { data })).toBe(true);
   const row = page.getByRole('row').filter({ hasText: 'Codex' });
   const quotas = row.locator('[data-role=quota-value]');
-  await expect(quotas).toHaveCount(2);
-  await expect(quotas.nth(0)).toContainText('Credit pool');
+  await expect(quotas).toHaveCount(3);
+  await expect(quotas.nth(0)).toHaveAttribute('data-reading', account.subscriptionRef + ':five');
   await expect(quotas.nth(1)).toContainText('MCP');
-  await expect(quotas.nth(0)).not.toHaveClass(/te-secondary/);
   await expect(quotas.nth(1)).toHaveClass(/te-secondary/);
+  await expect(quotas.nth(2)).toContainText('Credit pool');
+  await expect(quotas.nth(2)).not.toHaveClass(/te-secondary/);
   await expect(row).not.toContainText('Opus weekly');
 
   await page.locator('[data-role=te-subscription]').first().press('Enter');
   const windows = page.locator('[data-role=quota-home-window-scroll]');
   const usage = page.locator('[data-role=quota-home-single-usage]');
-  await expect(windows.getByRole('row')).toHaveCount(account.windows.length);
+  await expect(windows.locator('.te-window-row')).toHaveCount(account.windows.length);
   await expect(windows).toContainText('Opus weekly');
-  await expect(usage).toContainText('3.9 B tokens');
-  const cells = await Promise.all([windows.boundingBox(), usage.boundingBox()]);
-  expect(cells[1].y - cells[0].y).toBe(144);
-  // More than three windows: the list scrolls and shows a thin visible indicator, and Tab reaches it with a focus mark.
+  await expect(usage.locator('.te-home-usage-value b')).toHaveText(['300M', '3.9B']);
+  expect(await usage.first().evaluate(row => row.offsetTop)).toBe(40 + 48 * account.windows.length);
+  // More than four rows: the list scrolls and shows a thin visible indicator, and Tab reaches it with a focus mark.
   expect(await windows.evaluate(node => [node.offsetWidth - node.clientWidth, node.scrollHeight > node.clientHeight])).toEqual([2, true]);
   expect(await windows.evaluate(node => getComputedStyle(node, '::-webkit-scrollbar-thumb').backgroundColor)).toBe('rgb(149, 149, 146)');
   await windows.focus();
@@ -2141,7 +2142,7 @@ test.describe('P2-58 Deck forecasts', () => {
 
         expect(await receive('shell', { ...shell, range: '7d', scope: account.subscriptionRef, scopeRevision: 1 })).toBe(true);
         const note = page.getByRole('row').filter({ hasText: language === 'zh' ? '每 7 天' : 'Every 7 days' }).locator('.te-home-window-note');
-        const singleUsage = page.locator('[data-role=quota-home-single-usage] .te-home-usage-value small');
+        const singleUsage = page.locator('[data-role=quota-home-single-usage][data-range="7d"] .te-home-usage-value small');
         await expect.soft(singleUsage).toHaveText(emptyText, { timeout: 2000 });
         expect(await fits(singleUsage)).toBe(true);
         await expect(note).toHaveText(language === 'zh' ? '约 周四 04:00 用完（按当前速度）' : 'Out ~Thu 04:00 (at current pace)', { timeout: 2000 });
@@ -2341,3 +2342,83 @@ for (const finish of ['silver', 'black']) for (const locale of ['en', 'zh-CN']) 
     await expect(reason).toContainText('Codex');
   });
 }
+
+test.describe('#2086 Deck Quota layout', () => {
+  test.use({ deviceScaleFactor: 2, timezoneId: 'UTC' });
+
+  test('single quota packs weekly, 5-hour and both usage rows on the signed grid', async ({ page }) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, locale: 'zh-CN', reduceMotion: true } });
+    const data = quotaHomeDesignFixture();
+    const { accounts: [account] } = data.projection.rows[0];
+    account.windows.length = 2;
+    account.plan.name = { en: 'Pro 200', zh: 'Pro 200' };
+    account.windows[0].resetsAt = '2026-11-07T12:00:00Z';
+    account.windows[1].resetsAt = '2026-11-08T12:00:00Z';
+    data.details.forecasts = [{ source: 'codex', subscriptionRef: account.subscriptionRef, windowId: 'week',
+      runsOutAt: '2026-11-06T08:00:00Z', pace: 'tight', basis: 'recent-rate', observedAt: account.observedAt }];
+    data.history.subscriptions[0].usage.today = { state: 'measured', tokens: 550_000_000, unit: 'total', estimatedUsd: 58 };
+    expect(await receive('display', { data })).toBe(true);
+    await page.locator('[data-role=te-subscription]').first().press('Enter');
+    const glass = page.locator('.te-screen');
+    if (process.env.DECK_LAYOUT_CAPTURE_DIR) await glass.screenshot({ path: process.env.DECK_LAYOUT_CAPTURE_DIR + '/quota-single.png' });
+    const title = glass.locator('.te-screen-title b');
+    const rows = glass.getByRole('row');
+    await expect(rows.getByRole('rowheader').locator('b')).toHaveText(['周', '5时', '今天', '7天']);
+    const grid = await rows.evaluateAll(nodes => nodes.map(row => {
+      const glass = row.closest('.te-top').getBoundingClientRect();
+      return Array.from(row.children, cell => [cell.getBoundingClientRect().x - glass.x, cell.getBoundingClientRect().y - glass.y]);
+    }));
+    expect(grid).toEqual([40, 88, 136, 184].map(y => [[30, y], [118, y], [226, y]]));
+    const origin = await glass.locator('.te-top').boundingBox();
+    expect((await title.boundingBox()).x - origin.x).toBe(30);
+    await expect(rows.nth(2).getByRole('rowheader').locator('small')).toHaveText('用量');
+    await expect(rows.nth(2).getByRole('cell').first().locator('b')).toHaveText('550M');
+    await expect(rows.nth(2).getByRole('cell').first().locator('small')).toHaveText('≈$58');
+    await expect(glass.locator('.te-home-plan')).toHaveText('Pro 200');
+    await expect(glass.locator('.te-home-plan')).toHaveCSS('font-size', '11px');
+    const conclusion = glass.locator('.te-quota-conclusion');
+    await expect(conclusion).toHaveText('周额约 五 08:00 用完（按当前速度）');
+    const marker = conclusion.locator('.te-tape-event-mark');
+    const copy = conclusion.locator('[data-role=deck-run-out]');
+    expect((await marker.boundingBox()).x - origin.x).toBe(30);
+    expect((await copy.boundingBox()).x - origin.x).toBe(46);
+    await expect(conclusion.locator('small')).toHaveCSS('font-weight', '500');
+
+    const selected = { ...shell, range: '7d', scope: account.subscriptionRef, scopeRevision: 1 };
+    expect(await receive('shell', { ...selected, refreshing: true })).toBe(true);
+    await expect(glass.locator('.te-home-plan')).toHaveText('正在读取额度…');
+    expect(await receive('shell', { ...selected, refreshing: false })).toBe(true);
+    await expect(glass.locator('.te-home-plan')).toHaveText('Pro 200');
+
+    account.windows.shift();
+    expect(await receive('display', { data })).toBe(true);
+    await expect(rows.getByRole('rowheader').locator('b')).toHaveText(['周', '今天', '7天']);
+    expect(await rows.evaluateAll(nodes => nodes.map(row => row.offsetTop))).toEqual([40, 88, 136]);
+  });
+
+  test('fourth overview column replaces usage only for the strictly most used extra window or an exhausted extra', async ({ page }) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, locale: 'zh-CN', reduceMotion: true } });
+    const data = quotaHomeDesignFixture();
+    const [codex, zcode] = data.projection.rows;
+    zcode.name = { en: 'ZCode', zh: 'ZCode' };
+    const main = zcode.accounts[0].windows[1];
+    zcode.accounts[0].windows.push({ ...main, id: 'mcp', poolKey: 'mcp', remainingPercent: 0,
+      label: { en: 'MCP', zh: 'MCP' }, resetsAt: '2026-11-08T08:00:00Z' });
+    codex.accounts[0].windows[2].remainingPercent = 90;
+    expect(await receive('display', { data })).toBe(true);
+    const glass = page.locator('.te-screen');
+    if (process.env.DECK_LAYOUT_CAPTURE_DIR) await glass.screenshot({ path: process.env.DECK_LAYOUT_CAPTURE_DIR + '/quota-all.png' });
+    await expect(glass.locator('[data-role=quota-home-usage-header]')).toHaveText('用量');
+    const fourth = name => glass.getByRole('row').filter({ hasText: name }).getByRole('cell').nth(2);
+    await expect(fourth('ZCode')).toContainText('100%');
+    await expect(fourth('ZCode')).toContainText('MCP · 3天20时后');
+    await expect(fourth('Codex')).toHaveAttribute('data-role', 'quota-home-usage');
+    const extra = zcode.accounts[0].windows[2];
+    extra.remainingPercent = main.remainingPercent;
+    expect(await receive('display', { data })).toBe(true);
+    await expect(fourth('ZCode')).toHaveAttribute('data-role', 'quota-home-usage');
+    extra.remainingPercent -= 1;
+    expect(await receive('display', { data })).toBe(true);
+    await expect(fourth('ZCode')).toContainText('MCP');
+  });
+});

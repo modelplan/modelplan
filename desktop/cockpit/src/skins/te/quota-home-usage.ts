@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import type { CockpitRange } from '../../range.js';
 import { estCostText } from '../../prototype-cost.js';
 import { tePageNames, teRangeNames } from '../../strings/te/common.js';
 import { teHomeQuotaWords } from '../../strings/te/quota.js';
@@ -10,9 +11,15 @@ import { escapeHTML as html } from './tape.js';
 import { quotaUsageView, usageNumber } from './usage-data.js';
 
 export function renderHomeUsage(c: TE, currentDay: boolean, countedAt: number) {
+  const all = homeUsage(c, currentDay, countedAt, c.tapeHome ?? c.range);
+  const today = homeUsage(c, currentDay, countedAt, 'today');
+  const week = homeUsage(c, currentDay, countedAt, '7d');
+  return { column: all.column, detailRows: (row: QuotaRow) => [today.detailRow(row), week.detailRow(row)] };
+}
+
+function homeUsage(c: TE, currentDay: boolean, countedAt: number, committedRange: CockpitRange) {
   const locale = c.appearance.locale;
   const words = teHomeQuotaWords[locale], usageWords = teUsageWords[locale];
-  const committedRange = c.tapeHome ?? c.range;
   const range = teRangeNames[locale][committedRange];
   const page = tePageNames[locale][1];
   // Q20: after local midnight today has no record yet (not "this vendor gives no usage"); 7 and 30 days keep the last figures, dated.
@@ -44,9 +51,10 @@ export function renderHomeUsage(c: TE, currentDay: boolean, countedAt: number) {
     const title = output ? ' title="' + html([amount, suffix, usageWords.output].filter(Boolean).join(' ')) + '"' : '';
     const estimate = usage.usd === null ? '' : estCostText(usage.usd);
     return '<b class="te-home-line-one' + (usage.tokens === 0 ? ' te-muted' : '') + '"' + title + '>' + amount +
-      ' <sup>' + [suffix, unit].filter(Boolean).join(' ') + '</sup></b>' +
+      (single ? (suffix || output ? '<sup>' + html(suffix + (output ? ' ' + unit : '')) + '</sup>' : '') :
+        ' <sup>' + [suffix, unit].filter(Boolean).join(' ') + '</sup>') + '</b>' +
       (asOf ? '<small class="te-home-line-two" data-role="quota-home-as-of" title="' + html(asOfTitle) + '">' + html(asOf) + '</small>' :
-        estimate ? '<small class="te-home-line-two">' + html(estimate) + ' ' + usageWords.estimate + '</small>' :
+        estimate ? '<small class="te-home-line-two">' + html(estimate) + (single ? '' : ' ' + usageWords.estimate) + '</small>' :
         usage.tokens === 0 ? '<small class="te-home-line-two" title="' + html(words.unusedRangeTitle) + '">' + html(words.unusedRange) + '</small>' : '');
   }
 
@@ -68,8 +76,8 @@ export function renderHomeUsage(c: TE, currentDay: boolean, countedAt: number) {
 
   return {
     column: (row: QuotaRow) => '<div class="te-home-usage-value" data-role="quota-home-usage" role="cell">' + reading(row, false) + '</div>',
-    detailRow: (row: QuotaRow) => '<div class="te-home-window-row te-home-single-usage" data-role="quota-home-single-usage" role="row">' +
-      '<span class="te-home-window-label" role="rowheader"><b class="te-home-line-one">' + html(page) + '</b><small class="te-home-line-two">' + html(range) + '</small></span>' +
+    detailRow: (row: QuotaRow) => '<div class="te-home-window-row te-home-single-usage" data-role="quota-home-single-usage" data-range="' + committedRange + '" role="row">' +
+      '<span class="te-home-window-label" role="rowheader"><b class="te-home-line-one">' + html(range) + '</b><small class="te-home-line-two">' + html(page) + '</small></span>' +
       '<span class="te-home-usage-value" role="cell">' + reading(row, true) + '</span>' + detail(row) + '</div>',
   };
 }

@@ -12,14 +12,14 @@ export const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
 /** D759: round forecasts down. Compare local calendar days so DST cannot move the weekday cutoff. */
-export function tapeEventTime(locale: 'en' | 'zh-CN', at: number, now: number, estimated = false) {
+export function tapeEventTime(locale: 'en' | 'zh-CN', at: number, now: number, estimated = false, compactWeekday = false) {
   if (estimated) at = Math.floor(at / (HOUR / 4)) * (HOUR / 4);
   const date = new Date(at);
   const clock = date.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
   const localDay = (d: Date) => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
   const days = (localDay(date) - localDay(new Date(now))) / DAY;
   if (days === 0) return { text: clock, dated: false };
-  const day = Math.abs(days) <= 6 ? date.toLocaleDateString(locale, { weekday: 'short' }) :
+  const day = Math.abs(days) <= 6 ? date.toLocaleDateString(locale, { weekday: compactWeekday ? teTapeWeekdayWidth[locale] : 'short' }) :
     teEventMonthDay[locale](date);
   return { text: day + ' ' + clock, dated: true };
 }
