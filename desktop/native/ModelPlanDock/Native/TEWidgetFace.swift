@@ -189,7 +189,7 @@ import AppKit
             NSBezierPath(ovalIn: lamp).fill()
             NSGraphicsContext.restoreGraphicsState()
         }
-        let restore = used ? Self.restoreText(until: recoveryAt, now: now, chinese: chinese) : nil
+        let restore = used ? TEWidgetTime.compactRestore(until: recoveryAt, now: now, chinese: chinese) : nil
         let value = row.readout == "--" ? "—" : accessibilityReadout(row)
         let readout = readoutRect(in: tile)
         switch state {
@@ -245,7 +245,7 @@ import AppKit
             case .ready: caption = windowCaption(row, used: used)
             }
             let x = markBox.maxX
-            label(caption, at: CGRect(x: x, y: markBox.minY, width: tile.maxX - x, height: 14),
+            label(caption, at: CGRect(x: x, y: markBox.minY + 4, width: tile.maxX - x, height: 14),
                   size: 11, ink: captionInk, weight: .medium, alignment: .right)
         }
         let slots = 12, step = (side - 8) / 12
@@ -298,19 +298,6 @@ import AppKit
         default: period = row.windowTag ?? row.selectedWindowLabel ?? ""
         }
         return chinese && !period.isEmpty ? "\(period)余" : period
-    }
-
-    private static func restoreText(until reset: Date?, now: Date, chinese: Bool) -> (value: String, unit: String)? {
-        guard let seconds = reset?.timeIntervalSince(now), seconds.isFinite, seconds > 0 else { return nil }
-        if seconds <= 59 * 60 {
-            return (String(format: "%.0f", ceil(seconds / 60)), chinese ? "分" : "m")
-        }
-        if seconds <= 100 * 3600 {
-            return (String(format: "%.0f", ceil(seconds / 3600)), chinese ? "时" : "h")
-        }
-        let days = ceil(seconds / 8640) / 10
-        let value = String(format: days.rounded() == days ? "%.0f" : "%.1f", days)
-        return (value, chinese ? "天" : "d")
     }
 
     private func typeface(_ size: CGFloat, _ weight: NSFont.Weight) -> NSFont {

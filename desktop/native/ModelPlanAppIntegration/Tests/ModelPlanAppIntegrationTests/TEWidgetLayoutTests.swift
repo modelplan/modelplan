@@ -7,6 +7,18 @@ import ModelPlanOfficialDock
 import ModelPlanSettings
 
 final class TEWidgetLayoutTests: XCTestCase {
+    func testWidgetRecoveryRoundsUpInBothLanguages() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        for (hours, english, chinese) in [(25.5, "26h", "26时"), (140, "5.9d", "5.9天")] {
+            let reset = now.addingTimeInterval(hours * 3600)
+            let en = try XCTUnwrap(TEWidgetTime.compactRestore(until: reset, now: now, chinese: false))
+            let zh = try XCTUnwrap(TEWidgetTime.compactRestore(until: reset, now: now, chinese: true))
+            XCTAssertEqual(en.value + en.unit, english)
+            XCTAssertEqual(zh.value + zh.unit, chinese)
+        }
+        XCTAssertNil(TEWidgetTime.compactRestore(until: nil, now: now, chinese: false))
+    }
+
     @MainActor
     func testWidgetRocketUsesTheApprovedCoverageAndTheKeyLegendInk() throws {
         let mask = try XCTUnwrap(NSBitmapImageRep(data: T2BundledArtwork.data("te-widget-mark"))?.cgImage)

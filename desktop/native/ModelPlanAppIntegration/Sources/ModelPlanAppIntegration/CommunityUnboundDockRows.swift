@@ -194,8 +194,9 @@ public struct DockContentRow: Sendable {
         // leads the detail); never a dot, never the ring.
         let soon = count != nil && ReserveExpiry.soon(resetCountExpiry, now: now)
         let resetCount = count?.value.drop(while: { $0 == "↺" })
-        let figures = usesTETime && credits == nil ? resetCount.map { english ? String($0) : "\($0) 次" } : nil
-        let reserve = DockCardRow(id: "reserve", kind: .reserve, label: english ? (usesTETime ? "reserve" : "Reserve") : "储备",
+        let compactReserve = usesTETime && credits == nil
+        let figures = compactReserve ? resetCount.map { english ? String($0) : "\($0) 次" } : nil
+        let reserve = DockCardRow(id: "reserve", kind: .reserve, label: english ? (compactReserve ? "reserve" : "Reserve") : "储备",
             value: figures ?? Self.reserveText(resets: count?.value, credits: credits?.value, creditsClass: credits?.hint ?? "", creditsLabel: credits?.label ?? "", english: english),
             detail: notes.joined(separator: " · "), tone: soon ? .warning : .unknown)
         var placed = false

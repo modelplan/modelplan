@@ -123,6 +123,17 @@ func windowWords(w rows.Window) (short, long rows.Text) {
 	return text(fmt.Sprintf("%d天", days), fmt.Sprintf("%dd", days)), text(fmt.Sprintf("%d天", days), fmt.Sprintf("%d-day", days))
 }
 
+func widgetWindowCaption(w rows.Window, used bool) rows.Text {
+	short, _ := windowWords(w)
+	if short == text("周", "7d") {
+		short.EN = "wk"
+	}
+	if used {
+		return wordf("%s已用", "%s used", short)
+	}
+	return wordf("%s余", "%s", short)
+}
+
 // clock is a past instant in the user's zone: 09:20, 昨天 09:20 / yesterday 09:20, 3 天前 09:20 / 3d ago 09:20.
 func (b *builder) clock(at time.Time) rows.Text {
 	day := func(t time.Time) time.Time {

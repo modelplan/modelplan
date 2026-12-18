@@ -218,20 +218,11 @@ func (b *builder) widgetRow(m member) wire.SurfaceRow {
 	case m.left == nil:
 		row.Value, row.Emphasis = same("—"), wire.SurfaceEmphasisNone
 	case m.usedUp:
-		short, _ := windowWords(*m.window)
-		row.Label, row.LabelLong = text("恢复", "back"), wordf("%s 恢复", "%s back", short)
+		caption(text("恢复", "back"))
 		row.Value, row.Unit = b.compact(m.window.ResetsAt)
 		row.Bar, row.MarkDimmed = b.bar(m), true
 	default:
-		short, _ := windowWords(*m.window)
-		row.Label, row.LabelLong = wordf("%s余", "%s", short), short
-		if b.in.Params.Basis == wire.SurfaceBasisUsed {
-			row.Label = wordf("%s已用", "%s used", short)
-		}
-		if at := m.window.ResetsAt; at != nil && at.After(b.in.Now) {
-			value, unit := b.compact(at)
-			row.LabelLong = plus(short, same(" "), value, unit)
-		}
+		caption(widgetWindowCaption(*m.window, b.in.Params.Basis == wire.SurfaceBasisUsed))
 		row.Value, row.Unit = b.number(m)
 		row.Bar = b.bar(m)
 		if m.risk() {

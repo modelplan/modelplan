@@ -294,6 +294,28 @@ func TestWidgetReturnTimeIsNeverEarlierThanTrue(t *testing.T) {
 	}
 }
 
+func TestWidgetCaptionsMatchAtEverySize(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		account     sub
+		label       rows.Text
+		value, unit rows.Text
+	}{
+		{"weekly", kimi, text("周余", "wk"), same("34"), same("%")},
+		{"five hour", minimax, text("5时余", "5h"), same("80"), same("%")},
+		{"used up in hours", codexOut, text("恢复", "back"), same("26"), text("时", "h")},
+		{"used up in days", sub{tool: "codex", windows: []rows.WindowInput{week(0, 140*hour)}}, text("恢复", "back"), same("5.9"), text("天", "d")},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			tile := at(project(test.account), now).Widget.Rows[0]
+			if tile.Label != test.label || tile.LabelLong != test.label || tile.Value != test.value || tile.Unit != test.unit {
+				t.Fatalf("caption %v / %v, readout %v %v; want %v at every size, with %v %v",
+					tile.Label, tile.LabelLong, tile.Value, tile.Unit, test.label, test.value, test.unit)
+			}
+		})
+	}
+}
+
 // nextChangeAt: nothing drawn changes before it, whatever the instant it is asked at.
 func TestNothingChangesBeforeNextChangeAt(t *testing.T) {
 	for _, s := range scenes() {
