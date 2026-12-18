@@ -22,9 +22,9 @@ export function shortWindow(c: TE, window: QuotaWindow): string {
 
 export function paintExpand(c: TE) {
   const expand = c.get('te-expand');
-  const outward = '<svg width="9" height="9" viewBox="0 0 9 9" fill="none" stroke="currentColor" aria-hidden="true"><path d="M2 7l5-5M3.5 2H7v3.5"/></svg>';
-  expand.innerHTML = c.offersDeck ? icon(7) + c.text('toDeck') : c.text('expand') + outward;
-  expand.setAttribute('aria-label', c.offersDeck ? c.text('toDeck') + ' (⌘↩)' : c.text('expandLabel'));
+  // Prototype compact key: the mark first, then 展开 / Expand in both states; the Deck-open state only swaps the mark.
+  expand.innerHTML = icon(c.offersDeck ? 7 : 8) + c.text('expand');
+  expand.setAttribute('aria-label', c.text('expandLabel'));
 }
 
 export function glanceRowHTML(c: TE, row: QuotaRow, summary: string, now: number, usage: QuotaUsage | undefined) {

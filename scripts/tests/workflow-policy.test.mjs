@@ -630,6 +630,9 @@ test("the compile runner is confined to main's mac-compile.yml trigger, dispatch
     ["      actions: read\n    steps:\n      - uses: actions/setup-node@", "      actions: read\n      statuses: write\n    steps:\n      - uses: actions/setup-node@"], // Mac job writes
     ["          path: pr\n          persist-credentials: false\n", "          path: pr\n"],                                         // persisted credentials
     ["          PR: ${{ needs.plan.outputs.pr }}\n", "          PR: ${{ needs.plan.outputs.pr }}\n          T: ${{ secrets.X }}\n"], // a secret
+    ["slot: [modelplan-compile-slot-1, modelplan-compile-slot-2]", "slot: [modelplan-mac-gui]"],                                    // another runner
+    ['modelplan-compile, "${{ matrix.slot }}"]', '"${{ matrix.slot }}"]'],                                                        // outside the compile pool
+    ["needs.plan.outputs.plan != '' && github.repository", "true && github.repository"],                                          // seed gate changed
     ["  compile:\n", "  compile2:\n    needs: plan\n    " + MAC_COMPILE_IF + "\n    " + MAC_COMPILE_ROUTE + "\n    steps: []\n  compile:\n"], // a second Mac job
   ];
   for (const [from, to] of bad) {
@@ -754,7 +757,8 @@ test("D486: compile-hosted runs the owner job's steps on macos-15 with no seed, 
   assert.match(text, /\n      pool:\n        description: .*\n        type: choice\n        options: \[owner, hosted\]\n        default: owner\n/);
   assert.match(text, /\n          POOL: \$\{\{ github\.event_name == 'workflow_dispatch' && inputs\.pool \|\| 'owner' \}\}\n/);
   const group = /^  group: mac-compile-.*$/m.exec(text)[0];
-  assert.match(group, /inputs\.seed && 'seed' \|\| .*format\('head-\{0\}', inputs\.sha\)/);
+  // Per-slot seeds take a unique run group (their jobs serialise by slot); the single seed job keeps the 'seed' group.
+  assert.match(group, /inputs\.seed && \(vars\.MAC_CI_SEED_SLOTS == 'on' && github\.run_id \|\| 'seed'\) \|\| .*format\('head-\{0\}', inputs\.sha\)/);
   assert.match(group, /workflow_run\.head_sha/);
   assert.doesNotMatch(group, /inputs\.pool/);
   assert.match(text, /^  cancel-in-progress: false$/m);
@@ -1999,6 +2003,16 @@ test("D857: only the pinned, protected-main fallback job can select the non-GUI 
   assert.doesNotMatch(TRAIN_FALLBACK_IF, /pull_request|merge_group|schedule/);
   assert.deepEqual([...TRAIN_FALLBACK_IF.matchAll(/inputs.fallback_leg == '([^']+)'/g)].map((m) => m[1]).sort(),
     Object.values(FALLBACK_LEGS).filter((leg) => leg !== "u11-native").sort());
+});
+
+test("main train checks fallback evidence for any non-successful hosted dependency", { skip: !HAVE_YAML }, () => {
+  const text = fs.readFileSync(new URL("../../.github/workflows/train.yml", import.meta.url), "utf8");
+  const selector = parseWorkflowYaml(text).doc.jobs["select-fallback"];
+  assert.ok(selector.needs.includes("plan"));
+  const hostedResults = selector.needs.filter((job) => job !== "plan")
+    .map((job) => `needs.${job}.result != 'success'`).join(" || ");
+  assert.equal(selector.if.replace(/\s+/g, " "),
+    "${{ always() && github.ref_protected && needs.plan.result == 'success' && (" + hostedResults + ") }}");
 });
 
 test("D857: the pinned fallback preserves each hosted workload and admits its source before checkout", { skip: !HAVE_YAML }, () => {

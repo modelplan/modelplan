@@ -1,1 +1,0 @@
-The TE web Deck keeps a key press that spans a repaint, ends a knob drag when its subscription changes, and turns a page without wiping the glass. The Models 3D view sets a rocket on each model's pole, a Models page with no subscription says so, an output figure on the Quota page reads "12.3 M output", and the Deck and Glance headers draw the ringed logo from the library.
