@@ -5,6 +5,7 @@
 import {orderModels,starAbility} from './model-order.js';
 import {cardUsage} from './model-card.js';
 import {speedTierFor,type FastTier} from './speed-tiers.js';
+import { modelName } from './model-name.js';
 type Fader = {id:string;name:string;short:string;rec:string;e:([string,number|null,number|null,number|null]|[string,number|null,number|null,number|null,number])[];accounts:string[];sessions:{ref:string;sub:string|null}[];recordedEffort?:string;recordedFast?:boolean|null;tier?:FastTier;unlisted?:true;/** D541/D637: the publication gives this model no ★ (or no effort rows at all); `rec` is empty and no ★ is drawn. */noRec?:true;/** D640: with no ★, the highest-ability effort that has a cost: the lever rests there, with no ★ drawn. */top?:string};
 const object=(value:unknown):Record<string,unknown>|null=>value!==null&&typeof value==='object'&&!Array.isArray(value)?value as Record<string,unknown>:null;
 const text=(value:unknown):string|null=>typeof value==='string'&&value.length>0&&value.length<=200?value:null;
@@ -125,8 +126,11 @@ export function publicationFaders(publication:unknown,live:unknown=null,more:rea
  // (`modelDisplay`, from modeldisplay.Display), gets a card by that name: no efforts, no lever. One card per name.
  const unlisted:Fader[]=[];
  for(const value of Array.isArray(live)?live:[]){
-  const session=object(value),display=text(session?.modelDisplay),ref=text(session?.sessionRef);
-  if(!session||session.model!=='unknown'||!display||!ref||display.length>48)continue;
+  const session=object(value),ref=text(session?.sessionRef);
+  if(!session||!ref)continue;
+  const name=modelName(faders.find(f=>f.id===session.model)?.name,session.modelDisplay);
+  if(!name.unlisted)continue;
+  const display=name.name;
   const id='unlisted:'+display,found=unlisted.find(f=>f.id===id);
   // A single-tool fallback can bind a session for display without proving which subscription ran it.
   const sub=text(session.subscriptionRef),confirmed=text(session.confirmedSubscriptionRef),account=confirmed&&confirmed===sub&&subscriptions.some(s=>s.key===confirmed)?confirmed:null;
