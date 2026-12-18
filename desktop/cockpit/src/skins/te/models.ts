@@ -83,8 +83,11 @@ export function comparisonPoints(models: ModelKey[], chosen?: ModelKey) {
   });
   const allUsed = eligible.filter(({ key }) => !key.unused);
   const used = allUsed.slice(0, 8);
-  const rings = eligible.filter(({ key, point }) => key.unused && !allUsed.some(other =>
-    other.point.cost <= point.cost && other.point.ability >= point.ability - .815))
+  const dominates = (a: Point, b: Point) => a.cost <= b.cost && a.ability >= b.ability - .815;
+  const candidates = eligible.filter(({ key, point }) => key.unused && !allUsed.some(other => dominates(other.point, point)));
+  const frontier = candidates.filter(({ point }) => !candidates.some(other =>
+    other.point !== point && dominates(other.point, point) && (other.point.cost < point.cost || other.point.ability > point.ability)));
+  const rings = [...frontier, ...candidates.filter(candidate => !frontier.includes(candidate))]
     .slice(0, Math.max(0, 8 - allUsed.length));
   const named = allUsed.filter(({ key }) => key !== chosen).slice(0, chosen ? 7 : 8);
   return { used, rings, named: new Set(named.map(({ key }) => key)), count: models.filter(key => !key.unused).length };
@@ -94,9 +97,9 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   const words = teModelWords[locale];
   const peers = models.map(key => key.model.name);
   const short = (key: ModelKey) => modelName(key.model.name, undefined, locale, peers).short;
-  const ladders = models.map(key => {
+  const ladders = models.filter(key => !wantWireframe || !key.unused || key === chosen).map(key => {
     const points = modelPoints(key);
-    const current = points.find(point => point.effort === (key.current ?? unusedEffort(key)));
+    const current = points.find(point => point.effort === (key.current ?? (key.unused ? displayEffort(key.model).effort?.effort : unusedEffort(key))));
     const tip = current?.speed != null ? current : undefined;
     return { key, points, current, tip };
   });
@@ -127,7 +130,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   const flatPoints = [...comparison.rings, ...comparison.used.filter(({ key }) => key !== chosen)];
   const points = wireframe ? withSpeed : [...flatPoints.map(({ point }) => point), ...focused?.points ?? []];
   if (!points.length) return { ...metadata, legend: '', hint: '', html: `<p class="te-muted">${words.empty}</p>` };
-  const base = focused?.current?.cost;
+  const base = wireframe ? focused?.current?.cost : chosen && displayEffort(chosen.model).effort?.cost;
   const reference = base ?? Math.min(...points.map(point => point.cost));
   const relative = (point: Point) => Math.log2(point.cost) - Math.log2(reference);
   const tickCost = costTicks.map(Math.log2);
@@ -378,6 +381,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
       const detail = key.model.name + ' · ' + point.label + ' · ' + point.ability + ' · ×' + number(point.cost / reference);
       const caption = (recommended ? '<tspan class="star">★</tspan>' : '') + effortMark(point.effort);
       const layout = focus ? tiersByPoint.get(point) : undefined;
+      const selectedPoint = !wireframe && focus && comparison.used.some(entry => entry.key === key && entry.point.effort === point.effort);
       const annotation = layout ? leaderHTML(layout) +
         label(layout.x, layout.y, caption, anchorHTML(layout) + ' data-role="te-tier-label"') : '';
       // 3D keeps the tier points of the selected model only; its current tier is the pole, not a ring.
@@ -386,7 +390,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
       const ring = wireframe ? previewed || unused : current || previewed || unused;
       return `<g><title>${html(detail)}</title>
         <circle cx="${number(x)}" cy="${number(y)}" r="${ring ? (wireframe ? 7 : 6.5) : wireframe ? 2.2 : 2.7}"
-          class="${current && !wireframe ? 'current' : previewed ? 'preview' : unused ? 'unused' : ''}"${previewed ? ' data-role="te-preview-point"' : ''}/>
+          class="${current && !wireframe ? 'current' : previewed ? 'preview' : unused ? 'unused' : selectedPoint ? 'used-model' : ''}"${selectedPoint ? ' data-role="te-selected-used-point"' : ''}${previewed ? ' data-role="te-preview-point"' : ''}/>
         ${recommended ? '<g data-role="te-recommended-point">' : ''}${annotation}${recommended ? '</g>' : ''}</g>`;
     }).join('');
     const printed = !wireframe && focus ? selectedLabel : labels.get(key)!;
@@ -407,10 +411,20 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   }).join('');
   const markers = wireframe ? '' : flatPoints.map(({key, point}) => {
     const [x, y] = at(point);
-    const caption = short(key);
-    const layout = !key.unused && comparison.named.has(key) ? place(caption, point, key, true) ??
-      placeBox(caption, [[x + 8, y - 7, 'start'], [x - 8, y + 14, 'end'], [x, y - 14, 'middle']], true, 'clear') : undefined;
-    const name = layout ? label(layout.x, layout.y, html(caption), 'class="model-name" ' + anchorHTML(layout)) : '';
+    let caption = fitName(short(key), '', text => labelMetrics(text, true).width <= labelWidth);
+    let layout: Annotation | undefined;
+    if (!key.unused && comparison.named.has(key)) {
+      const candidates: Candidate[] = [[x + 8, y - 7, 'start'], [x - 8, y + 14, 'end'], [x, y - 14, 'middle'],
+        [x - 8, y - 7, 'end'], [x + 8, y + 14, 'start'], [x, y + 20, 'middle']];
+      layout = place(caption, point, key, true) ?? placeBox(caption, candidates, true, 'clear');
+      const graphemes = Array.from(new Intl.Segmenter(locale).segment(caption), part => part.segment);
+      while (!layout && graphemes.length > 1) {
+        graphemes.pop();
+        caption = graphemes.join('').trimEnd() + '…';
+        layout = placeBox(caption, candidates, true, 'clear');
+      }
+    }
+    const name = layout ? label(layout.x, layout.y, html(caption), 'class="model-name" aria-label="' + html(key.model.name) + '" ' + anchorHTML(layout)) : '';
     const detail = key.model.name + ' · ' + (key.unused ? words.unused : words.used) + ' · ' + words.ability + ' ' + point.ability + ' · ' + words.costAxis + ' ×' + number(point.cost / reference) + ' · ' + words.speed + ' ' + (point.speed === null ? '—' : number(point.speed * 60));
     return `<g class="secondary" data-role="te-model-point" data-act="chart-model:${models.indexOf(key)}" tabindex="0" role="button" aria-label="${html(detail)}"><title>${html(detail)}</title><circle class="${key.unused ? 'unused-model' : 'used-model'}" cx="${number(x)}" cy="${number(y)}" r="3.5"/>${name}</g>`;
   }).join('');
@@ -425,5 +439,5 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   }
 
   return { ...metadata, html: `<svg data-role="te-effort-map" data-view="${view}" class="te-effort-map" viewBox="0 0 413 192"
-    role="img" aria-label="${html(words.chartName(wireframe ? words.wireframe : words.ladder, chosen?.model.name ?? '', preview ?? chosen?.current ?? unusedEffort(chosen) ?? '', chosen?.model.recommended ?? ''))}">${grid}${axes}${cross}${frontier}${markers}${series}</svg>` };
+    role="img" aria-label="${html(words.chartName(wireframe ? words.wireframe : words.ladder, chosen?.model.name ?? '', preview ?? chosen?.current ?? unusedEffort(chosen) ?? '', chosen?.model.recommended ?? '') + (wireframe ? '' : ' · ' + words.pointSummary(comparison.count, comparison.rings.length)))}">${grid}${axes}${cross}${frontier}${markers}${series}</svg>` };
 }

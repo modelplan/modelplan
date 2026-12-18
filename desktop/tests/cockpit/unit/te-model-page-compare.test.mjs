@@ -41,3 +41,16 @@ test('unused selection preserves ring positions and the used count', () => {
   assert.deepEqual(after.rings, before.rings);
   assert.equal(after.count, 5);
 });
+
+// The actual SVG seam keeps the capped grey positions and the selected white line.
+test('the ninth model selection renders eight grey points with one selected line', async () => {
+  const { modelMap } = await import('../../../cockpit/.tmp/compiled/src/skins/te/models.js');
+  globalThis.document = { createElement: () => ({ getContext: () => null }) };
+  const models = fixture(9, 6);
+  const rendered = modelMap(models, models[8], null, false, 'en').html;
+  assert.equal((rendered.match(/class="used-model"/g) ?? []).length, 8);
+  assert.equal((rendered.match(/<g class="focus">/g) ?? []).length, 1);
+  assert.equal((rendered.match(/class="unused-model"/g) ?? []).length, 0);
+  assert.match(rendered, /data-role="te-selected-cross"/);
+  assert.match(rendered, /9 used · 0 unused shown/);
+});

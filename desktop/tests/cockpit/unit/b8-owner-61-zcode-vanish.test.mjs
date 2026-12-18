@@ -11,6 +11,7 @@ import {readFileSync} from 'node:fs';
 import {linkCompiledStudy} from '../compiled-study-link.mjs';
 import {cockpitMembers,seenMember,setSeenSubscriptions} from '../../../cockpit/.tmp/compiled/src/members.js';
 import {capture} from '../fixture.mjs';
+import {withQuotaDisplay} from '../quota-display-fixture.mjs';
 import {PROVIDER_SCENARIOS} from '../fidelity/fixtures.mjs';
 import {scenes} from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
 
@@ -81,7 +82,7 @@ globalThis.document.createElement ??= () => ({ getContext: () => null });
 for (const provider of ['zcode', 'codex']) for (const variant of ['bound', 'unbound']) {
   test(`${provider} ${variant}: the provider fixture retains its session attribution on every page`, () => {
     const scenario = PROVIDER_SCENARIOS[`provider-${provider}-${variant}`];
-    const wire = scenario.mut(scenes[scenario.scene]().data);
+    const wire = withQuotaDisplay(scenario.mut(scenes[scenario.scene]().data));
     const instant = Date.parse('2026-11-04T12:00:00Z');
     const rows = quotaRows(wire, instant);
     assert.equal(rows.length, 1);

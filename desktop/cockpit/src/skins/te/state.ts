@@ -95,6 +95,7 @@ export interface TE extends TapeState {
   noteTimer: Animation | undefined;
   rows: QuotaRow[];
   models: ModelKey[];
+  chartModels: ModelKey[];
   /** The mounted DOM, set once by the shell. */
   screen: HTMLElement;
   top: HTMLElement;
@@ -132,7 +133,7 @@ export function createTE(root: HTMLElement, actions: CockpitActions, form: TEFor
     active: false, page: 0, scope: 'all', alerts: false, more: false, hostScope: 'all', hostScopeRevision: 0, engineBusy: false, gap: null,
     modelID: '', preview: null, holdingDial: false, tapeOffset: 0, tapeHome: null, tapeDrag: null, tapeHover: null, tapeTimer: undefined,
     tapeRest: undefined, tapeZoom: undefined, tapeGlide: undefined, tapeFrame: undefined, tapeNow: 0, tapeReadingAt: null, tapeLastRead: -Infinity, widgetTapeMinute: null, lockHint: '', lockHintTimer: undefined, note: '', noteTimer: undefined,
-    rows: [], models: [],
+    rows: [], models: [], chartModels: [],
     screen: undefined as unknown as HTMLElement, top: undefined as unknown as HTMLElement, lower: undefined as unknown as HTMLElement,
     tour: undefined as unknown as ReturnType<typeof mountTETour>, subKeys: [], modelButtons: [], pages: undefined as unknown as TEPages,
     refresh: () => {}, act: () => {},

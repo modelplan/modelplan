@@ -223,7 +223,7 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     c.screenPage = 3; c.preview = null; c.alerts = false; resetTape(c);
   }
   else if (action.startsWith('chart-model:')) {
-    const entry = c.models[Number(action.slice('chart-model:'.length))];
+    const entry = c.chartModels[Number(action.slice('chart-model:'.length))];
     if (entry) { c.modelID = entry.model.id; c.more = false; c.preview = null; }
   }
   else if (/^model[0-2]$/.test(action) || action.startsWith('extra:')) {
@@ -475,7 +475,7 @@ export function wireInput(c: TE) {
     target.closest<SVGElement>('[data-role=te-model-point]') : null;
   const comparePoint = (point: SVGElement) => {
     if (!allowsAction(c, point.dataset.act)) return;
-    const key = c.models[Number(point.dataset.act?.slice('chart-model:'.length))];
+    const key = c.chartModels[Number(point.dataset.act?.slice('chart-model:'.length))];
     if (!key) return;
     c.modelComparison = key.model.id;
     c.modelComparisonTimer?.cancel();
