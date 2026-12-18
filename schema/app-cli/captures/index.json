@@ -1534,6 +1534,31 @@
       ]
     },
     {
+      "file": "WireCockpitMainModel.json",
+      "type": "WireCockpitMainModel",
+      "optional": [
+        {
+          "field": "effort",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
+        }
+      ],
+      "required": [
+        "model",
+        "name",
+        "recommended",
+        "sessionCount",
+        "totalTokens",
+        "windowSessionCount",
+        "tokenSessionCount",
+        "basis",
+        "coverage"
+      ]
+    },
+    {
       "file": "WireCockpitModelCost.json",
       "type": "WireCockpitModelCost",
       "optional": [
@@ -2123,6 +2148,14 @@
       "file": "WireCockpitSubscriptionDetails.json",
       "type": "WireCockpitSubscriptionDetails",
       "optional": [
+        {
+          "field": "mainModel",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
         {
           "field": "resetCountsTruncated",
           "omission": true,
