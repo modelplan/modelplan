@@ -147,6 +147,21 @@ test("native smoke gates the candidate and every earlier member, with skips tied
   for (const verdict of both(commit({ over: { "native-smoke": skipped } }))) assert.equal(verdict.state, R.PENDING, verdict.why);
 });
 
+test("missing native smoke and scope decisions hold workflow-changing candidates in every queue mode", () => {
+  const opts = { drop: ["native-smoke"] };
+  const prResult = { ...okPr, hostedExempt: false };
+  for (const mode of ["train", "legacy"]) {
+    const verdict = group(commit(opts), { mode, prResult });
+    assert.equal(verdict.state, R.PENDING, `${mode}: ${verdict.why}`);
+    assert.match(verdict.why, /native-smoke not listed/);
+    const member = commit({ ...opts, sha: M1, pr: 6 });
+    const stacked = group(commit(), { mode, prResult, members: [member] });
+    assert.equal(stacked.state, R.PENDING, `${mode} member: ${stacked.why}`);
+    assert.match(stacked.why, /native-smoke not listed/);
+  }
+  assert.equal(group(commit(opts)).state, R.PENDING, "train with macOS exemption");
+});
+
 test("a missing required workflow, a required run that ran nothing, or unreadable jobs never pass in train mode", () => {
   const c = commit();
   const noCi = { ...c, queueRuns: c.queueRuns.filter((r) => r.path !== CI) };

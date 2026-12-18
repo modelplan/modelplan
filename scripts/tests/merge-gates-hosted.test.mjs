@@ -122,7 +122,7 @@ test("merge group (D508): hosted legs gate the group like every other leg", () =
   const smoke = (c, s) => job("app-smoke", c, HOSTED, s);
   const nh = (c) => job("native-headless (macos-latest) / native-headless (macos-latest)", c, SELF);
   const group = (smokeJob, nhJob, prResult) => {
-    const djobs = [{ ...linux("queue-scope"), ...gui }, smokeJob, nhJob];
+    const djobs = [{ ...linux("queue-scope"), ...gui }, job("native-smoke", "success", HOSTED), smokeJob, nhJob];
     const busy = djobs.some((j) => j.status !== "completed"), bad = djobs.some((j) => j.status === "completed" && !["success", "skipped"].includes(j.conclusion));
     const d = qrun(DESKTOP, bad ? "failure" : "success", djobs, 2);
     if (busy) { d.status = "in_progress"; d.conclusion = null; }
