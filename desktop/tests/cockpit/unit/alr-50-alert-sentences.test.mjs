@@ -6,7 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {alertSentence,resetsAvailable,unreadableCause} from '../../../cockpit/study/rocket-r1/alert-sentence.js';
+import {alertSentence,resetsAvailable,unreadableCause} from '../../../cockpit/shared/runtime/alert-sentence.js';
 
 const fixture=JSON.parse(readFileSync(new URL('../../shared/alert-sentences.json',import.meta.url),'utf8'));
 
