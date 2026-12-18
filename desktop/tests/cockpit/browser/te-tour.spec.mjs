@@ -168,3 +168,19 @@ test('D895 B4: tour steps 3 and 4 have no sentence-final full stop in English an
     expect(lines.join(' '), locale + ' step 4 keeps the middle stop').toContain(middle);
   }
 });
+
+test('P2-46: the tour dims the deck by 28 %, step 1 has no Back, and step 5 finishes without a Skip', async ({ page }) => {
+  const guide = await openTour(page);
+  await expect(page.locator('.te-tour-shade')).toHaveCSS('box-shadow', /^rgba\(4, 7, 8, 0\.28\) 0px 0px 0px 800px$/);
+  const keys = guide.locator('.te-tour-controls button');
+  await expect(keys).toHaveText(['→ Next', 'Esc Skip']);
+  for (let step = 2; step <= 4; step++) {
+    await page.keyboard.press('ArrowRight');
+    await expect(keys).toHaveText(['→ Next', '← Back', 'Esc Skip']);
+  }
+  await page.keyboard.press('ArrowRight');
+  await expect(guide).toHaveAttribute('data-step', '5');
+  await expect(keys).toHaveText(['Enter Finish', '← Back']);
+  await page.keyboard.press('Escape');
+  await expect(guide).toHaveCount(0);
+});

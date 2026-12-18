@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { modelName } from '../../model-name.js';
 import { estCostText } from '../../prototype-cost.js';
 import { tePageNames, teRangeNames } from '../../strings/te/common.js';
 import { teHomeQuotaWords } from '../../strings/te/quota.js';
@@ -12,13 +13,14 @@ import { quotaUsageView, usageNumber } from './usage-data.js';
 export function renderHomeUsage(c: TE, currentDay: boolean, countedAt: number) {
   const locale = c.appearance.locale;
   const words = teHomeQuotaWords[locale], usageWords = teUsageWords[locale];
-  const range = teRangeNames[locale][c.range];
+  const committedRange = c.tapeHome ?? c.range;
+  const range = teRangeNames[locale][committedRange];
   const page = tePageNames[locale][1];
   // Q20: after local midnight today has no record yet (not "this vendor gives no usage"); 7 and 30 days keep the last figures, dated.
-  const newDay = !currentDay && c.range === 'today';
+  const newDay = !currentDay && committedRange === 'today';
   // D895 B2: this narrow column leaves out the year ("As of Nov 4"); the hover text keeps it.
-  const stamped = !currentDay && c.range !== 'today' && Number.isFinite(countedAt);
-  const { values, todaySpend } = quotaUsageView(c.model?.data, c.rows, currentDay, c.range, stamped);
+  const stamped = !currentDay && committedRange !== 'today' && Number.isFinite(countedAt);
+  const { values, todaySpend } = quotaUsageView(c.model?.data, c.rows, currentDay, committedRange, stamped);
   const asOf = stamped ? usageWords.asOf.replace('{date}', new Date(countedAt).toLocaleDateString(locale, { month: 'short', day: 'numeric' })) : '';
   const asOfTitle = stamped ? usageWords.asOf.replace('{date}', new Date(countedAt).toLocaleDateString(locale, { year: 'numeric', month: 'short', day: 'numeric' })) : '';
 
@@ -60,7 +62,7 @@ export function renderHomeUsage(c: TE, currentDay: boolean, countedAt: number) {
     const share = compatible.length === values.size ?
       words.shareOf(Math.round(100 * usage.tokens / total), compatible.length) : '';
     return '<span class="te-home-usage-detail" role="cell">' +
-      (model ? '<small class="te-home-line-one" title="' + html(model.model.name) + '">' + words.mainModel + ' ' + html(model.model.name) + ' ' + star + html(effort) + '</small>' : '') +
+      (model ? '<small class="te-home-line-one" title="' + html(model.model.name) + '" aria-label="' + html(words.mainModel + ' ' + model.model.name + ' ' + effort) + '">' + words.mainModel + ' ' + html(modelName(model.model.name, undefined, locale, c.models.map(key => key.model.name)).short) + ' ' + star + html(effort) + '</small>' : '') +
       '<small class="te-home-line-two">' + (share ? html(share) + ' · ' : '') + '<button type="button" data-act="page1">' + html(words.seeUsage.replace('{page}', page)) +
       '</button></small></span>';
   }
