@@ -21,7 +21,9 @@ runs:
       env:
         TMPDIR: ${{ github.workspace }}/.tmp/engine-drive
       shell: bash
-      run: python3 -m unittest discover -s tools/u14/engine_drive -p 'test_*.py' -v
+      run: |
+        set -o pipefail
+        python3 -m unittest discover -s tools/u14/engine_drive -p 'test_*.py' -v 2>&1 | node "$GITHUB_WORKSPACE/scripts/train/test-evidence.mjs" engine-drive
     - name: Fetch ordinary old released writers
       env:
         GITHUB_TOKEN: ${{ github.token }}

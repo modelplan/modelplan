@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Dual-pool selector (owner 2026-12-02): a run uses the owner's Mac pool when it is online and idle, else the
 // GitHub-hosted pool, instead of queueing for one pool while the other is free. Used by desktop.yml (gui-pool,
-// GUI-native legs) and mac-compile.yml (plan, compile legs). Non-GUI test legs use repository-wide occupancy for their shared pool.
+// GUI-native legs), mac-compile.yml (plan, compile legs), and nongui-pool.yml. Non-GUI test legs use repository-wide occupancy.
 //
 //   node scripts/ci-pool/select.mjs
 //   env: LABEL (runner label of the owner pool), OWNER_VALUE (output value for the owner pool), CAPACITY (runners
@@ -172,7 +172,10 @@ export async function main(env) {
   try {
     if (forced) result = decide(opts);
     else if (!canUseOwner) result = { pool: "hosted", reason: "owner GUI admission is unavailable" };
-    else {
+    else if (label === NONGUI_LABEL && env.OWNER_NONGUI_RUNNER_MODE !== undefined &&
+             env.OWNER_NONGUI_RUNNER_MODE.toLowerCase() !== "self-hosted") {
+      result = { pool: "hosted", reason: "owner non-GUI admission is unavailable" };
+    } else {
       const jobs = await readJobs(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN, { workflow: label === NONGUI_LABEL ? undefined : label === COMPILE_LABEL ? "mac-compile.yml" : "desktop.yml" });
       result = decide({ ...opts, jobs });
     }
