@@ -1039,3 +1039,11 @@ test('Q-21 native locked-key hint reaches the Deck conclusion', async ({ page })
   await expect(page.locator('.te-lower [role=status]')).toHaveText(next.reason);
   expect((await lastFrame(page)).lamps).toEqual(before.lamps);
 });
+
+
+test('a page turn from the LCD returns focus to the page key', async ({ page }) => {
+  const { input, keyEvent } = await open(page, { native: true });
+  await input({ kind: 'focusChanged', partId: 'lcd-main' });
+  await input(keyEvent('2', ['meta']));
+  expect((await lastFrame(page)).focus).toEqual({ kind: 'focusRequest', partId: 'key-page-usage' });
+});

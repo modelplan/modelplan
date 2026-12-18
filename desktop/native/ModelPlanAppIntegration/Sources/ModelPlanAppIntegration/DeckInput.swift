@@ -166,6 +166,11 @@ struct DeckTierTarget {
     var parts: [String: DeckPartView] = [:]
     private var order: [String] = []
     private var focused: String?
+    // A frame can move the responder into the LCD while the native controls are locked.
+    private var beforeOverlay: String?
+    private var beforeSuspend: String?
+    // Frames still arrive during a close fade; subsequent repaints need not repeat their directive.
+    private var suspendedFocus: HardwareFocus?
     // AppKit can assign a first responder when a panel opens. Keep that focus for
     // routing and accessibility, but wait for navigation before drawing its ring.
     private enum FocusMode { case opening, keyboard, pointer }
@@ -202,6 +207,7 @@ struct DeckTierTarget {
         guard suspended != value else { return }
         suspended = value
         if value {
+            beforeSuspend = focused
             // Only termination messages may leave during teardown. Keep the picture for the fade.
             cancel(.lostCapture)
             timer?.invalidate()
@@ -217,7 +223,9 @@ struct DeckTierTarget {
                                    params: Self.params.lever, clock: clock)
             if let frame = deck.lastFrame { deck.paint(frame) }
         } else if let frame = deck.lastFrame {
-            update(frame, previous: nil)
+            update(frame, previous: nil, resuming: true)
+            beforeSuspend = nil
+            suspendedFocus = nil
         }
     }
 
@@ -285,6 +293,9 @@ struct DeckTierTarget {
         timer = nil
         if deck.window?.firstResponder is DeckPartView { deck.window?.makeFirstResponder(nil) }
         focused = nil
+        beforeOverlay = nil
+        beforeSuspend = nil
+        suspendedFocus = nil
         focusMode = .opening
         for view in parts.values {
             view.enabled = false
@@ -296,12 +307,19 @@ struct DeckTierTarget {
         deck.lcd.setAccessibilityLabel(nil)
     }
 
-    func update(_ frame: HardwareFrame, previous: HardwareFrame?) {
-        guard !suspended else { return }
+    func update(_ frame: HardwareFrame, previous: HardwareFrame?, resuming: Bool = false) {
+        guard !suspended else {
+            if let directive = frame.focus { suspendedFocus = directive }
+            return
+        }
         let lang: TEControlStrings.Language = deck.controls.presentation?.locale == .en ? .en : .zh
         let disabled = Set(frame.disabled.map(\.partId))
         let tourLocked = Set(frame.tour?.lockedParts ?? [])
         let lock = inputLock
+        if lock != nil, previous?.inputLock == nil, previous?.tour == nil, beforeOverlay == nil {
+            beforeOverlay = resuming ? beforeSuspend : focused
+        }
+
         if lock != nil && (previous?.inputLock != frame.inputLock || previous?.tour?.lockReason != frame.tour?.lockReason) {
             cancel(.controlDisabled)
         }
@@ -372,13 +390,16 @@ struct DeckTierTarget {
         deck.lcd.setAccessibilityLabel(frame.a11ySummary)
         // A late LCD directive must never take focus from an attached sheet.
         guard !hasSheet else { refresh(); return }
-        switch frame.focus {
+        let overlayReturn = lock == nil ? beforeOverlay : nil
+        if lock == nil { beforeOverlay = nil }
+        switch resuming ? suspendedFocus : frame.focus {
         case .focusExit(let exit):
             focusMode = .keyboard
             advance(from: exit.partId, backwards: exit.direction == .prev)
         case .focusRequest(let request): choose(request.partId)
         case nil:
-            if lock != nil, focused != "lcd-main" { choose("lcd-main") }
+            if lock != nil, focused != "lcd-main" || resuming { choose("lcd-main") }
+            else if let target = overlayReturn ?? (resuming ? beforeSuspend : nil) { choose(target) }
             else if let view = deck.window?.firstResponder as? DeckPartView, !view.enabled {
                 advance(from: view.id, backwards: false)
             }
