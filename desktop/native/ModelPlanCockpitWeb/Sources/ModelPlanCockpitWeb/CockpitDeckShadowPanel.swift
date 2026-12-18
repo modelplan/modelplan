@@ -2,29 +2,24 @@
 import AppKit
 import QuartzCore
 
-/// The native Deck fills its content rect. A child panel supplies room outside
-/// that rect for the cast shadow without changing the Deck's placement or input.
+/// A child panel gives the visible Deck hull room for its cast shadow without
+/// changing the Deck's placement or input.
 @MainActor final class CockpitDeckShadowPanel: NSPanel {
-  private struct Component {
-    let blur: CGFloat
+  private struct Shadow {
+    let offset: CGSize
+    let sigma: CGFloat
     let opacity: Float
   }
 
-  // The frozen prototype defines one cast direction for both components.
-  private static let attachedOffset = CGSize(width: 9, height: 6.53)
-  private static let detachedOffset = CGSize(width: 13, height: 9.44)
-  private static let attachedContact = Component(blur: 2, opacity: 0.16)
-  private static let attachedAmbient = Component(blur: 20, opacity: 0.14)
-  private static let detachedContact = Component(blur: 3, opacity: 0.20)
-  private static let detachedAmbient = Component(blur: 32, opacity: 0.22)
-  private static let attached = [attachedContact, attachedAmbient]
-  private static let detached = [detachedContact, detachedAmbient]
-  private static let padding: CGFloat = 3 * ((attached + detached).map(\.blur).max() ?? 0)
-    + max(abs(attachedOffset.width), abs(attachedOffset.height), abs(detachedOffset.width), abs(detachedOffset.height))
+  // The frozen prototype uses one Gaussian with sigma equal to half its CSS blur.
+  private static let attached = Shadow(offset: CGSize(width: 9, height: 6.53), sigma: 11, opacity: 0.18)
+  private static let detached = Shadow(offset: CGSize(width: 13, height: 9.44), sigma: 15, opacity: 0.26)
+  private static let padding = 4 * max(attached.sigma, detached.sigma)
+    + max(abs(attached.offset.width), abs(attached.offset.height), abs(detached.offset.width), abs(detached.offset.height))
 
   private let composite = CALayer()
   private let outsideHull = CAShapeLayer()
-  private let lobes = [CALayer(), CALayer()]
+  private let cast = CALayer()
 
   init(hull: CGRect, radius: CGFloat, detached: Bool) {
     super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -42,10 +37,8 @@ import QuartzCore
     outsideHull.fillRule = .evenOdd
     outsideHull.fillColor = NSColor.black.cgColor
     composite.mask = outsideHull
-    for lobe in lobes {
-      lobe.shadowColor = NSColor.black.cgColor
-      composite.addSublayer(lobe)
-    }
+    cast.shadowColor = NSColor.black.cgColor
+    composite.addSublayer(cast)
     update(hull: hull, radius: radius, detached: detached)
   }
 
@@ -65,21 +58,19 @@ import QuartzCore
     let outside = CGMutablePath()
     outside.addRect(bounds)
     outside.addPath(outline)
-    let offset = detached ? Self.detachedOffset : Self.attachedOffset
+    let shadow = detached ? Self.detached : Self.attached
 
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     composite.frame = bounds
     outsideHull.frame = bounds
     outsideHull.path = outside
-    for (lobe, component) in zip(lobes, detached ? Self.detached : Self.attached) {
-      lobe.frame = bounds
-      lobe.shadowPath = outline
-      // The design offsets use a downward-positive Y axis.
-      lobe.shadowOffset = CGSize(width: offset.width, height: -offset.height)
-      lobe.shadowRadius = component.blur
-      lobe.shadowOpacity = component.opacity
-    }
+    cast.frame = bounds
+    cast.shadowPath = outline
+    // The design offsets use a downward-positive Y axis.
+    cast.shadowOffset = CGSize(width: shadow.offset.width, height: -shadow.offset.height)
+    cast.shadowRadius = shadow.sigma
+    cast.shadowOpacity = shadow.opacity
     CATransaction.commit()
   }
 }

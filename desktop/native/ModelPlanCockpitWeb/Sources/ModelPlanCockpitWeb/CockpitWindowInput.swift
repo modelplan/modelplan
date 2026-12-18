@@ -105,14 +105,14 @@ import AppKit
     didSet { deckShadow?.collectionBehavior = collectionBehavior.union(.ignoresCycle) }
   }
 
-  func updateDeckShadow(radius: CGFloat, detached: Bool) {
-    guard !frame.isEmpty else { return }
+  func updateDeckShadow(hull: CGRect, radius: CGFloat, detached: Bool) {
+    let hullOnScreen = convertToScreen(hull)
     if let deckShadow {
-      deckShadow.update(hull: frame, radius: radius, detached: detached)
+      deckShadow.update(hull: hullOnScreen, radius: radius, detached: detached)
       return
     }
     hasShadow = false
-    let shadow = CockpitDeckShadowPanel(hull: frame, radius: radius, detached: detached)
+    let shadow = CockpitDeckShadowPanel(hull: hullOnScreen, radius: radius, detached: detached)
     shadow.alphaValue = alphaValue
     shadow.level = level
     shadow.collectionBehavior = collectionBehavior.union(.ignoresCycle)

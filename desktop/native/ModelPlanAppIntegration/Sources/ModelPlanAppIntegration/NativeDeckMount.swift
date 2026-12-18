@@ -12,7 +12,19 @@ import WebKit
     var layout: ShellLayout { resources.layout }
     let surface: ShellLayout.Surface
     let metal: TEShellView
-    var hullCornerRadius: CGFloat? { metal.scene.uniforms["uPlateR"]?.first.map { CGFloat($0) } }
+    var shadowHull: (frame: CGRect, radius: CGFloat)? {
+        let scene = metal.scene
+        guard let content = window?.contentView, let device = scene.uniforms["uDevice"], device.count == 2,
+              let radius = scene.uniforms["uPlateR"]?.first, metal.frame.width > 0 else { return nil }
+        let scale = metal.frame.width / scene.canvasPoints.width
+        // place() offsets the padded Metal canvas so the hull begins at the mount's origin.
+        let hull = CGRect(x: 0, y: 0, width: device[0] * scale, height: device[1] * scale)
+        let visible = hull.intersection(bounds)
+        guard !visible.isEmpty else { return nil }
+        let frame = convert(visible, to: nil).intersection(content.convert(content.bounds, to: nil))
+        guard !frame.isEmpty else { return nil }
+        return (frame, convert(CGSize(width: radius * scale, height: 0), to: nil).width)
+    }
     let lcd: LCDHostView
     let controls = TEControlLayer()
     let tourOverlay: DeckTourOverlay

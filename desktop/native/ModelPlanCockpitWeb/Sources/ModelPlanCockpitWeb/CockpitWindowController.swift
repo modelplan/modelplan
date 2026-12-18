@@ -1671,11 +1671,11 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   /// D88: the grow and shrink animate the frame; the content keeps its 636 pt bounds so it scales with it.
   public func windowDidResize(_ notification: Notification) {
     guard let layout, let window, let content = window.contentView else { return }
-    updateDeckShadow()
     // Scaled layouts (CKP-SHELL-07): the settled canvas is the scaled frame, not the 636-pt page. G3-108: while the
     // shutter moves the bottom edge the content follows the live frame, so the cockpit slides instead of stretching.
     let size = shutterMoving ? window.frame.size : layout.frame.size
     if content.bounds.size != size { content.setBoundsSize(size) }
+    updateDeckShadow()
     // The attached shutter's frame and the rack cutout advance together on every resize.
     if shutterMoving && !animation.isMoving { refreshRack() }
     // D454 (macrev2-1269-1): the flame strip moved under a pointer that may not move.
@@ -2012,8 +2012,8 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   }
 
   private func updateDeckShadow() {
-    guard let panel = window as? CockpitPanel, let layout, let radius = deck?.hullCornerRadius else { return }
-    panel.updateDeckShadow(radius: radius * layout.scale, detached: shellSession.detached)
+    guard let panel = window as? CockpitPanel, let hull = deck?.shadowHull else { return }
+    panel.updateDeckShadow(hull: hull.frame, radius: hull.radius, detached: shellSession.detached)
   }
 
   private static func animateOpacity(of window: NSWindow, to alpha: CGFloat) {

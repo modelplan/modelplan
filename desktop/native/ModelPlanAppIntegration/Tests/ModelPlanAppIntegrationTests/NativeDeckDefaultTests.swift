@@ -143,6 +143,16 @@ import XCTest
             XCTAssertFalse(window.hasShadow)
             XCTAssertFalse(shadow.hasShadow)
             XCTAssertTrue(shadow.ignoresMouseEvents)
+
+            // Leave room in the docked parent for a rack or margins around the actual Deck.
+            XCTAssertTrue(page.isAttached)
+            let deck = try XCTUnwrap(window.contentView?.subviews.compactMap { $0 as? NativeDeckMount }.first)
+            deck.place(in: CGRect(x: 14, y: 12, width: 290, height: 264), scale: 0.5)
+            page.windowDidResize(Notification(name: NSWindow.didResizeNotification, object: window))
+            let path = try XCTUnwrap(shadow.contentView?.layer?.sublayers?.first?.shadowPath)
+            let visibleHull = window.convertToScreen(deck.convert(deck.bounds, to: nil))
+            XCTAssertNotEqual(visibleHull, window.frame)
+            XCTAssertEqual(shadow.convertToScreen(path.boundingBoxOfPath), visibleHull)
         }
     }
 

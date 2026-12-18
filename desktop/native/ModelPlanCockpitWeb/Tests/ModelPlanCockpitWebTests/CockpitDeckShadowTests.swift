@@ -13,34 +13,37 @@ final class CockpitDeckShadowTests: XCTestCase {
     panel.isReleasedWhenClosed = false
     defer { panel.close() }
     panel.hasShadow = true
-    panel.updateDeckShadow(radius: 15, detached: false)
+    let hull = CGRect(x: 14, y: 12, width: 190, height: 130)
+    panel.updateDeckShadow(hull: hull, radius: 15, detached: false)
 
     let shadow = try XCTUnwrap(panel.deckShadow)
     XCTAssertEqual(panel.childWindows?.count, 1)
     XCTAssertTrue(shadow.parent === panel)
     XCTAssertTrue(shadow.ignoresMouseEvents)
-    XCTAssertTrue(shadow.frame.contains(panel.frame))
+    XCTAssertTrue(shadow.frame.contains(panel.convertToScreen(hull)))
     XCTAssertFalse(panel.hasShadow)
     XCTAssertFalse(shadow.hasShadow)
     XCTAssertFalse(shadow.canBecomeKey)
     let layers = try XCTUnwrap(shadow.contentView?.layer?.sublayers)
-    XCTAssertEqual(layers.count, 2)
-    XCTAssertTrue(layers.allSatisfy { $0.shadowPath != nil })
-    let attachedOffset = CGSize(width: 9, height: -6.53)
-    XCTAssertEqual(layers.map(\.shadowOffset), [attachedOffset, attachedOffset])
-    XCTAssertEqual(layers.map(\.shadowRadius), [2, 20])
-    XCTAssertEqual(layers.map(\.shadowOpacity), [0.16, 0.14])
+    XCTAssertEqual(layers.count, 1)
+    let layer = try XCTUnwrap(layers.first)
+    let attachedPath = try XCTUnwrap(layer.shadowPath)
+    XCTAssertEqual(shadow.convertToScreen(attachedPath.boundingBoxOfPath), panel.convertToScreen(hull))
+    XCTAssertEqual(layer.shadowOffset, CGSize(width: 9, height: -6.53))
+    XCTAssertEqual(layer.shadowRadius, 11)
+    XCTAssertEqual(layer.shadowOpacity, 0.18)
 
-    panel.updateDeckShadow(radius: 15, detached: true)
+    panel.updateDeckShadow(hull: hull, radius: 15, detached: true)
     panel.hasShadow = true
     XCTAssertFalse(panel.hasShadow)
     XCTAssertFalse(shadow.hasShadow)
     XCTAssertTrue(panel.deckShadow === shadow)
     XCTAssertEqual(panel.childWindows?.count, 1)
-    let detachedOffset = CGSize(width: 13, height: -9.44)
-    XCTAssertEqual(layers.map(\.shadowOffset), [detachedOffset, detachedOffset])
-    XCTAssertEqual(layers.map(\.shadowRadius), [3, 32])
-    XCTAssertEqual(layers.map(\.shadowOpacity), [0.20, 0.22])
+    XCTAssertEqual(shadow.contentView?.layer?.sublayers?.count, 1)
+    XCTAssertTrue(shadow.contentView?.layer?.sublayers?.first === layer)
+    XCTAssertEqual(layer.shadowOffset, CGSize(width: 13, height: -9.44))
+    XCTAssertEqual(layer.shadowRadius, 15)
+    XCTAssertEqual(layer.shadowOpacity, 0.26)
 
     panel.alphaValue = 0.4
     panel.level = .floating
