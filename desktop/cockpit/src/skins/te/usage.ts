@@ -263,7 +263,10 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
     const notice = [copy.unboundHistory, ...reasons].join(' · ');
     entries.push(`<p class="te-muted" data-role="te-usage-unbound">${html(notice)}</p>`);
     if (!selected) for (const [source, value] of unboundBySource) {
-      entries.push(`<div role="row" class="te-usage-row"><b role="rowheader">${html(source)}</b><span></span><span role="cell" data-reading="usage:${range}:unbound:${html(source)}" data-reading-value="${value.tokens}">${amount(value)}</span><span role="cell">${html(usagePrice(value))}</span></div>`);
+      entries.push(`<div role="row" class="te-usage-row"><b role="rowheader">${html(source)}</b><span></span>
+        <span role="cell" data-reading="usage:${range}:unbound:${html(source)}" data-reading-value="${value.tokens}">
+          <span data-role="reading-number">${amount(value)}</span>
+        </span><span role="cell">${html(usagePrice(value))}</span></div>`);
     }
   }
   const maximum = Math.max(1, ...bars.map(bar => bar.tokens));
