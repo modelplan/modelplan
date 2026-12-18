@@ -5,9 +5,13 @@ import { LIST, ONE, errorCode } from './arm.mjs';
 import { client } from '../merge-gates/github.mjs';
 import { QUEUE_WORKFLOWS, queuePrOf, TRUSTED } from '../merge-gates/rules.mjs';
 import { failingStep, SETUP_STEPS } from '../train/red.mjs';
+import { parseWorkflowYaml } from '../workflow-policy.mjs';
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
 const SHA = /^[0-9a-f]{40}$/;
+const SHADOW_WORKFLOW = '.github/workflows/lander-shadow.yml';
+const PUSH_TITLE = /^lander shadow main push from ([0-9a-f]{40})$/;
 const labels = pr => (pr.labels?.nodes ?? []).map(l => l.name);
 const fix = pr => labels(pr).includes('queue-unblock');
 const priority = pr => fix(pr) ? -1 : Math.min(4, ...labels(pr).map(l => /^priority:P[0-3]$/.test(l) ? Number(l.at(-1)) : 4));
@@ -77,6 +81,64 @@ async function all(gh, path, key) {
   return page.items;
 }
 
+// Cover the literal, segment wildcard and recursive suffix patterns used by the queue workflows.
+// An unsupported filter cannot prove that an absent run was legitimately skipped.
+function pathPattern(pattern) {
+  if (typeof pattern !== 'string' || !/^[\w./*-]+$/.test(pattern)) return null;
+  const recursive = pattern.endsWith('/**');
+  const prefix = recursive ? pattern.slice(0, -3) : pattern;
+  if (prefix.includes('**')) return null;
+  const source = prefix.split('*').map(part => RegExp.escape(part)).join('[^/]*');
+  return new RegExp(`^${source}${recursive ? '/.+' : ''}$`, 's');
+}
+
+function skippedByPaths(text, paths) {
+  const push = parseWorkflowYaml(text).doc?.on?.push;
+  const includes = push?.paths;
+  const excludes = push?.['paths-ignore'];
+  if (!!includes === !!excludes) return false;
+  const filters = includes ?? excludes;
+  if (!Array.isArray(filters) || !filters.length) return false;
+  const patterns = filters.map(pathPattern);
+  if (patterns.some(pattern => !pattern)) return false;
+  const matches = path => patterns.some(pattern => pattern.test(path));
+  return includes ? !paths.some(matches) : paths.every(matches);
+}
+
+function readWorkflowAt(sha, path) {
+  return execFileSync('git', ['show', `${sha}:${path}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+}
+
+async function mainPushRed(gh, repo, sha, readWorkflow) {
+  const runs = (await all(gh, `/actions/runs?head_sha=${sha}&branch=main&event=push`, 'workflow_runs'))
+    .filter(run => run.head_sha === sha && run.head_branch === 'main' && run.event === 'push' && run.head_repository?.full_name === repo)
+    .sort((a, b) => a.id - b.id);
+  const latest = new Map(runs.map(run => [run.path, run]));
+  const missing = [];
+  for (const path of QUEUE_WORKFLOWS) {
+    const run = latest.get(path);
+    if (!run) missing.push(path);
+    else if (run.status !== 'completed' || run.conclusion !== 'success') return true;
+  }
+  if (!missing.length) return false;
+
+  // The push payload supplies the actual base, which can precede several first-parent commits.
+  const before = PUSH_TITLE.exec(latest.get(SHADOW_WORKFLOW)?.display_title)?.[1];
+  if (!before || /^0+$/.test(before)) return true;
+  const diff = await gh.get(`/compare/${before}...${sha}`);
+  // GitHub caps compare filenames at 300. A truncated diff cannot prove a workflow was out of scope.
+  if (diff.status !== 'ahead' || !Number.isSafeInteger(diff.total_commits) || diff.total_commits > 1000 ||
+      !Array.isArray(diff.files) || diff.files.length >= 300 || diff.files.some(file => typeof file?.filename !== 'string')) return true;
+  const paths = diff.files.flatMap(file => [file.filename, file.previous_filename].filter(Boolean));
+  return missing.some(path => {
+    try {
+      return !skippedByPaths(readWorkflow(sha, path), paths);
+    } catch {
+      return true;
+    }
+  });
+}
+
 // GitHub's removal event beforeCommit can name the combined queue commit. Bind its second parent to the PR head
 // and require a matching queue branch run. This distinguishes a retry of the same head from a new head.
 export async function queueEvidence(gh, pr, repo) {
@@ -114,7 +176,7 @@ export async function queueEvidence(gh, pr, repo) {
   return { pr: { ...pr, timelineItems: { ...pr.timelineItems, nodes } }, failures };
 }
 
-export async function runShadow(env, { gh = client({ token: env.GITHUB_TOKEN, repo: env.GITHUB_REPOSITORY }), out = console.log } = {}) {
+export async function runShadow(env, { gh = client({ token: env.GITHUB_TOKEN, repo: env.GITHUB_REPOSITORY }), out = console.log, readWorkflow = readWorkflowAt } = {}) {
   const repo = env.GITHUB_REPOSITORY;
   const [owner, name] = repo.split('/');
   const required = requiredChecks(await gh.get('/rules/branches/main'));
@@ -128,10 +190,7 @@ export async function runShadow(env, { gh = client({ token: env.GITHUB_TOKEN, re
   const main = await gh.get('/branches/main');
   const mainSha = main.commit.sha;
   // Main push failures are a stop; train-red and post-merge-red issues are advisory under their own contracts.
-  const mainRuns = await all(gh, `/actions/runs?head_sha=${mainSha}&event=push`, 'workflow_runs');
-  const mainChecks = mainRuns.filter(r => QUEUE_WORKFLOWS.includes(r.path)).sort((a, b) => b.id - a.id);
-  const latest = [...new Map([...mainChecks].reverse().map(r => [r.path, r])).values()];
-  const mainRed = !latest.length || latest.some(r => r.status !== 'completed' || !['success', 'skipped', 'neutral'].includes(r.conclusion));
+  const mainRed = !SHA.test(mainSha) || await mainPushRed(gh, repo, mainSha, readWorkflow);
   const freeze = String(env.RELEASE_FREEZE ?? '');
   const releaseFreeze = !['', 'off', 'false'].includes(freeze);
   const candidates = [];

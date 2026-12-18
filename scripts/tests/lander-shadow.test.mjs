@@ -1,13 +1,22 @@
 // SPDX-License-Identifier: MIT
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { admission, repeatedFailure, report, shadowRecord } from '../auto-merge/shadow.mjs';
+import { readFileSync } from 'node:fs';
+import { admission, repeatedFailure, report, runShadow, shadowRecord } from '../auto-merge/shadow.mjs';
+import { QUEUE_WORKFLOWS } from '../merge-gates/rules.mjs';
 const head = 'a'.repeat(40);
+const mainSha = 'b'.repeat(40);
+const before = 'd'.repeat(40);
 const repo = 'modelplan/modelplan';
 const gate = { context: 'modelplan-gates', state: 'success', creator: { login: 'modelplan-gates[bot]', id: 364911924 } };
 const pr = { number: 1907, state: 'OPEN', baseRefName: 'main', headRefOid: head, headRepository: { nameWithOwner: repo }, author: { login: 'guanbear', databaseId: 11829005 }, labels: { nodes: [] }, commits: { nodes: [{ commit: { oid: head, committedDate: '2026-12-18T00:00:00Z', statusCheckRollup: { contexts: { nodes: [{ __typename: 'StatusContext', context: 'modelplan-gates', state: 'SUCCESS' }] } } } }] } };
 const ctx = { repo, required: ['modelplan-gates'], statuses: [gate], mainRed: false, releaseFreeze: false, higherPriority: false, fixFirst: false, failures: [] };
 const withLabel = name => ({ ...pr, labels: { nodes: [{ name }] } });
+const mainPush = {
+  head_sha: mainSha, head_branch: 'main', head_repository: { full_name: repo }, event: 'push',
+  status: 'completed', conclusion: 'success',
+};
+const greenRuns = QUEUE_WORKFLOWS.map((path, i) => ({ ...mainPush, path, id: i + 1 }));
 test('admission requires the exact gate publisher and preserves legacy checks', () => {
   assert.equal(admission(pr, ctx).action, 'arm');
   for (const statuses of [[], [{ ...gate, creator: { login: 'github-actions[bot]', id: 41898282 } }], [{ ...gate, state: 'pending' }, gate]]) assert.equal(admission(pr, { ...ctx, statuses }).action, 'none');
@@ -36,28 +45,80 @@ test('report deduplicates heads and exposes differences and incomplete samples',
   assert.equal(report(rows).differences, 1);
 });
 
-test('shadow sweep uses reads only and skips a head changed during collection', async () => {
-  const { runShadow } = await import('../auto-merge/shadow.mjs');
+async function sweep({ runs = greenRuns, files = [], nodes = [pr], fresh = candidate => candidate } = {}) {
   const { LIST, ONE } = await import('../auto-merge/arm.mjs');
-  const moved = { ...pr, number: 1908 };
   const gh = {
     get: async path => {
       if (path === '/rules/branches/main') return [{ type: 'required_status_checks', parameters: { required_status_checks: [{ context: 'modelplan-gates' }] } }];
+      if (path === `/compare/${before}...${mainSha}`) return { status: 'ahead', total_commits: 2, files };
       assert.equal(path, '/branches/main');
-      return { commit: { sha: 'b'.repeat(40) } };
+      return { commit: { sha: mainSha } };
     },
-    pages: async path => ({ complete: true, items: path.startsWith('/actions/runs') ? [{ id: 1, path: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success' }] : [gate] }),
+    pages: async path => ({ complete: true, items: path.startsWith('/actions/runs') ? runs : [gate] }),
     graphql: async (query, vars) => {
       assert.ok([LIST, ONE].includes(query), 'no mutation is allowed');
-      return { repository: query === LIST ? { pullRequests: { nodes: [pr, moved], pageInfo: { hasNextPage: false } } } : { pullRequest: vars.number === pr.number ? { ...pr, isInMergeQueue: true } : { ...moved, headRefOid: 'c'.repeat(40) } } };
+      return { repository: query === LIST ? { pullRequests: { nodes, pageInfo: { hasNextPage: false } } } : { pullRequest: fresh(nodes.find(p => p.number === vars.number)) } };
     },
   };
   const lines = [];
-  const rows = await runShadow({ GITHUB_REPOSITORY: repo }, { gh, out: l => lines.push(l) });
+  const readWorkflow = (sha, path) => {
+    assert.equal(sha, mainSha);
+    return readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
+  };
+  const rows = await runShadow({ GITHUB_REPOSITORY: repo }, { gh, readWorkflow, out: l => lines.push(l) });
+  return { rows, lines };
+}
+
+test('shadow sweep uses reads only and skips a head changed during collection', async () => {
+  const { rows, lines } = await sweep({
+    nodes: [pr, { ...pr, number: 1908 }],
+    fresh: candidate => candidate.number === pr.number ? { ...candidate, isInMergeQueue: true } : { ...candidate, headRefOid: 'c'.repeat(40) },
+  });
   assert.equal(rows.length, 1);
   assert.equal(rows[0].decision, 'arm');
   assert.equal(rows[0].observed, 'admitted');
   assert.equal(JSON.parse(lines[0].slice('LANDER_SHADOW '.length)).head, head);
+});
+
+test('main needs successful exact push runs for every applicable queue workflow', async () => {
+  const path = '.github/workflows/repo-checks.yml';
+  const runs = greenRuns.filter(run => run.path !== path);
+  const [ci] = runs;
+  for (const evidence of [
+    [ci],
+    [...runs, { ...mainPush, path, head_branch: 'another-branch' }],
+    [...runs, { ...mainPush, path, event: 'workflow_dispatch' }],
+    [...greenRuns, { ...mainPush, path, id: 99, status: 'in_progress', conclusion: null }],
+    [...greenRuns, { ...mainPush, path, id: 99, conclusion: 'skipped' }],
+  ]) {
+    const { rows: [row] } = await sweep({ runs: evidence });
+    assert.equal(row.decision, 'none');
+    assert.equal(row.reason, 'main red or unknown main state');
+  }
+});
+
+test('only an observed complete push diff can excuse a path-filtered missing run', async () => {
+  const path = '.github/workflows/u11a-aggregate.yml';
+  const runs = greenRuns.filter(run => run.path !== path);
+  const marker = { ...mainPush, path: '.github/workflows/lander-shadow.yml', id: 99, display_title: `lander shadow main push from ${before}` };
+  const outside = { filename: 'docs/unrelated.md' };
+  const inside = { filename: 'scripts/testdata/u11a/nested/data.json' };
+  const evidence = [...runs, marker];
+  for (const [observed, files, expected] of [
+    [evidence, [outside], 'arm'],
+    [evidence, [outside, inside], 'none'],
+    [evidence, [{ ...outside, previous_filename: inside.filename }], 'none'],
+    [evidence, Array.from({ length: 300 }, (_, i) => ({ filename: `docs/${i}.md` })), 'none'],
+    [runs, [outside], 'none'],
+  ]) {
+    const { rows: [row] } = await sweep({ runs: observed, files });
+    assert.equal(row.decision, expected);
+  }
+  const { rows: [row] } = await sweep({
+    runs: evidence.filter(run => run.path !== '.github/workflows/repo-checks.yml'),
+    files: [outside],
+  });
+  assert.equal(row.decision, 'none');
 });
 
 test('queue removals name combined commits, which must bind to the exact PR head', async () => {
