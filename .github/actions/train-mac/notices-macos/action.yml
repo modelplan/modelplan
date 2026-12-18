@@ -20,6 +20,7 @@ runs:
     - name: "third-party notices: coverage regressions and missing-entry negative controls"
       shell: bash
       run: |
+        set -o pipefail
         mkdir -p .tmp/notices
         TMPDIR="$GITHUB_WORKSPACE/.tmp/notices" python3 -m unittest discover -s scripts/tests -p test_third_party_notices.py -v 2>&1 | node "$GITHUB_WORKSPACE/scripts/train/test-evidence.mjs" notices-macos
         rm -rf .tmp/notices

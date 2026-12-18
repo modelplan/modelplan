@@ -785,11 +785,11 @@ remains unknown. Reporting has no effect on train-ok, green or revert eligibilit
 To reserve a candidate window, the release coordinator temporarily withholds
 new merge submissions until the waiting train starts. Dispatch
 `train-ok.yml` on `main` as the owner with `candidate_sha=<full SHA>` while
-`TRAIN_REQUEUE` is enabled. The job finds the newest original main train at
-that SHA, checks that the next pending slot is free (an active train may continue),
-rechecks it immediately
-before the request, and requests a full rerun at the original commit. Resume
-merge submissions once the candidate train is running. A successful existing
+`TRAIN_REQUEUE` is enabled. The dispatch uses the requeue job's workflow token
+and skips publishing and incident processing. The job finds the newest original
+main train at that SHA, checks that the next pending slot is free (an active
+train may continue), and rechecks it just before requesting a full rerun at the
+original commit. Resume merge submissions once the candidate train is running. A successful existing
 run needs no reservation. An occupied or changed pending slot rejects the request without
 cancelling anything. GitHub does not offer an atomic reservation of the pending
 slot, so the coordinator must keep the window clear until the rerun starts.

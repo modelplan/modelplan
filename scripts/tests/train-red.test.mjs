@@ -694,6 +694,14 @@ for (const [fixture, kind, keys] of [
       return retry ? result.filter((j) => failures.has(j.name)) : result;
     };
     w.jobs = { [`${run}#1`]: jobs(1), [`${run}#2`]: jobs(2, true) };
+    const sharedRetry = w.jobs[`${run}#2`].find((job) => job.name === "hosted-mac-checks");
+    if (fixture === "shared-engine-drive") {
+      const get = w.gh.get;
+      w.gh.get = (path) => path === `/check-runs/${sharedRetry.id}/annotations`
+        ? [{ title: "main train test failure", message: "engine-drive | DriverTests.test_run" },
+          { title: "main train test failure", message: "transport | ClientTests.test_run" }]
+        : get(path);
+    }
     const messages = [];
     const pass = (revertOn) => runRed({ gh: w.gh, incidentOn: true, revertOn, dryRun: true, tools: tools([R1, G]),
       readRange: () => range, say: (message) => messages.push(message) });
@@ -715,6 +723,10 @@ for (const [fixture, kind, keys] of [
       const { state, revert } = incidents[0];
       assert.equal(incidents[0].wouldWriteIncident, "create");
       assert.deepEqual(state.failed.map((f) => f.key).sort(), [...keys].sort());
+      if (fixture === "shared-engine-drive") {
+        assert.deepEqual(state.failed[0], { key: keys[0], cls: "infrastructure", step: "engine-drive", outcome: "test failure", tests: ["DriverTests.test_run"] });
+        assert.match(renderIncident(state, "modelplan/modelplan"), /engine-drive \| DriverTests\.test_run/);
+      }
       assert.equal(state.attribution.kind, kind);
       assert.deepEqual(state.attribution.culprit, kind === "culprit" ? { sha: R1, pr: 12 } : null);
       assert.equal(Boolean(revert), revertOn && kind === "culprit");

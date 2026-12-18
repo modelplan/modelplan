@@ -27,6 +27,7 @@ runs:
         TMPDIR: ${{ github.workspace }}/.tmp/tmp
       shell: bash
       run: |
+        set -o pipefail
         node scripts/check-source-policy.mjs
         python3 -m unittest discover -s tools/u14/tests -p test_macos_runner.py -v 2>&1 | node "$GITHUB_WORKSPACE/scripts/train/test-evidence.mjs" u14-macos-skeleton
     - name: Cache the approved credential helper archive

@@ -167,8 +167,13 @@ test("#1952: shared Mac checks preserve the original workloads, evidence and exp
       assert.ok(line.includes("2>&1" + pipe));
       return line.includes(pipe + " | tee ") ? line.replace(pipe, "") : line.replace(" 2>&1" + pipe, "");
     }).join("\n");
-    // The single-line original scripts were expanded only to specify pipefail.
-    return { ...s, run: !s.run.includes(pipe + " | tee ") && run.startsWith("set -o pipefail\n") && run.trimEnd().split("\n").length === 2 ? run.slice("set -o pipefail\n".length).trimEnd() : run };
+    const pipefail = "set -o pipefail\n";
+    if (!s.run.includes(pipe + " | tee ") && run.startsWith(pipefail)) {
+      const original = run.slice(pipefail.length);
+      if (!original.trimEnd().includes("\n")) return { ...s, run: original.trimEnd() };
+      if (["notices-macos", "swift-decoder", "u14-macos-skeleton"].includes(stage)) return { ...s, run: original };
+    }
+    return { ...s, run };
   });
   const artifacts = (steps) => steps.filter((s) => s.uses?.startsWith("actions/upload-artifact@")).map((s) => ({
     ...s, with: {
@@ -743,7 +748,9 @@ test("D648 requeue: the rerun attempt carries the passed jobs, so train-ok judge
 test("D648: train-ok.yml requeues before red, behind its own switch, with the workflow token only", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/train-ok.yml", import.meta.url), "utf8");
   const job = text.split("\n  requeue:\n")[1].split(/\n  [a-z-]+:\n/)[0];
-  assert.match(job, /^    needs: publish\n    if: \$\{\{ !cancelled\(\) && needs\.publish\.result == 'success' && vars\.TRAIN_REQUEUE != 'off' \}\}\n/);
+  const reservation = "github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && vars.MAIN_TRAIN == 'on' && github.event_name == 'workflow_dispatch' && inputs.candidate_sha != '' && github.actor_id == '11829005'";
+  assert.equal(job.split("\n").slice(0, 2).join("\n"),
+    `    needs: publish\n    if: \${{ !cancelled() && vars.TRAIN_REQUEUE != 'off' && (needs.publish.result == 'success' || (${reservation})) }}`);
   assert.match(job, /\n    permissions:\n      contents: read\n      actions: write\n      checks: read\n/);
   assert.doesNotMatch(job, /secrets\.|environment:/);
   assert.match(text, /\n  red:\n    needs: \[publish, requeue\]\n/, "red's own rerun reads the run after requeue acted");
@@ -991,5 +998,31 @@ test("issue 2207: reservation rereads active trains immediately before rerunning
     const plan = await reserveCandidate({ gh, sha: A });
     assert.equal(plan.run, race ? null : candidate.id);
     assert.deepEqual(writes, race ? [] : [`/actions/runs/${candidate.id}/rerun`]);
+  }
+});
+
+test("issue 2207: candidate dispatch bypasses credential-bearing jobs", () => {
+  const text = fs.readFileSync(new URL("../../.github/workflows/train-ok.yml", import.meta.url), "utf8");
+  const { doc } = parseWorkflowYaml(text);
+  const { publish, requeue, red, revert } = doc.jobs;
+  assert.match(publish.if, /github\.event_name == 'workflow_dispatch' && inputs\.candidate_sha == ''/);
+  assert.match(requeue.if, /needs\.publish\.result == 'success' \|\| \([^)]*github\.event_name == 'workflow_dispatch' && inputs\.candidate_sha != '' && github\.actor_id == '11829005'/);
+  assert.equal(requeue["runs-on"], "ubuntu-latest");
+  assert.deepEqual(requeue.permissions, { contents: "read", actions: "write", checks: "read" });
+  assert.equal(requeue.environment, undefined);
+  assert.doesNotMatch(JSON.stringify(requeue), /secrets\./);
+  assert.match(red.if, /needs\.publish\.result == 'success'/);
+  assert.match(revert.if, /needs\.red\.result == 'success'/);
+});
+
+test("issue 2207: evidence pipelines preserve failed composite test exits", () => {
+  const actions = new URL("../../.github/actions/train-mac/", import.meta.url);
+  for (const name of fs.readdirSync(actions)) {
+    const text = fs.readFileSync(new URL(`${name}/action.yml`, actions), "utf8");
+    if (!text.includes("scripts/train/test-evidence.mjs")) continue;
+    const { doc } = parseWorkflowYaml(text);
+    for (const step of doc.runs.steps.filter(({ run }) => run?.includes("scripts/train/test-evidence.mjs"))) {
+      assert.match(step.run, /^set -(?:o|euo) pipefail\b/m, `${name} must propagate the test command's failure`);
+    }
   }
 });
