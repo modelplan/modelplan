@@ -4,7 +4,7 @@ import { effectiveAt } from '../../calendar-data.js';
 import { estCostText } from '../../prototype-cost.js';
 import { withoutConfirmedAnnouncements } from '../../reset-events.js';
 import type { WireResetEvent } from '../../../generated/wire.js';
-import { teGlanceConclusion, teQuotaWords, teShortWindow, teTapeWords } from '../../strings/te/quota.js';
+import { teGlanceConclusion, teQuotaWords, teShortWindow, teWindowWord } from '../../strings/te/quota.js';
 import { teUsageWords } from '../../strings/te/usage.js';
 import { icon } from './controls.js';
 import { rowBrand } from './page.js';
@@ -130,9 +130,12 @@ function nextEventLine(c: TE, rows: readonly QuotaRow[], selected: QuotaRow | un
     const restore = ordered.find(event => event.kind === 'restore');
     return restore ? nameHTML(words.earliest(c.local(restore.row.row.name), stamp(restore))) : html(words.unavailable);
   }
-  const event = firstQuotaEvent(ordered.filter(item => item.at <= now + tapeSpan(GLANCE_TAPE_RANGE)));
-  if (!event) return html(words.none(teTapeWords[locale].sevenDays, false));
-  const time = stamp(event), window = event.window ? c.local(event.window.wire.label) : '';
+  const upcoming = ordered.filter(item => item.at <= now + tapeSpan(GLANCE_TAPE_RANGE));
+  const event = upcoming.find(item => item.kind === 'forecast') ??
+    upcoming.find(item => item.kind === 'restore' || item.kind === 'overage') ??
+    firstQuotaEvent(upcoming.filter(item => item.kind === 'announced' || item.kind === 'confirmed'));
+  if (!event) return html(words.healthy);
+  const time = stamp(event), window = event.window ? teWindowWord(locale, event.window.wire) : '';
   const page = Math.floor(rows.indexOf(event.row) / PAGE_SIZE);
   const pageNote = !selected && page !== c.page ? words.page(page + 1) : '';
   const kind = event.kind;
