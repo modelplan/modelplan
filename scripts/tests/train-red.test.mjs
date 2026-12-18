@@ -11,6 +11,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { publicState, publicLeg, attribute, plan, nextState, inert, rangeOf, verifyRange, renderIncident, parseState, REVERT_BRANCH, evidence, notReproduced, failingStep, runRed, assess, LABEL, RED_POLICY } from "../train/red.mjs";
 import { validPlan, carriedLines, revertBody, openRevert } from "../train/revert.mjs";
+import { SHARED_MAC_LEGS } from "../train/shared-mac.mjs";
 import { POLICY, evaluateSha } from "../train/train.mjs";
 import { trainOkProblems, TRAIN_REVERT_RUN } from "../workflow-policy.mjs";
 
@@ -206,6 +207,7 @@ function world(over = {}) {
   const runsBy = (q) => w.runs.filter((r) => !q.head_sha || r.head_sha === q.head_sha);
   const gh = {
     get: async (p) => {
+      if (/^\/check-runs\/\d+\/annotations$/.test(p)) return [];
       if (p === "/git/ref/heads/green") { if (!w.green) throw new Error("GET: HTTP 404"); return { object: { sha: w.green } }; }
       if (p === "/git/ref/heads/main") return { object: { sha: w.main } };
       let m;
@@ -657,4 +659,116 @@ test("macrevb-1544-8: a newer run at the same SHA that appeared after the first 
   w2.jobs["41#1"] = attemptJobs(R1, 1, { native: STEP });
   await runRed({ gh: w2.gh, incidentOn: true, tools: tools([R2, R1, G]), revertOn: true, readRange: () => [] });
   assert.deepEqual(posts(w2, /rerun-failed-jobs/).map(([, p]) => p), ["/actions/runs/41/rerun-failed-jobs"]);
+});
+
+
+// Recorded first attempts from the public Jobs API. Runner admission and the
+// merge range are synthetic; a second identical failure is a counterfactual
+// replay, since the incident switch has never been enabled. No logs are used.
+for (const [fixture, kind, keys] of [
+  ["perf-build", "culprit", ["perf"]],
+  ["shared-engine-drive", "infrastructure", ["u14-engine-drive:engine-drive"]],
+  ["shared-interrupted", "infrastructure", Object.keys(SHARED_MAC_LEGS)],
+]) {
+  test(`first unattended red replay: ${fixture}`, async () => {
+    const { run, failedJobs } = JSON.parse(fs.readFileSync(new URL(`./fixtures/train-red-${fixture}.json`, import.meta.url)));
+    const { w, range } = seeded();
+    const failures = new Map(failedJobs.map((j) => [j.name, j]));
+    const jobs = (attempt, retry = false) => {
+      const result = attemptJobs(R1, attempt).filter((j) => !/train-(transport|sequences)/.test(j.name));
+      for (const name of ["hosted-mac-checks", "hosted-mac-evidence"]) {
+        const f = failures.get(name);
+        result.push({ id: ++jobId, name, run_attempt: attempt, head_sha: R1, status: "completed",
+          conclusion: f?.conclusion ?? "success", labels: ["macos-15"], runner_name: f?.unstarted ? null : "synthetic-hosted",
+          runner_group_name: f?.unstarted ? null : "GitHub Actions", steps: f?.unstarted ? [] : Object.values(SHARED_MAC_LEGS)
+            .filter((l) => l.job === name).map(({ step }) => ({ name: step, status: f?.unfinished ? "queued" : "completed",
+              conclusion: f?.unfinished ? null : f?.steps.includes(step) ? "failure" : "success" })) });
+      }
+      for (const j of result) {
+        const f = failures.get(j.name);
+        if (f && !j.name.startsWith("hosted-")) {
+          j.conclusion = f.conclusion;
+          j.steps = f.steps.map((name, number) => ({ name, number, conclusion: "failure" }));
+        }
+      }
+      return retry ? result.filter((j) => failures.has(j.name)) : result;
+    };
+    w.jobs = { [`${run}#1`]: jobs(1), [`${run}#2`]: jobs(2, true) };
+    const messages = [];
+    const pass = (revertOn) => runRed({ gh: w.gh, incidentOn: true, revertOn, dryRun: true, tools: tools([R1, G]),
+      readRange: () => range, say: (message) => messages.push(message) });
+    w.runs = [trainRun(run, R1, 1)];
+    assert.equal(await pass(true), null);
+    const reruns = messages.filter((m) => m.wouldRerun);
+    assert.equal(reruns.length, 1);
+    assert.equal(reruns[0].wouldRerun, run);
+    assert.deepEqual(reruns[0].jobs.sort(), [...failures.keys()].sort());
+    assert.deepEqual(reruns[0].kept.sort(), w.jobs[`${run}#1`].filter((j) => j.conclusion === "success").map((j) => j.name).sort());
+    assert.equal(messages.filter((m) => m.wouldWriteIncident).length, 0);
+    for (const revertOn of [false, true]) {
+      messages.length = 0;
+      w.runs = [trainRun(run, R1, 2)];
+      assert.equal(await pass(revertOn), null, "dry-run never hands a plan to the writer");
+      assert.equal(messages.filter((m) => m.wouldRerun).length, 0);
+      const incidents = messages.filter((m) => m.wouldWriteIncident);
+      assert.equal(incidents.length, 1);
+      const { state, revert } = incidents[0];
+      assert.equal(incidents[0].wouldWriteIncident, "create");
+      assert.deepEqual(state.failed.map((f) => f.key).sort(), [...keys].sort());
+      assert.equal(state.attribution.kind, kind);
+      assert.deepEqual(state.attribution.culprit, kind === "culprit" ? { sha: R1, pr: 12 } : null);
+      assert.equal(Boolean(revert), revertOn && kind === "culprit");
+      assert.deepEqual(w.writes, []);
+    }
+    // Even the product replay must lose its revert plan when any merge-range
+    // prerequisite fails. A shared failure remains ineligible in every case.
+    for (const invalidRange of [[], [{ sha: R1, files: null }], [{ sha: R1, files: ["README.md"] }],
+      [{ sha: R1, files: culpritPr.files }, { sha: otherPr.sha, files: otherPr.files }]]) {
+      messages.length = 0;
+      await runRed({ gh: w.gh, incidentOn: true, revertOn: true, dryRun: true, tools: tools([R1, G]),
+        readRange: () => invalidRange, say: (m) => messages.push(m) });
+      assert.equal(messages.find((m) => m.wouldWriteIncident).revert, null);
+      assert.deepEqual(w.writes, []);
+    }
+  });
+}
+
+test("first unattended red: off and unset gate every dry-run and write path", async () => {
+  for (const value of ["off", undefined]) {
+    for (const dryRun of [false, true]) {
+      const { w, range } = seeded();
+      const messages = [];
+      assert.equal(await runRed({ gh: w.gh, incidentOn: value === "on", revertOn: true, dryRun,
+        tools: tools([R1, G]), readRange: () => range, say: (m) => messages.push(m) }), null);
+      assert.equal(w.listCount, 0);
+      assert.deepEqual(w.writes, []);
+      assert.equal(messages.length, 1);
+      assert.ok(messages[0].off);
+    }
+  }
+});
+
+test("first unattended red: named runner isolation cannot authorize a revert", async () => {
+  const setup = "Isolate home, caches and temporary files in this job's runner temp";
+  const { w, range } = seeded({ fail1: { perf: setup }, fail2: { perf: setup } });
+  const messages = [];
+  await runRed({ gh: w.gh, incidentOn: true, revertOn: true, dryRun: true, tools: tools([R1, G]), readRange: () => range, say: (m) => messages.push(m) });
+  const incident = messages.find((m) => m.wouldWriteIncident);
+  assert.equal(incident.state.failed[0].cls, "infrastructure");
+  assert.equal(incident.revert, null);
+  assert.deepEqual(w.writes, []);
+  assert.equal(await runRed({ gh: w.gh, incidentOn: true, revertOn: true, tools: tools([R1, G]), readRange: () => range }), null);
+});
+
+test("first unattended red: revert has its own switch, environment and author token", () => {
+  const workflow = fs.readFileSync(new URL("../../.github/workflows/train-ok.yml", import.meta.url), "utf8");
+  const [red, revert] = workflow.split("\n  red:\n")[1].split("\n  revert:\n");
+  assert.match(revert, /vars\.TRAIN_REVERT == 'on'/);
+  assert.match(revert, /environment: train-revert/);
+  assert.match(revert, /GH_TOKEN: \$\{\{ secrets\.TRAIN_REVERT_TOKEN \}\}/);
+  assert.doesNotMatch(red, /TRAIN_REVERT_TOKEN|environment: train-revert|train\/revert\.mjs/);
+  for (const mutant of [workflow.replace(" && vars.TRAIN_REVERT == 'on' }}", " }}"),
+    workflow.replace("    environment: train-revert\n", ""), workflow.replace("secrets.TRAIN_REVERT_TOKEN }}", "github.token }}")]) {
+    assert.ok(trainOkProblems(mutant).length);
+  }
 });
