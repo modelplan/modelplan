@@ -47,8 +47,6 @@ export interface TEPage {
   render(c: TE, v: PageContext): PageView | undefined;
   onReselect?(): void;
   onLeave?(): void;
-  /** A new delivery arrived from the host. */
-  onDelivery?(now: number): void;
   /** The next instant this page's reading changes by itself; Infinity when it never does. */
   nextDeadline?(c: TE): number;
   clear?(): void;
@@ -73,12 +71,22 @@ export const bar = (value: number, count = 12, needle?: number) =>
   `<span class="te-bar" aria-hidden="true">${Array.from({length: count}, (_, index) =>
     `<i class="${index < Math.round(percent(value) * count / 100) ? 'lit' : ''}${needle === index ? ' needle' : ''}"></i>`).join('')}</span>`;
 
-export const rowBrand = (c: TE, row: QuotaRow) => brand(row.row.vendorKey && Object.hasOwn(brandMarks, row.row.vendorKey) ?
-  row.row.vendorKey : row.row.id, c.local(row.row.name));
+export const brandID = (row: QuotaRow) => row.row.vendorKey && Object.hasOwn(brandMarks, row.row.vendorKey) ? row.row.vendorKey : row.row.id;
+export const rowBrand = (c: TE, row: QuotaRow) => brand(brandID(row), c.local(row.row.name));
+
+/** Q2: when the number on screen was read. Today a time, yesterday the word, earlier the month and day (12/13). Calendar days, not 24 hours. */
+export function readAt(c: TE, observed: number, now: number): string {
+  const day = (at: number) => { const date = new Date(at); return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime(); };
+  const days = Math.round((day(now) - day(observed)) / 86_400_000);
+  if (days <= 0) return c.shortTime(observed);
+  if (days === 1) return c.text('yesterday');
+  const date = new Date(observed);
+  return (date.getMonth() + 1) + '/' + date.getDate();
+}
 
 export function observe(c: TE, row: QuotaRow, now: number): string {
   if (!Number.isFinite(row.observed)) return row.failed ? c.text('cannotRead') : '';
-  if (row.failed) return c.text('failed') + (now - row.observed >= 86_400_000 ? c.text('yesterday') : c.shortTime(row.observed));
+  if (row.failed) return c.text('failed') + readAt(c, row.observed, now);
   if (!row.stale) return '';
   const minutes = (now - row.observed) / 60_000;
   return minutes < 60 ? c.since(minutes) + c.text('ago') : c.text('last') + c.shortTime(row.observed);

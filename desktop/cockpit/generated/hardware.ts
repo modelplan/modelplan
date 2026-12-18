@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/te-hardware/v1/hardware.schema.json. Do not edit.
-// Schema SHA-256: 40041483de049c0b20b6a57ee5f4c19a4da8fee3dfd4677702ec9a46f020fb2d
+// Schema SHA-256: a5ffe609f6e0be039a834bd3877b4c765600e20dc96ca4ff1d194785253613f3
 import type { Schema } from "../src/schema.js";
 
 export type HardwareTier = "L" | "M" | "H" | "XH" | "MAX";
@@ -97,7 +97,12 @@ export interface HardwareFocusChanged {
   readonly partId?: string;
 }
 
-export type HardwareInputEvent = HardwareCommit | HardwareCancel | HardwareKnobStep | HardwareKnobDrag | HardwareKnobScroll | HardwareKnobHold | HardwareKnobPreviewExit | HardwareKnobEndStop | HardwareSlider | HardwareKey | HardwareFocusChanged;
+export interface HardwareLockedKeyHint {
+  readonly kind: "lockedKeyHint";
+  readonly partId: string;
+}
+
+export type HardwareInputEvent = HardwareCommit | HardwareCancel | HardwareKnobStep | HardwareKnobDrag | HardwareKnobScroll | HardwareKnobHold | HardwareKnobPreviewExit | HardwareKnobEndStop | HardwareSlider | HardwareKey | HardwareFocusChanged | HardwareLockedKeyHint;
 
 export interface HardwareFocusExit {
   readonly kind: "focusExit";
@@ -123,10 +128,38 @@ export interface HardwareDisabledPart {
   readonly reason: string;
 }
 
+export interface HardwareLegend {
+  readonly partId: string;
+  readonly text?: string;
+  readonly detail?: string;
+  readonly icon?: string;
+  readonly recommended?: boolean;
+  readonly dimmed?: boolean;
+}
+
 export interface HardwareInput {
   readonly context: string;
   readonly viewRevision: number;
   readonly event: HardwareInputEvent;
+}
+
+export interface HardwareTourRect {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface HardwareTour {
+  readonly step: number;
+  readonly rect: HardwareTourRect;
+  readonly lockReason: string;
+  readonly lockedParts: ReadonlyArray<string>;
+}
+
+export interface HardwareInputLock {
+  readonly reason: string;
+  readonly allowedParts?: ReadonlyArray<string>;
 }
 
 export interface HardwareFrame {
@@ -134,11 +167,15 @@ export interface HardwareFrame {
   readonly viewRevision: number;
   readonly lamps: ReadonlyArray<HardwareLamp>;
   readonly disabled: ReadonlyArray<HardwareDisabledPart>;
+  readonly legends?: ReadonlyArray<HardwareLegend>;
   readonly currentTier?: HardwareTier;
   readonly previewTier?: HardwareTier;
+  readonly recommendedTier?: HardwareTier;
   readonly sliderPosition?: number;
   readonly a11ySummary: string;
   readonly focus?: HardwareFocus;
+  readonly inputLock?: HardwareInputLock;
+  readonly tour?: HardwareTour;
 }
 
 export const definitions: Readonly<Record<string, Schema>> = {
@@ -505,6 +542,23 @@ export const definitions: Readonly<Record<string, Schema>> = {
       }
     }
   },
+  "HardwareLockedKeyHint": {
+    "type": "object",
+    "required": [
+      "kind",
+      "partId"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "kind": {
+        "const": "lockedKeyHint"
+      },
+      "partId": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  },
   "HardwareInputEvent": {
     "oneOf": [
       {
@@ -539,6 +593,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
       },
       {
         "$ref": "#/$defs/HardwareFocusChanged"
+      },
+      {
+        "$ref": "#/$defs/HardwareLockedKeyHint"
       }
     ]
   },
@@ -628,6 +685,43 @@ export const definitions: Readonly<Record<string, Schema>> = {
       }
     }
   },
+  "HardwareLegend": {
+    "type": "object",
+    "required": [
+      "partId"
+    ],
+    "additionalProperties": false,
+    "description": "What is printed on one part, in the app language. A part without an entry is blank.",
+    "properties": {
+      "partId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "text": {
+        "type": "string",
+        "minLength": 1,
+        "description": "The main words. A line feed is where the page breaks a model name."
+      },
+      "detail": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Model key: its tier, or a dash when it is not known. More key: the count. Subscription key: the initials of a brand without artwork."
+      },
+      "icon": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Subscription key: antigravity, claude, copilot, cursor, deepseek, gemini, kimi, minimax, openai, opencode, qwen or zai. Other keys: alert, close, models, next, quota, usage or where."
+      },
+      "recommended": {
+        "type": "boolean",
+        "description": "The star stands before the detail."
+      },
+      "dimmed": {
+        "type": "boolean",
+        "description": "The brand of an exhausted subscription, or the number of an empty slot, is faded."
+      }
+    }
+  },
   "HardwareInput": {
     "type": "object",
     "required": [
@@ -648,6 +742,89 @@ export const definitions: Readonly<Record<string, Schema>> = {
       },
       "event": {
         "$ref": "#/$defs/HardwareInputEvent"
+      }
+    }
+  },
+  "HardwareTourRect": {
+    "type": "object",
+    "required": [
+      "x",
+      "y",
+      "width",
+      "height"
+    ],
+    "additionalProperties": false,
+    "description": "Highlight in deck points, measured from the upper-left of the hull.",
+    "properties": {
+      "x": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "y": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "width": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "height": {
+        "type": "integer",
+        "minimum": 1
+      }
+    }
+  },
+  "HardwareTour": {
+    "type": "object",
+    "required": [
+      "step",
+      "rect",
+      "lockReason",
+      "lockedParts"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "step": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 5,
+        "description": "One-based tour step."
+      },
+      "rect": {
+        "$ref": "#/$defs/HardwareTourRect"
+      },
+      "lockReason": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Localized explanation for controls locked during this step."
+      },
+      "lockedParts": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": "Part IDs locked during this step."
+      }
+    }
+  },
+  "HardwareInputLock": {
+    "type": "object",
+    "required": [
+      "reason"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "reason": {
+        "type": "string",
+        "minLength": 1
+      },
+      "allowedParts": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1
+        }
       }
     }
   },
@@ -683,11 +860,21 @@ export const definitions: Readonly<Record<string, Schema>> = {
           "$ref": "#/$defs/HardwareDisabledPart"
         }
       },
+      "legends": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/HardwareLegend"
+        }
+      },
       "currentTier": {
         "$ref": "#/$defs/HardwareTier"
       },
       "previewTier": {
         "$ref": "#/$defs/HardwareTier"
+      },
+      "recommendedTier": {
+        "$ref": "#/$defs/HardwareTier",
+        "description": "Where the star stands on the knob's scale."
       },
       "sliderPosition": {
         "type": "integer",
@@ -700,6 +887,14 @@ export const definitions: Readonly<Record<string, Schema>> = {
       },
       "focus": {
         "$ref": "#/$defs/HardwareFocus"
+      },
+      "inputLock": {
+        "$ref": "#/$defs/HardwareInputLock",
+        "description": "The page overlay owns input; only allowedParts can still handle hull actions."
+      },
+      "tour": {
+        "$ref": "#/$defs/HardwareTour",
+        "description": "Present while the tour is open. Disabled parts still describe the underlying controls."
       }
     }
   }

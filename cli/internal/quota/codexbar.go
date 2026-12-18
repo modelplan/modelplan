@@ -376,9 +376,12 @@ func untar(archive []byte, dir string) error {
 // ---- The cached reading.
 
 type codexbarEntry struct {
+	expiredQuotaReading bool // typed cache projection only
+
 	// In memory only (ZCode sign-in route): the generation of the account the read opened, and
 	// whether that was another account than the read was admitted for (macrev2-1284-5).
 	zcodeGeneration string
+	zcodeAccount    string // D632: the keyed account stamp the sign-in read resolved; never stored
 	zcodeMismatch   bool
 
 	Admission *consent.CaptureStamp `json:"admission,omitempty"`
@@ -496,41 +499,68 @@ func RefreshCodexBar(ctx context.Context, p Paths, bin string, now time.Time) er
 	if len(enabled) == 0 {
 		return errors.New("no CodexBar provider enabled")
 	}
-	if bin == "" {
-		return consent.Publish(state.Fence(), func() error {
-			return saveCodexBar(p.Cache, &codexbarSnap{SchemaVersion: 1, ObservedAt: now.UTC(), Status: "error", Error: "runtime_missing"})
-		})
-	}
 	unlock, ok := lockFile(filepath.Join(p.Cache, "observed", "codexbar.lock"), now, time.Duration(len(enabled)+1)*codexbarTimeout)
 	if !ok {
 		return errors.New("another refresh is running")
 	}
 	defer unlock()
+	prior := map[string]codexbarEntry{}
+	if previous := loadCodexBar(p.Cache); previous != nil {
+		for _, entry := range previous.Providers {
+			prior[entry.Provider] = entry
+		}
+	}
 	home, _ := os.UserHomeDir()
-	s := &codexbarSnap{SchemaVersion: 1, ObservedAt: now.UTC(), Status: "ok", Providers: []codexbarEntry{}}
+	s := &codexbarSnap{SchemaVersion: 1, ObservedAt: now.UTC(), Status: "ok"}
+	if bin == "" {
+		s.Status, s.Error = "error", "runtime_missing"
+	}
 	for _, prov := range enabled {
 		if !consent.CurrentFence(state.Fence()) {
 			return errors.New("consent changed; refresh stopped")
 		}
-		access := "standard"
-		if ss, err := Selections(p); err == nil {
-			for _, x := range ss {
-				if x.Provider == prov {
-					access = x.AccessClass
+		e := codexbarEntry{Provider: prov, Status: "error", ErrorCode: "runtime_missing", Error: "runtime_missing", ObservedAt: now.UTC()}
+		if bin != "" {
+			access := "standard"
+			if ss, err := Selections(p); err == nil {
+				for _, x := range ss {
+					if x.Provider == prov {
+						access = x.AccessClass
+					}
 				}
 			}
-		}
-		out, err := runCodexBarGeneration(ctx, bin, prov, access, state.Fence())
-		e := parseCodexBar(out, prov, home, now)
-		if e.Status == "ok" {
-			e.Admission = state.CaptureStamp(state.ScopeFor(prov, consent.Bridge))
+			out, err := runCodexBarGeneration(ctx, bin, prov, access, state.Fence())
+			e = parseCodexBar(out, prov, home, now)
+			if err != nil && (e.Status != "error" || len(bytes.TrimSpace(out)) == 0) {
+				code := errorCode(err)
+				e = codexbarEntry{Provider: prov, Status: "error", ErrorCode: code, Error: code, ObservedAt: now.UTC()}
+			}
 		}
 		if e.identity != "" && !IdentityOff() {
 			e.SubscriptionRef = assignSubscription(p.Cache, "codexbar:"+prov, e.identity, now)
 		}
-		if e.Status == "error" && e.Error == "" && err != nil {
-			e.ErrorCode = errorCode(err)
-			e.Error = e.ErrorCode
+		if e.Status == "ok" && len(e.Windows) != 0 {
+			e.Admission = state.CaptureStamp(state.ScopeFor(prov, consent.Bridge))
+		} else {
+			old := prior[prov]
+			accountChanged := e.identity != "" && !IdentityOff() &&
+				(e.SubscriptionRef == "" || e.SubscriptionRef != old.SubscriptionRef)
+			// A missing bridge binary confirms nothing about the provider's account.
+			// Empty and estimated replies are measurements the bridge cannot use.
+			code := e.ErrorCode
+			if code == "runtime_missing" || e.Status != "error" {
+				code = "other"
+			}
+			// With identity references off no account key is kept (SubscriptionRef stays empty), so nothing
+			// proves the earlier windows belong to the account the helper answers for now: withhold them.
+			if !IdentityOff() && !accountChanged && readingSurvivesFailure(code) && len(old.Windows) != 0 &&
+				captureAllowed(p, prov, old.Admission, true) {
+				if e.Status == "ok" {
+					e.Status, e.ErrorCode, e.Error = "error", "parse_error", "no usable quota windows"
+				}
+				e.Admission, e.ObservedAt, e.Windows = old.Admission, old.ObservedAt, old.Windows
+				e.Plan, e.SubscriptionRef = old.Plan, old.SubscriptionRef
+			}
 		}
 		s.Providers = append(s.Providers, e)
 	}
@@ -595,7 +625,7 @@ func runCodexBarGeneration(ctx context.Context, bin, provider, class string, fen
 	cmd.Stdout = &limited{w: &out, n: codexbarMaxOut}
 	err = toolcli.Run(cmd)
 	if ctx.Err() != nil {
-		return out.Bytes(), errors.New("timed out")
+		return nil, codeError("timeout", "timed out")
 	}
 	return out.Bytes(), err
 }
@@ -661,7 +691,7 @@ func parseCodexBar(out []byte, provider, home string, now time.Time) codexbarEnt
 	e := codexbarEntry{Provider: provider, Status: "error", ObservedAt: now.UTC()}
 	var ps []cbPayload
 	if err := json.Unmarshal(bytes.TrimSpace(out), &ps); err != nil {
-		e.Error = "unreadable CodexBar output"
+		e.ErrorCode, e.Error = "parse_error", "unreadable CodexBar output"
 		return e
 	}
 	var p *cbPayload
@@ -672,16 +702,31 @@ func parseCodexBar(out []byte, provider, home string, now time.Time) codexbarEnt
 		}
 	}
 	if p == nil {
-		e.Error = "CodexBar returned no " + provider + " record"
+		e.ErrorCode, e.Error = "parse_error", "CodexBar returned no "+provider+" record"
 		return e
 	}
 	e.Source = oneOf(p.Source, "auto", "api", "web", "cli", "oauth", "local")
+	if p.Usage != nil {
+		if id := p.Usage.Identity; id != nil {
+			e.identity = id.AccountID
+			if e.identity == "" {
+				e.identity = strings.ToLower(id.AccountEmail)
+			}
+		}
+	}
 	if p.Error != nil || p.Usage == nil {
-		e.Error = "no usage"
+		e.ErrorCode, e.Error = "parse_error", "no usage"
 		if p.Error != nil {
 			// CodexBar v0.81.0 CLIExitCode/CLIHelpers.mapError expose process
 			// categories, not HTTP statuses or provider business codes.
 			switch p.Error.Code {
+			case 1:
+				e.ErrorCode = "other"
+				// This exact Kiro error is emitted for an explicit logged-out result.
+				if provider == "kiro" && p.Error.Kind == "provider" &&
+					p.Error.Message == "Not logged in to Kiro. Run 'kiro-cli login' first." {
+					e.ErrorCode = "not_signed_in"
+				}
 			case 2:
 				e.ErrorCode = "runtime_missing"
 			case 3:
@@ -703,12 +748,6 @@ func parseCodexBar(out []byte, provider, home string, now time.Time) codexbarEnt
 		// e.g. OpenCode Go from local history against fixed denominators: not the account's quota.
 		e.Status = "estimated"
 		return e
-	}
-	if id := u.Identity; id != nil {
-		e.identity = id.AccountID
-		if e.identity == "" {
-			e.identity = strings.ToLower(id.AccountEmail)
-		}
 	}
 	if m := label(u.LoginMethod); m != "" && !strings.Contains(m, "@") {
 		e.Plan = m
@@ -797,7 +836,7 @@ func applyCodexBar(r *Report, p Paths, now time.Time) {
 	}
 	s := loadCodexBar(p.Cache)
 	by := map[string]codexbarEntry{}
-	if s != nil && s.Status == "ok" {
+	if s != nil {
 		for _, e := range s.Providers {
 			by[e.Provider] = e
 		}
@@ -805,9 +844,11 @@ func applyCodexBar(r *Report, p Paths, now time.Time) {
 	for _, prov := range enabled {
 		st := SourceStatus{Source: "codexbar:" + prov}
 		e, ok := by[prov]
-		if ok && e.Status == "ok" && !captureAllowed(p, prov, e.Admission, true) {
+		if ok && len(e.Windows) != 0 && !captureAllowed(p, prov, e.Admission, true) {
 			ok = false
 		}
+		expired := ok && e.Status == "ok" && !e.ObservedAt.After(now) &&
+			expiredQuotaWindows(e.Windows, e.ObservedAt, now, "", true)
 		if ok {
 			e.Windows = visibleQuotaWindows(e.Windows, e.ObservedAt, now)
 		}
@@ -828,7 +869,14 @@ func applyCodexBar(r *Report, p Paths, now time.Time) {
 			st.Status, st.Reason = "empty", "no usage windows"
 		default:
 			st.Status = "ok"
-			r.Accounts = append(r.Accounts, Account{Source: st.Source, Plan: e.Plan, ObservedAt: e.ObservedAt, Windows: append([]Window(nil), e.Windows...), Via: "codexbar", Subscription: e.binding("codexbar")})
+		}
+		account := Account{Source: st.Source, Plan: e.Plan, ObservedAt: e.ObservedAt,
+			Windows: e.Windows, Via: "codexbar", Subscription: e.binding("codexbar"), retained: e.Status != "ok",
+			expiredQuotaReading: expired}
+		if ok && len(e.Windows) != 0 && !e.ObservedAt.After(now.Add(5*time.Minute)) {
+			r.Accounts = append(r.Accounts, account)
+		} else if expired && s.Status == "ok" {
+			r.expiredAccounts = append(r.expiredAccounts, account)
 		}
 		r.Sources = append(r.Sources, st)
 	}

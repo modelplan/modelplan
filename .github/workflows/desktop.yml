@@ -251,17 +251,48 @@ jobs:
 
   native-partition:
     needs: [queue-scope, pr-ref]
-    if: ${{ !cancelled() && (!inputs.pr || needs.pr-ref.result == 'success') && !inputs.mac_ci_probe && !inputs.perf && github.event_name != 'schedule' && (github.event_name != 'merge_group' || needs.queue-scope.outputs.run == 'true') }}
+    if: ${{ !cancelled() && (!inputs.pr || needs.pr-ref.result == 'success') && !inputs.mac_ci_probe && !inputs.perf && (github.event_name != 'merge_group' || needs.queue-scope.outputs.run == 'true') }}
     # Static rules for the GUI/headless split of the native XCTest suite, on Linux, before any Mac
     # job: a class may run on the ordinary Mac runner only if its source uses no window server.
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.pr && needs.pr-ref.outputs.sha || '' }}
       - run: python3 -m unittest discover -s desktop/native/tools/ci -p 'test_*.py' -v
       - run: python3 desktop/native/tools/ci/native_test_partition.py check
+
+      # WP-17 and Stability step S2 use this existing Linux job on the desktop nightly.
+      - uses: actions/setup-go@v5
+        if: github.event_name == 'schedule'
+        with:
+          go-version-file: cli/go.mod
+          cache-dependency-path: cli/go.sum
+      - name: Check the Linux reader and engine budgets
+        if: github.event_name == 'schedule'
+        timeout-minutes: 12
+        env:
+          MODELPLAN_READER_PERF_OUT: ${{ runner.temp }}/wp17-reader/scheduler.json
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/wp17-reader"
+          mkdir -p "$output"
+          (
+            cd cli
+            go build -o "$output/modelplan" ./cmd/modelplan
+            go test -count=1 -run '^TestReaderPerformance$' ./internal/appserver
+          )
+          python3 -B desktop/native/tools/perf/reader_perf.py --dir "$output" \
+            --engine "$output/modelplan" --scheduler "$MODELPLAN_READER_PERF_OUT" \
+            --meta "sha=$GITHUB_SHA" "run=$GITHUB_RUN_ID" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && github.event_name == 'schedule' }}
+        with:
+          name: wp17-linux-reader-${{ github.sha }}
+          path: ${{ runner.temp }}/wp17-reader/reader-perf-summary.json
+          if-no-files-found: ignore
+          retention-days: 14
 
   cockpit-pins:
     needs: [queue-scope, pr-ref]
@@ -328,10 +359,17 @@ jobs:
           set -o pipefail
           test=testD695F01MarkClickRendersAQuotaRowAndThePagerFromTheEngineReply
           log="$RUNNER_TEMP/te-glance.log"
+          # A missing resource bundle must be a fallback, not a crash; no other job tests this package.
+          swift test --package-path desktop/shared/swift-resources --scratch-path "$RUNNER_TEMP/resource-lookup-build" --jobs 2
           swift test --package-path desktop/native/ModelPlanAppIntegration --scratch-path "$RUNNER_TEMP/cockpit-spi-build" --jobs 2 \
-            -Xswiftc -DMODELPLAN_TEST_ONLY_SPI --filter "TEGlanceMountTests/$test" 2>&1 | tee "$log"
+            -Xswiftc -DMODELPLAN_TEST_ONLY_SPI --filter "(TEGlanceMountTests/$test|NativeDeckMountTests)" 2>&1 | tee "$log"
           grep -Fq "Test Case '-[ModelPlanAppIntegrationTests.TEGlanceMountTests $test]' passed" "$log" \
             || { echo "::error::TEGlanceMountTests/$test did not run and pass"; exit 1; }
+          grep -Fq "Test Case '-[ModelPlanAppIntegrationTests.NativeDeckMountTests testLCDEnvelopeExcludesKeysAndSeams]' passed" "$log" \
+            || { echo "::error::NativeDeckMountTests did not run and pass"; exit 1; }
+          # The brand-edge check skips without the official bundle (the native partition allows that skip on the GUI leg), so it must run and pass here.
+          grep -Fq "Test Case '-[ModelPlanAppIntegrationTests.NativeDeckMountTests testBrandEdgesHavePartialCoverageAtBothBackingScales]' passed" "$log" \
+            || { echo "::error::NativeDeckMountTests/testBrandEdgesHavePartialCoverageAtBothBackingScales did not run and pass"; exit 1; }
 
   app-smoke:
     permissions:
@@ -526,16 +564,16 @@ jobs:
             echo "::notice title=D481 PR GUI absent classes::$(jq -r .absentRecord <<<"$sel")"
           elif [ "$EVENT" = schedule ]; then
             # Another nightly at the same commit is still queued or running, or one already passed its GUI leg there:
-            # do not take the GUI Mac for the same commit twice. A green run counts only when its GUI leg ran and
-            # passed (native, or the hosted pair native-hosted + native-owner-gui), not a run that skipped its GUI
-            # legs because it saw another nightly (macrevb-866-1). Any unreadable answer runs the nightly.
+            # do not take the GUI Mac for the same commit twice. Check the GUI jobs of completed runs
+            # (native, or the hosted pair native-hosted + native-owner-gui), since the Linux budget
+            # job can fail independently. Skipped or unreadable GUI jobs do not count.
             runs="repos/$REPO/actions/workflows/desktop.yml/runs?event=schedule&head_sha=$GITHUB_SHA&per_page=50"
             active=$(gh api "$runs" --jq '[.workflow_runs[] | select((.id | tostring) != env.GITHUB_RUN_ID)
               | select(.status != "completed")] | length') || active=0
-            green=$(gh api "$runs" --jq '.workflow_runs[] | select((.id | tostring) != env.GITHUB_RUN_ID)
-              | select(.conclusion == "success") | .id') || green=
+            finished=$(gh api "$runs" --jq '.workflow_runs[] | select((.id | tostring) != env.GITHUB_RUN_ID)
+              | select(.status == "completed") | .id') || finished=
             passed=
-            for id in $green; do
+            for id in $finished; do
               [[ $id =~ ^[0-9]+$ ]] || continue
               ok=$(gh api "repos/$REPO/actions/runs/$id/jobs?per_page=100" --jq '[.jobs[] | select(.conclusion == "success") | .name] as $ok
                 | if any($ok[]; test("^native \\([^)]*\\) / native \\("))

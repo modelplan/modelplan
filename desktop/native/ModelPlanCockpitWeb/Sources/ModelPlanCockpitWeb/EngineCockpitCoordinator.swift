@@ -30,6 +30,12 @@ import ModelPlanWire
   var cockpitFrame: CGRect? { get }
   /// D695 (D204 facts): the user can see the window: shown, on screen, active Space, not minimised or fully covered.
   var isVisibleToUser: Bool { get }
+  /// macrevb-1742-1: a close has started (its animation runs) and has not been undone by a re-open. The window is then
+  /// not visible to the user, but the Deck is not "still opening" either.
+  var isClosing: Bool { get }
+  /// D695: `open()` now takes the running user close back and keeps this page. False with no close, and once the page is
+  /// being disposed of.
+  var closeCanBeUndone: Bool { get }
   /// D695: flash the window's edge (the Deck is already visible where the user asked for it).
   func flashEdge()
   /// b9-owner-81: the cockpit is the key window of the active app, i.e. in front of the user. False for a covered one.
@@ -82,11 +88,13 @@ import ModelPlanWire
   func discard()
   /// b8-owner-63: the engine is slow to answer this page's read (a busy Mac). The page says so in its waiting line; no alert.
   func setEngineBusy(_ busy: Bool)
+  func setReadersOffText(_ text: [String: String]?)
   /// #1756: open this tool's consent disclosure (Glance handed it to the Deck). False while the page cannot take it yet.
   func reviewConsent(_ tool: String) -> Bool
 }
 public extension CockpitPageSurface {
   func setEngineBusy(_ busy: Bool) {}
+  func setReadersOffText(_ text: [String: String]?) {}
   func reviewConsent(_ tool: String) -> Bool { false }
   var onFrozenClose: (() -> Void)? { get { nil } set {} }
   var onShown: (() -> Void)? { get { nil } set {} }
@@ -100,6 +108,8 @@ public extension CockpitPageSurface {
   func refreshTourAnchors() {}
   var cockpitFrame: CGRect? { nil }
   var isVisibleToUser: Bool { true }
+  var isClosing: Bool { false }
+  var closeCanBeUndone: Bool { false }
   func flashEdge() {}
   var isInFront: Bool { true }
   var entersWithRack: Bool { false }
@@ -195,6 +205,10 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   public var seenIDs: [String]? {
     didSet { if seenIDs != oldValue, let seenIDs { page?.setSeen(seenIDs); glancePage?.setSeen(seenIDs) } }
   }
+  /// The engine’s accepted rows summary for the Deck when tool readers are off.
+  public var readersOffText: [String: String]? {
+    didSet { if readersOffText != oldValue { page?.setReadersOffText(readersOffText) } }
+  }
   /// b8-owner-55 (D549): the engine's detection list for the empty state; handed to every page and re-sent when it changes.
   /// Nil (no consent facts yet) sends nothing.
   public var detectedTools: [CockpitDetectedTool]? {
@@ -235,7 +249,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     indexedGlanceScope = indexed ? handoff : nil
     selectedScope = key
     if !indexed || deckReplyID == handoff?.replyID { page?.selectScopeFromApp(key) }
-    glancePage?.updateScope(key)
+    glancePage?.updateScope("all") // D879: the Glance always shows every subscription; the Deck's selection never reaches it
     scopeMemory?.save(Self.persistable(key) ? key : nil)
   }
   /// One reading for a running plugin, to the current page only.
@@ -383,7 +397,6 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     #endif
   }
   public var onIntent: ((CockpitIntent) -> Void)?
-  public var onTEReminderUnread: ((Bool) -> Void)?
   public var onUnavailable: ((CockpitUnavailableReason) -> Void)?
   public var onClosed: (() -> Void)?
   public var onOpened: (() -> Void)?
@@ -393,6 +406,9 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   /// Recovery contract: the presented page acknowledged a rendered display. Unlike `onDisplayed` (a reply handed to
   /// the page), this is verified data on screen; the console's rebuild budget counts health from it.
   public var onRenderVerified: (() -> Void)?
+  /// The engine answered that no tool may be read now (readers off, or nothing allowed yet). The presented page stays open
+  /// with its own empty state: a wait for the engine is over and nothing is unavailable.
+  public var onNothingAllowed: (() -> Void)?
   /// Recovery step 4: the presented page has shown verified data since it opened (or since the last privacy clear).
   /// While it has, a failed query or a feature failure keeps the page and its last data, and the read is retried with a
   /// backoff instead of announcing an unavailable cockpit.
@@ -453,6 +469,10 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   public var cockpitFrame: CGRect? { presented ? page?.cockpitFrame : nil }
   /// D695: the presented page's window can be seen by the user.
   public var isVisibleToUser: Bool { presented ? page?.isVisibleToUser ?? false : false }
+  /// macrevb-1742-1: the presented page is closing.
+  public var isClosing: Bool { presented ? page?.isClosing ?? false : false }
+  /// D695: `open()` would keep the presented page although its close runs.
+  public var closeCanBeUndone: Bool { presented && client != nil && delivery != nil && page?.closeCanBeUndone == true }
   /// D695: the presented page's edge flash.
   public func flashEdge() { if presented { page?.flashEdge() } }
   /// b9-owner-81: whether the shown cockpit is in front of the user (key window of the active app).
@@ -467,6 +487,23 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   /// What the Glance page asks the app for (its three entry actions, Alerts' retry and Settings keys).
   public var onGlanceIntent: ((CockpitIntent) -> Void)?
   public private(set) var glancePage: (any CockpitGlancePage)?
+  /// The theme the Glance page shows. The app answers with its plate's finish (black is night, silver is day), so the
+  /// plate and the page cannot disagree; nil leaves the Deck's theme. Read at every send to the Glance page.
+  public var glanceTheme: (@MainActor () -> CockpitAppearance.Theme)?
+  /// The theme the Glance page was last handed (nil: none yet, or no `glanceTheme`).
+  private var glanceThemeSent: CockpitAppearance.Theme?
+  private func glanceAppearance(_ appearance: CockpitAppearance) -> CockpitAppearance {
+    guard let glanceTheme else { glanceThemeSent = nil; return appearance }
+    let theme = glanceTheme()
+    glanceThemeSent = theme
+    return appearance.withTheme(theme)
+  }
+  /// The plate's finish can change with no settings change (macOS switched light or dark, or Glance was hidden when it
+  /// did): the page is sent its appearance again, only when its theme is not the one it was last handed.
+  public func refreshGlanceTheme() {
+    guard let page = glancePage, let lastAppearance, let glanceTheme, glanceTheme() != glanceThemeSent else { return }
+    page.updateAppearance(glanceAppearance(lastAppearance))
+  }
   /// True from `showGlance` until `hideGlance`.
   public private(set) var glancePresented = false
   private var glanceGeneration: UUID?
@@ -489,8 +526,8 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
       let context = try? Self.bridgeContext(delivery), let page = try? makeGlancePage(context) else { return }
     let generation = UUID()
     glanceGeneration = generation
-    if let lastAppearance { page.updateAppearance(lastAppearance) }
-    page.updateScope(selectedScope)
+    if let lastAppearance { page.updateAppearance(glanceAppearance(lastAppearance)) } else { glanceThemeSent = nil }
+    page.updateScope("all")
     page.updateRange(selectedRange)
     page.setNews(newsItems)
     page.setSeen(seenIDs ?? [])
@@ -546,6 +583,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     glanceOffersDeck = offersDeck
     glanceDrawn = drawn
     if let page = glancePage {
+      refreshGlanceTheme()
       page.present(true, offersDeck: offersDeck)
       if page.queryTicket != nil { glanceReady() }
     } else {
@@ -581,12 +619,12 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     }
     glanceReplyID = reply.id
     page.display(reply.data, ticket: ticket)
-    page.updateScope(selectedScope)
+    page.updateScope("all")
     return true
   }
   private func receiveGlanceIntent(_ intent: CockpitIntent) {
     switch intent {
-    case .scopeSelect, .cautionAck, .pinnedModels, .rangeSelect, .newsLook, .teReminderUnread: receiveIntent(intent)
+    case .scopeSelect, .cautionAck, .pinnedModels, .rangeSelect, .newsLook, .unreadAck: receiveIntent(intent)
     case .glanceOpenMember(let key):
       guard glancePresented, let delivery, key != "all", !hiddenMembers.contains(key) else { return }
       if let reply = lastReply, reply.id == glanceReplyID, reply.delivery == delivery, CockpitMemberScopes.keys(reply.data).contains(key) {
@@ -702,6 +740,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   private func makeWiredPage(_ context: CockpitEngineContext) throws -> any CockpitPageSurface {
     let newPage = try makePage(context)
     newPage.setNews(newsItems)
+    newPage.setReadersOffText(readersOffText)
     if let seenIDs { newPage.setSeen(seenIDs) }
     else if lastAppearance?.skin.usesTE == true { newPage.setSeen([]) }
     if let detectedTools { newPage.setDetected(detectedTools); newPage.setDetectedIdle(detectedIdle) }
@@ -859,9 +898,37 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     // D124 (macrev2-1104-6): sampling stops when the clear starts (the page is hidden at once), not when its receipt
     // arrives; the page's own [] report carries the old view revision and is refused.
     reportPluginsRunning([])
+    deckReplyID = nil // the page shows no reply from here on
     await page.clearPrivateViews(adopting: context)
     if hidden { releasingWarmPage = false }
   }
+  /// Go's decision that no tool is allowed (`consent_rejected` on `cockpit/query` only) is an answer, not a failure: no
+  /// notice and no timed retry. A grant moves the generation and a row change asks again, so the open page fills by itself.
+  /// The set can also empty at one generation, without a clear event: then what the pages still show is cleared here.
+  private func showNothingAllowed() async {
+    requestTicket = nil // nothing may be admitted for this request any more
+    cancelReadRetry(); readRetryAttempt = 0
+    lastReply = nil; presentedPageRendered = false; scopeMembers.removeAll()
+    engineRestarting = false; endBusy()
+    if presented { CockpitFailureLog.record("cockpit-read nothing-allowed"); onNothingAllowed?() }
+    guard deckReplyID != nil || glanceReplyID != nil, let delivery, let context = try? Self.bridgeContext(delivery) else { return }
+    let clear = Task { @MainActor [weak self] in
+      guard let self else { return }
+      if let page = self.page, self.deckReplyID != nil {
+        await self.clearKeepingWarmCount(page, adopting: context); page.updateScope(self.selectedScope)
+      }
+      if let glance = self.glancePage, self.glanceReplyID != nil {
+        self.glanceReplyID = nil
+        await glance.clearPrivateViews(adopting: context); glance.updateScope("all")
+      }
+    }
+    emptying = clear
+    await clear.value
+    if emptying == clear { emptying = nil }
+  }
+  /// The clear above while it waits for a receipt. A consent or session clear waits for it: a page asked to clear twice at
+  /// once is disposed.
+  private var emptying: Task<Void, Never>?
   /// Discards the hidden page, never a shown one. A released page is not counted as a failure.
   public func releaseWarmPage() {
     prewarmTask?.cancel(); prewarmTask = nil
@@ -899,8 +966,11 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     if case .pluginsEdit(let state) = intent { onPluginsEdit?(state); return }
     if case .newsLook(let events) = intent { if (1...64).contains(events.count) { onNewsLook?(events) }; return }
     if case .pluginClose(let id) = intent { if CockpitPluginWire.validID(id) { onPluginClose?(id) }; return }
-    if case .teReminderUnread(let unread) = intent {
-      onTEReminderUnread?(unread); return
+    if case .unreadAck(let ids) = intent {
+      guard let client, let delivery, let params = try? WireUnreadAcknowledgeParams(ids: ids) else { return }
+      // A lost request can be tried again by the user. Rows from Go drive both lamps.
+      Task { _ = try? await client.acknowledgeUnread(params, in: delivery, timeout: nil) }
+      return
     }
     if case .cautionAck(let ids)=intent {
       guard CockpitCautionIdentities.valid(ids) else { return }
@@ -913,7 +983,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     if case .scopeSelect(let key)=intent {
       guard delivery != nil,scopeMembers.contains(key), !hiddenMembers.contains(key) else { return }
       indexedGlanceScope = nil
-      selectedScope=key; page?.updateScope(key); glancePage?.updateScope(key)
+      selectedScope=key; page?.updateScope(key); glancePage?.updateScope("all")
       scopeMemory?.save(Self.persistable(key) ? key : nil); return
     }
     if case .rangeSelect(let value)=intent {
@@ -931,7 +1001,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     if let old = lastAppearance, old.skin.usesTE != appearance.skin.usesTE { close() }
     lastAppearance = appearance
     page?.updateAppearance(appearance)
-    glancePage?.updateAppearance(appearance)
+    if let glance = glancePage { glance.updateAppearance(glanceAppearance(appearance)) }
   }
   /// WP-22 (macrevb-1062-3): the enlarged field's selection reaches the cockpit page (HUD, faders, porthole).
   public func selectModel(_ id: String?) { page?.selectModel(id) }
@@ -944,6 +1014,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   /// User close retains the page until its normal transition completes.
   /// Privacy/shutdown continue to use close() for immediate disposal.
   public func requestClose() {
+    pendingOpen = false
     guard presented else { return }
     cancelQuery(); page?.requestClose()
   }
@@ -989,6 +1060,8 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
       catch EngineClientError.featureDecode(.cockpit) {
         // ProcessEngineClient pairs this completion with the ordered feature
         // event. That event alone owns the notice, in either scheduling order.
+      } catch EngineClientError.rpc(let code, _) where code == WireErrorCode.consentRejected {
+        if let self, self.requestToken == token { await self.showNothingAllowed() }
       } catch {
         // A query for a hidden page that fails shows nothing; the open asks again.
         if let self, self.requestToken == token, self.presented {
@@ -1027,10 +1100,11 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     if let previous = delivery, previous.sessionID != next.sessionID || previous.floor != next.floor { selectedScope="all" }
     scopeMembers.removeAll()
     delivery = next
+    await emptying?.value
     do {
       let context = try Self.bridgeContext(next)
       if let page { await clearKeepingWarmCount(page, adopting: context); page.updateScope(selectedScope) }
-      if let glance = glancePage { await glance.clearPrivateViews(adopting: context); glance.updateScope(selectedScope) }
+      if let glance = glancePage { glanceReplyID = nil; await glance.clearPrivateViews(adopting: context); glance.updateScope("all") }
       refresh()
       if pendingOpen { pendingOpen = false; open() }
       schedulePrewarm()
@@ -1058,6 +1132,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
       // store change forgets the saved scope; an engine stop (the app quitting) keeps it.
       if invalidation.previous == nil {
         delivery = nil; scopeMembers.removeAll()
+        await emptying?.value
         // A prewarmed page cleared here is not a failure of that page (CKP-SHELL-20).
         if let page { await clearKeepingWarmCount(page, adopting: nil); page.updateScope(selectedScope) }
         await clearGlance()
@@ -1065,6 +1140,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
       }
       if invalidation.reason == .generationAdvanced || invalidation.reason == .epochChanged { scopeMemory?.save(nil); cautionMemory?.save([]); ackedCautions = [] }
       delivery = nil; selectedScope="all"; scopeMembers.removeAll()
+      await emptying?.value
       // Do not adopt a guessed session from nextFloor. The subsequent
       // admitted context event supplies the complete authoritative identity.
       if let page { await clearKeepingWarmCount(page, adopting: nil); page.updateScope("all") }

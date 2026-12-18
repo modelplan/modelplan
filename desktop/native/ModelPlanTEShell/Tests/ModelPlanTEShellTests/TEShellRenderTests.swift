@@ -53,6 +53,29 @@ final class TEShellRenderTests: XCTestCase {
     }
   }
 
+  /// A decodable scene that lacks geometry is refused: TEShellUniforms.pack zero-fills a missing uniform, which would
+  /// mount a deck whose plate has zero device size and leave the hull undrawn.
+  func testCheckDrawableRefusesAnIncompleteScene() throws {
+    for theme in TEShellScene.themes {
+      let s = try TEShellScene.bundled(theme)
+      XCTAssertNoThrow(try s.checkDrawable(), theme)
+      for name in TEShellUniforms.layout.keys where !TEShellUniforms.unset.contains(name) {
+        var uniforms = s.uniforms
+        XCTAssertNotNil(uniforms.removeValue(forKey: name), "\(theme) sets \(name)")
+        let incomplete = TEShellScene(theme: s.theme, source: s.source, browser: s.browser, size: s.size, pixels: s.pixels,
+                                      dpr: s.dpr, uniforms: uniforms, params: s.params)
+        XCTAssertThrowsError(try incomplete.checkDrawable(), "\(theme) without \(name)")
+      }
+      let invalid: [String: [Double]] = ["uDevice": [0, 528], "uRecK": [0], "uDpr": [1e-100], "uOrigin": [64]]
+      for (name, values) in invalid {
+        var flat = s.uniforms
+        flat[name] = values
+        XCTAssertThrowsError(try TEShellScene(theme: s.theme, source: s.source, browser: s.browser, size: s.size, pixels: s.pixels,
+                                              dpr: s.dpr, uniforms: flat, params: s.params).checkDrawable(), "\(theme) \(name) \(values)")
+      }
+    }
+  }
+
   func testD822RendersStaticShellAtPrototypeSize() throws {
     let r = try renderer()
     var stats: [String] = []

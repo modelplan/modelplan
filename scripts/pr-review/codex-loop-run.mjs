@@ -24,7 +24,7 @@ export async function readSnapshot({ gh, repo, n, log = () => {} }) {
   try {
     const [o, r] = String(repo).split("/");
     const t = (await gh.graphql(THREADS_Q, { o, r, n }))?.repository?.pullRequest?.reviewThreads;
-    if (t && t.totalCount <= 100) threads = t.nodes.map((x) => ({ id: x.id, resolved: x.isResolved === true, resolvedBy: x.resolvedBy ?? null, comments: x.comments?.nodes ?? [] }));
+    if (t && t.totalCount <= 100) threads = t.nodes.map((x) => ({ id: x.id, resolved: x.isResolved, resolvedBy: x.resolvedBy ?? null, comments: x.comments?.nodes ?? [] }));
   } catch (e) { log("#" + n + ": review threads unreadable: " + String(e?.message || e).slice(0, 120)); }
   let ciGreen = null;
   if (/^[0-9a-f]{40}$/.test(head)) {
@@ -194,7 +194,7 @@ export async function loopOne({ gh, repo, n, mode, deps = {}, now = Date.now(), 
     if (!deps.dispatcher && !snap.slots.slots.length) snap.slots = null;
     try {
       const files = await gh.all("/pulls/" + n + "/files");
-      snap.route = prRoute(snap.pr, files, feed(snap.comments, snap.reviews), true);
+      snap.route = prRoute(snap.pr, files, feed(snap.comments, snap.reviews), true, ["off", "minimal"].includes(process.env.LOCAL_REVIEW_SCOPE) ? process.env.LOCAL_REVIEW_SCOPE : null);
     } catch (e) { snap.route = null; log("#" + n + ": routing unreadable: " + String(e?.message || e).slice(0, 120)); }
     const decision = nextStep({ ...snap, now });
     log("#" + n + " @ " + String(snap.pr?.head?.sha ?? "").slice(0, 8) + ": " + decision.state + ": " + decision.why);

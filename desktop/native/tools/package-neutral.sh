@@ -157,6 +157,9 @@ cp -R "$bin_path/ModelPlanAppIntegration_ModelPlanAppIntegration.bundle" "$app/C
 # official edition; a neutral app renders the plain community Dock and a system status symbol instead.
 if [ "$edition" = official ]; then
     cp -R "$bin_path/ModelPlanOfficialDock_ModelPlanOfficialDock.bundle" "$app/Contents/Resources/"
+    cp -R "$bin_path/ModelPlanTEShellVisuals_ModelPlanTEShellVisuals.bundle" "$app/Contents/Resources/"
+    cp -R "$bin_path/ModelPlanTEMarks_ModelPlanTEMarks.bundle" "$app/Contents/Resources/"
+    cp -R "$bin_path/ModelPlanTEWindowLayout_ModelPlanTEWindowLayout.bundle" "$app/Contents/Resources/"
 else
     find "$app/Contents/Resources/ModelPlanAppIntegration_ModelPlanAppIntegration.bundle" -type f \
         \( -name tray.png -o -name 'tray@2x.png' -o -name NOTICE.md \) -delete

@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: MIT
-import type { Appearance } from '../../bridge.js';
-import { createCautionMemory } from '../../caution-ack.js';
+import type { Appearance, ShellState } from '../../bridge.js';
 import type { CockpitActions, DeckModel } from '../../deck-model.js';
 import type { DetectedTool } from '../../first-run-detection.js';
 import { INITIAL_RANGE } from '../../range.js';
 import type { CockpitRange } from '../../range.js';
-import { teCopy, teDuration } from '../../strings/te/common.js';
+import { teCopy, teCountdown } from '../../strings/te/common.js';
 import type { RedBelow } from '../../threshold.js';
-import type { TEHardware } from './hardware.js';
+import type { TEHardware, TELegend } from './hardware.js';
 import type { TEForm } from './index.js';
 import { createTEKeyClick } from './key-click.js';
 import type { TEPages } from './pages/registry.js';
@@ -22,9 +21,13 @@ export interface TE {
   readonly glance: boolean;
   readonly abort: AbortController;
   readonly keyClick: ReturnType<typeof createTEKeyClick>;
-  readonly reminderMemory: ReturnType<typeof createCautionMemory>;
+  /** IDs in the Alerts list on its opening paint. */
+  openedAlertIDs: string[] | null;
   readonly reduced: MediaQueryList;
-  readonly numbers: Map<string, { text: string; remaining: number; reset: number }>;
+  readonly numbers: Map<string, { text: string; value: number; unit?: string; remaining: number; reset: number }>;
+  readingContext?: string;
+  /** What controls.ts printed on each key; the native shell prints the same (te-hardware v1 `legends`). */
+  readonly legends: Map<HTMLButtonElement, TELegend>;
   readonly keyPress: WeakMap<HTMLButtonElement, { start: number; timer?: Animation }>;
   offersDeck: boolean;
   selfTestDone: boolean;
@@ -43,20 +46,36 @@ export interface TE {
   page: number;
   scope: string;
   alerts: boolean;
+  lastReminderGlow?: number;
+  wokeAt?: number;
+  tapeLearned?: boolean;
+  lastDialKey?: number;
+  tapePointer?: { x: number; y: number };
+  readingIndicator?: boolean;
+  userRead?: boolean;
+  alertsOpener?: HTMLButtonElement;
   more: boolean;
   hostScope: string;
   hostScopeRevision: number;
   /** The host's shell `busy` flag (native decides it: a slow read, or an engine restarting after a crash). Display only. */
   engineBusy: boolean;
+  readersOffText?: ShellState['readersOffText'];
   modelID: string;
   preview: string | null;
   holdingDial: boolean;
+  /** Set by the knob wiring: ends a held knob gesture. */
+  endKnobDrag?: () => void;
+  dismissKnobHint?: () => void;
+  syncKnobHint?: () => void;
   tapeOffset: number;
+  tapeBaseRange: CockpitRange | null;
   tapeHover: number | null;
   tapeTimer: Animation | undefined;
   tapeDrag: number | null;
   widgetTapeMinute: number | null;
   gap: { row: string; window: string } | null;
+  lockHint: string;
+  lockHintTimer: Animation | undefined;
   note: string;
   noteTimer: Animation | undefined;
   rows: QuotaRow[];
@@ -88,15 +107,16 @@ export function createTE(root: HTMLElement, actions: CockpitActions, form: TEFor
     root, actions, form, glance: form === 'glance',
     abort: new AbortController(),
     keyClick: createTEKeyClick(),
-    reminderMemory: createCautionMemory(actions.acknowledge),
+    openedAlertIDs: null,
     reduced: matchMedia('(prefers-reduced-motion: reduce)'),
     numbers: new Map(),
+    legends: new Map(),
     keyPress: new WeakMap(),
     offersDeck: false, selfTestDone: false, appearance: undefined as unknown as Appearance, showUsed: false, redBelow: 15, yellowBelow: undefined,
     range: INITIAL_RANGE, model: null, detected: [], managedSubscriptions: false, formMotion: undefined, screenMotion: undefined, screenPage: 0,
     active: false, page: 0, scope: 'all', alerts: false, more: false, hostScope: 'all', hostScopeRevision: 0, engineBusy: false, gap: null,
     modelID: '', preview: null, holdingDial: false, tapeOffset: 0, tapeHover: null, tapeTimer: undefined,
-    tapeDrag: null, widgetTapeMinute: null, note: '', noteTimer: undefined,
+    tapeDrag: null, tapeBaseRange: null, widgetTapeMinute: null, lockHint: '', lockHintTimer: undefined, note: '', noteTimer: undefined,
     rows: [], models: [],
     screen: undefined as unknown as HTMLElement, top: undefined as unknown as HTMLElement, lower: undefined as unknown as HTMLElement,
     tour: undefined as unknown as ReturnType<typeof mountTETour>, subKeys: [], modelButtons: [], pages: undefined as unknown as TEPages,
@@ -104,7 +124,7 @@ export function createTE(root: HTMLElement, actions: CockpitActions, form: TEFor
     text: key => teCopy[c.appearance.locale][key],
     local: value => value[c.appearance.locale === 'zh-CN' ? 'zh' : 'en'],
     shortTime: at => new Date(at).toLocaleTimeString(c.appearance.locale, { hour: '2-digit', minute: '2-digit', hour12: false }),
-    since: minutes => teDuration(c.appearance.locale, Math.max(0, Math.ceil(minutes))),
+    since: minutes => teCountdown(c.appearance.locale, minutes),
     button: (role, action, css = '') =>
       `<button type="button" data-grid data-role="${role}" data-act="${action}" class="te-key ${css}"></button>`,
     get: <T extends HTMLElement>(role: string) => root.querySelector<T>(`[data-role=${role}]`)!,
@@ -121,6 +141,9 @@ export function focusElement(c: TE, element: HTMLElement | null | undefined) {
 
 export function after(c: TE, owner: Element, duration: number, callback: () => void) {
   const animation = owner.animate([], { duration });
-  animation.addEventListener('finish', callback, { once: true, signal: c.abort.signal });
+  animation.addEventListener('finish', () => {
+    // Cancellation can happen after the finish event was queued.
+    if (animation.playState === 'finished') callback();
+  }, { once: true, signal: c.abort.signal });
   return animation;
 }

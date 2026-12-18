@@ -97,29 +97,52 @@ extension RealBinaryTests {
             await client.stop()
         }
 
-        let context = try await client.start()
-        let first = Task { try await client.subscribeRows(timeout: nil) }
-        try await eventually { await client.coalescedRequests == 1 }
-        do {
-            _ = try await first.value
-            XCTFail("the coalesced bootstrap request must time out")
-        } catch EngineClientError.deadlineExceeded(.cancelled) {}
-
-        do {
-            _ = try await client.subscribeRows(timeout: nil)
-            XCTFail("the first retry must receive busy")
-        } catch EngineClientError.rpc(let code, let errorContext) {
-            XCTAssertEqual(code, WireErrorCode.busy)
-            XCTAssertEqual(errorContext.sessionId, context.sessionID)
+        // XCTest can attribute a thrown error to a different task's source line. Record both sides of the exchange.
+        func step<T: Sendable>(_ name: String, file: StaticString = #filePath, line: UInt = #line,
+                               _ body: () async throws -> T) async throws -> T {
+            do { return try await body() } catch {
+                let cancelled = Task.isCancelled
+                let traceURL = home.appendingPathComponent("rows-startup-trace")
+                let trace = (try? String(contentsOf: traceURL, encoding: .utf8)) ?? "(no events recorded)"
+                let coalesced = await client.coalescedRequests
+                let rows = await probe.rowCount()
+                XCTFail("step '\(name)' ended with \(error) (test task cancelled: \(cancelled), coalesced: \(coalesced), rows delivered: \(rows))\n\(trace)",
+                        file: file, line: line)
+                throw error
+            }
         }
 
-        let success = home.appendingPathComponent("rows-success-request")
-        try await eventually({ FileManager.default.fileExists(atPath: success.path) }, timeout: 4)
-        XCTAssertEqual(try String(contentsOf: success, encoding: .utf8), context.sessionID)
-        let rowsBeforeRelease = await probe.rowCount()
-        XCTAssertEqual(rowsBeforeRelease, 0)
-        try Data().write(to: release)
-        try await eventually { await probe.rowCount() == 1 }
+        let context = try await step("start") { try await client.start() }
+        let first = Task { try await client.subscribeRows(timeout: nil) }
+        try await step("bootstrap timeout") {
+            try await eventually { await client.coalescedRequests == 1 }
+            do {
+                _ = try await first.value
+                XCTFail("the coalesced bootstrap request must time out")
+            } catch EngineClientError.deadlineExceeded(.cancelled) {}
+        }
+
+        try await step("busy retry") {
+            do {
+                _ = try await client.subscribeRows(timeout: nil)
+                XCTFail("the first retry must receive busy")
+            } catch EngineClientError.rpc(let code, let errorContext) {
+                XCTAssertEqual(code, WireErrorCode.busy)
+                XCTAssertEqual(errorContext.sessionId, context.sessionID)
+            }
+        }
+
+        try await step("background retry") {
+            let success = home.appendingPathComponent("rows-success-request")
+            try await eventually({ FileManager.default.fileExists(atPath: success.path) }, timeout: 4)
+            XCTAssertEqual(try String(contentsOf: success, encoding: .utf8), context.sessionID)
+            let rowsBeforeRelease = await probe.rowCount()
+            XCTAssertEqual(rowsBeforeRelease, 0)
+        }
+        try await step("first rows") {
+            try Data().write(to: release)
+            try await eventually { await probe.rowCount() == 1 }
+        }
         XCTAssertTrue(client.isCurrent(context), "the successful subscription belongs to the original session")
     }
 

@@ -17,6 +17,10 @@ type CockpitQueryParams struct {
 // CockpitData contains display DTOs only. Consent context belongs in Envelope.
 // Go groups verified bindings so the page never interprets accounts as plans.
 type CockpitData struct {
+	// CalculatedOn is this device's local calendar day ("2026-12-15") that "today" and every range of details and
+	// history were counted against. A client that shows a kept reply on another day, or a reply without it (an older
+	// engine), does not know these numbers as today's.
+	CalculatedOn  string                `json:"calculatedOn,omitempty" schema:"pattern=^[0-9]{4}-[0-9]{2}-[0-9]{2}$,maxLength=10" null:"forbidden"`
 	Details       *CockpitDetails       `json:"details,omitempty" null:"coalesced"`
 	History       *CockpitHistory       `json:"history,omitempty" null:"coalesced"`
 	Projection    RowsProjection        `json:"projection"`
@@ -67,16 +71,19 @@ type CockpitDetails struct {
 
 // CockpitEffortComparisons is the knob's comparison, computed once in Go (arch K2). Each range lists the "all" scope
 // first, then each verified subscription with local usage. A scope's models are ranked by total tokens over the range
-// (deduplicated per thread before ranking). A model's current effort comes only from live session records: the newest
-// one for that model in that range and scope, when it reported an effort the publication lists for the model;
-// otherwise null. Recorded history only ranks, and the ★ recommendation and approximate (dated fallback) models never
-// stand in. Ladders hold the values per model and current effort.
+// (deduplicated per thread before ranking). A model's current effort is that of its newest exactly dated request in the
+// scope, whatever its age, when the publication lists that effort for the model; otherwise null. Day totals only rank,
+// and the ★ recommendation and approximate (dated fallback) models are never a current effort. Ladders hold the values
+// per model and current effort. FallbackLadders can be used in a scope without a known current effort.
 type CockpitEffortComparisons struct {
 	PublicationID string                   `json:"publicationId" schema:"minLength=1,maxLength=128"`
 	Today         []CockpitComparisonScope `json:"today" schema:"maxItems=129"`
 	Recent7d      []CockpitComparisonScope `json:"recent7d" schema:"maxItems=129"`
 	Recent30d     []CockpitComparisonScope `json:"recent30d" schema:"maxItems=129"`
 	Ladders       []CockpitEffortLadder    `json:"ladders" schema:"maxItems=1024"`
+	// FallbackLadders has one scope-independent ladder per listed model with published efforts. Current is
+	// empty and Baseline, when present, is the publication's recommendation.
+	FallbackLadders []CockpitEffortLadder `json:"fallbackLadders,omitempty" schema:"maxItems=256" null:"forbidden"`
 	// Truncated: subscription scopes were left out to keep the field within its budget ("all" never is). A missing
 	// scope has no comparison; the client shows none for it.
 	Truncated bool `json:"truncated"`
@@ -88,10 +95,13 @@ type CockpitComparisonScope struct {
 	Scope       string                   `json:"scope" schema:"pattern=^(all|[a-f0-9]{16})$,maxLength=16"`
 	Models      []CockpitComparisonModel `json:"models" schema:"maxItems=32"`
 	OtherModels int                      `json:"otherModels" schema:"minimum=0"`
+	// LiveModels: models with a live record in the range and no recorded usage there yet (the first minutes after a
+	// grant), the newest first. They follow Models for the knob, have no tokens and are no part of the ranking.
+	LiveModels []CockpitComparisonModel `json:"liveModels,omitempty" schema:"maxItems=32" null:"forbidden"`
 }
 
 // CockpitComparisonModel is a published model ID, or "unknown" with ModelDisplay for a model the publication does
-// not list. Current is null when no reliable current effort is known: the model is still listed, without a comparison.
+// not list. Current is null when no reliable current effort is known: the model is still listed and may use a fallback ladder.
 type CockpitComparisonModel struct {
 	Model        string                `json:"model" schema:"minLength=1,maxLength=128"`
 	ModelDisplay *string               `json:"modelDisplay,omitempty" null:"forbidden" schema:"minLength=1,maxLength=48"`
@@ -99,8 +109,8 @@ type CockpitComparisonModel struct {
 	Current      *CockpitCurrentEffort `json:"current" null:"coalesced"`
 }
 
-// CockpitCurrentEffort is the baseline's evidence: the effort, its basis (always "live": only a live session record
-// dates a configuration exactly; recorded history only ranks), which tool, and when.
+// CockpitCurrentEffort is the baseline's evidence: the effort, its basis ("live": a live session record; "history": the
+// newest recorded request, when that is newer), which tool, and when (legacy history can be rounded to the minute).
 type CockpitCurrentEffort struct {
 	Effort     string    `json:"effort" schema:"minLength=1,maxLength=64"`
 	Basis      string    `json:"basis"` // live | history
@@ -109,12 +119,20 @@ type CockpitCurrentEffort struct {
 }
 
 // CockpitEffortLadder: Efforts is the model's published effort order (the knob's stops); Targets has one comparison
-// per effort in that order, each against Current.
+// per effort in that order, each against Current. With no known current effort Current is empty and each is against
+// Baseline, which a client must not show as current. With neither, Targets is empty.
 type CockpitEffortLadder struct {
-	Model   string                    `json:"model" schema:"minLength=1,maxLength=128"`
-	Current string                    `json:"current" schema:"minLength=1,maxLength=64"`
-	Efforts []string                  `json:"efforts" schema:"maxItems=32"`
-	Targets []CockpitEffortComparison `json:"targets" schema:"maxItems=32"`
+	Model    string                    `json:"model" schema:"minLength=1,maxLength=128"`
+	Current  string                    `json:"current" schema:"maxLength=64"`
+	Baseline *CockpitLadderBaseline    `json:"baseline,omitempty" null:"forbidden"`
+	Efforts  []string                  `json:"efforts" schema:"maxItems=32"`
+	Targets  []CockpitEffortComparison `json:"targets" schema:"maxItems=32"`
+}
+
+// CockpitLadderBaseline is the effort Go chose to compare against in place of a current one, and why.
+type CockpitLadderBaseline struct {
+	Effort string `json:"effort" schema:"minLength=1,maxLength=64"`
+	Basis  string `json:"basis"` // recommended
 }
 
 // CockpitEffortComparison is digest.EffortComparison (arch K1) for one target effort. A value that cannot be stated
@@ -126,6 +144,7 @@ type CockpitEffortComparison struct {
 	AbilityTarget   *float64 `json:"abilityTarget" null:"coalesced"`
 	AbilityDelta    *float64 `json:"abilityDelta" null:"coalesced"`
 	AbilityRelative *float64 `json:"abilityRelative" null:"coalesced"`
+	AbilityRatio    *float64 `json:"abilityRatio,omitempty" null:"forbidden"`
 	AbilityPercent  *int     `json:"abilityPercent" null:"coalesced"`
 	CostCurrent     *float64 `json:"costCurrent" null:"coalesced"`
 	CostTarget      *float64 `json:"costTarget" null:"coalesced"`

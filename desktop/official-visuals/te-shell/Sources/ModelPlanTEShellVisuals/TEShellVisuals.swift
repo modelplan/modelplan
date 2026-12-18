@@ -4,11 +4,12 @@
 // files (geometry uniforms and the material parameter table, D833). Portions of the lighting maths are derived from oyn
 // (MIT, Copyright (c) 2026 govizlora); that notice is in desktop/native/ModelPlanTEShell/LICENSE-oyn.txt and those portions keep their MIT grant.
 import Foundation
+import ModelPlanResourceLookup
 import ModelPlanTEMarks
 
 public enum TEShellVisuals {
-  public static func ringMarkURL(finish: String, points: Int) -> URL? {
-    TEBrandMarks.ringURL(finish: finish, points: points)
+  public static func ringMarkURL(finish: String, points: Int, main: Bundle = .main) -> URL? {
+    TEBrandMarks.ringURL(finish: finish, points: points, main: main)
   }
 
   public static let vertexFunction = "teShellVertex"
@@ -16,8 +17,9 @@ public enum TEShellVisuals {
   public static let themes = ["silver", "black"]
 
   /// URL of a bundled scene file (uniforms + params) for a theme.
-  public static func sceneURL(_ theme: String) -> URL? {
-    Bundle.module.url(forResource: theme, withExtension: "scene.json", subdirectory: "Scenes")
+  public static func sceneURL(_ theme: String, main: Bundle = .main) -> URL? {
+    guard themes.contains(theme) else { return nil }
+    return ResourceLookup.file("ModelPlanTEShellVisuals", path: "Scenes/\(theme).scene.json", appURL: main.bundleURL, module: .module)
   }
 
   /// Names of the shader's material parameters, in buffer order (P[0], P[1], ...). Values live in the scene files.
@@ -799,6 +801,7 @@ struct TELampInk {
   float4 tierShadeRadii[2], tierShadeCoverage[2];
   float4 tierSilverOff, tierBlackOff; // base RGB and inset shadow opacity
   float4 tierEdges; // silver and black shadow Y offsets, then white rim width and opacity
+  float4 pointerInk;
 };
 
 static float sampleProfile(float r, constant float* radii, constant float* coverage) {
@@ -816,12 +819,63 @@ static float3 rampColor(float distance, float4 a, float4 b, float4 c) {
   return mix3(color, c.rgb, clamp((distance - b.w) / (c.w - b.w), 0., 1.)) / 255.;
 }
 
-static float3 controlInk(thread Ctx& C, float2 p, float4 base, constant TEOverlay& O, constant TELampInk& I) {
+// The Settings chassis shares the Metal grain and the control-ink pass with the deck.
+struct TEWindowInk {
+  float4 plate; // enabled, radius, edge width, grain amplitude
+  float4 key; // key radius, seam width, highlight height, highlight opacity
+  float4 shade; // shadow offset, blur, opacity, pressed inset depth
+  float4 top, middle, bottom, edgeTop, edgeBottom;
+  float4 face, seam, pressed, pressedTop;
+  float4 lampOn, lampOff, glow[2];
+};
+
+static float4 windowScene(thread Ctx& C, float2 p, constant TEWindowInk& W) {
+  float2 halfSize = uDevice * .5;
+  float coverage = cover89(C, -rbox(p - halfSize, halfSize, W.plate.y));
+  if (coverage <= 0.) return float4(0.);
+  float y = saturate(p.y / uDevice.y) * 2.;
+  float3 ink = y <= 1. ? mix3(W.top.rgb, W.middle.rgb, y) : mix3(W.middle.rgb, W.bottom.rgb, y - 1.);
+  ink += pixelGrain(C) * W.plate.w;
+  ink = mix3(ink, W.edgeTop.rgb, cover89(C, W.plate.z - p.y));
+  ink = mix3(ink, W.edgeBottom.rgb, cover89(C, W.plate.z - (uDevice.y - p.y)));
+
+  for (int i = 0; i < uNB; ++i) {
+    float4 bounds = uB[i];
+    float2 h = bounds.zw * .5;
+    float2 q = p - bounds.xy - h;
+    if (abs(q.x) > h.x + W.key.y + 1. / uDpr || abs(q.y) > h.y + W.shade.x + W.shade.y + 1. / uDpr) continue;
+    bool pressed = uBP[i].z > 0. || uBP[i].w > 0.;
+    if (!pressed && abs(q.x) <= h.x && q.y >= h.y) {
+      float shadow = roundedCoverage(q - float2(0., W.shade.x), h, W.key.x, W.shade.y);
+      ink *= 1. - shadow * W.shade.z;
+    }
+    float d = rbox(q, h, W.key.x);
+    ink = mix3(ink, W.seam.rgb, cover89(C, W.key.y - d));
+    float top = q.y + h.y;
+    float3 cap = pressed ? mix3(W.pressedTop.rgb, W.pressed.rgb, smoothstep(0., W.shade.w, top))
+                         : mix3(W.face.rgb, float3(255.), cover89(C, W.key.z - top) * W.key.w);
+    ink = mix3(ink, cap, cover89(C, -d));
+  }
+  return float4(saturate(ink / 255.) * coverage, coverage);
+}
+
+static float3 controlInk(thread Ctx& C, float2 p, float4 base, constant TEOverlay& O, constant TELampInk& I,
+                         constant TEWindowInk& W) {
   float3 rgb = base.rgb;
   for (uint i = 0; i < uint(O.flags.x); ++i) {
     float4 geometry = O.lamps[i * 2], light = O.lamps[i * 2 + 1];
     float2 local = p - geometry.xy;
     float distance = length(local) - geometry.z;
+    if (W.plate.x != 0.) {
+      float3 back = rgb;
+      if (light.y > 0.) {
+        float strength = sampleProfile(length(local), (constant float*)I.radii, (constant float*)W.glow);
+        rgb = mix3(rgb, W.lampOn.rgb * (base.a / 255.), strength * light.z);
+      }
+      float3 lens = light.x > 0. ? W.lampOn.rgb : W.lampOff.rgb;
+      rgb = mix3(back, mix3(rgb, lens * (base.a / 255.), cover89(C, -distance)), light.w);
+      continue;
+    }
     if (distance > 8.) continue;
     float4 coreRaster = I.coreRaster;
     float center = cover89(C, -distance - (light.x > 0. ? coreRaster.w : 0.));
@@ -891,7 +945,7 @@ static float3 controlInk(thread Ctx& C, float2 p, float4 base, constant TEOverla
     float2 q = p - uKnob.xy;
     float2 rotated = float2(cos(angle) * q.x + sin(angle) * q.y, -sin(angle) * q.x + cos(angle) * q.y);
     float d = rbox(rotated - float2(0., -14.), float2(1.2, 6.), 1.2);
-    rgb = mix3(rgb, float3(.98, .97, .93) * base.a, cover89(C, -d));
+    rgb = mix3(rgb, I.pointerInk.rgb * (base.a / 255.), cover89(C, -d));
   }
   if (O.flags.y != 0.) {
     float2 h = O.focus.zw * .5;
@@ -905,15 +959,15 @@ static float3 controlInk(thread Ctx& C, float2 p, float4 base, constant TEOverla
 
 fragment float4 teShellFragment(TEVertexOut in [[stage_in]], constant TEUniforms& U [[buffer(0)]],
                                 constant float* K [[buffer(1)]], constant TEOverlay& O [[buffer(2)]],
-                                constant TELampInk& lamps [[buffer(3)]]) {
+                                constant TELampInk& lamps [[buffer(3)]], constant TEWindowInk& window [[buffer(4)]]) {
   Ctx C; C.u = &U; C.k = K; C.gCal = 0;
   float heightPx = U.canvas.y * U.canvas.z;
   C.glFrag = float2(in.position.x, heightPx - in.position.y);
   float2 fc = float2(C.glFrag.x, heightPx - C.glFrag.y) / uDpr;
   float2 p = fc - uOrigin;
-  float4 base = recorderScene(C, p);
+  float4 base = window.plate.x != 0. ? windowScene(C, p, window) : recorderScene(C, p);
   if (base.a == 0. || all(O.flags.xyz == 0.)) return base;
-  return float4(controlInk(C, p, base, O, lamps), base.a);
+  return float4(controlInk(C, p, base, O, lamps, window), base.a);
 }
 """#
 }

@@ -3,7 +3,7 @@
 // review from the interactive lanes into Actions. decideSol() picks whether one PR head gets a review, solPolicy() is
 // the maintainers' consult policy text, buildSolPrompt() the whole request, parseAnswer() checks the answer,
 // renderSolComment() writes the PR comment and agreement() compares a shadow verdict with the lane verdict.
-import { DEFAULT_GLM_TIERS, GPT_FALLBACK_MARKER, IMPORTANT, NORMAL, hasRename, needsCompile, eligibleLanes, gptFallbackVerdict, gptLabelled, isShadowLane, isTrusted, ledgerPr, pairLane, prPaths, prReview, reviewerLane, stickyLanes, tierOverride, verdicts, withoutStaleGlm, REVIEW_LANES, SOL_LANES } from "../merge-gates/rules.mjs";
+import { DEFAULT_GLM_TIERS, GPT_FALLBACK_MARKER, IMPORTANT, NORMAL, hasRename, needsCompile, eligibleLanes, gptFallbackVerdict, gptLabelled, isShadowLane, isTrusted, ledgerPr, pairLane, prPaths, prReview, reviewerLane, stickyLanes, tierOverride, verdicts, withoutStaleGlm, withoutPreFallbackVerdicts, REVIEW_LANES, SOL_LANES } from "../merge-gates/rules.mjs";
 import { verdictLines } from "./brief.mjs";
 import { rulingsSection } from "./rulings.mjs";
 import { GLM_MODEL } from "./providers.mjs";
@@ -46,8 +46,8 @@ export const REVIEW_TIERS = Object.freeze([0, 1, 2]);
 // prRoute: { tier, cls } exactly as the gate computes them (rules.mjs prReview: an IMPORTANT PR is at least tier 1).
 // codexDecides (D566): vars.CODEX_REVIEW_MODE is "on", so a non-sensitive IMPORTANT head is routed like a NORMAL one.
 // Before the Codex fallback marker (fallbackMarked, a CODEX-FALLBACK note for this head) a codexDecided head is still IMPORTANT for lane purposes.
-export const prRoute = (pr, files, items = [], codexDecides = false) => prReview({ paths: prPaths(files), labels: pr?.labels, override: tierOverride(items), ledger: ledgerPr(pr), fileCount: files.length, renamed: hasRename(files), files, codexDecides, fallback: codexDecides && fallbackMarked(items, String(pr?.head?.sha ?? "").toLowerCase()) });
-export const prClass = (pr, files, items = [], codexDecides = false) => prRoute(pr, files, items, codexDecides).cls;
+export const prRoute = (pr, files, items = [], codexDecides = false, localScope = null, fallback = false) => prReview({ localScope, paths: prPaths(files), labels: pr?.labels, override: tierOverride(items), ledger: ledgerPr(pr), fileCount: files.length, renamed: hasRename(files), files, codexDecides, fallback: (codexDecides || !!localScope) && (fallback || fallbackMarked(items, String(pr?.head?.sha ?? "").toLowerCase())) });
+export const prClass = (pr, files, items = [], codexDecides = false, localScope = null) => prRoute(pr, files, items, codexDecides, localScope).cls;
 // A fork or a stranger's PR (D395-4): reviewed only on the owner's dispatch, by GLM, as advice.
 export const outsidePr = (pr) => !isTrusted(pr?.user) || !pr?.head?.repo?.full_name || pr.head.repo.full_name !== pr.base?.repo?.full_name;
 // The paths themselves live in rules.mjs: the merge gate needs them too (a native PR cannot merge without mac-compile).
@@ -91,7 +91,7 @@ export const blockerIds = (body) => [...new Set(String(body).replace(/\r/g, "").
 // (ghsol) is assigned).
 // codex (WP4b): vars.CODEX_REVIEW_MODE is "on"; dispatched: the run is a workflow_dispatch (the owner's, or the Codex fallback's).
 // comments: the PR's raw issue comments (for the CODEX-FALLBACK marker, which only the trusted account's comments carry).
-export function decideSol({ pr, files, items, lane, triggerSha = "", checks = { ci: false, compile: false }, force = false, glmTiers = DEFAULT_GLM_TIERS, codex = false, dispatched = false, comments = [] }) {
+export function decideSol({ pr, files, items, lane, triggerSha = "", checks = { ci: false, compile: false }, force = false, glmTiers = DEFAULT_GLM_TIERS, codex = false, dispatched = false, comments = [], localScope = null, fallbackHead = "", admittedDataSync = false }) {
   if (lane !== SOL_LANE && lane !== SOL_SHADOW_LANE) return skip(`unknown lane ${lane}`);
   if (pr.state !== "open") return skip(`PR is ${pr.state}`);
   if (pr.draft) return skip("draft");
@@ -99,20 +99,26 @@ export function decideSol({ pr, files, items, lane, triggerSha = "", checks = { 
   // D395: a fork or stranger's PR is reviewed only on the owner's dispatch (force; the workflow_dispatch job accepts the owner
   // alone), never by an event anybody can start, so nobody outside spends review tokens. Its verdict is advice: the gate leaves
   // such a PR to the coordinator. Nothing from the PR is checked out or run either way (sol-prepare fetches git objects only).
-  const outside = outsidePr(pr);
+  const outside = !admittedDataSync && outsidePr(pr);
   if (outside && !force) return skip("not a trusted same-repository PR (the owner's dispatch reviews it, advisory)");
   const head = String(pr.head.sha ?? "").toLowerCase();
   if (!SHA.test(head)) return skip("head is not a full sha");
   if (triggerSha && triggerSha.toLowerCase() !== head) return skip("the trigger was for an older head");
   const paths = prPaths(files);
-  const { tier, cls, codexDecided } = prRoute(pr, files, items, codex);
-  if (codexDecided && cls === NORMAL) items = withoutStaleGlm(items, head);   // D567: the fallback review runs fresh   // D482: the gate's own tier and class (R13 floor, IMPORTANT at least tier 1)
+  const dispatchedFallback = codex && dispatched && fallbackHead === head;
+  const { tier, cls, codexDecided, localOnly, connectorOnly, connectorFallback } = prRoute(pr, files, items, codex, localScope, dispatchedFallback);
+  if (connectorOnly && !outside) return skip("the connector decides this head before fallback");
+  if (connectorFallback) items = withoutPreFallbackVerdicts(items, head);
+  else if (codexDecided && cls === NORMAL) items = withoutStaleGlm(items, head);   // D567: the fallback review runs fresh   // D482: the gate's own tier and class (R13 floor, IMPORTANT at least tier 1)
   if (!REVIEW_TIERS.includes(tier)) return skip(`tier ${tier} is unknown`);
   // WP4b: with the Codex review on, a routine (NORMAL tier-1/2) head is Codex's; this workflow reviews it only after the Codex
   // fallback (no Codex review within 30 min, or Codex quota out: codex-review.yml posts CODEX-FALLBACK and dispatches this
   // workflow) or on a dispatch. IMPORTANT heads that are sensitive (D566: credentials, privacy/consent, CI trust) keep the Sol review; tier 0 keeps its advisory GLM review.
   // Verdict watch: after a VERDICT-FALLBACK note for this head the workflow reviewer is the fallback reviewer, whoever is assigned.
   const watchFallback = watchFallbackMarked(comments, head);
+  // D870: where the local Sol verdict is required (localScope), the hosted reviewer never reviews the head and its (ghsol) or (ghglm) verdict
+  // would not count: the connector reviews it, and the local lane decides alongside it (after the connector's own timeout, alone).
+  if (localOnly && !outside) return skip("local Sol review required: the hosted reviewer does not review this head");
   if (codex && (cls === NORMAL || codexDecided) && (tier === 1 || tier === 2) && !dispatched && !fallbackMarked(comments, head) && !watchFallback && !outside)
     return skip("routine head: the official Codex review decides it (GLM only after the Codex fallback)");
   // Owner D374 (11-21): a ready PR is reviewed once ci.yml passes at the head, native or not. The mac-compile success
@@ -459,22 +465,26 @@ export function renderSolComment({ answer, head, lane, mode, base, tier, meta = 
 // assigned meanwhile to another reviewer (REVIEWER:) or to the other provider, and in counting mode no other counting
 // verdict may have landed unless the run was forced. posted: the lane the verdict goes out under (postLane), or null for
 // the advisory wait note, which has no lane of its own. Returns null to post, else the reason.
-export function postProblem({ pr, items, head, lane, posted = lane, force = false, tier: preparedTier = 1, cls: preparedCls = null, files = null, glmTiers = DEFAULT_GLM_TIERS, codex = false }) {
+export function postProblem({ pr, items, head, lane, posted = lane, force = false, tier: preparedTier = 1, cls: preparedCls = null, files = null, glmTiers = DEFAULT_GLM_TIERS, codex = false, localScope = null, admittedDataSync = false }) {
   if (pr?.state !== "open") return `PR is ${pr?.state}`;
   if (String(pr.head?.sha ?? "").toLowerCase() !== head) return `head moved to ${pr.head?.sha ?? "?"} after the review of ${head}`;
   // The tier is read again from the fresh feed and files (a trusted REVIEW-TIER while the model ran changes which lanes
   // may decide); the prepared tier is only the fallback when the caller has no file list.
-  const route = files ? prRoute(pr, files, items, codex) : null;
-  if (route?.codexDecided && route.cls === NORMAL) items = withoutStaleGlm(items, head);   // D567
+  const route = files ? prRoute(pr, files, items, codex, localScope) : null;
+  if (route?.connectorFallback) items = withoutPreFallbackVerdicts(items, head);
+  else if (route?.codexDecided && route.cls === NORMAL) items = withoutStaleGlm(items, head);   // D567
   const tier = route ? route.tier : Number(preparedTier);
   if (!REVIEW_TIERS.includes(tier)) return `tier ${tier} is unknown`;
   // D395: the class is read again too; without a file list it is IMPORTANT (fail closed: GLM decides nothing).
-  const cls = files ? prClass(pr, files, items, codex) : IMPORTANT;
+  const cls = files ? prClass(pr, files, items, codex, localScope) : IMPORTANT;
+  if (route?.connectorOnly && !outsidePr(pr)) return "the connector decides this head before fallback";
+  if (route?.localOnly && !outsidePr(pr) && lane === SOL_LANE) return "local Sol review required: the hosted reviewer does not post on this head (D870)";
   const gpt = wantsGpt(pr) && !(route?.codexDecided && route.cls === NORMAL);   // D663: GLM counts at the Codex fallback
   // Tier 0 and an outside PR (D395 advisory review): only the GLM verdict goes out, once per head, and only on the owner's dispatch
   // for an outside PR; nothing else is checked (the gate counts no verdict there).
-  const advisory = tier === 0 || outsidePr(pr);
-  if (outsidePr(pr) && !force) return "not a trusted same-repository PR (the owner's dispatch reviews it, advisory)";
+  const outside = !admittedDataSync && outsidePr(pr);
+  const advisory = tier === 0 || outside;
+  if (outside && !force) return "not a trusted same-repository PR (the owner's dispatch reviews it, advisory)";
   if (advisory && posted && posted !== GLM_LANE && posted !== GLM_SHADOW_LANE) return `${tier === 0 ? "tier 0" : "an outside PR"} gets only the advisory GLM review`;
   const atHead = verdictLines(items).filter((v) => v.sha === head);
   const fb = gpt && gptFallbackVerdict(items, head) !== null;
@@ -586,6 +596,10 @@ export function compileStatus(statuses, repo) {
   const s = (statuses ?? []).find((x) => x.context === "mac-compile");
   if (!s) return { ok: false, why: "no mac-compile status" };
   if (s.state !== "success") return { ok: false, why: `mac-compile is ${s.state}` };
+  return compileStatusRun(s, repo);
+}
+
+export function compileStatusRun(s, repo) {
   const by = (b) => s.creator?.login === b.login && s.creator?.id === b.id;
   if (!by(ACTIONS_BOT) && !by(GATES_APP_BOT)) return { ok: false, why: "mac-compile status not posted by GitHub Actions or the modelplan-gates App" };
   const m = new RegExp(`^https://github\\.com/${repo.replace(/[.]/g, "\\.")}/actions/runs/(\\d+)$`).exec(s.target_url ?? "");
@@ -596,16 +610,20 @@ export function compileStatus(statuses, repo) {
 // title, set by main's run-name, names the head: "mac-compile <sha>" for a workflow_run run (from the trigger run) and
 // "mac-compile PR #<n> @ <sha>" for the owner's dispatch with the sha input (the plan job refuses a sha that is not the
 // PR head). A dispatch without the sha input proves no head.
-export function compileRunProblem(run, repo, sha, pr) {
+export function compileRunIdentityProblem(run, repo, sha, pr) {
   if (!run) return "mac-compile run not found";
   if (run.repository?.full_name !== repo) return "mac-compile run is from another repository";
   if (run.path !== ".github/workflows/mac-compile.yml") return "the status run is not mac-compile.yml";
   if (run.head_branch !== "main" || !["workflow_run", "workflow_dispatch"].includes(run.event)) return "the mac-compile run is not main's definition";
-  if (run.status !== "completed" || run.conclusion !== "success") return `the mac-compile run is ${run.conclusion ?? run.status}`;
   const title = run.event === "workflow_run" ? `mac-compile ${sha}` : `mac-compile PR #${pr} @ ${sha}`;
   if (run.display_title !== title) return "the mac-compile run was for another head";
   return null;
 }
+export function compileRunProblem(run, repo, sha, pr) {
+  return compileRunIdentityProblem(run, repo, sha, pr) ??
+    (run.status === "completed" && run.conclusion === "success" ? null : `the mac-compile run is ${run.conclusion ?? run.status}`);
+}
+
 // The head a mac-compile run compiled, and the PR a dispatch named, from its title (null when the title names none).
 export const compileRunHead = (run) => /^mac-compile (?:PR #[1-9][0-9]* @ )?([0-9a-f]{40})$/.exec(run?.display_title ?? "")?.[1] ?? null;
 export const compileRunPr = (run) => Number(/^mac-compile PR #([1-9][0-9]*) @ [0-9a-f]{40}$/.exec(run?.display_title ?? "")?.[1]) || null;

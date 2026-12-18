@@ -74,7 +74,7 @@ One entry per harness that reported a model (`claude-code`, `codex`):
 
 ## `perfStats[]`
 
-CLI 0.5.27+. From `observed/perf.json`, a ledger beside `speed.json` that is never merged with it. It starts when it is created (`since`, UTC): only turns that started at or after that count, so log content read before can never be counted again; the time before it exists only in `measured[]`. It keeps 35 days, at most 3,000 rows and 2 MiB. An unreadable, oversized or other-schema file is never overwritten; its figures are `unavailable` with `reason: "ledger-unreadable"`.
+CLI 0.5.27+. From `observed/perf.json`, a ledger beside `speed.json` that is never merged with it. It starts when it is created (`since`, UTC): only turns that started at or after that count, so log content read before can never be counted again; the time before it exists only in `measured[]`. It keeps 35 days, at most 3,000 rows and 2 MiB. An unreadable, oversized or other-schema file is never overwritten; its figures are `unavailable` with `reason: "ledger-unreadable"`. Each recorded session also keeps the effort and exact end time of its newest request per model (up to 16 `lastRequests` records). Newly recorded requests carry `exact: true`. A legacy record rounded to the minute can still provide evidence unless a conflicting request overlaps its minute. It is part of the session, so withdrawing, forgetting or clearing a source removes it with the session; a file without it names no effort.
 
 One entry per configuration with a row in the last 30 days:
 

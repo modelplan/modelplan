@@ -64,9 +64,12 @@ type zcodeLogin struct {
 	// What names the account (zcodeAccountMaterial) and the still-sealed store it came from, so
 	// the read can record it for the projection (zcodeRememberSeal). In memory only.
 	material string
-	sel      zcodeSelected
-	format   string
-	store    map[string]any
+	// identified: a non-secret identity names the account (zcodeAccountMaterial); only then may the
+	// read's account stamp become a subscription reference (D632, ZC-3).
+	identified bool
+	sel        zcodeSelected
+	format     string
+	store      map[string]any
 }
 
 var zcodeProviderIDs = map[string]map[string]string{
@@ -400,12 +403,19 @@ func readZCodeLogin(ctx context.Context, dir string, keychain *ZCodeKeychain, no
 	var registry struct {
 		Provider map[string]zcodeProvider `json:"provider"`
 	}
+	// Each file is opened only while the read's grant still stands (macrevb-1641-1).
+	if !zaiReadAdmitted(ctx) {
+		return zcodeLogin{}, "consent_required"
+	}
 	b, err := zcodeLoginRead(filepath.Join(dir, "setting.json"))
 	if err != nil {
 		return zcodeLogin{}, errorCode(err)
 	}
 	if json.Unmarshal(b, &settings) != nil {
 		return zcodeLogin{}, "parse_error"
+	}
+	if !zaiReadAdmitted(ctx) {
+		return zcodeLogin{}, "consent_required"
 	}
 	if b, err = zcodeLoginRead(filepath.Join(dir, "config.json")); err != nil {
 		return zcodeLogin{}, errorCode(err)
@@ -419,6 +429,9 @@ func readZCodeLogin(ctx context.Context, dir string, keychain *ZCodeKeychain, no
 	}
 	family, region, kind, provider, start := sel.family, sel.region, sel.kind, sel.provider, sel.start
 	var store map[string]any
+	if !zaiReadAdmitted(ctx) {
+		return zcodeLogin{}, "consent_required"
+	}
 	if b, err = zcodeLoginRead(filepath.Join(dir, "credentials.json")); err == nil {
 		if json.Unmarshal(b, &store) != nil {
 			store = nil
@@ -489,6 +502,9 @@ func readZCodeLogin(ctx context.Context, dir string, keychain *ZCodeKeychain, no
 		if zcodeJWTExpired(login.credential, now) {
 			return zcodeLogin{}, "login_expired"
 		}
+		if !zaiReadAdmitted(ctx) {
+			return zcodeLogin{}, "consent_required"
+		}
 		login.deviceMid = zcodeDeviceMid(dir)
 	} else {
 		switch {
@@ -512,12 +528,18 @@ func readZCodeLogin(ctx context.Context, dir string, keychain *ZCodeKeychain, no
 	if format == "os" && keychain.StillValid != nil && !keychain.StillValid() {
 		return zcodeLogin{}, "consent_required"
 	}
-	login.reset = zcodeResetCredentials(store, open, family, kind, dir, now)
+	if !zaiReadAdmitted(ctx) { // the reset tokens' device id is one more file
+		return zcodeLogin{}, "consent_required"
+	}
+	login.reset = zcodeResetCredentials(ctx, store, open, family, kind, dir, now)
+	if !zaiReadAdmitted(ctx) { // withdrawn while the reset tokens were read: nothing of this read is used
+		return zcodeLogin{}, "consent_required"
+	}
 	login.credential = strings.TrimSpace(login.credential)
 	if len(login.credential) > 8192 || strings.ContainsAny(login.credential, "\r\n\x00") {
 		return zcodeLogin{}, "unsupported_login"
 	}
-	login.material = zcodeAccountMaterial(sel, format, store, open)
+	login.material, login.identified = zcodeAccountMaterial(sel, format, store, open)
 	login.sel, login.format, login.store = sel, format, store
 	return login, ""
 }
@@ -564,10 +586,10 @@ func fetchZCodeLogin(ctx context.Context, c *http.Client, source ZaiConfigSource
 		e.ErrorCode, e.Error = code, code
 		return e
 	}
-	generation := ""
+	generation, account := "", ""
 	if source.Resolved != nil {
 		var same bool
-		if generation, same = source.Resolved(login); !same || generation == "" {
+		if generation, account, same = source.Resolved(login); !same || generation == "" {
 			e.zcodeMismatch = true
 			e.ErrorCode, e.Error = "consent_required", "consent_required"
 			return e
@@ -575,7 +597,10 @@ func fetchZCodeLogin(ctx context.Context, c *http.Client, source ZaiConfigSource
 	}
 	login.store, login.material = nil, ""
 	e = fetchZCodeLoginAs(ctx, c, source, login, now)
-	e.zcodeGeneration = generation
+	if e.Status == "ok" {
+		e.Region = login.region
+	}
+	e.zcodeGeneration, e.zcodeAccount = generation, account
 	return e
 }
 

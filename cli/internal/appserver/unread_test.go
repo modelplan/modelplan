@@ -2,9 +2,12 @@
 package appserver
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
+	"io"
 	"reflect"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -69,7 +72,7 @@ func TestD667RowsAndCockpitShareTheSameUnreadBatch(t *testing.T) {
 	setWindows("weekly")
 	client := startClient(t, Config{Backend: backend, Handlers: map[string]Handler{
 		"cockpit/query": {Query: true, Private: true, Handle: func(ctx context.Context, _ json.RawMessage, stamp Stamp) (Reply, error) {
-			view, err := backend.Get(ctx)
+			view, err := BoundView(ctx, backend)
 			return Reply{Stamp: stamp, Scopes: view.Scopes, Data: wire.CockpitData{Projection: wire.Project(view.Projection)}}, err
 		}},
 	}})
@@ -120,10 +123,20 @@ func TestD667RowsAndCockpitShareTheSameUnreadBatch(t *testing.T) {
 		t.Fatalf("two surfaces report different IDs after acknowledgement: rows=%+v cockpit=%+v", current, got)
 	}
 
-	client.send(t, 6, "consent/grant", deny("d667-revoke", 1))
-	client.response(t, 6)
+	// A lost receipt can leave the client unsure whether the operation completed.
+	// Retrying the same ID must leave the later record unread.
+	client.send(t, 6, "unread/acknowledge", wire.UnreadAcknowledgeParams{IDs: []string{opened.Records[0].ID}})
+	if reply := client.response(t, 6); reply["error"] != nil {
+		t.Fatal(string(reply["error"]))
+	}
+	if got := cockpitFrom(7); !reflect.DeepEqual(got, current) {
+		t.Fatalf("retry changed the remaining unread set: got %+v, want %+v", got, current)
+	}
+
+	client.send(t, 8, "consent/grant", deny("d667-revoke", 1))
+	client.response(t, 8)
 	requireD667Windows(t, *rowsChanged().Projection.Unread)
-	requireD667Windows(t, cockpitFrom(7))
+	requireD667Windows(t, cockpitFrom(9))
 }
 
 type unreadPublishWait struct {
@@ -194,6 +207,113 @@ func TestD667UnreadExpiresWhileRowsPublicationWaits(t *testing.T) {
 	requireD667Windows(t, readUnread(update["params"]), "daily")
 }
 
+// AUD-09: a frame can wait behind an earlier one. A reminder that expires meanwhile is not shown, in
+// each of the three frames that carry reminders; one that is still due stays.
+func TestUnreadExpiresWhileAFrameWaitsForOutput(t *testing.T) {
+	for name, method := range map[string]string{"subscribe reply": "rows/subscribe", "cockpit reply": "cockpit/query", "rows update": ""} {
+		t.Run(name, func(t *testing.T) {
+			backend := newMemoryBackend()
+			expires := time.Now().Add(1500 * time.Millisecond)
+			later := expires.Add(time.Hour)
+			ref, remaining := "0123456789abcdef", 10.0
+			soon := []rows.Row{{ID: "claude", Kind: rows.KindTool, Surfaces: []rows.Surface{rows.SurfaceDock},
+				Accounts: []rows.Account{{SubscriptionRef: &ref, ValueState: rows.ValueStateCurrent, Windows: []rows.Window{
+					{ID: "weekly", Current: true, ValidUntil: &expires, RemainingPercent: &remaining},
+					{ID: "daily", Current: true, ValidUntil: &later, RemainingPercent: &remaining},
+				}}}}}
+			if method != "" {
+				backend.view.Projection.Rows = soon
+			}
+			inR, inW := io.Pipe()
+			outR, outW := io.Pipe()
+			server := New(Config{Backend: backend, WriteTimeout: 10 * time.Second, Handlers: map[string]Handler{
+				"cockpit/query": {Query: true, Private: true, Handle: func(ctx context.Context, _ json.RawMessage, stamp Stamp) (Reply, error) {
+					view, err := BoundView(ctx, backend)
+					return Reply{Stamp: stamp, Scopes: view.Scopes, Data: wire.CockpitData{Projection: wire.Project(view.Projection)}}, err
+				}},
+			}})
+			served := make(chan struct{})
+			go func() { defer close(served); _ = server.Serve(context.Background(), inR, outW) }()
+			defer func() { _ = inW.Close(); _ = outR.Close(); <-served }()
+			// Whole lines: a frame whose newline is not taken ends the session.
+			in, out := json.NewEncoder(inW), bufio.NewReader(outR)
+			send := func(id int, method string, p any) {
+				t.Helper()
+				raw, _ := json.Marshal(p)
+				if err := in.Encode(wire.Request{JSONRPC: wire.JSONRPC, ID: json.RawMessage(strconv.Itoa(id)), Method: method, Params: raw}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			read := func(want func(map[string]json.RawMessage) bool) map[string]json.RawMessage {
+				t.Helper()
+				for {
+					raw, err := out.ReadBytes('\n')
+					if err != nil {
+						t.Fatal(err)
+					}
+					var m map[string]json.RawMessage
+					if json.Unmarshal(raw, &m) == nil && want(m) {
+						return m
+					}
+				}
+			}
+			answer := func(id string) func(map[string]json.RawMessage) bool {
+				return func(m map[string]json.RawMessage) bool { return string(m["id"]) == id }
+			}
+			send(1, "initialize", wire.InitializeParams{SessionID: "aud09", ProtocolVersion: wire.ProtocolVersion, AppVersion: "test", Capabilities: []string{CapabilityUnreadRecordsV1}})
+			read(answer("1"))
+			want := answer("2")
+			if method != "" {
+				// The health notification that follows is not read yet, so the writer waits on it.
+				send(2, method, wire.Empty{})
+			} else {
+				send(2, "rows/subscribe", wire.Empty{})
+				read(answer("2"))
+				server.out.controlMessage("hold") // the writer waits on this frame until it is read
+				for held := false; !held; time.Sleep(time.Millisecond) {
+					if !time.Now().Before(expires) {
+						t.Fatal("the writer did not take the holding frame before the reminder expired")
+					}
+					server.out.mu.Lock()
+					held = len(server.out.control) == 0
+					server.out.mu.Unlock()
+				}
+				backend.mu.Lock()
+				backend.view.Projection.Rows = soon
+				backend.mu.Unlock()
+				backend.changed <- struct{}{}
+				want = func(m map[string]json.RawMessage) bool { return string(m["method"]) == "\"rows/changed\"" }
+			}
+			for queued := false; !queued; time.Sleep(time.Millisecond) {
+				if !time.Now().Before(expires) {
+					t.Fatal("the frame was not queued before the reminder expired")
+				}
+				server.mu.Lock()
+				sent := server.out
+				server.mu.Unlock()
+				sent.mu.Lock()
+				queued = len(sent.data) == 1 && method != "" || sent.latest != nil
+				sent.mu.Unlock()
+			}
+			time.Sleep(time.Until(expires) + 10*time.Millisecond)
+			m := read(want)
+			raw := m["result"]
+			if method == "" {
+				raw = m["params"]
+			}
+			var reply wire.Envelope[struct {
+				Projection struct {
+					Unread wire.UnreadState `json:"unread"`
+				} `json:"projection"`
+			}]
+			if err := json.Unmarshal(raw, &reply); err != nil {
+				t.Fatal(err)
+			}
+			requireD667Windows(t, reply.Data.Projection.Unread, "daily")
+		})
+	}
+}
+
 func requireD667Windows(t *testing.T, state wire.UnreadState, windows ...string) {
 	t.Helper()
 	if len(state.Records) != len(windows) {
@@ -203,5 +323,92 @@ func requireD667Windows(t *testing.T, state wire.UnreadState, windows ...string)
 		if record.ID == "" || record.WindowID != windows[i] {
 			t.Fatalf("unread record %d = %+v, want window %q with an ID", i, record, windows[i])
 		}
+	}
+}
+
+type subscribePublishGate struct {
+	*memoryBackend
+	armed   atomic.Bool
+	waiting chan struct{}
+	resume  chan struct{}
+}
+
+func (b *subscribePublishGate) Publish(ctx context.Context, stamp Stamp, write func() error) error {
+	if b.armed.Swap(false) {
+		close(b.waiting)
+		select {
+		case <-b.resume:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return b.memoryBackend.Publish(ctx, stamp, write)
+}
+
+func TestRowsSubscribeKeepsQuotaUnreadAndResetEventsInOneView(t *testing.T) {
+	backend := &subscribePublishGate{memoryBackend: newMemoryBackend(), waiting: make(chan struct{}), resume: make(chan struct{})}
+	event := func(id string) *[]rows.ResetEvent { return &[]rows.ResetEvent{{ID: id, RowID: "claude"}} }
+	backend.view.ResetEvents = event("before")
+	var holdRefresh atomic.Bool
+	refreshResume := make(chan struct{})
+	client := startClient(t, Config{
+		Backend: backend,
+		HoldUpdates: func() bool {
+			if holdRefresh.Load() {
+				<-refreshResume
+			}
+			return false
+		},
+		Handlers: map[string]Handler{
+			"cockpit/query": {Query: true, Private: true, Handle: func(ctx context.Context, _ json.RawMessage, stamp Stamp) (Reply, error) {
+				view, err := BoundView(ctx, backend)
+				projection := wire.ProjectWithEvents(view.Projection, view.ResetEvents, true)
+				return Reply{Stamp: stamp, Scopes: view.Scopes, Data: wire.CockpitData{Projection: projection}}, err
+			}},
+		},
+	})
+	defer close(refreshResume)
+	client.readMessages()
+	client.send(t, 1, "initialize", wire.InitializeParams{SessionID: "reset-feed-test", ProtocolVersion: wire.ProtocolVersion, AppVersion: "test", Capabilities: []string{CapabilityUnreadRecordsV1, CapabilityResetEvents}})
+	if reply := client.response(t, 1); reply["error"] != nil {
+		t.Fatal(string(reply["error"]))
+	}
+
+	backend.armed.Store(true)
+	client.send(t, 2, "rows/subscribe", wire.Empty{})
+	select {
+	case <-backend.waiting:
+	case <-time.After(10 * time.Second):
+		t.Fatal("subscription did not reach publication")
+	}
+	ref, remaining, expires := "0123456789abcdef", 10.0, time.Now().Add(time.Hour)
+	backend.mu.Lock()
+	projection := backend.view.Projection
+	projection.Rows = []rows.Row{{ID: "claude", Kind: rows.KindTool, Surfaces: []rows.Surface{rows.SurfaceDock},
+		Accounts: []rows.Account{{SubscriptionRef: &ref, ValueState: rows.ValueStateCurrent, Windows: []rows.Window{
+			{ID: "weekly", Current: true, ValidUntil: &expires, RemainingPercent: &remaining},
+		}}}}}
+	backend.view.Projection, backend.view.ResetEvents = projection, event("after")
+	backend.mu.Unlock()
+	holdRefresh.Store(true)
+
+	client.send(t, 3, "cockpit/query", wire.Empty{})
+	var query wire.Envelope[wire.CockpitData]
+	if reply := client.response(t, 3); json.Unmarshal(reply["result"], &query) != nil || query.Data.Projection.Unread == nil {
+		t.Fatalf("cockpit query missed the new view: %s", reply)
+	}
+	requireD667Windows(t, *query.Data.Projection.Unread, "weekly")
+
+	close(backend.resume)
+	var subscription wire.Envelope[wire.RowsSnapshot]
+	if reply := client.response(t, 2); json.Unmarshal(reply["result"], &subscription) != nil {
+		t.Fatalf("subscription did not return a snapshot: %s", reply)
+	}
+	got, want := subscription.Data.Projection, query.Data.Projection
+	if !reflect.DeepEqual(got.Rows, want.Rows) || !reflect.DeepEqual(got.Unread, want.Unread) {
+		t.Fatalf("subscription quota rows and reminders did not match the newer captured view: %+v", got)
+	}
+	if got.ResetEvents == nil || len(*got.ResetEvents) != 1 || (*got.ResetEvents)[0].ID != "after" {
+		t.Fatalf("subscription paired the newer quota rows and reminders with stale reset events: %v", got.ResetEvents)
 	}
 }

@@ -131,7 +131,8 @@ func TestD692ZCodeRefreshToCardReplay(t *testing.T) {
 						t.Fatalf("expected one quota card: %+v", row.Accounts)
 					}
 					account := row.Accounts[0]
-					if account.Route != rows.RouteAPIKeyAPI || (account.SubscriptionRef == nil) != tc.saved ||
+					// D632: the QR sign-in card has a local reference too, as the pasted key's does.
+					if account.Route != rows.RouteAPIKeyAPI || account.SubscriptionRef == nil || *account.SubscriptionRef == "" ||
 						account.ValueState != step.state || account.ObservedAt == nil || !account.ObservedAt.Equal(step.lastGood) || len(account.Windows) != 2 {
 						t.Fatalf("card = %+v, want state %s and two windows from %s", account, step.state, step.lastGood)
 					}

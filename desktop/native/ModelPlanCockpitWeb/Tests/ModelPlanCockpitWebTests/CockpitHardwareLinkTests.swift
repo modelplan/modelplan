@@ -131,6 +131,47 @@ import XCTest
     .knobDrag(.init(partId: "knob", pointerGen: gen, mode: .rim, phase: phase, tier: tier))
   }
 
+  func testTourSurvivesFrameDeliveryAndIsClearedByNextFrame() throws {
+    let rig = try Rig()
+    let rectangles = [
+      HardwareTourRect(x: 14, y: 46, width: 88, height: 370),
+      HardwareTourRect(x: 14, y: 414, width: 340, height: 52),
+      HardwareTourRect(x: 430, y: 404, width: 150, height: 124),
+      HardwareTourRect(x: 104, y: 344, width: 460, height: 70),
+      HardwareTourRect(x: 478, y: 14, width: 88, height: 36),
+    ]
+    for (index, rect) in rectangles.enumerated() {
+      let step = index + 1
+      var message = rig.frameMessage(.h, focus: "lcd-main")
+      var frame = try XCTUnwrap(message["frame"] as? [String: Any])
+      let spot = ["x": rect.x, "y": rect.y, "width": rect.width, "height": rect.height]
+      frame["tour"] = ["step": step, "rect": spot, "lockReason": "Locked during the tour", "lockedParts": ["key-alert"]] as [String: Any]
+      message["frame"] = frame
+      XCTAssertTrue(rig.post(message))
+      XCTAssertEqual(rig.shell.frames.last?.tour, HardwareTour(step: step, rect: rect,
+          lockReason: "Locked during the tour", lockedParts: ["key-alert"]))
+      XCTAssertEqual(rig.shell.frames.last?.focus, .focusRequest(.init(partId: "lcd-main")))
+    }
+
+    var message = rig.frameMessage(.h)
+    var frame = try XCTUnwrap(message["frame"] as? [String: Any])
+    let rect = ["x": 14, "y": 46, "width": 88, "height": 370]
+    let invalidTours: [[String: Any]] = [
+      ["step": 0, "rect": rect, "lockReason": "Locked", "lockedParts": ["key-alert"]],
+      ["step": 1, "lockReason": "Locked", "lockedParts": ["key-alert"]],
+      ["step": 6, "rect": rect, "lockReason": "Locked", "lockedParts": ["key-alert"]],
+      ["step": 1, "rect": ["x": 80, "y": 90, "width": 0, "height": 50], "lockReason": "Locked", "lockedParts": ["key-alert"]],
+    ]
+    for bad in invalidTours {
+      frame["tour"] = bad
+      message["frame"] = frame
+      XCTAssertThrowsError(try rig.bridge.acceptHardwareFrame(Rig.text(message), source: rig.source))
+    }
+
+    rig.frame(.h)
+    XCTAssertNil(rig.shell.frames.last?.tour)
+  }
+
   // MARK: inputs
 
   func testInputsReachThePageInOrderOneAtATimeAndOnce() throws {
@@ -315,6 +356,7 @@ import XCTest
     }
     for message in [
       changeFrame("extra", true), changeFrame("previewTier", NSNull()), changeFrame("previewTier", "XL"), changeFrame("sliderPosition", 3),
+      changeFrame("inputLock", ["reason": "Reminders", "allowedParts": [""]]),
       changeFrame("context", "another"), changeFrame("viewRevision", 9), change { $0["through"] = "9999" }, change { $0["through"] = nil },
       change { $0["extra"] = "x" }, change { $0["pageId"] = UUID().uuidString }, change { $0["generation"] = "6" },
     ] {
@@ -327,6 +369,20 @@ import XCTest
     XCTAssertEqual(rig.shell.frames.count, 1)
     rig.frame(.m)
     XCTAssertEqual(rig.shell.frames.count, 2)
+  }
+
+  func testTheShellGetsEveryFieldThePageSent() throws {
+    let rig = try Rig()
+    var message = rig.frameMessage(.m, focus: "knob")
+    var frame = try XCTUnwrap(message["frame"] as? [String: Any])
+    frame["previewTier"] = "XH"; frame["recommendedTier"] = "H"; frame["sliderPosition"] = 1
+    frame["inputLock"] = ["reason": "Reminders", "allowedParts": ["key-alert", "key-page-usage"]] as [String: Any]
+    // More than any Deck has parts: the limits of a reply leave room for them.
+    frame["legends"] = (1...24).map { ["partId": "key-\($0)", "text": "GPT\nSol", "detail": "XH", "icon": "openai", "recommended": true, "dimmed": false] as [String: Any] }
+    message["frame"] = frame
+    rig.post(message)
+    let shown = try JSONSerialization.jsonObject(with: JSONEncoder().encode(XCTUnwrap(rig.shell.frames.last)))
+    XCTAssertEqual(shown as? NSDictionary, frame as NSDictionary)
   }
 
   // MARK: a new view
@@ -547,5 +603,44 @@ import XCTest
     rig.frame(.l)
     XCTAssertEqual(next.frames.map(\.currentTier), [.m, .l])
     XCTAssertEqual(rig.shell.frames.count, 2)
+  }
+
+  /// The warm paint: the page draws while hidden, the window blanks the shell and takes it off, and puts it back on open.
+  func testAShellThatComesBackShowsTheLastFrameWithoutThePage() throws {
+    let rig = try Rig()
+    var message = rig.frameMessage(.m, focus: "knob")
+    var frame = try XCTUnwrap(message["frame"] as? [String: Any])
+    frame["legends"] = [["partId": "key-all", "text": "All"]]; frame["sliderPosition"] = 1
+    message["frame"] = frame
+    rig.post(message)
+    let painted = try XCTUnwrap(rig.shell.frames.last)
+    rig.delivery.invalidate()
+    rig.link.connect(rig.shell)
+    XCTAssertEqual(rig.shell.frames.count, 3)
+    let again = try XCTUnwrap(rig.shell.frames.last)
+    XCTAssertEqual([again.context, again.a11ySummary], [painted.context, painted.a11ySummary])
+    XCTAssertEqual(again.legends, painted.legends)
+    XCTAssertEqual(again.lamps, painted.lamps)
+    XCTAssertEqual(again.disabled, painted.disabled)
+    XCTAssertEqual([again.currentTier, again.previewTier], [.m, nil])
+    XCTAssertEqual(again.sliderPosition, 1)
+    XCTAssertNil(again.focus, "focus was handed over once")
+    XCTAssertTrue(rig.calls.isEmpty, "nothing was asked of the page")
+  }
+
+  func testAShellThatComesBackNeverShowsAFrameFromBeforeAClear() throws {
+    let rig = try Rig()
+    rig.frame(.m)
+    let next = try CockpitEngineContext(sessionID: rig.bridge.context.sessionID, storeEpoch: "epoch/two", generation: 8)
+    try rig.clear(adopting: next)
+    let blanked = rig.shell.frames.count
+    rig.link.connect(rig.shell)
+    XCTAssertEqual(rig.shell.frames.count, blanked, "while the clear is on its way")
+    try rig.cleared(call: 0)
+    rig.link.connect(rig.shell)
+    XCTAssertEqual(rig.shell.frames.count, blanked, "and before the new view has a frame")
+    rig.frame(.l)
+    rig.link.connect(rig.shell)
+    XCTAssertEqual(rig.shell.frames.suffix(2).map(\.currentTier), [.l, .l])
   }
 }

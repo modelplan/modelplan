@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // GrantEpoch is private cache provenance: the consent store epoch and the
@@ -15,37 +16,33 @@ type GrantEpoch struct {
 	RevokedGeneration uint64 `json:"revokedGeneration"`
 }
 
-func sourceScope(source string) string {
-	return map[string]string{
-		"claude-code": consent.ScopeClaudeLocalHistory,
-		"codex":       consent.ScopeCodexLocalHistory,
-		"zcode":       consent.ScopeZaiLocalHistory,
-		"opencode":    consent.ScopeOpenCodeGoLocalHistory,
-	}[source]
-}
-
 func currentEpoch(a consent.Admission, source string) *GrantEpoch {
-	scope := sourceScope(source)
-	if scope == "" {
-		return nil
-	}
-	// ScopeGrant reads the admission in place: this runs once per ledger row in every view, and
-	// copying the whole consent state for it dominated the views after a history import.
-	allowed, storeEpoch, revoked, at := a.ScopeGrant(scope)
-	tool, _, _ := strings.Cut(scope, ".")
-	if storeEpoch == "" || !allowed || a.CleanupPending(scope) || a.CleanupPending(tool) {
-		return nil
-	}
-	if revoked > 0 && at.IsZero() {
+	storeEpoch, revoked, admitted := sourceAdmitted(a, source)
+	if storeEpoch == "" || !admitted {
 		return nil
 	}
 	return &GrantEpoch{StoreEpoch: storeEpoch, RevokedGeneration: revoked}
 }
 
+// sourceAdmitted: whether the source's local history may be read now, with the facts of its grant. A profile without a
+// consent store has no epoch, but the readers that are on by default do read there.
+func sourceAdmitted(a consent.Admission, source string) (storeEpoch string, revoked uint64, admitted bool) {
+	scope := toolid.LocalHistoryScope(source)
+	if scope == "" {
+		return "", 0, false
+	}
+	// ScopeGrant reads the admission in place: this runs once per ledger row in every view, and
+	// copying the whole consent state for it dominated the views after a history import.
+	allowed, storeEpoch, revoked, at := a.ScopeGrant(scope)
+	tool, _, _ := strings.Cut(scope, ".")
+	admitted = allowed && !a.CleanupPending(scope) && !a.CleanupPending(tool) && (revoked == 0 || !at.IsZero())
+	return storeEpoch, revoked, admitted
+}
+
 // grantStart keeps a newly authorized scan from reclassifying observations
 // collected before the latest grant as new. Implicit first grants have no time.
 func grantStart(a consent.Admission, source string) time.Time {
-	return a.State().Scopes[sourceScope(source)].At
+	return a.State().Scopes[toolid.LocalHistoryScope(source)].At
 }
 
 func sameEpoch(a, b *GrantEpoch) bool {
@@ -113,7 +110,7 @@ func (v PerfView) Admitted(a consent.Admission) PerfView {
 // uses these views while a cleanup retry is pending.
 func LegacyAdmitted(ledger Ledger, perf PerfLedger, long LongLedger, admission consent.Admission) (Ledger, PerfLedger, LongLedger) {
 	allowed := func(source string) bool {
-		scope := sourceScope(source)
+		scope := toolid.LocalHistoryScope(source)
 		tool, _, _ := strings.Cut(scope, ".")
 		return scope != "" && admission.State().AllowsScope(scope, admission.Mode()) && !admission.CleanupPending(scope) && !admission.CleanupPending(tool)
 	}

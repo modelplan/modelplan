@@ -1,26 +1,36 @@
 // SPDX-License-Identifier: MIT
-import { cautionItems, readWindows, type CautionItem } from '../../../caution.js';
+import { cautionItems, type CautionItem } from '../../../caution.js';
 import { teCommonWords, teDuration } from '../../../strings/te/common.js';
 import { teQuotaWords } from '../../../strings/te/quota.js';
 import { teReminderWords } from '../../../strings/te/reminders.js';
-import { icon } from '../controls.js';
+import { icon, print } from '../controls.js';
 import type { TE } from '../state.js';
 import { escapeHTML as html } from '../tape.js';
 
 export function paintReminderKey(c: TE, now: number) {
   const visibleMembers = c.managedSubscriptions ? new Set(c.rows.map(row => row.id)) : null;
-  const reminders = c.model ? cautionItems(c.model.data, now, c.redBelow, c.yellowBelow)
+  const reminders = c.model ? cautionItems(c.model.data, now, c.redBelow, c.yellowBelow, true)
     .filter(item => item.topic !== 'advice' && (!visibleMembers || visibleMembers.has(item.member))) : [];
-  c.reminderMemory.update(reminders, c.model ? readWindows(c.model.data, now) : new Map(), false);
-  const unreadCount = c.reminderMemory.unread(), reminderKey = c.get('te-alert');
+  const unreadIDs = [...new Set(reminders.flatMap(item => item.unreadID ? [item.unreadID] : []))];
+  c.openedAlertIDs = c.alerts ? c.openedAlertIDs ?? unreadIDs : null;
+  const unreadCount = unreadIDs.length, reminderKey = c.get<HTMLButtonElement>('te-alert');
   const reminderWords = teReminderWords[c.appearance.locale];
   const unreadLabel = unreadCount ? reminderWords.unread.replace('{n}', String(unreadCount)) : reminderWords.none;
-  const alertsLabel = c.text('alerts');
+  const alertsLabel = print(c, reminderKey, { text: c.text('alerts'), icon: 'alert' }).text;
   if (reminderKey.dataset.locale !== c.appearance.locale) {
     reminderKey.innerHTML = (c.glance ? '' : icon(6)) + alertsLabel + '<i class="te-reminder-lamp" aria-hidden="true"></i>';
     reminderKey.dataset.locale = c.appearance.locale;
   }
   reminderKey.setAttribute('aria-label', unreadCount ? `${alertsLabel} · ${unreadLabel}` : alertsLabel);
+  if (reminderKey.dataset.unread === '0' && unreadCount > 0 && c.active && !c.alerts &&
+      c.root.dataset.tourStep === undefined && c.root.dataset.reduceMotion !== 'true' &&
+      performance.now() - (c.lastReminderGlow ?? -Infinity) >= 2000 &&
+      performance.now() - (c.wokeAt ?? -Infinity) >= 10_000) {
+    c.lastReminderGlow = performance.now();
+    reminderKey.querySelector('.te-reminder-lamp')?.animate(
+      [{ boxShadow: '0 0 0 0 rgb(246 246 242 / .65)' }, { boxShadow: '0 0 0 7px rgb(246 246 242 / 0)' }],
+      { duration: 500 });
+  }
   reminderKey.dataset.unread = String(unreadCount);
   reminderKey.setAttribute('aria-pressed', String(c.alerts));
   reminderKey.title = c.alerts ? reminderWords.close : unreadLabel;
@@ -35,9 +45,9 @@ function reminderAction(c: TE, action: 'reminder-settings' | 'reminder-retry') {
 }
 
 function reminderRows(c: TE, items: CautionItem[], now: number) {
-  const { reminderMemory: memory, appearance: { locale } } = c;
+  const { locale } = c.appearance;
   const words = teReminderWords[locale];
-  const newest = memory.peek();
+  const firstUnread = items.find(item => item.unreadID);
   const lang = locale === 'en' ? 'en' : 'zh';
   const duration = (minutes: number) => teDuration(locale, Math.max(0, Math.floor(minutes)));
   const day = new Date(now);
@@ -55,7 +65,7 @@ function reminderRows(c: TE, items: CautionItem[], now: number) {
   };
   return items.map(item => {
     const name = item.who?.[lang];
-    const unread = memory.isUnread(item.stable);
+    const unread = item.unreadID !== undefined;
     const forecast = item.quota?.runOutMinutes != null;
     let sentence = item.text[lang].replace(/。$/, '');
     if (name && item.quota) {
@@ -83,7 +93,7 @@ function reminderRows(c: TE, items: CautionItem[], now: number) {
     const followup = item.settings ? reminderAction(c, retry ? 'reminder-retry' : 'reminder-settings') :
       item.detail ? `<small>${html(c.local(item.detail))}</small>` : '';
     const tip = item.tip ? ` title="${html(c.local(item.tip))}"` : '';
-    return `<li data-level="${item.level}" data-newest="${item.stable === newest}" data-unread="${unread}" data-forecast="${forecast}"${tip}>
+    return `<li data-level="${item.level}" data-newest="${item === firstUnread}" data-unread="${unread}" data-forecast="${forecast}"${tip}>
       <i aria-hidden="true">${forecast ? '!' : ''}</i><span>${html(sentence)}${last}${followup}</span>${date(item.at)}</li>`;
   }).join('');
 }

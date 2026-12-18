@@ -14,9 +14,12 @@ import (
 // Bind Request to Server.ReadCredential before Serve; PathsFor is the original
 // production constructor, never the wrapped Paths method. It stores no tokens.
 type CredentialBroker struct {
-	Request           func(context.Context, CredentialNeed) (wire.CredentialResult, error)
-	PathsFor          func(consent.Admission) quota.Paths
-	Changed           func()
+	Request  func(context.Context, CredentialNeed) (wire.CredentialResult, error)
+	PathsFor func(consent.Admission) quota.Paths
+	Changed  func()
+	// UserRead runs the read that follows an explicit grant as the user's own
+	// (RefreshScheduler.UserRead), so its result counts and shows like any other.
+	UserRead          func(context.Context, quota.Paths, string, Stamp, func(context.Context, time.Time) error) error
 	Offline, ReadOnly bool
 }
 
@@ -110,7 +113,7 @@ func (b *CredentialBroker) AcceptCredential(ctx context.Context, stamp Stamp, ne
 	if need.Provider == "zai" {
 		return b.acceptZCode(ctx, stamp, need, result)
 	}
-	if !validCredential(result) || need.Provider != "claude" || need.Scope != consent.ScopeClaudeAccountUsageSavedLogin || !need.Interactive || b.PathsFor == nil {
+	if !validCredential(result) || need.Provider != "claude" || need.Scope != consent.ScopeClaudeAccountUsageSavedLogin || !need.Interactive || b.PathsFor == nil || b.UserRead == nil {
 		return ProtocolError{wire.CodeCredentialRejected}
 	}
 	a := consent.Capture()
@@ -126,7 +129,9 @@ func (b *CredentialBroker) AcceptCredential(ctx context.Context, stamp Stamp, ne
 	}
 	p, release := quota.WithClaudeCredential(b.PathsFor(a), string(result.Outcome), token, result.ExpiresAt)
 	defer release()
-	return quota.KeychainGrantRead(ctx, p, "claude", time.Now())
+	return b.UserRead(ctx, p, need.Scope, stamp, func(ctx context.Context, at time.Time) error {
+		return quota.KeychainGrantRead(ctx, p, "claude", at)
+	})
 }
 func credentialStamp(a consent.Admission) Stamp {
 	f := a.Fence()
@@ -143,7 +148,7 @@ func credentialCurrent(a consent.Admission) bool {
 // acceptZCode: the foreground read right after the user's Keychain Allow for ZCode (D380). The
 // operation's value is used for this one read only; the shared budget still applies.
 func (b *CredentialBroker) acceptZCode(ctx context.Context, stamp Stamp, need CredentialNeed, result wire.CredentialResult) error {
-	if !validCredential(result) || need.Scope != consent.ScopeZaiAccountUsageSavedLogin || !need.Interactive || b.PathsFor == nil {
+	if !validCredential(result) || need.Scope != consent.ScopeZaiAccountUsageSavedLogin || !need.Interactive || b.PathsFor == nil || b.UserRead == nil {
 		return ProtocolError{wire.CodeCredentialRejected}
 	}
 	a := consent.Capture()
@@ -161,5 +166,7 @@ func (b *CredentialBroker) acceptZCode(ctx context.Context, stamp Stamp, need Cr
 		used = true
 		return zcodeCredentialValue(result)
 	})
-	return quota.ExecuteScopeRefresh(ctx, p, need.Scope, time.Now())
+	return b.UserRead(ctx, p, need.Scope, stamp, func(ctx context.Context, at time.Time) error {
+		return quota.ExecuteScopeRefresh(ctx, p, need.Scope, at)
+	})
 }

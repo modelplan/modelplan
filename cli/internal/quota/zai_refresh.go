@@ -41,6 +41,9 @@ func noteZaiRead(ctx context.Context, c *http.Client, code string) {
 	if observation, ok := ctx.Value(zaiReadObservationKey{}).(*zaiReadObservation); ok {
 		t, guarded := c.Transport.(*readers.ReadTransport)
 		observation.dispatched = guarded && t.Dispatched()
+		if observation.dispatched {
+			markReadingDispatched(ctx)
+		}
 		observation.code = code
 	}
 }
@@ -128,14 +131,21 @@ func zaiAttemptPublished(p Paths, attempt readerAttempt) bool {
 func zaiPendingRefresh(p Paths, source string, now time.Time) (string, time.Time) {
 	budget, _ := readReaderAttempt(p.Cache, "zai")
 	var checkpoint time.Time
+	checkpointRoute := ""
 	configured := source == zaiProviderFile || source == zaiSavedLogin
 	if configured {
-		checkpoint = loadZaiConfigState(p.Cache).AttemptAt
+		s := loadZaiConfigState(p.Cache)
+		checkpoint, checkpointRoute = s.AttemptAt, s.AttemptRoute
 	}
 	// The reservation and the collector's checkpoint are shared by the routes: another route's attempt says nothing
 	// about this one. An earlier version named no route and counted its reservation only on the key routes.
 	own := budget.Route == source || budget.Route == "" && !configured
-	if at := budget.AttemptAt; at != nil && budget.Route != "" && !own && !checkpoint.Before(*at) {
+	// A checkpoint of an earlier version names none either; it is another route's when that route reserved before it.
+	if checkpointRoute == "" {
+		if at := budget.AttemptAt; at != nil && budget.Route != "" && !own && !checkpoint.Before(*at) {
+			checkpoint = time.Time{}
+		}
+	} else if checkpointRoute != source {
 		checkpoint = time.Time{}
 	}
 	// The dispatcher reserves the attempt before the collector writes its own checkpoint, so a read
