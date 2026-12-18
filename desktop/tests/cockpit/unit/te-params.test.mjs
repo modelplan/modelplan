@@ -60,6 +60,95 @@ test('D833: Metal scenes read the shared light89 and LCD opening parameters', ()
   }
 });
 
+const VISUALS = resolve(here, '../../../official-visuals/te-shell');
+const SHELL = resolve(here, '../../../native/ModelPlanTEShell/Sources/ModelPlanTEShell');
+
+test('both Metal scenes carry the aluminium hull and name the study it came from', () => {
+  const captured = JSON.parse(readFileSync(resolve(VISUALS, 'deck-scene.source.json'), 'utf8')), hull = captured.hull;
+  const out = build(table());
+  for (const theme of ['silver', 'black']) {
+    const scene = JSON.parse(out[theme + 'Scene']), finish = hull.finishes[theme];
+    assert.deepEqual(scene.hull, { source: hull.source, pageSHA256: hull.pageSHA256, finishesSHA256: hull.finishesSHA256, deckSHA256: hull.deckSHA256 });
+    // The Deck pixels and the shadows that follow the height of the part come from this prototype (not in the repository).
+    assert.equal(scene.hull.deckSHA256, '47f2e3656747a82c2cfdea94b0bd0b4f11b01f54886ee7d1829e2e98aab963b5');
+    assert.equal(scene.uniforms.uMetal.length, 4);
+    assert.ok(scene.uniforms.uMetal[0] > 0, theme + ' draws the aluminium hull');
+    for (const [name, value] of Object.entries({ ...hull.uniforms, ...finish.uniforms })) assert.deepEqual(scene.uniforms[name], value, theme + ' ' + name);
+    for (const [name, value] of Object.entries({ ...hull.params, ...finish.params })) assert.equal(scene.params[name], value, theme + ' ' + name);
+    // Values the hull does not name stay the D26 capture.
+    assert.deepEqual(scene.uniforms.uB, captured.uniforms.uB);
+  }
+});
+
+test('D910: the lit cut of the outer hull is narrower and softer than the shadowed cuts, and the shader reads it by index', () => {
+  const hull = JSON.parse(readFileSync(resolve(VISUALS, 'deck-scene.source.json'), 'utf8')).hull;
+  const shader = readFileSync(resolve(VISUALS, 'Sources/ModelPlanTEShellVisuals/TEShellVisuals.swift'), 'utf8');
+  const listed = shader.split('parameterNames: [String] = [')[1].split('\n  ]')[0];
+  const names = [...listed.matchAll(/^\s+"([\w.]+)",$/gm)].map(match => match[1]);
+  const cut = Object.keys(hull.params).filter(name => name.startsWith('hull.cut.'));
+  assert.deepEqual(cut, ['litFrom', 'litTo', 'litWidth', 'litGainDark', 'fadeAbove', 'fadeStrength', 'fadeRun'].map(name => 'hull.cut.' + name));
+  const out = build(table());
+  for (const theme of ['silver', 'black']) {
+    const scene = JSON.parse(out[theme + 'Scene']), metal = scene.uniforms.uMetal;
+    assert.equal(scene.params['hull.cut.litWidth'], 1.15);
+    assert.ok(scene.params['hull.cut.litWidth'] < metal[2], theme + ' lit cut is narrower than the shadowed cut');
+    assert.equal(scene.params['hull.cut.litGainDark'], 0.68);
+    assert.ok(scene.params['hull.cut.litGainDark'] < metal[3], theme + ' dark lit cut is weaker than the shadowed cut');
+    assert.equal(scene.params['hull.cut.fadeAbove'], 0.92);
+    assert.ok(Math.abs(1 - scene.params['hull.cut.fadeStrength'] - 0.24) < 1e-9, theme + ' silver keeps 24 % above the fade level');
+    // Shadowed cuts, roll and inner rims keep the earlier values.
+    assert.equal(metal[2], 1.45);
+    assert.equal(metal[3], 0.87);
+  }
+  for (const name of cut) assert.match(shader, new RegExp('P\\[' + names.indexOf(name) + '\\]'), name + ' is read by the shader');
+});
+
+test('shadows follow the height of the part: the shader casts from heights and no longer reads the old shadow parameters', () => {
+  const shader = readFileSync(resolve(VISUALS, 'Sources/ModelPlanTEShellVisuals/TEShellVisuals.swift'), 'utf8');
+  const listed = shader.split('parameterNames: [String] = [')[1].split('\n  ]')[0];
+  const names = [...listed.matchAll(/^\s+"([\w.]+)",$/gm)].map(match => match[1]);
+  const source = shader.split('shaderSource = #"""')[1];
+  for (const name of ['cast5', 'shade5', 'keyZ5']) assert.match(source, new RegExp('static float3? ' + name + '\\('), name);
+  assert.doesNotMatch(source, /CAST89/);
+  const parameter = name => {
+    const index = names.indexOf('shadow.' + name);
+    assert.ok(index > 222, name + ' must be appended after the existing layout');
+    return 'P[' + index + ']';
+  };
+  for (const part of ['glass.height', 'slider.thumbHeight', 'slider.lipHeight']) {
+    assert.ok(source.includes('cast5(C, ' + parameter(part) + ')'), part);
+  }
+  for (const part of ['key.thumbHeight', 'key.ringHeight', 'key.lowHeight']) {
+    assert.ok(source.includes('return ' + parameter(part) + ';'), part);
+  }
+  assert.ok(source.includes('cast5(C, ' + parameter('knob.capHeight') + ' - ' + parameter('knob.pressTravel') + ' * press)'));
+  // The old parameters keep index and scene value, and nothing reads them: the buffer layout does not move.
+  const retired = [23, 82, 83, 84, 85, 86, 87, 88, 132, 133, 134, 135, 136, 137, 138, 139, 171, 172, 173, 174, 175, 176, 177];
+  assert.deepEqual(retired.map(i => names[i]).filter((_, k) => [0, 1, 7, 8, 15, 16, 22].includes(k)),
+    ['pocket.cast', 'cast.disabledWeight', 'cast.fade1', 'slot.contact', 'slot.soft1', 'knob.castLength', 'knob.seat']);
+  for (const index of retired) assert.doesNotMatch(source, new RegExp('P\\[' + index + '\\]'), names[index] + ' is read again');
+  const out = build(table());
+  for (const theme of ['silver', 'black']) {
+    const scene = JSON.parse(out[theme + 'Scene']);
+    for (const index of retired) assert.equal(typeof scene.params[names[index]], 'number', theme + ' ' + names[index] + ' keeps its value');
+    assert.equal(Object.keys(scene.params).length, names.length);
+  }
+  const read = new Set([...source.matchAll(/P\[(\d+)\]/g)].map(match => Number(match[1])));
+  assert.deepEqual([...Array(names.length).keys()].filter(i => !read.has(i)), retired);
+});
+
+test('the Metal uniform struct and the Swift packing agree on the hull slot and the block size', () => {
+  const shader = readFileSync(resolve(VISUALS, 'Sources/ModelPlanTEShellVisuals/TEShellVisuals.swift'), 'utf8');
+  const packing = readFileSync(resolve(SHELL, 'TEShellUniforms.swift'), 'utf8');
+  const number = name => Number(new RegExp('static let ' + name + ' = (\\d+)').exec(packing)[1]);
+  const fields = [...shader.split('struct TEUniforms {')[1].split('};')[0].matchAll(/^\s*float4 (\w+)(?:\[(\d+)\])?;/gm)];
+  const scalars = fields.filter(field => !field[2]).map(field => field[1]);
+  assert.equal(scalars.length, number('scalarSlots'));
+  assert.equal(fields.reduce((sum, field) => sum + Number(field[2] ?? 1), 0), number('scalarSlots') + number('colorSlots') + 4 * number('partSlots'));
+  const slot = Number(/s\("uMetal", (\d+), 0, 4\)/.exec(packing)[1]);
+  assert.match(shader, new RegExp('#define uMetal \\(C\\.u->' + scalars[slot] + '\\)'));
+});
+
 test('D833: the sections the shell needs are in the table and in both languages', () => {
   const t = table(), out = build(t);
   assert.deepEqual(Object.keys(t.tok26.wgHide).sort(), ['arrival', 'collapse', 'dwell', 'eventMs', 'leave', 'reveal', 'slackPt', 'slidePt', 'sliverPt', 'wakePt']);
