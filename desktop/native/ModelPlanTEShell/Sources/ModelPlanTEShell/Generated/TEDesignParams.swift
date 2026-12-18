@@ -466,6 +466,51 @@ public enum TEDesignParams {
       public static let linkUnderlineWidth: Double = 1
       public static let controlGap: Double = 8
     }
+    public enum Details {
+      public static let mark: Double = 32
+      public static let productSize: Double = 15
+      public static let productLine: Double = 20
+      public static let fineLine: Double = 14
+      public static let linkRow: Double = 24
+      public static let glassGap: Double = 4
+      public static let glassPad: Double = 4
+      public static let rimRadius: Double = 7
+      public static let screenRadius: Double = 3
+      public static let rim: [Double] = [6, 6, 7]
+      public static let nightGlass: [Double] = [9, 10, 11]
+      public static let glow: Double = 0.035
+      public static let fade: Double = 0.28
+      public static let seamOpacity: Double = 0.5
+      public static let headerHeight: Double = 28
+      public static let headerPad: Double = 14
+      public static let headerDetailOffsetY: Double = 1
+      public static let headerSize: Double = 14
+      public static let headerRule: [Double] = [34, 34, 33]
+      public static let readerHeight: Double = 28
+      public static let historyHeight: Double = 24
+      public static let rowPad: Double = 12
+      public static let rowRule: [Double] = [26, 26, 27]
+      public static let brandSize: Double = 16
+      public static let nameWidth: Double = 104
+      public static let routeWidth: Double = 60
+      public static let timeWidth: Double = 36
+      public static let historyTimeWidth: Double = 40
+      public static let badgeWidth: Double = 12
+      public static let badgeHeight: Double = 13
+      public static let badgeGap: Double = 5
+      public enum BrandInk {
+        public static let openai: Double = 7
+        public static let claude: Double = 13
+        public static let zai: Double = 11
+        public static let antigravity: Double = 10.5
+        public static let deepseek: Double = 12
+        public static let kimi: Double = 13
+      }
+      public static let stepSize: Double = 4
+      public static let stepGap: Double = 2
+      public static let stepPadding: Double = 6
+      public static let stepOff: [Double] = [60, 60, 58]
+    }
   }
   public enum DeckPrint {
     public static let orange: [Double] = [223, 96, 76]

@@ -36,6 +36,26 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertEqual(AppUpdateSchedule.interval(unit: 9), 90_000)
     }
 
+    func testD831PendingOfferSurvivesRelaunchAndAcknowledgementUntilInstallationChanges() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let current = ["CFBundleShortVersionString": "1.0.0", "CFBundleVersion": "42"]
+        let store = try XCTUnwrap(TEUpdateOfferStore(directory: directory, info: current))
+        store.save(version: "1.1.0", acknowledged: false, channel: .stable)
+        let reopened = try XCTUnwrap(TEUpdateOfferStore(directory: directory, info: current))
+        XCTAssertEqual(reopened.load(channel: .stable)?.version, "1.1.0")
+        XCTAssertEqual(reopened.load(channel: .stable)?.acknowledged, false)
+        XCTAssertNil(reopened.load(channel: .beta))
+        reopened.save(version: "1.1.0", acknowledged: true, channel: .stable)
+        XCTAssertEqual(store.load(channel: .stable)?.acknowledged, true)
+        let installed = try XCTUnwrap(TEUpdateOfferStore(directory: directory,
+            info: ["CFBundleShortVersionString": "1.1.0", "CFBundleVersion": "43"]))
+        XCTAssertNil(installed.load(channel: .stable))
+        store.save(version: "not-a-version", acknowledged: false, channel: .stable)
+        XCTAssertEqual(store.load(channel: .stable)?.version, "1.1.0")
+    }
+
     func testOutcomesMapToTheAboutRowAndDismissalKeepsIt() {
         XCTAssertEqual(AppUpdateOutcome.found(version: "1.2.0").settingsState?.0, .available)
         XCTAssertEqual(AppUpdateOutcome.found(version: "1.2.0").settingsState?.1, "1.2.0")

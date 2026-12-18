@@ -431,6 +431,7 @@
           "ProductionApplicationFactoryTests",
           "ProductionDockFactoryTests",
           "SettingsFrameWindowServerTests",
+          "TEGlanceMountTests",
           "ZaiMarkSwitchTests"
         ]
       }
