@@ -21,6 +21,7 @@ function seededChoices(seed){
 }
 
 test('seeded capture mutations are rejected without losing the last cockpit render',async({page})=>{
+  test.setTimeout(90_000); // All 64 mutations make browser round trips, including on shared test workers.
   const pageErrors=[];page.on('pageerror',error=>pageErrors.push(error.message));
   const {send,receive}=await open(page),seed=capture(),next=seededChoices(0xC0C01114);
   const counts={missing:0,truncated:0,wrongType:0,longField:0};
