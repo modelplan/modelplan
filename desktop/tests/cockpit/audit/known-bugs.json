@@ -49,5 +49,7 @@
   {"id": "codex-astra-usage-compact-name", "invariant": "provider-name-fits", "scenario": "provider-codex-astra", "views": ["deck:1"], "contains": "Usage model name", "ref": "modelplan/modelplan#2093", "scopes": [0]},
   {"id": "codex-astra-key-compact-name", "invariant": "provider-name-fits", "scenario": "provider-codex-astra", "views": ["deck:1"], "contains": "Model key name", "ref": "modelplan/modelplan#2093", "scopes": [0]},
   {"id": "codex-sol-usage-compact-name", "invariant": "provider-name-fits", "scenario": "provider-codex-sol", "views": ["deck:1"], "contains": "Usage model name", "ref": "modelplan/modelplan#2093", "scopes": [0]},
-  {"id": "codex-sol-key-compact-name", "invariant": "provider-name-fits", "scenario": "provider-codex-sol", "views": ["deck:1"], "contains": "Model key name", "ref": "modelplan/modelplan#2093", "scopes": [0]}
+  {"id": "codex-sol-key-compact-name", "invariant": "provider-name-fits", "scenario": "provider-codex-sol", "views": ["deck:1"], "contains": "Model key name", "ref": "modelplan/modelplan#2093", "scopes": [0]},
+  {"id": "claude-expired-keychain-diagnostic", "harness": "reader", "scenario": "claude-expired-keychain", "actual": "unavailable:reader_error:other", "expected": "unavailable:login_expired", "ref": "modelplan/modelplan#2145"},
+  {"id": "kiro-expired-subscription-diagnostic", "harness": "reader", "scenario": "kiro-expired-subscription", "actual": "unavailable:reader_error:other", "expected": "unavailable:reader_error:no_plan", "ref": "modelplan/modelplan#2145"}
 ]
