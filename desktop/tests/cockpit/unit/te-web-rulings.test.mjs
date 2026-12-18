@@ -327,3 +327,15 @@ test('Q18: the page key keeps a time being previewed and returns to All', () => 
   assert.equal(c.page, 0, 'the last page cycles back to the first');
   assert.equal(c.tapeOffset, 3 * HOUR);
 });
+
+
+test('#2233: the quota conclusion orders a factual return within quota and a forecast run-out', () => {
+  const metered = row('cursor', 'Cursor', [win(five, { remaining: 0, full: true, reset: now + HOUR })], { account: { kind: 'subscription', plan: {} } });
+  const forecast = row('claude', 'Claude', [win(five, { runOut: now + 2 * HOUR })]);
+  const rows = [forecast, metered];
+  assert.match(conclusions(stub('en', rows), undefined, rows, now, false), /Cursor back within quota 13:00 \(pay-as-you-go now\)/);
+  forecast.windows[0].runOut = now + HOUR / 2;
+  assert.match(conclusions(stub('en', rows), undefined, rows, now, false), /Claude 5-hour runs out ~12:30/);
+  const selected = conclusions(stub('zh-CN', rows, { scope: 'cursor' }), metered, rows, now, false);
+  assert.match(selected, /13:00 回到额度内（现在按量）/);
+});
