@@ -2347,10 +2347,15 @@ test('Antigravity unset history offers confirmation on Usage and Models', async 
   expect(await receive('display', { data })).toBe(true);
   expect(await receive('detected', { tools: [{ id: 'antigravity', name: 'Antigravity', detected: true, historyConsentPending: true }] })).toBe(true);
   await page.getByRole('button', { name: /Antigravity/ }).first().click();
-  for (const index of [1, 3]) {
-    await page.locator('[data-role=te-page-key]').nth(index).click();
-    await expect(page.getByText('History not allowed yet')).toBeVisible();
-    await page.getByRole('button', { name: 'Allow history…' }).click();
-    expect(await page.evaluate(() => window.sent.some(m => m.action === 'historyConsent' && m.key === 'antigravity'))).toBe(true);
+  const panel = page.locator('[data-role=te-screen] > .te-lower');
+  const requests = () => page.evaluate(() => window.sent.filter(m => m.action === 'historyConsent').map(m => m.key));
+  const expected = [];
+  for (const name of ['Usage', 'Models']) {
+    await page.getByRole('button', { name, exact: true }).click();
+    await expect(panel.getByText('History not allowed yet', { exact: true })).toBeVisible();
+    expect(await requests()).toEqual(expected);
+    await panel.getByRole('button', { name: 'Allow history…', exact: true }).click();
+    expected.push('antigravity');
+    expect(await requests()).toEqual(expected);
   }
 });
