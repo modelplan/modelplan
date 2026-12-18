@@ -28,6 +28,7 @@
 //                                            TRAIN_RED_INCIDENT, TRAIN_REVERT, GITHUB_OUTPUT (revert=<plan json>)
 import { appendFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
+import { readJobAnnotations, testIds } from "./test-evidence.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { POLICY, evaluateSha, latestPerSha, readGreen, gitTools, judgeTrain, earlierAttemptJobs } from "./train.mjs";
 
@@ -128,7 +129,7 @@ export const CLASSES = Object.freeze({ product: "failed on an admitted runner", 
 const SAFE_KEY = /^[a-z0-9][a-z0-9:._-]{0,80}$/i;
 const safeStep = (s) => (typeof s === "string" && s ? s.replace(/[\x00-\x1f]/g, " ").slice(0, 160) : null);
 export function publicLeg(f) {
-  return { key: SAFE_KEY.test(String(f?.key ?? "")) ? f.key : "unknown", cls: Object.hasOwn(CLASSES, f?.cls) ? f.cls : "infrastructure", step: safeStep(f?.step) };
+  return { key: SAFE_KEY.test(String(f?.key ?? "")) ? f.key : "unknown", cls: Object.hasOwn(CLASSES, f?.cls) ? f.cls : "infrastructure", step: safeStep(f?.step), ...(f?.tests?.length ? { outcome: "test failure", tests: f.tests.filter((id) => /^[A-Za-z_][A-Za-z0-9_./:-]{0,199}$/.test(id)) } : {}) };
 }
 const sha40 = (v) => (/^[0-9a-f]{40}$/.test(String(v ?? "")) ? v : null);
 const int = (v) => (Number.isSafeInteger(v) ? v : null);
@@ -149,7 +150,7 @@ export function publicState(s) {
 export function renderIncident(input, repo) {
   const s = publicState(input);
   const cell = (v) => String(v ?? "").replaceAll("|", BS + "|");
-  const legs = s.failed.map((f) => "| " + f.key + " | " + f.cls + " | " + cell(f.step) + " | " + CLASSES[f.cls] + " |");
+  const legs = s.failed.map((f) => "| " + f.key + " | " + f.cls + " | " + cell(f.step) + " | " + (f.tests?.length ? cell(f.tests.join(", ")) + "; " : "") + CLASSES[f.cls] + " |");
   const a = s.attribution;
   const next = a.kind === "culprit"
     ? "Culprit: #" + a.culprit.pr + " (merge " + a.culprit.sha.slice(0, 12) + "): " + a.why + ". " + (s.revertPr ? "Revert: #" + s.revertPr + "." : s.plannedAt ? "A revert PR is being opened (planned " + s.plannedAt + ")." : "TRAIN_REVERT is off: the qualified fixer decides.")
@@ -240,11 +241,19 @@ export async function judgeAttempt(gh, run, sha, n) {
   return { verdict, jobs };
 }
 // Everything an attribution of the train run at red rests on, read fresh from GitHub and git.
-export async function assess({ gh, green, red, run, readRange = rangeOf }) {
+export async function assess({ gh, green, red, run, readRange = rangeOf, recordTests = false }) {
   const n = run.run_attempt;
   const cur = await judgeAttempt(gh, run, red, n);
   const before = n >= 2 ? await judgeAttempt(gh, run, red, n - 1) : null;
   const failed = evidence(cur.verdict, cur.jobs, before?.verdict ?? null);
+  const annotations = new Map();
+  for (const f of failed.filter((f) => recordTests && f.shared && f.step)) {
+    const row = cur.verdict.legs.find((l) => l.key === f.key);
+    if (row?.id != null) {
+      if (!annotations.has(row.id)) annotations.set(row.id, await readJobAnnotations(gh, row.id));
+      f.tests = testIds(annotations.get(row.id), f.step);
+    }
+  }
   const previous = before ? evidence(before.verdict, before.jobs) : null;
   const range = await verifyRange(gh, readRange(green, red));
   return { run: run.id, attempt: n, failed, previous, range, attribution: attribute({ failed, previous, attempt: n, range }) };
@@ -301,7 +310,7 @@ export async function runRed({ gh, tools, incidentOn = false, revertOn, dryRun =
     const prev = open.find((s) => s.fingerprint === p.incident.fingerprint);
     const carry = open.find((s) => s.red === p.incident.red && s.fingerprint !== p.incident.fingerprint);
     const run = runs.get(p.incident.red);
-    const assessed = await assess({ gh, green, red: p.incident.red, run, readRange });
+    const assessed = await assess({ gh, green, red: p.incident.red, run, readRange, recordTests: true });
     const { state, revert } = nextState({ incident: p.incident, assessed, prev, carry, revertOn, now: now() });
     const body = renderIncident(state, repo);
     let number = prev?.number;
