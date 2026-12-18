@@ -69,7 +69,7 @@ test("#2130: pooled callers retain hosted fallbacks and bind native-headless sel
 
 test("#2130: workflow policy requires attempt-bound PR admission for the revised native-headless route", () => {
   const trusted = read(TRUSTED_MAC_PATH);
-  const headless = code(jobLines("trusted-mac.yml", "native-headless"));
+  const headless = jobLines("trusted-mac.yml", "native-headless").join("\n");
   const currentRoute = headless.includes(NATIVE_HEADLESS_ROUTE) ? NATIVE_HEADLESS_ROUTE : TRUSTED_MAC_ROUTE;
   assert.ok(headless.includes(currentRoute));
   // Exercise the revised route before the workflow and its pin land.

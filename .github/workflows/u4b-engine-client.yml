@@ -115,3 +115,6 @@ jobs:
     needs: [queue-scope, mac-tail, nongui-pool]
     if: ${{ !cancelled() && needs.queue-scope.result != 'failure' && needs.mac-tail.result != 'failure' && (github.event_name != 'merge_group' || needs.mac-tail.outputs.mac == 'true') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && github.event_name != 'pull_request' && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on') }}
     uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@5c32724947418b59d4c0125e120d5f5cb0b4818f
+    with:
+      task: transport
+      os: ${{ needs.nongui-pool.outputs.pool == 'owner' && needs.nongui-pool.outputs.attempt == github.run_attempt && 'macos-latest' || 'macos-15' }}
