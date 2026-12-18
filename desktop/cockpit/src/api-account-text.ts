@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // D544: the wording of a pay-as-you-go API account (DeepSeek) on the cockpit: how it is paid and what its balance is
-// measured against (the observed baseline, Pulse BalanceBasis.sinceTopUp). Strings live in study/rocket-r1/strings/host.js.
+// measured against (the observed baseline, Pulse BalanceBasis.sinceTopUp). Strings live in shared/runtime/strings/host.js.
 import type {WireAccount} from '../generated/wire.js';
 import {ht} from './host-text.js';
 import {isAPIAccount,moneyText} from './prototype-data-adapter.js';
