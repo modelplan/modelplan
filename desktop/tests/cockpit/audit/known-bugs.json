@@ -1,1 +1,9 @@
-[]
+[
+  {"id": "zcode-unbound-destination", "invariant": "provider-data-visible", "scenario": "provider-zcode-unbound", "views": ["deck:2"], "contains": "Destination attribution notice:", "ref": "modelplan/modelplan#2095"},
+  {"id": "zcode-unbound-models", "invariant": "provider-data-visible", "scenario": "provider-zcode-unbound", "views": ["deck:3"], "contains": "Models chart:", "ref": "modelplan/modelplan#2095", "scopes": [0]},
+  {"id": "zcode-unbound-keys", "invariant": "provider-data-visible", "scenario": "provider-zcode-unbound", "views": ["deck:3"], "contains": "Model keys:", "ref": "modelplan/modelplan#2095", "scopes": [0]},
+  {"id": "codex-unbound-models", "invariant": "provider-data-visible", "scenario": "provider-codex-unbound", "views": ["deck:3"], "contains": "Models chart:", "ref": "modelplan/modelplan#2095", "scopes": [0]},
+  {"id": "codex-unbound-keys", "invariant": "provider-data-visible", "scenario": "provider-codex-unbound", "views": ["deck:3"], "contains": "Model keys:", "ref": "modelplan/modelplan#2095", "scopes": [0]},
+  {"id": "codex-usage-compact-name", "invariant": "provider-name-fits", "scenario": "provider-codex-bound", "views": ["deck:1"], "contains": "Usage model name", "ref": "modelplan/modelplan#2093", "scopes": [0]},
+  {"id": "codex-key-compact-name", "invariant": "provider-name-fits", "scenario": "provider-codex-bound", "views": ["deck:1"], "contains": "Model key name", "ref": "modelplan/modelplan#2093", "scopes": [0]}
+]
