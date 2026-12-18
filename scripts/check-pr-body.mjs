@@ -6,13 +6,13 @@
 // come from --label, PR_LABELS (comma list) or, failing both, the open PR of this branch (gh), and the D493 decision-test rules
 // apply only when HEAD contains the commit that introduced them (git.mjs decisionTestsIntroduction), as in evaluate.mjs. Only
 // trusted same-repository PRs are checked here; the gate's data-sync exception (bot PRs) has no local equivalent.
-// Exit 0: the gate would admit the body. Exit 1: problems printed. Exit 2: usage. Exit 3: nothing fails but the citations could
-// not be verified (offline, or GitHub unreachable): the gate would hold the PR pending, so this is never reported as a pass.
+// Pin approvals come from the branch PR's live comments. Offline or unreadable approvals leave changed pins pending.
+// Exit 0: the gate would admit the body. Exit 1: problems printed. Exit 2: usage. Exit 3: the gate would hold the PR pending.
 import { readFileSync } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
-import { bodyVerdict, portCitations, portTouch, prPaths } from "./merge-gates/rules.mjs";
+import { bodyVerdict, feed, portCitations, portTouch, prPaths } from "./merge-gates/rules.mjs";
 import { touchesWorkflows } from "./merge-gates/hosted.mjs";
 import { isTestFile } from "./merge-gates/decision-tests.mjs";
 import { decisionTestsIntroduction, isAncestor } from "./merge-gates/git.mjs";
@@ -38,7 +38,7 @@ export const FIXES = [
   [/new adapter:/, "Add the tool's entry to scripts/merge-gates/reference-map.json (tools) first; see docs/readers/integration-standard.md section 3a."],
   [/distinct citations/, "Cite fewer files in Reference: and Ported from:."],
   [/cited reference not found/, "Fix the sha or path of the cited file; it must exist in the app's repository at that sha."],
-  [/mac-pin-allowed/, "Ask the coordinator to admit the new ref to the Mac runner group and apply the mac-pin-allowed label."],
+  [/mac-pin-allowed/, "Ask the coordinator to admit each new ref to the Mac runner group, post a comment starting with MAC-PIN-ALLOWED: <full workflow SHA> for each new ref, and apply the mac-pin-allowed label."],
   [/reference citations not verified/, "The gate could not resolve the citations (GitHub unreachable?). Re-run with --online and a GITHUB_TOKEN."],
   [/Scenarios line must be/, "Write 'Scenarios: none' or spec scenario IDs such as 'Scenarios: G3-12, S1-04' (letters, a dash, two or three digits); a free-text note goes in brackets after an ID."],
   [/D493: .* test removed\/retitled/, "Add 'Supersedes: D<n> by D<m>' to the body for the removed decision test, or put the test title back."],
@@ -65,8 +65,8 @@ export function changedFiles(base, git = (args) => execFileSync("git", args, { e
 
 // {errors, pending, advisory: [{problem, fix}], paths}. portRefs: citation key -> ok|missing|error, as resolveCitations returns;
 // null leaves every citation unverified (pending), as in the gate. decisionTests: the D493 rollout answer for HEAD.
-export function checkBody(body, files, { labels = [], portRefs = null, decisionTests = true, dataSync = false } = {}) {
-  const v = bodyVerdict({ body, labels }, files, { portRefs, decisionTests, dataSync });
+export function checkBody(body, files, { labels = [], portRefs = null, decisionTests = true, dataSync = false, items = [] } = {}) {
+  const v = bodyVerdict({ body, labels }, files, { portRefs, decisionTests, dataSync, items });
   const item = (problem) => ({ problem, fix: fixFor(problem) });
   return { errors: v.fails.map(item), pending: v.pending ? [item(v.pending)] : [], advisory: v.advisory.map(item), paths: prPaths(files) };
 }
@@ -90,6 +90,16 @@ export function prLabels(argv, env = process.env, ghLabels = () => {
   return ghLabels();
 }
 
+function pinApprovalItems() {
+  const gh = (args) => spawnSync("gh", args, { encoding: "utf8", timeout: 15000 });
+  const pr = gh(["pr", "view", "--json", "url", "--jq", ".url"]);
+  const match = pr.status === 0 && /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/([0-9]+)$/.exec(pr.stdout.trim());
+  if (!match) return [];
+  const comments = gh(["api", "--paginate", "--slurp", `repos/${match[1]}/issues/${match[2]}/comments`]);
+  if (comments.status !== 0) return [];
+  try { return feed(JSON.parse(comments.stdout).flat()); } catch { return []; }
+}
+
 async function main(argv) {
   const flag = (n) => { const i = argv.indexOf(n); return i < 0 ? null : argv[i + 1] ?? null; };
   const bodyFile = flag("--body-file");
@@ -108,7 +118,11 @@ async function main(argv) {
     };
     portRefs = await resolveCitations(portCitations(body), get, process.env.MODELPLAN_CHECK_API ? { api: process.env.MODELPLAN_CHECK_API } : {});
   }
-  const r = checkBody(body, files, { labels, portRefs, decisionTests: decisionTestsApplyHere(base) });
+  const options = { labels, portRefs, decisionTests: decisionTestsApplyHere(base) };
+  let r = checkBody(body, files, options);
+  if (!argv.includes("--offline") && labels.includes("mac-pin-allowed") && r.pending.some(({ problem }) => /mac-pin-allowed/.test(problem))) {
+    r = checkBody(body, files, { ...options, items: pinApprovalItems() });
+  }
   for (const a of r.advisory) console.log(`note (the gate only reports it): ${a.problem}\n     Fix: ${a.fix}`);
   if (r.errors.length) {
     console.error(`PR body check: ${r.errors.length} problem(s); modelplan-gates would fail this body`);

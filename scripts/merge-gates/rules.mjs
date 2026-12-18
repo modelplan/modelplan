@@ -1017,9 +1017,8 @@ export function portProblem(pr, paths, refs = null) {
 }
 
 // ---- One body verdict (owner 2026-12-03: one source of truth for PR-body rules) ----
-// The coordinator adds this label after admitting the new workflow ref to the Mac runner group.
-function macPinPending(pr, files) {
-  if ((pr.labels ?? []).some((l) => (typeof l === "string" ? l : l?.name) === "mac-pin-allowed")) return null;
+// The label enables approval. A live coordinator comment binds it to the admitted workflow SHA.
+function macPinPending(pr, files, items) {
   const pins = (lines) => lines.flatMap((line) => [...line.matchAll(/trusted-mac\.yml@([0-9a-f]{40})\b/g)].map((m) => m[1]));
   const newPins = new Set();
   const removed = new Set();
@@ -1033,16 +1032,25 @@ function macPinPending(pr, files) {
     if (after.length < before.length) for (const sha of before) removed.add(sha);
   }
   if (!newPins.size && !removed.size) return null;
-  const refs = [...newPins, ...[...removed].map((sha) => `pin removed ${sha}`)].join(", ");
+  const labelled = (pr.labels ?? []).some((l) => (typeof l === "string" ? l : l?.name) === "mac-pin-allowed");
+  if (labelled) {
+    for (const item of items) {
+      if (item.kind !== "comment" || !isTrusted(item.user)) continue;
+      const approval = /^MAC-PIN-ALLOWED: ([0-9a-f]{40})(?:\r?\n|$)/.exec(item.body);
+      if (approval) newPins.delete(approval[1]);
+    }
+    if (!newPins.size) return null;
+  }
+  const refs = [...newPins, ...(!labelled ? [...removed].map((sha) => `pin removed ${sha}`) : [])].join(", ");
   return `Ask the coordinator for mac-pin-allowed: ${refs}`;
 }
 
-// The part of the gate that reads the PR body and labels against the changed files. evaluatePr and scripts/check-pr-body.mjs both call
+// The part of the gate that reads the PR body, labels and pin approvals against the changed files. evaluatePr and scripts/check-pr-body.mjs both call
 // it, so the local check and modelplan-gates cannot disagree. Returns {fail, fails, pending, advisory}: fail (the first of the port
 // gate, then D493) is what the gate stops on; fails lists every independent failure so the local checker can print them all; and
 // pending (unverified citations or Mac pin approval) is what the gate acts on; advisory lists what it only reports in "info:" (Reference outside the
 // port gate, a Scenarios line it cannot read). files: the PR files with their patch; decisionTests/dataSync as evaluatePr.
-export function bodyVerdict(pr, files, { portRefs = null, decisionTests = false, dataSync = false } = {}) {
+export function bodyVerdict(pr, files, { portRefs = null, decisionTests = false, dataSync = false, items = [] } = {}) {
   const paths = prPaths(files);
   const port = portProblem(pr, paths, portRefs);
   const decision = decisionTests && !dataSync ? decisionTestProblem(pr, files) : null;
@@ -1052,7 +1060,7 @@ export function bodyVerdict(pr, files, { portRefs = null, decisionTests = false,
   const scen = parseScenarios(pr.body ?? "");
   if (scen.malformed) advisory.push(scen.malformed);
   const fails = [port?.fail, decision].filter(Boolean);
-  return { fail: fails[0] ?? null, fails, pending: macPinPending(pr, files) ?? port?.pending ?? null, advisory };
+  return { fail: fails[0] ?? null, fails, pending: macPinPending(pr, files, items) ?? port?.pending ?? null, advisory };
 }
 
 // ---- Trains ----
@@ -1360,7 +1368,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   if (evidence.state !== SUCCESS) notes.push(evidence.why);
   const gap = trainScenarioGap(pr, members);
   if (gap) notes.push(gap);
-  const body = bodyVerdict(pr, files, { portRefs, decisionTests, dataSync });
+  const body = bodyVerdict(pr, files, { portRefs, decisionTests, dataSync, items });
   for (const a of body.advisory) if (!notes.includes(a)) notes.push(a);   // the shared advisory output; the unreadable-Scenarios text may already be there
   const extra = { tier, review: route.cls, design: design.touching ? design.surfaces : [], carried, ...(auto ? { autoCarried: auto.from } : {}), glmFallback: fb.used, notes };
   const say = (why) => [why, ...(auto ? [auto.why] : []), ...(notes.length ? [`info: ${notes.join("; ")}`] : [])].join("; ");

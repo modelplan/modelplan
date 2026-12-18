@@ -70,7 +70,7 @@ for (const [name, body, files, labels, fails, fix] of TABLE) {
   });
 }
 
-test("local PR-body checker reads workflow pin diffs and label approval", () => {
+test("local PR-body checker reads workflow pin diffs and SHA-bound approval", () => {
   const path = ".github/workflows/ci.yml";
   const before = "b".repeat(40);
   const patch = `@@ -1 +1 @@\n-uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@${before}\n+uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@${H}`;
@@ -80,7 +80,10 @@ test("local PR-body checker reads workflow pin diffs and label approval", () => 
   assert.equal(pending.pending.length, 1);
   assert.match(pending.pending[0].problem, new RegExp(H));
   assert.match(pending.pending[0].fix, /coordinator/);
-  assert.equal(checkBody("", files, { labels: ["mac-pin-allowed"] }).pending.length, 0);
+  const labels = ["mac-pin-allowed"];
+  assert.equal(checkBody("", files, { labels }).pending.length, 1);
+  const items = [{ kind: "comment", user: ME, body: `MAC-PIN-ALLOWED: ${H}` }];
+  assert.equal(checkBody("", files, { labels, items }).pending.length, 0);
 });
 
 test("all body problems are reported in one run, the gate still stops on the first", () => {
