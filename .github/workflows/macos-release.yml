@@ -147,6 +147,9 @@ jobs:
           PY
       - name: Test release gates with synthetic values only
         run: python3 -m unittest discover -s desktop/native/tools/distribution -p 'test_*.py' -v
+      - name: Require the release candidate CLI tree to match its reviewed pin
+        if: ${{ !inputs.owner_test }}
+        run: python3 desktop/native/tools/distribution/check_cli_pin_consistency.py --release-candidate
       - name: Fetch the approved prebuilt credential helper
         env:
           GH_TOKEN: ${{ github.token }}
