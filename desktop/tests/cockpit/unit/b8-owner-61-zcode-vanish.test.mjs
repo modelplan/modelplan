@@ -112,3 +112,22 @@ for (const provider of ['zcode', 'codex']) for (const variant of ['bound', 'unbo
     }
   });
 }
+
+test('incomplete session bindings use output tokens throughout the Usage range total', () => {
+  const scenario = PROVIDER_SCENARIOS['provider-zcode-unbound'];
+  const wire = scenario.mut(scenes[scenario.scene]().data);
+  const instant = Date.parse('2026-11-04T12:00:00Z');
+  const rows = quotaRows(wire, instant);
+  const window = wire.history.usage.today;
+  const [unbound] = window.bindings;
+  window.bindings = [
+    { ...unbound, tokens: { ...unbound.tokens, total: 0, output: 110, complete: false } },
+    { ...unbound, subscriptionRef: rows[0].id, state: 'bound',
+      tokens: { ...unbound.tokens, total: 50, output: 20, complete: true } },
+  ];
+  const all = usageHTML(wire, rows, rows, undefined, [], instant, instant, 'today', 'en', () => '', () => '', () => '');
+  assert.match(all.top, /data-role="te-usage-unbound"/);
+  assert.match(all.top, /data-reading-value="110" data-reading-unit="output"/);
+  assert.match(all.top, /data-reading-value="20" data-reading-unit="output:/);
+  assert.match(all.lower, /130 output tokens/);
+});

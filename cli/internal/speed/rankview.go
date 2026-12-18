@@ -277,7 +277,7 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 	sessions := []UsageRow{}
 	models := map[string]map[UsageModelKey]UsageModelObservation{}
 	bindings := map[[3]string]int{}
-	knownDays := map[[2]string]bool{}
+	sessionDays := map[bindingDayKey]PerfRow{}
 	through := day(v.Now)
 	for _, s := range v.Ledger.Sessions {
 		projectRef, projectLabel, kind := s.Project()
@@ -290,7 +290,16 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 			if d.Day < from || d.Day > through {
 				continue
 			}
-			knownDays[[2]string{s.Source, d.Day}] = true
+			key := bindingDayKey{source: s.Source, day: d.Day, model: d.Model, effortStatus: d.EffortStatus, effort: d.Effort, speed: d.Speed, epoch: bindingDayEpoch(s.GrantEpoch)}
+			sum := sessionDays[key]
+			var kinds TokenKinds
+			if d.Kinds != nil {
+				kinds = *d.Kinds
+			}
+			sum.TokenKinds.add(kinds, sum.ObservedRequests == 0)
+			sum.ObservedRequests += d.ObservedRequests
+			sum.ObservedOutputTokens = sat(sum.ObservedOutputTokens, d.ObservedOutputTokens)
+			sessionDays[key] = sum
 			row.Tokens.addDay(d)
 			c.add(d)
 			if d.Day > last {
@@ -344,10 +353,38 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 		}
 		sessions = append(sessions, row)
 	}
-	// Imported and legacy source days with no session identity never take the current account.
+	// Reconcile live rows at the same granularity as the ledger. A parser change
+	// can produce multiple rows for one configuration, so combine them first.
+	liveDays := map[bindingDayKey]int{}
+	remainder := make([]PerfRow, 0, len(v.Ledger.Rows))
 	for _, r := range v.Ledger.Rows {
-		if r.Day < from || r.Day > through || r.Origin != OriginImport && knownDays[[2]string{r.Source, r.Day}] {
+		if r.Day < from || r.Day > through {
 			continue
+		}
+		if r.Origin == OriginImport {
+			remainder = append(remainder, r)
+			continue
+		}
+		key := r.bindingDayKey()
+		if i, ok := liveDays[key]; ok {
+			sum := &remainder[i]
+			sum.TokenKinds.add(r.TokenKinds, false)
+			sum.ObservedRequests += r.ObservedRequests
+			sum.ObservedOutputTokens = sat(sum.ObservedOutputTokens, r.ObservedOutputTokens)
+			continue
+		}
+		liveDays[key] = len(remainder)
+		remainder = append(remainder, r)
+	}
+	// A recorded aggregate without remaining session evidence stays unbound.
+	for _, r := range remainder {
+		if observed, ok := sessionDays[r.bindingDayKey()]; ok && r.Origin != OriginImport {
+			if r.ObservedRequests <= observed.ObservedRequests {
+				continue
+			}
+			r.ObservedRequests -= observed.ObservedRequests
+			r.ObservedOutputTokens = max(0, r.ObservedOutputTokens-observed.ObservedOutputTokens)
+			r.TokenKinds = bindingDayRemainingKinds(r.TokenKinds, observed.TokenKinds)
 		}
 		key := [3]string{r.Source, "", string(ImportedWithoutSession)}
 		i, ok := bindings[key]
@@ -424,6 +461,39 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 	w.SessionRows, w.OtherSessions = capRows(sessions, share, limit)
 	w.ProjectRows, w.OtherProjects = capRows(w.ProjectRows, share, limit)
 	return w
+}
+
+type bindingDayKey struct {
+	source, day, model, effortStatus, effort, speed string
+	epoch                                           GrantEpoch
+}
+
+func (r PerfRow) bindingDayKey() bindingDayKey {
+	return bindingDayKey{source: r.Source, day: r.Day, model: r.Model, effortStatus: r.EffortStatus, effort: r.Effort, speed: r.Speed, epoch: bindingDayEpoch(r.GrantEpoch)}
+}
+
+func bindingDayEpoch(epoch *GrantEpoch) GrantEpoch {
+	if epoch == nil {
+		return GrantEpoch{}
+	}
+	return *epoch
+}
+
+func bindingDayRemainingKinds(all, observed TokenKinds) TokenKinds {
+	remaining := func(total, known *int64) *int64 {
+		if known == nil {
+			return nil
+		}
+		subKind(&total, known)
+		return total
+	}
+	return TokenKinds{
+		TotalTokens:      remaining(all.TotalTokens, observed.TotalTokens),
+		ReasoningTokens:  remaining(all.ReasoningTokens, observed.ReasoningTokens),
+		InputTokens:      remaining(all.InputTokens, observed.InputTokens),
+		CacheReadTokens:  remaining(all.CacheReadTokens, observed.CacheReadTokens),
+		CacheWriteTokens: remaining(all.CacheWriteTokens, observed.CacheWriteTokens),
+	}
 }
 
 // observeScopeModels uses the configurations that account for a session's usage. The representative
