@@ -195,6 +195,7 @@ export async function readCodex({ gh, repo, number, comments, head, rule = "qual
     reviewComments = items;
   } catch (e) {
     log({ pr: number, codexComments: `unreadable: ${String(e?.message || e).slice(0, 120)}` });
+    if (e?.partialRead) return { state: "incomplete", why: "Codex comment read incomplete. Rerun the gate after the read failure clears." };
     return { state: "pending", why: "Codex findings unreadable" };
   }
   let threads = null;
