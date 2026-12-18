@@ -178,8 +178,10 @@ export function renderIncident(input, repo) {
 // (a rerun under way) defers everything; a waiting run (queued behind the running train) defers the rerun, which would
 // replace it in the one concurrency group.
 export const WAITING = new Set(["queued", "pending", "waiting", "requested"]);
+const isRed = ({ train }) => train.state === "fail"
+  || (train.state === "scoped-fail" && train.scope === "affected" && train.failed.some(({ cls }) => cls === "product"));
 export function plan({ green, records, open, isAncestor }) {
-  const reds = records.filter((e) => e.train.state === "fail");
+  const reds = records.filter(isRed);
   const first = reds.at(-1) ?? null; // the oldest red after green
   if (first && records.slice(records.indexOf(first) + 1).some((e) => e.train.state === "pending")) return { rerun: null, incident: null, close: [], wait: "an older train is still running" };
   const fingerprint = first ? green + ".." + first.sha : null;
@@ -256,7 +258,13 @@ export async function assess({ gh, green, red, run, readRange = rangeOf, recordT
   }
   const previous = before ? evidence(before.verdict, before.jobs) : null;
   const range = await verifyRange(gh, readRange(green, red));
-  return { run: run.id, attempt: n, failed, previous, range, attribution: attribute({ failed, previous, attempt: n, range }) };
+  const attribution = attribute({ failed, previous, attempt: n, range });
+  if (cur.verdict.state === "scoped-fail" && attribution.kind === "culprit") {
+    return { run: run.id, attempt: n, failed, previous, range, attribution: {
+      ...attribution, kind: "ambiguous", culprit: null, why: "the failure reproduced in scoped coverage; automatic revert requires full coverage",
+    } };
+  }
+  return { run: run.id, attempt: n, failed, previous, range, attribution };
 }
 
 // The newest train run at exactly sha (a later run or rerun supersedes the earlier ones).
@@ -284,7 +292,7 @@ export async function runRed({ gh, tools, incidentOn = false, revertOn, dryRun =
   const issues = (await gh.all("/issues?state=open&labels=" + LABEL, null, 300)).filter((i) => !i.pull_request);
   const open = issues.map((i) => ({ ...(parseState(i.body) ?? {}), number: i.number })).filter((s) => s.fingerprint);
   const p = plan({ green, records, open, isAncestor: tools.isAncestor });
-  say({ green, reds: records.filter((e) => e.train.state === "fail").map((e) => e.sha), rerun: p.rerun, wait: p.wait ?? null, incident: p.incident?.fingerprint ?? null, close: p.close });
+  say({ green, reds: records.filter(isRed).map((e) => e.sha), rerun: p.rerun, wait: p.wait ?? null, incident: p.incident?.fingerprint ?? null, close: p.close });
   let reran = false;
   if (p.rerun) {
     // Check the exact SHA first, then read the branch-wide waiting slot immediately before the write.

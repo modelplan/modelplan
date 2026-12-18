@@ -43,7 +43,8 @@ test('an empty engine scope falls back only to admitted per-source Usage without
   const rows = [{ id: 'ref', consent: false, account: { subscriptionRef: 'ref' } }];
   const data = {
     subscriptions: [{ subscriptionRef: 'ref' }, { subscriptionRef: 'other' }],
-    details: { publishedModels: models, effortComparisons: { today: [{ scope: 'ref', models: [] }] } },
+    projection: { rows: [{ surfaces: ['dock'], accounts: [rows[0].account] }] },
+    details: { publishedModels: models, effortComparisons: { today: [{ scope: 'ref', models: [] }, { scope: 'all', models: [] }] } },
     history: {
       coverage: 'local-history',
       subscriptions: [
@@ -58,6 +59,7 @@ test('an empty engine scope falls back only to admitted per-source Usage without
     },
   };
   assert.deepEqual(modelKeys(data, rows, 'today', now, false).map(key => [key.model.id, key.current]), [['b', null], ['a', null]]);
+  assert.deepEqual(modelKeys(data, rows, 'today', now, true), []);
   assert.deepEqual(modelKeys(data, rows, 'today', now, false, false), []);
   assert.deepEqual(modelKeys(data, [{ ...rows[0], consent: true }], 'today', now, false), []);
 });
@@ -81,14 +83,14 @@ test('unbound provider fixtures keep Usage and Models without creating account s
     const keys = modelKeys(data, rows, '30d', now, false);
     assert.equal(keys[0]?.model.id, spec.provider.model);
     const where = whereHTML(data, rows, rows, selected, '30d', { locale: 'en' }, now, now, blank);
-    assert.match(where.top, /Sessions can’t be linked to an account/);
+    assert.match(where.top, id === 'provider-zcode-unbound' ? /ZCode history can’t be linked to an account/ : /Sessions can’t be linked to an account/);
     assert.doesNotMatch(where.top, /data-reading-owner=/);
 
     data.history.cost.models.recent30d.push({
       source: spec.provider.source, model: 'unknown', pricedTokens: 0, unpricedTokens: 123,
     });
     const usage = usageHTML(data, rows, rows, selected, keys, now, now, '30d', 'en', blank, blank, blank);
-    assert.match(usage.top, /Unknown model/);
-    assert.match(usage.top, /data-reading-value="123"/);
+    assert.doesNotMatch(usage.top, /Unknown model/);
+    assert.doesNotMatch(usage.top, /data-reading-value="123"/);
   }
 });

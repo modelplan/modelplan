@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 import { observedModelName } from '../../../shared/runtime/model-display.js';
-import { usageSourceBindings } from './usage-data.js';
 import { modelNameHTML, nameHTML } from './label.js';
 import type { WireCockpitData, WireCockpitUsageProject, WireCockpitUsageSession } from '../../../generated/wire.js';
 import type { Appearance } from '../../bridge.js';
@@ -11,6 +10,7 @@ import { effortMark } from './dot.js';
 import { PAGE_SIZE, publishedModelLookup, STALE_MS, type QuotaRow } from './quota.js';
 import { escapeHTML as html } from './tape.js';
 import { sameLocalDay } from './usage.js';
+import { usageModelRows, usageSourceBindings } from './usage-data.js';
 
 const formatTokens = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
 const tokenHTML = (total: number) => formatTokens.formatToParts(total).map(part =>
@@ -130,12 +130,23 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
     sessionNotice = countUnknown ? words.sessionsMayBeUnlisted : omitted === 0 ? '' :
       (omitted === 1 ? words.oneSessionNotListed : words.sessionsNotListed).replace('{n}', String(omitted));
   }
-  if (!sessions && !sessionNotice && currentDay && !legacyCapped && !selection?.sessionCount) {
-    const { cost, owner } = usageSourceBindings(data, rows);
-    if (cost?.models?.[windowKey[range]]?.some(entry => {
-      const ref = owner(entry.source);
-      return ref && (!selected || selected.id === ref) && entry.pricedTokens + entry.unpricedTokens > 0;
-    })) sessionNotice = words.noLinkedSessions;
+  if (currentDay && !legacyCapped && !sessions && sessionCount === 0) {
+    const bindings = usageSourceBindings(data, rows);
+    const zcodeOwner = bindings.owner('zcode');
+    if (zcodeOwner && belongs(zcodeOwner) && (!pagedAll || visibleRefs.has(zcodeOwner)) && usageModelRows(bindings, range)
+      .some(entry => entry.source === 'zcode' && entry.pricedTokens + entry.unpricedTokens > 0)) {
+      const unbound = usage?.sessions.filter(session =>
+        session.source === 'zcode' && session.subscriptionRef === null && session.tokens.total > 0).length ?? 0;
+      const countLabel = usage?.otherSessions.count ? words.unboundAtLeast :
+        unbound === 1 ? words.unboundOne : words.unboundCount;
+      sessionNotice = words.unboundZCode + (unbound ? ' · ' + countLabel.replace('{n}', String(unbound)) : '');
+    } else if (!sessionNotice && usageModelRows(bindings, range).some(entry => {
+      const ref = bindings.owner(entry.source);
+      return ref && belongs(ref) && (!pagedAll || visibleRefs.has(ref)) &&
+        entry.pricedTokens + entry.unpricedTokens > 0;
+    })) {
+      sessionNotice = words.noLinkedSessions;
+    }
   }
   const otherProjects = scopedRanking ? !!selection?.otherProjects : !legacyCapped && !!usage?.otherProjects.count;
   const listedSubtotal = partial && projects.length > 0;

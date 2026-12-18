@@ -9,14 +9,14 @@ Inventory for [#2113](https://github.com/modelplan/modelplan/issues/2113), compa
 | Keep a snapshot date when two displayed names share a stem | `short-label.js` | Replaced by #2093. Shared naming takes the view's names for disambiguation. |
 | Preserve the full name for hover and assistive technology | `src/skins/rocket/prototype-deck.ts`, `prototype-hud.ts` | Follows. TE supplies full titles and accessible labels with shorter visible names. |
 | Unpublished models use the safe provider display name and an Unlisted badge | `session-line.js`, `mfd-pages/tune.js:37` | Gap. #2118. Shared naming used in Where and key classification. Usage cost buckets have no display name. |
-| Unreadable names use one Unknown model label | `session-line.js:28`, `strings/faders.js` | Gap. Localized in Where and Usage. Unknown Usage tokens remain in the total and their own row. |
+| Unreadable names use one Unknown model label | `session-line.js:28`, `strings/faders.js` | Gap. Localized in Where. Usage omits the unknown-model breakdown row by the accepted merge assumption; aggregate usage accounting stays unchanged. |
 | An unpublished model has no ability, cost ladder or recommendation star | `mfd-pages/tune.js:38` | Follows. TE unscored keys have no published effort levels. |
 | Rank by period tokens, then recommended ability on ties | `src/model-order.ts`, `mfd-pages/tune.js:19` | Gap. TE source fallback sorts by tokens. The model-key tie rule needs confirmation (D698). |
 | Keep the selected model when possible and select the first eligible model otherwise | `mfd-pages/tune.js:108`, `src/skins/rocket/prototype-deck.ts` | Replaced by TE automatic key selection (D698). `screen.ts` keeps a valid selection, then selects the first key. |
 | Pinned models are ordered ahead of usage-ranked ones | `src/model-order.ts` | Replaced by D698. TE keys have no pinning. |
 | Today's list clears after local midnight until a new delivery | `mfd-pages/page-range.js`, `mfd-pages/where.js:18` | Follows. `where.ts` and `screen.ts` use the delivery day. |
 | Verified scoped sessions may feed a subscription's model ranking | `src/skins/rocket/prototype-hud.ts`, `mfd-pages/tune.js:24` | Follows. `quota.ts` prefers the engine's scoped ranking. |
-| Single-subscription fallback for unbound sessions | `src/session-binding.ts` | Replaced by #2095/#2106 and #1641. Use Usage's source-wide current binding for model ranking only. Where retains verified session attribution and can explain source Usage without linked sessions. |
+| Single-subscription fallback for unbound sessions | `src/session-binding.ts` | Replaced by #2095/#2106 and #1641. Use Usage's source-wide current binding for model ranking only in an individual subscription with no session-ranked model. Where retains verified session attribution and can explain source Usage without linked sessions. |
 | Distinguish no models from models with no scores | `mfd-pages/tune.js:84`, `mfd-pages/frontier.js` | Gap. #2095. `models.ts` separates the two messages and preserves provider-history notices. |
 | Current, recommendation and trial are separate | `mfd-pages/views.js:15` | Follows. `quota.ts` keeps current evidence separate from the comparison baseline. |
 | Unknown current with a recommendation uses the ★ for display | `mfd-pages/views.js:17` | Gap. #2098. The key and LCD share the current-or-★ rule. |
@@ -51,9 +51,14 @@ Inventory for [#2113](https://github.com/modelplan/modelplan/issues/2113), compa
 | Compact token units | `session-line.js:25`, `shared/runtime/mfd-pages/fmt.js` | Gap pending confirmation. TE Usage uses uppercase K/M/B and Where uses locale formatting. |
 | Duration and reset time wording | `window-time.js`, `session-line.js` | Replaced by TE localized durations, including Chinese wording, and its clock rules. |
 
+## Merge decisions
+
+- Assumption: All-scope Models retains the main session-ranking behavior. Source-wide Usage fallback applies only to individual subscriptions.
+- Assumption: Usage omits the unknown-model token-totals row, consistent with main's tests. Where still labels unreadable session model names.
+
 ## Open items
 
 - **Assumption (#2098, #2117)** The complete chart design belongs with the accepted #2098 point layers. Confirm the unused-ring capacity and Show All interaction with the later eight-name correction before changing geometry, labels, hover/focus, arrows, quadrants, ring ordering, used-only frontier, and cross-model domination or close comparison.
 - **Assumption (#2113, D698, Q16)** Keep model-key tie order, the current-tier meaning of last observed, and current compact-unit casing until the outstanding decisions are confirmed.
-- **Assumption (#2118)** A source-wide cost bucket can include imported use and several provider spellings. Its tokens cannot be attributed to named session rows from a different scope. Usage displays the unknown total. A reviewed per-source display breakdown would let Usage name those rows without guessing.
+- **Assumption (#2118)** A source-wide cost bucket can include imported use and several provider spellings. Its tokens cannot be attributed to named session rows from a different scope. Usage omits the unknown-model row under the accepted merge assumption. A reviewed per-source display breakdown would let Usage name those rows without guessing.
 - **Assumption (#2093)** Verify LCD/key fitting on the real TE package and use the accepted split or full-name fitting rule where needed. The logic change uses a short name in the existing caption and key slots. The full label stays available to assistive technology.

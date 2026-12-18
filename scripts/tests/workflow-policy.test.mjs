@@ -192,8 +192,24 @@ test("every macOS-running workflow in this repository carries the concurrency gr
   for (const f of fs.readdirSync(dir)) {
     if (!/\.(ya?ml)$/.test(f)) continue;
     const text = fs.readFileSync(new URL(f, dir), "utf8");
-    assert.deepEqual(macConcurrencyProblems(text), [], f);
+    assert.deepEqual(macConcurrencyProblems(text, `.github/workflows/${f}`), [], f);
   }
+});
+
+test("#2204: repo checks queues follow-up PR events without cancelling the pending notices skip", () => {
+  const path = ".github/workflows/repo-checks.yml";
+  const text = fs.readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+  assert.match(text, /^  queue: max$/m);
+  assert.deepEqual(macConcurrencyProblems(text, path), []);
+  for (const changed of [
+    text.replace("  queue: max\n", ""),
+    text.replace("cancel-in-progress: false", "cancel-in-progress: ${{ github.event_name == 'pull_request' }}"),
+    text.replace("|| github.run_id", "|| github.sha"),
+  ]) {
+    assert.notEqual(changed, text);
+    assert.ok(macConcurrencyProblems(changed, path).length > 0);
+  }
+  assert.ok(macConcurrencyProblems(text, ".github/workflows/other.yml").length > 0);
 });
 
 test("macOS jobs on pull_request are draft-guarded (or dispatch-only) and the workflow keeps workflow_dispatch", () => {
@@ -2059,7 +2075,7 @@ test("main train checks fallback evidence for any non-successful hosted dependen
   const hostedResults = selector.needs.filter((job) => job !== "plan")
     .map((job) => `needs.${job}.result != 'success'`).join(" || ");
   assert.equal(selector.if.replace(/\s+/g, " "),
-    "${{ always() && github.ref_protected && needs.plan.result == 'success' && (" + hostedResults + ") }}");
+    "${{ always() && github.ref_protected && needs.plan.result == 'success' && needs.plan.outputs.scope != 'inert' && (" + hostedResults + ") }}");
 });
 
 test("D857: the pinned fallback preserves each hosted workload and admits its source before checkout", { skip: !HAVE_YAML }, () => {
