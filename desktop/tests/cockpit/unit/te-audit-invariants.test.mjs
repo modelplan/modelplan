@@ -12,7 +12,8 @@ const ctx = (over = {}) => ({ scenario: 's', view: { kind: 'deck', page: 0, rang
 const ids = list => [...new Set(list.map(v => v.invariant))];
 
 test('D863: a clean state breaks no invariant', () => assert.deepEqual(judge(clean(), ctx()), []));
-test('D863: each invariant has a unique ID and rule text', () => {
+test('D863: sixteen invariants are declared and each has a rule text', () => {
+  assert.equal(INVARIANTS.filter(i => !i.id.startsWith('provider-')).length, 16);
   assert.equal(new Set(INVARIANTS.map(i => i.id)).size, INVARIANTS.length);
   assert.ok(INVARIANTS.every(i => i.id && i.rule));
 });
