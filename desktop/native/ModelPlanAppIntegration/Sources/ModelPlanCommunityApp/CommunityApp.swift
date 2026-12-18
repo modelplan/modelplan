@@ -6,6 +6,7 @@ import ModelPlanCommunityHost
 import ModelPlanAppIntegration
 import ModelPlanCore
 import ModelPlanEngineClient
+import ModelPlanCredentialAgent
 import ModelPlanWire
 
 /// Normal entry is above both packages. Probe modes remain in the shared root host and skip Settings.
@@ -162,7 +163,7 @@ import ModelPlanWire
             allowedEnvironment: profile.childEnvironment(ProcessInfo.processInfo.environment.filter { WireChildEnvironment.allowedKeys.contains($0.key) }),
             minimumServerVersion: EngineRowsEntry.minimumAppServerVersion), settingsStore: preferences,
             // D324: the installed app is the one that samples this Mac (resource plugin, default on).
-            installsResourcePlugin: true)
+            installsResourcePlugin: true, credentialReader: SecurityItemReader())
         NSApplication.shared.delegate = app
         // D57: once the run loop is up, ask the person to remove a pre-rename app that is still running.
         Task { @MainActor in LegacyAppNotice.presentIfNeeded() }
