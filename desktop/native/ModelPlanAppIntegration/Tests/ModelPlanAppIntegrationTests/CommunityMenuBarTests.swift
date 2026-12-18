@@ -4,6 +4,8 @@ import CryptoKit
 import XCTest
 import ModelPlanCore
 import ModelPlanDock
+import ModelPlanEngineClient
+import ModelPlanEngineStore
 import ModelPlanShell
 import ModelPlanSettings
 import ModelPlanWire
@@ -195,15 +197,65 @@ import ModelPlanWire
 
     /// P2-38 / P2-29: the engine's set is the only source; no set, an empty set and a rows frame without the field show no dot.
     func testD831UnreadDotFollowsTheEngineSetOnly() throws {
-        XCTAssertFalse(EngineDockMenuApplication.teStatusUnread(nil))
-        XCTAssertFalse(EngineDockMenuApplication.teStatusUnread(try WireUnreadState(records: [])))
+        XCTAssertFalse(EngineDockMenuApplication.teStatusUnread(nil, hidden: []))
+        XCTAssertFalse(EngineDockMenuApplication.teStatusUnread(try WireUnreadState(records: []), hidden: []))
         let record = try WireUnreadRecord(id: String(repeating: "a", count: 32), source: "quota", subscriptionRef: String(repeating: "b", count: 16),
             windowId: "weekly", severity: .warning, expiresAt: try WireTimestamp("2026-12-15T20:00:00Z"))
         let arrival = try WireUnreadRecord(id: String(repeating: "c", count: 32), source: "quota",
             subscriptionRef: record.subscriptionRef, windowId: "daily", severity: .critical, expiresAt: record.expiresAt)
         let frames = [[record], [record, arrival], [arrival], []]
-        let dots = try frames.map { EngineDockMenuApplication.teStatusUnread(try WireUnreadState(records: $0)) }
+        let dots = try frames.map { EngineDockMenuApplication.teStatusUnread(try WireUnreadState(records: $0), hidden: []) }
         XCTAssertEqual(dots, [true, true, true, false])
+        let other = try WireUnreadRecord(id: String(repeating: "d", count: 32), source: "quota",
+            subscriptionRef: String(repeating: "e", count: 16), windowId: "weekly", severity: .warning, expiresAt: record.expiresAt)
+        let both = try WireUnreadState(records: [record, other])
+        XCTAssertTrue(EngineDockMenuApplication.teStatusUnread(both, hidden: [record.subscriptionRef]), "a visible record still lights it")
+        XCTAssertFalse(EngineDockMenuApplication.teStatusUnread(both, hidden: [record.subscriptionRef, other.subscriptionRef]))
+    }
+
+    /// #2004: TE Alerts lists no hidden subscription, so its record must not light a dot that nothing there can clear.
+    func testHiddenSubscriptionDoesNotLightTheMenuBarDot() async throws {
+        let profile = FileManager.default.temporaryDirectory.appendingPathComponent("menu-unread-" + UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: profile) }
+        let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json").standardizedFileURL
+        let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: Data(contentsOf: capture))
+        let ref = try XCTUnwrap(rows.projection.unread?.records.first?.subscriptionRef)
+        let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"),
+                applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true),
+            settingsStore: try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: ["en"]),
+            createsNativePanels: false, dockEnvironment: normalEntryTestEnvironment, edition: .official,
+            makeClient: { _, store in SettingsJourneyClient(store: store, rows: rows) }, activateSettings: {})
+        addTeardownBlock { @MainActor in app.removeStatusItem(); await app.composition.stop() }
+        await app.prepare(); await app.composition.start()
+        app.usesPackagedTEDeck = true
+        app.installStatusItem()
+        let deadline = ContinuousClock.now + .seconds(5)
+        while app.composition.store.snapshot.rows == nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertNotNil(app.composition.store.snapshot.rows)
+
+        /// The status button's image at 2x, so the dot's presence shows in the pixels.
+        func image() throws -> Data {
+            app.renderMenu()
+            let image = try XCTUnwrap(app.statusButtonForTesting?.image)
+            let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(image.size.width * 2),
+                pixelsHigh: Int(image.size.height * 2), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+            NSGraphicsContext.saveGraphicsState()
+            defer { NSGraphicsContext.restoreGraphicsState() }
+            let context = try XCTUnwrap(NSGraphicsContext(bitmapImageRep: rep))
+            NSGraphicsContext.current = context
+            context.cgContext.scaleBy(x: 2, y: 2)
+            image.draw(in: CGRect(origin: .zero, size: image.size))
+            return try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+        }
+        let editor = app.settingsHost.application.editor
+        let lit = try image()
+        _ = try await editor.commit(SettingsB21Edit.visible(ref, false))
+        let hidden = try image()
+        XCTAssertNotEqual(hidden, lit, "the only unread record belongs to a hidden subscription: no dot")
+        _ = try await editor.commit(SettingsB21Edit.visible(ref, true))
+        XCTAssertEqual(try image(), lit, "shown again, its unread record lights the dot again")
     }
 
     func testD831TEStatusMenuOrderAndShortcuts() {
