@@ -208,6 +208,11 @@ actor WP15Engine: EngineClient {
 @MainActor final class WP15WidgetCardStateTests: XCTestCase {
     private let base = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
 
+    func testWidgetConsentHintKeepsApprovedCopyInBothLanguages() {
+        XCTAssertEqual(EngineRowsText.widgetConsentHint.value(.english), "Click to see what would be read")
+        XCTAssertEqual(EngineRowsText.widgetConsentHint.value(.chinese), "点这一格打开完整面板看要读什么")
+    }
+
     private func launch(_ members: [WP15Rows.Member], language: SettingsLanguage = .english,
                         sessionResetKnown: Bool = true, sessionForecastKnown: Bool = true,
                         snapshot: WireRowsSnapshot? = nil) async throws -> (EngineDockMenuApplication, WP15Engine?) {

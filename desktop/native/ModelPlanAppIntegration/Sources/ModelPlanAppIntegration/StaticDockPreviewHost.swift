@@ -2875,7 +2875,7 @@ struct DockHelpInteraction: Equatable {
         let exhaustedName = exhausted.count == 1 ? "\(exhausted[0].label)额" : "额度"
         if awaitingConsent {
             conclusion = english ? "Waiting for consent" : "等你同意"
-            reason = english ? "Click to see what would be read" : "点这一格打开完整面板看要读什么"
+            reason = EngineRowsText.widgetConsentHint.value(preferences.language)
         } else if loading {
             conclusion = WidgetCardText.reading.value(preferences.language)
             reason = ""

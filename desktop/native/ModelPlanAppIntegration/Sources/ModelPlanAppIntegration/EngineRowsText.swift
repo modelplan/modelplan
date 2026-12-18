@@ -24,6 +24,9 @@ enum EngineRowsText {
     static let cockpitMenu = SettingsText("Full Panel…", "完整面板…")
     static let cockpitAction = SettingsText("Full Panel", "完整面板")
     static let openCockpit = SettingsText("Open full panel", "打开完整面板")
+    static let widgetConsentHint = SettingsText(
+        "Click to see what would be read",
+        "点这一格\(openCockpit.chinese)看要读什么")
     /// b8-owner-27: the menu bar menu's checkable item; the checkmark is the attached state, the title never changes.
     static let attachToMenuBar = SettingsText("Attach to menu bar", "贴在菜单栏")
     /// D371 B4e: the label of every Dock card's footer row (the target's name follows it, in grey).
