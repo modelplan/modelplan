@@ -6,6 +6,8 @@ struct ClientRuntime: Sendable {
     var consumerTimeout: Duration = .seconds(30)
     var requestTimeout: Duration = .seconds(30)
     var writeTimeout: Double = 10
+    /// Request deadlines are independent of the supervisor and retry sleeps.
+    var requestDeadlineSleep: @Sendable (String, Duration) async throws -> Void = { _, delay in try await Task.sleep(for: delay) }
     var now: @Sendable () -> Double = { ProcessInfo.processInfo.systemUptime }
     var sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     /// Ends a child and reports whether it was reaped. Tests inject a failing first cleanup (recovery step 5).
@@ -397,9 +399,9 @@ public actor ProcessEngineClient: EngineClient {
         var entry = ClientPending(id: id, method: method, purpose: purpose, grant: grant, continuation: continuation)
         entry.pluginTool = pluginTool
         if method == "refresh/request", case .object(let fields) = params { entry.memberRefresh = fields["member"] != nil }
-        let token = child!.id
+        let token = child!.id, sleep = runtime.requestDeadlineSleep
         entry.timeout = Task { [weak self] in
-            do { try await Task.sleep(for: timeout); await self?.timedOut(key, child: token) } catch {}
+            do { try await sleep(method, timeout); try Task.checkCancellation(); await self?.timedOut(key, child: token) } catch {}
         }
         pending[key] = entry
         let message = ClientWrite(data: data, key: key, credentialOperation: nil)

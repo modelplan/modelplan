@@ -20,6 +20,28 @@ private actor BootstrapRetryGate {
     func release() { released = true }
 }
 
+/// Advance the first rows deadline only after the child and coalesced caller are ready.
+/// Later rows requests wait for their replies; the test's bounded state checks detect stalls.
+private actor StartupRowsDeadlines {
+    private var first = true
+    private var expired = false
+    private(set) var completedCalls = 0
+
+    func sleep(method: String, delay: Duration) async throws {
+        guard method == "rows/subscribe" else { try await Task.sleep(for: delay); return }
+        let isFirst = first
+        first = false
+        while !isFirst || !expired { try await Task.sleep(for: .milliseconds(10)) }
+    }
+
+    func expireFirst() { expired = true }
+
+    func subscribe(_ client: ProcessEngineClient) async throws -> EngineRequestCompletion {
+        defer { completedCalls += 1 }
+        return try await client.subscribeRows(timeout: nil)
+    }
+}
+
 /// WP-17 (cold start): `EngineDockMenuComposition.start()` asks for the rows and the consent facts right after
 /// `start()`, while the session's own bootstrap has already asked for both. Each duplicate was a second request and a
 /// second ordered delivery to wait for. Now a caller with no deadline of its own is answered by the bootstrap request.
@@ -90,6 +112,8 @@ extension RealBinaryTests {
         let probe = EventProbe()
         var runtime = ClientRuntime()
         runtime.requestTimeout = .seconds(2)
+        let deadlines = StartupRowsDeadlines()
+        runtime.requestDeadlineSleep = { try await deadlines.sleep(method: $0, delay: $1) }
         let client = ProcessEngineClient(configuration: configuration(script, home: home), consumer: probe, runtime: runtime)
         let release = home.appendingPathComponent("rows-release")
         addTeardownBlock {
@@ -113,9 +137,14 @@ extension RealBinaryTests {
         }
 
         let context = try await step("start") { try await client.start() }
-        let first = Task { try await client.subscribeRows(timeout: nil) }
+        let first = Task { try await deadlines.subscribe(client) }
+        defer { first.cancel() }
         try await step("bootstrap timeout") {
+            let held = home.appendingPathComponent("rows-bootstrap-held")
+            try await eventually { FileManager.default.fileExists(atPath: held.path) }
             try await eventually { await client.coalescedRequests == 1 }
+            await deadlines.expireFirst()
+            try await eventually { await deadlines.completedCalls == 1 }
             do {
                 _ = try await first.value
                 XCTFail("the coalesced bootstrap request must time out")
@@ -123,8 +152,11 @@ extension RealBinaryTests {
         }
 
         try await step("busy retry") {
+            let retry = Task { try await deadlines.subscribe(client) }
+            defer { retry.cancel() }
+            try await eventually { await deadlines.completedCalls == 2 }
             do {
-                _ = try await client.subscribeRows(timeout: nil)
+                _ = try await retry.value
                 XCTFail("the first retry must receive busy")
             } catch EngineClientError.rpc(let code, let errorContext) {
                 XCTAssertEqual(code, WireErrorCode.busy)
