@@ -751,9 +751,9 @@ test("D648 requeue: the rerun attempt carries the passed jobs, so train-ok judge
 test("D648: train-ok.yml requeues before red, behind its own switch, with the workflow token only", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/train-ok.yml", import.meta.url), "utf8");
   const job = text.split("\n  requeue:\n")[1].split(/\n  [a-z-]+:\n/)[0];
-  const reservation = "github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && vars.MAIN_TRAIN == 'on' && github.event_name == 'workflow_dispatch' && inputs.candidate_sha != '' && github.actor_id == '11829005'";
-  assert.equal(job.split("\n").slice(0, 2).join("\n"),
-    `    needs: publish\n    if: \${{ !cancelled() && vars.TRAIN_REQUEUE != 'off' && (needs.publish.result == 'success' || (${reservation})) }}`);
+  assert.match(job, /vars\.TRAIN_REQUEUE != 'off'/);
+  assert.match(job, /github\.event_name == 'workflow_dispatch' && \(inputs\.candidate_sha == '' \|\| github\.actor_id == '11829005'\)/);
+  assert.match(text, /\n  publish:\n    needs: requeue\n    if: .*needs\.requeue\.outputs\.pending != 'true'/);
   assert.match(job, /\n    permissions:\n      contents: read\n      actions: write\n      checks: read\n/);
   assert.doesNotMatch(job, /secrets\.|environment:/);
   assert.match(text, /\n  red:\n    needs: \[publish, requeue\]\n/, "red's own rerun reads the run after requeue acted");
@@ -1129,7 +1129,11 @@ test("issue 2207: candidate dispatch bypasses credential-bearing jobs", () => {
   const { doc } = parseWorkflowYaml(text);
   const { publish, requeue, red, revert } = doc.jobs;
   assert.match(publish.if, /github\.event_name == 'workflow_dispatch' && inputs\.candidate_sha == ''/);
-  assert.match(requeue.if, /needs\.publish\.result == 'success' \|\| \([^)]*github\.event_name == 'workflow_dispatch' && inputs\.candidate_sha != '' && github\.actor_id == '11829005'/);
+  assert.match(requeue.if, /github\.event_name == 'workflow_dispatch' && \(inputs\.candidate_sha == '' \|\| github\.actor_id == '11829005'\)/);
+  assert.equal(publish.needs, 'requeue');
+  assert.match(publish.if, /needs\.requeue\.outputs\.pending != 'true'/);
+  assert.equal(requeue.steps.find((step) => step.id === 'retry').env.TRAIN_CANDIDATE_SHA, '${{ inputs.candidate_sha }}');
+  assert.equal(requeue.steps.find((step) => step.id === 'retry').run, 'node scripts/train/requeue.mjs');
   assert.equal(requeue["runs-on"], "ubuntu-latest");
   assert.deepEqual(requeue.permissions, { contents: "read", actions: "write", checks: "read" });
   assert.equal(requeue.environment, undefined);
