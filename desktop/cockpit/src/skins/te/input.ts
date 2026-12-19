@@ -388,6 +388,10 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
 export function lockedKeyReason(c: TE, button: HTMLButtonElement): string {
   if (!button.disabled) return '';
   const words = teHardwareWords[c.appearance.locale];
+  if (button.dataset.role === 'te-detent-key') {
+    if (inputOwner(c)) return '';
+    return dialModel(c)?.ladder?.efforts.length ? words.noTier : words.noTiers;
+  }
   return button.dataset.role === 'te-next' ? words.onePage : button.dataset.role === 'te-subscription' ? words.emptySlot : '';
 }
 
@@ -418,7 +422,7 @@ export function wireInput(c: TE) {
   // Disabled buttons may swallow pointer events in WebKit. The Deck receives them through the chassis.
   const keyAt = (event: PointerEvent) => {
     if (c.glance || c.root.dataset.hardware === 'native' || !(event.target instanceof Node) || !c.root.contains(event.target)) return;
-    return [c.get<HTMLButtonElement>('te-next'), ...c.subKeys].find(key => {
+    return [c.get<HTMLButtonElement>('te-next'), ...c.subKeys, ...c.buttons('te-detent-key')].find(key => {
       if (!key.disabled) return false;
       const { left, right, top, bottom } = key.getBoundingClientRect();
       return event.clientX >= left && event.clientX < right && event.clientY >= top && event.clientY < bottom;

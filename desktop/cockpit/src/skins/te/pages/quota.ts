@@ -3,14 +3,14 @@ import { nameHTML } from '../label.js';
 import { cardFacts } from '../../../calendar-data.js';
 import { moneyText } from '../../../prototype-data-adapter.js';
 import { teCommonWords, tePageNames, teRangeNames } from '../../../strings/te/common.js';
-import { teEarlyRunOut, teEdgeWords, teGapSpan, teHomeQuotaWords, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teRunsOutAt, teTapeWords, teWindowPeriod, teWindowWord } from '../../../strings/te/quota.js';
+import { teEarlyRunOut, teEdgeWords, teGapSpan, teGlanceConclusion, teHomeQuotaWords, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teRunsOutAt, teTapeWords, teWindowPeriod, teWindowWord } from '../../../strings/te/quota.js';
 import { glanceConclusion, glanceRowHTML } from '../glance.js';
 import { compare } from '../overlays/comparison.js';
 import { consentLocationsHTML, consentPanel } from '../overlays/consent.js';
 import { unread } from '../overlays/empty.js';
 import { bar, observe, percent, rowBrand } from '../page.js';
 import type { TEPage } from '../page.js';
-import { canUseQuotaReading, hasRetainedQuota, limiting, planWide, quotaHomeSlots } from '../quota.js';
+import { canUseQuotaReading, glanceReadingCurrent, hasRetainedQuota, limiting, planWide, quotaHomeSlots } from '../quota.js';
 import { renderHomeUsage } from '../quota-home-usage.js';
 import type { QuotaRow, QuotaWindow } from '../quota.js';
 import type { TE } from '../state.js';
@@ -194,6 +194,14 @@ function forecastConclusion(c: TE, row: QuotaRow, window: QuotaWindow, now: numb
     name ? nameHTML(name.trimEnd(), 'b') + ' ' : ''}<span data-role="deck-run-out" title="${html(detail)}" data-compact="${html(compact)}">${html(detail)}</span><small>${html(basis)}</small></h2>`;
 }
 
+/** A subscription is back within quota when every overage window has reset. */
+function overageReset(row: QuotaRow, now: number) {
+  if (!glanceReadingCurrent(row, now) || row.account?.kind === 'api') return Infinity;
+  const exhausted = row.windows.filter(window => planWide(window) && window.remaining === 0);
+  if (!exhausted.length || exhausted.some(window => !window.full || !(window.reset > now))) return Infinity;
+  return Math.max(...exhausted.map(window => window.reset));
+}
+
 export function conclusions(c: TE, selected: QuotaRow | undefined, visible: QuotaRow[], now: number, waiting: boolean) {
   const key = c.models.find(entry => entry.model.id === c.modelID);
   if (c.preview && key && !c.holdingDial) return compare(c, key);
@@ -209,11 +217,16 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   if (c.glance) return glanceConclusion(c, selected, visible, now);
   const gap = c.gap && !c.tapeOffset ? gapDetails(c, now, visible, selected) : '';
   if (gap) return gap;
-  const affected = (selected ? [selected] : c.rows).flatMap(row => row.windows.filter(window => planWide(window) && window.runOut)
-    .map(window => ({ row, window }))).sort((a, b) => a.window.runOut! - b.window.runOut!);
-  const urgent = affected[0];
+  const scope = selected ? [selected] : c.rows;
+  const urgent = scope.flatMap(row => row.windows.flatMap(window =>
+    planWide(window) && window.runOut !== null && window.runOut > now ? [{ row, window, at: window.runOut }] : []))
+    .sort((a, b) => a.at - b.at)[0];
+  const overage = scope.map(row => ({ row, at: overageReset(row, now) }))
+    .sort((a, b) => a.at - b.at)[0];
+  const showEvent = !c.note && !c.tapeOffset;
+  const showOverage = showEvent && Number.isFinite(overage?.at) && overage.at < (urgent?.at ?? Infinity);
   const tape = c.model ? tapeHTML(c.model.data, visible, selected, now, c.range, c.appearance.locale, c.local) : '';
-  const forecast = urgent && !c.note && !c.tapeOffset ? forecastConclusion(c, urgent.row, urgent.window, now, !!selected) : '';
+  const forecast = urgent && showEvent && !showOverage ? forecastConclusion(c, urgent.row, urgent.window, now, !!selected) : '';
   const available = availableRows(c, now);
   const name = (row: QuotaRow) => c.local(row.row.name);
   // Go owns the notice and its priority. A clock tick can select a later entry from the same snapshot.
@@ -223,6 +236,8 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
     return !best || candidate.priority > best.priority ? candidate : best;
   }, undefined);
   const shownNotice = !selected && (notice?.showWithAvailable || !available.length) ? notice : undefined;
+  const overageHeading = showOverage ? (selected ? '' : name(overage.row) + ' ') +
+    teGlanceConclusion[c.appearance.locale].overage(tapeEventTime(c.appearance.locale, overage.at, now).text) : '';
   const heading = selected ? name(selected) + (selected.account?.plan.name ? ' · ' + c.local(selected.account.plan.name) : '') :
     c.rows.length && c.rows.every(row => row.failed) ?
       (hasRetainedQuota(c.rows) ? teQuotaWords[c.appearance.locale].failedAll : c.text('cannotRead')) :
@@ -239,7 +254,9 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   const detailLine = forecast && !detail ? '' : `<p class="te-tape-note">${html(detail)}</p>`;
   const names = !selected && !shownNotice && available.length ? available.map(row => availableName(c, row, now)) : null;
   const metered = available.at(-1) && payAsYouGo(c, available.at(-1)!, now);
-  return (forecast || `<h2 class="te-quota-conclusion" title="${html(heading)}"${names ? ` data-available-names="${html(JSON.stringify(names))}"${metered ? ' data-metered-tail' : ''}` : ''}>${html(heading)}</h2>`) +
+  const overageConclusion = overageHeading ?
+    `<h2 class="te-quota-conclusion" title="${html(overageHeading)}">${html(overageHeading)}</h2>` : '';
+  return (forecast || overageConclusion || `<h2 class="te-quota-conclusion" title="${html(heading)}"${names ? ` data-available-names="${html(JSON.stringify(names))}"${metered ? ' data-metered-tail' : ''}` : ''}>${html(heading)}</h2>`) +
     previewPlate + detailLine + tape;
 }
 
