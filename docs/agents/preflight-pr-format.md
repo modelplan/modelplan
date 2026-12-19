@@ -8,6 +8,8 @@ Preflight checks that the registered inputs of every affected route exist, with 
 
 ## Supplying the body draft
 
+Use the same body draft for the local format check and the pull request.
+
 Write the PR body to one of these (first found wins), commit your work, and run preflight:
 
 1. `--pr-body <path>` (`node scripts/preflight.mjs --pr-body /tmp/body.md`)
