@@ -274,6 +274,11 @@ extension NativeDeckMountTests {
                     #endif
                     for held in holdModes {
                         deck.apply(frame)
+                        if row.element.hasPrefix("tier-") {
+                            let inMount = deck.convert(point, from: nil)
+                            XCTAssertTrue(deck.controls.hitTest(inMount) === deck.input.parts["knob"],
+                                          "\(row.element) must hit the knob at deck width \(deck.frame.width)")
+                        }
                         events.removeAll()
                         let previousSequence = sequence
                         let down = try mouse(.leftMouseDown, at: point, in: window, number: number)

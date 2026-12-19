@@ -310,6 +310,14 @@ import WebKit
     var presentation: CockpitAppearance? { didSet { if presentation != oldValue { needsDisplay = true } } }
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? {
+        // The printed tiers extend beyond the knob view. Resolve them here, in the
+        // unscaled control coordinates, before AppKit tests the individual subviews.
+        let local = convert(point, from: superview)
+        if !isHiddenOrHasHiddenAncestor, bounds.contains(local), tierAtPoint?(local) != nil,
+           let knob = subviews.first(where: { ($0 as? DeckPartView)?.id == "knob" }),
+           !knob.isHiddenOrHasHiddenAncestor {
+            return knob
+        }
         let hit = super.hitTest(point)
         return hit === self ? nil : hit
     }

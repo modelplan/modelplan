@@ -51,11 +51,6 @@ struct DeckTierTarget {
     }
     @available(*, unavailable) required init?(coder: NSCoder) { nil }
 
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        if part.kind == .knob, enabled, !isHiddenOrHasHiddenAncestor, input.tier(at: point) != nil { return self }
-        return super.hitTest(point)
-    }
-
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let tracking { removeTrackingArea(tracking) }
