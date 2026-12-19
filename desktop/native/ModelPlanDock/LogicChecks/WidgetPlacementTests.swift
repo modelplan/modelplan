@@ -435,6 +435,22 @@ private func testHover() throws {
         try expect(try DockWidgetCardPlacement.frame(cell: cell(1300), widget: nearRight, size: cs, side: .floating, usable: u)?.minX == 1016, "floating: more room on the left")
         try expect(!DockWidgetCardPlacement.takesFocus && !DockWidgetCardPlacement.hasControls, "display only, never takes focus")
     }
+    try test("D817 S14 hover card: Escape mutes the hovered neighbour of a keyboard-held card") {
+        var hover = DockWidgetHover()
+        try hover.keyboardFocus("c0", at: 0)
+        try at(&hover, 1400, 570, 0.5)
+        try expect(hover.phase == .open && hover.visibleCard == "c0" && hover.nextDeadline == nil, "pointer samples do not switch a keyboard-held card")
+        try hover.escape(at: 1)
+        try at(&hover, 1400, 570, 1.05)
+        try expect(hover.phase == .closing && hover.visibleCard == "c0", "the stationary neighbour cannot interrupt the fade")
+        try at(&hover, 1400, 570, 1.13)
+        try at(&hover, 1400, 570, 1.5)
+        try expect(hover.phase == .hidden && hover.nextDeadline == nil, "the neighbour stays muted after the fade")
+        try at(&hover, 1000, 700, 1.6)
+        try at(&hover, 1400, 570, 1.7)
+        try at(&hover, 1400, 570, 2.01)
+        try expect(hover.phase == .open && hover.visibleCard == "c1", "the neighbour opens after leaving and a fresh dwell")
+    }
     try test("D817 S14 hover card: focus loss after Escape keeps the hovered cell muted") {
         var hover = DockWidgetHover()
         try hover.keyboardFocus("c0", at: 0)

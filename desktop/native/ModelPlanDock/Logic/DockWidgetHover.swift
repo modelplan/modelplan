@@ -67,7 +67,7 @@ public struct DockWidgetHover: Sendable {
     public private(set) var generation: UInt = 0
     private var candidate: String?, candidateSince: TimeInterval?
     private var switchDue: TimeInterval?, leaveSince: TimeInterval?, closeEndsAt: TimeInterval?
-    private var muted: String?
+    private var hoveredCell: String?, muted: String?
     private var keyboardHeld = false
     private var trail: [CGPoint] = []
     private var lastTime: TimeInterval?
@@ -93,7 +93,7 @@ public struct DockWidgetHover: Sendable {
 
     /// Sleep, display change, a drag or an open menu: back to hidden, no timer survives. The next sample starts fresh.
     public mutating func suspend() {
-        clearTimers(); card = nil; muted = nil; keyboardHeld = false; trail.removeAll(); lastTime = nil; become(.hidden)
+        clearTimers(); card = nil; hoveredCell = nil; muted = nil; keyboardHeld = false; trail.removeAll(); lastTime = nil; become(.hidden)
     }
 
     public mutating func step(pointer: CGPoint?, cells: [DockWidgetHoverCell], card cardFrame: CGRect?, blocked: Bool = false, at now: TimeInterval) throws {
@@ -101,9 +101,10 @@ public struct DockWidgetHover: Sendable {
         if blocked { suspend(); lastTime = now; return }
         let p: CGPoint? = pointer.flatMap { $0.x.isFinite && $0.y.isFinite ? $0 : nil }
         if let p { trail.append(p); if trail.count > 3 { trail.removeFirst() } } else { trail.removeAll() }
+        hoveredCell = p.flatMap { q in cells.first { $0.frame.contains(q) }?.id }
         if keyboardHeld { return }
         if phase == .closing, let end = closeEndsAt, now >= end { clearTimers(); card = nil; become(.hidden) }
-        var over: String? = p.flatMap { q in cells.first { $0.frame.contains(q) }?.id }
+        var over = hoveredCell
         var onCard = p.map { q in cardFrame?.contains(q) ?? false } ?? false
         if let m = muted { if over == m || onCard { over = nil; onCard = false } else { muted = nil } }
         switch phase {
@@ -146,21 +147,20 @@ public struct DockWidgetHover: Sendable {
     }
 
     /// Keyboard path: focus on a cell opens its card at once (no dwell) and holds it; focus moving to another cell
-    /// switches at once; nil (focus left) closes. The pointer is ignored meanwhile. Focus never enters the card.
+    /// switches at once; nil (focus left) closes. Pointer samples do not switch a keyboard-held card.
     public mutating func keyboardFocus(_ id: String?, at now: TimeInterval) throws {
         try time(now)
         if let id { muted = nil; clearTimers(); keyboardHeld = true; card = id; become(.open) }
         else if keyboardHeld { keyboardHeld = false; beginClose(at: now) }
     }
-    /// Escape closes the card and keeps it closed until the pointer has left what it is over: the cell a pending switch
-    /// is waiting on (`candidate`, also while another card is still displayed), else the card's own cell.
+    /// Escape mutes the last hovered cell, or the displayed card's cell if there is no hovered cell.
     public mutating func escape(at now: TimeInterval) throws {
         try time(now)
         guard phase == .open || phase == .opening || phase == .closing else { return }
         keyboardHeld = false
-        // A second Escape during the fade keeps the first mute: the pending neighbour is no longer in `candidate`.
-        if phase == .closing { muted = muted ?? card; return }
-        muted = candidate ?? card
+        // A second Escape during the fade keeps the first mute.
+        if phase == .closing { muted = muted ?? hoveredCell ?? card; return }
+        muted = hoveredCell ?? card
         if phase == .opening { clearTimers(); card = nil; become(.hidden) } else { beginClose(at: now) }
     }
 }
