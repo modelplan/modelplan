@@ -4,6 +4,7 @@ package swiftwire
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"github.com/modelplan/modelplan/cli/internal/appcontract"
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"os"
@@ -164,6 +165,9 @@ func TestRealGoCapturesAndMutationCoverage(t *testing.T) {
 			t.Fatalf("captures stale: %s differs from the real Go producer output; run: cd cli && go run ./internal/swiftwire/cmd --write", name)
 		}
 	}
+	if err := checkCaptureInventory(filepath.Join(root, "schema/app-cli/captures"), files); err != nil {
+		t.Fatal(err)
+	}
 	var index captureIndex
 	if err = json.Unmarshal(files["index.json"], &index); err != nil {
 		t.Fatal(err)
@@ -281,5 +285,41 @@ func TestModelScopeAndResetEventsAreStrictNonNull(t *testing.T) {
 func TestEnumCaseAcceptsDottedScopeIDs(t *testing.T) {
 	if got := enumCase("claude.account_usage.saved_login"); got != "claudeAccountUsageSavedLogin" {
 		t.Fatalf("dotted scope generated invalid Swift case %q", got)
+	}
+}
+
+// All captures belong to Captures except the separately generated rows fixture
+// and the hand-maintained busy response contract fixture.
+func checkCaptureInventory(dir string, files map[string][]byte) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if name == "rows-model-scope.json" || name == "rows-subscribe-busy.json" {
+			continue
+		}
+		if _, expected := files[name]; !expected || name == "CaptureTypes.swift" || entry.IsDir() {
+			return fmt.Errorf("unexpected capture: %s", name)
+		}
+	}
+	return nil
+}
+
+func TestCaptureInventoryRejectsAdditionalOutput(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string][]byte{"expected.json": []byte("{}")}
+	if err := os.WriteFile(filepath.Join(dir, "expected.json"), files["expected.json"], 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkCaptureInventory(dir, files); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "obsolete.json"), []byte("{}"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkCaptureInventory(dir, files); err == nil {
+		t.Fatal("additional generated capture was accepted")
 	}
 }
