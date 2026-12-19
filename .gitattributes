@@ -3,3 +3,15 @@ cli/THIRD-PARTY-NOTICES.md -whitespace
 desktop/third-party/NOTICES.md -whitespace
 desktop/third-party/licenses/pulse/THIRD_PARTY_NOTICES.md -whitespace
 desktop/third-party/licenses/go/modernc.org/memory/LICENSE-MMAP-GO -whitespace
+
+# Wire and provider generator outputs. CI still checks regeneration.
+/schema/app-cli/app-server.json linguist-generated
+/schema/app-cli/child-environment.json linguist-generated
+/schema/app-cli/provider-descriptors.json linguist-generated
+/schema/app-cli/captures/*.json linguist-generated
+/cli/internal/providerdesc/generated.go linguist-generated
+/clients/swift/ModelPlanWire/Sources/ModelPlanWire/Generated.swift linguist-generated
+/clients/swift/ModelPlanWire/Sources/ModelPlanWire/GeneratedProviders.swift linguist-generated
+/clients/swift/ModelPlanWire/Tests/ModelPlanWireTests/CaptureTypes.swift linguist-generated
+/desktop/cockpit/generated/wire.ts linguist-generated
+/desktop/cockpit/generated/providers.ts linguist-generated
