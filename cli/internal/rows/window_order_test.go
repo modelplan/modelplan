@@ -2,6 +2,7 @@
 package rows
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -87,5 +88,32 @@ func TestFiveHourWindowLabel(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestSessionWindowLabelUsesMeasuredDuration(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		duration *int64
+		label    Text
+	}{
+		{"four hours", ptr(int64(4 * 3600)), Text{EN: "Session", ZH: "会话"}},
+		{"five hours", ptr(int64(5 * 3600)), Text{EN: "5 hours", ZH: "5 小时"}},
+		{"six hours", ptr(int64(6 * 3600)), Text{EN: "Session", ZH: "会话"}},
+		{"unknown duration", nil, Text{EN: "Session", ZH: "会话"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := sampleInput()
+			window := &in.Accounts[0].Windows[0]
+			window.Kind, window.DurationSeconds = "five_hour", tc.duration
+			out := Build(in)
+			if err := Validate(in, out); err != nil {
+				t.Fatal(err)
+			}
+			w := rowByID(t, out, "codex").Accounts[0].Windows[0]
+			if w.Role != RoleSession || w.Label != tc.label || !reflect.DeepEqual(w.DurationSeconds, tc.duration) {
+				t.Fatalf("got role %s, label %+v, and duration %v", w.Role, w.Label, w.DurationSeconds)
+			}
+		})
 	}
 }

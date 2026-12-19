@@ -170,7 +170,7 @@ func buildAccounts(in Input, c *candidate) []Account {
 func role(kind string) (Role, Text) {
 	switch kind {
 	case "session", "five_hour":
-		return RoleSession, Text{EN: "5 hours", ZH: "5 小时"}
+		return RoleSession, Text{EN: "Session", ZH: "会话"}
 	case "daily":
 		return RoleDaily, Text{EN: "Daily", ZH: "每日"}
 	case "weekly":
@@ -259,12 +259,6 @@ func buildWindows(raw []WindowInput, account Account, now time.Time) []Window {
 		}
 		r, _ := role(v.Kind)
 		key := limitKey(v.Limit)
-		// Unknown limits never acquire a provider-supplied label, even with a familiar role.
-		label := windowLabel(r, key, scope, SafeScopeName(v.ScopeName))
-		if isOtherModel(v, scope, key) {
-			other++
-			label = otherModelLabel(other, others)
-		}
 		mode := ResetModeUnknown
 		switch v.ResetMode {
 		case "fixed":
@@ -276,6 +270,12 @@ func buildWindows(raw []WindowInput, account Account, now time.Time) []Window {
 		if v.DurationSeconds != nil && *v.DurationSeconds > 0 && *v.DurationSeconds <= 366*86400 {
 			value := *v.DurationSeconds
 			duration = &value
+		}
+		// Unknown limits never acquire a provider-supplied label, even with a familiar role.
+		label := windowLabel(r, duration, key, scope, SafeScopeName(v.ScopeName))
+		if isOtherModel(v, scope, key) {
+			other++
+			label = otherModelLabel(other, others)
 		}
 		durationKey := "unknown"
 		if duration != nil {
