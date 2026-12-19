@@ -394,7 +394,60 @@ export function codexLoopProblems(text) {
   return problems;
 }
 
+// The translator has one main-only job, one scoped App mint and one credential consumer.
+// Pin the complete executable workflow shape, including its serialization and fallback token boundary.
+const TRANSLATOR_PATH = ".github/workflows/review-translator.yml";
+const TRANSLATOR_WORKFLOW = [
+  "name: review translator",
+  "on:",
+  "  workflow_run:",
+  "    workflows: [merge-gates probe]",
+  "    types: [completed]",
+  "  schedule:",
+  "    - cron: '*/10 * * * *'",
+  "  workflow_dispatch:",
+  "permissions: {}",
+  "concurrency:",
+  "  group: review-translator",
+  "  cancel-in-progress: false",
+  "jobs:",
+  "  translate:",
+  "    if: github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && vars.REVIEWER_APP_PRS != '' && vars.REVIEWER_APP_PRS != 'off' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')",
+  "    runs-on: ubuntu-24.04",
+  "    timeout-minutes: 15",
+  "    environment: pr-review",
+  "    permissions:",
+  "      contents: read",
+  "    steps:",
+  "      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2",
+  "        with:",
+  "          ref: main",
+  "          persist-credentials: false",
+  "      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0",
+  "        with:",
+  "          node-version: '24'",
+  "      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0",
+  "        id: reviewer-app",
+  "        with:",
+  "          app-id: ${{ vars.REVIEWER_APP_ID }}",
+  "          private-key: ${{ secrets.REVIEWER_APP_PRIVATE_KEY }}",
+  "          owner: modelplan",
+  "          repositories: modelplan",
+  "          permission-pull-requests: write",
+  "      - run: node scripts/pr-review/app-review.mjs",
+  "        env:",
+  "          TRANSLATE_CONNECTOR: 'true'",
+  "          REVIEWER_APP_PRS: ${{ vars.REVIEWER_APP_PRS }}",
+  "          GH_TOKEN: ${{ steps.reviewer-app.outputs.token }}",
+  "          FALLBACK_TOKEN: ${{ secrets.PR_REVIEW_COMMENT_TOKEN }}",
+].join("\n");
+function translatorProblems(text) {
+  const executable = text.split("\n").filter((line) => !line.startsWith("#")).join("\n").trim();
+  return executable === TRANSLATOR_WORKFLOW ? [] : ["review-translator.yml must retain its main-only serialized credential boundary"];
+}
+
 export function reviewerCredentialProblems(text, path = "") {
+  if (path === TRANSLATOR_PATH) return translatorProblems(text);
   const problems = new Set();
   const dec = decodedVariant(text);
   // merge-gates.yml mints its own gates App token (pinned and constrained by gatesWorkflowProblems); only the reviewer App is barred.

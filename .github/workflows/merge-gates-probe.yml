@@ -12,6 +12,10 @@ on:
     types: [ready_for_review, converted_to_draft, edited, labeled, unlabeled]
   pull_request_review:
     types: [submitted, edited, dismissed]
+  issue_comment:
+    types: [created, edited, deleted]
+  pull_request_review_comment:
+    types: [created, edited, deleted]
   merge_group:
     types: [checks_requested]
 permissions: {}
@@ -24,7 +28,9 @@ jobs:
     # evaluator still checks the reviewer's identity (login, numeric id, type) itself.
     # WP4b: any review by the official Codex app (its inline findings arrive as a review) signals too; codex.mjs checks login, id and type.
     if: >-
-      ${{ (github.event_name != 'pull_request_review' && github.event.action != 'labeled' && github.event.action != 'unlabeled')
+      ${{ (github.event_name == 'issue_comment' && github.event.issue.pull_request && github.event.comment.user.login == 'chatgpt-codex-connector[bot]')
+      || (github.event_name == 'pull_request_review_comment' && github.event.comment.user.login == 'chatgpt-codex-connector[bot]')
+      || (github.event_name != 'issue_comment' && github.event_name != 'pull_request_review_comment' && github.event_name != 'pull_request_review' && github.event.action != 'labeled' && github.event.action != 'unlabeled')
       || ((github.event.action == 'labeled' || github.event.action == 'unlabeled')
       && contains(fromJSON('["hold","review:codex","review:gpt","reference-none-ok","mac-pin-allowed"]'), github.event.label.name))
       || (vars.CODEX_AUTO_REVIEW == 'on' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name == 'high-risk')
