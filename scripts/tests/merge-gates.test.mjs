@@ -1445,6 +1445,16 @@ test("#2331 changed or unreadable review evidence cannot publish success", async
   });
 });
 
+test("2348: restore looks up the newest snapshot and save publishes a separate per-run key", () => {
+  const workflow = readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8");
+  const restore = workflow.split("- name: Restore PR evaluation times")[1].split("- id: gates_app")[0];
+  const save = workflow.split("- name: Save PR evaluation times")[1];
+  assert.match(restore, /key: merge-gates-pr-evaluations-lookup-v2\n/);
+  assert.match(restore, /restore-keys: \|\s+\$\{\{ github.event_name == 'schedule' && 'merge-gates-pr-evaluations-scheduled-v2-' \|\| 'merge-gates-pr-evaluations-v2-' \}\}/);
+  assert.match(save, /key: \$\{\{ github.event_name == 'schedule' && 'merge-gates-pr-evaluations-scheduled-v2-' \|\| 'merge-gates-pr-evaluations-v2-' \}\}\$\{\{ github.run_id \}\}-\$\{\{ github.run_attempt \}\}-\$\{\{ matrix.mode \}\}/);
+  assert.doesNotMatch(save, /cache-primary-key/);
+});
+
 test("2338: five-minute event reuse yields to changed evidence and deferred work recovers", async () => {
   await gateReplay(async ({ replay, headRun, statuses, requests, conditional, pulls, base, first, setRefs, intercept, evaluationFile, summary, commit }) => {
     setRefs([]);
@@ -1480,12 +1490,18 @@ test("2338: five-minute event reuse yields to changed evidence and deferred work
     };
     const skipped = /validated unchanged PR evidence inside event window/;
     assert.doesNotMatch(await batch(), skipped, "cold cache evaluates");
+    const fullRequests = requests.length;
     for (let i = 0; i < 5; i++) {
       const output = await batch();
+      assert.ok(requests.length < fullRequests, `cheap exit: ${requests.length} requests vs ${fullRequests} for full evaluation`);
       assert.match(output, skipped, "burst reuses the first completed evaluation");
       assert.doesNotMatch(output, /"sha":.*"state":/, "no real evaluation or publication");
     }
     assert.ok(conditional.some((r) => r.path === "/issues/7/comments" && r.matched));
+    for (const name of ["schedule", "workflow_dispatch"]) {
+      assert.doesNotMatch(await batch(name), skipped, `${name} evaluates even with unchanged fresh evidence`);
+      assert.ok(requests.some((path) => path.startsWith("/compare/")));
+    }
     const saved = JSON.parse(readFileSync(evaluationFile, "utf8"));
     saved.entries[first].at = Date.now() - 4 * 60_000;
     writeFileSync(evaluationFile, JSON.stringify(saved));

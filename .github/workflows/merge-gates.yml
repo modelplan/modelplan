@@ -191,8 +191,9 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
-      # Each concurrency slot restores its own PR head times and validators. The schedule can seed its cache
-      # from the original prefix, which also keeps pre-rollout event caches readable.
+      # Look up the newest evaluation snapshot by prefix. The lookup key is never saved.
+      # Publish each snapshot under a separate, unique run/attempt key so a restore cannot reserve it.
+      # Separate the scheduled and event histories, with the event history as a fallback for the schedule.
       - name: Restore PR evaluation times
         id: evaluation_times
         if: matrix.mode != 'sweep' && github.ref == 'refs/heads/main' && !inputs.runner_probe && !inputs.group_sha && !inputs.queue_head && github.event.workflow_run.event != 'merge_group'
@@ -201,10 +202,10 @@ jobs:
         continue-on-error: true
         with:
           path: .merge-gates-pr-evaluations.json
-          key: ${{ github.event_name == 'schedule' && 'merge-gates-pr-evaluations-scheduled-v1' || 'merge-gates-pr-evaluations-v1' }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: merge-gates-pr-evaluations-lookup-v2
           restore-keys: |
-            ${{ github.event_name == 'schedule' && 'merge-gates-pr-evaluations-scheduled-v1-' || 'merge-gates-pr-evaluations-v1-' }}
-            ${{ github.event_name == 'schedule' && 'merge-gates-pr-evaluations-v1-' || '' }}
+            ${{ github.event_name == 'schedule' && 'merge-gates-pr-evaluations-scheduled-v2-' || 'merge-gates-pr-evaluations-v2-' }}
+            ${{ github.event_name == 'schedule' && 'merge-gates-pr-evaluations-v2-' || '' }}
       # Mint the gates App token (statuses RW; checks, pull requests, actions, contents, merge queues read). If minting fails the
       # evaluator falls back to the job's github.token and the step is logged. The only secrets this file may read are these two.
       - id: gates_app
@@ -246,4 +247,4 @@ jobs:
         continue-on-error: true
         with:
           path: .merge-gates-pr-evaluations.json
-          key: ${{ steps.evaluation_times.outputs.cache-primary-key }}
+          key: ${{ github.event_name == 'schedule' && 'merge-gates-pr-evaluations-scheduled-v2-' || 'merge-gates-pr-evaluations-v2-' }}${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.mode }}
