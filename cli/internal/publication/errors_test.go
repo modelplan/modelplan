@@ -34,6 +34,15 @@ func syncThrough(t *testing.T, env map[string]string, system, source string) (st
 	r := &netproxy.Resolver{Getenv: func(k string) string { return env[k] }, ReadSystem: func() string { return system }, Now: time.Now}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = r.Proxy
+	// Resolve the deliberately missing publication host without depending on
+	// the environment's DNS response time. Actual proxy connections still dial.
+	dialContext := transport.DialContext
+	transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if addr == "publication.invalid:443" {
+			return nil, &net.DNSError{Err: "no such host", Name: "publication.invalid", IsNotFound: true}
+		}
+		return dialContext(ctx, network, addr)
+	}
 	st := &store.Store{Dir: t.TempDir()}
 	c, err := New("https://publication.invalid", st, "test")
 	if err != nil {
