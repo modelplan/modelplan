@@ -28,6 +28,7 @@ import { client } from "../merge-gates/github.mjs";
 import { HOSTED_MAC_LEGS, HOSTED_RUNNER_GROUP, unassignedGroup } from "../merge-gates/hosted.mjs";
 import { FALLBACK_LEGS, fallbackName, hostedMatch, isCapacityMiss, readCapacity, stem } from "./fallback.mjs";
 import { SHARED_MAC_LEGS, sharedMacJobs } from "./shared-mac.mjs";
+import { selectedScope } from "./scope-policy.mjs";
 export { stem };
 
 const POLICY_TEXT = readFileSync(new URL("./policy.json", import.meta.url), "utf8");
@@ -71,9 +72,8 @@ export function allLegs(policy = POLICY, shared = false) {
 // state: pass | fail | pending | unverified (only capacity misses) | void (no main train).
 // Each failed leg has a class: product (it ran where the policy wants and failed), infrastructure (not admitted,
 // cancelled, timed out, wrong runner or commit) or missing (the leg has no job, or a skipped one, in this attempt).
-// carried: the jobs of the EARLIER attempts of this run. rerun-failed-jobs reruns only the failed jobs, so a leg (or the
-// plan job) that passed in an earlier attempt has no job in the current one: its newest earlier job counts, and only
-// when it succeeded at this commit (macrevb-1544-7). A leg that never passed there stays missing.
+// carried: the jobs of the EARLIER attempts of this run. A partial rerun keeps
+// earlier passes and the failures of untouched legs that actually ran.
 export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { notes: new Set(), tasks: new Set() }, carried = [] }) {
   const v = { state: "void", sha, run: run?.id ?? null, attempt: run?.run_attempt ?? null, reasons: [], legs: [], failed: [] };
   if (!run || file(run.path) !== policy.workflow || run.head_sha !== sha || run.head_branch !== "main" || !["push", "workflow_dispatch"].includes(run.event)) {
@@ -83,22 +83,48 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
   if (run.status !== "completed") { v.state = "pending"; v.reasons.push("train run " + run.id + " is " + run.status); return v; }
   jobs = sharedMacJobs(jobs ?? []);
   carried = sharedMacJobs(carried);
-  const legs = allLegs(policy, [...jobs, ...carried].some((j) => j.shared));
+  let legs = allLegs(policy, [...jobs, ...carried].some((j) => j.shared));
   const attempt = (j) => j.run_attempt === undefined || j.run_attempt === run.run_attempt;
   const current = jobs.filter(attempt);
   const legJobs = current.filter((j) => legs.some((l) => l.match(j)));
   // A leg started only if GitHub assigned it a runner: skipped and never-assigned jobs carry timestamps too.
   const started = legJobs.some((j) => !!j.runner_name || isCapacityMiss(j, capacity.notes));
-  if (run.conclusion === "cancelled" && !started) {
+  // The plan job is the switch (MAIN_TRAIN): without a green plan no leg could start, so the run is no train at all.
+  const carry = (match, retainFailure = false) => {
+    const earlier = carried.filter((j) => match(j) && Number.isSafeInteger(j.run_attempt) && j.run_attempt < run.run_attempt).sort((a, b) => b.run_attempt - a.run_attempt)[0];
+    if (!earlier || earlier.head_sha !== sha || earlier.status !== "completed" || earlier.outsideChecks) return null;
+    if (earlier.conclusion === "success") return earlier;
+    return retainFailure && earlier.run_id === run.id && earlier.runner_name
+      && ["failure", "cancelled", "timed_out"].includes(earlier.conclusion) ? earlier : null;
+  };
+  const plan = current.find((j) => j.name === policy.planJob) ?? carry((j) => j.name === policy.planJob);
+  // Successful named steps on the exact plan job bind the scope to this run/attempt, including a carried plan.
+  // Never infer scope from missing jobs or the current repository variable (it may have changed since the run).
+  const selection = selectedScope(plan, sha);
+  const scope = selection?.scope;
+  if (scope === "uncertain") {
+    v.state = "scoped-fail";
+    v.reasons.push("ambiguous or wrong-SHA scope selection; green unchanged");
+    return v;
+  }
+  if (run.conclusion === "cancelled" && !started && !scope) {
     v.reasons.push("coalesced or cancelled before any leg started");
     return v;
   }
-  // The plan job is the switch (MAIN_TRAIN): without a green plan no leg could start, so the run is no train at all.
-  const carry = (match) => {
-    const earlier = (carried ?? []).filter((j) => match(j) && Number.isSafeInteger(j.run_attempt) && j.run_attempt < run.run_attempt).sort((a, b) => b.run_attempt - a.run_attempt)[0];
-    return earlier && earlier.head_sha === sha && earlier.status === "completed" && earlier.conclusion === "success" && !earlier.outsideChecks ? earlier : null;
-  };
-  const plan = current.find((j) => j.name === policy.planJob) ?? carry((j) => j.name === policy.planJob);
+  if (scope) {
+    v.scope = scope;
+    const required = new Set(selection.families);
+    legs = allLegs({ ...policy, hostedMain: true }).filter((leg) => required.has(leg.key));
+    const cheap = ["hosted-repo-checks / result", ...(scope === "affected" ? ["hosted-ci / result"] : [])];
+    for (const name of cheap) {
+      const currentJobs = current.filter((job) => job.name === name);
+      const job = currentJobs.length === 1 ? currentJobs[0] : currentJobs.length === 0 ? carry((j) => j.name === name) : null;
+      if (!job || job.head_sha !== sha || job.status !== "completed" || job.conclusion !== "success") {
+        v.failed.push({ key: name, cls: "missing", why: "no successful exact-SHA cheap check" });
+      }
+    }
+    if (run.conclusion !== "success") v.reasons.push("scoped workflow " + run.conclusion);
+  }
   if (!plan || plan.conclusion !== "success") {
     if (!started) { v.reasons.push("plan job " + (plan ? plan.conclusion : "missing") + ": switch off, no train"); return v; }
     v.reasons.push("plan job " + (plan ? plan.conclusion : "missing"));
@@ -113,7 +139,7 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
     let mine = found.filter(attempt);
     const row = { key: leg.key, job: leg.job, runner: null, conclusion: null, attempt: run.run_attempt, id: null };
     v.legs.push(row);
-    if (!mine.length) { const kept = carry(leg.match); if (kept) { mine = [kept]; row.attempt = kept.run_attempt; } }
+    if (!mine.length) { const kept = carry(leg.match, true); if (kept) { mine = [kept]; row.attempt = kept.run_attempt; } }
     if (mine.length !== 1) {
       v.failed.push({ key: leg.key, cls: "missing", why: mine.length ? "more than one job for " + leg.job : (found.length ? "only in a superseded attempt" : "no job " + leg.job) });
       continue;
@@ -157,13 +183,14 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
     if (!v.failed.length) v.state = "pass";
     else if (v.failed.every((f) => f.cls === "not-acquired")) v.state = "unverified";
   }
+  if (scope) v.state = v.state === "pass" ? "scoped-pass" : "scoped-fail";
   return v;
 }
 
 // The train-ok check run for a verdict; null publishes nothing (void: a coalesced-away commit acquires no evidence).
 // Only "success" allows anything; pending is in_progress.
 export function statusFor(state, detail) {
-  const map = { pass: "success", fail: "failure", pending: null, unverified: "neutral" };
+  const map = { pass: "success", fail: "failure", pending: null, unverified: "neutral", "scoped-pass": "neutral", "scoped-fail": "neutral" };
   if (!(state in map)) return null;
   return { state: state === "pending" ? "in_progress" : map[state], description: String(detail).replace(/\s+/g, " ").slice(0, 139) };
 }
@@ -242,12 +269,14 @@ const runsAt = (gh, sha, policy = POLICY) => gh.all("/actions/workflows/" + poli
 // macrevb-1543-1: the last read before any success. The train runs at exactly e.sha are listed again; the newest must
 // be the judged run, completed, at the judged attempt (a rerun of it or a newer run at the commit withholds success).
 export async function confirmNewest(gh, e, policy = POLICY) {
-  if (e.state !== "pass") return false;
+  if (!["pass", "scoped-pass"].includes(e.state)) return false;
   const now = latestPerSha(await runsAt(gh, e.sha, policy), policy).get(e.sha);
   return !!now && now.id === e.train.run && now.status === "completed" && now.run_attempt === e.train.attempt;
 }
 
 export function describe(e) {
+  if (e.state === "scoped-pass") return e.train.scope + " train passed; green unchanged";
+  if (e.state === "scoped-fail") return (e.train.scope ?? "scoped") + " train incomplete or failed; green unchanged";
   if (e.state === "pass") return "train run " + e.train.run + " attempt " + e.train.attempt + ": every required Mac leg green";
   const bad = [...e.train.failed, ...e.train.reasons.map((why) => ({ key: "train", cls: "missing", why }))];
   return e.state + ": " + bad.slice(0, 3).map((f) => f.key + " " + f.cls).join(", ") + (bad.length > 3 ? " +" + (bad.length - 3) : "");
@@ -322,7 +351,7 @@ export async function publish({ gh, app = null, git, dryRun = false, say = () =>
     const ext = parseExternal(existing?.external_id);
     const trusted = !!ext && ext.run === run.id && ext.attempt === run.run_attempt && (await trustedPublisherRun(gh, ext.publisher, cache));
     // The last read before a success: the judged run is still the newest at this commit, at that attempt.
-    if (e.state === "pass" && !(await confirmNewest(gh, e, policy))) {
+    if (["pass", "scoped-pass"].includes(e.state) && !(await confirmNewest(gh, e, policy))) {
       e.state = "pending";
       e.train.reasons.push("a newer run or attempt appeared at this commit after it was read");
       st = statusFor("pending", describe(e));
@@ -333,6 +362,14 @@ export async function publish({ gh, app = null, git, dryRun = false, say = () =>
       details_url: publisher.url ?? run.html_url, output: { title: st.description, summary: "Train run " + run.html_url + " attempt " + run.run_attempt + ", policy " + POLICY_HASH + ", tree " + e.tree + ". Judged by " + (publisher.url ?? "a local run") + "." } };
     if (st.state === "in_progress") want.status = "in_progress";
     else Object.assign(want, { status: "completed", conclusion: st.state });
+    if (["scoped-pass", "scoped-fail"].includes(e.state)) {
+      const scoped = { ...want, name: "train-scoped", conclusion: e.state === "scoped-pass" ? "success" : "failure" };
+      const prior = latestCheck((await gh.get("/commits/" + sha + "/check-runs?check_name=train-scoped&filter=all&per_page=100"))?.check_runs, { ...policy, context: scoped.name });
+      const priorId = parseExternal(prior?.external_id);
+      if (!priorId || priorId.run !== run.id || priorId.attempt !== run.run_attempt || !(await trustedPublisherRun(gh, priorId.publisher, cache)) || checkKey(prior) !== checkKey(scoped)) {
+        await gh.post("/check-runs", scoped);
+      }
+    }
     if (trusted && checkKey(existing) === (want.status === "completed" ? want.conclusion : want.status) + "|" + want.output.title) continue;
     await gh.post("/check-runs", want);
   }

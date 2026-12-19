@@ -380,8 +380,8 @@ export function prReview({ paths = [], labels = [], override = null, ledger = fa
   // D870 (owner 12-15): ONE function (reviewNeeds) answers, for every entry path (label, REVIEW-TIER, ledger, rename, file count, path
   // class, CI-trust diff, sensitive path), which results the head needs. "both": a clean connector result and a local Sol merge at the
   // exact head (localOnly: only local Sol lanes count, nothing carries; connectorWaived after the connector's own timeout, the local
-  // verdict then decides alone). "connector": the connector alone decides (localScope off; before its timeout nothing else counts;
-  // after it D663 applies). "legacy": the pre-D870 routes below. localScope null (a caller that passes none) is always legacy.
+  // verdict then decides alone). "connector": only the connector can admit until its timeout, when D663 applies.
+  // "legacy": the pre-D870 routes below. localScope null (a caller that passes none) is always legacy.
   if (localScope) {
     const s = sensitiveReview({ files: files ?? [] });
     const minimal = localScope === "minimal" && minimalReview(files);
@@ -458,11 +458,25 @@ export function withoutStaleGlm(items, head) {
   if (i < 0) return items;
   return items.filter((x, j) => j > i || !/^VERDICT: (?:merge|block) @ [0-9a-f]{40}\b \(ghglm\)/im.test(String(x.body ?? "")));
 }
-// In connector-only scope, a fallback asks for a fresh verdict. A dispatched run can
-// start preparing before the marker is written, so all existing verdicts are advisory then.
+// In connector-only scope, a fallback asks for a fresh approval, but existing binding
+// exact-head blocks still hold. A dispatched run can start preparing before the marker is written.
 export function withoutPreFallbackVerdicts(items, head) {
   const marker = items.findIndex((item) => fallbackMarked([item], head));
-  return items.filter((item, index) => (marker >= 0 && index > marker) || verdicts([item], head, []).size === 0);
+  const prior = verdicts(marker < 0 ? items : items.slice(0, marker + 1), head, []);
+  const blockers = [...SOL_LANES, ...TERRA_LANES, "(unnamed)"].filter((lane) => prior.get(lane) === "block");
+  const bindingBlock = (lanes) => blockers.some((lane) => lanes.get(lane) === "block");
+  return items.flatMap((item, index) => {
+    if (marker >= 0 && index > marker) return [item];
+    const lanes = verdicts([item], head, []);
+    if (!lanes.size) return [item];
+    if (!bindingBlock(lanes)) return [];
+    // Keep the block's context without admitting a stale approval in the same comment.
+    const body = lines(item.body).filter((line) => {
+      const onLine = verdicts([{ body: line }], head, []);
+      return !onLine.size || bindingBlock(onLine);
+    }).join("\n");
+    return [{ ...item, body }];
+  });
 }
 export function sensitiveReview({ files = [] } = {}) {
   if (!files.length) return { sensitive: true, why: "no file list" };
@@ -1017,12 +1031,40 @@ export function portProblem(pr, paths, refs = null) {
 }
 
 // ---- One body verdict (owner 2026-12-03: one source of truth for PR-body rules) ----
-// The part of the gate that reads only the PR body against the changed files. evaluatePr and scripts/check-pr-body.mjs both call
+// The label enables approval. A live coordinator comment binds it to the admitted workflow SHA.
+function macPinPending(pr, files, items) {
+  const pins = (lines) => lines.flatMap((line) => [...line.matchAll(/trusted-mac\.yml@([0-9a-f]{40})\b/g)].map((m) => m[1]));
+  const newPins = new Set();
+  const removed = new Set();
+  for (const f of files) {
+    if (!touchesWorkflows(prPaths([f])) || typeof f.patch !== "string") continue;
+    const lines = f.patch.split("\n");
+    const before = pins(lines.filter((l) => l.startsWith("-") && !l.startsWith("--- ")));
+    const after = pins(lines.filter((l) => l.startsWith("+") && !l.startsWith("+++ ")));
+    if (before.join(",") === after.join(",")) continue;
+    for (const sha of after) newPins.add(sha);
+    if (after.length < before.length) for (const sha of before) removed.add(sha);
+  }
+  if (!newPins.size && !removed.size) return null;
+  const labelled = (pr.labels ?? []).some((l) => (typeof l === "string" ? l : l?.name) === "mac-pin-allowed");
+  if (labelled) {
+    for (const item of items) {
+      if (item.kind !== "comment" || !isTrusted(item.user)) continue;
+      const approval = /^MAC-PIN-ALLOWED: ([0-9a-f]{40})(?:\r?\n|$)/.exec(item.body);
+      if (approval) newPins.delete(approval[1]);
+    }
+    if (!newPins.size) return null;
+  }
+  const refs = [...newPins, ...(!labelled ? [...removed].map((sha) => `pin removed ${sha}`) : [])].join(", ");
+  return `Ask the coordinator for mac-pin-allowed: ${refs}`;
+}
+
+// The part of the gate that reads the PR body, labels and pin approvals against the changed files. evaluatePr and scripts/check-pr-body.mjs both call
 // it, so the local check and modelplan-gates cannot disagree. Returns {fail, fails, pending, advisory}: fail (the first of the port
 // gate, then D493) is what the gate stops on; fails lists every independent failure so the local checker can print them all; and
-// pending (unverified citations) are what the gate acts on; advisory lists what it only reports in "info:" (Reference outside the
+// pending (unverified citations or Mac pin approval) is what the gate acts on; advisory lists what it only reports in "info:" (Reference outside the
 // port gate, a Scenarios line it cannot read). files: the PR files with their patch; decisionTests/dataSync as evaluatePr.
-export function bodyVerdict(pr, files, { portRefs = null, decisionTests = false, dataSync = false } = {}) {
+export function bodyVerdict(pr, files, { portRefs = null, decisionTests = false, dataSync = false, items = [] } = {}) {
   const paths = prPaths(files);
   const port = portProblem(pr, paths, portRefs);
   const decision = decisionTests && !dataSync ? decisionTestProblem(pr, files) : null;
@@ -1032,7 +1074,7 @@ export function bodyVerdict(pr, files, { portRefs = null, decisionTests = false,
   const scen = parseScenarios(pr.body ?? "");
   if (scen.malformed) advisory.push(scen.malformed);
   const fails = [port?.fail, decision].filter(Boolean);
-  return { fail: fails[0] ?? null, fails, pending: port?.pending ?? null, advisory };
+  return { fail: fails[0] ?? null, fails, pending: macPinPending(pr, files, items) ?? port?.pending ?? null, advisory };
 }
 
 // ---- Trains ----
@@ -1074,15 +1116,16 @@ export function trainScenarioGap(pr, members) {
 // ---- CI at one commit (merge-when.sh) ----
 // (An import may sit anywhere at module top level; it is here, next to its only users, to keep the file's head stable.)
 import { HOSTED_MAC_LEGS, hostedInfo, hostedJobIds, runWithoutHostedLegs, touchesWorkflows } from "./hosted.mjs";
-import { TRAIN, builtInTrainMode, runWithoutTrainLegs, trainBuiltRuns, trainJobIds, TRAIN_MARKER_STEP } from "./queue-mac.mjs";
+import { TRAIN, builtInTrainMode, nativeSmokeEvidence, runWithoutTrainLegs, trainBuiltRuns, trainJobIds, TRAIN_MARKER_STEP } from "./queue-mac.mjs";
 // runs: Actions workflow runs whose head_sha is the commit. A head sha is not unique to us: a fork can open a PR
 // with the same head and produce its own runs, which the head_sha listing returns too. So only runs that
 // `scope` accepts count (prRunScope / queueRunScope below), and of those only the newest run per workflow, so a
 // superseded or re-triggered run never blocks. A cancelled duplicate yields to a run of the same workflow,
-// head and event that finished or is still running. A lone cancellation or startup_failure still reaches CI.
+// head and event that finished or is still running, unless the cancellation is a confirmed hosted capacity miss.
+// A lone cancellation or startup_failure still reaches CI.
 // statuses: commit statuses at the commit other than our own context.
 const OK_CONCLUSIONS = new Set(["success", "skipped", "neutral"]);
-export function latestRuns(runs, scope = () => true) {
+export function latestRuns(runs, scope = () => true, { keepCancelled = false } = {}) {
   const workflows = new Map();
   const newer = (run, prev) => !prev || run.id > prev.id
     || (run.id === prev.id && (run.run_attempt ?? 1) > (prev.run_attempt ?? 1));
@@ -1100,7 +1143,7 @@ export function latestRuns(runs, scope = () => true) {
   }
   return [...workflows.values()].map((byId) => {
     const latest = [...byId.values()].reduce((prev, r) => newer(r, prev) ? r : prev);
-    if (latest.status !== "completed" || latest.conclusion !== "cancelled") return latest;
+    if (keepCancelled || latest.hostedCapacityOnly || latest.status !== "completed" || latest.conclusion !== "cancelled") return latest;
     // Keep the newest run's event authoritative when recovering from a duplicate cancellation.
     let replacement;
     for (const r of byId.values()) {
@@ -1316,7 +1359,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   const glmCounts = eligibleLanes(tier, glmTiers, route.cls, only).includes(GLM_LANE) || fbGlm !== null;
   // D482: Terra admits only tier 1 of a NORMAL PR (owner D149: Terra is advice on tier 2; coordinator lanes.sh lane_admits).
   const eligible = [...eligibleLanes(tier, glmTiers, route.cls, only).filter((l) => l !== GLM_LANE), ...(glmCounts ? [GLM_LANE] : []), ...(codexCounts ? [CODEX_LANE] : [])];
-  const blockers = rv.connectorOnly ? [CODEX_LANE] : [...new Set([...SOL_LANES, ...TERRA_LANES, ...(glmCounts ? [GLM_LANE] : []), ...(codexCounts ? [CODEX_LANE] : []), "(unnamed)"])];
+  const blockers = [...SOL_LANES, ...TERRA_LANES, ...(glmCounts ? [GLM_LANE] : []), ...(codexCounts || rv.connectorOnly ? [CODEX_LANE] : []), "(unnamed)"];
   const assigned = reviewerLane(items, gpt);
   const sticky = assigned && eligible.includes(assigned) ? assigned : null;   // reported only
   const lanes = new Map([...allLanes].filter(([l]) => blockers.includes(l)));
@@ -1340,7 +1383,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   if (evidence.state !== SUCCESS) notes.push(evidence.why);
   const gap = trainScenarioGap(pr, members);
   if (gap) notes.push(gap);
-  const body = bodyVerdict(pr, files, { portRefs, decisionTests, dataSync });
+  const body = bodyVerdict(pr, files, { portRefs, decisionTests, dataSync, items });
   for (const a of body.advisory) if (!notes.includes(a)) notes.push(a);   // the shared advisory output; the unreadable-Scenarios text may already be there
   const extra = { tier, review: route.cls, design: design.touching ? design.surfaces : [], carried, ...(auto ? { autoCarried: auto.from } : {}), glmFallback: fb.used, notes };
   const say = (why) => [why, ...(auto ? [auto.why] : []), ...(notes.length ? [`info: ${notes.join("; ")}`] : [])].join("; ");
@@ -1783,10 +1826,10 @@ export function macCoversState(queueRuns, { groupSha = null, repo = REPO } = {})
 
 // D508 (supersedes D314 for groups): hosted macOS legs run in the queue and gate it, so nothing is post-merge only.
 // PRs still set them aside (hosted legs never start on a pull request).
-// D587 WP1 (queue-mac.mjs): queueMac = "train" (repository variable QUEUE_MAC_MODE) takes every macOS and GUI leg off the group:
+// D587 WP1 (queue-mac.mjs): queueMac = "train" (repository variable QUEUE_MAC_MODE) defers the full macOS and GUI legs:
 // with macExempt (no PR of the group changes a workflow) each run is judged by its jobs with the train legs set aside, those
 // legs never time the group out, and no GUI leg or macOS cover is read or judged. Without macExempt every job that ran is
-// judged (hosted.mjs rule 3); the candidate's own producers start no macOS leg in train mode anyway. Every Linux job, commit
+// judged (hosted.mjs rule 3). The hosted native smoke remains required in both modes when in scope. Every Linux job, commit
 // status, the required-workflow list and both timeouts stay as before. In legacy mode a commit built in train mode fails.
 export function queueCommitState({ queueRuns, queueStatuses = [], queueCheckRuns = [], desktopJobs = null, guiCover = null, groupSha = null, desktopRunId = null, repo = REPO, now = Date.now(), queueMac = "legacy", macExempt = false }) {
   const hosted = false;
@@ -1796,6 +1839,11 @@ export function queueCommitState({ queueRuns, queueStatuses = [], queueCheckRuns
   if (ci.state !== FAILURE) {
     const checks = queueCheckState(queueRuns, queueCheckRuns, repo, { hosted, train, completedOnly: ci.state === PENDING, now });
     if (ci.state === SUCCESS || checks.state === FAILURE) ci = checks;
+  }
+  if (!train && ci.state === SUCCESS && Array.isArray(desktopJobs)) {
+    const smoke = nativeSmokeEvidence(desktopJobs);
+    if (smoke?.unexpected.length) ci = { state: FAILURE, why: smoke.unexpected.join(", ") };
+    else if (smoke?.missing.length) ci = { state: PENDING, why: smoke.missing.join(", ") };
   }
   if (!trainMode) {
     // Any producer of this commit that ran in train mode (desktop's marker step, or a mac-tail skipped by the train guard) means its

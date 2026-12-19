@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 type title struct{ ID, EN, ZH, Vendor string }
@@ -31,23 +33,8 @@ var refPattern = regexp.MustCompile(`^[a-f0-9]{16}$`)
 
 // CanonicalTool uses fixed source aliases only; it never creates a tool id from
 // an arbitrary profile, login, endpoint, or provider label.
-func CanonicalTool(value string) string {
-	if strings.HasPrefix(value, "native:") {
-		value = strings.TrimPrefix(value, "native:")
-	} else if strings.HasPrefix(value, "codexbar:") {
-		value = strings.TrimPrefix(value, "codexbar:")
-	}
-	switch value {
-	case "claude-code":
-		return "claude"
-	case "zcode", "glm":
-		return "zai"
-	case "opencode":
-		return "opencodego"
-	}
-	return value
-}
-func declaredID(plan string) string { return "declared:" + url.PathEscape(plan) }
+func CanonicalTool(value string) string { return toolid.Canonical(value) }
+func declaredID(plan string) string     { return "declared:" + url.PathEscape(plan) }
 func declaredKey(id string) (string, bool) {
 	if !strings.HasPrefix(id, "declared:") {
 		return "", false

@@ -2,6 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CockpitBridge,MAX_MESSAGE_BYTES } from '../../../cockpit/.tmp/compiled/src/bridge.js';
+import { engineProviders, PROVIDER_SCENARIOS } from '../fidelity/fixtures.mjs';
+import { scenes } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
 import { appearance,capture,commands,pageId,sessionId,source,shell } from '../fixture.mjs';
 function fixture() {
   const events=[],calls=[];let retained=null,id=100;
@@ -616,3 +618,21 @@ test('b8-owner-63: the shell carries an optional boolean busy to the view; anyth
   assert.equal(f.bridge.receive(f.send('shell',{...shell}),source),true);
   assert.equal('busy' in seen.at(-1),false,'an older host that sends no busy leaves it out');
 });
+
+// The query fixtures cross the very same decoder as a native display message.
+for (const [id, replay] of Object.entries(engineProviders())) {
+  test('provider production query decodes: ' + id, () => {
+    const f = fixture();
+    assert.ok(replay.display);
+    assert.equal(f.bridge.receive(f.send('display', { data: replay.display }), source), true);
+    assert.deepEqual(f.retained(), replay.display);
+  });
+}
+for (const [id, scenario] of Object.entries(PROVIDER_SCENARIOS)) {
+  if (!id.includes('production-quota-only') && !/^provider-(codex|zcode|claude|opencodego)-(bound|unbound|imported)$/.test(id) && id !== 'provider-antigravity-ten-days') continue;
+  test('provider surface replay decodes: ' + id, () => {
+    const f = fixture(), data = scenario.mut(scenes[scenario.scene]().data);
+    assert.equal(f.bridge.receive(f.send('display', { data }), source), true);
+    assert.deepEqual(f.retained(), data);
+  });
+}

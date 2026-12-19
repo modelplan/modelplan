@@ -6,6 +6,8 @@ struct ClientRuntime: Sendable {
     var consumerTimeout: Duration = .seconds(30)
     var requestTimeout: Duration = .seconds(30)
     var writeTimeout: Double = 10
+    /// Request deadlines are independent of the supervisor and retry sleeps.
+    var requestDeadlineSleep: @Sendable (String, Duration) async throws -> Void = { _, delay in try await Task.sleep(for: delay) }
     var now: @Sendable () -> Double = { ProcessInfo.processInfo.systemUptime }
     var sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     /// Ends a child and reports whether it was reaped. Tests inject a failing first cleanup (recovery step 5).
@@ -49,7 +51,7 @@ struct ClientDelivery {
 
 /// App-side protocol client. UI state and Security.framework remain with its consumers.
 public actor ProcessEngineClient: EngineClient {
-    nonisolated let deliveryAuthority = DeliveryAuthority()
+    nonisolated let deliveryAuthority: DeliveryAuthority
     /// Tells this client's lines apart in the app log (the cockpit and the rows each run their own engine child).
     nonisolated let logTag = String(UUID().uuidString.prefix(8)).lowercased()
     let configuration: EngineClientConfiguration
@@ -65,6 +67,7 @@ public actor ProcessEngineClient: EngineClient {
     var sequence: UInt64?
     var deliveredSequence: UInt64?
     var deliveredRowRevision: UInt64?
+    var deliveredConsentRevision: UInt64?
     var capabilities: Set<String> = []
     var serverVersion: String?
     var handshaken = false
@@ -118,13 +121,25 @@ public actor ProcessEngineClient: EngineClient {
     public init(configuration: EngineClientConfiguration, initialFloor: EngineConsentFloor? = nil,
                 credentialAgent: (any CredentialAgent)? = nil,
                 consumer: any EngineClientEventConsumer) {
+        self.deliveryAuthority = DeliveryAuthority()
         self.configuration = configuration; self.floor = initialFloor
         self.credentialAgent = credentialAgent; self.consumer = consumer
         self.runtime = ClientRuntime()
     }
+    /// Construct the agent with this client's own synchronous delivery fence, without retaining the client.
+    public init(configuration: EngineClientConfiguration, initialFloor: EngineConsentFloor? = nil,
+                makeCredentialAgent: (@escaping @Sendable (EngineDeliveryContext) -> Bool) -> (any CredentialAgent)?,
+                consumer: any EngineClientEventConsumer) {
+        let authority = DeliveryAuthority()
+        self.deliveryAuthority = authority
+        self.configuration = configuration; self.floor = initialFloor
+        self.credentialAgent = makeCredentialAgent { authority.isCurrent($0) }
+        self.consumer = consumer; self.runtime = ClientRuntime()
+    }
     init(configuration: EngineClientConfiguration, initialFloor: EngineConsentFloor? = nil,
          credentialAgent: (any CredentialAgent)? = nil, consumer: any EngineClientEventConsumer,
          runtime: ClientRuntime) {
+        self.deliveryAuthority = DeliveryAuthority()
         self.configuration = configuration; self.floor = initialFloor
         self.credentialAgent = credentialAgent; self.consumer = consumer; self.runtime = runtime
     }
@@ -231,7 +246,7 @@ public actor ProcessEngineClient: EngineClient {
             try validateConfiguration()
             sessionID = "s-" + UUID().uuidString.lowercased()
             let token = UUID()
-            handshaken = false; sequence = nil; deliveredSequence = nil; deliveredRowRevision = nil; gateClosed = true
+            handshaken = false; sequence = nil; deliveredSequence = nil; deliveredRowRevision = nil; deliveredConsentRevision = nil; gateClosed = true
             retiredEpochs.removeAll(); capabilities.removeAll(); serverVersion = nil; facts = nil
             seenCredentialOperations.removeAll()
             emit(.connection(.starting))
@@ -253,11 +268,10 @@ public actor ProcessEngineClient: EngineClient {
         }
     }
     func validateConfiguration() throws {
-        let allowed = WireChildEnvironment.allowedKeys
         guard configuration.executableURL.isFileURL,
               FileManager.default.isExecutableFile(atPath: configuration.executableURL.path),
               !configuration.applicationVersion.isEmpty,
-              configuration.allowedEnvironment.keys.allSatisfy(allowed.contains),
+              configuration.allowedEnvironment.allSatisfy({ WireChildEnvironment.allows(key: $0.key, value: $0.value) }),
               let home = configuration.allowedEnvironment["HOME"], !home.isEmpty,
               let temporary = configuration.allowedEnvironment["TMPDIR"], !temporary.isEmpty else { throw EngineClientError.invalidConfiguration }
     }
@@ -397,9 +411,9 @@ public actor ProcessEngineClient: EngineClient {
         var entry = ClientPending(id: id, method: method, purpose: purpose, grant: grant, continuation: continuation)
         entry.pluginTool = pluginTool
         if method == "refresh/request", case .object(let fields) = params { entry.memberRefresh = fields["member"] != nil }
-        let token = child!.id
+        let token = child!.id, sleep = runtime.requestDeadlineSleep
         entry.timeout = Task { [weak self] in
-            do { try await Task.sleep(for: timeout); await self?.timedOut(key, child: token) } catch {}
+            do { try await sleep(method, timeout); try Task.checkCancellation(); await self?.timedOut(key, child: token) } catch {}
         }
         pending[key] = entry
         let message = ClientWrite(data: data, key: key, credentialOperation: nil)
@@ -474,6 +488,16 @@ public actor ProcessEngineClient: EngineClient {
     func finishRequest(_ key: String, error: EngineClientError? = nil) {
         guard let entry = pending.removeValue(forKey: key) else { return }
         entry.timeout?.cancel()
+        if let error, entry.method == "rows/subscribe" || entry.method == "consent/get",
+           entry.purpose == .bootstrap || entry.purpose == .request {
+            switch error {
+            case .rpc(let code, _) where code == WireErrorCode.busy || code == WireErrorCode.consentChanged:
+                if let id = child?.id { retryBusyRowsBootstrap(id, error: error) }
+            case .deadlineExceeded, .staleValue, .localBusy, .interrupted:
+                if let id = child?.id { retryBusyRowsBootstrap(id, error: error) }
+            default: break
+            }
+        }
         if let grant = entry.grant { retireIntent(requestID: grant.requestId, unlessCommitted: error == nil) }
         guard let continuation = entry.continuation else { return }
         if let error {

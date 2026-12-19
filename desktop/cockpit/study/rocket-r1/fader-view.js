@@ -5,8 +5,8 @@
 // cap, a real fast session), blue = a trial, gold = ★. Round D1 (owner 2026-10-23): gold ★ is the one recommended
 // marker (◉ is gone), and fast mode uses the single status indicator above the LCD. Synthetic study; nothing is applied to a session.
 import {shortLabel} from './short-label.js';
-import {t} from './i18n.js';
-import {tokShort, approxCost} from './mfd-pages/fmt.js';
+import {t} from '../../shared/runtime/i18n.js';
+import {tokShort, approxCost} from '../../shared/runtime/mfd-pages/fmt.js';
 import {configShare} from './mfd-pages/views.js';
 import {shareLabel} from './mfd-pages/share.js';
 import './strings/faders.js';

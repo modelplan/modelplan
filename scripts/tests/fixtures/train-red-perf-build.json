@@ -1,0 +1,13 @@
+{
+  "run": 50232552761,
+  "failedJobs": [
+    {
+      "name": "train-perf / perf (macos-latest)",
+      "conclusion": "failure",
+      "steps": [
+        "Build the official cockpit and its pins",
+        "Summarize (JSON and markdown) against the budgets"
+      ]
+    }
+  ]
+}
