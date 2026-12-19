@@ -19,6 +19,7 @@ import { PORT_CITATION_LIMIT, symbolsDeclared } from "./port-refs.mjs";
 import { bareNames, mappedClasses, parseAbsent, parseRecord, setHash } from "./gui-map.mjs";
 import { decisionTestProblem } from "./decision-tests.mjs";
 import { CODEX_LANE, fallbackMarked } from "./codex.mjs";
+import { stackOrder } from "./native-stacks.mjs";
 export { DECISION_TESTS_RULE } from "./decision-tests.mjs";
 export const CONTEXT = "modelplan-gates";
 // The repository whose runs count; evaluate.mjs passes GITHUB_REPOSITORY, this is the default.
@@ -1306,16 +1307,20 @@ export const highRiskLabel = (labels = []) =>
 // vars.CODEX_REVIEW_MODE is not "on". WP4b: on a NORMAL tier-1/2 head a pass counts as a (codex) merge and a block (an open
 // P0/P1 finding) as a (codex) block, beside the workflow lanes; on an IMPORTANT head (D520 risk paths) it is advice only.
 // Resolving a finding thread is not an Actions event: it takes effect at the next evaluation of the PR.
-export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, guiMapError = null, ownerGui = null, visual = null, decisionTests = false, portRefs = null, codex = null, codexAutoReview = false, localScope = null, codexDecides = !!codex }) {
+export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, guiMapError = null, ownerGui = null, visual = null, decisionTests = false, portRefs = null, codex = null, codexAutoReview = false, localScope = null, codexDecides = !!codex, admission = null }) {
   const head = pr.head.sha;
   const connectorScope = connectorReviewScope(localScope, files);
   const highRisk = !connectorScope && codexAutoReview && highRiskLabel(pr.labels);
   const gpt = gptLabelled(pr);
   if (gpt) glmTiers = [];
-  const res = (state, why, extra = {}) => ({ state, why, head, ...extra });
+  const stack = admission?.state === SUCCESS ? admission.stack : null;
+  const res = (state, why, extra = {}) => ({ state, why, head, ...(stack && { stack }), ...extra });
   if (!SHA.test(head)) return res(FAILURE, "head is not a full sha");
   if (pr.state !== "open") return res(FAILURE, `PR is ${pr.state}`);
-  if (pr.base.ref !== "main") return res(FAILURE, `base is ${pr.base.ref}, not main; coordinator decides`);
+  if (admission && admission.state !== SUCCESS) return res(admission.state, admission.why, { admissionPending: admission.state === PENDING });
+  if (pr.base.ref !== "main" && !(stack?.trunk === "main" && stack.members.some((m) => m.number === pr.number && m.sha === head && m.base === pr.base.ref && m.baseSha === pr.base.sha))) {
+    return res(FAILURE, `base is ${pr.base.ref}, not main; coordinator decides`);
+  }
   // Only the trusted account's own same-repository PRs land; a stranger's or a fork PR waits for the coordinator.
   // Narrow exception: a data-sync PR from the github-actions bot (dataSyncProblem); the gates below still apply.
   let dataSync = false;
@@ -1378,7 +1383,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
     if (g) notes.push(`GLMREV ${g}`);
   }
   if (design.touching) {
-    const d = designVerdict(items, head, carried, fb);
+    const d = designVerdict(items, head, stack ? [] : carried, fb);
     if (d) notes.push(`DESIGN ${d}`);
   }
   // D243 step 2 (amends D2/D3/D97 at PR level): device evidence moved to the build gate; a missing or unreadable
@@ -1910,9 +1915,12 @@ export function evaluateGroup({ steps, queueRuns, queueStatuses = [], queueCheck
     if (!s.mergeProof.ok) return { state: FAILURE, why: `${n}: ${s.mergeProof.why}` };
     if (s.prResult.state === SUCCESS) continue;
     const why = `${n}: ${s.prResult.why}`;
+    if (s.prResult.admissionPending) { pendingPr ??= { state: PENDING, why }; continue; }
     if (s.prResult.state !== PENDING || !s.prResult.checksInProgress) return { state: FAILURE, why };
     pendingPr ??= { state: PENDING, why };
   }
+  const order = stackOrder(steps);
+  if (order) return order;
   const decls = (upto) => steps.slice(0, upto + 1).map((s) => ({ decl: s.prResult.visual }));
   const memberState = (m, i) => {
     const ci = queueCommitState({ ...m, groupSha: m.sha ?? null, repo, now, queueMac, macExempt });

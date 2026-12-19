@@ -1,0 +1,279 @@
+// SPDX-License-Identifier: MIT
+import { execFile, execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import assert from "node:assert/strict";
+import test from "node:test";
+import { ANCHOR_WORKFLOW, QUEUE_WORKFLOWS, TRUSTED, evaluatePr, parseDesignConf } from "../merge-gates/rules.mjs";
+import { SCOPE_DECISION, TRAIN_REQUIRED } from "../merge-gates/queue-mac.mjs";
+
+const run = promisify(execFile);
+const script = (name) => fileURLToPath(new URL(`../merge-gates/${name}.mjs`, import.meta.url));
+const repo = "example/stacks";
+const queue = "gh-readonly-queue/main/";
+const repository = { full_name: repo };
+const ref = (name, sha) => ({ ref: name, sha, repo: repository });
+const pull = (number, head, base) => ({ number, head, base, state: "open", draft: false, labels: [], body: "", user: TRUSTED });
+
+async function fixture(t) {
+  const cwd = mkdtempSync(join(tmpdir(), "native-stack-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  const branch = (name, from) => git("switch", "-c", name, from);
+  const commit = (message) => {
+    git("commit", "--allow-empty", "-m", message);
+    return git("rev-parse", "HEAD");
+  };
+  git("init", "-b", "main");
+  git("config", "user.name", "Stack fixture");
+  git("config", "user.email", "fixture@example.test");
+  git("remote", "add", "origin", cwd);
+  const main = commit("main");
+  git("update-ref", "refs/remotes/origin/main", main);
+  branch("lower", main);
+  const parent = pull(10, ref("lower", commit("lower")), ref("main", main));
+  branch("upper", parent.head.sha);
+  const child = pull(11, ref("upper", commit("upper")), parent.head);
+  branch("group", main);
+  git("merge", "--no-ff", "--no-edit", "lower");
+  const lowerGroup = git("rev-parse", "HEAD");
+  git("merge", "--no-ff", "--no-edit", "upper");
+  const upperGroup = git("rev-parse", "HEAD");
+  branch("upper-only", main);
+  git("merge", "--no-ff", "--no-edit", "upper");
+  const childOnly = git("rev-parse", "HEAD");
+
+  const prs = [parent, child];
+  const stacks = [parent, child];
+  const groups = new Map([[lowerGroup, parent], [upperGroup, child], [childOnly, child]]);
+  const green = new Map([...groups.keys()].map((sha) => [sha, true]));
+  const ejected = new Set();
+  const failed = new Set();
+  const posts = [];
+  const requests = [];
+  const actions = new Map();
+  let nextId = 1;
+  function action(path, sha, pr, group) {
+    const id = nextId++;
+    const headBranch = group ? `${queue}pr-${pr.number}-${main}` : pr.head.ref;
+    const record = { id, path, name: path.split("/").at(-1), workflow_id: path, head_sha: sha, head_branch: headBranch,
+      head_repository: repository, event: group ? "merge_group" : "pull_request", created_at: new Date().toISOString(),
+      status: "completed", conclusion: "success", run_attempt: 1, check_suite_id: id + 1000 };
+    const requirements = TRAIN_REQUIRED.filter((e) => e.workflow === path);
+    const outputs = requirements.filter((e) => e.gate.out).map((e) => e.gate.out);
+    const steps = [...new Set(["run", ...outputs])].map((out) => ({ name: SCOPE_DECISION(out, true), conclusion: "success" }));
+    const jobs = requirements.map((e, i) => ({ id: id * 100 + i, name: e.label, status: "completed", conclusion: "success",
+      run_attempt: 1, labels: ["ubuntu-latest"], runner_group_name: "GitHub Actions", steps }));
+    const a = { record, jobs };
+    actions.set(id, a);
+    return a;
+  }
+  const bySha = new Map(prs.map((pr) => [pr.head.sha, [action(ANCHOR_WORKFLOW, pr.head.sha, pr, false)]]));
+  for (const [sha, pr] of groups) bySha.set(sha, QUEUE_WORKFLOWS.map((path) => action(path, sha, pr, true)));
+
+  const state = { membershipDown: false, listIncomplete: false, onQueueRuns: null };
+  const server = createServer((req, res) => {
+    const url = new URL(req.url, "http://localhost");
+    const path = url.pathname.replace(`/repos/${repo}`, "");
+    requests.push(path);
+    const send = (data, code = 200) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(data)); };
+    if (path === "/pulls") {
+      if (state.listIncomplete) {
+        res.setHeader("Link", `<http://127.0.0.1:${server.address().port}/repos/${repo}/unreadable>; rel="next"`);
+      }
+      return send(prs.filter((pr) => pr.state === "open"));
+    }
+    if (path === "/unreadable") return send({}, 404);
+    if (path === "/stacks") {
+      if (state.membershipDown) return send({}, 404);
+      const membership = stacks.some((p) => String(p.number) === url.searchParams.get("pull_request"));
+      return send(membership ? [{ id: 100, number: 1, open: true, base: { ref: "main" }, pull_requests: stacks.map((p) => ({
+        number: p.number, state: p.state, merged_at: p.merged_at ?? null, head: { ref: p.head.ref, sha: p.head.sha },
+      })) }] : []);
+    }
+    if (path === "/git/matching-refs/heads/" + queue) return send([...groups].filter(([sha]) => !ejected.has(sha))
+      .map(([sha, pr]) => ({ ref: `refs/heads/${queue}pr-${pr.number}-${main}`, object: { sha } })));
+    const m = /^\/pulls\/(\d+)$/.exec(path);
+    if (m) return send(prs.find((p) => p.number === Number(m[1])));
+    if (/^\/(issues|pulls)\/\d+\/(comments|reviews)$/.test(path)) return send([]);
+    if (path.startsWith("/compare/")) return send({ files: [{ filename: "README.md" }] });
+    if (path === "/rate_limit") return send({ resources: { core: { remaining: 5000 } } });
+    if (path.startsWith("/contents/")) return send({}, 404);
+    if (path === "/actions/runs") {
+      const sha = url.searchParams.get("head_sha");
+      if (groups.has(sha)) state.onQueueRuns?.(sha);
+      return send({ workflow_runs: green.get(sha) === false ? [] : (bySha.get(sha) ?? []).map(({ record }) => failed.has(sha)
+        ? { ...record, conclusion: "failure", run_attempt: 2 } : record) });
+    }
+    const a = /^\/actions\/runs\/(\d+)\/attempts\/\d+\/jobs$/.exec(path);
+    if (a) return send({ jobs: actions.get(Number(a[1])).jobs });
+    const c = /^\/commits\/([a-f0-9]{40})(?:\/(.*))?$/.exec(path);
+    if (c) {
+      const [, sha, kind] = c;
+      if (kind === "pulls") return send(prs.filter((p) => p.head.sha === sha));
+      if (kind === "status") return send({ statuses: [] });
+      if (kind === "check-runs") return send({ check_runs: [] });
+      return send({ commit: { verification: { verified: true } } });
+    }
+    if (path.startsWith("/statuses/")) {
+      let body = "";
+      req.on("data", (chunk) => { body += chunk; });
+      req.on("end", () => { posts.push(JSON.parse(body)); send({}); });
+      return;
+    }
+    return send({ message: path }, 404);
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const env = { PATH: process.env.PATH, GITHUB_REPOSITORY: repo, GITHUB_TOKEN: "test-token",
+    GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`, QUEUE_MAC_MODE: "train" };
+  async function evaluate(flag, value) {
+    const before = posts.length;
+    const { stdout } = await run(process.execPath, [script("evaluate"), flag, String(value)], { cwd, env, timeout: 30_000 });
+    assert.ok(posts.length > before, stdout);
+    return posts.slice(before);
+  }
+  return { cwd, env, git, branch, commit, main, parent, child, prs, stacks, lowerGroup, upperGroup, childOnly,
+    green, ejected, failed, requests, state, evaluate };
+}
+
+const states = (posts) => [...new Set(posts.map((p) => p.state))];
+
+test("verified native stack passes per-head admission and joint queue landing with both commits green", async (t) => {
+  const f = await fixture(t);
+  assert.deepEqual(states(await f.evaluate("--pr", 11)), ["success"]);
+  assert.deepEqual(states(await f.evaluate("--group", f.upperGroup)), ["success"]);
+  assert.ok(f.requests.includes(`/commits/${f.lowerGroup}/check-runs`));
+  f.green.set(f.lowerGroup, false);
+  assert.deepEqual(states(await f.evaluate("--group", f.upperGroup)), ["pending"], "a green final commit is insufficient without predecessor CI");
+});
+
+test("bottom-only queue landing is independent of a failed child and supports GitHub retargeting the survivor", async (t) => {
+  const f = await fixture(t);
+  f.failed.add(f.child.head.sha);
+  assert.deepEqual(states(await f.evaluate("--group", f.lowerGroup)), ["success"]);
+  assert.ok(!f.requests.includes("/pulls/11"));
+  f.failed.clear();
+  f.parent.state = "closed";
+  f.parent.merged_at = new Date().toISOString();
+  f.child.base = ref("main", f.lowerGroup);
+  const unproven = await f.evaluate("--pr", 11);
+  assert.deepEqual(states(unproven), ["pending"]);
+  assert.match(unproven[0].description, /predecessor #10 is not proven on main/);
+  f.git("update-ref", "refs/heads/main", f.lowerGroup);
+  assert.deepEqual(states(await f.evaluate("--pr", 11)), ["success"]);
+});
+
+test("a child queue group needs the current predecessor in order", async (t) => {
+  const f = await fixture(t);
+  const missing = await f.evaluate("--group", f.childOnly);
+  assert.deepEqual(states(missing), ["pending"]);
+  assert.match(missing[0].description, /predecessor #10/);
+  f.branch("lower-advanced", f.parent.head.sha);
+  f.state.onQueueRuns = (sha) => {
+    if (sha !== f.upperGroup) return;
+    f.state.onQueueRuns = null;
+    f.parent.head = ref("lower", f.commit("lower advanced after the first reads"));
+    f.child.base = f.parent.head;
+  };
+  const changed = await f.evaluate("--group", f.upperGroup);
+  assert.equal(changed[0].state, "pending");
+  assert.match(changed[0].description, /head or base changed/);
+  assert.ok(!states(changed).includes("success"));
+});
+
+test("held parent and failed child independently block joint landing", async (t) => {
+  const f = await fixture(t);
+  f.parent.labels = [{ name: "hold" }];
+  const held = await f.evaluate("--group", f.upperGroup);
+  assert.deepEqual(states(held), ["pending"]);
+  assert.match(held[0].description, /#10 .*held/);
+  f.parent.labels = [];
+  f.failed.add(f.child.head.sha);
+  const failed = await f.evaluate("--group", f.upperGroup);
+  assert.deepEqual(states(failed), ["failure"]);
+  assert.match(failed[0].description, /#11:.*ci/);
+});
+
+test("a native group ejected while CI is read cannot publish green", async (t) => {
+  const f = await fixture(t);
+  f.state.onQueueRuns = (sha) => { if (sha === f.upperGroup) f.ejected.add(sha); };
+  const posts = await f.evaluate("--group", f.upperGroup);
+  assert.deepEqual(states(posts), ["pending"]);
+  assert.match(posts[0].description, /no longer in the merge queue/);
+});
+
+test("membership or ancestry missing stays pending for PRs and the queue", async (t) => {
+  const f = await fixture(t);
+  f.state.membershipDown = true;
+  assert.deepEqual(states(await f.evaluate("--pr", 10)), ["pending"], "main base alone is insufficient");
+  assert.deepEqual(states(await f.evaluate("--group", f.upperGroup)), ["pending"]);
+  f.state.membershipDown = false;
+  f.state.listIncomplete = true;
+  assert.deepEqual(states(await f.evaluate("--pr", 11)), ["pending"]);
+});
+
+test("undeclared history fails at the gate and repo-checks even after the foreign head advances", async (t) => {
+  const f = await fixture(t);
+  f.stacks.length = 0;
+  f.child.base = ref("main", f.main);
+  f.child.body = "Native parent: #10";
+  const posts = await f.evaluate("--pr", 11);
+  assert.deepEqual(states(posts), ["failure"]);
+  assert.match(posts[0].description, /undeclared dependency #10.*retarget.*drop/);
+  f.branch("lower-advanced", f.parent.head.sha);
+  f.parent.head = ref("lower", f.commit("foreign head advanced"));
+  await assert.rejects(run(process.execPath, [script("native-stacks"), "11", f.child.head.sha], { cwd: f.cwd, env: f.env }),
+    /undeclared dependency #10/);
+});
+
+test("an otherwise native child cannot also contain a second open branch", async (t) => {
+  const f = await fixture(t);
+  // An already-open independent PR can be imported with a merge even if the native parent is correct.
+  f.branch("other", f.main);
+  f.prs.push(pull(12, ref("other", f.commit("other open PR")), ref("main", f.main)));
+  f.git("switch", "upper");
+  f.git("merge", "--no-ff", "--no-edit", "other");
+  f.child.head = ref("upper", f.git("rev-parse", "HEAD"));
+  const posts = await f.evaluate("--pr", 11);
+  assert.deepEqual(states(posts), ["failure"]);
+  assert.match(posts[0].description, /undeclared dependency #12/);
+});
+
+test("a parent branch alone grants no admission, and three native layers exceed the limit", async (t) => {
+  const f = await fixture(t);
+  f.stacks.length = 0;
+  const unregistered = await f.evaluate("--pr", 11);
+  assert.deepEqual(states(unregistered), ["failure"]);
+  assert.match(unregistered[0].description, /base is open PR #10/);
+  f.branch("third", f.child.head.sha);
+  const third = pull(12, ref("third", f.commit("third native layer")), f.child.head);
+  f.stacks.push(f.parent, f.child, third);
+  f.prs.push(third);
+  const tooDeep = await f.evaluate("--pr", 12);
+  assert.deepEqual(states(tooDeep), ["failure"]);
+  assert.match(tooDeep[0].description, /exceeds 2 open layers/);
+});
+
+test("native stack design evidence stays bound to its own head across a verified code-review carry", () => {
+  const old = "a".repeat(40), head = "b".repeat(40), main = "c".repeat(40);
+  const pr = pull(10, ref("lower", head), ref("main", main));
+  const admission = { state: "success", stack: { id: 100, number: 1, trunk: "main", members: [
+    { number: pr.number, ref: pr.head.ref, sha: head, base: "main", baseSha: main },
+  ] } };
+  const comment = (body) => ({ kind: "comment", body, user: TRUSTED });
+  const verdict = (designSha, stack = admission) => evaluatePr({ pr, admission: stack,
+    conf: parseDesignConf("include cockpit ^desktop/cockpit/src/"), files: [{ filename: "desktop/cockpit/src/field-page.ts" }],
+    runs: [], statuses: [], verifiedEdge: () => true,
+    items: [comment(`VERDICT-CARRY: ${old} -> ${head}`), comment(`Design-conformance review\nDESIGN: pass @ ${designSha}`)],
+  });
+  const stale = verdict(old);
+  assert.deepEqual(stale.carried, [old]);
+  assert.ok(!stale.notes.includes("DESIGN pass"));
+  assert.ok(verdict(head).notes.includes("DESIGN pass"));
+  assert.ok(verdict(old, null).notes.includes("DESIGN pass"), "standalone design evidence retains its legacy behavior");
+});
