@@ -291,6 +291,7 @@ import ModelPlanWire
         header.setViews([heading], in: .leading); header.setViews([hint], in: .trailing)
         addArrangedSubview(header); header.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
         let tools = controller.firstRunListTools
+        let missing = controller.firstRunNotFound
         let engine = controller.firstRunEngine
         // Owner 11-12: the real count while the reader works, never a made-up bar.
         if engine == .ready, !tools.isEmpty {
@@ -315,12 +316,11 @@ import ModelPlanWire
         } else if tools.isEmpty {
             label(FirstRunCopy.emptyTitle)
             arrangedSubviews.last?.setAccessibilityIdentifier("scope.firstRun.none")
-            label(FirstRunCopy.emptyBody, secondary: true)
+            label(FirstRunCopy.emptyBody(supportedCount: missing.count), secondary: true)
             arrangedSubviews.last?.setAccessibilityIdentifier("scope.firstRun.none.detail")
             line([synchronousButton(FirstRunCopy.lookAgain, id: "scope.firstRun.lookAgain") { [weak self] in self?.controller.lookAgainForTools() }])
         }
         for tool in tools { firstRunCard(tool) }
-        let missing = controller.firstRunNotFound
         if !missing.isEmpty, !tools.isEmpty || controller.firstRunPresenceDone {
             let names = missing.map { Self.toolName($0).value(language) }
             let summary = synchronousButton(FirstRunCopy.notFound(names: names), id: "scope.firstRun.notFound") { [weak self] in
