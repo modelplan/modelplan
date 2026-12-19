@@ -58,3 +58,19 @@ func TestAntigravityBlockedFiveHourShowsExhausted(t *testing.T) {
 		}
 	}
 }
+
+// A note that is not text is ignored: the report still parses, both rows stay and no block is inferred.
+func TestAntigravityNonTextDescriptionKeepsReadings(t *testing.T) {
+	for _, note := range []string{`{"text":"x"}`, `["x"]`, `7`, `true`} {
+		for _, c := range []struct{ fiveHour, want string }{
+			{`,"disabled":false,"remainingFraction":0.5`, "five_hour 50 -,weekly 100 reset"},
+			{``, "five_hour ? -,weekly 100 reset"},
+		} {
+			// a later "disabled" key wins, so the first case is an enabled bucket with a reading
+			e := parseAntigravitySummary([]byte(antigravityBlockSummary("0", `,"description":`+note+c.fiveHour)), now)
+			if got := antigravityKinds(e); e.Status != "ok" || got != c.want {
+				t.Fatalf("%s: status %q, got %q want %q", note, e.Status, got, c.want)
+			}
+		}
+	}
+}
