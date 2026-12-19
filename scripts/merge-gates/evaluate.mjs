@@ -15,6 +15,7 @@ import { batchEvidence, canSkipPr } from "./pr-evidence-cache.mjs";
 import { RateLimitError, SWEEP_MIN_REMAINING, SWEEP_TICK_MS, EVENT_RESERVE, orderPrBatch, sweepTargets, wakeHop, wakeNote } from "./budget.mjs";
 import { greenOnCurrentAttempts, passReads, prKey, pullsKey, queueKey, settleStack } from "./group-pass.mjs";
 import * as G from "./git.mjs";
+import { MAIN_REF as MAIN, commitReader, completeList, openPulls, readStackAdmission, samePr, sameStack } from "./native-stacks.mjs";
 import { isTestFile } from "./decision-tests.mjs";
 import { canHaveCapacityMiss, readHostedRetry } from "./hosted-retry.mjs";
 import { HOSTED_WORKFLOWS, touchesWorkflows } from "./hosted.mjs";
@@ -41,7 +42,6 @@ let invalidateEvidence;
 const issuesGh = client(issuesOptions);
 const conf = parseDesignConf(readFileSync(new URL("./design-paths.conf", import.meta.url), "utf8"));
 const tiers = tiersFrom(() => readFileSync(new URL(`../../${TIER_TABLE}`, import.meta.url), "utf8"));
-const MAIN = "refs/remotes/origin/main";
 // D587 WP1: repository variable QUEUE_MAC_MODE (merge-gates.yml passes it; unset, unknown or "legacy" = today's contract).
 const queueMac = queueMacMode(env.QUEUE_MAC_MODE);
 const runUrl = env.GITHUB_RUN_ID ? `${env.GITHUB_SERVER_URL || "https://github.com"}/${repo}/actions/runs/${env.GITHUB_RUN_ID}` : undefined;
@@ -100,13 +100,27 @@ function proveCarry(oldSha, newSha) {
 // shallow-history limit applies.
 const mainMergeCache = new Map();
 let mainFresh = false;
+function refreshMain() {
+  G.git(cwd, ["fetch", "-q", "--no-tags", "--filter=blob:none", "origin", `+refs/heads/main:${MAIN}`]);
+  mainFresh = true;
+}
+
+const stackCommits = new Map();
+function readAdmission(pr, pulls) {
+  return readStackAdmission({ gh, repo, pr, pulls, commits: () => {
+    if (!mainFresh) refreshMain();
+    const main = G.git(cwd, ["rev-parse", MAIN]).trim();
+    return commitReader(cwd, main, stackCommits);
+  } });
+}
+
 function proveMainMerges(oldSha, newSha) {
   const k = `${oldSha}>${newSha}`;
   if (!mainMergeCache.has(k)) {
     let r;
     try {
       // Refresh main once, so a main commit merged after the job's checkout is still found on main.
-      if (!mainFresh) { G.git(cwd, ["fetch", "-q", "--no-tags", "--filter=blob:none", "origin", `+refs/heads/main:${MAIN}`]); mainFresh = true; }
+      if (!mainFresh) refreshMain();
       r = G.verifyMainMerges(cwd, oldSha, newSha, MAIN);
     } catch (e) {
       r = { ok: false, why: `git error: ${String(e?.message || e).split("\n")[0]}`, between: [], unreadable: true };
@@ -371,7 +385,7 @@ async function readReviewEvidence(number) {
   return { comments: comments.items, reviews: reviews.items };
 }
 
-async function prResult(number, { strictGui = false, expectedHead } = {}) {
+async function prResult(number, { strictGui = false, expectedHead, pulls } = {}) {
   const pr = await gh.get(`/pulls/${number}`);
   const head = pr.head.sha;
   if (!ready(pr) || (expectedHead && expectedHead !== head)) return { pr, result: null };
@@ -379,6 +393,11 @@ async function prResult(number, { strictGui = false, expectedHead } = {}) {
   // publisher cannot be mistaken for part of this evaluation's original snapshot.
   const combined = await gh.get(`/commits/${head}/status`);
   if (!Array.isArray(combined?.statuses)) throw new Error("PR status evidence unreadable");
+  const admission = await readAdmission(pr, pulls);
+  if (admission.state !== SUCCESS) {
+    invalidateEvidence?.();
+    return { pr, result: { ...admission, head, admissionPending: admission.state === PENDING, previousGate: gateStatus(combined.statuses) } };
+  }
   const [reviewEvidence, files, runs, members] = await Promise.all([
     readReviewEvidence(number),
     filesAtPrHead(pr),
@@ -408,7 +427,7 @@ async function prResult(number, { strictGui = false, expectedHead } = {}) {
     return proof;
   };
   const explicitCarry = trackProof(proveCarry);
-  let result = evaluatePr({ codex, codexAutoReview, localScope, codexDecides, pr, items: feed(comments, reviews), files, runs, statuses: combined.statuses ?? [], verifiedEdge: (oldSha, newSha) => explicitCarry(oldSha, newSha).ok, proveMainMerges: trackProof(proveMainMerges), conf, members, tiers, sync: await readDataSyncEvidence(gh, pr), glmFallbackUntil, now, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), guiMaps: maps, guiMapError, ownerGui, visual, decisionTests: decisionTestsApply(head), portRefs: portTouch(prPaths(files)) ? await resolveCitations(portCitations(pr.body), (u) => gh.get(u)) : null });
+  let result = evaluatePr({ codex, codexAutoReview, localScope, codexDecides, pr, items: feed(comments, reviews), files, runs, statuses: combined.statuses ?? [], verifiedEdge: (oldSha, newSha) => explicitCarry(oldSha, newSha).ok, proveMainMerges: trackProof(proveMainMerges), conf, members, tiers, sync: await readDataSyncEvidence(gh, pr), glmFallbackUntil, now, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), guiMaps: maps, guiMapError, ownerGui, visual, decisionTests: decisionTestsApply(head), portRefs: portTouch(prPaths(files)) ? await resolveCitations(portCitations(pr.body), (u) => gh.get(u)) : null, admission });
   if (carryUnreadable) {
     invalidateEvidence?.();
     if (result.state !== FAILURE) result = { ...result, state: PENDING, why: "carry proof temporarily unavailable", carryUnreadable };
@@ -432,6 +451,7 @@ async function evaluatePrAndPost(number, expectedHead) {
   if (result.state === SUCCESS) {
     const fresh = await readReviewEvidence(number);
     const codex = localScope || codexDecides ? await readCodexHere(number, fresh.comments, result.head, true) : null;
+    const admission = await readAdmission(now);
     const current = await gh.get(`/pulls/${number}`);
     if (!ready(current) || current.head.sha !== result.head) return log({ pr: number, skipped: "PR readiness or head changed during evaluation" });
     const combined = await gh.get(`/commits/${result.head}/status`);
@@ -446,6 +466,9 @@ async function evaluatePrAndPost(number, expectedHead) {
       || current.body !== evaluated.pr.body || current.title !== evaluated.pr.title
       || current.base.sha !== evaluated.pr.base.sha || JSON.stringify(current.labels) !== JSON.stringify(evaluated.pr.labels)) {
       verdict = { ...result, state: PENDING, why: "review evidence changed during evaluation" };
+    } else if (admission.state !== SUCCESS || !samePr(now, current) || !samePr(current, evaluated.pr)
+      || !sameStack(admission.stack, result.stack ?? null)) {
+      verdict = { ...result, state: admission.state === FAILURE ? FAILURE : PENDING, why: admission.why ?? "stack membership or base changed during evaluation" };
     }
   }
   const unchanged = await post(verdict.head, { pr: number, ...verdict });
@@ -572,16 +595,37 @@ async function groupResult(groupSha, reads) {
   const { steps, ...verdict } = result;
   if (verdict.state === SUCCESS) {
     const current = await Promise.all(steps.map((s) => gh.get(`/pulls/${s.pr}`)));
-    const changed = current.find((pr, i) => !ready(pr) || pr.head.sha !== steps[i].prResult.head);
-    if (changed) return { ...verdict, state: PENDING, why: `#${changed.number} readiness or head changed during evaluation` };
+    const changed = current.find((pr, i) => !ready(pr) || !samePr(pr, steps[i].snapshot));
+    if (changed) return { ...verdict, state: PENDING, why: `#${changed.number} readiness, head or base changed during evaluation` };
+    let latestOpen;
+    const pulls = () => (latestOpen ??= openPulls(gh));
+    const admissions = await Promise.all(current.map((pr) => readAdmission(pr, pulls)));
+    const moved = admissions.findIndex((a, i) => a.state !== SUCCESS || !sameStack(a.stack, steps[i].prResult.stack ?? null));
+    if (moved >= 0) {
+      const a = admissions[moved];
+      return { ...verdict, state: a.state === FAILURE ? FAILURE : PENDING, why: `#${current[moved].number}: ${a.why ?? "stack membership changed during evaluation"}` };
+    }
+    if (admissions.some((a) => a.stack)) {
+      try {
+        const refs = await completeList(gh, `/git/matching-refs/heads/${QUEUE_BRANCH}`);
+        if (!refs.some((r) => r.ref?.startsWith(`refs/heads/${QUEUE_BRANCH}`) && r.object?.sha === groupSha)) {
+          return { ...verdict, state: PENDING, why: "native stack group is no longer in the merge queue" };
+        }
+      } catch (e) {
+        if (e instanceof RateLimitError) throw e;
+        return { ...verdict, state: PENDING, why: "native stack queue membership could not be established" };
+      }
+    }
   }
   return verdict;
 }
 async function groupResultOnce(groupSha, reads) {
-  G.git(cwd, ["fetch", "-q", "--no-tags", "--filter=blob:none", "origin", `+refs/heads/main:${MAIN}`]);
+  refreshMain();
   if (!G.ensure(cwd, groupSha)) return { state: FAILURE, why: "group commit not found" };
   if (G.isAncestor(cwd, groupSha, MAIN)) return log({ group: groupSha, skipped: "already on main" }), null;
   const steps = [];
+  let open;
+  const readOpen = () => (open ??= reads.once("open-pulls", () => openPulls(gh)));
   let c = groupSha;
   for (let i = 0; i < 10 && !G.isAncestor(cwd, c, MAIN); i++) {
     const p = G.parents(cwd, c);
@@ -590,13 +634,19 @@ async function groupResultOnce(groupSha, reads) {
     // The queue's merge commits are made and signed by GitHub; anything else is not the queue's merge.
     const meta = await gh.get(`/commits/${c}`);
     if (mergeProof.ok && !meta.commit?.verification?.verified) mergeProof = { ok: false, why: "group commit is not GitHub-signed" };
-    const pulls = (await reads.once(pullsKey(p[1]), () => gh.get(`/commits/${p[1]}/pulls`))).filter((x) => x.state === "open" && x.base.ref === "main" && x.head.sha === p[1]);
-    if (pulls.length !== 1) return { state: FAILURE, why: `no single open PR has head ${p[1].slice(0, 8)}` };
+    let associated;
+    try { associated = await reads.once(pullsKey(p[1]), () => completeList(gh, `/commits/${p[1]}/pulls`)); }
+    catch (e) {
+      if (e instanceof RateLimitError) throw e;
+      return { state: PENDING, why: `PR membership of queue parent ${p[1].slice(0, 8)} could not be established` };
+    }
+    const pulls = associated.filter((x) => x?.state === "open" && x.head?.sha === p[1]);
+    if (pulls.length !== 1) return { state: PENDING, why: `no single open PR has head ${p[1].slice(0, 8)}` };
     // The groups stacked on one another read the same PRs: one reading per PR and exact head in this pass.
-    const { result, pr } = await reads.once(prKey(pulls[0].number, p[1]), () => prResult(pulls[0].number, { strictGui: true, expectedHead: p[1] }));
-    if (pr.head.sha !== p[1]) return { state: FAILURE, why: `#${pr.number} head moved` };
+    const { result, pr } = await reads.once(prKey(pulls[0].number, p[1]), () => prResult(pulls[0].number, { strictGui: true, expectedHead: p[1], pulls: readOpen }));
+    if (pr.head.sha !== p[1]) return { state: PENDING, why: `#${pr.number} head moved` };
     if (!result) return { state: PENDING, why: `#${pr.number} is draft, held or closed` };
-    steps.unshift({ pr: pulls[0].number, prResult: result, mergeProof, sha: c });
+    steps.unshift({ pr: pulls[0].number, prResult: result, mergeProof, sha: c, snapshot: pr });
     c = p[0];
   }
   if (!G.isAncestor(cwd, c, MAIN)) return { state: FAILURE, why: "group does not start on main within 10 PRs" };
