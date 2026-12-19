@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { cautionItems, type CautionItem } from '../../../caution.js';
+import { unreadableCause, unreadableCauseKey } from '../../../../study/rocket-r1/alert-sentence.js';
 import { teCommonWords, teDuration } from '../../../strings/te/common.js';
 import { teQuotaWords } from '../../../strings/te/quota.js';
 import { teReminderWords } from '../../../strings/te/reminders.js';
@@ -69,12 +70,26 @@ function reminderRows(c: TE, items: CautionItem[], now: number) {
     const unread = item.unreadID !== undefined;
     const forecast = item.quota?.runOutMinutes != null;
     let sentence = item.text[lang].replace(/。$/, '');
-    if (name && item.quota) {
+    if (item.failure && unreadableCauseKey(item.failure.code, item.failure.tool)) {
+      const { code, tool } = item.failure;
+      // Only an expired login is called one: "not signed in" and the other causes keep their own words.
+      const template = code === 'login_expired' || code === 'http_401' ? words.signedOut : words.unreadable;
+      sentence = template.replace('{name}', item.failure.name[lang]).replace('{cause}', unreadableCause(code, tool)![lang]);
+    } else if (item.reserve) {
+      const { count, expiresAt } = item.reserve;
+      sentence = (count === 1 ? words.reserve : words.reserves).replace('{name}', item.reserve.name[lang])
+        .replace('{n}', String(count)).replace('{time}', duration((expiresAt - now) / 60_000));
+    } else if (item.announced) {
+      const on = new Date(item.announced.on);
+      sentence = words.announced.replace('{name}', item.announced.name[lang]).replace('{date}', `${on.getMonth() + 1}-${on.getDate()}`);
+    } else if (name && item.quota) {
       const { window, remaining, resetMinutes, runOutMinutes } = item.quota;
       const condition = runOutMinutes !== null ? words.runOut.replace('{time}', duration(runOutMinutes)) :
         words.remaining.replace('{pct}', String(Math.round(remaining)));
-      sentence = name + ' ' + condition.replace('{window}', window[lang]) +
-        (resetMinutes === null ? '' : words.separator + words.restore.replace('{time}', duration(resetMinutes)));
+      // A forecast is only made for a run-out ahead of the reset, so a known reset is named as that, not timed.
+      const reset = resetMinutes === null ? '' : runOutMinutes !== null ? words.beforeReset :
+        words.separator + words.restore.replace('{time}', duration(resetMinutes));
+      sentence = name + ' ' + condition.replace('{window}', words.windows[window[lang]] ?? window[lang]) + reset;
     } else if (name && item.peak && item.at != null) {
       sentence = name + ' ' + (item.at > now ? words.peakSoon.replace('{time}', duration((item.at - now) / 60_000)) : words.peakNow);
       if (item.at > now && item.peak.endsAt !== null) {
@@ -84,8 +99,6 @@ function reminderRows(c: TE, items: CautionItem[], now: number) {
         sentence += words.separator + words.peakDuration.replace('{time}', length);
       }
       if (item.peak.tentative) sentence += words.tentative;
-    } else if (name && item.kind === 'stale' && item.at != null && Number.isFinite(item.at)) {
-      sentence = name + ' ' + words.stale.replace('{time}', duration((now - item.at) / 60_000));
     }
     const failure = item.readFailure;
     const retry = failure?.cause === 'causeNetwork' || failure?.cause === 'causeSignIn';
@@ -102,11 +115,13 @@ function reminderRows(c: TE, items: CautionItem[], now: number) {
 export function remindersHTML(c: TE, { reminders, unreadCount, unreadLabel }: ReturnType<typeof paintReminderKey>,
   now: number, pending: readonly { name: string }[]) {
   const reminderWords = teReminderWords[c.appearance.locale];
+  // A retained reading is a reminder only for a real cause; its age alone is shown beside the reading itself.
+  const listed = reminders.filter(item => item.kind !== 'stale' || item.failure);
   const pendingRows = pending.map(tool =>
     `<li data-level="grey"><i aria-hidden="true"></i><span>${html(tool.name)} · ${c.text('waiting')}${reminderAction(c, 'reminder-settings')}</span></li>`).join('');
-  return `<section data-role="te-reminder-list">${reminders.length || pending.length ?
+  return `<section data-role="te-reminder-list">${listed.length || pending.length ?
     `<h2>${c.text('alerts')} <span class="te-unread-count">${html(unreadCount ? unreadLabel : reminderWords.allRead)}</span>
       <small>${reminderWords.hide}</small></h2>
-    <ul class="te-reminders">${reminderRows(c, reminders, now)}${pendingRows}</ul>` :
+    <ul class="te-reminders">${reminderRows(c, listed, now)}${pendingRows}</ul>` :
     `<h2><span>${reminderWords.noReminders}</span><small>${reminderWords.hide}</small></h2>`}</section>`;
 }
