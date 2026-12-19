@@ -133,13 +133,12 @@ export function decide(pr, { sw, required, now = Date.now(), force = false, repo
   else if (pr.reviewDecision === "CHANGES_REQUESTED" || pr.reviewDecision === "REVIEW_REQUIRED") notReady = `review decision ${pr.reviewDecision.toLowerCase()}`;
   else notReady = requiredNotGreen(commit?.statusCheckRollup?.contexts?.nodes, required);
   if (notReady) return armed ? { action: "disarm", why: `armed but ${notReady}` } : none(notReady);
-  const hold = why => armed ? { action: "disarm", why } : none(why);
-  const unblock = labels.includes("queue-unblock");
-  if (releaseSet instanceof Set ? !releaseSet.has(pr.number) : releaseSet !== false && !unblock) return hold("freeze");
-  if (mainRed !== false && !unblock && !(mainRed === true && (labels.includes("fix-main") || labels.includes("pipeline"))))
-    return hold("main-red");
   if (armed && higherTierWaiting && !hasHigherTier(pr) && labels.some(label => label === "priority:P2" || label === "priority:P3"))
-    return hold("waits-for-higher-priority");
+    return { action: "disarm", why: "waits-for-higher-priority" };
+  const unblock = labels.includes("queue-unblock");
+  if (releaseSet instanceof Set ? !releaseSet.has(pr.number) : releaseSet !== false && !unblock) return none("freeze");
+  if (mainRed !== false && !unblock && !(mainRed === true && (labels.includes("fix-main") || labels.includes("pipeline"))))
+    return none("main-red");
   if (armed) return none(`already armed by ${pr.autoMergeRequest.enabledBy?.login ?? "someone"}`);
   if (pr.mergeable === "CONFLICTING") return none("merge conflict with main");
   const held = queueHold(pr.timelineItems?.nodes, commit?.committedDate, now, force, head);

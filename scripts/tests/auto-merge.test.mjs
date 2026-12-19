@@ -168,6 +168,7 @@ test("#2342 red main allows only queue-unblock, fix-main and pipeline PRs", asyn
   const result = await run(env("on"), { gh, out: quiet });
   assert.deepEqual(result.acted.map(a => a.number), [8, 9, 10]);
   assert.deepEqual(decide(pr(), ctx({ mainRed: true })), { action: "none", why: "main-red" });
+  assert.deepEqual(decide(pr(armed), ctx({ mainRed: true })), { action: "none", why: "main-red" });
 });
 
 test("#2342 a freeze permits only the declared release set", async () => {
@@ -177,6 +178,7 @@ test("#2342 a freeze permits only the declared release set", async () => {
     assert.deepEqual(result.acted.map(a => a.number), expected, value);
   }
   assert.deepEqual(decide(pr(), ctx({ releaseSet: new Set([8]) })), { action: "none", why: "freeze" });
+  assert.deepEqual(decide(pr(armed), ctx({ releaseSet: new Set([8]) })), { action: "none", why: "freeze" });
 });
 
 test("#2342 a sweep withdraws pending P2/P3 arms when an eligible higher-priority PR appears", async () => {
