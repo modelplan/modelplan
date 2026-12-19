@@ -606,3 +606,84 @@ func existingReaderSubscription(cache, provider string, binding *Binding) string
 	}
 	return ""
 }
+
+// accountProof says which account a cached reading was taken with, inside that reading and nowhere else, so deleting
+// the reading deletes it. It only answers "is it still this account?": a digest of the identity under the
+// installation's key and a nonce made for this reading, so two proofs cannot be matched with each other. It is never
+// the source of a subscription reference (D632) and stays out of reports.
+type accountProof struct {
+	Version int    `json:"v"`
+	Nonce   string `json:"nonce"`
+	MAC     string `json:"mac"`
+}
+
+// accountProofVersion: a reading whose proof has another version, or none, counts as no reading; nothing is migrated.
+const accountProofVersion = 1
+
+// newAccountProof is nil when the proof cannot be made; the reading is then not shown.
+func newAccountProof(cache, purpose, identity string, now time.Time) *accountProof {
+	key, nonce := ensureInstallationKey(cache, now), randomBytes(16)
+	if key == nil || nonce == nil || identity == "" {
+		return nil
+	}
+	a := &accountProof{Version: accountProofVersion, Nonce: hex.EncodeToString(nonce)}
+	a.MAC = a.digest(key, purpose, identity)
+	return a
+}
+
+func (a *accountProof) digest(key []byte, purpose, identity string) string {
+	h := hmac.New(sha256.New, key)
+	h.Write([]byte("account-proof\x00" + a.Nonce + "\x00" + purpose + "\x00" + identity))
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// matches: the reading was taken with this identity. Anything missing or unknown is not a match.
+func (a *accountProof) matches(cache, purpose, identity string) bool {
+	if a == nil || a.Version != accountProofVersion || a.Nonce == "" || identity == "" {
+		return false
+	}
+	m, ok := readSubscriptionMap(cache)
+	if !ok {
+		return false
+	}
+	key := m.installationKey()
+	return key != nil && hmac.Equal([]byte(a.digest(key, purpose, identity)), []byte(a.MAC))
+}
+
+// ensureInstallationKey returns the installation's random key (subscriptions.json), making it the first time. With
+// identity off that file holds the key alone: it says nothing about an account. nil when the file is busy or not ours.
+func ensureInstallationKey(cache string, now time.Time) []byte {
+	if cache == "" {
+		return nil
+	}
+	if m, ok := readSubscriptionMap(cache); ok {
+		if key := m.installationKey(); key != nil {
+			return key
+		}
+	}
+	unlock, ok := lockFile(filepath.Join(cache, "observed", "subscriptions.lock"), now, 10*time.Second)
+	if !ok {
+		return nil
+	}
+	defer unlock()
+	m, ok := readSubscriptionMap(cache)
+	if !ok {
+		if _, err := os.Lstat(subscriptionsPath(cache)); !os.IsNotExist(err) {
+			return nil
+		}
+		m = subscriptionMap{SchemaVersion: 1, Refs: map[string]subscriptionItem{}}
+	}
+	if key := m.installationKey(); key != nil || len(m.Refs) > 0 {
+		return key
+	}
+	key := randomBytes(32)
+	if key == nil {
+		return nil
+	}
+	m.Key = hex.EncodeToString(key)
+	out, _ := json.MarshalIndent(m, "", "  ")
+	if os.MkdirAll(filepath.Dir(subscriptionsPath(cache)), 0o700) != nil || writeAtomic(subscriptionsPath(cache), append(out, '\n')) != nil {
+		return nil
+	}
+	return key
+}
