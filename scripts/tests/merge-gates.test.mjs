@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import * as R from "../merge-gates/rules.mjs";
 import * as G from "../merge-gates/git.mjs";
+import { testLineChanges } from "../merge-gates/decision-tests.mjs";
 import * as C from "../merge-gates/codex.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { readQueueJobs, TRAIN_REQUIRED, SCOPE_DECISION, SHARED_SCOPE_OUTPUTS, SHARED_SCOPE_JOB, SHARED_SCOPE_SHA, SHARED_SCOPE_DECISION } from "../merge-gates/queue-mac.mjs";
@@ -4064,6 +4065,27 @@ test("D493: moving one copy while editing another is neither a removal nor new e
     assert.notEqual(dt(files).state, R.FAILURE);
     assert.match(dt(files, "Decisions: D12").why, /no added test title/);
   }
+});
+
+test("D493: reindenting a commented example changes no test titles", () => {
+  const dir = mkdtempSync(join(tmpdir(), "decision-diff-"));
+  try {
+    const before = join(dir, "before"), after = join(dir, "after");
+    writeFileSync(before, '/* example\n  test("D12 example", () => {});\n*/\n');
+    writeFileSync(after, '/* example\n    test("D12 example", () => {});\n*/\n');
+    const diff = spawnSync("git", ["diff", "--no-index", "--", before, after], { encoding: "utf8" });
+    assert.equal(diff.status, 1, diff.stderr);
+    const files = [patchFile("example.test.mjs", diff.stdout)];
+    assert.deepEqual(testLineChanges(files), { removed: [], added: [] });
+    assert.notEqual(dt(files).state, R.FAILURE);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("D493: comment boundaries are independent on each diff side", () => {
+  const uncomment = patchFile("a.test.mjs", '@@ -1,3 +1,3 @@\n-/*\n test("D12 real", () => {});\n-*/\n+// enabled\n+// end');
+  assert.deepEqual(testLineChanges([uncomment]), { removed: [], added: [] });
+  const changed = patchFile("a.test.mjs", '@@ -1,3 +1,3 @@\n-/*\n+// enabled\n-test("D12 example", () => {});\n+test("D13 real", () => {});\n-*/\n+// end');
+  assert.deepEqual(testLineChanges([changed]), { removed: [], added: [{ id: "D13", path: "a.test.mjs", line: "D13 real" }] });
 });
 
 test("D493: a title moved into a block comment is a removal", () => {
