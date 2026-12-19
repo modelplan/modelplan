@@ -64,6 +64,22 @@ test('Q1: the TE quota page withdraws the value and wakes at the engine next cha
  assert.equal(quotaDeadline([row(start)],start)<=Date.parse(a.nextChangeAt),true);
 });
 
+test('Q1: the legacy TE verdict honors window deadlines without a quota display timeline',()=>{
+ const projection=structuredClone(current);
+ const a=account(projection),weekly=a.windows.find(w=>w.role==='weekly');
+ const at=Date.parse(weekly.displayUntil);
+ a.windows=[weekly];
+ delete a.quotaDisplay;
+ delete a.nextChangeAt;
+ delete a.credits;
+ const row=now=>quotaRows({projection,subscriptions:[]},now).find(r=>r.row.id==='kimi');
+ assert.equal(row(at-1).windows[0].remaining,weekly.remainingPercent);
+ assert.equal(row(at).windows[0].remaining,null);
+ assert.equal(quotaDeadline([row(at-1)],at-1),at);
+ const old=quotaRows({projection:legacy,subscriptions:[]},at).find(r=>r.row.id==='kimi');
+ assert.equal(old.windows.find(w=>w.wire.role==='weekly').remaining,weekly.remainingPercent);
+});
+
 // Wallet: its own deadline, independent of the windows and of nextChangeAt. Fixed clock throughout.
 test('Q1: the wallet leaves every TE consumer at its own deadline, and is scheduled on its own',()=>{
  const a=account(current),wallet=Date.parse(a.credits.displayUntil);
