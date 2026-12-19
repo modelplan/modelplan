@@ -7,6 +7,7 @@ import { appendFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { activeCompileRuns, compileResult } from "../mac-compile/result.mjs";
+import { readApprovalBase } from "../merge-gates/native-stacks.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { readDataSyncEvidence } from "../merge-gates/codex.mjs";
 import { connectorReviewScope, dataSyncProblem, dataSyncRunId, prRunScope, feed, parseGlmTiers, parseLocalScope } from "../merge-gates/rules.mjs";
@@ -31,6 +32,7 @@ if (!Number.isInteger(n) || n <= 0) throw new Error("PR is not a number");
 const repo = env.GITHUB_REPOSITORY;
 const gh = client({ token: env.GITHUB_TOKEN, repo });
 const pr = await gh.get(`/pulls/${n}`);
+const approvalBase = await readApprovalBase(gh, pr);
 const files = await gh.all(`/pulls/${n}/files`);
 const comments = await gh.all(`/issues/${n}/comments`);
 const items = feed(comments, await gh.all(`/pulls/${n}/reviews`));
@@ -55,7 +57,7 @@ if (/^[0-9a-f]{40}$/.test(head)) {
   compile = await compileResult(gh, repo, head, n, { activeRuns: () => activeCompileRuns(gh) });
   checks.compile = compile?.state === "success";
 }
-let d = decideSol({ pr, files, items, lane: env.LANE, triggerSha: env.TRIGGER_SHA ?? "", checks, force: env.FORCE === "true", glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), codex, localScope, dispatched, comments, fallbackHead, admittedDataSync });
+let d = decideSol({ pr, files, items, lane: env.LANE, triggerSha: env.TRIGGER_SHA ?? "", checks, force: env.FORCE === "true", glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), codex, localScope, dispatched, comments, fallbackHead, admittedDataSync, approvalBase });
 if (!d.review) stop(n, d.why);
 
 const dir = join(env.RUNNER_TEMP, "pr-review-sol");
@@ -64,7 +66,10 @@ mkdirSync(dir, { recursive: true });
 // Public repository: anonymous fetch, no credential in the checkout.
 git("fetch", "--no-tags", "--filter=blob:none", "origin", `+refs/pull/${n}/head:refs/pr-review-sol/head`, "+refs/heads/main:refs/remotes/origin/main");
 if (git("rev-parse", "refs/pr-review-sol/head").trim() !== d.head) stop(n, "head moved while preparing");
-const mergeBase = git("merge-base", "refs/remotes/origin/main", d.head).trim();
+// Review the exact captured comparison, including a parent base that is not on main.
+if (approvalBase && !tryGit("cat-file", "-e", `${approvalBase}^{commit}`)) git("fetch", "--no-tags", "--filter=blob:none", "origin", approvalBase);
+const mergeBase = git("merge-base", approvalBase ?? "refs/remotes/origin/main", d.head).trim();
+writeFileSync(join(dir, "approval-base"), approvalBase ?? "");
 // Delta review needs the older head as an ancestor; after a force push it is a complete review.
 let mode = "full", base = mergeBase;
 if (d.since) {
@@ -76,7 +81,7 @@ d = { ...d, mode, base };
 // content is already what main has (a merged or reverted main change, a regenerated file that landed meanwhile) are no part
 // of it either, and binary, generated and capture files (omitGeneratedDiffs) are left out of the size budget and said so.
 const differsFromMain = new Set(git("diff", "--name-only", "--no-renames", "-z", "refs/remotes/origin/main", d.head).split("\0").filter(Boolean));
-const same = new Set(git("diff", "--name-only", "--no-renames", "-z", mergeBase, d.head).split("\0").filter((p) => p && !differsFromMain.has(p)));
+const same = new Set(approvalBase ? [] : git("diff", "--name-only", "--no-renames", "-z", mergeBase, d.head).split("\0").filter((p) => p && !differsFromMain.has(p)));
 const omittedDiffs = [];
 const diff = omitGeneratedDiffs(git("diff", "--no-color", "--no-ext-diff", mergeBase, d.head), undefined, { same, report: omittedDiffs });
 const delta = mode === "delta" ? omitGeneratedDiffs(prDelta(git, { since: d.since, head: d.head, main: "refs/remotes/origin/main" }), undefined, { same }) : "";

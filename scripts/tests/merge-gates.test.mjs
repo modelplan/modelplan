@@ -4478,7 +4478,7 @@ test("V3-4 switch: the qualified-resolver rule is armed only with the review loo
   // The evaluator reads the switch, and merge-gates.yml passes it.
   const ev = readFileSync(new URL("../merge-gates/evaluate.mjs", import.meta.url), "utf8");
   assert.match(readFileSync(new URL("../merge-gates/codex.mjs", import.meta.url), "utf8"), /readCodexForLoop = .*rule: resolverRule\(loopMode\)/);
-  assert.match(ev, /readCodexForLoop\(\{ gh, repo, number, comments, head, requireReadable, loopMode: env\.CODEX_LOOP_MODE, log \}\)/);
+  assert.match(ev, /readCodexForLoop\(\{ gh, repo, number, comments, head, requireReadable, loopMode: env\.CODEX_LOOP_MODE, log, reviews \}\)/);
   assert.match(readFileSync(new URL("../../.github/workflows/merge-gates.yml", import.meta.url), "utf8"), /^ {10}CODEX_LOOP_MODE: \$\{\{ vars\.CODEX_LOOP_MODE \}\}$/m);
   const gh = { pages: async () => ({ items: [p1], complete: true }), graphql: async () => ({ repository: { pullRequest: { reviewThreads: { totalCount: 1, nodes: [{ isResolved: true, resolvedBy: author, comments: { nodes: [{ databaseId: p1.id }] } }] } } } }) };
   assert.equal((await C.readCodex({ gh, repo: "o/r", number: 7, comments: [cxState(H)], head: H, rule: "any" })).state, "pass");
@@ -5015,7 +5015,7 @@ test("macrev2-1483-4: a failed optional Codex read stays pending and never stops
   assert.equal((await C.readCodex({ gh: half, repo: "modelplan/modelplan", number: 7, comments: [cxState()], head: H })).state, "pass");
   // evaluate.mjs goes through this never-throwing reader.
   const src = readFileSync(join(root, "scripts/merge-gates/evaluate.mjs"), "utf8");
-  assert.match(src, /readCodexForLoop\(\{ gh, repo, number, comments, head, requireReadable, loopMode: env\.CODEX_LOOP_MODE, log \}\)/);
+  assert.match(src, /readCodexForLoop\(\{ gh, repo, number, comments, head, requireReadable, loopMode: env\.CODEX_LOOP_MODE, log, reviews \}\)/);
   assert.doesNotMatch(src, /gh\.all\(`\/pulls\/\$\{number\}\/comments`\)/);
 });
 
@@ -5239,4 +5239,53 @@ test("D860 cleanup rechecks the live head and resolves only the outdated connect
   live = original;
   assert.equal(await C.closeOutdatedCodexThreads({ gh, repo: "modelplan/modelplan", pr: original, comments }), 1);
   assert.deepEqual(mutations, ["old"]);
+});
+
+
+test("base-bound connector evidence admits connector-only and local product routes", () => {
+  const p = pr({ base: { ...pr().base, sha: OLDER } });
+  const admission = { state: R.SUCCESS, stack: null, approvalBase: OLDER };
+  const summary = (base) => {
+    const c = cxState(H);
+    if (base) c.body = c.body.replace(`"commit_sha":"${H}"`, `"commit_sha":"${H}","base_sha":"${base}"`);
+    return C.codexReview({ head: H, comments: [c] });
+  };
+  const judge = (scope, codex, comments) => R.evaluatePr({ pr: p, admission, codex, localScope: scope,
+    items: R.feed(comments), files: [file("scripts/merge-gates/rules.mjs")], runs: greenCi, statuses: [compileOk], conf });
+  const local = [comment(`${v("merge", H, "macrevb")} base ${OLDER}`)];
+  for (const scope of ["off", "product"]) {
+    const reviews = scope === "product" ? local : [];
+    assert.equal(judge(scope, summary(OLDER), reviews).state, R.SUCCESS);
+    for (const base of [null, OLD]) assert.equal(judge(scope, summary(base), reviews).state, R.PENDING);
+  }
+  assert.equal(judge("product", summary(OLDER), []).state, R.PENDING);
+  const child = { ...p, base: { ...p.base, ref: "parent" } };
+  const stack = { trunk: "main", members: [{ number: child.number, sha: H, base: "parent", baseSha: OLDER }] };
+  const native = (codex) => R.evaluatePr({ pr: child, admission: { ...admission, stack }, codex, localScope: "product", items: R.feed(local),
+    files: [file("scripts/merge-gates/rules.mjs")], runs: greenCi, statuses: [compileOk], conf });
+  assert.equal(native(summary(OLDER)).state, R.SUCCESS);
+  assert.equal(native(summary(OLD)).state, R.PENDING);
+  assert.equal(native(summary(null)).state, R.PENDING);
+});
+
+
+test("connector scope comes from the authenticated review response, never the request alone", async () => {
+  const request = comment(C.requestBody(H, OLDER));
+  const summary = cxState(H);
+  const scope = `CODEX-REVIEW-BASE: ${H} base ${OLDER}`;
+  const receipt = { user: CODEX, commit_id: H, submitted_at: at(), state: "COMMENTED", body: scope };
+  const gh = { pages: async () => ({ items: [], complete: true }), graphql: async () => ({ repository: { pullRequest: { reviewThreads: { totalCount: 0, nodes: [], pageInfo: { hasNextPage: false } } } } }) };
+  const read = (reviews = [], extra = []) => C.readCodexForLoop({ gh, repo: "modelplan/modelplan", number: 7, head: H, comments: [request, summary, ...extra], reviews });
+  assert.equal((await read()).approvalBase, undefined);
+  assert.equal((await read([receipt])).approvalBase, OLDER);
+  assert.equal((await read([{ ...receipt, user: ME }])).approvalBase, undefined);
+  assert.equal((await read([{ ...receipt, commit_id: OLD }])).approvalBase, undefined);
+  assert.equal((await read([], [comment(scope, CODEX)])).approvalBase, OLDER);
+  assert.equal((await read([], [comment(scope)])).approvalBase, undefined);
+  assert.equal((await read([], [comment(`${scope}\nCODEX-REVIEW-BASE: ${H} base ${OLD}`, CODEX)])).approvalBase, undefined);
+  const p = pr({ base: { ...pr().base, sha: OLDER } });
+  const next = C.codexNext({ pr: p, comments: [summary], approvalBase: OLDER, routine: true, ciGreen: true, codex: await read() });
+  assert.equal(next.action, "request");
+  assert.match(request.body, new RegExp(`CODEX-REVIEW-BASE: ${H} base ${OLDER}`));
+  assert.equal(C.codexNext({ pr: p, comments: [summary, request], approvalBase: OLDER, routine: true, ciGreen: true, codex: await read([receipt]) }).action, "none");
 });

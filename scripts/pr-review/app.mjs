@@ -25,6 +25,7 @@ export function appJobProblem(job) {
   if (!job || typeof job !== "object") return "no job";
   if (!Number.isInteger(job.pr) || job.pr <= 0) return "bad pr";
   if (!SHA.test(String(job.head ?? ""))) return "bad head";
+  if (job.approvalBase != null && !SHA.test(job.approvalBase)) return "bad reviewed base";
   if (job.verdict !== "merge" && job.verdict !== "block") return "bad verdict";
   if (!LANE.test(String(job.lane ?? ""))) return "bad lane";
   if (!/^https:\/\/github\.com\/[^\s]+$/.test(String(job.comment ?? ""))) return "bad comment url";
@@ -41,7 +42,7 @@ export function appReviewRequest(job, runUrl = "") {
   const counting = !isShadowLane(lane) && APP_REVIEW_LANES.includes(lane);
   const event = !counting ? "COMMENT" : job.verdict === "merge" ? "APPROVE" : "REQUEST_CHANGES";
   const body = [
-    `REVIEWER-APP: ${job.verdict} @ ${job.head} ${lane}`,
+    `REVIEWER-APP: ${job.verdict} @ ${job.head} ${lane}${job.approvalBase ? ` base ${job.approvalBase}` : ""}`,
     "",
     `Review record (findings and the VERDICT line): ${job.comment}`,
     ...(/^https:\/\/github\.com\/[^\s]+$/.test(runUrl) ? [`Run: ${runUrl}`] : []),

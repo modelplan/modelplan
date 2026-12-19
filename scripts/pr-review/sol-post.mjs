@@ -4,6 +4,7 @@
 // comment quotes the model's answer and ends with the one VERDICT line this workflow vouches for (R19 format).
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { readApprovalBase } from "../merge-gates/native-stacks.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { fallbackMarked, readDataSyncEvidence, recordDispatchedFallback } from "../merge-gates/codex.mjs";
 import { connectorReviewScope, dataSyncProblem, dataSyncRunId, feed, isShadowLane, parseGlmTiers, parseLocalScope, TRUSTED } from "../merge-gates/rules.mjs";
@@ -18,6 +19,9 @@ const say = (s) => { console.log(`pr-review-sol: ${s}`); if (env.GITHUB_STEP_SUM
 const read = (p) => (existsSync(p) ? readFileSync(p, "utf8") : "");
 const head = String(env.HEAD_SHA ?? "");
 if (!/^[0-9a-f]{40}$/.test(head)) fail("no head sha");
+const approvalBaseFile = join(dir, "approval-base");
+if (!existsSync(approvalBaseFile)) fail("no reviewed base evidence");
+const approvalBase = read(approvalBaseFile).trim() || null;
 const provider = read(join(dir, "provider")).trim() || "openai";
 const waiting = provider === "waiting";
 const oversize = provider === "oversize";   // sol-prepare.mjs: the own delta is over the request budget (D428)
@@ -53,8 +57,11 @@ if (dispatchedFallback && !fallbackMarked(comments, head)) {
     head, reason: env.FALLBACK_REASON, runUrl: env.RUN_URL, runId: env.GITHUB_RUN_ID, admittedDataSync });
   prAfter = await gh.get(`/pulls/${n}`);
 }
+if (await readApprovalBase(gh, pr) !== approvalBase || await readApprovalBase(gh, prAfter) !== approvalBase || pr.base.ref !== prAfter.base.ref) {
+  say("review base changed; no verdict posted"); process.exit(0);
+}
 const items = feed(comments, reviews);
-const check = { admittedDataSync, items, head, lane: env.LANE, posted: waiting || oversize ? null : lane, force: env.FORCE === "true", tier: Number(env.TIER), cls: env.CLS || null, files, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), codex: codexOn, localScope };
+const check = { admittedDataSync, items, head, lane: env.LANE, posted: waiting || oversize ? null : lane, force: env.FORCE === "true", tier: Number(env.TIER), cls: env.CLS || null, files, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), codex: codexOn, localScope, approvalBase };
 const late = postProblem({ pr, ...check }) ?? postProblem({ pr: prAfter, ...check });
 const tierNow = prRoute(pr, files, items, codexOn, localScope).tier;   // fresh, as postProblem used it
 if (late?.startsWith(SCOPE_CHANGED)) {
@@ -107,14 +114,14 @@ const why = postWhy({ quota: read(join(dir, "why")), note: read(join(dir, "note"
 const meta = { why, model: read(join(dir, "model")).trim() || env.MODEL, effort: provider === "openai" ? env.EFFORT : "default", seconds: read(join(dir, "seconds")).trim() || "?", usage, omittedDiffs: read(join(dir, "diff-omitted")).split("\n").filter(Boolean), runUrl: env.RUN_URL };
 // Shadow runs log how the lane that counts has judged this head so far (D352: compare on three PRs before cutover).
 const agreeNow = isShadowLane(lane) ? agreement([...items, { kind: "comment", user: TRUSTED, body: `VERDICT: ${answer.verdict} @ ${head} (${lane})`, at: "~" }], head, lane, tierNow, parseGlmTiers(env.REVIEW_GLM_TIERS)) : null;
-const body = renderSolComment({ answer, head, lane, mode: env.MODE, base: env.BASE, tier: tierNow, meta, agree: agreeNow?.text ?? "" });
+const body = renderSolComment({ answer, head, lane, mode: env.MODE, base: env.BASE, tier: tierNow, meta, agree: agreeNow?.text ?? "", approvalBase });
 if (secretHits(body)) fail("the comment looks like it contains a credential");
 const posted = await gh.post(`/issues/${n}/comments`, { body });
 // WP4 (D552): when vars.REVIEWER_APP_PRS selects this PR, hand the posted verdict to the next steps, which mint the
 // reviewer App's token and submit the same verdict as a native review bound to this head (app-review.mjs). Only a posted
 // verdict is handed over: waiting, oversize, no-verdict and late runs never reach here.
 if (appReviewSelected(env.REVIEWER_APP_PRS, n)) {
-  writeFileSync(join(dir, "app-review.json"), JSON.stringify({ pr: n, head, verdict: answer.verdict, lane, comment: String(posted?.html_url ?? "") }));
+  writeFileSync(join(dir, "app-review.json"), JSON.stringify({ pr: n, head, approvalBase, verdict: answer.verdict, lane, comment: String(posted?.html_url ?? "") }));
   if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, "app_review=true\n");
 }
 // macrev2-1254: a GLM answer where GLM may not decide is advice; the head still waits for a Sol/GPT verdict, so raise the

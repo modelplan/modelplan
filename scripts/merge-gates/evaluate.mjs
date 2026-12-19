@@ -15,7 +15,7 @@ import { batchEvidence, canSkipPr } from "./pr-evidence-cache.mjs";
 import { RateLimitError, SWEEP_MIN_REMAINING, SWEEP_TICK_MS, EVENT_RESERVE, orderPrBatch, sweepTargets, wakeHop, wakeNote, withinEventWindow } from "./budget.mjs";
 import { greenOnCurrentAttempts, passReads, prKey, pullsKey, queueKey, settleStack } from "./group-pass.mjs";
 import * as G from "./git.mjs";
-import { MAIN_REF as MAIN, commitReader, completeList, openPulls, readStackAdmission, samePr, sameStack } from "./native-stacks.mjs";
+import { MAIN_REF as MAIN, commitReader, completeList, openPulls, readApprovalBase, readStackAdmission, samePr, sameStack } from "./native-stacks.mjs";
 import { isTestFile } from "./decision-tests.mjs";
 import { canHaveCapacityMiss, readHostedRetry } from "./hosted-retry.mjs";
 import { HOSTED_WORKFLOWS, touchesWorkflows } from "./hosted.mjs";
@@ -114,12 +114,7 @@ async function readAdmission(pr, pulls) {
   } });
   if (admission.state !== SUCCESS) return admission;
   try {
-    // Stack membership disappears when a parent closes. The PR timeline survives retargeting.
-    const timeline = await completeList(gh, `/issues/${pr.number}/timeline`);
-    if (timeline.some((event) => typeof event?.event !== "string")) throw new Error("unreadable PR timeline");
-    const scoped = pr.base.ref !== "main" || timeline.some((event) => event.event === "base_ref_changed")
-      || !!admission.stack?.landed.length;
-    return { ...admission, approvalBase: scoped ? pr.base.sha : null };
+    return { ...admission, approvalBase: await readApprovalBase(gh, pr, admission.stack) };
   } catch (e) {
     if (e instanceof RateLimitError) throw e;
     return { state: PENDING, why: "PR base-change history could not be established" };
@@ -352,7 +347,7 @@ function decisionTestsApply(headSha) {
 const codexAutoReview = env.CODEX_AUTO_REVIEW === "on";
 const codexDecides = codexAutoReview || env.CODEX_REVIEW_MODE === "on";
 const localScope = parseLocalScope(env.LOCAL_REVIEW_SCOPE, codexDecides);   // D870: product (default) | sensitive | minimal | off
-const readCodexHere = (number, comments, head, requireReadable = false) => readCodexForLoop({ gh, repo, number, comments, head, requireReadable, loopMode: env.CODEX_LOOP_MODE, log });
+const readCodexHere = (number, comments, head, requireReadable = false, reviews = []) => readCodexForLoop({ gh, repo, number, comments, head, requireReadable, loopMode: env.CODEX_LOOP_MODE, log, reviews });
 
 const ready = (pr) => pr.state === "open" && !pr.draft && !pr.labels?.some((label) => label.name === "hold");
 const gateStatus = (statuses) => statuses?.find((s) => s.context === CONTEXT) ?? null;
@@ -430,7 +425,7 @@ async function prResult(number, { strictGui = false, expectedHead, pulls } = {})
   const now = Date.now();
   if (current.some((run) => rerunPending(run, now))) invalidateEvidence?.();
   const glmFallbackUntil = parseFallbackUntil(env.GLM_FALLBACK_UNTIL || "", now);
-  const codex = localScope || codexDecides ? await readCodexHere(number, comments, head) : null;
+  const codex = localScope || codexDecides ? await readCodexHere(number, comments, head, false, reviews) : null;
   if (codex) log({ pr: number, codex });
   if (guiMapError || codex?.state === "incomplete") invalidateEvidence?.();
   let carryUnreadable = false;
@@ -463,7 +458,7 @@ async function evaluatePrAndPost(number, expectedHead) {
   let verdict = result;
   if (result.state === SUCCESS) {
     const fresh = await readReviewEvidence(number);
-    const codex = localScope || codexDecides ? await readCodexHere(number, fresh.comments, result.head, true) : null;
+    const codex = localScope || codexDecides ? await readCodexHere(number, fresh.comments, result.head, true, fresh.reviews) : null;
     const admission = await readAdmission(now);
     const current = await gh.get(`/pulls/${number}`);
     if (!ready(current) || current.head.sha !== result.head) return log({ pr: number, skipped: "PR readiness or head changed during evaluation" });

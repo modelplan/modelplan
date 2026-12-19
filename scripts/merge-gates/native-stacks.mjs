@@ -22,6 +22,20 @@ export async function completeList(gh, path) {
   return items;
 }
 
+// This read is also used by reviewers before they prepare an immutable comparison.
+export async function readApprovalBase(gh, pr, stack = undefined) {
+  const timeline = await completeList(gh, `/issues/${pr.number}/timeline`);
+  if (timeline.some((event) => typeof event?.event !== "string")) throw new Error("unreadable PR timeline");
+  let scoped = pr.base.ref !== "main" || timeline.some((event) => event.event === "base_ref_changed");
+  if (!scoped && stack === undefined) {
+    const stacks = await completeList(gh, `/stacks?pull_request=${pr.number}`);
+    if (stacks.some((s) => !Array.isArray(s?.pull_requests))) throw new Error("unreadable stack history");
+    scoped = stacks.some((s) => s.pull_requests.some((p) => p.number !== pr.number && p.state === "closed" && p.merged_at));
+  } else if (stack?.landed.length) scoped = true;
+  if (scoped && !SHA.test(pr.base.sha ?? "")) throw new Error("review base unavailable");
+  return scoped ? pr.base.sha : null;
+}
+
 export const openPulls = (gh) => completeList(gh, OPEN_PULLS);
 
 function validHead(pr) {

@@ -196,3 +196,14 @@ test("runner hook admits only main's pr-review.yml review job", { skip: spawnSyn
     { GITHUB_JOB: "other" },
   ]) assert.notEqual(hook(bad).status, 0, JSON.stringify(bad));
 });
+
+
+test("Terra full review can bind a retargeted contribution without reusing a head-only verdict", () => {
+  const p = pr({ base: { ...pr().base, sha: OLD } });
+  const approvalBase = OLD;
+  const d = B.decide({ pr: p, files, items: R.feed([comment(v("merge", H, "gh-terra"))]), lane: B.COUNTING_LANE, approvalBase });
+  assert.equal(d.mode, "full");
+  const rendered = B.renderComment({ result: result(), head: H, lane: B.COUNTING_LANE, mode: "full", tier: 1, approvalBase });
+  assert.equal(rendered.body.split("\n")[0], `VERDICT: merge @ ${H} (gh-terra) base ${OLD}`);
+  assert.equal(R.verdicts(R.scopeApprovalItems(R.feed([comment(rendered.body)]), H, OLD), H, []).get("(gh-terra)"), "merge");
+});

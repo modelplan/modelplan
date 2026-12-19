@@ -28,6 +28,7 @@ const gh = client({ token: env.GH_TOKEN, repo: env.GITHUB_REPOSITORY, ...(env.GI
 const req = appReviewRequest(job, env.RUN_URL ?? "");
 const pr = await gh.get(`/pulls/${job.pr}`);
 if (pr?.head?.sha !== job.head) { say(`#${job.pr}: head moved from ${job.head} to ${pr?.head?.sha}; no native review`); process.exit(0); }
+if (job.approvalBase && pr?.base?.sha !== job.approvalBase) { say("review base moved; no native review"); process.exit(0); }
 if (pr?.state !== "open") { say(`#${job.pr}: not open; no native review`); process.exit(0); }
 // A second delivery of the same run step (or a re-run) never stacks a duplicate review for the same commit and verdict.
 const first = req.body.split("\n")[0];
@@ -41,5 +42,5 @@ const r = await gh.post(`/pulls/${job.pr}/reviews`, req);
 if (!isReviewerApp(r?.user)) fail(`the review was submitted as ${r?.user?.login ?? "?"} (id ${r?.user?.id ?? "?"}), not ${REVIEWER_APP.login}`);
 if (r.commit_id !== job.head) fail(`the review is bound to ${r.commit_id}, not ${job.head}`);
 const counted = appReviewVerdict(r);
-if (req.event !== "COMMENT" && (!counted || counted.verdict !== job.verdict || counted.lane !== `(${job.lane})`)) fail("the gate would not read this review as the lane's verdict");
+if (req.event !== "COMMENT" && (!counted || counted.verdict !== job.verdict || counted.lane !== `(${job.lane})` || (counted.approvalBase ?? null) !== (job.approvalBase ?? null))) fail("the gate would not read this review as the lane's verdict");
 say(`#${job.pr}: submitted ${req.event} as ${r.user.login} at ${r.commit_id} (${counted ? `counts as ${counted.lane} ${counted.verdict}` : "counts for nothing"}): ${r.html_url ?? ""}`);

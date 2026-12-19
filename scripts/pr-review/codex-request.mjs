@@ -14,8 +14,9 @@
 // only from the owner. It is used for the API only and never printed.
 //   PR_INPUT + TRIGGER_SHA: one PR (a ci completion at that head); neither: every open PR into main (the 10-minute sweep).
 import { appendFileSync } from "node:fs";
+import { readApprovalBase } from "../merge-gates/native-stacks.mjs";
 import { client, firstCompletedAttempt } from "../merge-gates/github.mjs";
-import { connectorReviewScope, dataSyncProblem, dataSyncRunId, feed, highRiskLabel, isTrusted, parseGlmTiers, parseLocalScope, prRunScope, TRUSTED, verdicts, withoutPreFallbackVerdicts, withoutStaleGlm } from "../merge-gates/rules.mjs";
+import { connectorReviewScope, dataSyncProblem, dataSyncRunId, feed, highRiskLabel, isTrusted, parseGlmTiers, parseLocalScope, prRunScope, TRUSTED, verdicts, withoutPreFallbackVerdicts, withoutStaleGlm, scopeApprovalItems } from "../merge-gates/rules.mjs";
 import { closeOutdatedCodexThreads, codexNext, fallbackBody, readCodexForLoop, readDataSyncEvidence, requestBody, reviewSettled } from "../merge-gates/codex.mjs";
 import { prRoute } from "./sol.mjs";
 import { fallbackNote, requestNote, verdictWatch } from "../merge-gates/review-watch.mjs";
@@ -47,7 +48,8 @@ async function one(n, triggerSha = "") {
   const [files, comments, reviews] = await Promise.all([gh.all(`/pulls/${n}/files`), gh.all(`/issues/${n}/comments`), gh.all(`/pulls/${n}/reviews`)]);
   const connectorScope = connectorReviewScope(localScope, files);
   const highRisk = autoReview && highRiskLabel(pr.labels);
-  const items = feed(comments, reviews);
+  const approvalBase = await readApprovalBase(gh, pr);
+  const items = scopeApprovalItems(feed(comments, reviews), head, approvalBase);
   const syncCandidate = (highRisk || connectorScope) && dataSyncRunId(pr);
   // A bot-opened, labelled PR is eligible only through the same admission proof as the merge gate.
   const admittedDataSync = !!syncCandidate &&
@@ -89,6 +91,7 @@ async function one(n, triggerSha = "") {
   if (!codexOn && !localOnly) return;
   // AUD-06: a verdict suppresses the request only when the gate would count it at this tier and class (an advisory Terra merge on tier 2 does not).
   const settled = (entries) => {
+    entries = scopeApprovalItems(entries, head, approvalBase);
     if (connectorFallback) entries = withoutPreFallbackVerdicts(entries, head);
     else if (codexDecided && cls === "normal") entries = withoutStaleGlm(entries, head);
     return (!highRisk || connectorScope) && !localOnly && !connectorOnly &&
@@ -97,9 +100,9 @@ async function one(n, triggerSha = "") {
   const routine = highRisk || (cls === "normal" || !!codexDecided) && (tier === 1 || tier === 2);
   // A timed-out head can have findings even without a completed summary.
   const codex = routine && ciGreen
-    ? await readCodexForLoop({ gh, repo, number: n, comments, head, loopMode: env.CODEX_LOOP_MODE, log: (x) => console.log(JSON.stringify(x)) })
+    ? await readCodexForLoop({ gh, repo, number: n, comments, head, loopMode: env.CODEX_LOOP_MODE, log: (x) => console.log(JSON.stringify(x)), reviews })
     : null;
-  const next = codexNext({ pr, comments, routine, ciGreen, admittedDataSync, reviewed: settled(items), codex, localOnly, now });
+  const next = codexNext({ pr, comments, routine, ciGreen, admittedDataSync, reviewed: settled(items), codex, localOnly, now, approvalBase });
   if (next.action === "none") return say(`#${n} @ ${head.slice(0, 8)}: ${next.reason}`);
   let fallbackRun;
   if (next.action === "check-fallback") {
@@ -115,13 +118,13 @@ async function one(n, triggerSha = "") {
   }
   // Re-read right before writing: a newer head makes this action stale.
   const current = await gh.get(`/pulls/${n}`);
-  if (current?.head?.sha !== head || admittedDataSync && !connectorScope && !highRiskLabel(current.labels)) return say(`#${n}: review target changed; nothing posted`);
+  if (current?.head?.sha !== head || (approvalBase && current.base?.sha !== approvalBase) || current.base?.ref !== pr.base?.ref || admittedDataSync && !connectorScope && !highRiskLabel(current.labels)) return say(`#${n}: review target changed; nothing posted`);
   if (fallbackRun) {
     await gh.post(fallbackRun + "/rerun", {});
     return say(`#${n}: reran fallback run ${next.runId} once`);
   }
   if (next.action === "request") {
-    await gh.post(`/issues/${n}/comments`, { body: requestBody(head) });
+    await gh.post(`/issues/${n}/comments`, { body: requestBody(head, approvalBase) });
     return say(`#${n} @ ${head.slice(0, 8)}: asked Codex to review`);
   }
   // AUD-07: record the fallback only after GitHub accepts the dispatch. The returned run id also lets later sweeps check its attempt.

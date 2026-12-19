@@ -3,7 +3,7 @@
 // and how to review one PR head, buildBrief() writes the reviewer's instructions, renderComment() turns the model's
 // structured answer into the PR comment, secretHits() is the last check before anything is posted.
 import { rulingsSection } from "./rulings.mjs";
-import { isTrusted, pathTier, prPaths, tierOverride, SOL_LANES, TERRA_LANES, REVIEW_LANES } from "../merge-gates/rules.mjs";
+import { isTrusted, pathTier, prPaths, tierOverride, SOL_LANES, TERRA_LANES, REVIEW_LANES, scopeApprovalItems } from "../merge-gates/rules.mjs";
 
 export const COUNTING_LANE = "gh-terra";
 export const SHADOW_LANE = "gh-terra-shadow";
@@ -31,11 +31,12 @@ const skip = (why) => ({ review: false, why });
 
 // pr: REST pull request; files: REST PR files; items: rules.mjs feed(); runHead: the head ci passed on (empty for a
 // manual dispatch, which checks ci itself); lane: COUNTING_LANE or SHADOW_LANE.
-export function decide({ pr, files, items, runHead = "", lane, force = false }) {
+export function decide({ pr, files, items, runHead = "", lane, force = false, approvalBase = null }) {
   if (lane !== COUNTING_LANE && lane !== SHADOW_LANE) return skip(`unknown lane ${lane}`);
   if (pr.state !== "open") return skip(`PR is ${pr.state}`);
   if (pr.draft) return skip("draft");
-  if (pr.base?.ref !== "main") return skip(`base is ${pr.base?.ref}`);
+  if (pr.base?.ref !== "main" && !approvalBase) return skip(`base is ${pr.base?.ref}`);
+  if (approvalBase && (!/^[0-9a-f]{40}$/.test(approvalBase) || pr.base?.sha !== approvalBase)) return skip("review base unavailable");
   if (!isTrusted(pr.user) || !pr.head?.repo?.full_name || pr.head.repo.full_name !== pr.base?.repo?.full_name)
     return skip("not a trusted same-repository PR");
   const head = String(pr.head.sha ?? "").toLowerCase();
@@ -43,7 +44,7 @@ export function decide({ pr, files, items, runHead = "", lane, force = false }) 
   if (runHead && runHead.toLowerCase() !== head) return skip("ci finished for an older head");
   const tier = tierOverride(items) ?? pathTier(prPaths(files));
   if (!PILOT_TIERS.includes(tier)) return skip(`tier ${tier} is outside the pilot`);
-  const all = verdictLines(items);
+  const all = verdictLines(scopeApprovalItems(items, head, approvalBase));
   const atHead = all.filter((v) => v.sha === head);
   if (!force && atHead.some((v) => v.lane === `(${lane})`)) return skip("this lane already reviewed this head");
   // Counting mode keeps R14's one GPT verdict per head; shadow mode reviews anyway so the pilot can compare.
@@ -55,7 +56,7 @@ export function decide({ pr, files, items, runHead = "", lane, force = false }) 
   if (lane === COUNTING_LANE && /\bG3-\d+/.test(`${pr.title ?? ""}\n${pr.body ?? ""}`)) return skip("owner-ledger PR: a Sol lane gives the verdict (R13)");
   const gpt = new Set([...REVIEW_LANES, ...GH_LANES]);
   const earlier = all.filter((v) => v.sha !== head && gpt.has(v.lane));
-  const since = earlier.length ? earlier[earlier.length - 1].sha : null;
+  const since = !approvalBase && earlier.length ? earlier[earlier.length - 1].sha : null;
   return { review: true, head, tier, mode: since ? "delta" : "full", since, earlier: earlier.slice(-MAX_EARLIER) };
 }
 
@@ -133,7 +134,7 @@ const MARKER = /^\s*(\**\s*)?(VERDICT|VERDICT-CARRY|GLMREV|GLMREV-ACCEPTED|DESIG
 const tidy = (s, n = 1500) => clip(String(s).replace(/\r/g, ""), n).replace(/@(?=[A-Za-z0-9_-])/g, "@⁠");
 const quote = (s) => tidy(s).split("\n").map((l) => `> ${l}`);
 
-export function renderComment({ result, head, lane, mode, tier, meta = {} }) {
+export function renderComment({ result, head, lane, mode, tier, meta = {}, approvalBase = null }) {
   // R4: only a finished review gives a verdict. post.mjs refuses first; this is the renderer's own guarantee.
   if (result.complete_review !== true) throw new Error("incomplete review: no verdict is rendered");
   const open = result.findings.filter((f) => f.severity !== "P3");
@@ -142,7 +143,8 @@ export function renderComment({ result, head, lane, mode, tier, meta = {} }) {
   // The findings can turn a merge into a block, never the other way: a block without a listed finding stays a block.
   const verdict = result.verdict === "block" || open.length || stillOpen.length ? "block" : "merge";
   const kind = mode === "delta" ? "delta review" : "complete review";
-  const out = [`VERDICT: ${verdict} @ ${head} (${lane}) — ${kind}${verdict !== result.verdict ? " (verdict follows the findings)" : ""}`, ""];
+  if (approvalBase && !/^[0-9a-f]{40}$/.test(approvalBase)) throw new Error("bad reviewed base");
+  const out = [`VERDICT: ${verdict} @ ${head} (${lane})${approvalBase ? ` base ${approvalBase}` : ` — ${kind}${verdict !== result.verdict ? " (verdict follows the findings)" : ""}`}`, ""];
   out.push(...quote(result.summary), "");
   const list = (title, fs) => {
     if (!fs.length) return;

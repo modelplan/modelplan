@@ -5,6 +5,7 @@
 // belongs to the trusted account before posting.
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { readApprovalBase } from "../merge-gates/native-stacks.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { TRUSTED } from "../merge-gates/rules.mjs";
 import { checkResult, renderComment, secretHits, secretLiterals, usageFrom } from "./brief.mjs";
@@ -22,8 +23,10 @@ if (bad) fail(`the review result does not match the schema (${bad})`);
 if (result.complete_review !== true) fail("the reviewer did not finish the review (complete_review is false)");
 if (!/^[0-9a-f]{40}$/.test(env.HEAD_SHA ?? "")) fail("no head sha");
 
+if (!existsSync(join(dir, "approval-base"))) fail("no reviewed base evidence");
+const approvalBase = read(join(dir, "approval-base")).trim() || null;
 const meta = { model: env.MODEL, effort: env.EFFORT, seconds: read(join(dir, "seconds")).trim() || "?", usage: usageFrom(read(join(dir, "events.jsonl"))), runUrl: env.RUN_URL };
-const { verdict, body } = renderComment({ result, head: env.HEAD_SHA, lane: env.LANE, mode: env.MODE, tier: env.TIER, meta });
+const { verdict, body } = renderComment({ result, head: env.HEAD_SHA, lane: env.LANE, mode: env.MODE, tier: env.TIER, meta, approvalBase });
 
 let literals = [];
 try { literals = secretLiterals(JSON.parse(readFileSync(join(env.CODEX_HOME, "auth.json"), "utf8"))); } catch { fail("cannot read the Codex login to screen the comment"); }
@@ -34,6 +37,8 @@ if (!env.GH_TOKEN) fail("PR_REVIEW_COMMENT_TOKEN is not set in the pr-review env
 const gh = client({ token: env.GH_TOKEN, repo: env.GITHUB_REPOSITORY });
 const me = await gh.get("https://api.github.com/user");
 if (me?.id !== TRUSTED.id || me?.login !== TRUSTED.login) fail("the comment token does not belong to the trusted account");
+const pr = await gh.get(`/pulls/${Number(env.PR)}`);
+if (pr.state !== "open" || pr.head?.sha !== env.HEAD_SHA || await readApprovalBase(gh, pr) !== approvalBase) fail("review target changed");
 await gh.post(`/issues/${Number(env.PR)}/comments`, { body });
 
 const counts = ["P1", "P2", "P3"].map((s) => `${s} ${result.findings.filter((f) => f.severity === s).length}`).join(", ");

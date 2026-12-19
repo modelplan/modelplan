@@ -1892,6 +1892,7 @@ test("WP4b codex-request.mjs: asks once, falls back once with a dispatch, never 
     res.setHeader("content-type", "application/json");
     const send = (x) => res.end(JSON.stringify(x));
     if (u === "/user") return send(ME);
+    if (u === `/repos/${repo}/issues/7/timeline` || u === `/repos/${repo}/stacks`) return send([]);
     if (req.method === "GET" && u === `/repos/${repo}/pulls/7`) return send(state.pr);
     if (u === `/repos/${repo}/pulls/7/files`) return send(state.files);
     if (u === `/repos/${repo}/pulls/7/reviews`) return send([]);
@@ -2186,6 +2187,7 @@ test("verdict watch in codex-request.mjs: re-requests once, then falls back with
     res.setHeader("content-type", "application/json");
     const send = (x) => res.end(JSON.stringify(x));
     if (u === "/user") return send(ME);
+    if (u === `/repos/${repo}/issues/7/timeline` || u === `/repos/${repo}/stacks`) return send([]);
     if (req.method === "GET" && u === `/repos/${repo}/pulls/7`) return send(pr());
     if (u === `/repos/${repo}/pulls/7/files`) return send(t2);
     if (u === `/repos/${repo}/pulls/7/reviews`) return send([]);
@@ -2247,6 +2249,7 @@ for (const mode of ["codex", "watch"]) {
       res.setHeader("content-type", "application/json");
       const send = (x) => res.end(JSON.stringify(x));
       if (u === "/user") return send(ME);
+    if (u === `/repos/${repo}/issues/7/timeline` || u === `/repos/${repo}/stacks`) return send([]);
       if (req.method === "GET" && u === `/repos/${repo}/pulls/7`) return send(pr());
       if (u === `/repos/${repo}/pulls/7/files`) return send(mode === "codex" ? t1n : t2);
       if (u === `/repos/${repo}/pulls/7/reviews`) return send([]);
@@ -2375,6 +2378,7 @@ test("macrev2-1922-1: requester and gate agree on the resolver policy in every l
     res.setHeader("content-type", "application/json");
     const send = (x) => res.end(JSON.stringify(x));
     if (u === "/user") return send(ME);
+    if (u === `/repos/${repo}/issues/7/timeline` || u === `/repos/${repo}/stacks`) return send([]);
     if (u === `/repos/${repo}/pulls/7`) return send(pr({ labels: [] }));
     if (u === `/repos/${repo}/pulls/7/files`) return send(t1n);
     if (u === `/repos/${repo}/pulls/7/reviews`) return send([]);
@@ -2475,6 +2479,7 @@ test("AUD-06: the requester dispatches a fallback only if the head has no counti
     if (path === `/repos/${repo}/pulls/7`) return send(pr());
     if (path === `/repos/${repo}/pulls/7/files`) return send(state.files);
     if (path === `/repos/${repo}/pulls/7/reviews`) return send([]);
+    if (path === `/repos/${repo}/issues/7/timeline` || path === `/repos/${repo}/stacks`) return send([]);
     if (path === `/repos/${repo}/issues/7/comments`) return send(req.method === "GET" ? state.comments : {});
     if (req.method === "POST" && path === `/repos/${repo}/actions/workflows/pr-review-sol.yml/dispatches`) {
       state.dispatches++;
@@ -2507,4 +2512,26 @@ test("AUD-06: the requester dispatches a fallback only if the head has no counti
       assert.equal(state.dispatches, dispatches, `${label}: ${result.log}`);
     }
   } finally { server.close(); }
+});
+
+
+test("stack review producer emits base-bound Sol and App verdicts accepted by the gate", () => {
+  const p = pr({ base: { ...pr().base, sha: BASE } });
+  const approvalBase = BASE;
+  const stale = R.feed([comment(v("merge", H, "ghsol"))]);
+  const decision = S.decideSol({ pr: p, files: t1n, items: stale, lane: "ghsol", checks: green, approvalBase });
+  assert.equal(decision.review, true, decision.why);
+  assert.equal(decision.since, null);
+  const answer = S.parseAnswer(`Reviewed contribution\nRecord: ${H}\nVERDICT: merge`, H);
+  const body = S.renderSolComment({ answer, head: H, lane: "ghsol", mode: "full", base: BASE, tier: 1, approvalBase });
+  assert.ok(body.endsWith(`VERDICT: merge @ ${H} (ghsol) base ${BASE}`));
+  assert.deepEqual(S.validatorProblems(body), []);
+  const native = A.appReviewRequest({ pr: 7, head: H, approvalBase, verdict: "merge", lane: "ghsol", comment: "https://github.com/modelplan/modelplan/pull/7#issuecomment-1" });
+  const app = { ...native, user: R.REVIEWER_APP, state: "APPROVED", submitted_at: at() };
+  const check = (items) => R.evaluatePr({ pr: p, items, files: t1n, runs: [{ path: R.ANCHOR_WORKFLOW, status: "completed", conclusion: "success", head_sha: H, head_repository: p.head.repo, head_branch: p.head.ref, event: "pull_request", pull_requests: [{ number: p.number }] }], statuses: [], conf: R.parseDesignConf(""), admission: { state: R.SUCCESS, stack: null, approvalBase } });
+  assert.equal(R.feed([], [app])[0].body, `VERDICT: merge @ ${H} (ghsol) base ${BASE}`);
+  for (const items of [R.feed([comment(body)]), R.feed([], [app])]) assert.equal(check(items).state, R.SUCCESS, check(items).why);
+  assert.match(check(stale).why, /needs VERDICT/);
+  assert.equal(S.postProblem({ pr: p, items: stale, head: H, lane: "ghsol", approvalBase }), null);
+  assert.notEqual(S.postProblem({ pr: { ...p, base: { ...p.base, sha: OLD } }, items: [], head: H, lane: "ghsol", approvalBase }), null);
 });

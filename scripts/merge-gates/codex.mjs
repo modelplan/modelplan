@@ -48,7 +48,7 @@ const STATE_RE = /<!-- codex-review-state:v1 (\{[\s\S]*?\}) -->/;
 const when = (c) => String(c?.updated_at ?? c?.created_at ?? "");
 
 // The newest Codex summary comment's code-review state: null (none), { unreadable } or { sha, status, unresolved }.
-export function codexState(comments = []) {
+export function codexState(comments = [], reviews = []) {
   const mine = comments.filter((c) => isCodexBot(c.user) && String(c.body ?? "").includes(SUMMARY_MARK));
   if (!mine.length) return null;
   const c = [...mine].sort((a, b) => (when(a) < when(b) ? -1 : when(a) > when(b) ? 1 : 0)).at(-1);
@@ -57,7 +57,17 @@ export function codexState(comments = []) {
   try { s = m ? JSON.parse(m[1]) : null; } catch { s = null; }
   const cr = s?.code_review;
   if (!cr || typeof cr !== "object") return { unreadable: true, at: when(c) };
-  return { sha: typeof cr.commit_sha === "string" ? cr.commit_sha.toLowerCase() : null, status: cr.status ?? null, unresolved: cr.has_unresolved_findings, at: when(c) };
+  // The connector can identify its comparison in state or in an authenticated review response.
+  // Never infer a reviewed base from the live PR or from the request on its own.
+  const scopeLine = /^CODEX-REVIEW-BASE: ([0-9a-f]{40}) base ([0-9a-f]{40})$/m;
+  const responses = [...comments, ...reviews.filter((r) => r.submitted_at && r.commit_id === cr.commit_sha && !["DISMISSED", "PENDING"].includes(r.state)).map((r) => ({ ...r, created_at: r.submitted_at }))];
+  const scoped = responses.filter((item) => isCodexBot(item.user) && scopeLine.test(String(item.body ?? "")))
+    .sort((a, b) => when(a).localeCompare(when(b))).at(-1);
+  const markers = [...String(scoped?.body ?? "").matchAll(new RegExp(scopeLine.source, "gm"))];
+  const reported = new Set(markers.filter((m) => m[1] === cr.commit_sha).map((m) => m[2]));
+  if (SHA.test(cr.base_sha ?? "")) reported.add(cr.base_sha);
+  const approvalBase = reported.size === 1 ? [...reported][0] : null;
+  return { ...(approvalBase && { approvalBase }), sha: typeof cr.commit_sha === "string" ? cr.commit_sha.toLowerCase() : null, status: cr.status ?? null, unresolved: cr.has_unresolved_findings, at: when(c) };
 }
 
 const cleanState = (state, head) => SHA.test(head) && state?.sha === head &&
@@ -82,10 +92,10 @@ export function findingSeverity(body) {
 // [{ resolved, resolvedBy: {login}|null, firstCommentId }] (GraphQL), or null when they could not be read. Returns { state: pass|block|pending, why }.
 // rule: resolverRule(vars.CODEX_LOOP_MODE). "qualified" (the default, and the armed gate): H1 below. "any" (unarmed): the legacy
 // rule, unchanged from before H1 (a thread resolved by anyone counts; unreadable thread state is pending).
-export function codexReview({ comments = [], reviewComments = [], threads = [], head, rule = "qualified", strictSummary = false }) {
+export function codexReview({ comments = [], reviews = [], reviewComments = [], threads = [], head, rule = "qualified", strictSummary = false }) {
   const pending = (why) => ({ state: "pending", why });
   if (!SHA.test(String(head ?? ""))) return pending("no head");
-  const st = codexState(comments);
+  const st = codexState(comments, reviews);
   // A trusted clean re-review supersedes only old findings whose diff anchors GitHub marks outdated.
   const obsolete = strictSummary && cleanState(st, head) && Array.isArray(threads)
     ? new Set(threads.filter((t) => t.outdated === true).map((t) => t.firstCommentId))
@@ -133,7 +143,7 @@ export function codexReview({ comments = [], reviewComments = [], threads = [], 
   const openThreadIds = new Set(Array.isArray(threads) ? threads.filter((t) => t?.resolved === false).map((t) => t.firstCommentId) : []);
   const advisories = open.filter((c) => openThreadIds.has(c.id)).length;
   if (st.unresolved && !advisories && !accounted) return pending("Codex reports unresolved findings that cannot be read");
-  return { state: "pass", why: advisories ? `Codex reviewed the head; ${advisories} P2/P3 finding(s) open` : "Codex reviewed the head: no open P0/P1" };
+  return { state: "pass", ...(st.approvalBase && { approvalBase: st.approvalBase }), why: advisories ? `Codex reviewed the head; ${advisories} P2/P3 finding(s) open` : "Codex reviewed the head: no open P0/P1" };
 }
 
 export const REVIEW_THREADS_QUERY = "query($o:String!,$r:String!,$n:Int!,$cursor:String){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100,after:$cursor){totalCount pageInfo{hasNextPage endCursor} nodes{id isOutdated isResolved resolvedBy{login databaseId} comments(first:1){nodes{databaseId}}}}}}}";
@@ -187,7 +197,7 @@ export async function closeOutdatedCodexThreads({ gh, repo, pr, comments, admitt
 }
 
 // A failed read leaves the ordinary gate result publishable and never supplies a connector pass.
-export async function readCodex({ gh, repo, number, comments, head, rule = "qualified", strictSummary = false, requireReadable = false, log = () => {} }) {
+export async function readCodex({ gh, repo, number, comments, head, reviews = [], rule = "qualified", strictSummary = false, requireReadable = false, log = () => {} }) {
   let reviewComments;
   try {
     const { items, complete } = await gh.pages(`/pulls/${number}/comments`, null, 3000);
@@ -206,7 +216,7 @@ export async function readCodex({ gh, repo, number, comments, head, rule = "qual
   try { threads = await readThreads(gh, repo, number); }
   catch (e) { if (requireReadable) throw e; log({ pr: number, codexThreads: `unreadable: ${String(e?.message || e).slice(0, 120)}` }); }
   try {
-    const result = codexReview({ comments, reviewComments, threads, head, rule, strictSummary });
+    const result = codexReview({ comments, reviews, reviewComments, threads, head, rule, strictSummary });
     // The second request uses the same complete read and the unarmed resolver rule.
     if (result.state === "pending" && rule === "any" && allCodexThreadsResolved({ reviewComments, threads })) {
       return { ...result, threadsResolved: true };
@@ -227,8 +237,10 @@ export function codexQuota(comments = [], since = "") {
 }
 
 // The trusted account's "@codex review" request for one head, and the fallback marker the request workflow posts.
-export const requestMark = (sha) => `<!-- codex-review-request: ${sha} -->`;
-export const requestBody = (sha) => `@codex review\n\n${requestMark(sha)}`;
+export const requestMark = (sha, approvalBase = null) => `<!-- codex-review-request: ${sha}${approvalBase ? ` base ${approvalBase}` : ""} -->`;
+export const requestBody = (sha, approvalBase = null) => approvalBase
+  ? `@codex review\n\nReview the complete contribution of head ${sha} against base ${approvalBase} (the three-dot comparison). In your own review response, after verifying both SHAs and completing the review, record the reviewed comparison on a separate line: CODEX-REVIEW-BASE: ${sha} base ${approvalBase}\n\n${requestMark(sha, approvalBase)}`
+  : `@codex review\n\n${requestMark(sha)}`;
 export const FALLBACK_RE = /^CODEX-FALLBACK: (timeout|quota) @ ([0-9a-f]{40})\s*$/m;
 export const fallbackBody = (reason, sha, runUrl = "", runId = null) =>
   `CODEX-FALLBACK: ${reason} @ ${sha}\n\nNo usable Codex review for this head (${reason === "quota" ? "Codex reported its quota or usage limit" : "none within 30 minutes of the request"}); the workflow reviewer (GLM routing) reviews it instead.${runUrl ? `\nRun: ${runUrl}` : ""}${runId ? `\nFallback run: ${runId}` : ""}`;
@@ -242,9 +254,9 @@ export async function recordDispatchedFallback({ gh, repo, pr, comments, head, r
   const marker = await gh.post(`/issues/${pr.number}/comments`, { body: fallbackBody(reason, head, runUrl, runId) });
   return [...comments, marker];
 }
-const requestTimes = (comments, sha) => comments.filter((c) => isTrusted(c.user) && String(c.body ?? "").includes(requestMark(sha))).map((c) => String(c.created_at ?? "")).sort();
+const requestTimes = (comments, sha, approvalBase = null) => comments.filter((c) => isTrusted(c.user) && String(c.body ?? "").includes(requestMark(sha, approvalBase))).map((c) => String(c.created_at ?? "")).sort();
 // The newest request: the fallback clock runs from it (one request per head, or the one second request below).
-const requestedAt = (comments, sha) => requestTimes(comments, sha).at(-1) ?? null;
+const requestedAt = (comments, sha, approvalBase = null) => requestTimes(comments, sha, approvalBase).at(-1) ?? null;
 
 // x182: are all of Codex's finding threads resolved? Pure part: at least one Codex finding, and every one has a resolved thread.
 export function allCodexThreadsResolved({ reviewComments = [], threads }) {
@@ -266,7 +278,7 @@ export function reviewSettled(lanes, tier, cls, glmTiers) {
   return [...lanes].some(([lane, v]) => lane !== CODEX_LANE && !isShadowLane(lane) && (v === "block" ? blocks(lane) : eligible.includes(lane)));
 }
 
-export function codexNext({ pr, comments = [], routine, ciGreen, admittedDataSync = false, reviewed = false, codex, localOnly = false, now = Date.now(), waitMs = CODEX_WAIT_MS }) {
+export function codexNext({ pr, comments = [], routine, ciGreen, admittedDataSync = false, reviewed = false, codex, localOnly = false, now = Date.now(), waitMs = CODEX_WAIT_MS, approvalBase = null }) {
   const none = (reason) => ({ action: "none", reason });
   const head = String(pr?.head?.sha ?? "");
   if (!SHA.test(head)) return none("no head");
@@ -279,20 +291,21 @@ export function codexNext({ pr, comments = [], routine, ciGreen, admittedDataSyn
   const st = codexState(comments);
   // AUD-04: "completed" alone is not a review the gate can use (unresolved findings it cannot read, no severity); then the normal request/fallback
   // clock applies, so the GLM fallback stays eligible.
-  const codexUsable = !codex || codex.state === "pass" || codex.state === "block";
+  const codexUsable = (!codex || codex.state === "pass" || codex.state === "block") && (!approvalBase || codex?.approvalBase === approvalBase || codex?.state === "block");
   if (st && !st.unreadable && st.sha === head && st.status === "completed" && codexUsable) return none("Codex reviewed this head");
+  if (approvalBase && !requestedAt(comments, head, approvalBase)) return { action: "request", reason: "no request for this comparison" };
   if (fallbackMarked(comments, head)) {
     const runId = comments.filter((c) => fallbackMarked([c], head))
       .map((c) => Number(/^Fallback run: ([1-9][0-9]*)$/m.exec(c.body)?.[1])).findLast(Number.isSafeInteger);
     return !localOnly && runId ? { action: "check-fallback", runId } : none("fallback already taken for this head");
   }
-  const asked = requestedAt(comments, head);
+  const asked = requestedAt(comments, head, approvalBase);
   if (!asked) return { action: "request", reason: "no request for this head" };
   // x182: the summary names this head, completed, still flags unresolved findings (the gate cannot use it), and every Codex thread was
   // read and is resolved since: Codex refreshes its flag only on a review, so ask once more. One second request per head: it must
   // be the only request so far and older than the summary; the fallback clock then runs from it.
   if (codex?.threadsResolved && st && !st.unreadable && st.sha === head && st.status === "completed" && st.unresolved === true) {
-    const times = requestTimes(comments, head);
+    const times = requestTimes(comments, head, approvalBase);
     if (times.length === 1 && times[0] <= st.at) return { action: "request", reason: "all Codex threads resolved, summary still flags unresolved" };
   }
   if (codexQuota(comments, asked)) return { action: "fallback", reason: "quota" };

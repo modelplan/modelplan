@@ -5,6 +5,7 @@
 import { appendFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
+import { readApprovalBase } from "../merge-gates/native-stacks.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { feed } from "../merge-gates/rules.mjs";
 import { buildBrief, decide } from "./brief.mjs";
@@ -21,9 +22,10 @@ if (!Number.isInteger(n) || n <= 0) throw new Error("PR is not a number");
 const repo = env.GITHUB_REPOSITORY;
 const gh = client({ token: env.GITHUB_TOKEN, repo });
 const pr = await gh.get(`/pulls/${n}`);
+const approvalBase = await readApprovalBase(gh, pr);
 const files = await gh.all(`/pulls/${n}/files`);
 const items = feed(await gh.all(`/issues/${n}/comments`), await gh.all(`/pulls/${n}/reviews`));
-let d = decide({ pr, files, items, runHead: env.RUN_HEAD ?? "", lane: env.LANE, force: env.FORCE === "true" });
+let d = decide({ pr, files, items, runHead: env.RUN_HEAD ?? "", lane: env.LANE, force: env.FORCE === "true", approvalBase });
 
 // A manual dispatch keeps the compile-first rule: ci must have passed at this exact head.
 if (d.review && !env.RUN_HEAD) {
@@ -57,7 +59,9 @@ if (d.since) {
 // A job killed before its clean-up step leaves the old worktree registered; drop it first.
 git("worktree", "prune");
 git("worktree", "add", "--quiet", "--detach", join(dir, "pr"), d.head);
-const base = git("merge-base", "refs/remotes/origin/main", d.head).trim();
+if (approvalBase && !tryGit("cat-file", "-e", `${approvalBase}^{commit}`)) git("fetch", "--no-tags", "--filter=blob:none", "origin", approvalBase);
+const base = git("merge-base", approvalBase ?? "refs/remotes/origin/main", d.head).trim();
+writeFileSync(join(dir, "approval-base"), approvalBase ?? "");
 const paths = { diff: join(dir, "diff.patch"), files: join(dir, "files.txt"), delta: join(dir, "delta.patch") };
 writeFileSync(paths.diff, git("diff", "--no-color", "--no-ext-diff", base, d.head));
 writeFileSync(paths.files, git("diff", "--name-status", "--no-color", base, d.head));

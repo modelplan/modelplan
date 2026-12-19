@@ -3,7 +3,7 @@
 // review from the interactive lanes into Actions. decideSol() picks whether one PR head gets a review, solPolicy() is
 // the maintainers' consult policy text, buildSolPrompt() the whole request, parseAnswer() checks the answer,
 // renderSolComment() writes the PR comment and agreement() compares a shadow verdict with the lane verdict.
-import { DEFAULT_GLM_TIERS, GPT_FALLBACK_MARKER, IMPORTANT, NORMAL, hasRename, needsCompile, eligibleLanes, gptFallbackVerdict, gptLabelled, isShadowLane, isTrusted, ledgerPr, pairLane, prPaths, prReview, reviewerLane, stickyLanes, tierOverride, verdicts, withoutStaleGlm, withoutPreFallbackVerdicts, REVIEW_LANES, SOL_LANES } from "../merge-gates/rules.mjs";
+import { DEFAULT_GLM_TIERS, GPT_FALLBACK_MARKER, IMPORTANT, NORMAL, hasRename, needsCompile, eligibleLanes, gptFallbackVerdict, gptLabelled, isShadowLane, isTrusted, ledgerPr, pairLane, prPaths, prReview, reviewerLane, stickyLanes, tierOverride, verdicts, withoutStaleGlm, withoutPreFallbackVerdicts, REVIEW_LANES, SOL_LANES, scopeApprovalItems } from "../merge-gates/rules.mjs";
 import { verdictLines } from "./brief.mjs";
 import { rulingsSection } from "./rulings.mjs";
 import { GLM_MODEL } from "./providers.mjs";
@@ -91,11 +91,12 @@ export const blockerIds = (body) => [...new Set(String(body).replace(/\r/g, "").
 // (ghsol) is assigned).
 // codex (WP4b): vars.CODEX_REVIEW_MODE is "on"; dispatched: the run is a workflow_dispatch (the owner's, or the Codex fallback's).
 // comments: the PR's raw issue comments (for the CODEX-FALLBACK marker, which only the trusted account's comments carry).
-export function decideSol({ pr, files, items, lane, triggerSha = "", checks = { ci: false, compile: false }, force = false, glmTiers = DEFAULT_GLM_TIERS, codex = false, dispatched = false, comments = [], localScope = null, fallbackHead = "", admittedDataSync = false }) {
+export function decideSol({ pr, files, items, lane, triggerSha = "", checks = { ci: false, compile: false }, force = false, glmTiers = DEFAULT_GLM_TIERS, codex = false, dispatched = false, comments = [], localScope = null, fallbackHead = "", admittedDataSync = false, approvalBase = null }) {
   if (lane !== SOL_LANE && lane !== SOL_SHADOW_LANE) return skip(`unknown lane ${lane}`);
   if (pr.state !== "open") return skip(`PR is ${pr.state}`);
   if (pr.draft) return skip("draft");
-  if (pr.base?.ref !== "main") return skip(`base is ${pr.base?.ref}`);
+  if (pr.base?.ref !== "main" && !approvalBase) return skip(`base is ${pr.base?.ref}`);
+  if (approvalBase && (!SHA.test(approvalBase) || pr.base?.sha !== approvalBase)) return skip("review base unavailable");
   // D395: a fork or stranger's PR is reviewed only on the owner's dispatch (force; the workflow_dispatch job accepts the owner
   // alone), never by an event anybody can start, so nobody outside spends review tokens. Its verdict is advice: the gate leaves
   // such a PR to the coordinator. Nothing from the PR is checked out or run either way (sol-prepare fetches git objects only).
@@ -104,6 +105,7 @@ export function decideSol({ pr, files, items, lane, triggerSha = "", checks = { 
   const head = String(pr.head.sha ?? "").toLowerCase();
   if (!SHA.test(head)) return skip("head is not a full sha");
   if (triggerSha && triggerSha.toLowerCase() !== head) return skip("the trigger was for an older head");
+  items = scopeApprovalItems(items, head, approvalBase);
   const paths = prPaths(files);
   const dispatchedFallback = codex && dispatched && fallbackHead === head;
   const { tier, cls, codexDecided, localOnly, connectorOnly, connectorFallback } = prRoute(pr, files, items, codex, localScope, dispatchedFallback);
@@ -183,7 +185,8 @@ export function decideSol({ pr, files, items, lane, triggerSha = "", checks = { 
     const r = extractRecord(official[i].body);
     if (r) record = { sha: official[i].sha, lane: official[i].lane, text: r };
   }
-  const since = record ? record.sha : official.length ? official[official.length - 1].sha : null;
+  const since = approvalBase ? null : record ? record.sha : official.length ? official[official.length - 1].sha : null;
+  if (approvalBase) record = null;
   // D484-5: the block being replaced is carried into the brief (its findings and Record) and its blocker IDs must each get a
   // disposition in the replacement's Record before a merge (parseAnswer). The scope (`since`) stays that of the earlier heads.
   let replace = null;
@@ -365,8 +368,8 @@ export function validatorProblems(body) {
   const nonblank = ls.map((l, i) => (l.trim() ? i : -1)).filter((i) => i >= 0);
   if (!vlines.length) return [];
   const last = nonblank.at(-1);
-  const m = /^VERDICT: (merge|block) @ ([0-9a-f]{40}) \(([a-z0-9]+)\)$/.exec(ls[last]);
-  if (!m) return [`the last non-blank line must be exactly \`VERDICT: merge|block @ <40-hex head> (<lane>)\` (got: ${ls[last].slice(0, 80)})`];
+  const m = /^VERDICT: (merge|block) @ ([0-9a-f]{40}) \(([a-z0-9]+)\)(?: base ([0-9a-f]{40}))?$/.exec(ls[last]);
+  if (!m) return [`the last non-blank line must be exactly \`VERDICT: merge|block @ <40-hex head> (<lane>) [base <40-hex base>]\` (got: ${ls[last].slice(0, 80)})`];
   if (vlines.length > 1) problems.push("more than one line starts with VERDICT:; only the final line may");
   if (!ls.some((l) => /^Record: [0-9a-f]{7,40}\b/.test(l))) problems.push("no `Record: <reviewed SHA>` block before the verdict (R19)");
   const STARTS = /^\s*(?:\d+[.)]\s*|[-*]\s*)?\**BLOCKER\b/i;
@@ -434,7 +437,7 @@ export function clipKeepingRecord(body, max = MAX_ANSWER_CHARS) {
 
 // answer: parseAnswer() result; mode "full" | "delta"; base: merge base or the earlier reviewed head;
 // agree: agreement() line for shadow runs (optional).
-export function renderSolComment({ answer, head, lane, mode, base, tier, meta = {}, agree = "", gptFallback = false }) {
+export function renderSolComment({ answer, head, lane, mode, base, tier, meta = {}, agree = "", gptFallback = false, approvalBase = null }) {
   if (!answer?.ok) throw new Error("no valid answer: nothing is rendered");
   const kind = mode === "delta" ? `delta review since \`${base}\`` : `complete review against merge base \`${base}\``;
   const glm = lane === GLM_LANE || lane === GLM_SHADOW_LANE;
@@ -451,7 +454,7 @@ export function renderSolComment({ answer, head, lane, mode, base, tier, meta = 
   if (out.some((l) => MARKER.test(l))) throw new Error("rendered comment has a gate marker before the verdict line");
   // macrev2-1254: no counting marker is ever written: a GLM fallback answer is advisory on an IMPORTANT PR (gptFallback is ignored).
   // R19: the VERDICT line is the last line; it is the only line the gate reads.
-  out.push(`VERDICT: ${answer.verdict} @ ${head} (${lane})`);
+  out.push(`VERDICT: ${answer.verdict} @ ${head} (${lane})${approvalBase ? ` base ${approvalBase}` : ""}`);
   const comment = out.join("\n");
   const bad = validatorProblems(comment);
   if (bad.length) throw new Error(`rendered comment fails the verdict format: ${bad[0]}`);
@@ -465,9 +468,11 @@ export function renderSolComment({ answer, head, lane, mode, base, tier, meta = 
 // assigned meanwhile to another reviewer (REVIEWER:) or to the other provider, and in counting mode no other counting
 // verdict may have landed unless the run was forced. posted: the lane the verdict goes out under (postLane), or null for
 // the advisory wait note, which has no lane of its own. Returns null to post, else the reason.
-export function postProblem({ pr, items, head, lane, posted = lane, force = false, tier: preparedTier = 1, cls: preparedCls = null, files = null, glmTiers = DEFAULT_GLM_TIERS, codex = false, localScope = null, admittedDataSync = false }) {
+export function postProblem({ pr, items, head, lane, posted = lane, force = false, tier: preparedTier = 1, cls: preparedCls = null, files = null, glmTiers = DEFAULT_GLM_TIERS, codex = false, localScope = null, admittedDataSync = false, approvalBase = null }) {
   if (pr?.state !== "open") return `PR is ${pr?.state}`;
   if (String(pr.head?.sha ?? "").toLowerCase() !== head) return `head moved to ${pr.head?.sha ?? "?"} after the review of ${head}`;
+  if (approvalBase && (!SHA.test(approvalBase) || pr.base?.sha !== approvalBase)) return "review base moved";
+  items = scopeApprovalItems(items, head, approvalBase);
   // The tier is read again from the fresh feed and files (a trusted REVIEW-TIER while the model ran changes which lanes
   // may decide); the prepared tier is only the fallback when the caller has no file list.
   const route = files ? prRoute(pr, files, items, codex, localScope) : null;

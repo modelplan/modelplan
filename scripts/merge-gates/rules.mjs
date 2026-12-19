@@ -76,8 +76,8 @@ export function isReviewerApp(user) {
 // Lanes the App may speak for: only the workflow reviewer's counting lanes (pr-review-sol.yml posts (ghsol) or (ghglm));
 // interactive lanes and every shadow lane never come through the App.
 export const APP_REVIEW_LANES = Object.freeze(["(ghsol)", "(ghglm)"]);
-// First line of the App's review body (scripts/pr-review/app.mjs writes it): "REVIEWER-APP: merge|block @ <40 hex> (<lane>)".
-export const APP_REVIEW_RE = /^REVIEWER-APP: (merge|block) @ ([0-9a-f]{40}) \(([a-z0-9]+(?:-[a-z0-9]+)*)\)$/;
+// First line of the App's review body (scripts/pr-review/app.mjs writes it): "REVIEWER-APP: merge|block @ <40 hex> (<lane>) [base <40 hex>]".
+export const APP_REVIEW_RE = /^REVIEWER-APP: (merge|block) @ ([0-9a-f]{40}) \(([a-z0-9]+(?:-[a-z0-9]+)*)\)(?: base ([0-9a-f]{40}))?$/;
 // A native review from the App counts as that lane's VERDICT at the reviewed commit only when everything agrees: the
 // review state (APPROVED = merge, CHANGES_REQUESTED = block; COMMENTED, DISMISSED and PENDING never count), the commit the
 // review is bound to (commit_id) and the first body line, which names the same verdict, the same commit and a lane in
@@ -88,7 +88,7 @@ export function appReviewVerdict(r) {
   if (!want || !SHA.test(String(r.commit_id ?? ""))) return null;
   const m = APP_REVIEW_RE.exec(String(r.body ?? "").split("\n")[0].replace(/\r$/, ""));
   if (!m || m[1] !== want || m[2] !== r.commit_id || !APP_REVIEW_LANES.includes(`(${m[3]})`)) return null;
-  return { verdict: want, sha: r.commit_id, lane: `(${m[3]})` };
+  return { verdict: want, sha: r.commit_id, lane: `(${m[3]})`, ...(m[4] && { approvalBase: m[4] }) };
 }
 
 // Comments and reviews as one time-ordered list of {kind, user, body, at}. A review without a
@@ -102,7 +102,7 @@ export function feed(comments = [], reviews = []) {
     ...reviews.filter((r) => r.submitted_at).map((r, i) => {
       const app = isReviewerApp(r.user) ? appReviewVerdict(r) : null;
       return app
-        ? { kind: "review", user: r.user, app: true, body: `VERDICT: ${app.verdict} @ ${app.sha} ${app.lane}`, at: r.submitted_at, i: comments.length + i }
+        ? { kind: "review", user: r.user, app: true, body: `VERDICT: ${app.verdict} @ ${app.sha} ${app.lane}${app.approvalBase ? ` base ${app.approvalBase}` : ""}`, at: r.submitted_at, i: comments.length + i }
         : { kind: "review", user: r.user, body: r.body ?? "", at: r.submitted_at, i: comments.length + i };
     }),
   ];
@@ -110,6 +110,16 @@ export function feed(comments = [], reviews = []) {
 }
 
 const lines = (body) => body.split("\n").map((l) => l.replace(/\r$/, ""));
+
+// Only exact comparison approvals count for a scoped PR. Blocks remain binding.
+export function scopeApprovalItems(items, head, approvalBase) {
+  if (approvalBase == null) return items;
+  return items.map((item) => ({ ...item, body: lines(item.body).filter((line) => {
+    if (!/^VERDICT: merge @ /i.test(line)) return true;
+    const scoped = /^VERDICT: merge @ ([0-9a-f]{40}) \([a-z0-9]+(?:-[a-z0-9]+)*\) base ([0-9a-f]{40})$/i.exec(line);
+    return scoped?.[1].toLowerCase() === head && scoped[2].toLowerCase() === approvalBase;
+  }).join("\n") }));
+}
 
 // ---- Tier (tier.sh) ----
 // 0 docs, assets, CI config only; 1 ordinary code and test-only PRs; 2 seams, credentials, privacy,
@@ -1328,12 +1338,8 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   // Preserve blocking verdicts even if their contribution is no longer current.
   if (approvalBase !== null) {
     if (!SHA.test(approvalBase) || approvalBase !== pr.base.sha) return res(PENDING, "review contribution unavailable");
-    items = items.map((item) => ({ ...item, body: lines(item.body).filter((line) => {
-      if (!/^VERDICT: merge @ /i.test(line)) return true;
-      const scoped = /^VERDICT: merge @ ([0-9a-f]{40}) \([a-z0-9]+(?:-[a-z0-9]+)*\) base ([0-9a-f]{40})$/i.exec(line);
-      return scoped?.[1].toLowerCase() === head && scoped[2].toLowerCase() === approvalBase;
-    }).join("\n") }));
-    if (codex?.state === "pass") codex = { state: "pending", why: "connector review has no reviewed base SHA" };
+    items = scopeApprovalItems(items, head, approvalBase);
+    if (codex?.state === "pass" && codex.approvalBase !== approvalBase) codex = { state: "pending", why: "connector review has no matching reviewed base SHA" };
   }
   // Only the trusted account's own same-repository PRs land; a stranger's or a fork PR waits for the coordinator.
   // Narrow exception: a data-sync PR from the github-actions bot (dataSyncProblem); the gates below still apply.
