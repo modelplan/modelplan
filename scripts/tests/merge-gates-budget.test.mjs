@@ -147,11 +147,12 @@ test("macrev2-1941-2: every ready head gets the first slot across cacheless budg
   assert.equal(orderPrBatch(pulls, { 2: 50, 3: 30, 5: 10, 9: 40 }, hour * 10)[0].number, 5);
 });
 
-test("2338: only recent event evaluations are eligible for coalescing", () => {
+test("2338: only event evaluations younger than five minutes can coalesce", () => {
   const now = 1_000_000;
+  const fiveMinutes = 300_000;
   assert.equal(B.withinEventWindow("workflow_run", now, now), true);
-  assert.equal(B.withinEventWindow("issue_comment", now - B.EVENT_COALESCE_MS + 1, now), true);
-  assert.equal(B.withinEventWindow("workflow_run", now - B.EVENT_COALESCE_MS, now), false);
+  assert.equal(B.withinEventWindow("issue_comment", now - fiveMinutes + 1, now), true);
+  assert.equal(B.withinEventWindow("workflow_run", now - fiveMinutes, now), false);
   assert.equal(B.withinEventWindow("schedule", now, now), false);
   assert.equal(B.withinEventWindow("workflow_dispatch", now, now), false);
   assert.equal(B.withinEventWindow("workflow_run", undefined, now), false);

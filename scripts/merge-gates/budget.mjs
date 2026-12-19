@@ -46,7 +46,7 @@ export const EVENT_RESERVE = 200;
 
 // Event runs can reuse a completed evaluation only while its evidence still matches.
 // The schedule and explicit dispatches always retry, including budget-deferred heads.
-export const EVENT_COALESCE_MS = 3 * 60_000;
+export const EVENT_COALESCE_MS = 5 * 60_000;
 export function withinEventWindow(name, at, now = Date.now()) {
   return (name === "workflow_run" || name === "issue_comment") && Number.isFinite(at)
     && now >= at && now - at < EVENT_COALESCE_MS;

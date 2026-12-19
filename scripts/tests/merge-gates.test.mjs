@@ -1397,7 +1397,7 @@ test("macrev2-1941-2: batches serve missing and oldest PR heads across limited b
   });
 });
 
-test("2338: burst coalesces after the first evaluation, then changed or unreadable evidence evaluates", async () => {
+test("2338: five-minute event reuse yields to changed evidence and deferred work recovers", async () => {
   await gateReplay(async ({ replay, headRun, statuses, requests, conditional, pulls, first, setRefs, intercept, evaluationFile, summary }) => {
     setRefs([]);
     pulls.splice(1);
@@ -1437,14 +1437,26 @@ test("2338: burst coalesces after the first evaluation, then changed or unreadab
     }
     assert.ok(conditional.some((r) => r.path === "/issues/7/comments" && r.matched));
     const saved = JSON.parse(readFileSync(evaluationFile, "utf8"));
-    saved.entries[first].at -= 3 * 60_000;
+    saved.entries[first].at = Date.now() - 4 * 60_000;
+    writeFileSync(evaluationFile, JSON.stringify(saved));
+    assert.match(await batch(), skipped, "an unchanged evaluation four minutes old is still reusable");
+    assert.equal(JSON.parse(readFileSync(evaluationFile, "utf8")).entries[first].at, saved.entries[first].at);
+    saved.entries[first].at -= 60_000;
     writeFileSync(evaluationFile, JSON.stringify(saved));
     assert.doesNotMatch(await batch(), skipped, "expired window evaluates");
     assert.match(readFileSync(summary, "utf8"), /"apiBudget":\{"remaining":5000/);
 
-    checkRuns = [{ id: 10, conclusion: "success" }];
-    assert.doesNotMatch(await batch(), skipped, "changed checks require evaluation");
-    assert.ok(requests.filter((path) => path === "/pulls/7").length >= 2);
+    const requiredCheck = { id: 10, name: "result", status: "completed", conclusion: "success" };
+    for (const [change, checks] of [
+      ["added", [requiredCheck]],
+      ["changed result", [{ ...requiredCheck, conclusion: "failure" }]],
+      ["removed", []],
+    ]) {
+      checkRuns = checks;
+      assert.doesNotMatch(await batch(), skipped, `required check ${change} requires evaluation`);
+      assert.ok(requests.some((path) => path.startsWith("/compare/")), "changed checks trigger a real evaluation");
+      assert.match(await batch(), skipped, "the new check evidence is reusable");
+    }
     comments = [...comments, comment(v("block", first))];
     assert.doesNotMatch(await batch(), skipped, "changed verdict requires evaluation");
     assert.equal(statuses.get(first).state, R.FAILURE);
@@ -1453,16 +1465,21 @@ test("2338: burst coalesces after the first evaluation, then changed or unreadab
     assert.ok(requests.filter((path) => path === "/issues/7/comments").length >= 2);
     failConditional = false;
 
-    comments = [comment(v("merge", first))];
-    deferred = true;
-    const interrupted = await replay(headRun, "workflow_run", undefined, evaluationFile);
-    assert.equal(interrupted.code, 1, interrupted.out);
-    assert.equal(JSON.parse(readFileSync(evaluationFile, "utf8")).entries[first].reads, undefined);
-    deferred = false;
-    const sweep = await replay(headRun, "schedule", undefined, evaluationFile);
-    assert.equal(sweep.code, 0, sweep.out);
-    assert.doesNotMatch(sweep.out, skipped);
-    assert.equal(statuses.get(first).state, R.SUCCESS);
+    for (const [event, verdict, state] of [
+      ["schedule", "merge", R.SUCCESS],
+      ["workflow_dispatch", "block", R.FAILURE],
+    ]) {
+      comments = [comment(v(verdict, first))];
+      deferred = true;
+      const interrupted = await replay(headRun, "workflow_run", undefined, evaluationFile);
+      assert.equal(interrupted.code, 1, interrupted.out);
+      assert.equal(JSON.parse(readFileSync(evaluationFile, "utf8")).entries[first].reads, undefined);
+      deferred = false;
+      const recovered = await replay(headRun, event, { wake: "1" }, evaluationFile);
+      assert.equal(recovered.code, 0, recovered.out);
+      assert.doesNotMatch(recovered.out, skipped);
+      assert.equal(statuses.get(first).state, state, `${event} evaluates the deferred verdict`);
+    }
 
     pulls[0].head.sha = "a".repeat(40);
     assert.doesNotMatch(await batch(), skipped, "a new head cannot use an old entry");
