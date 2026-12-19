@@ -31,6 +31,9 @@ public struct DockQuotaWindowInput: Sendable {
     public var runOutAt: Date?
     /// D544: false for an API account's balance ring, whose card shows the balance row instead of a quota row.
     public var showsCardRow = true
+    /// Where the card lists this window, as the engine ordered it (#2066). `windows` itself may be ordered tightest first
+    /// for the ring and the shared pin. Nil keeps the window's place in `windows`.
+    public var cardOrder: Int?
     public init(id: String, period: DockQuotaPeriod, label: String, remainingPercent: Double?, resetsAt: Date?, durationSeconds: TimeInterval?) {
         self.id=id;self.period=period;self.label=label;self.remainingPercent=remainingPercent
         self.resetsAt=resetsAt;self.durationSeconds=durationSeconds
