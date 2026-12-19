@@ -61,6 +61,47 @@ const marker = (r, kind) => {
 };
 const v = (verdict, sha = H, lane = "macrev") => `Review\n\nVERDICT: ${verdict} @ ${sha}${lane ? ` (${lane})` : ""}`;
 
+test("trusted Mac pin changes wait for coordinator approval", () => {
+  const caller = ".github/workflows/desktop.yml";
+  const pin = (sha) => `    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@${sha}`;
+  const moved = file(caller, { patch: `@@ -1 +1 @@\n-${pin(OLD)}\n+${pin(H)}` });
+  const labelled = pr({ labels: [{ name: "mac-pin-allowed" }] });
+  const approval = (sha, user = ME) => comment(`MAC-PIN-ALLOWED: ${sha}`, user);
+  const verdict = (files, p = pr(), approvals = []) =>
+    evalPr({ files, p, comments: [comment(v("merge", p.head.sha, "macrev2")), ...approvals] });
+  const pending = verdict([moved]);
+  assert.equal(pending.state, R.PENDING);
+  assert.match(pending.why, new RegExp(H));
+  assert.match(pending.why, /ask the coordinator.*mac-pin-allowed/i);
+  assert.equal(verdict([moved], labelled).state, R.PENDING);
+  assert.equal(verdict([moved], pr(), [approval(H)]).state, R.PENDING);
+  assert.equal(verdict([moved], labelled, [approval(H, { ...ME, id: 1 })]).state, R.PENDING);
+  assert.equal(verdict([moved], labelled, [approval(H)]).state, R.SUCCESS);
+  const pushed = { ...labelled, head: { ...labelled.head, sha: OLDER } };
+  const repinned = file(caller, { patch: `@@ -1 +1 @@\n-${pin(OLD)}\n+${pin(OLDER)}` });
+  const stale = verdict([repinned], pushed, [approval(H)]);
+  assert.equal(stale.state, R.PENDING);
+  assert.match(stale.why, new RegExp(OLDER));
+  assert.equal(verdict([repinned], pushed, [approval(OLDER)]).state, R.SUCCESS);
+  assert.equal(verdict([moved], pushed, [approval(H)]).state, R.SUCCESS, "approval follows the workflow SHA");
+  assert.equal(verdict([file(".github/workflows/trusted-mac.yml", { patch: "@@ -1 +1 @@\n-name: Old\n+name: New" })]).state, R.SUCCESS);
+  const removed = file(caller, { patch: `@@ -1 +0,0 @@\n-${pin(OLD)}` });
+  assert.equal(verdict([removed]).state, R.PENDING);
+  assert.equal(verdict([removed], labelled).state, R.SUCCESS);
+  const second = file(".github/workflows/ci.yml", { patch: `@@ -1 +1 @@\n-${pin(OLD)}\n+${pin(OLDER)}` });
+  const both = verdict([moved, second]);
+  assert.equal(both.state, R.PENDING);
+  assert.match(both.why, new RegExp(H));
+  assert.match(both.why, new RegExp(OLDER));
+  const partial = verdict([moved, second], labelled, [approval(H)]);
+  assert.equal(partial.state, R.PENDING);
+  assert.match(partial.why, new RegExp(OLDER));
+  assert.doesNotMatch(partial.why, new RegExp(H));
+  assert.equal(verdict([moved, second], labelled, [approval(H), approval(OLDER)]).state, R.SUCCESS);
+  assert.equal(R.bodyVerdict({}, [file(caller, { patch: `@@ -1 +1 @@\n-${pin(H)}\n+${pin(H)} # unchanged pin` })]).pending, null);
+  assert.match(R.bodyVerdict({}, [moved]).pending, new RegExp(H));
+});
+
 test("trust needs the login and the numeric id; deleted authors and drafts never count", () => {
   assert.ok(R.isTrusted(ME));
   assert.ok(!R.isTrusted({ login: "guanbear", id: 1 }));
