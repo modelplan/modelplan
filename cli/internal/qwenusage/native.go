@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/modelplan/modelplan/cli/internal/localusage"
 	"github.com/modelplan/modelplan/cli/internal/publication"
 	"io"
 	"os"
@@ -49,20 +50,21 @@ type nativeSummary struct {
 	Models map[string]Totals `json:"models"`
 }
 type nativeState struct {
-	ValidationBytes int64                    `json:"validationBytes"`
-	SourceSize      int64                    `json:"sourceSize"`
-	ChangeRef       string                   `json:"changeRef"`
-	CursorStatus    string                   `json:"cursorStatus"`
-	Catchup         bool                     `json:"catchup"`
-	SchemaVersion   int                      `json:"schemaVersion"`
-	Offset          int64                    `json:"offset"`
-	FileRef         string                   `json:"fileRef"`
-	PrefixLength    int64                    `json:"prefixLength"`
-	Prefix          string                   `json:"prefix"`
-	Tail            string                   `json:"tail"`
-	Availability    string                   `json:"availability"`
-	Summaries       map[string]nativeSummary `json:"summaries"`
-	BytesRead       int64                    `json:"bytesRead"`
+	ModelValidationRevision string                   `json:"modelValidationRevision,omitempty"`
+	ValidationBytes         int64                    `json:"validationBytes"`
+	SourceSize              int64                    `json:"sourceSize"`
+	ChangeRef               string                   `json:"changeRef"`
+	CursorStatus            string                   `json:"cursorStatus"`
+	Catchup                 bool                     `json:"catchup"`
+	SchemaVersion           int                      `json:"schemaVersion"`
+	Offset                  int64                    `json:"offset"`
+	FileRef                 string                   `json:"fileRef"`
+	PrefixLength            int64                    `json:"prefixLength"`
+	Prefix                  string                   `json:"prefix"`
+	Tail                    string                   `json:"tail"`
+	Availability            string                   `json:"availability"`
+	Summaries               map[string]nativeSummary `json:"summaries"`
+	BytesRead               int64                    `json:"bytesRead"`
 }
 type nativeGate struct {
 	SchemaVersion int `json:"schemaVersion"`
@@ -205,6 +207,9 @@ func ReadNativeCache(cache string, a NativeAccess, now time.Time) NativeReport {
 	}
 	s := nativeLoad(cache, a)
 	r.Availability = s.Availability
+	if r.Availability == "ok" && s.ModelValidationRevision != localusage.ModelValidationRevision(publication.CachedModelIDs(cache, "qwen")) {
+		r.Availability = "stale"
+	}
 	if r.Availability == "" {
 		r.Availability = "stale"
 	}
@@ -302,6 +307,7 @@ func RefreshNative(ctx context.Context, root, cache string, a NativeAccess, now 
 		return ReadNativeCache(cache, a, now)
 	}
 	published := publication.CachedModelIDs(cache, "qwen")
+	revision := localusage.ModelValidationRevision(published)
 	lockPath := filepath.Join(cache, "observed", "qwen-usage.lock")
 	_ = os.MkdirAll(filepath.Dir(lockPath), 0700)
 	if fi, err := os.Stat(lockPath); err == nil && time.Since(fi.ModTime()) > time.Minute {
@@ -358,14 +364,14 @@ func RefreshNative(ctx context.Context, root, cache string, a NativeAccess, now 
 		}
 		if ref == "" || change == "" {
 			s.Availability = "not_supported_yet"
-		} else if ref == s.FileRef && change == s.ChangeRef && fi.Size() == s.SourceSize && !s.Catchup {
+		} else if revision == s.ModelValidationRevision && ref == s.FileRef && change == s.ChangeRef && fi.Size() == s.SourceSize && !s.Catchup {
 			// A complete unchanged generation needs no source content reads.
 			s.Availability = s.CursorStatus
 			if s.Availability == "" {
 				s.Availability = "stale"
 			}
 		} else {
-			if s.ChangeRef == "" || s.FileRef != ref || fi.Size() < s.Offset || (change != s.ChangeRef && fi.Size() <= s.SourceSize) || validate(0, s.PrefixLength) != s.Prefix || validate(max(0, s.Offset-1024), min(s.Offset, 1024)) != s.Tail {
+			if revision != s.ModelValidationRevision || s.ChangeRef == "" || s.FileRef != ref || fi.Size() < s.Offset || (change != s.ChangeRef && fi.Size() <= s.SourceSize) || validate(0, s.PrefixLength) != s.Prefix || validate(max(0, s.Offset-1024), min(s.Offset, 1024)) != s.Tail {
 				s.Offset = 0
 				s.PrefixLength = 0
 				s.Prefix = ""
@@ -419,6 +425,7 @@ func RefreshNative(ctx context.Context, root, cache string, a NativeAccess, now 
 			s.Tail = validate(max(0, s.Offset-1024), min(s.Offset, 1024))
 			s.SourceSize = fi.Size()
 			s.ChangeRef = change
+			s.ModelValidationRevision = revision
 			s.CursorStatus = s.Availability
 			s.Catchup = s.BytesRead >= 4<<20 && s.Offset < fi.Size()
 		}

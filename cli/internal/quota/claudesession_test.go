@@ -3,6 +3,7 @@ package quota
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/detect"
 	"github.com/modelplan/modelplan/cli/internal/keychain"
 	"github.com/modelplan/modelplan/cli/internal/localusage"
+	"github.com/modelplan/modelplan/cli/internal/store"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -959,5 +961,61 @@ func TestClaudeSessionOwnNewerStatusLineReadingWins(t *testing.T) {
 		if h := apply(c.at, c.line, c.projected); h.Effort != "high" {
 			t.Fatalf("%+v: status line replaced the projection: %+v", c, h)
 		}
+	}
+}
+
+func installModelPublication(t *testing.T, cache string) {
+	t.Helper()
+	t.Setenv("MODELPLAN_CACHE", cache)
+	st, err := store.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := os.ReadFile("../publication/testdata/b8-owner-62/client.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := os.ReadFile("../publication/testdata/b8-owner-62/manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash := func(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
+	const id = "6d6f937184321db6707eb88d"
+	if err := st.PutObject(hash(client), client); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutManifest(id, manifest); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveState(store.State{PublicationID: id, ManifestHash: hash(manifest), Component: "client", ComponentHash: hash(client)}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestClaudeSessionProjectionPublicationReplay(t *testing.T) {
+	a := sessionAccess(t)
+	root, cache := t.TempDir(), t.TempDir()
+	const model = "auto:google:0bb591b009df2469"
+	batch := sessionBatch("session-main", "cli", claudeSessionNow.Add(-time.Minute), model)
+	writeClaudeSession(t, filepath.Join(root, "projects", "project", "session-main.jsonl"), batch.Records...)
+	ctx := context.Background()
+	RefreshClaudeSessions(ctx, root, cache, a, claudeSessionNow)
+	if got := sessionSelected(t, cache, a, "session-main", claudeSessionNow); got.Model != "" {
+		t.Fatal(got)
+	}
+	installModelPublication(t, cache)
+	if _, r := ReadClaudeSessions(cache, a, "session-main", claudeSessionNow); r.Availability == "ok" {
+		t.Fatal(r)
+	}
+	next := claudeSessionNow.Add(time.Minute)
+	r := RefreshClaudeSessions(ctx, root, cache, a, next)
+	if !r.Complete || r.BytesRead == 0 {
+		t.Fatal(r)
+	}
+	if got := sessionSelected(t, cache, a, "session-main", next); got.Model != model {
+		t.Fatal(got)
+	}
+	if r := RefreshClaudeSessions(ctx, root, cache, a, next.Add(time.Minute)); r.BytesRead != 0 {
+		t.Fatal(r)
 	}
 }

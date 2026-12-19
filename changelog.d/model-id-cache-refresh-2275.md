@@ -1,0 +1,1 @@
+Claude session projections, OpenCode V2 usage and Qwen native usage now refresh their cached source records when published model IDs change, recovering previously unrecognized models and incomplete usage totals.

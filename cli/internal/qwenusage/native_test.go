@@ -3,8 +3,10 @@ package qwenusage
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"github.com/modelplan/modelplan/cli/internal/store"
 	"os"
 	"path/filepath"
 	"strings"
@@ -273,5 +275,52 @@ func TestQwenSameSizeMiddleRewriteCannotStayCurrent(t *testing.T) {
 	r = RefreshNative(context.Background(), root, cache, a, now.Add(5*time.Minute))
 	if r.Availability != "ok" || len(r.Rows) != 1 || *r.Rows[0].TotalTokens != 310 || r.BytesRead == 0 {
 		t.Fatal("middle rewrite served stale totals as current", r)
+	}
+}
+
+func installModelPublication(t *testing.T, cache string) {
+	t.Helper()
+	t.Setenv("MODELPLAN_CACHE", cache)
+	st, err := store.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := os.ReadFile("../publication/testdata/b8-owner-62/client.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := os.ReadFile("../publication/testdata/b8-owner-62/manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash := func(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
+	const id = "6d6f937184321db6707eb88d"
+	if err := st.PutObject(hash(client), client); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutManifest(id, manifest); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveState(store.State{PublicationID: id, ManifestHash: hash(manifest), Component: "client", ComponentHash: hash(client)}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestQwenNativePublicationReplay(t *testing.T) {
+	a := qwenNativeAccess(t)
+	root, cache := t.TempDir(), t.TempDir()
+	const model = "auto:google:0bb591b009df2469"
+	put(t, filepath.Join(root, "usage_record.jsonl"), []byte(qwenSummary("one", "qwen-model", 10, now)+qwenSummary("two", model, 15, now)))
+	ctx := context.Background()
+	if r := RefreshNative(ctx, root, cache, a, now); r.Availability != "partial" || len(r.Rows) != 1 {
+		t.Fatal(r)
+	}
+	installModelPublication(t, cache)
+	r := RefreshNative(ctx, root, cache, a, now.Add(time.Hour))
+	if r.Availability != "ok" || len(r.Rows) != 2 || r.Rows[0].Model != model || *r.Rows[0].TotalTokens != 15 || *r.Rows[1].TotalTokens != 10 {
+		t.Fatal(r)
+	}
+	if r := RefreshNative(ctx, root, cache, a, now.Add(2*time.Hour)); r.BytesRead != 0 || len(r.Rows) != 2 {
+		t.Fatal(r)
 	}
 }
