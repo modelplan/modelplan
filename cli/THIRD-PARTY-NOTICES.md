@@ -557,7 +557,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-## CodexBar 0.83.0
+## CodexBar 0.87.0
 
 Licence: `MIT`.
 
@@ -565,7 +565,7 @@ Copyright (c) 2026 Peter Steinberger
 
 Used in: Pinned optional CodexBar compatibility helper (downloaded on consented use); Native Go provider adaptations, with original source revisions retained in the ported files; Reader cause and sign-in command parity and Gemini token refresh behaviour (D232), independent implementations citing CodexBar main 7447bc77c2497323d9c41e40164ce705533493c8.
 
-Source: https://github.com/steipete/CodexBar/releases/tag/v0.83.0
+Source: https://github.com/steipete/CodexBar/releases/tag/v0.87.0
 
 ### LICENSE
 
