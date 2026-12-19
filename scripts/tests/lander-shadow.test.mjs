@@ -10,9 +10,9 @@ const before = 'd'.repeat(40);
 const repo = 'modelplan/modelplan';
 const gate = { context: 'modelplan-gates', state: 'success', creator: { login: 'modelplan-gates[bot]', id: 364911924 } };
 const gateContext = { __typename: 'StatusContext', context: 'modelplan-gates', state: 'SUCCESS' };
-const pr = { number: 1907, state: 'OPEN', isDraft: false, baseRefName: 'main', headRefOid: head, headRepository: { nameWithOwner: repo }, author: { login: 'guanbear', databaseId: 11829005 }, labels: { nodes: [] }, commits: { nodes: [{ commit: { oid: head, committedDate: '2026-12-18T00:00:00Z', statusCheckRollup: { contexts: { nodes: [gateContext], pageInfo: { hasNextPage: false } } } } }] } };
-const ctx = { repo, required: ['modelplan-gates'], statuses: [gate], mainRed: false, releaseFreeze: false, higherPriority: false, fixFirst: false, failures: [] };
-const withLabel = name => ({ ...pr, labels: { nodes: [{ name }] } });
+const pr = { number: 1907, state: 'OPEN', isDraft: false, mergeStateStatus: 'CLEAN', baseRefName: 'main', headRefOid: head, headRepository: { nameWithOwner: repo }, author: { login: 'guanbear', databaseId: 11829005 }, labels: { nodes: [{ name: "priority:P1" }] }, commits: { nodes: [{ commit: { oid: head, committedDate: '2026-12-18T00:00:00Z', statusCheckRollup: { contexts: { nodes: [gateContext], pageInfo: { hasNextPage: false } } } } }] } };
+const ctx = { repo, required: ['modelplan-gates'], statuses: [gate], mainRed: false, releaseFreeze: false, higherPriority: false, higherWaiting: false, fixFirst: false, failures: [] };
+const withLabel = name => ({ ...pr, labels: { nodes: [{ name: "priority:P1" }, { name }] } });
 const mainPush = {
   head_sha: mainSha, head_branch: 'main', head_repository: { full_name: repo }, event: 'push',
   status: 'completed', conclusion: 'success',
@@ -70,9 +70,10 @@ test('report deduplicates heads and exposes differences and incomplete samples',
   assert.equal(report([legacyDraft]).unknownDraftState, 0);
 });
 
-async function sweep({ runs = greenRuns, files = [], nodes = [pr], fresh = candidate => candidate, rollupPages = {} } = {}) {
+async function sweep({ runs = greenRuns, files = [], nodes = [pr], fresh = candidate => candidate, rollupPages = {}, trainJobs = [], releaseFreeze = "" } = {}) {
   const rollupReads = [];
   const statusReads = [];
+  const listQueries = [];
   const gh = {
     get: async path => {
       if (path === '/rules/branches/main') return [{ type: 'required_status_checks', parameters: { required_status_checks: [{ context: 'modelplan-gates' }] } }];
@@ -85,6 +86,7 @@ async function sweep({ runs = greenRuns, files = [], nodes = [pr], fresh = candi
       statusReads.push(path);
       return { complete: true, items: [gate] };
     },
+    runJobs: async () => trainJobs,
     graphql: async (query, vars) => {
       assert.match(query, /^query\b/, 'no mutation is allowed');
       if (query.includes('object(oid:')) {
@@ -93,6 +95,7 @@ async function sweep({ runs = greenRuns, files = [], nodes = [pr], fresh = candi
         return { repository: { object: { oid: vars.head, statusCheckRollup: { contexts: rollupPages[vars.after] } } } };
       }
       if (query.includes('pullRequests(')) {
+        listQueries.push(query);
         return { repository: { pullRequests: { nodes, pageInfo: { hasNextPage: false } } } };
       }
       return { repository: { pullRequest: fresh(nodes.find(p => p.number === vars.number)) } };
@@ -103,8 +106,8 @@ async function sweep({ runs = greenRuns, files = [], nodes = [pr], fresh = candi
     assert.equal(sha, mainSha);
     return readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
   };
-  const rows = await runShadow({ GITHUB_REPOSITORY: repo }, { gh, readWorkflow, out: l => lines.push(l) });
-  return { rows, lines, rollupReads, statusReads };
+  const rows = await runShadow({ GITHUB_REPOSITORY: repo, RELEASE_FREEZE: releaseFreeze }, { gh, readWorkflow, out: l => lines.push(l) });
+  return { rows, lines, rollupReads, statusReads, listQueries };
 }
 
 test('shadow sweep reads the full rollup once for a head shared by two PRs', async () => {
@@ -134,6 +137,55 @@ test('shadow sweep uses reads only and skips a head changed during collection', 
   assert.equal(JSON.parse(lines[0].slice('LANDER_SHADOW '.length)).head, head);
 });
 
+test('shadow compares every open non-draft PR and reports waits-for-higher-priority in both directions', async () => {
+  const held = { ...pr, number: 1908, labels: { nodes: [{ name: 'priority:P2' }] }, autoMergeRequest: {} };
+  const p3 = { ...held, number: 1909, labels: { nodes: [{ name: 'priority:P3' }] }, autoMergeRequest: null };
+  const otherBase = { ...pr, number: 1910, baseRefName: 'release' };
+  const { rows, listQueries } = await sweep({ nodes: [pr, held, p3, otherBase] });
+  assert.doesNotMatch(listQueries[0], /pullRequests\([^)]*baseRefName:/);
+  assert.equal(rows.length, 4);
+  assert.equal(rows[1].reason, 'armed but waits-for-higher-priority');
+  assert.equal(rows[2].reason, 'waits-for-higher-priority');
+  assert.equal(rows[3].reason, 'base is release');
+  assert.deepEqual(report(rows).mismatchDirections, {
+    'shadow-allows/current-blocks': 1,
+    'shadow-blocks/current-allows': 1,
+  });
+});
+
+test('shadow arms both CLEAN P2 and P3 when no higher PR waits and reports freeze', async () => {
+  const p2 = { ...pr, number: 1908, labels: { nodes: [{ name: 'priority:P2' }] } };
+  const p3 = { ...pr, number: 1909, labels: { nodes: [{ name: 'priority:P3' }] } };
+  const { rows } = await sweep({ nodes: [p2, p3, { ...pr, isInMergeQueue: true }] });
+  assert.deepEqual(rows.map(row => row.decision), ['arm', 'arm', 'arm']);
+  const { rows: waiting } = await sweep({ nodes: [p2, p3, { ...pr, autoMergeRequest: {} }] });
+  assert.deepEqual(waiting.slice(0, 2).map(row => row.reason), ['waits-for-higher-priority', 'waits-for-higher-priority']);
+  const { rows: frozen } = await sweep({ nodes: [p2, p3], releaseFreeze: 'on' });
+  assert.deepEqual(frozen.map(row => [row.decision, row.reason]), [['none', 'freeze'], ['none', 'freeze']]);
+});
+
+test('shadow counts a P1 as waiting when its admission decision is arm', async () => {
+  const p2 = { ...pr, number: 1908, labels: { nodes: [{ name: 'priority:P2' }] } };
+  const p3 = { ...pr, number: 1909, labels: { nodes: [{ name: 'priority:P3' }] } };
+  const failedHead = 'c'.repeat(40);
+  const failedCommit = { ...pr.commits.nodes[0].commit, oid: failedHead, statusCheckRollup: {
+    contexts: { nodes: [{ ...gateContext, state: 'FAILURE' }], pageInfo: { hasNextPage: false } },
+  } };
+  const { rows } = await sweep({ nodes: [p2, p3, { ...pr, mergeStateStatus: 'BEHIND' }] });
+  assert.deepEqual(rows.map(row => row.decision), ['none', 'none', 'arm']);
+  assert.deepEqual(rows.slice(0, 2).map(row => row.reason), ['waits-for-higher-priority', 'waits-for-higher-priority']);
+  const { rows: clean } = await sweep({ nodes: [pr] });
+  assert.equal(clean[0].decision, 'arm');
+  for (const higher of [
+    { ...pr, headRefOid: failedHead, commits: { nodes: [{ commit: failedCommit }] } },
+    { ...pr, isDraft: true },
+    withLabel('hold'),
+  ]) {
+    const { rows: blocked } = await sweep({ nodes: [p2, p3, higher] });
+    assert.deepEqual(blocked.map(row => row.decision), ['arm', 'arm', 'none']);
+  }
+});
+
 test('main needs successful exact push runs for every applicable queue workflow', async () => {
   const path = '.github/workflows/repo-checks.yml';
   const runs = greenRuns.filter(run => run.path !== path);
@@ -155,16 +207,50 @@ test('main accepts a skipped standalone macOS push covered by the train', async 
   const path = '.github/workflows/macos-distribution.yml';
   const skip = { ...mainPush, path, id: 99, conclusion: 'skipped' };
   const train = { ...mainPush, path: '.github/workflows/train.yml', id: 100, conclusion: 'failure' };
-  for (const [evidence, expected] of [
+  const job = { name: 'hosted-macos-distribution / neutral-build', started_at: '2026-12-19T07:00:00Z', runner_name: 'GitHub Actions 1', status: 'completed', conclusion: 'failure' };
+  for (const [evidence, expected, trainJobs = [job]] of [
     [[skip, train], 'arm'],
+    [[skip, { ...train, conclusion: 'cancelled' }], 'arm', [{ ...job, conclusion: 'cancelled' }]],
+    [[skip, train], 'none', [{ ...job, name: 'plan' }]],
     [[skip], 'none'],
     [[skip, { ...train, conclusion: 'skipped' }], 'none'],
     [[{ ...skip, path: '.github/workflows/desktop.yml' }, train], 'none'],
     [[{ ...skip, path: '.github/workflows/repo-checks.yml' }, train], 'none'],
     [[{ ...skip, conclusion: 'failure' }, train], 'none'],
   ]) {
-    const { rows: [row] } = await sweep({ runs: [...greenRuns, ...evidence] });
+    const { rows: [row] } = await sweep({ runs: [...greenRuns, ...evidence], trainJobs });
     assert.equal(row.decision, expected, evidence.map(run => `${run.path} ${run.conclusion}`).join(', '));
+  }
+});
+
+test('cancelled train before the covering job starts is not coverage', async () => {
+  const skip = { ...mainPush, path: '.github/workflows/macos-distribution.yml', id: 99, conclusion: 'skipped' };
+  const train = { ...mainPush, path: '.github/workflows/train.yml', id: 100, conclusion: 'cancelled' };
+  const job = { name: 'hosted-macos-distribution / neutral-build', started_at: '2026-12-19T07:00:00Z', runner_name: '', status: 'completed', conclusion: 'cancelled' };
+  for (const trainJobs of [[], [job]]) {
+    const { rows: [row] } = await sweep({ runs: [...greenRuns, skip, train], trainJobs });
+    assert.equal(row.decision, 'none');
+    assert.equal(row.reason, 'main red or unknown main state');
+  }
+});
+
+test('a skipped U14 push needs its own started step in the shared macOS train job', async () => {
+  const skip = { ...mainPush, path: '.github/workflows/u14-macos.yml', id: 99, conclusion: 'skipped' };
+  const train = { ...mainPush, path: '.github/workflows/train.yml', id: 100, conclusion: 'cancelled' };
+  const covering = { name: 'u14-macos-skeleton', started_at: '2026-12-19T07:01:00Z', status: 'completed', conclusion: 'success' };
+  const unrelated = { ...covering, name: 'u10-candidate' };
+  const shared = { name: 'hosted-mac-evidence', started_at: '2026-12-19T07:00:00Z', runner_name: 'GitHub Actions 1', status: 'completed', conclusion: 'cancelled' };
+  for (const [job, expected, scenario] of [
+    [{ ...shared, steps: [unrelated, covering] }, 'arm', 'covering step ran'],
+    [{ ...shared, name: 'hosted-u14-macos / macos-skeleton' }, 'arm', 'legacy reusable job ran'],
+    [{ ...shared, steps: [unrelated] }, 'none', 'only an unrelated step ran'],
+    [{ ...shared, steps: [{ ...covering, conclusion: 'skipped' }] }, 'none', 'covering step skipped'],
+    [{ ...shared, steps: [{ ...covering, started_at: null, conclusion: 'cancelled' }] }, 'none', 'covering step never started'],
+    [{ ...shared, runner_name: '', steps: [covering] }, 'none', 'shared job never got a runner'],
+  ]) {
+    const { rows: [row] } = await sweep({ runs: [...greenRuns, skip, train], trainJobs: [job] });
+    assert.equal(row.decision, expected, scenario);
+    if (expected === 'none') assert.equal(row.reason, 'main red or unknown main state', scenario);
   }
 });
 

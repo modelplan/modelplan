@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Read-only admission proposal. The active lander's mutation path is deliberately independent.
-import { decide, parseSwitch, requiredChecks } from './decide.mjs';
-import { completeRollup, errorCode, LIST } from './arm.mjs';
+import { decide, parseSwitch, priority, releaseFrozen, requiredChecks } from './decide.mjs';
+import { completeRollup, errorCode, LIST as MAIN_LIST } from './arm.mjs';
 import { FINAL_JOB, producerSpec } from '../ci-ok/judge.mjs';
 import { client } from '../merge-gates/github.mjs';
 import { QUEUE_WORKFLOWS, queuePrOf, TRUSTED } from '../merge-gates/rules.mjs';
@@ -11,11 +11,12 @@ import { readFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const SHA = /^[0-9a-f]{40}$/;
+// The active lander queries main only; comparison also includes other open PRs.
+const LIST = MAIN_LIST.replace('baseRefName: "main", ', '');
 const OBSERVE = `query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) {
   pullRequest(number: $number) { headRefOid state isInMergeQueue autoMergeRequest { enabledAt } } } }`;
 const labels = pr => (pr.labels?.nodes ?? []).map(l => l.name);
 const fix = pr => labels(pr).includes('queue-unblock');
-const priority = pr => fix(pr) ? -1 : Math.min(4, ...labels(pr).map(l => /^priority:P[0-3]$/.test(l) ? Number(l.at(-1)) : 4));
 const safe = v => String(v ?? '').replace(/[^\w .,:/@#=()\[\]-]/g, '?').slice(0, 200);
 const gateGreen = statuses => {
   // REST status history is newest first. Never fall back to an older success or to another publisher.
@@ -53,8 +54,10 @@ export function admission(pr, ctx) {
   if (ctx.releaseFreeze !== false) return block('release freeze or unknown freeze state');
   if (labels(pr).includes('overlap')) return block('overlap label');
   if (ctx.mainRed !== false && !fix(pr)) return block('main red or unknown main state');
-  if (ctx.fixFirst !== false && !fix(pr)) return block('queue-unblock first');
-  if (ctx.higherPriority !== false) return block('higher priority eligible head first');
+  if (priority(pr) <= 1) {
+    if (ctx.fixFirst !== false && !fix(pr)) return block('queue-unblock first');
+    if (ctx.higherPriority !== false) return block('higher priority eligible head first');
+  }
   return base;
 }
 
@@ -154,8 +157,7 @@ export async function runShadow(env, { gh = client({ token: env.GITHUB_TOKEN, re
   const mainSha = main.commit.sha;
   // Main push failures are a stop; train-red and post-merge-red issues are advisory under their own contracts.
   const mainRed = !SHA.test(mainSha) || await mainPushRed(gh, repo, mainSha, readWorkflow);
-  const freeze = String(env.RELEASE_FREEZE ?? '');
-  const releaseFreeze = !['', 'off', 'false'].includes(freeze);
+  const releaseFreeze = releaseFrozen(env.RELEASE_FREEZE);
   const headEvidence = new Map();
   const candidates = [];
   for (const pr of prs) {
@@ -173,16 +175,17 @@ export async function runShadow(env, { gh = client({ token: env.GITHUB_TOKEN, re
       candidate = { ...pr, commits: { nodes: [{ commit: { ...commit, statusCheckRollup } }] } };
     }
     const evidence = await queueEvidence(gh, candidate, repo);
-    const ctx = { repo, required, statuses: headEvidence.get(head)?.statuses, failures: evidence.failures, mainRed, releaseFreeze, higherPriority: false, fixFirst: false };
+    const ctx = { repo, required, statuses: headEvidence.get(head)?.statuses, failures: evidence.failures, mainRed, releaseFreeze, higherPriority: false, higherWaiting: false, fixFirst: false };
     candidates.push({ pr: evidence.pr, ctx, initial: admission(evidence.pr, ctx) });
   }
   const eligible = candidates.filter(c => c.initial.action === 'arm' && !c.pr.isInMergeQueue && !c.pr.autoMergeRequest);
   const fixFirst = eligible.some(c => fix(c.pr));
+  const higherWaiting = candidates.some(c => priority(c.pr) <= 1 && c.initial.action === 'arm' && !c.pr.isInMergeQueue);
   const at = new Date().toISOString();
   const records = [];
   for (const { pr, ctx } of candidates) {
     const higherPriority = eligible.some(c => priority(c.pr) < priority(pr));
-    const d = admission(pr, { ...ctx, higherPriority, fixFirst });
+    const d = admission(pr, { ...ctx, higherPriority, higherWaiting, fixFirst });
     const fresh = (await gh.graphql(OBSERVE, { ...vars, number: pr.number })).repository.pullRequest;
     // A moved head cannot be compared to the preceding decision. A later sweep will evaluate it.
     if (!fresh || fresh.headRefOid !== pr.headRefOid || fresh.state !== 'OPEN') continue;

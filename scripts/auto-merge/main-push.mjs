@@ -2,6 +2,7 @@
 import { execFileSync } from 'node:child_process';
 import { ciState, QUEUE_WORKFLOWS, SUCCESS } from '../merge-gates/rules.mjs';
 import { HOSTED_MAC_LEGS, legSkip } from '../merge-gates/hosted.mjs';
+import { SHARED_MAC_LEGS, stem } from '../train/shared-mac.mjs';
 import { parseWorkflowYaml } from '../workflow-policy.mjs';
 
 const SHADOW_WORKFLOW = '.github/workflows/lander-shadow.yml';
@@ -36,9 +37,24 @@ function readWorkflowAt(sha, path) {
   return execFileSync('git', ['show', `${sha}:${path}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
 }
 
-function trainCoversPush(path, sha, readWorkflow) {
+function coveringLegStarted(leg, trainJobs) {
+  // The jobs API can report started_at even for jobs cancelled while waiting for a runner.
+  const started = job => job.runner_name && Number.isFinite(Date.parse(job.started_at)) && job.conclusion !== 'skipped';
+  const workflow = stem(leg.workflow);
+  const shared = SHARED_MAC_LEGS[`${workflow}:${leg.key}`];
+  const sharedJob = shared && trainJobs.find(job => job.name === shared.job);
+  if (sharedJob) {
+    return started(sharedJob) && sharedJob.steps?.some(step => step.name === shared.step &&
+      (step.status === 'in_progress' || step.status === 'completed') && step.conclusion !== 'skipped' &&
+      Date.parse(step.started_at) >= Date.parse(sharedJob.started_at));
+  }
+  const caller = `hosted-${workflow} / `;
+  return trainJobs.some(job => job.name?.startsWith(caller) && leg.name.test(job.name.slice(caller.length)) && started(job));
+}
+
+function trainCoversPush(path, sha, readWorkflow, trainJobs) {
   const legs = HOSTED_MAC_LEGS.filter(leg => leg.workflow === path && !leg.keepsPush);
-  if (!legs.length) return false;
+  if (!legs.length || !legs.every(leg => coveringLegStarted(leg, trainJobs))) return false;
   try {
     const jobs = parseWorkflowYaml(readWorkflow(sha, path)).doc?.jobs ?? {};
     return legs.every(leg => Object.hasOwn(jobs, leg.key)) && Object.entries(jobs).every(([key, job]) => {
@@ -62,14 +78,19 @@ export async function mainPushRed(gh, repo, sha, readWorkflow = readWorkflowAt) 
     .sort((a, b) => a.id - b.id);
   const latest = new Map(runs.map(run => [run.path, run]));
   const train = latest.get(TRAIN_WORKFLOW);
+  let trainJobs;
   const missing = [];
   let red = false;
   for (const path of QUEUE_WORKFLOWS) {
     const run = latest.get(path);
     if (!run) missing.push(path);
     else if (run.status !== 'completed' || run.conclusion !== 'success') {
-      if (!(train && train.conclusion !== 'skipped' && run.conclusion === 'skipped' &&
-        trainCoversPush(path, sha, readWorkflow) && ciState([run], [], { required: [path] }).state === SUCCESS)) red = true;
+      if (!train || train.conclusion === 'skipped' || run.conclusion !== 'skipped') {
+        red = true;
+        continue;
+      }
+      trainJobs ??= await gh.runJobs(train);
+      if (!(trainCoversPush(path, sha, readWorkflow, trainJobs) && ciState([run], [], { required: [path] }).state === SUCCESS)) red = true;
     }
   }
   if (!missing.length) return red;
