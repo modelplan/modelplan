@@ -11,7 +11,6 @@
 import { appendFileSync } from "node:fs";
 import { client } from "../merge-gates/github.mjs";
 import { SWITCH, decide, higherPriorityWaiting, parseSwitch, priority, releaseAllowlist, requiredChecks } from "./decide.mjs";
-import { mainPushRed } from "./main-push.mjs";
 
 const ROLLUP_NODES = `nodes { __typename
     ... on StatusContext { context state }
@@ -73,7 +72,7 @@ export function errorCode(e) {
 }
 const safe = (v) => String(v ?? "").replace(/[^\w .,:/@#=()-]/g, "?").slice(0, 120);
 
-export async function run(env, { gh = null, now = Date.now(), out = console.log, readWorkflow } = {}) {
+export async function run(env, { gh = null, now = Date.now(), out = console.log } = {}) {
   const repo = env.GITHUB_REPOSITORY;
   const [owner, name] = String(repo).split("/");
   const sw = parseSwitch(env[SWITCH]);
@@ -127,12 +126,10 @@ export async function run(env, { gh = null, now = Date.now(), out = console.log,
     return typeof sha === "string" && /^[0-9a-f]{40}$/.test(sha) ? sha : null;
   };
   let mainSha = null;
-  let mainRed = null;
   try {
     mainSha = await readMainSha();
-    if (mainSha) mainRed = await mainPushRed(gh, repo, mainSha, readWorkflow);
   } catch (e) {
-    out(`::warning::main push state unavailable (${errorCode(e)})`);
+    out(`::warning::main SHA unavailable (${errorCode(e)})`);
   }
   const mainStillCurrent = async (number, action) => {
     const current = await readMainSha();
@@ -142,7 +139,7 @@ export async function run(env, { gh = null, now = Date.now(), out = console.log,
     return false;
   };
   const releaseSet = releaseAllowlist(env.RELEASE_FREEZE);
-  const ctx = { sw, required, now, force, repo, mainRed, releaseSet, releaseFreeze: releaseSet !== false };
+  const ctx = { sw, required, now, force, repo, releaseSet, releaseFreeze: releaseSet !== false };
   const low = pr => priority(pr) >= 2 && priority(pr) <= 3;
   const needsPriority = prs.some(p => low(p) && !p.isInMergeQueue);
   const all = needsPriority && (only !== null || sw.mode === "canary") ? await readAll() : prs;

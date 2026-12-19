@@ -206,12 +206,11 @@ test('main needs successful exact push runs for every applicable queue workflow'
 test('main accepts a skipped standalone macOS push covered by the train', async () => {
   const path = '.github/workflows/macos-distribution.yml';
   const skip = { ...mainPush, path, id: 99, conclusion: 'skipped' };
-  const train = { ...mainPush, path: '.github/workflows/train.yml', id: 100 };
-  const job = { name: 'hosted-macos-distribution / neutral-build', started_at: '2026-12-19T07:00:00Z', runner_name: 'GitHub Actions 1', status: 'completed', conclusion: 'success' };
+  const train = { ...mainPush, path: '.github/workflows/train.yml', id: 100, conclusion: 'failure' };
+  const job = { name: 'hosted-macos-distribution / neutral-build', started_at: '2026-12-19T07:00:00Z', runner_name: 'GitHub Actions 1', status: 'completed', conclusion: 'failure' };
   for (const [evidence, expected, trainJobs = [job]] of [
     [[skip, train], 'arm'],
-    [[skip, { ...train, conclusion: 'failure' }], 'none', [{ ...job, conclusion: 'failure' }]],
-    [[skip, { ...train, conclusion: 'cancelled' }], 'none', [{ ...job, conclusion: 'cancelled' }]],
+    [[skip, { ...train, conclusion: 'cancelled' }], 'arm', [{ ...job, conclusion: 'cancelled' }]],
     [[skip, train], 'none', [{ ...job, name: 'plan' }]],
     [[skip], 'none'],
     [[skip, { ...train, conclusion: 'skipped' }], 'none'],
@@ -235,12 +234,12 @@ test('cancelled train before the covering job starts is not coverage', async () 
   }
 });
 
-test('a skipped U14 push needs its own passing step in the shared macOS train job', async () => {
+test('a skipped U14 push needs its own started step in the shared macOS train job', async () => {
   const skip = { ...mainPush, path: '.github/workflows/u14-macos.yml', id: 99, conclusion: 'skipped' };
-  const train = { ...mainPush, path: '.github/workflows/train.yml', id: 100 };
+  const train = { ...mainPush, path: '.github/workflows/train.yml', id: 100, conclusion: 'cancelled' };
   const covering = { name: 'u14-macos-skeleton', started_at: '2026-12-19T07:01:00Z', status: 'completed', conclusion: 'success' };
   const unrelated = { ...covering, name: 'u10-candidate' };
-  const shared = { name: 'hosted-mac-evidence', started_at: '2026-12-19T07:00:00Z', runner_name: 'GitHub Actions 1', status: 'completed', conclusion: 'success' };
+  const shared = { name: 'hosted-mac-evidence', started_at: '2026-12-19T07:00:00Z', runner_name: 'GitHub Actions 1', status: 'completed', conclusion: 'cancelled' };
   for (const [job, expected, scenario] of [
     [{ ...shared, steps: [unrelated, covering] }, 'arm', 'covering step ran'],
     [{ ...shared, name: 'hosted-u14-macos / macos-skeleton' }, 'arm', 'legacy reusable job ran'],

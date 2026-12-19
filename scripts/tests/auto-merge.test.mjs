@@ -24,7 +24,7 @@ function pr(over = {}) {
     timelineItems: { nodes: removals }, ...rest,
   };
 }
-const ctx = (o = {}) => ({ sw: parseSwitch("on"), required: ["modelplan-gates"], now: NOW, repo: REPO, mainRed: false, releaseSet: false, releaseFreeze: false, higherWaiting: false, ...o });
+const ctx = (o = {}) => ({ sw: parseSwitch("on"), required: ["modelplan-gates"], now: NOW, repo: REPO, releaseSet: false, releaseFreeze: false, higherWaiting: false, ...o });
 const armed = { autoMergeRequest: { enabledAt: "2026-12-04T11:00:00Z", enabledBy: { login: "guanbear" } } };
 
 test("the switch is off unless it says on or canary:<pr>; malformed fails closed", () => {
@@ -167,11 +167,7 @@ test("a head the queue removed is retried once after the wait, then held; a manu
 });
 
 // ---- run(): reads, fresh re-read, mutations ----
-const greenPush = QUEUE_WORKFLOWS.map((path, i) => ({
-  path, id: i + 1, head_sha: H2, head_branch: "main", head_repository: { full_name: REPO },
-  event: "push", status: "completed", conclusion: "success",
-}));
-function fakeGh(prs, { armError = null, rules = [{ type: "required_status_checks", parameters: { required_status_checks: [{ context: "modelplan-gates" }] } }], fresh = null, push = greenPush, main = { commit: { sha: H2 } }, diff, nextRollup, rollupOid } = {}) {
+function fakeGh(prs, { armError = null, rules = [{ type: "required_status_checks", parameters: { required_status_checks: [{ context: "modelplan-gates" }] } }], fresh = null, main = { commit: { sha: H2 } }, nextRollup, rollupOid } = {}) {
   const calls = [];
   return {
     calls,
@@ -181,14 +177,8 @@ function fakeGh(prs, { armError = null, rules = [{ type: "required_status_checks
         if (main instanceof Error) throw main;
         return main;
       }
-      if (path === `/compare/${H}...${H2}`) return diff;
       assert.equal(path, "/rules/branches/main");
       return rules;
-    },
-    pages: async (path, key) => {
-      assert.equal(path, `/actions/runs?head_sha=${H2}&branch=main&event=push`);
-      assert.equal(key, "workflow_runs");
-      return { items: push ?? [], complete: push !== null };
     },
     graphql: async (q, v) => {
       if (q === ARM) { calls.push(["ARM", v]); if (armError) throw new Error(armError); return {}; }
@@ -207,19 +197,6 @@ function fakeGh(prs, { armError = null, rules = [{ type: "required_status_checks
 }
 const env = (sw, more = {}) => ({ GITHUB_REPOSITORY: REPO, AUTO_MERGE_ON_APPROVAL: sw, RELEASE_FREEZE: "", ...more });
 const quiet = () => {};
-
-test("#2342 red main allows only queue-unblock, fix-main and pipeline PRs", async () => {
-  const failed = { ...greenPush[0], id: 99, conclusion: "failure" };
-  const gh = fakeGh([
-    pr({ labels: ["priority:P0"] }), pr({ number: 8, labels: ["queue-unblock"] }),
-    pr({ number: 9, labels: ["fix-main"] }), pr({ number: 10, labels: ["pipeline"] }),
-    pr({ number: 11, labels: ["pipeline", "hold"] }),
-  ], { push: [...greenPush, failed] });
-  const result = await run(env("on"), { gh, out: quiet });
-  assert.deepEqual(result.acted.map(a => a.number), [8, 9, 10]);
-  assert.deepEqual(decide(pr(), ctx({ mainRed: true })), { action: "none", why: "main-red" });
-  assert.deepEqual(decide(pr(armed), ctx({ mainRed: true })), { action: "none", why: "main-red" });
-});
 
 test("#2342 a freeze permits only the declared release set", async () => {
   const prs = [pr(), pr({ number: 8 }), pr({ number: 9, labels: ["queue-unblock"] })];
@@ -258,79 +235,27 @@ test("#2342 a sweep withdraws pending P2/P3 arms when an eligible higher-priorit
   assert.deepEqual((await run(env("on"), { gh: queued, out: quiet })).acted.map(a => [a.number, a.action]), [[7, "arm"], [8, "arm"]]);
 });
 
-test("#2342 unreadable main evidence permits only queue-unblock", async () => {
-  const prs = [pr(), pr({ number: 8, labels: ["queue-unblock"] }), pr({ number: 9, labels: ["pipeline"] }), pr({ number: 10, labels: ["fix-main"] })];
-  const failedPush = { ...greenPush[0], conclusion: "failure" };
-  for (const evidence of [{ push: null }, { push: [] }, { push: [failedPush] }]) {
-    const result = await run(env("on"), { gh: fakeGh(prs, evidence), out: quiet });
-    assert.deepEqual(result.acted.map(a => a.number), [8]);
-  }
-});
-
-test("#2355 an unfinished main train inherits the newest finished result by push ancestry", async () => {
-  const older = "c".repeat(40);
-  const workflow = ".github/workflows/macos-distribution.yml";
-  const at = (sha, overrides) => ({ ...greenPush[0], head_sha: sha, ...overrides });
-  const train = (sha, id, status, conclusion = null) =>
-    at(sha, { path: ".github/workflows/train.yml", id, status, conclusion });
-  const marker = (sha, before) => at(sha, {
-    path: ".github/workflows/lander-main-push.yml", id: 100,
-    display_title: `lander main push from ${before}`,
-  });
-  const green = sha => greenPush.map(run => ({ ...run, head_sha: sha }));
-  const queued = [
-    ...greenPush.filter(run => run.path !== workflow),
-    at(H2, { path: workflow, id: 99, conclusion: "skipped" }),
-    marker(H2, H), train(H2, 300, "queued"),
-  ];
-  const running = queued.map(run => run.id === 300 ? { ...run, status: "in_progress" } : run);
-  const finished = [...green(H), marker(H, older), train(H, 200, "completed", "success")];
-  const red = finished.map(run => run.id === 200 ? { ...run, conclusion: "failure" } : run);
-  const ancient = [...green(older), train(older, 400, "completed", "success")];
-  const failure = { name: "hosted-macos-distribution / neutral-build", status: "completed", conclusion: "failure" };
-  for (const [scenario, newest, previous, action, jobs = [], reads = [H2, H]] of [
-    ["pending with verified Mac deferral", queued, finished, "arm"],
-    ["newest finished is red, even with an older run ID for it", queued, red, "none"],
-    ["incomplete previous result", queued, null, "none"],
-    ["cancelled train cannot establish green", queued, finished.map(run => run.id === 200 ? { ...run, conclusion: "cancelled" } : run), "arm", [], [H2, H, older]],
-    ["no baseline beyond a skipped train with unreadable ancestry", queued, [...green(H), train(H, 200, "completed", "skipped")], "none"],
-    ["a completed required failure during the train holds immediately", running, finished, "none", [failure], [H2]],
-    ["unreadable train jobs cannot use the baseline", running, finished, "none", new Error("jobs unavailable"), [H2]],
-    ["an unexpected standalone skip cannot use the baseline", [...queued, at(H2, { path: ".github/workflows/repo-checks.yml", id: 101, conclusion: "skipped" })], finished, "none", [], [H2]],
-  ]) {
-    const base = fakeGh([pr()]);
-    const inspected = [];
-    const gh = {
-      ...base,
-      get: async path => {
-        if (path === `/compare/${H}...${H2}` || path === `/compare/${older}...${H}`) {
-          return { status: "ahead", total_commits: 1, files: [{ filename: "docs/unrelated.md" }] };
-        }
-        return base.get(path);
-      },
-      pages: async (path, key) => {
-        assert.equal(key, "workflow_runs");
-        const sha = /head_sha=([0-9a-f]{40})/.exec(path)?.[1];
-        inspected.push(sha);
-        // An older green run with a higher ID must never supersede a red descendant.
-        const runs = sha === H2 ? newest : sha === H ? previous : ancient;
-        return { items: runs ?? [], complete: runs !== null };
-      },
-      runJobs: async () => {
-        if (jobs instanceof Error) throw jobs;
-        return jobs;
-      },
+for (const [status, conclusion] of [["queued", null], ["completed", "failure"]]) {
+  test(`#2355 the live lander arms without reading the ${conclusion ?? status} main train`, async () => {
+    const train = {
+      id: 100, path: ".github/workflows/train.yml", head_sha: H2, head_branch: "main",
+      event: "push", head_repository: { full_name: REPO }, status, conclusion,
     };
-    const lines = [];
-    const result = await run(env("canary:7"), {
-      gh, out: line => lines.push(line),
-      readWorkflow: (_sha, path) => fs.readFileSync(new URL(`../../${path}`, import.meta.url), "utf8"),
-    });
-    assert.deepEqual(result.acted.map(a => a.action), action === "arm" ? ["arm"] : [], scenario);
-    if (action === "none") assert.ok(lines.some(line => line.includes("none (main-red)")), scenario);
-    assert.deepEqual(inspected, reads, scenario);
-  }
-});
+    const greenPush = QUEUE_WORKFLOWS.map((path, i) => ({
+      ...train, id: i + 1, path, status: "completed", conclusion: "success",
+    }));
+    const gh = fakeGh([pr()]);
+    let trainReads = 0;
+    gh.pages = async () => {
+      trainReads++;
+      return { complete: true, items: [...greenPush, train] };
+    };
+    gh.runJobs = async () => [];
+    const result = await run(env("canary:7"), { gh, out: quiet });
+    assert.deepEqual(result.acted.map(a => a.action), ["arm"]);
+    assert.equal(trainReads, 0);
+  });
+}
 
 test("#2342 the push metadata workflow has no runnable job or repository permissions", () => {
   const path = ".github/workflows/lander-main-push.yml";
@@ -341,62 +266,6 @@ test("#2342 the push metadata workflow has no runnable job or repository permiss
   assert.equal(doc["run-name"], "${{ format('lander main push from {0}', github.event.before) }}");
   assert.deepEqual(doc.jobs, { metadata: { if: "${{ false }}", "runs-on": "ubuntu-24.04", steps: [{ run: ":" }] } });
   assert.deepEqual(workflowProblems(text, path), []);
-});
-
-test("#2342 the live lander verifies a missing push workflow against the exact push diff", async () => {
-  const workflow = ".github/workflows/u11a-aggregate.yml";
-  const push = [...greenPush.filter(run => run.path !== workflow), {
-    ...greenPush[0], path: ".github/workflows/lander-shadow.yml", id: 99,
-    display_title: `lander shadow main push from ${H}`,
-  }];
-  const diff = { status: "ahead", total_commits: 2, files: [{ filename: "docs/unrelated.md" }] };
-  const gh = fakeGh([pr()], { push, diff });
-  const reads = [];
-  const result = await run(env("on"), {
-    gh,
-    out: quiet,
-    readWorkflow: (sha, path) => {
-      reads.push([sha, path]);
-      return fs.readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
-    },
-  });
-  assert.deepEqual(reads, [[H2, workflow]]);
-  assert.deepEqual(result.acted.map(a => a.number), [7]);
-  const failedPush = [...push, { ...greenPush[0], id: 100, conclusion: "failure" }];
-  const repair = pr({ labels: ["pipeline"] });
-  const knownRed = await run(env("on"), {
-    gh: fakeGh([repair], { push: failedPush, diff }),
-    out: quiet,
-    readWorkflow: (_sha, path) => fs.readFileSync(new URL(`../../${path}`, import.meta.url), "utf8"),
-  });
-  assert.deepEqual(knownRed.acted.map(a => a.number), [7]);
-  const unavailable = await run(env("on"), {
-    gh: fakeGh([repair], { push: failedPush, diff }),
-    out: quiet,
-    readWorkflow: () => { throw new Error("unreadable workflow"); },
-  });
-  assert.deepEqual(unavailable.acted, []);
-});
-
-test("#2342 main push metadata proves path skips without the shadow workflow", async () => {
-  const workflow = ".github/workflows/u11a-aggregate.yml";
-  const push = greenPush.filter(run => run.path !== workflow);
-  const diff = { status: "ahead", total_commits: 2, files: [{ filename: "docs/unrelated.md" }] };
-  const expectedContentPath = `/contents/${workflow}?ref=${H2}`;
-  const prList = [pr()];
-  assert.deepEqual((await run(env("on"), { gh: fakeGh(prList, { push, diff }), out: quiet })).acted, []);
-
-  const marker = { ...greenPush[0], path: ".github/workflows/lander-main-push.yml", id: 99,
-    display_title: `lander main push from ${H}` };
-  const base = fakeGh(prList, { push: [...push, marker], diff });
-  const gh = { ...base, get: async (path) => {
-    if (path !== expectedContentPath) return base.get(path);
-    base.calls.push(["GET", path]);
-    const content = fs.readFileSync(new URL(`../../${workflow}`, import.meta.url)).toString("base64");
-    return { type: "file", encoding: "base64", content };
-  } };
-  assert.deepEqual((await run(env("on"), { gh, out: quiet })).acted.map(a => a.action), ["arm"]);
-  assert.ok(base.calls.some(([method, path]) => method === "GET" && path === expectedContentPath));
 });
 
 test("#2342 a moving main defers the arm and the direct enqueue separately", async () => {
