@@ -8,7 +8,7 @@ Prices, quotas, efforts, plan rules and news come from ModelPlan's publication. 
 
 ## Bugs and ideas
 
-- **Bug:** use the bug template with the client (Skill, CLI, Claude Code plugin, Codex plugin), its version (`modelplan version`, plugin version) and steps to reproduce.
+- **Bug:** use the bug template to name the affected client (Skill, CLI, Claude Code plugin or Codex plugin), give its version (`modelplan version` for the CLI or the installed plugin version), and list the steps to reproduce the bug.
 - **Idea:** describe the decision you were trying to make. ModelPlan's job is to help choose a model, an effort and a plan; ideas that serve that decision fit best.
 
 ## Pull requests
