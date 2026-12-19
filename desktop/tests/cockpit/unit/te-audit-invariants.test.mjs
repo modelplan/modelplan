@@ -175,7 +175,8 @@ for (const [scenario, fixture, variant, model] of [
     const before = usage('7d', []);
     assert.ok(!before.includes('data-reading-value="9300"'));
     const violations = [];
-    const finding = (page, detail) => violations.push({ invariant: 'provider-field-regression', scenario, detail, view: { kind: 'deck', page, scope: 0, range: '30d' } });
+    const scope = 0;
+    const finding = (page, detail) => violations.push({ invariant: 'provider-field-regression', scenario, detail, view: { kind: 'deck', page, scope, range: '30d' } });
     const keys = modelKeys(data, rows, '30d', now, false);
     const renderedUsage = usage('30d', keys);
     if (variant === 'older-session' && engineProviders()[fixture].readerModel !== model) finding(1, 'Antigravity reader model attribution');
@@ -194,7 +195,8 @@ for (const [scenario, fixture, variant, model] of [
       const name = data.details.publication.models[0].name;
       if (!chart.includes(name + ' · ')) finding(3, 'Historic Models chart');
     } finally { globalThis.document = originalDocument; }
-    const result = classify(violations, new Set([scenario]), { full: true });
+    const known = KNOWN.filter(entry => !entry.scopes || entry.scopes.includes(scope));
+    const result = classify(violations, new Set([scenario]), { full: true, known });
     assert.deepEqual(result.unexpected, []);
     assert.deepEqual(result.flipped, [], 'remove retired historic provider defects');
   });
