@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Generated from schema/app-cli/app-server.json (Go wire DTOs). DO NOT EDIT.
-// Schema SHA-256: 103be7e3f79adad0be4974b36959d4debf2d4a412da5de22dc1dde29e740446b
+// Schema SHA-256: ce572112607af273d4c75f595026f5f763b7cf3894ee1f45b7a76f1182ead06a
 import type { Schema } from '../src/schema.js';
 
 export type WireAccount = {
@@ -230,6 +230,7 @@ export type WireCockpitHistory = {
   readonly "hourly": ReadonlyArray<WireCockpitSourceBucket>;
   readonly "models": WireCockpitEntityRanking;
   readonly "projects": WireCockpitProjectRanking;
+  readonly "providerHistory"?: ReadonlyArray<WireCockpitProviderHistory>;
   readonly "recordingSince": string | null;
   readonly "sources": ReadonlyArray<string>;
   readonly "subscriptions": ReadonlyArray<WireCockpitSubscriptionHistory>;
@@ -283,6 +284,11 @@ export type WireCockpitPlanModels = {
 export type WireCockpitProjectRanking = {
   readonly "recent30d": ReadonlyArray<WireCockpitRankedProject>;
   readonly "recent7d": ReadonlyArray<WireCockpitRankedProject>;
+};
+
+export type WireCockpitProviderHistory = {
+  readonly "availability": string;
+  readonly "tool": string;
 };
 
 export type WireCockpitPublication = {
@@ -2008,6 +2014,13 @@ export const definitions: Readonly<Record<string, Schema>> = {
       "projects": {
         "$ref": "#/$defs/CockpitProjectRanking"
       },
+      "providerHistory": {
+        "items": {
+          "$ref": "#/$defs/CockpitProviderHistory"
+        },
+        "maxItems": 128,
+        "type": "array"
+      },
       "recordingSince": {
         "anyOf": [
           {
@@ -2299,6 +2312,22 @@ export const definitions: Readonly<Record<string, Schema>> = {
     "required": [
       "recent7d",
       "recent30d"
+    ],
+    "type": "object"
+  },
+  "CockpitProviderHistory": {
+    "additionalProperties": false,
+    "properties": {
+      "availability": {
+        "type": "string"
+      },
+      "tool": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "tool",
+      "availability"
     ],
     "type": "object"
   },

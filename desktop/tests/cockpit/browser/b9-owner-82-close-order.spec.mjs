@@ -43,3 +43,18 @@ test('a clear the user watches on a page that stays visible still says cleared',
  await expect(line(page)).toHaveText('Readings cleared');
  expect(await pastGrace(page)).toBe(1);
 });
+// #1557: a page that was briefly covered or minimized, or that was painted while out of view, keeps its readings. A clear the
+// user then watches withdraws them, so it says cleared, even when no new display arrived after the page came back.
+for(const shownFirst of [true,false])
+test(`a clear on ${shownFirst?'a covered then uncovered':'a newly visible'} page with retained readings says cleared`,async({page})=>{
+ const c=await load(page);
+ expect(await visibility(c,shownFirst)).toBe(true);
+ expect(await c.receive(c.send('display',{data:sample()}))).toBe(true);
+ if(shownFirst)expect(await visibility(c,false)).toBe(true);
+ expect(await visibility(c,true)).toBe(true);
+ // The readings from before are still on screen.
+ await expect(line(page)).toHaveCount(0);
+ expect(await c.receive(c.send('clear',gen(42)))).toBe(true);
+ await expect(line(page)).toHaveText('Readings cleared');
+ expect(await pastGrace(page)).toBe(1);
+});

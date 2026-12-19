@@ -26,7 +26,7 @@ jobs:
     if: >-
       ${{ (github.event_name != 'pull_request_review' && github.event.action != 'labeled' && github.event.action != 'unlabeled')
       || ((github.event.action == 'labeled' || github.event.action == 'unlabeled')
-      && contains(fromJSON('["hold","review:codex","review:gpt","reference-none-ok"]'), github.event.label.name))
+      && contains(fromJSON('["hold","review:codex","review:gpt","reference-none-ok","mac-pin-allowed"]'), github.event.label.name))
       || (vars.CODEX_AUTO_REVIEW == 'on' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name == 'high-risk')
       || (github.event.review.user.login == 'guanbear'
       && (contains(github.event.review.body, 'VERDICT') || contains(github.event.review.body, 'DESIGN:')

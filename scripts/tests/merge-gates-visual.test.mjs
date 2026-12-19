@@ -4,6 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as V from "../merge-gates/visual.mjs";
 import * as R from "../merge-gates/rules.mjs";
+import { TRAIN_REQUIRED, SCOPE_DECISION } from "../merge-gates/queue-mac.mjs";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -88,8 +89,15 @@ test("visualState: only a green run with a visual job is judged", () => {
 
 // ---- rules.mjs wiring ----
 const conf = R.parseDesignConf("");
+function scopeJobs(path) {
+  const expected = TRAIN_REQUIRED.filter((e) => e.workflow === path);
+  const outputs = [...new Set(expected.filter((e) => e.gate !== "always").map((e) => e.gate.out))];
+  return expected.map((e) => ({ name: e.label, status: "completed", conclusion: "success",
+    steps: e.key === "queue-scope" || e.key === "queue-reuse" ? outputs.map((out) => ({ name: SCOPE_DECISION(out, true), conclusion: "success" })) : [] }));
+}
 const runOf = (path, id = 1, over = {}) => ({ id, workflow_id: path, path, name: path.split("/").pop(), status: "completed", conclusion: "success",
-  head_sha: H, head_repository: { full_name: "modelplan/modelplan" }, head_branch: "feature/x", event: "pull_request", pull_requests: [{ number: 7 }], ...over });
+  head_sha: H, head_repository: { full_name: "modelplan/modelplan" }, head_branch: "feature/x", event: "pull_request", pull_requests: [{ number: 7 }],
+  ...(over.event === "merge_group" ? { jobs: scopeJobs(path) } : {}), ...over });
 const pr = (body = "") => ({ number: 7, state: "open", draft: false, user: ME, body, labels: [],
   head: { sha: H, ref: "feature/x", repo: { full_name: "modelplan/modelplan" } }, base: { ref: "main", repo: { full_name: "modelplan/modelplan" } } });
 const runs = [runOf(".github/workflows/ci.yml"), runOf(V.VISUAL_WORKFLOW, 2)];

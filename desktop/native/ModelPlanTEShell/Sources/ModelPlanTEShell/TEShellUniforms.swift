@@ -12,10 +12,10 @@ struct TEUniformSlot {
 }
 
 enum TEShellUniforms {
-  static let scalarSlots = 17
+  static let scalarSlots = 18
   static let colorSlots = 16
   static let partSlots = 24
-  /// Total float4 slots: 17 scalar groups, 16 colours, 4 x 24 parts.
+  /// Total float4 slots: 18 scalar groups, 16 colours, 4 x 24 parts.
   static let slotCount = scalarSlots + colorSlots + 4 * partSlots
   static let byteCount = slotCount * 16
 
@@ -36,6 +36,7 @@ enum TEShellUniforms {
     s("uCapCrown", 14, 0); s("uCapGloss", 14, 1); s("uCapRough", 14, 2); s("uRecKeyShadow", 14, 3)
     s("uWin", 15, 0, 4)
     s("uWinR", 16, 0); s("uDishR", 16, 1)
+    s("uMetal", 17, 0, 4)
     m["uCol"] = TEUniformSlot(slot: scalarSlots, component: 0, stride: 3, count: colorSlots)
     m["uB"] = TEUniformSlot(slot: scalarSlots + colorSlots, component: 0, stride: 4, count: partSlots)
     m["uBP"] = TEUniformSlot(slot: scalarSlots + colorSlots + partSlots, component: 0, stride: 4, count: partSlots)

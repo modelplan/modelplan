@@ -9,4 +9,6 @@ runs:
       uses: ./.github/actions/train-mac/reset-checkout
     - name: Compile and test the standalone native adapter with fake matchers only
       shell: bash
-      run: swift test --package-path desktop/native/ModelPlanCredentialAgent --scratch-path "$RUNNER_TEMP/u7-credential-agent" --jobs 2
+      run: |
+        set -o pipefail
+        swift test --package-path desktop/native/ModelPlanCredentialAgent --scratch-path "$RUNNER_TEMP/u7-credential-agent" --jobs 2 2>&1 | node "$GITHUB_WORKSPACE/scripts/train/test-evidence.mjs" fake-contract

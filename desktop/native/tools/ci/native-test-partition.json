@@ -126,6 +126,114 @@
         "DockAccessibilityFrameTests"
       ],
       "allowedSkips": {
+        "CockpitD88AttachmentTests/testD88AttachedOffersDetachAndAnOutsideClickClosesIt": {
+          "leg": "gui",
+          "reason": "requires NSScreen.main to place and exercise the attached cockpit window"
+        },
+        "CockpitD88AttachmentTests/testD88DetachKeyThenPutBackKey": {
+          "leg": "gui",
+          "reason": "requires NSScreen.main to place and exercise the attached cockpit window"
+        },
+        "CockpitD88AttachmentTests/testD88DraggingTheTitleStripDetaches": {
+          "leg": "gui",
+          "reason": "requires NSScreen.main to place and exercise the attached cockpit window"
+        },
+        "CockpitD88AttachmentTests/testD88GrowIsSkippedUnderReduceMotionAndForTheIgnition": {
+          "leg": "gui",
+          "reason": "requires NSScreen.main to place and exercise the attached cockpit window"
+        },
+        "CockpitD88AttachmentTests/testD88ReopenDuringTheShrinkPresentsAtTheLayoutFrame": {
+          "leg": "gui",
+          "reason": "requires NSScreen.main to place and exercise the attached cockpit window"
+        },
+        "CockpitShutterMotionTests/testG3_108AttachedTopStaysAndTheBodySlidesByThePortholeBand": {
+          "leg": "gui",
+          "reason": "requires a display with more than 700 points of usable height for the full cockpit"
+        },
+        "CockpitShutterMotionTests/testG3_108DetachedBodyStaysAndOnlyTheTopEdgeMoves": {
+          "leg": "gui",
+          "reason": "requires a display with more than 700 points of usable height for the full cockpit"
+        },
+        "CockpitShutterMotionTests/testG3_108DetachedOpenUnderTheMenuBarMovesTheBodyByTheShortfallOnly": {
+          "leg": "gui",
+          "reason": "requires a display with more than 700 points of usable height for the full cockpit"
+        },
+        "CockpitShutterMotionTests/testG3_108ReduceMotionTogglesAtOnce": {
+          "leg": "gui",
+          "reason": "requires a display with more than 700 points of usable height for the full cockpit"
+        },
+        "CommunityCockpitEntryTests/testG3_108NormalEntryShutterMovesOnlyWhereTheOwnerAsked": {
+          "leg": "gui",
+          "reason": "requires the GitHub Actions graphical session and a visible frame above 700 by 706 points for the native shell fixture"
+        },
+        "CommunityCockpitEntryTests/testNormalEntryDockAndMenuToggleRestoresDetachedShell": {
+          "leg": "gui",
+          "reason": "requires the GitHub Actions graphical session and a visible frame above 700 by 706 points for the native shell fixture"
+        },
+        "CommunityCockpitEntryTests/testNormalFactoryOpensDirectlyBelowTheMenuBarIcon": {
+          "leg": "gui",
+          "reason": "requires the GitHub Actions graphical session and a visible frame above 700 by 706 points for the native shell fixture"
+        },
+        "CommunityCockpitEntryTests/testNormalFactoryReopenRetainsDetachedPositionAndShutter": {
+          "leg": "gui",
+          "reason": "requires the GitHub Actions graphical session and a visible frame above 700 by 706 points for the native shell fixture"
+        },
+        "CommunityCockpitEntryTests/testNormalFactoryTrayPressDoesNotCloseButOutsidePressDoes": {
+          "leg": "gui",
+          "reason": "requires the GitHub Actions graphical session and a visible frame above 700 by 706 points for the native shell fixture"
+        },
+        "NativeShellBatchTests/testAControlClickOnTheWidgetIsAContextPressNotACarry": {
+          "leg": "gui",
+          "reason": "requires NSScreen.main to place and drive the native shell window"
+        },
+        "NativeShellBatchTests/testALostWidgetReleaseDoesNotHoldTheNextShow": {
+          "leg": "gui",
+          "reason": "requires NSScreen.main to place and drive the native shell window"
+        },
+        "NativeShellBatchTests/testAPlainLeftPressOnTheWidgetStillHoldsUntilItsRelease": {
+          "leg": "gui",
+          "reason": "requires NSScreen.main to place and drive the native shell window"
+        },
+        "NativeShellBatchTests/testAWidgetCarryKeepsTheAttachedCockpitOpen": {
+          "leg": "gui",
+          "reason": "requires NSScreen.main to place and drive the native shell window"
+        },
+        "NativeShellBatchTests/testAnAttachedOpenDropsAStaleDockIcon": {
+          "leg": "gui",
+          "reason": "requires NSScreen.main to place and drive the native shell window"
+        },
+        "NativeShellBatchTests/testAnExternalPressInsideTheWidgetRectangleClosesOnce": {
+          "leg": "gui",
+          "reason": "requires NSScreen.main to place and drive the native shell window"
+        },
+        "NativeShellBatchTests/testInjectedSystemSignalsDriveThePage": {
+          "leg": "gui",
+          "reason": "requires NSScreen.main to place and drive the native shell window"
+        },
+        "NativeShellBatchTests/testMenuTrackingHoldsTheCockpitOpen": {
+          "leg": "gui",
+          "reason": "requires NSScreen.main to place and drive the native shell window"
+        },
+        "NativeShellBatchTests/testOnePresenceForSettingsAndTheDetachedCockpit": {
+          "leg": "gui",
+          "reason": "requires NSScreen.main to place and drive the native shell window"
+        },
+        "NativeShellBatchTests/testOutsidePressGoesThroughTheFunnel": {
+          "leg": "gui",
+          "reason": "requires NSScreen.main to place and drive the native shell window"
+        },
+        "NativeShellBatchTests/testPresentationTraitsFollowEveryAttachmentTransition": {
+          "leg": "gui",
+          "reason": "requires NSScreen.main to place and drive the native shell window"
+        },
+        "TEGlanceMountTests/testD695F01StatusClickOpensGlanceWithThePageInItsContentHost": {
+          "leg": "gui",
+          "reason": "requires NSScreen.main for the status item and native Glance panel"
+        },
+        "V01TrayTemplateTests/testV01StatusItemUsesOrbitFreeTemplateAtBothScales": {
+          "leg": "gui",
+          "reason": "creates a real system status item only when GITHUB_ACTIONS is true"
+        },
         "CommunityCockpitEntryTests/testCockpitStaysWithinItsCPUAndMemoryBudgetOpenAndClosed": {
           "leg": "gui",
           "reason": "needs the canonical official cockpit build and MODELPLAN_TEST_ONLY_SPI, which U11 native supplies"
@@ -189,6 +297,14 @@
         "G1SettingsJourneys/testG1_SET_9_28_SignedBuildNoticeApplicability": {
           "leg": "gui",
           "reason": "G1 partial journey; deferred: signed/unsigned packaged build comparison requires separately authorized signed artifacts"
+        },
+        "NativeDeckDefaultTests/testD695DeckPageDefaultsToNativeRegardlessOfObsoleteShellSettings": {
+          "leg": "gui",
+          "reason": "requires a Metal device to mount the native Deck; skips only on runners without one"
+        },
+        "NativeDeckDefaultTests/testNativeDeckUsesTheCustomShadowForBothFinishes": {
+          "leg": "gui",
+          "reason": "requires a Metal device to mount the native Deck in both finishes; skips only on runners without one"
         },
         "NativeDeckMountTests/testBrandEdgesHavePartialCoverageAtBothBackingScales": {
           "leg": "gui",

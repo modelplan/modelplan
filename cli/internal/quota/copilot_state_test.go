@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/rows"
+	"github.com/modelplan/modelplan/cli/internal/testenv"
 )
 
 func TestCopilotAdmissionBeforeIO(t *testing.T) {
@@ -185,10 +186,10 @@ func TestD726_D721_CopilotNativeFailureReplay(t *testing.T) {
 			if st := copilotNativeStatus(t, p, now); st.Status != "ok" {
 				t.Fatal(st)
 			}
-			t.Setenv("MODELPLAN_TEST_COPILOT_AUTH_STATUS", tc.auth)
+			testenv.SetToolFixture(t, "MODELPLAN_TEST_COPILOT_AUTH_STATUS", tc.auth)
 			if tc.rpcCode != "" {
-				t.Setenv("MODELPLAN_TEST_COPILOT_ERROR_CODE", tc.rpcCode)
-				t.Setenv("MODELPLAN_TEST_COPILOT_ERROR_MESSAGE", "synthetic private RPC message")
+				testenv.SetToolFixture(t, "MODELPLAN_TEST_COPILOT_ERROR_CODE", tc.rpcCode)
+				testenv.SetToolFixture(t, "MODELPLAN_TEST_COPILOT_ERROR_MESSAGE", "synthetic private RPC message")
 			}
 			at := now.Add(10 * time.Minute)
 			if err := RefreshNative(ctx, p, at); err != nil {
@@ -277,7 +278,7 @@ func TestCopilotCaptureGenerationIsNotAttemptGeneration(t *testing.T) {
 	if current := loadCopilotState(p.Cache); !current.AttemptAt.Equal(s.AttemptAt) || !current.NextAt.Equal(s.NextAt) {
 		t.Fatal("generation switch reset gates")
 	}
-	t.Setenv("MODELPLAN_TEST_COPILOT_AUTH_STATUS", `{"isAuthenticated":false}`)
+	testenv.SetToolFixture(t, "MODELPLAN_TEST_COPILOT_AUTH_STATUS", `{"isAuthenticated":false}`)
 	if err := RefreshNative(ctxB, p, now.Add(10*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
@@ -316,7 +317,7 @@ func TestCopilotLegacyNativeRecoveryKeepsBackoff(t *testing.T) {
 	if err := RefreshNative(ctx, p, now); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("MODELPLAN_TEST_COPILOT_AUTH_STATUS", `{"isAuthenticated":false}`)
+	testenv.SetToolFixture(t, "MODELPLAN_TEST_COPILOT_AUTH_STATUS", `{"isAuthenticated":false}`)
 	if err := RefreshNative(ctx, p, now.Add(10*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
@@ -328,7 +329,7 @@ func TestCopilotLegacyNativeRecoveryKeepsBackoff(t *testing.T) {
 	}
 	// The user signs in in Copilot. No credential file is inspected and no gate is
 	// reset; only the next admitted runtime read can discover the recovery.
-	t.Setenv("MODELPLAN_TEST_COPILOT_AUTH_STATUS", `{"isAuthenticated":true,"authType":"user"}`)
+	testenv.SetToolFixture(t, "MODELPLAN_TEST_COPILOT_AUTH_STATUS", `{"isAuthenticated":true,"authType":"user"}`)
 	before, _ := os.ReadFile(log)
 	if err := RefreshNative(ctx, p, now.Add(19*time.Minute)); err != nil {
 		t.Fatal(err)
@@ -384,7 +385,7 @@ func TestD726_F02CopilotNativeSignOutThenRPCFailure(t *testing.T) {
 			if prior.Good == nil || len(prior.Good.Windows) == 0 {
 				t.Fatal("account A supplied no quota")
 			}
-			t.Setenv("MODELPLAN_TEST_COPILOT_AUTH_STATUS", `{"isAuthenticated":false}`)
+			testenv.SetToolFixture(t, "MODELPLAN_TEST_COPILOT_AUTH_STATUS", `{"isAuthenticated":false}`)
 			signedOut := now.Add(10 * time.Minute)
 			refresh(signedOut)
 			if st := copilotNativeStatus(t, p, signedOut); st.Reason != "not_signed_in" {
@@ -401,9 +402,9 @@ func TestD726_F02CopilotNativeSignOutThenRPCFailure(t *testing.T) {
 					t.Fatal("could not write legacy signed-out state")
 				}
 			}
-			t.Setenv("MODELPLAN_TEST_COPILOT_AUTH_STATUS", `{"isAuthenticated":true,"authType":"user"}`)
-			t.Setenv("MODELPLAN_TEST_COPILOT_ERROR_CODE", "-32000")
-			t.Setenv("MODELPLAN_TEST_COPILOT_ERROR_MESSAGE", "synthetic quota RPC failure")
+			testenv.SetToolFixture(t, "MODELPLAN_TEST_COPILOT_AUTH_STATUS", `{"isAuthenticated":true,"authType":"user"}`)
+			testenv.SetToolFixture(t, "MODELPLAN_TEST_COPILOT_ERROR_CODE", "-32000")
+			testenv.SetToolFixture(t, "MODELPLAN_TEST_COPILOT_ERROR_MESSAGE", "synthetic quota RPC failure")
 			at := signedOut.Add(30 * time.Minute)
 			refresh(at)
 			if st := copilotNativeStatus(t, p, at); st.Reason != "rpc_error" {

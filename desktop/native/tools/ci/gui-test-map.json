@@ -238,6 +238,7 @@
           "CockpitSavedOrderTests",
           "CommunityCockpitEntryTests",
           "CrashLaunchHookJourneyTests",
+          "CredentialNormalEntryTests",
           "D166ResetCreditTests",
           "D238LaterInstalledToolTests",
           "D377StatusAutoDisplayTests",
@@ -371,6 +372,7 @@
         "app-integration": [
           "CockpitSavedOrderTests",
           "CommunityCockpitEntryTests",
+          "CredentialNormalEntryTests",
           "DockPulsePlacementNormalEntryTests",
           "DockRingCarryOrderTests",
           "EngineLifecycleNormalEntryTests",

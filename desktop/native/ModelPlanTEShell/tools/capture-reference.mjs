@@ -4,7 +4,10 @@
 //  - the exact uniform values the prototype's WebGL2 material layer draws the deck with (silver and black), and
 //  - the material canvas itself (premultiplied RGBA from gl.readPixels, rows top-down) at DPR 2.
 // The material layer is the canvas only: no DOM text, ink or lamps.
-// Usage: PLAYWRIGHT_MODULE=<dir>/node_modules/playwright node capture-reference.mjs <d26-proto.html> <out dir>
+// Usage: PLAYWRIGHT_MODULE=<dir>/node_modules/playwright node capture-reference.mjs <d26-proto.html[?query]> <out dir>
+// (the query reaches the page: a prototype that holds several finishes selects one with it).
+// UNIFORM_PATCH='{"uBP":{"15":1},"uKnob":{"3":1}}' sets single components (by flat index) of uniform arrays before every GL call, so the
+// capture shows a part pressed (BP.w, uKnob.w) without driving the page's input; the written scene carries the patched values.
 // Writes <out>/<theme>.scene.json (uniforms; PARAMS_FROM=<Scenes dir> also copies the generated material parameters)
 // and <out>/<theme>.rgba.gz
 // (raw premultiplied canvas, not committed) plus <theme>.png (straight alpha, for people).
@@ -17,11 +20,12 @@ import { pathToFileURL } from "node:url";
 const require = createRequire(import.meta.url);
 const pw = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const [proto, out] = process.argv.slice(2);
-if (!proto || !out) { console.error("usage: capture-reference.mjs <d26-proto.html> <out dir>"); process.exit(2); }
+if (!proto || !out) { console.error("usage: capture-reference.mjs <d26-proto.html[?query]> <out dir>"); process.exit(2); }
+const [protoFile, query] = proto.split("?");
 fs.mkdirSync(out, { recursive: true });
 
 // Records every uniform the material layer sets, per GL context, by name.
-const init = () => {
+const init = (patch) => {
   try { localStorage.setItem("d26zoom", "1"); } catch (_) {}
   const P = WebGL2RenderingContext.prototype;
   const getLoc = P.getUniformLocation;
@@ -29,6 +33,11 @@ const init = () => {
   for (const f of ["uniform1f", "uniform1i", "uniform2f", "uniform3f", "uniform4f", "uniform2fv", "uniform3fv", "uniform4fv", "uniform1fv"]) {
     const o = P[f];
     P[f] = function (loc, ...a) {
+      if (loc && loc.__n && patch && patch[loc.__n]) {
+        const set = patch[loc.__n];
+        if (a.length === 1 && a[0] && typeof a[0] === "object") { const c = Array.from(a[0]); for (const [i, v] of Object.entries(set)) c[+i] = v; a = [new Float32Array(c)]; }
+        else for (const [i, v] of Object.entries(set)) a[+i] = v;
+      }
       if (loc && loc.__n) {
         const v = a.length === 1 && a[0] && typeof a[0] === "object" ? Array.from(a[0]) : a.map(Number);
         (this.__u || (this.__u = {}))[loc.__n] = { f, v };
@@ -43,8 +52,8 @@ const result = { browser: b.version(), themes: {} };
 try {
   const p = await b.newPage({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2 });
   p.on("pageerror", (e) => console.log("pageerror", e.message));
-  await p.addInitScript(init);
-  await p.goto(pathToFileURL(path.resolve(proto)).href, { waitUntil: "domcontentloaded" });
+  await p.addInitScript(init, process.env.UNIFORM_PATCH ? JSON.parse(process.env.UNIFORM_PATCH) : null);
+  await p.goto(pathToFileURL(path.resolve(protoFile)).href + (query ? "?" + query : ""), { waitUntil: "domcontentloaded" });
   await p.waitForFunction(() => window.D26?.stats().draws > 0, null, { timeout: 120000 });
   for (const theme of ["silver", "black"]) {
     const t = theme === "black" ? "k" : "s";
@@ -65,7 +74,7 @@ try {
     const raw = Buffer.from(r.raw, "base64");
     fs.writeFileSync(path.join(out, theme + ".rgba.gz"), zlib.gzipSync(raw, { level: 9 }));
     fs.writeFileSync(path.join(out, theme + ".png"), Buffer.from(r.png, "base64"));
-    const scene = { theme, source: path.basename(proto), browser: result.browser, size: r.size, pixels: [r.w, r.h], dpr: r.dpr * (+r.z || 1),
+    const scene = { theme, source: path.basename(protoFile), browser: result.browser, size: r.size, pixels: [r.w, r.h], dpr: r.dpr * (+r.z || 1),
       uniforms: Object.fromEntries(Object.entries(r.uniforms).sort().map(([k, x]) => [k, x.v])) };
     if (process.env.PARAMS_FROM) scene.params = JSON.parse(fs.readFileSync(path.join(process.env.PARAMS_FROM, theme + ".scene.json"), "utf8")).params;
     fs.writeFileSync(path.join(out, theme + ".scene.json"), JSON.stringify(scene, null, 1) + "\n");

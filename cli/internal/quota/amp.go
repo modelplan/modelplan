@@ -99,7 +99,7 @@ func runAmpUsage(ctx context.Context, bin string) ([]byte, error) {
 	cmd.ExtraFiles = []*os.File{artifact}
 	cmd.Stdin = nil
 	cmd.Stderr = io.Discard
-	cmd.Env = append(os.Environ(), "AMP_SKIP_UPDATE_CHECK=1", "NO_COLOR=1", "TERM=dumb", "LANG=C", "LC_ALL=C")
+	cmd.Env = append(toolcli.Environment(os.Environ()), "AMP_SKIP_UPDATE_CHECK=1", "NO_COLOR=1", "TERM=dumb", "LANG=C", "LC_ALL=C")
 	var out bytes.Buffer
 	cmd.Stdout = &limited{w: &out, n: 64 << 10}
 	err = toolcli.Run(cmd)
