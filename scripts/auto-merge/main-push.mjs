@@ -53,7 +53,7 @@ function trainCoversPush(path, sha, readWorkflow) {
   }
 }
 
-// A complete successful push is green, a reported non-success holds, and unavailable evidence is unknown.
+// Classify a push as red or green only after accounting for every required workflow.
 export async function mainPushRed(gh, repo, sha, readWorkflow = readWorkflowAt) {
   const page = await gh.pages(`/actions/runs?head_sha=${sha}&branch=main&event=push`, 'workflow_runs', 3000);
   if (!page.complete) return null;
@@ -63,15 +63,16 @@ export async function mainPushRed(gh, repo, sha, readWorkflow = readWorkflowAt) 
   const latest = new Map(runs.map(run => [run.path, run]));
   const train = latest.get(TRAIN_WORKFLOW);
   const missing = [];
+  let red = false;
   for (const path of QUEUE_WORKFLOWS) {
     const run = latest.get(path);
     if (!run) missing.push(path);
     else if (run.status !== 'completed' || run.conclusion !== 'success') {
       if (!(train && train.conclusion !== 'skipped' && run.conclusion === 'skipped' &&
-        trainCoversPush(path, sha, readWorkflow) && ciState([run], [], { required: [path] }).state === SUCCESS)) return true;
+        trainCoversPush(path, sha, readWorkflow) && ciState([run], [], { required: [path] }).state === SUCCESS)) red = true;
     }
   }
-  if (!missing.length) return false;
+  if (!missing.length) return red;
 
   // The push payload supplies the actual base, which can precede several first-parent commits.
   const before = PUSH_TITLE.exec(latest.get(SHADOW_WORKFLOW)?.display_title)?.[1];
@@ -88,5 +89,5 @@ export async function mainPushRed(gh, repo, sha, readWorkflow = readWorkflowAt) 
       return true;
     }
   });
-  return unproven ? null : false;
+  return unproven ? null : red;
 }

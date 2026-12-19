@@ -216,7 +216,8 @@ test("#2342 a sweep withdraws pending P2/P3 arms when an eligible higher-priorit
 
 test("#2342 unreadable main evidence permits only queue-unblock", async () => {
   const prs = [pr(), pr({ number: 8, labels: ["queue-unblock"] }), pr({ number: 9, labels: ["pipeline"] }), pr({ number: 10, labels: ["fix-main"] })];
-  for (const evidence of [{ main: new Error("unavailable") }, { main: {} }, { push: null }, { push: [] }]) {
+  const failedPush = { ...greenPush[0], conclusion: "failure" };
+  for (const evidence of [{ main: new Error("unavailable") }, { main: {} }, { push: null }, { push: [] }, { push: [failedPush] }]) {
     const result = await run(env("on"), { gh: fakeGh(prs, evidence), out: quiet });
     assert.deepEqual(result.acted.map(a => a.number), [8]);
   }
@@ -241,8 +242,16 @@ test("#2342 the live lander verifies a missing push workflow against the exact p
   });
   assert.deepEqual(reads, [[H2, workflow]]);
   assert.deepEqual(result.acted.map(a => a.number), [7]);
+  const failedPush = [...push, { ...greenPush[0], id: 100, conclusion: "failure" }];
+  const repair = pr({ labels: ["pipeline"] });
+  const knownRed = await run(env("on"), {
+    gh: fakeGh([repair], { push: failedPush, diff }),
+    out: quiet,
+    readWorkflow: (_sha, path) => fs.readFileSync(new URL(`../../${path}`, import.meta.url), "utf8"),
+  });
+  assert.deepEqual(knownRed.acted.map(a => a.number), [7]);
   const unavailable = await run(env("on"), {
-    gh: fakeGh([pr({ labels: ["pipeline"] })], { push, diff }),
+    gh: fakeGh([repair], { push: failedPush, diff }),
     out: quiet,
     readWorkflow: () => { throw new Error("unreadable workflow"); },
   });
