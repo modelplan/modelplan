@@ -60,6 +60,7 @@ type member struct {
 	// known return (D26 7.4). The displayed window can differ from the blocker during a hold.
 	blocker      *rows.Window
 	returnsAt    *time.Time
+	forecast     *rows.Window
 	runsOutAt    *time.Time
 	runningUntil *time.Time
 	peak         bool
@@ -206,9 +207,13 @@ func (b *builder) verdict(timeline []rows.QuotaDisplay) rows.QuotaDisplay {
 func (b *builder) facts(m member) member {
 	for i := range m.account.Windows {
 		w := &m.account.Windows[i]
-		shown := slices.ContainsFunc(m.Windows, func(d rows.QuotaWindowDisplay) bool { return d.ID == w.ID })
-		if !shown || w.RemainingPercent == nil || !rows.PlanWide(*w) {
+		shown := slices.IndexFunc(m.Windows, func(d rows.QuotaWindowDisplay) bool { return d.ID == w.ID })
+		if shown < 0 || w.RemainingPercent == nil || !rows.PlanWide(*w) {
 			continue
+		}
+		if d := m.Windows[shown]; d.State == rows.QuotaStateRunsOut && d.RunsOutAt != nil &&
+			(m.runsOutAt == nil || d.RunsOutAt.Before(*m.runsOutAt)) {
+			m.forecast, m.runsOutAt = w, d.RunsOutAt
 		}
 		if *w.RemainingPercent <= 0 && !w.Full {
 			reset := w.ResetsAt
@@ -228,11 +233,6 @@ func (b *builder) facts(m member) member {
 	}
 	if m.window != nil {
 		m.left = m.window.RemainingPercent
-		for _, d := range m.Windows {
-			if d.ID == m.window.ID {
-				m.runsOutAt = d.RunsOutAt
-			}
-		}
 	}
 	m.runningUntil = b.running(m)
 	if m.runningUntil != nil {

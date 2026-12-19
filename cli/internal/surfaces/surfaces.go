@@ -372,6 +372,9 @@ func (b *builder) spoken(m member) rows.Text {
 			}
 			out = plus(out, wordf(pattern[0], pattern[1], window, plus(value, unit)))
 			switch {
+			case m.risk() && m.forecast != m.window:
+				_, forecast := windowWords(*m.forecast)
+				out = plus(out, wordf("，%s额度预计 %s后用完", ", %s quota runs out in %s", forecast, b.span(m.runsOutAt)))
 			case m.risk():
 				out = plus(out, wordf("，预计 %s后用完", ", runs out in %s", b.span(m.runsOutAt)))
 			case until != nil && until.After(b.in.Now):
@@ -428,7 +431,7 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState) (sentence, 
 	}
 	switch {
 	case runOut != nil:
-		return wordf("%s %s额约 %s后用完", "%s %s runs out in %s", runOut.name, long(runOut.window), b.span(runOut.runsOutAt)), text("按当前速度估算", "Estimate at the current pace")
+		return wordf("%s %s额约 %s后用完", "%s %s runs out in %s", runOut.name, long(runOut.forecast), b.span(runOut.runsOutAt)), text("按当前速度估算", "Estimate at the current pace")
 	case back != nil:
 		return wordf("%s %s额 %s", "%s %s %s", back.name, long(back.blocker), b.back(back.returnsAt)), rows.Text{}
 	case spent && !room && len(metered) > 0:
