@@ -340,7 +340,7 @@ function decisionTestsApply(headSha) {
 const codexAutoReview = env.CODEX_AUTO_REVIEW === "on";
 const codexDecides = codexAutoReview || env.CODEX_REVIEW_MODE === "on";
 const localScope = parseLocalScope(env.LOCAL_REVIEW_SCOPE, codexDecides);   // D870: product (default) | sensitive | minimal | off
-const readCodexHere = (number, comments, head) => readCodexForLoop({ gh, repo, number, comments, head, loopMode: env.CODEX_LOOP_MODE, log });
+const readCodexHere = (number, comments, head, requireReadable = false) => readCodexForLoop({ gh, repo, number, comments, head, requireReadable, loopMode: env.CODEX_LOOP_MODE, log });
 
 const ready = (pr) => pr.state === "open" && !pr.draft && !pr.labels?.some((label) => label.name === "hold");
 const gateStatus = (statuses) => statuses?.find((s) => s.context === CONTEXT) ?? null;
@@ -376,24 +376,35 @@ async function filesAtPrHead(pr) {
   return complete;
 }
 
+async function readReviewEvidence(number) {
+  const [comments, reviews] = await Promise.all([
+    gh.pages(`/issues/${number}/comments`, null, 3000),
+    gh.pages(`/pulls/${number}/reviews`, null, 3000),
+  ]);
+  if (!comments.complete || !reviews.complete) throw new Error("PR review evidence incomplete");
+  return { comments: comments.items, reviews: reviews.items };
+}
+
 async function prResult(number, { strictGui = false, expectedHead, pulls } = {}) {
   const pr = await gh.get(`/pulls/${number}`);
   const head = pr.head.sha;
   if (!ready(pr) || (expectedHead && expectedHead !== head)) return { pr, result: null };
+  // Read the publication baseline before any verdict evidence, so a subsequent
+  // publisher cannot be mistaken for part of this evaluation's original snapshot.
+  const combined = await gh.get(`/commits/${head}/status`);
+  if (!Array.isArray(combined?.statuses)) throw new Error("PR status evidence unreadable");
   const admission = await readAdmission(pr, pulls);
   if (admission.state !== SUCCESS) {
     invalidateEvidence?.();
-    const previous = await gh.get(`/commits/${head}/status`).catch((e) => { if (e instanceof RateLimitError) throw e; return null; });
-    return { pr, result: { ...admission, head, admissionPending: admission.state === PENDING, previousGate: gateStatus(previous?.statuses) } };
+    return { pr, result: { ...admission, head, admissionPending: admission.state === PENDING, previousGate: gateStatus(combined.statuses) } };
   }
-  const [comments, reviews, files, runs, combined, members] = await Promise.all([
-    gh.all(`/issues/${number}/comments`),
-    gh.all(`/pulls/${number}/reviews`),
+  const [reviewEvidence, files, runs, members] = await Promise.all([
+    readReviewEvidence(number),
     filesAtPrHead(pr),
     gh.all(`/actions/runs?head_sha=${head}`, "workflow_runs", 500),
-    gh.get(`/commits/${head}/status`),
     readTrainMembers(pr),
   ]);
+  const { comments, reviews } = reviewEvidence;
   combined.statuses = await effectiveCompileStatuses(gh, repo, head, number, combined.statuses ?? [], () => activeCompileRuns(gh));
   const current = await selectRuns(runs.filter((r) => !isPrGuiRun(r)), prRunScope(pr));
   await readJobs(current.filter((r) => !Array.isArray(r.jobs) && !(r.status === "completed" && ["success", "skipped", "neutral"].includes(r.conclusion))));
@@ -421,31 +432,47 @@ async function prResult(number, { strictGui = false, expectedHead, pulls } = {})
     invalidateEvidence?.();
     if (result.state !== FAILURE) result = { ...result, state: PENDING, why: "carry proof temporarily unavailable", carryUnreadable };
   }
-  return { pr, result: { ...result, previousGate: gateStatus(combined.statuses) } };
+  return { pr, reviewEvidence: { ...reviewEvidence, codex }, result: { ...result, previousGate: gateStatus(combined.statuses) } };
 }
 
 // D576 (Astra 02:24Z): a green verdict only on job lists of attempts their runs still name (group-pass.mjs greenOnCurrentAttempts).
 const attemptsMoved = (target) => (moved) => log({ ...target, jobAttemptsMoved: moved, why: "re-evaluated on fresh reads (D576)" });
 
 async function evaluatePrAndPost(number, expectedHead) {
-  let snapshot;
-  let result = await greenOnCurrentAttempts(gh.confirmJobAttempts, async () => {
-    const read = await prResult(number, { expectedHead });
-    snapshot = read.pr;
-    return read.result;
+  let evaluated;
+  const result = await greenOnCurrentAttempts(gh.confirmJobAttempts, async () => {
+    evaluated = await prResult(number, { expectedHead });
+    return evaluated.result;
   }, attemptsMoved({ pr: number }));
   if (!result) return log({ pr: number, skipped: "PR is not ready at the listed head" });
-  // Never publish a verdict for a head that moved while we were reading: the newer event re-evaluates it.
   const now = await gh.get(`/pulls/${number}`);
   if (!ready(now) || now.head.sha !== result.head) return log({ pr: number, skipped: "PR readiness or head changed during evaluation" });
+  let verdict = result;
   if (result.state === SUCCESS) {
-    const current = await readAdmission(now);
-    if (current.state !== SUCCESS || !samePr(now, snapshot) || !sameStack(current.stack, result.stack ?? null)) {
-      result = { ...result, state: current.state === FAILURE ? FAILURE : PENDING, why: current.why ?? "stack membership or base changed during evaluation" };
+    const fresh = await readReviewEvidence(number);
+    const codex = localScope || codexDecides ? await readCodexHere(number, fresh.comments, result.head, true) : null;
+    const admission = await readAdmission(now);
+    const current = await gh.get(`/pulls/${number}`);
+    if (!ready(current) || current.head.sha !== result.head) return log({ pr: number, skipped: "PR readiness or head changed during evaluation" });
+    const combined = await gh.get(`/commits/${result.head}/status`);
+    if (!Array.isArray(combined?.statuses)) throw new Error("PR status evidence unreadable");
+    const previousGate = gateStatus(combined.statuses);
+    // Also guard against a publisher from the old workflow concurrency slot.
+    // A fresh failure must remain published until an evaluation that began after it.
+    if (JSON.stringify(previousGate) !== JSON.stringify(result.previousGate)) {
+      return log({ pr: number, skipped: "gate status changed during evaluation" });
+    }
+    if (JSON.stringify({ ...fresh, codex }) !== JSON.stringify(evaluated.reviewEvidence)
+      || current.body !== evaluated.pr.body || current.title !== evaluated.pr.title
+      || current.base.sha !== evaluated.pr.base.sha || JSON.stringify(current.labels) !== JSON.stringify(evaluated.pr.labels)) {
+      verdict = { ...result, state: PENDING, why: "review evidence changed during evaluation" };
+    } else if (admission.state !== SUCCESS || !samePr(now, current) || !samePr(current, evaluated.pr)
+      || !sameStack(admission.stack, result.stack ?? null)) {
+      verdict = { ...result, state: admission.state === FAILURE ? FAILURE : PENDING, why: admission.why ?? "stack membership or base changed during evaluation" };
     }
   }
-  const unchanged = await post(result.head, { pr: number, ...result });
-  return { head: result.head, state: result.state, unchanged, autoCarried: result.autoCarried };
+  const unchanged = await post(verdict.head, { pr: number, ...verdict });
+  return { head: verdict.head, state: verdict.state, unchanged, autoCarried: verdict.autoCarried };
 }
 
 // One merge-queue commit's own CI evidence: its merge_group runs, commit statuses, check runs, desktop jobs and GUI cover.
@@ -614,10 +641,10 @@ async function groupResultOnce(groupSha, reads) {
       return { state: PENDING, why: `PR membership of queue parent ${p[1].slice(0, 8)} could not be established` };
     }
     const pulls = associated.filter((x) => x?.state === "open" && x.head?.sha === p[1]);
-    if (pulls.length !== 1) return { state: FAILURE, why: `no single open PR has head ${p[1].slice(0, 8)}` };
+    if (pulls.length !== 1) return { state: PENDING, why: `no single open PR has head ${p[1].slice(0, 8)}` };
     // The groups stacked on one another read the same PRs: one reading per PR and exact head in this pass.
     const { result, pr } = await reads.once(prKey(pulls[0].number, p[1]), () => prResult(pulls[0].number, { strictGui: true, expectedHead: p[1], pulls: readOpen }));
-    if (pr.head.sha !== p[1]) return { state: FAILURE, why: `#${pr.number} head moved` };
+    if (pr.head.sha !== p[1]) return { state: PENDING, why: `#${pr.number} head moved` };
     if (!result) return { state: PENDING, why: `#${pr.number} is draft, held or closed` };
     steps.unshift({ pr: pulls[0].number, prResult: result, mergeProof, sha: c, snapshot: pr });
     c = p[0];
@@ -707,6 +734,9 @@ async function fromEvent() {
   if (targetedPr && !SHA.test(wr.head_sha ?? "")) return log({ skipped: "invalid PR wake head" });
   const prHead = targetedPr ? wr.head_sha : undefined;
 
+  // The workflow gives the scheduled queue sweep its own slot and runs PR catch-up
+  // in the same slot as event PR evaluation. Direct invocations retain both paths.
+  if (name === "schedule" && env.GATE_SCHEDULE_MODE === "sweep") return sweepQueue();
   // The schedule also recovers budget-limited PR-head reads without widening them into batch retries.
   const batchWake = prHead ? [] : [{ batch: true }];
   wake = [...batchWake];
@@ -721,7 +751,7 @@ async function fromEvent() {
   }
   // Keep the original bounded queue sweep and targeted PR-CI refresh ahead of PR work.
   try {
-    if (name === "schedule") await sweepQueue();
+    if (name === "schedule" && env.GATE_SCHEDULE_MODE !== "pr") await sweepQueue();
     else if (queueHead) await refreshGroupsForPrHead(queueHead);
     wake = batchWake;
   } catch (e) { record(e); }

@@ -324,11 +324,16 @@ export function runWithoutTrainLegs(run, shared = null) {
 
 // In legacy mode the workflow verdict still judges all jobs. Independently validate the
 // explicit required jobs and their scope decisions, including the native smoke.
-export function queueRequiredEvidence(runs, shared = null) {
+export function queueRequiredEvidence(runs, shared = null, hasMacCover = () => false) {
   const missing = [], unexpected = [];
   for (const run of runs) {
     if (!Object.hasOwn(SHARED_SCOPE_OUTPUTS, run.path)) continue;
     if (!Array.isArray(run.jobs) || !run.jobs.length) { missing.push(`${family(run.path)} jobs not read`); continue; }
+    if (run.path === ".github/workflows/macos-distribution.yml" && shared?.get(`${run.path}:run`) === true && !hasMacCover(run.jobs)) {
+      const builds = run.jobs.filter((j) => j.name === "neutral-build");
+      if (builds.length !== 1 || !onMacRunner(builds[0]) || builds[0].status !== "completed" || builds[0].conclusion !== "success")
+        unexpected.push("macos-distribution: neutral-build must succeed under shared run=true or have verified macOS cover");
+    }
     const evidence = requiredEvidence(TRAIN_REQUIRED.filter((e) => e.workflow === run.path), run.jobs, shared);
     missing.push(...evidence.missing.map((reason) => `${family(run.path)}: ${reason}`));
     unexpected.push(...evidence.unexpected.map((reason) => `${family(run.path)}: ${reason}`));

@@ -645,6 +645,7 @@ function sharedCommit(sha = G, pr = 7, decisions = {}) {
       : j.name === "transport (ubuntu-latest)" ? [job(`${j.name} / transport`), job(`${j.name} / sequences`, "skipped")]
       : j.name === "sequences (ubuntu-latest)" ? [job(`${j.name} / sequences`), job(`${j.name} / transport`, "skipped")] : [j]);
     if (run.jobs.length === 0) run.jobs.push(job("mac-tail / defer"));
+    if (run.path === ".github/workflows/macos-distribution.yml") run.jobs.push(job("neutral-build", "success", HOSTED_MAC));
   }
   const ci = c.queueRuns.find((r) => r.path === CI);
   ci.jobs.push(job(Q.SHARED_SCOPE_JOB, "success", LINUX, "completed", { steps, run_id: ci.id, run_attempt: ci.run_attempt, head_sha: sha }));
@@ -655,6 +656,21 @@ function sharedCommit(sha = G, pr = 7, decisions = {}) {
 const sharedJob = (c) => c.queueRuns.find((r) => r.path === CI).jobs.find((j) => j.name === Q.SHARED_SCOPE_JOB);
 const mutateFamily = (c, path, fn) => { const run = c.queueRuns.find((r) => r.path === path); fn(run); };
 const TF = ".github/workflows/transport-fuzz.yml";
+
+test("#2331 legacy shared distribution scope requires a real build or verified covering evidence", () => {
+  const path = ".github/workflows/macos-distribution.yml";
+  const c = sharedCommit();
+  mutateFamily(c, path, (r) => { r.jobs = r.jobs.filter((j) => j.name !== "neutral-build"); });
+  assert.equal(group(c, { mode: "legacy" }).state, R.FAILURE);
+  assert.equal(group(c, { mode: "train" }).state, R.SUCCESS);
+  mutateFamily(c, path, (r) => { r.jobs[0].steps = [{ name: R.MAC_COVERED_STEP, conclusion: "success" }]; });
+  assert.equal(group(c, { mode: "legacy" }).state, R.FAILURE, "a defer marker alone cannot cover");
+  mutateFamily(c, path, (r) => {
+    const jobs = [job("mac-tail / defer", "success", LINUX, "completed", { steps: [{ name: R.MAC_RAN_STEP, conclusion: "success" }] }), job("neutral-build", "success", HOSTED_MAC)];
+    r.macCover = { run: qrun(path, jobs, { sha: M1, pr: 8 }), jobs, contains: true };
+  });
+  assert.equal(group(c, { mode: "legacy" }).state, R.SUCCESS, "verified later build covers the group");
+});
 
 test("#2296 accepts complete local and shared scope evidence, including old and new commits in one group", () => {
   assert.deepEqual(Object.keys(Q.SHARED_SCOPE_OUTPUTS).sort(), [...R.QUEUE_WORKFLOWS].sort());

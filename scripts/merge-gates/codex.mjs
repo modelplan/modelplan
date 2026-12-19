@@ -187,20 +187,24 @@ export async function closeOutdatedCodexThreads({ gh, repo, pr, comments, admitt
 }
 
 // A failed read leaves the ordinary gate result publishable and never supplies a connector pass.
-export async function readCodex({ gh, repo, number, comments, head, rule = "qualified", strictSummary = false, log = () => {} }) {
+export async function readCodex({ gh, repo, number, comments, head, rule = "qualified", strictSummary = false, requireReadable = false, log = () => {} }) {
   let reviewComments;
   try {
     const { items, complete } = await gh.pages(`/pulls/${number}/comments`, null, 3000);
     if (!Array.isArray(items)) throw new Error("invalid review comments list");
-    if (!complete) return { state: "incomplete", why: "Codex comment read incomplete. Maintainer: raise the review comment read limit and rerun the gate." };
+    if (!complete) {
+      if (requireReadable) throw new Error("Codex comment read incomplete");
+      return { state: "incomplete", why: "Codex comment read incomplete. Maintainer: raise the review comment read limit and rerun the gate." };
+    }
     reviewComments = items;
   } catch (e) {
+    if (requireReadable) throw e;
     log({ pr: number, codexComments: `unreadable: ${String(e?.message || e).slice(0, 120)}` });
     return { state: "pending", why: "Codex findings unreadable" };
   }
   let threads = null;
   try { threads = await readThreads(gh, repo, number); }
-  catch (e) { log({ pr: number, codexThreads: `unreadable: ${String(e?.message || e).slice(0, 120)}` }); }
+  catch (e) { if (requireReadable) throw e; log({ pr: number, codexThreads: `unreadable: ${String(e?.message || e).slice(0, 120)}` }); }
   try {
     const result = codexReview({ comments, reviewComments, threads, head, rule, strictSummary });
     // The second request uses the same complete read and the unarmed resolver rule.
@@ -209,7 +213,7 @@ export async function readCodex({ gh, repo, number, comments, head, rule = "qual
     }
     return result;
   }
-  catch { return { state: "pending", why: "Codex records unreadable" }; }
+  catch (e) { if (requireReadable) throw e; return { state: "pending", why: "Codex records unreadable" }; }
 }
 
 // The one read of a Codex review for the merge gate and for the request workflow: who may clear a P0/P1 thread follows the review

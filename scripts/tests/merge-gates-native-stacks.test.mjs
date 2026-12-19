@@ -75,7 +75,7 @@ async function fixture(t) {
   const bySha = new Map(prs.map((pr) => [pr.head.sha, [action(ANCHOR_WORKFLOW, pr.head.sha, pr, false)]]));
   for (const [sha, pr] of groups) bySha.set(sha, QUEUE_WORKFLOWS.map((path) => action(path, sha, pr, true)));
 
-  const state = { membershipDown: false, listIncomplete: false, onQueueRuns: null };
+  const state = { membershipDown: false, listIncomplete: false, associationMissing: false, onQueueRuns: null, onPrReviews: null };
   const server = createServer((req, res) => {
     const url = new URL(req.url, "http://localhost");
     const path = url.pathname.replace(`/repos/${repo}`, "");
@@ -99,7 +99,10 @@ async function fixture(t) {
       .map(([sha, pr]) => ({ ref: `refs/heads/${queue}pr-${pr.number}-${main}`, object: { sha } })));
     const m = /^\/pulls\/(\d+)$/.exec(path);
     if (m) return send(prs.find((p) => p.number === Number(m[1])));
-    if (/^\/(issues|pulls)\/\d+\/(comments|reviews)$/.test(path)) return send([]);
+    if (/^\/(issues|pulls)\/\d+\/(comments|reviews)$/.test(path)) {
+      if (path.endsWith("/reviews")) state.onPrReviews?.(path);
+      return send([]);
+    }
     if (path.startsWith("/compare/")) return send({ files: [{ filename: "README.md" }] });
     if (path === "/rate_limit") return send({ resources: { core: { remaining: 5000 } } });
     if (path.startsWith("/contents/")) return send({}, 404);
@@ -114,7 +117,7 @@ async function fixture(t) {
     const c = /^\/commits\/([a-f0-9]{40})(?:\/(.*))?$/.exec(path);
     if (c) {
       const [, sha, kind] = c;
-      if (kind === "pulls") return send(prs.filter((p) => p.head.sha === sha));
+      if (kind === "pulls") return send(state.associationMissing ? [] : prs.filter((p) => p.head.sha === sha));
       if (kind === "status") return send({ statuses: [] });
       if (kind === "check-runs") return send({ check_runs: [] });
       return send({ commit: { verification: { verified: true } } });
@@ -215,6 +218,23 @@ test("membership or ancestry missing stays pending for PRs and the queue", async
   f.state.membershipDown = false;
   f.state.listIncomplete = true;
   assert.deepEqual(states(await f.evaluate("--pr", 11)), ["pending"]);
+  f.state.listIncomplete = false;
+  f.state.associationMissing = true;
+  const unassociated = await f.evaluate("--group", f.upperGroup);
+  assert.deepEqual(states(unassociated), ["pending"]);
+  assert.match(unassociated[0].description, /no single open PR has head/);
+});
+
+test("PR publication rechecks stack admission during the fresh review pass", async (t) => {
+  const f = await fixture(t);
+  let reads = 0;
+  f.state.onPrReviews = (path) => {
+    if (path === "/pulls/11/reviews" && ++reads === 2) f.state.membershipDown = true;
+  };
+  const posts = await f.evaluate("--pr", 11);
+  assert.equal(reads, 2);
+  assert.deepEqual(states(posts), ["pending"]);
+  assert.match(posts[0].description, /stack membership or open PR ancestry could not be established/);
 });
 
 test("undeclared history fails at the gate and repo-checks even after the foreign head advances", async (t) => {
