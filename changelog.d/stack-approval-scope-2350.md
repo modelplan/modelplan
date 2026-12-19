@@ -1,1 +1,1 @@
-Stacked child PRs and PRs retargeted from another base now require review approval bound to the current head and base SHA. A changed comparison requires fresh approval, and unreadable base-change history blocks admission.
+Stacked child PRs and PRs retargeted from another base now require review approval bound to the current head and base SHA. A changed comparison requires fresh approval, and unreadable base-change history blocks admission. Data-sync PR admission uses the same base-bound approval evidence.

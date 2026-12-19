@@ -2406,13 +2406,29 @@ const syncCommit = (over = {}) => ({ sha: H, author: BOT, parents: [{ sha: OLD }
 // The dispatched checks data-sync.yml starts on the branch: same repository, no PR list, the PR's branch.
 const syncChecks = (...paths) => (paths.length ? paths : [".github/workflows/ci.yml", ".github/workflows/repo-checks.yml"])
   .map((path, i) => run(path, "success", i + 1, "completed", { event: "workflow_dispatch", head_branch: `data/sync-0.5.21-${RUN_ID}`, pull_requests: [] }));
-const evalSync = ({ p = syncPr(), files = [file("data/manifest.json"), file("data/plans.json")], comments = [comment(v("merge", H, ""))], run = syncRun(), commit = syncCommit(), runs = syncChecks(), codex = null, codexAutoReview = false, localScope = null } = {}) =>
-  R.evaluatePr({ pr: p, items: R.feed(comments), files, runs, statuses: [], verifiedEdge: () => false, conf, sync: { run, commit }, codex, codexAutoReview, localScope });
+const evalSync = ({ p = syncPr(), files = [file("data/manifest.json"), file("data/plans.json")], comments = [comment(v("merge", H, ""))], run = syncRun(), commit = syncCommit(), runs = syncChecks(), codex = null, codexAutoReview = false, localScope = null, admission = null } = {}) =>
+  R.evaluatePr({ pr: p, items: R.feed(comments), files, runs, statuses: [], verifiedEdge: () => false, conf, sync: { run, commit }, codex, codexAutoReview, localScope, admission });
 
 test("data-sync: a bot PR from a data-sync.yml run with a trusted exact-head verdict passes without a ci.yml run", () => {
   const r = evalSync();
   assert.equal(r.state, R.SUCCESS, r.why);
   assert.equal(evalSync({ run: syncRun({ event: "workflow_dispatch" }) }).state, R.SUCCESS);
+});
+
+test("data-sync: retargeting requires a verdict bound to the current base", () => {
+  const p = syncPr({ base: { ...pr().base, sha: OLDER } });
+  const admission = { state: R.SUCCESS, stack: null, approvalBase: OLDER };
+  const headOnly = comment(v("merge", H, "macrev2"));
+  const oldBase = comment(`${v("merge", H, "macrev2")} base ${OLD}`);
+  const currentBase = comment(`${v("merge", H, "macrev2")} base ${OLDER}`);
+  assert.equal(evalSync({ p, comments: [headOnly] }).state, R.SUCCESS, "ordinary main data-sync approval still counts");
+  for (const approval of [headOnly, oldBase]) {
+    const result = evalSync({ p, admission, comments: [approval] });
+    assert.equal(result.state, R.FAILURE, result.why);
+    assert.match(result.why, /data-sync PR not admitted: needs a trusted VERDICT/);
+  }
+  const fresh = evalSync({ p, admission, comments: [headOnly, oldBase, currentBase] });
+  assert.equal(fresh.state, R.SUCCESS, fresh.why);
 });
 
 test("macrevb-1837-1: labelled data-sync needs both exact-head reviews", () => {

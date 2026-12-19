@@ -1322,14 +1322,6 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   if (pr.base.ref !== "main" && !(stack?.trunk === "main" && stack.members.some((m) => m.number === pr.number && m.sha === head && m.base === pr.base.ref && m.baseSha === pr.base.sha))) {
     return res(FAILURE, `base is ${pr.base.ref}, not main; coordinator decides`);
   }
-  // Only the trusted account's own same-repository PRs land; a stranger's or a fork PR waits for the coordinator.
-  // Narrow exception: a data-sync PR from the github-actions bot (dataSyncProblem); the gates below still apply.
-  let dataSync = false;
-  if (!isTrusted(pr.user) || pr.head.repo?.full_name !== pr.base.repo.full_name) {
-    const problem = dataSyncRunId(pr) ? dataSyncProblem({ pr, files, items, sync, glmTiers, requireVerdict: !connectorScope }) : "not data-sync";
-    if (problem) return res(FAILURE, dataSyncRunId(pr) ? `data-sync PR not admitted: ${problem}` : "not a trusted same-repository PR; coordinator decides");
-    dataSync = true;
-  }
   // A child's contribution is the comparison of the reviewed head and base. A head-only
   // approval (including a carried or connector approval) cannot prove that comparison.
   // Trusted reviewers can bind a merge verdict with `VERDICT: merge @ <head> (lane) base <base>`.
@@ -1342,6 +1334,14 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
       return scoped?.[1].toLowerCase() === head && scoped[2].toLowerCase() === approvalBase;
     }).join("\n") }));
     if (codex?.state === "pass") codex = { state: "pending", why: "connector review has no reviewed base SHA" };
+  }
+  // Only the trusted account's own same-repository PRs land; a stranger's or a fork PR waits for the coordinator.
+  // Narrow exception: a data-sync PR from the github-actions bot (dataSyncProblem); the gates below still apply.
+  let dataSync = false;
+  if (!isTrusted(pr.user) || pr.head.repo?.full_name !== pr.base.repo.full_name) {
+    const problem = dataSyncRunId(pr) ? dataSyncProblem({ pr, files, items, sync, glmTiers, requireVerdict: !connectorScope }) : "not data-sync";
+    if (problem) return res(FAILURE, dataSyncRunId(pr) ? `data-sync PR not admitted: ${problem}` : "not a trusted same-repository PR; coordinator decides");
+    dataSync = true;
   }
   const design = designTouch(files, conf);
   const paths = prPaths(files);
