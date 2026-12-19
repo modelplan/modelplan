@@ -499,7 +499,7 @@ func RefreshCodexBar(ctx context.Context, p Paths, bin string, now time.Time) er
 	if len(enabled) == 0 {
 		return errors.New("no CodexBar provider enabled")
 	}
-	unlock, ok := lockFile(filepath.Join(p.Cache, "observed", "codexbar.lock"), now, time.Duration(len(enabled)+1)*codexbarTimeout)
+	unlock, ok := consent.TryCacheLock(filepath.Join(p.Cache, "observed", "codexbar.lock"))
 	if !ok {
 		return errors.New("another refresh is running")
 	}

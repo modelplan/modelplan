@@ -1,0 +1,1 @@
+Scheduled merge-gate recovery now revisits live queue commits even if their last status was green, and targeted PR wakes can no longer replace a waiting scheduled batch. If a carry proof cannot read its Git objects, the gate keeps an otherwise passing result pending and retries the proof on the next evaluation.

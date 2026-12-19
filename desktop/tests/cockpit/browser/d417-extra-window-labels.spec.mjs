@@ -11,7 +11,7 @@ const win=(id,role,seconds,label,limitKey,remaining,modelScope)=>({source:'saved
 function fixture(){
  const data=visualFixture().data,rows=data.projection.rows,base=rows[0];
  const clone=(id,name,windows)=>{const row=structuredClone(base);row.id=id;row.name={en:name,zh:name};row.vendorKey=null;for(const a of row.accounts){a.subscriptionRef=null;a.accountLocator=null;delete a.resetCards;delete a.today;delete a.activity;a.windows=windows;}return row;};
- const five=()=>win('session:18000:five_hour:main','session',18000,'Session','five_hour',80),week=()=>win('weekly:604800:weekly:main','weekly',604800,'Weekly','weekly',55);
+ const five=()=>({...win('session:18000:five_hour:main','session',18000,'5 hours','five_hour',80),label:{en:'5 hours',zh:'5 小时'}}),week=()=>win('weekly:604800:weekly:main','weekly',604800,'Weekly','weekly',55);
  rows.splice(0,rows.length,
   clone('zcode','ZCode',[five(),week(),win('monthly:2592000:mcp:main','monthly',2592000,'MCP','mcp',42)]),
   clone('claude','Claude Code',[five(),week(),win('weekly:604800:other:main','weekly',604800,'Opus','other',31,['opus'])]),

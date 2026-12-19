@@ -210,8 +210,13 @@ extension NativeDeckMountTests {
                     presses.append(Press(name: "knob rim", point: view.convert(rim, to: nil), frame: comparing,
                                          expected: { _ in backToCurrent }))
                 case .slider:
-                    presses.append(Press(name: id, point: view.convert(middle, to: nil), frame: plain,
-                                         expected: { _ in [.slider(.init(partId: id, phase: .committed, position: 1))] }))
+                    for position in 0..<3 {
+                        let target = CGPoint(x: view.bounds.width * (CGFloat(position) + 0.5) / 3, y: middle.y)
+                        let frame = HardwareFrame(context: "press", viewRevision: 1, lamps: [], disabled: [],
+                                                  currentTier: .h, sliderPosition: (position + 1) % 3, a11ySummary: "")
+                        presses.append(Press(name: "\(id) position \(position)", point: view.convert(target, to: nil), frame: frame,
+                                             expected: { _ in [.slider(.init(partId: id, phase: .committed, position: position))] }))
+                    }
                 default:
                     presses.append(Press(name: id, point: view.convert(middle, to: nil), frame: plain,
                                          expected: { gen in [.commit(.init(partId: id, pointerGen: gen))] }))
@@ -237,13 +242,18 @@ extension NativeDeckMountTests {
                     for held in [false, true] {
                         deck.apply(press.frame)
                         events.removeAll()
-                        NSApplication.shared.sendEvent(try mouse(.leftMouseDown, at: press.point, in: window, number: number))
+                        let previousSequence = sequence
+                        let down = try mouse(.leftMouseDown, at: press.point, in: window, number: number)
+                        // Exercise the window's own dispatch as well as the application's event-monitor path.
+                        if held { NSApplication.shared.sendEvent(down) } else { window.sendEvent(down) }
                         if held {
                             // Shorter than the knob's press-and-hold comparison. The page's answer to the focus move arrives now.
                             clock.advance(120)
                             deck.apply(press.frame)
                         }
-                        NSApplication.shared.sendEvent(try mouse(.leftMouseUp, at: press.point, in: window, number: number))
+                        let up = try mouse(.leftMouseUp, at: press.point, in: window, number: number)
+                        if held { NSApplication.shared.sendEvent(up) } else { window.sendEvent(up) }
+                        XCTAssertEqual(sequence, previousSequence + 1, "one pointer transaction for \(press.name), event number \(number)")
                         XCTAssertEqual(events, press.expected(sequence),
                                        "\(press.name), event number \(number), held \(held), deck width \(deck.frame.width)")
                         clock.advance(1_000)

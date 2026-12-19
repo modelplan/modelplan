@@ -5,6 +5,7 @@ import {readFileSync} from 'node:fs';
 import {conforms} from '../../../cockpit/.tmp/compiled/src/schema.js';
 import {definitions} from '../../../cockpit/.tmp/compiled/generated/wire.js';
 import {displayWindow,currentWindow,withoutExpiredCredits} from '../../../cockpit/.tmp/compiled/src/prototype-data-adapter.js';
+import {withQuotaDisplay} from '../quota-display-fixture.mjs';
 import {quotaRows,quotaDeadline} from '../../../cockpit/.tmp/compiled/src/skins/te/quota.js';
 
 // Q1: the Go producer's golden captures (cli/internal/swiftwire/captures.go windowDeadlinesCapture), as a
@@ -54,7 +55,7 @@ test('Q1: the page drops each kept value at its own display deadline',()=>{
 test('Q1: the TE quota page withdraws the value and wakes at the engine next change',()=>{
  const data={projection:current,subscriptions:[]};
  const a=account(current),weekly=a.windows.find(w=>w.role==='weekly');
- const row=now=>quotaRows(data,now).find(r=>r.row.id==='kimi');
+ const row=now=>quotaRows(withQuotaDisplay(data),now).find(r=>r.row.id==='kimi');
  const at=Date.parse(weekly.displayUntil);
  const kept=row(at-1).windows.find(w=>w.wire.role==='weekly');
  assert.equal(kept.remaining,weekly.remainingPercent);
@@ -67,7 +68,7 @@ test('Q1: the TE quota page withdraws the value and wakes at the engine next cha
 test('Q1: the wallet leaves every TE consumer at its own deadline, and is scheduled on its own',()=>{
  const a=account(current),wallet=Date.parse(a.credits.displayUntil);
  const make=(changes)=>({projection:{...current,rows:current.rows.map(r=>r.id!=='kimi'?r:{...r,accounts:[changes(r.accounts[0])]})},subscriptions:[]});
- const row=(data,now)=>quotaRows(data,now).find(r=>r.row.id==='kimi');
+ const row=(data,now)=>quotaRows(withQuotaDisplay(data),now).find(r=>r.row.id==='kimi');
  // 1. no new delivery: kept just before, gone at the deadline
  const base=make(x=>x);
  assert.equal(row(base,wallet-1).account.credits.balance,a.credits.balance);

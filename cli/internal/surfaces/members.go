@@ -1,0 +1,280 @@
+// SPDX-License-Identifier: MIT
+
+// Package surfaces writes the finished content of the native Glance and widget from the rows projection: which
+// subscriptions, in which order, with which words and marks. Every rule of the two forms lives here (D791); the quota
+// verdict itself is rows.QuotaDisplay (Q2), which this package reads and never repeats.
+package surfaces
+
+import (
+	"cmp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
+	"github.com/modelplan/modelplan/cli/internal/rows"
+)
+
+// activityLimit is how long one activity record keeps the running lamp on; a finished turn holds it two seconds.
+const (
+	activityLimit = 10 * time.Minute
+	finishedHold  = 2 * time.Second
+)
+
+// Input is one snapshot and the instant it is drawn at. Peaks are the published peak windows of the cockpit query.
+type Input struct {
+	Projection rows.Projection
+	Peaks      []wire.CockpitPeak
+	// Unread are the records of the unread ledger at Now; the tucked-away strip says how many are still open.
+	Unread []wire.UnreadRecord
+	Params wire.SurfacesQueryParams
+	Zone   *time.Location
+	Now    time.Time
+}
+
+// toolState marks an allowed tool without any reading. It has no slot beside a subscription that was read (D76); on a
+// first run it is what there is to show.
+type toolState int
+
+const (
+	toolNone toolState = iota
+	toolReading
+	toolUnreadable
+)
+
+// member is one subscription as every row, the sentence and the spoken text read it, so they cannot disagree.
+type member struct {
+	id      string
+	tool    toolState // set for a tool that has no subscription yet
+	seat    int       // the row's place in the projection
+	name    rows.Text
+	row     rows.Row
+	account rows.Account
+	rows.QuotaDisplay
+	// window is the one drawn: the limiting one, or the first with a value when none limits. left is what remains of it.
+	window      *rows.Window
+	windowState rows.QuotaState
+	left        *float64
+	second      *rows.Window // the other plan-wide window, for widget size L
+	// blocker is the exhausted plan-wide window that clears last. If any blocker has no future reset, there is no
+	// known return (D26 7.4). The displayed window can differ from the blocker during a hold.
+	blocker      *rows.Window
+	returnsAt    *time.Time
+	forecast     *rows.Window
+	runsOutAt    *time.Time
+	runningUntil *time.Time
+	peak         bool
+}
+
+func (m member) api() bool { return m.account.Kind == rows.AccountKindAPI }
+
+func (m member) displayUsedUp() bool { return m.left != nil && *m.left <= 0 && !m.window.Full }
+
+// known: the reading, fresh or old, still says something (prototype known26).
+func (m member) known() bool {
+	return m.State != rows.QuotaStateConsent && m.State != rows.QuotaStateFailed && m.State != rows.QuotaStateNone
+}
+
+// risk is a trusted early run-out of the limiting window. A failed, old or waiting subscription never has one.
+func (m member) risk() bool { return m.State == rows.QuotaStateRunsOut && m.runsOutAt != nil }
+
+func (b *builder) members() []member {
+	candidates := []member{}
+	counts := map[string]int{}
+	dock := func(row rows.Row) bool { return slices.Contains(row.Surfaces, rows.SurfaceDock) }
+	for _, row := range b.in.Projection.Rows {
+		if !dock(row) {
+			continue
+		}
+		for _, a := range row.Accounts {
+			if a.SubscriptionRef == nil {
+				counts[row.ID+"#"+string(a.Route)]++
+			}
+		}
+	}
+	// The identity rule of the Deck and of Settings: the verified reference, else row and route, numbered when shared.
+	positions, taken := map[string]int{}, map[string]bool{}
+	for seat, row := range b.in.Projection.Rows {
+		none := rows.Account{ValueState: rows.ValueStateNone}
+		if len(row.Accounts) == 0 && row.Kind == rows.KindTool && row.State == rows.StateNeedsConsent && row.Consent != rows.ConsentDenied {
+			// D26 7.6: a sign-in found on this Mac is listed while it waits for consent. One the user refused is not.
+			candidates = append(candidates, member{id: "consent:" + row.ID, seat: seat, row: row, account: none, QuotaDisplay: b.verdict(row.QuotaDisplay)})
+			continue
+		}
+		if !dock(row) {
+			if tool := withoutReading(row); tool != toolNone {
+				candidates = append(candidates, member{tool: tool, seat: seat, row: row, account: none, QuotaDisplay: rows.QuotaDisplay{State: rows.QuotaStateNone}})
+			}
+			continue
+		}
+		for _, a := range row.Accounts {
+			base := row.ID + "#" + string(a.Route)
+			id := base
+			if a.SubscriptionRef != nil {
+				id = *a.SubscriptionRef
+			} else if positions[base]++; counts[base] > 1 {
+				id = base + "#" + strconv.Itoa(positions[base])
+			}
+			if taken[id] {
+				continue
+			}
+			taken[id] = true
+			candidates = append(candidates, member{id: id, seat: seat, row: row, account: a, QuotaDisplay: b.verdict(a.QuotaDisplay)})
+		}
+	}
+	// Subscriptions that share a name are numbered before any is left out, so a number never moves to another one.
+	sharing := map[rows.Name]int{}
+	out := []member{}
+	for _, m := range candidates {
+		m.name = rows.Text{EN: m.row.Name.EN, ZH: m.row.Name.ZH}
+		if sharing[m.row.Name]++; sharing[m.row.Name] > 1 {
+			tag := " · " + strconv.Itoa(sharing[m.row.Name])
+			m.name.EN, m.name.ZH = m.name.EN+tag, m.name.ZH+tag
+		}
+		for _, alias := range b.in.Params.Aliases {
+			if text := strings.TrimSpace(alias.Alias); alias.MemberID == m.id && text != "" {
+				m.name = same(text)
+			}
+		}
+		if !slices.Contains(b.in.Params.Hidden, m.id) && b.shows(m) {
+			out = append(out, b.facts(m))
+		}
+	}
+	if slices.ContainsFunc(out, func(m member) bool { return m.tool == toolNone && m.State != rows.QuotaStateConsent }) {
+		out = slices.DeleteFunc(out, func(m member) bool { return m.tool != toolNone })
+	}
+	rank := func(m member) int {
+		if i := slices.Index(b.in.Params.Order, m.id); i >= 0 {
+			return i
+		}
+		return len(b.in.Params.Order)
+	}
+	slices.SortStableFunc(out, func(a, b member) int { return cmp.Or(rank(a)-rank(b), a.seat-b.seat) })
+	return out
+}
+
+func withoutReading(row rows.Row) toolState {
+	switch {
+	case row.Kind != rows.KindTool || row.Consent != rows.ConsentAllowed && row.Consent != rows.ConsentImplicit && row.Consent != rows.ConsentNotRequired:
+	case row.State == rows.StatePending:
+		return toolReading
+	case row.Reason.Code == rows.CodeNotSignedIn, row.Reason.Code == rows.CodeToolNotFound:
+		// D52: signed out or not installed is no subscription; Settings says why.
+	case row.State == rows.StateFailed, row.State == rows.StateNeedsKeychain, row.State == rows.StateNeedsAction:
+		return toolUnreadable
+	}
+	return toolNone
+}
+
+// shows is the membership the widget and the Deck already share (D76, D474): no slot before the first good reading.
+func (b *builder) shows(m member) bool {
+	if m.State == rows.QuotaStateConsent || m.tool != toolNone {
+		return true
+	}
+	reading := m.account.ValueState == rows.ValueStateCurrent || m.account.ValueState == rows.ValueStateRetained
+	// b8-owner-61: the engine proves this ZCode subscription was read before on this Mac.
+	established := m.row.ID == "zai" && m.account.Route == rows.RouteUnknown && m.account.ValueState == rows.ValueStateNone
+	switch {
+	case m.row.State == rows.StateUnsupported,
+		m.row.State == rows.StateOff && !(m.row.Reason.Code == rows.CodeOK && reading),
+		m.State == rows.QuotaStateFailed && !reading && !established:
+		return false
+	}
+	return b.in.Params.Seen == nil || slices.Contains(*b.in.Params.Seen, m.id) || reading || established
+}
+
+// verdict is the entry of Go's own timeline that holds now; the next one is a reason to ask again.
+func (b *builder) verdict(timeline []rows.QuotaDisplay) rows.QuotaDisplay {
+	out := rows.QuotaDisplay{State: rows.QuotaStateNone}
+	for _, entry := range timeline {
+		if entry.From != nil && entry.From.After(b.in.Now) {
+			b.wake(*entry.From)
+			break
+		}
+		out = entry
+	}
+	return out
+}
+
+func (b *builder) facts(m member) member {
+	for i := range m.account.Windows {
+		w := &m.account.Windows[i]
+		shown := slices.IndexFunc(m.Windows, func(d rows.QuotaWindowDisplay) bool { return d.ID == w.ID })
+		if shown < 0 || w.RemainingPercent == nil || !rows.PlanWide(*w) {
+			continue
+		}
+		if d := m.Windows[shown]; d.State == rows.QuotaStateRunsOut && d.RunsOutAt != nil &&
+			(m.runsOutAt == nil || d.RunsOutAt.Before(*m.runsOutAt)) {
+			m.forecast, m.runsOutAt = w, d.RunsOutAt
+		}
+		if *w.RemainingPercent <= 0 && !w.Full {
+			reset := w.ResetsAt
+			if reset != nil && !reset.After(b.in.Now) {
+				reset = nil
+			}
+			if m.blocker == nil || m.returnsAt != nil && (reset == nil || reset.After(*m.returnsAt)) {
+				m.blocker, m.returnsAt = w, reset
+			}
+		}
+		switch {
+		case m.window == nil, w.ID == m.LimitingWindowID:
+			m.second, m.window = m.window, w
+			m.windowState = m.Windows[shown].State
+		case m.second == nil:
+			m.second = w
+		}
+	}
+	if m.window != nil {
+		m.left = m.window.RemainingPercent
+	}
+	m.runningUntil = b.running(m)
+	if m.runningUntil != nil {
+		b.wake(*m.runningUntil)
+	}
+	for _, p := range b.in.Peaks {
+		if p.RowID != m.row.ID {
+			continue
+		}
+		b.wake(p.StartsAt)
+		if p.EndsAt != nil {
+			b.wake(*p.EndsAt)
+		}
+		m.peak = m.peak || !p.StartsAt.After(b.in.Now) && (p.EndsAt == nil || p.EndsAt.After(b.in.Now))
+	}
+	return m
+}
+
+// running is the widget's lamp rule: this account's own verified activity, only while its reading is fresh.
+func (b *builder) running(m member) *time.Time {
+	if m.State == rows.QuotaStateFailed || m.State == rows.QuotaStateStale || m.account.SubscriptionRef == nil ||
+		m.account.ValueState != rows.ValueStateCurrent || m.row.State != rows.StateFresh {
+		return nil
+	}
+	var until *time.Time
+	for _, a := range m.account.Activity {
+		if !a.BindingVerified || a.SubscriptionRef != *m.account.SubscriptionRef || a.RecordAt.After(b.in.Now) {
+			continue
+		}
+		end := earliest(a.ExpiresAt, a.RecordAt.Add(activityLimit))
+		if a.Phase == rows.ActivityPhaseFinished {
+			end = earliest(end, a.RecordAt.Add(finishedHold))
+		}
+		for _, limit := range []*time.Time{m.row.ExpiresAt, m.account.FreshUntil} {
+			if limit != nil {
+				end = earliest(end, *limit)
+			}
+		}
+		if end.After(b.in.Now) && (until == nil || end.After(*until)) {
+			until = &end
+		}
+	}
+	return until
+}
+
+func earliest(a, b time.Time) time.Time {
+	if b.Before(a) {
+		return b
+	}
+	return a
+}
